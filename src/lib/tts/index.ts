@@ -6,6 +6,7 @@ import { t, tFromServer } from "@/lib/i18n";
 import { serverErrorText } from "@/lib/server-error";
 import type { ServerErrorBody } from "../../../shared/server-text";
 import { serverFetch } from "../relay-server";
+import { withLeadIn } from "./lead-in";
 
 export type SpeechStatus = "idle" | "preparing" | "speaking";
 
@@ -397,7 +398,7 @@ export class Speaker {
       const voiceKey = body.errorKey?.startsWith("voice.openai.error.") ? body.errorKey : undefined;
       throw new Error(serverErrorText(body, tFromServer(voiceKey, body.error) ?? t("voice.error.service", { status: res.status })));
     }
-    return res.blob();
+    return withLeadIn(await res.blob());
   }
 
   private play(blob: Blob, live: () => boolean, probeMessageId?: string, probeBlock?: number, playbackRate = 1): Promise<boolean> {
