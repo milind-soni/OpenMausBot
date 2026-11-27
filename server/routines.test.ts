@@ -613,6 +613,25 @@ describe("a run left waiting for the person", () => {
     expect(h.startedGoals).toHaveLength(2);
   });
 
+  it.each(["needs-input", "paused"] as const)("keeps a room goal that is %s waiting through a restart, fails one still working, and lets the next occurrence replace the wait", async (status) => {
+    const h = harness(monday);
+    const asking = h.manager.create({ ...daily, name: "Team check", target: "room-goal", botId: "chief-1", groupId: "room-1" });
+    const working = h.manager.create({ ...daily, name: "Team build", target: "room-goal", botId: "chief-1", groupId: "room-2" });
+    h.setNow(asking.nextRunAt!); await h.manager.tick();
+    const [waiting, running] = [asking, working].map((routine) => h.manager.listRuns().find((run) => run.routineId === routine.id)!);
+    h.manager.finishGoalRun(waiting.id, status, "Which launch date?");
+    const cut: string[] = [];
+    h.options.onRunCut = (run) => cut.push(run.id);
+
+    const restarted = new RoutineManager(h.options);
+    expect(restarted.listRuns().find((run) => run.id === waiting.id)).toMatchObject({ status: "waiting", goalStatus: status, attention: "Which launch date?" });
+    expect(restarted.listRuns().find((run) => run.id === running.id)).toMatchObject({ status: "failed", goalStatus: "failed", error: "OpenMausBot restarted while this routine was running" });
+    expect([cut, h.failed.map((run) => run.id)]).toEqual([[running.id], [running.id]]);
+
+    h.setNow(restarted.listRoutines().find((routine) => routine.id === asking.id)!.nextRunAt!); await restarted.tick();
+    expect(restarted.listRuns().find((run) => run.id === waiting.id)).toMatchObject({ status: "cancelled", goalStatus: "stopped", error: ROUTINE_SUPERSEDED });
+  });
+
   it("carries a wait across a restart, and times a wait saved by an older version from the restart", async () => {
     const h = harness(monday);
     const routine = h.manager.create(daily);
