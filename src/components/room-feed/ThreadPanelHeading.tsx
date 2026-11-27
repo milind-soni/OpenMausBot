@@ -14,10 +14,7 @@ import { ThreadRenameField } from "./ThreadRenameField";
 
 const ITEM = "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover disabled:opacity-40";
 
-/** The title of a room thread open beside its feed, and its menu: what the feed row's menu offers, and what the room's
- * header and menu offered for its one thread before the feed: find, the export (its lines are loaded here) and its
- * time per turn. */
-export function ThreadPanelHeading({ group, task, messages, working, onClose }: { group: Group; task: GroupTask; messages: readonly Message[]; working: boolean; onClose: () => void }) {
+export function ThreadPanelHeading({ group, task, messages, working, onClose, compact = false }: { group: Group; task: GroupTask; messages: readonly Message[]; working: boolean; onClose: () => void; compact?: boolean }) {
   const store = useStoreRef();
   const dispatch = store.dispatch;
   const [menu, setMenu] = useState<ThreadMenuAt | null>(null);
@@ -68,7 +65,7 @@ export function ThreadPanelHeading({ group, task, messages, working, onClose }: 
     </>,
   });
   return <>
-    <div className="min-w-0 flex-1">
+    <div className={compact ? "min-w-0 max-w-48" : "min-w-0 flex-1"}>
       {renaming
         ? <ThreadRenameField title={task.title} className="block h-5 w-full px-1 py-0 text-[15px] font-semibold leading-5" onDone={(next) => { setRenaming(false); if (next) actions.onRename(task, next); }} />
         : <h2 dir="auto" title={title} className="truncate text-[15px] font-semibold leading-5 text-ink">{title}</h2>}
@@ -76,7 +73,7 @@ export function ThreadPanelHeading({ group, task, messages, working, onClose }: 
         ? <p data-thread-closed="" className="truncate text-[12px] leading-4 text-ink-tertiary">
           {t("room.thread.closedBy", { name: closer.name, when: threadUpdatedLabel(closer.at, now) })}
         </p>
-        : <p dir="auto" className="truncate text-[12px] leading-4 text-ink-secondary">{group.name}</p>}
+        : !compact && <p dir="auto" className="truncate text-[12px] leading-4 text-ink-secondary">{group.name}</p>}
     </div>
     {closer && <button type="button" data-thread-reopen="" className="ui-button ui-button-sm shrink-0" onClick={() => actions.onSetClosed(task, false)}>{t("task.reopenThread")}</button>}
     <button ref={moreRef} type="button" aria-label={t("task.actions", { title })} title={t("task.actions", { title })} aria-expanded={Boolean(menu)}

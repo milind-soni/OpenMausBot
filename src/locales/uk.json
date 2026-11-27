@@ -1280,6 +1280,7 @@
   "task.sharedChat": "Спільний чат",
   "task.matching": "{count} відповідних гілок",
   "task.list": "Гілки",
+  "room.topics": "Теми",
   "task.namedList": "Гілки {name}",
   "task.collapseNamed": "Згорнути гілки {name}",
   "task.expandNamed": "Розгорнути гілки {name}",

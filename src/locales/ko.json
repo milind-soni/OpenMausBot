@@ -2703,6 +2703,7 @@
   "task.untitledConversation": "새 대화",
   "task.matching": "일치하는 스레드 {count}개",
   "task.list": "스레드",
+  "room.topics": "주제",
   "task.namedList": "{name} 스레드",
   "task.collapseNamed": "{name} 스레드 접기",
   "task.expandNamed": "{name} 스레드 펼치기",

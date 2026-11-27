@@ -121,8 +121,6 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     await evaluate(`document.querySelector('${row}').click(); true`);
     await until(() => evaluate(`Boolean(document.querySelector('${row}[aria-current="page"]'))`), "the room to open");
 
-    // Pepper answers the room's thread and shows a page there through the same internal route show_html uses. The room
-    // is its feed, whose composer starts a new thread, so the line goes to the room's own thread by the room's route.
     await api("POST", `/api/groups/${room.id}/messages`, { text: "Pepper, show us the coffee counter", threadId: room.threadId, sendId: "room-pages-ui-send-0000" });
     const pepper = await roomTurn(info.botId);
     const shown = await card(pepper.token, { tool: "show_html", html: PAGE, title: "Coffee counter", height: 180 });
@@ -153,13 +151,8 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     expect(pageDoc).toMatchObject({ room: true, can: { message: false, modelContext: false, serverTools: false, openLinks: true } });
     expect(await api("GET", `/api/threads/${room.threadId}/messages/${boardRow.id}/app`)).toMatchObject({ room: true, can: { serverTools: false, serverResources: false, message: false } });
 
-    // The room's thread opens beside its feed, where both rows render for the person, view-only. The page is a card that
-    // keeps its tools for when it is open.
-    await until(() => evaluate(`Boolean(document.querySelector('[data-feed-thread="${room.threadId}"]'))`), "the thread's row in the feed");
-    await evaluate(`document.querySelector('[data-feed-thread="${room.threadId}"] > button:first-child').click(); true`);
-    await until(() => evaluate(`Boolean(document.querySelector('[data-thread-panel="${room.threadId}"]'))`), "the thread beside the feed");
+    await until(() => evaluate(`Boolean(document.querySelector('[data-room-chat-thread="${room.threadId}"]'))`), "the group's conversation");
     const live = (id: string) => `[data-app="${id}"][data-app-room][data-app-state="live"] iframe[data-app-frame]`;
-    // The panel is narrower than the chat, so each frame is brought into view to go live.
     for (const id of [pageId, boardRow.id]) {
       await until(async () => {
         await evaluate(`document.querySelector('[data-app="${id}"]')?.scrollIntoView({ block: "center" }); true`);

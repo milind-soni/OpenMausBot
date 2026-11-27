@@ -3245,6 +3245,7 @@
   "task.untitledChat": "Conversa sem título",
   "task.matching": "Conversas encontradas: {count}",
   "task.list": "Conversas",
+  "room.topics": "Tópicos",
   "task.namedList": "Conversas de {name}",
   "task.collapseNamed": "Recolher conversas: {name}",
   "task.expandNamed": "Expandir conversas: {name}",

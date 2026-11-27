@@ -2046,6 +2046,7 @@
   "task.sharedChat": "Paylaşılan sohbet",
   "task.matching": "{count} eşleşen konu",
   "task.list": "Konular",
+  "room.topics": "Konular",
   "task.namedList": "{name} konuları",
   "task.collapseNamed": "{name} konularını daralt",
   "task.expandNamed": "{name} konularını genişlet",

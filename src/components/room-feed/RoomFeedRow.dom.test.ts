@@ -81,7 +81,7 @@ describe("a room feed row", () => {
     expect(item().textContent).toContain("An attachment");
   });
 
-  it("shows the row whose thread is open beside the feed as current", () => {
+  it("marks the topic shown in the conversation as current", () => {
     render(row(), vi.fn(), true);
     expect(item().querySelector("button")!.getAttribute("aria-current")).toBe("true");
     expect(item().className).toContain("bg-raised");

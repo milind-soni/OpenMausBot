@@ -1,5 +1,5 @@
 import { roomFeedEnabled } from "@/lib/feature-flags";
-import type { FeedRoom } from "@/lib/room-feed";
+import { roomFeedShows, type FeedRoom } from "@/lib/room-feed";
 import { SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
 import { useStoreSelector } from "@/state/store-select";
 
@@ -8,9 +8,8 @@ export function useRoomFeedHere(): boolean {
   return useStoreSelector((state) => roomFeedEnabled(state.config));
 }
 
-/** Whether this room shows as its feed of threads (roomFeedShows), following the window as it changes. */
 export function useRoomFeed(group: FeedRoom | undefined): boolean {
-  const on = useRoomFeedHere();
+  const config = useStoreSelector((state) => state.config);
   const wide = useMediaQuery(SIDEBAR_INLINE, true);
-  return Boolean(group) && on && !group!.dm && wide;
+  return roomFeedShows(config, group, wide);
 }

@@ -2344,6 +2344,7 @@
   "task.sharedChat": "Chat compartido",
   "task.matching": "{count} hilos coincidentes",
   "task.list": "Hilos",
+  "room.topics": "Temas",
   "task.namedList": "Hilos de {name}",
   "task.collapseNamed": "Contraer los hilos de {name}",
   "task.expandNamed": "Expandir los hilos de {name}",

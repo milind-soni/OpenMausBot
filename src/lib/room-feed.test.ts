@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppState, Group } from "@/state/store";
 import { markVisibleGroupThreadsRead } from "@/state/read-visible";
 import { openThread, visibleNotificationThread } from "@/state/thread-navigation";
-import { feedPreview, feedThreadAction, openRoomThreadThen, openThreadBeside, catchUpOldMarks, roomFeedShows, staleUnreadThreads, takeFeedComposerWanted } from "./room-feed";
+import { feedPreview, feedThreadAction, openRoomThreadThen, openThreadBeside, catchUpOldMarks, roomFeedShows, staleUnreadThreads, onRoomDraft } from "./room-feed";
 import { roomThreadAttention } from "./room-threads";
 
 const on = { features: { roomFeed: true, roomFeedSince: 1 } } as AppState["config"];
@@ -21,7 +21,7 @@ const narrow = () => vi.stubGlobal("window", { matchMedia: () => ({ matches: fal
 afterEach(() => vi.unstubAllGlobals());
 
 describe("the room feed", () => {
-  it("shows a room's feed wherever the server has it, never for a bot-to-bot room, and not on a phone", () => {
+  it("offers Topics on supported desktop rooms but not bot-to-bot rooms or phones", () => {
     expect(roomFeedShows(on, room())).toBe(true);
     expect(roomFeedShows(home181, room())).toBe(false);
     expect(roomFeedShows(home181OptedIn, room())).toBe(true);
@@ -31,7 +31,7 @@ describe("the room feed", () => {
     expect(roomFeedShows(on, room(), false)).toBe(false);
   });
 
-  it("opens a room's thread beside the feed instead of moving the room's current thread, and leaves it alone on an older server", () => {
+  it("opens a topic locally instead of moving the shared current thread and leaves older servers alone", () => {
     expect(feedThreadAction({ type: "switchGroupTask", groupId: "room", threadId: "other" }, state(on)))
       .toEqual({ type: "openForkPanel", kind: "group", ownerId: "room", threadId: "other" });
     const switching = { type: "switchGroupTask" as const, groupId: "room", threadId: "other" };
@@ -40,21 +40,20 @@ describe("the room feed", () => {
     expect(feedThreadAction(fresh, state(off))).toBe(fresh);
   });
 
-  it("a room's \"+\" puts the cursor in its feed composer, showing the room first when it is not on screen", () => {
+  it("opens the requested room's new-topic drawer, including when the room is not mounted yet", () => {
     const fresh = { type: "newGroupTask" as const, groupId: "room" };
-    expect(feedThreadAction(fresh, state(on))).toEqual({ type: "select", id: "room" });
-    expect(takeFeedComposerWanted("other-room")).toBe(false);
-    expect(takeFeedComposerWanted("room")).toBe(true);
-    expect(takeFeedComposerWanted("room")).toBe(false);
-    const box = { focus: vi.fn() };
-    const feed = { dataset: { roomFeed: "room" }, querySelector: (selector: string) => (selector.includes("data-room-feed-composer") ? box : null) };
-    vi.stubGlobal("document", { querySelectorAll: () => [{ dataset: { roomFeed: "elsewhere" }, querySelector: () => null }, feed] });
+    const open = vi.fn(), wrong = vi.fn();
+    const stopWrong = onRoomDraft("elsewhere", wrong);
+    expect(feedThreadAction(fresh, state(on, { selectedId: "kiwi" }))).toEqual({ type: "select", id: "room" });
+    const stop = onRoomDraft("room", open);
+    expect(open).toHaveBeenCalledOnce();
     expect(feedThreadAction(fresh, state(on))).toBeNull();
-    expect(box.focus).toHaveBeenCalledTimes(1);
-    expect(takeFeedComposerWanted("room")).toBe(false);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(wrong).not.toHaveBeenCalled();
+    stop(); stopWrong();
   });
 
-  it("opens a notification's room thread beside the feed, the room's current one too", () => {
+  it("opens the topic named by a notification even when it is the shared current thread", () => {
     const sent: unknown[] = [];
     openThread((action) => sent.push(action), { botId: "kiwi", threadId: "current" }, state(on), true);
     expect(sent).toEqual([{ type: "select", id: "room" }, { type: "openForkPanel", kind: "group", ownerId: "room", threadId: "current" }, { type: "revealThread", threadId: "current" }]);
@@ -65,7 +64,7 @@ describe("the room feed", () => {
 });
 
 describe("an Inbox line where the server has the room feed", () => {
-  it("opens a room's thread with its feed, showing the room first when another chat is on screen", () => {
+  it("shows the room before opening the topic named by the Inbox", () => {
     const dispatch = vi.fn();
     expect(openThreadBeside(dispatch, "other", state(on, { selectedId: "kiwi" }))).toBe(true);
     expect(dispatch.mock.calls).toEqual([[{ type: "select", id: "room" }], [{ type: "openForkPanel", kind: "group", ownerId: "room", threadId: "other" }]]);
@@ -87,7 +86,7 @@ describe("an Inbox line where the server has the room feed", () => {
 });
 
 describe("what the feed counts as read and on screen", () => {
-  it("never reads the room's current thread for the feed, and reads the thread open beside it", () => {
+  it("reads only the topic on screen, not the shared current thread", () => {
     const posted: string[] = [];
     const post = (_path: string, threadId: string) => { posted.push(threadId); };
     markVisibleGroupThreadsRead(state(on), room(), true, post);
@@ -106,7 +105,7 @@ describe("what the feed counts as read and on screen", () => {
     expect(posted).toEqual(["other"]);
   });
 
-  it("lets a notification through for the feed's room, and holds one for the thread beside it", () => {
+  it("only suppresses notifications for the topic on screen", () => {
     expect(visibleNotificationThread(state(on), "current")).toBeNull();
     expect(visibleNotificationThread(state(off), "current")).toBe("current");
     expect(visibleNotificationThread(state(on, { selectedId: "kiwi", forkPanel: { kind: "group", ownerId: "room", threadId: "other" } as AppState["forkPanel"] }), "other")).toBe("other");
@@ -127,7 +126,7 @@ describe("a feed room's sidebar line", () => {
 });
 
 describe("a room's run opened from the calendar", () => {
-  it("shows the room first and keeps the thread open beside the feed, and keeps the old order on an older server", () => {
+  it("shows the room first and then its calendar target, keeping the old order on older servers", () => {
     const sent: unknown[] = [];
     const showRoom = (id: string) => sent.push({ type: "select", id });
     openRoomThreadThen((action) => sent.push(action), state(on), "room", "other", showRoom);

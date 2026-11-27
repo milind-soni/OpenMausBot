@@ -2837,6 +2837,7 @@
   "task.untitledConversation": "新しい会話",
   "task.matching": "一致するスレッド {count} 件",
   "task.list": "スレッド",
+  "room.topics": "トピック",
   "task.namedList": "{name} のスレッド",
   "task.collapseNamed": "{name} のスレッドを折りたたむ",
   "task.expandNamed": "{name} のスレッドを展開",

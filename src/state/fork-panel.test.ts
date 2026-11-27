@@ -55,6 +55,14 @@ it("switches to the selected branch in the panel while keeping the source thread
   expect(switched.bots[0]?.activeLeafId).toBe("main-leaf");
 });
 
+it("shows a supported room's explicit topic in the chat without switching its shared thread", () => {
+  const before = { ...initialState, activeView: "routines", selectedId: "bot", groups: [{ id: "room", threadId: "shared" }],
+    config: { features: { roomFeedSince: 1 } } } as AppState;
+  const action = { type: "openForkPanel", kind: "group", ownerId: "room", threadId: "chosen" } as const;
+  expect(reduceForkPanel(before, action)).toMatchObject({ selectedId: "room", activeView: "chat", groups: before.groups, forkPanel: { threadId: "chosen" } });
+  expect(reduceForkPanel({ ...before, config: null }, action).selectedId).toBe("bot");
+});
+
 it("ignores a stale load failure after retrying the same fork", () => {
   const retry = reduceForkPanel(state(), { type: "openForkPanel", kind: "bot", ownerId: "bot", threadId: "fork", loadId: "load-2" });
   expect(reduceForkPanel(retry, { type: "forkPanelLoadFailed", threadId: "fork", loadId: "load-1" })).toBe(retry);

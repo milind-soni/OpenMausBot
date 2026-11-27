@@ -1347,6 +1347,7 @@
   "task.sharedChat": "Gemeinsamer Chat",
   "task.matching": "{count} passende Threads",
   "task.list": "Threads",
+  "room.topics": "Themen",
   "task.waitingOnTeammate": "Wartet auf Kollegen",
   "task.noMatch": "Nichts passt zu „{query}“",
   "task.updated.justNow": "gerade eben",

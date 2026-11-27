@@ -1114,6 +1114,7 @@
   "task.sharedChat": "साझा चैट",
   "task.matching": "{count} मिलते-जुलते थ्रेड",
   "task.list": "थ्रेड",
+  "room.topics": "विषय",
   "task.noMatch": "“{query}” से कुछ मेल नहीं खाता",
   "model.backTo": "{name} के मॉडल पर लौटें",
   "model.afterSetupOne": "सेटअप के बाद 1 मॉडल दिखेगा।",

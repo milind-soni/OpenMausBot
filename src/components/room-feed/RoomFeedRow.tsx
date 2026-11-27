@@ -87,8 +87,6 @@ function previewText(row: FeedRowData, bot: boolean): string {
   return row.clipped ? `${trimmed.trimEnd()}…` : trimmed;
 }
 
-/** One thread in a room's feed: its first line and who said it, then how many replies it has, who wrote them and when
- * the last came. The whole row opens the thread beside the feed. */
 export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, now, open, onOpen, actions }: {
   row: FeedRowData;
   /** The room, which the menu's thread link names. */

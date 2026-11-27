@@ -3083,6 +3083,7 @@
   "task.untitledConversation": "新对话",
   "task.matching": "{count} 个匹配的对话",
   "task.list": "对话",
+  "room.topics": "话题",
   "task.namedList": "{name} 对话",
   "task.collapseNamed": "收合 {name} 对话",
   "task.expandNamed": "展开 {name} 对话",

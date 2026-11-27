@@ -29,7 +29,7 @@ const open = () => {
 };
 const menuItem = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("[data-thread-overlay] button")].find((button) => button.textContent?.trim() === label);
 
-describe("the menu of a room thread beside its feed", () => {
+describe("the open topic's header menu", () => {
   it("finds in that thread, not the room's current one", () => {
     open();
     act(() => menuItem("Find in conversation")!.click());

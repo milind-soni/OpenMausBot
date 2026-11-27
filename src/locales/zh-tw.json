@@ -3012,6 +3012,7 @@
   "task.untitledConversation": "新對話",
   "task.matching": "{count} 個符合的對話",
   "task.list": "對話",
+  "room.topics": "話題",
   "task.namedList": "{name} 對話",
   "task.collapseNamed": "收合 {name} 對話",
   "task.expandNamed": "展開 {name} 對話",

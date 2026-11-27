@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import { ChevronRight, Pause, Plus, Search } from "lucide-react";
 
 import { cn } from "@/lib/cn";
@@ -136,7 +136,7 @@ export function RoomHeader({
   onToggleFolder,
   onOpenMembers,
   membersTriggerRef,
-  feed = false,
+  topics,
 }: {
   group: Group;
   members: Bot[];
@@ -147,11 +147,11 @@ export function RoomHeader({
   onToggleFolder: () => void;
   onOpenMembers: () => void;
   membersTriggerRef: RefObject<HTMLButtonElement | null>;
-  /** Above the room's feed of threads: what belongs to one thread (who has it open, its pin, find, its export and the
-   * thread picker) is in that thread's own view beside it. */
-  feed?: boolean;
+  topics?: ReactNode;
 }) {
   const { dragProps: headerDragProps, noDragStyle: headerNoDragStyle } = useCaptionChrome();
+  const feed = Boolean(topics);
+  const topicButtons = topics && <div className="flex min-w-0 items-center gap-1" style={headerNoDragStyle}>{topics}</div>;
   const { state, dispatch } = useStore();
   const faces = memberMauses(group, members, busyPlaceOf(state.groups, state.bots));
   const pinned = (
@@ -170,21 +170,24 @@ export function RoomHeader({
     return (
       <div {...headerDragProps} className="@container/roomhead px-5 py-3 pl-14 md:pl-5">
         <div data-roomhead-row className="flex items-center justify-between gap-3">
-          <div data-roomhead-identity className="flex min-w-0 flex-col items-start" style={headerNoDragStyle}>
-            <button
-              type="button"
-              data-room-name
-              onClick={(event) => openRoomPanel(group.id, event.currentTarget)}
-              title={t("room.panel.open")}
-              aria-label={t("room.panel.openAria", { name: group.name })}
-              aria-haspopup="dialog"
-              style={headerNoDragStyle}
-              className="group -mx-2 flex min-w-0 max-w-[calc(100%+1rem)] items-center gap-1 rounded-lg px-2 py-0.5 hover:bg-raised/60 focus-visible:bg-raised/60"
-            >
-              <span className="truncate text-[15px] font-semibold text-ink">{group.name}</span>
-              <ChevronRight size={14} aria-hidden="true" className="-ml-1 w-0 shrink-0 text-ink-secondary opacity-0 transition-[width,margin,opacity] duration-150 group-hover:ml-0 group-hover:w-3.5 group-hover:opacity-100 group-focus-visible:ml-0 group-focus-visible:w-3.5 group-focus-visible:opacity-100" />
-            </button>
-            {group.description && <p className="max-w-full truncate text-[12px] leading-4 text-ink-secondary">{group.description}</p>}
+          <div data-roomhead-identity className="flex min-w-0 items-center gap-2" style={headerNoDragStyle}>
+            <div className="min-w-0">
+              <button
+                type="button"
+                data-room-name
+                onClick={(event) => openRoomPanel(group.id, event.currentTarget)}
+                title={t("room.panel.open")}
+                aria-label={t("room.panel.openAria", { name: group.name })}
+                aria-haspopup="dialog"
+                style={headerNoDragStyle}
+                className="group -mx-2 flex min-w-0 max-w-[calc(100%+1rem)] items-center gap-1 rounded-lg px-2 py-0.5 hover:bg-raised/60 focus-visible:bg-raised/60"
+              >
+                <span className="truncate text-[15px] font-semibold text-ink">{group.name}</span>
+                <ChevronRight size={14} aria-hidden="true" className="-ml-1 w-0 shrink-0 text-ink-secondary opacity-0 transition-[width,margin,opacity] duration-150 group-hover:ml-0 group-hover:w-3.5 group-hover:opacity-100 group-focus-visible:ml-0 group-focus-visible:w-3.5 group-focus-visible:opacity-100" />
+              </button>
+              {group.description && <p className="max-w-full truncate text-[12px] leading-4 text-ink-secondary">{group.description}</p>}
+            </div>
+            {topicButtons}
           </div>
           <div data-roomhead-controls className="flex shrink-0 items-center gap-1.5">
             {!feed && <ThreadPresenceFaces threadId={group.threadId} />}
@@ -227,6 +230,7 @@ export function RoomHeader({
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="truncate text-[15px] font-semibold text-ink">{group.name}</span>
+              {topicButtons}
               {!group.dm && !feed && <GroupTaskPicker group={group} />}
             </div>
             {group.description && <p className="truncate text-[12px] leading-4 text-ink-secondary">{group.description}</p>}

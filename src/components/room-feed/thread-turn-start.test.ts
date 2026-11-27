@@ -3,7 +3,7 @@ import { threadTurnStart } from "./thread-turn-start";
 
 const room = { threadId: "current", busyBotId: "kiwi", turnStartedAt: 1_000 };
 
-describe("a room thread's Thinking readout beside the feed", () => {
+describe("the Thinking readout for the open room topic", () => {
   it("counts the room's current thread from the server's stamp", () => {
     expect(threadTurnStart(room, { threadId: "current", working: true, busyBotId: "kiwi" }, new Map(), 9_000)).toBe(1_000);
   });

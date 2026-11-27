@@ -2305,6 +2305,15 @@ body {
   background: transparent;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion="true"]) .room-topics-drawer {
+    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform: translateX(0);
+    @starting-style { transform: translateX(-100%); }
+    &[data-closing] { transform: translateX(-100%); }
+  }
+}
+
 @keyframes panel-in {
   from { transform: translateX(28px); opacity: 0; }
   to { transform: translateX(0); opacity: 1; }

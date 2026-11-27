@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { RoomThreadSummariesResponse, RoomThreadSummary } from "../../../shared/room-threads";
 import { api, type Group, type GroupTask } from "@/state/store";
 
-/** A live line in a thread that is not on screen only moves its task's stamps, so the feed asks again once they settle. */
 const SETTLE_MS = 400;
 
 export interface FeedThread {
@@ -17,7 +16,7 @@ export function feedThreads(tasks: readonly GroupTask[], summaries: readonly Roo
   return summaries.flatMap((summary) => {
     const task = byThread.get(summary.threadId);
     return task && summary.first ? [{ task, summary: summary as FeedThread["summary"] }] : [];
-  }).sort((a, b) => a.summary.first.at - b.summary.first.at || a.task.createdAt - b.task.createdAt);
+  }).sort((a, b) => b.summary.first.at - a.summary.first.at || b.task.createdAt - a.task.createdAt);
 }
 
 const stamps = (tasks: readonly GroupTask[] | undefined) =>

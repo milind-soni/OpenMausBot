@@ -3425,6 +3425,7 @@
   "task.untitledChat": "chat senza titolo",
   "task.matching": "{count} conversazioni corrispondenti",
   "task.list": "Conversazioni",
+  "room.topics": "Argomenti",
   "task.namedList": "Conversazioni di {name}",
   "task.collapseNamed": "Comprimi le conversazioni di {name}",
   "task.expandNamed": "Espandi le conversazioni di {name}",

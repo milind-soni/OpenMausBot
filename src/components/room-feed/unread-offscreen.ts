@@ -19,22 +19,16 @@ export function hiddenMark(view: Band, rows: readonly Band[]): HiddenMark | null
 
 const MARKED = "li[data-feed-thread]:has([data-feed-mark])";
 
-/** The feed's nearest hidden marked row, kept up to date as it scrolls, resizes and changes; `jump` brings it into
- * view. The band under the room's header (its glass bar) and the one behind the composer count as out of sight. */
-export function useHiddenMark(scrollRef: RefObject<HTMLElement | null>, { changed, bottomInset, beforeJump }: {
-  changed: unknown; bottomInset: number; beforeJump: () => void;
-}) {
+export function useHiddenMark(scrollRef: RefObject<HTMLElement | null>, changed: unknown) {
   const [dir, setDir] = useState<HiddenMark["dir"] | null>(null);
   const find = useCallback(() => {
     const scroller = scrollRef.current;
     if (!scroller || typeof scroller.querySelectorAll !== "function") return null;
     const box = scroller.getBoundingClientRect();
-    const frame = scroller.closest<HTMLElement>("[data-glass-frame]");
-    const header = frame ? Number.parseFloat(getComputedStyle(frame).getPropertyValue("--glass-top")) || 0 : 0;
     const rows = [...scroller.querySelectorAll<HTMLElement>(MARKED)];
-    const hit = hiddenMark({ top: box.top + header, bottom: box.bottom - bottomInset }, rows.map((row) => row.getBoundingClientRect()));
+    const hit = hiddenMark(box, rows.map((row) => row.getBoundingClientRect()));
     return hit ? { dir: hit.dir, row: rows[hit.index]! } : null;
-  }, [scrollRef, bottomInset]);
+  }, [scrollRef]);
   const measure = useCallback(() => setDir(find()?.dir ?? null), [find]);
   useLayoutEffect(() => {
     measure();
@@ -48,9 +42,8 @@ export function useHiddenMark(scrollRef: RefObject<HTMLElement | null>, { change
   const jump = useCallback(() => {
     const hit = find();
     if (!hit) return;
-    beforeJump();
     hit.row.scrollIntoView({ block: "center" });
     measure();
-  }, [find, measure, beforeJump]);
+  }, [find, measure]);
   return { dir, measure, jump };
 }

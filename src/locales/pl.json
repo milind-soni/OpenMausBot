@@ -2504,6 +2504,7 @@
   "task.sharedChat": "Czat wspólny",
   "task.matching": "Pasujące wątki: {count}",
   "task.list": "Wątki",
+  "room.topics": "Tematy",
   "task.namedList": "Wątki: {name}",
   "task.collapseNamed": "Zwiń wątki: {name}",
   "task.expandNamed": "Rozwiń wątki: {name}",

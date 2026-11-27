@@ -3464,6 +3464,7 @@
   "task.untitledChat": "Untitled chat",
   "task.matching": "{count} matching threads",
   "task.list": "Threads",
+  "room.topics": "Topics",
   "task.namedList": "{name} threads",
   "task.collapseNamed": "Collapse {name} threads",
   "task.expandNamed": "Expand {name} threads",

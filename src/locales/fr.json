@@ -1116,6 +1116,7 @@
   "task.sharedChat": "Conversation partagée",
   "task.matching": "{count} fils correspondants",
   "task.list": "Fils",
+  "room.topics": "Sujets",
   "task.noMatch": "Rien ne correspond à « {query} »",
   "model.backTo": "Retour aux modèles {name}",
   "model.afterSetupOne": "1 modèle apparaîtra après la configuration.",

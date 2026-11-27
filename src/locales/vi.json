@@ -2046,6 +2046,7 @@
   "task.sharedChat": "Trò chuyện chung",
   "task.matching": "{count} luồng phù hợp",
   "task.list": "Luồng",
+  "room.topics": "Chủ đề",
   "task.namedList": "Luồng của {name}",
   "task.collapseNamed": "Thu gọn các luồng của {name}",
   "task.expandNamed": "Mở rộng các luồng của {name}",

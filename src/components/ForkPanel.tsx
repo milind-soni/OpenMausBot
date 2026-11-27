@@ -1,8 +1,5 @@
-import { ArrowLeft, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef } from "react";
-import { useViewerEmail } from "@/lib/default-bot";
-import { rememberRoomThread } from "@/lib/last-room-thread";
-import { roomFeedShows } from "@/lib/room-feed";
+import { X } from "lucide-react";
+import { useLayoutEffect, useRef } from "react";
 import { cn } from "@/lib/cn";
 import { useInboxPanel } from "@/state/inbox";
 import { currentTaskBot, useStore } from "@/state/store";
@@ -12,21 +9,17 @@ import { GroupView } from "./GroupView";
 import { ThreadPanelHeading } from "./room-feed/ThreadPanelHeading";
 import { useRoomFeedHere } from "./room-feed/use-room-feed";
 import { useThreadTurnStart } from "./room-feed/thread-turn-start";
-import { FEED_MIN_WIDTH } from "./room-feed/feed-fit";
 import { PANEL_MIN_WIDTH, useComputerPanelResize } from "./computer-panel-resize";
 
 const BESIDE_INBOX_MAX = 400;
 
-/** Any thread beside the chat: a fork, and where the server has the room feed, the room thread a feed row or the Inbox
- * opened. `full`: that room thread takes the feed's place, because the two don't fit side by side; its back button
- * returns to the feed. */
-export function ForkPanel({ full = false }: { full?: boolean }) {
+export function ForkPanel() {
   const { state, dispatch } = useStore();
   const panel = state.forkPanel;
   const asideRef = useRef<HTMLElement>(null);
   const focusedLoad = useRef<string | undefined>(undefined);
   const beside = useRoomFeedHere();
-  const resize = useComputerPanelResize({ key: "omb-thread-panel-width", defaultWidth: 440, chatMin: panel?.kind === "group" ? FEED_MIN_WIDTH : undefined });
+  const resize = useComputerPanelResize({ key: "omb-thread-panel-width", defaultWidth: 440 });
   // Beside the Inbox the chat keeps the 440 it has beside any other side panel.
   const width = useInboxPanel().open ? Math.min(resize.panelWidth, BESIDE_INBOX_MAX) : resize.panelWidth;
   useLayoutEffect(() => {
@@ -37,12 +30,6 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
     (aside.querySelector<HTMLTextAreaElement>('[data-tour="composer"] textarea:not([disabled])') ?? aside).focus();
   }, [panel?.focusComposer, panel?.loadId, panel?.loading]);
   const panelGroup = panel?.kind === "group" ? state.groups.find((candidate) => candidate.id === panel.ownerId) : undefined;
-  const viewer = useViewerEmail();
-  const feedRoomId = panelGroup && roomFeedShows(state.config, panelGroup) ? panelGroup.id : undefined;
-  const threadId = panel?.threadId;
-  useEffect(() => {
-    if (feedRoomId && threadId) rememberRoomThread(viewer, feedRoomId, threadId);
-  }, [viewer, feedRoomId, threadId]);
   const turnStartedAt = useThreadTurnStart(panelGroup, panelGroup?.tasks?.find((candidate) => candidate.threadId === panel?.threadId));
   if (!panel) return null;
   const bot = panel.kind === "bot" ? state.bots.find((candidate) => candidate.id === panel.ownerId) : undefined;
@@ -56,21 +43,15 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
     turnStartedAt, pinnedCwd: groupTask.pinnedCwd, pinnedMessageId: groupTask.pinnedMessageId } : null;
   const fork = !beside || Boolean(task?.origin);
   const label = fork ? t("chat.forkPanel") : t("room.thread.panel");
-  const close = () => {
-    if (feedRoomId) rememberRoomThread(viewer, feedRoomId, null);
-    dispatch({ type: "closeForkPanel" });
-  };
-  const roomThread = beside && !fork && Boolean(group);
-  const inPlace = full && roomThread;
+  const close = () => dispatch({ type: "closeForkPanel" });
 
   return (
     <aside ref={asideRef} tabIndex={panel.focusComposer ? -1 : undefined} aria-label={label} data-thread-panel={panel.threadId}
-      data-feed-area={roomThread ? "" : undefined} data-thread-in-place={inPlace ? "" : undefined}
-      style={beside && !inPlace ? { width, ["--side-panel-w" as string]: `${width}px` } : undefined}
-      className={cn("relative flex h-full flex-col bg-app", inPlace ? "min-w-0 flex-1" : beside
+      style={beside ? { width, ["--side-panel-w" as string]: `${width}px` } : undefined}
+      className={cn("relative flex h-full flex-col bg-app", beside
         ? "shrink-0 border-s-[0.5px] border-edge md:animate-panel-beside-in motion-reduce:animate-none"
         : "w-[min(48vw,640px)] min-w-[360px] border-s border-hairline")}>
-      {beside && !inPlace && <div
+      {beside && <div
         ref={resize.separatorRef}
         role="separator"
         aria-orientation="vertical"
@@ -88,14 +69,12 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
       />}
       {beside ? (
         <header className="flex shrink-0 items-center gap-2 py-2.5 ps-4 pe-3">
-          {inPlace && group && <button type="button" aria-label={t("room.thread.backToFeed", { name: group.name })} title={t("room.thread.backToFeed", { name: group.name })}
-            data-thread-back="" className="ui-icon-button shrink-0" onClick={close}><ArrowLeft size={16} aria-hidden="true" /></button>}
           {!fork && group && groupTask ? <ThreadPanelHeading group={group} task={groupTask} messages={panel.messages} working={Boolean(openedGroup?.working || openedGroup?.busyBotId)} onClose={close} /> : <div className="min-w-0 flex-1">
             <h2 dir="auto" title={task?.title} className="truncate text-[15px] font-semibold leading-5 text-ink">{fork ? task?.title ?? label : label}</h2>
             <p dir="auto" className="truncate text-[12px] leading-4 text-ink-secondary">{group?.name ?? bot?.name}</p>
           </div>}
-          {!inPlace && <button type="button" aria-label={fork ? t("chat.closeForkPanel") : t("room.thread.close")} title={fork ? t("chat.closeForkPanel") : t("room.thread.close")}
-            className="ui-icon-button shrink-0" onClick={close}><X size={16} aria-hidden="true" /></button>}
+          <button type="button" aria-label={fork ? t("chat.closeForkPanel") : t("room.thread.close")} title={fork ? t("chat.closeForkPanel") : t("room.thread.close")}
+            className="ui-icon-button shrink-0" onClick={close}><X size={16} aria-hidden="true" /></button>
         </header>
       ) : (
         <div className="flex items-center justify-between border-b border-hairline px-4 py-2 text-sm font-medium text-ink">

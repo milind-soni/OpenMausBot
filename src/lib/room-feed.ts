@@ -7,8 +7,6 @@ type ThreadOwner = { id: string; threadId: string; dm?: boolean; tasks?: Readonl
 
 const wideWindow = () => typeof window === "undefined" || typeof window.matchMedia !== "function" || window.matchMedia(SIDEBAR_INLINE).matches;
 
-/** A room shows its threads as one feed, with the open one beside it, where its server has the feed and the window is
- * wide enough for the thread beside it. A bot-to-bot room keeps its one conversation. */
 export function roomFeedShows(config: AppState["config"] | undefined, group: FeedRoom | undefined, wide = wideWindow()): boolean {
   return Boolean(group) && roomFeedEnabled(config) && !group!.dm && wide;
 }
@@ -16,41 +14,30 @@ export function roomFeedShows(config: AppState["config"] | undefined, group: Fee
 export const openFeedThread = (groupId: string, threadId: string, focusComposer = false): Action =>
   ({ type: "openForkPanel", kind: "group", ownerId: groupId, threadId, ...(focusComposer ? { focusComposer } : {}) });
 
-/** The room whose feed composer a "+" asked for before the feed was on screen. */
-let composerWanted: string | null = null;
+let draftWanted: string | null = null;
+const draftListeners = new Set<() => void>();
 
-/** Puts the cursor in the room's feed composer, if that feed is on screen. */
-export function focusFeedComposer(groupId: string): boolean {
-  if (typeof document === "undefined") return false;
-  const feed = [...document.querySelectorAll<HTMLElement>("[data-room-feed]")].find((element) => element.dataset.roomFeed === groupId);
-  const box = feed?.querySelector<HTMLTextAreaElement>("[data-room-feed-composer] textarea:not([disabled])");
-  if (!box) return false;
-  box.focus();
-  if (composerWanted === groupId) composerWanted = null;
-  return true;
+export function onRoomDraft(groupId: string, open: () => void): () => void {
+  const take = () => {
+    if (draftWanted !== groupId) return;
+    draftWanted = null;
+    open();
+  };
+  draftListeners.add(take);
+  take();
+  return () => { draftListeners.delete(take); };
 }
 
-/** Whether a "+" asked for this room's feed composer while the feed was not yet on screen; asking clears it. */
-export function takeFeedComposerWanted(groupId: string): boolean {
-  const wanted = composerWanted === groupId;
-  if (wanted) composerWanted = null;
-  return wanted;
-}
-
-/** A room's thread asked for from anywhere in the app opens beside its feed rather than becoming the room's current
- * thread, which is everyone's. A new thread (the room's "+") starts from the feed's composer: the room comes on screen
- * first when it is not, with the cursor in that composer. Null: nothing more to do. */
-export function feedThreadAction(action: Action, state: Pick<AppState, "config" | "groups">): Action | null {
+export function feedThreadAction(action: Action, state: Pick<AppState, "config" | "groups" | "selectedId" | "activeView">): Action | null {
+  if (action.type === "select" || action.type === "openForkPanel") draftWanted = null;
   if (action.type !== "switchGroupTask" && action.type !== "newGroupTask") return action;
   if (!roomFeedShows(state.config, state.groups.find((group) => group.id === action.groupId))) return action;
   if (action.type === "switchGroupTask") return openFeedThread(action.groupId, action.threadId);
-  if (focusFeedComposer(action.groupId)) return null;
-  composerWanted = action.groupId;
-  return { type: "select", id: action.groupId };
+  draftWanted = action.groupId;
+  for (const take of draftListeners) take();
+  return state.selectedId === action.groupId && state.activeView === "chat" ? null : { type: "select", id: action.groupId };
 }
 
-/** A room's thread opened from a page that then shows the room (`showRoom` selects it): with the feed, the room comes
- * first so the thread stays open beside it. */
 export function openRoomThreadThen(dispatch: (action: Action) => void, state: Pick<AppState, "config" | "groups">, groupId: string, threadId: string,
   showRoom: (groupId: string) => void): void {
   if (!roomFeedShows(state.config, state.groups.find((group) => group.id === groupId))) {
@@ -62,15 +49,12 @@ export function openRoomThreadThen(dispatch: (action: Action) => void, state: Pi
   dispatch(openFeedThread(groupId, threadId));
 }
 
-/** A room thread opened from the Inbox opens with its room's feed, beside it (or in its place when the two don't fit),
- * and the Inbox stays. False where the usual way applies: a bot's thread (it opens in the chat), a phone, a room that
- * doesn't show as its feed, or a thread no room here holds. */
 export function openThreadBeside(dispatch: (action: Action) => void, threadId: string,
   state: Pick<AppState, "config" | "activeView" | "selectedId"> & { groups: readonly (ThreadOwner & FeedRoom)[] }): boolean {
   const group = state.groups.find((owner) => (owner.tasks ?? []).some((task) => task.threadId === threadId));
   if (!group || !roomFeedShows(state.config, group)) return false;
   if (state.activeView !== "chat" || state.selectedId !== group.id) dispatch({ type: "select", id: group.id });
-  dispatch({ type: "openForkPanel", kind: "group", ownerId: group.id, threadId });
+  dispatch(openFeedThread(group.id, threadId));
   return true;
 }
 
