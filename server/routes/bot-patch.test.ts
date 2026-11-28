@@ -90,11 +90,12 @@ function fixture(extra: Partial<BotPatchRouteDeps> = {}) {
 it("persists one native interface layout for only the chosen bot", async () => {
   const { store, bot, patch } = fixture();
   const other = store.createBot({ name: "Pepper" });
-  for (const layout of ["dashboard", "cheat-sheet", "custom"]) {
+  for (const layout of ["dashboard", "cheat-sheet", "custom", "plugin:notion"]) {
     expect(await patch(bot.id, { uiInterfaceLayout: layout })).toMatchObject({
       status: 200, body: { bot: { uiInterfaceLayout: layout } },
     });
     expect((await patch(bot.id, { uiInterfaceLayout: "unknown" })).status).toBe(400);
+    expect((await patch(bot.id, { uiInterfaceLayout: "plugin:../bad" })).status).toBe(400);
     const reloaded = new Store(() => sonnet);
     expect(reloaded.bot(bot.id)?.uiInterfaceLayout).toBe(layout);
     expect(reloaded.bot(other.id)?.uiInterfaceLayout).toBeUndefined();

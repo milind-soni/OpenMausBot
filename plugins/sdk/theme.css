@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-app: var(--color-background-primary);
+  --color-card: var(--color-background-primary);
+  --color-inset: var(--color-background-secondary);
+  --color-raised: var(--color-background-tertiary);
+  --color-ink: var(--color-text-primary);
+  --color-ink-secondary: var(--color-text-secondary);
+  --color-ink-tertiary: var(--color-text-tertiary);
+  --color-hairline: var(--color-border-secondary);
+  --color-accent: var(--color-ring-info);
+  --color-accent-text: var(--color-text-info);
+  --color-focus: var(--color-ring-primary);
+  --color-danger: var(--color-text-danger);
+  --color-success: var(--color-text-success);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: transparent;
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}

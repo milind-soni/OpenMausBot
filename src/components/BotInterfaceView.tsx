@@ -4,6 +4,7 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { Bot } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { parsePluginLayout } from "../../shared/wire";
 import { ChatHeadPill } from "./ChatHeadPill";
 import { useCaptionChrome } from "./DesktopCapabilities";
 import { ELEVATED_FLOAT } from "./elevated";
@@ -11,8 +12,13 @@ import { Segmented } from "./SettingsPrimitives";
 import DashboardPage from "./dashboard/DashboardPage";
 import { CheatSheetPage } from "./ui-interface/CheatSheetPage";
 import { CustomPage } from "./ui-interface/CustomPage";
+import { PluginPage } from "./ui-interface/PluginPage";
 
 function renderInterfaceLayout(layout: Bot["uiInterfaceLayout"], botId: string) {
+  const pluginId = parsePluginLayout(layout);
+  if (pluginId) {
+    return <PluginPage botId={botId} pluginId={pluginId} />;
+  }
   switch (layout) {
     case "dashboard":
       return <DashboardPage key={botId} />;

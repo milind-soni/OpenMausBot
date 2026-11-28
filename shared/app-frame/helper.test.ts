@@ -372,3 +372,68 @@ describe("the height a bot page reports", () => {
     expect(await settled(page)).toEqual([520]);
   });
 });
+
+describe("connector RPC on window.mausbot", () => {
+  it("routes declared connector accounts/call through the bridge and preserves structured error data", async () => {
+    const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const { frame } = boot(true, {
+      can: { pluginConnectors: ["notion"] },
+      rpc: async (method, params) => {
+        calls.push({ method, params });
+        if (method === "mausbot/connector/accounts") {
+          return { app: "notion", connected: true, accountId: "acc-1", accounts: [{ id: "acc-1", label: "Home", status: "ACTIVE" }] };
+        }
+        if (params.tool === "NOTION_TOO_LARGE") {
+          throw { code: -32000, message: "Too large", data: { code: "response_too_large" } };
+        }
+        return { app: "notion", accountId: "acc-1", data: { results: [] } };
+      },
+    });
+    const mausbot = (frame as {
+      mausbot: {
+        connector: {
+          accounts(app: string): Promise<unknown>;
+          call(params: { app: string; tool: string; arguments?: Record<string, unknown>; accountId?: string }): Promise<unknown>;
+        };
+      };
+    }).mausbot;
+
+    expect(await mausbot.connector.accounts("notion")).toEqual({
+      app: "notion",
+      connected: true,
+      accountId: "acc-1",
+      accounts: [{ id: "acc-1", label: "Home", status: "ACTIVE" }],
+    });
+
+    expect(await mausbot.connector.call({
+      app: "notion",
+      tool: "NOTION_SEARCH_NOTION_PAGE",
+      arguments: { page_size: 5 },
+      accountId: "acc-1",
+    })).toEqual({
+      app: "notion",
+      accountId: "acc-1",
+      data: { results: [] },
+    });
+
+    await expect(mausbot.connector.call({ app: "gmail", tool: "GMAIL_FETCH_EMAILS" })).rejects.toThrow(
+      'This plugin did not declare "connector:gmail" in uses.',
+    );
+    await expect(mausbot.connector.call({ app: "notion", tool: "NOTION_TOO_LARGE" })).rejects.toMatchObject({
+      message: "Too large",
+      data: { code: "response_too_large" },
+    });
+
+    expect(calls).toEqual([
+      { method: "mausbot/connector/accounts", params: { app: "notion" } },
+      {
+        method: "mausbot/connector/call",
+        params: { app: "notion", tool: "NOTION_SEARCH_NOTION_PAGE", arguments: { page_size: 5 }, accountId: "acc-1" },
+      },
+      {
+        method: "mausbot/connector/call",
+        params: { app: "notion", tool: "NOTION_TOO_LARGE" },
+      },
+    ]);
+  });
+});

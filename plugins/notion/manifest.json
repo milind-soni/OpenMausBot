@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "id": "notion",
+  "version": "0.1.0",
+  "name": "Notion",
+  "description": "Display and browse a Notion page.",
+  "entry": "dist/index.html",
+  "requires": {
+    "apps": ["notion"]
+  },
+  "uses": [
+    "state",
+    "connector:notion"
+  ],
+  "network": {
+    "resourceDomains": [
+      "https://*.amazonaws.com",
+      "https://*.notion.so",
+      "https://*.notion-static.com",
+      "https://images.unsplash.com"
+    ]
+  }
+}

@@ -255,11 +255,29 @@ export const CONNECTOR_SLUG_PATTERN = /^(?!__proto__$)[a-z0-9_][a-z0-9_-]{0,80}$
 /** Composio tool names are upper-snake, e.g. `GMAIL_SEND_EMAIL`, or `_1PASSWORD_GET_ITEM` for a `_`-led toolkit. */
 export const CONNECTOR_TOOL_NAME_PATTERN = /^(?:[A-Z][A-Z0-9_]{0,127}|_[A-Z0-9][A-Z0-9_]{0,126})$/;
 
-export const UI_INTERFACE_LAYOUTS = ["dashboard", "cheat-sheet", "custom"] as const;
-export type UiInterfaceLayout = (typeof UI_INTERFACE_LAYOUTS)[number];
+export const BUILTIN_UI_INTERFACE_LAYOUTS = ["dashboard", "cheat-sheet", "custom"] as const;
+export const UI_INTERFACE_LAYOUTS = BUILTIN_UI_INTERFACE_LAYOUTS;
+export type BuiltinUiInterfaceLayout = (typeof BUILTIN_UI_INTERFACE_LAYOUTS)[number];
+export const UI_INTERFACE_PLUGIN_PREFIX = "plugin:";
+export const UI_PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
+export type UiInterfacePluginLayout = `plugin:${string}`;
+export type UiInterfaceLayout = BuiltinUiInterfaceLayout | UiInterfacePluginLayout;
+
+export function pluginLayoutId(pluginId: string): UiInterfacePluginLayout {
+  return `${UI_INTERFACE_PLUGIN_PREFIX}${pluginId}`;
+}
+
+export function parsePluginLayout(value: unknown): string | null {
+  if (typeof value !== "string" || !value.startsWith(UI_INTERFACE_PLUGIN_PREFIX)) return null;
+  const id = value.slice(UI_INTERFACE_PLUGIN_PREFIX.length);
+  return UI_PLUGIN_ID_PATTERN.test(id) ? id : null;
+}
 
 export function isUiInterfaceLayout(value: unknown): value is UiInterfaceLayout {
-  return typeof value === "string" && UI_INTERFACE_LAYOUTS.includes(value as UiInterfaceLayout);
+  return typeof value === "string" && (
+    (BUILTIN_UI_INTERFACE_LAYOUTS as readonly string[]).includes(value) ||
+    parsePluginLayout(value) !== null
+  );
 }
 
 /** Fails closed: only an absent switch or a strict true allows the helper model; a hand-edited "false" or 0 reads as never. */

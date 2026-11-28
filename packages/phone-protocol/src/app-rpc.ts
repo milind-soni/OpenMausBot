@@ -34,6 +34,13 @@ export function pageMethodUse(method: PageRpcMethod): PageUse {
   return method === "mausbot/data/query" ? "data" : method.startsWith("mausbot/connectors/") ? "connectors" : "state";
 }
 
+/** Additional RPC methods a UI plugin may ask its host for, gated by the plugin manifest's `uses`. */
+export const PLUGIN_RPC_METHODS = ["mausbot/connector/accounts", "mausbot/connector/call"] as const;
+export type PluginRpcMethod = (typeof PLUGIN_RPC_METHODS)[number];
+
+export const UI_PLUGIN_RPC_METHODS = [...PAGE_RPC_METHODS, ...PLUGIN_RPC_METHODS] as const;
+export type UiPluginRpcMethod = (typeof UI_PLUGIN_RPC_METHODS)[number];
+
 export const RPC_METHOD_NOT_FOUND = -32601;
 export const RPC_INVALID_PARAMS = -32602;
 export const RPC_HOST_REFUSED = -32000;

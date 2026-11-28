@@ -2,8 +2,8 @@ import { useLayoutEffect, useRef, type MutableRefObject } from "react";
 import { appVersion, openExternalLink } from "@/lib/app-links";
 import { useStore } from "@/state/store";
 import type { AppBlockedReason, AppDocument } from "../../../shared/app";
-import { PAGE_RPC_METHODS, RPC_HOST_REFUSED, type JsonRpcError } from "../../../shared/app-frame/bridge";
-import { callAppRpc, newAppSendId, postAppContext, sendAppMessage } from "./app-api";
+import { PAGE_RPC_METHODS, RPC_HOST_REFUSED, type AppRpcMethod, type JsonRpcError, type PageRpcMethod, type PluginRpcMethod } from "../../../shared/app-frame/bridge";
+import { callAppRpc, newAppSendId, postAppContext, sendAppMessage, type AppRpcOutcome } from "./app-api";
 import { mountAppFrame, type AppSelection } from "./app-frame-host";
 import { appHostContext, appMaxHeight, appThemeContext } from "./app-host-context";
 
@@ -41,6 +41,8 @@ export interface AppFrameProps {
   onDraft?(text: string): void;
   /** Why the page's data and state calls can't be answered here (a saved app whose chat is gone): they fail with it. */
   pageRefusal?: string;
+  /** Optional custom RPC transport (used by UI plugins). */
+  callRpc?(method: AppRpcMethod | PageRpcMethod | PluginRpcMethod, params: Record<string, unknown>): Promise<AppRpcOutcome>;
 }
 
 const refusal = (message: string): JsonRpcError => ({ code: RPC_HOST_REFUSED, message });
@@ -74,7 +76,9 @@ export function AppFrame(props: AppFrameProps) {
         async callRpc(method, params) {
           const refused = latest.current.pageRefusal;
           if (refused && (PAGE_RPC_METHODS as readonly string[]).includes(method)) throw refusal(refused);
-          const outcome = await callAppRpc({ botId, threadId, messageId, method, params });
+          const outcome = latest.current.callRpc
+            ? await latest.current.callRpc(method, params)
+            : await callAppRpc({ botId, threadId, messageId, method, params });
           if (outcome.ok) return outcome.result;
           if (outcome.signIn) {
             latest.current.onProblem({ kind: "sign-in", server: outcome.signIn.server });

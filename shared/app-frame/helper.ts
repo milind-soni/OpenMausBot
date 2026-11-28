@@ -132,7 +132,12 @@ const helperSource = (room: boolean) => `(function () {
       var waiting = typeof message.id === "string" ? pending[message.id] : undefined;
       if (!waiting) return;
       delete pending[message.id];
-      if (message.error) waiting.reject(new Error(String(message.error.message || "The host refused this.")));
+      if (message.error) {
+        var err = new Error(String(message.error.message || "The host refused this."));
+        err.code = message.error.code;
+        if (message.error.data !== undefined) err.data = message.error.data;
+        waiting.reject(err);
+      }
       else waiting.resolve(message.result);
       return;
     }
@@ -343,6 +348,18 @@ const helperSource = (room: boolean) => `(function () {
     },
     list: function () {
       return call("mausbot/connectors/list", {}).then(function (answer) { return answer && Array.isArray(answer.connectors) ? answer.connectors : []; });
+    }
+  };
+  api.connector = {
+    accounts: function (app) {
+      return call("mausbot/connector/accounts", { app: String(app) });
+    },
+    call: function (params) {
+      var body = params && typeof params === "object" ? params : {};
+      var payload = { app: String(body.app || ""), tool: String(body.tool || "") };
+      if (body.arguments !== undefined) payload.arguments = body.arguments;
+      if (body.accountId !== undefined) payload.accountId = String(body.accountId);
+      return call("mausbot/connector/call", payload);
     }
   };
   Object.defineProperty(window, "mausbot", { value: api, enumerable: true });

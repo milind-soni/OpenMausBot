@@ -2,7 +2,8 @@
 // (`<?xml …?>`, `<![CDATA[…]>`) and the app's own doctype are stripped first; the rest follows the meta,
 // which already sits in the head the parser opened for it.
 import type { AppCan, AppConnectorUse, AppDocument, AppToolDefinition, AppToolResult, AppUse } from "../app.ts";
-import { BOT_HTML_CSP, BOT_HTML_NETWORK, folderPageCsp, folderPageNetwork, mcpAppCsp } from "./csp.ts";
+import { pluginConnectorSlugs, type UiPluginManifest, type UiPluginUse } from "../ui-plugins.ts";
+import { BOT_HTML_CSP, BOT_HTML_NETWORK, folderPageCsp, folderPageNetwork, mcpAppCsp, mcpAppNetwork } from "./csp.ts";
 import { APP_HELPER_SOURCE, APP_ROOM_HELPER_SOURCE, APP_THEME_STYLE, PUBLISHED_PAGE_NO_BOT } from "./helper.ts";
 import { jsxPageHtml } from "./jsx-page.ts";
 import { APP_POINT_SOURCE } from "./point.ts";
@@ -112,5 +113,32 @@ export function mcpAppDocument(input: {
     can: { ...(input.room ? ROOM_CAN : input.can) },
     ...(input.blocked && !input.room ? { blocked: input.blocked } : {}),
     ...(input.room ? { room: true as const } : {}),
+  };
+}
+
+export function pluginHtmlDocument(input: {
+  pluginId: string;
+  html: string;
+  uses: readonly UiPluginUse[];
+  network?: UiPluginManifest["network"];
+}): AppDocument {
+  const { csp, network } = mcpAppNetwork(input.network ?? {}, false);
+  const connectors = pluginConnectorSlugs(input.uses);
+  return {
+    v: 1,
+    messageId: `plugin:${input.pluginId}`,
+    rev: 1,
+    srcdoc: buildSrcdoc({ html: input.html, csp, botHelper: true }),
+    csp,
+    network: { connect: [...network.connect], resources: [...network.resources] },
+    can: {
+      serverTools: false,
+      serverResources: false,
+      message: false,
+      openLinks: true,
+      modelContext: false,
+      ...(input.uses.includes("state") ? { state: true } : {}),
+      ...(connectors.length > 0 ? { pluginConnectors: connectors } : {}),
+    },
   };
 }

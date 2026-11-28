@@ -1,62 +1,156 @@
-import type { ReactNode } from "react";
-import { BookOpenText, Check, Grid2x2Plus, LayoutDashboard } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { BookOpenText, Check, Download, Grid2x2Plus, LayoutDashboard, Loader2, Puzzle } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+import { ApiError, api } from "@/state/api";
 import type { Bot } from "@/state/store";
 import { useStoreDispatch } from "@/state/store-select";
-import type { UiInterfaceLayout } from "../../../shared/wire";
+import {
+  type UiPluginCatalogItem,
+  type UiPluginInstallResponse,
+  type UiPluginsCatalogResponse,
+} from "../../../shared/ui-plugins";
+import { parsePluginLayout, pluginLayoutId, type UiInterfaceLayout } from "../../../shared/wire";
 
 export function UiInterfaceSetting({ bot }: { bot: Bot }) {
   const dispatch = useStoreDispatch();
   const ownerOrAdmin = useOwnerOrAdmin();
   const canEdit = ownerOrAdmin || bot.yourAccess === "edit";
-  const selectLayout = (layout: UiInterfaceLayout) => dispatch({
-    type: "updateBot",
-    botId: bot.id,
-    patch: { uiInterfaceLayout: bot.uiInterfaceLayout === layout ? null : layout },
-  });
+
+  const [plugins, setPlugins] = useState<UiPluginCatalogItem[]>([]);
+  const [installingId, setInstallingId] = useState<string | null>(null);
+  const [installError, setInstallError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void api<UiPluginsCatalogResponse>("/api/ui-plugins", { signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted && Array.isArray(res.plugins)) {
+          setPlugins(res.plugins);
+        }
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
+
+  const selectLayout = (layout: UiInterfaceLayout) => {
+    setInstallError(null);
+    dispatch({
+      type: "updateBot",
+      botId: bot.id,
+      patch: { uiInterfaceLayout: bot.uiInterfaceLayout === layout ? null : layout },
+    });
+  };
+
+  const selectPlugin = async (plugin: UiPluginCatalogItem) => {
+    if (!canEdit || installingId) return;
+    setInstallError(null);
+    const layout = pluginLayoutId(plugin.id);
+    if (plugin.installed) {
+      selectLayout(layout);
+      return;
+    }
+
+    setInstallingId(plugin.id);
+    try {
+      const res = await api<UiPluginInstallResponse>(
+        `/api/ui-plugins/${encodeURIComponent(plugin.id)}/install`,
+        { method: "POST" },
+      );
+      setPlugins((current) =>
+        current.map((entry) => (entry.id === plugin.id ? res.plugin : entry)),
+      );
+      dispatch({
+        type: "updateBot",
+        botId: bot.id,
+        patch: { uiInterfaceLayout: layout },
+      });
+    } catch (error) {
+      const message = error instanceof ApiError && typeof error.body?.error === "string"
+        ? error.body.error
+        : error instanceof Error && error.message
+          ? error.message
+          : "Couldn’t install that plugin.";
+      setInstallError(message);
+    } finally {
+      setInstallingId(null);
+    }
+  };
+
+  const activePluginId = parsePluginLayout(bot.uiInterfaceLayout);
+
   return (
-    <div className="grid grid-cols-2 gap-3 px-3.5 py-4 max-sm:grid-cols-1" role="group" aria-label={t("botPanel.uiInterface.templates")}>
-      <TemplateTile
-        title={t("botPanel.uiInterface.dashboard")}
-        selected={bot.uiInterfaceLayout === "dashboard"}
-        disabled={!canEdit}
-        onClick={() => selectLayout("dashboard")}
-      >
-        <div className="flex h-full flex-col items-center justify-center gap-2 bg-inset text-ink-secondary">
-          <LayoutDashboard size={36} strokeWidth={1.4} aria-hidden="true" />
-        </div>
-      </TemplateTile>
-      <TemplateTile
-        title={t("botPanel.uiInterface.cheatSheet")}
-        selected={bot.uiInterfaceLayout === "cheat-sheet"}
-        disabled={!canEdit}
-        onClick={() => selectLayout("cheat-sheet")}
-      >
-        <div className="flex h-full flex-col items-center justify-center gap-2 bg-inset text-ink-tertiary">
-          <BookOpenText size={36} strokeWidth={1.4} aria-hidden="true" />
-        </div>
-      </TemplateTile>
-      <TemplateTile
-        title={t("botPanel.uiInterface.custom")}
-        selected={bot.uiInterfaceLayout === "custom"}
-        disabled={!canEdit}
-        onClick={() => selectLayout("custom")}
-      >
-        <div className="flex h-full items-center justify-center bg-inset text-ink-secondary">
-          <Grid2x2Plus size={36} strokeWidth={1.4} aria-hidden="true" />
-        </div>
-      </TemplateTile>
+    <div className="flex flex-col gap-2 px-3.5 py-4">
+      <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1" role="group" aria-label={t("botPanel.uiInterface.templates")}>
+        <TemplateTile
+          title={t("botPanel.uiInterface.dashboard")}
+          selected={bot.uiInterfaceLayout === "dashboard"}
+          disabled={!canEdit || installingId !== null}
+          onClick={() => selectLayout("dashboard")}
+        >
+          <div className="flex h-full flex-col items-center justify-center gap-2 bg-inset text-ink-secondary">
+            <LayoutDashboard size={36} strokeWidth={1.4} aria-hidden="true" />
+          </div>
+        </TemplateTile>
+        <TemplateTile
+          title={t("botPanel.uiInterface.cheatSheet")}
+          selected={bot.uiInterfaceLayout === "cheat-sheet"}
+          disabled={!canEdit || installingId !== null}
+          onClick={() => selectLayout("cheat-sheet")}
+        >
+          <div className="flex h-full flex-col items-center justify-center gap-2 bg-inset text-ink-tertiary">
+            <BookOpenText size={36} strokeWidth={1.4} aria-hidden="true" />
+          </div>
+        </TemplateTile>
+        <TemplateTile
+          title={t("botPanel.uiInterface.custom")}
+          selected={bot.uiInterfaceLayout === "custom"}
+          disabled={!canEdit || installingId !== null}
+          onClick={() => selectLayout("custom")}
+        >
+          <div className="flex h-full items-center justify-center bg-inset text-ink-secondary">
+            <Grid2x2Plus size={36} strokeWidth={1.4} aria-hidden="true" />
+          </div>
+        </TemplateTile>
+        {plugins.map((plugin) => {
+          const isSelected = activePluginId === plugin.id;
+          const isInstalling = installingId === plugin.id;
+          return (
+            <TemplateTile
+              key={plugin.id}
+              title={plugin.name}
+              selected={isSelected}
+              disabled={!canEdit || installingId !== null}
+              badge={!plugin.installed ? (isInstalling ? "installing" : "install") : undefined}
+              onClick={() => void selectPlugin(plugin)}
+            >
+              <div className="flex h-full items-center justify-center bg-inset text-ink-secondary">
+                {isInstalling ? (
+                  <Loader2 size={32} strokeWidth={1.5} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
+                ) : (
+                  <Puzzle size={36} strokeWidth={1.4} aria-hidden="true" />
+                )}
+              </div>
+            </TemplateTile>
+          );
+        })}
+      </div>
+      {installError && (
+        <p role="alert" className="text-[12px] leading-[16px] text-danger">
+          {installError}
+        </p>
+      )}
     </div>
   );
 }
 
-function TemplateTile({ title, selected, disabled, onClick, children }: {
+function TemplateTile({ title, selected, disabled, badge, onClick, children }: {
   title: string;
   selected: boolean;
   disabled: boolean;
+  badge?: "install" | "installing";
   onClick: () => void;
   children: ReactNode;
 }) {
@@ -73,6 +167,18 @@ function TemplateTile({ title, selected, disabled, onClick, children }: {
     >
       <div className="relative aspect-[16/10] overflow-hidden bg-inset">
         {children}
+        {badge && !selected && (
+          <span
+            aria-label={badge === "installing" ? `Installing ${title}` : `Install ${title}`}
+            className="absolute end-2 top-2 flex size-6 items-center justify-center rounded-full border border-hairline bg-card text-ink-secondary"
+          >
+            {badge === "installing" ? (
+              <Loader2 size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
+            ) : (
+              <Download size={13} aria-hidden="true" />
+            )}
+          </span>
+        )}
         <span className={cn(
           "absolute end-2 top-2 flex size-6 items-center justify-center rounded-full bg-accent text-accent-ink transition-[opacity,transform] duration-150 motion-reduce:transition-none",
           selected ? "scale-100 opacity-100" : "scale-95 opacity-0",
@@ -80,7 +186,7 @@ function TemplateTile({ title, selected, disabled, onClick, children }: {
           <Check size={14} aria-hidden="true" />
         </span>
       </div>
-      <span className="block px-3 py-2.5 text-[13px] font-medium text-ink">{title}</span>
+      <span className="block truncate px-3 py-2.5 text-[13px] font-medium text-ink">{title}</span>
     </button>
   );
 }

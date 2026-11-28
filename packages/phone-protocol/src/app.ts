@@ -176,6 +176,8 @@ export interface AppCan {
   state?: boolean;
   /** The connector tools the page declared, outside a room; whether each can run is decided when it is called. */
   connectors?: AppConnectorUse[];
+  /** UI plugin connector slugs declared in manifest `uses` (e.g. `["notion"]`). */
+  pluginConnectors?: string[];
 }
 
 export interface AppToolDefinition {

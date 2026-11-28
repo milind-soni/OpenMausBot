@@ -6,16 +6,19 @@ import {
   APP_RPC_METHODS,
   PAGE_RPC_METHODS,
   pageMethodUse,
+  PLUGIN_RPC_METHODS,
   RPC_HOST_REFUSED,
   RPC_INVALID_PARAMS,
   RPC_METHOD_NOT_FOUND,
   type AppRpcMethod,
   type PageRpcMethod,
   type PageUse,
+  type PluginRpcMethod,
   type JsonRpcError,
   type JsonRpcId,
   type JsonRpcMessage,
 } from "../../packages/phone-protocol/src/app-rpc.ts";
+import { CONNECTOR_SLUG_PATTERN, CONNECTOR_TOOL_NAME_PATTERN } from "../../packages/phone-protocol/src/wire.ts";
 
 export * from "../../packages/phone-protocol/src/app-rpc.ts";
 
@@ -64,7 +67,7 @@ export interface AppContextUpdate {
 export interface AppBridgeAdapter {
   post(message: JsonRpcMessage): void;
   /** Resolves with the JSON-RPC `result`; rejects with { code, message }. */
-  callRpc(method: AppRpcMethod | PageRpcMethod, params: Record<string, unknown>): Promise<unknown>;
+  callRpc(method: AppRpcMethod | PageRpcMethod | PluginRpcMethod, params: Record<string, unknown>): Promise<unknown>;
   sendMessage(text: string): Promise<void>;
   openLink(url: string): Promise<void> | void;
   setContext(update: AppContextUpdate): Promise<void> | void;
@@ -167,7 +170,11 @@ function rateLimiter(rules: ReadonlyArray<readonly [number, number]>, now: () =>
 
 function rpcErrorFrom(error: unknown): JsonRpcError {
   if (isRecord(error) && typeof error.code === "number" && Number.isInteger(error.code)) {
-    return { code: error.code, message: typeof error.message === "string" && error.message ? error.message : "The host refused this." };
+    return {
+      code: error.code,
+      message: typeof error.message === "string" && error.message ? error.message : "The host refused this.",
+      ...(error.data !== undefined ? { data: error.data } : {}),
+    };
   }
   return { code: RPC_HOST_REFUSED, message: error instanceof Error && error.message ? error.message : "The host could not do that." };
 }
@@ -294,7 +301,8 @@ export function createAppBridge(options: AppBridgeOptions): AppBridge {
     try { adapter.post(message); } catch { /* a frame that went away mid-send */ }
   };
   const respond = (id: JsonRpcId, result: unknown) => post({ jsonrpc: "2.0", id, result });
-  const fail = (id: JsonRpcId, code: number, message: string) => post({ jsonrpc: "2.0", id, error: { code, message } });
+  const fail = (id: JsonRpcId, code: number, message: string, data?: unknown) =>
+    post({ jsonrpc: "2.0", id, error: { code, message, ...(data !== undefined ? { data } : {}) } });
 
   const maxHeight = () => {
     const fromLimits = options.limits?.maxHeight;
@@ -373,7 +381,37 @@ export function createAppBridge(options: AppBridgeOptions): AppBridge {
       respond(id, (await adapter.callRpc(method, pageParamsSent(method, params, target, () => adapter.engaged()))) ?? {});
     } catch (error) {
       const failure = rpcErrorFrom(error);
-      fail(id, failure.code, failure.message);
+      fail(id, failure.code, failure.message, failure.data);
+    }
+  };
+
+  const onPluginRpc = async (id: JsonRpcId, method: PluginRpcMethod, params: Record<string, unknown>) => {
+    if (mcp) return fail(id, RPC_METHOD_NOT_FOUND, "Method not found");
+    if (doc.room) return fail(id, RPC_HOST_REFUSED, ROOM_VIEW_ONLY);
+    const app = params.app;
+    if (typeof app !== "string" || !CONNECTOR_SLUG_PATTERN.test(app)) {
+      return fail(id, RPC_INVALID_PARAMS, "A valid connector app slug is required.");
+    }
+    if (!Array.isArray(doc.can.pluginConnectors) || !doc.can.pluginConnectors.includes(app)) {
+      return fail(id, RPC_HOST_REFUSED, `This plugin did not declare "connector:${app}" in uses.`);
+    }
+    if (method === "mausbot/connector/call") {
+      if (typeof params.tool !== "string" || !CONNECTOR_TOOL_NAME_PATTERN.test(params.tool)) {
+        return fail(id, RPC_INVALID_PARAMS, "A valid connector tool name is required.");
+      }
+      if (params.arguments !== undefined && !isRecord(params.arguments)) {
+        return fail(id, RPC_INVALID_PARAMS, "Connector arguments must be an object.");
+      }
+      if (params.accountId !== undefined && (typeof params.accountId !== "string" || !params.accountId.trim() || params.accountId.length > 128)) {
+        return fail(id, RPC_INVALID_PARAMS, "Invalid accountId.");
+      }
+    }
+    if (!rates.rpc.take()) return fail(id, RPC_HOST_REFUSED, "Too many calls from this plugin. Wait a moment.");
+    try {
+      respond(id, (await adapter.callRpc(method, params)) ?? {});
+    } catch (error) {
+      const failure = rpcErrorFrom(error);
+      fail(id, failure.code, failure.message, failure.data);
     }
   };
 
@@ -440,6 +478,7 @@ export function createAppBridge(options: AppBridgeOptions): AppBridge {
       default:
         if ((APP_RPC_METHODS as readonly string[]).includes(method)) return onRpc(id, method as AppRpcMethod, params ?? {});
         if ((PAGE_RPC_METHODS as readonly string[]).includes(method)) return onPageRpc(id, method as PageRpcMethod, params ?? {});
+        if ((PLUGIN_RPC_METHODS as readonly string[]).includes(method)) return onPluginRpc(id, method as PluginRpcMethod, params ?? {});
         return fail(id, RPC_METHOD_NOT_FOUND, "Method not found");
     }
   };

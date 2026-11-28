@@ -2,7 +2,7 @@ import { t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/store";
 import type { AppBlockedReason, AppDocument } from "../../../shared/app";
 import type { PublishedPageCard } from "../../../shared/published-page";
-import { RPC_HOST_REFUSED, type AppContextUpdate, type AppRpcMethod, type JsonRpcError, type PageRpcMethod } from "../../../shared/app-frame/bridge";
+import { RPC_HOST_REFUSED, type AppContextUpdate, type AppRpcMethod, type JsonRpcError, type PageRpcMethod, type PluginRpcMethod } from "../../../shared/app-frame/bridge";
 import { randomUuid } from "@/lib/random-uuid";
 
 export function appDocumentPath(threadId: string, messageId: string): string {
@@ -70,7 +70,14 @@ function rpcRefusal(error: unknown): AppRpcRefusal {
   const body = isRecord(error.body) ? error.body : {};
   const given = isRecord(body.error) ? body.error : null;
   const code = given && typeof given.code === "number" && Number.isInteger(given.code) ? given.code : RPC_HOST_REFUSED;
-  const refusal: AppRpcRefusal = { status: error.status, error: { code, message: error.message || "The app's server refused this." } };
+  const refusal: AppRpcRefusal = {
+    status: error.status,
+    error: {
+      code,
+      message: error.message || "The app's server refused this.",
+      ...(given && given.data !== undefined ? { data: given.data } : {}),
+    },
+  };
   if (isRecord(body.signIn) && typeof body.signIn.server === "string") refusal.signIn = { server: body.signIn.server };
   if (isRecord(body.blocked) && typeof body.blocked.reason === "string") {
     refusal.blocked = { reason: body.blocked.reason as AppBlockedReason, ...(typeof body.blocked.text === "string" ? { text: body.blocked.text } : {}) };
@@ -84,7 +91,7 @@ export async function callAppRpc(args: {
   botId: string;
   threadId: string;
   messageId: string;
-  method: AppRpcMethod | PageRpcMethod;
+  method: AppRpcMethod | PageRpcMethod | PluginRpcMethod;
   params: Record<string, unknown>;
 }): Promise<AppRpcOutcome> {
   try {
