@@ -56,7 +56,11 @@
 - 当前已提交 12 个 PR；其中 #6270 仅改善诊断，暂计 11/50。M2 已完成。M3 候选 #6253、#7793、#7456 仍待 implementation。
 - M2 替补 **#6519**（英文）：issue 仍开放、无人分配、无认领评论与活跃同题 PR。#6111 引入蓝色强调，#6425 已恢复灰色为默认，当前 main 无启用开关。范围是 Settings → Appearance 的 Advanced 布局区、本地偏好、侧栏当前会话的视觉样式。验收覆盖默认灰色、切换与刷新持久化、当前会话强调以及键盘焦点；跑 sidebar/settings 定向 Vitest、typecheck、lint、i18n、前后双主题浏览器截图及 GitHub 检查。
 
-- ✅ #5181 → PR #7892：定时运行的显式 Local VM 在引擎启动前认领并等待 Cua 就绪；覆盖 shared/per-bot/pool、停止 VM 唤醒、工作目录写入、缺失挂载和启动失败；200 项 VM 测试、5 项定时回归、2 项就绪检查、typecheck/lint/build/source guards 通过，MERGEABLE，英文 issue 回复已发。证据 `../evidence/5181-final-regression.log`、`../evidence/5181-source-guards.log`。
+- ✅ #5181 → PR #7892：定时运行的显式 Local VM 在引擎启动前认领并等待 Cua 就绪；覆盖 shared/per-bot/pool、停止 VM 唤醒、工作目录写入、缺失挂载和启动失败；201 项 VM 测试、5 项定时回归、2 项就绪检查、typecheck/lint/build/source guards 通过，MERGEABLE，英文 issue 回复已发。证据 `../evidence/5181-isolated-full.log`、`../evidence/5181-source-guards.log`。
+- ✅ #6519 → PR #7887：侧栏当前会话强调恢复为 Advanced 设置中的可选蓝色样式，默认保持灰色；持久化偏好、类型、lint、i18n、sidebar/inbox/settings 测试通过，MERGEABLE，英文 issue 回复已发。证据 `../evidence/6519-verified-head.log`。
+- 当前已提交 12 个 PR；其中 #6270 仅改善诊断，暂计 11/50。M2 已完成。M3 候选 #6253、#7793、#7456、#5412、#5615、#5999、#2479、#4657、#7855、#7854、#7806、#7372、#7803、#7889、#7643、#7186、#7315、#7153、#7623 仍待 implementation；其中 #7662/#7190/#7543 已有 open/merged PR，不重复认领。"oldString">
+- ✅ #5181 → PR #7892：定时运行的显式 Local VM 在引擎启动前认领并等待 Cua 就绪；覆盖 shared/per-bot/pool、停止 VM 唤醒、工作目录写入、缺失挂载和启动失败；200 项 VM 测试、5 项定时回归、2 项就绪检查、typecheck/lint/build/source guards 通过，MERGEABLE，英文 issue 回复已发。证据 `../evidence/5181-final-regression.log`、`../evidence/5181-source-guards.log`。"path">
+/mnt/ssassd/omb-campaign/opencode-50-20261128/repo/PLAN.md
 
 ## M3 — 第 6–10 项（已有交付；随 M2 替补一并复核）
 
