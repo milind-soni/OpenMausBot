@@ -30,8 +30,11 @@ vi.mock("@/lib/use-slash-skills", () => ({
     active ? [{ name: "standup", description: "Writes the weekly standup note." }, { name: "fork-release", description: "Prepares a release." }] : [],
 }));
 vi.mock("./CallView", () => ({ CallButton: () => null }));
+const sideApi = vi.hoisted(() => vi.fn());
+vi.mock("@/state/api", async (importOriginal) => ({ ...await importOriginal<typeof import("@/state/api")>(), api: sideApi }));
 
 import { Composer } from "./Composer";
+import { currentSideQuestion, resetSideQuestion } from "@/state/side-question";
 
 const bot: Bot = {
   id: "slash-bot", threadId: "slash-thread", name: "Atlas", title: "", description: "",
@@ -46,6 +49,7 @@ describe("the / menu in the composer", () => {
   let container: HTMLDivElement;
 
   beforeEach(() => {
+    sideApi.mockResolvedValue({});
     dispatch.mockClear();
     announceArchiveNotice.mockClear();
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
@@ -59,6 +63,8 @@ describe("the / menu in the composer", () => {
   });
 
   afterEach(() => {
+    resetSideQuestion();
+    sideApi.mockReset();
     flushSync(() => root.unmount());
     container.remove();
     restoreComposerDraft(draftId, { text: "", attachments: [] });
@@ -82,7 +88,7 @@ describe("the / menu in the composer", () => {
 
   it("offers the built-in commands and skills at the start of a message", () => {
     fill("/");
-    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork", "/archive", "/delete", "/compact", "/context", "/fork-release", "/standup"]);
+    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork", "/btw", "/archive", "/delete", "/compact", "/context", "/fork-release", "/standup"]);
   });
 
   it("opens the current conversation's context reading without sending a message", () => {
@@ -138,7 +144,7 @@ describe("the / menu in the composer", () => {
   it("leaves the conversation commands out of a blank New thread", () => {
     flushSync(() => root.render(createElement(Composer, { bot: { ...bot, tasks: [] } })));
     fill("/");
-    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork", "/fork-release", "/standup"]);
+    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork", "/btw", "/fork-release", "/standup"]);
   });
 
   it("submits a complete /fork as a fork action instead of a message", () => {
@@ -188,6 +194,36 @@ describe("the / menu in the composer", () => {
     expect(input.value).toBe("/fork");
     flushSync(() => failure.querySelector("button")!.click());
     expect(dispatch.mock.calls.map(([action]) => action.type)).toEqual(["forkMessage", "forkMessage"]);
+  });
+
+  it("asks a /btw question beside the chat instead of sending it, even while the bot works", async () => {
+    flushSync(() => root.render(createElement(Composer, { bot: { ...bot, busy: true } })));
+    sideApi.mockResolvedValueOnce({ sideId: "side-1", text: "A **test** copy of the site." });
+    const input = fill("/btw what is staging?");
+    press(input, "Enter");
+    expect(input.value).toBe("");
+    expect(dispatch.mock.calls.map(([action]) => action.type)).not.toContain("send");
+    expect(sideApi).toHaveBeenCalledWith("/api/side-question", expect.objectContaining({ method: "POST" }));
+    expect(JSON.parse(sideApi.mock.calls[0]![1].body)).toEqual({ botId: bot.id, threadId: bot.threadId, text: "what is staging?" });
+    await vi.waitFor(() => expect(currentSideQuestion()?.status).toBe("idle"));
+    const drawer = container.querySelector<HTMLElement>("[data-side-question]")!;
+    expect(drawer.getAttribute("aria-label")).toBe("Side question");
+    expect(drawer.textContent).toContain("what is staging?");
+    expect(drawer.querySelector("strong")?.textContent).toBe("test");
+    flushSync(() => drawer.querySelector<HTMLButtonElement>('[aria-label="Close side question"]')!.click());
+    expect(container.querySelector("[data-side-question]")).toBeNull();
+    expect(sideApi).toHaveBeenLastCalledWith("/api/side-question/side-1", expect.objectContaining({ method: "DELETE" }));
+  });
+
+  it("opens an empty drawer on a bare /btw, also through /byb in the menu", () => {
+    const input = fill("/byb");
+    expect(labels()).toContain("/btw");
+    press(input, "Enter");
+    expect(input.value).toBe("");
+    expect(sideApi).not.toHaveBeenCalled();
+    const drawer = container.querySelector<HTMLElement>("[data-side-question]")!;
+    expect(drawer.textContent).toContain("Ask something without adding it to this chat.");
+    expect(document.activeElement).toBe(drawer.querySelector("textarea"));
   });
 
   it("completes /fo with Tab and forks on submission", () => {
