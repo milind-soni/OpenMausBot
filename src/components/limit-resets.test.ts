@@ -33,7 +33,7 @@ const { setLocale } = await import("@/lib/i18n");
 const limits = await import("@/lib/limit-resets");
 const { automationSentence, isDone, statusLine } = await import("@/lib/automations");
 const { LimitWarnings } = await import("./automations/LimitWarnings");
-const { UsageAlert, UsageBars, UsageRows } = await import("./EngineUsage");
+const { ChatHeaderUsage, UsageAlert, UsageBars, UsageRows } = await import("./EngineUsage");
 const { FailedTurnRow } = await import("./ChatView");
 const { CalendarGrid } = await import("./RoutineCalendarPage");
 
@@ -153,6 +153,22 @@ describe("the bars", () => {
   const windows = (fiveHour: number, weekly: number, extra: Partial<EngineLimit> = {}): EngineLimit => ({
     ...claude(Math.max(fiveHour, weekly)), window: fiveHour >= weekly ? "5-hour" : "weekly",
     windows: [{ window: "5-hour", usedPercent: fiveHour, resetsAt: RESET }, { window: "weekly", usedPercent: weekly, resetsAt: MONDAY }], ...extra,
+  });
+
+  it("shows known and unknown quotas in the header, with window details and a Spending shortcut", () => {
+    serve([windows(35, 82)]);
+    fixture.state.instances = [{ instanceId: "gemini", driverKind: "antigravityAgent", displayName: "Gemini", models: { default: "gemini", options: [] },
+      snapshot: { state: "available", authenticated: true, billing: "subscription" } } satisfies InstanceInfo];
+    const header = mount(createElement(ChatHeaderUsage));
+    const known = header.querySelector<HTMLButtonElement>('[data-usage-engine="claude"]')!;
+    const unknown = header.querySelector<HTMLButtonElement>('[data-usage-engine="gemini"]')!;
+    expect(known.getAttribute("aria-label")).toContain("5-hour · 65% left · resets 3:40 PM");
+    expect(known.getAttribute("aria-label")).toContain("Weekly · 18% left");
+    expect(known.querySelector('[aria-hidden="true"].menu-surface')?.className).toContain("group-focus-visible/quota:block");
+    expect(unknown.getAttribute("aria-label")).toBe("Gemini, Not reported by this plan");
+    expect(unknown.querySelector('[data-usage-ring="unknown"] circle')?.getAttribute("stroke-dasharray")).toBe("2 2");
+    known.click();
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "usage" });
   });
 
   it("fill for the usage left, with one bar exactly while near the limit and none at it", () => {
