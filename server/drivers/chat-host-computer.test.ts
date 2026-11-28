@@ -163,7 +163,7 @@ describe("this desktop's own computer in a chat turn", () => {
     const session = await mount(computer(driver, { MODE: "silent" }).server, 150, 600, "c-lost", lines);
     expect(names(session)).toEqual(["computer_write"]);
     const result = await session.execute("computer_write", { value: "z" }, controller.signal);
-    expect(result).toMatchObject({ ok: false, text: expect.stringContaining("did not start this time (MCP startup timed out)") });
+    expect(result).toMatchObject({ ok: false, text: expect.stringContaining("did not start this time (MCP startup timed out (server \"computer\"") });
     expect(() => session.validate("computer_write", { value: "z" })).not.toThrow();
     await vi.waitFor(() => expect(lines).toEqual([expect.objectContaining({ text: { key: "chat.notice.computerToolsDidNotStart", params: { why: "chat.notice.part.computerToolsTookTooLong" } } })]));
   });
