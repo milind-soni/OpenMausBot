@@ -91,7 +91,7 @@ it("routes reads and saves through serverFetch (RelayLink), recovers from save f
 
   await act(async () => { root.render(agenda()); });
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
-  expect(relayCalls.at(-1)).toEqual({ path: "/api/dashboard/calendar-agenda?calendarId=primary&calendarId=team", method: "GET" });
+  expect(relayCalls.at(-1)).toEqual({ path: `/api/dashboard/calendar-agenda?timeZone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")}&calendarId=primary&calendarId=team`, method: "GET" });
   expect(container.querySelector("[data-agenda-month] button")?.firstChild?.textContent).toBe("November 2026");
   expect([...container.querySelectorAll("[data-agenda-event]")].map((event) => event.textContent)).toEqual([
     "16:00School pickup", "17:00Team planning",

@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
-import { addAgendaDays, berlinDay, berlinMidnight } from "../dashboard/calendar-time.ts";
+import { addDashboardDays, dashboardDay } from "../../shared/dashboard-date.ts";
+import { dashboardMidnight, dashboardTimeZone } from "../dashboard/calendar-time.ts";
+import { knownTimeZone } from "../time-zone.ts";
 import { toAgenda, type CalendarInput } from "../dashboard/agenda.ts";
 import type { DashboardCalendarChoice } from "../../shared/dashboard-calendar.ts";
 import type { CalendarPreferencesStore } from "../dashboard/calendar-preferences.ts";
@@ -11,6 +13,7 @@ import { PASS, type RouteHandler } from "./table.ts";
 
 const selectionSchema = z.object({
   calendarIds: z.array(z.string().trim().min(1).max(512)).max(50),
+  timeZone: z.string().nullable().optional(),
 }).strict();
 
 function preferenceUserId(auth: Parameters<RouteHandler>[0]["auth"]): string | null {
@@ -50,6 +53,7 @@ export function createDashboardCalendarRoute(deps: {
     if (method === "PUT") {
       const parsed = selectionSchema.safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "Invalid calendar selection" });
+      if (parsed.data.timeZone != null && !knownTimeZone(parsed.data.timeZone)) return json(res, 400, { error: "Invalid time zone" });
       const calendarIds = [...new Set(parsed.data.calendarIds)];
       let context: Awaited<ReturnType<typeof deps.calendars>>;
       try {
@@ -61,7 +65,7 @@ export function createDashboardCalendarRoute(deps: {
         return json(res, 404, { error: "A selected calendar is no longer available" });
       }
       try {
-        deps.preferences.save(userId, context.accountId, calendarIds);
+        deps.preferences.save(userId, context.accountId, calendarIds, parsed.data.timeZone);
         return json(res, 200, { selectedCalendarIds: calendarIds });
       } catch {
         return json(res, 503, { error: "Calendar preferences could not be saved" });
@@ -70,9 +74,7 @@ export function createDashboardCalendarRoute(deps: {
 
     if (method !== "GET") return PASS;
     const calendarIds = [...new Set(url.searchParams.getAll("calendarId"))];
-    const today = berlinDay(new Date());
-    const from = Date.parse(berlinMidnight(today));
-    const to = Date.parse(berlinMidnight(addAgendaDays(today, 4)));
+
     if (calendarIds.length === 0) {
       let context: Awaited<ReturnType<typeof deps.calendars>>;
       try {
@@ -88,12 +90,18 @@ export function createDashboardCalendarRoute(deps: {
           deps.preferences.save(userId, context.accountId, selectedCalendarIds);
         }
         const cacheScope = createHash("sha256").update(JSON.stringify([userId, context.accountId])).digest("hex");
-        return json(res, 200, { calendars: context.calendars, selectedCalendarIds, cacheScope });
+        return json(res, 200, { calendars: context.calendars, selectedCalendarIds, cacheScope, timeZone: deps.preferences.timeZone(userId, context.accountId) });
       } catch {
         return json(res, 503, { error: "Calendar preferences could not be read", stage: "preferences" });
       }
     }
     if (calendarIds.length > 50 || calendarIds.some((id) => !id.trim() || id.length > 512)) return json(res, 400, { error: "Invalid calendar selection" });
+    let context: Awaited<ReturnType<typeof deps.calendars>>;
+    try { context = await deps.calendars(); } catch { return json(res, 503, { error: "Calendar list could not be read", stage: "calendar_validation" }); }
+    const timeZone = dashboardTimeZone(deps.preferences.timeZone(userId, context.accountId), url.searchParams.get("timeZone"));
+    const today = dashboardDay(new Date(), timeZone);
+    const from = dashboardMidnight(today, timeZone);
+    const to = dashboardMidnight(addDashboardDays(today, 4), timeZone);
     if (deps.agenda) {
       try {
         const result = await deps.agenda(calendarIds, from, to);
@@ -103,7 +111,7 @@ export function createDashboardCalendarRoute(deps: {
           const color = calendarById.get(item.calendarId)?.color;
           return item.metadata || !color ? item : { ...item, metadata: { backgroundColor: color } };
         });
-        return json(res, 200, toAgenda(withColors, today));
+        return json(res, 200, toAgenda(withColors, today, timeZone));
       } catch (error) {
         if (error instanceof DashboardCalendarStageError && error.stage === "calendar_validation") {
           return json(res, 503, { error: "Calendar list could not be read", stage: "calendar_validation" });
@@ -126,7 +134,7 @@ export function createDashboardCalendarRoute(deps: {
         const color = calendarById.get(item.calendarId)?.color;
         return item.metadata || !color ? item : { ...item, metadata: { backgroundColor: color } };
       });
-      return json(res, 200, toAgenda(withColors, today));
+      return json(res, 200, toAgenda(withColors, today, timeZone));
     } catch (error) {
       return json(res, 503, { error: "Calendar events could not be read", stage: "events", code: failureCode(error) });
     }

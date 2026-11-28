@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SourceError, type CalendarEvent } from "./connected-reads.ts";
 import { toAgenda } from "./dashboard/agenda.ts";
-import { berlinDay, berlinMidnight } from "./dashboard/calendar-time.ts";
+import { dashboardDay } from "../shared/dashboard-date.ts";
+import { dashboardMidnight } from "./dashboard/calendar-time.ts";
 import { openCalendarPreferencesStore } from "./dashboard/calendar-preferences.ts";
 import { createDashboardCalendarRoute } from "./routes/dashboard-calendar.ts";
 import type { RouteContext } from "./routes/table.ts";
@@ -22,7 +23,7 @@ describe("dashboard calendar agenda", () => {
       event({ id: "ends-midnight", start: Date.parse("2026-11-25T22:00:00Z"), end: Date.parse("2026-11-25T23:00:00Z") }),
       event({ id: "berlin-late", start: Date.parse("2026-11-25T23:30:00Z"), end: Date.parse("2026-11-26T00:30:00Z") }),
       event({ id: "all-day", allDay: true, start: Date.parse("2026-11-25T00:00:00Z"), end: Date.parse("2026-11-27T00:00:00Z") }),
-    ] }], "2026-11-25");
+    ] }], "2026-11-25", "Europe/Berlin");
 
     expect(days.map(({ date }) => date)).toEqual(["2026-11-25", "2026-11-26"]);
     expect(days[0]!.events.map(({ id }) => id)).toEqual(["primary:all-day", "primary:ends-midnight"]);
@@ -30,14 +31,21 @@ describe("dashboard calendar agenda", () => {
     expect(days[0]!.events[0]).toEqual({
       id: "primary:all-day", calendarId: "primary", title: "Event", start: "2026-11-25", end: "2026-11-27", allDay: true, color: "#112233",
     });
-    expect(toAgenda([{ calendarId: "primary", events: [] }], "2026-11-25")).toEqual([{ date: "2026-11-25", events: [] }]);
+    expect(toAgenda([{ calendarId: "primary", events: [] }], "2026-11-25", "Europe/Berlin")).toEqual([{ date: "2026-11-25", events: [] }]);
 
     const dstDays = toAgenda([{ calendarId: "school", events: [
       event({ id: "dst", start: Date.parse("2026-03-28T23:00:00Z"), end: Date.parse("2026-03-30T22:00:00Z") }),
-    ] }], "2026-03-29");
+    ] }], "2026-03-29", "Europe/Berlin");
     expect(dstDays.map((day) => day.date)).toEqual(["2026-03-29", "2026-03-30"]);
-    expect(Date.parse(berlinMidnight("2026-03-30")) - Date.parse(berlinMidnight("2026-03-29"))).toBe(23 * 3_600_000);
-    expect(berlinDay(new Date("2026-03-29T22:00:00Z"))).toBe("2026-03-30");
+    expect(dashboardMidnight("2026-03-30", "Europe/Berlin") - dashboardMidnight("2026-03-29", "Europe/Berlin")).toBe(23 * 3_600_000);
+    expect(dashboardDay(new Date("2026-03-29T22:00:00Z"), "Europe/Berlin")).toBe("2026-03-30");
+  });
+
+  it("uses the requested zone across midnight and daylight saving", () => {
+    const instant = new Date("2027-01-15T23:30:00Z");
+    expect(dashboardDay(instant, "America/New_York")).toBe("2027-01-15");
+    expect(dashboardDay(instant, "Europe/Berlin")).toBe("2027-01-16");
+    expect(dashboardMidnight("2026-03-09", "America/New_York") - dashboardMidnight("2026-03-08", "America/New_York")).toBe(23 * 3_600_000);
   });
 
   it("returns display fields with calendar colors over a four-day Berlin range without leaking private fields", async () => {
@@ -82,7 +90,7 @@ describe("dashboard calendar agenda", () => {
     expect(events).not.toHaveBeenCalled();
     expect(response).toEqual({
       status: 200,
-      body: { calendars: [{ id: "primary", name: "me@example.test", primary: true }], selectedCalendarIds: ["primary"], cacheScope: expect.stringMatching(/^[a-f0-9]{64}$/) },
+      body: { calendars: [{ id: "primary", name: "me@example.test", primary: true }], selectedCalendarIds: ["primary"], cacheScope: expect.stringMatching(/^[a-f0-9]{64}$/), timeZone: null },
     });
     expect(prefs.selected("local-owner", "account-1")).toEqual(["primary"]);
   });

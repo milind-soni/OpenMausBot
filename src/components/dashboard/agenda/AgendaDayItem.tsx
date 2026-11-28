@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 const DAY_FORMAT = new Intl.DateTimeFormat(undefined, {
   weekday: "long",
   day: "numeric",
-  timeZone: "Europe/Berlin",
+  timeZone: "UTC",
 });
 
 export function AgendaDayItem({ date, children }: { date: string; children: ReactNode }) {

@@ -1,15 +1,8 @@
-export const AGENDA_TIME_ZONE = "Europe/Berlin";
+import { addDashboardDays, dashboardDay } from "./dashboard-date.ts";
 export const DEFAULT_COUNTDOWN_WINDOW_DAYS = 90;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const COUNTDOWN_MARKER = /(^|[^a-z0-9_])#countdown(?![a-z0-9_-])/i;
-
-const berlinDateFormat = new Intl.DateTimeFormat("en-CA", {
-  timeZone: AGENDA_TIME_ZONE,
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
 
 export interface CountdownItem {
   id: string;
@@ -52,18 +45,6 @@ export function getCountdownWindowDays(value: unknown): number {
   return Number.isInteger(days) && days >= 1 && days <= 365 ? days : DEFAULT_COUNTDOWN_WINDOW_DAYS;
 }
 
-export function berlinDay(date: Date): string {
-  const parts = berlinDateFormat.formatToParts(date);
-  const part = (type: string) => parts.find((item) => item.type === type)?.value;
-  return `${part("year")}-${part("month")}-${part("day")}`;
-}
-
-export function addDays(day: string, count: number): string {
-  const date = new Date(`${day}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + count);
-  return date.toISOString().slice(0, 10);
-}
-
 function dateNumber(day: string): number {
   return Date.parse(`${day}T00:00:00Z`);
 }
@@ -82,11 +63,12 @@ export function toCountdowns(
   calendars: CalendarInputLike[],
   now: Date,
   windowDays = DEFAULT_COUNTDOWN_WINDOW_DAYS,
+  timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
 ): CountdownItem[] {
   if (!Number.isInteger(windowDays) || windowDays < 1) return [];
 
-  const today = berlinDay(now);
-  const windowEnd = addDays(today, windowDays);
+  const today = dashboardDay(now, timeZone);
+  const windowEnd = addDashboardDays(today, windowDays);
   const nextByEvent = new Map<string, { item: CountdownItem; startMs: number }>();
 
   for (const calendar of calendars) {
@@ -119,7 +101,7 @@ export function toCountdowns(
       } else {
         startMs = typeof rawStart === "number" ? rawStart : Date.parse(String(rawStart));
         if (!Number.isFinite(startMs)) continue;
-        targetDate = berlinDay(new Date(startMs));
+        targetDate = dashboardDay(new Date(startMs), timeZone);
       }
 
       if (!Number.isFinite(startMs)) continue;

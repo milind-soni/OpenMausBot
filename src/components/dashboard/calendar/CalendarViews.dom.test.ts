@@ -59,6 +59,6 @@ it("refreshes both calendar views after a save, ignores older reads, and preserv
   await act(async () => { oldAgenda!(response(day("Old agenda"))); oldCountdown!(response(countdown("Old countdown"))); });
   expect(container.textContent).not.toContain("Old agenda");
   expect(container.textContent).not.toContain("Old countdown");
-  expect(reads).toContain("/api/dashboard/calendar-agenda?calendarId=school");
+  expect(reads).toContain(`/api/dashboard/calendar-agenda?timeZone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")}&calendarId=school`);
   await act(async () => root.unmount());
 });

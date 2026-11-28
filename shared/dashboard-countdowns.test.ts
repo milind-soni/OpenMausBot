@@ -9,6 +9,19 @@ const now = new Date("2026-11-14T12:00:00+01:00");
 const calendar = (...events: any[]) => [{ calendarId: "school", events }];
 
 describe("dashboard countdowns", () => {
+  it("uses the dashboard time zone for timed dates and keeps all-day dates", () => {
+    const events = calendar(
+      { id: "timed", description: "#countdown", start: { dateTime: "2027-01-15T23:30:00Z" } },
+      { id: "all-day", description: "#countdown", start: { date: "2027-01-16" } },
+    );
+    const instant = new Date("2027-01-15T12:00:00Z");
+    const newYork = toCountdowns(events, instant, 30, "America/New_York");
+    const berlin = toCountdowns(events, instant, 30, "Europe/Berlin");
+    expect(newYork.find((item) => item.eventId === "timed")?.targetDate).toBe("2027-01-15");
+    expect(berlin.find((item) => item.eventId === "timed")?.targetDate).toBe("2027-01-16");
+    expect(newYork.find((item) => item.eventId === "all-day")?.targetDate).toBe("2027-01-16");
+  });
+
   it("removes the countdown marker while preserving description text", () => {
     expect(removeCountdownMarker("School trip #countdown\nBring lunch")).toBe(
       "School trip\nBring lunch",

@@ -5,18 +5,18 @@ import { openExternalLink } from "@/lib/app-links";
 const MONTH_FORMAT = new Intl.DateTimeFormat(undefined, {
   month: "long",
   year: "numeric",
-  timeZone: "Europe/Berlin",
+  timeZone: "UTC",
 });
-const UPDATED_FORMAT = new Intl.DateTimeFormat(undefined, {
+const updatedFormat = (timeZone: string) => new Intl.DateTimeFormat(undefined, {
   day: "numeric",
   month: "short",
   hour: "2-digit",
   minute: "2-digit",
   hourCycle: "h23",
-  timeZone: "Europe/Berlin",
+  timeZone,
 });
 
-export function AgendaHeader({ date, updatedAt }: { date: string; updatedAt: Date | null }) {
+export function AgendaHeader({ date, updatedAt, timeZone }: { date: string; updatedAt: Date | null; timeZone: string }) {
   const [externalError, setExternalError] = useState(false);
   const monthDate = new Date(`${date}T12:00:00Z`);
   const openCalendar = () => {
@@ -32,7 +32,7 @@ export function AgendaHeader({ date, updatedAt }: { date: string; updatedAt: Dat
         <span className="sr-only">Open Google Calendar</span>
       </button>
     </h3>
-    {updatedAt && <p className="text-sm text-ink-secondary">Updated {UPDATED_FORMAT.format(updatedAt)}</p>}
+    {updatedAt && <p className="text-sm text-ink-secondary">Updated {updatedFormat(timeZone).format(updatedAt)}</p>}
     {externalError && <p role="status" className="text-sm text-ink-secondary">Couldn’t open Google Calendar.</p>}
   </header>;
 }

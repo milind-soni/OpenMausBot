@@ -5,7 +5,6 @@ import { t } from "@/lib/i18n";
 import { useDashboardCalendar } from "../calendar/CalendarController";
 import type { DashboardWidgetProps, WidgetSetup } from "../widget";
 
-const updateTime = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Berlin", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 export function CountdownList({ view = "presentation", onSetupChange }: Partial<DashboardWidgetProps>) {
   const calendar = useDashboardCalendar();
@@ -27,7 +26,7 @@ export function CountdownList({ view = "presentation", onSetupChange }: Partial<
       pending = new AbortController();
       if (!background) setLoading(true);
       try {
-        const result = await api<CountdownSnapshot>("/api/dashboard/countdowns?windowDays=30", { background, signal: pending.signal });
+        const result = await api<CountdownSnapshot>(`/api/dashboard/countdowns?windowDays=30&timeZone=${encodeURIComponent(calendar.deviceZone)}`, { background, signal: pending.signal });
         if (!active) return;
         setSnapshot(result);
         setFailed(false);
@@ -53,7 +52,7 @@ export function CountdownList({ view = "presentation", onSetupChange }: Partial<
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("online", onOnline);
     };
-  }, [calendar.connection, calendar.revision, calendar.saving, calendar.saveError, reload]);
+  }, [calendar.connection, calendar.revision, calendar.saving, calendar.saveError, calendar.deviceZone, calendar.timeZone, reload]);
   const status: WidgetSetup = calendar.connection !== "ready" ? calendar.connection
     : calendar.saving || loading ? "checking" : calendar.saveError || failed ? "unavailable"
     : snapshot?.calendars?.length === 0 ? "needs-setup" : snapshot ? "ready" : "checking";
@@ -67,18 +66,20 @@ export function CountdownList({ view = "presentation", onSetupChange }: Partial<
       <p className="text-sm text-ink-secondary">{t("dashboard.countdown.window")}</p>
     </>}
     {calendar.saveError ? <p role="alert">{t("dashboard.calendar.saveFailed")} <button className="ui-button ui-button-sm" onClick={calendar.retrySave}>{t("dashboard.retry")}</button></p>
-      : <CountdownContent snapshot={snapshot} loading={loading} failed={failed || calendar.connection === "unavailable"} connected={calendar.connection !== "needs-setup"} onRetry={retry} />}
+      : <CountdownContent timeZone={calendar.timeZone} snapshot={snapshot} loading={loading} failed={failed || calendar.connection === "unavailable"} connected={calendar.connection !== "needs-setup"} onRetry={retry} />}
   </section>;
 }
 
 export function CountdownContent({
   snapshot,
+  timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
   loading = false,
   failed = false,
   connected = true,
   onRetry,
 }: {
   snapshot: CountdownSnapshot | null;
+  timeZone?: string;
   loading?: boolean;
   failed?: boolean;
   connected?: boolean | null;
@@ -136,7 +137,7 @@ export function CountdownContent({
     <div>
       {failed && (
         <p role="status" className="mb-2 text-xs text-ink-secondary">
-          {t("dashboard.countdown.stale", { time: updateTime.format(new Date(snapshot.updatedAt)) })}
+          {t("dashboard.countdown.stale", { time: new Intl.DateTimeFormat("en-GB", { timeZone, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(snapshot.updatedAt)) })}
           {onRetry && (
             <button type="button" className="ms-1.5 underline hover:text-ink" onClick={onRetry}>
               {t("dashboard.retry")}

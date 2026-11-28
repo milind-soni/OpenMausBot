@@ -19,6 +19,28 @@ const event = (overrides: Partial<CalendarEvent> = {}): CalendarEvent => ({
 });
 
 describe("dashboard countdowns route", () => {
+  it("separates cached results by viewer time zone and applies a saved override", async () => {
+    const prefs = openCalendarPreferencesStore();
+    const reads = vi.fn(async () => [{ calendarId: "primary", events: [event({ start: Date.parse("2027-01-15T23:30:00Z") })] }]);
+    const handler = createDashboardCountdownsRoute({
+      calendars: async () => ({ accountId: "account-1", calendars: [{ id: "primary", name: "Primary", primary: true }] }),
+      events: reads, preferences: prefs, now: () => new Date("2027-01-15T12:00:00Z"),
+    });
+    async function get(zone: string) {
+      let body: any;
+      await handler({ path: "/api/dashboard/countdowns", url: new URL(`http://localhost/api/dashboard/countdowns?timeZone=${zone}`), method: "GET",
+        res: { setHeader: vi.fn() }, auth: { kind: "loopback", scopes: ["admin", "client"] },
+        json: ((_res: unknown, _status: number, result: unknown) => { body = result; }) as RouteContext["json"],
+      } as unknown as RouteContext);
+      return body.items[0].targetDate;
+    }
+    expect(await get("America/New_York")).toBe("2027-01-15");
+    expect(await get("Europe/Berlin")).toBe("2027-01-16");
+    expect(reads).toHaveBeenCalledTimes(2);
+    prefs.save("local-owner", "account-1", ["primary"], "America/New_York");
+    expect(await get("Europe/Berlin")).toBe("2027-01-15");
+  });
+
   it("returns only render data without private details for eligible #countdown events", async () => {
     const fixedNow = new Date("2026-11-25T08:00:00+01:00");
     const read = vi.fn(async (_calendarIds: readonly string[], _from: number, _to: number) => [

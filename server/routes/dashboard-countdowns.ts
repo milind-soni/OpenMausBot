@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { berlinDay, getCountdownWindowDays, toCountdowns, type CountdownSnapshot } from "../../shared/dashboard-countdowns.ts";
+import { getCountdownWindowDays, toCountdowns, type CountdownSnapshot } from "../../shared/dashboard-countdowns.ts";
 import type { DashboardCalendarChoice } from "../../shared/dashboard-calendar.ts";
 import type { CalendarPreferencesStore } from "../dashboard/calendar-preferences.ts";
 import { DashboardCalendarStageError } from "../dashboard/calendar-service.ts";
-import { addAgendaDays, berlinMidnight } from "../dashboard/calendar-time.ts";
+import { addDashboardDays, dashboardDay } from "../../shared/dashboard-date.ts";
+import { dashboardMidnight, dashboardTimeZone } from "../dashboard/calendar-time.ts";
 import { SourceError } from "../connected-reads.ts";
 import type { CalendarInput } from "../dashboard/agenda.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -93,6 +94,7 @@ export function createDashboardCountdownsRoute(deps: {
     }
 
     const now = getNow();
+    const timeZone = dashboardTimeZone(deps.preferences.timeZone(userId, context.accountId), url.searchParams.get("timeZone"));
     const rawWindow = url.searchParams.get("windowDays") ?? process.env.COUNTDOWN_WINDOW_DAYS;
     const windowDays = getCountdownWindowDays(rawWindow);
 
@@ -106,7 +108,7 @@ export function createDashboardCountdownsRoute(deps: {
       return json(res, 200, emptySnapshot);
     }
 
-    const cacheKey = `${userId}:${context.accountId}:${windowDays}:${[...targetCalendarIds].sort().join(",")}`;
+    const cacheKey = `${userId}:${context.accountId}:${windowDays}:${timeZone}:${dashboardDay(now, timeZone)}:${[...targetCalendarIds].sort().join(",")}`;
     const cached = snapshotCache.get(cacheKey);
     if (cached && now.getTime() - cached.at < SNAPSHOT_CACHE_TTL_MS) {
       return json(res, 200, cached.snapshot);
@@ -127,9 +129,9 @@ export function createDashboardCountdownsRoute(deps: {
       }
     }
 
-    const today = berlinDay(now);
-    const totalFrom = Date.parse(berlinMidnight(today));
-    const totalTo = Date.parse(berlinMidnight(addAgendaDays(today, windowDays)));
+    const today = dashboardDay(now, timeZone);
+    const totalFrom = dashboardMidnight(today, timeZone);
+    const totalTo = dashboardMidnight(addDashboardDays(today, windowDays), timeZone);
 
     const fetchPromise = (async (): Promise<CountdownSnapshot> => {
       const mergedByCalendar = new Map<string, CalendarInput>();
@@ -150,7 +152,7 @@ export function createDashboardCountdownsRoute(deps: {
         }
       }
 
-      const items = toCountdowns([...mergedByCalendar.values()], now, windowDays);
+      const items = toCountdowns([...mergedByCalendar.values()], now, windowDays, timeZone);
       const snapshot: CountdownSnapshot = {
         items,
         updatedAt: now.toISOString(),

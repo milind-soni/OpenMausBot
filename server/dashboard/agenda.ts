@@ -1,7 +1,7 @@
 import type { DashboardAgendaDay as AgendaDay, DashboardAgendaEvent as AgendaEvent } from "../../shared/dashboard-calendar.ts";
 import type { CalendarEvent } from "../connected-reads.ts";
 
-import { addAgendaDays, berlinDay } from "./calendar-time.ts";
+import { addDashboardDays, dashboardDay } from "../../shared/dashboard-date.ts";
 
 export type CalendarInput = {
   calendarId: string;
@@ -12,8 +12,9 @@ export type CalendarInput = {
 export function toAgenda(
   calendars: CalendarInput[],
   today: string,
+  timeZone: string,
 ): AgendaDay[] {
-  const windowEnd = addAgendaDays(today, 4);
+  const windowEnd = addDashboardDays(today, 4);
   const days = new Map<string, AgendaDay>([
     [today, { date: today, events: [] }],
   ]);
@@ -48,15 +49,15 @@ export function toAgenda(
 
       const firstDay = agendaEvent.allDay
         ? start.slice(0, 10)
-        : berlinDay(new Date(startTime));
+        : dashboardDay(new Date(startTime), timeZone);
       const lastDay = agendaEvent.allDay
-        ? addAgendaDays(end.slice(0, 10), -1)
-        : berlinDay(new Date(endTime - 1));
+        ? addDashboardDays(end.slice(0, 10), -1)
+        : dashboardDay(new Date(endTime - 1), timeZone);
 
       for (
         let date = firstDay < today ? today : firstDay;
         date <= lastDay && date < windowEnd;
-        date = addAgendaDays(date, 1)
+        date = addDashboardDays(date, 1)
       ) {
         const day = days.get(date);
         if (day) {

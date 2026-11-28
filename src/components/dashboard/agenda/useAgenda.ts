@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { dashboardDay } from "../../../../shared/dashboard-date";
 import type { DashboardAgendaDay } from "../../../../shared/dashboard-calendar";
 import { relayLink, type ServerLink } from "@/lib/relay-server";
 import { ApiError, api } from "@/state/api";
@@ -6,7 +7,7 @@ import { useDashboardCalendar } from "../calendar/CalendarController";
 
 type AgendaSnapshot = { key: string; link: ServerLink | null; days: DashboardAgendaDay[]; updatedAt: Date };
 let lastSnapshot: AgendaSnapshot | null = null;
-const berlinDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit" });
+
 
 export function useAgenda() {
   const calendar = useDashboardCalendar();
@@ -14,9 +15,12 @@ export function useAgenda() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const [reload, setReload] = useState(0);
+  const [, setClockTick] = useState(0);
+  const { deviceZone, timeZone } = calendar;
+  const today = dashboardDay(new Date(), timeZone);
   const ids = calendar.selection?.selectedCalendarIds.join("\0") ?? "";
   const scope = calendar.selection?.cacheScope;
-  const key = ids ? JSON.stringify([scope ?? null, ids.split("\0").sort(), berlinDate.format(new Date())]) : "";
+  const key = ids ? JSON.stringify([scope ?? null, ids.split("\0").sort(), timeZone, today]) : "";
   const link = relayLink();
   const enabled = calendar.connection === "ready" && !calendar.saving && !calendar.saveError && Boolean(ids);
   const matches = (value: AgendaSnapshot | null) => value && key && value.key === key && value.link === link ? value : null;
@@ -36,6 +40,8 @@ export function useAgenda() {
       const cached = scope ? matches(lastSnapshot) : null;
       if (!cached && !background) setLoading(true);
       const query = new URLSearchParams();
+      setClockTick((value) => value + 1);
+      query.set("timeZone", deviceZone);
       ids.split("\0").forEach((id) => query.append("calendarId", id));
       try {
         const result = await api<DashboardAgendaDay[]>(`/api/dashboard/calendar-agenda?${query}`, { background: background || Boolean(cached), signal: pending.signal });
@@ -72,6 +78,6 @@ export function useAgenda() {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("online", onOnline);
     };
-  }, [enabled, calendar.revision, ids, key, link, reload, scope]);
-  return { days: current?.days ?? [], updatedAt: current?.updatedAt ?? null, hasSnapshot: Boolean(current), loading: loading || (enabled && !current && !error), error, retry: () => setReload((value) => value + 1) };
+  }, [enabled, calendar.revision, deviceZone, ids, key, link, reload, scope]);
+  return { timeZone, days: current?.days ?? [], updatedAt: current?.updatedAt ?? null, hasSnapshot: Boolean(current), loading: loading || (enabled && !current && !error), error, retry: () => setReload((value) => value + 1) };
 }
