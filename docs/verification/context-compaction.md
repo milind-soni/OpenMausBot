@@ -69,6 +69,10 @@ From 80% of a known window, the bot's 1:1 header shows the figure with a
 **Compact now** button that calls this route (hidden again once a compaction
 record is newer than the last reply).
 
+In an existing bot conversation, enter `/context` by itself in the composer to
+open that conversation's reading. Enter `/compact` by itself to run **Compact
+context**. The commands stay out of the transcript.
+
 ## Warm summaries: summarizing while the conversation is idle
 
 Both kinds of compaction above run when the next turn starts, on the person's
