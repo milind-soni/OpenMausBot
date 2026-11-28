@@ -16,6 +16,7 @@ import { ProposalStatus } from "./ProposalStatus";
 import { randomBotName } from "@/lib/random-bot-name";
 import { intlLocale, t } from "@/lib/i18n";
 import { useStoreRef } from "@/state/store-ref";
+import { useStoreSelector } from "@/state/store-select";
 
 export type IdentityPart = "avatar" | "provenance" | "name" | "title" | "blurb";
 
@@ -38,6 +39,7 @@ export function IdentitySection({
   const { draft } = useBotEditor();
   const store = useStoreRef();
   const shows = (part: IdentityPart) => !parts || parts.includes(part);
+  const perBotDesktop = useStoreSelector((state) => state.config?.localVm?.mode === "per-bot");
 
   return (
     <div className="flex flex-col gap-4">
@@ -108,6 +110,19 @@ export function IdentitySection({
           )}
         </div>
       </div>}
+
+      {shows("name") && perBotDesktop && <Field label={t("botSettings.identity.keepDesktopRunning")}>
+        <label className="flex items-center gap-2 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={bot.localVm?.keepDesktopRunning === true}
+            onChange={(e) => patch({ localVm: { keepDesktopRunning: e.target.checked } })}
+            className="size-4 rounded border-hairline/40 text-accent focus-visible:ring-2 focus-visible:ring-accent/60"
+          />
+          <span className="text-[13px] text-ink">{t("botSettings.identity.keepDesktopRunningLabel")}</span>
+        </label>
+        <p className="mt-1 text-[12px] text-ink-secondary">{t("botSettings.identity.keepDesktopRunningHelp")}</p>
+      </Field>}
 
       <DefaultBotHideRow bot={bot} />
       {instructionsOpen && <BotInstructionsDialog bot={bot} inline={draft} onClose={() => setInstructionsOpen(false)} />}

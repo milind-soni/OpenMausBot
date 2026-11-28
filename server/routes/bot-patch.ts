@@ -22,6 +22,7 @@ import type { CacheKeepWarm } from "../cache-keepwarm.ts";
 import { cloudBackendChangeError, vpsBotAliasChangeError, vpsLeftBehindNotice, VPS_BOT_ALIAS_CHANGE_ERROR, VPS_BOT_ALIAS_LIFECYCLE_ERROR, VPS_BOT_ALIAS_RESOURCES_ERROR } from "../cloud-backend.ts";
 import * as composio from "../composio.ts";
 import { isValidSshAlias, type AppConfig } from "../config.ts";
+import { perBotLocalVmConfigSchema } from "../local-vm-settings.ts";
 import type { ModelSelection } from "../contracts.ts";
 import type { createApprovalModeSupport } from "../harness-capabilities.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
@@ -459,6 +460,17 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       }
       if (body.chiefOfStaff !== undefined && typeof body.chiefOfStaff !== "boolean") {
         return json(res, 400, { error: "chiefOfStaff must be true or false" });
+      }
+      if (body.localVm !== undefined) {
+        if (body.localVm === null) {
+          patch.localVm = undefined;
+        } else if (typeof body.localVm === "object" && body.localVm !== null) {
+          const parsed = perBotLocalVmConfigSchema.safeParse(body.localVm);
+          if (!parsed.success) return json(res, 400, { error: "localVm must be { keepDesktopRunning?: boolean }" });
+          patch.localVm = parsed.data;
+        } else {
+          return json(res, 400, { error: "localVm must be an object or null" });
+        }
       }
       if (body.cloudBackend !== undefined) {
         const backendError = cloudBackendChangeError(Boolean(existingBot?.busy), activeVpsThreads.has(m[1]));
