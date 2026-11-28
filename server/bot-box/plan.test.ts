@@ -65,7 +65,7 @@ linuxBox("the box plan", () => {
     expect(visibleInBox(plan, "/root/.ssh/id_ed25519")).toBe("none");
   });
 
-  it("shows the browsers' own folders under /opt, never /opt or /var/lib whole (issue #4011)", () => {
+  it("shows the browsers' own folders under /opt, never /opt or /var/lib whole", () => {
     const plan = turn();
     const text = bwrapArgs(plan).join(" ");
     expect(text).not.toContain("--ro-bind /opt /opt");
