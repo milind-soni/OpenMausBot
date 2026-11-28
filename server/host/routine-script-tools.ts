@@ -21,7 +21,7 @@ const NO_VM = "A routine script runs commands in the bot's box only: where: \"vm
 export interface ScriptRunTurn { botId: string; threadId: string; generation: string }
 
 export interface RoutineScriptToolsDeps {
-  port: number;
+  port(): number;
   /** Begins the capabilities of a script run's own turn on `threadId`, which no conversation has; its generation. */
   open(botId: string, threadId: string): string;
   /** Ends them, and whatever the turn held (the bot's browser). */

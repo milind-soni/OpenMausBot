@@ -46,7 +46,7 @@ function host(port: number, over: { browserToken?: string | null } = {}) {
   const closed: ScriptRunTurn[] = [];
   const minted: Array<{ turn: unknown; kind: string }> = [];
   const tools = createRoutineScriptTools({
-    port,
+    port: () => port,
     open: (botId, threadId) => { opened.push({ botId, threadId }); return `gen-${opened.length}`; },
     close: (turn) => { closed.push(turn); },
     mint: (turn, kind) => { minted.push({ turn: { botId: turn.botId, threadId: turn.threadId, generation: turn.generation }, kind }); return `${kind}-token`; },
@@ -109,7 +109,7 @@ describe("a routine script's tools", () => {
       stop.abort();
       return { result: { content: [{ type: "text", text: "done" }] } };
     });
-    const tools = createRoutineScriptTools({ port, open: () => "gen-1", close: () => {}, mint: () => "t", browser: async () => ({ env: { [harnessMcpTokenEnv("browser")]: "browser-token" } }), folder: () => "." })(routine);
+    const tools = createRoutineScriptTools({ port: () => port, open: () => "gen-1", close: () => {}, mint: () => "t", browser: async () => ({ env: { [harnessMcpTokenEnv("browser")]: "browser-token" } }), folder: () => "." })(routine);
     await expect(tools.browser("fill", ["#name", "Ada", { submit: true }], stop.signal)).rejects.toThrow();
     expect(seen.map((one) => (one.body.params as { name?: string } | undefined)?.name ?? one.body.method), "Enter is never pressed after the stop").toEqual(["tools/list", "agent_browser_fill"]);
     await expect(tools.browser("text", [], stop.signal)).rejects.toThrow("The script's run has ended.");
