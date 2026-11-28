@@ -254,13 +254,12 @@ const SECTION_MARK: Record<SectionMark, string> = {
   working: "size-1.5 animate-pulse bg-success motion-reduce:animate-none",
 };
 
-/** Waiting and unread each keep their own dot, so a wait never hides unread rows; working shows only when neither does. */
 function sectionMarks(attention: SidebarSectionAttention | undefined): SectionMark[] {
   if (!attention) return [];
   const marks: SectionMark[] = [];
   if (attention.waiting > 0) marks.push("waiting");
   if (attention.unread > 0) marks.push("unread");
-  if (marks.length === 0 && attention.working > 0) marks.push("working");
+  if (attention.working > 0) marks.push("working");
   return marks;
 }
 

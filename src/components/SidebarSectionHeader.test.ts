@@ -198,12 +198,12 @@ describe("SidebarSectionHeader as a Simple-mode line", () => {
     expect(renderToStaticMarkup(line())).not.toContain("lucide-chevron-right");
   });
 
-  it("marks a collapsed line with a dot for waiting and one for unread, so a wait never hides unread rows", () => {
+  it("keeps working, waiting and unread visible together on a collapsed line", () => {
     const marks = (attention: { waiting: number; unread: number; working: number }) =>
       renderToStaticMarkup(line({ collapsed: true, attention })).match(/data-section-mark="(\w+)"/g) ?? [];
-    expect(marks({ waiting: 1, unread: 3, working: 1 })).toEqual(['data-section-mark="waiting"', 'data-section-mark="unread"']);
-    expect(marks({ waiting: 1, unread: 0, working: 1 })).toEqual(['data-section-mark="waiting"']);
-    expect(marks({ waiting: 0, unread: 2, working: 1 })).toEqual(['data-section-mark="unread"']);
+    expect(marks({ waiting: 1, unread: 3, working: 1 })).toEqual(['data-section-mark="waiting"', 'data-section-mark="unread"', 'data-section-mark="working"']);
+    expect(marks({ waiting: 1, unread: 0, working: 1 })).toEqual(['data-section-mark="waiting"', 'data-section-mark="working"']);
+    expect(marks({ waiting: 0, unread: 2, working: 1 })).toEqual(['data-section-mark="unread"', 'data-section-mark="working"']);
     expect(marks({ waiting: 0, unread: 0, working: 3 })).toEqual(['data-section-mark="working"']);
     expect(marks({ waiting: 0, unread: 0, working: 0 })).toEqual([]);
     expect(renderToStaticMarkup(line({ collapsed: false, attention: { waiting: 1, unread: 0, working: 0 } }))).not.toContain("data-section-mark");
