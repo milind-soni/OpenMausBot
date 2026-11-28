@@ -2704,6 +2704,7 @@
   "chat.notice.signInHint": "打开 AI 设置以重新登录",
   "chat.error.pastUsageLimit": "之前的用量限制通知（重置时间已过；请检查当前用量）",
   "chat.error.details": "详情",
+  "chat.error.streamDroppedContinue": "检查已完成工作，然后在本对话中仅发送剩余事项。",
   "chat.error.partial": "部分完成。回复已经返回，但有一步没有成功，所以在依赖它之前请先检查那一步。",
   "chat.error.partialPreview": "部分完成：有一步没有成功",
   "chat.error.requestTooLarge": "这条消息对 {model} 来说太大了。请开始新的对话，或选择能接受更多内容的模型。",
