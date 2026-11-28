@@ -1,5 +1,5 @@
-import { lstatSync, readlinkSync, type Stats } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { lstatSync, readdirSync, readlinkSync, realpathSync, type Stats } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseStoredConfig } from "./config.ts";
 import { inSecretFolder } from "./secret-folder.ts";
 
@@ -106,3 +106,51 @@ export const examplePaths = (paths: readonly string[]): string => `${paths.slice
 
 /** Python's bytecode cache, written again the next time the code runs. */
 export const bytecodeCache = (name: string, stat: Stats): boolean => name === "__pycache__" && (stat.isDirectory() || stat.isSymbolicLink());
+
+/** `path` relative to `folder`, or undefined when it is not inside it. */
+export function pathUnder(folder: string, path: string): string | undefined {
+  const rel = relative(folder, path);
+  return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel) ? undefined : rel;
+}
+
+/** A top-level item of the data folder that links to another place (a folder moved to another drive, a Windows
+ * junction): the backup follows it, and what is under its target counts as under its name. */
+export type FollowedTopLevelLink = { name: string; target: string };
+
+/** Where `target` is in the data folder `root`, also through a followed top-level link; undefined when outside both. */
+export function dataRelativePath(root: string, followed: readonly FollowedTopLevelLink[], target: string): string | undefined {
+  return dataRelativePaths(root, followed, target, false)[0];
+}
+
+/** Every path under which the data folder `root` carries `target`: its own path, its path under each followed top-level
+ * link that holds it, and, with `linksInside`, the name of each followed link that points inside it. */
+export function dataRelativePaths(root: string, followed: readonly FollowedTopLevelLink[], target: string, linksInside: boolean): string[] {
+  const own = pathUnder(root, target);
+  const paths = own === undefined ? [] : [own];
+  for (const link of followed) {
+    const inside = pathUnder(link.target, target);
+    if (inside !== undefined) paths.push(inside ? join(link.name, inside) : link.name);
+    else if (linksInside && pathUnder(target, link.target) !== undefined) paths.push(link.name);
+  }
+  return paths;
+}
+
+/** True when a new top-level link points at or above a place already followed, which would carry it twice. */
+export function carriedTwice(followed: readonly FollowedTopLevelLink[], target: string): boolean {
+  return followed.some((link) => pathUnder(target, link.target) !== undefined);
+}
+
+/** The top-level items of the data folder `root` (its real path) that link to a place outside it, as the backup follows
+ * them. Read before the walk, so a link into one of them is judged the same whatever the names sort like. A dangling
+ * link, or one to a folder holding `root`, is left out here; the backup itself refuses both. */
+export function topLevelLinksOut(root: string): FollowedTopLevelLink[] {
+  const links: FollowedTopLevelLink[] = [];
+  for (const name of readdirSync(root)) {
+    const source = join(root, name);
+    if (!lstatSync(source).isSymbolicLink()) continue;
+    let target: string;
+    try { target = realpathSync(source); } catch { continue; }
+    if (pathUnder(root, target) === undefined && pathUnder(target, root) === undefined) links.push({ name, target });
+  }
+  return links;
+}
