@@ -6154,6 +6154,8 @@
   "settings.features.skillBurgerLine": "Bir botun çalışmasını yeniden çalıştırabileceğin adımlar olarak kaydeder",
   "settings.features.threadTabs": "Konuşma sekmeleri",
   "settings.features.threadTabsLine": "Bir botun konuşmalarını sohbetin üstünde sekmeler olarak gösterir",
+  "settings.features.promotions": "Tanıtım mesajları",
+  "settings.features.promotionsLine": "Plan yükseltme tekliflerini ve sponsorlu mesajları göster.",
   "settings.features.suggestedReplies": "Önerilen yanıtlar",
   "settings.features.suggestedRepliesLine": "Bir bot yanıt verdikten sonra sıradaki mesajınızı önerir. Botun kendi yapay zekâsı bunu en küçük modeliyle yazar; bu, planınızdan veya API kredinizden biraz kullanır.",
   "settings.features.error": "Kaydedilemedi. Bağlantını kontrol edip tekrar dene.",

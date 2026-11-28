@@ -3924,6 +3924,8 @@
   "settings.features.skillBurgerLine": "किसी बॉट के रन को ऐसे चरणों के रूप में सहेजें जिन्हें आप फिर से चला सकें",
   "settings.features.threadTabs": "थ्रेड टैब",
   "settings.features.threadTabsLine": "चैट के ऊपर बॉट के थ्रेड टैब के रूप में दिखाएँ",
+  "settings.features.promotions": "प्रचार संदेश",
+  "settings.features.promotionsLine": "अपग्रेड ऑफ़र और प्रायोजित संदेश दिखाएँ।",
   "settings.features.suggestedReplies": "सुझाए गए जवाब",
   "settings.features.suggestedRepliesLine": "बॉट के जवाब के बाद सुझाता है कि आप आगे क्या कह सकते हैं। बॉट का अपना AI इसे अपने सबसे छोटे मॉडल से लिखता है, जिससे आपके प्लान या API क्रेडिट का थोड़ा हिस्सा खर्च होता है।",
   "settings.features.error": "इसे सहेजा नहीं जा सका। अपना कनेक्शन जाँचें और फिर से कोशिश करें।",

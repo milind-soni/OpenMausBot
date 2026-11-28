@@ -7409,6 +7409,8 @@
   "settings.features.skillBurgerLine": "Сохраняет работу бота как шаги, которые можно запустить снова",
   "settings.features.threadTabs": "Вкладки веток",
   "settings.features.threadTabsLine": "Показывает ветки бота вкладками над чатом",
+  "settings.features.promotions": "Рекламные сообщения",
+  "settings.features.promotionsLine": "Показывать предложения перейти на более высокий тариф и спонсорские сообщения.",
   "settings.features.suggestedReplies": "Предложенные ответы",
   "settings.features.suggestedRepliesLine": "После ответа бота предлагает, что вы можете написать дальше. Его пишет ИИ самого бота на самой маленькой модели, это немного расходует ваш тариф или кредит API.",
   "settings.features.error": "Не удалось сохранить. Проверьте подключение и попробуйте ещё раз.",

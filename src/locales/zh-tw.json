@@ -10497,6 +10497,8 @@
   "settings.features.skillBurgerLine": "把機器人的一次執行儲存為可再次執行的步驟",
   "settings.features.threadTabs": "對話分頁",
   "settings.features.threadTabsLine": "在聊天上方以分頁顯示機器人的對話",
+  "settings.features.promotions": "促銷訊息",
+  "settings.features.promotionsLine": "顯示升級優惠與贊助訊息。",
   "settings.features.suggestedReplies": "建議回覆",
   "settings.features.suggestedRepliesLine": "機器人回覆後，建議你接下來可能要說的話。由機器人自己的 AI 用其最小的模型撰寫，會用掉少量方案或 API 額度。",
   "settings.features.error": "無法儲存。請檢查連線後再試一次。",

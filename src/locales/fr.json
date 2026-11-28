@@ -4072,6 +4072,8 @@
   "settings.features.skillBurgerLine": "Enregistre l'exécution d'un bot en étapes que tu peux relancer",
   "settings.features.threadTabs": "Onglets de fils",
   "settings.features.threadTabsLine": "Affiche les fils d'un bot en onglets au-dessus du chat",
+  "settings.features.promotions": "Messages promotionnels",
+  "settings.features.promotionsLine": "Afficher les offres de changement de forfait et les messages sponsorisés.",
   "settings.features.suggestedReplies": "Réponses suggérées",
   "settings.features.suggestedRepliesLine": "Après la réponse d'un bot, suggère ce que vous pourriez dire ensuite. L'IA du bot l'écrit avec son plus petit modèle, ce qui utilise un peu de votre forfait ou de votre crédit API.",
   "settings.features.error": "Impossible d'enregistrer. Vérifie ta connexion et réessaie.",

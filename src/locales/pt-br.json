@@ -12194,6 +12194,8 @@
   "settings.features.skillBurgerLine": "Salva a execução de um bot como etapas que você pode executar de novo",
   "settings.features.threadTabs": "Abas de conversas",
   "settings.features.threadTabsLine": "Mostra as conversas de um bot como abas acima do chat",
+  "settings.features.promotions": "Mensagens promocionais",
+  "settings.features.promotionsLine": "Mostra ofertas de upgrade e mensagens patrocinadas.",
   "settings.features.suggestedReplies": "Respostas sugeridas",
   "settings.features.suggestedRepliesLine": "Depois que um bot responde, sugere o que você pode dizer em seguida. A própria IA do bot escreve com o menor modelo dela, o que usa um pouco do seu plano ou crédito de API.",
   "composer.placeholder.newThread": "Comece uma conversa em {name}",

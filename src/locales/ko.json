@@ -7886,6 +7886,8 @@
   "settings.features.skillBurgerLine": "봇의 실행을 다시 실행할 수 있는 단계로 저장해요",
   "settings.features.threadTabs": "스레드 탭",
   "settings.features.threadTabsLine": "봇의 스레드를 채팅 위에 탭으로 보여줘요",
+  "settings.features.promotions": "프로모션 메시지",
+  "settings.features.promotionsLine": "업그레이드 제안과 후원 메시지를 표시합니다.",
   "settings.features.suggestedReplies": "답장 제안",
   "settings.features.suggestedRepliesLine": "봇이 답한 뒤 다음에 할 말을 제안합니다. 봇의 AI가 가장 작은 모델로 작성하므로 요금제나 API 크레딧을 조금 사용합니다.",
   "settings.features.error": "저장하지 못했어요. 연결을 확인하고 다시 시도해 주세요.",

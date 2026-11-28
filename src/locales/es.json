@@ -6659,6 +6659,8 @@
   "settings.features.skillBurgerLine": "Guarda la ejecución de un bot como pasos que puedes volver a ejecutar",
   "settings.features.threadTabs": "Pestañas de hilos",
   "settings.features.threadTabsLine": "Muestra los hilos de un bot como pestañas sobre el chat",
+  "settings.features.promotions": "Mensajes promocionales",
+  "settings.features.promotionsLine": "Mostrar ofertas de mejora de plan y mensajes patrocinados.",
   "settings.features.suggestedReplies": "Respuestas sugeridas",
   "settings.features.suggestedRepliesLine": "Cuando un bot responde, sugiere lo que podrías decir después. La propia IA del bot la escribe con su modelo más pequeño, que consume un poco de tu plan o crédito de API.",
   "settings.features.error": "No se pudo guardar. Revisa tu conexión e inténtalo de nuevo.",

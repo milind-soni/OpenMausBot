@@ -11831,6 +11831,8 @@
   "settings.features.skillBurgerLine": "Salva l'esecuzione di un bot come passaggi da rieseguire",
   "settings.features.threadTabs": "Schede dei thread",
   "settings.features.threadTabsLine": "Mostra i thread di un bot come schede sopra la chat",
+  "settings.features.promotions": "Messaggi promozionali",
+  "settings.features.promotionsLine": "Mostra le offerte di upgrade e i messaggi sponsorizzati.",
   "settings.features.suggestedReplies": "Risposte suggerite",
   "settings.features.suggestedRepliesLine": "Dopo la risposta di un bot, suggerisce cosa potresti dire dopo. La scrive l'IA del bot con il suo modello più piccolo, che usa un po' del tuo piano o credito API.",
   "settings.features.error": "Impossibile salvare. Controlla la connessione e riprova.",

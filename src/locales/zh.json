@@ -12111,6 +12111,8 @@
   "settings.features.skillBurgerLine": "把机器人的一次运行保存为可再次运行的步骤",
   "settings.features.threadTabs": "对话标签页",
   "settings.features.threadTabsLine": "在聊天上方以标签页显示机器人的对话",
+  "settings.features.promotions": "促销消息",
+  "settings.features.promotionsLine": "显示升级优惠和赞助消息。",
   "settings.features.suggestedReplies": "建议回复",
   "settings.features.suggestedRepliesLine": "机器人回复后，建议你接下来可能要说的话。由机器人自己的 AI 用其最小的模型生成，会消耗少量套餐或 API 额度。",
   "composer.placeholder.newThread": "在 {name} 中开始一个对话",
