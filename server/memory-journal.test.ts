@@ -6,15 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   BEFORE_CAP,
-  DEFAULT_JOURNAL_MAX_BYTES,
   DIFF_CAP,
   JOURNAL_DIR,
+  JOURNAL_MAX_BYTES,
   beginMemoryTurn,
   endMemoryTurn,
   forgetBotMemoryJournal,
   flushMemoryJournal,
   journalFile,
-  journalMaxBytes,
   journalMemoryDelete,
   journalMemoryWrite,
   journalTurnWrite,
@@ -213,44 +212,26 @@ describe("journalMemoryWrite / readMemoryJournal", () => {
     if (process.platform !== "win32") expect(statSync(journalFile(bot)).mode & 0o777).toBe(0o600);
   });
 
-  it("honours OMB_MEMORY_JOURNAL_MAX_BYTES after each write", async () => {
-    const bot = freshBot();
-    const previous = process.env.OMB_MEMORY_JOURNAL_MAX_BYTES;
-    process.env.OMB_MEMORY_JOURNAL_MAX_BYTES = "1024";
-    try {
-      for (let i = 0; i < 40; i++) journalMemoryWrite(bot, `memory/cap-${i}.md`, `row ${i}\n`, { actor: "bot", via: "turn" });
-      await flushMemoryJournal(bot);
-      expect(statSync(journalFile(bot)).size).toBeLessThan(4096);
-      expect(readMemoryJournal(bot, 1)[0].path).toBe("memory/cap-39.md");
-      expect(journalMaxBytes()).toBe(1024);
-    } finally {
-      if (previous === undefined) delete process.env.OMB_MEMORY_JOURNAL_MAX_BYTES;
-      else process.env.OMB_MEMORY_JOURNAL_MAX_BYTES = previous;
-    }
-  });
-
   it("keeps the journal bounded when one entry alone is larger than the cap", async () => {
     const bot = freshBot();
-    const previous = process.env.OMB_MEMORY_JOURNAL_MAX_BYTES;
-    process.env.OMB_MEMORY_JOURNAL_MAX_BYTES = "1024";
-    try {
-      journalMemoryWrite(bot, "memory/huge.md", `${"x".repeat(64_000)}\n`, { actor: "bot", via: "turn" });
-      await flushMemoryJournal(bot);
-      expect(statSync(journalFile(bot)).size).toBe(0);
-      journalMemoryWrite(bot, "memory/small.md", "small\n", { actor: "bot", via: "turn" });
-      await flushMemoryJournal(bot);
-      expect(readMemoryJournal(bot, 1)[0].path).toBe("memory/small.md");
-      expect(statSync(journalFile(bot)).size).toBeLessThanOrEqual(1024);
-    } finally {
-      if (previous === undefined) delete process.env.OMB_MEMORY_JOURNAL_MAX_BYTES;
-      else process.env.OMB_MEMORY_JOURNAL_MAX_BYTES = previous;
-    }
+    journalMemoryWrite(bot, "memory/huge.md", `${"x".repeat(64_000)}\n`, { actor: "bot", via: "turn" });
+    await flushMemoryJournal(bot);
+    expect(trimMemoryJournal(bot, 1024)).toBe(true);
+    expect(statSync(journalFile(bot)).size).toBe(0);
+    journalMemoryWrite(bot, "memory/small.md", "small\n", { actor: "bot", via: "turn" });
+    await flushMemoryJournal(bot);
+    expect(trimMemoryJournal(bot, 1024)).toBe(false);
+    expect(readMemoryJournal(bot, 1)[0].path).toBe("memory/small.md");
   });
 
-  it("reads the cap from the environment only when it is a sane byte count", () => {
-    expect(journalMaxBytes({})).toBe(DEFAULT_JOURNAL_MAX_BYTES);
-    expect(journalMaxBytes({ OMB_MEMORY_JOURNAL_MAX_BYTES: "0" })).toBe(DEFAULT_JOURNAL_MAX_BYTES);
-    expect(journalMaxBytes({ OMB_MEMORY_JOURNAL_MAX_BYTES: "2048" })).toBe(2048);
+  it("leaves a journal under its cap alone after a write", async () => {
+    const bot = freshBot();
+    journalMemoryWrite(bot, "memory/one.md", "one\n", { actor: "bot", via: "turn" });
+    await flushMemoryJournal(bot);
+    const before = readFileSync(journalFile(bot), "utf8");
+    expect(statSync(journalFile(bot)).size).toBeLessThan(JOURNAL_MAX_BYTES);
+    expect(trimMemoryJournal(bot)).toBe(false);
+    expect(readFileSync(journalFile(bot), "utf8")).toBe(before);
   });
 
   it("skips a torn last line rather than failing the read", async () => {

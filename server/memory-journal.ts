@@ -46,8 +46,7 @@ export const DIFF_CAP = 8_000;
 export const BEFORE_CAP = 512 * 1024;
 const MAX_JOURNAL_READ_BYTES = 8 * 1024 * 1024;
 /** Past this size the oldest rows go: they sit outside the read window already, so nothing reachable is lost. */
-export const DEFAULT_JOURNAL_MAX_BYTES = 32 * 1024 * 1024;
-const MIN_JOURNAL_MAX_BYTES = 1024;
+export const JOURNAL_MAX_BYTES = 32 * 1024 * 1024;
 const MAX_ROWS = 500;
 const LCS_CELL_CAP = 4_000_000;
 const CONTEXT = 2;
@@ -161,17 +160,8 @@ export function unifiedDiff(before: string, after: string, path: string, cap = D
   return { text, added, removed, truncated };
 }
 
-
-/** The journal's byte cap: `OMB_MEMORY_JOURNAL_MAX_BYTES` (at least 1 KB), else 32 MiB. */
-export function journalMaxBytes(env: NodeJS.ProcessEnv = process.env): number {
-  const raw = env.OMB_MEMORY_JOURNAL_MAX_BYTES;
-  if (!raw || !/^\d+$/.test(raw)) return DEFAULT_JOURNAL_MAX_BYTES;
-  const value = Number(raw);
-  return Number.isSafeInteger(value) && value >= MIN_JOURNAL_MAX_BYTES ? value : DEFAULT_JOURNAL_MAX_BYTES;
-}
-
 /** Drops the oldest rows once the file passes `maxBytes`, keeping the newest rows the read window can still reach. */
-export function trimMemoryJournal(botId: string, maxBytes = journalMaxBytes()): boolean {
+export function trimMemoryJournal(botId: string, maxBytes = JOURNAL_MAX_BYTES): boolean {
   const file = journalFile(botId);
   let size: number;
   try { size = statSync(file).size; } catch { return false; }
