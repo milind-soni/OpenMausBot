@@ -45,7 +45,7 @@ it("shares the live LAN listener without repeatedly binding the same IPv4 addres
   const port = (main.address() as AddressInfo).port;
   const attached: Server[] = [];
   const logs: string[] = [];
-  share = createTailnetShare({ port, primaryAddress: () => main.address(), interfaces, handle, attach: (server) => attached.push(server), log: (line) => logs.push(line) });
+  share = createTailnetShare({ port: () => port, primaryAddress: () => main.address(), interfaces, handle, attach: (server) => attached.push(server), log: (line) => logs.push(line) });
   const config = { name: NAME, addresses: ["127.0.0.1"] };
   await share.apply(config);
   expect(share.origin()).toBeNull();
@@ -69,7 +69,7 @@ it("still binds IPv6 separately and accepts the shared IPv4 address as a tailnet
   const main = await listen();
   const port = (main.address() as AddressInfo).port;
   const attached: Server[] = [];
-  share = createTailnetShare({ port, primaryAddress: () => main.address(), interfaces, handle, attach: (server) => attached.push(server) });
+  share = createTailnetShare({ port: () => port, primaryAddress: () => main.address(), interfaces, handle, attach: (server) => attached.push(server) });
   await share.start();
   await share.apply({ name: NAME, addresses: ["127.0.0.1", "::1"] });
   expect(share.state()).toEqual({ origin: `http://${NAME}:${port}`, listening: ["127.0.0.1", "::1"], error: null });
@@ -83,7 +83,7 @@ it("reports a port occupied by another listener instead of borrowing a primary o
   const other = await listen(false);
   const main = await listen();
   const port = (other.address() as AddressInfo).port;
-  share = createTailnetShare({ port, primaryAddress: () => main.address(), interfaces, handle, attach: () => {} });
+  share = createTailnetShare({ port: () => port, primaryAddress: () => main.address(), interfaces, handle, attach: () => {} });
   await share.start();
   await share.apply({ name: NAME, addresses: ["127.0.0.1"] });
   expect(share.origin()).toBeNull();
@@ -94,7 +94,7 @@ it("reports a port occupied by another listener instead of borrowing a primary o
 it("does not advertise an address absent from the machine just because the primary is a wildcard", async () => {
   const main = await listen();
   const port = (main.address() as AddressInfo).port;
-  share = createTailnetShare({ port, primaryAddress: () => main.address(), interfaces, handle, attach: () => {} });
+  share = createTailnetShare({ port: () => port, primaryAddress: () => main.address(), interfaces, handle, attach: () => {} });
   await share.start();
   await share.apply({ name: NAME, addresses: ["192.0.2.123"] });
   expect(share.origin()).toBeNull();
