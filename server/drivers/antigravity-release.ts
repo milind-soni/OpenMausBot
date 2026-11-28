@@ -4,7 +4,7 @@
 // archive was added on 2026-11-17 from the same registry commit; it was
 // downloaded and its hash and member sizes checked independently.
 // Registry: agentclientprotocol/registry@06229c691d24d039e2363ba12abe5c9dfae5bc66
-export const ANTIGRAVITY_RELEASE_VERSION = "1.4.3";
+export const ANTIGRAVITY_RELEASE_VERSION = "1.5.2";
 
 export interface AntigravityReleaseAsset {
   version: string;
@@ -42,7 +42,7 @@ const RELEASES = new Map<string, AntigravityReleaseAsset>([
     "linux-x64",
     {
       version: ANTIGRAVITY_RELEASE_VERSION,
-      url: "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.4.3-linux-x86_64.zip",
+      url: "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.5.2-linux-x86_64.zip",
       sha256: "0634ce5306ba92c932945455e7a83fda78e2d99c33fa8aa6ee0566206a382714",
       archiveBytes: 336_846_435,
       executable: { name: "agy_acp_server.par", bytes: 927_707_135 },
