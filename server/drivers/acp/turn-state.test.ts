@@ -137,6 +137,12 @@ describe("endTurn on a reply that ends on tool-call markup", () => {
     expect(replies).toEqual(['The answer is:\n{"ok":true}']);
   });
 
+  it("leaves prose that ends on a type or a closed tag in other words alone", () => {
+    for (const text of ["It returns a Promise<Parameter>", "The method returns Promise<parameter>", "Wrap it in a <Parameter> element"]) {
+      expect(endTurn(turnWith(text).current, true, null, "Grok"), text).toEqual({ ok: true, stopReason: null });
+    }
+  });
+
   it("leaves an ordinary announcement alone", () => {
     const { current } = turnWith("I'll keep that in mind.");
     expect(endTurn(current, true, null, "Grok")).toEqual({ ok: true, stopReason: null });

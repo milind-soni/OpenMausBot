@@ -139,12 +139,12 @@ export interface AcpTurnEnd {
 const TOOL_CALL_TAIL = ["</parameter>", "</invoke>", "<tool_call>"];
 
 /** A reply whose tail is tool-call markup no tool ran: the model wrote the call as text. A tag inside an unclosed ```
- * example block is a cut-off sample, not a leak. */
+ * example block is a cut-off sample, not a leak. The tags are matched as models write them (lower case), and an open
+ * `<parameter` only while it is still unclosed, so prose ending on a type such as `Promise<Parameter>` is a reply. */
 export function endsOnToolCallMarkup(text: string): boolean {
   const trimmed = text.trimEnd();
   if (!trimmed || (trimmed.match(/```/g)?.length ?? 0) % 2 === 1) return false;
-  const tail = trimmed.slice(-64).toLowerCase();
-  return TOOL_CALL_TAIL.some((tag) => tail.endsWith(tag)) || /<parameter(?:\s[^<>]*)?>?$/i.test(trimmed);
+  return TOOL_CALL_TAIL.some((tag) => trimmed.endsWith(tag)) || /<parameter(?:\s+name=[^<>]*)?$/.test(trimmed);
 }
 
 /** How a settling turn ends, once its last text is out. A Stop the agent answers with end_turn (OpenCode does) is the
