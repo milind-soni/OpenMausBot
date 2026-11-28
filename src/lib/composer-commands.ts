@@ -1,9 +1,9 @@
 import { blankCode, offersSkillCommand } from "../../shared/skill-command";
 
-export type ComposerSlashCommandId = "goal" | "learn" | "setup" | "burst" | "fork" | "archive" | "delete";
-
 /** A command that acts on the conversation itself instead of sending a message. */
-export type ComposerThreadCommand = "archive" | "delete";
+export type ComposerThreadCommand = "archive" | "delete" | "compact" | "context";
+
+export type ComposerSlashCommandId = "goal" | "learn" | "setup" | "burst" | "fork" | ComposerThreadCommand;
 
 export type ComposerSlashCommand =
   | { kind: "command"; id: ComposerSlashCommandId; label: `/${ComposerSlashCommandId}`; description: string }
@@ -47,9 +47,8 @@ export function goalTextFromComposer(text: string): string | null {
   return match ? (match[1] ?? "").trimStart() : null;
 }
 
-/** A whole `/archive` or `/delete` on its own, which acts on the conversation rather than sending words. */
 export function threadCommandFromComposer(text: string): ComposerThreadCommand | null {
-  const match = /^\/(archive|delete)\s*$/i.exec(text);
+  const match = /^\/(archive|delete|compact|context)\s*$/i.exec(text);
   return match ? (match[1]!.toLowerCase() as ComposerThreadCommand) : null;
 }
 

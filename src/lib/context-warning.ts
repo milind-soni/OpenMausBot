@@ -3,6 +3,10 @@ import { contextShare } from "./usage";
 
 export const CONTEXT_WARNING_PERCENT = 80;
 
+export function canCompactConversation(bot: Pick<Bot, "busy" | "switchingTo">, messages: readonly Message[]): boolean {
+  return !bot.busy && !bot.switchingTo && messages.length > 0 && !messages.at(-1)?.compaction?.fresh && !compactedSinceReading(messages);
+}
+
 export function compactedSinceReading(messages: readonly Pick<Message, "role" | "kind">[]): boolean {
   const compaction = messages.findLastIndex((message) => message.kind === "compaction");
   if (compaction < 0) return false;

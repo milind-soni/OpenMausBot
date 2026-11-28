@@ -48,6 +48,7 @@ describe("the / menu in the composer", () => {
   beforeEach(() => {
     dispatch.mockClear();
     announceArchiveNotice.mockClear();
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
     vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
     restoreComposerDraft(draftId, { text: "", attachments: [] });
@@ -81,7 +82,57 @@ describe("the / menu in the composer", () => {
 
   it("offers the built-in commands and skills at the start of a message", () => {
     fill("/");
-    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork", "/archive", "/delete", "/fork-release", "/standup"]);
+    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork", "/archive", "/delete", "/compact", "/context", "/fork-release", "/standup"]);
+  });
+
+  it("opens the current conversation's context reading without sending a message", () => {
+    const withUsage = { ...bot, tasks: [{ ...bot.tasks![0]!, usage: { turns: 1, input: 0, output: 0, costUsd: null, context: { tokens: 25_000, window: 100_000 } } }] };
+    flushSync(() => root.render(createElement(Composer, { bot: withUsage })));
+    const input = fill("/context");
+    press(input, "Enter");
+    expect(input.value).toBe("");
+    expect(container.querySelector("[data-context-panel] [data-context-meter]")?.getAttribute("data-context-meter")).toBe("25");
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("compacts the chosen conversation without sending a message", () => {
+    const withHistory: Bot = { ...bot, messages: [{ id: "visible-leaf", role: "user", kind: "text", text: "Earlier", at: 1 }] };
+    flushSync(() => root.render(createElement(Composer, { bot: withHistory })));
+    const fetch = vi.fn(async () => Response.json({ ok: true }, { status: 202 }));
+    vi.stubGlobal("fetch", fetch);
+    const input = fill("/compact");
+    press(input, "Enter");
+    expect(input.value).toBe("");
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining(`/api/bots/${bot.id}/compact`), expect.objectContaining({ method: "POST", body: JSON.stringify({ threadId: bot.threadId }) }));
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("leaves a reply draft in place when inspecting context", () => {
+    const earlier = { id: "visible-leaf", role: "user" as const, kind: "text" as const, text: "Earlier", at: 1 };
+    const onConsumeReply = vi.fn();
+    flushSync(() => root.render(createElement(Composer, { bot, replyTo: earlier, onConsumeReply })));
+    const input = fill("/context");
+    press(input, "Enter");
+    expect(input.value).toBe("");
+    expect(container.textContent).toContain("Earlier");
+    expect(onConsumeReply).not.toHaveBeenCalled();
+  });
+
+  it("does not request compaction while the bot is busy", () => {
+    flushSync(() => root.render(createElement(Composer, { bot: { ...bot, busy: true } })));
+    const fetch = vi.fn(async () => Response.json({}));
+    vi.stubGlobal("fetch", fetch);
+    const input = fill("/compact");
+    press(input, "Enter");
+    expect(input.value).toBe("/compact");
+    expect(fetch.mock.calls).toEqual([]);
+    expect(dispatch).toHaveBeenCalledWith({ type: "error", message: "Stop this bot's turn first" });
+  });
+
+  it("leaves a provider command with arguments in the message path", () => {
+    const input = fill("/compact keep the design decisions");
+    press(input, "Enter");
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "send", text: "/compact keep the design decisions" }));
   });
 
   it("leaves the conversation commands out of a blank New thread", () => {
