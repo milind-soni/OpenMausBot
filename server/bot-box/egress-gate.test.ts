@@ -87,6 +87,24 @@ linuxBox("the box's egress gate", () => {
     expect(opened.refused).toBe(0);
   });
 
+  it("a CONNECT whose first address cannot be reached goes on to the next checked address", async () => {
+    const upstream = createServer((_req, res) => res.end("ok"));
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+    cleanup.push(() => new Promise<void>((resolve) => upstream.close(() => resolve())));
+    const port = (upstream.address() as { port: number }).port;
+    // Nothing listens on the IPv6 loopback at this port, so the first attempt fails and the IPv4 one answers.
+    const opened = await gate({ resolve: async () => [{ address: "::1", family: 6 }, { address: "127.0.0.1", family: 4 }], decide: async () => null });
+    expect((await connectVia(opened.socketPath, `example.com:${port}`)).status).toBe("200");
+  });
+
+  it("a CONNECT to a destination that never answers gets a 502 at the time limit instead of waiting on", async () => {
+    // 192.0.2.1 is a documentation address: packets to it are dropped, or refused at once where there is no route.
+    const opened = await gate({ resolve: async () => [{ address: "192.0.2.1", family: 4 }], decide: async () => null, connectTimeoutMs: 300 });
+    const started = Date.now();
+    expect((await connectVia(opened.socketPath, "example.com:443")).status).toBe("502");
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
   /** A loopback listener standing in for a public host that never answers, noting each connection, each request and when it ended. */
   async function stalledUpstream() {
     const requests: Array<{ url: string; closed: boolean }> = [];
