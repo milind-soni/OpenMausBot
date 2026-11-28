@@ -30,10 +30,10 @@ import type { PassedFile } from "../host/handoff-files.ts";
 import { foldName, withTargetsHere, type CoordinateResult, type PeerDeliveryReceipt } from "../peer-delivery.ts";
 import { isIdStart } from "../peer-roster.ts";
 import type { Level } from "../runtime/types.ts";
-import { bothPlaces } from "./both-places.ts";
+import { receiveFrames } from "./ack-batch.ts"; import { bothPlaces } from "./both-places.ts";
 import { armBackground, BACKGROUND_WAIT_MS, backgroundWaitNote, cloudUnreachableTooLong, neverSent } from "./away.ts";
 import { endedSchema, stateSchema, type EndedLink, type LinkState, type Work } from "./link-state.ts";
-import { BRIEF_MAX, EXCHANGE_BYTES, FILES_MAX, LINK_EXPIRES_MS, PEERS_MAX, frameSchema, handoffOfRoot, isLinkedId, linkRoot, linkedId, parseLinked, peerKey,
+import { BRIEF_MAX, EXCHANGE_BYTES, FILES_MAX, LINK_EXPIRES_MS, PEERS_MAX, handoffOfRoot, isLinkedId, linkRoot, linkedId, parseLinked, peerKey,
   type FileMeta, type FileWay, type Frame, type HandoffFrame, type LinkedBot, type Numbered, type Place, type ResultFrame } from "./protocol.ts";
 
 const FILE = "bot-link.json";
@@ -961,28 +961,7 @@ export function createBotLink(deps: BotLinkDeps) {
       return work?.peer === peer ? returned(work)[index] : undefined;
     },
     /** Frames from a place, each checked; one that does not parse is dropped. */
-    receive(peer: string, frames: readonly unknown[]): void {
-      let pendingAcknowledgments = 0;
-      const queueAcknowledgmentSave = () => { pendingAcknowledgments += 1; };
-      const flushAcknowledgments = () => {
-        const attempts = pendingAcknowledgments;
-        pendingAcknowledgments = 0;
-        for (let attempt = 0; attempt < attempts; attempt += 1) {
-          try { save(); return; } catch (error) { log(`bot link: done failed (${String(error)})`); }
-        }
-      };
-      try {
-        for (const raw of frames) {
-          const parsed = frameSchema.safeParse(raw);
-          if (!parsed.success || parsed.data.t !== "done") flushAcknowledgments();
-          if (!parsed.success) { log("bot link: a frame that did not parse was dropped"); continue; }
-          try { take(peer, parsed.data, queueAcknowledgmentSave); } catch (error) {
-            flushAcknowledgments();
-            log(`bot link: ${parsed.data.t} failed (${String(error)})`);
-          }
-        }
-      } finally { flushAcknowledgments(); }
-    },
+    receive(peer: string, frames: readonly unknown[]): void { receiveFrames(frames, (frame, saveAcknowledgment) => take(peer, frame, saveAcknowledgment), save, log); },
     /** What waits to go to a place, after `ack` (frames up to it were taken and are dropped), as much as one exchange carries. */
     outgoing(peer: string, ack: number): Numbered[] {
       const one = live.get(peer);
