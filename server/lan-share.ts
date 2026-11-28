@@ -22,7 +22,7 @@ export interface LanShareState {
 }
 
 export interface LanShareOptions {
-  port: number;
+  port(): number;
   handle: Handle;
   attach: (server: Server, handle: Handle) => void;
   /** The home network addresses links and devices were made for; none while nothing is shared there. */
@@ -80,7 +80,7 @@ export function createLanShare(options: LanShareOptions) {
     });
     return new Promise((resolve, reject) => {
       server.once("error", reject);
-      server.listen({ port: options.port, host: address }, () => {
+      server.listen({ port: options.port(), host: address }, () => {
         server.off("error", reject);
         server.on("error", (failure) => log(`home network: ${address} ${failure.message}`));
         resolve(server);
@@ -90,7 +90,7 @@ export function createLanShare(options: LanShareOptions) {
 
   async function bind(asked: string[]): Promise<void> {
     const primary = options.primaryAddress?.();
-    const wildcard = Boolean(primary && typeof primary === "object" && primary.port === options.port && primary.address === "0.0.0.0");
+    const wildcard = Boolean(primary && typeof primary === "object" && primary.port === options.port() && primary.address === "0.0.0.0");
     const here = asked.length ? addresses() : [];
     const wanted = asked.filter((address) => here.includes(address));
     const on = asked.length > 0;
@@ -105,12 +105,12 @@ export function createLanShare(options: LanShareOptions) {
       if (listeners.has(address) || covered.includes(address)) continue;
       try {
         listeners.set(address, await open(address));
-        log(`home network: listening on ${address}:${options.port}`);
+        log(`home network: listening on ${address}:${options.port()}`);
       } catch (failure) {
         failures.push(`${address}: ${(failure as NodeJS.ErrnoException).code ?? (failure as Error).message}`);
       }
     }
-    allowed = new Set(listening().map((address) => `${address}:${options.port}`));
+    allowed = new Set(listening().map((address) => `${address}:${options.port()}`));
     error = on && listening().length === 0
       ? failures.length ? `could not listen on the home network (${failures.join("; ")})` : "this computer isn't on that home network now"
       : failures.length ? `could not listen on ${failures.join("; ")}` : null;
