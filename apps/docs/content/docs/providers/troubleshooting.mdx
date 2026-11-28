@@ -34,6 +34,24 @@ the one requested, the turn stops before sending your message. Check the native
 Codex sandbox setup and selected access mode, then retry. MausBot does not
 silently replace that policy with broader access.
 
+## Review a generated soundtrack in a Codex chat
+
+In an ordinary Codex conversation, MausBot sends text and images to Codex. A
+WAV or MP3 attachment reaches the conversation as a file reference. An attached
+MP4 can also provide sampled stills when `ffmpeg` and `ffprobe` are available to
+the server. This integration sends no audio track to Codex for listening.
+Browser playback is for the person watching, and changing codecs or choosing a
+different Codex model does not add audio input to this chat path.
+
+1. Ask the bot to share the final export in the chat with `attach_file` if it
+   has that tool. Otherwise, open the export from the folder where the bot saved it.
+2. Play the attachment in chat, or download it and play it locally. Listen to
+   the final mix for pronunciation, pacing, expression and the balance between
+   narration and background sound.
+3. Give the bot timestamps and notes for any changes. It can also check captions,
+   sampled frames, duration and audio levels when it has the necessary files and
+   tools. Use those checks to guide the listening review.
+
 ## Windows notes
 
 Use a real `.exe`, `.cmd`, or resolvable command path in the engine override. If a CLI was installed in WSL, the Windows desktop app cannot treat that Linux binary as a native Windows executable without an explicit bridge or wrapper.
