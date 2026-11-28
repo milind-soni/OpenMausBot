@@ -7,10 +7,12 @@
 // T3 Tools Inc. (full text in third_party/t3-code/LICENSE); modified: plain Node in place of Effect, the policy is
 // the caller's and every refusal is reported, localhost names resolve here as Chrome resolves them, a failed
 // upstream connection gets a SOCKS reply, and a connection may go out through an upstream.
+import { lookup } from "node:dns/promises";
 import { connect, createServer, isIP, type BlockList, type Socket } from "node:net";
 import type { Duplex } from "node:stream";
 
 import type { LinkOpened } from "../../../electron/device-link-protocol.mjs";
+import { cloudHomeConfigured } from "../../cloud-home.ts";
 import { lookupName } from "./names.ts";
 import { addressClass, namesThisMachine, ownAddresses } from "./policy.ts";
 
@@ -77,7 +79,9 @@ export async function resolveTarget(host: string): Promise<ResolvedAddress[]> {
   const literal = isIP(host);
   if (literal) return [{ address: host, family: literal }];
   if (namesThisMachine(host)) return LOOPBACK_NAMES;
-  return lookupName(host).catch(() => []);
+  // A Cloud home asks the name servers itself (names.ts). A person's own computer keeps the system lookup, which
+  // follows the network it is on: a VPN's name servers, split DNS, and the hosts file ahead of public answers.
+  return (cloudHomeConfigured() ? lookupName(host) : lookup(host, { all: true, verbatim: true })).catch(() => []);
 }
 
 // SOCKS5 (RFC 1928) replies: success, refused by rule, host unreachable, connection refused, command unsupported.

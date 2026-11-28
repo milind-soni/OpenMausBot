@@ -1,14 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { createNameLookup, type NameAddress } from "./names.ts";
+import { createNameLookup, hasPublicIpv6, type NameAddress } from "./names.ts";
 
 const coded = (code: string) => Object.assign(new Error(code), { code });
 const never = <T>() => new Promise<T>(() => {});
 
 describe("the gates' name lookup", () => {
-  it("asks the name servers for both families and lists IPv6 first", async () => {
+  it("asks the name servers for both families and lists IPv6 first on a machine with a routable IPv6 address", async () => {
     const asked: string[] = [];
     const lookup = createNameLookup({
+      ipv6First: () => true,
       query: async (host, family) => { asked.push(`${host}/${family}`); return family === 4 ? ["203.0.113.7"] : ["2001:db8::7"]; },
       system: async () => { throw new Error("the system lookup is not asked when the name servers answer"); },
     });
@@ -106,5 +107,31 @@ describe("the gates' name lookup", () => {
     expect(asks).toBe(3);
     await lookup("a.example");
     expect(asks).toBe(4);
+  });
+
+  it("lists IPv4 first on a machine with no routable IPv6 address, for the callers that connect to the first address only", async () => {
+    const lookup = createNameLookup({ ipv6First: () => false, query: async (_host, family) => family === 4 ? ["203.0.113.7"] : ["2001:db8::7"] });
+    expect(await lookup("example.com")).toEqual([{ address: "203.0.113.7", family: 4 }, { address: "2001:db8::7", family: 6 }]);
+  });
+
+  it("counts only a routable IPv6 address: not loopback, link-local or a private one", () => {
+    const entry = (address: string, family: "IPv4" | "IPv6", internal = false) => ({ address, family, internal, netmask: "", mac: "", cidr: null }) as never;
+    expect(hasPublicIpv6({ lo: [entry("::1", "IPv6", true)], eth0: [entry("10.0.0.5", "IPv4"), entry("fe80::1", "IPv6"), entry("fd00::5", "IPv6")] })).toBe(false);
+    expect(hasPublicIpv6({ eth0: [entry("2a01:4f8:c0c::1", "IPv6")] })).toBe(true);
+    expect(hasPublicIpv6({})).toBe(false);
+  });
+
+  it("makes its resolver again after a round nobody answered, and not after an answer or a 'no such record'", async () => {
+    let renewed = 0, mode: "silent" | "answer" | "missing" = "silent";
+    const lookup = createNameLookup({
+      waitMs: 30, freshMs: 0, renew: () => { renewed += 1; },
+      query: () => mode === "silent" ? never<string[]>() : mode === "answer" ? Promise.resolve(["203.0.113.7"]) : Promise.reject(coded("ENOTFOUND")),
+      system: async () => [],
+    });
+    await lookup("example.com");
+    expect(renewed).toBe(1);
+    mode = "answer"; await lookup("example.com");
+    mode = "missing"; await lookup("other.example");
+    expect(renewed).toBe(1);
   });
 });
