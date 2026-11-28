@@ -94,7 +94,7 @@ describe("the address a link names", () => {
 });
 
 const deps = (over: Partial<ShareComputerDeps> = {}): ShareComputerDeps => ({
-  port: 8799, sessions, lan: { sync: async () => {}, state: () => ({ on: false, listening: [], error: null }) },
+  port: () => 8799, sessions, lan: { sync: async () => {}, state: () => ({ on: false, listening: [], error: null }) },
   tailnetOrigin: () => "http://ada-macbook.tail4c2e.ts.net:8799", lanAddresses: () => ["192.168.1.23"], lanAllowed: true, remoteRefusal: () => null, ...over,
 });
 
@@ -157,7 +157,7 @@ describe("the home network listener", () => {
     const port = await free();
     let handled = 0;
     share = createLanShare({
-      port, wanted: () => (wanted ? ["127.0.0.1"] : []), addresses: () => ["127.0.0.1"], attach: (_server: Server) => {},
+      port: () => port, wanted: () => (wanted ? ["127.0.0.1"] : []), addresses: () => ["127.0.0.1"], attach: (_server: Server) => {},
       handle: async (_req, res) => { handled++; res.end("handled"); },
     });
     await share.start();
@@ -176,7 +176,7 @@ describe("the home network listener", () => {
 
   it("answers nothing on a network this computer isn't on any more", async () => {
     const port = await free();
-    share = createLanShare({ port, wanted: () => ["192.168.77.9"], addresses: () => ["127.0.0.1"], attach: (_server: Server) => {}, handle: async (_req, res) => { res.end(); } });
+    share = createLanShare({ port: () => port, wanted: () => ["192.168.77.9"], addresses: () => ["127.0.0.1"], attach: (_server: Server) => {}, handle: async (_req, res) => { res.end(); } });
     await share.start();
     expect(share.state()).toMatchObject({ on: true, listening: [] });
     await expect(ask(port, `127.0.0.1:${port}`)).rejects.toThrow();
