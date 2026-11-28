@@ -49,12 +49,16 @@
 
 - ✅ #6659 → PR #7883：本地 skill 文件夹导入；179 项定向测试、6 项 Electron 读取和 IPC 测试、typecheck/lint/i18n/build:server/pre-push 通过，双主题截图已加入，MERGEABLE，英文 issue 回复已更新。模拟了原生对话框，未实测操作系统对话框。
 
+- ✅ #5628 → PR #7885：Page 文字高亮、100 points、计数和清除；45 项定向测试、6 项词汇检查、Chromium 选区回归、typecheck/lint/i18n/pre-push 通过，附双主题截图，MERGEABLE，英文 issue 回复已发。日志 `../evidence/5628-regression.log`、`../evidence/5628-browser.log`。
+
 - ✅ #6519 → PR #7887：侧栏当前会话强调恢复为 Advanced 设置中的可选蓝色样式，默认保持灰色；持久化偏好、类型、lint、i18n、sidebar/inbox/settings 测试通过，MERGEABLE，英文 issue 回复已发。
 
 - 当前已提交 11 个 PR；其中 #6270 仅改善诊断，暂计 10/50。M2 仍需一个替补修复。
 - M2 替补 **#6519**（英文）：issue 仍开放、无人分配、无认领评论与活跃同题 PR。#6111 引入蓝色强调，#6425 已恢复灰色为默认，当前 main 无启用开关。范围是 Settings → Appearance 的 Advanced 布局区、本地偏好、侧栏当前会话的视觉样式。验收覆盖默认灰色、切换与刷新持久化、当前会话强调以及键盘焦点；跑 sidebar/settings 定向 Vitest、typecheck、lint、i18n、前后双主题浏览器截图及 GitHub 检查。
 
-## M3 — 第 6–10 项（进行中；9/50 已通过复核）
+- M2 替补验收 **#5181**（英文，进行中）：2026-11-28 检查 issue 仍开放、无 assignee/评论/交叉认领，PR 搜索无同题活跃项。当前 `main` 的 `readyLocalVmForTurn` 在容器已启动且 Cua 尚未就绪时提前返回，已就绪的显式 VM 也可能延迟到首个工具调用才领取 lease。保留现有目标解析、权限、租约和 run ID，让定时执行先验证 VM 再启动引擎。用仓库隔离 fixture 验证定时触发、已就绪复用、停止 VM 唤醒与工作目录，及 VM 不可用时报告失败并且不启动引擎。`omo-job test -- pnpm exec vitest run server/group-local-vm.e2e.test.ts server/container-computer.test.ts scripts/testing/file-size-ratchet.test.ts`，再执行 `pnpm typecheck`、`pnpm lint`、`pnpm build:server`。
+
+## M3 — 第 6–10 项（已有交付；随 M2 替补一并复核）
 
 下一批候选（来自 triage 报告，已验证 open、unassigned、无活跃 PR）：
 
