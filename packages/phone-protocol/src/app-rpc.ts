@@ -35,7 +35,8 @@ export function pageMethodUse(method: PageRpcMethod): PageUse {
 }
 
 /** Additional RPC methods a UI plugin may ask its host for, gated by the plugin manifest's `uses`. */
-export const PLUGIN_RPC_METHODS = ["mausbot/connector/accounts", "mausbot/connector/call"] as const;
+export const PHOTO_FRAME_RPC = "mausbot/photo-frame/request";
+export const PLUGIN_RPC_METHODS = ["mausbot/connector/accounts", "mausbot/connector/call", PHOTO_FRAME_RPC] as const;
 export type PluginRpcMethod = (typeof PLUGIN_RPC_METHODS)[number];
 
 export const UI_PLUGIN_RPC_METHODS = [...PAGE_RPC_METHODS, ...PLUGIN_RPC_METHODS] as const;

@@ -90,6 +90,12 @@ await build({
   banner: NODE_REQUIRE,
 });
 
+const photoPlugin = join(root, "plugins", "google-photos");
+const bundledPhotoPlugin = join(root, "dist-server", "plugins", "google-photos");
+mkdirSync(join(bundledPhotoPlugin, "dist"), { recursive: true });
+copyFileSync(join(photoPlugin, "manifest.json"), join(bundledPhotoPlugin, "manifest.json"));
+copyFileSync(join(photoPlugin, "dist", "index.html"), join(bundledPhotoPlugin, "dist", "index.html"));
+
 // External MCP clients launch this as an independent stdio process, so release
 // users need no repository, TypeScript, pnpm or node_modules.
 await build({

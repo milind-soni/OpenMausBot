@@ -362,6 +362,9 @@ const helperSource = (room: boolean) => `(function () {
       return call("mausbot/connector/call", payload);
     }
   };
+  api.photoFrame = {
+    request: function (params) { return call("mausbot/photo-frame/request", params); }
+  };
   Object.defineProperty(window, "mausbot", { value: api, enumerable: true });
 })();`;
 

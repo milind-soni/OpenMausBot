@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
-import { UI_PLUGIN_RPC_METHODS, type UiPluginRpcMethod } from "../../packages/phone-protocol/src/app-rpc.ts";
+import { PHOTO_FRAME_RPC, UI_PLUGIN_RPC_METHODS, type UiPluginRpcMethod } from "../../packages/phone-protocol/src/app-rpc.ts";
 import { UI_PLUGIN_ID_PATTERN } from "../../packages/phone-protocol/src/wire.ts";
+import { PHOTO_FRAME_PLUGIN_ID } from "../../shared/dashboard-photos.ts";
 import { APP_LIMITS } from "../../shared/app.ts";
 import { RPC_HOST_REFUSED, RPC_INVALID_PARAMS, RPC_METHOD_NOT_FOUND } from "../../shared/app-frame/bridge.ts";
 import { pluginHasUse, UI_PLUGIN_LIMITS } from "../../shared/ui-plugins.ts";
@@ -94,7 +95,7 @@ export function createUiPluginsRoutes(deps: {
 
     if (isList) {
       if (method !== "GET") return json(res, 405, { error: "Method not allowed", code: "invalid_request" });
-      return json(res, 200, { plugins: deps.registry.listCatalog() });
+      return json(res, 200, { plugins: deps.registry.listCatalog().filter((plugin) => plugin.id !== PHOTO_FRAME_PLUGIN_ID) });
     }
 
     if (installMatch) {
@@ -162,6 +163,10 @@ export function createUiPluginsRoutes(deps: {
 
       const rpcMethod = body.method as UiPluginRpcMethod;
       const params = isRecord(body.params) ? body.params : {};
+
+      if (rpcMethod === PHOTO_FRAME_RPC) {
+        return json(res, 409, { error: { code: RPC_HOST_REFUSED, message: "Open the dashboard configurator to set up the photo frame." } });
+      }
 
       if (rpcMethod === "mausbot/data/query") {
         return json(res, 409, {

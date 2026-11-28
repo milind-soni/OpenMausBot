@@ -22,6 +22,7 @@ export interface MausbotPluginBridge {
     set(key: string, value?: unknown): Promise<void>;
     keys(): Promise<string[]>;
   };
+  photoFrame?: { request(params: Record<string, unknown>): Promise<unknown> };
   connector?: {
     accounts(app: string): Promise<UiPluginConnectorAccountsResult>;
     call(params: UiPluginConnectorCallParams): Promise<UiPluginConnectorCallResult>;

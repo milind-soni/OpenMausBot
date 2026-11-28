@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "id": "google-photos",
+  "version": "0.1.0",
+  "name": "Google Photos",
+  "description": "Configure the family dashboard photo frame.",
+  "entry": "dist/index.html",
+  "uses": []
+}

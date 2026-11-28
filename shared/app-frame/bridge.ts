@@ -1,3 +1,4 @@
+import { PHOTO_FRAME_PLUGIN_ID } from "../dashboard-photos.ts";
 // The host side of the MCP Apps bridge (io.modelcontextprotocol/ui, stable 2026-01-26) for one app frame. It
 // runs in the desktop renderer and, bundled, in the phones' web views, so it never touches a window: a platform
 // hands it each `message` event and an adapter for the rest.
@@ -14,6 +15,7 @@ import {
   type PageRpcMethod,
   type PageUse,
   type PluginRpcMethod,
+  PHOTO_FRAME_RPC,
   type JsonRpcError,
   type JsonRpcId,
   type JsonRpcMessage,
@@ -388,6 +390,17 @@ export function createAppBridge(options: AppBridgeOptions): AppBridge {
   const onPluginRpc = async (id: JsonRpcId, method: PluginRpcMethod, params: Record<string, unknown>) => {
     if (mcp) return fail(id, RPC_METHOD_NOT_FOUND, "Method not found");
     if (doc.room) return fail(id, RPC_HOST_REFUSED, ROOM_VIEW_ONLY);
+    if (method === PHOTO_FRAME_RPC) {
+      if (doc.messageId !== `plugin:${PHOTO_FRAME_PLUGIN_ID}`) return fail(id, RPC_HOST_REFUSED, "This app cannot configure the photo frame.");
+      if (!rates.rpc.take()) return fail(id, RPC_HOST_REFUSED, "Too many photo frame requests. Wait a moment.");
+      try {
+        respond(id, (await adapter.callRpc(method, params)) ?? {});
+      } catch (error) {
+        const failure = rpcErrorFrom(error);
+        fail(id, failure.code, failure.message);
+      }
+      return;
+    }
     const app = params.app;
     if (typeof app !== "string" || !CONNECTOR_SLUG_PATTERN.test(app)) {
       return fail(id, RPC_INVALID_PARAMS, "A valid connector app slug is required.");

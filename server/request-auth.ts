@@ -538,6 +538,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   { methods: ["POST"], path: /^\/api\/github\/sign-in\/(?:start|cancel|token|sign-out)$/ },
   // Dashboard Google Tasks: the handler checks family membership, connection access, and selected account per request.
   { methods: ["GET", "PUT"], path: /^\/api\/dashboard\/tasks$/ },
+  { methods: ["GET"], path: /^\/api\/bots\/[\w-]+\/dashboard\/photos(?:\/(?:configuration|document|image))?$/ },
+  { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/dashboard\/photos\/configuration$/ },
   { methods: ["POST"], path: /^\/api\/dashboard\/tasks\/lists\/[^/]+\/tasks\/[^/]+\/(?:complete|reopen)$/ },
 ];
 

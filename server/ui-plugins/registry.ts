@@ -248,10 +248,28 @@ export class UiPluginRegistry {
     if (!manifest) {
       return { ok: false, status: 404, error: "Installed plugin manifest is missing or invalid.", code: "plugin_not_installed" };
     }
-    const pluginDir = join(this.installRoot, id);
+    return this.documentFrom(join(this.installRoot, id), manifest);
+  }
+
+  buildBundledDocument(id: string): ReturnType<UiPluginRegistry["buildDocument"]> {
+    if (!UI_PLUGIN_ID_PATTERN.test(id)) {
+      return { ok: false, status: 400, error: "Invalid plugin id.", code: "invalid_request" };
+    }
+    const packagedRoot = fileURLToPath(new URL("./plugins", import.meta.url));
+    const sourceRoot = process.env.OMB_UI_PLUGINS_DIR || !existsSync(packagedRoot) ? this.sourceRoot : packagedRoot;
+    const pluginDir = join(sourceRoot, id);
+    const path = resolveContainedFile(pluginDir, "manifest.json");
+    const manifest = path ? readManifestFile(path) : null;
+    if (!manifest || manifest.id !== id) {
+      return { ok: false, status: 404, error: "Bundled plugin is unavailable.", code: "plugin_not_found" };
+    }
+    return this.documentFrom(pluginDir, manifest);
+  }
+
+  private documentFrom(pluginDir: string, manifest: UiPluginManifest): ReturnType<UiPluginRegistry["buildDocument"]> {
     const entryFile = resolveContainedFile(pluginDir, manifest.entry);
     if (!entryFile) {
-      return { ok: false, status: 404, error: "Installed plugin entry is missing.", code: "plugin_not_installed" };
+      return { ok: false, status: 404, error: "Plugin entry is missing.", code: "plugin_not_installed" };
     }
     const stat = statSync(entryFile);
     if (stat.size > UI_PLUGIN_LIMITS.htmlBytes) {

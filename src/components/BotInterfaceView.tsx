@@ -21,7 +21,7 @@ function renderInterfaceLayout(layout: Bot["uiInterfaceLayout"], botId: string) 
   }
   switch (layout) {
     case "dashboard":
-      return <DashboardPage key={botId} />;
+      return <DashboardPage key={botId} botId={botId} />;
     case "cheat-sheet":
       return <CheatSheetPage />;
     case "custom":

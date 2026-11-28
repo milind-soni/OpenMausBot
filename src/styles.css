@@ -3990,3 +3990,25 @@ button:disabled.bg-danger {
 :root[data-reduced-motion="true"] .thread-tab,
 :root[data-reduced-motion="true"] .thread-tab::before,
 :root[data-reduced-motion="true"] .thread-tab-indicator { animation: none !important; transition: none !important; }
+
+@keyframes dashboard-photo-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.dashboard-photo-enter {
+  animation: dashboard-photo-enter 600ms ease-out;
+}
+
+[data-photo-frame]:has(img) + div .dashboard-photo-surface,
+[data-photo-frame]:has(img) + div .dashboard-photo-countdowns li {
+  background-color: var(--color-card);
+}
+
+[data-photo-frame]:has(img) + div .dashboard-photo-surface:first-child {
+  padding-inline: 1rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-photo-enter { animation: none; }
+}

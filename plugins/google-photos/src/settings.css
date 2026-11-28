@@ -1,0 +1,8 @@
+html, body, #root {
+  height: auto;
+  min-height: 0;
+}
+
+button:not(:disabled), select:not(:disabled) {
+  cursor: pointer;
+}
