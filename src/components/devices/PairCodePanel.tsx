@@ -9,7 +9,7 @@ import type { SessionState } from "@/lib/session";
 import { readSharedSessionState } from "@/lib/shared-session";
 import { api } from "@/state/api";
 import { useStoreSelector } from "@/state/store-select";
-import { canPairDevices, computerLink, pairingBlockedReason, phoneSecretNote, sameWifiOnlyLink, type PairingOffer } from "../ServerPairingCard";
+import { canPairDevices, computerLink, pairingBlockedReason, phoneRefusedHost, phoneSecretNote, sameWifiOnlyLink, type PairingOffer } from "../ServerPairingCard";
 import { Select } from "../Select";
 import { TeamPhoneCard } from "../TeamPhoneCard";
 import { PhoneCodeCard, TypedCode, Waiting } from "./CodeCard";
@@ -180,6 +180,7 @@ export function PairCodePanel({ kind, address, onConnected, cloudHome = false, a
   }
   if (kind === "phone") {
     const secretNote = phoneSecretNote(offer);
+    const refusedHost = phoneRefusedHost(offer.url);
     const notes = <>
       {link && <button type="button" onClick={copy} data-copy-link="" className="ui-button ui-button-sm w-fit">
         {t(copied === "copied" ? "remote.serverPairing.copied" : copied === "failed" ? "common.copyFailed" : "remote.serverPairing.copyLink")}
@@ -189,13 +190,15 @@ export function PairCodePanel({ kind, address, onConnected, cloudHome = false, a
         <option value="admin">{t("remote.serverPairing.scope.admin")}</option>
         <option value="client">{t("remote.serverPairing.scope.client")}</option>
       </Select>}
-      <p className="text-[12px] leading-4 text-ink-secondary">{t(cloudHome ? "phone.pair.cloudPersonal" : "remote.serverPairing.subtitle", { app: productName() })}</p>
+      {!refusedHost && <p className="text-[12px] leading-4 text-ink-secondary">{t(cloudHome ? "phone.pair.cloudPersonal" : "remote.serverPairing.subtitle", { app: productName() })}</p>}
       {secretNote && <p data-pair-no-phone-secrets="" className="text-[12px] leading-4 text-ink-secondary">{secretNote}</p>}
-      {sameWifiOnlyLink(offer.url) && <p data-pair-same-wifi="" className="text-[12px] leading-4 text-ink-secondary">{t("remote.serverPairing.sameWifiOnly", { app: productName() })}</p>}
+      {!refusedHost && sameWifiOnlyLink(offer.url) && <p data-pair-same-wifi="" className="text-[12px] leading-4 text-ink-secondary">{t("remote.serverPairing.sameWifiOnly", { app: productName() })}</p>}
     </>;
-    if (link) return <PhoneCodeCard link={link.link} code={offer.code} expiresAt={offer.expiresAt} connected={connected}>{notes}</PhoneCodeCard>;
+    if (link && !refusedHost) return <PhoneCodeCard link={link.link} code={offer.code} expiresAt={offer.expiresAt} connected={connected}>{notes}</PhoneCodeCard>;
     return <div className="flex flex-col gap-3" data-pair-panel="phone">
-      <p className="text-[13px] leading-[18px] text-ink">{t("phone.code.typeIntro", { app: productName() })}</p>
+      {refusedHost
+        ? <p data-pair-app-refuses="" className="text-[13px] leading-[18px] text-ink">{t("phone.code.appRefusesAddress", { app: productName(), host: refusedHost })}</p>
+        : <p className="text-[13px] leading-[18px] text-ink">{t("phone.code.typeIntro", { app: productName() })}</p>}
       <TypedCode label={t("connect.code")} code={offer.code} expiresAt={offer.expiresAt} />
       <Waiting connected={connected} waiting={t("devicesPage.addFlow.waitingPhone")} />
       {notes}

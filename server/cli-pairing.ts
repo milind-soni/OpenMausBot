@@ -2,6 +2,7 @@
 // owner just by being here, so it signs in once with the link printed for it.
 import qrcode from "qrcode-terminal";
 
+import { phoneAppAcceptsLink } from "../packages/phone-protocol/src/pairing-code.ts";
 import { cliCommand } from "./cli-invocation.ts";
 import type { PhoneRelayStatus } from "./phone-relay.ts";
 
@@ -48,12 +49,17 @@ export function pairingBlock(input: {
     return lines.join("\n");
   }
   const scanInvite = input.phone === "android" && Boolean(input.inviteUrl);
+  const appRefuses = !scanInvite && !phoneAppAcceptsLink(input.link);
   lines.push(`Link           ${input.link}`);
   lines.push("");
   lines.push("  Desktop app   ＋ → Connect to another computer, paste the link");
-  lines.push(scanInvite ? "  Phone         scan this with the MausBot app" : "  Phone         scan with your camera or the MausBot app");
+  lines.push(scanInvite ? "  Phone         scan this with the MausBot app" : appRefuses ? "  Phone         scan with your camera to open it in the browser" : "  Phone         scan with your camera or the MausBot app");
   lines.push("");
   lines.push(qrToString(scanInvite ? input.inviteUrl! : input.link));
+  if (appRefuses) {
+    lines.push(`The MausBot app can't connect to ${new URL(input.link).host}. It needs HTTPS, a home Wi-Fi address or a .ts.net name:`);
+    lines.push(`give this server an https:// address, or use ${input.prefix} serve --lan or ${input.prefix} serve --tailscale in place of this one.`);
+  }
   if (!input.chatOnly) lines.push(`For a phone (chat and approvals only)   ${input.prefix} pair --phone`);
   return lines.join("\n");
 }
