@@ -154,3 +154,17 @@ it("lists catalog plugin tiles, installs on first pick, and toggles layout on su
     patch: { uiInterfaceLayout: null },
   });
 });
+
+it("selects the Website interface for this bot", async () => {
+  setRelayLink({ close: () => undefined, fetch: async () => jsonResponse({ plugins: [] }) });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  await act(async () => { root.render(createElement(UiInterfaceSetting, { bot: baseBot })); });
+  await flush();
+  const tile = Array.from(host.querySelectorAll("button")).find((button) => button.textContent === "Website");
+  expect(tile).toBeTruthy();
+  await act(async () => { tile!.click(); });
+  expect(dispatched).toEqual([{ type: "updateBot", botId: "bot-1", patch: { uiInterfaceLayout: "website" } }]);
+  await act(async () => { root.unmount(); });
+});

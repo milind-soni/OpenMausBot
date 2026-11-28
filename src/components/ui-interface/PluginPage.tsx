@@ -213,7 +213,7 @@ export function PluginPage({ botId, pluginId }: { botId: string; pluginId: strin
 
   if ((loading && !doc) || (doc && !connectorsChecked)) {
     return (
-      <div data-ui-interface-layout={`plugin:${pluginId}`} className="flex h-full w-full items-start justify-center px-5 pt-18">
+      <div data-ui-interface-layout={`plugin:${pluginId}`} className="flex h-full w-full items-start justify-center px-5">
         <div role="status" className="flex items-center gap-2.5 rounded-xl border border-hairline bg-card px-4 py-3 text-[13px] text-ink-secondary">
           <Loader2 size={15} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
           <span>Loading interface…</span>
@@ -224,7 +224,7 @@ export function PluginPage({ botId, pluginId }: { botId: string; pluginId: strin
 
   if (error) {
     return (
-      <div data-ui-interface-layout={`plugin:${pluginId}`} className="flex h-full w-full items-start justify-center px-5 pt-18">
+      <div data-ui-interface-layout={`plugin:${pluginId}`} className="flex h-full w-full items-start justify-center px-5">
         <div role="alert" className="flex max-w-md flex-col gap-3 rounded-xl border border-hairline bg-card p-5">
           <p className="text-[15px] font-medium text-ink">{error.message}</p>
           <div className="flex flex-wrap items-center gap-2">
@@ -255,7 +255,7 @@ export function PluginPage({ botId, pluginId }: { botId: string; pluginId: strin
   if (missingConnector) {
     const card = fallbackCardFor(missingConnector.slug);
     return (
-      <div data-ui-interface-layout={`plugin:${pluginId}`} className="flex h-full w-full items-start justify-center px-5 pt-18">
+      <div data-ui-interface-layout={`plugin:${pluginId}`} className="flex h-full w-full items-start justify-center px-5">
         <div data-ui-plugin-connect={missingConnector.slug} className="flex w-full max-w-md flex-col gap-3">
           {missingConnector.reconnect ? (
             <div role="status" className="flex flex-col gap-3 rounded-xl border border-hairline bg-card p-5">
@@ -294,7 +294,7 @@ export function PluginPage({ botId, pluginId }: { botId: string; pluginId: strin
   if (!doc) return null;
 
   return (
-    <div data-ui-interface-layout={`plugin:${pluginId}`} className="h-full w-full pt-16">
+    <div data-ui-interface-layout={`plugin:${pluginId}`} className="h-full w-full">
       <AppFrame
         doc={doc}
         botId={botId}

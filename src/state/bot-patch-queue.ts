@@ -49,6 +49,7 @@ export type BotUpdatePatch = Partial<
     | "cacheKeepWarm"
     | "checkWork"
     | "mcpServers"
+    | "uiInterfaceWebsiteUrl"
     | "modelSelection"
   >
 > & {

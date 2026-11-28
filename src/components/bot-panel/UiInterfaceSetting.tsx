@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { BookOpenText, Check, Download, Grid2x2Plus, Images, LayoutDashboard, Loader2, Puzzle } from "lucide-react";
+import { BookOpenText, Check, Download, Grid2x2Plus, Globe, Images, LayoutDashboard, Loader2, Puzzle } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -123,6 +123,16 @@ export function UiInterfaceSetting({ bot }: { bot: Bot }) {
         >
           <div className="flex h-full items-center justify-center bg-inset text-ink-secondary">
             <Grid2x2Plus size={36} strokeWidth={1.4} aria-hidden="true" />
+          </div>
+        </TemplateTile>
+        <TemplateTile
+          title={t("botPanel.uiInterface.website")}
+          selected={bot.uiInterfaceLayout === "website"}
+          disabled={!canEdit || installingId !== null}
+          onClick={() => selectLayout("website")}
+        >
+          <div className="flex h-full items-center justify-center bg-inset text-ink-secondary">
+            <Globe size={36} aria-hidden="true" />
           </div>
         </TemplateTile>
         {plugins.map((plugin) => {

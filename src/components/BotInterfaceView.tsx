@@ -14,15 +14,18 @@ import DashboardPage from "./dashboard/DashboardPage";
 import { CheatSheetPage } from "./ui-interface/CheatSheetPage";
 import { CustomPage } from "./ui-interface/CustomPage";
 import { PluginPage } from "./ui-interface/PluginPage";
+import { WebsitePage } from "./ui-interface/WebsitePage";
 import { PhotoFramePage } from "./ui-interface/PhotoFramePage";
 
-function renderInterfaceLayout(layout: Bot["uiInterfaceLayout"], botId: string) {
+function renderInterfaceLayout(layout: Bot["uiInterfaceLayout"], botId: string, bot: Bot) {
   const pluginId = parsePluginLayout(layout);
   if (pluginId) {
     if (pluginId === PHOTO_FRAME_PLUGIN_ID) return <PhotoFramePage key={botId} botId={botId} />;
     return <PluginPage botId={botId} pluginId={pluginId} />;
   }
   switch (layout) {
+    case "website":
+      return <WebsitePage key={botId} bot={bot} />;
     case "dashboard":
       return <DashboardPage key={botId} botId={botId} />;
     case "cheat-sheet":
@@ -71,7 +74,7 @@ export function BotInterfaceView({ bot }: { bot: Bot }) {
         </div>
       </div>
       <div data-bot-interface-page="" className="relative z-0 min-h-0 w-full flex-1">
-        {renderInterfaceLayout(bot.uiInterfaceLayout, bot.id)}
+        {renderInterfaceLayout(bot.uiInterfaceLayout, bot.id, bot)}
       </div>
     </main>
   );

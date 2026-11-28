@@ -1,3 +1,4 @@
+import { websiteUrl } from "../../shared/website-url.ts";
 import { z } from "zod";
 
 import { approvalModeFor, isApprovalMode, type ApprovalMode } from "../../shared/approval-mode.ts";
@@ -206,6 +207,11 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           return json(res, 400, { error: "uiInterfaceLayout must be a supported layout or null" });
         }
         patch.uiInterfaceLayout = body.uiInterfaceLayout ?? undefined;
+      }
+      if (body.uiInterfaceWebsiteUrl !== undefined) {
+        const url = websiteUrl(body.uiInterfaceWebsiteUrl);
+        if (!url) return json(res, 400, { error: "Enter a public HTTPS website address." });
+        patch.uiInterfaceWebsiteUrl = url;
       }
       let section: string | undefined | null;
       if (body.section !== undefined) {

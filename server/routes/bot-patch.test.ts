@@ -90,7 +90,7 @@ function fixture(extra: Partial<BotPatchRouteDeps> = {}) {
 it("persists one native interface layout for only the chosen bot", async () => {
   const { store, bot, patch } = fixture();
   const other = store.createBot({ name: "Pepper" });
-  for (const layout of ["dashboard", "cheat-sheet", "custom", "plugin:notion"]) {
+  for (const layout of ["dashboard", "cheat-sheet", "custom", "website", "plugin:notion"]) {
     expect(await patch(bot.id, { uiInterfaceLayout: layout })).toMatchObject({
       status: 200, body: { bot: { uiInterfaceLayout: layout } },
     });
@@ -102,6 +102,20 @@ it("persists one native interface layout for only the chosen bot", async () => {
   }
   expect(await patch(bot.id, { uiInterfaceLayout: null })).toMatchObject({ status: 200 });
   expect(new Store(() => sonnet).bot(bot.id)?.uiInterfaceLayout).toBeUndefined();
+});
+
+it("validates and persists a bot website address", async () => {
+  const { store, bot, patch } = fixture();
+  const other = store.createBot({ name: "Pepper" });
+  expect(await patch(bot.id, { uiInterfaceWebsiteUrl: "https://example.com/page" })).toMatchObject({
+    status: 200, body: { bot: { uiInterfaceWebsiteUrl: "https://example.com/page" } },
+  });
+  for (const url of ["http://example.com", "https://user:pass@example.com", "https://127.0.0.1", "https://localhost", "https://server.local"]) {
+    expect((await patch(bot.id, { uiInterfaceWebsiteUrl: url })).status).toBe(400);
+  }
+  const reloaded = new Store(() => sonnet);
+  expect(reloaded.bot(bot.id)?.uiInterfaceWebsiteUrl).toBe("https://example.com/page");
+  expect(reloaded.bot(other.id)?.uiInterfaceWebsiteUrl).toBeUndefined();
 });
 
 describe("PATCH /api/bots/:id memory model", () => {

@@ -255,7 +255,7 @@ export const CONNECTOR_SLUG_PATTERN = /^(?!__proto__$)[a-z0-9_][a-z0-9_-]{0,80}$
 /** Composio tool names are upper-snake, e.g. `GMAIL_SEND_EMAIL`, or `_1PASSWORD_GET_ITEM` for a `_`-led toolkit. */
 export const CONNECTOR_TOOL_NAME_PATTERN = /^(?:[A-Z][A-Z0-9_]{0,127}|_[A-Z0-9][A-Z0-9_]{0,126})$/;
 
-export const BUILTIN_UI_INTERFACE_LAYOUTS = ["dashboard", "cheat-sheet", "custom"] as const;
+export const BUILTIN_UI_INTERFACE_LAYOUTS = ["dashboard", "cheat-sheet", "custom", "website"] as const;
 export const UI_INTERFACE_LAYOUTS = BUILTIN_UI_INTERFACE_LAYOUTS;
 export type BuiltinUiInterfaceLayout = (typeof BUILTIN_UI_INTERFACE_LAYOUTS)[number];
 export const UI_INTERFACE_PLUGIN_PREFIX = "plugin:";
@@ -288,6 +288,8 @@ export const helperModelAllowed = (bot: { helperModel?: unknown }): boolean => b
 export interface WireBot extends DefaultBotFields, BotAccessFields {
   /** The bot's selected native UI layout. An absent layout leaves the UI page disabled. */
   uiInterfaceLayout?: UiInterfaceLayout;
+  /** Public website displayed in the bot interface. */
+  uiInterfaceWebsiteUrl?: string;
   waitingForTeammates?: boolean;
   id: string;
   /** The task selected in the UI; running turns keep their own thread id. */
