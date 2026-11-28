@@ -76,12 +76,19 @@ describe("the saved logins store", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     new VaultStore({ dataDir: dir }).create({ ...at("example.com"), username: "a", password: PASSWORD, source: "card", bots: ["b1"] });
     const sealed = readFileSync(join(dir, LOGINS_FILE));
+    const rightKey = readFileSync(join(dir, LOGINS_KEY_FILE));
     writeFileSync(join(dir, LOGINS_KEY_FILE), `${"0".repeat(64)}\n`);
     const store = new VaultStore({ dataDir: dir });
     expect(store.list()).toEqual([]);
     expect(() => store.create({ ...at("other.com"), username: "b", password: PASSWORD, source: "card", bots: ["b1"] })).toThrow(/could not be opened/);
     // The bytes on disk are untouched, so the logins are still there for the key that fits.
     expect(readFileSync(join(dir, LOGINS_FILE))).toEqual(sealed);
+    // A use is only bookkeeping, so it never throws while the file can't be opened.
+    expect(() => store.markUsed("anything")).not.toThrow();
+    // Once the right key is back, the same store reads the file again and saves on top of what it holds.
+    writeFileSync(join(dir, LOGINS_KEY_FILE), rightKey);
+    store.create({ ...at("other.com"), username: "b", password: PASSWORD, source: "card", bots: ["b1"] });
+    expect(store.list().map((login) => login.username).sort()).toEqual(["a", "b"]);
     warn.mockRestore();
   });
 

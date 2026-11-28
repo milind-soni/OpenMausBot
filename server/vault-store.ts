@@ -220,6 +220,7 @@ export class VaultStore {
 
   private read(): StoreFile {
     if (this.cache) return this.cache;
+    this.unreadable = null;
     let data: StoreFile = EMPTY;
     if (existsSync(this.file)) {
       const key = this.key(false);
@@ -229,7 +230,7 @@ export class VaultStore {
         data = { ...disk, logins: disk.logins.map(fromDisk) };
       } catch {
         // Never log an unreadable file's contents.
-        this.unreadable ??= LOGINS_FILE;
+        this.unreadable = LOGINS_FILE;
         if (!this.unreadableWarned) console.warn("saved logins: the saved logins file could not be opened; nothing is written over it until it is repaired");
         this.unreadableWarned = true;
         data = EMPTY;
@@ -237,6 +238,8 @@ export class VaultStore {
     }
     const members = this.readMembers();
     if (members.length) data = { ...data, secrets: [...data.secrets ?? [], ...members] };
+    // A file that could not be opened is read again next time, so a repaired or moved-aside one is picked up without a restart.
+    if (this.unreadable) return data;
     this.cache = data;
     this.version++;
     return data;
@@ -357,6 +360,8 @@ export class VaultStore {
 
   markUsed(id: string): void {
     const data = this.read();
+    // Only bookkeeping: while a file can't be opened, a use is not worth a refused save.
+    if (this.unreadable) return;
     const at = this.now();
     if (data.logins.some((login) => login.id === id)) {
       this.write({ ...data, logins: data.logins.map((login) => login.id === id ? { ...login, lastUsedAt: at } : login) });
