@@ -203,10 +203,12 @@ export const mistralVibeSupport: AcpSupport = {
   // without a permission request; "auto-approve" also runs shell commands without one. Every level OMB offers for
   // Vibe maps to "ask" by exact id, not the generic ACP aliases: a custom Vibe agent named "default" can have any
   // policy. OMB answers the requests itself.
-  async configureSession({ request, sessionId, sessionModes }) {
+  async configureSession({ request, sessionId, sessionModes, config, turn }) {
     const modeId = "ask";
     // vibe-acp 3.1.2 answers session/set_mode for a mode it does not offer (`disabled_agents`) with success and keeps its own.
+    // Full approves everything anyway, so there Vibe keeps its own agent and the turn goes on as it did before.
     if (sessionModes && !sessionModes.availableModes.some((mode) => mode.id === modeId)) {
+      if (config.fullAuto || turn.approvalMode === "full") return;
       throw new Error(`Mistral Vibe does not offer its "ask" mode; enable the "ask" agent in Vibe's config.toml`);
     }
     try {

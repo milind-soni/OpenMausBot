@@ -89,6 +89,13 @@ describe("Mistral Vibe approval mode", () => {
     expect(recorder!.events.some((event) => event.type === "runtime.error" && event.message.includes('"ask" mode'))).toBe(true);
   });
 
+  it("keeps Vibe's own agent on Full when Vibe does not offer ask, so a Full bot still answers", async () => {
+    await create({ FAKE_ACP_SESSION_MODES: "accept-edits,auto-approve" });
+    await expect(turn("full")).resolves.toMatchObject({ ok: true });
+    expect(methods()).not.toContain("session/set_mode");
+    expect(methods()).toContain("session/prompt");
+  });
+
   it("sends ask, not a custom default agent, when Vibe advertises both", async () => {
     await create({ FAKE_ACP_SESSION_MODES: "default,ask,accept-edits" });
     await expect(turn("full")).resolves.toMatchObject({ ok: true });
