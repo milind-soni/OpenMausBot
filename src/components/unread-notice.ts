@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { botShowsUnread } from "@/lib/bot-unread";
-import { withOtherPlace, type PlacedBot } from "@/lib/place-rows";
+import { type PlacedBot } from "@/lib/place-rows";
 import { roomThreadAttention } from "@/lib/room-threads";
 import { nextUnreadHold, partitionSidebarBots, unreadFilterOrder, unreadFilterSince, unreadSinceByBot, withPrimaryTile, type UnreadHold } from "@/lib/sidebar-layout";
 import { newChatThreadId } from "@/state/new-chat";
@@ -58,8 +58,10 @@ export function unreadFilterBots(
   bots: Bot[],
   options: { universalPins: boolean; viewerEmail?: string | null; welcoming: string | null; tile: boolean; defaultBotId?: string; placed: readonly PlacedBot[] },
 ): Bot[] {
-  const parts = partitionSidebarBots(bots, options);
-  const listed = withOtherPlace(options.tile ? withPrimaryTile(parts, options.defaultBotId) : parts, options.placed);
+  const seen = new Set(bots.map((bot) => bot.id));
+  const combined = options.placed.length ? [...bots, ...options.placed.filter((bot) => !seen.has(bot.id))] : bots;
+  const parts = partitionSidebarBots(combined, options);
+  const listed = options.tile ? withPrimaryTile(parts, options.defaultBotId) : parts;
   return [...(listed.unsectionedChief ? [listed.unsectionedChief] : []), ...listed.sectionChiefs, ...listed.sectionedBots, ...listed.unsectionedBots];
 }
 
