@@ -20,8 +20,8 @@ describe("object bodies", () => {
   });
 
   it("carries every starter, gallery and moodboard avatar once, leaving Shield and Star to our shapes", () => {
-    expect(OBJECT_BODY_IDS).toHaveLength(34);
-    expect(new Set(OBJECT_BODY_IDS).size).toBe(34);
+    expect(OBJECT_BODY_IDS).toHaveLength(36);
+    expect(new Set(OBJECT_BODY_IDS).size).toBe(36);
     expect(OBJECT_BODY_IDS).not.toContain("obj-shield");
   });
 
@@ -33,8 +33,9 @@ describe("object bodies", () => {
     }
   });
 
-  it("gives every moodboard body its own face, with no smile", () => {
-    for (const { id } of MOODBOARD_BODIES) expect(FACES.get(id)?.mouth).toBe(false);
+  it("gives every moodboard body its own face, with no smile except the two beans", () => {
+    const smiling = ["maus-bean", "maus-tip"];
+    for (const { id } of MOODBOARD_BODIES) expect(FACES.get(id)?.mouth).toBe(smiling.includes(id) ? undefined : false);
     for (const { id } of MOODBOARD_BODIES) expect(FACES.get(id)?.front).toBe(true);
     const svg = renderAvatarSvg(OBJECT_BODIES["obj-chibi-ninja"], { color: "#151515", time: 0 });
     expect(svg).toContain('fill="#e0a36a"');
