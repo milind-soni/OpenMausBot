@@ -53,20 +53,14 @@
 
 - ✅ #6519 → PR #7887：侧栏当前会话强调恢复为 Advanced 设置中的可选蓝色样式，默认保持灰色；持久化偏好、类型、lint、i18n、sidebar/inbox/settings 测试通过，MERGEABLE，英文 issue 回复已发。
 
-- 当前已提交 12 个 PR；其中 #6270 仅改善诊断，暂计 11/50。M2 已完成。M3 候选 #6253、#7793、#7456 仍待 implementation。
-- M2 替补 **#6519**（英文）：issue 仍开放、无人分配、无认领评论与活跃同题 PR。#6111 引入蓝色强调，#6425 已恢复灰色为默认，当前 main 无启用开关。范围是 Settings → Appearance 的 Advanced 布局区、本地偏好、侧栏当前会话的视觉样式。验收覆盖默认灰色、切换与刷新持久化、当前会话强调以及键盘焦点；跑 sidebar/settings 定向 Vitest、typecheck、lint、i18n、前后双主题浏览器截图及 GitHub 检查。
-
-- ✅ #5181 → PR #7892：定时运行的显式 Local VM 在引擎启动前认领并等待 Cua 就绪；覆盖 shared/per-bot/pool、停止 VM 唤醒、工作目录写入、缺失挂载和启动失败；201 项 VM 测试、5 项定时回归、2 项就绪检查、typecheck/lint/build/source guards 通过，MERGEABLE，英文 issue 回复已发。证据 `../evidence/5181-isolated-full.log`、`../evidence/5181-source-guards.log`。
+- ✅ #5181 → PR #7892：定时运行的显式 Local VM 在引擎启动前认领并等待 Cua 就绪。通过 201 项 VM 回归（含 5 项定时回归）、typecheck、lint、build:server 和源码守卫。PR 可合并，英文 issue 回复已发。证据 `../evidence/5181-isolated-full.log`、`../evidence/5181-source-guards.log`。
 - ✅ #6519 → PR #7887：侧栏当前会话强调恢复为 Advanced 设置中的可选蓝色样式，默认保持灰色；持久化偏好、类型、lint、i18n、sidebar/inbox/settings 测试通过，MERGEABLE，英文 issue 回复已发。证据 `../evidence/6519-verified-head.log`。
-- 当前已提交 12 个 PR；其中 #6270 仅改善诊断，暂计 11/50。M2 已完成。M3 候选 #6253、#7793、#7456、#5412、#5615、#5999、#2479、#4657、#7855、#7854、#7806、#7372、#7803、#7889、#7643、#7186、#7315、#7153、#7623 仍待 implementation；其中 #7662/#7190/#7543 已有 open/merged PR，不重复认领。所有 12 个 PR 均为 MERGEABLE，Vercel 预览因权限限制仍失败。"oldString">
-- 当前已提交 12 个 PR；其中 #6270 仅改善诊断，暂计 11/50。M2 已完成。M3 候选 #6253、#7793、#7456、#5412、#5615、#5999、#2479、#4657、#7855、#7854、#7806、#7372、#7803、#7889、#7643、#7186、#7315、#7153、#7623 仍待 implementation；其中 #7662/#7190/#7543 已有 open/merged PR，不重复认领。"oldString">
-- ✅ #5181 → PR #7892：定时运行的显式 Local VM 在引擎启动前认领并等待 Cua 就绪；覆盖 shared/per-bot/pool、停止 VM 唤醒、工作目录写入、缺失挂载和启动失败；200 项 VM 测试、5 项定时回归、2 项就绪检查、typecheck/lint/build/source guards 通过，MERGEABLE，英文 issue 回复已发。证据 `../evidence/5181-final-regression.log`、`../evidence/5181-source-guards.log`。"path">
-/mnt/ssassd/omb-campaign/opencode-50-20261128/repo/PLAN.md
+- ✅ #5999 → PR #7895：API 引擎在 Local VM 上可通过 `vm_exec` 发现并读取项目的 `SKILL.md`；映射宿主项目为 VM 挂载点、按 guest 路径展示、仅在 VM 就绪时注入索引。30 项回归、typecheck/lint/build:server/i18n/源码守卫通过，MERGEABLE，英文 issue 回复已发。证据 `../evidence/5999-regression.log`、`../evidence/5999-source-guards.log`。
+- 当前提交 13 个 PR，暂计 12/50。#6270 仅改善诊断。Vercel 预览待维护者授权。
 
-## M3 — 第 6–10 项（已有交付；随 M2 替补一并复核）
+## M3 — 下一批 5 项（进行中）
 
-下一批候选（来自 triage 报告，已验证 open、unassigned、无活跃 PR）：
-
-- **#6659** 已提交 PR #7883，见上方证据；日志 `../evidence/6659-regression.log`、`../evidence/6659-picker-ipc.log`。
-- **#5628** 已提交 PR #7885，见上方证据；日志 `../evidence/5628-regression.log`、`../evidence/5628-browser.log`。
-- **#1000** 已提交 PR #7882，见上方证据。
+- **目标**　从已核实的 12/50 继续交付五项，达到 17/50。
+- **修改范围**　首选 #6253、#7793、#5412、#4657、#7456。逐项复查上游的 PR 正文、交叉引用和当前代码。#4657 已有 OpenCode 专项实现和 Qwen 专项 PR，需确认通用 ACP 路径的独立缺口。#7855、#7854、#7372、#7643、#7315、#7153、#7623 已发现重叠 PR。
+- **验收标准**　每项均有基线问题证据、独立的单提交 PR、通过的相关测试和报告者语言的原 issue 回复。
+- **验证命令**　复用 M2–M11 验证命令。
