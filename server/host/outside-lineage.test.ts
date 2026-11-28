@@ -4,7 +4,7 @@ import "../server-line-packs.ts";
 import { CLOUD_OUTSIDE_KEY } from "../cloud-sharing.ts";
 import type { HandoffView } from "../coordinator.ts";
 import type { RoutineRun } from "../routines.ts";
-import { createOutsideLineage, type OutsideLineageDeps } from "./outside-lineage.ts";
+import { createOutsideLineage, outsideEvent, type OutsideLineageDeps } from "./outside-lineage.ts";
 
 function world(over: Partial<OutsideLineageDeps> = {}) {
   const tasks = new Map<string, { threadId: string; outside?: true }>();
@@ -132,6 +132,57 @@ describe("work from outside stays with that work", () => {
     const w = world();
     w.lineage.mark("hook-run");
     expect(w.lineage.guestEngineRefusal("hook-run")).toContain("Work from outside came into this conversation");
+  });
+});
+
+describe("the follow-up of a wait a person's own turn set", () => {
+  const waitRun = (threadId: string, waitSetBy?: "owner" | "person") => webhookRun(threadId, { eventSource: "wait", ...(waitSetBy ? { waitSetBy } : {}) });
+
+  it("is that person's work, not an outside event's, while it runs and after a restart", () => {
+    for (const setBy of ["owner", "person"] as const) {
+      const w = world();
+      w.runs.set("hook-run", waitRun("hook-run", setBy));
+      expect(outsideEvent(waitRun("hook-run", setBy))).toBe(false);
+      expect(w.lineage.outsideDrivenThread("hook-run")).toBe(false);
+      expect(w.lineage.cloudGuestDriven("hook-run")).toBe(false);
+      expect(w.lineage.handsNoLevel("hook-run")).toBe(false);
+      w.lineage.carry("hook-run", "teammate");
+      w.lineage.settle([waitRun("hook-run", setBy)], () => undefined);
+      expect(w.tasks.get("hook-run")?.outside).toBeUndefined();
+      expect(w.tasks.get("teammate")?.outside).toBeUndefined();
+    }
+  });
+
+  it("stays outside when nothing says who set the wait, as every wait from before did", () => {
+    const w = world();
+    w.runs.set("hook-run", waitRun("hook-run"));
+    expect(outsideEvent(waitRun("hook-run"))).toBe(true);
+    expect(w.lineage.outsideDrivenThread("hook-run")).toBe(true);
+    expect(w.lineage.cloudGuestDriven("hook-run")).toBe(true);
+    w.lineage.settle([waitRun("hook-run")], () => undefined);
+    expect(w.tasks.get("hook-run")?.outside).toBe(true);
+  });
+
+  it("gives a webhook's or a connected app's run nothing, whatever it carries", () => {
+    expect(outsideEvent(webhookRun("hook-run"))).toBe(true);
+    expect(outsideEvent(webhookRun("hook-run", { waitSetBy: "owner" }))).toBe(true);
+    expect(outsideEvent(webhookRun("hook-run", { eventSource: "app", waitSetBy: "owner" }))).toBe(true);
+    expect(outsideEvent({ triggerSource: "schedule" })).toBe(false);
+    const w = world();
+    w.runs.set("hook-run", webhookRun("hook-run", { eventSource: "app", waitSetBy: "owner" }));
+    expect(w.lineage.cloudGuestDriven("hook-run")).toBe(true);
+  });
+
+  it("is outside all the same once outside work reaches its conversation", () => {
+    const w = world();
+    w.runs.set("person-work", waitRun("person-work", "owner"));
+    w.lines.set("person-work", [{ webhookPost: true }]);
+    expect(w.lineage.outsideDrivenThread("person-work")).toBe(true);
+    const marked = world();
+    marked.runs.set("person-work", waitRun("person-work", "owner"));
+    marked.lineage.mark("hook-run");
+    marked.lineage.carry("hook-run", "person-work");
+    expect(marked.lineage.cloudGuestDriven("person-work")).toBe(true);
   });
 });
 

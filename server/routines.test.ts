@@ -4416,6 +4416,23 @@ describe("runs that report into a chat", () => {
     expect(h.taskTitles).toHaveLength(0);
   });
 
+  it("keeps whose turn set a wait on its follow-up's run across a restart, tells where it reports, and gives no other event that word", () => {
+    const h = harness();
+    const asked: unknown[] = [];
+    h.options.eventResultsThread = (event) => { asked.push(event); return "results"; };
+    const event = { prompt: "[Wait finished: the build] Deploy.", botId: "maus-1", runOn: "maus" as const, receivedAt: Date.now() };
+    const owners = h.manager.enqueueWebhook({ ...event, webhookId: "wait:w1", webhookName: "the build", deliveryId: "w1", eventSource: "wait", waitSetBy: "owner" });
+    const unknown = h.manager.enqueueWebhook({ ...event, webhookId: "wait:w2", webhookName: "the tests", deliveryId: "w2", eventSource: "wait" });
+    const app = h.manager.enqueueWebhook({ ...event, webhookId: "trigger-1", webhookName: "Mail", deliveryId: "m1", eventSource: "app", waitSetBy: "owner" });
+    const hook = h.manager.enqueueWebhook({ ...event, webhookId: "hook", webhookName: "Hook", deliveryId: "d1", waitSetBy: "owner" });
+    expect(asked[0]).toMatchObject({ eventSource: "wait", waitSetBy: "owner" });
+    for (const manager of [h.manager, new RoutineManager(h.options)]) {
+      const run = (id: string) => manager.listRuns().find((one) => one.id === id)!;
+      expect(run(owners.id)).toMatchObject({ triggerSource: "webhook", eventSource: "wait", waitSetBy: "owner" });
+      for (const other of [unknown, app, hook]) expect(run(other.id)).not.toHaveProperty("waitSetBy");
+    }
+  });
+
   it("finds a conversation's live run before an older finished one", async () => {
     const h = harness();
     h.options.joinConversation = () => "chat";

@@ -21,7 +21,7 @@ const line = (id: string, person?: string) => ({ id, role: "user", kind: "text",
 
 /** A Cloud home's records: conversations by id, routines, their writers, and the people who have sessions. */
 function cloudHome(threads: Record<string, any[]>, routines: Array<{ id: string; sourceThreadId?: string }>, writers: Record<string, string>,
-  options: { sessions?: Array<{ id: string; scopes: string[] }>; webhookRuns?: string[] } = {}) {
+  options: { sessions?: Array<{ id: string; scopes: string[] }>; webhookRuns?: string[]; waitRuns?: Record<string, "owner" | "person" | undefined> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-cloud-home-settle-")); dirs.push(dir);
   writeFileSync(join(dir, "lending-routines.json"), JSON.stringify({ version: 1, routines: {}, writers }));
   writeFileSync(join(dir, "thread-starters.json"), "{}");
@@ -33,7 +33,7 @@ function cloudHome(threads: Record<string, any[]>, routines: Array<{ id: string;
     file: join(dir, "cloud-owner.json"), machineId: "machine", ownerKey: OWNER, nobodyKey: NOBODY,
     sessions: { list: () => sessions, revoke: (id) => { const at = sessions.findIndex((s) => s.id === id); if (at >= 0) sessions.splice(at, 1); return at >= 0; } },
     personKey: (session) => key(session.id), starters: new ThreadStarters(join(dir, "thread-starters.json")), authors,
-    routines: () => ({ listRoutines: () => shaped, listRuns: () => (options.webhookRuns ?? []).map((threadId) => ({ triggerSource: "webhook", threadId })), update: () => null }) as any,
+    routines: () => ({ listRoutines: () => shaped, listRuns: () => [...(options.webhookRuns ?? []).map((threadId) => ({ triggerSource: "webhook", threadId })), ...Object.entries(options.waitRuns ?? {}).map(([threadId, waitSetBy]) => ({ triggerSource: "webhook", eventSource: "wait", threadId, waitSetBy }))], update: () => null }) as any,
     store: { bots: [{ id: "bot" }], tasks: () => Object.keys(threads).map((threadId) => ({ threadId })), groups: [], messagesFor: (threadId: string) => threads[threadId] ?? [],
       botByThread: (threadId: string) => threads[threadId] ? { id: "bot" } : null, groupByThread: () => null, unpinTaskCwd: () => {} } as any,
     linePersonKey: (message) => message.role === "user" && !message.peerAsk ? message.sender?.id : undefined, asSchedule,
@@ -55,6 +55,16 @@ describe("settling a Cloud home's people at start (server/cloud-home-settle.ts)"
     expect(home.authors.writer("hooked")).toBe(CLOUD_OUTSIDE_KEY);
     expect(home.authors.writer("changed")).toBe(CLOUD_OUTSIDE_KEY);
     expect(home.authors.writer("mine")).toBe(OWNER);
+  });
+
+  it("leaves a routine made in the follow-up of a wait a person's own turn set as it was written, and marks one from a wait nothing vouches for", () => {
+    const home = cloudHome({ chat: [line("m1", OWNER)], owners: [line("follow-up"), card("after-owner")], persons: [line("follow-up"), card("after-person")], unknown: [line("follow-up"), card("after-unknown")] },
+      [{ id: "after-owner", sourceThreadId: "owners" }, { id: "after-person", sourceThreadId: "persons" }, { id: "after-unknown", sourceThreadId: "unknown" }],
+      { "after-owner": NOBODY, "after-person": NOBODY, "after-unknown": NOBODY }, { waitRuns: { owners: "owner", persons: "person", unknown: undefined } });
+    home.settle();
+    expect(home.authors.writer("after-owner")).not.toBe(CLOUD_OUTSIDE_KEY);
+    expect(home.authors.writer("after-person")).not.toBe(CLOUD_OUTSIDE_KEY);
+    expect(home.authors.writer("after-unknown")).toBe(CLOUD_OUTSIDE_KEY);
   });
 
   it("is shared on any trace of a second person, and the first one after a start that found only the owner keeps what the owner made alone", () => {

@@ -6,7 +6,7 @@ import { WAIT_HOURS, WAIT_KINDS, type WaitKind } from "../../shared/waits.ts";
 import type { Surface } from "../../shared/wire.ts";
 import type { json as sendJson } from "../harness/http.ts";
 import { expandHome } from "../wait-probes.ts";
-import { WAIT_WAKE_MS, waitList, type NewWaitCondition, type WaitManager } from "../waits.ts";
+import { WAIT_WAKE_MS, waitList, type NewWaitCondition, type WaitManager, type WaitSetBy } from "../waits.ts";
 import { PASS } from "./table.ts";
 
 const WAITS = "/api/internal/waits";
@@ -179,6 +179,8 @@ export interface WaitRouteContext {
   hostRefusal: () => string | null;
   /** A Cloud guest's turn: its follow-up would run later as the owner's, so a guest's wait only tells. */
   guest: () => boolean;
+  /** Whose turn this provably is, kept on the wait it sets (wait-host.ts waitSetBy); absent or undefined, nobody's. */
+  setBy?: () => WaitSetBy | undefined;
   peer: (nameOrId: string) => { id: string; name: string } | "self" | null;
   /** Why no bot here has that name: where it lives among the person's other places, or that bots work as one place. */
   elsewhere?: (name: string) => { where: string } | { hint: string } | null;
@@ -251,6 +253,7 @@ export function createWaitRoutes(deps: { waits: Pick<WaitManager, "create" | "li
       ...(request.followUp ? { followUp: request.followUp } : {}),
       hours: request.hours,
       ...(assignmentId ? { assignmentId } : {}),
+      ...(ctx.setBy ? { setBy: ctx.setBy } : {}),
       ...(assignmentId || continuation ? {
         stillAllowed: () => {
           if (assignmentId && ctx.assignmentId?.() !== assignmentId) return WAIT_MESSAGES.notPerson;

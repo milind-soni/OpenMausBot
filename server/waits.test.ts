@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -193,6 +193,26 @@ describe("WaitManager", () => {
     expect(created).toMatchObject({ state: "created", wait: { expiresAt: T0 + 24 * 3_600_000, nextCheckAt: T0 + 5_000, errors: 0 } });
     expect(h.reload().list("bot-1")).toHaveLength(1);
     if (process.platform !== "win32") expect(statSync(h.file).mode & 0o777).toBe(0o600);
+  });
+
+  it("keeps whose turn set a wait across a restart, read as the wait is stored, and takes nothing a record did not hold", async () => {
+    const h = harness();
+    let reached = false;
+    const setBy = () => (reached ? undefined : "owner" as const);
+    const owners = await h.manager.create({ botId: "bot-1", threadId: "t-1", label: "the report", condition: { kind: "file_exists", path: "/r.txt" }, followUp: "Read it.", setBy });
+    expect(owners).toMatchObject({ state: "created", wait: { setBy: "owner" } });
+    reached = true;
+    const late = await h.manager.create({ botId: "bot-1", threadId: "t-1", label: "the build", condition: { kind: "file_exists", path: "/b.txt" }, followUp: "Read it.", setBy });
+    const plain = await h.manager.create({ botId: "bot-1", threadId: "t-1", label: "the tests", condition: { kind: "file_exists", path: "/t.txt" }, followUp: "Read it." });
+    for (const made of [late, plain]) expect(made.state === "created" && "setBy" in made.wait).toBe(false);
+    const saved = JSON.parse(readFileSync(h.file, "utf8"));
+    saved.waits[1].setBy = "admin";
+    writeFileSync(h.file, JSON.stringify(saved));
+    expect(h.reload().list("bot-1").map((wait) => wait.setBy)).toEqual(["owner", undefined, undefined]);
+    h.stamp = { size: 1, mtimeMs: 1 };
+    h.advance(5_000);
+    await h.manager.tick();
+    expect(h.followUp.mock.calls.map(([wait]) => wait.setBy)).toEqual(["owner", undefined, undefined]);
   });
 
   it("creates nothing when the condition is already true", async () => {
