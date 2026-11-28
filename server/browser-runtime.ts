@@ -6,8 +6,7 @@ import { PageSizes, type PageSize } from "./browser-page-size.ts";
 import { SECRET_ON_PAGE, SecretHolds, type SecretHold } from "./browser-secret-hold.ts";
 import type { BrowserSteps, StepCall, StepContext } from "./browser-steps.ts";
 import { HARNESS_CALL_BUDGET_MS } from "./harness-budget.ts";
-import { attachesToChrome, launchSettingsKey } from "./browser-launch-key.ts";
-export { attachesToChrome, ownsBrowserViewport } from "./browser-launch-key.ts";
+import { launchSettingsKey } from "./browser-launch-key.ts";
 import { refusedSlot, SharedToolLists, slotRefusal, type BrowserRoom } from "./browser-room.ts";
 
 export interface BrowserSpawnSpec {
@@ -71,6 +70,14 @@ const HOST_ENV = ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PATH", "Pat
 export function browserRuntimeEnv(overrides: Record<string, string | undefined>): NodeJS.ProcessEnv {
   const env = Object.fromEntries(HOST_ENV.flatMap((key) => process.env[key] === undefined ? [] : [[key, process.env[key]]]));
   return { ...env, ...overrides };
+}
+
+export function attachesToChrome(env: NodeJS.ProcessEnv): boolean {
+  return Boolean(env.AGENT_BROWSER_CDP || env.AGENT_BROWSER_AUTO_CONNECT);
+}
+
+export function ownsBrowserViewport(env: NodeJS.ProcessEnv): boolean {
+  return env.AGENT_BROWSER_HEADLESS === "1" && !attachesToChrome(env);
 }
 
 export class TransportError extends Error {}
@@ -341,7 +348,7 @@ export class BrowserRuntime {
   readonly pageSizes = new PageSizes({
     apply: (session, size) => { const spec = this.gates.get(session)?.spec; return spec && this.applyViewport ? this.applyViewport(spec, size) : Promise.resolve(); },
     lane: (session, work) => this.lanes.run(session, work, this.options.laneWaitMs),
-    watched: (session) => this.watched(session),
+    watched: (session) => { const gate = this.gates.get(session); return Boolean(gate && gate.watchers > 0 && !gate.closing); },
   });
   private holds = new SecretHolds((session, clear) => this.lanes.run(session, () => this.agentAction(session, clear, false), this.options.laneWaitMs).then((ran) => ran !== null));
   /** Strips held secrets (a filled password, a one-time code) from every tool result before the bot reads it. */
@@ -819,7 +826,6 @@ export class BrowserRuntime {
     };
   }
 
-  watched(session: string): boolean { const gate = this.gates.get(session); return Boolean(gate && gate.watchers > 0 && !gate.closing); }
   async settled(session: string): Promise<void> { await this.gates.get(session)?.idleClose; }
 
   /** A bot call, a person's action or hold, or a close is under way in this session's browser. */
