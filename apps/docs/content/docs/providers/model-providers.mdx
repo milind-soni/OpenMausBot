@@ -114,6 +114,11 @@ routing through a gateway, see [Using a gateway](./gateway.mdx).
 3. Press **Test**. Then pick **OpenAI-compatible (OpenRouter / Groq)** in a
    bot's model picker and choose a model.
 
+For example, with a PowerTokens gateway account, use `https://api.powertokens.ai/v1`
+as the base URL and your gateway API key as the key. In the model picker, use
+an exact ID from your account's catalog, such as `glm-5.3` if available.
+Keep `/v1` in the base URL. The Chat engine appends `/chat/completions` itself.
+
 On a server you can set `OPENAI_COMPAT_API_KEY` and `OPENAI_COMPAT_URL`
 instead.
 
