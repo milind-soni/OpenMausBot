@@ -119,6 +119,7 @@ import * as composio from "./composio.ts"; import { openCalendarPreferencesStore
 import { createDashboardPhotoRoutes, photoFrameOAuthCallback } from "./routes/dashboard-photos.ts";
 import { createPhotoFrameService } from "./dashboard/photo-frame-service.ts";
 import { photosOAuthConfig } from "./dashboard/google-photos-api.ts";
+import { supportsPhotoFrameLayout } from "../shared/dashboard-photos.ts";
  import { createConnectorListingRoutes } from "./routes/connectors-listing.ts"; import { createGhTools } from "./github/gh-cli.ts"; import { createGithubSignIn } from "./github/sign-in.ts"; import { provideGithubSignIn } from "./github/token.ts"; import { createGitCredentialRoutes } from "./github/git-credential.ts"; import { gitAudience } from "./github/git-access.ts"; import { createGithubSignInRoutes, githubAudience } from "./routes/github-sign-in.ts"; import { createGithubSignInCards, isGithubSignInCard } from "./host/github-sign-in-cards.ts"; import { provideGithubSignInCards } from "./github/sign-in-card.ts";
 import { appSandboxRule, connectorCallFromFrame, connectorRefusalText, connectorScopeRefusalText, connectorUnrecognizedText, evaluateConnectorTools } from "./connector-verdict.ts";
 import { signInCardText } from "./connector-card-text.ts";
@@ -12008,7 +12009,7 @@ ROUTES.push(createDashboardPhotoRoutes({
   service: dashboardPhotoFrame,
   registry: uiPluginsRegistry,
   authorizeMember: authorizeDashboardTasksMember,
-  canAccessBot: (auth, botId) => store.bot(botId)?.uiInterfaceLayout === "dashboard" && visibleTo(viewerFor(auth)).bot(botId),
+  canAccessBot: (auth, botId) => supportsPhotoFrameLayout(store.bot(botId)?.uiInterfaceLayout) && visibleTo(viewerFor(auth)).bot(botId),
   canConfigure: (auth, botId) => auth.scopes.includes("admin") || levelOf(auth, botId) === "edit",
 }));
 ROUTES.push(createEmailRoutes({ service: emailService }));

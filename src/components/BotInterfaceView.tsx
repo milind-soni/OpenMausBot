@@ -5,6 +5,7 @@ import { t } from "@/lib/i18n";
 import type { Bot } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { parsePluginLayout } from "../../shared/wire";
+import { PHOTO_FRAME_PLUGIN_ID } from "../../shared/dashboard-photos";
 import { ChatHeadPill } from "./ChatHeadPill";
 import { useCaptionChrome } from "./DesktopCapabilities";
 import { ELEVATED_FLOAT } from "./elevated";
@@ -13,10 +14,12 @@ import DashboardPage from "./dashboard/DashboardPage";
 import { CheatSheetPage } from "./ui-interface/CheatSheetPage";
 import { CustomPage } from "./ui-interface/CustomPage";
 import { PluginPage } from "./ui-interface/PluginPage";
+import { PhotoFramePage } from "./ui-interface/PhotoFramePage";
 
 function renderInterfaceLayout(layout: Bot["uiInterfaceLayout"], botId: string) {
   const pluginId = parsePluginLayout(layout);
   if (pluginId) {
+    if (pluginId === PHOTO_FRAME_PLUGIN_ID) return <PhotoFramePage key={botId} botId={botId} />;
     return <PluginPage botId={botId} pluginId={pluginId} />;
   }
   switch (layout) {

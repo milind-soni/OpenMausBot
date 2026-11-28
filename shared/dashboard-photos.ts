@@ -1,6 +1,10 @@
 export const PHOTO_FRAME_PLUGIN_ID = "google-photos";
 export const PHOTOS_CALLBACK_PATH = "/api/dashboard/google-photos/callback";
 
+export function supportsPhotoFrameLayout(layout: string | undefined): boolean {
+  return layout === "dashboard" || layout === `plugin:${PHOTO_FRAME_PLUGIN_ID}`;
+}
+
 export interface PhotoAlbum {
   id: string;
   title: string;

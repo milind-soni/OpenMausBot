@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { z } from "zod";
-import { PHOTOS_CALLBACK_PATH } from "../../shared/dashboard-photos.ts";
+import { PHOTOS_CALLBACK_PATH, supportsPhotoFrameLayout } from "../../shared/dashboard-photos.ts";
 import { createGooglePhotosApi } from "./google-photos-api.ts";
 import { createPhotoFrameService } from "./photo-frame-service.ts";
 import { createDashboardPhotoRoutes, photoFrameOAuthCallback } from "../routes/dashboard-photos.ts";
@@ -13,6 +13,13 @@ import { UiPluginRegistry } from "../ui-plugins/registry.ts";
 import { json, readBody } from "../harness/http.ts";
 
 const synthetic = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/rqEAAAAASUVORK5CYII=", "base64");
+
+it("allows photo access only for the dashboard and Google Photos layouts", () => {
+  expect(supportsPhotoFrameLayout("dashboard")).toBe(true);
+  expect(supportsPhotoFrameLayout("plugin:google-photos")).toBe(true);
+  expect(supportsPhotoFrameLayout("plugin:notion")).toBe(false);
+  expect(supportsPhotoFrameLayout(undefined)).toBe(false);
+});
 
 it("imports through OAuth and Picker, then serves only the saved album to its dashboard audience", async () => {
   const root = mkdtempSync(join(tmpdir(), "omb-photo-frame-"));

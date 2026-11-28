@@ -17,4 +17,6 @@ pnpm dev:server
 
 For a deployed server, set the three environment variables in its hosting configuration and restart it. Then open **Configure dashboard → Google Photos → Connect Google Photos** to grant access and set up the album. Connected Apps authorizes Composio separately. The dashboard connection uses the configured OAuth client for Picker, album creation, and playback. If your Google project is in Testing, add the account as a test user and expect periodic reconnection. Keep the client secret on the server. See [Google's OAuth setup guide](https://developers.google.com/photos/overview/configure-your-app).
 
+To use a standalone photo frame, choose **Google Photos** in a bot's **UI Interface**, open the bot's UI view, and configure its frame. Each bot has its own connection and album selection. The dashboard and standalone frame use the same settings for a given bot.
+
 `pnpm build:photo-plugin` builds the sandboxed configurator when running from source. Server builds bundle it automatically. Use synthetic photos and an isolated account for live Google verification. The plugin has no Google Photos delete or remove action.

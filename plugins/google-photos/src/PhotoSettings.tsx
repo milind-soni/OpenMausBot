@@ -8,7 +8,7 @@ const field = "min-w-0 rounded-lg border border-hairline bg-card px-2 py-1.5 tex
 
 async function request<T>(action: string, params: Record<string, unknown> = {}): Promise<T> {
   const frame = getMausbotBridge().photoFrame;
-  if (!frame) throw new Error("Open Google Photos in dashboard configuration.");
+  if (!frame) throw new Error("Open the photo frame settings to configure Google Photos.");
   return await frame.request({ action, ...params }) as T;
 }
 
@@ -208,6 +208,7 @@ export function PhotoSettings() {
     cancel();
     setManaging(!id);
     if (!id) setStep(2);
+    else await request("show-frame");
   });
 
   const showAlbum = () => run(async () => {
@@ -225,6 +226,10 @@ export function PhotoSettings() {
     void request("clear-preview").catch(() => {});
     setManaging(false);
   };
+  const finishSetup = () => {
+    closeSetup();
+    void request("show-frame").catch(showError);
+  };
   const added = selection?.photos.filter((photo) => photo.status === "added").length ?? 0;
   const canActivate = Boolean(previewCount || added);
   const active = Boolean(status?.albumId);
@@ -233,8 +238,8 @@ export function PhotoSettings() {
     {error && <p role="alert" className="text-danger">{error}</p>}
     {notice && <p role="status" className="text-ink-secondary">{notice}</p>}
     {!status && <button type="button" className={button} disabled={busy} onClick={() => void run(load)}>{busy ? "Loading…" : "Try again"}</button>}
-    {status && !status.available && <p className="text-ink-secondary">The photo frame uses a separate Google connection from Connected Apps. Ask your server admin to set up Google sign-in for the dashboard.</p>}
-    {status?.available && !status.canConfigure && <p className="text-ink-secondary">A dashboard editor can configure the photo frame.</p>}
+    {status && !status.available && <p className="text-ink-secondary">The photo frame uses a separate Google connection from Connected Apps. Ask your server admin to set up Google sign-in for the photo frame.</p>}
+    {status?.available && !status.canConfigure && <p className="text-ink-secondary">A bot editor can configure the photo frame.</p>}
     {status?.available && status.canConfigure && !managing && <div className="space-y-3">
       {active ? <>
         <p role="status">Photo Frame · On</p>
@@ -244,7 +249,7 @@ export function PhotoSettings() {
           <button type="button" className={button} disabled={busy} onClick={() => openSetup(2)}>Manage</button>
         </div>
       </> : <>
-        <p className="text-ink-secondary">Show your favorite Google Photos on the dashboard.</p>
+        <p className="text-ink-secondary">Show your favorite Google Photos on this screen.</p>
         <button type="button" className={button} onClick={() => { setManaging(true); setStep(status.connected ? 2 : 1); }}>Set up photo frame</button>
       </>}
     </div>}
@@ -329,8 +334,8 @@ export function PhotoSettings() {
               <button type="button" className={button} disabled={busy} onClick={() => void pick()}>Choose more photos</button>
             </div>}
             {canActivate && !running && selection?.stage !== "ready" && <div className="space-y-2">
-              <p className="text-ink-secondary">Anyone who can see this dashboard can see these photos.</p>
-              {status.albumId === album ? <button type="button" className={button} onClick={closeSetup}>Done</button>
+              <p className="text-ink-secondary">Anyone who can see this screen can see these photos.</p>
+              {status.albumId === album ? <button type="button" className={button} onClick={finishSetup}>Done</button>
                 : <button type="button" className={button} disabled={busy} onClick={() => void save(album)}>Turn on photo frame</button>}
             </div>}
           </div>}

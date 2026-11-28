@@ -46,6 +46,25 @@ const baseBot = {
   yourAccess: "edit",
 } as unknown as Bot;
 
+it("selects the bundled Google Photos interface for this bot without installing a plugin", async () => {
+  const calls: string[] = [];
+  setRelayLink({ close: () => undefined, fetch: async (path) => {
+    calls.push(path);
+    return jsonResponse({ plugins: [] });
+  } });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  await act(async () => { root.render(createElement(UiInterfaceSetting, { bot: baseBot })); });
+  await flush();
+  const tile = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.includes("Google Photos"));
+  expect(tile).toBeTruthy();
+  await act(async () => { tile!.click(); });
+  expect(dispatched).toEqual([{ type: "updateBot", botId: "bot-1", patch: { uiInterfaceLayout: "plugin:google-photos" } }]);
+  expect(calls).toEqual(["/api/ui-plugins"]);
+  await act(async () => { root.unmount(); });
+});
+
 it("lists catalog plugin tiles, installs on first pick, and toggles layout on subsequent clicks", async () => {
   const installedCalls: string[] = [];
   setRelayLink({

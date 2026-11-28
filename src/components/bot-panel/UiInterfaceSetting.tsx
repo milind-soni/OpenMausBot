@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { BookOpenText, Check, Download, Grid2x2Plus, LayoutDashboard, Loader2, Puzzle } from "lucide-react";
+import { BookOpenText, Check, Download, Grid2x2Plus, Images, LayoutDashboard, Loader2, Puzzle } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -13,6 +13,7 @@ import {
   type UiPluginsCatalogResponse,
 } from "../../../shared/ui-plugins";
 import { parsePluginLayout, pluginLayoutId, type UiInterfaceLayout } from "../../../shared/wire";
+import { PHOTO_FRAME_PLUGIN_ID } from "../../../shared/dashboard-photos";
 
 export function UiInterfaceSetting({ bot }: { bot: Bot }) {
   const dispatch = useStoreDispatch();
@@ -92,6 +93,16 @@ export function UiInterfaceSetting({ bot }: { bot: Bot }) {
         >
           <div className="flex h-full flex-col items-center justify-center gap-2 bg-inset text-ink-secondary">
             <LayoutDashboard size={36} strokeWidth={1.4} aria-hidden="true" />
+          </div>
+        </TemplateTile>
+        <TemplateTile
+          title="Google Photos"
+          selected={activePluginId === PHOTO_FRAME_PLUGIN_ID}
+          disabled={!canEdit || installingId !== null}
+          onClick={() => selectLayout(pluginLayoutId(PHOTO_FRAME_PLUGIN_ID))}
+        >
+          <div className="flex h-full items-center justify-center bg-inset text-ink-secondary">
+            <Images size={36} strokeWidth={1.4} aria-hidden="true" />
           </div>
         </TemplateTile>
         <TemplateTile

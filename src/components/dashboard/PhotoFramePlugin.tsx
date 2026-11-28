@@ -20,7 +20,7 @@ function usePhotoLoader(botId: string) {
   }, [botId]);
 }
 
-export function PhotoFrameConfiguration({ botId }: { botId: string }) {
+export function PhotoFrameConfiguration({ botId, onShowFrame }: { botId: string; onShowFrame?: () => void }) {
   const [doc, setDoc] = useState<AppDocument>();
   const [preview, setPreview] = useState<PhotoFrameSnapshot>();
   const [error, setError] = useState("");
@@ -57,6 +57,10 @@ export function PhotoFrameConfiguration({ botId }: { botId: string }) {
       callRpc={async (method, params) => {
         const refused = (message: string) => ({ ok: false as const, status: 409, error: { code: RPC_HOST_REFUSED, message } });
         if (method !== PHOTO_FRAME_RPC) return refused("This action is unavailable in the photo frame.");
+        if (params.action === "show-frame") {
+          if (onShowFrame) setTimeout(onShowFrame, 0);
+          return { ok: true, result: {} };
+        }
         if (params.action === "clear-preview") {
           setPreview(undefined);
         }
@@ -107,7 +111,7 @@ export function DashboardPhotoBackground({ botId, onSetupChange }: { botId: stri
   return <>
     {snapshot?.albumId && snapshot.photos.length > 0 && <PhotoPlayback source={snapshot} load={load} />}
     {error && <p role="status" className="absolute bottom-3 right-16 z-10 rounded-lg bg-card p-2 text-sm text-ink-secondary">
-      Photo frame unavailable. Check dashboard configuration.
+      Photo frame unavailable. Check photo frame settings.
     </p>}
   </>;
 }
