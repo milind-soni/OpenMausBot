@@ -4816,6 +4816,7 @@
   "phone.code.title": "Escaneie ou digite o código",
   "phone.code.installAndScan": "Instale o {app} no celular pela App Store ou pelo Google Play e escaneie este código no app.",
   "phone.code.notCamera": "Escaneie pelo app {app}, não pela câmera.",
+  "phone.code.appRefusesAddress": "O app {app} não consegue se conectar a {host}. Ele precisa de um endereço HTTPS, de um endereço da rede Wi-Fi de casa, como 192.168.1.20, ou de um nome do Tailscale terminado em .ts.net. Abra esta página em um desses endereços e crie um código novo.",
   "phone.code.expiredDetail": "Crie um código novo quando o outro dispositivo estiver pronto.",
   "phone.code.qrAria": "QR code de pareamento do dispositivo",
   "phone.code.createNew": "Criar um código novo",
