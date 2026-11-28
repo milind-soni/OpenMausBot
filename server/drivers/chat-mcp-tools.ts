@@ -155,7 +155,6 @@ export class ChatMcpClient {
   private closing?: Promise<void>;
   private failure?: string;
   private cleanup?: { elapsed: number; stopped: boolean };
-  private listed = false;
   private stderrTail = "";
   private readonly configured: string[];
   private readonly label: string;
@@ -179,7 +178,7 @@ export class ChatMcpClient {
     this.child.on("error", () => this.fail(new Error("MCP server could not start; check its command and installation")));
     // "close" follows the last of its output, so what it said on the way out is read first; a helper still holding stderr doesn't hold this up.
     this.child.on("exit", () => {
-      const stop = () => this.fail(new Error(`MCP server exited before the session closed.${this.listed ? this.lastWords() : ""}`));
+      const stop = () => this.fail(new Error(`MCP server exited before the session closed.${this.lastWords()}`));
       this.child.once("close", stop);
       setTimeout(stop, 200).unref();
     });
@@ -313,12 +312,13 @@ export class ChatMcpClient {
       const atFailure = writeState;
       await this.close().catch(() => {});
       if (startupMs === undefined || !(error instanceof Error)) throw error;
+      // The phase goes to the server log; the person and the model keep the short reason.
       const { elapsed: cleanupMs, stopped } = this.cleanup!;
-      const reason = error instanceof McpRequestRefused ? "MCP server refused the startup request" : error.message;
-      throw new Error(`${reason} (server ${JSON.stringify(this.label)}, ${method} request ${id}, ` +
+      console.warn(`chat-mcp: "${this.label}" startup failed: ${error.message} (${method} request ${id}, ` +
         `startup budget ${startupMs}ms, request budget ${timeout}ms, pipe write ${atFailure}, ` +
         `matching response ${matched ? "received" : "absent"}, request elapsed ${elapsed}ms, ` +
         `cleanup ${stopped ? "confirmed" : "unconfirmed"} in ${cleanupMs}ms)`);
+      throw error;
     }
   }
 
@@ -349,10 +349,7 @@ export class ChatMcpClient {
       observer?.listed(result);
       tools.push(...result.tools.filter((tool) => modelVisible(tool) && include(tool)));
       if (tools.length > SERVER_TOOLS_MAX) throw new Error(`MCP server offers more than ${SERVER_TOOLS_MAX} tools`);
-      if (result.nextCursor === undefined) {
-        this.listed = true;
-        return tools;
-      }
+      if (result.nextCursor === undefined) return tools;
       if (typeof result.nextCursor !== "string" || !result.nextCursor || cursors.has(result.nextCursor)) throw new Error("MCP tools/list returned an invalid pagination cursor");
       cursors.add(result.nextCursor);
       cursor = result.nextCursor;

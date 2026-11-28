@@ -497,14 +497,16 @@ describe("Chat MCP session", () => {
       const client = new ChatMcpClient(f.server, false, true, "audit");
       const id = method === "initialize" ? 1 : 2;
       const write = vi.spyOn(spawned.at(-1)!.stdin!, "write");
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       try {
-        await expect(client.tools(f.controller.signal, undefined, budget)).rejects.toThrow(new RegExp(
-          `^MCP startup timed out.*"audit".*${method}.*request ${id}.*startup budget ${budget}ms.*request budget \\d+ms.*pipe write completed.*matching response absent.*request elapsed \\d+ms.*cleanup confirmed in \\d+ms`,
-        ));
+        await expect(client.tools(f.controller.signal, undefined, budget)).rejects.toThrow(/^MCP startup timed out$/);
+        expect(warn).toHaveBeenCalledWith(expect.stringMatching(new RegExp(
+          `^chat-mcp: "audit" startup failed: MCP startup timed out \\(${method} request ${id}, startup budget ${budget}ms, request budget \\d+ms, pipe write completed, matching response absent, request elapsed \\d+ms, cleanup confirmed in \\d+ms\\)$`,
+        )));
         const cancels = write.mock.calls.map(([chunk]) => JSON.parse(String(chunk))).filter((frame) => frame.method === "notifications/cancelled");
         expect(cancels.map((frame) => frame.params.requestId)).toEqual(method === "initialize" ? [] : [id]);
         expect(alive(f.read().pid)).toBe(false);
-      } finally { write.mockRestore(); await client.close(); }
+      } finally { write.mockRestore(); warn.mockRestore(); await client.close(); }
     });
   });
 
@@ -600,7 +602,7 @@ describe("Chat MCP session", () => {
     const session = await mountChatTools({ composio: refused.server, custom: { ready: ready.server } }, ready.controller.signal);
     sessions.push(session);
     expect(session.definitions.map((definition) => definition.function.name)).toEqual(["ready_write"]);
-    expect(session.skipped).toEqual([{ server: "composio", reason: expect.stringContaining('MCP server refused the startup request (server "composio", tools/list request 2') }]);
+    expect(session.skipped).toEqual([{ server: "composio", reason: expect.stringContaining("MCP request failed") }]);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(`"composio"`));
     await vi.waitFor(() => expect(alive(refused.read().pid)).toBe(false));
     expect(alive(ready.read().pid)).toBe(true);
@@ -825,7 +827,7 @@ describe("Chat MCP shutdown verdict", () => {
     killProbe.budgets.length = 0;
   });
 
-  it("preserves a startup refusal through unconfirmed cleanup without upstream error text", async () => {
+  it("keeps a startup refusal through unconfirmed cleanup, without upstream error text, and logs the phase", async () => {
     const f = fixture(`if (message.method === "tools/list") {
       process.stderr.write("private stderr fixture\\n");
       send({jsonrpc:"2.0",id:message.id,error:{code:-32602,message:"private upstream fixture"}});
@@ -835,10 +837,10 @@ describe("Chat MCP shutdown verdict", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const session = await f.mount();
-      expect(session.skipped).toEqual([{ server: "audit", reason: expect.stringMatching(
-        /MCP server refused the startup request.*server "audit".*tools\/list request 2.*matching response received.*cleanup unconfirmed in \d+ms/,
-      ) }]);
-      expect(session.skipped[0]!.reason).not.toMatch(/private|-32602/);
+      expect(session.skipped).toEqual([{ server: "audit", reason: expect.stringContaining("MCP request failed") }]);
+      expect(session.skipped[0]!.reason).not.toMatch(/private|tools\/list request 2/);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/"audit" startup failed: MCP request failed.*tools\/list request 2.*matching response received.*cleanup unconfirmed in \d+ms/));
+      expect(warn.mock.calls.flat().join("\n")).not.toMatch(/private/);
       expect(alive(f.read().pid)).toBe(false);
     } finally { warn.mockRestore(); }
   });
