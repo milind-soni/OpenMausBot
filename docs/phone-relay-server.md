@@ -77,11 +77,20 @@ without the encrypted connection uses and one with it never does. With no
 address it names `relay-only.invalid:443`, a name that never resolves
 (RFC 6761), so the relay is the only way in.
 
+### Native app source and contributions
+
+The native MausBot iOS and Android clients are maintained separately, and their
+source is currently unavailable to the public. There is no published process
+for requesting access to that repository. The shared TypeScript wire types are
+available in [`packages/phone-protocol`](../packages/phone-protocol), and the
+[relay protocol specification](../companion/src/e2e/README.md) is public too.
+Report native app bugs or suggest improvements through
+[OpenMausBot Issues](https://github.com/milind-soni/OpenMausBot/issues/new/choose).
+
 ### Does today's phone app pair with it unchanged?
 
-Probably, and nothing on the server side waits for a phone change; it is not
-proven end to end, because the phone apps live in another repository. What
-this repository shows:
+The server side requires no phone changes. Tests in this repository use the
+reference phone client. What they show:
 
 - The desktop's default QR already leaves the relay as the phone's only
   encrypted route: it carries a hosted address and `e2e`, and the phone never
