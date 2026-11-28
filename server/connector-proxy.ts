@@ -167,8 +167,9 @@ function topLevelAuthConfig(args: Record<string, unknown>, slug: string, toolkit
 
 function connectorAdds(args: unknown): { requests: ConnectorRequest[]; badAuthConfig: boolean } {
   if (!args || typeof args !== "object" || Array.isArray(args)) return { requests: [], badAuthConfig: false };
-  const toolkits = (args as { toolkits?: unknown }).toolkits;
+  const { toolkits, alias: requestedAlias } = args as Record<string, unknown>;
   if (!Array.isArray(toolkits)) return { requests: [], badAuthConfig: false };
+  const singleAlias = toolkits.length === 1 && typeof requestedAlias === "string" ? requestedAlias.trim() : "";
   const seen = new Set<string>();
   const requests: Array<ConnectorRequest & { authConfig?: unknown }> = [];
   for (const item of toolkits) {
@@ -177,7 +178,7 @@ function connectorAdds(args: unknown): { requests: ConnectorRequest[]; badAuthCo
       const key = JSON.stringify([slug, ""]);
       if (!seen.has(key)) {
         seen.add(key);
-        requests.push({ slug });
+        requests.push({ slug, ...(singleAlias ? { alias: singleAlias } : {}) });
       }
       continue;
     }
@@ -188,7 +189,7 @@ function connectorAdds(args: unknown): { requests: ConnectorRequest[]; badAuthCo
     const slug = typeof row.toolkit === "string" ? row.toolkit : row.name;
     if (typeof slug !== "string") continue;
     const normalized = slug.trim().toLowerCase();
-    const alias = (typeof row.alias === "string" ? row.alias : typeof row.account === "string" ? row.account : "").trim();
+    const alias = (typeof row.alias === "string" ? row.alias : typeof row.account === "string" ? row.account : "").trim() || singleAlias;
     const key = JSON.stringify([normalized, alias.toLowerCase()]);
     if (seen.has(key)) continue;
     seen.add(key);

@@ -141,8 +141,12 @@ const FIND_PARAMETER = {
     + "Searches every app that can be connected and lists their slugs. Use it when you are not sure of an app's exact slug.",
 };
 
-/** COMPOSIO_MANAGE_CONNECTIONS as OpenMausBot's connection cards read it: Composio's schema has no auth config id and no
- * search, and a search names no toolkits. */
+const ALIAS_PARAMETER = {
+  type: "string",
+  description: "The account label for one toolkit, e.g. work. For multiple toolkits, put the alias on each toolkit object.",
+};
+
+/** COMPOSIO_MANAGE_CONNECTIONS as OpenMausBot's connection cards read it. */
 export function withConnectionParameters(frame: Record<string, unknown>): Record<string, unknown> {
   const result = frame.result;
   if (!result || typeof result !== "object" || Array.isArray(result)) return frame;
@@ -154,10 +158,17 @@ export function withConnectionParameters(frame: Record<string, unknown>): Record
     if (typeof name !== "string" || !name.endsWith("_MANAGE_CONNECTIONS")) return tool;
     if (!inputSchema || typeof inputSchema !== "object" || Array.isArray(inputSchema)) return tool;
     const { properties, required } = inputSchema as { properties?: unknown; required?: unknown };
-    if (!properties || typeof properties !== "object" || Array.isArray(properties) || "auth_config_id" in properties) return tool;
+    if (!properties || typeof properties !== "object" || Array.isArray(properties)) return tool;
     const stillRequired = Array.isArray(required) ? required.filter((key) => key !== "toolkits") : undefined;
     const { required: _required, ...rest } = inputSchema as Record<string, unknown>;
-    return { ...tool, inputSchema: { ...rest, properties: { ...properties, auth_config_id: AUTH_CONFIG_PARAMETER, find: FIND_PARAMETER }, ...(stillRequired?.length ? { required: stillRequired } : {}) } };
+    return {
+      ...tool,
+      inputSchema: {
+        ...rest,
+        properties: { ...properties, auth_config_id: AUTH_CONFIG_PARAMETER, find: FIND_PARAMETER, alias: ALIAS_PARAMETER },
+        ...(stillRequired?.length ? { required: stillRequired } : {}),
+      },
+    };
   });
   return { ...frame, result: { ...(result as Record<string, unknown>), tools: withParameters } };
 }
