@@ -58,9 +58,9 @@ describe("other OpenAI-compatible servers", () => {
     expect(html).toContain("No other servers yet.");
   });
 
-  it("says a bot on this engine has no terminal or workspace files", () => {
+  it("says a bot on this engine has no terminal and no files of its own", () => {
     const html = render([instance("openaiCompat", "Other (OpenAI-compatible)")]);
-    expect(html).toContain("no terminal or workspace files");
+    expect(html).toContain("no terminal and no files of their own");
     expect(html).toContain("Claude or Codex custom endpoint");
   });
 
