@@ -38,11 +38,13 @@ export function UiInterfaceSetting({ bot }: { bot: Bot }) {
 
   const selectLayout = (layout: UiInterfaceLayout) => {
     setInstallError(null);
+    const selected = bot.uiInterfaceLayout !== layout;
     dispatch({
       type: "updateBot",
       botId: bot.id,
-      patch: { uiInterfaceLayout: bot.uiInterfaceLayout === layout ? null : layout },
+      patch: { uiInterfaceLayout: selected ? layout : null },
     });
+    if (selected) dispatch({ type: "showBotInterface", botId: bot.id, keepSettingsOpen: true });
   };
 
   const selectPlugin = async (plugin: UiPluginCatalogItem) => {
@@ -68,6 +70,7 @@ export function UiInterfaceSetting({ bot }: { bot: Bot }) {
         botId: bot.id,
         patch: { uiInterfaceLayout: layout },
       });
+      dispatch({ type: "showBotInterface", botId: bot.id, keepSettingsOpen: true });
     } catch (error) {
       const message = error instanceof ApiError && typeof error.body?.error === "string"
         ? error.body.error

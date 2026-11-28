@@ -60,7 +60,10 @@ it("selects the bundled Google Photos interface for this bot without installing 
   const tile = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.includes("Google Photos"));
   expect(tile).toBeTruthy();
   await act(async () => { tile!.click(); });
-  expect(dispatched).toEqual([{ type: "updateBot", botId: "bot-1", patch: { uiInterfaceLayout: "plugin:google-photos" } }]);
+  expect(dispatched).toEqual([
+    { type: "updateBot", botId: "bot-1", patch: { uiInterfaceLayout: "plugin:google-photos" } },
+    { type: "showBotInterface", botId: "bot-1", keepSettingsOpen: true },
+  ]);
   expect(calls).toEqual(["/api/ui-plugins"]);
   await act(async () => { root.unmount(); });
 });
@@ -126,6 +129,7 @@ it("lists catalog plugin tiles, installs on first pick, and toggles layout on su
   expect(installedCalls).toEqual(["/api/ui-plugins/obsidian/install"]);
   expect(dispatched).toEqual([
     { type: "updateBot", botId: "bot-1", patch: { uiInterfaceLayout: "plugin:obsidian" } },
+    { type: "showBotInterface", botId: "bot-1", keepSettingsOpen: true },
   ]);
   expect(host.querySelector('[aria-label="Install Obsidian"]')).toBeNull();
 
@@ -148,7 +152,7 @@ it("lists catalog plugin tiles, installs on first pick, and toggles layout on su
   await flush();
 
   expect(installedCalls).toHaveLength(1);
-  expect(dispatched[1]).toEqual({
+  expect(dispatched[2]).toEqual({
     type: "updateBot",
     botId: "bot-1",
     patch: { uiInterfaceLayout: null },
@@ -165,6 +169,9 @@ it("selects the Website interface for this bot", async () => {
   const tile = Array.from(host.querySelectorAll("button")).find((button) => button.textContent === "Website");
   expect(tile).toBeTruthy();
   await act(async () => { tile!.click(); });
-  expect(dispatched).toEqual([{ type: "updateBot", botId: "bot-1", patch: { uiInterfaceLayout: "website" } }]);
+  expect(dispatched).toEqual([
+    { type: "updateBot", botId: "bot-1", patch: { uiInterfaceLayout: "website" } },
+    { type: "showBotInterface", botId: "bot-1", keepSettingsOpen: true },
+  ]);
   await act(async () => { root.unmount(); });
 });

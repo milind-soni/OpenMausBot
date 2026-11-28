@@ -599,7 +599,7 @@ export type Action =
   | { type: "showRoutines"; section?: "schedule" | "logs"; view?: "calendar" | "list"; botId?: string; routineId?: string; runStatus?: RoutineRunStatusFilter }
   | { type: "showTeamMap" } | { type: "showPublishedApps" } | { type: "showSkillBurgers" } | { type: "showTeamFiles" } | { type: "showAnnouncements" } | { type: "showWebPanel"; id: string }
   | { type: "showFiles"; suggest?: string[] }
-  | { type: "showBotInterface"; botId: string }
+  | { type: "showBotInterface"; botId: string; keepSettingsOpen?: boolean }
   | { type: "showChat" }
   | { type: "routinesHydrated"; routines: Routine[]; runs: RoutineRun[]; since?: number; runLimits?: RoutineRunLimits }
   | { type: "routinesLoadFailed" } | { type: "routineRunsLoaded"; runs: RoutineRun[]; from?: number; to?: number }
@@ -996,7 +996,7 @@ function reduceApp(state: AppState, action: Action): AppState {
         ...state,
         activeView: "ui-interface",
         botViews: withBotView(state.botViews, action.botId, "ui-interface"),
-        settingsOpen: false,
+        settingsOpen: action.keepSettingsOpen ? state.settingsOpen : false,
         computerOpen: false,
         inspectorOpen: false,
         activityOpen: false,

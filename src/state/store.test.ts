@@ -161,6 +161,9 @@ describe("independent bot threads", () => {
     const enabled = { ...state, bots: [{ ...bot, uiInterfaceLayout: "dashboard" as const }] };
     const page = reducer(enabled, open);
     expect(page.activeView).toBe("ui-interface");
+    const preview = reducer({ ...enabled, settingsOpen: true }, { ...open, keepSettingsOpen: true });
+    expect(preview.activeView).toBe("ui-interface");
+    expect(preview.settingsOpen).toBe(true);
     const chat = reducer(page, { type: "showChat" });
     expect(chat.activeView).toBe("chat");
     expect(chat.bots).toBe(enabled.bots);
