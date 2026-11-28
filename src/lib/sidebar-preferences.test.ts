@@ -9,6 +9,7 @@ import {
   UNIVERSAL_PINS_KEY,
   SIDEBAR_COLLAPSED_SECTIONS_KEY,
   SIDEBAR_DENSITY_KEY,
+  SIDEBAR_SORT_KEY,
   SIDEBAR_TOOLS_LAYOUT_KEY,
   SIDEBAR_WIDTH_KEY,
   SIDEBAR_SECTION_ORDER_KEY,
@@ -21,12 +22,14 @@ import {
   loadCollapsedSections,
   loadSectionOrder,
   loadSidebarDensity,
+  loadSidebarSort,
   loadSidebarToolsLayout,
   loadSidebarWidth,
   parsePinnedCircles,
   parseUniversalPins,
   parseSidebarAttentionPinned,
   parseSidebarDensity,
+  parseSidebarSort,
   parseSidebarToolsLayout,
   saveCollapsedSections,
   savePinnedCircles,
@@ -35,9 +38,12 @@ import {
   saveSectionOrder,
   saveSidebarAttentionPinned,
   saveSidebarDensity,
+  saveSidebarSort,
   saveSidebarToolsLayout,
   saveSidebarWidth,
+  setSidebarSort,
   setSidebarToolsLayout,
+  subscribeSidebarSort,
   subscribeSidebarToolsLayout,
   toggleCollapsedSection,
   usePinnedCircleOrder,
@@ -268,6 +274,43 @@ describe("sidebar tools layout preference", () => {
       setSidebarToolsLayout("rows");
       expect(listener).toHaveBeenCalledTimes(2);
       expect(values.get(SIDEBAR_TOOLS_LAYOUT_KEY)).toBe("rows");
+    } finally {
+      unsubscribe();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("sidebar sort preference", () => {
+  it("is off (manual) unless recent activity was chosen", () => {
+    expect(parseSidebarSort("recent")).toBe("recent");
+    expect(parseSidebarSort("manual")).toBe("manual");
+    expect(parseSidebarSort("newest")).toBe("manual");
+    expect(parseSidebarSort(null)).toBe("manual");
+    expect(loadSidebarSort({ getItem: () => null })).toBe("manual");
+    expect(loadSidebarSort({ getItem: () => { throw new Error("blocked"); } })).toBe("manual");
+
+    const setItem = vi.fn();
+    saveSidebarSort("recent", { setItem });
+    expect(setItem).toHaveBeenCalledWith(SIDEBAR_SORT_KEY, "recent");
+    expect(loadSidebarSort({ getItem: (key) => (key === SIDEBAR_SORT_KEY ? "recent" : null) })).toBe("recent");
+  });
+
+  it("setSidebarSort notifies subscribers and persists", () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => void values.set(key, value),
+    });
+    const listener = vi.fn();
+    const unsubscribe = subscribeSidebarSort(listener);
+    try {
+      setSidebarSort("recent");
+      expect(listener).toHaveBeenCalledOnce();
+      expect(values.get(SIDEBAR_SORT_KEY)).toBe("recent");
+      setSidebarSort("manual");
+      expect(listener).toHaveBeenCalledTimes(2);
+      expect(values.get(SIDEBAR_SORT_KEY)).toBe("manual");
     } finally {
       unsubscribe();
       vi.unstubAllGlobals();

@@ -9,7 +9,7 @@ import { AnalyticsRow } from "../../AnalyticsRow";
 import { ChatWidthRow, FontRow, SidebarToolsLayoutRow } from "../../AppearanceSelectRows";
 import {
   ColorUserBubblesRow, FollowUpRow, LanguageRow, PinnedCirclesRow, ReplayTourRow, SendKeyRow, ShowThreadsRow,
-  ToolCallsRow, UniversalPinsRow, UpdatesRow,
+  SidebarSortRow, ToolCallsRow, UniversalPinsRow, UpdatesRow,
 } from "../../AppSettingsRows";
 import { ChromeRailRow } from "../../ChromeRailToggle";
 import { ConnectedWorkspacesSettings } from "../../ConnectedWorkspacesSettings";
@@ -187,6 +187,7 @@ export function AppearancePage() {
         <SidebarToolsLayoutRow />
         <PinnedCirclesRow />
         <UniversalPinsRow />
+        <SidebarSortRow />
       </SettingsRows>
     </SettingsGroup></AdvancedSection>
     {ctx.advanced && <PinnedPanelsSettings />}

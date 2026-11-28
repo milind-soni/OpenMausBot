@@ -17,7 +17,7 @@ import { setColorUserBubbles, useColorUserBubbles } from "@/lib/user-bubble-pref
 import { setShowThreads, useShowThreadsChoice } from "@/lib/thread-preferences";
 import { setAdvancedMode, useAdvancedMode } from "@/lib/interface-mode";
 import { SIMPLE_ONLY } from "@/lib/simple-only";
-import { setPinnedCircles, setUniversalPins, usePinnedCircles, useUniversalPins } from "@/lib/sidebar-preferences";
+import { setPinnedCircles, setSidebarSort, setUniversalPins, usePinnedCircles, useSidebarSort, useUniversalPins } from "@/lib/sidebar-preferences";
 import { parseSendKey, SEND_KEYS, sendKeyLabel, setSendKey, useSendKey } from "@/lib/send-key";
 import { alternateSendLabel, parseFollowUpDefault, setFollowUpDefault, useFollowUpDefault } from "@/lib/follow-up";
 import { effectiveLanguage, setLanguageChoice, useLanguageChoice } from "@/lib/language-preference";
@@ -326,6 +326,19 @@ export function UniversalPinsRow() {
         checked={enabled}
         aria-label={t("settings.universalPins.title")}
         onClick={() => setUniversalPins(!enabled)}
+      />
+    </SettingRow>
+  );
+}
+
+export function SidebarSortRow() {
+  const recent = useSidebarSort() === "recent";
+  return (
+    <SettingRow title={t("settings.sidebarSort.title")} subtitle={t("settings.sidebarSort.subtitle")}>
+      <Switch
+        checked={recent}
+        aria-label={t("settings.sidebarSort.title")}
+        onClick={() => setSidebarSort(recent ? "manual" : "recent")}
       />
     </SettingRow>
   );

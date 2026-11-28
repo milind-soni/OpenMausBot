@@ -12347,5 +12347,7 @@
   "server.github.card.clone": "{bot} non è riuscito a clonare {repo}: GitHub non è connesso.",
   "server.github.card.fetch": "{bot} non è riuscito a scaricare da {repo}: GitHub non è connesso.",
   "server.github.card.description": "Connetti GitHub perché {bot} possa inviare il suo lavoro ai tuoi repository.",
-  "server.github.card.connectInApps": "Connetti GitHub da questa scheda nell'app sul tuo computer, oppure in App."
+  "server.github.card.connectInApps": "Connetti GitHub da questa scheda nell'app sul tuo computer, oppure in App.",
+  "settings.sidebarSort.subtitle": "Mostra per primi i bot, le chat di gruppo e i reparti con l'attività più recente. I bot fissati restano al loro posto e il trascinamento per riordinare è disattivato finché questa opzione è attiva.",
+  "settings.sidebarSort.title": "Ordina per attività recente"
 }

@@ -8,6 +8,7 @@ import {
   moveSection,
   orderedSidebarSections,
   placeSection,
+  recentSidebarSections,
   sameSectionOrder,
   sidebarLayoutInteractive,
   sidebarSectionCollapsed,
@@ -32,7 +33,8 @@ const SECTION_DRAG_TYPE = "application/x-openmausbot-sidebar-section";
 /** The sidebar's sections on this device: which are collapsed, their saved order, and dragging or Alt+Up/Down a
  * heading to reorder them. Simple and Advanced each keep their own order, so a move in one leaves the other as it was.
  * With `departments`, the departments among them follow the workspace's order, the same on every device, and a move
- * saves it there; the built-in sections keep this device's places. */
+ * saves it there; the built-in sections keep this device's places. With `activity` (sort by recent activity), arrange
+ * lists the sections newest first and takes no move. */
 export function useSidebarSections({ simple, rail, density, query, label, sidebarRef, departments = null }: {
   simple: boolean;
   rail: boolean;
@@ -93,11 +95,13 @@ export function useSidebarSections({ simple, rail, density, query, label, sideba
       setSimpleOrder((current) => { const next = replace(current); saveSimpleSectionOrder(next); return next; });
       focusHeader(to);
     },
-    arrange(natural: string[]) {
+    arrange(natural: string[], activity?: ReadonlyMap<string, number>) {
       const orderedIds = shared(orderedSidebarSections(natural, savedOrder));
-      const sectionIds = ownOrder ? shared(simpleOrderedSections(orderedIds, simpleOrder)) : orderedIds;
+      const savedIds = ownOrder ? shared(simpleOrderedSections(orderedIds, simpleOrder)) : orderedIds;
+      const sectionIds = activity ? recentSidebarSections(savedIds, activity) : savedIds;
+      const reorderable = interactive && !activity;
       const reorder = (id: string, next: string[]) => {
-        if (sameSectionOrder(next, sectionIds)) return;
+        if (activity || sameSectionOrder(next, sectionIds)) return;
         const saved = ownOrder ? simpleOrder : savedOrder;
         const merged = mergeSectionOrder(saved, next);
         if (interactive && !sameSectionOrder(merged, saved)) {
@@ -110,8 +114,9 @@ export function useSidebarSections({ simple, rail, density, query, label, sideba
       };
       return {
         sectionIds,
+        reorderable,
         header: (id: string) => ({
-          reorderable: interactive && sectionIds.length > 1,
+          reorderable: reorderable && sectionIds.length > 1,
           dragging: draggingId === id,
           onDragStart: (event: DragEvent<HTMLElement>) => {
             event.dataTransfer.effectAllowed = "move";
@@ -125,7 +130,7 @@ export function useSidebarSections({ simple, rail, density, query, label, sideba
         }),
         zone: (id: string) => ({
           onDragOver: (event: DragEvent<HTMLElement>) => {
-            if (!interactive || !drag.current.from) return;
+            if (!reorderable || !drag.current.from) return;
             // A section outside the order being arranged has no place to give: it takes no drop and shows no line.
             if (!sectionIds.includes(id)) {
               drag.current.over = null;

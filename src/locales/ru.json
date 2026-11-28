@@ -7506,5 +7506,7 @@
   "server.github.card.description": "Подключите GitHub, чтобы {bot} мог отправлять работу в ваши репозитории.",
   "server.github.card.connectInApps": "Подключите GitHub через эту карточку в приложении на компьютере или в разделе «Приложения».",
   "githubSignIn.title": "Вход в GitHub",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "settings.sidebarSort.subtitle": "Сначала показывать боты, групповые чаты и отделы с самой свежей активностью. Закреплённые боты остаются на месте, а перетаскивание для изменения порядка отключено, пока это включено.",
+  "settings.sidebarSort.title": "Сортировать по последней активности"
 }

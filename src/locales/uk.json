@@ -4436,5 +4436,7 @@
   "server.github.card.description": "Підключіть GitHub, щоб {bot} міг надсилати роботу у ваші репозиторії.",
   "server.github.card.connectInApps": "Підключіть GitHub через цю картку в застосунку на комп'ютері або в розділі «Застосунки».",
   "githubSignIn.title": "Вхід у GitHub",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "settings.sidebarSort.subtitle": "Спершу показувати ботів, групові чати й відділи з найсвіжішою активністю. Закріплені боти лишаються на своїх місцях, а перетягування для зміни порядку вимкнене, поки це ввімкнено.",
+  "settings.sidebarSort.title": "Сортувати за останньою активністю"
 }

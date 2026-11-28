@@ -6432,5 +6432,7 @@
   "server.github.card.connectInApps": "Kết nối GitHub từ thẻ này trong ứng dụng trên máy tính, hoặc trong Ứng dụng.",
   "githubSignIn.title": "Đăng nhập GitHub",
   "githubSignIn.tokenPlaceholder": "github_pat_…",
-  "shortcuts.start-fresh": "Bắt đầu lại cuộc trò chuyện này (giữ nguyên tin nhắn)"
+  "shortcuts.start-fresh": "Bắt đầu lại cuộc trò chuyện này (giữ nguyên tin nhắn)",
+  "settings.sidebarSort.subtitle": "Hiển thị trước các bot, group chat và phòng ban có hoạt động gần đây nhất. Bot đã ghim giữ nguyên vị trí, và kéo để sắp xếp lại sẽ tắt khi tùy chọn này đang bật.",
+  "settings.sidebarSort.title": "Sắp xếp theo hoạt động gần đây"
 }

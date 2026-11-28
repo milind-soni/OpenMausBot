@@ -4019,5 +4019,7 @@
   "server.github.card.description": "GitHub कनेक्ट करें ताकि {bot} अपना काम आपकी रिपॉज़िटरी में पुश कर सके।",
   "server.github.card.connectInApps": "अपने कंप्यूटर के ऐप में इस कार्ड से, या Apps में, GitHub कनेक्ट करें।",
   "githubSignIn.title": "GitHub साइन-इन",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "settings.sidebarSort.subtitle": "सबसे हाल में सक्रिय बॉट्स, ग्रुप चैट और विभाग सबसे पहले दिखाएँ। पिन किए बॉट्स अपनी जगह पर रहते हैं, और यह चालू रहने तक खींचकर क्रम बदलना बंद रहता है।",
+  "settings.sidebarSort.title": "हाल की गतिविधि के अनुसार क्रम दें"
 }

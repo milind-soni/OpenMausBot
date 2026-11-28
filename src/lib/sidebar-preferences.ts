@@ -4,11 +4,14 @@ import { z } from "zod";
 /** The sidebar as it is, or "icons": the column of avatars the person dragged its edge down to. */
 export type SidebarDensity = "comfortable" | "icons";
 export type SidebarToolsLayout = "rows" | "toolbar";
+/** "manual": rows keep the places the person gave them; "recent": the most recently active rows and departments lead. */
+export type SidebarSort = "manual" | "recent";
 
 export const SIDEBAR_TOOLS_LAYOUTS: readonly SidebarToolsLayout[] = ["rows", "toolbar"];
 
 export const SIDEBAR_DENSITY_KEY = "openmausbot.sidebarDensity";
 export const SIDEBAR_TOOLS_LAYOUT_KEY = "openmausbot.sidebarToolsLayout";
+export const SIDEBAR_SORT_KEY = "openmausbot.sidebarSort";
 export const SIDEBAR_WIDTH_KEY = "openmausbot.sidebarWidth";
 export const SIMPLE_SIDEBAR_WIDTH_KEY = "openmausbot.sidebarWidth.simple";
 export const SIDEBAR_ATTENTION_PINNED_KEY = "openmausbot.sidebarAttentionPinned.v1";
@@ -165,6 +168,72 @@ export function setSidebarToolsLayout(layout: SidebarToolsLayout): void {
 
 export function useSidebarToolsLayout(): SidebarToolsLayout {
   return useSyncExternalStore(subscribeSidebarToolsLayout, currentSidebarToolsLayout, () => "rows");
+}
+
+export function parseSidebarSort(value: string | null): SidebarSort {
+  return value === "recent" ? "recent" : "manual";
+}
+
+export function loadSidebarSort(storage?: Pick<Storage, "getItem"> | null): SidebarSort {
+  try {
+    const target = storage === undefined ? (globalThis.localStorage ?? null) : storage;
+    return parseSidebarSort(target?.getItem(SIDEBAR_SORT_KEY) ?? null);
+  } catch {
+    return "manual";
+  }
+}
+
+export function saveSidebarSort(sort: SidebarSort, storage?: Pick<Storage, "setItem"> | null): void {
+  try {
+    const target = storage === undefined ? (globalThis.localStorage ?? null) : storage;
+    target?.setItem(SIDEBAR_SORT_KEY, sort);
+  } catch {
+  }
+}
+
+let sortSessionChoice: SidebarSort | undefined;
+const sortListeners = new Set<() => void>();
+
+function currentSidebarSort(): SidebarSort {
+  return sortSessionChoice ?? loadSidebarSort();
+}
+
+function notifySort() {
+  for (const listener of sortListeners) listener();
+}
+
+function onSortStorage(event: StorageEvent) {
+  if (event.key !== SIDEBAR_SORT_KEY && event.key !== null) return;
+  try {
+    if (event.storageArea && event.storageArea !== globalThis.localStorage) return;
+  } catch {
+    return;
+  }
+  sortSessionChoice = undefined;
+  notifySort();
+}
+
+export function subscribeSidebarSort(listener: () => void): () => void {
+  sortListeners.add(listener);
+  if (sortListeners.size === 1 && typeof window !== "undefined") {
+    window.addEventListener("storage", onSortStorage);
+  }
+  return () => {
+    sortListeners.delete(listener);
+    if (sortListeners.size === 0 && typeof window !== "undefined") {
+      window.removeEventListener("storage", onSortStorage);
+    }
+  };
+}
+
+export function setSidebarSort(sort: SidebarSort): void {
+  sortSessionChoice = sort;
+  saveSidebarSort(sort);
+  notifySort();
+}
+
+export function useSidebarSort(): SidebarSort {
+  return useSyncExternalStore(subscribeSidebarSort, currentSidebarSort, () => "manual");
 }
 
 /** The narrowest the open sidebar gets. */

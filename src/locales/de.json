@@ -4567,5 +4567,7 @@
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "approval.status.teammateSkills": "Team-Skills geändert",
   "approval.applied.skill.teammates": "{name} hat Skills im Team geändert: {title}",
-  "skills.request.reviewTeammates": "Prüfe jede Änderung, bevor du sie anwendest"
+  "skills.request.reviewTeammates": "Prüfe jede Änderung, bevor du sie anwendest",
+  "settings.sidebarSort.subtitle": "Die zuletzt aktiven Bots, Gruppenchats und Abteilungen zuerst anzeigen. Angeheftete Bots behalten ihren Platz, und das Umsortieren per Ziehen ist aus, solange dies an ist.",
+  "settings.sidebarSort.title": "Nach letzter Aktivität sortieren"
 }

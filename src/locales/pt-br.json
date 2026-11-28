@@ -12377,5 +12377,7 @@
   "server.github.card.description": "Conecte o GitHub para que {bot} possa enviar o trabalho para os seus repositórios.",
   "server.github.card.connectInApps": "Conecte o GitHub por este cartão no app do seu computador, ou em Apps.",
   "githubSignIn.title": "Login no GitHub",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "settings.sidebarSort.subtitle": "Mostra primeiro os bots, chats em grupo e equipes com atividade mais recente. Os bots fixados mantêm o lugar, e arrastar para reordenar fica desativado enquanto isso estiver ligado.",
+  "settings.sidebarSort.title": "Ordenar por atividade recente"
 }

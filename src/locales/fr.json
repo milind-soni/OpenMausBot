@@ -4167,5 +4167,7 @@
   "server.github.card.description": "Connectez GitHub pour que {bot} puisse pousser son travail vers vos dépôts.",
   "server.github.card.connectInApps": "Connectez GitHub depuis cette carte dans l'app de votre ordinateur, ou dans Apps.",
   "githubSignIn.title": "Connexion à GitHub",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "settings.sidebarSort.subtitle": "Afficher d'abord les bots, discussions de groupe et départements les plus récemment actifs. Les bots épinglés gardent leur place, et le glisser-déposer pour réorganiser est désactivé tant que cette option est active.",
+  "settings.sidebarSort.title": "Trier par activité récente"
 }

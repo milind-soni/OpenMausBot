@@ -12254,5 +12254,7 @@
   "server.github.card.clone": "{bot} 无法克隆 {repo}：GitHub 未连接。",
   "server.github.card.fetch": "{bot} 无法从 {repo} 拉取：GitHub 未连接。",
   "server.github.card.description": "连接 GitHub 后，{bot} 就能把工作推送到你的仓库。",
-  "server.github.card.connectInApps": "请在电脑上的应用中通过此卡片连接 GitHub，或在“应用”中连接。"
+  "server.github.card.connectInApps": "请在电脑上的应用中通过此卡片连接 GitHub，或在“应用”中连接。",
+  "settings.sidebarSort.subtitle": "最近有活动的机器人、群组聊天和部门排在最前面。置顶的机器人保持原位，开启期间无法拖动重新排序。",
+  "settings.sidebarSort.title": "按最近活动排序"
 }

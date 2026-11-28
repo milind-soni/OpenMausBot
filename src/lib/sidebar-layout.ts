@@ -223,6 +223,64 @@ export function sidebarBotRows<T extends UnreadListBot>(saved: { pinnedBots: T[]
   };
 }
 
+type ActivityEntry = {
+  tasks?: ReadonlyArray<{ routineRunId?: string; archivedAt?: number; lastThreadOrderAt?: number; updatedAt?: number; createdAt?: number }> | null;
+  messages?: ReadonlyArray<{ at: number }>;
+  lastAt?: number;
+};
+
+/** When a bot or room last had activity a person would look for: its newest listed conversation, its newest message, or
+ * (a row of the other place) when its conversations last moved. Routine runs and archived threads do not count. */
+export function sidebarActivityAt(entry: ActivityEntry): number {
+  let latest = Math.max(entry.messages?.at(-1)?.at ?? 0, entry.lastAt ?? 0);
+  for (const task of entry.tasks ?? []) {
+    if (task.routineRunId || task.archivedAt !== undefined) continue;
+    latest = Math.max(latest, task.lastThreadOrderAt ?? task.updatedAt ?? task.createdAt ?? 0);
+  }
+  return Number.isFinite(latest) ? latest : 0;
+}
+
+/** Newest activity first; rows with the same time keep the order they were given. */
+export function byRecentActivity<T extends ActivityEntry>(rows: readonly T[]): T[] {
+  return rows.map((row, index) => ({ row, index, at: sidebarActivityAt(row) }))
+    .sort((a, b) => b.at - a.at || a.index - b.index).map(({ row }) => row);
+}
+
+/** The bots and rooms of each list (main, each department, group chats, bot threads) newest activity first. Pinned
+ * bots and department Chiefs keep their places: the person put them there. */
+export function recentSidebarRows<B extends ActivityEntry, G extends ActivityEntry, P extends { sectionedBots: B[]; unsectionedBots: B[] }, R extends { botChats: G[]; sectionedRooms: G[]; unsectionedRooms: G[] }>(bots: P, rooms: R): { bots: P; rooms: R } {
+  return {
+    bots: { ...bots, sectionedBots: byRecentActivity(bots.sectionedBots), unsectionedBots: byRecentActivity(bots.unsectionedBots) },
+    rooms: { ...rooms, botChats: byRecentActivity(rooms.botChats), sectionedRooms: byRecentActivity(rooms.sectionedRooms), unsectionedRooms: byRecentActivity(rooms.unsectionedRooms) },
+  };
+}
+
+/** Each section's newest activity: the latest of the bots and rooms listed in it. */
+export function sidebarSectionActivity<B extends ActivityEntry & { section?: string }, G extends ActivityEntry & { section?: string }>(lists: {
+  sectionChiefs: readonly B[]; sectionedBots: readonly B[]; unsectionedBots: readonly B[];
+  botChats: readonly G[]; sectionedRooms: readonly G[]; unsectionedRooms: readonly G[];
+}): Map<SidebarSectionId, number> {
+  const activity = new Map<SidebarSectionId, number>();
+  const add = (id: SidebarSectionId, entries: ReadonlyArray<ActivityEntry>) => {
+    for (const entry of entries) activity.set(id, Math.max(activity.get(id) ?? 0, sidebarActivityAt(entry)));
+  };
+  add(BOTS_SECTION_ID, lists.unsectionedBots);
+  add(CHANNELS_SECTION_ID, lists.unsectionedRooms);
+  add(BOT_CHATS_SECTION_ID, lists.botChats);
+  for (const entry of [...lists.sectionChiefs, ...lists.sectionedBots, ...lists.sectionedRooms]) {
+    if (entry.section) add(userSectionId(entry.section), [entry]);
+  }
+  return activity;
+}
+
+/** Pinned first, as the person keeps it, then every other section newest activity first; ties keep their order. */
+export function recentSidebarSections(ids: readonly SidebarSectionId[], activity: ReadonlyMap<SidebarSectionId, number>): SidebarSectionId[] {
+  const rest = ids.filter((id) => id !== PINNED_SECTION_ID)
+    .map((id, index) => ({ id, index, at: activity.get(id) ?? 0 }))
+    .sort((a, b) => b.at - a.at || a.index - b.index).map(({ id }) => id);
+  return ids.includes(PINNED_SECTION_ID) ? [PINNED_SECTION_ID, ...rest] : rest;
+}
+
 /** Unread sits under the pinned bots when they lead the list and above everything else otherwise. */
 export function withUnreadSection(ids: SidebarSectionId[], shown: boolean): SidebarSectionId[] {
   if (!shown) return ids;
