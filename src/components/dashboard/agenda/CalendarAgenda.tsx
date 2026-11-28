@@ -27,9 +27,9 @@ export function CalendarAgenda({ view = "presentation", onSetupChange }: Partial
     </>}
     {!configuring && calendar.connection === "ready" && !calendar.saving && !calendar.saveError && <>
       {agenda.loading && <p role="status">{t("dashboard.agenda.loading")}</p>}
-      {agenda.error && <p role="alert">{t("dashboard.agenda.unavailable")} <button className="ui-button ui-button-sm" onClick={agenda.retry}>{t("dashboard.retry")}</button></p>}
+      {agenda.error && <p role="alert">{t(agenda.hasSnapshot ? "dashboard.agenda.stale" : "dashboard.agenda.unavailable")} <button className="ui-button ui-button-sm" onClick={agenda.retry}>{t("dashboard.retry")}</button></p>}
       {calendar.setup === "needs-setup" && <p className="text-sm text-ink-secondary">{t("dashboard.agenda.chooseHint")}</p>}
-      {!agenda.loading && !agenda.error && calendar.setup === "ready" && <>
+      {!agenda.loading && (!agenda.error || agenda.hasSnapshot) && calendar.setup === "ready" && <>
         {agenda.days[0] && <AgendaHeader date={agenda.days[0].date} updatedAt={agenda.updatedAt} />}
         {agenda.days.every((day) => day.events.length === 0) && <p className="text-sm text-ink-secondary">{t("dashboard.agenda.empty")}</p>}
         <div className="flex flex-col divide-y divide-hairline/60">

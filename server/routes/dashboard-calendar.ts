@@ -87,7 +87,8 @@ export function createDashboardCalendarRoute(deps: {
         if (selectedCalendarIds.length !== storedIds.length) {
           deps.preferences.save(userId, context.accountId, selectedCalendarIds);
         }
-        return json(res, 200, { calendars: context.calendars, selectedCalendarIds });
+        const cacheScope = createHash("sha256").update(JSON.stringify([userId, context.accountId])).digest("hex");
+        return json(res, 200, { calendars: context.calendars, selectedCalendarIds, cacheScope });
       } catch {
         return json(res, 503, { error: "Calendar preferences could not be read", stage: "preferences" });
       }

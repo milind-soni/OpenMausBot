@@ -62,7 +62,7 @@ it("routes reads and saves through serverFetch (RelayLink), recovers from save f
       }
       return jsonResponse({
         calendars: [{ id: "primary", name: "Personal", primary: true, color: "#1a73e8" }, { id: "team", name: "Team", primary: false }],
-        selectedCalendarIds,
+        selectedCalendarIds, cacheScope: "test-owner-account",
       });
     },
   });
@@ -142,5 +142,67 @@ it("does not trust cached calendars or events before authorization and saved sel
   expect(container.textContent).not.toContain("Private cached event");
   await act(async () => { resolveRead?.(jsonResponse({ calendars: [], selectedCalendarIds: [] })); });
   expect(container.textContent).toContain("Choose calendars in Configure dashboard");
+  await act(async () => { root.unmount(); });
+});
+
+it("shows the verified last snapshot while refreshing, retains it on failure, and isolates accounts", async () => {
+  let scope = "first-account";
+  let selectedCalendarIds = ["primary"];
+  let eventRead = 0;
+  let finishRefresh: ((response: Response) => void) | undefined;
+  const day = (title: string) => [{ date: "2026-11-25", events: [{ id: "event", calendarId: "primary", title, start: "2026-11-25T15:00:00Z", end: "2026-11-25T15:30:00Z", allDay: false }] }];
+  setRelayLink({ close: () => undefined, fetch: async (path) => {
+    if (!path.includes("calendarId=")) return jsonResponse({ calendars: [{ id: "primary", name: "Personal", primary: true }, { id: "team", name: "Team" }], selectedCalendarIds, cacheScope: scope });
+    eventRead++;
+    if (eventRead === 1) return jsonResponse(day("Last agenda"));
+    return new Promise<Response>((resolve) => { finishRefresh = resolve; });
+  } });
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  let root = createRoot(container);
+  await act(async () => { root.render(agenda()); });
+  expect(container.textContent).toContain("Last agenda");
+  await act(async () => { root.unmount(); });
+  root = createRoot(container);
+  await act(async () => { root.render(agenda()); });
+  expect(container.textContent).toContain("Last agenda");
+  expect(container.textContent).not.toContain("Loading agenda");
+  await act(async () => { finishRefresh!(jsonResponse({ error: "Offline" }, 503)); });
+  expect(container.textContent).toContain("Last agenda");
+  expect(container.textContent).toContain("Showing the last update");
+  await act(async () => { container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(); });
+  await act(async () => { finishRefresh!(jsonResponse(day("Updated agenda"))); });
+  expect(container.textContent).toContain("Updated agenda");
+  expect(container.textContent).not.toContain("Last agenda");
+  await act(async () => { root.unmount(); });
+  scope = "second-account";
+  root = createRoot(container);
+  await act(async () => { root.render(agenda()); });
+  expect(container.textContent).not.toContain("Updated agenda");
+  await act(async () => { root.unmount(); });
+  scope = "first-account";
+  selectedCalendarIds = ["team"];
+  root = createRoot(container);
+  await act(async () => { root.render(agenda()); });
+  expect(container.textContent).not.toContain("Updated agenda");
+  await act(async () => { root.unmount(); });
+});
+
+it("clears the snapshot if a refresh says calendar access was revoked", async () => {
+  let reads = 0;
+  setRelayLink({ close: () => undefined, fetch: async (path) => {
+    if (!path.includes("calendarId=")) return jsonResponse({ calendars: [{ id: "primary", name: "Personal", primary: true }], selectedCalendarIds: ["primary"], cacheScope: "revoked-account" });
+    reads++;
+    return reads === 1
+      ? jsonResponse([{ date: "2026-11-25", events: [{ id: "event", calendarId: "primary", title: "Private event", start: "2026-11-25T15:00:00Z", end: "2026-11-25T15:30:00Z", allDay: false }] }])
+      : jsonResponse({ error: "Access denied" }, 403);
+  } });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () => { root.render(agenda()); });
+  expect(container.textContent).toContain("Private event");
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(container.textContent).not.toContain("Private event");
+  expect(container.textContent).toContain("Couldn’t load calendar events");
   await act(async () => { root.unmount(); });
 });

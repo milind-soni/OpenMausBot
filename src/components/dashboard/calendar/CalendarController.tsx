@@ -6,7 +6,7 @@ import { api } from "@/state/api";
 import { useStoreSelector } from "@/state/store-select";
 import type { WidgetSetup } from "../widget";
 
-type CalendarSelection = { calendars: DashboardCalendarChoice[]; selectedCalendarIds: string[] };
+type CalendarSelection = { calendars: DashboardCalendarChoice[]; selectedCalendarIds: string[]; cacheScope?: string };
 
 function useCalendarController() {
   const pluginsOpen = useStoreSelector((state) => state.pluginsOpen);

@@ -82,7 +82,7 @@ describe("dashboard calendar agenda", () => {
     expect(events).not.toHaveBeenCalled();
     expect(response).toEqual({
       status: 200,
-      body: { calendars: [{ id: "primary", name: "me@example.test", primary: true }], selectedCalendarIds: ["primary"] },
+      body: { calendars: [{ id: "primary", name: "me@example.test", primary: true }], selectedCalendarIds: ["primary"], cacheScope: expect.stringMatching(/^[a-f0-9]{64}$/) },
     });
     expect(prefs.selected("local-owner", "account-1")).toEqual(["primary"]);
   });

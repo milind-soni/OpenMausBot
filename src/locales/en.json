@@ -12376,6 +12376,7 @@
   "dashboard.calendar.none": "No calendars available.",
   "dashboard.calendar.primary": "Primary",
   "dashboard.agenda.loading": "Loading agenda…",
+  "dashboard.agenda.stale": "Couldn’t refresh calendar events. Showing the last update.",
   "dashboard.agenda.unavailable": "Couldn’t load calendar events.",
   "dashboard.agenda.chooseHint": "Choose calendars in Configure dashboard to show your agenda.",
   "dashboard.agenda.empty": "No upcoming events.",

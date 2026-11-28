@@ -1,22 +1,31 @@
 import { useEffect, useState } from "react";
 import type { DashboardAgendaDay } from "../../../../shared/dashboard-calendar";
-import { api } from "@/state/api";
+import { relayLink, type ServerLink } from "@/lib/relay-server";
+import { ApiError, api } from "@/state/api";
 import { useDashboardCalendar } from "../calendar/CalendarController";
+
+type AgendaSnapshot = { key: string; link: ServerLink | null; days: DashboardAgendaDay[]; updatedAt: Date };
+let lastSnapshot: AgendaSnapshot | null = null;
+const berlinDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit" });
 
 export function useAgenda() {
   const calendar = useDashboardCalendar();
-  const [days, setDays] = useState<DashboardAgendaDay[]>([]);
-  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [snapshot, setSnapshot] = useState<AgendaSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const [reload, setReload] = useState(0);
   const ids = calendar.selection?.selectedCalendarIds.join("\0") ?? "";
+  const scope = calendar.selection?.cacheScope;
+  const key = ids ? JSON.stringify([scope ?? null, ids.split("\0").sort(), berlinDate.format(new Date())]) : "";
+  const link = relayLink();
+  const enabled = calendar.connection === "ready" && !calendar.saving && !calendar.saveError && Boolean(ids);
+  const matches = (value: AgendaSnapshot | null) => value && key && value.key === key && value.link === link ? value : null;
+  const current = enabled ? matches(snapshot) ?? (scope ? matches(lastSnapshot) : null) : null;
+
   useEffect(() => {
-    setDays([]);
-    setUpdatedAt(null);
     setError(false);
     setLoading(false);
-    if (calendar.connection !== "ready" || calendar.saving || calendar.saveError || !ids) return;
+    if (!enabled) return;
     let active = true;
     let pending: AbortController | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -24,17 +33,25 @@ export function useAgenda() {
       if (!active || pending || (background && document.visibilityState === "hidden")) return;
       clearTimeout(timer);
       pending = new AbortController();
-      if (!background) setLoading(true);
+      const cached = scope ? matches(lastSnapshot) : null;
+      if (!cached && !background) setLoading(true);
       const query = new URLSearchParams();
       ids.split("\0").forEach((id) => query.append("calendarId", id));
       try {
-        const result = await api<DashboardAgendaDay[]>(`/api/dashboard/calendar-agenda?${query}`, { background, signal: pending.signal });
+        const result = await api<DashboardAgendaDay[]>(`/api/dashboard/calendar-agenda?${query}`, { background: background || Boolean(cached), signal: pending.signal });
         if (!active) return;
-        setDays(result);
-        setUpdatedAt(new Date());
+        const next = { key, link, days: result, updatedAt: new Date() };
+        if (scope && key) lastSnapshot = next;
+        setSnapshot(next);
         setError(false);
-      } catch {
-        if (active) setError(true);
+      } catch (failure) {
+        if (active) {
+          if (failure instanceof ApiError && (failure.status === 401 || failure.status === 403 || failure.body?.stage === "calendar_validation" || ["reconnect_required", "calendar_access_denied", "calendar_not_found"].includes(String(failure.body?.code)))) {
+            lastSnapshot = null;
+            setSnapshot(null);
+          }
+          setError(true);
+        }
       } finally {
         pending = null;
         if (active) {
@@ -55,6 +72,6 @@ export function useAgenda() {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("online", onOnline);
     };
-  }, [calendar.connection, calendar.revision, calendar.saving, calendar.saveError, ids, reload]);
-  return { days, updatedAt, loading, error, retry: () => setReload((value) => value + 1) };
+  }, [enabled, calendar.revision, ids, key, link, reload, scope]);
+  return { days: current?.days ?? [], updatedAt: current?.updatedAt ?? null, hasSnapshot: Boolean(current), loading: loading || (enabled && !current && !error), error, retry: () => setReload((value) => value + 1) };
 }
