@@ -70,6 +70,16 @@ afterEach(() => {
 });
 
 describe("the browser panel's Maximize", () => {
+  it("puts navigation and browser controls below the centered page", () => {
+    const page = panel().querySelector("[data-browser-page]")!;
+    const footer = panel().querySelector("[data-browser-footer]")!;
+    expect(page.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(footer.querySelector("form input")).not.toBeNull();
+    expect(footer.contains(maximizeButton())).toBe(true);
+    expect(footer.contains(host.querySelector('[aria-label="Full screen"]'))).toBe(true);
+    expect(footer.contains(panel().querySelector("[data-pill]"))).toBe(true);
+  });
+
   it("overlays the window from the control, then Escape restores the panel without closing a dialog beneath", async () => {
     click(maximizeButton());
     expect(skyward()).toBe(true);
