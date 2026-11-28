@@ -474,7 +474,7 @@ function render(s) {
 
   el("pair").innerHTML = s.pairing
     ? "<h2>Pair a phone</h2><div class=code>" + esc(s.pairing.code) + "</div>" +
-      "<p class=dim>Expires in <span id=left></span>s. Enter it on your phone.</p>" +
+      "<p class=dim>Expires in <span id=left></span>s. Enter the 6-digit code on your phone.</p>" +
       "<button id=cancel>Cancel</button>"
     : "<h2>Pair a phone</h2><p class=dim>The code lasts two minutes.</p><button id=start>Start pairing</button>";
 
