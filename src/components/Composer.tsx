@@ -625,8 +625,8 @@ export function Composer({
       });
       roomMessageSent(effectiveChannelMode, busy);
     } else if (bot) {
-      if (freshPrompt && startedThread) dispatch({ type: "newTask", botId: bot.id }); const points = effectiveChannelMode === "goal" ? null : takePointedChips(sentThread);
-      const page = effectiveChannelMode === "goal" ? undefined : openPageFor(sentThread);
+      if (freshPrompt && startedThread) dispatch({ type: "newTask", botId: bot.id });
+      const points = effectiveChannelMode === "goal" ? null : takePointedChips(sentThread); const page = effectiveChannelMode === "goal" ? undefined : openPageFor(sentThread);
       dispatch({
         type: "send", botId: bot.id, text: body, sendId: sentDraft.sendId, replyToId: sentThread === threadId ? replyTo?.id : undefined, threadId: sentThread, dataContext, mode: effectiveChannelMode, mentions: sentDraft.mentions,
         ...(points ? { pointed: points.pointed } : {}), ...(page ? { openPage: page } : {}), ...(followUp ? { followUp } : {}),
