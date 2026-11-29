@@ -105,7 +105,16 @@ describe("buildSystemPrompt", () => {
     expect(() => buildSystemPrompt("You are Kiwi.", "", [
       { id: "memory", label: "First", text: " First." },
       { id: "memory", label: "Second", text: " Second." },
-    ])).toThrow("Duplicate active prompt record: memory@1");
+    ], undefined, { compiler: true })).toThrow("Duplicate active prompt record: memory@1");
+  });
+
+  it("keeps the legacy builder as the default rollback path", () => {
+    const built = buildSystemPrompt("Identity", "", [
+      { id: "memory", label: "First", text: " First." },
+      { id: "memory", label: "Second", text: " Second." },
+    ]);
+    expect(built.sections.filter(({ id }) => id === "memory")).toHaveLength(2);
+    expect(built.text).toContain(" First. Second.");
   });
 
   it("renders only the highest active canonical version", () => {
@@ -113,7 +122,7 @@ describe("buildSystemPrompt", () => {
       { id: "memory", label: "Old", text: " Old memory.", version: 1, source: "defaults" },
       { id: "memory", label: "Current", text: " Current memory.", version: 2, source: "MEMORY.md" },
       { id: "memory", label: "Draft", text: " Draft memory.", version: 3, active: false },
-    ]);
+    ], undefined, { compiler: true });
     expect(built.text).toContain(" Current memory.");
     expect(built.text).not.toContain(" Old memory.");
     expect(built.text).not.toContain(" Draft memory.");

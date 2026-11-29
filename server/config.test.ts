@@ -1545,6 +1545,15 @@ describe("credential env narrowing", () => {
   });
 });
 
+describe("prompt compiler feature flag", () => {
+  it("is stored as a boolean and defaults to absent", () => {
+    expect(parseStoredConfig({ features: { promptCompiler: true } })).toEqual({ features: { promptCompiler: true } });
+    expect(parseConfigPatch({ features: { promptCompiler: false } })).toEqual({ features: { promptCompiler: false } });
+    expect(parseStoredConfig({ features: {} }).features?.promptCompiler).toBeUndefined();
+    expect(() => parseConfigPatch({ features: { promptCompiler: "yes" } })).toThrow("features.promptCompiler");
+  });
+});
+
 describe("legacy feature flag migration", () => {
   const path = join(DATA_DIR, "config.json");
   const readDisk = () => JSON.parse(readFileSync(path, "utf8"));

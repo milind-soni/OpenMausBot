@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 
 import {
   applyPromptBudget,
@@ -21,6 +22,14 @@ const record = (overrides: Partial<PromptRecord> & Pick<PromptRecord, "id" | "te
 });
 
 describe("compilePromptRecords", () => {
+  it("matches the golden compiled-record fixture", () => {
+    const fixture = JSON.parse(readFileSync(new URL("./testing/fixtures/prompt-compiler-golden.json", import.meta.url), "utf8")) as {
+      records: PromptRecord[];
+      compiled: unknown;
+    };
+    expect(compilePromptRecords(fixture.records)).toEqual(fixture.compiled);
+  });
+
   it("produces byte-identical records across 100 runs", () => {
     const input = [
       record({ id: "reference", text: "optional", priority: "optional" }),

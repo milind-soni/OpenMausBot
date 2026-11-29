@@ -114,7 +114,7 @@ export function buildSystemPrompt(
   parts: PromptPart[],
   agents?: { env?: Record<string, string | undefined> },
   /** `pagesOff`: the person turned off this bot's Pages and apps tools, so it has no publish_page. */
-  opts?: { replyStyle?: ReplyStyle; rules?: string; pagesOff?: boolean; promptBudgetBytes?: number },
+  opts?: { replyStyle?: ReplyStyle; rules?: string; pagesOff?: boolean; compiler?: boolean; promptBudgetBytes?: number },
 ): {
   text: string;
   sections: PromptSection[];
@@ -147,7 +147,16 @@ export function buildSystemPrompt(
     expiresAt: part.expiresAt,
     shedClass: part.shedClass,
   }));
-  const compiled = compilePromptRecords(records);
+  const compiled = opts?.compiler === true || opts?.promptBudgetBytes !== undefined
+    ? compilePromptRecords(records)
+    : records
+      .filter(({ active }) => active)
+      .map((record, manifestIndex) => ({
+        ...record,
+        scope: [...record.scope],
+        manifestIndex,
+        bytes: Buffer.byteLength(record.text, "utf8"),
+      }));
   const budgeted = opts?.promptBudgetBytes === undefined
     ? { records: compiled, omitted: [] }
     : applyPromptBudget(compiled, opts.promptBudgetBytes);

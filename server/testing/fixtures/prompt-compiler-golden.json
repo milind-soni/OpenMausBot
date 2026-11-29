@@ -1,0 +1,55 @@
+{
+  "records": [
+    {
+      "id": "memory",
+      "version": 1,
+      "text": "old",
+      "source": "MEMORY.md",
+      "scope": ["bot"],
+      "priority": "required",
+      "active": true
+    },
+    {
+      "id": "safety",
+      "version": 1,
+      "text": "protected",
+      "source": "system",
+      "scope": ["turn"],
+      "priority": "protected",
+      "active": true
+    },
+    {
+      "id": "memory",
+      "version": 2,
+      "text": "current",
+      "source": "MEMORY.md",
+      "scope": ["bot"],
+      "priority": "required",
+      "active": true
+    }
+  ],
+  "compiled": [
+    {
+      "id": "safety",
+      "version": 1,
+      "text": "protected",
+      "source": "system",
+      "scope": ["turn"],
+      "priority": "protected",
+      "active": true,
+      "manifestIndex": 1,
+      "bytes": 9
+    },
+    {
+      "id": "memory",
+      "version": 2,
+      "text": "current",
+      "source": "MEMORY.md",
+      "scope": ["bot"],
+      "priority": "required",
+      "active": true,
+      "manifestIndex": 2,
+      "bytes": 7
+    }
+  ]
+}
