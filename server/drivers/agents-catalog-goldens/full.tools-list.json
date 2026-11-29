@@ -140,11 +140,11 @@
           },
           "message": {
             "type": "string",
-            "description": "The question or task; separate calls for different responsibilities."
+            "description": "Task or question, up to 12000 characters. One per responsibility."
           },
           "reason": {
             "type": "string",
-            "description": "Optional one line for the person on why (shown as a chip)."
+            "description": "One-line reason shown as a chip, up to 200 characters."
           },
           "rework": {
             "type": "boolean",
@@ -177,7 +177,7 @@
           },
           "done_when": {
             "type": "string",
-            "description": "What must be true to count as done; the teammate is held to it."
+            "description": "Required outcome, up to 1000 characters."
           },
           "answers": {
             "type": "string",
@@ -378,6 +378,42 @@
             "description": "true: clear the choice instead."
           }
         }
+      }
+    },
+    {
+      "name": "chat_folders",
+      "description": "Your own sidebar folders, only when the person asks: list them with their threads, create one, or move one of your threads into one.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "create",
+              "move"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "create: at most 80 characters."
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "thread_id": {
+            "type": "string",
+            "description": "move: from list_threads; default: this thread."
+          },
+          "folder": {
+            "type": "string",
+            "description": "move: name or id; \"\" takes it out of its folder."
+          }
+        },
+        "required": [
+          "action"
+        ]
       }
     },
     {
