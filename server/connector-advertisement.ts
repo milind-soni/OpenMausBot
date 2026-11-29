@@ -160,15 +160,17 @@ export function withConnectionParameters(frame: Record<string, unknown>): Record
     const { properties, required } = inputSchema as { properties?: unknown; required?: unknown };
     if (!properties || typeof properties !== "object" || Array.isArray(properties)) return tool;
     if ("auth_config_id" in properties) {
-      return { ...tool, inputSchema: { ...inputSchema, properties: { alias: ALIAS_PARAMETER, ...properties } } };
+      return "alias" in properties ? tool : { ...tool, inputSchema: { ...inputSchema, properties: { ...properties, alias: ALIAS_PARAMETER } } };
     }
-    const stillRequired = Array.isArray(required) ? required.filter((key) => key !== "toolkits") : undefined;
+    const stillRequired = Array.isArray(required) ? ("alias" in properties ? required : required.filter((key) => key !== "toolkits")) : undefined;
     const { required: _required, ...rest } = inputSchema as Record<string, unknown>;
     return {
       ...tool,
       inputSchema: {
         ...rest,
-        properties: { ...properties, auth_config_id: AUTH_CONFIG_PARAMETER, find: FIND_PARAMETER, alias: ALIAS_PARAMETER },
+        properties: { ...properties, auth_config_id: AUTH_CONFIG_PARAMETER,
+          ...("find" in properties ? {} : { find: FIND_PARAMETER }),
+          ...("alias" in properties ? {} : { alias: ALIAS_PARAMETER }) },
         ...(stillRequired?.length ? { required: stillRequired } : {}),
       },
     };

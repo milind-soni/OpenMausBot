@@ -150,6 +150,24 @@ describe("connection parameters", () => {
     expect(output.properties.alias.type).toBe("string");
     expect(output.required).toEqual(["toolkits", "auth_config_id"]);
   });
+
+  it("keeps a provider-defined alias and other requirements while adding missing parameters", () => {
+    const alias = { type: "string", enum: ["work", "personal"] };
+    const schema = {
+      type: "object",
+      properties: { toolkits: { type: "array" }, alias },
+      required: ["toolkits", "alias"],
+      additionalProperties: false,
+    };
+    const frame = { result: { tools: [{ name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: schema }] } };
+    const result = withConnectionParameters(frame) as { result: { tools: Array<{ inputSchema: typeof schema & { properties: Record<string, { type: string }> } }> } };
+    const output = result.result.tools[0]!.inputSchema;
+    expect(output.properties.alias).toEqual(alias);
+    expect(output.properties.auth_config_id).toMatchObject({ type: "string" });
+    expect(output.properties.find).toMatchObject({ type: "string" });
+    expect(output.required).toEqual(["toolkits", "alias"]);
+    expect(output.additionalProperties).toBe(false);
+  });
 });
 
 describe("the apps' sandbox", () => {
