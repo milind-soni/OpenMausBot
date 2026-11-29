@@ -4771,6 +4771,8 @@
   "botPanel.rename": "Rename",
   "botPanel.conversations.title": "Conversations",
   "botPanel.conversations.search": "Search conversations",
+  "botPanel.conversations.folderFilter": "Filter by folder",
+  "botPanel.conversations.allFolders": "All folders",
   "botPanel.conversations.searchPlaceholder": "Search {name}'s conversations",
   "botPanel.conversations.new": "New conversation",
   "botPanel.conversations.showMore": "Show {count} more",

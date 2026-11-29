@@ -7,7 +7,8 @@ import { SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
 import { api, currentTaskBot, openBotThread, visibleMessages, type Bot, type Message } from "@/state/store";
 import { lastLine } from "../sidebar-preview";
 import { isArchived, mainThreadFirst, orderedThreadList, SidebarThreadRow, stampClock, threadRecency, threadRowActions, useRelativeNow } from "../SidebarThreadRow";
-import { filterTasks } from "../TaskPicker";
+import { FolderIcon } from "../BotProjects";
+import { filterTasks, groupThreadTasks } from "../TaskPicker";
 import { useConversationSide } from "../TeamSideSwitch";
 import { tasksOfSide } from "@/state/team-side";
 import { CardLabel, panelActionCls } from "./rows";
@@ -69,13 +70,21 @@ export function BotConversations({ bot }: { bot: Bot }) {
   const phone = !useMediaQuery(SIDEBAR_INLINE, true);
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
+  const [folder, setFolder] = useState<{ botId: string; id: string } | null>(null);
+  const projects = bot.projects ?? [];
+  const selectedFolder = folder?.botId === bot.id ? projects.find((project) => project.id === folder.id) : undefined;
   const [expanded, setExpanded] = useState(() => {
     const asked = showAllNext === bot.id;
     if (asked) showAllNext = null;
     return asked;
   });
   useEffect(() => {
-    const listener = (botId: string) => { if (botId !== bot.id) return; showAllNext = null; setExpanded(true); };
+    const listener = (botId: string) => {
+      if (botId !== bot.id) return;
+      showAllNext = null;
+      setFolder(null);
+      setExpanded(true);
+    };
     showAllListeners.add(listener);
     return () => { showAllListeners.delete(listener); };
   }, [bot.id]);
@@ -89,7 +98,7 @@ export function BotConversations({ bot }: { bot: Bot }) {
   const side = useConversationSide(bot);
   const tasks = bot.tasks ?? [{ threadId: bot.threadId, title: t("task.newShort"), createdAt: 0 }];
   const threads = (side ? tasksOfSide({ ...bot, tasks }, side) : tasks)
-    .filter((task) => !task.routineRunId)
+    .filter((task) => !task.routineRunId && (!selectedFolder || task.projectId === selectedFolder.id))
     .map((task) => {
       const thread = currentTaskBot(bot, task.threadId);
       return {
@@ -102,7 +111,7 @@ export function BotConversations({ bot }: { bot: Bot }) {
   const ended = orderedThreadList(threads.filter((task) => !kept(task) && !isArchived(task) && Boolean(task.closedBy)));
   const archived = orderedThreadList(threads.filter((task) => isArchived(task) && !kept(task)));
   const needle = query.trim();
-  const collapsed = conversations.filter((task, index) => index < CONVERSATIONS_SHOWN || task.threadId === bot.threadId || task.threadId === bot.mainThreadId);
+  const collapsed = selectedFolder ? conversations : conversations.filter((task, index) => index < CONVERSATIONS_SHOWN || task.threadId === bot.threadId || task.threadId === bot.mainThreadId);
   const recent = useRecentMessages(bot, [...(needle || expanded ? conversations : collapsed), ...(needle || showEnded ? ended : []), ...(showArchived ? archived : [])]);
   const preview = (threadId: string) => {
     const messages = recent(threadId);
@@ -115,7 +124,7 @@ export function BotConversations({ bot }: { bot: Bot }) {
     : conversations;
   const shown = needle ? matches : expanded ? conversations : collapsed;
   const hidden = conversations.length - collapsed.length;
-  const project = bot.projects?.find((folder) => folder.id === bot.tasks?.find((task) => task.threadId === bot.threadId)?.projectId);
+  const project = selectedFolder ?? projects.find((folder) => folder.id === bot.tasks?.find((task) => task.threadId === bot.threadId)?.projectId);
 
   const latest = useRef({ bot, phone });
   latest.current = { bot, phone };
@@ -138,7 +147,8 @@ export function BotConversations({ bot }: { bot: Bot }) {
 
   // Ended conversations count, since search finds them. An open search stays up even if archiving leaves one
   // conversation, so it can still be cleared. An archived open conversation stays listed too, so it is not hidden while it is open.
-  const listed = conversations.length + ended.length >= 2 || searching || conversations.some((task) => task.threadId === bot.threadId && isArchived(task));
+  const listed = projects.length > 0 || conversations.length + ended.length >= 2 || searching || conversations.some((task) => task.threadId === bot.threadId && isArchived(task));
+  const groups = !selectedFolder && projects.length > 0 ? groupThreadTasks(shown, projects, "") : null;
   const row = (task: (typeof threads)[number]) => (
     <div role="listitem" key={task.threadId} data-conversation={task.threadId}>
       <SidebarThreadRow panel preview={preview(task.threadId)} task={task} ownerId={bot.id} current={task.threadId === bot.threadId}
@@ -175,6 +185,17 @@ export function BotConversations({ bot }: { bot: Bot }) {
           </button>
         )}
       </div>
+      {projects.length > 0 && (
+        <select
+          aria-label={t("botPanel.conversations.folderFilter")}
+          value={selectedFolder?.id ?? ""}
+          onChange={(event) => setFolder(event.target.value ? { botId: bot.id, id: event.target.value } : null)}
+          className="mb-1.5 w-full rounded-[8px] border border-hairline/60 bg-inset px-3 py-1.5 text-[13px] text-ink outline-none focus:border-focus"
+        >
+          <option value="">{t("botPanel.conversations.allFolders")}</option>
+          {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+        </select>
+      )}
       {listed && searching && (
         <input
           autoFocus
@@ -193,9 +214,22 @@ export function BotConversations({ bot }: { bot: Bot }) {
           className="mb-1.5 w-full rounded-[8px] border border-hairline/60 bg-inset px-3 py-1.5 text-[13px] text-ink outline-none placeholder:text-ink-tertiary focus:border-focus"
         />
       )}
-      {listed && <div role="list" aria-label={t("botPanel.conversations.title")} className={cn("flex flex-col gap-px", PANEL_ROW_LOOK)}>
-        {shown.map(row)}
-      </div>}
+      {listed && (groups ? groups.map(({ project, tasks }) => (
+        <div key={project.id} className="mb-1">
+          <div className="flex items-center gap-1.5 px-2 py-1 text-[12px] font-medium text-ink-secondary">
+            {project.id && <FolderIcon emoji={project.emoji} size={12} />}
+            <span className="truncate">{project.name}</span>
+          </div>
+          <div role="list" aria-label={project.name} className={cn("flex flex-col gap-px", PANEL_ROW_LOOK)}>{tasks.map(row)}</div>
+        </div>
+      )) : (
+        <div role="list" aria-label={selectedFolder?.name ?? t("botPanel.conversations.title")} className={cn("flex flex-col gap-px", PANEL_ROW_LOOK)}>
+          {shown.map(row)}
+        </div>
+      ))}
+      {selectedFolder && !needle && shown.length + ended.length + archived.length === 0 && (
+        <p className="px-2 py-1 text-[12px] text-ink-tertiary">{t("task.empty")}</p>
+      )}
       {listed && needle && shown.length === 0 && (
         <p className="px-3 py-3 text-[13px] text-ink-secondary">{t("task.noMatch", { query: needle })}</p>
       )}

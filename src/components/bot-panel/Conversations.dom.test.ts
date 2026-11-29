@@ -261,6 +261,51 @@ describe("a bot's conversations in its panel", () => {
     expect(listed()).toHaveLength(3);
   });
 
+  const projects = [{ id: "finance", name: "Finance" }, { id: "product", name: "Product" }];
+  const folderBot = () => research({ projects, tasks: [
+    task("who", "Unfiled notes", 1),
+    task("launch", "Weekly report", 2, { projectId: "finance" }),
+    task("pricing", "Weekly report", 3, { projectId: "product" }),
+    task("deck", "Plan the rollout", 4, { projectId: "finance" }),
+    task("compare", "Compare suppliers", 5, { projectId: "product" }),
+    task("ended", "Ended report", 6, { projectId: "finance", closedBy: { botId: "lead", name: "Lead", at: now } }),
+    task("old", "Archived report", 7, { projectId: "product", archivedAt: now }),
+  ] });
+  const filterFolder = (id: string) => {
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Filter by folder"]');
+    expect(select).not.toBeNull();
+    select!.value = id;
+    flushSync(() => select!.dispatchEvent(new Event("change", { bubbles: true })));
+  };
+
+  it("groups recent conversations under their existing folder names", () => {
+    render(folderBot());
+    expect(host.querySelector('[role="list"][aria-label="Finance"] [data-conversation="launch"]')).not.toBeNull();
+    expect(host.querySelector('[role="list"][aria-label="Product"] [data-conversation="pricing"]')).not.toBeNull();
+    expect(host.querySelector('[role="list"][aria-label="No folder"] [data-conversation="who"]')).not.toBeNull();
+  });
+
+  it("browses a single folder and limits title and preview search to it", async () => {
+    render(folderBot());
+    filterFolder("finance");
+    expect(listed()).toEqual(["launch", "deck"]);
+    expect(host.querySelector("[data-conversations-ended]")?.textContent).toBe("Ended (1)");
+    expect(host.querySelector("[data-conversations-archived]")).toBeNull();
+    click(host.querySelector("[data-conversations-search]"));
+    const input = host.querySelector<HTMLInputElement>("[data-conversations-query]")!;
+    type(input, "report");
+    expect(listed()).toEqual(["launch", "ended"]);
+    type(input, "two risks");
+    await settle();
+    expect(listed()).toEqual(["deck"]);
+    type(input, "table attached");
+    expect(listed()).toEqual([]);
+    filterFolder("");
+    expect(listed()).toEqual(["pricing"]);
+    click(row("pricing").querySelector('[data-sidebar-thread-row="pricing"]'));
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "research", threadId: "pricing" });
+  });
+
   it("opens a conversation, and leaves the open one alone", () => {
     render(research());
     click(row("launch").querySelector('[data-sidebar-thread-row="launch"]'));
