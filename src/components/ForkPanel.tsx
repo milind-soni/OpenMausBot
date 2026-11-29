@@ -9,9 +9,12 @@ import { GroupView } from "./GroupView";
 import { ThreadPanelHeading } from "./room-feed/ThreadPanelHeading";
 import { useRoomFeedHere } from "./room-feed/use-room-feed";
 import { useThreadTurnStart } from "./room-feed/thread-turn-start";
-import { PANEL_MIN_WIDTH, useComputerPanelResize } from "./computer-panel-resize";
+import { useRoomWorkStatuses } from "./room-feed/use-room-work";
+import { PANEL_MIN_WIDTH, readPanelWidth, useComputerPanelResize } from "./computer-panel-resize";
 
-const BESIDE_INBOX_MAX = 400;
+const PANEL_WIDTH_KEY = "omb-thread-panel-width";
+const PANEL_DEFAULT_WIDTH = 440;
+const BESIDE_INBOX_DEFAULT_MAX = 400;
 
 export function ForkPanel() {
   const { state, dispatch } = useStore();
@@ -19,9 +22,12 @@ export function ForkPanel() {
   const asideRef = useRef<HTMLElement>(null);
   const focusedLoad = useRef<string | undefined>(undefined);
   const beside = useRoomFeedHere();
-  const resize = useComputerPanelResize({ key: "omb-thread-panel-width", defaultWidth: 440 });
-  // Beside the Inbox the chat keeps the 440 it has beside any other side panel.
-  const width = useInboxPanel().open ? Math.min(resize.panelWidth, BESIDE_INBOX_MAX) : resize.panelWidth;
+  const inboxOpen = useInboxPanel().open;
+  const resize = useComputerPanelResize({
+    key: inboxOpen ? `${PANEL_WIDTH_KEY}-beside-inbox` : PANEL_WIDTH_KEY,
+    defaultWidth: inboxOpen ? Math.min(readPanelWidth(PANEL_WIDTH_KEY, PANEL_DEFAULT_WIDTH), BESIDE_INBOX_DEFAULT_MAX) : PANEL_DEFAULT_WIDTH,
+  });
+  const width = resize.panelWidth;
   useLayoutEffect(() => {
     const aside = asideRef.current;
     if (!panel?.focusComposer || !aside) return;
@@ -31,6 +37,7 @@ export function ForkPanel() {
   }, [panel?.focusComposer, panel?.loadId, panel?.loading]);
   const panelGroup = panel?.kind === "group" ? state.groups.find((candidate) => candidate.id === panel.ownerId) : undefined;
   const turnStartedAt = useThreadTurnStart(panelGroup, panelGroup?.tasks?.find((candidate) => candidate.threadId === panel?.threadId));
+  const work = useRoomWorkStatuses(panelGroup?.dm ? null : panelGroup?.id, state.bots).get(panel?.threadId ?? "") ?? null;
   if (!panel) return null;
   const bot = panel.kind === "bot" ? state.bots.find((candidate) => candidate.id === panel.ownerId) : undefined;
   const group = panel.kind === "group" ? state.groups.find((candidate) => candidate.id === panel.ownerId) : undefined;
@@ -69,7 +76,7 @@ export function ForkPanel() {
       />}
       {beside ? (
         <header className="flex shrink-0 items-center gap-2 py-2.5 ps-4 pe-3">
-          {!fork && group && groupTask ? <ThreadPanelHeading group={group} task={groupTask} messages={panel.messages} working={Boolean(openedGroup?.working || openedGroup?.busyBotId)} onClose={close} /> : <div className="min-w-0 flex-1">
+          {!fork && group && groupTask ? <ThreadPanelHeading group={group} task={groupTask} messages={panel.messages} working={Boolean(openedGroup?.working || openedGroup?.busyBotId)} work={work} onClose={close} /> : <div className="min-w-0 flex-1">
             <h2 dir="auto" title={task?.title} className="truncate text-[15px] font-semibold leading-5 text-ink">{fork ? task?.title ?? label : label}</h2>
             <p dir="auto" className="truncate text-[12px] leading-4 text-ink-secondary">{group?.name ?? bot?.name}</p>
           </div>}

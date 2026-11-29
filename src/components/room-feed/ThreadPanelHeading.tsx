@@ -5,6 +5,7 @@ import { copyTranscriptToClipboard, downloadMarkdownTranscript, formatTranscript
 import { t } from "@/lib/i18n";
 import { localizedTaskTitle } from "@/lib/task-title";
 import { threadRowCloser } from "@/lib/room-thread-close";
+import { WORK_INK, type WorkStatus } from "@/lib/room-work";
 import type { Group, GroupTask, Message } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { PRESET_TURN_LIMITS, useConversationTurnLimit } from "../ConversationTurnLimit";
@@ -14,7 +15,9 @@ import { ThreadRenameField } from "./ThreadRenameField";
 
 const ITEM = "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover disabled:opacity-40";
 
-export function ThreadPanelHeading({ group, task, messages, working, onClose, compact = false }: { group: Group; task: GroupTask; messages: readonly Message[]; working: boolean; onClose: () => void; compact?: boolean }) {
+export function ThreadPanelHeading({ group, task, messages, working, work, onClose, compact = false }: {
+  group: Group; task: GroupTask; messages: readonly Message[]; working: boolean; work?: WorkStatus | null; onClose: () => void; compact?: boolean;
+}) {
   const store = useStoreRef();
   const dispatch = store.dispatch;
   const [menu, setMenu] = useState<ThreadMenuAt | null>(null);
@@ -72,8 +75,12 @@ export function ThreadPanelHeading({ group, task, messages, working, onClose, co
       {closer
         ? <p data-thread-closed="" className="truncate text-[12px] leading-4 text-ink-tertiary">
           {t("room.thread.closedBy", { name: closer.name, when: threadUpdatedLabel(closer.at, now) })}
+          {work && <> · <span data-thread-work={work.kind} className={WORK_INK[work.kind]}>{work.label}</span></>}
         </p>
-        : !compact && <p dir="auto" className="truncate text-[12px] leading-4 text-ink-secondary">{group.name}</p>}
+        : (!compact || work) && <p className="truncate text-[12px] leading-4 text-ink-secondary">
+          {!compact && <span dir="auto">{group.name}{work && " · "}</span>}
+          {work && <span data-thread-work={work.kind} className={WORK_INK[work.kind]}>{work.label}</span>}
+        </p>}
     </div>
     {closer && <button type="button" data-thread-reopen="" className="ui-button ui-button-sm shrink-0" onClick={() => actions.onSetClosed(task, false)}>{t("task.reopenThread")}</button>}
     <button ref={moreRef} type="button" aria-label={t("task.actions", { title })} title={t("task.actions", { title })} aria-expanded={Boolean(menu)}

@@ -190,7 +190,7 @@ describe("scopes", () => {
       ["POST", "/api/bots/x/queue/q/steer"], ["POST", "/api/groups/g/queue/q/steer"],
     ] as const) expect(requiredScope(method, path), `${method} ${path}`).toBe("client");
     for (const [method, path] of [
-      ["POST", "/api/cli-test"], ["GET", "/api/cli-candidates"], ["GET", "/api/instances"], ["PATCH", "/api/instances/claude"],
+      ["POST", "/api/cli-test"], ["GET", "/api/cli-candidates"], ["PATCH", "/api/instances/claude"],
       ["POST", "/api/bots/x/computer/exec"], ["POST", "/api/bots/x/computer/join"], ["POST", "/api/local-computer/run"],
       ["POST", "/api/bots/x/local-computer/join"], ["POST", "/api/bots/x/local-computer/screenshot"],
       ["GET", "/api/computers/boxes"], ["POST", "/api/computers/boxes/bx_23456789/delete"],
@@ -215,6 +215,10 @@ describe("scopes", () => {
       ["GET", "/api/bots/x/queue/q/steer"], ["POST", "/api/bots/x/queue/q/steer/more"], ["POST", "/api/groups/g/queue/q/steer/more"],
       ["POST", "/api/tts/voices/add"], ["GET", "/api/inbox/read-all"], ["PUT", "/api/inbox/read-all"], ["POST", "/api/inbox/read-all/extra"],
     ] as const) expect(requiredScope(method, path), `${method} ${path}`).toBe("admin");
+  });
+
+  it("lets any signed-in client read instance capabilities (queueing) so bots can be steered", () => {
+    expect(requiredScope("GET", "/api/instances")).toBe("client");
   });
 
   it("lets a Team Cloud member reach only their own connections; who connects what stays an admin's", () => {
@@ -775,6 +779,20 @@ describe("loopback trust: owner on one person's machine, service on a shared wor
     expect(check("GET", "/api/health/engines", { trust: "service" }).auth).toEqual({ kind: "loopback", scopes: ["client"], trust: "service" });
     expect(check("POST", "/api/health/engines", { trust: "service" }).auth).toBeNull();
     expect(check("GET", "/api/health/engines", { trust: "service", headers: { "x-forwarded-for": "203.0.113.9" } }).auth).toBeNull();
+  });
+
+  it("passes the MausBot connector's licence-state read on a service-trust server to its route, which checks the digest, and nothing else", () => {
+    const proof = "ab".repeat(32);
+    const headers = { "x-openmausbot-licence-proof": proof };
+    expect(check("GET", "/api/license", { trust: "service", headers }).auth).toEqual({ kind: "loopback", scopes: ["client"], trust: "service" });
+    expect(check("GET", "/api/license", { trust: "service" }).auth).toBeNull();
+    expect(check("GET", "/api/license", { trust: "service", headers: { "x-openmausbot-licence-proof": "omb1.the.licence" } }).auth).toBeNull();
+    expect(check("POST", "/api/license", { trust: "service", headers }).auth).toBeNull();
+    expect(check("PUT", "/api/config", { trust: "service", headers }).auth).toBeNull();
+    expect(check("GET", "/api/license", { trust: "service", headers: { ...headers, "x-forwarded-for": "203.0.113.9" } }).auth).toBeNull();
+    for (const path of ["/api/config", "/api/license/x", "/api/licensex", "/api/license/", "/api/auth/pairing"]) {
+      expect(check("GET", path, { trust: "service", headers }).auth, path).toBeNull();
+    }
   });
 
   it("still admits a real session with its own scopes on a service-trust server", () => {

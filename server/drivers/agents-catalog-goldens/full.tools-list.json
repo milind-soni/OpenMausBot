@@ -140,15 +140,15 @@
           },
           "message": {
             "type": "string",
-            "description": "The question or task; separate calls for different responsibilities."
+            "description": "Task or question, up to 12000 characters. One per responsibility."
           },
           "reason": {
             "type": "string",
-            "description": "Optional one line for the person on why (shown as a chip)."
+            "description": "One-line reason shown as a chip, up to 200 characters."
           },
           "rework": {
             "type": "boolean",
-            "description": "True only to resend finished or failed work: a fix, a re-check or a retry."
+            "description": "True only for concrete work after a teammate's work finished or failed: a fix, a re-check, a retry or a follow-up task."
           },
           "thread": {
             "type": "string",
@@ -177,7 +177,7 @@
           },
           "done_when": {
             "type": "string",
-            "description": "What must be true to count as done; the teammate is held to it."
+            "description": "Required outcome, up to 1000 characters."
           },
           "answers": {
             "type": "string",
@@ -378,6 +378,42 @@
             "description": "true: clear the choice instead."
           }
         }
+      }
+    },
+    {
+      "name": "chat_folders",
+      "description": "Your own sidebar folders, only when the person asks: list them with their threads, create one, or move one of your threads into one.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "create",
+              "move"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "create: at most 80 characters."
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "thread_id": {
+            "type": "string",
+            "description": "move: from list_threads; default: this thread."
+          },
+          "folder": {
+            "type": "string",
+            "description": "move: name or id; \"\" takes it out of its folder."
+          }
+        },
+        "required": [
+          "action"
+        ]
       }
     },
     {
@@ -2342,7 +2378,7 @@
     },
     {
       "name": "skill_manage",
-      "description": "Create or update a reusable skill (SKILL.md), import one from GitHub or skills.sh (action import with source; same review as create, brings SKILL.md and references/*.md), or turn one of your own skills on or off, or delete it. Never change a skill unless the person explicitly asked for that named skill. It applies at once, with an Undo where possible: read the result before saying it did. It never raises another bot's execution permissions.",
+      "description": "Create or update a reusable skill (SKILL.md), import one from GitHub or skills.sh (action import with source; same review as create, brings SKILL.md and references/*.md), or turn one of your own skills on or off, or delete it. A Chief of Staff may switch teammates' skills in one go (action teammates). Never change a skill unless the person explicitly asked for that named skill. It applies at once, with an Undo where possible: read the result before saying it did. It never raises another bot's execution permissions.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -2355,7 +2391,8 @@
               "import",
               "enable",
               "disable",
-              "delete"
+              "delete",
+              "teammates"
             ]
           },
           "skill_name": {
@@ -2403,6 +2440,31 @@
           "all_bots": {
             "type": "boolean",
             "description": "create/import: on all the person's bots, if they asked."
+          },
+          "changes": {
+            "type": "array",
+            "description": "teammates: all apply or none do.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "bot_id": {
+                  "type": "string",
+                  "description": "From list_bots."
+                },
+                "skill_name": {
+                  "type": "string"
+                },
+                "on": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "bot_id",
+                "skill_name",
+                "on"
+              ]
+            }
           }
         },
         "required": [

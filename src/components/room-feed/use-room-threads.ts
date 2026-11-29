@@ -9,8 +9,6 @@ export interface FeedThread {
   summary: RoomThreadSummary & { first: NonNullable<RoomThreadSummary["first"]> };
 }
 
-/** The room's threads that have a first line, oldest first, so the newest sits at the foot of the feed and a thread
- * stays in its place when a reply comes in. Archived ones only when asked for. */
 export function feedThreads(tasks: readonly GroupTask[], summaries: readonly RoomThreadSummary[], archived = false): FeedThread[] {
   const byThread = new Map(tasks.filter((task) => archived || task.archivedAt === undefined).map((task) => [task.threadId, task]));
   return summaries.flatMap((summary) => {

@@ -120,6 +120,8 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     await until(() => evaluate(`Boolean(document.querySelector('${row}'))`), "the room's sidebar row");
     await evaluate(`document.querySelector('${row}').click(); true`);
     await until(() => evaluate(`Boolean(document.querySelector('${row}[aria-current="page"]'))`), "the room to open");
+    await ui("press", "--keys", "Escape");
+    await until(() => evaluate("!document.querySelector('#room-topics-drawer')"), "the topic list to close");
 
     await api("POST", `/api/groups/${room.id}/messages`, { text: "Pepper, show us the coffee counter", threadId: room.threadId, sendId: "room-pages-ui-send-0000" });
     const pepper = await roomTurn(info.botId);

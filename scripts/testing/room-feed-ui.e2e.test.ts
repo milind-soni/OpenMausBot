@@ -37,7 +37,8 @@ function roomUi(page: HeadlessPage) {
     await page.until(`(() => { const b = [...document.querySelectorAll('[data-thread-overlay]:not([inert]) button')].find(b => b.textContent === ${JSON.stringify(label)}); if (!b || b.disabled) return false; b.click(); return true; })()`);
   };
   const point = async (selector: string) => {
-    await visible(selector);
+    await page.until(`(() => { const e = ${el(selector)}; if (!e || e.closest('${drawer}')?.getAnimations().some(a => a.playState === 'running')) return false;
+      const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })()`);
     const { x, y } = await page.evaluate(`(() => { const r=${el(selector)}.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
     for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
   };

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Plus, Settings, X } from "lucide-react";
 import { popoverClosesOnKey } from "@/hooks/use-popover-dismiss";
-import { sameDrawnBots } from "@/lib/drawn-bots";
+import type { WorkStatus } from "@/lib/room-work";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { simpleRoomHeader } from "@/lib/room-panel";
 import type { RoomTopics } from "@/state/room-topics";
@@ -18,29 +18,29 @@ import { FeedComposer } from "./FeedComposer";
 import { RoomFeedRow, type FeedRowData } from "./RoomFeedRow";
 import { useRoomThreads, type FeedThread } from "./use-room-threads";
 
-function toRow(group: Group, { task, summary }: FeedThread, bots: readonly Bot[]): FeedRowData {
+function toRow(group: Group, { task, summary }: FeedThread, bots: readonly Bot[], work?: WorkStatus): FeedRowData {
   const { waiting, unread } = roomThreadAttention(group, task, bots);
   return {
     threadId: task.threadId, title: task.title, speaker: summary.first.speaker, text: summary.first.text,
     clipped: summary.first.clipped, at: summary.first.at, replies: summary.replies, lastReplyAt: summary.lastReplyAt,
-    repliers: summary.repliers, mark: waiting ? "waiting" : unread ? "unread" : null,
+    repliers: summary.repliers, work, mark: waiting && !work?.someoneElse ? "waiting" : unread ? "unread" : null,
     working: roomThreadWorking(group, task.threadId), workingBotId: roomThreadSpeakerId(group, task.threadId),
     pinned: task.pinned === true, archived: isArchived(task), closedBy: threadRowCloser(task),
   };
 }
 
-type TopicListProps = { group: Group; selected: string | undefined; onPick: (id: string) => void; onRemove: (id: string) => void };
+type TopicListProps = { group: Group; bots: Bot[]; work: ReadonlyMap<string, WorkStatus>; selected?: string; onPick: (id: string) => void; onRemove: (id: string) => void };
 
-function TopicList({ group, selected, onPick, onRemove }: TopicListProps) {
+function TopicList({ group, bots, work, selected, onPick, onRemove }: TopicListProps) {
   const dispatch = useStoreDispatch();
-  const bots = useStoreSelector((s) => s.bots, sameDrawnBots);
+  const team = useStoreSelector((s) => Boolean(s.config?.team));
   const you = useStoreSelector((s) => s.config?.profile?.name?.trim()) || t("room.feed.you");
   const now = useRelativeNow();
   const [archived, setArchived] = useState(false);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
   const { threads, failed, retry } = useRoomThreads(group, archived);
-  const items = useMemo(() => threads && foldClosedRuns(threads.map((thread) => toRow(group, thread, bots)),
-    (row) => Boolean(row.closedBy) && !row.mark && !row.working && !row.pinned && row.threadId !== selected, unfolded), [threads, group, bots, selected, unfolded]);
+  const items = useMemo(() => threads && foldClosedRuns(threads.map((thread) => toRow(group, thread, bots, work.get(thread.task.threadId))),
+    (row) => Boolean(row.closedBy) && !row.mark && !row.working && !row.pinned && row.threadId !== selected, unfolded), [threads, group, bots, work, selected, unfolded]);
   const scroll = useRef<HTMLDivElement>(null);
   const hidden = useHiddenMark(scroll, items);
   const actions = useMemo(() => {
@@ -54,7 +54,8 @@ function TopicList({ group, selected, onPick, onRemove }: TopicListProps) {
       {t(archived ? "room.feed.hideArchived" : "room.feed.showArchived")}</button>}
     {failed ? <p role="alert" className="p-3 text-sm text-ink-secondary">{t("room.feed.loadFailed")} <button type="button" className="ui-button ui-button-sm" onClick={retry}>{t("chat.retry")}</button></p>
       : !items ? <p role="status" className="p-3 text-sm text-ink-secondary">{t("history.loading")}</p>
-      : items.length === 0 ? <p className="p-3 text-sm text-ink-secondary">{t("task.empty")}</p>
+      : items.length === 0 ? <div className="p-3 text-sm text-ink-secondary"><p>{t("task.empty")}</p>
+        {team && <p data-feed-split-hint="" className="mt-1 text-ink-tertiary">{t("room.feed.splitHint")}</p>}</div>
       : <ol aria-label={t("room.feed.aria", { name: group.name })} className="flex flex-col gap-0.5">
         {items.map((item) => item.kind === "fold" ? <li key={item.key}>
           <button type="button" data-feed-fold={item.key} className="ui-button ui-button-sm ms-10" onClick={() => setUnfolded((prev) => new Set([...prev, ...unfoldStep(item)]))}>
@@ -64,7 +65,7 @@ function TopicList({ group, selected, onPick, onRemove }: TopicListProps) {
   </div>{hidden.dir && <JumpToLatestButton up={hidden.dir === "above"} label={t(hidden.dir === "above" ? "room.feed.unreadAbove" : "room.feed.unreadBelow")} onClick={hidden.jump} style={{ bottom: 12 }} />}</>;
 }
 
-export function RoomTopicsDrawer({ group, selected, request, closing, onPick, onRemove, onNew, onClose, onDismiss, onSettings }: TopicListProps & {
+export function RoomTopicsDrawer({ group, bots, work, selected, request, closing, onPick, onRemove, onNew, onClose, onDismiss, onSettings }: TopicListProps & {
   request: RoomTopics; closing: boolean; onNew: () => void; onClose: () => void; onDismiss: () => void; onSettings: () => void;
 }) {
   const dialog = useRef<HTMLElement>(null);
@@ -98,7 +99,6 @@ export function RoomTopicsDrawer({ group, selected, request, closing, onPick, on
       document.removeEventListener("keydown", escape);
     };
   }, [closing, onClose, onDismiss]);
-  const bots = useStoreSelector((s) => s.bots, sameDrawnBots);
   const members = useMemo(() => bots.filter((bot) => group.memberIds.includes(bot.id)), [bots, group.memberIds]);
   return <div className="ui-scrim-light pointer-events-none absolute inset-0 z-40 overflow-clip" inert={closing} aria-hidden={closing || undefined}>
     <aside ref={dialog} id="room-topics-drawer" role="dialog" aria-labelledby="room-topics-title" tabIndex={-1} data-closing={closing || undefined}
@@ -113,7 +113,7 @@ export function RoomTopicsDrawer({ group, selected, request, closing, onPick, on
         <button type="button" className="ui-icon-button" aria-label={t("common.close")} onClick={onClose}><X size={16} /></button>
       </header>
       {composing ? <div className="min-h-0 overflow-y-auto p-3"><FeedComposer group={group} members={members} /></div>
-        : <TopicList group={group} selected={selected} onPick={onPick} onRemove={remove} />}
+        : <TopicList group={group} bots={bots} work={work} selected={selected} onPick={onPick} onRemove={remove} />}
     </aside>
   </div>;
 }

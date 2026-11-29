@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MessagesSquare, Plus } from "lucide-react";
 import { useViewerEmail } from "@/lib/default-bot";
+import { sameDrawnBots } from "@/lib/drawn-bots";
 import { t } from "@/lib/i18n";
 import { rememberRoomThread, roomEntryThread } from "@/lib/last-room-thread";
 import { catchUpOldMarks, openFeedThread } from "@/lib/room-feed";
@@ -13,6 +14,7 @@ import { useHeldMenuMotion } from "../MenuMotion";
 import { RoomTopicsDrawer } from "./RoomTopicsDrawer";
 import { ThreadPanelHeading } from "./ThreadPanelHeading";
 import { useThreadTurnStart } from "./thread-turn-start";
+import { useRoomWorkStatuses } from "./use-room-work";
 
 export function RoomConversation({ group }: { group: Group }) {
   const store = useStoreRef(), { dispatch } = store;
@@ -22,6 +24,8 @@ export function RoomConversation({ group }: { group: Group }) {
   const selected = panel?.kind === "group" && panel.ownerId === group.id ? panel : null;
   const task = group.tasks?.find((item) => item.threadId === selected?.threadId);
   const turnStartedAt = useThreadTurnStart(group, task);
+  const bots = useStoreSelector((s) => s.bots, sameDrawnBots);
+  const work = useRoomWorkStatuses(group.id, bots);
   const drawer = useStoreSelector((s) => s.roomTopics?.groupId === group.id ? s.roomTopics : null);
   const motion = useHeldMenuMotion(drawer);
   const [removed, setRemoved] = useState<string | null>(null);
@@ -71,7 +75,7 @@ export function RoomConversation({ group }: { group: Group }) {
     <button ref={trigger} type="button" data-room-topics="" aria-haspopup="dialog" aria-expanded={drawer !== null} aria-controls={drawer ? "room-topics-drawer" : undefined}
       className="ui-button ui-button-sm shrink-0 gap-1.5" onClick={list}><MessagesSquare size={15} aria-hidden="true" />{t("room.topics")}</button>
     <button type="button" data-room-new-topic="" className="ui-icon-button shrink-0" title={t("task.newShort")} aria-label={t("task.newShort")} onClick={newTopic}><Plus size={16} /></button>
-    {task && opened && <ThreadPanelHeading key={task.threadId} group={group} task={task} messages={opened.messages} working={Boolean(task.working || task.busyBotId)} compact onClose={() => leave(task.threadId)} />}
+    {task && opened && <ThreadPanelHeading key={task.threadId} group={group} task={task} messages={opened.messages} working={Boolean(task.working || task.busyBotId)} work={work.get(task.threadId)} compact onClose={() => leave(task.threadId)} />}
   </>;
   return <div ref={chat} data-room-chat={group.id} data-room-chat-thread={opened?.threadId} className="relative flex h-full min-w-0 flex-1 flex-col bg-app">
     {opened ? <GroupView key={opened.threadId} group={opened} inForkPanel={Boolean(selected)} topics={controls} /> : <>
@@ -81,7 +85,7 @@ export function RoomConversation({ group }: { group: Group }) {
           : t(viewer === undefined || selected || next ? "history.loading" : "task.empty")}
       </div>
     </>}
-    {motion.shown && motion.value && <RoomTopicsDrawer group={group} request={motion.value} closing={motion.closing} selected={opened?.threadId}
+    {motion.shown && motion.value && <RoomTopicsDrawer group={group} bots={bots} work={work} request={motion.value} closing={motion.closing} selected={opened?.threadId}
       onPick={pick} onRemove={leave} onClose={close} onDismiss={dismiss} onSettings={settings} onNew={newTopic} />}
   </div>;
 }
