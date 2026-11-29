@@ -42,6 +42,28 @@ Each endpoint is its own engine, so different bots can use different gateway
 models. [Other model providers](./model-providers.mdx#claude-code) covers the
 rest of the endpoint fields.
 
+## FreeAITokens: free tiers on one local address
+
+[FreeAITokens](https://github.com/timchosen/freeaitokens) is an open-source
+(MIT) local gateway that puts the free tiers of many AI providers behind
+`http://127.0.0.1:4949`, using the user's own keys, and picks a free model for
+each request. It speaks the Anthropic Messages API with tool use as well as
+OpenAI chat completions, so it works with both connections above.
+
+Start it with `npx freeaitokens` (or its desktop app) and add keys with
+`npx freeaitokens add`. The startup banner prints the local token.
+
+- **Claude custom endpoint (keeps the terminal):** Base URL
+  `http://127.0.0.1:4949`, the local token as the token, model left empty.
+  The gateway lists one model, `free`, and chooses the model behind it for
+  each request, only among models with tool calling when the request has tools.
+- **OpenAI-compatible server (chat only):** Base URL
+  `http://127.0.0.1:4949/v1`, the same token, model `free`.
+
+`npx freeaitokens openmausbot` starts MausBot with both set for that session,
+so Claude Code bots that don't have their own account folder or endpoint use
+the gateway.
+
 ## Models that drive a web chat UI
 
 Some gateways can send a request to a consumer web-session provider — a chat
