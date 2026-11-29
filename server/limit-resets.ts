@@ -8,6 +8,7 @@ import { writeFileAtomic } from "./atomic.ts";
 import { LIMIT_IDLE_POLL_MS, LIMIT_POLL_MS, limitReadDue } from "./limit-poll.ts";
 import { codexHasCreditRoom } from "./codex-credits.ts";
 import { claudeHasExtraUsageRoom, loadPlanUsage, type PlanAccount, type PlanProviderRow, type PlanUsageReport, type PlanWindow } from "./plan-usage.ts";
+import { antigravityAllowanceLabel, antigravityAllowanceNames } from "./drivers/antigravity-turn-outcome.ts";
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
 import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel } from "../shared/opencode-model-id.ts";
 
@@ -47,6 +48,39 @@ export function engineLimitFromUsage(row: PlanProviderRow): EngineLimit | null {
   }
   const fullest = [...windows].sort((left, right) => right.used - left.used || (left.resetsAt ?? Infinity) - (right.resetsAt ?? Infinity))[0]!;
   return { ...base, window: fullest.window, usedPercent: fullest.used, resetsAt: fullest.resetsAt, blocked: false };
+}
+
+type AllowanceLine = { family: string; window: LimitWindowName; usedPercent: number; resetsAt: number | null };
+
+function namedWindow(name: string): LimitWindowName {
+  const folded = name.trim().toLowerCase();
+  return folded === "5-hour" || folded === "5h" ? "5-hour" : folded === "weekly" ? "weekly" : "other";
+}
+
+/** Every separately metered allowance on a plan-usage row, including Antigravity's Gemini lead windows and its other families. */
+function allowanceLines(row: PlanProviderRow): AllowanceLine[] {
+  if (row.driver !== "antigravity") return [];
+  const lines: AllowanceLine[] = [];
+  const five = windowLine("5-hour", row.fiveHour);
+  const weekly = windowLine("weekly", row.weekly);
+  if (five) lines.push({ family: "Gemini", window: five.window, usedPercent: five.used, resetsAt: five.resetsAt });
+  if (weekly) lines.push({ family: "Gemini", window: weekly.window, usedPercent: weekly.used, resetsAt: weekly.resetsAt });
+  for (const model of row.models) {
+    for (const window of model.windows) {
+      if (window.usedPercent === null) continue;
+      const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+      lines.push({ family: model.name, window: namedWindow(window.label), usedPercent: window.usedPercent, resetsAt: Number.isFinite(resetsAt) ? resetsAt : null });
+    }
+  }
+  return lines;
+}
+
+function allowanceLimit(lines: readonly AllowanceLine[], model: string): { window: LimitWindowName; usedPercent: number; resetsAt: number | null } | undefined {
+  const mine = lines.filter((line) => antigravityAllowanceNames(model).includes(line.family));
+  const full = mine.filter((line) => line.usedPercent >= 100);
+  if (!full.length) return undefined;
+  const latest = full.reduce((left, right) => (right.resetsAt ?? 0) > (left.resetsAt ?? 0) ? right : left);
+  return { window: latest.window, usedPercent: 100, resetsAt: full.some((line) => line.resetsAt === null) ? null : latest.resetsAt };
 }
 
 /** How far apart a refusal's reset and its window's own reset can be: a refusal names its minute, usage the second. */
@@ -115,6 +149,8 @@ export class LimitResetClock {
   private readonly options: LimitClockOptions;
   private readonly now: () => number;
   private usage = new Map<string, EngineLimit>();
+  /** Per-allowance windows, kept even when the engine's shown meter does not hold it. */
+  private allowances = new Map<string, AllowanceLine[]>();
   /** When each engine's usage was last read successfully. */
   private readonly readAt = new Map<string, number>();
   private readonly refusals = new Map<string, number>();
@@ -171,7 +207,8 @@ export class LimitResetClock {
     const usage = this.meterFor(engine, model);
     const until = Math.max(refused ?? 0, usage?.blocked && usage.resetsAt !== null ? usage.resetsAt : 0);
     if (until <= now) return null;
-    return refused === null && usage?.driver === "opencode" && model !== undefined ? "model" : "engine";
+    return refused === null && usage?.driver === "antigravity" && model !== undefined ? "model"
+      : refused === null && usage?.driver === "opencode" && model !== undefined ? "model" : "engine";
   }
 
   /** The engine's usage reading when its meter covers `model` (every model when none is named): OpenCode's meter is
@@ -179,7 +216,16 @@ export class LimitResetClock {
   private meterFor(engine: string, model?: string): EngineLimit | undefined {
     const usage = this.reading(engine);
     // A reading kept through a failed read (lastReading) is shown only: whether the engine is held is left to fresh ones.
-    if (!usage || !meterHoldsEngine(usage.driver) || usage.checkedAt !== undefined) return undefined;
+    if (usage?.checkedAt !== undefined) return undefined;
+    // Antigravity's shown Gemini meter never holds the whole engine: each allowance holds only the models that draw on it.
+    const lines = this.allowances.get(engine) ?? [];
+    if (model && (usage?.driver === "antigravity" || (!usage && lines.length))) {
+      const allowance = allowanceLimit(lines, model);
+      if (!allowance || allowance.resetsAt === null) return undefined;
+      const base = usage ?? { engine, name: "Antigravity", driver: "antigravity" as const, window: null, usedPercent: null, resetsAt: null, blocked: false };
+      return { ...base, window: allowance.window, usedPercent: 100, resetsAt: allowance.resetsAt, blocked: true, meter: antigravityAllowanceLabel(model) };
+    }
+    if (!usage || !meterHoldsEngine(usage.driver)) return undefined;
     return usage.driver !== "opencode" || !model || (typedOpenCodeModel(model) ?? model).startsWith(OPENCODE_GO_MODEL_PREFIX) ? usage : undefined;
   }
 
@@ -258,9 +304,12 @@ export class LimitResetClock {
 
   noteUsage(report: PlanUsageReport): void {
     const next = new Map<string, EngineLimit>();
+    const nextAllowances = new Map<string, AllowanceLine[]>();
     const fetchedAt = Date.parse(report.fetchedAt);
     let released = false;
     for (const row of report.providers) {
+      const lines = allowanceLines(row);
+      if (lines.length) nextAllowances.set(row.id, lines);
       const limit = engineLimitFromUsage(row);
       if (!limit) {
         const kept = row.ok ? undefined : this.lastReading(row.id);
@@ -279,6 +328,7 @@ export class LimitResetClock {
     }
     if (released) this.saveHolds();
     this.usage = next;
+    this.allowances = nextAllowances;
     this.checkedAt = this.now();
     this.options.onChange?.();
   }

@@ -109,7 +109,7 @@ export function engineFailureKind(text: string, status = httpStatusOf(text)): En
 export function engineFailureMessage(
   provider: string,
   text: string,
-  options: { kind?: EngineFailureKind | null; status?: number | null; resetsAt?: number; timeZone?: string } = {},
+  options: { kind?: EngineFailureKind | null; status?: number | null; resetsAt?: number; timeZone?: string; allowance?: string } = {},
 ): string | null {
   return engineFailure(provider, text, options)?.message ?? null;
 }
@@ -117,7 +117,7 @@ export function engineFailureMessage(
 export function engineFailure(
   provider: string,
   text: string,
-  { kind, status, resetsAt, timeZone }: { kind?: EngineFailureKind | null; status?: number | null; resetsAt?: number; timeZone?: string } = {},
+  { kind, status, resetsAt, timeZone, allowance }: { kind?: EngineFailureKind | null; status?: number | null; resetsAt?: number; timeZone?: string; allowance?: string } = {},
 ): { message: string; text?: ServerText } | null {
   const http = status === undefined ? httpStatusOf(text) : status;
   const what = kind ?? engineFailureKind(text, http);
@@ -127,14 +127,16 @@ export function engineFailure(
   const detail = (...parts: Array<string | null>) => parts.some(Boolean) ? ` (${parts.filter(Boolean).join("; ")})` : "";
   const code = http ? `HTTP ${http}` : null;
   if (what === "usage_limit") {
-    const params = { provider, detail: detail(says) };
+    const params = { provider, detail: detail(says), ...(allowance ? { allowance } : {}) };
+    const limitKey = allowance ? "chat.notice.usageLimitAllowance" : "chat.notice.usageLimit";
+    const resetsKey = allowance ? "chat.notice.usageLimitAllowanceResets" : "chat.notice.usageLimitResets";
     if (resetsAt) {
       let zone = timeZone ?? hostTimeZone();
       try { new Intl.DateTimeFormat("en-US", { timeZone: zone }); } catch { zone = "UTC"; }
       const resets = limitResetTime(resetsAt, timeZone);
-      return noticeFailure("chat.notice.usageLimitResets", { ...params, resetsAt, timeZone: zone, resets });
+      return noticeFailure(resetsKey, { ...params, resetsAt, timeZone: zone, resets });
     }
-    return { message: chatNotice("chat.notice.usageLimit", params), text: { key: "chat.notice.usageLimit", params } };
+    return { message: chatNotice(limitKey, params), text: { key: limitKey, params } };
   }
   switch (what) {
     case "credits": return { message: `Your ${provider} account is out of credits${detail(says)}. Add credits with ${provider}, then run it again.` };

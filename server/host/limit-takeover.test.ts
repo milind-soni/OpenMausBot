@@ -295,6 +295,17 @@ describe("a model's own limit", () => {
     expect(instance.modelHeld(on("claude", "claude-sonnet-5"))).toBeNull();
   });
 
+  it("holds a model until its usage meter's reset when the refusal named none, without the six-hour cap", () => {
+    const weekly = NOW + 4 * 24 * HOUR;
+    const { instance } = takeover({
+      chosen: () => [on("antigravity", "claude-sonnet-5-5")],
+      resetAt: (id, model) => id === "antigravity" && model === "gemini-4-argon" ? weekly : null,
+    });
+    instance.noteRuntimeEvent("kai", on("antigravity", "gemini-4-argon"), error("model"));
+    expect(instance.modelHeld(on("antigravity", "gemini-4-argon")))
+      .toEqual({ until: weekly, resetsAt: weekly, scope: "model" });
+  });
+
   it("holds every model one shared allowance covers", () => {
     const { instance } = takeover();
     instance.noteRuntimeEvent("kai", on("claude", "claude-opus-5-5"),

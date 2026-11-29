@@ -14,7 +14,7 @@ import type { ProviderInstance } from "../contracts.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { recordEvents } from "../testing/events.ts";
 import { antigravityTokenPath } from "./antigravity-acp.ts";
-import { antigravityHarnessFailure, antigravityLimitFacts, antigravityQuotaFamily, watchAntigravityPromptOutcome } from "./antigravity-turn-outcome.ts";
+import { antigravityAllowanceLabel, antigravityHarnessFailure, antigravityLimitFacts, antigravityQuotaFamily, watchAntigravityPromptOutcome } from "./antigravity-turn-outcome.ts";
 import { AntigravityDriver } from "./antigravity.ts";
 
 const USER_INPUT = 14;
@@ -213,6 +213,20 @@ describe("watchAntigravityPromptOutcome", () => {
     expect(antigravityQuotaFamily("gemini-4-neon")).toBe("gemini");
     expect(antigravityLimitFacts("gemini-4-neon", known)).toEqual({ limit: "model", limitModels: ["gemini-4-neon", "gemini-3.8-flash", "gemini-3.8-pro"] });
     expect(antigravityLimitFacts(undefined, known)).toEqual({ limit: "model" });
+    expect(["gemini-3.8-flash", "gemini-4-argon", "gemini-carbon-2", "claude-sonnet-5"].map(antigravityAllowanceLabel))
+      .toEqual(["Gemini", "Gemini Argon", "Gemini Carbon", "Claude & GPT"]);
+  });
+
+  it("names the allowance that ran out, not the whole account, when the refused model is known", async () => {
+    const { directory, conversations } = profile();
+    const sessionId = "allowance-notice";
+    const check = await watchAntigravityPromptOutcome(NAME, directory, sessionId, () => 0, "gemini-4-argon");
+    append(join(conversations, `${sessionId}.db`), [[USER_INPUT, "Run the fixture."], [ERROR_MESSAGE, QUOTA_ERROR]]);
+    const quota = await check({ stopReason: "end_turn" });
+    expect(quota).toMatchObject({ acpUsageLimit: true, facts: { text: { key: "chat.notice.usageLimitAllowanceResets", params: expect.objectContaining({ allowance: "Gemini Argon", provider: NAME }) } } });
+    expect(quota!.message).toMatch(/^The Gemini Argon allowance on this .+ account has reached its usage limit, which resets .+\. Until then, switch this bot to another AI\.$/);
+    expect(antigravityHarnessFailure(NAME, "RESOURCE_EXHAUSTED (code 429): Quota exceeded. reason:QUOTA_EXHAUSTED", 0, "claude-sonnet-5-5")!.message)
+      .toBe(`The Claude & GPT allowance on this ${NAME} account has reached its usage limit. Wait for it to reset, or switch this bot to another AI.`);
   });
 
   it("reads a harness failure line on stderr that reports an exhausted quota as a usage limit, an undecodable media part as a broken session, and no other one", () => {
@@ -275,9 +289,9 @@ describe("an Antigravity turn whose reply was an upstream failure", () => {
     await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
     const events = recorder.events.filter((event) => event.turnId === turnId);
     const error = events.find((event) => event.type === "runtime.error") as { message: string; limit?: string; limitModels?: string[]; limitResetsAt?: number; text?: { key: string } };
-    expect(error.message).toMatch(/account has reached its usage limit, which resets .+\. Until then, switch this bot to another AI\.$/);
+    expect(error.message).toMatch(/The Gemini allowance on this .+ account has reached its usage limit, which resets .+\. Until then, switch this bot to another AI\.$/);
     // The quota is that model family's, not the account's: the account's other models are not held.
-    expect(error).toMatchObject({ limit: "model", limitModels: expect.arrayContaining(["gemini-3.8-flash"]), text: { key: "chat.notice.usageLimitResets" } });
+    expect(error).toMatchObject({ limit: "model", limitModels: expect.arrayContaining(["gemini-3.8-flash"]), text: { key: "chat.notice.usageLimitAllowanceResets" } });
     expect(error.limitModels!.every((model) => model.startsWith("gemini-"))).toBe(true);
     expect(error.limitResetsAt).toBeGreaterThanOrEqual(before + 3_600_000);
     expect(error.limitResetsAt).toBeLessThanOrEqual(Date.now() + 3_600_000);

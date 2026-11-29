@@ -19,4 +19,6 @@ export const DRIVER_NOTICE = {
   "chat.notice.codexElicitationDeclined": "{server} asked for input OpenMausBot can't show yet, so the request was declined.",
   "chat.notice.codexElicitationDeclinedGeneric": "An MCP server asked for input OpenMausBot can't show yet, so the request was declined.",
   "chat.notice.usageLimitResets": "This {provider} account has reached its usage limit{detail}, which resets {resets}. Until then, switch this bot to another AI.",
+  "chat.notice.usageLimitAllowance": "The {allowance} allowance on this {provider} account has reached its usage limit{detail}. Wait for it to reset, or switch this bot to another AI.",
+  "chat.notice.usageLimitAllowanceResets": "The {allowance} allowance on this {provider} account has reached its usage limit{detail}, which resets {resets}. Until then, switch this bot to another AI.",
 } as const;

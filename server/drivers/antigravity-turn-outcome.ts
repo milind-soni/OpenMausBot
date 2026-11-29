@@ -145,6 +145,24 @@ export function antigravityQuotaFamily(model: string): string {
   return /(?:^|-)argon(?:-|$)/iu.test(model) ? "gemini-argon" : /(?:^|-)carbon(?:-|$)/iu.test(model) ? "gemini-carbon" : "gemini";
 }
 
+const ALLOWANCE_LABEL: Readonly<Record<string, string>> = {
+  gemini: "Gemini",
+  "gemini-argon": "Gemini Argon",
+  "gemini-carbon": "Gemini Carbon",
+  shared: "Claude & GPT",
+};
+
+/** The allowance a usage-limit notice names: Gemini, a separately metered Gemini family, or Claude & GPT. */
+export function antigravityAllowanceLabel(model: string): string {
+  return ALLOWANCE_LABEL[antigravityQuotaFamily(model)] ?? "Claude & GPT";
+}
+
+/** Usage-meter family names that belong to the same allowance as `model`. */
+export function antigravityAllowanceNames(model: string): readonly string[] {
+  const family = antigravityQuotaFamily(model);
+  return family === "shared" ? ["Claude & GPT (shared)", "Claude", "GPT"] : [ALLOWANCE_LABEL[family]!];
+}
+
 /** A quota belongs to one allowance, not the account: it holds the models that draw on the same one as `model`, and
  * leaves the account's other models running. */
 export function antigravityLimitFacts(model: string | undefined, known: Iterable<string>): { limit: "model"; limitModels?: string[] } {
@@ -153,9 +171,10 @@ export function antigravityLimitFacts(model: string | undefined, known: Iterable
   return { limit: "model", limitModels: [...new Set([model, ...[...known].filter((id) => antigravityQuotaFamily(id) === family)])] };
 }
 
-function usageLimit(provider: string, text: string, now: number, timeZone?: string): AcpReportedFailure {
+function usageLimit(provider: string, text: string, now: number, timeZone?: string, model?: string): AcpReportedFailure {
   const resetsAt = resetAtFrom(text, now);
-  const failure = engineFailure(provider, "", { kind: "usage_limit", status: null, resetsAt, timeZone })!;
+  const allowance = model ? antigravityAllowanceLabel(model) : undefined;
+  const failure = engineFailure(provider, "", { kind: "usage_limit", status: null, resetsAt, timeZone, allowance })!;
   return new AcpReportedFailure({ ...failure, ...(resetsAt === undefined ? {} : { limitResetsAt: resetsAt }) }, true);
 }
 
@@ -182,17 +201,18 @@ export function antigravityTurnFailure(
   step: LastStep | undefined,
   now: number,
   timeZone?: string,
+  model?: string,
 ): AcpReportedFailure | undefined {
   const errorText = step?.type === ERROR_STEP_TYPE ? new TextDecoder().decode(step.payload ?? new Uint8Array()) : undefined;
   // The agent maps only the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
   if (errorText === undefined && stopReason !== "refusal") return undefined;
   const text = errorText ?? "";
   const apiError = API_ERROR.exec(text) ?? statusError(text);
-  if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) return restarting(usageLimit(provider, text, now, timeZone));
+  if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) return restarting(usageLimit(provider, text, now, timeZone, model));
   if (INVALID_THINKING_SIGNATURE.test(text) || UNDECODABLE_MEDIA.test(text)) return brokenSession(provider);
   if (apiError === null) return restarting(new AcpReportedFailure(engineFailure(provider, "", { kind: "refused", status: null })!, false));
   const [, httpStatus, message, status] = apiError;
-  if (httpStatus === "429" || status === "RESOURCE_EXHAUSTED") return restarting(usageLimit(provider, text, now, timeZone));
+  if (httpStatus === "429" || status === "RESOURCE_EXHAUSTED") return restarting(usageLimit(provider, text, now, timeZone, model));
   const http = Number(httpStatus);
   // A 404 before the model answered is an unknown or unentitled model; after, a transient edge error.
   const transient = http >= 500 || (http === 404 && step?.reachedModel === true);
@@ -201,10 +221,10 @@ export function antigravityTurnFailure(
 
 /** The usage limit or broken session a harness failure line on stderr reports, when it reports one; undefined for any
  * other failure. */
-export function antigravityHarnessFailure(provider: string, line: string, now: number = Date.now()): AcpReportedFailure | undefined {
+export function antigravityHarnessFailure(provider: string, line: string, now: number = Date.now(), model?: string): AcpReportedFailure | undefined {
   const apiError = API_ERROR.exec(line) ?? statusError(line);
   const exhausted = QUOTA_EXHAUSTED.test(line) || apiError?.[1] === "429" || apiError?.[3] === "RESOURCE_EXHAUSTED";
-  if (exhausted) return usageLimit(provider, line, now);
+  if (exhausted) return usageLimit(provider, line, now, undefined, model);
   return UNDECODABLE_MEDIA.test(line) ? brokenSession(provider) : undefined;
 }
 
@@ -219,9 +239,10 @@ export async function watchAntigravityPromptOutcome(
   profileDirectory: string,
   sessionId: string,
   now: () => number = Date.now,
+  model?: string,
 ): Promise<AntigravityPromptCheck> {
   const stopReasonOf = (result: unknown) => (result as { stopReason?: unknown } | null)?.stopReason;
-  const typedOnly: AntigravityPromptCheck = async (result) => antigravityTurnFailure(provider, stopReasonOf(result), undefined, now());
+  const typedOnly: AntigravityPromptCheck = async (result) => antigravityTurnFailure(provider, stopReasonOf(result), undefined, now(), undefined, model);
   if (!NATIVE_SESSION_ID.test(sessionId)) return typedOnly;
   const segments = [...CONVERSATION_SEGMENTS, `${sessionId}.db`];
   const before = await (async () => {
@@ -260,6 +281,6 @@ export async function watchAntigravityPromptOutcome(
         step = undefined;
       }
     }
-    return antigravityTurnFailure(provider, stopReasonOf(result), step, now());
+    return antigravityTurnFailure(provider, stopReasonOf(result), step, now(), undefined, model);
   };
 }

@@ -54,6 +54,18 @@ describe("a room member at its usage limit", () => {
     expect(await limits.resendOnce("room", ANA, "full", ended(), 0, inner), "a later turn may be resent again").toBe(true);
   });
 
+  it("sends again from within that resend when a later backup is still ready", async () => {
+    const { limits, takeover } = room();
+    const later: ModelSelection = { instanceId: "claude-account", model: "claude-sonnet-5" };
+    limits.dispatched("room", CODEX);
+    takeover.takeoverAtStart.mockImplementation(() => ({ to: later, scope: "engine" as const }));
+    const done = vi.fn(async () => "reached");
+    const again = vi.fn(async () => (await limits.resendOnce("room", ANA, "full", ended(), 0, done)) ?? "not again");
+    expect(await limits.resendOnce("room", ANA, "full", ended(), 0, again)).toBe("reached");
+    expect(again).toHaveBeenCalledTimes(1);
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
   it.each<[string, Parameters<typeof room>[0], ReturnType<typeof ended> | undefined]>([
     ["a turn that worked", {}, ended({ ok: true })],
     ["a turn with no end seen", {}, undefined],

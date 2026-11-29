@@ -216,6 +216,23 @@ function firstNotice(notices: RoutineOwnerNotice[], botId: string, cause: Routin
   return true;
 }
 
+/** A run may walk several backups after a usage limit, so a later allowance still in quota is reached. */
+const LIMIT_BACKUP_HOPS = 8;
+
+function requeueLimitBackup(run: RoutineRun, now: number): boolean {
+  if (run.target !== "bot") return false;
+  if (run.retried !== undefined && run.retried !== "usage_limit") return false;
+  const hop = run.limitHops ?? 0;
+  if (hop >= LIMIT_BACKUP_HOPS) return false;
+  run.status = "queued";
+  run.retried = "usage_limit";
+  run.limitHops = hop + 1;
+  run.retryAt = now + ROUTINE_RETRY_MS;
+  attend(run, codedLine("attention", "routines.server.backupAi"));
+  delete run.error;
+  return true;
+}
+
 /** What a failed attempt becomes. A queued run is changed in place; a failing one is the caller's to fail with `error`. */
 export function recoverRun(run: RoutineRun, failure: string, facts: RoutineFailureFacts, now: number, notices: RoutineOwnerNotice[]): RoutineRecovery {
   const verdict: RoutineFailureClass = run.target === "bot" ? classifyRoutineFailure(failure, facts) : { kind: "final" };
@@ -243,8 +260,7 @@ export function recoverRun(run: RoutineRun, failure: string, facts: RoutineFailu
   }
   if (verdict.kind === "retry") return requeueOnce(run, verdict.cause, failure, now) ? { queued: true } : failed(again);
   if (verdict.kind === "final") return failed(again);
-  if (verdict.cause === "usage_limit" && facts.backupReady && requeueOnce(run, "usage_limit", failure, now, now + ROUTINE_RETRY_MS)) {
-    attend(run, codedLine("attention", "routines.server.backupAi"));
+  if (verdict.cause === "usage_limit" && facts.backupReady && requeueLimitBackup(run, now)) {
     return { queued: true };
   }
   // A signed-out AI's run starts again on the backup the person chose; its start there says once that it needs signing in.

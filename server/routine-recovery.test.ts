@@ -397,6 +397,20 @@ describe("an unattended run only its owner can fix", () => {
     expect(h.failed[1]!.alert).toEqual({ detail: "The trial Claude credit can't run this. Sign in with your own Claude or ChatGPT account, or add an API key." });
   });
 
+  it("starts a usage-limit run again on later backups while one is still ready", async () => {
+    const h = harness({ limitBackup: () => true });
+    const limit = "The Gemini allowance on this Google Gemini (Antigravity) account has reached its usage limit. Wait for it to reset, or switch this bot to another AI.";
+    const run = await h.start(h.routine("maus-1").id);
+    h.fail(run.threadId!, limit, { stopReason: "quota", limit: "model" });
+    expect(h.run(run.id)).toMatchObject({ status: "queued", retried: "usage_limit", limitHops: 1,
+      attention: "Starting again on the backup AI: this bot's AI reached its usage limit" });
+    await h.advance(20 * SECOND);
+    expect(h.attempts).toEqual([run.threadId, run.threadId]);
+    h.fail(run.threadId!, limit, { stopReason: "quota", limit: "model" });
+    expect(h.run(run.id)).toMatchObject({ status: "queued", retried: "usage_limit", limitHops: 2 });
+    expect(h.failed).toEqual([]);
+  });
+
   it("waits out a usage limit that resets within twelve hours, once, and says so once", async () => {
     const h = harness();
     const resetsAt = START + 2 * 3_600_000;

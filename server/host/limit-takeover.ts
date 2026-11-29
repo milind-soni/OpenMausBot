@@ -146,7 +146,12 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
 
   const holdModel = (selection: ModelSelection, scope: "model" | "credits", resetsAt?: number): void => {
     const at = now(), named = resetsAt !== undefined && resetsAt > at ? resetsAt : undefined;
-    heldModels.set(modelKey(selection), { until: Math.min(named ?? at + UNNAMED_LIMIT_MS, at + MODEL_HOLD_MS), ...(named ? { resetsAt: named } : {}), scope });
+    // A refusal that names no reset still uses the usage meter's time for that model's allowance, when it has one.
+    const metered = named ? undefined : deps.resetAt?.(selection.instanceId, selection.model) ?? undefined;
+    const untilReset = named ?? (metered !== undefined && metered > at ? metered : undefined);
+    // A named reset is tried again after MODEL_HOLD_MS in case the window ended early; a meter reading is the real time.
+    heldModels.set(modelKey(selection), { until: untilReset === undefined ? Math.min(at + UNNAMED_LIMIT_MS, at + MODEL_HOLD_MS)
+      : named ? Math.min(untilReset, at + MODEL_HOLD_MS) : untilReset, ...(untilReset ? { resetsAt: untilReset } : {}), scope });
     save();
   };
 

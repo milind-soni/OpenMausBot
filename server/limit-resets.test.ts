@@ -344,14 +344,41 @@ describe("an Antigravity account's usage", () => {
     });
   });
 
-  it("at Gemini's limit shows the window full and its reset, and neither holds the engine nor times its reset", () => {
+  it("at Gemini's limit shows the window full and its reset, and neither holds the engine nor times its account reset", () => {
     const instance = new LimitResetClock({ accounts: () => accounts, now: () => NOW });
     instance.noteUsage(report(antigravity([100, NOW + 2 * HOUR], [60, NOW + 60 * HOUR])));
     expect(instance.limit("antigravity")).toMatchObject({ meter: "Gemini", window: "5-hour", usedPercent: 100, resetsAt: NOW + 2 * HOUR, blocked: false });
     expect(instance.limit("antigravity")?.held).toBeUndefined();
     expect(instance.blockedUntil("antigravity")).toBeNull();
-    expect(instance.blockedUntil("antigravity", "gemini-3-pro")).toBeNull();
     expect(instance.resetAt("antigravity")).toBeNull();
+    expect(instance.blockedUntil("antigravity", "gemini-3-pro")).toBe(NOW + 2 * HOUR);
+    expect(instance.resetAt("antigravity", "gemini-3-pro")).toBe(NOW + 2 * HOUR);
+    expect(instance.holdScope("antigravity", "gemini-3-pro")).toBe("model");
+    expect(instance.blockedUntil("antigravity", "claude-sonnet-5-5"), "a different allowance is not held").toBeNull();
+  });
+
+  it("holds only the models that share a full allowance, until that allowance's own reset", () => {
+    const instance = new LimitResetClock({ accounts: () => accounts, now: () => NOW });
+    const weekly = NOW + 4 * 24 * HOUR;
+    instance.noteUsage(report(antigravity([20, NOW + 2 * HOUR], [100, weekly], [100, NOW + 3 * HOUR])));
+    expect(instance.blockedUntil("antigravity")).toBeNull();
+    expect(instance.resetAt("antigravity")).toBeNull();
+    expect(instance.blockedUntil("antigravity", "gemini-3-pro")).toBe(weekly);
+    expect(instance.holdScope("antigravity", "gemini-3-pro")).toBe("model");
+    expect(instance.blockedUntil("antigravity", "gemini-4-argon"), "a separately metered Gemini family is not held by Gemini's windows").toBeNull();
+    expect(instance.blockedUntil("antigravity", "claude-sonnet-5-5")).toBe(NOW + 3 * HOUR);
+    expect(instance.holdScope("antigravity", "claude-sonnet-5-5")).toBe("model");
+  });
+
+  it("still times a full shared allowance when the account has no Gemini meter to show", () => {
+    const instance = new LimitResetClock({ accounts: () => accounts, now: () => NOW });
+    const sharedOnly = row("antigravity", "antigravity", antigravityPlanWindows(antigravitySummaryWindows({ groups: [
+      { displayName: "Claude and GPT models", buckets: [{ bucketId: "3p-weekly", window: "weekly", remainingFraction: 0, resetTime: iso(NOW + 30 * HOUR), description: "used" }] },
+    ] }, NOW)));
+    instance.noteUsage(report(sharedOnly));
+    expect(instance.report().engines).toEqual([]);
+    expect(instance.blockedUntil("antigravity", "claude-sonnet-5-5")).toBe(NOW + 30 * HOUR);
+    expect(instance.blockedUntil("antigravity", "gemini-3-pro")).toBeNull();
   });
 
   it("never ends a hold on the engine by Gemini's windows, and shows the hold as the whole engine's", () => {
