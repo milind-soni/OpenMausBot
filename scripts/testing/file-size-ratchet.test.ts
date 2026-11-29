@@ -16,11 +16,11 @@ const HARD_CAP = 2000;
 const LISTED_FROM = 1000;
 
 const LINES: Record<string, number> = {
-  "server/index.ts": 15217,
+  "server/index.ts": 15210,
   "src/state/store.tsx": 3258,
   "electron/main.mjs": 3124,
   "server/store.ts": 2254,
-  "src/components/Sidebar.tsx": 1654,
+  "src/components/Sidebar.tsx": 1653,
   "server/drivers/claude.ts": 1954,
   "server/drivers/acp/core.ts": 1538,
   "server/drivers/codex.ts": 1577,
@@ -36,12 +36,12 @@ const LINES: Record<string, number> = {
   "server/vps-computer.ts": 1283,
   "scripts/mcp-server.ts": 1403,
   "server/boat.ts": 1253,
-  "server/plan-usage.ts": 1039,
-  "server/container-computer.ts": 1156,
+  "server/plan-usage.ts": 1022,
+  "server/container-computer.ts": 1150,
   "src/components/ModelPicker.tsx": 1017,
   "src/components/PhoneSetupFlow.tsx": 1085,
   "server/cli.ts": 1052,
-  "src/components/AttachmentPreview.tsx": 1017,
+  "src/components/AttachmentPreview.tsx": 1016,
   "server/meetings/meetbot.ts": 1047,
   "electron/data-dir-lease.node-test.mjs": 846, // the data-folder lease's own tests: many platform cases (Windows probes in data-dir-lease-windows.node-test.mjs)
 };
