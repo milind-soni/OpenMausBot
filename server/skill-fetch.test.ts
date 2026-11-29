@@ -369,6 +369,14 @@ describe("skill import budget", () => {
     expect(peak).toBeLessThanOrEqual(4);
   });
 
+  it("imports a full collection after walking a full folder of other files first", async () => {
+    const entries: Record<string, FakeRepoEntry> = {};
+    for (let i = 0; i < 100; i++) entries[`docs/page-${i}/README.md`] = "# Page";
+    for (let i = 0; i < MAX_SKILLS_PER_IMPORT; i++) entries[`packs/skill-${i}/SKILL.md`] = SKILL(`skill-${i}`);
+    const skills = ok(await fetchSkillFromSource("a/b", fakeGitHub({ "a/b": entries }).fetch));
+    expect(skills).toHaveLength(MAX_SKILLS_PER_IMPORT);
+  });
+
   it("stops a larger collection at the per-import cap", async () => {
     const entries: Record<string, FakeRepoEntry> = {};
     for (let i = 0; i < MAX_SKILLS_PER_IMPORT + 5; i++) entries[`skills/skill-${i}/SKILL.md`] = SKILL(`skill-${i}`);
@@ -385,7 +393,7 @@ describe("skill import budget", () => {
     }) as typeof fetch;
     const result = await fetchSkillFromSource("a/b", fetcher);
     expect(result).toEqual({ error: expect.stringContaining("request limit") });
-    expect(fetcher).toHaveBeenCalledTimes(256);
+    expect(fetcher).toHaveBeenCalledTimes(320);
   });
 
   it("stops reading an oversized file before buffering the whole download", async () => {

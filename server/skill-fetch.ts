@@ -11,7 +11,8 @@ const RAW_HOST = "raw.githubusercontent.com";
 const USER_AGENT = "OpenMausBot-skills";
 const LISTING_MAX_BYTES = 1_048_576;
 // GitHub allows 60 API requests an hour without sign-in; downloads from the raw host are not counted against it.
-const IMPORT_LIMITS = { apiRequests: 256, downloads: 1_000, bytes: 64 * 1_048_576, ms: 120_000 };
+// A full collection takes a listing and a tree per skill, with room left to walk one full folder of other files first.
+const IMPORT_LIMITS = { apiRequests: 320, downloads: 1_000, bytes: 64 * 1_048_576, ms: 120_000 };
 const PARALLEL_DOWNLOADS = 4;
 class ImportLimitError extends Error {}
 class GitHubApiError extends Error {}
