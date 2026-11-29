@@ -238,7 +238,7 @@ export function createSettingsRegistry(deps: RegistryDeps): SettingEntry[] {
       current: () => mcpCallTimeoutMinutes(cfg()), write: config((callTimeoutMinutes: number) => ({ mcp: { callTimeoutMinutes } })),
     }),
     writable({
-      id: "context.claudeAutoCompactTokens", label: "Claude summarizes at", help: "Tokens a Claude engine's conversation may reach before it is summarized, capped at the model's context window; null keeps each model's default.", where: "limits",
+      id: "context.claudeAutoCompactTokens", label: "Summarize Claude chats at", help: "Tokens a Claude engine's conversation may reach before it is summarized, capped at the model's context window; null keeps each model's default.", where: "limits",
       synonyms: ["compact", "auto-compact", "autocompact", "summarize", "context window", "tokens"], value: z.number().int().min(MIN_CLAUDE_AUTOCOMPACT_TOKENS).max(MAX_CLAUDE_AUTOCOMPACT_TOKENS).nullable(), allowed: `${MIN_CLAUDE_AUTOCOMPACT_TOKENS} to ${MAX_CLAUDE_AUTOCOMPACT_TOKENS} tokens, or null for the default`,
       current: () => cfg().context?.claudeAutoCompactTokens ?? null, read: () => display(cfg().context?.claudeAutoCompactTokens ?? "default"),
       write: config((claudeAutoCompactTokens: number | null) => ({ context: { claudeAutoCompactTokens } })),

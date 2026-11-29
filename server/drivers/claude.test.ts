@@ -1866,6 +1866,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(autoCompactWindow({}, "claude-sonnet-4-6", 150_000)).toBe("150000");
     expect(autoCompactWindow({ OMB_CLAUDE_AUTOCOMPACT: "400000" }, "claude-opus-5-5[1m]", 300_000)).toBe("400000");
     expect(autoCompactWindow({ OMB_CLAUDE_AUTOCOMPACT: "off" }, "claude-opus-5-5[1m]", 300_000)).toBe(null);
+    expect(autoCompactWindow({ OMB_CLAUDE_AUTOCOMPACT: "nonsense" }, "claude-opus-5-5[1m]", 300_000)).toBe("300000");
   });
 
   it("passes no compaction window when it is turned off", async () => {

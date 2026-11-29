@@ -22,7 +22,7 @@ reading from before it is dropped (the meter shows nothing until the next turn
 reports one). With `context.compactAt` set, Compact now on Codex folds instead.
 
 Where Claude Code compacts is `--autocompact`, from `OMB_CLAUDE_AUTOCOMPACT`
-in the engine's environment when that is set; otherwise from **Summarize Claude
+in the engine's environment when that is a token count, `auto` or `off`; otherwise from **Summarize Claude
 chats at** in Settings → You and your bots → Limits (`context.claudeAutoCompactTokens`,
 100,000 to 1,000,000, capped at the model's context window); otherwise 1,000,000
 for Claude Opus 5.5 (1M) and 200,000 for every other model. Every mention of
