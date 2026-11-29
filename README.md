@@ -547,11 +547,12 @@ install skills for self-hosting OpenMausBot, its VM/desktop harness, and the
 official stdio MCP server (`openmausbot mcp`).
 
 Primary entry: [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json)
-→ plugin [`plugins/openmausbot/`](plugins/openmausbot/).
+→ plugin [`plugins/openmausbot/`](plugins/openmausbot/). Clients that speak
+Claude Code's plugin CLI can install it with:
 
 ```sh
-# Add this repo as a marketplace, then install openmausbot@openmausbot
-# (any agent that reads .agents/plugins/marketplace.json)
+/plugin marketplace add milind-soni/OpenMausBot
+/plugin install openmausbot@openmausbot
 ```
 
 Optional tool-specific installs use the same plugin (Claude Code /

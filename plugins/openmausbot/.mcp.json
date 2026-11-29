@@ -2,10 +2,7 @@
   "mcpServers": {
     "openmausbot": {
       "command": "openmausbot",
-      "args": ["mcp"],
-      "env": {
-        "OMB_PORT": "8799"
-      }
+      "args": ["mcp"]
     }
   }
 }

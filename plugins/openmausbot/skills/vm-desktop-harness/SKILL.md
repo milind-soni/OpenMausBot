@@ -7,9 +7,14 @@ description: "Give OpenMausBot bots a computer: This computer (CUA host control)
 
 Each bot can work with no computer, on the machine running OpenMausBot, or
 inside an isolated desktop. Placement is per bot (**Works on**) and can differ
-per chat in Advanced mode. Canonical docs: `docs/computer-use-integration.md`,
-`apps/docs/content/docs/computers/` (index, local-vm, local-computer,
-cloud-and-vps, byo-vps), `docs/linux-desktop.md`.
+per chat in Advanced mode. Canonical docs:
+[computers](https://docs.openmausbot.com/docs/computers)
+([local VM](https://docs.openmausbot.com/docs/computers/local-vm),
+[this computer](https://docs.openmausbot.com/docs/computers/local-computer),
+[cloud and VPS](https://docs.openmausbot.com/docs/computers/cloud-and-vps),
+[BYO VPS](https://docs.openmausbot.com/docs/computers/byo-vps)),
+[computer-use integration](https://github.com/milind-soni/OpenMausBot/blob/main/docs/computer-use-integration.md),
+[Linux desktop](https://github.com/milind-soni/OpenMausBot/blob/main/docs/linux-desktop.md).
 
 ## Backends
 
@@ -31,9 +36,9 @@ computer.
 - macOS: Accessibility / Screen Recording; restart the control session after
   grants.
 - Windows x64: packaged `cua-driver.exe`; no separate Cua install.
-- Ubuntu 24.04 GNOME host control is disabled while issue #345 is open; chat,
-  preview, Cloud, and Local VM stay available. Do not start the bundled driver
-  by hand.
+- Ubuntu 24.04 GNOME Wayland: host control is disabled while issue #345 is
+  open (choose **Ubuntu on Xorg** at login for the Xorg opt-in). Chat, preview,
+  Cloud, and Local VM stay available. Do not start the bundled driver by hand.
 - Enabling local control globally does not assign it to a bot — choose
   **This computer** per bot. Approval levels still apply (**Ask for approval**
   vs **Full access**).
@@ -54,7 +59,10 @@ Typical setup:
 3. Set **Maximum per-bot desktops** (e.g. `2`), assign **Private desktop** on
    each bot, create desktops from the Screen panel.
 
-Source shape in `config.json`:
+Source shape — merge into the existing `config.json`. Pick a `cpus` value the
+container runtime can actually provide (1–64, and no more than Docker Desktop /
+Podman has). A value outside those rules makes OpenMausBot ignore the whole
+file:
 
 ```json
 {

@@ -29,12 +29,14 @@ With the `openmausbot` npm package installed (this plugin's `.mcp.json`):
   "mcpServers": {
     "openmausbot": {
       "command": "openmausbot",
-      "args": ["mcp"],
-      "env": { "OMB_PORT": "8799" }
+      "args": ["mcp"]
     }
   }
 }
 ```
+
+Omit `OMB_PORT` so the process can probe `8799`, `18799`, and `28799`. Pin a
+port only when you also set a session token (below).
 
 From a source checkout:
 
@@ -70,12 +72,13 @@ curl -X POST http://127.0.0.1:8799/api/auth/pair \
   --data '{"code":"YOUR-CODE","label":"Local MCP client"}'
 ```
 
-3. Put the returned token in the MCP env (never commit it):
+3. Put the returned token in the MCP env (never commit it). Set `OMB_PORT` to
+   the port pairing used (the one shown in Settings when it is not 8799):
 
 ```json
 "env": {
   "ELECTRON_RUN_AS_NODE": "1",
-  "OMB_PORT": "8799",
+  "OMB_PORT": "<port from Settings>",
   "OPENMAUSBOT_TOKEN": "omb_sess_..."
 }
 ```

@@ -34,7 +34,9 @@ Or: `--domain maus.example.com`, `--tailscale`, `--lan`, or
 
 `serve` prints a Reach line, a one-time pairing code, a link, and a QR. Paste
 the link into the desktop app. `serve` with no way in prints the choices and
-mints no code.
+mints no code. Without a TTY (service unit, `docker compose logs`), it does not
+print the code; it prints `Get a pairing code: npx openmausbot pair` — run that
+in a terminal to finish setup.
 
 | You have | Run |
 |---|---|
