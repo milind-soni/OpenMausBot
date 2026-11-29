@@ -349,8 +349,10 @@ async function discoverSkillDirs(target: Target, snapshot: Snapshot, fetcher: Im
   const preferred = ["skills", ".claude", ".agents"];
   const rank = (name: string) => (wanted && toSkillSlug(name) === wanted ? 0 : preferred.includes(name) ? 1 : 2);
   const ordered = [...dirs].sort((a, b) => rank(a.name) - rank(b.name));
-  // Each skill found takes one more request to fetch its folder, so the walk stops while those still fit.
-  const enough = () => found.length >= (wanted ? 1 : MAX_SKILLS_PER_IMPORT) || (found.length > 0 && fetcher.apiRequestsLeft() < found.length + 2);
+  // Each skill found takes one more request to fetch its folder, plus its parent's listing when that folder was never listed,
+  // so the walk stops while those still fit.
+  const reserved = () => found.reduce((sum, dir) => sum + (snapshot.trees.has(dir) ? 1 : 2), 2);
+  const enough = () => found.length >= (wanted ? 1 : MAX_SKILLS_PER_IMPORT) || (found.length > 0 && fetcher.apiRequestsLeft() < reserved());
   for (const dir of ordered.slice(0, MAX_FOLDERS_WALKED)) {
     if (enough()) break;
     const base = dir.name === ".claude" || dir.name === ".agents" ? `${dir.path}/skills` : dir.path;

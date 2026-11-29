@@ -397,6 +397,16 @@ describe("skill import budget", () => {
     expect(skills).toHaveLength(30);
   });
 
+  it("keeps requests for the folder listing a skill under .claude or .agents still needs", async () => {
+    const entries: Record<string, FakeRepoEntry> = {
+      ".claude/skills/SKILL.md": SKILL("claude-one"),
+      ".agents/skills/SKILL.md": SKILL("agents-one"),
+    };
+    for (const folder of ["docs", "guides", "pages", "notes"]) for (let i = 0; i < 100; i++) entries[`${folder}/page-${i}/README.md`] = "# Page";
+    const skills = ok(await fetchSkillFromSource("a/b", fakeGitHub({ "a/b": entries }).fetch));
+    expect(skills).toHaveLength(2);
+  });
+
   it("stops a larger collection at the per-import cap", async () => {
     const entries: Record<string, FakeRepoEntry> = {};
     for (let i = 0; i < MAX_SKILLS_PER_IMPORT + 5; i++) entries[`skills/skill-${i}/SKILL.md`] = SKILL(`skill-${i}`);
