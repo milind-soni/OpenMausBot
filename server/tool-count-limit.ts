@@ -120,8 +120,10 @@ export function mcpToolBudget(limit: number | undefined, engineTools: number): n
 }
 
 /** Providers whose API takes any number of tools. Venice serves its models through vLLM, which sets no count, and its
- * chat completions reference names none (https://docs.venice.ai/api-reference/endpoint/chat/completions, read 2026-11-06). */
-const UNCOUNTED_HOSTS = /(?:^|\.)venice\.ai$/;
+ * chat completions reference names none (https://docs.venice.ai/api-reference/endpoint/chat/completions, read 2026-11-06).
+ * MiniMax's API sets no count either (only image/video counts and a request-body size, https://platform.minimax.io/docs,
+ * read 2026-11-29): the international api.minimax.io and the CN-region api.minimaxi.com. */
+const UNCOUNTED_HOSTS = /(?:^|\.)(?:venice\.ai|minimax\.io|minimaxi\.com)$/;
 
 /** The most tools one Chat Completions request to `apiUrl` carries for `model`: the limit a refusal taught, else the
  * provider's own, else the common 128. Null when the provider sets none. */
