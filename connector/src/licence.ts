@@ -122,7 +122,10 @@ export class LicenceDelivery {
       try { this.options.record({ event: "licence", what: "failed", by: "admin", fingerprint }); } catch { /* the log said why already */ }
       return this.failed(licence, errorText(error));
     }
-    if (this.wanted !== licence) return;
+    if (this.wanted !== licence) {
+      if (state === "written" || state === "same") this.settled = { licence, at: this.now() };
+      return;
+    }
     if (this.settle(licence, state) && state === "written") this.options.log(`saved the licence MausBot sent (${fingerprint}) to the server's data folder`);
   }
 }
