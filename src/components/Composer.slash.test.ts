@@ -31,7 +31,11 @@ vi.mock("@/lib/use-slash-skills", () => ({
 }));
 vi.mock("./CallView", () => ({ CallButton: () => null }));
 const sideApi = vi.hoisted(() => vi.fn());
-vi.mock("@/state/api", async (importOriginal) => ({ ...await importOriginal<typeof import("@/state/api")>(), api: sideApi }));
+// Only side-question calls go to the mock; the conversation commands (/compact) still reach the stubbed fetch.
+vi.mock("@/state/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/state/api")>();
+  return { ...actual, api: (path: string, init?: Parameters<typeof actual.api>[1]) => path.startsWith("/api/side-question") ? sideApi(path, init) : actual.api(path, init) };
+});
 
 import { Composer } from "./Composer";
 import { currentSideQuestion, resetSideQuestion } from "@/state/side-question";
