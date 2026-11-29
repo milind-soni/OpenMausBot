@@ -5,6 +5,7 @@ import type { createCloudRoutineAuthors } from "./cloud-lending.ts";
 import { recordCloudSharing, settleCloudOwnership, type CloudOwnership, type CloudOwnershipOptions } from "./cloud-owner.ts";
 import { approvalShape, createdShape, ownersRoutinesMadeInChat, routinesKeptAtSharing, type OwnersRoutinesInput } from "./cloud-routine-level.ts";
 import { CLOUD_OUTSIDE_KEY, cloudShared } from "./cloud-sharing.ts";
+import { outsideEvent } from "./host/outside-lineage.ts";
 import type { asSchedule } from "./routine-requests.ts";
 import type { RoutineManager } from "./routines.ts";
 import type { Message, Store } from "./store.ts";
@@ -44,7 +45,7 @@ export function settleCloudHome(deps: CloudHomeSettleDeps): { solo(): boolean; s
   const routineById = (id: string) => deps.routines()?.listRoutines().find((routine) => routine.id === id);
   const shapeOf = (id: string) => { const routine = routineById(id); return routine ? approvalShape(routine) : undefined; };
   const thread = (threadId: string) => store.botByThread(threadId) || store.groupByThread(threadId) ? store.messagesFor(threadId) : [];
-  const webhookRuns = new Set((deps.routines()?.listRuns() ?? []).flatMap((run) => run.triggerSource === "webhook" && run.threadId ? [run.threadId] : []));
+  const webhookRuns = new Set((deps.routines()?.listRuns() ?? []).flatMap((run) => outsideEvent(run) && run.threadId ? [run.threadId] : []));
   const outsideThread = (threadId: string, lines: readonly Message[] = thread(threadId)) => webhookRuns.has(threadId) || lines.some((line) => line.webhookPost || line.via === "api");
   /** Every conversation once: who wrote and answered, the owner's card approvals, and the routines a webhook-driven conversation made or changed. */
   const search = () => {
