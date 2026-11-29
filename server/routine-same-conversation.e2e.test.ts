@@ -58,6 +58,10 @@ it("keeps a routine conversation across real HTTP runs until the setting is turn
     expect(new Set([firstThread, thirdThread, fourthThread]).size).toBe(3);
     expect((await patch({ sameConversation: true })).sameConversation).toBe(true);
     expect(await run()).toBe(fourthThread);
+    await control("threads", "delete", bot.id, fourthThread, "--yes");
+    const replacement = await run();
+    expect(replacement).not.toBe(fourthThread);
+    expect(await run()).toBe(replacement);
 
     const once = await api<{ routine: Routine }>("POST", "/api/routines", 201, { ...input, schedule: { type: "once", at: Date.now() + 3_600_000 } });
     expect((await patch({ name: "Renamed one-time routine" }, `/api/routines/${once.routine.id}`)).sameConversation).toBe(true);
