@@ -13,8 +13,8 @@ import { UNGATED_MCP_OUTPUT_TOKENS } from "../mcp-gate-config.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { BACKGROUND_CALL_TIMEOUT_MS, BACKGROUND_SETTINGS, backgroundCallArgs } from "./claude-background.ts";
 import { claudeHookSettings } from "./claude-hooks.ts";
+import { autoCompactWindow } from "./claude-autocompact.ts";
 import {
-  autoCompactWindow,
   brokerSocketCandidates,
   ClaudeDriver,
   createPermissionBroker,

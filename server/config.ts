@@ -8,8 +8,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { ImageGenerationConfig } from "../shared/image-generation.ts";
 import { imageGenConfigSchema, imageGenPatchSchema, keepKeysOutOfImageModels, type ImageGenCredentialPatch } from "./image-generation-config.ts";
-import { botAvatarUrlSchema } from "../shared/bot-avatar.ts";
-import { MAX_CLAUDE_AUTOCOMPACT_TOKENS, MIN_CLAUDE_AUTOCOMPACT_TOKENS } from "../shared/claude-autocompact.ts";
+import { botAvatarUrlSchema } from "../shared/bot-avatar.ts"; import { claudeAutoCompactTokensSchema } from "../shared/claude-autocompact.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { isValidSshAlias, normalizeVpsConfig, storedVpsServersSchema, vpsConfigSchema, vpsIdleConfigSchema, vpsServersSchema, type VpsConfig, type VpsServer } from "./vps-config.ts";
 import { configBackupRefusal, configSaveRefusal, readConfigFile, writeConfigBackup } from "./config-backup.ts";
@@ -377,9 +376,7 @@ const appConfigSchema = z.object({
   mcp: mcpConfigSchema.optional(),
   context: z.object({
     compactAt: z.number().positive().max(10_000_000).optional(),
-    autoCompact: z.boolean().optional(),
-    /** Settings → Limits: where a Claude engine summarizes, in tokens; null in a patch clears it. OMB_CLAUDE_AUTOCOMPACT wins. */
-    claudeAutoCompactTokens: z.number().int().min(MIN_CLAUDE_AUTOCOMPACT_TOKENS).max(MAX_CLAUDE_AUTOCOMPACT_TOKENS).nullable().optional(),
+    autoCompact: z.boolean().optional(), claudeAutoCompactTokens: claudeAutoCompactTokensSchema.optional(),
   }).extend(roomContextSettings).extend(replaySettings).optional(),
   /** Memory upkeep timing, for bots with Memory upkeep switched on. */
   memory: z.object({

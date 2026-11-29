@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { credentialIsConfigured, CREDENTIAL_TARGETS, PROVIDER_CREDENTIAL_TARGETS, type CredentialConfig, type CredentialTargetId } from "../../shared/credential-request.ts";
 import { WINDOW_PREFS, type WindowPrefId } from "../../shared/app-settings.ts";
-import { MAX_CLAUDE_AUTOCOMPACT_TOKENS, MIN_CLAUDE_AUTOCOMPACT_TOKENS } from "../../shared/claude-autocompact.ts";
+import { claudeAutoCompactTokensSchema, MAX_CLAUDE_AUTOCOMPACT_TOKENS, MIN_CLAUDE_AUTOCOMPACT_TOKENS } from "../../shared/claude-autocompact.ts";
 import { defaultBotThreads, MAX_CONCURRENT_BOT_THREADS } from "../bot-thread-limits.ts";
 import { isClaudeBedrock } from "../claude-bedrock.ts";
 import { isClaudeEndpoint } from "../claude-endpoints.ts";
@@ -239,7 +239,7 @@ export function createSettingsRegistry(deps: RegistryDeps): SettingEntry[] {
     }),
     writable({
       id: "context.claudeAutoCompactTokens", label: "Summarize Claude chats at", help: "Tokens a Claude engine's conversation may reach before it is summarized, capped at the model's context window; null keeps each model's default.", where: "limits",
-      synonyms: ["compact", "auto-compact", "autocompact", "summarize", "context window", "tokens"], value: z.number().int().min(MIN_CLAUDE_AUTOCOMPACT_TOKENS).max(MAX_CLAUDE_AUTOCOMPACT_TOKENS).nullable(), allowed: `${MIN_CLAUDE_AUTOCOMPACT_TOKENS} to ${MAX_CLAUDE_AUTOCOMPACT_TOKENS} tokens, or null for the default`,
+      synonyms: ["compact", "auto-compact", "autocompact", "summarize", "context window", "tokens"], value: claudeAutoCompactTokensSchema, allowed: `${MIN_CLAUDE_AUTOCOMPACT_TOKENS} to ${MAX_CLAUDE_AUTOCOMPACT_TOKENS} tokens, or null for the default`,
       current: () => cfg().context?.claudeAutoCompactTokens ?? null, read: () => display(cfg().context?.claudeAutoCompactTokens ?? "default"),
       write: config((claudeAutoCompactTokens: number | null) => ({ context: { claudeAutoCompactTokens } })),
     }),
