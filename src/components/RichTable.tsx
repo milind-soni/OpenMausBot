@@ -144,7 +144,9 @@ function TableSearch({ className, value, onChange }: { className: string; value:
     if (!context) return;
     const measure = () => {
       if (!element.clientWidth) return;
-      context.font = getComputedStyle(element).font;
+      const style = getComputedStyle(element);
+      context.font = style.font;
+      context.letterSpacing = style.letterSpacing;
       setFits(context.measureText(label).width <= element.clientWidth);
     };
     const observer = new ResizeObserver(measure);
