@@ -50,10 +50,15 @@ export function createBotTasksHost(deps: BotTasksHostDeps) {
 
   let timer: NodeJS.Timeout | null = null;
   let ticking = false;
-  let lastRun = now();
+  let lastRun: number | null = null;
+  /** The last poll as the ledger records it, so a restart (a Cloud home woken from a stop) never pushes a due poll back. */
+  const lastSaved = (): number => {
+    const synced = tasks.list().flatMap((task) => (task.github ? [task.githubState?.syncedAt ?? 0] : []));
+    return synced.length ? Math.max(...synced) : now();
+  };
   const active = () => settings().enabled && settings().githubSync;
   async function tick() {
-    if (ticking || !active() || now() - lastRun < settings().pollMinutes * 60_000) return;
+    if (ticking || !active() || now() - (lastRun ??= lastSaved()) < settings().pollMinutes * 60_000) return;
     ticking = true;
     try {
       await tasks.syncAll();
@@ -72,7 +77,7 @@ export function createBotTasksHost(deps: BotTasksHostDeps) {
       createBotTaskToolRoutes({ ...turn, tasks, settings, botName: deps.botName, bots: deps.bots }),
     start(): void {
       if (timer) return;
-      lastRun = now();
+      lastRun ??= lastSaved();
       timer = setInterval(() => void tick(), deps.tickMs ?? TICK_MS);
       timer.unref();
     },
@@ -81,7 +86,7 @@ export function createBotTasksHost(deps: BotTasksHostDeps) {
       timer = null;
     },
     get isTicking(): boolean { return ticking; },
-    nextDueAt: (): number | null => (timer && active() ? lastRun + settings().pollMinutes * 60_000 : null),
+    nextDueAt: (): number | null => (timer && active() ? (lastRun ??= lastSaved()) + settings().pollMinutes * 60_000 : null),
     /** The poll loop's one step; tests call it instead of waiting. */
     tick,
   };

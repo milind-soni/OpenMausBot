@@ -26,11 +26,11 @@ const call = async (route: RouteHandler, method: string, path: string, body?: un
   return outcome === PASS ? PASS : reply.sent!;
 };
 
-const make = () => {
+const make = (bots = () => Object.entries(NAMES).map(([id, name]) => ({ id, name }))) => {
   const tasks = createBotTasks({ dataDir: dir, settings: () => settings, botName: (id) => NAMES[id], github: () => github, log: () => {} });
   const tools = createBotTaskToolRoutes({
     tasks, settings: () => settings, requireActive: () => {}, botId: () => bot, readBody: async () => sentBody, botName: (id) => NAMES[id],
-    bots: () => Object.entries(NAMES).map(([id, name]) => ({ id, name })),
+    bots,
   });
   return { tasks, tools };
 };
@@ -116,6 +116,20 @@ describe("the bot task tools", () => {
     expect((await tool(tools, "create", { title: "y", owner: "nobody" })).status).toBe(400);
   });
 
+  it("takes an exact bot id before a bot whose name happens to match it", async () => {
+    const { tools, tasks } = make(() => [...Object.entries(NAMES).map(([id, name]) => ({ id, name })), { id: "b9", name: "pixel" }]);
+    const id = /tsk_\w+/.exec(text(await tool(tools, "create", { title: "x", owner: "pixel" })))![0];
+    expect(tasks.get(id).ownerBotId).toBe("pixel");
+  });
+
+  it("keeps the comment of a handover that does not move the task", async () => {
+    const { tools, tasks } = make();
+    const id = /tsk_\w+/.exec(text(await tool(tools, "create", { title: "x" })))![0];
+    expect((await tool(tools, "update", { id, owner: "pixel", comment: "yours now" })).status).toBe(200);
+    expect(tasks.get(id)).toMatchObject({ status: "open", ownerBotId: "pixel" });
+    expect(tasks.get(id).activity.slice(-2)).toMatchObject([{ type: "owner", to: "pixel" }, { type: "comment", text: "yours now" }]);
+  });
+
   it("links a pull request and reads GitHub news with sync", async () => {
     const { tools } = make();
     const id = /tsk_\w+/.exec(text(await tool(tools, "create", { title: "x" })))![0];
@@ -187,7 +201,7 @@ describe("the app's task routes", () => {
     });
     expect(await call(route, "GET", path, undefined, admin)).toMatchObject({
       status: 200, body: { task: { activity: expect.arrayContaining([expect.objectContaining({
-        type: "status", by: { kind: "person", name: "Sam" }, evidence: [{ kind: "commit", sha: "abc1234", verification: {
+        type: "status", by: { kind: "person", name: "Sam" }, evidence: [{ kind: "commit", sha: "abc1234", repo: "Acme/Widgets", verification: {
           status: "verified", detail: "commit abc1234 exists in Acme/Widgets.", checkedAt: expect.any(Number),
         } }],
       })]) } },

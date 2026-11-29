@@ -1,6 +1,6 @@
 // Security: GitHub comments are untrusted. Raw HTML is parsed (rehype-raw) and then cut down to GitHub's own allowlist
 // (rehype-sanitize's default schema): no script, style, iframe, event handler or javascript: URL reaches the DOM.
-import { memo, type ComponentProps, type ReactNode } from "react";
+import { cloneElement, memo, type ComponentProps, type ReactNode } from "react";
 import Markdown, { type Components, type ExtraProps, type Options as MarkdownOptions } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
@@ -15,19 +15,24 @@ const SAFE_IMAGE = /^https?:/i;
 
 const REMARK_PLUGINS: NonNullable<MarkdownOptions["remarkPlugins"]> = [remarkGfm];
 const REHYPE_PLUGINS: NonNullable<MarkdownOptions["rehypePlugins"]> = [rehypeRaw, [rehypeSanitize, defaultSchema]];
+// The sanitizer prefixes every id (clobbering), so remark-rehype adds none of its own and in-page links get the same prefix.
+const REMARK_REHYPE_OPTIONS: NonNullable<MarkdownOptions["remarkRehypeOptions"]> = { clobberPrefix: "" };
+const ID_PREFIX = defaultSchema.clobberPrefix ?? "";
 
 type Props<Tag extends keyof React.JSX.IntrinsicElements> = ComponentProps<Tag> & ExtraProps;
 const has = (className: unknown, name: string) => typeof className === "string" && className.split(/\s+/).includes(name);
 
 const COMPONENTS: Components = {
   ...MARKDOWN_BLOCK_COMPONENTS,
-  a({ href, children }: Props<"a">) {
+  a({ href, id, children, "aria-describedby": describedBy, "aria-label": label }: Props<"a">) {
     if (href && SAFE_LINK.test(href)) {
-      return <a href={href} target="_blank" rel="noopener noreferrer" dir="auto" className={LINK_CLASS}>{children}</a>;
+      return <a href={href} id={id} target="_blank" rel="noopener noreferrer" dir="auto" className={LINK_CLASS}>{children}</a>;
     }
     // A footnote jump stays on the page; anything else (a GitHub-relative path) has nowhere to go here.
-    if (href?.startsWith("#")) return <a href={href} className={LINK_CLASS}>{children}</a>;
-    return <span className="break-words">{children}</span>;
+    if (href?.startsWith("#")) {
+      return <a href={`#${ID_PREFIX}${href.slice(1)}`} id={id} aria-describedby={describedBy} aria-label={label} className={LINK_CLASS}>{children}</a>;
+    }
+    return <span id={id} className="break-words">{children}</span>;
   },
   img({ src, alt, width, height }: Props<"img">) {
     if (typeof src !== "string" || !SAFE_IMAGE.test(src)) return alt ? <span className="text-ink-secondary">{alt}</span> : null;
@@ -56,12 +61,17 @@ const COMPONENTS: Components = {
     if (has(className, "contains-task-list")) return <ul className="space-y-1 ps-1">{children}</ul>;
     return MARKDOWN_BLOCK_COMPONENTS.ul({ node, children });
   },
-  ol({ node, className, children }: Props<"ol">) {
-    if (has(className, "contains-task-list")) return <ol className="space-y-1 ps-1">{children}</ol>;
-    return MARKDOWN_BLOCK_COMPONENTS.ol({ node, children });
+  ol({ node, className, start, children }: Props<"ol">) {
+    if (has(className, "contains-task-list")) return <ol start={start} className="space-y-1 ps-1">{children}</ol>;
+    const list = MARKDOWN_BLOCK_COMPONENTS.ol({ node, children });
+    return start === undefined ? list : cloneElement(list, { start });
   },
-  li({ className, children }: Props<"li">) {
-    return <li className={cn(has(className, "task-list-item") && "list-none")}>{children}</li>;
+  li({ id, className, children }: Props<"li">) {
+    return <li id={id} className={cn(has(className, "task-list-item") && "list-none")}>{children}</li>;
+  },
+  h2({ node, id, className, children }: Props<"h2">) {
+    if (has(className, "sr-only")) return <h2 id={id} className="sr-only">{children}</h2>;
+    return MARKDOWN_BLOCK_COMPONENTS.h2({ node, children });
   },
   input({ type, checked }: Props<"input">) {
     if (type !== "checkbox") return null;
@@ -74,7 +84,7 @@ const COMPONENTS: Components = {
 export const TaskMarkdown = memo(function TaskMarkdown({ text, className }: { text: string; className?: string }) {
   return (
     <div data-task-markdown="" dir="auto" className={cn("chat-md min-w-0 break-words text-[13px] leading-[18px] text-ink [&>*+*]:mt-2", className)}>
-      <Markdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={COMPONENTS}>{text}</Markdown>
+      <Markdown remarkPlugins={REMARK_PLUGINS} remarkRehypeOptions={REMARK_REHYPE_OPTIONS} rehypePlugins={REHYPE_PLUGINS} components={COMPONENTS}>{text}</Markdown>
     </div>
   );
 });

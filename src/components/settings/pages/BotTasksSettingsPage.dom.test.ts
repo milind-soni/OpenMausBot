@@ -94,7 +94,7 @@ describe("BotTasksSettingsView", () => {
     render(settings({ enabled: true, githubSync: true, credential: "vault" }));
     const field = $("[data-bot-tasks-token]").textContent ?? "";
     expect(field).toContain("Vault");
-    expect(field).toContain("never in the config file");
+    expect(field).toContain("not in the config file");
     expect($("[data-bot-tasks-token-state]").textContent).toBe("No token in the Vault");
   });
 
@@ -119,5 +119,14 @@ describe("BotTasksSettingsView", () => {
     await click(toggle("enabled"));
     expect(host.querySelector('[role="alert"]')!.textContent).toBe("Couldn't save. Try again.");
     expect(toggle("enabled").getAttribute("aria-checked")).toBe("false");
+  });
+  it("keeps an unsaved repository draft when an unrelated setting changes", () => {
+    render(settings({ enabled: true, githubSync: true, repos: ["a/b"] }));
+    const repos = $<HTMLTextAreaElement>("[data-bot-tasks-repos] textarea");
+    type(repos, "a/b\nacme/gadgets");
+    render(settings({ enabled: true, githubSync: true, repos: ["a/b"], pollMinutes: 30 }));
+    expect(repos.value).toBe("a/b\nacme/gadgets");
+    render(settings({ enabled: true, githubSync: true, repos: ["c/d"], pollMinutes: 30 }));
+    expect(repos.value).toBe("c/d");
   });
 });

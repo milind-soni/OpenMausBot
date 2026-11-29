@@ -120,4 +120,63 @@ describe("live bot tasks", () => {
     expect(fetched.slice(before)).toEqual(["/api/bot-tasks/t1"]);
     expect(host.textContent).toContain("Fix login redirect");
   });
+  it("reloads the open list and the open task when the stream missed frames", async () => {
+    flushSync(() => root.render(createElement("div", null,
+      createElement(BotTasksView, { settings, bots: [], onOpenSettings: () => {}, openId: null, onOpen: () => {} }),
+      createElement(BotTaskDetail, { id: "t1", settings, botName: (id: string) => id, onChanged: () => {} }))));
+    await settle();
+    const before = fetched.length;
+    announceBotTask(null);
+    await settle();
+    expect(fetched.slice(before).sort()).toEqual(["/api/bot-tasks", "/api/bot-tasks/t1"]);
+  });
+
+  it("keeps the loaded task and offers a retry when a live refresh fails", async () => {
+    flushSync(() => root.render(createElement(BotTaskDetail, { id: "t1", settings, botName: (id: string) => id, onChanged: () => {} })));
+    await settle();
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response("{}", { status: 500 })));
+    announceBotTask("t1");
+    await settle();
+    expect(host.textContent).toContain("Fix login");
+    const alert = host.querySelector('[role="alert"]')!;
+    expect(alert.textContent).toContain("Couldn't refresh this task");
+    vi.stubGlobal("fetch", () => json({ task: { ...summary("t1", "Fix login redirect"), activity: [] }, ownerName: "Lin" }));
+    alert.querySelector("button")!.click();
+    await settle();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Fix login redirect");
+  });
+
+  it("keeps a synced task when an older load answers after the sync", async () => {
+    let answerLoad: (value: Response) => void = () => {};
+    const linked = (name: string) => ({ ...summary("t1", name), github: { repo: "org/repo", number: 5, kind: "pull" }, activity: [] });
+    vi.stubGlobal("fetch", (input: string) => {
+      const path = String(input);
+      if (path.endsWith("/sync")) return json({ task: linked("Synced title") });
+      if (fetched.push(path) > 1) return new Promise<Response>((resolve) => { answerLoad = resolve; });
+      return json({ task: linked("Fix login"), ownerName: "Lin" });
+    });
+    const enabled = { ...settings, githubSync: true };
+    flushSync(() => root.render(createElement(BotTaskDetail, { id: "t1", settings: enabled, botName: (id: string) => id, onChanged: () => {} })));
+    await settle();
+    announceBotTask("t1");
+    await settle();
+    host.querySelector<HTMLButtonElement>("[data-bot-task-sync]")!.click();
+    await settle();
+    expect(host.textContent).toContain("Synced title");
+    answerLoad(new Response(JSON.stringify({ task: linked("Stale title"), ownerName: "Lin" }), { headers: { "content-type": "application/json" } }));
+    await settle();
+    expect(host.textContent).toContain("Synced title");
+  });
+
+  it("shows a failed refresh even when the filters match no task", async () => {
+    listed = [];
+    flushSync(() => root.render(createElement(BotTasksView, { settings, bots: [], onOpenSettings: () => {}, openId: null, onOpen: () => {} })));
+    await settle();
+    expect(host.textContent).toContain("No tasks");
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response("{}", { status: 500 })));
+    announceBotTask("t1");
+    await settle();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Couldn't refresh the list");
+  });
 });

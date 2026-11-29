@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -46,6 +46,28 @@ describe("the saved logins store", () => {
     reopened.setBotTasksGithubToken(null);
     expect(new VaultStore({ dataDir: dir }).botTasksGithubToken()).toBeNull();
   });
+  it("saves the bot tasks token again once an unreadable vault is repaired", () => {
+    const store = new VaultStore({ dataDir: dir });
+    store.setBotTasksGithubToken("first-token");
+    const good = readFileSync(join(dir, LOGINS_FILE));
+    writeFileSync(join(dir, LOGINS_FILE), "damaged");
+    const reopened = new VaultStore({ dataDir: dir });
+    expect(() => reopened.setBotTasksGithubToken("second-token")).toThrow(/could not be read/);
+    writeFileSync(join(dir, LOGINS_FILE), good);
+    reopened.setBotTasksGithubToken("second-token");
+    expect(new VaultStore({ dataDir: dir }).botTasksGithubToken()).toBe("second-token");
+  });
+
+  it("restores the bot tasks token on disk after a save that wrote only one of its files", () => {
+    const store = new VaultStore({ dataDir: dir });
+    store.setBotTasksGithubToken("old-token");
+    mkdirSync(join(dir, MEMBER_SECRETS_FILE));
+    expect(() => store.setBotTasksGithubToken("new-token")).toThrow();
+    rmSync(join(dir, MEMBER_SECRETS_FILE), { recursive: true });
+    store.setBotTasksGithubToken("old-token");
+    expect(new VaultStore({ dataDir: dir }).botTasksGithubToken()).toBe("old-token");
+  });
+
   it("round-trips a login and keeps nothing readable on disk", () => {
     const store = new VaultStore({ dataDir: dir, now: () => 1_000 });
     const saved = store.create({ ...at("accounts.example.com"), username: "alice@example.com", password: PASSWORD, totp: TOTP, source: "settings", bots: "all" });

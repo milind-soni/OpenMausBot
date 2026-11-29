@@ -176,6 +176,21 @@ describe("GitHub task client", () => {
     expect(fakeFetch).toHaveBeenCalledTimes(1);
   });
 
+  it("gives up on an evidence request that GitHub does not answer within its deadline", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => AbortSignal.abort(new DOMException("timed out", "TimeoutError")));
+    try {
+      const hanging = vi.fn<typeof globalThis.fetch>((_input, init) => new Promise((_resolve, reject) => {
+        const signal = init!.signal!;
+        if (signal.aborted) reject(signal.reason);
+        signal.addEventListener("abort", () => reject(signal.reason));
+      }));
+      await expect(fixture(hanging).lookupEvidence(`${repo}/commits/abc1234`)).rejects.toThrow();
+      expect(timeout).toHaveBeenCalledWith(4_000);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it("reads recent pages first for large historical collections and backfills previous-head checks", async () => {
     const visited: number[] = [];
     const fakeFetch = vi.fn<typeof globalThis.fetch>(async (input) => {

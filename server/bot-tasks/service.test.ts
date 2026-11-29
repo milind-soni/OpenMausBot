@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -110,11 +110,55 @@ describe("creating and finding tasks", () => {
 
   it("announces every change after it is saved", () => {
     const tasks = make();
-    const seen: string[] = [];
-    tasks.onChange((id) => seen.push(id));
+    const seen: Array<{ id: string; types: string[] }> = [];
+    tasks.onChange((id) => {
+      const disk = JSON.parse(readFileSync(join(dir, BOT_TASKS_FILE), "utf8")) as { tasks: Array<{ id: string; activity: Array<{ type: string }> }> };
+      seen.push({ id, types: disk.tasks.find((task) => task.id === id)?.activity.map((entry) => entry.type) ?? [] });
+    });
     const { task } = tasks.create({ title: "x", ownerBotId: "lin", by: LIN });
     tasks.comment(task.id, "note", LIN);
-    expect(seen).toEqual([task.id, task.id]);
+    expect(seen).toEqual([{ id: task.id, types: ["created"] }, { id: task.id, types: ["created", "comment"] }]);
+  });
+
+  it("makes room in a full ledger by dropping the finished task that changed longest ago", () => {
+    const row = (index: number, status: string) => ({ id: `tsk_${index}`, title: "t", status, ownerBotId: "lin", createdBy: { kind: "system" }, createdAt: index, updatedAt: index, activity: [] });
+    const full = (status: (index: number) => string) => writeFileSync(join(dir, BOT_TASKS_FILE), JSON.stringify({ version: 1, tasks: Array.from({ length: BOT_TASK_LIMITS.tasksMax }, (_, index) => row(index, status(index))) }));
+    full(() => "open");
+    refused(() => make().create({ title: "one more", ownerBotId: "lin", by: LIN }), 409, /still open/);
+    full((index) => (index === 7 || index === 3 ? "done" : "open"));
+    const tasks = make();
+    tasks.create({ title: "one more", ownerBotId: "lin", by: LIN });
+    const ids = tasks.list().map((task) => task.id);
+    expect(ids).toHaveLength(BOT_TASK_LIMITS.tasksMax);
+    expect(ids).not.toContain("tsk_3");
+    expect(ids).toContain("tsk_7");
+  });
+
+  it("skips a record whose evidence is not a list instead of failing the whole list", () => {
+    const good = { id: "tsk_good", title: "t", status: "done", ownerBotId: "lin", createdBy: { kind: "system" }, createdAt: 1, updatedAt: 1, activity: [] };
+    writeFileSync(join(dir, BOT_TASKS_FILE), JSON.stringify({ version: 1, tasks: [good, { ...good, id: "tsk_bad", evidence: {} }] }));
+    expect(make().list().map((task) => task.id)).toEqual(["tsk_good"]);
+  });
+
+  it("saves nothing over a file with unreadable tasks until a copy of it is kept", () => {
+    vi.useFakeTimers({ now: 5_000, toFake: ["Date"] });
+    try {
+      const good = { id: "tsk_good", title: "t", status: "open", ownerBotId: "lin", createdBy: { kind: "system" }, createdAt: 1, updatedAt: 1, activity: [] };
+      const file = join(dir, BOT_TASKS_FILE);
+      const original = JSON.stringify({ version: 1, tasks: [good, { id: "tsk_bad" }] });
+      writeFileSync(file, original);
+      mkdirSync(`${file}.bad-5000`);
+      const tasks = make();
+      expect(tasks.list().map((task) => task.id)).toEqual(["tsk_good"]);
+      refused(() => tasks.comment("tsk_good", "note", LIN), 507, /copied aside/);
+      expect(readFileSync(file, "utf8")).toBe(original);
+      rmSync(`${file}.bad-5000`, { recursive: true });
+      tasks.comment("tsk_good", "note", LIN);
+      expect(readFileSync(`${file}.bad-5000`, "utf8")).toBe(original);
+      expect(make().get("tsk_good").activity.map((entry) => entry.type)).toEqual(["comment"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -337,6 +381,34 @@ describe("inbound GitHub sync", () => {
     expect(make().get(id).activity).toEqual(log);
   });
 
+  it("keeps a merge posted from here when a sync that started before it finishes", async () => {
+    settings = { ...settings, allowOutboundComments: true, allowMerge: true };
+    const { tasks, id } = linked();
+    let finish!: (result: GithubSyncResult) => void;
+    github = port({ sync: vi.fn(() => new Promise<GithubSyncResult>((resolve) => { finish = resolve; })) });
+    const syncing = tasks.sync(id);
+    await tasks.post(id, { text: "merging", mergeHead: HEAD, expectedRef: LINK, by: PERSON });
+    finish(IMPORTED({ ref: { repo: "Acme/Widgets", number: 5, kind: "pull" }, githubState: { state: "open" } }));
+    expect((await syncing).added).toBe(2);
+    expect(tasks.get(id).githubState).toMatchObject({ state: "merged", historyBackfilled: true });
+    github = port({ sync: vi.fn(async () => IMPORTED({ githubState: { state: "merged" }, activity: [] })) });
+    await tasks.sync(id);
+    expect(tasks.get(id).githubState?.state).toBe("merged");
+  });
+
+  it("swaps an assumed reopen for GitHub's own event", async () => {
+    const { tasks, id } = linked();
+    const assumed = "acme/widgets#5:state:reopened:assumed:1";
+    github = port({ sync: vi.fn(async () => IMPORTED({ activity: [{ key: assumed, at: clock, by: { kind: "github", login: "github" }, type: "github_state", state: "reopened" }] })) });
+    await tasks.sync(id);
+    github = port({ sync: vi.fn(async () => IMPORTED({ activity: [{ key: "acme/widgets#5:state:reopened:42", at: clock - 5, by: { kind: "github", login: "sam" }, type: "github_state", state: "reopened", replaces: assumed }] })) });
+    clock += 10;
+    await tasks.sync(id);
+    expect(tasks.get(id).activity.filter((entry) => entry.type === "github_state")).toEqual([
+      expect.objectContaining({ key: "acme/widgets#5:state:reopened:42", by: { kind: "github", login: "sam" } }),
+    ]);
+  });
+
   it("does not apply an in-flight sync after the task is relinked", async () => {
     let finish!: (result: GithubSyncResult) => void;
     github = port({ sync: vi.fn((task) => task.github?.number === 5
@@ -470,6 +542,29 @@ describe("the explicit outbound comment", () => {
     await expect(tasks.post(id, { text: "note", expectedRef: LINK, by: PERSON }))
       .resolves.toMatchObject({ url: `${PULL_URL}#issuecomment-9`, merged: false });
     expect(github.merge).toHaveBeenCalledTimes(1);
+  });
+
+  it("merges but does not comment when posting is turned off during the merge", async () => {
+    settings = { ...settings, allowOutboundComments: true, allowMerge: true };
+    github = port({ merge: vi.fn(async () => { settings = { ...settings, allowOutboundComments: false }; return { merged: true }; }) });
+    const { tasks, id } = linked();
+    await expect(tasks.post(id, { text: "note", expectedRef: LINK, mergeHead: HEAD, by: PERSON }))
+      .rejects.toMatchObject({ status: 409, code: "merge_completed" });
+    expect(github.postComment).not.toHaveBeenCalled();
+    expect(tasks.get(id).githubState?.state).toBe("merged");
+  });
+
+  it("reports a merge it could not save as merged, without commenting", async () => {
+    settings = { ...settings, allowOutboundComments: true, allowMerge: true };
+    github = port({ merge: vi.fn(async () => { chmodSync(dir, 0o500); return { merged: true }; }) });
+    const { tasks, id } = linked();
+    try {
+      await expect(tasks.post(id, { text: "note", expectedRef: LINK, mergeHead: HEAD, by: PERSON }))
+        .rejects.toMatchObject({ status: 502, code: "merge_completed", message: expect.stringMatching(/comment was not sent/) });
+    } finally {
+      chmodSync(dir, 0o700);
+    }
+    expect(github.postComment).not.toHaveBeenCalled();
   });
 
   it("does not post if GitHub rejects the pinned head", async () => {

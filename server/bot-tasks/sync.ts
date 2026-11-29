@@ -5,7 +5,10 @@ type ActivityOf<T> = T extends { type: `github_${string}` }
   ? Omit<T, "id" | "key" | "by"> & { key: string; by: { kind: "github"; login: string } }
   : never;
 
-export type GithubTaskActivity = ActivityOf<BotTaskActivity>;
+/** `replaces`: the key of a reopen this sync had to assume earlier, now superseded by GitHub's own event for it. */
+export type GithubTaskActivity = ActivityOf<BotTaskActivity> & { replaces?: string };
+
+const ASSUMED_REOPEN = "state:reopened:assumed:";
 
 export interface GithubTaskSync {
   ref: BotTaskGithubRef & { kind: "pull" | "issue" };
@@ -44,13 +47,16 @@ export async function syncGithubTask({
   const legacyKeys = new Set(task.activity.map(({ key, at }) => `${key}:${at}`));
   const legacyStates = new Set(task.activity.flatMap((entry) =>
     entry.type === "github_state" && entry.url?.toLowerCase() === item.htmlUrl.toLowerCase() ? [entry.key] : []));
+  const prefix = `${ref.repo.toLowerCase()}#${ref.number}:`;
+  const assumedReopens = task.activity.flatMap(({ key }) => (key?.startsWith(`${prefix}${ASSUMED_REOPEN}`) ? [key] : []));
   const activity: GithubTaskActivity[] = [];
   function add(event: GithubEvent) {
-    const key = event.type === "state" ? `${ref.repo.toLowerCase()}#${ref.number}:${event.key}` : event.key;
+    const key = event.type === "state" ? `${prefix}${event.key}` : event.key;
     if (seen.has(key) || (event.legacyKey && legacyKeys.has(`${event.legacyKey}:${event.at}`)) ||
       (event.type === "state" && legacyStates.has(event.key))) return;
     seen.add(key);
-    activity.push(toActivity({ ...event, key }));
+    const replaces = event.type === "state" && event.state === "reopened" && !event.key.startsWith(ASSUMED_REOPEN) ? assumedReopens.shift() : undefined;
+    activity.push({ ...toActivity({ ...event, key }), ...(replaces ? { replaces } : {}) });
   }
 
   for (const event of events) {
@@ -63,7 +69,7 @@ export async function syncGithubTask({
     const matching = events.some((event) => event.type === "state" && event.state === state && event.at >= previous.syncedAt);
     const closedAt = item.closedAt && Number.isFinite(Date.parse(item.closedAt)) ? item.closedAt : undefined;
     const key = state === "merged" ? "state:merged"
-      : `state:${state}:${state === "closed" ? closedAt ?? new Date(now).toISOString() : now}`;
+      : state === "closed" ? `state:closed:${closedAt ?? new Date(now).toISOString()}` : `${ASSUMED_REOPEN}${now}`;
     if (!matching) add({
       type: "state", state, key, at: state === "closed" && closedAt ? Date.parse(closedAt) : now,
       login: "github", url: item.htmlUrl,

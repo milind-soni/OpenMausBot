@@ -94,10 +94,11 @@ const SHA = /^[0-9a-f]{7,40}$/i;
 export function evidenceView(evidence: BotTaskEvidence, taskRepo?: string): EvidenceView {
   switch (evidence.kind) {
     case "commit": {
-      const repo = evidence.repo ?? taskRepo;
+      const repo = evidence.repo;
       const sha = evidence.sha.trim();
       const href = repo && isRepoName(repo) && SHA.test(sha) ? `https://github.com/${repo}/commit/${sha}` : undefined;
-      return { kind: "commit", sha: SHA.test(sha) ? sha.slice(0, 7) : sha, ...(evidence.repo ? { repo: evidence.repo } : {}), ...(href ? { href } : {}) };
+      const otherRepo = repo && repo.toLowerCase() !== taskRepo?.toLowerCase();
+      return { kind: "commit", sha: SHA.test(sha) ? sha.slice(0, 7) : sha, ...(otherRepo ? { repo } : {}), ...(href ? { href } : {}) };
     }
     case "ci_run":
     case "review_url": {

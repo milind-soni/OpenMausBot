@@ -1,6 +1,6 @@
 // `bot-tasks.json` in the data folder: the bot tasks. A file that is missing or unreadable is an empty ledger, and a task
 // that does not parse is left out, so one bad record never hides the rest. Whatever is left out stays recoverable: the
-// file is copied to `bot-tasks.json.bad-<time>` before the next write replaces it.
+// file is copied to `bot-tasks.json.bad-<time>`, and no write replaces the file until that copy exists.
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
@@ -27,37 +27,37 @@ const taskSchema = z.looseObject({
   updatedAt: z.number(),
   github: ref.optional(),
   githubState: z.object({ state: z.enum(["open", "closed", "merged"]), syncedAt: z.number(), historyBackfilled: z.literal(true).optional() }).optional(),
+  evidence: z.array(z.looseObject({ kind: z.string() })).optional(),
   activity: z.array(z.looseObject({ id: z.string(), at: z.number(), by: actor, type: z.string() })),
 });
 const fileSchema = z.object({ version: z.literal(1), tasks: z.array(z.unknown()) });
 
-function keepCopy(file: string): void {
+/** Copies the file aside; false when the copy could not be made. */
+export function keepBotTasksCopy(file: string): boolean {
   try {
     copyFileSync(file, `${file}.bad-${Date.now()}`);
+    return true;
   } catch {
-    // The ledger still loads; a copy that cannot be made must not stop the app.
+    return false;
   }
 }
 
-export function readBotTasksFile(file: string): BotTask[] {
-  if (!existsSync(file)) return [];
+/** The tasks that parse, and whether records were left out without a copy of the file being kept. */
+export function readBotTasksFile(file: string): { tasks: BotTask[]; uncopied: boolean } {
+  if (!existsSync(file)) return { tasks: [], uncopied: false };
+  const dropped = (tasks: BotTask[]) => ({ tasks, uncopied: !keepBotTasksCopy(file) });
   try {
     const parsed = fileSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
-    if (!parsed.success) {
-      keepCopy(file);
-      return [];
-    }
+    if (!parsed.success) return dropped([]);
     const tasks = parsed.data.tasks.flatMap((candidate) => {
       const task = taskSchema.safeParse(candidate);
       if (!task.success) return [];
       task.data.activity.sort((a, b) => a.at - b.at);
       return [task.data as unknown as BotTask];
     });
-    if (tasks.length < parsed.data.tasks.length) keepCopy(file);
-    return tasks;
+    return tasks.length < parsed.data.tasks.length ? dropped(tasks) : { tasks, uncopied: false };
   } catch {
-    keepCopy(file);
-    return [];
+    return dropped([]);
   }
 }
 

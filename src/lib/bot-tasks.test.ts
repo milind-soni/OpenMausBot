@@ -91,9 +91,11 @@ describe("GitHub links", () => {
 });
 
 describe("evidenceView", () => {
-  it("shortens a commit and links it in the task's repo", () => {
-    expect(evidenceView({ kind: "commit", sha: "0123456789abcdef0123456789abcdef01234567" }, "o/r"))
+  it("shortens a commit and links it in the repo it was checked against, naming that repo only when it is another", () => {
+    expect(evidenceView({ kind: "commit", sha: "0123456789abcdef0123456789abcdef01234567", repo: "o/r" }, "O/R"))
       .toEqual({ kind: "commit", sha: "0123456", href: "https://github.com/o/r/commit/0123456789abcdef0123456789abcdef01234567" });
+    expect(evidenceView({ kind: "commit", sha: "0123456789abcdef0123456789abcdef01234567" }, "o/r"), "no recorded repo, no guessed link")
+      .toEqual({ kind: "commit", sha: "0123456" });
     expect(evidenceView({ kind: "commit", sha: "abcdef1", repo: "x/y" }, "o/r")).toEqual({ kind: "commit", sha: "abcdef1", repo: "x/y", href: "https://github.com/x/y/commit/abcdef1" });
     expect(evidenceView({ kind: "commit", sha: "abcdef1" })).toEqual({ kind: "commit", sha: "abcdef1" });
     expect(evidenceView({ kind: "commit", sha: "<b>not-a-sha</b>" }, "o/r")).toEqual({ kind: "commit", sha: "<b>not-a-sha</b>" });

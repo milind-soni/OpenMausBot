@@ -152,6 +152,12 @@ export function BotTasksView({ settings, bots, onOpenSettings, openId, onOpen }:
   return frame(
     <div className="flex flex-col gap-4">
       <BotTaskFilterBar filters={filters} onChange={setFilters} bots={ownerChoices} repos={repos} layout={layout} onLayout={chooseLayout} />
+      {failed && tasks && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-[12px] leading-4 text-danger">
+          <span>{t("botTasks.refreshFailed")}</span>
+          <button type="button" className="ui-button ui-button-sm rounded-full" onClick={() => void load(query)}>{t("common.tryAgain")}</button>
+        </div>
+      )}
       {failed && !tasks ? (
         <Centered alert>
           <p className="text-[13px] text-ink-secondary">{t("botTasks.loadFailed")}</p>
@@ -167,16 +173,13 @@ export function BotTasksView({ settings, bots, onOpenSettings, openId, onOpen }:
           {filtered && <button type="button" className="ui-button ui-button-md rounded-full" onClick={() => setFilters(NO_FILTERS)}>{t("botTasks.filter.clear")}</button>}
         </Centered>
       ) : (
-        <>
-          {failed && <p role="alert" className="text-[12px] leading-4 text-danger">{t("botTasks.refreshFailed")}</p>}
-          {layout === "board" ? (
-            <BotTaskBoard tasks={shown} settings={settings} bots={bots} onOpen={onOpen} onChanged={() => void load(query)} />
-          ) : (
-            <ul aria-label={t("botTasks.title")} data-bot-tasks={shown.length} className="-mx-3 flex flex-col">
-              {shown.map((task) => <BotTaskRow key={task.id} task={task} onOpen={() => onOpen(task.id)} />)}
-            </ul>
-          )}
-        </>
+        layout === "board" ? (
+          <BotTaskBoard tasks={shown} settings={settings} bots={bots} onOpen={onOpen} onChanged={() => void load(query)} />
+        ) : (
+          <ul aria-label={t("botTasks.title")} data-bot-tasks={shown.length} className="-mx-3 flex flex-col">
+            {shown.map((task) => <BotTaskRow key={task.id} task={task} onOpen={() => onOpen(task.id)} />)}
+          </ul>
+        )
       )}
     </div>,
   );

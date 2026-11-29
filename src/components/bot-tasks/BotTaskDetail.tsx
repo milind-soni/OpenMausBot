@@ -59,7 +59,7 @@ export function BotTaskDetail({ id, settings, botName, onChanged }: {
     }
   }, [id]);
   useEffect(() => { void load(); return () => loading.current?.abort(); }, [load]);
-  useEffect(() => onBotTaskChanged((changed) => { if (changed === id) void load(); }), [id, load]);
+  useEffect(() => onBotTaskChanged((changed) => { if (changed === id || changed === null) void load(); }), [id, load]);
   const slow = useSlow(!task && !failed);
 
   if (!task) {
@@ -85,6 +85,8 @@ export function BotTaskDetail({ id, settings, botName, onChanged }: {
     setSyncError("");
     try {
       const answer = await syncBotTask(task.id);
+      loading.current?.abort();
+      setFailed(false);
       setTask(answer.task);
       onChanged();
     } catch {
@@ -119,6 +121,8 @@ export function BotTaskDetail({ id, settings, botName, onChanged }: {
     setPostError("");
     try {
       const answer = await postBotTask(confirmation.id, confirmation.text, confirmation.ref, confirmation.sha);
+      loading.current?.abort();
+      setFailed(false);
       setTask(answer.task);
       setText("");
       setMerge(false);
@@ -168,6 +172,13 @@ export function BotTaskDetail({ id, settings, botName, onChanged }: {
           </div>
         )}
       </header>
+
+      {failed && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-[12px] leading-4 text-danger">
+          <span>{t("botTasks.detail.refreshFailed")}</span>
+          <button type="button" className="ui-button ui-button-sm rounded-full" onClick={() => void load()}>{t("common.tryAgain")}</button>
+        </div>
+      )}
 
       {canPost && composing && github && (
         <section aria-labelledby="bot-task-post" data-bot-task-post="" className="flex flex-col gap-2 rounded-xl border border-hairline/40 p-4">

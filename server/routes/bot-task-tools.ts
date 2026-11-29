@@ -95,8 +95,10 @@ export function createBotTaskToolRoutes(deps: BotTaskToolDeps): RouteHandler {
   const botActor = (botId: string): BotTaskActor => ({ kind: "bot", id: botId, name: deps.botName(botId) ?? "Bot" });
 
   function resolveBot(raw: string): string {
+    const byId = deps.bots().find((bot) => bot.id === raw.trim());
+    if (byId) return byId.id;
     const wanted = raw.trim().replace(/^@/, "").toLowerCase();
-    const hits = deps.bots().filter((bot) => bot.id === raw.trim() || bot.name.toLowerCase() === wanted);
+    const hits = deps.bots().filter((bot) => bot.name.toLowerCase() === wanted);
     if (hits.length === 1) return hits[0]!.id;
     throw new BotTaskError(400, hits.length ? `More than one bot is called "${raw}": use its id (${hits.map((bot) => bot.id).join(", ")}).` : `No bot is called "${raw}".`);
   }
@@ -120,8 +122,9 @@ export function createBotTaskToolRoutes(deps: BotTaskToolDeps): RouteHandler {
         if (body.status === undefined && body.owner === undefined) throw new BotTaskError(400, USAGE.update!);
         const ownerBotId = body.owner?.trim() ? resolveBot(body.owner) : undefined;
         if (body.status === undefined && ownerBotId === undefined) throw new BotTaskError(400, USAGE.update!);
-        const task = body.status
-          ? await deps.tasks.setStatus(body.id, { status: body.status, evidence: body.evidence, comment: body.comment, ownerBotId, by })
+        const status = body.status ?? (body.comment ? deps.tasks.get(body.id).status : undefined);
+        const task = status
+          ? await deps.tasks.setStatus(body.id, { status, evidence: body.evidence, comment: body.comment, ownerBotId, by })
           : deps.tasks.setOwner(body.id, ownerBotId!, by);
         return { status: 200, text: `${task.id} is now ${task.status}, owned by ${deps.botName(task.ownerBotId) ?? task.ownerBotId}.` };
       }

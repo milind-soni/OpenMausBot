@@ -35,10 +35,11 @@ export function BotTasksSettingsView({ settings, save }: BotTasksSettingsViewPro
   const [pending, setPending] = useState<Field | null>(null);
   const [failed, setFailed] = useState<Field | null>(null);
   const [poll, setPoll] = useState(String(settings.pollMinutes));
-  const [repoText, setRepoText] = useState(settings.repos.join("\n"));
+  const savedRepoText = settings.repos.join("\n");
+  const [repoText, setRepoText] = useState(savedRepoText);
   const [token, setToken] = useState("");
   useEffect(() => setPoll(String(settings.pollMinutes)), [settings.pollMinutes]);
-  useEffect(() => setRepoText(settings.repos.join("\n")), [settings.repos]);
+  useEffect(() => setRepoText(savedRepoText), [savedRepoText]);
 
   const send = async (field: Field, patch: BotTasksPatch): Promise<boolean> => {
     if (pending) return false;

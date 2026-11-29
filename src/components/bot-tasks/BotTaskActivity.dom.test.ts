@@ -41,7 +41,7 @@ describe("BotTaskActivityList", () => {
   it("spells out each kind of proof on a status change", () => {
     render([{
       id: "s", at: 1, by: lin, type: "status", from: "in_progress", to: "done", evidence: [
-        { kind: "commit", sha: "0123456789abcdef0123456789abcdef01234567" },
+        { kind: "commit", sha: "0123456789abcdef0123456789abcdef01234567", repo: "acme/gadgets" },
         { kind: "ci_run", url: "https://github.com/acme/gadgets/actions/runs/42" },
         { kind: "review_url", url: "https://reviews.example.com/7" },
         { kind: "command", command: "pnpm test", exitCode: 0 },

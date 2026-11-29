@@ -3175,6 +3175,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         forgetSharedSession(); store.flushFrames(); // the old stream's waiting frames go first, so forgetLiveTurns() below has the last word
         clearTimeout(hydrationFallback);
         publishMissedFrames();
+        announceBotTask(null);
         // Frames buffered before a non-resumable stream belong to an abandoned generation, and so do the turns they named.
         pendingFrames.splice(0);
         forgetLiveTurns();

@@ -95,7 +95,20 @@ describe("syncGithubTask", () => {
     const task: BotTask = { ...baseTask, githubState: { state: "closed", syncedAt: since } };
     const result = await syncGithubTask({ task, client: fixture(open), now, since });
     expect(result.activity).toEqual([
-      { type: "github_state", state: "reopened", key: `octo/example#42:state:reopened:${now}`, at: now, by: { kind: "github", login: "github" }, url },
+      { type: "github_state", state: "reopened", key: `octo/example#42:state:reopened:assumed:${now}`, at: now, by: { kind: "github", login: "github" }, url },
+    ]);
+  });
+
+  it("replaces an assumed reopen with GitHub's own event once it arrives", async () => {
+    const assumed = `octo/example#42:state:reopened:assumed:${now}`;
+    const task: BotTask = {
+      ...baseTask, githubState: { state: "open", syncedAt: now },
+      activity: [{ id: "a1", type: "github_state", state: "reopened", key: assumed, at: now, by: { kind: "github", login: "github" }, url }],
+    };
+    const real: GithubEvent = { type: "state", state: "reopened", key: `state:reopened:${changeAt}`, at: changeAt, login: "maintainer", url };
+    const result = await syncGithubTask({ task, client: fixture(open, [real]), now: now + 1, since: since });
+    expect(result.activity).toEqual([
+      { type: "github_state", state: "reopened", key: `octo/example#42:state:reopened:${changeAt}`, at: changeAt, by: { kind: "github", login: "maintainer" }, url, replaces: assumed },
     ]);
   });
 

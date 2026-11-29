@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AppConfig } from "../config.ts";
+import { BOT_TASKS_FILE } from "./store.ts";
 import { createBotTasksHost } from "./wiring.ts";
 
 let dir: string;
@@ -67,6 +68,25 @@ describe("the bot task poller", () => {
     wired.stop();
     expect(wired.nextDueAt()).toBeNull();
     error.mockRestore();
+  });
+
+  it("keeps a due poll due across a restart, from the last sync the ledger saved", async () => {
+    const first = host();
+    const { task } = first.tasks.create({ title: "x", ownerBotId: "lin", by: { kind: "bot", id: "lin", name: "Lin" } });
+    const synced = clock;
+    writeFileSync(join(dir, BOT_TASKS_FILE), JSON.stringify({ version: 1, tasks: [{ ...first.tasks.get(task.id), github: { repo: "a/b", number: 1 }, githubState: { state: "open", syncedAt: synced } }] }));
+    clock += 3 * 60_000;
+    const restarted = host();
+    restarted.start();
+    expect(restarted.nextDueAt()).toBe(synced + 5 * 60_000);
+    const sync = vi.spyOn(restarted.tasks, "syncAll").mockResolvedValue({ checked: 0, added: 0 } as never);
+    clock = synced + 5 * 60_000;
+    await restarted.tick();
+    expect(sync).toHaveBeenCalledTimes(1);
+    restarted.stop();
+    restarted.start();
+    expect(restarted.nextDueAt(), "a stop and start in the same process keeps its own clock").toBe(clock + 5 * 60_000);
+    restarted.stop();
   });
 
   it("tells the app about every change", () => {

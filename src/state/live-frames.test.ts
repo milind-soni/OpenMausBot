@@ -111,7 +111,7 @@ describe("live frames the store does not keep", () => {
   });
 
   it("pass a changed bot task on to the open task screens, and shrug off a frame it does not know", async () => {
-    const heard: string[] = [];
+    const heard: (string | null)[] = [];
     const stop = onBotTaskChanged((taskId) => heard.push(taskId));
     const before = seen;
     await send({ kind: "bot-task", taskId: "t1" });
@@ -133,11 +133,15 @@ describe("live frames the store does not keep", () => {
 
   it("tell listeners when the stream could not replay what it missed", async () => {
     const missed = vi.fn();
+    const tasks = vi.fn();
     const stop = listenLiveFrames({ onFrame: () => {}, onMissedFrames: missed });
+    const stopTasks = onBotTaskChanged(tasks);
     stream().send({ kind: "hello", resumed: false, cursor: "run:99" });
     await settle();
     stop();
+    stopTasks();
     expect(missed).toHaveBeenCalledTimes(1);
+    expect(tasks).toHaveBeenCalledExactlyOnceWith(null);
     expect(FixtureEventSource.opened).toHaveLength(1);
   });
 

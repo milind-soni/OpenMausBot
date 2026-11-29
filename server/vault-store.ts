@@ -272,8 +272,14 @@ export class VaultStore {
     const ownParsed = memberSecretsSchema.parse({ version: 1, secrets: members });
     const key = this.key(true)!;
     mkdirSync(join(this.file, ".."), { recursive: true });
-    writeFileAtomic(this.file, encryptBrowserState(JSON.stringify(parsed), key), { mode: 0o600 });
-    if (members.length || existsSync(this.memberFile)) writeFileAtomic(this.memberFile, encryptBrowserState(JSON.stringify(ownParsed), key), { mode: 0o600 });
+    try {
+      writeFileAtomic(this.file, encryptBrowserState(JSON.stringify(parsed), key), { mode: 0o600 });
+      if (members.length || existsSync(this.memberFile)) writeFileAtomic(this.memberFile, encryptBrowserState(JSON.stringify(ownParsed), key), { mode: 0o600 });
+    } catch (error) {
+      // The first file may be written when the second fails: the next read takes what the disk holds.
+      this.cache = null;
+      throw error;
+    }
     this.cache = { ...parsed, logins: parsed.logins.map(fromDisk), ...(ownParsed.secrets.length ? { secrets: [...parsed.secrets ?? [], ...ownParsed.secrets] } : {}) };
     this.version++;
   }
@@ -521,7 +527,7 @@ export class VaultStore {
 
   setBotTasksGithubToken(token: string | null): void {
     const { botTasksGithubToken: previous, ...rest } = this.read();
-    if (this.unreadableWarned) throw new Error("The vault could not be read.");
+    if (this.unreadable) throw new Error("The vault could not be read.");
     if ((previous ?? null) === token) return;
     this.write(token ? { ...rest, botTasksGithubToken: token } : rest);
   }

@@ -11,10 +11,10 @@ import { redactSecretsInText } from "../../shared/redact.ts";
 import { BotTaskError, evidenceStatus, githubRefsIn, parseEvidence, parseRef, refLabel, supportsDone, verifyEvidence } from "./evidence.ts";
 import { GithubError, storedGithubUrl, type GithubClient } from "./github.ts";
 import { repoAllowed } from "./settings.ts";
-import { BOT_TASKS_FILE, readBotTasksFile, writeBotTasksFile } from "./store.ts";
+import { BOT_TASKS_FILE, keepBotTasksCopy, readBotTasksFile, writeBotTasksFile } from "./store.ts";
 
 /** An imported GitHub event: the activity payload plus the key that stops a later poll from adding it twice. */
-export type ImportedActivity = { key: string; at: number; by: BotTaskActor } & (
+export type ImportedActivity = { key: string; at: number; by: BotTaskActor; replaces?: string } & (
   | { type: "github_comment"; text: string; url?: string }
   | { type: "github_review"; state: string; text: string; url?: string }
   | { type: "github_check"; name: string; conclusion: string; url?: string }
@@ -58,6 +58,7 @@ export interface TaskFilter {
 }
 
 const OPEN_STATUSES: readonly BotTaskStatus[] = ["open", "in_progress", "blocked", "review"];
+const FINISHED_STATUSES: readonly BotTaskStatus[] = ["done", "cancelled"];
 const RECENT_DONE_MS = 7 * 24 * 3_600_000;
 const SYNC_OVERLAP_MS = 60_000;
 const clean = (text: string, max: number) => redactSecretsInText(text).trim().slice(0, max);
@@ -67,12 +68,23 @@ export function createBotTasks(deps: BotTasksDeps) {
   const now = deps.now ?? Date.now;
   const log = deps.log ?? ((text: string) => console.error(text));
   let tasks: BotTask[] | null = null;
+  let uncopied = false;
+  const outboundState = new Map<string, number>();
   const listeners = new Set<(taskId: string) => void>();
   const posting = new Set<string>();
   const syncing = new Map<string, { linkId: string | undefined; pending: Promise<{ added: number; task: BotTask }> }>();
 
-  const loaded = (): BotTask[] => (tasks ??= readBotTasksFile(file));
+  const loaded = (): BotTask[] => {
+    if (tasks) return tasks;
+    const read = readBotTasksFile(file);
+    uncopied = read.uncopied;
+    return (tasks = read.tasks);
+  };
   const save = (next: BotTask[], changed: readonly string[]) => {
+    if (uncopied) {
+      if (!keepBotTasksCopy(file)) throw new BotTaskError(507, `Some tasks in ${BOT_TASKS_FILE} could not be read and the file could not be copied aside, so nothing is saved over it. Free disk space or move the file aside, then try again.`);
+      uncopied = false;
+    }
     writeBotTasksFile(file, next);
     tasks = next;
     for (const id of changed) for (const listener of listeners) {
@@ -157,6 +169,14 @@ export function createBotTasks(deps: BotTasksDeps) {
     void api.sync(task.id).catch(() => {});
   };
 
+  /** The ledger with room for one more task: when it is full, the finished task that changed longest ago goes. */
+  const roomForOne = (all: BotTask[]): BotTask[] => {
+    if (all.length < BOT_TASK_LIMITS.tasksMax) return all;
+    const oldest = all.filter((task) => FINISHED_STATUSES.includes(task.status)).sort((a, b) => a.updatedAt - b.updatedAt)[0];
+    if (!oldest) throw new BotTaskError(409, `All ${BOT_TASK_LIMITS.tasksMax} tasks the ledger holds are still open. Finish or cancel one, and the oldest finished task makes room.`);
+    return all.filter((task) => task !== oldest);
+  };
+
   const api = {
     onChange(listener: (taskId: string) => void): () => void {
       listeners.add(listener);
@@ -167,7 +187,7 @@ export function createBotTasks(deps: BotTasksDeps) {
       const title = clean(input.title, BOT_TASK_LIMITS.titleMax).replace(/\s+/g, " ");
       if (!title) throw new BotTaskError(400, "A task needs a title.");
       if (!deps.botName(input.ownerBotId)) throw new BotTaskError(400, `No bot has the id ${input.ownerBotId}. Use list_bots for the ids.`);
-      if (loaded().length >= BOT_TASK_LIMITS.tasksMax) throw new BotTaskError(409, `The ledger holds ${BOT_TASK_LIMITS.tasksMax} tasks, the most it may. Cancel or finish some first.`);
+      const kept = roomForOne(loaded());
       const at = now();
       const text = input.text ? clean(input.text, BOT_TASK_LIMITS.textMax) : "";
       let task: BotTask = { id: `tsk_${randomUUID().replaceAll("-", "").slice(0, 8)}`, title, status: "open", ownerBotId: input.ownerBotId, createdBy: input.by, createdAt: at, updatedAt: at, activity: [] };
@@ -181,7 +201,7 @@ export function createBotTasks(deps: BotTasksDeps) {
         added.push(linked.entry);
       }
       task = { ...task, activity: added };
-      save([...loaded(), task], [task.id]);
+      save([...kept, task], [task.id]);
       if (ref) startBackfill(task);
       return { task, suggested: ref ? [] : candidates };
     },
@@ -212,12 +232,14 @@ export function createBotTasks(deps: BotTasksDeps) {
       const rawEvidence = input.evidence === undefined ? [] : input.evidence;
       if (!Array.isArray(rawEvidence)) throw new BotTaskError(400, "evidence is a list of items.");
       if (rawEvidence.length > BOT_TASK_LIMITS.evidencePerMove) throw new BotTaskError(400, `At most ${BOT_TASK_LIMITS.evidencePerMove} evidence items per move.`);
-      const claims = rawEvidence.map(parseEvidence);
+      const parsed = rawEvidence.map(parseEvidence);
       const moved = before.status !== input.status;
       const ownerChanged = input.ownerBotId !== undefined && input.ownerBotId !== before.ownerBotId;
       if (!moved && !input.comment && !ownerChanged) throw new BotTaskError(409, `The task is already ${input.status}.`);
       const comment = input.comment ? clean(input.comment, BOT_TASK_LIMITS.textMax) : "";
-      const link = autoRef(before, [comment, ...claims.flatMap((item) => (item.kind === "review_url" || item.kind === "ci_run" ? [item.url] : []))]);
+      const link = autoRef(before, [comment, ...parsed.flatMap((item) => (item.kind === "review_url" || item.kind === "ci_run" ? [item.url] : []))]);
+      const taskRepo = before.github?.repo ?? link.ref?.repo;
+      const claims = parsed.map((item) => (item.kind === "commit" && !item.repo && taskRepo ? { ...item, repo: taskRepo } : item));
       const verify = moved && (input.status === "done" || (input.status === "review" && settings.requireEvidenceForReview));
       let evidence: BotTaskEvidence[] = claims;
       if (verify && claims.length) {
@@ -314,12 +336,17 @@ export function createBotTasks(deps: BotTasksDeps) {
       if (!github) throw new BotTaskError(503, "No GitHub credential is usable. Choose the gh CLI or save a token in Settings → Bot tasks.");
       const link = latestLink(task);
       const linkId = link?.id;
+      const linkedTo = refLabel(task.github).toLowerCase();
+      const stateVersion = outboundState.get(id) ?? 0;
       const running = syncing.get(id);
       if (running && running.linkId === linkId) return running.pending;
       const linkAt = link?.at ?? task.createdAt;
       const syncStartedAt = now();
       const since = task.githubState?.historyBackfilled ? Math.max(1, task.githubState.syncedAt - SYNC_OVERLAP_MS) : 0;
-      const currentLink = () => latestLink(found(id))?.id === linkId;
+      const currentLink = () => {
+        const current = found(id);
+        return latestLink(current)?.id === linkId && current.github !== undefined && refLabel(current.github).toLowerCase() === linkedTo;
+      };
       const pending = (async () => {
         let result: GithubSyncResult;
         try {
@@ -335,19 +362,24 @@ export function createBotTasks(deps: BotTasksDeps) {
         if (!currentLink()) return { added: 0, task: current };
         const have = new Set(current.activity.map((entry) => entry.key));
         const entries: BotTaskActivity[] = [];
-        for (const { key, at, by, ...body } of result.activity) {
+        const replaced = new Set<string>();
+        for (const { key, at, by, replaces, ...body } of result.activity) {
           if (at < since || have.has(key)) continue;
+          if (replaces) replaced.add(replaces);
           have.add(key);
           if ("text" in body) body.text = clean(body.text, BOT_TASK_LIMITS.textMax);
           if (body.url) body.url = storedGithubUrl(body.url) || undefined;
           entries.push({ ...activity(by, body, at, key), ...(at < linkAt ? { imported: true } : {}) });
         }
-        const retained = new Set(capLog([...current.activity, ...entries].sort((a, b) => a.at - b.at)));
+        const kept = current.activity.filter((entry) => !entry.key || !replaced.has(entry.key));
+        const retained = new Set(capLog([...kept, ...entries].sort((a, b) => a.at - b.at)));
         const added = entries.filter((entry) => retained.has(entry)).length;
+        const outboundMoved = (outboundState.get(id) ?? 0) !== stateVersion;
         const updated = commit(id, (current) => ({
           ...current, github: result.ref,
-          githubState: { state: result.githubState.state, syncedAt: syncStartedAt, historyBackfilled: true },
-        }), entries, added ? now() : current.updatedAt);
+          activity: current.activity.filter((entry) => !entry.key || !replaced.has(entry.key)),
+          githubState: { state: outboundMoved && current.githubState ? current.githubState.state : result.githubState.state, syncedAt: syncStartedAt, historyBackfilled: true },
+        }), entries, added || replaced.size ? now() : current.updatedAt);
         return { added, task: updated };
       })();
       syncing.set(id, { linkId, pending });
@@ -403,11 +435,21 @@ export function createBotTasks(deps: BotTasksDeps) {
           });
           if (!result.merged) throw new BotTaskError(502, `GitHub did not merge ${refLabel(ref)}: ${clean(result.message ?? "no reason given", 200)}.`);
           merged = true;
+          outboundState.set(id, (outboundState.get(id) ?? 0) + 1);
           const key = `${refLabel(ref).toLowerCase()}:state:merged`;
-          if (!found(id).activity.some((entry) => entry.key === key)) {
-            commit(id, (current) => ({
-              ...current, githubState: { syncedAt: 0, ...current.githubState, state: "merged" },
-            }), [activity(input.by, { type: "github_state", state: "merged", url: storedGithubUrl(head.url) }, now(), key)]);
+          try {
+            if (!found(id).activity.some((entry) => entry.key === key)) {
+              commit(id, (current) => ({
+                ...current, githubState: { syncedAt: 0, ...current.githubState, state: "merged" },
+              }), [activity(input.by, { type: "github_state", state: "merged", url: storedGithubUrl(head.url) }, now(), key)]);
+            }
+          } catch (error) {
+            log(`bot-tasks: saving the merge of ${refLabel(ref)} failed: ${error instanceof Error ? error.message : String(error)}`);
+            throw new BotTaskError(502, "GitHub merged the pull request, but saving that here failed, so the comment was not sent. Post the comment alone once saving works again.", "merge_completed");
+          }
+          const latest = deps.settings();
+          if (!latest.allowOutboundComments || !repoAllowed(latest, ref.repo)) {
+            throw new BotTaskError(409, "GitHub merged the pull request. Posting to GitHub was turned off or the repository left the allowlist meanwhile, so the comment was not sent.", "merge_completed");
           }
         }
         const posted = await github.postComment(ref, text, id).catch((error: unknown) => {
