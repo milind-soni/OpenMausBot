@@ -11473,6 +11473,8 @@
   "settings.threadDisplay.short": "在侧边栏显示线程列表。隐藏后历史记录仍会保留。",
   "settings.pinnedCircles.short": "在侧边栏顶部以大头像显示固定的机器人。",
   "settings.toolCalls.short": "在聊天中显示机器人运行的每个工具。错误总会显示。",
+  "webPanels.settings.renamePage": "重命名面板",
+  "webPanels.settings.renameName": "新名称",
   "webPanels.settings.short": "把几个网页（例如本地仪表板）放在侧边栏中，一键即可打开。",
   "webPanels.settings.addPage": "添加页面",
   "webPanels.settings.empty": "还没有固定的页面。",

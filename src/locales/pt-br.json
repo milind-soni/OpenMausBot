@@ -6959,6 +6959,8 @@
   "webPanels.settings.url": "Endereço da página",
   "webPanels.settings.add": "Fixar página",
   "webPanels.settings.remove": "Remover",
+  "webPanels.settings.renamePage": "Renomear painel",
+  "webPanels.settings.renameName": "Novo nome",
   "webPanels.settings.nameInvalid": "Dê ao painel um nome com até {max} caracteres.",
   "webPanels.settings.urlInvalid": "Use um endereço http:// ou https:// completo, sem nome de usuário nem senha.",
   "webPanels.settings.urlSelf": "Esse é o endereço deste app. Fixe outra página.",

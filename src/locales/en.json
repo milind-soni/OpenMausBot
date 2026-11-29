@@ -7348,6 +7348,8 @@
   "webPanels.settings.url": "Page address",
   "webPanels.settings.add": "Pin page",
   "webPanels.settings.remove": "Remove",
+  "webPanels.settings.renamePage": "Rename panel",
+  "webPanels.settings.renameName": "New name",
   "webPanels.settings.nameInvalid": "Give the panel a name of up to {max} characters.",
   "webPanels.settings.urlInvalid": "Use a full http:// or https:// address without a user name or password.",
   "webPanels.settings.urlSelf": "That's this app's own address. Pin a different page.",
