@@ -212,6 +212,46 @@ describe("taking control of a Local VM", () => {
     expect(fixture.controls.map((control) => control.action)).toEqual(["take"]);
   });
 
+  it.each(["before opening", "while watching"] as const)("Advanced can watch a Local VM full screen when sign-in is requested %s", async (timing) => {
+    fixture.advanced = true;
+    await open(makeBot({ computer: "vm" }));
+    const watch = () => document.querySelector<HTMLElement>("[data-watch-full-screen]");
+    const trigger = button("Full screen")!;
+    trigger.focus();
+    if (timing === "while watching") {
+      await press("Full screen");
+      expect(watch()).not.toBeNull();
+    }
+
+    state = {
+      ...state,
+      computerControl: {
+        ...state.computerControl,
+        scout: {
+          held: false,
+          helpReason: "Sign in to the fixture",
+          help: { botId: "scout", threadId: "thread", messageId: "sign-in", site: "fixture.invalid", place: "vm" },
+        },
+      },
+    };
+    draw();
+    await settle();
+    expect(document.querySelector('[data-testid="sign-in-banner"]')?.textContent).toContain("fixture.invalid");
+    expect(fixture.controls).toEqual([]);
+    if (timing === "before opening") await press("Full screen");
+    expect(watch()).not.toBeNull();
+    expect(fixture.controls).toEqual([]);
+
+    pressEscape();
+    await settle();
+    expect(watch()).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(fixture.controls).toEqual([]);
+    const takeButtons = [...document.querySelectorAll("button")].filter((candidate) => candidate.textContent?.trim() === "Take control");
+    expect(takeButtons).toHaveLength(1);
+    expect(takeButtons[0]!.closest('[data-testid="sign-in-banner"]')).not.toBeNull();
+  });
+
   it("turns the panel's own picture into the live desktop at once; no window or tab opens", async () => {
     await open(makeBot({ computer: "vm" }));
     await press("Take control");
