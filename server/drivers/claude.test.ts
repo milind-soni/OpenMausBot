@@ -1857,6 +1857,17 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(autoCompactWindow({ OMB_CLAUDE_AUTOCOMPACT: "off" }, "claude-opus-5-5[1m]")).toBe(null);
   });
 
+  it("uses the Settings compaction window when the engine sets none, capped at the model's context window", () => {
+    expect(autoCompactWindow({}, "claude-opus-5-5[1m]", null)).toBe("1000000");
+    expect(autoCompactWindow({}, "claude-sonnet-4-6", undefined)).toBe("200000");
+    expect(autoCompactWindow({}, "claude-opus-5-5[1m]", 300_000)).toBe("300000");
+    expect(autoCompactWindow({}, null, 300_000)).toBe("300000");
+    expect(autoCompactWindow({}, "claude-sonnet-4-6", 300_000)).toBe("200000");
+    expect(autoCompactWindow({}, "claude-sonnet-4-6", 150_000)).toBe("150000");
+    expect(autoCompactWindow({ OMB_CLAUDE_AUTOCOMPACT: "400000" }, "claude-opus-5-5[1m]", 300_000)).toBe("400000");
+    expect(autoCompactWindow({ OMB_CLAUDE_AUTOCOMPACT: "off" }, "claude-opus-5-5[1m]", 300_000)).toBe(null);
+  });
+
   it("passes no compaction window when it is turned off", async () => {
     const dump = join(scratch, "compact-off.json");
     await create(undefined, { FAKE_CLAUDE_DUMP: dump, OMB_CLAUDE_AUTOCOMPACT: "off" });

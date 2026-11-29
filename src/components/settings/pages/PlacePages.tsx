@@ -23,6 +23,7 @@ import { ImageGenerationSettings } from "../../ImageGenerationSettings";
 import { LicenceCard } from "../../LicenceCard";
 import { LocalComputerSection } from "../../LocalComputerSection";
 import { McpCallTimeoutSettings } from "../../McpCallTimeoutSettings";
+import { ClaudeAutoCompactSettings } from "../../ClaudeAutoCompactSettings";
 import { DefaultBotSettings } from "../../NewBotDialog";
 import { PlaceLookRows } from "../../PlaceLookCard";
 import { ProfileFields } from "../../ProfileSettings";
@@ -175,6 +176,7 @@ export function BotsPage() {
         <div data-settings-block="group-turns" className="contents"><RoomTurnTimeoutSettings /></div>
         <div data-settings-block="tool-time" className="contents"><McpCallTimeoutSettings /></div>
         <ThreadConcurrencySettings />
+        <ClaudeAutoCompactSettings />
         <div data-settings-block="keep-warm" className="contents"><CacheKeepWarmSettings /></div>
       </SettingsRows>
     </SettingsGroup></AdvancedSection>}

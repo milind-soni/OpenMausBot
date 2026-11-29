@@ -152,6 +152,8 @@ export interface SendTurnInput {
   model?: string;
   effort?: EffortLevel;
   variant?: string;
+  /** Settings → Limits: where a Claude engine summarizes the conversation, in tokens; unset keeps the engine's default. */
+  autoCompactTokens?: number;
   resumeCursor?: unknown;
   /** Start without the previous native context or retained process; wins over resumeCursor. */
   sessionReset?: boolean;

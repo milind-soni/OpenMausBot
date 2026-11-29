@@ -59,6 +59,8 @@ export interface ConfigStatus {
   /** Per-call ceiling (minutes) for a bot's MCP tools. Absent from servers
    * older than the setting; read it with mcpCallTimeoutMinutes(). */
   mcp?: { callTimeoutMinutes: number };
+  /** Settings → Limits: where a Claude engine summarizes, in tokens; null = the engine's default. Absent from older servers. */
+  context?: { claudeAutoCompactTokens: number | null };
   /** Workspace defaults for new bots; absent effort = no level is sent. */
   newBots?: { effort?: EffortLevel };
   /** This Cloud is on the Starter plan, as the Admin last said; absent or false otherwise. */

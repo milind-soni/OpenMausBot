@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { credentialIsConfigured, CREDENTIAL_TARGETS, PROVIDER_CREDENTIAL_TARGETS, type CredentialConfig, type CredentialTargetId } from "../../shared/credential-request.ts";
 import { WINDOW_PREFS, type WindowPrefId } from "../../shared/app-settings.ts";
+import { MAX_CLAUDE_AUTOCOMPACT_TOKENS, MIN_CLAUDE_AUTOCOMPACT_TOKENS } from "../../shared/claude-autocompact.ts";
 import { defaultBotThreads, MAX_CONCURRENT_BOT_THREADS } from "../bot-thread-limits.ts";
 import { isClaudeBedrock } from "../claude-bedrock.ts";
 import { isClaudeEndpoint } from "../claude-endpoints.ts";
@@ -235,6 +236,12 @@ export function createSettingsRegistry(deps: RegistryDeps): SettingEntry[] {
       id: "mcp.callTimeoutMinutes", label: "MCP call timeout", help: "Minutes one MCP tool call may run.", where: "limits",
       synonyms: ["mcp", "tool timeout", "call timeout"], value: z.number().int().min(MIN_MCP_CALL_TIMEOUT_MINUTES).max(MAX_MCP_CALL_TIMEOUT_MINUTES), allowed: `${MIN_MCP_CALL_TIMEOUT_MINUTES} to ${MAX_MCP_CALL_TIMEOUT_MINUTES} minutes`,
       current: () => mcpCallTimeoutMinutes(cfg()), write: config((callTimeoutMinutes: number) => ({ mcp: { callTimeoutMinutes } })),
+    }),
+    writable({
+      id: "context.claudeAutoCompactTokens", label: "Claude summarizes at", help: "Tokens a Claude engine's conversation may reach before it is summarized, capped at the model's context window; null keeps each model's default.", where: "limits",
+      synonyms: ["compact", "auto-compact", "autocompact", "summarize", "context window", "tokens"], value: z.number().int().min(MIN_CLAUDE_AUTOCOMPACT_TOKENS).max(MAX_CLAUDE_AUTOCOMPACT_TOKENS).nullable(), allowed: `${MIN_CLAUDE_AUTOCOMPACT_TOKENS} to ${MAX_CLAUDE_AUTOCOMPACT_TOKENS} tokens, or null for the default`,
+      current: () => cfg().context?.claudeAutoCompactTokens ?? null, read: () => display(cfg().context?.claudeAutoCompactTokens ?? "default"),
+      write: config((claudeAutoCompactTokens: number | null) => ({ context: { claudeAutoCompactTokens } })),
     }),
     writable({
       id: "bots.defaultModel", label: "Default model for new bots", help: "The engine and model a newly created bot starts on; existing bots keep theirs. Ids come from list_models.", where: "new-bots",

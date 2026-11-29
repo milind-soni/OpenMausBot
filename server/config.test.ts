@@ -205,6 +205,15 @@ describe("configuration boundaries", () => {
     }
   });
 
+  it("takes a Claude compaction window from 100K to 1M tokens, and null to clear it", () => {
+    expect(parseStoredConfig({ context: { claudeAutoCompactTokens: 300_000 } }).context?.claudeAutoCompactTokens).toBe(300_000);
+    expect(parseConfigPatch({ context: { claudeAutoCompactTokens: 300_000 } })).toEqual({ context: { claudeAutoCompactTokens: 300_000 } });
+    expect(parseConfigPatch({ context: { claudeAutoCompactTokens: null } })).toEqual({ context: { claudeAutoCompactTokens: null } });
+    for (const value of [99_999, 1_000_001, 150_000.5, "300000"]) {
+      expect(() => parseConfigPatch({ context: { claudeAutoCompactTokens: value } })).toThrow("context.claudeAutoCompactTokens");
+    }
+  });
+
   it("keeps avatar providers and credentials separate, normalizing a router endpoint", () => {
     const parsed = parseConfigPatch({ imageGen: {
       provider: "custom", key: "openai-kept", customApiKey: "router-only",
