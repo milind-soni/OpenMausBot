@@ -6346,7 +6346,8 @@ bus.subscribe((event: RuntimeEvent) => {
       pushStoppedTurn(turnId);
       return;
     }
-    pushMessage({ role: "bot", kind: "text", text: spoken.text, turnId, ...(event.type === "item.completed" && event.itemId ? { itemId: event.itemId } : {}) });
+    const message = pushMessage({ role: "bot", kind: "text", text: spoken.text, turnId, ...(event.type === "item.completed" && event.itemId ? { itemId: event.itemId } : {}) });
+    if (!replayed && message.text) automaticTitles.assistantReply(event.threadId, turnId, message.text);
     lastReply.set(event.threadId, spoken.text);
   };
   const landParkedFiles = () => {
@@ -6645,8 +6646,8 @@ bus.subscribe((event: RuntimeEvent) => {
           .map((message) => message.text ?? "").join("\n"));
       }
       if (bot) void replyVoiceNotes.turnSettled({ bot, threadId: event.threadId, turnId: completedTurnId, stoppedByPerson: personStops.stopped(event.threadId, completedTurnId), internal, ...(event.ok ? {} : { ending: { stop: turnStops.read(event.threadId, completedTurnId), cause: turnStops.failureCause(event), interrupted: event.stopReason === "interrupted" } }) });
-      const reply = lastReply.get(event.threadId) ?? "", titleReply = event.ok && !stopped && !replayed ? reply.trim() : "";
-      if (!replayed && (bot || titleReply)) automaticTitles.turnEnded(event.threadId, completedTurnId, titleReply);
+      const reply = lastReply.get(event.threadId) ?? "";
+      if (!replayed) automaticTitles.turnEnded(event.threadId, completedTurnId, event.ok && !stopped, Boolean(group));
       if (personStops.stopped(event.threadId, completedTurnId)) pushStoppedTurn(completedTurnId);
       personStops.turnEnded(event.threadId, completedTurnId);
       lastReply.delete(event.threadId);

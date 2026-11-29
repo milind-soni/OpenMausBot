@@ -18,6 +18,7 @@ export function createAutomaticThreadTitles(generate = generateThreadTitle) {
     attempt: AutomaticTitle;
     timer: ReturnType<typeof setTimeout> | undefined;
     turnId?: string;
+    firstReply?: string;
     generating?: true;
   }>();
 
@@ -27,9 +28,14 @@ export function createAutomaticThreadTitles(generate = generateThreadTitle) {
     pending.delete(threadId);
   }
 
-  async function finish(threadId: string, turnId?: string, reply?: string) {
+  async function finish(threadId: string, turnId?: string, successful = false, room = false) {
     const current = pending.get(threadId);
     if (!current || current.generating || (turnId !== undefined && current.turnId !== undefined && current.turnId !== turnId)) return;
+    const reply = successful ? current.firstReply : undefined;
+    if (room && !reply) {
+      current.firstReply = undefined;
+      return;
+    }
     clearTimeout(current.timer);
     current.generating = true;
     try {
@@ -62,9 +68,17 @@ export function createAutomaticThreadTitles(generate = generateThreadTitle) {
     generating: (threadId: string) => pending.get(threadId)?.generating === true,
     turnStarted(threadId: string, turnId?: string, room = false) {
       const current = pending.get(threadId);
-      if (current && turnId && (room || current.turnId === undefined)) current.turnId = turnId;
+      if (current && turnId && turnId !== current.turnId && (room || current.turnId === undefined)) {
+        current.turnId = turnId;
+        current.firstReply = undefined;
+      }
     },
-    turnEnded: (threadId: string, turnId?: string, reply?: string) => void finish(threadId, turnId, reply?.trim() || undefined),
+    assistantReply(threadId: string, turnId: string | undefined, text: string) {
+      const current = pending.get(threadId);
+      if (!current || current.generating || current.firstReply || (turnId && current.turnId && turnId !== current.turnId)) return;
+      current.firstReply = text.trim() || undefined;
+    },
+    turnEnded: (threadId: string, turnId?: string, successful = false, room = false) => void finish(threadId, turnId, successful, room),
     drop,
   };
 }

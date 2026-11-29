@@ -28,21 +28,26 @@ describe("a thread a teammate opened", () => {
     const p = place();
     p.title("dana", "work-1", "Implement the CSV export", "@Clive · ");
     p.titles.turnStarted("work-1", "current");
-    p.titles.turnEnded("work-1", "previous", "An earlier reply");
+    p.titles.assistantReply("work-1", "previous", "An earlier reply");
+    p.titles.turnEnded("work-1", "previous", true);
     expect(p.generate).not.toHaveBeenCalled();
-    p.titles.turnEnded("work-1", "current", "Added accounting CSV support.");
+    p.titles.assistantReply("work-1", "current", "Added accounting CSV support.");
+    expect(p.generate).not.toHaveBeenCalled();
+    p.titles.turnEnded("work-1", "current", true);
     await vi.waitFor(() => expect(p.task.title).toBe("@Clive · CSV export build"));
     expect(p.generate).toHaveBeenCalledExactlyOnceWith({}, "User: Implement the CSV export\nBot: Added accounting CSV support.", "first-reply");
   });
 
-  it("accepts a room summary reply from the next speaker after an empty turn", async () => {
+  it("uses the next room speaker's reply after a failed turn", async () => {
     const p = place();
     p.title("dana", "work-1", "Implement it", "@Clive · ");
     p.titles.turnStarted("work-1", "first", true);
-    p.titles.turnStarted("work-1", "reask", true);
-    p.titles.turnEnded("work-1", "first", "Old progress message");
+    p.titles.assistantReply("work-1", "first", "Old progress message");
+    p.titles.turnEnded("work-1", "first", false, true);
     expect(p.generate).not.toHaveBeenCalled();
-    p.titles.turnEnded("work-1", "reask", "Implemented.");
+    p.titles.turnStarted("work-1", "reask", true);
+    p.titles.assistantReply("work-1", "reask", "Implemented.");
+    p.titles.turnEnded("work-1", "reask", true, true);
     await vi.waitFor(() => expect(p.task.title).toBe("@Clive · CSV export build"));
     expect(p.generate).toHaveBeenCalledExactlyOnceWith({}, "User: Implement it\nBot: Implemented.", "first-reply");
   });
@@ -54,7 +59,8 @@ describe("a thread a teammate opened", () => {
       return "New name";
     });
     p.title("dana", "work-1", "Implement it", "@Clive · ");
-    p.titles.turnEnded("work-1", "current", "Implemented.");
+    p.titles.assistantReply("work-1", "current", "Implemented.");
+    p.titles.turnEnded("work-1", "current", true);
     await Promise.resolve();
     expect(p.generate).toHaveBeenCalledOnce();
     expect(p.task.title).toBe("@Clive · work");
@@ -66,11 +72,13 @@ describe("a thread a teammate opened", () => {
       const p = place();
       p.titles.start("thread", { request: "Export", currentTitle: "Reports", model: () => ({ ok: true, instance: {} }), stillCurrent: () => true, apply: vi.fn() });
       p.titles.turnStarted("thread", "turn");
+      p.titles.assistantReply("thread", "turn", "  ");
+      p.titles.assistantReply("thread", "turn", "First reply");
+      p.titles.assistantReply("thread", "turn", "Last reply");
       await vi.advanceTimersByTimeAsync(TITLE_REPLY_WAIT_MS);
       expect(p.generate).not.toHaveBeenCalled();
-      expect(p.generate).not.toHaveBeenCalled();
-      p.titles.turnEnded("thread", "turn", "Last reply");
-      expect(p.generate).toHaveBeenCalledExactlyOnceWith({}, expect.stringContaining("Last reply"), "follow-up");
+      p.titles.turnEnded("thread", "turn", true);
+      expect(p.generate).toHaveBeenCalledExactlyOnceWith({}, "Current title: Reports\nUser: Export\nBot: First reply", "follow-up");
     } finally {
       vi.useRealTimers();
     }
@@ -85,7 +93,8 @@ describe("a thread a teammate opened", () => {
       expect(p.generate).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
       expect(p.generate).toHaveBeenCalledExactlyOnceWith({}, "User: Implement it", "first-message");
-      p.titles.turnEnded("work-1", "current", "Implemented.");
+      p.titles.assistantReply("work-1", "current", "Implemented.");
+    p.titles.turnEnded("work-1", "current", true);
       expect(p.generate).toHaveBeenCalledOnce();
       expect(p.task.title).toBe("@Clive · CSV export build");
     } finally {

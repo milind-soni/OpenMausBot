@@ -646,7 +646,7 @@ export type Action =
   | ForkPanelAction | MakeNewChatAction
   | { type: "switchGroupTask"; groupId: string; threadId: string }
   | { type: "renameGroupTask"; groupId: string; threadId: string; title: string }
-  | { type: "pinGroupTask"; groupId: string; threadId: string; pinned: boolean; title: string }
+  | { type: "pinGroupTask"; groupId: string; threadId: string; pinned: boolean }
   | { type: "archiveGroupTask"; groupId: string; threadId: string; archivedAt: number | null }
   | { type: "setConversationTurnLimit"; groupId: string; threadId: string; minutes: number | null; dm: boolean }
   | { type: "deleteGroupTask"; groupId: string; threadId: string }
@@ -2778,7 +2778,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         case "archiveGroupTask":
         case "setConversationTurnLimit": {
           const body = action.type === "renameGroupTask" ? { title: action.title }
-            : action.type === "pinGroupTask" ? { pinned: action.pinned, title: action.title }
+            : action.type === "pinGroupTask" ? { pinned: action.pinned }
             : action.type === "archiveGroupTask" ? { archivedAt: action.archivedAt } : { turnTimeoutMinutes: action.minutes };
           const path = action.type === "setConversationTurnLimit" && action.dm ? `/api/groups/${action.groupId}` : `/api/groups/${action.groupId}/tasks/${action.threadId}`;
           api(path, { method: "PATCH", body: JSON.stringify(body) }).catch(showSavedState({ groupId: action.groupId }));

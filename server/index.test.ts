@@ -2433,16 +2433,21 @@ describe("harness HTTP API", () => {
       await expect.poll(title, { timeout: 5_000 }).toBe("Login | timeout fix");
       await expect.poll(async () => (await api("GET", "/api/bots?messages=0")).body.groups.find((candidate: { id: string }) => candidate.id === room.id)?.working, { timeout: 10_000 }).toBe(false);
       rmSync(fakeClaudeRelease, { force: true });
-      const pinned = await api("PATCH", `/api/groups/${room.id}/tasks/${room.threadId}`, { pinned: true, title: "Fix the login timeout" });
-      expect(pinned.body.task).toMatchObject({ pinned: true, title: "Login | timeout fix" });
-      expect((await api("PATCH", `/api/groups/${room.id}/tasks/${room.threadId}`, { title: "My room title" })).status).toBe(200);
+      const pinned = await api("PATCH", `/api/groups/${room.id}/tasks/${room.threadId}`, { pinned: true, title: "Login | timeout fix" });
+      expect(pinned.body.task).toMatchObject({ pinned: true, title: "Login | timeout fix", titleMode: "automatic" });
+      const unpinned = await api("PATCH", `/api/groups/${room.id}/tasks/${room.threadId}`, { pinned: false });
+      expect(unpinned.body.task).toMatchObject({ title: "Login | timeout fix", titleMode: "automatic" });
+      expect(unpinned.body.task.pinned).toBeUndefined();
+      const renamed = await api("PATCH", `/api/groups/${room.id}/tasks/${room.threadId}`, { title: "Login | timeout fix" });
+      expect(renamed.status).toBe(200);
+      expect(renamed.body.task).toMatchObject({ title: "Login | timeout fix", titleMode: "manual" });
       writeFileSync(oneShotTextFile, "Unwanted title\n");
       rmSync(oneShotTextDump, { force: true });
       expect((await api("POST", `/api/groups/${room.id}/messages`, { text: "Now check the tax export" })).status).toBe(202);
       writeFileSync(fakeClaudeRelease, "release");
       await expect.poll(async () => (await api("GET", "/api/bots?messages=0")).body.groups.find((candidate: { id: string }) => candidate.id === room.id)?.working, { timeout: 10_000 }).toBe(false);
       expect(existsSync(oneShotTextDump)).toBe(false);
-      expect(await title()).toBe("My room title");
+      expect(await title()).toBe("Login | timeout fix");
     } finally {
       rmSync(fakeClaudeRelease, { force: true });
       await api("PATCH", "/api/config", { threadTitles: { followUp: false } }).catch(() => undefined);
@@ -2602,6 +2607,22 @@ describe("harness HTTP API", () => {
       expect((await api("DELETE", `/api/groups/${room.id}/tasks/${originalThread}`)).status).toBe(400);
       expect((await api("POST", `/api/groups/${room.id}/tasks/missing-thread`)).status).toBe(404);
       expect((await api("POST", `/api/groups/${room.id}/tasks`, { title: 42 })).status).toBe(400);
+    } finally {
+      await api("DELETE", `/api/groups/${room.id}`);
+      await api("DELETE", `/api/bots/${bot.id}`);
+    }
+  });
+
+  it.each([true, false])("sets a room thread's pinned state to %s and renames it in the same PATCH", async (pinned) => {
+    const bot = (await api("POST", "/api/bots")).body.bot;
+    const room = (await api("POST", "/api/groups", { name: "Room", memberIds: [bot.id] })).body.group;
+    const path = `/api/groups/${room.id}/tasks/${room.threadId}`;
+    try {
+      expect((await api("PATCH", path, { pinned: !pinned })).status).toBe(200);
+      const updated = await api("PATCH", path, { pinned, title: "Release plan" });
+      expect(updated.status).toBe(200);
+      expect(updated.body.task).toMatchObject({ title: "Release plan", titleMode: "manual" });
+      expect(updated.body.task.pinned).toBe(pinned ? true : undefined);
     } finally {
       await api("DELETE", `/api/groups/${room.id}`);
       await api("DELETE", `/api/bots/${bot.id}`);
