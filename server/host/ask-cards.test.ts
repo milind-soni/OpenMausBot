@@ -244,9 +244,12 @@ describe("a handoff tool question for the person", () => {
     w.node({ id: "mid", threadId: "middle", status: "waiting", origin });
     w.node({ id: "last", parentId: "mid", status: "running", origin });
     w.node({ id: "private", parentId: "mid", threadId: "private-work", status: "running", origin });
-    expect(w.cards.handoffQuestion("work", "ledger", "ask_user")).toEqual({ from: "work", copyTo: "inbox" });
-    expect(w.cards.handoffQuestion("private-work", "ledger", "AskUserQuestion")).toEqual({ from: "private-work" });
-    expect(w.cards.handoffQuestion("middle", "ledger", "ask_user")).toBeUndefined();
+    const providerQuestion = { requestType: "question", tool: "Which invoice?" } as const;
+    expect(w.cards.handoffQuestion("work", "ledger", providerQuestion)).toEqual({ from: "work", copyTo: "inbox" });
+    expect(w.cards.handoffQuestion("private-work", "ledger", { requestType: "question", origin: "tool" })).toEqual({ from: "private-work" });
+    expect(w.cards.handoffQuestion("middle", "ledger", providerQuestion)).toBeUndefined();
+    expect(w.cards.handoffQuestion("work", "ledger", { ...providerQuestion, origin: "output" })).toBeUndefined();
+    expect(w.cards.handoffQuestion("work", "ledger", { requestType: "permission" })).toBeUndefined();
   });
 
   it.each([["cancelled", "stopped", { answered: "unavailable", stopped: true }], ["failed", "expired", { expired: true }]] as const)("keeps the question after provider timeout and closes when its work is %s (%s)", (status, outcome, settled) => {

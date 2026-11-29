@@ -130,8 +130,8 @@ export function createAskCards(deps: AskCardsDeps) {
   const now = deps.now ?? Date.now;
   const waitingOnPersonChips = new Map<string, { threadId: string; messageId: string; name: string; kind: string }>();
 
-  function handoffQuestion(threadId: string, botId: string, tool: string | undefined): OptionCardData["handoffQuestion"] {
-    if (tool !== "ask_user" && tool !== "AskUserQuestion") return undefined;
+  function handoffQuestion(threadId: string, botId: string, request: Pick<Extract<RuntimeEvent, { type: "request.opened" }>, "requestType" | "origin">): OptionCardData["handoffQuestion"] {
+    if (request.requestType !== "question" || request.origin === "output") return undefined;
     const work = deps.runningIn(threadId).find((node) => node.parentId && node.botId === botId);
     if (!work) return undefined;
     const root = deps.node(work.rootId);
