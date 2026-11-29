@@ -8,6 +8,7 @@ import { api, currentTaskBot, openBotThread, visibleMessages, type Bot, type Mes
 import { lastLine } from "../sidebar-preview";
 import { isArchived, mainThreadFirst, orderedThreadList, SidebarThreadRow, stampClock, threadRecency, threadRowActions, useRelativeNow } from "../SidebarThreadRow";
 import { FolderIcon } from "../BotProjects";
+import { Select } from "../Select";
 import { filterTasks, groupThreadTasks } from "../TaskPicker";
 import { useConversationSide } from "../TeamSideSwitch";
 import { tasksOfSide } from "@/state/team-side";
@@ -186,15 +187,16 @@ export function BotConversations({ bot }: { bot: Bot }) {
         )}
       </div>
       {projects.length > 0 && (
-        <select
+        <Select
           aria-label={t("botPanel.conversations.folderFilter")}
           value={selectedFolder?.id ?? ""}
           onChange={(event) => setFolder(event.target.value ? { botId: bot.id, id: event.target.value } : null)}
-          className="mb-1.5 w-full rounded-[8px] border border-hairline/60 bg-inset px-3 py-1.5 text-[13px] text-ink outline-none focus:border-focus"
+          size="sm"
+          className="mb-1.5 w-full"
         >
           <option value="">{t("botPanel.conversations.allFolders")}</option>
           {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-        </select>
+        </Select>
       )}
       {listed && searching && (
         <input
