@@ -176,10 +176,10 @@ export function AppearancePage() {
         {!ctx.client && <ToolCallsRow />}
         {ctx.advanced && <ChatWidthRow />}
         {ctx.advanced && <FontRow />}
-        {ctx.advanced && <ChatTextSizeRow />}
+        <ChatTextSizeRow />
       </SettingsRows>
     </SettingsGroup>
-    {/* Simple keeps the Look card and Tool calls; the window's layout is Advanced. */}
+    {/* The window's layout controls are Advanced. */}
     <AdvancedSection anchor="appearance"><SettingsGroup label={t("settings.appearance.layout")} block="appearance">
       <SettingsRows>
         <ChromeRailRow />

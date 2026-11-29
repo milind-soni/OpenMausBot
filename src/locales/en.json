@@ -2048,7 +2048,6 @@
   "settings.chatWidth.wide": "Wide",
   "settings.chatWidth.full": "Full width",
   "settings.chatTextSize.title": "Chat text size",
-  "settings.chatTextSize.subtitle": "Make message text larger or smaller on this machine.",
   "settings.chatTextSize.aria": "Chat text size",
   "settings.chatTextSize.small": "Small",
   "settings.chatTextSize.medium": "Medium",

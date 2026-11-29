@@ -1,41 +1,24 @@
-import { CHAT_TEXT_SIZE_IDS } from "../../shared/app-settings";
-import { windowPrefChanged } from "./window-pref-changes";
-
-export { CHAT_TEXT_SIZE_IDS };
+export const CHAT_TEXT_SIZE_IDS = ["small", "medium", "large"] as const;
 export type ChatTextSizeId = (typeof CHAT_TEXT_SIZE_IDS)[number];
 
-export const DEFAULT_CHAT_TEXT_SIZE: ChatTextSizeId = "medium";
-
-export const CHAT_TEXT_SIZE_KEY = "omb-chat-text-size";
-
-function isChatTextSizeId(value: unknown): value is ChatTextSizeId {
-  return (CHAT_TEXT_SIZE_IDS as readonly unknown[]).includes(value);
-}
-
-function getStore(): Storage | undefined {
-  try {
-    return typeof localStorage === "undefined" ? undefined : localStorage;
-  } catch {
-    return undefined;
-  }
-}
+const DEFAULT_CHAT_TEXT_SIZE: ChatTextSizeId = "medium";
+const CHAT_TEXT_SIZE_KEY = "omb-chat-text-size";
 
 export function readChatTextSize(): ChatTextSizeId {
   try {
-    const stored = getStore()?.getItem(CHAT_TEXT_SIZE_KEY);
-    return isChatTextSizeId(stored) ? stored : DEFAULT_CHAT_TEXT_SIZE;
+    const stored = localStorage.getItem(CHAT_TEXT_SIZE_KEY);
+    return CHAT_TEXT_SIZE_IDS.find((size) => size === stored) ?? DEFAULT_CHAT_TEXT_SIZE;
   } catch {
     return DEFAULT_CHAT_TEXT_SIZE;
   }
 }
 
-export function applyChatTextSize(id: ChatTextSizeId): void {
-  if (id === DEFAULT_CHAT_TEXT_SIZE) delete document.documentElement.dataset.chatTextSize;
-  else document.documentElement.dataset.chatTextSize = id;
+export function applyChatTextSize(size: ChatTextSizeId): void {
+  if (size === DEFAULT_CHAT_TEXT_SIZE) delete document.documentElement.dataset.chatTextSize;
+  else document.documentElement.dataset.chatTextSize = size;
   try {
-    getStore()?.setItem(CHAT_TEXT_SIZE_KEY, id);
+    localStorage.setItem(CHAT_TEXT_SIZE_KEY, size);
   } catch {
-    // Storage can be full or blocked in private mode; the size still applies this session.
+    // The choice still applies for this session when storage is blocked.
   }
-  windowPrefChanged();
 }

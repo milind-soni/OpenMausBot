@@ -1281,9 +1281,12 @@
 
 .chat-text,
 .chat-md {
-  line-height: var(--chat-text-line-height, 22px);
-  font-size: var(--chat-text-font-size, 15px);
+  line-height: 22px;
   font-family: "omb-chat", var(--font-sans);
+}
+:root[data-chat-text-size] .chat-column :is(.chat-text, .chat-md) {
+  font-size: var(--chat-text-font-size);
+  line-height: var(--chat-text-line-height);
 }
 .chat-md :is(strong, b) {
   font-weight: 600;
