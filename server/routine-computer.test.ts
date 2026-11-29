@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { chatComputer, runCloudComputerOwner, runComputerPin } from "./routine-computer.ts";
+import { chatComputer, runCloudComputerOwner, runComputerPin, TEAM_COMPUTER_REFUSAL } from "./routine-computer.ts";
 import { loadRoutine, loadRun } from "./routine-load.ts";
 import { RoutineRequestService, type RoutineRequestMessage, type RoutineRequestOptionCard, type RoutineRequestStore } from "./routine-requests.ts";
 import { routineRunDefinition } from "./routine-run-definition.ts";
@@ -19,7 +19,7 @@ const daily = { type: "daily" as const, time: "09:00", weekdays: [1] };
 const base: RoutineInput = { name: "Inbox sweep", prompt: "Sweep the inbox", botId: "bot-a", schedule: daily };
 type Pin = { surface?: "local" | "vm" | "cloud" | "browser"; surfaceSource?: "user" | "auto" };
 
-function manager() {
+function manager(teamBots: string[] = []) {
   const dir = mkdtempSync(join(tmpdir(), "omb-routine-computer-"));
   dirs.push(dir);
   const options: RoutineManagerOptions = {
@@ -28,6 +28,7 @@ function manager() {
     botState: () => "ready",
     createTask: () => ({ threadId: "thread-1" }),
     startTurn: async () => {},
+    teamComputer: (botId) => teamBots.includes(botId),
   };
   return { options, routines: new RoutineManager(options) };
 }
@@ -49,15 +50,15 @@ class MemoryStore implements RoutineRequestStore {
   }
 }
 
-function chatCards(pins: Record<string, Pin>) {
-  const { routines } = manager();
+function chatCards(pins: Record<string, Pin>, teamBots: string[] = []) {
+  const { routines } = manager(teamBots);
   const requests = new RoutineRequestService({
     store: new MemoryStore(),
     routines,
     now: () => START,
     timeZone: () => "UTC",
     autoApply: () => "full-access",
-    chatComputer: (botId, threadId) => chatComputer(pins[`${botId}/${threadId}`]),
+    chatComputer: (botId, threadId) => chatComputer(pins[`${botId}/${threadId}`], teamBots.includes(botId)),
   });
   const create = (threadId: string, forBot?: { botId: string; name: string }) => requests.submit({
     botId: "bot-a",
@@ -82,6 +83,13 @@ describe("a routine made in a chat keeps that chat's computer", () => {
     await create("plain");
     const byThread = Object.fromEntries(routines.listRoutines().map((routine) => [routine.sourceThreadId, routine.computer]));
     expect(byThread).toEqual({ pinned: "vm", auto: undefined, plain: undefined });
+  });
+
+  it("keeps nothing in the chat of a bot on its team's computer, so the card still saves", async () => {
+    const { routines, create } = chatCards({ "bot-a/pinned": { surface: "vm", surfaceSource: "user" } }, ["bot-a"]);
+    await create("pinned");
+    expect(routines.listRoutines()).toHaveLength(1);
+    expect(routines.listRoutines()[0]).not.toHaveProperty("computer");
   });
 
   it("keeps nothing for a routine made for another bot, which works on its own setting", async () => {
@@ -126,6 +134,26 @@ describe("a routine's own computer", () => {
     expect(routines.create({ ...base, runOn: "cloud", computer: "vm" })).not.toHaveProperty("computer");
     const routine = routines.create({ ...base, computer: "vm" });
     expect(routines.update(routine.id, { runOn: "cloud" })).not.toHaveProperty("computer");
+  });
+
+  it("is refused for a bot on its team's computer, which every turn of it uses, but a cloud one and other edits still save", () => {
+    const { routines } = manager(["bot-a"]);
+    expect(() => routines.create({ ...base, computer: "vm" })).toThrow(TEAM_COMPUTER_REFUSAL);
+    expect(() => routines.create({ ...base, computer: "local" })).toThrow(TEAM_COMPUTER_REFUSAL);
+    expect(routines.create({ ...base, computer: "cloud" }).computer).toBe("cloud");
+    const routine = routines.create(base);
+    expect(() => routines.update(routine.id, { computer: "browser" })).toThrow(TEAM_COMPUTER_REFUSAL);
+    expect(routines.update(routine.id, { prompt: "Sweep it twice" })?.prompt).toBe("Sweep it twice");
+    expect(routines.create({ ...base, botId: "bot-b", computer: "vm" }).computer).toBe("vm");
+  });
+
+  it("still lets a routine saved before its bot joined a team computer be edited", () => {
+    const team: string[] = [];
+    const { routines } = manager(team);
+    const routine = routines.create({ ...base, computer: "vm" });
+    team.push("bot-a");
+    expect(routines.update(routine.id, { prompt: "Sweep it twice" })?.computer).toBe("vm");
+    expect(routines.update(routine.id, { computer: null })).not.toHaveProperty("computer");
   });
 
   it("loads a kept computer and drops one that is unknown or on a room goal", () => {
