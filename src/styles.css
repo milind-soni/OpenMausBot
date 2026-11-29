@@ -245,6 +245,14 @@
   --chat-prose-max: 100%;
   --chat-column-max: 100%;
 }
+:root[data-chat-text-size="small"] {
+  --chat-text-font-size: 13px;
+  --chat-text-line-height: 20px;
+}
+:root[data-chat-text-size="large"] {
+  --chat-text-font-size: 17px;
+  --chat-text-line-height: 24px;
+}
 
 :root {
   --code-color-scheme: dark;
@@ -1273,7 +1281,8 @@
 
 .chat-text,
 .chat-md {
-  line-height: 22px;
+  line-height: var(--chat-text-line-height, 22px);
+  font-size: var(--chat-text-font-size, 15px);
   font-family: "omb-chat", var(--font-sans);
 }
 .chat-md :is(strong, b) {
