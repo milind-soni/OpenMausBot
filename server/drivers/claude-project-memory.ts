@@ -70,6 +70,7 @@ export function claudeProjectMemory(cwd: string, home: string): ClaudeProjectMem
     for (const name of names(dir)) {
       const path = join(dir, name);
       const text = memoryText(path);
+      if (text?.includes("@")) return null;
       if (text !== null) files.push({ path, text });
     }
   }

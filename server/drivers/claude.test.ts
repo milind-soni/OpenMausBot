@@ -1692,6 +1692,28 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(text).not.toContain("Keep replies short.");
   });
 
+  it("leaves project memory with imports to Claude Code", async () => {
+    await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.332" });
+    await instance.snapshot();
+    const dump = join(scratch, "project-memory-import.json");
+    process.env.FAKE_CLAUDE_DUMP = dump;
+    const botFolder = join(scratch, "memory-import-bot");
+    mkdirSync(botFolder);
+    writeFileSync(join(botFolder, "AGENTS.md"), "Keep replies short.\n@./rules-extra.md");
+    writeFileSync(join(botFolder, "rules-extra.md"), "Use numbered paragraphs.");
+
+    await instance.adapter.sendTurn({
+      threadId: "t-project-memory-import", text: "hi", cwd: botFolder,
+      system: "You are Testy.", systemStable: "You are Testy.",
+      integrations: { custom: { docs: { type: "http", url: "https://docs.example/mcp", headers: {} } } },
+    });
+    await recorder.until((e) => e.type === "turn.completed");
+
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.systemPromptFile).toBe("You are Testy.");
+    expect(seen.settings.claudeMdExcludes).toEqual(personalMemory());
+  });
+
   it("refreshes a resumed session's recorded prompt on every turn when the CLI supports it", async () => {
     await create(undefined, { FAKE_CLAUDE_DUMP: join(scratch, "coordination-snapshot.json"), FAKE_CLAUDE_VERSION: "2.1.267" });
     // After an Engines snapshot, the cached version is what admits the flag.

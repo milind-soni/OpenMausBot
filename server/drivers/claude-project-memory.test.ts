@@ -96,6 +96,14 @@ describe("claudeProjectMemory", () => {
     expect(claudeProjectMemory(cwd, home())).toBeNull();
   });
 
+  it("leaves all project memory to Claude when an ancestor contains an import", () => {
+    const parent = folder(), cwd = join(parent, "child");
+    mkdirSync(cwd);
+    writeFileSync(join(parent, "CLAUDE.md"), "@./rules.md");
+    writeFileSync(join(cwd, "CLAUDE.md"), "Local instructions.");
+    expect(claudeProjectMemory(cwd, home())).toBeNull();
+  });
+
   it("returns null when the tree holds no memory", () => {
     expect(claudeProjectMemory(folder(), home())).toBeNull();
   });
