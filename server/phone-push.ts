@@ -324,6 +324,7 @@ export class PhonePush {
     };
     this.devices = [...others, next];
     this.persist();
+    for (const [slot, job] of this.outbox) if (job.key === key && next.mutedBots?.includes(job.push.botId)) this.outbox.delete(slot);
     if (previous && previous.token !== next.token) this.dropFromRelay(previous);
     if (this.status() !== "on") return { ...this.answer(key), relay: "off" };
     const answer = await this.relay(PHONE_PUSH_RELAY_PATHS.register, this.registerBody(next));
@@ -459,7 +460,13 @@ export class PhonePush {
     let answer = await this.relay(PHONE_PUSH_RELAY_PATHS.send, body);
     if (answer?.status === 404 && answer.code === PUSH_RELAY_ERRORS.unknownDevice) {
       const registered = await this.relay(PHONE_PUSH_RELAY_PATHS.register, this.registerBody(device));
-      if (registered && registered.status < 300) answer = await this.relay(PHONE_PUSH_RELAY_PATHS.send, body);
+      if (registered && registered.status < 300) {
+        // The phone may have gone, or muted this bot, while it registered again.
+        const current = this.devices.find((candidate) => candidate.key === job.key);
+        if (!current) return "gone";
+        if (current.mutedBots?.includes(job.push.botId)) return "dropped";
+        answer = await this.relay(PHONE_PUSH_RELAY_PATHS.send, body);
+      }
     }
     if (!answer) return "retry";
     if (answer.status < 300) {

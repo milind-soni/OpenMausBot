@@ -291,6 +291,44 @@ describe("offering a notify frame", () => {
     expect(push.pending()).toBe(0);
   });
 
+  it("drops a bot's waiting pushes when the phone mutes it, so unmuting before the retry does not send the old one", async () => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    relay.answers.push("unreachable", "unreachable");
+    push.offer({ notification: notification({ threadId: "th_a" }), seq: 1 }, everyone);
+    push.offer({ notification: notification({ botId: "bot_2", botName: "Atlas", threadId: "th_b" }), seq: 2 }, everyone);
+    await push.flush();
+    expect(push.pending()).toBe(2);
+    await push.register(PHONE, { platform: "apns", token: APNS, mutedBots: ["bot_1"] });
+    expect(push.pending()).toBe(1);
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    for (const wait of PUSH_RETRY_MS) await advance(push, wait);
+    expect(relay.sends().map((call) => (call.body.notification as { botId: string }).botId)).toEqual(["bot_1", "bot_2", "bot_2"]);
+    expect(push.pending()).toBe(0);
+  });
+
+  it("does not resend after an unknown-device recovery when the phone muted the bot while it registered again", async () => {
+    const relay = fakeRelay();
+    let muted = false;
+    const { push } = harness({
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const answer = await relay.fetchImpl(input, init);
+        if (!muted && String(input).endsWith("/register") && relay.sends().length === 1) {
+          muted = true;
+          await push.register(PHONE, { platform: "apns", token: APNS, mutedBots: ["bot_1"] });
+        }
+        return answer;
+      }) as typeof fetch,
+    });
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    relay.answers.push({ status: 404, error: PUSH_RELAY_ERRORS.unknownDevice });
+    push.offer({ notification: notification(), seq: 1 }, everyone);
+    await push.flush();
+    expect(muted).toBe(true);
+    expect(relay.calls.map((call) => call.path.split("/").at(-1))).toEqual(["register", "send", "register", "register"]);
+    expect(push.pending()).toBe(0);
+  });
+
   it("tells the relay a bot's push may use the bot's own Android channel, only for bots the phone made one for", async () => {
     const { push, relay } = harness();
     expect((await push.register(OTHER, { platform: "fcm", token: FCM, botChannels: ["bot_1", "bot_1"] })).device?.botChannels).toEqual(["bot_1"]);
