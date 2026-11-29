@@ -8,7 +8,14 @@ import { loginLabel, type LoginPlace } from "../shared/logins.ts";
 import { vaultNameKey } from "../shared/vault.ts";
 import { isConversational, type ReplyStyle } from "../shared/reply-style.ts";
 import { replyHabitsPrompt } from "./reply-habits.ts";
-import { compilePromptRecords, promptManifest, type PromptManifest, type PromptPriority } from "./prompt-compiler.ts";
+import {
+  applyPromptBudget,
+  compilePromptRecords,
+  promptManifest,
+  type PromptManifest,
+  type PromptPriority,
+  type PromptShedClass,
+} from "./prompt-compiler.ts";
 
 export type PromptPart = {
   id: string;
@@ -20,6 +27,7 @@ export type PromptPart = {
   priority?: PromptPriority;
   active?: boolean;
   expiresAt?: string;
+  shedClass?: PromptShedClass;
 };
 export type PromptSection = PromptPart & { bytes: number };
 
@@ -106,12 +114,20 @@ export function buildSystemPrompt(
   parts: PromptPart[],
   agents?: { env?: Record<string, string | undefined> },
   /** `pagesOff`: the person turned off this bot's Pages and apps tools, so it has no publish_page. */
-  opts?: { replyStyle?: ReplyStyle; rules?: string; pagesOff?: boolean },
-): { text: string; sections: PromptSection[]; stable: string; volatile: string; roster: string; manifest: PromptManifest } {
+  opts?: { replyStyle?: ReplyStyle; rules?: string; pagesOff?: boolean; promptBudgetBytes?: number },
+): {
+  text: string;
+  sections: PromptSection[];
+  stable: string;
+  volatile: string;
+  roster: string;
+  manifest: PromptManifest;
+  omitted: PromptSection[];
+} {
   const ordered: PromptPart[] = [
-    { id: "persona", label: "Identity", text: persona },
-    { id: "every-bot-rules", label: "Rules for every bot", text: everyBotRulesPrompt(opts?.rules) },
-    { id: "soul", label: "Standing instructions (SOUL.md)", text: soulSystemPrompt(soul) },
+    { id: "persona", label: "Identity", text: persona, priority: "protected" },
+    { id: "every-bot-rules", label: "Rules for every bot", text: everyBotRulesPrompt(opts?.rules), priority: "protected" },
+    { id: "soul", label: "Standing instructions (SOUL.md)", text: soulSystemPrompt(soul), priority: "protected" },
     // Right after the soul: on a direct turn, ahead of every section that names a tool.
     { id: "tool-bridge", label: "Tool search", text: agentsToolBridged(agents) ? AGENTS_TOOL_BRIDGE_PROMPT : "" },
     { id: "reply-style", label: "Reply style", text: replyStylePrompt(opts?.replyStyle) },
@@ -129,8 +145,15 @@ export function buildSystemPrompt(
     priority: part.priority ?? "required",
     active: (part.active ?? true) && part.text.length > 0,
     expiresAt: part.expiresAt,
+    shedClass: part.shedClass,
   }));
-  const sections = compilePromptRecords(records).map(({ id, label, text, bytes }) => ({ id, label, text, bytes }));
+  const compiled = compilePromptRecords(records);
+  const budgeted = opts?.promptBudgetBytes === undefined
+    ? { records: compiled, omitted: [] }
+    : applyPromptBudget(compiled, opts.promptBudgetBytes);
+  const toSection = ({ id, label, text, bytes }: typeof compiled[number]): PromptSection => ({ id, label, text, bytes });
+  const sections = budgeted.records.map(toSection);
+  const omitted = budgeted.omitted.map(toSection);
   const halves = (volatile: boolean) =>
     sections.filter((section) => VOLATILE_SECTIONS.has(section.id) === volatile).map((section) => section.text).join("");
   const roster = sections.find((section) => section.id === ROSTER_SECTION)?.text ?? "";
@@ -141,6 +164,7 @@ export function buildSystemPrompt(
     volatile: halves(true),
     roster,
     manifest: promptManifest(sections, VOLATILE_SECTIONS),
+    omitted,
   };
 }
 

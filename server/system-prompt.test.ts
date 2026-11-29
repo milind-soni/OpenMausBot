@@ -36,6 +36,7 @@ import {
   heavyPrompt,
   HEAVY_PROMPT_BYTES,
   type ComputerPromptKind,
+  type PromptPart,
   type PromptSection,
 } from "./system-prompt.ts";
 import { loginPlace } from "../shared/logins.ts";
@@ -117,6 +118,21 @@ describe("buildSystemPrompt", () => {
     expect(built.text).not.toContain(" Old memory.");
     expect(built.text).not.toContain(" Draft memory.");
     expect(built.sections.find(({ id }) => id === "memory")?.label).toBe("Current");
+  });
+
+  it("enforces an explicit byte budget without shedding protected content", () => {
+    const parts: PromptPart[] = [
+      { id: "memory", label: "Memory", text: " Optional memory.", priority: "optional", shedClass: "stale-history" },
+    ];
+    const baseline = buildSystemPrompt("Identity", "", parts);
+    const optionalBytes = Buffer.byteLength(parts[0]!.text, "utf8");
+    const built = buildSystemPrompt("Identity", "", parts, undefined, {
+      promptBudgetBytes: baseline.manifest.bytes - optionalBytes,
+    });
+    expect(built.text).not.toContain("Optional memory");
+    expect(built.omitted.map(({ id }) => id)).toEqual(["memory"]);
+    expect(built.sections.map(({ text }) => text).join("")).toBe(built.text);
+    expect(built.manifest.bytes).toBe(Buffer.byteLength(built.text, "utf8"));
   });
 
   it("keeps shared context stable and omits an empty user profile", () => {

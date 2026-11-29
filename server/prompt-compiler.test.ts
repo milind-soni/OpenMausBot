@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { compilePromptRecords, promptManifest, type PromptRecord } from "./prompt-compiler.ts";
+import {
+  applyPromptBudget,
+  compilePromptRecords,
+  mountPromptReferences,
+  parseTurnCheckpoint,
+  promptManifest,
+  serializeTurnCheckpoint,
+  type PromptRecord,
+  type TurnCheckpoint,
+} from "./prompt-compiler.ts";
 
 const record = (overrides: Partial<PromptRecord> & Pick<PromptRecord, "id" | "text">): PromptRecord => ({
   version: 1,
@@ -47,6 +56,73 @@ describe("compilePromptRecords", () => {
       record({ id: "protected", text: "first", priority: "protected" }),
     ], new Date("2026-01-01T00:00:00.000Z"));
     expect(compiled.map(({ id }) => id)).toEqual(["protected", "required", "optional"]);
+  });
+
+  it("preserves similar records with different canonical identities", () => {
+    const compiled = compilePromptRecords([
+      record({ id: "safety-one", text: "Never send credentials." }),
+      record({ id: "safety-two", text: "Never send credentials to another site." }),
+    ]);
+    expect(compiled.map(({ id }) => id)).toEqual(["safety-one", "safety-two"]);
+  });
+});
+
+describe("applyPromptBudget", () => {
+  it("sheds optional records in the fixed class order", () => {
+    const compiled = compilePromptRecords([
+      record({ id: "core", text: "core", priority: "protected" }),
+      record({ id: "recent", text: "recent", priority: "optional", shedClass: "older-recent-work" }),
+      record({ id: "stale", text: "stale", priority: "optional", shedClass: "stale-history" }),
+      record({ id: "reference", text: "reference", priority: "optional", shedClass: "optional-reference" }),
+      record({ id: "resolved", text: "resolved", priority: "optional", shedClass: "resolved-state" }),
+    ]);
+    const result = applyPromptBudget(compiled, 10);
+    expect(result.records.map(({ id }) => id)).toEqual(["core", "recent"]);
+    expect(result.omitted.map(({ id }) => id)).toEqual(["stale", "reference", "resolved"]);
+    expect(result.bytes).toBe(10);
+  });
+
+  it("never sheds protected or required records", () => {
+    const compiled = compilePromptRecords([
+      record({ id: "protected", text: "safe", priority: "protected" }),
+      record({ id: "required", text: "needed" }),
+      record({ id: "optional", text: "extra", priority: "optional" }),
+    ]);
+    expect(() => applyPromptBudget(compiled, 9)).toThrow("cannot contain 10 protected and required bytes");
+    expect(applyPromptBudget(compiled, 10).records.map(({ id }) => id)).toEqual(["protected", "required"]);
+  });
+});
+
+describe("mountPromptReferences", () => {
+  it("mounts references only for explicit capabilities", () => {
+    const references = [
+      { ...record({ id: "trade", text: "Trade reference" }), capability: "trade" },
+      { ...record({ id: "design", text: "Design reference" }), capability: "design" },
+    ];
+    expect(mountPromptReferences(references, new Set(["design"]))).toEqual([
+      record({ id: "design", text: "Design reference" }),
+    ]);
+  });
+});
+
+describe("turn checkpoints", () => {
+  it("round-trips every required and optional field deterministically", () => {
+    const checkpoint: TurnCheckpoint = {
+      objective: "Compile prompts",
+      status: "active",
+      constraints: ["No production changes"],
+      blocker: "None",
+      owner: "MausBot",
+      nextAction: "Verify",
+      links: ["docs/verification/README.md"],
+    };
+    const serialized = serializeTurnCheckpoint(checkpoint);
+    expect(serializeTurnCheckpoint(checkpoint)).toBe(serialized);
+    expect(parseTurnCheckpoint(serialized)).toEqual(checkpoint);
+  });
+
+  it("rejects incomplete checkpoints", () => {
+    expect(() => parseTurnCheckpoint('{"objective":"missing fields"}')).toThrow("Invalid turn checkpoint");
   });
 });
 
