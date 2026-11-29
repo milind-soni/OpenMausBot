@@ -10073,6 +10073,7 @@
   "native.lend.own.detail": "I suoi bot possono quindi vedere e usare le app sullo schermo mentre questa app è aperta. In Impostazioni → Questa app → I tuoi computer puoi anche consentire loro di usare cartelle a tua scelta ed eseguire comandi in un terminale. Disattivalo lì in qualsiasi momento o mettilo in pausa dal menu dell'icona di OpenMausBot.",
   "native.lend.own.allow": "Consentire",
   "native.lend.notOwnServer": "Solo il tuo server può usare questo computer. Abbina questa applicazione con esso di nuovo come il suo proprietario.",
+  "native.lend.sharingOff": "La condivisione del computer è disattivata lì, quindi i suoi bot non possono usare questo computer. Chiedi a un bot lì di riattivare la condivisione del computer.",
   "native.dialog.updateServers.title": "Non è possibile aggiornare i server",
   "native.dialog.updateServers.saveFailed": "Non è possibile salvare le connessioni server su questo computer. Per favore riprovate.",
   "native.dialog.switchEnv.title": "Non poteva cambiare gli ambienti",
