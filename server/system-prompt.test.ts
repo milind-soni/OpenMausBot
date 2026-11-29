@@ -88,6 +88,18 @@ describe("computerPrompt", () => {
 });
 
 describe("buildSystemPrompt", () => {
+  it("reports a deterministic shadow manifest without changing prompt bytes", () => {
+    const built = buildSystemPrompt("You are Kiwi.", "", [{ id: "memory", label: "Memory", text: " Memory." }]);
+    expect(built.manifest.bytes).toBe(Buffer.byteLength(built.text, "utf8"));
+    expect(built.manifest.stableBytes).toBe(Buffer.byteLength(built.stable, "utf8"));
+    expect(built.manifest.volatileBytes).toBe(Buffer.byteLength(built.volatile, "utf8"));
+    expect(built.manifest.entries.map(({ id, partition }) => [id, partition])).toEqual([
+      ["persona", "stable"],
+      ["memory", "volatile"],
+      ["reply-habits", "stable"],
+    ]);
+  });
+
   it("keeps shared context stable and omits an empty user profile", () => {
     for (const profile of [undefined, {}, { aboutMe: " \n" }]) {
       expect(userProfileSystemPrompt(profile)).toBe("");
