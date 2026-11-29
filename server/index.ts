@@ -2942,6 +2942,7 @@ function previewSystemPrompt(bot: BotRecord) {
   return {
     sections: built.sections,
     totalBytes,
+    compilerShadow: built.compilerShadow,
     approxTokens: Math.ceil(totalBytes / 4), heavy: heavyPrompt(built.sections),
     note:
       "Preview from current bot settings, not the exact prompt of a running task. Task folders, notes, recall, selected skills and available connections can change the dispatched prompt. Token count is an estimate.",

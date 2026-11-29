@@ -115,6 +115,20 @@ describe("buildSystemPrompt", () => {
     ]);
     expect(built.sections.filter(({ id }) => id === "memory")).toHaveLength(2);
     expect(built.text).toContain(" First. Second.");
+    expect(built.compilerShadow).toEqual({
+      identical: false,
+      legacyBytes: Buffer.byteLength(built.text, "utf8"),
+      error: "Duplicate active prompt record: memory@1",
+    });
+  });
+
+  it("reports a byte-identical canonical shadow for ordinary prompts", () => {
+    const built = buildSystemPrompt("Identity", "", [{ id: "memory", label: "Memory", text: " Memory." }]);
+    expect(built.compilerShadow).toEqual({
+      identical: true,
+      legacyBytes: Buffer.byteLength(built.text, "utf8"),
+      compiledBytes: Buffer.byteLength(built.text, "utf8"),
+    });
   });
 
   it("renders only the highest active canonical version", () => {
