@@ -377,6 +377,26 @@ describe("skill import budget", () => {
     expect(skills).toHaveLength(MAX_SKILLS_PER_IMPORT);
   });
 
+  it("keeps the skills that came in whole when a large collection runs out of downloads", async () => {
+    const entries: Record<string, FakeRepoEntry> = {};
+    for (let i = 0; i < 40; i++) {
+      entries[`skills/skill-${i}/SKILL.md`] = SKILL(`skill-${i}`);
+      for (let j = 1; j < 30; j++) entries[`skills/skill-${i}/ref-${j}.md`] = `# ${j}`;
+    }
+    const skills = ok(await fetchSkillFromSource("a/b", fakeGitHub({ "a/b": entries }).fetch));
+    expect(skills).toHaveLength(33);
+    expect(skills.every((skill) => skill.files.length === 30)).toBe(true);
+  });
+
+  it("stops looking for more skills while the request budget still covers the ones found", async () => {
+    const entries: Record<string, FakeRepoEntry> = {};
+    for (let i = 0; i < 30; i++) entries[`skills/skill-${i}/SKILL.md`] = SKILL(`skill-${i}`);
+    for (let i = 0; i < 70; i++) entries[`skills/notes-${i}/README.md`] = "# Notes";
+    for (const folder of ["docs", "guides", "pages"]) for (let i = 0; i < 100; i++) entries[`${folder}/page-${i}/README.md`] = "# Page";
+    const skills = ok(await fetchSkillFromSource("a/b", fakeGitHub({ "a/b": entries }).fetch));
+    expect(skills).toHaveLength(30);
+  });
+
   it("stops a larger collection at the per-import cap", async () => {
     const entries: Record<string, FakeRepoEntry> = {};
     for (let i = 0; i < MAX_SKILLS_PER_IMPORT + 5; i++) entries[`skills/skill-${i}/SKILL.md`] = SKILL(`skill-${i}`);
