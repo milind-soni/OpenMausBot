@@ -12,6 +12,8 @@ sent.
 
 - `posthog-js` loads only while the switch is on. With the switch off, the library is never downloaded and nothing is
   sent.
+- A development build of the desktop app, and the app under its own automated tests, send nothing, from the app or from
+  any page its window shows.
 - Autocapture, pageviews, surveys and feature flags are off. Events come only from the calls listed on this page, and
   switching analytics back on sends no event of its own.
 - Every event carries `app_version` (for example `0.1.112`), `surface`: `local` for the desktop app's own window,

@@ -106,7 +106,7 @@ test("a write that fails leaves the last whole record on disk, analytics opt-out
 });
 
 const WELCOMED = { onboarding: { completedAt: "2026-10-01T09:00:00.000Z", version: WELCOME_VERSION, hintsSeen: [] } };
-function desktopMain({ offered = true, page = event => event.page, config = () => WELCOMED, record = null } = {}) {
+function desktopMain({ offered = true, page = event => event.page, config = () => WELCOMED, record = null, silenced } = {}) {
   const handlers = new Map(), listeners = new Map(), calls = [], told = [], languages = [];
   let saved = record, now = NOON;
   registerDesktopPrefs({
@@ -118,6 +118,7 @@ function desktopMain({ offered = true, page = event => event.page, config = () =
     onLanguage: language => languages.push(language),
     now: () => now,
     systemName: async () => "Ada Lovelace",
+    ...(silenced ? { silenced } : {}),
   });
   const ask = (channel, page, ...args) => handlers.get(channel)({ page, sender: `${page}-page` }, ...args);
   const answer = channel => page => { const event = { page }; listeners.get(channel)(event); return event.returnValue; };
@@ -179,6 +180,16 @@ test("the analytics switch is This computer's page's to set; a server's page in 
   assert.equal(main.read("server"), null);
   const broken = desktopMain({ page: () => { throw new Error("Object has been destroyed"); } });
   assert.equal(broken.read("local"), null);
+});
+
+test("a run that sends no analytics reads as switched off on every page of the window, whatever choice is kept", async () => {
+  for (const record of [null, { analytics: true }]) {
+    const main = desktopMain({ record, silenced: () => true });
+    for (const page of ["local", "cloud", "server"]) assert.equal(main.read(page), false, `${JSON.stringify(record)} ${page}`);
+    assert.equal(main.read(null), null, "a page outside this desktop's window is told nothing");
+    assert.deepEqual(main.saved(), record, "nothing is written: the kept choice holds for a run that does send");
+  }
+  assert.equal(desktopMain({ record: { analytics: true }, silenced: () => false }).read("local"), true);
 });
 
 test("the app language picked on any page of the window is the one every page reads, and it outlives a restart", async () => {

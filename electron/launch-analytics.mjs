@@ -32,13 +32,19 @@ function atLeast(version, minimum) {
   return true;
 }
 
+/** A run that sends no analytics whatever its switch says: a development build, the smoke tests, CI. Main keeps to it
+ * here, and the pages this desktop shows are told the switch is off (desktop-prefs.mjs). */
+export function analyticsSilenced({ packaged, env }) {
+  return !packaged || env.OMB_SMOKE_TEST === "1" || Boolean(env.CI);
+}
+
 /**
  * Security: main sends only where the pages would. The switch says so (`true`), or no choice was kept (`null`) and either
  * this is the computer's first launch or its last launch ran a version whose page had already moved any opt-out kept
  * only in the page's storage into the switch. Packaged builds only, never under the smoke tests or CI.
  */
 export function launchAnalyticsAllowed({ choice, firstLaunch, lastVersion, packaged, env }) {
-  if (!packaged || env.OMB_SMOKE_TEST === "1" || env.CI) return false;
+  if (analyticsSilenced({ packaged, env })) return false;
   if (choice === true) return true;
   if (choice !== null) return false;
   return firstLaunch || atLeast(lastVersion, OPT_OUT_KEPT_SINCE);

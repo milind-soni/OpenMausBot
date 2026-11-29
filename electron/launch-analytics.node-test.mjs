@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createLaunchAnalytics, launchAnalyticsAllowed } from "./launch-analytics.mjs";
+import { analyticsSilenced, createLaunchAnalytics, launchAnalyticsAllowed } from "./launch-analytics.mjs";
 
 const ON = { packaged: true, env: {} };
 
@@ -58,6 +58,13 @@ test("nothing is sent with the switch off, in development, under the smoke tests
     analytics.stage("server_failed");
     assert.equal(sent.length, 0, JSON.stringify(options));
   }
+});
+
+test("a development build, a smoke test and CI are silenced; the packaged app on a person's computer is not", () => {
+  assert.equal(analyticsSilenced({ packaged: true, env: {} }), false);
+  assert.equal(analyticsSilenced({ packaged: false, env: {} }), true);
+  assert.equal(analyticsSilenced({ packaged: true, env: { OMB_SMOKE_TEST: "1" } }), true);
+  assert.equal(analyticsSilenced({ packaged: true, env: { CI: "true" } }), true);
 });
 
 test("with no choice kept, only a first launch or one after a version that kept page opt-outs sends", () => {

@@ -172,8 +172,9 @@ export function createDesktopPrefs({ read, write }) {
  * `languageChanged(language, sender)`: tells this desktop's other pages the language picked on one of them;
  * `onLanguage(language)`: tells main, which draws its menus, tray and dialogs in it. `onShown(language, sender)`: the
  * language a page of the window shows, which main's words follow while nothing is picked. `prefs`: the record main reads too.
+ * `silenced()`: this run sends no analytics whatever the switch says (launch-analytics.mjs analyticsSilenced).
  */
-export function registerDesktopPrefs({ prefs: given, ipcMain, read, write, page, cloudOffered, cloudAccount, localConfig = () => null, languageChanged = () => {}, onLanguage = () => {}, onShown = () => {}, frame = null, now = Date.now, systemName = accountFullName }) {
+export function registerDesktopPrefs({ prefs: given, ipcMain, read, write, page, cloudOffered, cloudAccount, localConfig = () => null, languageChanged = () => {}, onLanguage = () => {}, onShown = () => {}, frame = null, silenced = () => false, now = Date.now, systemName = accountFullName }) {
   let prefs = given ?? null;
   const store = () => prefs ??= createDesktopPrefs({ read, write });
   const from = (channel, pages, handler) => (event, ...args) => {
@@ -194,10 +195,11 @@ export function registerDesktopPrefs({ prefs: given, ipcMain, read, write, page,
   ipcMain.handle("desktop-notices:seen", from("desktop-notices:seen", ANY, (_, id) => store().markSeen(id)));
   // A first run's default name for the profile: this computer's own page only, never a server's.
   ipcMain.handle("desktop-profile:system-name", from("desktop-profile:system-name", ["local"], () => systemName()));
-  // Security: a server's page learns only that this desktop turned analytics off, never that it is on.
+  // Security: a server's page learns only that this desktop turned analytics off, never that it is on. A silenced run
+  // reads as off on every page, so a development build or a test run sends no page event either.
   ipcMain.on("desktop-analytics:read", event => {
     try {
-      const asking = page(event), saved = store().analytics();
+      const asking = page(event), saved = silenced() ? false : store().analytics();
       event.returnValue = asking === "local" ? saved : asking && saved === false ? false : null;
     } catch { event.returnValue = null; }
   });

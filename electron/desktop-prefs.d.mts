@@ -104,6 +104,8 @@ export declare function registerDesktopPrefs(options: {
   frame?: { made(): boolean | null; restarts: boolean; changed(): void } | null;
   /** The MausBot Cloud sign-in client: with it, the product-updates question is asked and its answer kept here. */
   cloudAccount?(): import("./updates-consent.mjs").UpdatesConsentClient | null;
+  /** This run sends no analytics whatever the switch says: every page reads the switch as off. */
+  silenced?(): boolean;
   now?: () => number;
   systemName?(): Promise<string | null>;
 }): import("./updates-consent.mjs").UpdatesConsent | null;
