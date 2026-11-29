@@ -62,7 +62,7 @@ it("routes reads and saves through serverFetch (RelayLink), recovers from save f
       }
       return jsonResponse({
         calendars: [{ id: "primary", name: "Personal", primary: true, color: "#1a73e8" }, { id: "team", name: "Team", primary: false }],
-        selectedCalendarIds, cacheScope: "test-owner-account",
+        selectedCalendarIds, cacheScope: "test-owner-account", timeZone: "Europe/Berlin",
       });
     },
   });

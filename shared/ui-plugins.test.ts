@@ -23,10 +23,11 @@ describe("ui interface plugin layout ids", () => {
     expect(isUiInterfaceLayout("unknown")).toBe(false);
   });
 
-  it("exposes generic connector RPC methods alongside page RPC methods", () => {
-    expect(PLUGIN_RPC_METHODS).toEqual(["mausbot/connector/accounts", "mausbot/connector/call"]);
+  it("exposes connector and photo-frame RPC methods alongside page RPC methods", () => {
+    expect(PLUGIN_RPC_METHODS).toEqual(["mausbot/connector/accounts", "mausbot/connector/call", "mausbot/photo-frame/request"]);
     expect(UI_PLUGIN_RPC_METHODS).toContain("mausbot/state/get");
     expect(UI_PLUGIN_RPC_METHODS).toContain("mausbot/connector/call");
+    expect(UI_PLUGIN_RPC_METHODS).toContain("mausbot/photo-frame/request");
   });
 });
 

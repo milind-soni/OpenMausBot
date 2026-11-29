@@ -55,12 +55,18 @@ const team = (computers: boolean) => [
   bot("ana", "Sales"), bot("ben", "Sales"), bot("cy", "Ops"), bot("dee", "Ops"),
 ];
 
-const resizeCallbacks = new Set<() => void>();
 class FixtureResizeObserver {
-  constructor(private readonly callback: () => void) {}
-  observe() { resizeCallbacks.add(this.callback); queueMicrotask(this.callback); }
-  unobserve() {}
-  disconnect() { resizeCallbacks.delete(this.callback); }
+  private readonly targets = new Set<Element>();
+  constructor(private readonly callback: ResizeObserverCallback) {}
+  observe(target: Element) {
+    this.targets.add(target);
+    queueMicrotask(() => {
+      if (!this.targets.has(target)) return;
+      this.callback([{ target, contentRect: target.getBoundingClientRect() } as ResizeObserverEntry], this as unknown as ResizeObserver);
+    });
+  }
+  unobserve(target: Element) { this.targets.delete(target); }
+  disconnect() { this.targets.clear(); }
 }
 const elementRect = HTMLElement.prototype.getBoundingClientRect;
 let container: HTMLDivElement, root: Root;
@@ -82,7 +88,6 @@ afterEach(() => {
   root.unmount();
   container.remove();
   HTMLElement.prototype.getBoundingClientRect = elementRect;
-  resizeCallbacks.clear();
   vi.unstubAllGlobals();
 });
 

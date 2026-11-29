@@ -74,6 +74,10 @@ const statusLine = () => {
 
 beforeEach(() => {
   vi.useFakeTimers({ now: started + 72_000 });
+  const matchMedia = window.matchMedia.bind(window);
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => query === "(prefers-reduced-motion: reduce)"
+    ? { ...matchMedia(query), matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }
+    : matchMedia(query));
   resetTurnLive();
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200, headers: { "content-type": "application/json" } })));
   host = document.createElement("div");
@@ -85,6 +89,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -95,7 +100,7 @@ describe("Simple mode's working line", () => {
     render(busyBot([ask]));
     expect(mascot()).not.toBeNull();
     expect(statusLine(), "the conversation's title names the work").toBe("Working on Dashboard");
-    expect(mascot()!.innerHTML).toContain('width="28px"');
+    expect((mascot()!.querySelector('[data-avatar="mascot"]') as HTMLElement).style.width).toBe("28px");
     const row = mascot()!.firstElementChild as HTMLElement;
     expect([...row.classList]).toEqual(expect.arrayContaining(["h-9", "ps-2", "gap-2"]));
     expect(row.title).toMatch(/^Working · /);
