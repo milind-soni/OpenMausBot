@@ -20,8 +20,8 @@ describe("object bodies", () => {
   });
 
   it("carries every starter, gallery and moodboard avatar once, leaving Shield and Star to our shapes", () => {
-    expect(OBJECT_BODY_IDS).toHaveLength(36);
-    expect(new Set(OBJECT_BODY_IDS).size).toBe(36);
+    expect(OBJECT_BODY_IDS).toHaveLength(37);
+    expect(new Set(OBJECT_BODY_IDS).size).toBe(37);
     expect(OBJECT_BODY_IDS).not.toContain("obj-shield");
   });
 

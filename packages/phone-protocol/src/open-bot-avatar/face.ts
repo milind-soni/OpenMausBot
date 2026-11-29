@@ -9,6 +9,12 @@ export interface Face {
    * body colour. A face set into a hood is a hole in the hood filled by its own part.
    */
   parts?: Record<number, string>;
+  /** Parts painted in the body colour mixed this far towards white (0..1), or towards near-black when negative (-1..0), so each bot keeps its colour there too. */
+  tints?: Record<number, number>;
+  /** The eye shape while the bot is working, in place of `eye` (sized by workW/workH). */
+  workEye?: 'angry' | 'round' | 'wink' | 'none';
+  workW?: number;
+  workH?: number;
   /** Eye colour when the host sets none. */
   ink?: string;
   /** Eye size in viewBox units, in place of the ew/eh multipliers. */
@@ -27,6 +33,15 @@ export interface Face {
   marks?: { d: string; color: string }[];
   /** A band or face window behind the eyes (viewBox units). */
   band?: { x: number; y: number; w: number; h: number; r?: number; color: string };
+  /**
+   * Thinking and blocked keep the head and show their mark in place of the eyes (three dots, an
+   * exclamation mark) instead of the body giving way to it. Size is the dots' radius, viewBox units.
+   */
+  visorMarks?: number;
+  /** Parts that meet edge to edge (a face and its hair) are colour regions of one solid; see volume.ts sharedSolid. */
+  solid?: boolean;
+  /** Largest turn either way, radians: past it a deep head's thin peaks break into steps. */
+  maxTurn?: number;
 }
 
 export const FACES = new Map<string, Face>();

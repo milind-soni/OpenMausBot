@@ -20,6 +20,7 @@
  */
 import { RUN, contourOutlines, loopsToPath, runRange, runsOf, simplifiedLoop } from './contour.ts';
 import { EdgeIndex, segDist2 } from './distance.ts';
+import { FACES } from './face.ts';
 import { bounds, edgeBands, isInside } from './path.ts';
 import type { Bounds, Point } from './path.ts';
 import { EYE_H, EYE_W, GAZE_X, GAZE_Y, analyzeBody, drawnEyesFit, eyeCenters, eyeClearance, gazeRange } from './validate.ts';
@@ -63,6 +64,15 @@ export interface VolumePart {
   xSlices: VolumeSlice[];
   /** Front surface height at a point, 0 outside the part. */
   height: (x: number, y: number) => number;
+  /**
+   * MausBot: a colour region of a shared solid (see sharedSolid) as paint on its front surface:
+   * its outline and holes, densely sampled: [x, y, surface height there, outward normal x, y].
+   * The normal is set only on the solid's own outline, whose edge the renderer moves out to the
+   * silhouette for the view. Drawn over the slices, so the seam between regions is one clean line.
+   */
+  paint?: [number, number, number, number, number][][];
+  /** Paint that goes under the shared solid's paint: a part set into a hole fills the whole hole with its colour, so no gap shows between them. */
+  paintUnder?: boolean;
 }
 
 export interface Volume {
@@ -270,7 +280,9 @@ export function revolveAxis(body: BodyAnalysis): number | null {
 }
 
 /** Sampled signed distance (positive inside) and height over a part's bounds. */
-interface Grid { x0: number; y0: number; step: number; nx: number; ny: number; sd: Float64Array; h: Float64Array; inside: Uint8Array }
+interface Grid { x0: number; y0: number; step: number; nx: number; ny: number; sd: Float64Array; h: Float64Array; inside: Uint8Array; shell?: Float64Array }
+/** MausBot: distance to the shared solid's outline (Grid.shell) where the part is one of its colour regions, else to its own. */
+const solidDistance = (g: Grid, k: number) => (g.shell ? g.shell[k] : g.sd[k]);
 
 /** A part's sample grid with its signed distances, before any height is known. */
 function sampleGrid(polys: Point[][], b: Bounds, step: number, index: EdgeIndex): Grid {
@@ -304,7 +316,7 @@ function sampleHeights(g: Grid, surface: Surface): void {
     const y = g.y0 + j * g.step;
     for (let i = 0; i < g.nx; i++) {
       const k = j * g.nx + i;
-      if (g.inside[k]) g.h[k] = surfaceHeight(surface, g.x0 + i * g.step, y, g.sd[k]);
+      if (g.inside[k]) g.h[k] = surfaceHeight(surface, g.x0 + i * g.step, y, solidDistance(g, k));
     }
   }
 }
@@ -340,8 +352,15 @@ function insetCuts(g: Grid, fillet: Surface['fillet']): LevelCut {
   const whole = { values: g.sd, nx: g.nx, ny: g.ny, x0: g.x0, y0: g.y0, step: g.step };
   const range = runRange(g.sd, g.nx, g.ny);
   const flat = new Uint8Array(range.min.length);
+  const shell = g.shell;
   return (level, box) => {
     const drop = insetAt(fillet, level);
+    if (!box && shell) {
+      // A colour region of a shared solid: the solid's inset, clipped to the region's own outline.
+      const values = new Float64Array(g.sd.length);
+      for (let k = 0; k < values.length; k++) values[k] = Math.min(shell[k] - drop, g.sd[k] + SEAM_OVERLAP);
+      return contourOutlines({ ...whole, values }, 0, 0.04);
+    }
     if (!box) {
       // Subtracting keeps order, so a run whose extremes are on one side of the inset is all on it.
       for (let k = 0; k < flat.length; k++) flat[k] = range.min[k] - drop >= 0 || range.max[k] - drop < 0 ? 1 : 0;
@@ -354,8 +373,8 @@ function insetCuts(g: Grid, fillet: Surface['fillet']): LevelCut {
     const values = new Float64Array(nx * ny);
     for (let j = 0; j < ny; j++) {
       for (let i = 0; i < nx; i++) {
-        const sd = g.sd[(j + j0) * g.nx + i + i0];
-        const v = Math.min(sd - drop, sd);
+        const k = (j + j0) * g.nx + i + i0, sd = g.sd[k];
+        const v = Math.min(solidDistance(g, k) - drop, g.shell ? sd + SEAM_OVERLAP : sd);
         values[j * nx + i] = Math.min(v, g.step * Math.min(i + i0 - box.i0, box.i1 - i - i0, j + j0 - box.j0, box.j1 - j - j0));
       }
     }
@@ -419,7 +438,7 @@ function thinBoxes(g: Grid): ThinBox[] {
   const wide = new Uint8Array(nx * ny), near = new Uint8Array(nx * ny);
   const count = new Int32Array(Math.max(nx, ny) + 1);
   for (let j = 0; j < ny; j++) {
-    for (let i = 0; i < nx; i++) count[i + 1] = count[i] + (g.sd[j * nx + i] >= THIN ? 1 : 0);
+    for (let i = 0; i < nx; i++) count[i + 1] = count[i] + (solidDistance(g, j * nx + i) >= THIN ? 1 : 0);
     for (let i = 0; i < nx; i++) wide[j * nx + i] = count[Math.min(nx, i + reach + 1)] > count[Math.max(0, i - reach)] ? 1 : 0;
   }
   for (let i = 0; i < nx; i++) {
@@ -518,7 +537,8 @@ function rimPoint(g: Grid, c0: number, c1: number, surface: Surface, sd: Float64
   const yIn = g.y0 + inside * g.step;
   const y = yIn + ((g.y0 + outside * g.step - yIn) * sd[inside]) / (sd[inside] - sd[outside]);
   let top = 0;
-  for (let c = c0; c <= c1; c++) top = Math.max(top, surfaceHeight(surface, g.x0 + c * g.step, y, 0));
+  // MausBot: a colour region's run can end at a seam inside the solid, where the surface is the solid's there.
+  for (let c = c0; c <= c1; c++) top = Math.max(top, surfaceHeight(surface, g.x0 + c * g.step, y, g.shell ? g.shell[inside * g.nx + c] : 0));
   xy[n] = Math.min(h[inside], top); xy[n + 1] = y;
   return n + 2;
 }
@@ -530,12 +550,72 @@ function levels(flat: number, round: number, steps: number): number[] {
   return out;
 }
 
+/**
+ * MausBot: solid parts that meet edge to edge (a face and its hair) are colour regions of one
+ * solid. They share its outline, depth and fillet, so the seams stay flush as it turns and only
+ * the colour changes there. The outline is every edge not lying on another such part, plus the
+ * holes that cut them. Null when no two parts meet.
+ */
+function sharedSolid(outlines: BodyAnalysis['subpaths'], holes: BodyAnalysis['subpaths']) {
+  const solid = outlines.filter((o) => !holes.some((h) => o.probe && isInside(h.polys, o.probe[0], o.probe[1])));
+  const members = new Set<(typeof outlines)[number]>();
+  const edges: Point[][] = [];
+  for (const o of solid) {
+    for (const poly of o.polys) {
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const mx = (poly[i][0] + poly[j][0]) / 2, my = (poly[i][1] + poly[j][1]) / 2;
+        const shared = solid.some((q) => q !== o && edgeDistance(q.polys, mx, my) < SEAM);
+        if (shared) members.add(o); else edges.push([poly[j], poly[i]]);
+      }
+    }
+  }
+  if (members.size < 2) return null;
+  const parts = [...members];
+  const cuts = holes.filter((h) => h.probe && parts.some((o) => isInside(o.polys, h.probe![0], h.probe![1])));
+  // Edges of parts that touch nothing stay out: only the members' outline counts.
+  const own = edges.filter((e) => parts.some((o) => o.polys.some((p) => p.includes(e[0]))));
+  const loops = [...own, ...cuts.flatMap((h) => h.polys)];
+  const fill = [...parts.flatMap((o) => o.polys), ...cuts.flatMap((h) => h.polys)];
+  const b = bounds(parts.flatMap((o) => o.polys));
+  const index = new EdgeIndex(loops, b);
+  return { members, index, fill, bounds: b, thickness: gridThickness(fill, b, 0.6, index) };
+}
+/**
+ * Regions of a shared solid overlap this far across their seams, units, so where a seam meets
+ * the outline the cross-sections close up instead of leaving a notch.
+ */
+const SEAM_OVERLAP = 0.25;
+/**
+ * Height a seam is painted at, `d` from the solid's outline: a gentle ramp from the rim to the
+ * front over 1.5x the fillet, not the fillet's own steep rise, so a turned head bends the line
+ * smoothly instead of hooking it where a seam meets the outline. Never above the surface.
+ */
+function seamHeight(depth: number, rz: number, rxy: number, d: number): number {
+  const half = depth / 2, t = Math.min(1, d / (1.5 * rxy));
+  return half - rz + rz * t * (2 - t);
+}
+/** Spacing of a painted region's outline points, units: its straight seams bend over the surface. */
+const PAINT_STEP = 0.5;
+function densify(loop: Point[], step: number): Point[] {
+  const out: Point[] = [];
+  for (let i = 0; i < loop.length; i++) {
+    const a = loop[i], b = loop[(i + 1) % loop.length], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
+    for (let k = 0; k < n; k++) out.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
+  }
+  return out;
+}
+/** How close an edge's midpoint must lie to another part's outline to count as a shared seam, units. */
+const SEAM = 0.05;
+/** How far a set-in part's paint reaches under the paint around its hole, units. */
+const HOLE_BLEED = 0.35;
+
 /** Build the implied volume. `volume` scales every depth (0 = flat). Pass `body` to reuse an analysis. */
 export function buildVolume(def: AvatarDefinition, volume = 1, body: BodyAnalysis = analyzeBody(def.body.path)): Volume {
   const outlines = body.subpaths.filter((s) => !s.hole);
   const holes = body.subpaths.filter((s) => s.hole);
   const v = Number.isFinite(volume) ? Math.max(0, volume) : 1;
   const xAxis = revolveAxis(body);
+  const shell = FACES.get(def.id)?.solid ? sharedSolid(outlines, holes) : null;
 
   const parts: VolumePart[] = outlines.map((o) => {
     // MausBot: a part that sits inside a hole fills it (a face set into a hood); that hole cuts only the parts around it.
@@ -551,7 +631,8 @@ export function buildVolume(def: AvatarDefinition, volume = 1, body: BodyAnalysi
     let profile: Profile | null = null;
     // MausBot: a part filling another part's hole is a face set into it: a shallow slab, never revolved.
     const setIn = holes.some((h) => o.probe && isInside(h.polys, o.probe[0], o.probe[1]));
-    if (setIn) {
+    const inShell = shell?.members.has(o) ?? false;
+    if (setIn || inShell) {
       // stays inflated
     } else if (xAxis !== null) {
       profile = revolveProfile(polys, false, b.minX, b.maxX, xAxis);
@@ -564,8 +645,8 @@ export function buildVolume(def: AvatarDefinition, volume = 1, body: BodyAnalysi
     const index = new EdgeIndex(polys, b);
     let thickness: number, depth: number, rxy = 0, rz = 0, axis = 0;
     if (kind === 'inflate' || !profile) {
-      thickness = gridThickness(polys, b, Math.max(step, 0.6), index);
-      depth = partDepth(thickness, b, v) * (setIn ? 0.5 : 1);
+      thickness = shell && inShell ? shell.thickness : gridThickness(polys, b, Math.max(step, 0.6), index);
+      depth = partDepth(thickness, shell && inShell ? shell.bounds : b, v) * (setIn ? 0.5 : 1);
       rxy = Math.min(thickness / 2, depth / 2) * 0.9;
       rz = (depth / 2) * 0.85;
     } else {
@@ -577,7 +658,7 @@ export function buildVolume(def: AvatarDefinition, volume = 1, body: BodyAnalysi
     const surface: Surface = { kind, fillet: { depth, rxy, rz }, profile, axis, v };
     const filled = edgeBands(polys);
     const height = (x: number, y: number) =>
-      filled.winding(x, y) !== 0 ? surfaceHeight(surface, x, y, kind === 'inflate' ? index.distance(x, y) : 0) : 0;
+      filled.winding(x, y) !== 0 ? surfaceHeight(surface, x, y, kind === 'inflate' ? (inShell ? shell!.index : index).distance(x, y) : 0) : 0;
 
     const core: VolumeSlice = {
       axis: 'z', at: 0, d: o.d + cuts.map((h) => h.d).join(''), loops: polys, evenOdd: false,
@@ -588,6 +669,15 @@ export function buildVolume(def: AvatarDefinition, volume = 1, body: BodyAnalysi
     const half = depth / 2;
     if (half > 0.05) {
       const g = sampleGrid(polys, b, step, index);
+      if (shell && inShell) {
+        // Signed like g.sd (negative outside the solid), so the seam overlap never reaches past its outline.
+        const sh = g.shell = shell.index.distances(g), rows = edgeBands(shell.fill), row = new Uint8Array(g.nx);
+        const xs = Array.from({ length: g.nx }, (_, i) => g.x0 + i * g.step);
+        for (let j = 0; j < g.ny; j++) {
+          rows.insideRow(g.y0 + j * g.step, xs, row);
+          for (let i = 0; i < g.nx; i++) if (!row[i]) sh[j * g.nx + i] = -sh[j * g.nx + i];
+        }
+      }
       sampleHeights(g, surface);
       const steps = kind === 'inflate'
         ? Math.max(4, Math.min(14, Math.round(rz / 0.8)))
@@ -628,11 +718,56 @@ export function buildVolume(def: AvatarDefinition, volume = 1, body: BodyAnalysi
       }
     }
 
+    const paint = shell && inShell
+      ? polys.map((loop, l) => {
+        const pts = densify(loop, PAINT_STEP);
+        const sds = pts.map(([x, y]) => shell.index.distance(x, y));
+        const edge = (k: number) => l < o.polys.length && sds[(k + pts.length) % pts.length] <= 0.01;
+        return pts.map(([x, y], k): [number, number, number, number, number] => {
+          const flat: [number, number, number, number, number] = [x, y, edge(k) ? surfaceHeight(surface, x, y, 0) : seamHeight(depth, rz, rxy, sds[k]), 0, 0];
+          if (!edge(k)) return flat;
+          // Tangent along the solid's outline only: a seam end takes it from its outline side.
+          const a = edge(k - 1) ? pts[(k + pts.length - 1) % pts.length] : pts[k];
+          const c = edge(k + 1) ? pts[(k + 1) % pts.length] : pts[k];
+          const len = Math.hypot(c[0] - a[0], c[1] - a[1]);
+          if (!len) return flat;
+          let nx = (c[1] - a[1]) / len, ny = -(c[0] - a[0]) / len;
+          if (!isInside(o.polys, x - 0.4 * nx, y - 0.4 * ny)) { nx = -nx; ny = -ny; }
+          // Only where the solid really ends outward (not a notch where two regions meet).
+          if (!isInside(o.polys, x - 0.4 * nx, y - 0.4 * ny) || isInside(shell.fill, x + 0.4 * nx, y + 0.4 * ny)) return flat;
+          return [x, y, surfaceHeight(surface, x, y, 0), nx, ny];
+        });
+      })
+      : undefined;
     return {
+      paint,
       kind, d: core.d, polys, bounds: b, center, thickness, depth, rxy, rz,
       axis: kind === 'revolve-x' ? (xAxis as number) : kind === 'revolve-y' ? center[0] : undefined,
       zSlices, xSlices, height,
     };
+  });
+
+  // MausBot: a part set into a painted part's hole is drawn a little smaller than the hole, so the
+  // background showed through the gap. Paint the hole in the set-in part's colour, slightly larger,
+  // under the surrounding paint (whose hole then gives the one clean edge).
+  parts.forEach((part, i) => {
+    const probe = outlines[i].probe;
+    const hole = probe && holes.find((h) => isInside(h.polys, probe[0], probe[1]));
+    if (!hole) return;
+    for (const host of parts) {
+      const at = host.paint ? host.polys.indexOf(hole.polys[0]) : -1;
+      if (at < 0) continue;
+      const loop = host.paint![at], n = loop.length;
+      // Out of the hole along each point's own normal (not away from its centre, which cuts into concave dips).
+      part.paint = [loop.map(([x, y, z], k) => {
+        const a = loop[(k + n - 1) % n], c = loop[(k + 1) % n], len = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1;
+        let nx = (c[1] - a[1]) / len, ny = -(c[0] - a[0]) / len;
+        if (isInside(hole.polys, x + 0.2 * nx, y + 0.2 * ny)) { nx = -nx; ny = -ny; }
+        return [x + nx * HOLE_BLEED, y + ny * HOLE_BLEED, z, 0, 0];
+      })];
+      part.paintUnder = true;
+      return;
+    }
   });
 
   const eyeScale = boostedEyeScale(body, def.eyes);
