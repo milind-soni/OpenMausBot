@@ -4,7 +4,7 @@ import { chosenPin } from "./surface.ts";
 import type { Routine, RoutineRun } from "./routines.ts";
 
 /** A routine's own computer as it may hold one: only a bot routine that runs on this server keeps one. */
-export function routineComputer(value: unknown, routine: { target: Routine["target"] | string; runOn?: Routine["runOn"] | string }): RoutineComputer | undefined {
+export function routineComputer(value: unknown, routine: { target?: Routine["target"] | string; runOn?: Routine["runOn"] | string }): RoutineComputer | undefined {
   if (routine.target !== "bot" || routine.runOn === "cloud") return undefined;
   return ROUTINE_COMPUTERS.find((computer) => computer === value);
 }
@@ -20,13 +20,15 @@ export function runComputerPin(run: { computer?: unknown; runOn?: RoutineRun["ru
   return computer ? { surface: computer, surfaceSource: "user" } : undefined;
 }
 
-/** The owner of the cloud computer a run's start check waits for. The run's kept computer decides before the bot's Works on
- * setting, as it does for the run's turns, so a run kept on another computer never waits for the bot's cloud computer. */
-export function runCloudComputerOwner<B>(run: { botId: string; computer?: unknown; runOn?: RoutineRun["runOn"] | string; target: RoutineRun["target"] | string }, deps: {
+export interface RunCloudComputerDeps<B> {
   bot(botId: string): B | null | undefined;
   provider(bot: B, runOn: string | undefined, pinned: RoutineComputer | undefined): string | null;
   owner(bot: B): string;
-}): string | null {
+}
+
+/** The owner of the cloud computer a run (or a routine's next run) needs, so its start check waits for it and it stays
+ * awake. The kept computer decides before the bot's Works on setting, as it does for the run's turns. */
+export function runCloudComputerOwner<B>(run: { botId: string; computer?: unknown; runOn?: RoutineRun["runOn"] | string; target?: RoutineRun["target"] | string }, deps: RunCloudComputerDeps<B>): string | null {
   const bot = deps.bot(run.botId);
   return bot && deps.provider(bot, run.runOn, routineComputer(run.computer, run)) === "box" ? deps.owner(bot) : null;
 }
