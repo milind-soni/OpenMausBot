@@ -68,9 +68,9 @@ describe("a thread a teammate opened", () => {
       p.titles.turnStarted("thread", "turn");
       await vi.advanceTimersByTimeAsync(TITLE_REPLY_WAIT_MS);
       expect(p.generate).not.toHaveBeenCalled();
-      p.titles.replyReceived("thread", "turn", "First reply");
+      expect(p.generate).not.toHaveBeenCalled();
       p.titles.turnEnded("thread", "turn", "Last reply");
-      expect(p.generate).toHaveBeenCalledExactlyOnceWith({}, expect.stringContaining("First reply"), "follow-up");
+      expect(p.generate).toHaveBeenCalledExactlyOnceWith({}, expect.stringContaining("Last reply"), "follow-up");
     } finally {
       vi.useRealTimers();
     }

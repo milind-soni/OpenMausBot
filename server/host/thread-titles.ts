@@ -64,9 +64,6 @@ export function createAutomaticThreadTitles(generate = generateThreadTitle) {
       const current = pending.get(threadId);
       if (current && turnId && (room || current.turnId === undefined)) current.turnId = turnId;
     },
-    replyReceived(threadId: string, turnId: string | undefined, text: string) {
-      if (text.trim()) void finish(threadId, turnId, text.trim());
-    },
     turnEnded: (threadId: string, turnId?: string, reply?: string) => void finish(threadId, turnId, reply?.trim() || undefined),
     drop,
   };
