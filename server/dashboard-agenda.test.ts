@@ -61,7 +61,7 @@ describe("dashboard calendar agenda", () => {
       ],
     }), events: read, preferences: prefs });
     await handler({
-      path: "/api/dashboard/calendar-agenda", url: new URL("http://localhost/api/dashboard/calendar-agenda?calendarId=primary&calendarId=team"), method: "GET", res: { setHeader: vi.fn() },
+      path: "/api/dashboard/calendar-agenda", url: new URL("http://localhost/api/dashboard/calendar-agenda?calendarId=primary&calendarId=team&timeZone=Europe%2FBerlin"), method: "GET", res: { setHeader: vi.fn() },
       auth: { kind: "loopback", scopes: ["admin", "client"] },
       json: ((_res: unknown, status: number, body: unknown) => { response = { status, body }; }) as RouteContext["json"],
     } as unknown as RouteContext);
