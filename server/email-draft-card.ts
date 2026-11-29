@@ -224,7 +224,9 @@ const addressOf = (entry: string) => (/<([^<>]*)>\s*$/.exec(entry)?.[1] ?? entry
 const bare = (entry: string) => addressOf(entry).toLowerCase();
 const sameAddresses = (a: readonly string[], b: readonly string[]) =>
   JSON.stringify(entriesIn(a).map(bare).sort()) === JSON.stringify(entriesIn(b).map(bare).sort());
-const words = (value: string) => value.replace(/\s+/g, " ").trim();
+/** A plain body as the person reads it: Gmail's line endings and the spaces it leaves at line ends don't count; every
+ *  other space and blank line does. */
+const bodyText = (value: string) => value.replace(/\r\n?/g, "\n").replace(/[ \t]+$/gm, "").trimEnd();
 
 /** The draft as Gmail holds it now, from GMAIL_GET_DRAFT's answer (addresses without display names; the body only when
  *  Gmail gives its text), or undefined when the answer doesn't carry the message's headers. */
@@ -243,10 +245,10 @@ export function gmailDraftOf(data: unknown): (Omit<EmailDraftEdit, "body"> & { b
 }
 
 /** Whether Gmail still holds `base`, the draft the person started editing from. An HTML body is not compared (the card
- *  doesn't edit one); a plain one is compared by its words, as Gmail may rewrap lines. */
+ *  doesn't edit one); a plain one is compared line by line, so a blank line or a space added in Gmail counts. */
 export function draftUnchanged(base: EmailDraftEdit, gmail: NonNullable<ReturnType<typeof gmailDraftOf>>, html: boolean): boolean {
   return sameAddresses(base.to, gmail.to) && sameAddresses(base.cc, gmail.cc) && sameAddresses(base.bcc, gmail.bcc)
-    && words(base.subject) === words(gmail.subject) && (html || words(base.body) === words(gmail.body ?? ""));
+    && base.subject.trim() === gmail.subject.trim() && (html || bodyText(base.body) === bodyText(gmail.body ?? ""));
 }
 
 const where = { threadId: z.string().min(1).max(200), messageId: z.string().min(1).max(200) };

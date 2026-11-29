@@ -2,6 +2,7 @@
 // a loopback stand-in for Composio that holds Gmail's drafts. Nothing reaches a real Gmail or the person's own app.
 import { spawn, type ChildProcess } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,31 +39,31 @@ const api = async (method: string, path: string, body?: unknown) => {
   evidence.push({ method, path, body, result });
   return result;
 };
-const mint = async () => {
+const mint = async (thread = threadId) => {
   const response = await fetch(fixture.info.url + "/api/testing/internal-capability", {
     method: "POST", headers: { "content-type": "application/json", "x-openmausbot-test-capability": key },
-    body: JSON.stringify({ botId, threadId, kind: "connectors" }),
+    body: JSON.stringify({ botId, threadId: thread, kind: "connectors" }),
   });
   expect(response.status).toBe(201);
   return (await response.json() as any).token as string;
 };
 /** The bot's own Gmail call, through the server's connector relay. */
-const botCall = async (slug: string, args: Record<string, unknown>) => {
+const botCall = async (slug: string, args: Record<string, unknown>, thread = threadId) => {
   const response = await fetch(fixture.info.url + "/api/internal/connectors/mcp", {
-    method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${await mint()}` },
+    method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${await mint(thread)}` },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "COMPOSIO_MULTI_EXECUTE_TOOL", arguments: { tools: [{ tool_slug: slug, arguments: args }] } } }),
   });
   const body = await response.json() as any;
   evidence.push({ botCall: slug, args, status: response.status, isError: body.result?.isError === true });
   expect(response.status).toBe(200);
   expect(body.result?.isError).not.toBe(true);
+  return body;
 };
-const draftCard = async () => {
-  const rows = (await api("GET", `/api/threads/${threadId}/messages?limit=100`)).body.messages as any[];
-  return rows.findLast((row) => row.emailDraft);
-};
+const cardsIn = async (thread = threadId) =>
+  ((await api("GET", `/api/threads/${thread}/messages?limit=100`)).body.messages as any[]).filter((row) => row.emailDraft);
+const draftCard = async (thread = threadId) => (await cardsIn(thread)).at(-1);
 const fieldsOf = (card: any): Draft => ({ to: card.emailDraft.to, cc: card.emailDraft.cc, bcc: card.emailDraft.bcc, subject: card.emailDraft.subject, body: card.emailDraft.body });
-const save = (card: any, base: Draft, draft: Draft) => api("POST", "/api/email-draft", { threadId, messageId: card.id, action: "save", base, draft });
+const save = (card: any, base: Draft, draft: Draft, thread = threadId) => api("POST", "/api/email-draft", { threadId: thread, messageId: card.id, action: "save", base, draft });
 
 beforeAll(async () => {
   broker = createServer(async (req, res) => {
@@ -226,4 +227,38 @@ it("saves nothing when the bot loses Gmail write access while the call is being 
   expect(gmail.get(card.emailDraft.draftId)).toEqual(was);
   expect(fieldsOf(await draftCard())).toEqual(base);
   expect((await api("PATCH", `/api/bots/${botId}`, { connectorScopes: null })).status).toBe(200);
+});
+
+it("saves nothing from a card in a room, and nothing reaches Gmail", async () => {
+  const made = await api("POST", "/api/groups", { name: "Draft room", memberIds: [botId], setup: { bulletin: "", defaultResponder: { kind: "member", botId } } });
+  expect(made.status).toBe(201);
+  const room = made.body.group.threadId as string;
+  await botCall("GMAIL_CREATE_EMAIL_DRAFT", { user_id: "me", recipient_email: "ana@example.test", subject: "Room draft", body: "From the room." }, room);
+  const card = await draftCard(room);
+  expect(card.emailDraft.subject).toBe("Room draft");
+  const was = gmail.get(card.emailDraft.draftId);
+  const before = reached.length;
+  const refused = await save(card, fieldsOf(card), { ...fieldsOf(card), subject: "Saved from the room" }, room);
+  expect(refused.status).toBe(404);
+  expect(refused.body.errorKey).toBe("serverError.emailDraft.notHere");
+  expect(reached.slice(before)).toEqual([]);
+  expect(gmail.get(card.emailDraft.draftId)).toEqual(was);
+});
+
+it("keeps the bot's answer from Gmail when the card can't be written", async () => {
+  const cardsBefore = (await cardsIn()).length;
+  // Another connection holds the transcript database's write lock, so the server's card write fails.
+  const lock = new DatabaseSync(join(fixture.info.dataDir, "messages.db"));
+  lock.exec("BEGIN IMMEDIATE");
+  let answer: any;
+  try {
+    answer = await botCall("GMAIL_CREATE_EMAIL_DRAFT", { user_id: "me", recipient_email: "ana@example.test", subject: "Not shown", body: "Card write fails." });
+  } finally {
+    lock.exec("ROLLBACK");
+    lock.close();
+  }
+  const id = `draft-${gmail.size}`;
+  expect(gmail.get(id)?.subject).toBe("Not shown");
+  expect(JSON.parse(answer.result.content[0].text).data.results[0].response.data.id).toBe(id);
+  expect(await cardsIn()).toHaveLength(cardsBefore);
 });

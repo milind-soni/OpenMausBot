@@ -408,7 +408,21 @@ describe("POST /api/email-draft", () => {
     expect(threads.get("tA")![0]!.emailDraft?.to).toEqual(["ana@example.com", "dan@example.com"]);
   });
 
-  it("saves when Gmail holds the same draft written its own way: names on addresses, other order, rewrapped lines", async () => {
+  it("saves nothing when Gmail's body differs only in spacing the person would see, such as an added blank line", async () => {
+    for (const body of ["Hi both,\n\nready.", "Hi both, ready.", "Hi  both,\nready."]) {
+      const { connection, ran, gmail } = relayed(() => ({ successful: true, data: { id: "r-123" } }), undefined, { ...shownDraft, body });
+      const { store, row, route } = setup({}, connection);
+      const { context, sent } = request({ threadId: "t1", messageId: row.id, ...save });
+      await route(context);
+      expect(sent.status).toBe(409);
+      expect(errorKey(sent)).toBe("serverError.emailDraft.changed");
+      expect(ran).toEqual([READ]);
+      expect(gmail.body).toBe(body);
+      expect(store.rows[0]!.emailDraft!.body).toBe(body);
+    }
+  });
+
+  it("saves when Gmail holds the same draft written its own way: names on addresses, other order, other line endings", async () => {
     const { connection, ran } = relayed(() => ({ successful: true, data: { id: "r-123" } }), undefined,
       { ...shownDraft, to: ["Ben <BEN@example.com>", "\"Ana, A.\" <ana@example.com>"], body: "Hi both,\r\nready.\r\n" });
     const { row, route } = setup({}, connection);
