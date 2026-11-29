@@ -157,12 +157,12 @@ export class ChatMcpClient {
   private cleanup?: { elapsed: number; stopped: boolean };
   private stderrTail = "";
   private readonly configured: string[];
-  private readonly label: string;
+  /** Where a failed start stopped, for the log line that reports it. */
+  startupPhase?: string;
   private pending = new Map<number, { method: string; cancel(): void; resolve(value: unknown): void; reject(error: Error, matched?: boolean): void }>();
 
   /** `configured`: a server the person set up, whose own environment passes the bot box as theirs. */
-  constructor(server: Server, computerUse = false, configured = false, label = "computer") {
-    this.label = label;
+  constructor(server: Server, computerUse = false, configured = false) {
     this.frameBytes = computerUse ? 32 * 1024 * 1024 : FRAME_BYTES;
     this.configured = Object.values(server.env).filter((value) => value.length >= 6);
     try {
@@ -312,12 +312,10 @@ export class ChatMcpClient {
       const atFailure = writeState;
       await this.close().catch(() => {});
       if (startupMs === undefined || !(error instanceof Error)) throw error;
-      // The phase goes to the server log; the person and the model keep the short reason.
+      // Where startup stopped is for the server log; the person and the model keep the short reason.
       const { elapsed: cleanupMs, stopped } = this.cleanup!;
-      console.warn(`chat-mcp: "${this.label}" startup failed: ${error.message} (${method} request ${id}, ` +
-        `startup budget ${startupMs}ms, request budget ${timeout}ms, pipe write ${atFailure}, ` +
-        `matching response ${matched ? "received" : "absent"}, request elapsed ${elapsed}ms, ` +
-        `cleanup ${stopped ? "confirmed" : "unconfirmed"} in ${cleanupMs}ms)`);
+      this.startupPhase = `${method} request ${id}, startup budget ${startupMs}ms, request budget ${timeout}ms, pipe write ${atFailure}, ` +
+        `matching response ${matched ? "received" : "absent"}, request elapsed ${elapsed}ms, cleanup ${stopped ? "confirmed" : "unconfirmed"} in ${cleanupMs}ms`;
       throw error;
     }
   }
@@ -689,7 +687,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
   const skip = async (server: string, error: unknown, client = started.get(server)) => {
     const reason = error instanceof Error ? error.message : "MCP server failed to start";
     skipped.push({ server, reason });
-    console.warn(`chat-mcp: skipping MCP server "${server}" for this turn: ${reason}`);
+    console.warn(`chat-mcp: skipping MCP server "${server}" for this turn: ${reason}${client?.startupPhase ? ` (${client.startupPhase})` : ""}`);
     await client?.close();
   };
   const offeredTools: Array<{ origin: ToolOrigin; tools: CheckedTool[] }> = [];
@@ -777,7 +775,8 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
       if (host?.state === "starting" || host?.state === "failed") {
         const reason = host.state === "failed" ? host.reason : undefined;
         if (reason !== undefined) {
-          console.warn(`chat-mcp: this computer's tools did not start for this turn: ${reason}`);
+          const phase = mount.value.origin.client.startupPhase;
+          console.warn(`chat-mcp: this computer's tools did not start for this turn: ${reason}${phase ? ` (${phase})` : ""}`);
           options.notice?.(hostComputerNotice(options.conversation, reason));
           await mount.value.origin.client.close().catch(() => {});
         }
@@ -798,7 +797,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
     // Concurrent starts, consumed in config order so names and collision suffixes stay stable.
     const mounts = servers.map(async ([name, descriptor], index): Promise<Mounted> => {
       if (signal.aborted || closed) throw aborted();
-      const client = new ChatMcpClient(descriptor, computerUse, index >= builtIns, name);
+      const client = new ChatMcpClient(descriptor, computerUse, index >= builtIns);
       clients.push(client);
       started.set(name, client);
       startedAt[index] = client;

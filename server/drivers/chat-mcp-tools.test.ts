@@ -494,19 +494,18 @@ describe("Chat MCP session", () => {
     // tools/list needs a budget that outlasts the child's own start, or the overrun would land in initialize.
     it.each([["initialize", 1_000], ["tools/list", 2_500]] as const)("reports an overrun in %s as a startup timeout, not as a request whose outcome is uncertain", async (method, budget) => {
       const f = fixture(`if (message.method === "${method}") { return; }`);
-      const client = new ChatMcpClient(f.server, false, true, "audit");
+      const client = new ChatMcpClient(f.server, false, true);
       const id = method === "initialize" ? 1 : 2;
       const write = vi.spyOn(spawned.at(-1)!.stdin!, "write");
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       try {
         await expect(client.tools(f.controller.signal, undefined, budget)).rejects.toThrow(/^MCP startup timed out$/);
-        expect(warn).toHaveBeenCalledWith(expect.stringMatching(new RegExp(
-          `^chat-mcp: "audit" startup failed: MCP startup timed out \\(${method} request ${id}, startup budget ${budget}ms, request budget \\d+ms, pipe write completed, matching response absent, request elapsed \\d+ms, cleanup confirmed in \\d+ms\\)$`,
-        )));
+        expect(client.startupPhase).toMatch(new RegExp(
+          `^${method} request ${id}, startup budget ${budget}ms, request budget \\d+ms, pipe write completed, matching response absent, request elapsed \\d+ms, cleanup confirmed in \\d+ms$`,
+        ));
         const cancels = write.mock.calls.map(([chunk]) => JSON.parse(String(chunk))).filter((frame) => frame.method === "notifications/cancelled");
         expect(cancels.map((frame) => frame.params.requestId)).toEqual(method === "initialize" ? [] : [id]);
         expect(alive(f.read().pid)).toBe(false);
-      } finally { write.mockRestore(); warn.mockRestore(); await client.close(); }
+      } finally { write.mockRestore(); await client.close(); }
     });
   });
 
@@ -839,7 +838,7 @@ describe("Chat MCP shutdown verdict", () => {
       const session = await f.mount();
       expect(session.skipped).toEqual([{ server: "audit", reason: expect.stringContaining("MCP request failed") }]);
       expect(session.skipped[0]!.reason).not.toMatch(/private|tools\/list request 2/);
-      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/"audit" startup failed: MCP request failed.*tools\/list request 2.*matching response received.*cleanup unconfirmed in \d+ms/));
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/skipping MCP server "audit" for this turn: MCP request failed.*\(tools\/list request 2, .*matching response received.*cleanup unconfirmed in \d+ms\)/));
       expect(warn.mock.calls.flat().join("\n")).not.toMatch(/private/);
       expect(alive(f.read().pid)).toBe(false);
     } finally { warn.mockRestore(); }
