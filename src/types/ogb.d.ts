@@ -430,6 +430,16 @@ const __APP_VERSION__: string;
         /** From the person's click on another server's page. */
         set(on: boolean): Promise<import("../../electron/desktop-prefs.mjs").WindowFrameState>;
       };
+      /** The zoom of the whole window, the same on every page it shows. Absent on an older app and in a browser. */
+      appZoom?: {
+        state(): Promise<import("../../electron/app-zoom.mjs").AppZoomState>;
+        /** From the person's click or key on another server's page. */
+        zoomIn(): Promise<import("../../electron/app-zoom.mjs").AppZoomState>;
+        zoomOut(): Promise<import("../../electron/app-zoom.mjs").AppZoomState>;
+        reset(): Promise<import("../../electron/app-zoom.mjs").AppZoomState>;
+        /** A change from the View menu, its keys or another page. */
+        onChange(cb: (state: import("../../electron/app-zoom.mjs").AppZoomState) => void): () => void;
+      };
       /** The renderer-drawn Windows caption buttons; absent outside the
        * frameless Windows shell (macOS/Linux/browser keep native chrome). */
       windowControls?: {

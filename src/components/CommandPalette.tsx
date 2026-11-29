@@ -1,6 +1,6 @@
 import { t } from "@/lib/i18n";
 import { memo, useEffect, useRef, useState } from "react";
-import { MessageSquare, Search, SunMoon, Users } from "lucide-react";
+import { MessageSquare, Scan, Search, SunMoon, Users, ZoomIn, ZoomOut, type LucideIcon } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { api, openBot } from "@/state/store";
 import { useBotsApartFromTurns, useGroupsApartFromTurns, type BotApartFromTurns, type GroupApartFromTurns } from "@/state/apart-from-turns";
@@ -14,12 +14,22 @@ import { landOnSearchHit } from "@/lib/focus-message";
 import { imeComposing } from "@/lib/send-key";
 import { readColorScheme } from "@/lib/color-scheme";
 import { applySkinChoice, THEME_SKINS } from "@/lib/skins";
+import { runAppZoom, useAppZoom, type AppZoomCommand } from "@/lib/app-zoom";
+import { ShortcutHint } from "./ShortcutHint";
+import type { LocaleKey } from "@/locales";
 
 type PaletteEntry =
   | { kind: "bot"; bot: BotApartFromTurns }
   | { kind: "room"; group: GroupApartFromTurns }
   | { kind: "theme" }
+  | { kind: "zoom"; command: AppZoomCommand }
   | { kind: "message"; hit: SearchHit };
+
+const ZOOM_COMMANDS: ReadonlyArray<{ command: AppZoomCommand; label: LocaleKey; shortcut: string; icon: LucideIcon }> = [
+  { command: "zoomIn", label: "palette.zoomIn", shortcut: "zoom-in", icon: ZoomIn },
+  { command: "zoomOut", label: "palette.zoomOut", shortcut: "zoom-out", icon: ZoomOut },
+  { command: "reset", label: "palette.zoomReset", shortcut: "zoom-reset", icon: Scan },
+];
 
 const OPEN_EVENT = "omb:open-command-palette";
 
@@ -31,6 +41,7 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
   const store = useStoreRef(), dispatch = store.dispatch, allBots = useBotsApartFromTurns(), groups = useGroupsApartFromTurns();
   useActiveLocale();
   const showThreads = useShowThreads();
+  const zoom = useAppZoom();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [messageHits, setMessageHits] = useState<SearchHit[]>([]);
@@ -95,15 +106,22 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
   const bots = rankByName(allBots.filter((b) => !b.hidden), q);
   const rooms = rankByName(groups, q);
   const themeCommand = t("palette.toggleTheme").toLowerCase().includes(q);
+  const zoomGroup = zoom ? t("palette.zoomGroup", { percent: zoom.percent }) : "";
+  const zoomCommands = zoom ? ZOOM_COMMANDS.filter((item) => `${t(item.label)} ${zoomGroup}`.toLowerCase().includes(q)) : [];
   const entries: PaletteEntry[] = [
     ...bots.map((bot): PaletteEntry => ({ kind: "bot", bot })),
     ...rooms.map((group): PaletteEntry => ({ kind: "room", group })),
     ...(themeCommand ? [{ kind: "theme" } as const] : []),
+    ...zoomCommands.map(({ command }): PaletteEntry => ({ kind: "zoom", command })),
     ...(q ? messageHits.map((hit): PaletteEntry => ({ kind: "message", hit })) : []),
   ];
   const selected = entries.length ? Math.min(cursor, entries.length - 1) : 0;
 
   const activate = async (entry: PaletteEntry) => {
+    if (entry.kind === "zoom") {
+      await runAppZoom(entry.command);
+      return;
+    }
     if (entry.kind === "message") {
       const hit = entry.hit;
       try {
@@ -143,7 +161,8 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
 
   const roomOffset = bots.length;
   const themeOffset = bots.length + rooms.length;
-  const messageOffset = themeOffset + (themeCommand ? 1 : 0);
+  const zoomOffset = themeOffset + (themeCommand ? 1 : 0);
+  const messageOffset = zoomOffset + zoomCommands.length;
 
   const row = (key: string, index: number, onPick: () => void, children: React.ReactNode, twoLine = false) => (
     <button
@@ -244,6 +263,23 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
                 <span className="truncate text-[14px] text-ink">{t("palette.toggleTheme")}</span>
               </>,
             )}
+          {zoomCommands.length > 0 && (
+            <div data-palette-zoom={zoom?.percent} className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary tabular-nums">
+              {zoomGroup}
+            </div>
+          )}
+          {zoomCommands.map(({ command, label, shortcut, icon: Icon }, i) =>
+            row(
+              `zoom:${command}`,
+              zoomOffset + i,
+              () => void activate({ kind: "zoom", command }),
+              <>
+                <Icon size={16} aria-hidden="true" className="mx-[3px] shrink-0 text-ink-secondary" />
+                <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{t(label)}</span>
+                <ShortcutHint id={shortcut} />
+              </>,
+            ),
+          )}
           {q && messageHits.length > 0 && (
             <div className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary">
               {t("palette.messages")}

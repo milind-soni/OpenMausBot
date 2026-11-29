@@ -6,7 +6,20 @@ const role = (t, name, key, params) => ({ role: name, label: t(key, params) });
 
 // Electron 43's role labels are English only (lib/browser/api/menu-item-roles.ts), so each role menu is written out
 // with Electron's own items and order, and a label on every item.
-function roleMenus(t, isMac) {
+// The roles' own keys: Electron's zoomIn is CommandOrControl+Plus, which is Shift and the =/+ key off macOS, so that key
+// unshifted needs its own hidden item there.
+function zoomItems(t, isMac, zoom) {
+  const item = (name, key, accelerator, click) => (zoom ? { label: t(key), accelerator, click } : role(t, name, key));
+  const zoomIn = item("zoomIn", "native.role.zoomIn", "CommandOrControl+Plus", () => zoom.zoomIn());
+  return [
+    item("resetZoom", "native.role.actualSize", "CommandOrControl+0", () => zoom.reset()),
+    zoomIn,
+    ...(isMac ? [] : [{ ...zoomIn, accelerator: "CommandOrControl+=", visible: false }]),
+    item("zoomOut", "native.role.zoomOut", "CommandOrControl+-", () => zoom.zoomOut()),
+  ];
+}
+
+function roleMenus(t, isMac, zoom) {
   const file = { role: "fileMenu", label: t("native.role.file"), submenu: [isMac ? role(t, "close", "native.role.closeWindow") : role(t, "quit", process.platform === "win32" ? "native.role.exit" : "native.role.quit")] };
   const edit = {
     role: "editMenu",
@@ -44,11 +57,7 @@ function roleMenus(t, isMac) {
       role(t, "forceReload", "native.role.forceReload"),
       role(t, "toggleDevTools", "native.role.toggleDevTools"),
       { type: "separator" },
-      role(t, "resetZoom", "native.role.actualSize"),
-      role(t, "zoomIn", "native.role.zoomIn"),
-      // Electron's Zoom In key is Ctrl+Plus (Ctrl+Shift+=), so the unshifted =/+ key needs its own hidden item off macOS.
-      ...(isMac ? [] : [{ ...role(t, "zoomIn", "native.role.zoomIn"), accelerator: "CommandOrControl+=", visible: false }]),
-      role(t, "zoomOut", "native.role.zoomOut"),
+      ...zoomItems(t, isMac, zoom),
       { type: "separator" },
       role(t, "togglefullscreen", "native.role.toggleFullScreen"),
     ],
@@ -83,8 +92,10 @@ const whereItLives = (environment) => (environment.kind === "local" ? environmen
  * @param {(key: string, params?: Record<string, string | number>) => string} [input.t]
  * @param {{ checked: boolean, onToggle: (on: boolean) => void } | null} [input.openAtLogin] Open at Login, in the app
  *   menu on macOS and the File menu elsewhere; absent when this build cannot add a login item.
+ * @param {{ zoomIn(): unknown, zoomOut(): unknown, reset(): unknown } | null} [input.zoom] The app window's own zoom
+ *   (app-zoom.mjs) for the View menu's zoom items; without it they are Electron's roles.
  */
-export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFromClipboard, onConnect, onForget, onOpenSettings, onOrganizationSignIn, onAddCloud, sublabels = {}, home = null, localPlace = true, openAtLogin = null, t = nativeText.englishText.t }) {
+export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFromClipboard, onConnect, onForget, onOpenSettings, onOrganizationSignIn, onAddCloud, sublabels = {}, home = null, localPlace = true, openAtLogin = null, zoom = null, t = nativeText.englishText.t }) {
   const isMac = process.platform === "darwin";
   const active = environments.find((e) => e.id === activeId) ?? null;
   const others = home ? environments.filter((e) => e.origin !== home.origin && e.kind !== "local") : [];
@@ -123,7 +134,7 @@ export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFr
     ],
   };
   const atLogin = openAtLogin ? [{ id: "open-at-login", label: t("native.menu.openAtLogin"), type: "checkbox", checked: openAtLogin.checked, click: () => openAtLogin.onToggle(!openAtLogin.checked) }] : [];
-  const roles = roleMenus(t, isMac);
+  const roles = roleMenus(t, isMac, zoom);
   const settings = { label: t("native.menu.settings"), accelerator: "CmdOrCtrl+,", click: () => onOpenSettings() };
   const file = !isMac && openAtLogin ? { ...roles.file, submenu: [...atLogin, { type: "separator" }, role(t, "quit", "native.role.quit")] } : roles.file;
   if (!isMac) file.submenu.push({ ...settings, visible: false });
