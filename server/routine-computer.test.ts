@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { chatComputer, runComputerPin } from "./routine-computer.ts";
+import { chatComputer, runCloudComputerOwner, runComputerPin } from "./routine-computer.ts";
 import { loadRoutine, loadRun } from "./routine-load.ts";
 import { RoutineRequestService, type RoutineRequestMessage, type RoutineRequestOptionCard, type RoutineRequestStore } from "./routine-requests.ts";
 import { routineRunDefinition } from "./routine-run-definition.ts";
@@ -138,5 +138,28 @@ describe("a routine's own computer", () => {
     expect(loadRun(run).computer).toBe("vm");
     // SAFETY: deliberately invalid persisted value.
     expect(loadRun({ ...run, computer: "mainframe" as never })).not.toHaveProperty("computer");
+  });
+});
+
+describe("the start check of a run that keeps a computer", () => {
+  type Bot = { id: string; computer: "local" | "vm" | "cloud" };
+  const bots: Record<string, Bot> = { cloudy: { id: "cloudy", computer: "cloud" }, plain: { id: "plain", computer: "local" } };
+  // Mirrors turnProvider: a cloud run or a cloud place (the kept computer first, else Works on) uses the bot's cloud computer.
+  const owner = (run: { botId: string; computer?: "local" | "vm" | "cloud" | "browser"; runOn?: "maus" | "cloud"; target: "bot" }) => runCloudComputerOwner(run, {
+    bot: (botId) => bots[botId] ?? null,
+    provider: (bot, runOn, pinned) => runOn === "cloud" || (pinned ?? bot.computer) === "cloud" ? "box" : null,
+    owner: (bot) => `owner-${bot.id}`,
+  });
+
+  it("never waits for the bot's cloud computer when the run keeps another computer", () => {
+    expect(owner({ botId: "cloudy", computer: "vm", runOn: "maus", target: "bot" })).toBeNull();
+    expect(owner({ botId: "cloudy", computer: "local", target: "bot" })).toBeNull();
+  });
+
+  it("waits for it as before when the run keeps none or keeps the cloud computer", () => {
+    expect(owner({ botId: "cloudy", runOn: "maus", target: "bot" })).toBe("owner-cloudy");
+    expect(owner({ botId: "plain", computer: "cloud", target: "bot" })).toBe("owner-plain");
+    expect(owner({ botId: "plain", target: "bot" })).toBeNull();
+    expect(owner({ botId: "gone", target: "bot" })).toBeNull();
   });
 });

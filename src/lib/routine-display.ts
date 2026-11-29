@@ -60,7 +60,7 @@ export function routineNextLabel(routine: Routine): string {
 /** The words for a computer a routine keeps for its runs. */
 export function routineComputerLabel(computer: RoutineComputer, cloudHome: boolean): string {
   if (computer === "cloud") return t("routines.runsOn.botCloud");
-  if (computer === "vm" && !cloudHome) return t("routines.runsOn.botVm");
+  if (computer === "vm") return t("routines.runsOn.botVm");
   if (computer === "browser") return t("routines.runsOn.browser");
   return t(cloudHome ? "routines.runsOn.cloudHome" : "routines.runsOn.local");
 }
