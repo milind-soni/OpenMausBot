@@ -38,7 +38,8 @@ mints no code. Without a TTY (service unit, `docker compose logs`), non-relay
 owner trust does not print the code; it prints `Get a pairing code: npx
 openmausbot pair`. Under `OMB_LOOPBACK_TRUST=service`, `serve` prints shared
 server email-sign-in guidance (`...access add you@example.com`) instead. There,
-that later `pair` is refused; use email sign-in
+that later unauthenticated `pair` is refused, but `pair` still works with a
+saved admin session for the local server; use email sign-in
 (`npx openmausbot access add you@example.com`, or in Docker:
 `docker compose exec omb openmausbot access add you@example.com`) or pair from
 a signed-in admin's Settings instead. Exception: non-relay
