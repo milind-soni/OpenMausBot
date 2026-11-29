@@ -341,6 +341,29 @@ describe("steer-queue module", () => {
     expect(run.mock.calls.map((call) => call[2])).toEqual(["my own request", "older report", "older note"]);
   });
 
+  it("keeps a row without a timestamp behind a first message queued after it, across restarts", () => {
+    const bot = fakeBot("bot-legacy-clock", "thread-legacy-clock", true);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    let clock = 1_000;
+    const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    try {
+      saveChatFollowup({ id: "legacy-plain-line", kind: "bot", ownerId: bot.id, threadId: bot.threadId,
+        payload: { text: "older person line", prompt: "older person line" } });
+      restoreSteeredMessages();
+      clock = 200_000;
+      queueSteeredMessage(bot.id, bot.threadId, "my own request", { first: true });
+      clock = 300_000;
+      restoreSteeredMessages();
+    } finally {
+      now.mockRestore();
+    }
+    bot.busy = false;
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls.map((call) => call[2])).toEqual(["older person line", "my own request"]);
+  });
+
   it("drains one call's spoken lines as one turn, and the next call's as its own", () => {
     const bot = fakeBot("bot-call-groups", "thread-call-groups", true);
     const store = fakeStore([bot]);
