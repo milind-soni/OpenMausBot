@@ -16,6 +16,8 @@ export interface DesktopNoticesBridge {
 export interface DesktopAnalyticsBridge {
   /** null until a choice is saved; a server's page is told only false, when this desktop turned analytics off. */
   enabled(): boolean | null;
+  /** This computer's page only: the id the app itself sends its usage events under; null with analytics off. */
+  id?(): string | null;
   /** This computer's page only. */
   set?(enabled: boolean): Promise<void>;
 }
@@ -37,6 +39,10 @@ export interface DesktopPrefs {
   markSeen(id: string): void;
   analytics(): boolean | null;
   setAnalytics(enabled: boolean): void;
+  /** Random, made on first use; null with analytics off, and none is made then. */
+  analyticsId(): string | null;
+  activeDay(): string | null;
+  setActiveDay(day: string): void;
   language(): string | null;
   /** False for anything that is not a locale code or "". */
   setLanguage(language: unknown): boolean;

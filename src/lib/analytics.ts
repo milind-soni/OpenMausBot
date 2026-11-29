@@ -39,7 +39,8 @@ export function optAction(enabled: boolean, running: boolean): OptAction {
 
 export function setAnalyticsEnabled(enabled: boolean) {
   choice = enabled;
-  void desktopSwitch()?.set?.(enabled).catch(() => {});
+  // The desktop app deletes its analytics id with the switch off and makes a new one once it is on again.
+  void desktopSwitch()?.set?.(enabled).then(() => { if (enabled && client) useDesktopId(client); }, () => {});
   try {
     localStorage.setItem(OPT_OUT_KEY, enabled ? "0" : "1");
   } catch {
@@ -114,6 +115,7 @@ function start(posthog: PostHog) {
   for (const key of ["$initial_person_info", "$initial_referrer_info", "$initial_campaign_params"]) posthog.unregister(key);
   // opt_out_capturing() persists in PostHog's own storage, so a later opt-in would boot opted out.
   if (posthog.has_opted_out_capturing()) posthog.opt_in_capturing({ captureEventName: false });
+  useDesktopId(posthog);
   client = posthog;
   const platform = pagePlatform();
   posthog.register({ app_version: appVersion(), surface: analyticsSurface(), platform });
@@ -124,6 +126,16 @@ function start(posthog: PostHog) {
   posthog.capture("app_opened", { platform });
   watchActiveDays();
   for (const call of pending.splice(0)) call(posthog);
+}
+
+/**
+ * This computer's own page in the desktop app sends under the app's analytics id, not one kept in the page's storage:
+ * the app serves that page on whichever of its ports is free, each with its own storage, and the app's own events
+ * (electron/desktop-active.mjs) are the same install's. A server's page is given no id and keeps its own.
+ */
+function useDesktopId(posthog: PostHog) {
+  const id = desktopSwitch()?.id?.();
+  if (id && posthog.get_distinct_id() !== id) posthog.register({ distinct_id: id, $device_id: id });
 }
 
 function pagePlatform() {

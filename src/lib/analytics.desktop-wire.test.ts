@@ -53,8 +53,14 @@ Object.defineProperty(navigator, "webdriver", { configurable: true, get: () => f
 Object.defineProperty(navigator, "userAgent", { configurable: true, get: () => DESKTOP_USER_AGENT });
 vi.stubGlobal("sessionStorage", memoryStorage());
 vi.stubGlobal("localStorage", memoryStorage());
-// The desktop app's bridge on this computer's own page, with no analytics choice kept yet.
-Object.assign(window, { ogb: { environments: {}, desktopAnalytics: { enabled: () => null, set: async () => {} } } });
+// The desktop app's bridge on this computer's own page, with no analytics choice kept yet. Main deletes its analytics
+// id when the switch goes off and makes a new one when it comes back on.
+const INSTALL_IDS = ["install-AAAAAAAAAAAAAAAAAAAAAAAAAAAA", "install-BBBBBBBBBBBBBBBBBBBBBBBBBBBB"];
+let installId: string | null = INSTALL_IDS[0]!;
+Object.assign(window, { ogb: { environments: {}, desktopAnalytics: {
+  enabled: () => null, id: () => installId,
+  set: async (enabled: boolean) => { installId = enabled ? INSTALL_IDS[1]! : null; },
+} } });
 // PostHog's CDN config for this project, as posthog-js would have loaded it.
 (window as unknown as Record<string, unknown>)._POSTHOG_REMOTE_CONFIG = {
   [TOKEN]: {
@@ -73,7 +79,7 @@ async function bodyText(body: unknown): Promise<string> {
   return (bytes[0] === 0x1f && bytes[1] === 0x8b ? gunzipSync(bytes) : bytes).toString("utf8");
 }
 
-type Sent = { event: string; properties: Record<string, unknown> };
+type Sent = { event: string; properties: Record<string, unknown> & { distinct_id?: string } };
 async function events(): Promise<Sent[]> {
   const bodies = await Promise.all(sent.map(({ body }) => bodyText(body)));
   return bodies.filter(Boolean).flatMap((body) => { const parsed = JSON.parse(body) as Sent | { batch: Sent[] }; return "batch" in parsed ? parsed.batch : [parsed]; });
@@ -103,12 +109,24 @@ it("sends the desktop app's page events although the app's user agent carries a 
       expect(properties).not.toHaveProperty("$browser_type");
     }
     expect(JSON.stringify(all)).not.toContain("127.0.0.1");
+    // One install is one id: the app's own, whichever port's storage this page has.
+    expect([...new Set(all.map(({ properties }) => properties.distinct_id))]).toEqual([INSTALL_IDS[0]]);
 
     const before = sent.length;
     analytics.setAnalyticsEnabled(false);
     analytics.track("after_off");
     for (let elapsed = 0; elapsed < 600; elapsed += 10) await vi.advanceTimersByTimeAsync(10_000);
     expect(sent.slice(before).map(({ url }) => url)).toEqual([]);
+
+    analytics.setAnalyticsEnabled(true);
+    await vi.advanceTimersByTimeAsync(0);
+    analytics.track("after_on");
+    for (let elapsed = 0; elapsed < 60; elapsed += 10) {
+      await vi.advanceTimersByTimeAsync(10_000);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    await vi.waitFor(async () => expect((await events()).map(({ event }) => event)).toContain("after_on"), { timeout: 30_000, interval: 20 });
+    expect((await events()).filter(({ event }) => event === "after_on").map(({ properties }) => properties.distinct_id)).toEqual([INSTALL_IDS[1]]);
   } finally {
     vi.useRealTimers();
   }

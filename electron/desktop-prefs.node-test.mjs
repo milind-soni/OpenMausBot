@@ -122,7 +122,7 @@ function desktopMain({ offered = true, page = event => event.page, config = () =
   });
   const ask = (channel, page, ...args) => handlers.get(channel)({ page, sender: `${page}-page` }, ...args);
   const answer = channel => page => { const event = { page }; listeners.get(channel)(event); return event.returnValue; };
-  return { ask, read: answer("desktop-analytics:read"), language: answer("desktop-language:read"), told, languages, calls, channels: [...handlers.keys()], saved: () => saved, later: ms => { now += ms; } };
+  return { ask, read: answer("desktop-analytics:read"), id: answer("desktop-analytics:id"), language: answer("desktop-language:read"), told, languages, calls, channels: [...handlers.keys()], saved: () => saved, later: ms => { now += ms; } };
 }
 
 test("every page of this desktop's window reads and records the same notices; nothing else is answered", async () => {
@@ -180,6 +180,54 @@ test("the analytics switch is This computer's page's to set; a server's page in 
   assert.equal(main.read("server"), null);
   const broken = desktopMain({ page: () => { throw new Error("Object has been destroyed"); } });
   assert.equal(broken.read("local"), null);
+});
+
+test("the analytics id is made once, kept across restarts, and deleted with its day when the switch goes off", () => {
+  let saved = null;
+  const open = () => createDesktopPrefs({ read: () => saved, write: value => { saved = structuredClone(value); } });
+  const first = open();
+  assert.equal(saved, null, "nothing is made until something is to be sent");
+  const id = first.analyticsId();
+  assert.match(id, /^[A-Za-z0-9_-]{32}$/);
+  assert.equal(first.analyticsId(), id);
+  assert.notEqual(id, first.installId(), "never the id the product-updates question knows this computer by");
+  first.setActiveDay("2026-11-29"); first.setActiveDay("not a day");
+  assert.equal(open().analyticsId(), id, "the same after a restart");
+  assert.equal(open().activeDay(), "2026-11-29");
+  first.setAnalytics(true);
+  assert.equal(open().analyticsId(), id, "turning it on keeps the id");
+
+  first.setAnalytics(false);
+  assert.deepEqual([saved.analytics, "analyticsId" in saved, "activeDay" in saved], [false, false, false], "deleted from the file");
+  assert.equal(typeof saved.installId, "string", "nothing else is touched");
+  for (const prefs of [first, open()]) {
+    assert.equal(prefs.analyticsId(), null); assert.equal(prefs.activeDay(), null);
+    prefs.setActiveDay("2026-11-30");
+  }
+  assert.deepEqual(["analyticsId" in saved, "activeDay" in saved], [false, false], "none is made while it is off");
+  saved = { analytics: false, analyticsId: id, activeDay: "2026-11-29" };
+  assert.deepEqual([open().analyticsId(), open().activeDay()], [null, null], "a file that still names one is not believed");
+
+  saved = { analytics: false };
+  const again = open();
+  again.setAnalytics(true);
+  assert.notEqual(again.analyticsId(), id, "on again is a new id");
+});
+
+test("only this computer's own page is told the analytics id; none is made for another page, with the switch off or in a silenced run", async () => {
+  const main = desktopMain();
+  for (const page of ["cloud", "server", null]) assert.equal(main.id(page), null, String(page));
+  assert.equal(main.saved(), null, "asking from another page makes no id");
+  const id = main.id("local");
+  assert.match(id, /^[A-Za-z0-9_-]{32}$/);
+  assert.equal(main.id("local"), id);
+  for (const page of ["cloud", "server", null]) assert.equal(main.id(page), null, String(page));
+  await main.ask("desktop-analytics:set", "local", false);
+  assert.equal(main.id("local"), null);
+  assert.equal("analyticsId" in main.saved(), false);
+  const silent = desktopMain({ silenced: () => true });
+  assert.equal(silent.id("local"), null);
+  assert.equal(silent.saved(), null);
 });
 
 test("a run that sends no analytics reads as switched off on every page of the window, whatever choice is kept", async () => {
@@ -289,6 +337,7 @@ test("the preload gives every page of the window the notices and the switch's st
     assert.equal(page.bridge.desktopAnalytics.enabled(), false, "turned off on this desktop");
     assert.deepEqual(asked(), ["desktop-analytics:read"]);
     assert.equal(page.bridge.desktopAnalytics.set, undefined, "a server's page cannot change the desktop's switch");
+    assert.equal(page.bridge.desktopAnalytics.id, undefined, "a server's page cannot ask for the desktop's analytics id");
     await page.bridge.desktopNotices.state(); await page.bridge.desktopNotices.seen({ toString: () => POPUP });
     assert.deepEqual(page.invoked, [["desktop-notices:state"], ["desktop-notices:seen", POPUP]]);
     assert.deepEqual(Object.keys(page.bridge.desktopNotices), ["state", "seen", "shown"], "no page moves the window to this computer");
@@ -302,6 +351,8 @@ test("the preload gives every page of the window the notices and the switch's st
   await local.bridge.desktopAnalytics.set(true);
   assert.equal(local.bridge.desktopAnalytics.enabled(), true);
   assert.deepEqual(local.invoked, [["desktop-analytics:set", true]]);
+  assert.equal(local.bridge.desktopAnalytics.id(), null, "main told no id");
+  assert.equal(local.synced.at(-1), "desktop-analytics:id", "asked of main each time, never kept by the page's bridge");
   const unsaved = preload(LOCAL);
   for (let i = 0; i < 3; i++) assert.equal(unsaved.bridge.desktopAnalytics.enabled(), null);
   assert.deepEqual(unsaved.synced, ["desktop-analytics:read"], "no choice saved yet is asked once too");
