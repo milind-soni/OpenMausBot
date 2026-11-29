@@ -2941,8 +2941,7 @@ function previewSystemPrompt(bot: BotRecord) {
   const totalBytes = built.sections.reduce((n, s) => n + s.bytes, 0);
   return {
     sections: built.sections,
-    totalBytes,
-    compilerShadow: built.compilerShadow,
+    totalBytes, compilerShadow: built.compilerShadow,
     approxTokens: Math.ceil(totalBytes / 4), heavy: heavyPrompt(built.sections),
     note:
       "Preview from current bot settings, not the exact prompt of a running task. Task folders, notes, recall, selected skills and available connections can change the dispatched prompt. Token count is an estimate.",
@@ -11612,8 +11611,7 @@ function configStatus() {
       skillAuthoring: skillAuthoringEnabled(cfg),
       skillReview: cfg.features?.skillReview === true,
       skillReviewSteps: skillReviewSteps(cfg),
-      skillsLibrary: skillsLibraryEnabled(cfg),
-      promptCompiler: cfg.features?.promptCompiler === true,
+      skillsLibrary: skillsLibraryEnabled(cfg), promptCompiler: cfg.features?.promptCompiler === true,
       shareLearnedSkills: skillsHost.mode(),
       showToolCalls: showToolCallsEnabled(cfg),
       browser: builtInBrowserEnabled(cfg),
