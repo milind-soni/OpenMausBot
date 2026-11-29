@@ -3019,8 +3019,8 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(recorder.events.filter((event) => event.type === "turn.retrying")).toHaveLength(mode === "happy" ? 0 : 1);
   });
 
-  it("fails before user submission if native instruction updates are unsupported", async () => {
-    await create({ mode: "instructions-unsupported" });
+  it.each(["instructions-unsupported", "instructions-unknown-variant"])("fails before user submission if native instruction updates are unsupported (%s)", async (mode) => {
+    await create({ mode });
     const dump = join(scratch, "unsupported.json");
     process.env.FAKE_CODEX_DUMP = dump;
     await instance.adapter.sendTurn({ threadId: "t-old-codex", text: "go", system: "rules", resumeCursor: "old-session" });
