@@ -5933,7 +5933,7 @@
   "routines.runsOn.botCloud": "The bot's cloud desktop",
   "routines.runsOn.botVm": "The bot's private desktop",
   "routines.runsOn.browser": "The built-in browser",
-  "routines.runsOn.keptHint": "Kept from the chat it was made in. Change it in Edit.",
+  "routines.runsOn.keptHint": "Set for this routine, so every run uses it. Change it in Edit.",
   "routines.computer.label": "Computer",
   "routines.computer.worksOn": "The bot's Works on setting",
   "routines.computer.help": "Each run works on this computer. A routine made in a chat keeps that chat's computer.",

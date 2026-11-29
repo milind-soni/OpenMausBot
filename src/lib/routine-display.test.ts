@@ -86,9 +86,9 @@ describe("a run's status", () => {
 });
 
 describe("a routine that keeps its chat's computer", () => {
-  it("shows that computer, over the bot's Works on setting, and says where it came from", () => {
+  it("shows that computer, over the bot's Works on setting, and says it is set for the routine", () => {
     const kept = (computer: "local" | "vm" | "cloud" | "browser", cloudHome = false) => routineRunsOn({ roomGoal: false, computer: "cloud", kept: computer, cloudHome });
-    const hint = "Kept from the chat it was made in. Change it in Edit.";
+    const hint = "Set for this routine, so every run uses it. Change it in Edit.";
     expect(kept("vm")).toEqual({ label: "The bot's private desktop", hint });
     expect(kept("local")).toEqual({ label: "This computer", hint });
     expect(kept("browser")).toEqual({ label: "The built-in browser", hint });

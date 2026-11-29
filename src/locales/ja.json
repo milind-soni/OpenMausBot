@@ -5041,7 +5041,7 @@
   "routines.runsOn.botCloud": "ボットのクラウドデスクトップ",
   "routines.runsOn.botVm": "ボットの専用デスクトップ",
   "routines.runsOn.browser": "内蔵ブラウザー",
-  "routines.runsOn.keptHint": "作成したチャットから引き継ぎました。編集で変更できます。",
+  "routines.runsOn.keptHint": "このルーティン用に設定済みで、毎回の実行で使われます。編集で変更できます。",
   "routines.computer.label": "コンピューター",
   "routines.computer.worksOn": "ボットの作業先の設定",
   "routines.computer.help": "毎回の実行はこのコンピューターで作業します。チャットで作成したルーティンは、そのチャットのコンピューターを使い続けます。",

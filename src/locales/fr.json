@@ -1802,7 +1802,7 @@
   "routines.runsOn.botCloud": "Le bureau cloud du bot",
   "routines.runsOn.botVm": "Le bureau privé du bot",
   "routines.runsOn.browser": "Le navigateur intégré",
-  "routines.runsOn.keptHint": "Repris de la discussion où elle a été créée. Modifiable dans Modifier.",
+  "routines.runsOn.keptHint": "Défini pour cette routine : chaque exécution l'utilise. Modifiable dans Modifier.",
   "routines.computer.label": "Ordinateur",
   "routines.computer.worksOn": "Le réglage « Travaille sur » du bot",
   "routines.computer.help": "Chaque exécution travaille sur cet ordinateur. Une routine créée dans une discussion garde l'ordinateur de cette discussion.",

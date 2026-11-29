@@ -5228,7 +5228,7 @@
   "routines.runsOn.botCloud": "機器人的雲端桌面",
   "routines.runsOn.botVm": "機器人的私人桌面",
   "routines.runsOn.browser": "內建瀏覽器",
-  "routines.runsOn.keptHint": "沿用建立它的聊天。可在「編輯」中更改。",
+  "routines.runsOn.keptHint": "已為此例行工作設定，每次執行都會使用。可在「編輯」中更改。",
   "routines.computer.label": "電腦",
   "routines.computer.worksOn": "機器人的「執行位置」設定",
   "routines.computer.help": "每次執行都在這台電腦上工作。在聊天中建立的例行工作會沿用該聊天的電腦。",

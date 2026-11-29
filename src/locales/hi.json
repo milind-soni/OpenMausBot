@@ -1800,7 +1800,7 @@
   "routines.runsOn.botCloud": "बॉट का क्लाउड डेस्कटॉप",
   "routines.runsOn.botVm": "बॉट का निजी डेस्कटॉप",
   "routines.runsOn.browser": "बिल्ट-इन ब्राउज़र",
-  "routines.runsOn.keptHint": "जिस चैट में बना था, वहीं से लिया गया। इसे संपादित करें में बदलें।",
+  "routines.runsOn.keptHint": "इस रूटीन के लिए तय है, हर रन इसी का उपयोग करता है। इसे संपादित करें में बदलें।",
   "routines.computer.label": "कंप्यूटर",
   "routines.computer.worksOn": "बॉट की \"काम करता है\" सेटिंग",
   "routines.computer.help": "हर रन इसी कंप्यूटर पर काम करता है। किसी चैट में बना रूटीन उस चैट का कंप्यूटर रखता है।",

@@ -4074,7 +4074,7 @@
   "routines.runsOn.botCloud": "El escritorio en la nube del bot",
   "routines.runsOn.botVm": "El escritorio privado del bot",
   "routines.runsOn.browser": "El navegador integrado",
-  "routines.runsOn.keptHint": "Tomado del chat donde se creó. Cámbialo en Editar.",
+  "routines.runsOn.keptHint": "Fijado para esta rutina; cada ejecución lo usa. Cámbialo en Editar.",
   "routines.computer.label": "Equipo",
   "routines.computer.worksOn": "El ajuste «Trabaja en» del bot",
   "routines.computer.help": "Cada ejecución trabaja en este equipo. Una rutina creada en un chat conserva el equipo de ese chat.",

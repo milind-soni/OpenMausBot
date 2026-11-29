@@ -3499,7 +3499,7 @@
   "routines.runsOn.botCloud": "Botun bulut masaüstü",
   "routines.runsOn.botVm": "Botun özel masaüstü",
   "routines.runsOn.browser": "Yerleşik tarayıcı",
-  "routines.runsOn.keptHint": "Oluşturulduğu sohbetten alındı. Düzenle'den değiştirin.",
+  "routines.runsOn.keptHint": "Bu rutin için ayarlandı, her çalıştırma bunu kullanır. Düzenle'den değiştirin.",
   "routines.computer.label": "Bilgisayar",
   "routines.computer.worksOn": "Botun \"Çalıştığı ortam\" ayarı",
   "routines.computer.help": "Her çalıştırma bu bilgisayarda çalışır. Bir sohbette oluşturulan rutin o sohbetin bilgisayarını korur.",

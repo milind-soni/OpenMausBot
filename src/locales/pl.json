@@ -4428,7 +4428,7 @@
   "routines.runsOn.botCloud": "Pulpit w chmurze bota",
   "routines.runsOn.botVm": "Prywatny pulpit bota",
   "routines.runsOn.browser": "Wbudowana przeglądarka",
-  "routines.runsOn.keptHint": "Przejęte z czatu, w którym ją utworzono. Zmień w Edytuj.",
+  "routines.runsOn.keptHint": "Ustawiony dla tej rutyny, każde uruchomienie go używa. Zmień w Edytuj.",
   "routines.computer.label": "Komputer",
   "routines.computer.worksOn": "Ustawienie „Działa na” bota",
   "routines.computer.help": "Każde uruchomienie działa na tym komputerze. Rutyna utworzona w czacie zachowuje komputer tego czatu.",

@@ -4835,7 +4835,7 @@
   "routines.runsOn.botCloud": "봇의 클라우드 데스크톱",
   "routines.runsOn.botVm": "봇의 비공개 데스크톱",
   "routines.runsOn.browser": "내장 브라우저",
-  "routines.runsOn.keptHint": "만든 채팅에서 가져왔습니다. 수정에서 바꿀 수 있습니다.",
+  "routines.runsOn.keptHint": "이 루틴에 설정되어 매 실행에 사용됩니다. 수정에서 바꿀 수 있습니다.",
   "routines.computer.label": "컴퓨터",
   "routines.computer.worksOn": "봇의 작업 위치 설정",
   "routines.computer.help": "매 실행이 이 컴퓨터에서 작업합니다. 채팅에서 만든 루틴은 그 채팅의 컴퓨터를 유지합니다.",

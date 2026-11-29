@@ -2181,7 +2181,7 @@
   "routines.runsOn.botCloud": "Хмарний робочий стіл бота",
   "routines.runsOn.botVm": "Приватний робочий стіл бота",
   "routines.runsOn.browser": "Вбудований браузер",
-  "routines.runsOn.keptHint": "Взято з чату, де її створено. Змініть у розділі «Редагувати».",
+  "routines.runsOn.keptHint": "Задано для цієї рутини, його використовує кожен запуск. Змініть у розділі «Редагувати».",
   "routines.computer.label": "Комп'ютер",
   "routines.computer.worksOn": "Налаштування бота «Працює на»",
   "routines.computer.help": "Кожен запуск працює на цьому комп'ютері. Рутина, створена в чаті, зберігає комп'ютер цього чату.",
