@@ -1906,8 +1906,8 @@
     ]
   },
   "skills+shared+voice+x+team+board": {
-    "bytes": 74945,
-    "sha256": "02c4fd790a53e0afadac16e06f56e4a7b9ef76e5631e90747e4dd478b6d06ede",
+    "bytes": 74993,
+    "sha256": "80d89daf0da4e6f5b5063aa7c399cd7b484f22f42f154aa5769a6b75f99a9d0a",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1981,8 +1981,8 @@
     ]
   },
   "default+room+board": {
-    "bytes": 59430,
-    "sha256": "008f460d504c4491b32a8e300af902650dfa514215cf631ff492a77b684d214b",
+    "bytes": 59478,
+    "sha256": "12762f90b4eea4371879508841982d5d6bd20425ab348cf1af81f52dc2778c2a",
     "tools": [
       "tool_result_read",
       "list_room_targets",
