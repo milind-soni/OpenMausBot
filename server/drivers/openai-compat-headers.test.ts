@@ -138,10 +138,14 @@ describe("OpenAI-compatible custom headers config & resolution", () => {
       headers: [{ name: "X-Env", value: "prod", required: true, secret: false }],
     });
 
+    expect(() => decodeCustomHeaders({
+      enabled: true,
+      headers: [{ name: "X-Short-Pin", value: "pass", secret: true }],
+    })).toThrow(CustomHeaderValidationError);
+
     const dynamicSecrets = decodeCustomHeaders({
       enabled: true,
       headers: [
-        { name: "X-Short-Pin", value: "pass", secret: true },
         { name: "X-Templated-Secret", value: "tok-{threadId}", secret: true },
       ],
     });
