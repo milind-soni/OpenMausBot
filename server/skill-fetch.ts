@@ -11,7 +11,7 @@ const RAW_HOST = "raw.githubusercontent.com";
 const USER_AGENT = "OpenMausBot-skills";
 const LISTING_MAX_BYTES = 1_048_576;
 // GitHub allows 60 API requests an hour without sign-in; downloads from the raw host are not counted against it.
-const IMPORT_LIMITS = { apiRequests: 128, downloads: 1_000, bytes: 64 * 1_048_576, ms: 120_000 };
+const IMPORT_LIMITS = { apiRequests: 256, downloads: 1_000, bytes: 64 * 1_048_576, ms: 120_000 };
 const PARALLEL_DOWNLOADS = 4;
 class ImportLimitError extends Error {}
 class GitHubApiError extends Error {}
@@ -302,9 +302,9 @@ async function fetchBytes(url: string, fetcher: typeof fetch): Promise<Buffer> {
   return Buffer.from(await response.arrayBuffer());
 }
 
-export const MAX_SKILLS_PER_IMPORT = 30;
+export const MAX_SKILLS_PER_IMPORT = 100;
 const MAX_FOLDERS_WALKED = 24;
-const MAX_CHILDREN_PER_FOLDER = 60;
+const MAX_CHILDREN_PER_FOLDER = 100;
 
 const passThrough = (error: unknown) => error instanceof ImportLimitError || (error instanceof Error && error.name === "TimeoutError");
 
