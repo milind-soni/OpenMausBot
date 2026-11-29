@@ -6,7 +6,7 @@ import { t } from "@/lib/i18n";
 import { useStoreDispatch } from "@/state/store-select";
 import { AboutDialog } from "../../AboutDialog";
 import { AnalyticsRow } from "../../AnalyticsRow";
-import { ChatWidthRow, FontRow, SidebarToolsLayoutRow } from "../../AppearanceSelectRows";
+import { ArchivedThreadsRow, ChatWidthRow, FontRow, SidebarToolsLayoutRow } from "../../AppearanceSelectRows";
 import {
   ColorUserBubblesRow, FollowUpRow, LanguageRow, PinnedCirclesRow, ReplayTourRow, SendKeyRow, ShowThreadsRow,
   ToolCallsRow, UniversalPinsRow, UpdatesRow,
@@ -185,6 +185,7 @@ export function AppearancePage() {
         <WindowFrameRow />
         <ShowThreadsRow />
         <SidebarToolsLayoutRow />
+        <ArchivedThreadsRow />
         <PinnedCirclesRow />
         <UniversalPinsRow />
       </SettingsRows>

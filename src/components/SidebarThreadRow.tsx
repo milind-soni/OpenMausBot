@@ -5,6 +5,7 @@ import type { Action, AppState, BotProject, Task } from "@/state/store";
 import { api } from "@/state/store";
 import type { RoutineRun } from "@/lib/routines";
 import { cn } from "@/lib/cn";
+import { useArchivedThreadsStart } from "@/lib/sidebar-preferences";
 import { MENU_SHEET } from "./menu-recipe";
 import { useHeldMenuMotion } from "./MenuMotion";
 import { intlLocale, t } from "@/lib/i18n";
@@ -121,6 +122,40 @@ export function HelperThreadGroup<T>({ tasks, renderThread }: { tasks: T[]; rend
   const label = t("task.helperGroup");
   return <div data-sidebar-helper-threads="">
     <button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)} aria-label={t(open ? "task.collapseNamed" : "task.expandNamed", { name: label })}
+      className="flex min-h-8 w-full items-center gap-1.5 rounded-md py-1 pl-1.5 pr-3 text-left text-[12px] text-ink-secondary hover:bg-raised/30 hover:text-ink">
+      <ChevronRight aria-hidden="true" size={12} className={cn("shrink-0 transition-transform", open && "rotate-90")} />
+      <span className="truncate">{label}</span>
+      <span className="shrink-0 text-[12px] opacity-50">{tasks.length}</span>
+    </button>
+    {open && <div role="group" aria-label={label}>{tasks.map(renderThread)}</div>}
+  </div>;
+}
+
+/** Archived chats leave the open list. The one on screen, the bot's main chat, and a pinned chat stay where they are. */
+export function sidebarArchivedThreads<T extends ThreadRowTask>(tasks: T[], activeId: string, mainId?: string): T[] {
+  return orderedThreadList(tasks.filter((task) => isArchived(task) && task.pinned !== true && task.threadId !== activeId && task.threadId !== mainId));
+}
+
+/** Search and bulk selection keep every chat in place. Otherwise finished chats move into their own section. */
+export function archivedAside<T extends ThreadRowTask>(ownTasks: T[], visibleTasks: T[], activeId: string, mainId: string | undefined, query: string, selecting: boolean): { archived: T[]; away: (task: { threadId: string }) => boolean; open: T[]; visible: T[] } {
+  const archived = query.trim() || selecting ? [] : sidebarArchivedThreads(ownTasks, activeId, mainId);
+  const awayIds = new Set(archived.map((task) => task.threadId));
+  const away = (task: { threadId: string }) => awayIds.has(task.threadId);
+  return { archived, away, open: ownTasks.filter((task) => !away(task)), visible: visibleTasks.filter((task) => !away(task)) };
+}
+
+export function ArchivedThreadGroup<T>({ tasks, renderThread }: { tasks: T[]; renderThread: (task: T) => ReactNode }) {
+  const start = useArchivedThreadsStart();
+  const [open, setOpen] = useState(start === "expanded");
+  const [seen, setSeen] = useState(start);
+  if (seen !== start) {
+    setSeen(start);
+    setOpen(start === "expanded");
+  }
+  if (tasks.length === 0) return null;
+  const label = t("task.archivedGroup");
+  return <div data-sidebar-archived-threads="">
+    <button type="button" aria-expanded={open} data-sidebar-archived-toggle="" onClick={() => setOpen((value) => !value)} aria-label={t(open ? "task.collapseNamed" : "task.expandNamed", { name: label })}
       className="flex min-h-8 w-full items-center gap-1.5 rounded-md py-1 pl-1.5 pr-3 text-left text-[12px] text-ink-secondary hover:bg-raised/30 hover:text-ink">
       <ChevronRight aria-hidden="true" size={12} className={cn("shrink-0 transition-transform", open && "rotate-90")} />
       <span className="truncate">{label}</span>
