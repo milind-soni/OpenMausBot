@@ -147,7 +147,8 @@ it("Q2 keeps a Full-access handoff question for the person and accepts their ans
   const questionIn = async (threadId: string) => (await f.messages(threadId)).find((row: any) => row.card?.subtitle === question)?.card;
   await expect.poll(() => questionIn(work), { timeout: 15_000 }).toMatchObject({ requestType: "question" });
   const { requestId } = await questionIn(work);
-  expect(await questionIn(f.job)).toMatchObject({ requestId, options: ["Only the footer text", "The footer and the welcome text"] });
+  const copy = await questionIn(f.job);
+  expect(copy).toMatchObject({ requestId: expect.stringMatching(/^handoff-copy:/), options: ["Only the footer text", "The footer and the welcome text"] });
   expect((await f.api("GET", "/api/inbox")).body.rows.filter((row: any) => row.card?.requestId === requestId)).toEqual([
     expect.objectContaining({ tab: "needs-you", origin: expect.objectContaining({ threadId: work }) }),
   ]);
@@ -157,7 +158,7 @@ it("Q2 keeps a Full-access handoff question for the person and accepts their ans
   expect((await questionIn(work)).answered).toBeUndefined();
   expect((await questionIn(f.job)).answered).toBeUndefined();
   const answer = "The footer and the welcome text";
-  expect(await f.api("POST", `/api/threads/${f.job}/respond`, { requestId, behavior: "answer", message: answer })).toMatchObject({ status: 200, body: { outcome: "answered" } });
+  expect(await f.api("POST", `/api/threads/${f.job}/respond`, { requestId: copy.requestId, behavior: "answer", message: answer })).toMatchObject({ status: 200, body: { outcome: "answered" } });
   await expect.poll(() => f.said(work, `Q2-RESULT: done with ${answer}`), { timeout: 30_000 }).toBe(1);
   const answered = { answered: "answer", answeredText: answer, answeredBy: { kind: "loopback" } };
   expect(await questionIn(work)).toMatchObject(answered);
