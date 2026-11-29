@@ -164,11 +164,14 @@ export function updateClaudeEndpoint(cfg: AppConfig, instanceId: string, body: E
   }
   const secret = body.token ?? entry.environment?.ANTHROPIC_AUTH_TOKEN ?? entry.environment?.ANTHROPIC_API_KEY;
   if (!secret) throw Object.assign(new Error("Enter the endpoint's token."), { status: 400 });
+  const config: Record<string, unknown> = { ...rawConfig(entry), endpointModels: fields.model && (body.model !== undefined || TIERS.some(([field]) => body[field] !== undefined)) ? endpointModels(fields) : saved.models };
+  // Context windows were reported by the old address's gateway.
+  if (address !== endpointBaseUrl(saved.baseUrl)) delete config.endpointContextWindows;
   instances[instanceId] = {
     ...entry,
     ...(fields.displayName ? { displayName: fields.displayName } : {}),
     environment: endpointEnvironment(address, secret, fields),
-    config: { ...rawConfig(entry), endpointModels: fields.model && (body.model !== undefined || TIERS.some(([field]) => body[field] !== undefined)) ? endpointModels(fields) : saved.models },
+    config,
   };
   return { instances };
 }
