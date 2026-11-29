@@ -1222,7 +1222,7 @@ describe("Chat MCP startup budgets", () => {
         lines = await joinLateChatTools(session, []);
         await new Promise((resolve) => setImmediate(resolve));
       }
-      expect(lines).toEqual([]);
+      expect(lines, "the npx server never joined the turn within 15 s").toEqual([]);
       expect(session.skipped).toEqual([]);
       expect(session.definitions.map((definition) => definition.function.name)).toEqual(["agents_write", "gitlab_write"]);
     } finally { vi.useRealTimers(); }
