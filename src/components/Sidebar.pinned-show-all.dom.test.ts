@@ -102,6 +102,19 @@ describe("a bot's Show all threads", () => {
 describe("a bot's ungrouped threads", () => {
   const looseRows = () => [...host.querySelectorAll('[data-sidebar-thread-row^="loose-"]')];
 
+  it("shows ten ordinary ungrouped threads before the whole-bot Show all action", async () => {
+    const ordinary: Bot = {
+      ...bot,
+      threadId: "loose-14",
+      tasks: Array.from({ length: 15 }, (_, index) => ({ threadId: `loose-${index}`, title: `Loose chat ${index}`, createdAt: 100 + index })),
+    };
+    await mount(ordinary);
+    expect(looseRows()).toHaveLength(10);
+    expect(button("Show all 15 threads")).toBeTruthy();
+    await click("Show all 15 threads");
+    expect(looseRows()).toHaveLength(15);
+  });
+
   it("bounds a long list while keeping show all, search and bulk selection available", async () => {
     await mount(crowded);
     expect(looseRows()).toHaveLength(10);
