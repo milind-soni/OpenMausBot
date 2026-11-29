@@ -54,6 +54,12 @@ export function openInAppLink(origin: string, code: string): string {
   return `openmausbot://pair?address=${encodeURIComponent(origin)}${filled}`;
 }
 
+/** The link opens the phone app, so only a phone or tablet is offered it. A tablet asking for desktop sites says
+ * Macintosh (iPad) or Linux (Android) and is told apart by its touch screen. */
+export function phoneBrowser(userAgent = typeof navigator === "undefined" ? "" : navigator.userAgent, touchPoints = typeof navigator === "undefined" ? 0 : navigator.maxTouchPoints ?? 0): boolean {
+  return /iPhone|iPad|iPod|Android/.test(userAgent) || (/Macintosh|Linux/.test(userAgent) && touchPoints > 0);
+}
+
 /** Plain http to the open internet: the session cookie and every chat would cross it readable. */
 export function unencryptedPublic(where: { protocol: string; hostname: string }): boolean {
   return where.protocol === "http:" && !isPrivateHost(where.hostname);
@@ -272,7 +278,7 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
             <button type="submit" disabled={busy || !codeReady(code)} className={button}>
               {t(busy ? "pair.connecting" : "pair.connect")}
             </button>
-            {where?.origin ? (
+            {where?.origin && phoneBrowser() ? (
               <p className="mt-3 text-[13px] text-ink-secondary">
                 {t("pair.onPhone")}{" "}
                 <a href={openInAppLink(where.origin, code)} className="text-accent underline">{t("pair.openInApp", { app: productName() })}</a>
