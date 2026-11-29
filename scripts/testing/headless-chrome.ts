@@ -30,27 +30,28 @@ async function within<T>(work: Promise<T>, ms: number, error: () => Error): Prom
   }
 }
 
-export async function openHeadlessChrome(profile: string): Promise<HeadlessPage> {
-  const chrome = spawn(CHROME_PATH, ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
+export async function openHeadlessChrome(profile: string, executable = CHROME_PATH): Promise<HeadlessPage> {
+  const chrome = spawn(executable, ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
     `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank"], { stdio: "ignore" });
-  const ended = new Promise<void>((done) => { chrome.once("exit", () => done()); });
+  const ended = new Promise<void>((done) => { chrome.once("close", () => done()); });
   let spawnError: Error | undefined;
   chrome.once("error", (error) => { spawnError = error; });
-  let port = "";
-  for (let i = 0; i < 100 && !port && !spawnError; i++) {
-    await delay(100);
-    try { port = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]!.trim(); } catch {}
-  }
-  if (!port) { chrome.kill(); throw new Error(`Chrome did not start${spawnError ? `: ${spawnError.message}` : ""}`); }
   let socket: WebSocket | undefined;
   try {
+    let port = "";
+    for (let i = 0; i < 100 && !port && !spawnError; i++) {
+      await delay(100);
+      try { port = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]!.trim(); } catch {}
+    }
+    if (!port) throw new Error(`Chrome did not start${spawnError ? `: ${spawnError.message}` : ""}`);
     const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as Array<{ type: string; webSocketDebuggerUrl: string }>;
     const opening = new WebSocket(targets.find((target) => target.type === "page")!.webSocketDebuggerUrl);
     socket = opening;
     await new Promise((done, fail) => { opening.onopen = done; opening.onerror = () => fail(new Error("Chrome's DevTools connection did not open")); });
   } catch (error) {
     socket?.close();
-    chrome.kill();
+    chrome.kill("SIGKILL");
+    await ended;
     throw error;
   }
   const open = socket;

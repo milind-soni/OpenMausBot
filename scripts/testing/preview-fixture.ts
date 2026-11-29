@@ -130,9 +130,9 @@ export interface FixtureApiOptions {
 
 /** JSON fetch against the fixture server; a non-2xx status throws with the body. */
 export function fixtureApi(baseUrl: string, options: FixtureApiOptions = {}) {
-  return async (method: string, path: string, body?: unknown): Promise<any> => {
+  return async (method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<any> => {
     const response = await fetch(`${baseUrl}${path}`, {
-      method, headers: { "content-type": "application/json", ...options.headers },
+      method, signal, headers: { "content-type": "application/json", ...options.headers },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const result = await response.json();

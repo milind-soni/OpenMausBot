@@ -5,11 +5,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { expect, it } from "vitest";
 
 import { resolveAgentBrowserBinary } from "../../server/browser-engine.ts";
+import { findChrome } from "../../server/testing/chrome-pipe.ts";
 import { removeTempDir } from "../../server/testing/cleanup.ts";
 import { launchVerificationServer } from "../control-omb.ts";
 import { ensureUiBrowser, UI_TOOLS_DIR } from "./control-omb-ui.ts";
-import type { HeadlessPage } from "./headless-chrome.ts";
-import { fixtureApi, mountPreview, type MountedPreview } from "./preview-fixture.ts";
+import { openHeadlessChrome, type HeadlessPage } from "./headless-chrome.ts";
+import { fixtureApi, mountPreview } from "./preview-fixture.ts";
 
 const enabled = process.env.OMB_CDP_CHROME || process.env.OMB_UI_E2E === "1" || resolveAgentBrowserBinary({ dataDir: UI_TOOLS_DIR, env: process.env });
 const drawer = "#room-topics-drawer";
@@ -20,9 +21,14 @@ const chat = (id: string) => `[data-room-chat-thread="${id}"]`;
 const row = (id: string) => `[data-feed-thread="${id}"]`;
 const el = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`;
 
-async function until(probe: () => Promise<boolean>, what: string) {
-  for (const end = Date.now() + 45_000; Date.now() < end; await delay(150)) if (await probe()) return;
-  throw new Error(`Timed out waiting for ${what}`);
+async function until(probe: (signal: AbortSignal) => Promise<boolean>, what: string) {
+  const signal = AbortSignal.timeout(45_000);
+  try {
+    while (!(await probe(signal))) await delay(150, undefined, { signal });
+  } catch (error) {
+    if (!signal.aborted) throw error;
+    throw new Error(`Timed out waiting for ${what}`, { cause: error });
+  }
 }
 
 function roomUi(page: HeadlessPage) {
@@ -51,31 +57,36 @@ function roomUi(page: HeadlessPage) {
   };
 }
 
-async function slide(page: HeadlessPage, open: boolean): Promise<Array<{ x: number; width: number; resized: boolean }>> {
+async function slide(page: HeadlessPage, open: boolean): Promise<Array<{ panel: { x: number; width: number } | null; resized: boolean }>> {
   return page.evaluate(`(async () => {
     await Promise.all(document.getAnimations().filter(a => a.effect?.getComputedTiming().endTime < 1000).map(a => a.finished.catch(() => {})));
     const chat = ${el("[data-room-chat]")}, before = chat.getBoundingClientRect(), frames = [], start = performance.now();
     ${el(open ? topics : `${drawer} button[aria-label="Close"]`)}.click();
     await new Promise(done => { const tick = t => {
       const panel = ${el(drawer)}?.getBoundingClientRect();
-      if (panel) frames.push({ x: Math.round(panel.left - before.left), width: Math.round(panel.width), resized: Math.abs(chat.getBoundingClientRect().width - before.width) > 1 });
+      frames.push({ panel: panel ? { x: Math.round(panel.left - before.left), width: Math.round(panel.width) } : null,
+        resized: Math.abs(chat.getBoundingClientRect().width - before.width) > 1 });
       if (t - start < 450) requestAnimationFrame(tick); else done();
     }; requestAnimationFrame(tick); }); return frames;
   })()`);
 }
 
-it.skipIf(!enabled)("opens the room chat, slides Topics in and out at its left edge, and keeps replies and actions on the chosen topic", async () => {
-  if (!process.env.OMB_CDP_CHROME) {
-    const { chrome } = await ensureUiBrowser();
-    if (chrome) process.env.OMB_CDP_CHROME = chrome;
+it.skipIf(!enabled)("opens the room chat, slides Topics in and out at its left edge, and keeps replies and actions on the chosen topic", async ({ skip, onTestFinished }) => {
+  const chrome = process.env.OMB_CDP_CHROME?.trim() || (await ensureUiBrowser()).chrome || findChrome();
+  if (!chrome) {
+    const reason = "No Chrome executable for the Topics UI test; set OMB_CDP_CHROME";
+    if (process.env.OMB_UI_E2E === "1") throw new Error(reason);
+    return skip(reason);
   }
-  const { openHeadlessChrome } = await import("./headless-chrome.ts");
   const fixture = await launchVerificationServer(process.env);
-  const profile = mkdtempSync(join(tmpdir(), "omb-room-topics-chrome-"));
-  let preview: MountedPreview | undefined, browser: HeadlessPage | undefined;
+  onTestFinished(async () => {
+    await fixture.close();
+    expect(existsSync(fixture.info.dataDir)).toBe(false);
+  }, 30_000);
+  let browser: HeadlessPage | undefined, profile: string | undefined;
   try {
     const api = fixtureApi(fixture.info.url, { headers: { origin: fixture.info.url } });
-    const idle = () => until(async () => (await api("GET", "/api/bots")).bots.every((bot: { busy: boolean }) => !bot.busy), "the bots to settle");
+    const idle = () => until(async (signal) => (await api("GET", "/api/bots", undefined, signal)).bots.every((bot: { busy: boolean }) => !bot.busy), "the bots to settle");
     await api("PATCH", "/api/config", { language: "en" });
     for (const bot of (await api("GET", "/api/bots")).bots) if (bot.defaultBot) await api("PATCH", `/api/bots/${bot.id}`, { welcomed: true });
     const bots: string[] = [];
@@ -84,7 +95,7 @@ it.skipIf(!enabled)("opens the room chat, slides Topics in and out at its left e
     const launch = await room("Launch room"), studio = await room("Studio room");
     const groupPath = `/api/groups/${launch.id}`;
     const snapshot = async () => (await api("GET", "/api/bots")).groups.find((g: { id: string }) => g.id === launch.id) as { threadId: string; tasks: { threadId: string; title: string; pinned?: boolean; closedAt?: number }[] };
-    const messages = async (id: string) => (await api("GET", `/api/threads/${id}/messages`)).messages.map((m: { text?: string }) => m.text);
+    const messages = async (id: string, signal?: AbortSignal) => (await api("GET", `/api/threads/${id}/messages`, undefined, signal)).messages.map((m: { text?: string }) => m.text);
     const home = launch.threadId;
     const make = async () => (await api("POST", `${groupPath}/tasks`, { activate: false })).task.threadId as string;
     const logos = await make(), demo = await make();
@@ -92,8 +103,10 @@ it.skipIf(!enabled)("opens the room chat, slides Topics in and out at its left e
       await api("POST", `${groupPath}/messages`, { threadId, text }); await idle();
       await api("POST", `${groupPath}/read`, { threadId });
     }
-    preview = await mountPreview(fixture, { entry: "/scripts/testing/threads-preview.tsx", route: "/__topics.html", title: "Room topics", logLevel: "warn" });
-    const page = browser = await openHeadlessChrome(profile);
+    const preview = await mountPreview(fixture, { entry: "/scripts/testing/threads-preview.tsx", route: "/__topics.html", title: "Room topics", logLevel: "warn" });
+    onTestFinished(() => preview.close(), 30_000);
+    profile = mkdtempSync(join(tmpdir(), "omb-room-topics-chrome-"));
+    const page = browser = await openHeadlessChrome(profile, chrome);
     const ui = roomUi(page);
     await ui.viewport(1440);
     await page.send("Page.navigate", { url: preview.previewUrl });
@@ -112,11 +125,13 @@ it.skipIf(!enabled)("opens the room chat, slides Topics in and out at its left e
     for (const width of [1440, 800]) {
       await ui.viewport(width); await ui.visible(topics);
       const entering = await slide(page, true), leaving = await slide(page, false);
-      expect(entering.some(f => f.x < -20)).toBe(true);
-      expect(entering.at(-1)?.x).toBe(0);
-      expect(leaving.at(-1)!.x).toBeLessThan(-20);
+      const settled = entering.at(-1)?.panel;
+      expect(entering.some(f => f.panel && f.panel.x < -20)).toBe(true);
+      expect(settled?.x).toBe(0);
+      expect(leaving.findLast(f => f.panel)?.panel?.x).toBeLessThan(-20);
+      expect(leaving.at(-1)?.panel).toBeNull();
       const frames = [...entering, ...leaving];
-      expect(frames.filter(f => f.resized || f.x > 1 || f.width !== entering.at(-1)?.width)).toEqual([]);
+      expect(frames.filter(f => f.resized || (f.panel && (f.panel.x > 1 || f.panel.width !== settled?.width)))).toEqual([]);
       await ui.gone(drawer); await ui.focused(topics);
     }
     await ui.viewport(1440);
@@ -126,8 +141,13 @@ it.skipIf(!enabled)("opens the room chat, slides Topics in and out at its left e
     expect(await page.evaluate("[...document.querySelectorAll('[data-feed-thread]')].map(e => e.dataset.feedThread)")).toEqual([demo, logos, home]);
     await ui.key("Escape", 27); await ui.gone(drawer); await ui.focused(topics);
     expect(await page.evaluate(`${el(`${chat(home)} ${field}`)}.value`)).toBe("An unsent checklist note");
+    const sharedThread = (await snapshot()).threadId;
+    expect(sharedThread).not.toBe(logos);
     await ui.list(); await ui.pick(logos); await ui.focused(`${chat(logos)} ${field}`);
-    await ui.type("Reply to the logo topic"); await ui.key("Enter", 13); await until(async () => (await messages(logos)).includes("Reply to the logo topic"), "the reply on the chosen topic"); await idle();
+    await ui.type("Reply to the logo topic"); await ui.key("Enter", 13);
+    await until(async (signal) => (await messages(logos, signal)).includes("Reply to the logo topic"), "the reply on the chosen topic");
+    expect((await snapshot()).threadId).toBe(sharedThread);
+    await idle();
     expect(await messages(home)).not.toContain("Reply to the logo topic");
     expect((await snapshot()).tasks).toHaveLength(3);
     await ui.point(groupRow(studio.id)); await ui.visible(chat(studio.threadId));
@@ -175,8 +195,9 @@ it.skipIf(!enabled)("opens the room chat, slides Topics in and out at its left e
       writeFileSync(join(dir, "room-topics-left.png"), await page.capture());
     }
   } finally {
-    browser?.close(); await browser?.exited(10_000);
-    await preview?.close(); await fixture.close(); await removeTempDir(profile);
-    expect(existsSync(fixture.info.dataDir)).toBe(false);
+    browser?.close();
+    const exited = !browser || await browser.exited(10_000);
+    expect.soft(exited, `Chrome did not exit; keeping its profile at ${profile}`).toBe(true);
+    if (exited && profile) await removeTempDir(profile);
   }
 }, 600_000);
