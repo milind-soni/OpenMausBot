@@ -35,8 +35,9 @@ With the `openmausbot` npm package installed (this plugin's `.mcp.json`):
 }
 ```
 
-Omit `OMB_PORT` so the process can probe `8799`, `18799`, and `28799`. Pin a
-port only when you also set a session token (below).
+Omit `OMB_PORT` so the process can probe `8799`, `18799`, and `28799`. Set
+`OMB_PORT` (or `OPENMAUSBOT_URL`) for a custom port such as a self-hosted
+server on 9000; a session token also requires a pinned endpoint (below).
 
 From a source checkout:
 

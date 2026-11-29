@@ -34,9 +34,14 @@ Or: `--domain maus.example.com`, `--tailscale`, `--lan`, or
 
 `serve` prints a Reach line, a one-time pairing code, a link, and a QR. Paste
 the link into the desktop app. `serve` with no way in prints the choices and
-mints no code. Without a TTY (service unit, `docker compose logs`), it does not
-print the code; it prints `Get a pairing code: npx openmausbot pair` — run that
-in a terminal to finish setup.
+mints no code. Without a TTY (service unit, `docker compose logs`), desktop
+pairing does not print the code; it prints `Get a pairing code: npx openmausbot
+pair` — run that under owner trust to finish setup. With
+`OMB_LOOPBACK_TRUST=service`, that later `pair` is refused; use email sign-in
+(`npx openmausbot access add you@example.com`) or pair from a signed-in admin's
+Settings instead. Exception: `serve --phone ios|android` still mints a
+chat-only code once the public URL answers, TTY or not — keep service/container
+logs private until that code is used.
 
 | You have | Run |
 |---|---|

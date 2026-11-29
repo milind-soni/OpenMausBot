@@ -59,10 +59,11 @@ Typical setup:
 3. Set **Maximum per-bot desktops** (e.g. `2`), assign **Private desktop** on
    each bot, create desktops from the Screen panel.
 
-Source shape — merge into the existing `config.json`. Pick a `cpus` value the
-container runtime can actually provide (1–64, and no more than Docker Desktop /
-Podman has). A value outside those rules makes OpenMausBot ignore the whole
-file:
+Source shape — merge into the existing `config.json`. `cpus` must be an integer
+1–64 or OpenMausBot ignores the whole file at load. Stay within what Docker /
+Podman can actually provide too: a schema-valid value the runtime cannot meet
+is accepted at load, then desktop create/start fails when the engine refuses
+it:
 
 ```json
 {
