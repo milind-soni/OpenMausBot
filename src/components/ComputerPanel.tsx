@@ -1571,15 +1571,22 @@ export function ComputerPanel({
           </div>
         )}
         {advanced && phase === "vm" && (control.held || !bannerTakesControl) && (
-          <button
-            onClick={() => void takeControl(control.held)}
-            disabled={controlPending || !liveTarget}
-            className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-control py-2 text-[13px] text-ink hover:bg-raised-hover disabled:opacity-50"
-            title={control.held ? t("computer.openLiveDesktop") : t("computer.takeControlTitle")}
-          >
-            {controlPending ? <Loader2 size={14} className="animate-spin" /> : control.held ? <Maximize2 size={14} /> : <Hand size={14} />}
-            {t(control.held ? "computer.fullScreen" : "computer.takeControl")}
-          </button>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {!control.held && !bannerTakesControl && (
+              <button
+                type="button"
+                onClick={() => void takeControl()}
+                disabled={controlPending || takeBlocked}
+                className="flex flex-auto items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-accent px-3 py-2 text-[13px] font-medium text-accent-ink hover:brightness-110 disabled:opacity-50"
+                title={t("computer.takeControlTitle")}
+              >
+                {pending === "join" ? <Loader2 size={14} className="animate-spin" /> : <Hand size={14} />}
+                {t("computer.takeControl")}
+              </button>
+            )}
+            <FullScreenButton held={control.held} frame={frameSrc} name={bot.name} onTakeControl={(expand) => void takeControl(expand)}
+              disabled={control.held && takeBlocked} takeDisabled={controlPending || takeBlocked} error={errorText} />
+          </div>
         )}
         {advanced && canManageVm && phase === "vm" && vmStatus?.mode === "per-bot" && (
           <button
@@ -1606,10 +1613,8 @@ export function ComputerPanel({
                 {t("computer.takeControl")}
               </button>
             )}
-            <FullScreenButton
-              held={control.held} frame={frameSrc} name={bot.name} onTakeControl={(expand) => void takeControl(expand)}
-              disabled={control.held && takeBlocked} takeDisabled={controlPending || takeBlocked} error={errorText}
-            />
+            <FullScreenButton held={control.held} frame={frameSrc} name={bot.name} onTakeControl={(expand) => void takeControl(expand)}
+              disabled={control.held && takeBlocked} takeDisabled={controlPending || takeBlocked} error={errorText} />
             {cloudPreviewReady && canManageCloud && (cloudBackend === "vps" || boatState !== "archived") && (
               <button
                 type="button"
@@ -1637,16 +1642,8 @@ export function ComputerPanel({
                 {t("computer.takeControl")}
               </button>
             )}
-            {control.held && (
-              <button
-                onClick={() => void takeControl(true)}
-                disabled={pending === "join"}
-                className="flex flex-auto items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-control px-3 py-2 text-[13px] text-ink hover:bg-raised-hover disabled:opacity-50"
-              >
-                {pending === "join" ? <Loader2 size={14} className="animate-spin" /> : liveTarget ? <Maximize2 size={14} /> : <Monitor size={14} />}
-                {t(liveTarget ? "computer.fullScreen" : "computer.openLiveDesktop")}
-              </button>
-            )}
+            <FullScreenButton held={control.held} frame={frameSrc} name={bot.name} onTakeControl={(expand) => void takeControl(expand)}
+              disabled={control.held && takeBlocked} takeDisabled={controlPending || takeBlocked} error={errorText} />
             {canManageCloud && (cloudBackend === "vps" || boatState !== "archived") && (
               <button
                 onClick={() => run("sleep")}
