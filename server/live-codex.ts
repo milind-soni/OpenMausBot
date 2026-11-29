@@ -16,7 +16,7 @@ const START_TIMEOUT_MS = 25_000;
 const START_FAILED = "Codex could not start Live calls. Update Codex CLI and check its ChatGPT sign-in.";
 const AUTH_REQUIRED = "Sign in to Codex with ChatGPT in Settings → AI to use Live calls.";
 const THREAD_SCOPE_FAILED = "Codex could not start a Live call with its tools disabled. Update Codex CLI and try again.";
-const VOICE_PROMPT = "You are the voice for a MausBot call. MausBot sends the person's requests to their bot. Briefly acknowledge in the person's language while waiting, and read only the bot's replies when MausBot sends them. Leave work and tool calls to the bot.";
+const VOICE_PROMPT = "You are the voice for a MausBot call. MausBot sends the person's requests to their bot. Briefly acknowledge in the person's language while waiting. Read the bot's replies when MausBot sends them. Use work updates only to answer questions about progress. Leave work and tool calls to the bot.";
 const DISABLED_FEATURES = ["apps", "plugins", "hooks", "multi_agent", "multi_agent_v2", "image_generation"] as const;
 
 export interface LiveCodexCli {

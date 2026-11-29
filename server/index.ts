@@ -568,7 +568,7 @@ import {
   type Viewer,
 } from "./bot-visibility.ts";
 import { describeBrand, loadBrand } from "./brand.ts";
-import { deliverSseFrame, openSseHeartbeat } from "./sse-fanout.ts"; import { createBotFrames, takesFrame, type BotFrameForm } from "./host/bot-frames.ts";
+import { deliverLiveCodexProgress, deliverSseFrame, openSseHeartbeat } from "./sse-fanout.ts"; import { createBotFrames, takesFrame, type BotFrameForm } from "./host/bot-frames.ts";
 import { PhoneSecretBridge, PhoneSecretSubmissionRegistry } from "./phone-secret.ts";
 // Keep these two last, so loading the route table leaves module start-up order as is.
 import { gzipTunnelReplies, json, onJsonBody, parsedBodyOf, readBody } from "./harness/http.ts";
@@ -12319,8 +12319,7 @@ const liveCalls = new LiveCallController({
     if (result.status === 401) throw new LiveCallSignedOutError();
     return { ok: false, error: result.error };
   },
-  queued: isSteeredMessageQueued,
-  signedIn: liveSignedIn,
+  queued: isSteeredMessageQueued, signedIn: liveSignedIn,
   personKey: (auth) => messageSender(auth)?.id,
   activity: (botId, threadId) => {
     const task = store.taskByThread(botId, threadId);
@@ -12328,6 +12327,7 @@ const liveCalls = new LiveCallController({
     return task.activity === "waiting-on-you" ? "waiting" : "working";
   },
   broadcast: (frame) => broadcast(frame, { adminOnly: true }),
+  codexProgress: (frame) => deliverLiveCodexProgress(sseClients, frame),
   settings: () => liveCallSettings(cfg), botVoice: (botId) => store.bot(botId)?.liveVoice,
   azureRefusal: (auth) => azureLiveCallRefusal(auth, { othersOnLoopback: adminActivityRecording() }),
   ...liveWiring.calls,

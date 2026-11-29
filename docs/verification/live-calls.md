@@ -61,16 +61,19 @@ desktop only. The saved setting leaves the previous service and its key in the
 existing configuration fields so an earlier release can read them.
 
 ```sh
-pnpm exec vitest run server/live-codex.test.ts server/live-call-controller.test.ts server/live-settings.test.ts server/routes/live.test.ts
+pnpm exec vitest run server/live-codex.test.ts server/live-call-controller.test.ts server/live-settings.test.ts server/routes/live.test.ts server/sse-fanout.test.ts src/lib/live-call-media.test.ts
 ```
 
 The Codex CLI fixture negotiates WebRTC SDP through a fake app-server. It
 checks that API-key sign-in and active tools are refused, the ephemeral thread
 has no tool environment or startup chat context, only the call's user
 transcript is relayed, and the process stops on hang-up. The controller checks
-that the transcript reaches the requested bot and thread and a spoken
-approval leaves the approval card for the person to handle in chat. These
-checks use a disposable home and synthetic SDP and do not use a microphone.
+that the transcript reaches the requested bot and thread, a spoken approval
+leaves the approval card in chat, and a preconnected socket closes on
+shutdown or cancellation. Progress reaches the current Codex peer through
+its WebRTC commentary channel, which accepts quiet context. Replies still
+use the Codex speech RPC. These checks use a disposable home and synthetic
+SDP.
 
 ## Azure OpenAI as the Live provider
 

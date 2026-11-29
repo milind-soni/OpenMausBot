@@ -29,6 +29,12 @@ export interface LiveCallState {
   error?: string;
 }
 
+export interface LiveCodexProgressFrame {
+  kind: "live.codex.progress";
+  callId: string;
+  text: string;
+}
+
 /** A line the bot said aloud on a Live call: when it began (epoch ms) and its words. */
 export interface LiveSpokenLine {
   at: number;

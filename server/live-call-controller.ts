@@ -6,7 +6,7 @@ import {
 } from "../shared/live-approval.ts";
 import { botCallVoice, clampAppend, commentaryChunks, geminiLiveVoice, LiveTranscript, SpokenLines } from "../shared/live-call.ts";
 import { signInWaits } from "../shared/sign-in-request.ts";
-import type { LiveCallRecord, LiveCallState, LiveClient, LiveElevenLabsTransport, LiveEndReason, LiveFishTransport, LiveGeminiTransport, LiveProvider } from "../shared/wire.ts";
+import type { LiveCallRecord, LiveCallState, LiveClient, LiveCodexProgressFrame, LiveElevenLabsTransport, LiveEndReason, LiveFishTransport, LiveGeminiTransport, LiveProvider } from "../shared/wire.ts";
 import { FISH_AGENT_VOICE } from "./live-fish.ts";
 import { LIVE_NEEDS_KEY, liveAuthHeaders, liveCallSummaryLine, liveProviderName, LiveSessionError, liveVoice, spokenHangUp, type LiveEndpoint } from "./live-call.ts";
 import { LIVE_CODEX_REFUSAL, LIVE_CUSTOM_REFUSAL } from "./live-access.ts";
@@ -71,6 +71,7 @@ export interface LiveCallDeps {
   personKey?(auth: RequestAuth): string | undefined;
   activity(botId: string, threadId: string): LiveActivity;
   broadcast(frame: { kind: "live.call"; botId: string; threadId: string; call: LiveCallState | null }): void;
+  codexProgress?(frame: LiveCodexProgressFrame): void;
   /** `endpoint` null, or a `setupProblem`, refuses the call with that message (409). */
   settings(): { key: string; endpoint: LiveEndpoint | null; setupProblem?: string | null; provider?: LiveProvider; voice: string; geminiVoice?: string; readTypedReplies: boolean; idleMinutes: number };
   /** The called bot's own Live call voice, used over the app's when it is the call provider's. */
@@ -863,8 +864,15 @@ export class LiveCallController {
   }
 
 
-  private append(call: Call, kind: AppendKind, content: string, delegationId: string | null = call.activeDelegation): boolean {
-    return this.command(call, { type: `session.${kind}.append`, delegation_id: delegationId, content: clampAppend(content) });
+  private append(call: Call, kind: AppendKind, content: string, delegationId: string | null = call.activeDelegation): void {
+    if (kind === "thinking" && call.endpoint.provider === "codex") {
+      if (call.state.status === "live") this.deps.codexProgress?.({
+        kind: "live.codex.progress", callId: call.state.callId,
+        text: clampAppend(`For progress questions only. ${scrubHeldSecrets(content)}`),
+      });
+      return;
+    }
+    this.command(call, { type: `session.${kind}.append`, delegation_id: delegationId, content: clampAppend(content) });
   }
 
   private command(call: Call, event: Record<string, unknown>): boolean {
