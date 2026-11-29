@@ -57,6 +57,15 @@ describe("parseClaudeAutoCompactTokens", () => {
     expect(parseClaudeAutoCompactTokens("1000000")).toBe(1_000_000);
     for (const bad of ["99999", "1000001", "300k", "1.5", "-200000", "abc"]) expect(parseClaudeAutoCompactTokens(bad)).toBeUndefined();
   });
+
+  it("reads the grouped numbers the translated hints show, but never a decimal or a separator alone", () => {
+    expect(parseClaudeAutoCompactTokens("100.000")).toBe(100_000);
+    expect(parseClaudeAutoCompactTokens("1.000.000")).toBe(1_000_000);
+    expect(parseClaudeAutoCompactTokens("300\u00a0000")).toBe(300_000);
+    expect(parseClaudeAutoCompactTokens("1\u202f000\u202f000")).toBe(1_000_000);
+    expect(parseClaudeAutoCompactTokens("3,00,000")).toBe(300_000);
+    for (const bad of [",", " , ", ".", "300000.5", "300.000,5", "30.0000"]) expect(parseClaudeAutoCompactTokens(bad)).toBeUndefined();
+  });
 });
 
 describe("ClaudeAutoCompactSettings", () => {
