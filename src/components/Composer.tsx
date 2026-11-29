@@ -2,7 +2,7 @@ import { directMessageSent, roomMessageSent } from "@/lib/product-events";
 import { TeamAudienceLabel } from "./TeamSideSwitch";
 import { useComposerDictation } from "@/lib/use-composer-dictation"; import { isPlaceId } from "@/lib/place-chat";
 import { ComposerForkError, useComposerFork } from "./ComposerFork";
-import { isNewChatThread } from "@/state/new-chat";
+import { isNewChatThread, newChatThreadId } from "@/state/new-chat";
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { Mic, Square } from "lucide-react";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select"; import { useStoreRef } from "@/state/store-ref"; import { sameDrawnBots } from "@/lib/drawn-bots";
@@ -304,10 +304,9 @@ export function Composer({
   };
   const typedGoalText = !group?.dm ? goalTextFromComposer(text) : null;
   const effectiveText = typedGoalText ?? text;
-  // A room's threads are managed from the room, and a blank New thread has no conversation to act on yet.
   const threadCommandAvailable = !group && Boolean(composerTask);
-  const startedThread = Boolean(bot) && threadCommandAvailable && !isNewChatThread(threadId) && visibleMessages(bot).length > 0;
-  const { command: threadCommand, run: runThreadCommand, dialog: threadCommandDialog, contextMenu } = useComposerThreadCommand({
+  const startedThread = Boolean(bot && threadCommandAvailable && !isNewChatThread(threadId) && visibleMessages(bot).length > 0);
+  const { command: threadCommand, freshPrompt, run: runThreadCommand, dialog: threadCommandDialog, contextMenu } = useComposerThreadCommand({
     text, bot: !group ? bot : undefined, threadId, mainThreadId: profile?.mainThreadId, threads: profile?.tasks, threadActions: threadCommandAvailable, started: startedThread,
     title: composerTask?.title, busy, dispatch, returnFocusRef: inputRef,
     clearText: () => { stopDictation(); editText(""); picks.clear(); setCaret(0); },
@@ -580,7 +579,7 @@ export function Composer({
   };
   const send = (followUp: FollowUp | undefined = followUpFor(false)) => {
     if (locked || attachmentPending) return;
-    if (threadCommand) { setDismissedSlashAt(slash?.start ?? 0); runThreadCommand(); return; }
+    if (threadCommand && !freshPrompt) { setDismissedSlashAt(slash?.start ?? 0); runThreadCommand(); return; }
     if (fork.command) {
       setDismissedSlashAt(slash?.start ?? 0);
       fork.submit();
@@ -593,21 +592,22 @@ export function Composer({
       dispatch({ type: "error", message: t("composer.error.noImages") });
       return;
     }
-    const composed = composeMessage(serializeThreadRefs(effectiveText, threads, currentBotId), attachments);
+    const composed = composeMessage(serializeThreadRefs(freshPrompt || effectiveText, threads, currentBotId), attachments);
     if (!composed) return;
     stopDictation();
     const body = restoredRequestText(draftId) ?? composed;
-    const dataContext = dataContextFor(body, store.state().computerOpen ? store.state().dataView : null, !group && bot ? { botId: bot.id, threadId } : undefined);
+    const sentThread = freshPrompt && startedThread && bot ? newChatThreadId(bot.id) : threadId, sentDraftId = sentThread === threadId ? draftId : `bot:${bot?.id ?? ""}:${sentThread}`;
+    const dataContext = dataContextFor(body, store.state().computerOpen ? store.state().dataView : null, !group && bot ? { botId: bot.id, threadId: sentThread } : undefined);
     const sentDraft: ComposerDraftSnapshot = {
-      draftId,
-      revision: draftRevision(draftId),
-      sendId: restoredSendId(draftId) ?? randomUuid(),
-      text,
+      draftId: sentDraftId,
+      revision: draftRevision(sentDraftId),
+      sendId: restoredSendId(sentDraftId) ?? randomUuid(),
+      text: freshPrompt || text,
       requestText: body,
       attachments: [...attachments],
       reply: replyTo ?? null,
       replyToId: replyTo?.id,
-      threadId,
+      threadId: sentThread,
       channelMode: effectiveChannelMode, mentions: picks.ids(body), followUp,
     };
     if (group) {
@@ -625,10 +625,10 @@ export function Composer({
       });
       roomMessageSent(effectiveChannelMode, busy);
     } else if (bot) {
-      const points = effectiveChannelMode === "goal" ? null : takePointedChips(threadId);
-      const page = effectiveChannelMode === "goal" ? undefined : openPageFor(threadId);
+      if (freshPrompt && startedThread) dispatch({ type: "newTask", botId: bot.id }); const points = effectiveChannelMode === "goal" ? null : takePointedChips(sentThread);
+      const page = effectiveChannelMode === "goal" ? undefined : openPageFor(sentThread);
       dispatch({
-        type: "send", botId: bot.id, text: body, sendId: sentDraft.sendId, replyToId: replyTo?.id, threadId, dataContext, mode: effectiveChannelMode, mentions: sentDraft.mentions,
+        type: "send", botId: bot.id, text: body, sendId: sentDraft.sendId, replyToId: replyTo?.id, threadId: sentThread, dataContext, mode: effectiveChannelMode, mentions: sentDraft.mentions,
         ...(points ? { pointed: points.pointed } : {}), ...(page ? { openPage: page } : {}), ...(followUp ? { followUp } : {}),
         onError: () => { points?.restore(); restoreDraft(sentDraft); },
       });

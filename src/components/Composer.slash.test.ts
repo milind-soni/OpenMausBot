@@ -4,8 +4,8 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Bot } from "@/state/store";
-import { restoreComposerDraft } from "@/lib/drafts";
+import type { Bot, Group } from "@/state/store";
+import { getDraft, getDraftAttachments, restoreComposerDraft } from "@/lib/drafts";
 import { newChatThreadId } from "@/state/new-chat";
 
 const dispatch = vi.hoisted(() => vi.fn());
@@ -252,6 +252,39 @@ describe("the / menu in the composer", () => {
       type: "send", botId: bot.id, threadId: bot.threadId, text: "ship the notes", mode: "chat",
     }));
     expect(dispatch.mock.calls.some(([action]) => action.type === "newTask")).toBe(false);
+  });
+
+  it("sends an attached file with the /new prompt, and puts both back when the send fails", () => {
+    const started: Bot = { ...bot, messages: [{ id: "visible-leaf", role: "user", kind: "text", text: "Earlier", at: 1 }] };
+    flushSync(() => root.render(createElement(Composer, { bot: started })));
+    const input = fill("/new ship the notes");
+    const file = { kind: "file" as const, id: "note", path: "/tmp/notes.txt", name: "notes.txt", size: 4 };
+    flushSync(() => restoreComposerDraft(draftId, { text: "/new ship the notes", attachments: [file] }));
+    press(input, "Enter");
+    const sent = dispatch.mock.calls.map(([action]) => action).find((action) => action.type === "send");
+    expect(sent).toEqual(expect.objectContaining({
+      threadId: newChatThreadId(bot.id),
+      text: "ship the notes\n\n<attached-file path=\"/tmp/notes.txt\" name=\"notes.txt\" />",
+    }));
+    flushSync(() => sent.onError());
+    const nextDraft = `bot:${bot.id}:${newChatThreadId(bot.id)}`;
+    expect(getDraft(localStorage, nextDraft)).toBe("ship the notes");
+    expect(getDraftAttachments(localStorage, nextDraft)).toEqual([file]);
+    expect(input.value).toBe("");
+  });
+
+  it("clears a bare /new in a room and does not post it", () => {
+    const room: Group = {
+      id: "room", threadId: "room-thread", name: "Launch", memberIds: [bot.id],
+      defaultResponder: { kind: "member", botId: bot.id }, bulletin: "", unread: false, createdAt: 1, messages: [],
+    };
+    flushSync(() => root.render(createElement(Composer, { group: room, members: [bot] })));
+    const roomDraft = `group:${room.id}:${room.threadId}`;
+    const input = fill("/new", 4, roomDraft);
+    press(input, "Enter");
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(input.value).toBe("");
+    restoreComposerDraft(roomDraft, { text: "", attachments: [] });
   });
 
   it("archives the conversation on /archive, with Undo", () => {

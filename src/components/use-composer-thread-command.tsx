@@ -3,7 +3,6 @@ import { useRef, useState, type RefObject } from "react";
 import { t } from "@/lib/i18n";
 import { canCompactConversation } from "@/lib/context-warning";
 import { newThreadPrompt, threadCommandFromComposer, type ComposerSlashCommand } from "@/lib/composer-commands";
-import { newChatThreadId } from "@/state/new-chat";
 import { visibleMessages, type Action, type Bot } from "@/state/store";
 import { announceArchiveNotice } from "./bot-archive";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -39,8 +38,11 @@ export function useComposerThreadCommand({ text, bot, threadId, mainThreadId, th
   onCleared: () => void;
 }) {
   const botId = bot?.id;
-  const parsed = botId ? threadCommandFromComposer(text) : null;
-  const command = parsed === "new" || threadActions ? parsed : null;
+  const parsed = threadCommandFromComposer(text);
+  const newPrompt = parsed === "new" ? newThreadPrompt(text) : "";
+  // A room has no bot. A bare /new there clears the box. /new plus text stays a normal room message.
+  const command = parsed !== "new" ? (botId && threadActions ? parsed : null) : (newPrompt && !botId ? null : "new");
+  const freshPrompt = command === "new" ? newPrompt : "";
   const [confirming, setConfirming] = useState(false);
   const contextMenu = useRef<{ open: () => void }>(null);
   const compact = useContextAction();
@@ -54,18 +56,12 @@ export function useComposerThreadCommand({ text, bot, threadId, mainThreadId, th
     if (target) dispatch({ type: "switchTask", botId, threadId: target });
   };
   const run = () => {
-    if (!command || !bot || !botId) return;
     if (command === "new") {
-      const prompt = newThreadPrompt(text);
       onCleared();
-      if (!started) {
-        if (prompt) dispatch({ type: "send", botId, threadId, text: prompt, mode: "chat" });
-        return;
-      }
-      dispatch({ type: "newTask", botId });
-      if (prompt) dispatch({ type: "send", botId, threadId: newChatThreadId(botId), text: prompt, mode: "chat" });
+      if (botId && started) dispatch({ type: "newTask", botId });
       return;
     }
+    if (!command || !bot || !botId) return;
     if (command === "context") {
       clearText();
       contextMenu.current?.open();
@@ -119,5 +115,5 @@ export function useComposerThreadCommand({ text, bot, threadId, mainThreadId, th
       returnFocusRef={returnFocusRef}
     />
   );
-  return { command, run, dialog, contextMenu };
+  return { command, freshPrompt, run, dialog, contextMenu };
 }
