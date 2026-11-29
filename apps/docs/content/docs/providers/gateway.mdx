@@ -46,12 +46,18 @@ rest of the endpoint fields.
 
 [FreeAITokens](https://github.com/timchosen/freeaitokens) is an open-source
 (MIT) local gateway that puts the free tiers of many AI providers behind
-`http://127.0.0.1:4949`, using the user's own keys, and picks a free model for
-each request. It speaks the Anthropic Messages API with tool use as well as
-OpenAI chat completions, so it works with both connections above.
+`http://127.0.0.1:4949`, using the user's own keys plus some providers that
+need no key, and picks a free model for each request. It speaks the Anthropic
+Messages API with tool use as well as OpenAI chat completions, so it works with
+both connections above.
 
 Start it with `npx freeaitokens` (or its desktop app) and add keys with
 `npx freeaitokens add`. The startup banner prints the local token.
+
+Providers that need no key can be used even after keys are added. Some free
+tiers may train on prompts and answers (Kilo Gateway, which needs no key, is
+one), so don't route sensitive bot context through it without checking the
+providers' terms.
 
 - **Claude custom endpoint (keeps the terminal):** Base URL
   `http://127.0.0.1:4949`, the local token as the token, model left empty.
