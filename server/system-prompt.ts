@@ -8,9 +8,19 @@ import { loginLabel, type LoginPlace } from "../shared/logins.ts";
 import { vaultNameKey } from "../shared/vault.ts";
 import { isConversational, type ReplyStyle } from "../shared/reply-style.ts";
 import { replyHabitsPrompt } from "./reply-habits.ts";
-import { promptManifest, type PromptManifest } from "./prompt-compiler.ts";
+import { compilePromptRecords, promptManifest, type PromptManifest, type PromptPriority } from "./prompt-compiler.ts";
 
-export type PromptPart = { id: string; label: string; text: string };
+export type PromptPart = {
+  id: string;
+  label: string;
+  text: string;
+  version?: number;
+  source?: string;
+  scope?: string[];
+  priority?: PromptPriority;
+  active?: boolean;
+  expiresAt?: string;
+};
 export type PromptSection = PromptPart & { bytes: number };
 
 /** `person`: on a Team Cloud, the name of the member whose conversation this is (a team has no one "user"). */
@@ -109,9 +119,18 @@ export function buildSystemPrompt(
     // Only a turn with the agents tools, Pages and apps on, has publish_page.
     { id: "reply-habits", label: "How to reply", text: replyHabitsPrompt(Boolean(agents) && opts?.pagesOff !== true) },
   ];
-  const sections = ordered
-    .filter((part) => part.text.length > 0)
-    .map((part) => ({ ...part, bytes: Buffer.byteLength(part.text, "utf8") }));
+  const records = ordered.map((part) => ({
+    id: part.id,
+    label: part.label,
+    text: part.text,
+    version: part.version ?? 1,
+    source: part.source ?? "system-prompt",
+    scope: part.scope ?? [part.id],
+    priority: part.priority ?? "required",
+    active: (part.active ?? true) && part.text.length > 0,
+    expiresAt: part.expiresAt,
+  }));
+  const sections = compilePromptRecords(records).map(({ id, label, text, bytes }) => ({ id, label, text, bytes }));
   const halves = (volatile: boolean) =>
     sections.filter((section) => VOLATILE_SECTIONS.has(section.id) === volatile).map((section) => section.text).join("");
   const roster = sections.find((section) => section.id === ROSTER_SECTION)?.text ?? "";

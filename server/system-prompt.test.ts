@@ -100,6 +100,25 @@ describe("buildSystemPrompt", () => {
     ]);
   });
 
+  it("rejects duplicate canonical section identities", () => {
+    expect(() => buildSystemPrompt("You are Kiwi.", "", [
+      { id: "memory", label: "First", text: " First." },
+      { id: "memory", label: "Second", text: " Second." },
+    ])).toThrow("Duplicate active prompt record: memory@1");
+  });
+
+  it("renders only the highest active canonical version", () => {
+    const built = buildSystemPrompt("Identity", "", [
+      { id: "memory", label: "Old", text: " Old memory.", version: 1, source: "defaults" },
+      { id: "memory", label: "Current", text: " Current memory.", version: 2, source: "MEMORY.md" },
+      { id: "memory", label: "Draft", text: " Draft memory.", version: 3, active: false },
+    ]);
+    expect(built.text).toContain(" Current memory.");
+    expect(built.text).not.toContain(" Old memory.");
+    expect(built.text).not.toContain(" Draft memory.");
+    expect(built.sections.find(({ id }) => id === "memory")?.label).toBe("Current");
+  });
+
   it("keeps shared context stable and omits an empty user profile", () => {
     for (const profile of [undefined, {}, { aboutMe: " \n" }]) {
       expect(userProfileSystemPrompt(profile)).toBe("");

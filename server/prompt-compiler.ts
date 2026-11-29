@@ -11,11 +11,14 @@ export type PromptRecord = {
   expiresAt?: string;
 };
 
-export type CompiledPromptRecord = PromptRecord & { manifestIndex: number; bytes: number };
+export type CompiledPromptRecord<T extends PromptRecord = PromptRecord> = T & { manifestIndex: number; bytes: number };
 
 const PRIORITY_ORDER: Record<PromptPriority, number> = { protected: 0, required: 1, optional: 2 };
 
-export function compilePromptRecords(records: readonly PromptRecord[], now = new Date()): CompiledPromptRecord[] {
+export function compilePromptRecords<T extends PromptRecord>(
+  records: readonly T[],
+  now = new Date(),
+): CompiledPromptRecord<T>[] {
   const active = records
     .map((record, manifestIndex) => ({ ...record, scope: [...record.scope], manifestIndex }))
     .filter((record) => record.active && (!record.expiresAt || Date.parse(record.expiresAt) > now.getTime()));
