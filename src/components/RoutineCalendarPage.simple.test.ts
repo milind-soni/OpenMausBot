@@ -342,8 +342,8 @@ describe("routine editor", () => {
     };
     fixture.values = [];
     let tree = capture(() => EventEditor(props));
-    const toggle = () => tree.find((node) => node.type === "input" && node.props["aria-label"] === "Remember the last run")!;
-    (toggle().props.onChange as (event: unknown) => void)({ target: { checked: true } });
+    const toggle = () => tree.find((node) => named("RoutineOptionCheckbox")(node) && node.props.label === "Remember the last run")!;
+    (toggle().props.onChange as (checked: boolean) => void)(true);
     tree = capture(() => EventEditor(props));
     expect(toggle().props.checked).toBe(true);
     click(buttons(tree).get("Save"));
@@ -355,7 +355,7 @@ describe("routine editor", () => {
     fixture.values = [];
     const on = { ...props, seed: { ...props.seed, routine: { ...routine, continuity: true } } };
     tree = capture(() => EventEditor(on));
-    (toggle().props.onChange as (event: unknown) => void)({ target: { checked: false } });
+    (toggle().props.onChange as (checked: boolean) => void)(false);
     tree = capture(() => EventEditor(on));
     click(buttons(tree).get("Save"));
     const [, off] = fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }];
@@ -368,8 +368,33 @@ describe("routine editor", () => {
     expect(editor(routine)).toContain("Each run continues in the same thread as the previous run instead of starting a new conversation");
   });
 
-  it("hides Keep one conversation per routine for a one-time routine", () => {
+  it("hides the conversation switch for a new routine that runs once", () => {
     expect(editor()).not.toContain("Keep one conversation per routine");
+  });
+
+  it.each([
+    { type: "once", at: Date.now() + 3_600_000 },
+    { type: "limit_reset", engine: "test", repeat: "once", at: null },
+    { type: "limit_reset", engine: "test", repeat: "every_reset", at: null },
+  ] as const)("omits the hidden conversation setting when editing a $type routine", (schedule) => {
+    const saved: Routine = { ...routine, schedule, ...(schedule.type === "once" ? { sameConversation: true } : {}) };
+    expect(editor(saved)).not.toContain("Keep one conversation per routine");
+    fixture.values = [];
+    const props = { seed: { kind: "routine" as const, at: Date.now() + 3_600_000, durationMinutes: 30, botIds: [bot.id], routine: saved }, bots: [bot], onClose: vi.fn(), onSavedCall: vi.fn() };
+    click(buttons(capture(() => EventEditor(props))).get("Save"));
+    const [, init] = fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }];
+    expect(JSON.parse(init.body)).not.toHaveProperty("sameConversation");
+  });
+
+  it("clears the stored conversation setting when switching to a limit reset", () => {
+    fixture.advanced = true;
+    const props = { seed: { kind: "routine" as const, at: Date.now() + 3_600_000, durationMinutes: 30, botIds: [bot.id], routine: { ...routine, sameConversation: true } }, bots: [bot], onClose: vi.fn(), onSavedCall: vi.fn() };
+    const tree = () => capture(() => EventEditor(props));
+    const repeat = tree().find((node) => node.props["aria-label"] === "Repeat")!;
+    (repeat.props.onChange as (event: unknown) => void)({ target: { value: "limit_reset" } });
+    click(buttons(tree()).get("Save"));
+    const [, init] = fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }];
+    expect(JSON.parse(init.body)).toMatchObject({ schedule: { type: "limit_reset" }, sameConversation: false });
   });
 
   it("saves the Keep one conversation per routine switch with the routine", () => {
@@ -379,8 +404,8 @@ describe("routine editor", () => {
     };
     fixture.values = [];
     let tree = capture(() => EventEditor(props));
-    const toggle = () => tree.find((node) => node.type === "input" && node.props["aria-label"] === "Keep one conversation per routine")!;
-    (toggle().props.onChange as (event: unknown) => void)({ target: { checked: true } });
+    const toggle = () => tree.find((node) => named("RoutineOptionCheckbox")(node) && node.props.label === "Keep one conversation per routine")!;
+    (toggle().props.onChange as (checked: boolean) => void)(true);
     tree = capture(() => EventEditor(props));
     expect(toggle().props.checked).toBe(true);
     click(buttons(tree).get("Save"));
@@ -392,7 +417,7 @@ describe("routine editor", () => {
     fixture.values = [];
     const on = { ...props, seed: { ...props.seed, routine: { ...routine, sameConversation: true } } };
     tree = capture(() => EventEditor(on));
-    (toggle().props.onChange as (event: unknown) => void)({ target: { checked: false } });
+    (toggle().props.onChange as (checked: boolean) => void)(false);
     tree = capture(() => EventEditor(on));
     click(buttons(tree).get("Save"));
     const [, off] = fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }];

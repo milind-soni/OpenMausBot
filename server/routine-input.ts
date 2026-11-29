@@ -3,7 +3,7 @@ import { approvalModeFor, type ApprovalMode } from "../shared/approval-mode.ts";
 import { runsOnce } from "../shared/limit-reset.ts";
 import { cleanAttachments, cleanTimeoutMinutes } from "./routine-attachments.ts";
 import { loadChecks, loadModelSelection } from "./routine-load.ts";
-import { cleanSchedule } from "./routine-schedules.ts";
+import { cleanSchedule, RoutineScheduleError } from "./routine-schedules.ts";
 import type { ModelSelection } from "../shared/wire.ts";
 import type { Routine, RoutineInput } from "./routines.ts";
 import { userErrorThrown } from "./user-errors.ts";
@@ -84,7 +84,7 @@ export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine,
   if (modelSelection && target === "room-goal") throw new Error("Room goals run on their bots' own models");
   const schedule = cleanSchedule(input.schedule, after);
   if (modelSelection && schedule.type === "limit_reset") throw new Error("A limit-reset routine continues its conversation on that conversation's model");
-  if (sameConversation && schedule.type === "limit_reset") throw new Error("A limit-reset routine already continues its conversation");
+  if (sameConversation && schedule.type === "limit_reset") throw new RoutineScheduleError("A limit-reset routine already continues its conversation");
   const asked = Array.isArray(input.checks) && input.checks.length === 0 ? null : input.checks;
   const checks = asked == null ? undefined : loadChecks(asked);
   if (asked != null && (!checks || checks.length !== new Set(asked).size)) throw userErrorThrown("serverError.routine.checks");

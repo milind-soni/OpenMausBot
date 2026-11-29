@@ -274,7 +274,7 @@ export interface RoutineInput {
   overlap?: "skip" | "queue";
   /** Each run starts with the previous run's report. */
   continuity?: boolean;
-  /** Each run continues the same conversation thread as the previous run instead of starting a new one. */
+  /** Reuse the previous run's thread. Omission preserves the setting on updates, and `false` clears it. */
   sameConversation?: boolean;
   /** `null` removes it on updates; omission preserves it. */
   modelSelection?: ModelSelection | null;

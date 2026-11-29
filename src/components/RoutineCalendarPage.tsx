@@ -28,6 +28,7 @@ import { BotAvatar } from "@/components/Avatar";
 import { useBotEditor } from "./bot-settings/BotEditorContext";
 import { pathForFile } from "@/components/ComposerAttachments";
 import { ResultsDestination, resultsOfPlace, RoutineAudience } from "@/components/routines/ResultsDestination";
+import { RoutineOptionCheckbox } from "@/components/routines/RoutineOptionCheckbox";
 import { CronScheduleFields, CronSchedulePreview } from "@/components/routines/CronScheduleFields";
 import { cronChoiceFor, cronDraftFor, cronEditorValue, isCronChoice, type CronChoice } from "@/components/routines/cron-editor";
 import { partlyDone, routineRunLabel, routineRunsOn, routineRunText, routineRunTime, routineScheduleState } from "@/lib/routine-display";
@@ -362,6 +363,8 @@ export function EventEditor({
   const selectedRoom = rooms.find((group) => group.id === groupId);
   const roomMembers = selectedRoom ? activeRoomMembers(selectedRoom, state.bots) : bots;
   const isRoomGoal = kind === "routine" && routineTarget === "room-goal";
+  const allowsSameConversation = routineTarget === "bot" && recurrence !== "limit_reset";
+  const showSameConversation = kind === "routine" && allowsSameConversation && recurrence !== "none";
   const cloudHome = state.config?.cloudHome === true;
   const at = fromLocalDateAndTime(date, startTime, existingRoutine || existingCall ? initialAt : undefined);
   const endAt = at + durationMinutes * 60_000;
@@ -495,7 +498,8 @@ export function EventEditor({
           timeoutMinutes,
           overlap,
           continuity: routineTarget === "bot" && recurrence !== "none" && continuity,
-          sameConversation: routineTarget === "bot" && recurrence !== "none" && sameConversation,
+          sameConversation: showSameConversation ? sameConversation
+            : !allowsSameConversation && existingRoutine?.sameConversation ? false : undefined,
           runOnStartup: recurrence !== "none" && runOnStartup,
           attachments: routineTarget === "room-goal" ? [] : attachments as RoutineContextAttachment[],
           ...(routineTarget === "bot" ? { resultsThreadId } : {}),
@@ -793,24 +797,6 @@ export function EventEditor({
                   </div>
                 </details>
               );
-  const continuityControl = kind === "routine" && !isRoomGoal && recurrence !== "none" && (
-          <label className={cn("flex items-start gap-3 rounded-xl border border-hairline/40 bg-inset/40 px-3.5 py-3", advanced && "ml-8")}>
-            <input type="checkbox" aria-label={t("routines.continuityLabel")} checked={continuity} onChange={(event) => setContinuity(event.target.checked)} className="mt-0.5 accent-accent" />
-            <span>
-              <span className="block text-[13px] font-medium text-ink">{t("routines.continuityLabel")}</span>
-              <span className="mt-1 block text-[11px] leading-relaxed text-ink-secondary">{t("routines.continuityHelp")}</span>
-            </span>
-          </label>
-        );
-  const sameConversationControl = kind === "routine" && !isRoomGoal && recurrence !== "none" && (
-          <label className={cn("flex items-start gap-3 rounded-xl border border-hairline/40 bg-inset/40 px-3.5 py-3", advanced && "ml-8")}>
-            <input type="checkbox" aria-label={t("routines.sameConversationLabel")} checked={sameConversation} onChange={(event) => setSameConversation(event.target.checked)} className="mt-0.5 accent-accent" />
-            <span>
-              <span className="block text-[13px] font-medium text-ink">{t("routines.sameConversationLabel")}</span>
-              <span className="mt-1 block text-[11px] leading-relaxed text-ink-secondary">{t("routines.sameConversationHelp")}</span>
-            </span>
-          </label>
-        );
   const resultsControl = kind === "routine" && !isRoomGoal && <div className={cn(advanced && "ml-8")}>
             <ResultsDestination bot={bots.find((bot) => bot.id === botIds[0])} value={resultsThreadId} allowCurrent={Boolean(existingRoutine)} onChange={setResultsThreadId} />
           </div>;
@@ -964,8 +950,8 @@ export function EventEditor({
             <FileText size={18} className="mt-2.5 shrink-0 text-ink-secondary" />
             <textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={5} aria-label={t("routines.editor.descriptionLabel")} placeholder={isRoomGoal ? t("routines.goal.instructionsPlaceholder") : kind === "routine" ? (advanced ? t("routines.event.instructionsPlaceholder") : t("routines.editor.instructionsPlaceholder")) : t("routines.event.agendaPlaceholder")} className="min-w-0 flex-1 resize-y rounded-xl border border-hairline/50 bg-inset px-3.5 py-3 text-[13px] leading-relaxed text-ink outline-none placeholder:text-ink-tertiary focus:border-accent" />
           </div>
-          {continuityControl}
-          {sameConversationControl}
+          {kind === "routine" && !isRoomGoal && recurrence !== "none" && <RoutineOptionCheckbox label={t("routines.continuityLabel")} help={t("routines.continuityHelp")} checked={continuity} onChange={setContinuity} indented={advanced} />}
+          {showSameConversation && <RoutineOptionCheckbox label={t("routines.sameConversationLabel")} help={t("routines.sameConversationHelp")} checked={sameConversation} onChange={setSameConversation} indented={advanced} />}
 
           {advanced && attachmentsRow}
 
@@ -1271,6 +1257,7 @@ export function EventDetails({
       setWorking(false);
     }
   };
+
   const deleteEvent = async () => {
     if (!window.confirm(t("routines.event.deleteConfirm", { title }))) return;
     if (call) {
@@ -1281,6 +1268,7 @@ export function EventDetails({
     }
     onClose();
   };
+
   const routineId = routine?.id ?? run?.routineId;
   const recentRuns = routineId
     ? state.routineRuns.filter((candidate) => candidate.routineId === routineId)
@@ -1295,6 +1283,7 @@ export function EventDetails({
   const resultsTitle = !resultsThreadId
     ? t("routines.results.main")
     : resultsOwner?.tasks?.find((task) => task.threadId === resultsThreadId)?.title ?? resultsOwner?.name ?? t("routines.results.missing");
+
   return (
     <aside aria-label={t("routines.drawer.label")} className="flex h-full w-[min(310px,100vw)] shrink-0 flex-col border-l border-hairline/40 bg-panel">
       <div className="flex items-start gap-3 border-b border-hairline/40 px-4 py-3.5">
@@ -1312,10 +1301,12 @@ export function EventDetails({
         </div>
         <button type="button" onClick={onClose} className="rounded-full p-1.5 text-ink-secondary hover:bg-raised hover:text-ink" aria-label={t("routines.drawer.close")}><X size={16} /></button>
       </div>
+
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
         {run && <div role="status" aria-live="polite" className="rounded-xl border border-hairline/40 bg-inset p-3"><div className="flex items-center gap-2 text-[12px] font-medium text-ink">{run.status === "running" && <Loader2 size={13} className="animate-spin text-accent" />}{routineRunLabel(run)}</div>{run.output && <div className="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap text-[12px] leading-relaxed text-ink-secondary">{routineRunText(run, "output")}</div>}{run.error && <div className={cn("mt-2 text-[12px]", partlyDone(run) ? "text-warning" : "text-danger")}>{routineRunText(run, "error")}</div>}</div>}
         {run?.attention && <div className="flex items-start gap-2 rounded-xl border border-warning/30 bg-warning/10 px-3 py-2.5 text-warning"><CircleAlert size={15} className="mt-0.5 shrink-0" /><div className="min-w-0 whitespace-pre-wrap text-[12px] leading-relaxed">{routineRunText(run, "attention")}</div></div>}
         {run?.status === "waiting" && !run.attention && <div className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2.5 text-[12px] text-warning">{t("routines.drawer.runWaiting")}</div>}
+
         <DrawerField label={isCall ? t("routines.drawer.guests") : isRoomGoal ? t("routines.drawer.lead") : t("routines.drawer.bot")}>
           <div className="flex flex-wrap gap-1.5">
             {invited.map((bot) => <div key={bot.id} className="flex items-center gap-1.5 rounded-full border border-hairline/50 bg-inset py-0.5 pl-0.5 pr-2.5"><BotAvatar bot={bot} state="idle" size={22} animated={false} /><span className="text-[12px] text-ink">{bot.name}</span></div>)}
@@ -1348,6 +1339,7 @@ export function EventDetails({
         )}
         {error && <div role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-[12px] text-danger">{error}</div>}
       </div>
+
       <div className="space-y-2 border-t border-hairline/40 px-4 py-3">
         {routine && (
           <div className="flex items-center gap-2">
@@ -1371,6 +1363,7 @@ export function EventDetails({
     </aside>
   );
 }
+
 function DrawerField({ label, action, children }: { label: string; action?: ReactNode; children: ReactNode }) {
   return (
     <section>
@@ -1382,12 +1375,14 @@ function DrawerField({ label, action, children }: { label: string; action?: Reac
     </section>
   );
 }
+
 function runDurationLabel(run: RoutineRun): string | null {
   if (run.startedAt == null || run.finishedAt == null || run.finishedAt < run.startedAt) return null;
   const seconds = Math.round((run.finishedAt - run.startedAt) / 1_000);
   if (seconds < 60) return `${seconds}s`;
   return durationLabel(Math.round(seconds / 60));
 }
+
 function RecentRunRow({ run, current, onOpen }: { run: RoutineRun; current: boolean; onOpen: () => void }) {
   const at = run.startedAt ?? run.scheduledFor;
   const duration = runDurationLabel(run);
@@ -1414,6 +1409,7 @@ function RecentRunRow({ run, current, onOpen }: { run: RoutineRun; current: bool
     </button>
   );
 }
+
 export function PausedList({
   routines,
   bots,
@@ -1460,6 +1456,7 @@ export function PausedList({
     </div>
   );
 }
+
 export function RoutineEditor({
   routine,
   bots,
