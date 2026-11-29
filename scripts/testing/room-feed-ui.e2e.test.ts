@@ -85,6 +85,8 @@ it.skipIf(!enabled)("opens the room chat, slides Topics in and out at its left e
   }, 30_000);
   let browser: HeadlessPage | undefined, profile: string | undefined;
   try {
+    profile = mkdtempSync(join(tmpdir(), "omb-room-topics-chrome-"));
+    const page = browser = await openHeadlessChrome(profile, chrome);
     const api = fixtureApi(fixture.info.url, { headers: { origin: fixture.info.url } });
     const idle = () => until(async (signal) => (await api("GET", "/api/bots", undefined, signal)).bots.every((bot: { busy: boolean }) => !bot.busy), "the bots to settle");
     await api("PATCH", "/api/config", { language: "en" });
@@ -105,8 +107,6 @@ it.skipIf(!enabled)("opens the room chat, slides Topics in and out at its left e
     }
     const preview = await mountPreview(fixture, { entry: "/scripts/testing/threads-preview.tsx", route: "/__topics.html", title: "Room topics", logLevel: "warn" });
     onTestFinished(() => preview.close(), 30_000);
-    profile = mkdtempSync(join(tmpdir(), "omb-room-topics-chrome-"));
-    const page = browser = await openHeadlessChrome(profile, chrome);
     const ui = roomUi(page);
     await ui.viewport(1440);
     await page.send("Page.navigate", { url: preview.previewUrl });
