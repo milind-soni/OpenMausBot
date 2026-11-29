@@ -292,7 +292,7 @@ async function startEmbedded(binary, signal) {
     dangerouslyBypassApprovals: false,
     environment: [],
     inheritStderr: true,
-    noOverlay: false,
+    noOverlay: process.platform === "darwin" && process.env.OPENMAUSBOT_CUA_NO_OVERLAY === "1",
     captureStderr: false,
   });
   try {

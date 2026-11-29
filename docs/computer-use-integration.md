@@ -118,6 +118,23 @@ GNOME/Wayland additionally requires WinRects v8 plus the exact Cua health-report
   `otool -L | grep ScreenCaptureKit` for `(weak)` and the `nm -u` class list;
   `minos` alone cannot see this.
 
+### Turn off the agent cursor overlay on macOS
+
+If the idle cursor overlay makes your live wallpaper pause, quit OpenMausBot
+with **⌘Q**, then launch it from Terminal with the overlay off for this run.
+
+```sh
+open -a OpenMausBot --env OPENMAUSBOT_CUA_NO_OVERLAY=1
+```
+
+The embedded Cua Driver hides the agent cursor even during computer actions.
+Tools that depend on the drawn cursor are unavailable. Asking a bot to open a
+folder in Finder can time out with the bundled driver. See the
+[Cua Driver fix in progress](https://github.com/trycua/cua/pull/8148).
+
+A separately installed Cua Driver manages its own overlay. Quit and open
+OpenMausBot normally to restore the overlay.
+
 ### MCP exposure: the official `cua-driver mcp` proxy (no custom proxy)
 
 Do NOT hand-roll a socket proxy. The driver ships its own stdio MCP proxy:

@@ -102,6 +102,31 @@ afterEach(async () => {
   rmSync(fixture.home, { recursive: true, force: true });
 });
 
+it.each([
+  [undefined, false],
+  ["0", false],
+  ["1", true],
+])("sets the macOS embedded cursor overlay opt-out for %s to %s", async (value, noOverlay) => {
+  vi.stubGlobal("process", new Proxy(process, {
+    get(target, key) { return key === "platform" ? "darwin" : Reflect.get(target, key); },
+  }));
+  const release = vi.spyOn(os, "release").mockReturnValue("24.0.0");
+  try {
+    vi.stubEnv("OPENMAUSBOT_CUA_NO_OVERLAY", value);
+    fixture.embeddedDelays = [1];
+    await expect(cua.startCua()).resolves.toMatchObject({
+      mode: "embedded",
+      mcpArgs: ["mcp", "--embedded", "--socket", "/fixture/1.sock"],
+    });
+    expect(fixture.hostOptions).toHaveLength(1);
+    expect(fixture.hostOptions[0].noOverlay).toBe(noOverlay);
+    expect(fixture.calls).toHaveLength(0);
+  } finally {
+    release.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
 // Darwin 24 is macOS 15: an older Mac stops at the gate before any of these launches.
 describe.skipIf(process.platform !== "darwin" || Number(os.release().split(".")[0]) < 24)("async standalone CUA launch (isolated commands)", () => {
   it("keeps the event loop responsive and publishes the existing descriptor shape", async () => {
