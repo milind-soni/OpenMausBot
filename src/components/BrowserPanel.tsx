@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Globe, Hand, Loader2, LockKeyhole, Moon, X } from "lucide-react";
 import { browserUnavailableReason } from "@/lib/feature-flags";
 import { t } from "@/lib/i18n";
@@ -85,6 +85,7 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
   const floating = useBrowserPictureInPicture();
   const pageVisible = usePageVisible();
   const panel = useRef<HTMLDivElement>(null);
+  const footer = useRef<HTMLDivElement>(null);
   const pageArea = useRef<HTMLDivElement>(null);
   const pageSize = useBrowserPageSize();
   const address = useRef<HTMLInputElement>(null);
@@ -109,6 +110,23 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
   keepNow.current = kept || signInOpen;
   const profileName = bot.browserProfile === "guest" ? t("browser.panel.temporary")
     : state.config?.browserProfiles?.find((profile) => profile.id === bot.browserProfile)?.name ?? t("browser.panel.ownBrowser", { name: bot.name });
+  useLayoutEffect(() => {
+    const pane = panel.current;
+    const toolbar = footer.current;
+    if (!pane || !toolbar) return;
+    const measure = () => {
+      const trigger = toolbar.querySelector("summary");
+      if (!trigger) return;
+      const room = trigger.getBoundingClientRect().top - pane.getBoundingClientRect().top - pane.clientTop;
+      toolbar.style.setProperty("--browser-menu-room", `${room}px`);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(pane);
+    observer.observe(toolbar);
+    return () => observer.disconnect();
+  }, []);
   useEffect(() => { if (showProfiles) profilesDialog.current?.showModal(); else profilesDialog.current?.close(); }, [showProfiles]);
   useEffect(() => {
     browserControl.current?.hold(showTyping);
@@ -424,7 +442,7 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
       ) : null}
     </div>
     </div>
-    <div data-browser-footer className="relative z-20 shrink-0 border-t border-hairline/40">
+    <div ref={footer} data-browser-footer className="relative z-20 shrink-0 border-t border-hairline/40">
     <ChromeRow
       ref={address}
       botName={bot.name}
