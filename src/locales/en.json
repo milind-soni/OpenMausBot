@@ -5608,6 +5608,8 @@
   "routines.neverRun": "Not run yet",
   "routines.continuityLabel": "Remember the last run",
   "routines.continuityHelp": "Each run starts with the previous run's report, so the bot knows what it found last time. Good for checks like QA or monitoring.",
+  "routines.sameConversationLabel": "Keep one conversation per routine",
+  "routines.sameConversationHelp": "Each run continues in the same thread as the previous run instead of starting a new conversation. Good for keeping related results together.",
   "routines.runOnStartupLabel": "Also run when {app} starts",
   "routines.runOnStartupHelp": "Runs once each time the app opens, for a computer that is often off at the scheduled time. The schedule keeps running as usual.",
   "routines.overlapLabel": "If the previous run is still working",

@@ -5570,6 +5570,8 @@
   "routines.neverRun": "尚未运行",
   "routines.continuityLabel": "记住上次执行",
   "routines.continuityHelp": "每次执行都以上次执行的报告开始，让机器人知道上次发现了什么。适合 QA 或监控这类检查。",
+  "routines.sameConversationLabel": "每例行任务保持一条对话",
+  "routines.sameConversationHelp": "每次执行继续在与上一次相同的对话线程中，而不是新建对话。适合保持相关结果在一起。",
   "routines.runOnStartupLabel": "{app} 启动时也运行",
   "routines.runOnStartupHelp": "每次打开应用时运行一次，适合在计划时间经常关机的电脑。原计划照常运行。",
   "routines.overlapLabel": "若上次运行仍在进行",

@@ -362,6 +362,43 @@ describe("routine editor", () => {
     expect(JSON.parse(off.body)).toMatchObject({ continuity: false });
   });
 
+  it("offers Keep one conversation per routine for a repeating routine, off unless the routine has it", () => {
+    expect(editor(routine)).toMatch(/<input type="checkbox" aria-label="Keep one conversation per routine"(?![^>]*checked)[^>]*>/);
+    expect(editor({ ...routine, sameConversation: true })).toMatch(/<input type="checkbox" aria-label="Keep one conversation per routine"[^>]*checked[^>]*>/);
+    expect(editor(routine)).toContain("Each run continues in the same thread as the previous run instead of starting a new conversation");
+  });
+
+  it("hides Keep one conversation per routine for a one-time routine", () => {
+    expect(editor()).not.toContain("Keep one conversation per routine");
+  });
+
+  it("saves the Keep one conversation per routine switch with the routine", () => {
+    const props = {
+      seed: { kind: "routine" as const, at: Date.now() + 3_600_000, durationMinutes: 30, botIds: [bot.id], routine },
+      bots: [bot], onClose: vi.fn(), onSavedCall: vi.fn(),
+    };
+    fixture.values = [];
+    let tree = capture(() => EventEditor(props));
+    const toggle = () => tree.find((node) => node.type === "input" && node.props["aria-label"] === "Keep one conversation per routine")!;
+    (toggle().props.onChange as (event: unknown) => void)({ target: { checked: true } });
+    tree = capture(() => EventEditor(props));
+    expect(toggle().props.checked).toBe(true);
+    click(buttons(tree).get("Save"));
+    const [path, init] = fixture.api.mock.calls.at(-1) as unknown as [string, { method: string; body: string }];
+    expect(path).toBe(`/api/routines/${routine.id}`);
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(init.body)).toMatchObject({ sameConversation: true });
+
+    fixture.values = [];
+    const on = { ...props, seed: { ...props.seed, routine: { ...routine, sameConversation: true } } };
+    tree = capture(() => EventEditor(on));
+    (toggle().props.onChange as (event: unknown) => void)({ target: { checked: false } });
+    tree = capture(() => EventEditor(on));
+    click(buttons(tree).get("Save"));
+    const [, off] = fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }];
+    expect(JSON.parse(off.body)).toMatchObject({ sameConversation: false });
+  });
+
   it("turns a one-time routine that already happened back on when it is saved with a new time, and leaves any other's switch alone", async () => {
     const save = async (saved: Routine) => {
       fixture.values = [];

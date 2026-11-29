@@ -5245,6 +5245,8 @@
   "routines.neverRun": "Ainda não rodou",
   "routines.continuityLabel": "Lembrar a última execução",
   "routines.continuityHelp": "Cada execução começa com o relatório da anterior, para o bot saber o que encontrou da última vez. Bom para verificações de qualidade ou monitoramento.",
+  "routines.sameConversationLabel": "Manter uma conversa por rotina",
+  "routines.sameConversationHelp": "Cada execução continua no mesmo tópico da execução anterior, em vez de iniciar uma nova conversa. Bom para manter resultados relacionados juntos.",
   "routines.runOnStartupLabel": "Executar também quando o app {app} iniciar",
   "routines.runOnStartupHelp": "Roda uma vez sempre que o app abre. Útil se o computador costuma estar desligado no horário agendado. O agendamento continua normalmente.",
   "routines.overlapLabel": "Se a execução anterior ainda estiver em andamento",
