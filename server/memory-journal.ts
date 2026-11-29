@@ -1,7 +1,7 @@
 // Kept outside the workspace on purpose: an audit trail the audited bot can rewrite is not an audit trail.
 // A journal write must never fail the change it records.
 import { randomUUID } from "node:crypto";
-import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
+import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -45,6 +45,8 @@ export const JOURNAL_DIR = join(DATA_DIR, "memory-journal");
 export const DIFF_CAP = 8_000;
 export const BEFORE_CAP = 512 * 1024;
 const MAX_JOURNAL_READ_BYTES = 8 * 1024 * 1024;
+/** Past this size the oldest rows go: they sit outside the read window already, so nothing reachable is lost. */
+export const JOURNAL_MAX_BYTES = 32 * 1024 * 1024;
 const MAX_ROWS = 500;
 const LCS_CELL_CAP = 4_000_000;
 const CONTEXT = 2;
@@ -158,6 +160,41 @@ export function unifiedDiff(before: string, after: string, path: string, cap = D
   return { text, added, removed, truncated };
 }
 
+/** Drops the oldest rows once the file passes `maxBytes`, keeping the newest rows the read window can still reach. */
+export function trimMemoryJournal(botId: string, maxBytes = JOURNAL_MAX_BYTES): boolean {
+  const file = journalFile(botId);
+  let size: number;
+  try { size = statSync(file).size; } catch { return false; }
+  if (size <= maxBytes) return false;
+  const keep = Math.min(MAX_JOURNAL_READ_BYTES, maxBytes);
+  let text: string;
+  try {
+    const fd = openSync(file, "r");
+    try {
+      const offset = Math.max(0, size - keep);
+      const buffer = Buffer.alloc(size - offset);
+      let length = 0;
+      while (length < buffer.length) {
+        const count = readSync(fd, buffer, length, buffer.length - length, offset + length);
+        if (!count) break;
+        length += count;
+      }
+      text = buffer.subarray(0, length).toString("utf8");
+    } finally { closeSync(fd); }
+  } catch { return false; }
+  // The first line of a tail read is usually cut mid-row; everything after it is a whole record.
+  const firstBreak = text.indexOf("\n");
+  const kept = firstBreak >= 0 ? text.slice(firstBreak + 1) : "";
+  // No whole record fits in the window: the newest one alone is past the cap, so keeping any of it would leave the
+  // journal unbounded. Emptying the file is the only bounded state. Retention is best-effort: a failed write leaves
+  // the journal as it was and says so.
+  try {
+    writeFileAtomic(file, kept.trim() ? kept : "", { mode: 0o600 });
+  } catch {
+    return false;
+  }
+  return true;
+}
 
 const writeQueues = new Map<string, Promise<void>>();
 
@@ -167,6 +204,7 @@ function enqueue(botId: string, entry: MemoryJournalEntry): void {
     .then(async () => {
       mkdirSync(JOURNAL_DIR, { recursive: true, mode: 0o700 });
       await appendFile(journalFile(botId), `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+      trimMemoryJournal(botId);
     })
     .catch((error: unknown) => {
       console.error(`memory-journal: could not append for ${botId}:`, error instanceof Error ? error.message : error);
@@ -207,6 +245,7 @@ export async function adoptMemoryJournal(botId: string, entries: readonly Memory
   const at = (line: string) => { try { return Number((JSON.parse(line) as { at?: unknown }).at) || 0; } catch { return 0; } };
   mkdirSync(JOURNAL_DIR, { recursive: true, mode: 0o700 });
   writeFileAtomic(journalFile(botId), `${rows.map((line, index) => ({ line, index, at: at(line) })).sort((a, b) => a.at - b.at || a.index - b.index).map((row) => row.line).join("\n")}\n`, { mode: 0o600 });
+  trimMemoryJournal(botId);
   return added.length;
 }
 
