@@ -23,7 +23,7 @@ const fetched = new Map<string, Message[]>();
 const requests = new Map<string, { promise: Promise<Message[] | undefined>; signal?: AbortSignal; promote?: () => void }>();
 let generation = 0;
 
-const lineKey = (task: { threadId: string; updatedAt?: number; createdAt?: number }) => `${task.threadId}@${threadRecency(task)}`;
+const lineKey = (task: { threadId: string; updatedAt?: number; createdAt?: number }, generation: number) => JSON.stringify([task.threadId, threadRecency(task), generation]);
 
 function fetchLine(key: string, signal?: AbortSignal, promote?: () => void): Promise<Message[] | undefined> {
   const existing = requests.get(key);
@@ -39,7 +39,7 @@ function fetchLine(key: string, signal?: AbortSignal, promote?: () => void): Pro
     }
     return existing.promise;
   }
-  const threadId = key.slice(0, key.lastIndexOf("@"));
+  const [threadId] = JSON.parse(key) as [string, number, number];
   const currentGeneration = generation;
   const entry = { promise: Promise.resolve<Message[] | undefined>(undefined), signal, promote };
   entry.promise = api<Page>(`/api/threads/${encodeURIComponent(threadId)}/messages?limit=${LAST_LINE_PAGE}`, signal ? { background: true, signal } : { background: true })
@@ -56,10 +56,11 @@ function fetchLine(key: string, signal?: AbortSignal, promote?: () => void): Pro
 }
 
 /** Each listed conversation's newest messages: the open one from the chat, the rest fetched once per change. */
-function useRecentMessages(bot: Bot, threads: readonly { threadId: string; updatedAt?: number; createdAt?: number }[]): (threadId: string) => Message[] | undefined {
+function useRecentMessages(bot: Bot, threads: readonly { threadId: string; updatedAt?: number; createdAt?: number }[], generations: Record<string, number>): (threadId: string) => Message[] | undefined {
   const [, settle] = useState(0);
   const panel = useRef(new Map<string, Message[]>());
-  const wanted = JSON.stringify(threads.filter((task) => task.threadId !== bot.threadId).map(lineKey));
+  const keyFor = (task: { threadId: string; updatedAt?: number; createdAt?: number }) => lineKey(task, generations[task.threadId] ?? 0);
+  const wanted = JSON.stringify(threads.filter((task) => task.threadId !== bot.threadId).map(keyFor));
   useEffect(() => {
     let active = true;
     const keys = new Set<string>(JSON.parse(wanted));
@@ -77,7 +78,7 @@ function useRecentMessages(bot: Bot, threads: readonly { threadId: string; updat
     return () => { active = false; };
   }, [wanted]);
   const open = visibleMessages(bot);
-  const byThread = new Map(threads.map((task) => [task.threadId, lineKey(task)]));
+  const byThread = new Map(threads.map((task) => [task.threadId, keyFor(task)]));
   return (threadId) => threadId === bot.threadId ? open : panel.current.get(byThread.get(threadId) ?? "") ?? fetched.get(byThread.get(threadId) ?? "");
 }
 
@@ -125,9 +126,9 @@ function startSidebarLines() {
   }
 }
 
-export function useSidebarRecentMessages(bot: Bot, task: { threadId: string; updatedAt?: number; createdAt?: number }, onScreen: boolean): Message[] | undefined {
+export function useSidebarRecentMessages(bot: Bot, task: { threadId: string; updatedAt?: number; createdAt?: number }, onScreen: boolean, generation: number): Message[] | undefined {
   const [, settle] = useState(0);
-  const key = lineKey(task);
+  const key = lineKey(task, generation);
   useEffect(() => {
     if (!onScreen || task.threadId === bot.threadId || fetched.has(key)) return;
     const active = sidebarActive.get(key);
@@ -163,7 +164,7 @@ export function forgetConversationLines(): void {
 }
 
 export function BotConversations({ bot }: { bot: Bot }) {
-  const state = useStoreSelector((s) => ({ instances: s.instances, pendingQueued: s.pendingQueued }), sameFields), dispatch = useStoreDispatch();
+  const state = useStoreSelector((s) => ({ instances: s.instances, pendingQueued: s.pendingQueued, transcriptGeneration: s.transcriptGeneration }), sameFields), dispatch = useStoreDispatch();
   const now = useRelativeNow();
   const phone = !useMediaQuery(SIDEBAR_INLINE, true);
   const [query, setQuery] = useState("");
@@ -202,7 +203,7 @@ export function BotConversations({ bot }: { bot: Bot }) {
   const archived = orderedThreadList(threads.filter((task) => isArchived(task) && !kept(task)));
   const needle = query.trim();
   const collapsed = conversations.filter((task, index) => index < CONVERSATIONS_SHOWN || task.threadId === bot.threadId || task.threadId === bot.mainThreadId);
-  const recent = useRecentMessages(bot, [...(needle || expanded ? conversations : collapsed), ...(needle || showEnded ? ended : []), ...(showArchived ? archived : [])]);
+  const recent = useRecentMessages(bot, [...(needle || expanded ? conversations : collapsed), ...(needle || showEnded ? ended : []), ...(showArchived ? archived : [])], state.transcriptGeneration);
   const preview = (threadId: string) => {
     const messages = recent(threadId);
     return messages ? lastLine(currentTaskBot(bot, threadId), messages, state.instances, false) : undefined;

@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { initialState, StoreProvider, type Bot } from "@/state/store";
+import { BotEditorStore, initialState, reducer, StoreProvider, type Bot } from "@/state/store";
 
 const network = vi.hoisted(() => vi.fn());
 vi.mock("@/state/store", async (original) => ({ ...await original<typeof import("@/state/store")>(), api: network }));
@@ -75,6 +75,43 @@ it("distinguishes identical titles with their visible conversation lines", async
   expect(host.querySelector('[data-sidebar-thread-row="folded"]')).toBeNull();
   await render(true);
   expect(network).toHaveBeenCalledTimes(2);
+});
+
+it("refreshes cached sidebar and panel previews after switching the active branch", async () => {
+  let branch = "Old branch";
+  network.mockImplementation(async (path: string) => ({ messages: [{ id: path, role: "bot", kind: "text", text: path.includes("first") ? branch : "Other conversation", at: 10 }] }));
+  const first: Bot = { ...bot, threadId: "first", messages: [
+    { id: "old", role: "bot", kind: "text", text: "Old branch", at: 10 },
+    { id: "new", role: "bot", kind: "text", text: "New branch", at: 11 },
+  ], activeLeafId: "old" };
+  let state = { ...initialState, bots: [bot] };
+  const tree = (current: Bot) => createElement(BotEditorStore, {
+    value: { state, dispatch: vi.fn(), flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() },
+    children: createElement(Fragment, null,
+      createElement(BotThreadList, { ...botRowProps(state, vi.fn(), current, { density: "comfortable", query: "", onMenu: vi.fn() }), selected: true }),
+      createElement(BotConversations, { bot: current }),
+    ),
+  });
+  await act(async () => root.render(tree(bot)));
+  await visible("first");
+  expect(row("first").textContent).toContain("Old branch");
+  expect(host.querySelector('[data-conversation="first"]')?.textContent).toContain("Old branch");
+  state = { ...state, bots: [first] };
+  await act(async () => root.render(tree(first)));
+  state = reducer(state, { type: "switchBranch", botId: bot.id, threadId: "first", messageId: "new" });
+  branch = "New branch";
+  await act(async () => root.render(tree(state.bots[0]!)));
+  state = { ...state, bots: [bot] };
+  await act(async () => root.render(tree(bot)));
+  expect(row("first").textContent).toContain("New branch");
+  expect(host.querySelector('[data-conversation="first"]')?.textContent).toContain("New branch");
+  expect(network.mock.calls.filter(([path]) => path.includes("/first/"))).toHaveLength(2);
+  branch = "Remote branch";
+  state = reducer(state, { type: "threadActive", threadId: "first", activeLeafId: "remote" });
+  await act(async () => root.render(tree(bot)));
+  expect(row("first").textContent).toContain("Remote branch");
+  expect(host.querySelector('[data-conversation="first"]')?.textContent).toContain("Remote branch");
+  expect(network.mock.calls.filter(([path]) => path.includes("/first/"))).toHaveLength(3);
 });
 
 it("limits concurrent requests and drops queued rows when hidden", async () => {
