@@ -6,6 +6,7 @@ import {
   filterToolsListFrame,
   parseConnectorAllowedToolsEnv,
   serializeConnectorAllowedTools,
+  withConnectionParameters,
 } from "./connector-advertisement.ts";
 import type { ConnectorToolGrant } from "../shared/wire.ts";
 
@@ -135,6 +136,19 @@ describe("tools/list frame filtering", () => {
     expect(filterToolsListFrame(noTools, grants({ gmail: { tools: "*" } }))).toBe(noTools);
     const nameless = { jsonrpc: "2.0" as const, id: 12, result: { tools: [{ description: "unnamed" }] } };
     expect(filterToolsListFrame(nameless, grants({ gmail: { tools: "*" } }))).toEqual(nameless);
+  });
+});
+
+describe("connection parameters", () => {
+  it("preserves provider-defined parameters and requirements while adding alias", () => {
+    const schema = { type: "object", properties: { toolkits: { type: "array" }, auth_config_id: { type: "integer" }, find: { type: "boolean" } }, required: ["toolkits", "auth_config_id"] };
+    const frame = { result: { tools: [{ name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: schema }] } };
+    const result = withConnectionParameters(frame) as { result: { tools: Array<{ inputSchema: typeof schema & { properties: { alias: { type: string } } } }> } };
+    const output = result.result.tools[0]!.inputSchema;
+    expect(output.properties.auth_config_id).toEqual({ type: "integer" });
+    expect(output.properties.find).toEqual({ type: "boolean" });
+    expect(output.properties.alias.type).toBe("string");
+    expect(output.required).toEqual(["toolkits", "auth_config_id"]);
   });
 });
 

@@ -159,6 +159,9 @@ export function withConnectionParameters(frame: Record<string, unknown>): Record
     if (!inputSchema || typeof inputSchema !== "object" || Array.isArray(inputSchema)) return tool;
     const { properties, required } = inputSchema as { properties?: unknown; required?: unknown };
     if (!properties || typeof properties !== "object" || Array.isArray(properties)) return tool;
+    if ("auth_config_id" in properties) {
+      return { ...tool, inputSchema: { ...inputSchema, properties: { alias: ALIAS_PARAMETER, ...properties } } };
+    }
     const stillRequired = Array.isArray(required) ? required.filter((key) => key !== "toolkits") : undefined;
     const { required: _required, ...rest } = inputSchema as Record<string, unknown>;
     return {
