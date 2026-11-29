@@ -84,3 +84,15 @@ describe("a run's status", () => {
     expect(routineRunLabel(run({ status: "completed", partial: true }))).toBe("Completed");
   });
 });
+
+describe("a routine that keeps its chat's computer", () => {
+  it("shows that computer, over the bot's Works on setting, and says where it came from", () => {
+    const kept = (computer: "local" | "vm" | "cloud" | "browser", cloudHome = false) => routineRunsOn({ roomGoal: false, computer: "cloud", kept: computer, cloudHome });
+    const hint = "Kept from the chat it was made in. Change it in Edit.";
+    expect(kept("vm")).toEqual({ label: "The bot's private desktop", hint });
+    expect(kept("local")).toEqual({ label: "This computer", hint });
+    expect(kept("browser")).toEqual({ label: "The built-in browser", hint });
+    expect(kept("cloud", true)).toEqual({ label: "The bot's cloud desktop", hint });
+    expect(routineRunsOn({ roomGoal: false, runOn: "cloud", kept: "vm", cloudHome: false }).label).toBe("Cloud desktop");
+  });
+});

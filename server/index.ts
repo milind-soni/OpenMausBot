@@ -504,6 +504,7 @@ import { CONTROL_ACT_WITHIN_MS, CONTROL_HANDED_BACK, CONTROL_NOT_READY, CONTROL_
 import { computerFreeAfterText, computerParkedRefusal, computerParkedText, computerPersonAwayText, computerStoppedWaitingText, computerWaitingText, type ComputerHolder } from "./computer-wait.ts"; import { createComputerGateAnswers } from "./host/computer-gate-answers.ts";
 import { modelContextWindow } from "./model-context-window.ts";
 import { browserIsThePlace, chosenPin, cloudPlaceRefusal, computerSelectionPrompt, computerSkippedNote, computerToolsRefusal, handoffUsesOwnCloud, isHandedWork, failedOnHostPath, openBrowserBeside, ownCloudStateWithin, parseSurface, pinSource, PlaceUnavailableError, placeUnavailable, resolveSurface, surfaceLabel, surfaceOfComputerKind, surfacePrompt, thisComputerSwitch, whereWorksControl, type ComputerWant, type PlaceSource, type Surface } from "./surface.ts";
+import { chatComputer, runComputerPin } from "./routine-computer.ts";
 import { cloudRefusal, type PlaceRow } from "../shared/place-view.ts";
 import { cloudFailureOf, cloudLimitFields, cloudLimitText } from "./boat-limit.ts";
 import {
@@ -8671,6 +8672,7 @@ routines = new RoutineManager({
     const task = store.createTask(botId, title, false, undefined, undefined, undefined, routineThreadModel(run && routines?.listRoutines().find((routine) => routine.id === run.routineId), routineModelChecks), undefined,
       CLOUD_HOME && run ? (created) => threadStarters.set(created.threadId, run.triggerSource === "webhook" ? CLOUD_OWNER_KEY! : routineOpener(run.routineId)) : undefined);
     if (task && run && outsideEvent(run)) outsideLineage.mark(task.threadId);
+    const pin = task && run ? runComputerPin(run) : undefined; if (task && pin) store.patchTask(botId, task.threadId, pin);
     return task;
   },
   joinConversation: (run) => {
@@ -8863,7 +8865,7 @@ const routineRequests = new RoutineRequestService({
   routines, engines: { name: engineName, resetAt: (engine) => limitClock.resetAt(engine), botEngine: (botId) => store.bot(botId)?.modelSelection.instanceId },
   autoApply: routineAppliesDirectly,
   cloudReady: cloudRoutineReadiness,
-  canPersist: proposalPersistence,
+  canPersist: proposalPersistence, chatComputer: (botId, threadId) => chatComputer(store.taskByThread(botId, threadId)),
   // The card can sit open indefinitely, so the target is re-authorized at confirm, not just at proposal.
   validateTarget: (proposerBotId, target) => {
     const proposer = store.bot(proposerBotId);
