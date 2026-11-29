@@ -1,5 +1,6 @@
 import type { Bot, ConfigStatus, Group, GroupDefaultResponder } from "@/state/store";
-import { isMentionBoundary, isMentionNameContinuation } from "../../shared/mention-boundary";
+import { tagsEveryone } from "../../shared/everyone-mention";
+import { departmentMentions, taggableDepartments } from "../../shared/department-mention";
 import { resolveMentions } from "../../shared/room-mentions";
 import { t } from "./i18n";
 
@@ -55,27 +56,18 @@ export function openTaskWorking(group: Pick<Group, "threadId" | "working" | "tas
 
 /** Who answers this line, as the room reads it. `ambiguous`: it @-tags a name several members share and none of them
  * was picked from the @ list, so the room refuses it and nobody answers. */
-export function roomRouteForComposer<T extends { id: string; name: string; hidden?: boolean }>(
+export function roomRouteForComposer<T extends { id: string; name: string; section?: string; hidden?: boolean }>(
   text: string,
   members: T[],
   group: Pick<Group, "defaultResponder">,
   picked: readonly string[] = [],
 ): { responders: T[]; ambiguous: boolean } {
   const available = members.filter((member) => !member.hidden);
-  const everyone = "everyone";
-  let everyoneAt = -1;
-  while ((everyoneAt = text.indexOf("@", everyoneAt + 1)) !== -1) {
-    if (
-      isMentionBoundary(text, everyoneAt)
-      && text.slice(everyoneAt + 1, everyoneAt + 1 + everyone.length).toLowerCase() === everyone
-      && !isMentionNameContinuation(text.slice(everyoneAt + 1 + everyone.length))
-    ) {
-      return { responders: available, ambiguous: false };
-    }
-  }
+  if (tagsEveryone(text, [...available, ...taggableDepartments(available)].map((one) => one.name))) return { responders: available, ambiguous: false };
   const mentioned = resolveMentions(text, available, picked);
   if (mentioned.ambiguous.length) return { responders: [], ambiguous: true };
-  if (mentioned.bots.length) return { responders: mentioned.bots, ambiguous: false };
+  const tagged = [...new Set([...mentioned.bots, ...departmentMentions(text, available)])];
+  if (tagged.length) return { responders: tagged, ambiguous: false };
   const fallback = effectiveDefaultResponder(group, available);
   if (fallback.kind === "everyone" || fallback.kind === "auto") return { responders: available, ambiguous: false };
   const lead = fallback.kind === "member" ? available.find((member) => member.id === fallback.botId) : undefined;
