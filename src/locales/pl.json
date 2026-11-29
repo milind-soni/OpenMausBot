@@ -4431,7 +4431,7 @@
   "routines.runsOn.keptHint": "Ustawiony dla tej rutyny: uruchomienie, które zaczyna nową rozmowę, go używa, a takie, które kontynuuje rozmowę, zachowuje jej komputer. Zmień w Edytuj.",
   "routines.computer.label": "Komputer",
   "routines.computer.worksOn": "Ustawienie „Działa na” bota",
-  "routines.computer.help": "Każde uruchomienie działa na tym komputerze. Rutyna, którą ten bot tworzy w czacie, zachowuje komputer wybrany przez Ciebie dla tego czatu.",
+  "routines.computer.help": "Uruchomienie, które zaczyna nową rozmowę, działa na tym komputerze, a takie, które kontynuuje rozmowę, zachowuje jej komputer. Rutyna, którą ten bot tworzy w czacie, zachowuje komputer wybrany przez Ciebie dla tego czatu.",
   "routines.runsOn.boat": "Pulpit w chmurze",
   "routines.scheduleNote.local": "Działa, gdy {app} jest otwarty na tym komputerze. Nie może wybudzić uśpionego komputera; uruchomienie pominięte o mniej niż 12 godzin nastąpi po powrocie aplikacji.",
   "routines.scheduleNote.addCloud": "Aby rutyny działały 24/7, dodaj Chmurę.",

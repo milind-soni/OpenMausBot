@@ -4077,7 +4077,7 @@
   "routines.runsOn.keptHint": "Fijado para esta rutina: una ejecución que inicia una conversación nueva lo usa; una que continúa una conversación conserva el equipo de esa conversación. Cámbialo en Editar.",
   "routines.computer.label": "Equipo",
   "routines.computer.worksOn": "El ajuste «Trabaja en» del bot",
-  "routines.computer.help": "Cada ejecución trabaja en este equipo. Una rutina que este bot crea en un chat conserva el equipo que elegiste para ese chat.",
+  "routines.computer.help": "Una ejecución que inicia una conversación nueva trabaja en este equipo; una que continúa una conversación conserva el equipo de esa conversación. Una rutina que este bot crea en un chat conserva el equipo que elegiste para ese chat.",
   "routines.runsOn.boat": "Escritorio en la nube",
   "routines.scheduleNote.local": "Se ejecuta mientras {app} está abierto en este equipo. No puede despertar un equipo en reposo; una ejecución perdida hace menos de 12 horas se hace cuando la app vuelve.",
   "routines.scheduleNote.addCloud": "Para ejecutar rutinas las 24 horas, añade una Cloud.",

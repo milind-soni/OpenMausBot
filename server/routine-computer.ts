@@ -22,13 +22,17 @@ export function runComputerPin(run: { computer?: unknown; runOn?: RoutineRun["ru
 
 export interface RunCloudComputerDeps<B> {
   bot(botId: string): B | null | undefined;
-  provider(bot: B, runOn: string | undefined, pinned: RoutineComputer | undefined): string | null;
+  /** `pinned`: the kept computer of a run that starts a conversation; `threadId`: the conversation a run continues. */
+  provider(bot: B, runOn: string | undefined, pinned: RoutineComputer | undefined, threadId?: string): string | null;
   owner(bot: B): string;
 }
 
 /** The owner of the cloud computer a run (or a routine's next run) needs, so its start check waits for it and it stays
- * awake. The kept computer decides before the bot's Works on setting, as it does for the run's turns. */
-export function runCloudComputerOwner<B>(run: { botId: string; computer?: unknown; runOn?: RoutineRun["runOn"] | string; target?: RoutineRun["target"] | string }, deps: RunCloudComputerDeps<B>): string | null {
+ * awake. The kept computer decides before the bot's Works on setting, as it does for the run's turns. A run that continues
+ * a conversation (`joined`) works where that conversation is pinned, as its turns do, so that pin decides instead. */
+export function runCloudComputerOwner<B>(run: { botId: string; computer?: unknown; runOn?: RoutineRun["runOn"] | string; target?: RoutineRun["target"] | string }, deps: RunCloudComputerDeps<B>, joined?: string | null): string | null {
   const bot = deps.bot(run.botId);
-  return bot && deps.provider(bot, run.runOn, routineComputer(run.computer, run)) === "box" ? deps.owner(bot) : null;
+  if (!bot) return null;
+  const provider = joined ? deps.provider(bot, run.runOn, undefined, joined) : deps.provider(bot, run.runOn, routineComputer(run.computer, run));
+  return provider === "box" ? deps.owner(bot) : null;
 }

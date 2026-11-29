@@ -5909,7 +5909,7 @@
   "routines.runsOn.keptHint": "Impostato per questa routine: un'esecuzione che avvia una nuova conversazione lo usa, una che continua una conversazione mantiene il computer di quella conversazione. Cambialo in Modifica.",
   "routines.computer.label": "Computer",
   "routines.computer.worksOn": "L'impostazione «Lavora su» del bot",
-  "routines.computer.help": "Ogni esecuzione lavora su questo computer. Una routine che questo bot crea in una chat mantiene il computer che hai scelto per quella chat.",
+  "routines.computer.help": "Un'esecuzione che avvia una nuova conversazione lavora su questo computer; una che continua una conversazione mantiene il computer di quella conversazione. Una routine che questo bot crea in una chat mantiene il computer che hai scelto per quella chat.",
   "routines.runsOn.boat": "desktop cloud",
   "routines.scheduleNote.local": "Si esegue mentre {app} è aperto su questo computer. Non può risvegliare un computer in sospensione; un'esecuzione persa da meno di 12 ore parte quando l'app è di nuovo aperta.",
   "routines.scheduleNote.addCloud": "Per eseguire le routine 24 ore su 24, aggiungi un Cloud.",

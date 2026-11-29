@@ -3502,7 +3502,7 @@
   "routines.runsOn.keptHint": "Đã đặt cho quy trình này: lần chạy bắt đầu cuộc trò chuyện mới sẽ dùng nó, lần chạy tiếp tục một cuộc trò chuyện giữ máy tính của cuộc trò chuyện đó. Đổi trong Chỉnh sửa.",
   "routines.computer.label": "Máy tính",
   "routines.computer.worksOn": "Cài đặt \"Chạy trên\" của bot",
-  "routines.computer.help": "Mỗi lần chạy làm việc trên máy tính này. Quy trình mà bot này tạo trong một cuộc trò chuyện giữ máy tính bạn đã chọn cho cuộc trò chuyện đó.",
+  "routines.computer.help": "Lần chạy bắt đầu cuộc trò chuyện mới làm việc trên máy tính này, lần chạy tiếp tục một cuộc trò chuyện giữ máy tính của cuộc trò chuyện đó. Quy trình mà bot này tạo trong một cuộc trò chuyện giữ máy tính bạn đã chọn cho cuộc trò chuyện đó.",
   "routines.runsOn.boat": "Desktop đám mây",
   "routines.scheduleNote.local": "Chỉ chạy khi {app} đang mở trên máy tính này. Ứng dụng không thể đánh thức máy tính đang ở chế độ ngủ; nếu bị lỡ dưới 12 giờ, tác vụ sẽ chạy lại khi ứng dụng hoạt động trở lại.",
   "routines.scheduleNote.addCloud": "Để chạy tác vụ định kỳ 24/7, hãy thêm máy chủ Cloud.",

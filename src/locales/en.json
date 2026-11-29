@@ -5936,7 +5936,7 @@
   "routines.runsOn.keptHint": "Set for this routine: a run that starts a new conversation uses it, one that continues a conversation keeps that conversation's computer. Change it in Edit.",
   "routines.computer.label": "Computer",
   "routines.computer.worksOn": "The bot's Works on setting",
-  "routines.computer.help": "Each run works on this computer. A routine this bot makes in a chat keeps the computer you chose for that chat.",
+  "routines.computer.help": "A run that starts a new conversation works on this computer; one that continues a conversation keeps that conversation's computer. A routine this bot makes in a chat keeps the computer you chose for that chat.",
   "routines.runsOn.boat": "Cloud desktop",
   "routines.scheduleNote.local": "Runs while {app} is open on this computer. It can't wake a sleeping computer; a run missed by less than 12 hours happens when the app is back.",
   "routines.scheduleNote.addCloud": "To run routines 24/7, add a Cloud.",

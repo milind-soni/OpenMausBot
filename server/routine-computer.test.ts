@@ -156,6 +156,17 @@ describe("the start check of a run that keeps a computer", () => {
     expect(owner({ botId: "cloudy", computer: "local", target: "bot" })).toBeNull();
   });
 
+  it("checks a run that continues a conversation by that conversation's pin, not the routine's kept computer", () => {
+    const pins: Record<string, "vm" | "cloud"> = { "on-vm": "vm", "on-cloud": "cloud" };
+    const joined = (run: { botId: string; computer?: "local" | "vm" | "cloud"; target: "bot" }, threadId: string) => runCloudComputerOwner(run, {
+      bot: (botId) => bots[botId] ?? null,
+      provider: (bot, runOn, pinned, thread) => (thread ? pins[thread] ?? bot.computer : pinned ?? bot.computer) === "cloud" ? "box" : null,
+      owner: (bot) => `owner-${bot.id}`,
+    }, threadId);
+    expect(joined({ botId: "plain", computer: "cloud", target: "bot" }, "on-vm")).toBeNull();
+    expect(joined({ botId: "cloudy", computer: "vm", target: "bot" }, "on-cloud")).toBe("owner-cloudy");
+  });
+
   it("waits for it as before when the run keeps none or keeps the cloud computer", () => {
     expect(owner({ botId: "cloudy", runOn: "maus", target: "bot" })).toBe("owner-cloudy");
     expect(owner({ botId: "plain", computer: "cloud", target: "bot" })).toBe("owner-plain");

@@ -1805,7 +1805,7 @@
   "routines.runsOn.keptHint": "Défini pour cette routine : une exécution qui démarre une nouvelle discussion l'utilise, une qui poursuit une discussion garde l'ordinateur de cette discussion. Modifiable dans Modifier.",
   "routines.computer.label": "Ordinateur",
   "routines.computer.worksOn": "Le réglage « Travaille sur » du bot",
-  "routines.computer.help": "Chaque exécution travaille sur cet ordinateur. Une routine que ce bot crée dans une discussion garde l'ordinateur que vous avez choisi pour cette discussion.",
+  "routines.computer.help": "Une exécution qui démarre une nouvelle discussion travaille sur cet ordinateur ; une qui poursuit une discussion garde l'ordinateur de cette discussion. Une routine que ce bot crée dans une discussion garde l'ordinateur que vous avez choisi pour cette discussion.",
   "routines.runsOn.boat": "Bureau cloud",
   "routines.scheduleNote.local": "S'exécute tant que {app} est ouvert sur cet ordinateur. Un ordinateur en veille n'est pas réveillé ; une exécution manquée depuis moins de 12 heures a lieu quand l'app revient.",
   "routines.scheduleNote.addCloud": "Pour exécuter des routines 24 h/24, ajoutez un Cloud.",
