@@ -12539,5 +12539,7 @@
   "boatSignIn.notSaved": "Não foi possível salvar o login da conta do Boat neste computador. Tente de novo.",
   "boatSignIn.openFailed": "Não foi possível abrir a página de login no seu navegador. Tente de novo.",
   "boatSignIn.usesSignIn": "Os desktops na nuvem usam este login: ele foi definido depois da chave de API do Boat abaixo.",
-  "boatSignIn.usesKey": "Os desktops na nuvem usam a chave de API do Boat abaixo: ela foi salva depois deste login."
+  "boatSignIn.usesKey": "Os desktops na nuvem usam a chave de API do Boat abaixo: ela foi salva depois deste login.",
+  "chat.notice.usageLimitAllowance": "A franquia {allowance} desta conta de {provider} atingiu o limite de uso{detail}. Espere a franquia ser renovada ou troque a IA deste bot.",
+  "chat.notice.usageLimitAllowanceResets": "A franquia {allowance} desta conta de {provider} atingiu o limite de uso{detail}, que será renovado em {resets}. Até lá, troque a IA deste bot."
 }
