@@ -42,10 +42,14 @@ built-in list, with each engine's driver name, is `DEFAULT_FLEET` in
 Without an `"instances"` block, the built-in list stays as it is. The older
 top-level `"openaiCompat": { "key": …, "url": … }` setting doesn't change which
 engines are listed. It fills in the address and key of the built-in
-OpenAI-compatible engine, and of every other `openai-compat` entry in
-`"instances"` that has no address of its own (the OpenAI and OpenRouter API-key
-engines keep their own). An entry with its own `"url"` (a different address)
-or its own key keeps them and doesn't get this key.
+OpenAI-compatible engine. For every other `openai-compat` entry in
+`"instances"` (the OpenAI and OpenRouter API-key engines keep their own), the
+address and the key fill in separately:
+
+- An entry without its own `"url"` gets this address, even when it has its own
+  key.
+- An entry gets this key only when it has no key of its own and no `"url"` of
+  its own pointing somewhere else.
 
 ## Provider icons
 
