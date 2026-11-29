@@ -115,6 +115,7 @@
   "postiz.error.testFailed": "Signed in, but Postiz’s tools could not be loaded: {reason} Please connect again.",
   "table.title": "Table",
   "table.search": "Search all rows…",
+  "table.searchShort": "Search…",
   "table.wrap": "Wrap cell text",
   "table.copy": "Copy results as CSV",
   "table.copyPlain": "Copy table",

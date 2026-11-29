@@ -42,6 +42,7 @@
   "postiz.error.testFailed": "Вход выполнен, но инструменты Postiz не загрузились: {reason} Подключите снова.",
   "table.title": "Таблица",
   "table.search": "Поиск по всем строкам…",
+  "table.searchShort": "Поиск…",
   "table.wrap": "Переносить текст в ячейках",
   "table.copy": "Копировать результаты как CSV",
   "table.download": "Скачать результаты как CSV",

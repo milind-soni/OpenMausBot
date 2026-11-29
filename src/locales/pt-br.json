@@ -96,6 +96,7 @@
   "postiz.error.testFailed": "O login foi concluído, mas não foi possível carregar as ferramentas do Postiz. Motivo: {reason} Conecte novamente.",
   "table.title": "Tabela",
   "table.search": "Buscar em todas as linhas…",
+  "table.searchShort": "Buscar…",
   "table.wrap": "Quebrar o texto das células",
   "table.copy": "Copiar resultados como CSV",
   "table.copyPlain": "Copiar tabela",

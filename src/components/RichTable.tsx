@@ -84,13 +84,6 @@ export function RichTable({ columns, rows, name = t("table.title"), expanded = f
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   const status = copyState !== "idle" && <span role={copyState === "failed" ? "alert" : "status"} className="sr-only">{t(copyState === "failed" ? "table.copyFailed" : "table.copied")}</span>;
-  const search = (className: string) => (
-    <label className={cn(SEARCH_FIELD, className)}>
-      <Search size={13} aria-hidden="true" />
-      <input value={query} onChange={(event) => setQuery(event.target.value)} aria-label={t("table.search")}
-        placeholder={t("table.search")} className="w-full min-w-0 bg-transparent text-xs text-ink outline-none placeholder:text-ink-tertiary" />
-    </label>
-  );
   const sortBy = (column: number) => setSort(sort?.column !== column ? { column, descending: false } : !sort.descending ? { column, descending: true } : null);
   const cardCount = t("table.count", { shown: order.length.toLocaleString(intlLocale()), total: rows.length.toLocaleString(intlLocale()), columns: columns.length });
   const card = () => (
@@ -102,7 +95,7 @@ export function RichTable({ columns, rows, name = t("table.title"), expanded = f
       </div>
       {rows.length > SMALL_TABLE_ROWS && (
         <div className="flex h-10 items-center gap-2 px-2 text-ink-tertiary">
-          {search("h-8 px-2")}
+          <TableSearch className="h-8 px-2" value={query} onChange={setQuery} />
           <span role="status" title={cardCount} className="min-w-0 truncate pe-2 text-[12px] tabular-nums transition-opacity group-hover/table:opacity-0 group-has-[.table-plate:focus-within]/table:opacity-0 group-has-[input:focus]/table:not-group-has-[.table-plate:hover]/table:opacity-100 touch:opacity-100">{cardCount}</span>
         </div>
       )}
@@ -122,7 +115,7 @@ export function RichTable({ columns, rows, name = t("table.title"), expanded = f
     return (
     <div className={cn("rich-table w-fit min-w-[min(100%,var(--chat-prose-max))] max-w-full overflow-hidden rounded-xl border border-hairline/50 text-ink", simple ? "bg-composer" : "bg-panel")} dir="ltr">
       {!small && <div className="flex flex-wrap items-center gap-1 border-b border-hairline/40 px-1.5 py-1.5">
-        {search("h-7 px-1.5 text-ink-secondary")}
+        <TableSearch className="h-7 px-1.5 text-ink-secondary" value={query} onChange={setQuery} />
         {actions}
       </div>}
       <TableViewport columns={columns} rows={rows} order={order} name={name} wrap={wrap} large={large} sort={sort} direction={direction} headless={headless}
@@ -138,6 +131,34 @@ export function RichTable({ columns, rows, name = t("table.title"), expanded = f
     );
   };
   return <><div hidden={open} className="chat-table">{surface(expanded)}</div>{open && <TableDialog title={name} returnFocus={trigger.current} onClose={() => setOpen(false)}>{surface(true)}</TableDialog>}</>;
+}
+
+function TableSearch({ className, value, onChange }: { className: string; value: string; onChange: (value: string) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const label = t("table.search");
+  const [fits, setFits] = useState(true);
+  useEffect(() => {
+    const element = input.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const context = document.createElement("canvas").getContext("2d");
+    if (!context) return;
+    const measure = () => {
+      if (!element.clientWidth) return;
+      context.font = getComputedStyle(element).font;
+      setFits(context.measureText(label).width <= element.clientWidth);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    document.fonts?.addEventListener("loadingdone", measure);
+    return () => { observer.disconnect(); document.fonts?.removeEventListener("loadingdone", measure); };
+  }, [label]);
+  return (
+    <label className={cn(SEARCH_FIELD, className)}>
+      <Search size={13} aria-hidden="true" />
+      <input ref={input} value={value} onChange={(event) => onChange(event.target.value)} aria-label={label}
+        placeholder={fits ? label : t("table.searchShort")} className="w-full min-w-0 bg-transparent text-xs text-ink outline-none placeholder:text-ink-tertiary" />
+    </label>
+  );
 }
 
 /** "panel" is Advanced's table, "quiet" Simple mode's expanded one (no header fill, a faint zebra), "card" the table

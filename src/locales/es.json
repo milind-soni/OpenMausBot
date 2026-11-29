@@ -43,6 +43,7 @@
   "apps.category.social": "Redes sociales",
   "table.title": "Tabla",
   "table.search": "Buscar en todas las filas…",
+  "table.searchShort": "Buscar…",
   "table.wrap": "Ajustar el texto de las celdas",
   "table.copy": "Copiar resultados como CSV",
   "table.download": "Descargar resultados como CSV",

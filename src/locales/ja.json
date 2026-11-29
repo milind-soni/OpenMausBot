@@ -65,6 +65,7 @@
   "postiz.error.testFailed": "サインインしましたが、Postiz のツールを読み込めませんでした：{reason} もう一度接続してください。",
   "table.title": "表",
   "table.search": "すべての行を検索…",
+  "table.searchShort": "検索…",
   "table.wrap": "セル内のテキストを折り返す",
   "table.copy": "結果を CSV としてコピー",
   "table.copyPlain": "表をコピー",
