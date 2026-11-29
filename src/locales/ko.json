@@ -1872,7 +1872,6 @@
   "sidebar.bot.removeChief": "비서실장 해제",
   "sidebar.bot.chiefNeedsEngine": "먼저 Claude나 ACP 모델 제공자를 고르세요",
   "sidebar.bot.chiefOfStaff": "비서실장",
-  "sidebar.bot.modelBadge": "모델: {model}({engine})",
   "sidebar.bot.moveToSection": "부서로 옮기기",
   "owner.you": "{name}(나)",
   "lookedAfter.owner": "소유자",

@@ -2222,7 +2222,6 @@
   "sidebar.bot.chiefNeedsEngine": "Escolha primeiro o Claude ou um provedor de modelos ACP",
   "sidebar.bot.chiefAdminOnly": "Só um administrador desta instalação pode escolher o chefe de gabinete.",
   "sidebar.bot.chiefOfStaff": "Chefe de gabinete",
-  "sidebar.bot.modelBadge": "Modelo: {model} ({engine})",
   "sidebar.bot.moveToSection": "Mover para equipe",
   "owner.you": "{name} (você)",
   "lookedAfter.owner": "Dono",

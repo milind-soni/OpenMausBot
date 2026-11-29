@@ -1962,7 +1962,6 @@
   "sidebar.bot.chiefNeedsEngine": "先に Claude か ACP のモデルプロバイダーを選んでください",
   "sidebar.bot.chiefAdminOnly": "チーフ・オブ・スタッフを選べるのは、このインストール環境の管理者だけです。",
   "sidebar.bot.chiefOfStaff": "チーフ・オブ・スタッフ",
-  "sidebar.bot.modelBadge": "モデル：{model} ({engine})",
   "sidebar.bot.moveToSection": "部署に移動",
   "owner.you": "{name}（あなた）",
   "lookedAfter.owner": "オーナー",

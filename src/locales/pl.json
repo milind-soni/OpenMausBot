@@ -1783,7 +1783,6 @@
   "sidebar.bot.removeChief": "Usuń szefa sztabu",
   "sidebar.bot.chiefNeedsEngine": "Najpierw wybierz Claude lub dostawcę modeli ACP",
   "sidebar.bot.chiefOfStaff": "Szef sztabu",
-  "sidebar.bot.modelBadge": "Model: {model} ({engine})",
   "sidebar.bot.moveToSection": "Przenieś do działu",
   "lookedAfter.owner": "Właściciel",
   "lookedAfter.pickHint": "Pytania, zatwierdzenia, niepowodzenia i raporty rutyn tego bota trafiają do tej osoby.",
