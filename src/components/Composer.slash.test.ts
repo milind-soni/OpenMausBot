@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Group } from "@/state/store";
-import { getDraft, getDraftAttachments, restoreComposerDraft } from "@/lib/drafts";
+import { getDraft, getDraftAttachments, noteNewChatLanding, restoreComposerDraft } from "@/lib/drafts";
 import { newChatThreadId } from "@/state/new-chat";
 
 const dispatch = vi.hoisted(() => vi.fn());
@@ -271,6 +271,22 @@ describe("the / menu in the composer", () => {
     expect(getDraft(localStorage, nextDraft)).toBe("ship the notes");
     expect(getDraftAttachments(localStorage, nextDraft)).toEqual([file]);
     expect(input.value).toBe("");
+  });
+
+  it("does not reply to the old conversation, and a failed first turn returns to the conversation that was made", () => {
+    const earlier = { id: "visible-leaf", role: "user" as const, kind: "text" as const, text: "Earlier", at: 1 };
+    const started: Bot = { ...bot, messages: [earlier] };
+    flushSync(() => root.render(createElement(Composer, { bot: started, replyTo: earlier })));
+    const input = fill("/new ship the notes");
+    press(input, "Enter");
+    const sent = dispatch.mock.calls.map(([action]) => action).find((action) => action.type === "send");
+    expect(sent.replyToId).toBeUndefined();
+    expect(sent.threadId).toBe(newChatThreadId(bot.id));
+    restoreComposerDraft(`bot:${bot.id}:${newChatThreadId(bot.id)}`, { text: "", attachments: [] });
+    noteNewChatLanding(sent.sendId, "made-thread");
+    flushSync(() => sent.onError());
+    expect(getDraft(localStorage, `bot:${bot.id}:made-thread`)).toBe("ship the notes");
+    expect(getDraft(localStorage, `bot:${bot.id}:${newChatThreadId(bot.id)}`)).toBe("");
   });
 
   it("clears a bare /new in a room and does not post it", () => {

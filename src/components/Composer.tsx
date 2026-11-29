@@ -605,8 +605,8 @@ export function Composer({
       text: freshPrompt || text,
       requestText: body,
       attachments: [...attachments],
-      reply: replyTo ?? null,
-      replyToId: replyTo?.id,
+      reply: sentThread === threadId ? replyTo ?? null : null,
+      replyToId: sentThread === threadId ? replyTo?.id : undefined,
       threadId: sentThread,
       channelMode: effectiveChannelMode, mentions: picks.ids(body), followUp,
     };
@@ -628,7 +628,7 @@ export function Composer({
       if (freshPrompt && startedThread) dispatch({ type: "newTask", botId: bot.id }); const points = effectiveChannelMode === "goal" ? null : takePointedChips(sentThread);
       const page = effectiveChannelMode === "goal" ? undefined : openPageFor(sentThread);
       dispatch({
-        type: "send", botId: bot.id, text: body, sendId: sentDraft.sendId, replyToId: replyTo?.id, threadId: sentThread, dataContext, mode: effectiveChannelMode, mentions: sentDraft.mentions,
+        type: "send", botId: bot.id, text: body, sendId: sentDraft.sendId, replyToId: sentThread === threadId ? replyTo?.id : undefined, threadId: sentThread, dataContext, mode: effectiveChannelMode, mentions: sentDraft.mentions,
         ...(points ? { pointed: points.pointed } : {}), ...(page ? { openPage: page } : {}), ...(followUp ? { followUp } : {}),
         onError: () => { points?.restore(); restoreDraft(sentDraft); },
       });
