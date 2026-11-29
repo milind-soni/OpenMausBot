@@ -52,6 +52,8 @@ const SMALL_TABLE_ROWS = 8;
  * always shown and its buttons keep 40px targets, give it a band of its own. */
 const TABLE_CARD = "group/table relative w-fit min-w-[min(100%,20rem)] max-w-full overflow-hidden rounded-[18px] bg-card text-ink touch:pt-11";
 
+const SEARCH_FIELD = "flex min-w-24 flex-1 items-center gap-2 rounded-lg ring-1 ring-inset ring-transparent focus-within:ring-focus";
+
 export function RichTable({ columns, rows, name = t("table.title"), expanded = false, direction = "ltr", headless = false, card: asCard = true }: RichTableProps) {
   const simple = !useAdvancedMode();
   const [query, setQuery] = useState("");
@@ -83,13 +85,14 @@ export function RichTable({ columns, rows, name = t("table.title"), expanded = f
   };
   const status = copyState !== "idle" && <span role={copyState === "failed" ? "alert" : "status"} className="sr-only">{t(copyState === "failed" ? "table.copyFailed" : "table.copied")}</span>;
   const search = (className: string) => (
-    <label className={className}>
+    <label className={cn(SEARCH_FIELD, className)}>
       <Search size={13} aria-hidden="true" />
       <input value={query} onChange={(event) => setQuery(event.target.value)} aria-label={t("table.search")}
-        placeholder={t("table.search")} className="w-full min-w-0 bg-transparent py-1 text-xs text-ink outline-none placeholder:text-ink-tertiary focus-visible:ring-1 focus-visible:ring-accent" />
+        placeholder={t("table.search")} className="w-full min-w-0 bg-transparent text-xs text-ink outline-none placeholder:text-ink-tertiary" />
     </label>
   );
   const sortBy = (column: number) => setSort(sort?.column !== column ? { column, descending: false } : !sort.descending ? { column, descending: true } : null);
+  const cardCount = t("table.count", { shown: order.length.toLocaleString(), total: rows.length.toLocaleString(), columns: columns.length });
   const card = () => (
     <div data-table-card className={TABLE_CARD} dir="ltr">
       <div className="table-plate absolute end-1.5 top-1.5 z-20 flex items-center gap-0.5 rounded-full bg-composer p-0.5 opacity-0 ring-[0.5px] ring-ink/10 transition-opacity focus-within:opacity-100 group-hover/table:opacity-100 touch:end-1 touch:top-0 touch:bg-transparent touch:p-0 touch:opacity-100 touch:ring-0">
@@ -98,9 +101,9 @@ export function RichTable({ columns, rows, name = t("table.title"), expanded = f
         <button type="button" className="table-action !rounded-full" aria-label={t("table.expand")} title={t("table.expand")} onClick={(event) => { trigger.current = event.currentTarget; setOpen(true); }}><Maximize2 size={14} /></button>
       </div>
       {rows.length > SMALL_TABLE_ROWS && (
-        <div className="flex items-center gap-2 px-4 pb-1.5 text-ink-tertiary">
-          {search("flex min-w-24 flex-1 items-center gap-2")}
-          <span role="status" className="shrink-0 text-[12px] tabular-nums">{t("table.count", { shown: order.length.toLocaleString(), total: rows.length.toLocaleString(), columns: columns.length })}</span>
+        <div className="flex h-10 items-center gap-2 px-2 text-ink-tertiary">
+          {search("h-8 px-2")}
+          <span role="status" title={cardCount} className="min-w-0 truncate pe-2 text-[12px] tabular-nums transition-opacity group-hover/table:opacity-0 group-has-[.table-plate:focus-within]/table:opacity-0 touch:opacity-100">{cardCount}</span>
         </div>
       )}
       <TableViewport columns={columns} rows={rows} order={order} name={name} wrap={wrap} large={false} sort={sort} direction={direction} headless={headless} look="card" onSort={sortBy} />
@@ -118,8 +121,8 @@ export function RichTable({ columns, rows, name = t("table.title"), expanded = f
     </>;
     return (
     <div className={cn("rich-table w-fit min-w-[min(100%,var(--chat-prose-max))] max-w-full overflow-hidden rounded-xl border border-hairline/50 text-ink", simple ? "bg-composer" : "bg-panel")} dir="ltr">
-      {!small && <div className="flex flex-wrap items-center gap-1 border-b border-hairline/40 px-2 py-1.5">
-        {search("flex min-w-24 flex-1 items-center gap-2 px-1 text-ink-secondary")}
+      {!small && <div className="flex flex-wrap items-center gap-1 border-b border-hairline/40 px-1.5 py-1.5">
+        {search("h-7 px-1.5 text-ink-secondary")}
         {actions}
       </div>}
       <TableViewport columns={columns} rows={rows} order={order} name={name} wrap={wrap} large={large} sort={sort} direction={direction} headless={headless}
