@@ -95,7 +95,7 @@ export function RichTable({ columns, rows, name = t("table.title"), expanded = f
   const cardCount = t("table.count", { shown: order.length.toLocaleString(intlLocale()), total: rows.length.toLocaleString(intlLocale()), columns: columns.length });
   const card = () => (
     <div data-table-card className={TABLE_CARD} dir="ltr">
-      <div className="table-plate absolute end-1.5 top-1.5 z-20 flex items-center gap-0.5 rounded-full bg-composer p-0.5 opacity-0 ring-[0.5px] ring-ink/10 transition-opacity focus-within:opacity-100 group-hover/table:opacity-100 touch:end-1 touch:top-0 touch:bg-transparent touch:p-0 touch:opacity-100 touch:ring-0">
+      <div className="table-plate absolute end-1.5 top-1.5 z-20 flex items-center gap-0.5 rounded-full bg-composer p-0.5 opacity-0 ring-[0.5px] ring-ink/10 transition-opacity focus-within:opacity-100 group-hover/table:opacity-100 group-has-[input:focus]/table:not-hover:opacity-0 touch:end-1 touch:top-0 touch:bg-transparent touch:p-0 touch:opacity-100 touch:ring-0">
         <button type="button" className="table-action !rounded-full" aria-label={t("table.copyPlain")} title={t("table.copyPlain")} onClick={() => void copy()}>{copyState === "copied" ? <Check size={14} /> : <Copy size={14} />}</button>
         <button type="button" className="table-action !rounded-full" aria-label={t("table.download")} title={t("table.download")} onClick={download}><Download size={14} /></button>
         <button type="button" className="table-action !rounded-full" aria-label={t("table.expand")} title={t("table.expand")} onClick={(event) => { trigger.current = event.currentTarget; setOpen(true); }}><Maximize2 size={14} /></button>
@@ -103,7 +103,7 @@ export function RichTable({ columns, rows, name = t("table.title"), expanded = f
       {rows.length > SMALL_TABLE_ROWS && (
         <div className="flex h-10 items-center gap-2 px-2 text-ink-tertiary">
           {search("h-8 px-2")}
-          <span role="status" title={cardCount} className="min-w-0 truncate pe-2 text-[12px] tabular-nums transition-opacity group-hover/table:opacity-0 group-has-[.table-plate:focus-within]/table:opacity-0 touch:opacity-100">{cardCount}</span>
+          <span role="status" title={cardCount} className="min-w-0 truncate pe-2 text-[12px] tabular-nums transition-opacity group-hover/table:opacity-0 group-has-[.table-plate:focus-within]/table:opacity-0 group-has-[input:focus]/table:not-group-has-[.table-plate:hover]/table:opacity-100 touch:opacity-100">{cardCount}</span>
         </div>
       )}
       <TableViewport columns={columns} rows={rows} order={order} name={name} wrap={wrap} large={false} sort={sort} direction={direction} headless={headless} look="card" onSort={sortBy} />
