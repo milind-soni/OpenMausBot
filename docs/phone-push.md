@@ -69,7 +69,7 @@ person.
 2. **The phone gives the token to its computer or Cloud,** over the link it
    already uses and with the credential it already has:
    `PUT /api/push/device {platform, token, environment?, pairing, kinds,
-   botChannels?}`. The
+   botChannels?, mutedBots?}`. The
    server knows which phone is asking from what authenticated the request (the
    phone's paired session, or the device the desktop's companion vouched for),
    never from the body. The phone does this after it connects, whenever the
@@ -363,6 +363,14 @@ in order (all done; kept as the record and for a new environment):
   lists the registered `botChannels` (empty when none) on a computer that
   takes the field; an older one answers without it, and the phone then leaves
   the list out, since that computer refuses fields it does not know.
+- A phone can mute single bots (`mutedBots`, ids, on both platforms). The
+  server then sends that phone no alert push for those bots (Live Activity and
+  ongoing-notification updates still go); its other bots, and
+  other phones of the same person, are not affected. A push already waiting for
+  a retry is dropped once its bot is muted. The answer's `device` lists the
+  muted bots (empty when none) on a computer that takes the field, and the
+  phone sends its list only to a computer that answers with it, as with
+  `botChannels`.
 - The categories (Allow and Deny on an approval, Answer on a question) are the
   ones the app registers today.
 
