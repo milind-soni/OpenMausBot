@@ -306,8 +306,9 @@ export function Composer({
   const effectiveText = typedGoalText ?? text;
   // A room's threads are managed from the room, and a blank New thread has no conversation to act on yet.
   const threadCommandAvailable = !group && Boolean(composerTask);
+  const startedThread = Boolean(bot) && threadCommandAvailable && !isNewChatThread(threadId) && visibleMessages(bot).length > 0;
   const { command: threadCommand, run: runThreadCommand, dialog: threadCommandDialog, contextMenu } = useComposerThreadCommand({
-    text, bot: threadCommandAvailable ? bot : undefined, threadId, mainThreadId: profile?.mainThreadId, threads: profile?.tasks,
+    text, bot: !group ? bot : undefined, threadId, mainThreadId: profile?.mainThreadId, threads: profile?.tasks, threadActions: threadCommandAvailable, started: startedThread,
     title: composerTask?.title, busy, dispatch, returnFocusRef: inputRef,
     clearText: () => { stopDictation(); editText(""); picks.clear(); setCaret(0); },
     onCleared: () => { editText(""); setAttachments([]); picks.clear(); setCaret(0); setDismissedSlashAt(null); onConsumeReply?.(); setChannelMode("chat"); },
@@ -345,11 +346,11 @@ export function Composer({
       description: t("composer.command.setupDesc"),
     }, { kind: "command", id: "burst", label: "/burst", description: t("composer.command.burstDesc") });
     if (builtIns && forkOwnerId) available.push({ kind: "command", id: "fork", label: "/fork", description: t("composer.command.forkDesc") });
-    if (builtIns && threadCommandAvailable && bot) available.push(...conversationCommands());
+    if (builtIns && threadCommandAvailable && bot) available.push(...conversationCommands(startedThread));
     available.push(...skillSlashCommands(slashSkills).filter((command) => !available.some((builtIn) => builtIn.id === command.id)));
     return available.filter((command) => slashCommandMatches(command, slash.query))
       .sort((a, b) => Number(b.id === slash.query.toLowerCase()) - Number(a.id === slash.query.toLowerCase()));
-  }, [slash, dismissedSlashAt, group, bot, threadCommandAvailable, canLearn, state.instances, locale, slashSkills, forkOwnerId]);
+  }, [slash, dismissedSlashAt, group, bot, threadCommandAvailable, startedThread, canLearn, state.instances, locale, slashSkills, forkOwnerId]);
   const commandPickerOpen = commandCandidates.length > 0;
 
   const mention = mentionQueryAt(text, caret); const teammates = useTeammates(); const viewer = useViewerEmail();

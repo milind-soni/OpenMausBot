@@ -2,14 +2,16 @@ import { useRef, useState, type RefObject } from "react";
 
 import { t } from "@/lib/i18n";
 import { canCompactConversation } from "@/lib/context-warning";
-import { threadCommandFromComposer, type ComposerSlashCommand } from "@/lib/composer-commands";
+import { newThreadPrompt, threadCommandFromComposer, type ComposerSlashCommand } from "@/lib/composer-commands";
+import { newChatThreadId } from "@/state/new-chat";
 import { visibleMessages, type Action, type Bot } from "@/state/store";
 import { announceArchiveNotice } from "./bot-archive";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { useContextAction } from "./ContextWarning";
 
-export function conversationCommands(): ComposerSlashCommand[] {
+export function conversationCommands(started: boolean): ComposerSlashCommand[] {
   return [
+    ...(started ? [{ kind: "command" as const, id: "new" as const, label: "/new" as const, description: t("composer.command.newDesc") }] : []),
     { kind: "command", id: "archive", label: "/archive", description: t("composer.command.archiveDesc") },
     { kind: "command", id: "delete", label: "/delete", description: t("composer.command.deleteDesc") },
     { kind: "command", id: "compact", label: "/compact", description: t("contextMenu.compact") },
@@ -17,10 +19,14 @@ export function conversationCommands(): ComposerSlashCommand[] {
   ];
 }
 
-export function useComposerThreadCommand({ text, bot, threadId, mainThreadId, threads, title, busy, dispatch, returnFocusRef, clearText, onCleared }: {
+export function useComposerThreadCommand({ text, bot, threadId, mainThreadId, threads, title, busy, dispatch, returnFocusRef, clearText, onCleared, threadActions, started }: {
   text: string;
   bot: Bot | undefined;
   threadId: string;
+  /** Archive, delete, compact, and context need a real conversation. `/new` does not. */
+  threadActions: boolean;
+  /** False on a blank thread, where `/new` is hidden and a bare `/new` does nothing. */
+  started: boolean;
   /** The conversation the person set as main, opened after this one leaves the list when it is not archived. */
   mainThreadId: string | undefined;
   /** The bot's conversations, for the next active one when there is no main to open. */
@@ -33,7 +39,8 @@ export function useComposerThreadCommand({ text, bot, threadId, mainThreadId, th
   onCleared: () => void;
 }) {
   const botId = bot?.id;
-  const command = botId ? threadCommandFromComposer(text) : null;
+  const parsed = botId ? threadCommandFromComposer(text) : null;
+  const command = parsed === "new" || threadActions ? parsed : null;
   const [confirming, setConfirming] = useState(false);
   const contextMenu = useRef<{ open: () => void }>(null);
   const compact = useContextAction();
@@ -48,6 +55,17 @@ export function useComposerThreadCommand({ text, bot, threadId, mainThreadId, th
   };
   const run = () => {
     if (!command || !bot || !botId) return;
+    if (command === "new") {
+      const prompt = newThreadPrompt(text);
+      onCleared();
+      if (!started) {
+        if (prompt) dispatch({ type: "send", botId, threadId, text: prompt, mode: "chat" });
+        return;
+      }
+      dispatch({ type: "newTask", botId });
+      if (prompt) dispatch({ type: "send", botId, threadId: newChatThreadId(botId), text: prompt, mode: "chat" });
+      return;
+    }
     if (command === "context") {
       clearText();
       contextMenu.current?.open();

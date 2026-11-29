@@ -3137,6 +3137,7 @@
   "composer.command.setupDesc": "Have this bot interview you and set itself up",
   "composer.command.burstDesc": "Run many parts of a job at once, then merge the results",
   "composer.command.forkDesc": "Fork from the latest text message",
+  "composer.command.newDesc": "Start a new conversation",
   "composer.command.archiveDesc": "Archive this conversation",
   "composer.command.deleteDesc": "Delete this conversation",
   "composer.command.archived": "Conversation archived",

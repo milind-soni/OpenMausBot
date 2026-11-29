@@ -212,6 +212,48 @@ describe("the / menu in the composer", () => {
     expect(input.value).toBe("use /standup later");
   });
 
+  it("offers /new once a conversation has started, and opens a blank thread", () => {
+    const started: Bot = { ...bot, messages: [{ id: "visible-leaf", role: "user", kind: "text", text: "Earlier", at: 1 }] };
+    flushSync(() => root.render(createElement(Composer, { bot: started })));
+    fill("/");
+    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork", "/new", "/archive", "/delete", "/compact", "/context", "/fork-release", "/standup"]);
+    const input = fill("/new");
+    press(input, "Enter");
+    expect(dispatch).toHaveBeenCalledWith({ type: "newTask", botId: bot.id });
+    expect(dispatch.mock.calls.some(([action]) => action.type === "send")).toBe(false);
+    expect(input.value).toBe("");
+  });
+
+  it("starts that thread with the words after /new", () => {
+    const started: Bot = { ...bot, messages: [{ id: "visible-leaf", role: "user", kind: "text", text: "Earlier", at: 1 }] };
+    flushSync(() => root.render(createElement(Composer, { bot: started })));
+    const input = fill("/new ship the notes");
+    press(input, "Enter");
+    expect(dispatch).toHaveBeenNthCalledWith(1, { type: "newTask", botId: bot.id });
+    expect(dispatch).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      type: "send", botId: bot.id, threadId: newChatThreadId(bot.id), text: "ship the notes", mode: "chat",
+    }));
+    expect(input.value).toBe("");
+  });
+
+  it("hides /new on a blank thread, and a bare /new leaves it", () => {
+    fill("/");
+    expect(labels()).not.toContain("/new");
+    const input = fill("/new");
+    press(input, "Enter");
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(input.value).toBe("");
+  });
+
+  it("sends the words after /new into the blank thread already open", () => {
+    const input = fill("/new ship the notes");
+    press(input, "Enter");
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({
+      type: "send", botId: bot.id, threadId: bot.threadId, text: "ship the notes", mode: "chat",
+    }));
+    expect(dispatch.mock.calls.some(([action]) => action.type === "newTask")).toBe(false);
+  });
+
   it("archives the conversation on /archive, with Undo", () => {
     const input = fill("/archive");
     press(input, "Enter");
