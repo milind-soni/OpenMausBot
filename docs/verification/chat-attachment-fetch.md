@@ -2,7 +2,7 @@
 
 The built-in agents tools `list_chat_attachments` and `get_chat_attachment` reverse `attach_file`. They use the existing turn capability and Local VM gate; callers cannot supply a bot, conversation or VM identity.
 
-`list_chat_attachments {}` returns the current conversation's structured attachment records, user text attachment tags (including calendar attachments), and current-turn parked generated images, including images not yet posted to the chat. References are the complete stored filenames, with extension. It does not enumerate the global attachment store or accept arbitrary source paths.
+`list_chat_attachments {}` returns the current conversation's structured attachment records, user text attachment tags (including calendar attachments), and current-turn parked generated images, including images not yet posted to the chat. References are the complete stored filenames, with extension. It does not enumerate the global attachment store or accept arbitrary source paths. Confined turns may list their conversation attachments, but cannot copy them into a computer.
 
 ```json
 {"attachment_ref":"<stored-filename>.png","destination_dir":"attachment-work/files"}
@@ -24,3 +24,5 @@ The end-to-end test launches an isolated fixture with a fake image provider and 
 Regression checks include long-name collisions (including a concurrent destination appearing during publication), text-tag PDF/image discovery and export, retained audio/generated attachments, and rejection of files outside the attachment store. The calendar-style text-tag case also runs through the isolated server tool route.
 
 Async export tests verify event-loop progress during bulk reads, bounded read sizes, ownership revocation, and cleanup after publication loses ownership.
+
+Turn-parking regressions cover image events without a turn ID and preserve explicitly stamped turn IDs. Outside-lineage coverage checks that listing remains available to a confined webhook turn while copying stays refused.

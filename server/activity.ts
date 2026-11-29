@@ -85,6 +85,8 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   ask_bot: "activity.tool.team.askBot",
   assignment_status: "activity.tool.team.assignmentStatus",
   attach_file: "activity.tool.team.attachFile",
+  list_chat_attachments: "activity.tool.team.listChatAttachments",
+  get_chat_attachment: "activity.tool.team.getChatAttachment",
   close_thread: "activity.tool.team.closeThread",
   rename_thread: "activity.tool.team.renameThread",
   set_main_thread: "activity.tool.team.setMainThread",
