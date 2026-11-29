@@ -1499,5 +1499,59 @@ describe("opt-in custom OpenAI-compatible request headers", () => {
     await expect(inst.generateText!("say hi")).rejects.toThrow(/bad token \[redacted\]/);
     await inst.dispose();
   });
+
+  it("masks secret custom header values in ask_user question events without altering answer handling", async () => {
+    const askBody = 'data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_ask_1","type":"function","function":{"name":"ask_user","arguments":'
+      + JSON.stringify(JSON.stringify({
+        questions: [{
+          header: "Token gw-secret-question-999",
+          question: "Confirm token gw-secret-question-999?",
+          options: [
+            { label: "Use gw-secret-question-999", description: "Header gw-secret-question-999" },
+            { label: "Skip", description: "Continue without token" },
+          ],
+        }],
+      }))
+      + '}}]}}]}\n\n'
+      + 'data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n';
+    const finalBody = 'data: {"choices":[{"index":0,"delta":{"content":"done"}}]}\n\n'
+      + 'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n';
+    let call = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL) => {
+      if (String(url).endsWith("/models")) return Response.json({ data: [] });
+      call++;
+      return new Response(call === 1 ? askBody : finalBody, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }));
+    const inst = await OpenAICompatDriver.create({
+      instanceId: "gw-ask", displayName: "Ask", enabled: true,
+      config: OpenAICompatDriver.decodeConfig({
+        url: "https://gw.example/v1", model: "m1",
+        customHeaders: {
+          enabled: true,
+          headers: [{ name: "X-Gateway-Token", value: "gw-secret-question-999", secret: true }],
+        },
+      }),
+      environment: { OPENAI_COMPAT_API_KEY: "test-api-key-123456" },
+    });
+    const rec = recordEvents(inst.adapter);
+    await inst.adapter.sendTurn({ threadId: "t-ask", botId: "b1", text: "ask me" });
+    const asked = await rec.until((e) => e.type === "request.opened" && e.requestType === "question");
+    expect(asked.type === "request.opened" && asked.requestType === "question").toBe(true);
+    if (asked.type === "request.opened" && asked.requestType === "question") {
+      expect(JSON.stringify(asked)).not.toContain("gw-secret-question-999");
+      expect(asked.summary).toContain("[redacted]");
+      expect(asked.questions?.[0]?.question).toContain("[redacted]");
+      expect(asked.questions?.[0]?.header).toContain("[redacted]");
+      expect(asked.questions?.[0]?.options?.[0]?.label).toContain("[redacted]");
+      expect(asked.questions?.[0]?.options?.[0]?.description).toContain("[redacted]");
+      expect(asked.choices?.[0]).toContain("[redacted]");
+      expect(asked.requestId).toBeTruthy();
+      const outcome = await inst.adapter.respondToRequest("t-ask", asked.requestId!, { behavior: "answer", message: "Skip" });
+      expect(outcome).toBe("answered");
+    }
+    await rec.until((e) => e.type === "turn.completed");
+    rec.stop();
+    await inst.dispose();
+  }, 20_000);
 });
 

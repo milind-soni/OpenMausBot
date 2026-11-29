@@ -168,6 +168,11 @@ export function decodeCustomHeaders(raw: unknown): OpenAICompatCustomHeadersConf
       required: entry.required !== false,
       secret: entry.secret === true || isSecretName(name) || holdsCredential(value),
     };
+    if (rule.secret && !PLACEHOLDER_TEST.test(value) && value.length < MIN_MASKABLE_SECRET_LENGTH) {
+      throw new CustomHeaderValidationError(
+        `Secret header "${name}" value must be at least ${MIN_MASKABLE_SECRET_LENGTH} characters so it can be safely masked.`,
+      );
+    }
     headers.push(rule);
   }
   return { enabled: raw.enabled, headers };
