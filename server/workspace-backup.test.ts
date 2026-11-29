@@ -1,7 +1,7 @@
 import { createCipheriv, createHash, randomBytes, scryptSync } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, parse } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createServer as createNetServer } from "node:net";
 import { gzipSync } from "node:zlib";
@@ -653,9 +653,10 @@ describe("encrypted full workspace backups", () => {
     const root = directory();
     const outside = directory();
     writeFileSync(join(outside, "secret"), "must never be read");
-    symlinkSync(join(outside, "secret"), join(root, "external"));
+    mkdirSync(join(root, "files"));
+    symlinkSync(join(outside, "secret"), join(root, "files", "external"));
     await expect(createWorkspaceBackup(root, { password: PASSWORD })).rejects.toThrow(/outside the workspace/);
-    rmSync(join(root, "external"));
+    rmSync(join(root, "files"), { recursive: true });
     writeFileSync(join(root, "regular"), "data");
     symlinkSync(join(root, "regular"), join(root, "internal"));
     await expect(createWorkspaceBackup(root, { password: PASSWORD })).rejects.toThrow(/user-created symbolic link/);
@@ -669,6 +670,100 @@ describe("encrypted full workspace backups", () => {
     const exported = await createWorkspaceBackup(root, { password: PASSWORD });
     expect(exported.summary.warnings.some((warning) => warning.includes("1 managed skill"))).toBe(true);
   });
+
+  it("follows a top-level folder moved to another drive by a link, and says so; links inside it keep their rules", async () => {
+    const root = directory();
+    const drive = directory();
+    const kind = process.platform === "win32" ? "junction" : "dir";
+    mkdirSync(join(drive, "events"));
+    writeFileSync(join(drive, "events", "2026-11.jsonl"), "{}\n");
+    symlinkSync(join(drive, "events"), join(root, "events"), kind);
+    const project = join(drive, "workspaces", "ws", "project");
+    mkdirSync(join(project, ".agents", "skills", "review"), { recursive: true });
+    mkdirSync(join(project, ".claude"), { recursive: true });
+    writeFileSync(join(project, ".agents", "skills", "review", "SKILL.md"), "# Review");
+    symlinkSync(join("..", ".agents", "skills"), join(project, ".claude", "skills"), kind);
+    symlinkSync(join(drive, "workspaces"), join(root, "workspaces"), kind);
+    const exported = await createWorkspaceBackup(root, { password: PASSWORD });
+    expect(exported.summary.warnings).toContain("2 top-level item(s) of the data folder link to another place and were saved as copies of what they point to; restoring puts them back as regular folders and files: events, workspaces.");
+    expect(exported.summary.warnings.some((warning) => warning.startsWith("1 symbolic link(s) inside a workspace were saved as copies"))).toBe(true);
+    const target = directory();
+    const staged = await stageWorkspaceBackup(target, exported.path, { password: PASSWORD });
+    const data = join(target, ".backups", staged.id, "staged", "data");
+    expect(readFileSync(join(data, "events", "2026-11.jsonl"), "utf8")).toBe("{}\n");
+    expect(readFileSync(join(data, "workspaces", "ws", "project", ".claude", "skills", "review", "SKILL.md"), "utf8")).toBe("# Review");
+
+    // A second top-level link into the same place would carry it twice.
+    symlinkSync(join(drive, "events"), join(root, "logs"), kind);
+    await expect(createWorkspaceBackup(root, { password: PASSWORD })).rejects.toThrow(/user-created symbolic link/);
+    rmSync(join(root, "logs"));
+    // A link to a folder that holds the data folder is a loop.
+    symlinkSync(join(root, ".."), join(root, "up"), kind);
+    await expect(createWorkspaceBackup(root, { password: PASSWORD })).rejects.toMatchObject({ errorKey: "serverError.backup.recursiveLink" });
+  });
+
+  it("judges a bot folder's link into a linked top-level folder the same whatever that folder is called", async () => {
+    const kind = process.platform === "win32" ? "junction" : "dir";
+    for (const name of ["aa-store", "zz-store"]) {
+      const root = directory();
+      const drive = directory();
+      mkdirSync(join(drive, "store", "notes"), { recursive: true });
+      writeFileSync(join(drive, "store", "notes", "a.md"), "# A");
+      symlinkSync(join(drive, "store"), join(root, name), kind);
+      mkdirSync(join(root, "workspaces", "ws"), { recursive: true });
+      symlinkSync(join(drive, "store", "notes"), join(root, "workspaces", "ws", "notes"), kind);
+      await expect(createWorkspaceBackup(root, { password: PASSWORD }), name).rejects.toThrow(`user-created symbolic link; replace it with regular files first: workspaces/ws/notes`);
+    }
+  });
+
+  it("refuses provider authentication storage reached through a top-level link, and still follows unrelated linked folders", async () => {
+    const root = directory();
+    const drive = directory();
+    mkdirSync(join(drive, "events"));
+    writeFileSync(join(drive, "events", "auth.json"), "linked-secret");
+    symlinkSync(join(drive, "events"), join(root, "events"), process.platform === "win32" ? "junction" : "dir");
+    const config = (home: string) => ({ instances: { custom: { driver: "claudeAgent", environment: { CODEX_HOME: home } } } });
+    json(join(root, "config.json"), config(join(drive, "events")));
+    await expect(createWorkspaceBackup(root, { password: PASSWORD })).rejects.toThrow(/Provider authentication storage/);
+    expect(existsSync(join(root, ".backups"))).toBe(false);
+    json(join(root, "config.json"), config(join(drive, "codex-home")));
+    const exported = await createWorkspaceBackup(root, { password: PASSWORD });
+    expect(exported.summary.warnings.some((warning) => warning.endsWith(": events."))).toBe(true);
+  });
+
+  it("refuses login storage carried under any top-level link, even when another link to it is left out", async () => {
+    const root = directory();
+    const drive = directory();
+    const kind = process.platform === "win32" ? "junction" : "dir";
+    mkdirSync(join(drive, "codex"));
+    writeFileSync(join(drive, "codex", "auth.json"), "linked-secret");
+    json(join(root, "config.json"), { instances: { custom: { driver: "claudeAgent", environment: { CODEX_HOME: join(drive, "codex") } } } });
+    symlinkSync(join(drive, "codex"), join(root, "providers"), kind);
+    symlinkSync(join(drive, "codex"), join(root, "z-copy"), kind);
+    await expect(createWorkspaceBackup(root, { password: PASSWORD })).rejects.toThrow(/Provider authentication storage \(CODEX_HOME\)/);
+    rmSync(join(root, "z-copy"));
+    await expect(createWorkspaceBackup(root, { password: PASSWORD })).resolves.toBeTruthy();
+  });
+
+  it.skipIf(process.platform === "win32")("refuses a top-level link to a file inside login storage, and still follows a link to an unrelated file", async () => {
+    const root = directory();
+    const drive = directory();
+    mkdirSync(join(drive, "codex"));
+    writeFileSync(join(drive, "codex", "auth.json"), "linked-secret");
+    writeFileSync(join(drive, "notes.txt"), "notes");
+    json(join(root, "config.json"), { instances: { custom: { driver: "claudeAgent", environment: { CODEX_HOME: join(drive, "codex") } } } });
+    symlinkSync(join(drive, "codex", "auth.json"), join(root, "notes.txt"));
+    await expect(createWorkspaceBackup(root, { password: PASSWORD })).rejects.toThrow(/Provider authentication storage \(CODEX_HOME\)/);
+    rmSync(join(root, "notes.txt"));
+    symlinkSync(join(drive, "notes.txt"), join(root, "notes.txt"));
+    await expect(createWorkspaceBackup(root, { password: PASSWORD })).resolves.toBeTruthy();
+  });
+
+  it("refuses a top-level link to the filesystem root as a loop", async () => {
+    const root = directory();
+    symlinkSync(parse(root).root, join(root, "up"), process.platform === "win32" ? "junction" : "dir");
+    await expect(createWorkspaceBackup(root, { password: PASSWORD })).rejects.toMatchObject({ errorKey: "serverError.backup.recursiveLink" });
+  }, 20_000);
 
   it("saves links inside one workspace as copies of what they point to, and refuses loops and links to other workspaces", async () => {
     const root = directory();
@@ -722,7 +817,8 @@ describe("encrypted full workspace backups", () => {
     expect(existsSync(join(data, "task-workspaces", "bot", "thread", "node_modules"))).toBe(false);
     expect(existsSync(join(data, "task-workspaces", "bot", "thread", "linked-secret"))).toBe(false);
     expect(existsSync(join(data, "workspaces", "bot", "project", "node_modules"))).toBe(false);
-    symlinkSync(join(outside, "secret"), join(root, "external"));
+    mkdirSync(join(root, "files"));
+    symlinkSync(join(outside, "secret"), join(root, "files", "external"));
     await expect(createWorkspaceBackup(root, { password: PASSWORD })).rejects.toThrow(/outside the workspace/);
   });
 

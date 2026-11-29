@@ -3845,6 +3845,19 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(recorder.events.filter((e) => e.type === "session.started").map((e) => (e as { mcpFailed?: string[] }).mcpFailed)).toEqual([["blender"]]);
   });
 
+  it("starts the next turn in a new process after a configured server did not connect, so it reconnects", async () => {
+    await create(undefined, { FAKE_CLAUDE_MCP_FAILED: "blender" });
+    const dump = join(scratch, "dump.json");
+    process.env.FAKE_CLAUDE_DUMP = dump;
+    const custom = { blender: { command: "/usr/bin/python3", args: ["/srv/blender.py"], env: {} } };
+    const first = await instance.adapter.sendTurn({ threadId: "t-custom-reconnect", text: "one", integrations: { custom } });
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId);
+    const failedLaunch = dumpedPid(dump);
+    const second = await instance.adapter.sendTurn({ threadId: "t-custom-reconnect", text: "two", integrations: { custom } });
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId);
+    expect(dumpedPid(dump)).not.toBe(failedLaunch);
+  });
+
   it("books each turn of a retained process at its own cost, not the process's running total", async () => {
     await create();
     const dump = join(scratch, "dump.json");
@@ -4134,6 +4147,16 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(done).toMatchObject({ ok: false, stopReason: "exit_before_result" });
     const error = recorder.events.find((e) => e.type === "runtime.error")!;
     expect(error.message).toContain("simulated crash");
+  });
+
+  it.skipIf(process.platform === "win32")("reports a CLI signal after streaming without resending the turn", async () => {
+    await create("signal-after-delta");
+    const turn = await instance.adapter.sendTurn({ threadId: "t-signaled", text: "go" });
+    const done = await recorder.until((e) => e.type === "turn.completed" && e.turnId === turn.turnId);
+
+    expect(done).toMatchObject({ ok: false, stopReason: "exit_before_result" });
+    expect(recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.error", message: "claude exited SIGTERM before result" }));
+    expect(recorder.events.some((e) => e.type === "turn.retrying")).toBe(false);
   });
 
   it("auto-retries transient exits, then completes with exactly one final message", async () => {

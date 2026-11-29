@@ -1,5 +1,8 @@
 import { ArrowLeft, X } from "lucide-react";
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { useViewerEmail } from "@/lib/default-bot";
+import { rememberRoomThread } from "@/lib/last-room-thread";
+import { roomFeedShows } from "@/lib/room-feed";
 import { cn } from "@/lib/cn";
 import { useInboxPanel } from "@/state/inbox";
 import { currentTaskBot, useStore } from "@/state/store";
@@ -11,9 +14,11 @@ import { useRoomFeedHere } from "./room-feed/use-room-feed";
 import { useThreadTurnStart } from "./room-feed/thread-turn-start";
 import { useRoomWorkStatuses } from "./room-feed/use-room-work";
 import { FEED_MIN_WIDTH } from "./room-feed/feed-fit";
-import { PANEL_MIN_WIDTH, useComputerPanelResize } from "./computer-panel-resize";
+import { PANEL_MIN_WIDTH, readPanelWidth, useComputerPanelResize } from "./computer-panel-resize";
 
-const BESIDE_INBOX_MAX = 400;
+const PANEL_WIDTH_KEY = "omb-thread-panel-width";
+const PANEL_DEFAULT_WIDTH = 440;
+const BESIDE_INBOX_DEFAULT_MAX = 400;
 
 /** Any thread beside the chat: a fork, and where the server has the room feed, the room thread a feed row or the Inbox
  * opened. `full`: that room thread takes the feed's place, because the two don't fit side by side; its back button
@@ -24,9 +29,15 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
   const asideRef = useRef<HTMLElement>(null);
   const focusedLoad = useRef<string | undefined>(undefined);
   const beside = useRoomFeedHere();
-  const resize = useComputerPanelResize({ key: "omb-thread-panel-width", defaultWidth: 440, chatMin: panel?.kind === "group" ? FEED_MIN_WIDTH : undefined });
-  // Beside the Inbox the chat keeps the 440 it has beside any other side panel.
-  const width = useInboxPanel().open ? Math.min(resize.panelWidth, BESIDE_INBOX_MAX) : resize.panelWidth;
+  const inboxOpen = useInboxPanel().open;
+  // Beside the Inbox the thread starts narrower, so the chat keeps the 440 it has beside any other side panel, and a
+  // width dragged there is kept apart from the one without the Inbox.
+  const resize = useComputerPanelResize({
+    key: inboxOpen ? `${PANEL_WIDTH_KEY}-beside-inbox` : PANEL_WIDTH_KEY,
+    defaultWidth: inboxOpen ? Math.min(readPanelWidth(PANEL_WIDTH_KEY, PANEL_DEFAULT_WIDTH), BESIDE_INBOX_DEFAULT_MAX) : PANEL_DEFAULT_WIDTH,
+    chatMin: panel?.kind === "group" ? FEED_MIN_WIDTH : undefined,
+  });
+  const width = resize.panelWidth;
   useLayoutEffect(() => {
     const aside = asideRef.current;
     if (!panel?.focusComposer || !aside) return;
@@ -35,6 +46,12 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
     (aside.querySelector<HTMLTextAreaElement>('[data-tour="composer"] textarea:not([disabled])') ?? aside).focus();
   }, [panel?.focusComposer, panel?.loadId, panel?.loading]);
   const panelGroup = panel?.kind === "group" ? state.groups.find((candidate) => candidate.id === panel.ownerId) : undefined;
+  const viewer = useViewerEmail();
+  const feedRoomId = panelGroup && roomFeedShows(state.config, panelGroup) ? panelGroup.id : undefined;
+  const threadId = panel?.threadId;
+  useEffect(() => {
+    if (feedRoomId && threadId) rememberRoomThread(viewer, feedRoomId, threadId);
+  }, [viewer, feedRoomId, threadId]);
   const turnStartedAt = useThreadTurnStart(panelGroup, panelGroup?.tasks?.find((candidate) => candidate.threadId === panel?.threadId));
   const work = useRoomWorkStatuses(panelGroup?.dm ? null : panelGroup?.id, state.bots).get(panel?.threadId ?? "") ?? null;
   if (!panel) return null;
@@ -49,7 +66,10 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
     turnStartedAt, pinnedCwd: groupTask.pinnedCwd, pinnedMessageId: groupTask.pinnedMessageId } : null;
   const fork = !beside || Boolean(task?.origin);
   const label = fork ? t("chat.forkPanel") : t("room.thread.panel");
-  const close = () => dispatch({ type: "closeForkPanel" });
+  const close = () => {
+    if (feedRoomId) rememberRoomThread(viewer, feedRoomId, null);
+    dispatch({ type: "closeForkPanel" });
+  };
   const roomThread = beside && !fork && Boolean(group);
   const inPlace = full && roomThread;
 
@@ -80,7 +100,7 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
         <header className="flex shrink-0 items-center gap-2 py-2.5 ps-4 pe-3">
           {inPlace && group && <button type="button" aria-label={t("room.thread.backToFeed", { name: group.name })} title={t("room.thread.backToFeed", { name: group.name })}
             data-thread-back="" className="ui-icon-button shrink-0" onClick={close}><ArrowLeft size={16} aria-hidden="true" /></button>}
-          {!fork && group && groupTask ? <ThreadPanelHeading group={group} task={groupTask} messages={panel.messages} working={Boolean(openedGroup?.working || openedGroup?.busyBotId)} work={work} /> : <div className="min-w-0 flex-1">
+          {!fork && group && groupTask ? <ThreadPanelHeading group={group} task={groupTask} messages={panel.messages} working={Boolean(openedGroup?.working || openedGroup?.busyBotId)} work={work} onClose={close} /> : <div className="min-w-0 flex-1">
             <h2 dir="auto" title={task?.title} className="truncate text-[15px] font-semibold leading-5 text-ink">{fork ? task?.title ?? label : label}</h2>
             <p dir="auto" className="truncate text-[12px] leading-4 text-ink-secondary">{group?.name ?? bot?.name}</p>
           </div>}
