@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppState, Group } from "@/state/store";
 import { markVisibleGroupThreadsRead } from "@/state/read-visible";
 import { openThread, visibleNotificationThread } from "@/state/thread-navigation";
-import { feedPreview, feedThreadAction, openRoomThreadThen, openThreadBeside, catchUpOldMarks, roomFeedShows, staleUnreadThreads, onRoomDraft } from "./room-feed";
+import { feedPreview, feedThreadAction, openRoomThreadThen, openThreadBeside, catchUpOldMarks, roomFeedShows, staleUnreadThreads } from "./room-feed";
 import { roomThreadAttention } from "./room-threads";
 
 const on = { features: { roomFeed: true, roomFeedSince: 1 } } as AppState["config"];
@@ -42,15 +42,8 @@ describe("the room feed", () => {
 
   it("opens the requested room's new-topic drawer, including when the room is not mounted yet", () => {
     const fresh = { type: "newGroupTask" as const, groupId: "room" };
-    const open = vi.fn(), wrong = vi.fn();
-    const stopWrong = onRoomDraft("elsewhere", wrong);
-    expect(feedThreadAction(fresh, state(on, { selectedId: "kiwi" }))).toEqual({ type: "select", id: "room" });
-    const stop = onRoomDraft("room", open);
-    expect(open).toHaveBeenCalledOnce();
-    expect(feedThreadAction(fresh, state(on))).toBeNull();
-    expect(open).toHaveBeenCalledTimes(2);
-    expect(wrong).not.toHaveBeenCalled();
-    stop(); stopWrong();
+    expect(feedThreadAction(fresh, state(on, { selectedId: "kiwi" }))).toEqual({ type: "select", id: "room", roomTopics: "composer" });
+    expect(feedThreadAction(fresh, state(on))).toEqual({ type: "openRoomTopics", groupId: "room", focus: "composer" });
   });
 
   it("opens the topic named by a notification even when it is the shared current thread", () => {

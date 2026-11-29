@@ -26,12 +26,16 @@ export function roomEntryThread(group: Pick<Group, "id" | "threadId" | "tasks">,
 }
 
 export function openRoomRow(dispatch: (action: Action) => void, group: Group,
-  state: Pick<AppState, "config" | "activeView" | "selectedId" | "forkPanel">, viewer: Viewer): void {
-  const feed = roomFeedShows(state.config, group);
+  state: Pick<AppState, "config" | "activeView" | "selectedId" | "forkPanel" | "roomTopics">, viewer: Viewer): void {
+  if (!roomFeedShows(state.config, group)) { dispatch({ type: "select", id: group.id }); return; }
+  const here = state.activeView === "chat" && state.selectedId === group.id;
+  if (here && state.roomTopics?.groupId === group.id && state.roomTopics.focus === "list") return;
   const panel = state.forkPanel;
-  const available = (id: string) => group.tasks?.some((task) => task.threadId === id && task.archivedAt === undefined);
-  if (feed && state.activeView === "chat" && state.selectedId === group.id && panel?.kind === "group" && panel.ownerId === group.id && available(panel.threadId)) return;
-  dispatch({ type: "select", id: group.id });
-  const target = feed && viewer !== undefined && roomEntryThread(group, viewer);
-  if (target) dispatch(openFeedThread(group.id, target));
+  const keep = here && panel?.kind === "group" && panel.ownerId === group.id && group.tasks?.some((task) => task.threadId === panel.threadId && task.archivedAt === undefined);
+  if (!keep) {
+    dispatch({ type: "select", id: group.id });
+    const target = viewer !== undefined && roomEntryThread(group, viewer);
+    if (target) dispatch(openFeedThread(group.id, target));
+  }
+  dispatch({ type: "openRoomTopics", groupId: group.id, focus: "list" });
 }

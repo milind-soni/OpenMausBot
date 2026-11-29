@@ -165,6 +165,12 @@ export function RoomHeader({
   const membersLabel = members.length === 1
     ? t("room.members.ariaOne")
     : t("room.members.ariaMany", { count: members.length });
+  const name = <span className="truncate text-[15px] font-semibold text-ink">{group.name}</span>;
+  const topicsOpen = state.roomTopics?.groupId === group.id;
+  const topicsName = <button type="button" data-room-name title={t("room.topics")} aria-label={`${group.name} · ${t("room.topics")}`} aria-haspopup="dialog"
+    aria-expanded={topicsOpen} aria-controls={topicsOpen ? "room-topics-drawer" : undefined}
+    style={headerNoDragStyle} className="-mx-2 flex min-w-0 max-w-[calc(100%+1rem)] rounded-lg px-2 py-0.5 hover:bg-raised/60"
+    onClick={() => dispatch({ type: "openRoomTopics", groupId: group.id, focus: "list" })}>{name}</button>;
   if (simple) {
     const more = members.length - SIMPLE_FACES;
     return (
@@ -172,7 +178,7 @@ export function RoomHeader({
         <div data-roomhead-row className="flex items-center justify-between gap-3">
           <div data-roomhead-identity className="flex min-w-0 items-center gap-2" style={headerNoDragStyle}>
             <div className="min-w-0">
-              <button
+              {feed ? topicsName : <button
                 type="button"
                 data-room-name
                 onClick={(event) => openRoomPanel(group.id, event.currentTarget)}
@@ -182,9 +188,9 @@ export function RoomHeader({
                 style={headerNoDragStyle}
                 className="group -mx-2 flex min-w-0 max-w-[calc(100%+1rem)] items-center gap-1 rounded-lg px-2 py-0.5 hover:bg-raised/60 focus-visible:bg-raised/60"
               >
-                <span className="truncate text-[15px] font-semibold text-ink">{group.name}</span>
+                {name}
                 <ChevronRight size={14} aria-hidden="true" className="-ml-1 w-0 shrink-0 text-ink-secondary opacity-0 transition-[width,margin,opacity] duration-150 group-hover:ml-0 group-hover:w-3.5 group-hover:opacity-100 group-focus-visible:ml-0 group-focus-visible:w-3.5 group-focus-visible:opacity-100" />
-              </button>
+              </button>}
               {group.description && <p className="max-w-full truncate text-[12px] leading-4 text-ink-secondary">{group.description}</p>}
             </div>
             {topicButtons}
@@ -229,7 +235,7 @@ export function RoomHeader({
         <div data-roomhead-identity className="flex min-w-0 items-center gap-2 @max-3xl/roomhead:basis-full" style={headerNoDragStyle}>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="truncate text-[15px] font-semibold text-ink">{group.name}</span>
+              {feed ? topicsName : name}
               {topicButtons}
               {!group.dm && !feed && <GroupTaskPicker group={group} />}
             </div>

@@ -36,7 +36,12 @@ function roomUi(page: HeadlessPage) {
     await click(selector);
     await page.until(`(() => { const b = [...document.querySelectorAll('[data-thread-overlay]:not([inert]) button')].find(b => b.textContent === ${JSON.stringify(label)}); if (!b || b.disabled) return false; b.click(); return true; })()`);
   };
-  return { click, visible, gone, key, menu,
+  const point = async (selector: string) => {
+    await visible(selector);
+    const { x, y } = await page.evaluate(`(() => { const r=${el(selector)}.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+  };
+  return { click, point, visible, gone, key, menu,
     viewport: (width: number) => page.send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false }),
     focused: (selector: string) => page.until(`${el(selector)} && document.activeElement === ${el(selector)}`),
     type: (text: string) => page.send("Input.insertText", { text }),
@@ -92,8 +97,16 @@ it.skipIf(!enabled)("opens the room chat, slides Topics in and out at its left e
     await ui.viewport(1440);
     await page.send("Page.navigate", { url: preview.previewUrl });
     await page.until(el(groupRow(launch.id)), 240_000);
-    await ui.click(groupRow(launch.id)); await ui.visible(`${chat(home)} ${field}`); await ui.gone(drawer);
-    await page.evaluate(`${el(`${chat(home)} ${field}`)}.focus()`); await ui.type("An unsent checklist note");
+    await ui.point(groupRow(launch.id)); await ui.visible(`${chat(home)} ${field}`); await ui.visible(`${drawer} ${row(logos)}`);
+    await ui.gone("[data-thread-panel], [data-room-panel]"); await ui.focused(drawer);
+    await ui.point(groupRow(studio.id)); await ui.visible(`${chat(studio.threadId)} ${field}`); await ui.visible(drawer);
+    await ui.point(groupRow(launch.id)); await ui.visible(`${drawer} ${row(home)}`);
+    await ui.point(`${chat(home)} ${field}`); await ui.gone(drawer); await ui.focused(`${chat(home)} ${field}`); await ui.type("An unsent checklist note");
+    await ui.point(groupRow(launch.id)); await ui.focused(drawer); await ui.key("Escape", 27); await ui.gone(drawer);
+    expect(await page.evaluate(`${el(`${chat(home)} ${field}`)}.value`)).toBe("An unsent checklist note");
+    await ui.point("[data-room-name]"); await ui.visible(drawer); await ui.gone("[data-room-panel]");
+    await ui.point(`${drawer} button[aria-label="Open settings for Launch room"]`); await ui.gone(drawer); await ui.visible("[data-room-panel]");
+    await ui.point(groupRow(launch.id)); await ui.gone("[data-room-panel]"); await ui.focused(drawer); await ui.key("Escape", 27); await ui.gone(drawer);
     await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
     for (const width of [1440, 800]) {
       await ui.viewport(width); await ui.visible(topics);
@@ -116,13 +129,13 @@ it.skipIf(!enabled)("opens the room chat, slides Topics in and out at its left e
     await ui.type("Reply to the logo topic"); await ui.key("Enter", 13); await until(async () => (await messages(logos)).includes("Reply to the logo topic"), "the reply on the chosen topic"); await idle();
     expect(await messages(home)).not.toContain("Reply to the logo topic");
     expect((await snapshot()).tasks).toHaveLength(3);
-    await ui.click(groupRow(studio.id)); await ui.visible(chat(studio.threadId));
-    await ui.click(groupRow(launch.id)); await ui.visible(chat(logos)); await ui.gone(drawer);
-    await page.send("Page.reload"); await ui.visible(chat(logos));
+    await ui.point(groupRow(studio.id)); await ui.visible(chat(studio.threadId));
+    await ui.point(groupRow(launch.id)); await ui.visible(chat(logos)); await ui.visible(`${drawer} ${row(logos)}`);
+    await page.send("Page.reload"); await ui.visible(chat(logos)); await ui.gone(drawer);
     await ui.list(); await ui.pick(home); expect(await page.evaluate(`${el(`${chat(home)} ${field}`)}.value`)).toBe("An unsent checklist note");
 
-    await ui.click(groupRow(studio.id)); await ui.visible(chat(studio.threadId));
-    await page.evaluate(`${el(groupRow(launch.id))}.parentElement.querySelector('button[aria-label="New thread"]').click()`);
+    await ui.point(groupRow(studio.id)); await ui.visible(chat(studio.threadId)); await ui.visible(drawer);
+    await ui.click(`[data-sidebar-room="${launch.id}"] button[aria-label="New thread"]`);
     const draft = `${drawer} [data-room-feed-composer] textarea`;
     await ui.focused(draft); expect((await snapshot()).tasks).toHaveLength(3);
     await ui.key("Escape", 27); await ui.gone(drawer);
@@ -143,17 +156,17 @@ it.skipIf(!enabled)("opens the room chat, slides Topics in and out at its left e
     await ui.list(); await ui.menu(more(logos), "Pin"); await ui.visible(`${row(logos)} [data-feed-pinned]`);
     await ui.pick(started); await ui.list(); await ui.menu(more(logos), "Archive"); await ui.gone(row(logos));
     await ui.click("[data-feed-archived-toggle]"); await ui.menu(more(logos), "Unarchive"); await ui.pick(logos);
-    const heading = "[data-roomhead-identity]";
-    await ui.menu(`${heading} button[aria-expanded]:not([data-room-topics])`, "Rename thread");
+    const heading = "[data-roomhead-identity]", actions = `${heading} button[aria-expanded]:not([aria-haspopup])`;
+    await ui.menu(actions, "Rename thread");
     await ui.focused(`${heading} input`); await ui.type("Logo files"); await ui.key("Enter", 13);
     await page.until(`${el(`${heading} h2`)}?.textContent === 'Logo files'`);
-    await ui.click(groupRow(studio.id)); await ui.visible(chat(studio.threadId)); await ui.click("[data-sidebar-inbox]");
+    await ui.point(groupRow(studio.id)); await ui.visible(chat(studio.threadId)); await ui.point("[data-sidebar-inbox]");
     await ui.click("[data-inbox-pinned] [data-pinned-row]"); await ui.visible(chat(logos)); await ui.gone(drawer);
     await ui.visible("[data-inbox-panel]"); await ui.click("[data-sidebar-inbox]");
     await ui.list(); await ui.click("[data-feed-fold]"); await ui.menu(more(demo), "Delete thread");
     const confirm = `(() => { const b = [...document.querySelectorAll('[role=alertdialog] button')].find(b => b.textContent === 'Delete thread'); b?.click(); return Boolean(b); })()`;
     await page.until(confirm); await ui.gone(row(demo)); await ui.focused(drawer); await ui.key("Escape", 27); await ui.gone(drawer);
-    await ui.menu(`${heading} button[aria-expanded]:not([data-room-topics])`, "Delete thread"); await page.until(confirm); await ui.visible(chat(home));
+    await ui.menu(actions, "Delete thread"); await page.until(confirm); await ui.visible(chat(home));
     expect((await snapshot()).threadId).toBe(home);
     await ui.viewport(390); await ui.gone(topics); await ui.gone(drawer); await ui.visible('main[data-look="chat"] [role=log]');
     if (process.env.OMB_UI_EVIDENCE_DIR) {

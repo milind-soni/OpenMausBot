@@ -198,13 +198,17 @@ element's job and never a pixel value:
   pages never join them: a bot's pages are in its bot panel's Library tab.
 - **A room opens to its chat.** The main area is the last topic this person viewed
   in the room on this device, or the room's current topic on a first visit. A reply
-  goes to that topic, not a new one. **Topics**, beside the room name, slides a
-  drawer in from the left edge of the chat. It slides back to the left on dismissal;
+  goes to that topic, not a new one. Clicking the room in the sidebar opens the chat
+  and slides its topic list in from the chat's left edge. The sidebar and reply box
+  stay usable. The room name and **Topics** reopen that drawer without reloading the
+  chat. Only the explicit **Room settings** action opens settings. The drawer slides
+  back to the left on dismissal;
   the transcript never changes width. Picking a topic closes the drawer and switches
   the transcript in place without moving the shared current topic. Escape or a
   click outside dismisses the drawer without touching the draft. The room's **+**
   starts a separate draft; only sending its first line creates a new topic. The
-  same main area opens a topic named by the Inbox or a notification. Below 768px,
+  Inbox and notifications open their named topic directly with the drawer closed;
+  restoring a window does not open a drawer either. Below 768px,
   and on homes without the room thread routes, keep the single-transcript layout.
 - **The sidebar stays open beside a side panel** while the chat keeps 440px:
   from 1040px with a 320px panel (a room, Simple's inbox, Notifications), from

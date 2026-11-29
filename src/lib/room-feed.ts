@@ -11,31 +11,16 @@ export function roomFeedShows(config: AppState["config"] | undefined, group: Fee
   return Boolean(group) && roomFeedEnabled(config) && !group!.dm && wide;
 }
 
-export const openFeedThread = (groupId: string, threadId: string, focusComposer = false): Action =>
+export const openFeedThread = (groupId: string, threadId: string, focusComposer = false): Extract<Action, { type: "openForkPanel" }> =>
   ({ type: "openForkPanel", kind: "group", ownerId: groupId, threadId, ...(focusComposer ? { focusComposer } : {}) });
 
-let draftWanted: string | null = null;
-const draftListeners = new Set<() => void>();
-
-export function onRoomDraft(groupId: string, open: () => void): () => void {
-  const take = () => {
-    if (draftWanted !== groupId) return;
-    draftWanted = null;
-    open();
-  };
-  draftListeners.add(take);
-  take();
-  return () => { draftListeners.delete(take); };
-}
-
-export function feedThreadAction(action: Action, state: Pick<AppState, "config" | "groups" | "selectedId" | "activeView">): Action | null {
-  if (action.type === "select" || action.type === "openForkPanel") draftWanted = null;
+export function feedThreadAction(action: Action, state: Pick<AppState, "config" | "groups" | "selectedId" | "activeView">): Action {
   if (action.type !== "switchGroupTask" && action.type !== "newGroupTask") return action;
   if (!roomFeedShows(state.config, state.groups.find((group) => group.id === action.groupId))) return action;
   if (action.type === "switchGroupTask") return openFeedThread(action.groupId, action.threadId);
-  draftWanted = action.groupId;
-  for (const take of draftListeners) take();
-  return state.selectedId === action.groupId && state.activeView === "chat" ? null : { type: "select", id: action.groupId };
+  return state.selectedId === action.groupId && state.activeView === "chat"
+    ? { type: "openRoomTopics", groupId: action.groupId, focus: "composer" }
+    : { type: "select", id: action.groupId, roomTopics: "composer" };
 }
 
 export function openRoomThreadThen(dispatch: (action: Action) => void, state: Pick<AppState, "config" | "groups">, groupId: string, threadId: string,

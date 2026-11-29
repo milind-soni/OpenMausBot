@@ -1,14 +1,15 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { Plus, X } from "lucide-react";
-import { useModalDialog } from "@/hooks/use-modal-dialog";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Plus, Settings, X } from "lucide-react";
+import { popoverClosesOnKey } from "@/hooks/use-popover-dismiss";
 import { sameDrawnBots } from "@/lib/drawn-bots";
-import { followBounds } from "@/lib/follow-bounds";
+import { useAdvancedMode } from "@/lib/interface-mode";
+import { simpleRoomHeader } from "@/lib/room-panel";
+import type { RoomTopics } from "@/state/room-topics";
 import { t } from "@/lib/i18n";
 import { roomThreadAttention, roomThreadSpeakerId, roomThreadWorking } from "@/lib/room-threads";
 import { foldClosedRuns, threadRowCloser, unfoldStep } from "@/lib/room-thread-close";
 import type { Bot, Group } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
-import { Layer } from "../Layer";
 import { roomThreadRowActions } from "../SidebarGroupThreadList";
 import { isArchived, useRelativeNow } from "../SidebarThreadRow";
 import { JumpToLatestButton } from "../JumpToLatestButton";
@@ -63,46 +64,56 @@ function TopicList({ group, selected, onPick, onRemove }: TopicListProps) {
   </div>{hidden.dir && <JumpToLatestButton up={hidden.dir === "above"} label={t(hidden.dir === "above" ? "room.feed.unreadAbove" : "room.feed.unreadBelow")} onClick={hidden.jump} style={{ bottom: 12 }} />}</>;
 }
 
-export type TopicDrawerMode = "list" | "new";
-
-export function RoomTopicsDrawer({ group, selected, mode, closing, chat, onPick, onRemove, onNew, onClose }: TopicListProps & {
-  mode: TopicDrawerMode; closing: boolean; chat: RefObject<HTMLElement | null>; onNew: () => void; onClose: () => void;
+export function RoomTopicsDrawer({ group, selected, request, closing, onPick, onRemove, onNew, onClose, onDismiss, onSettings }: TopicListProps & {
+  request: RoomTopics; closing: boolean; onNew: () => void; onClose: () => void; onDismiss: () => void; onSettings: () => void;
 }) {
   const dialog = useRef<HTMLElement>(null);
-  const clip = useRef<HTMLDivElement>(null);
-  useModalDialog(dialog, onClose, !closing);
+  const composing = request.focus === "composer";
+  const showSettings = simpleRoomHeader({ group, advanced: useAdvancedMode(), remoteClient: window.ogb?.remoteClient?.active === true });
   const remove = useCallback((id: string) => {
     onRemove(id);
     requestAnimationFrame(() => dialog.current?.focus({ preventScroll: true }));
   }, [onRemove]);
   useLayoutEffect(() => {
-    const anchor = chat.current, frame = clip.current;
-    if (!anchor || !frame) return;
-    const place = () => {
-      const { left, top, width, height } = anchor.getBoundingClientRect();
-      Object.assign(frame.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
+    if (closing || !dialog.current) return;
+    const field = request.focus === "composer" && dialog.current.querySelector<HTMLTextAreaElement>("textarea:not([disabled])");
+    (field || dialog.current).focus({ preventScroll: true });
+  }, [request, closing]);
+  useEffect(() => {
+    if (closing) return;
+    const outside = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest('[data-look="app"]') && !target.closest("[data-sidebar-room]") && !dialog.current?.contains(target)) onDismiss();
     };
-    place();
-    return followBounds(anchor, place);
-  }, [chat]);
+    const escape = (event: KeyboardEvent) => {
+      if (!popoverClosesOnKey(event) || !(event.target instanceof Element) || !(dialog.current?.contains(event.target) || event.target.closest("[data-sidebar-room]"))) return;
+      event.preventDefault(); onClose();
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [closing, onClose, onDismiss]);
   const bots = useStoreSelector((s) => s.bots, sameDrawnBots);
   const members = useMemo(() => bots.filter((bot) => group.memberIds.includes(bot.id)), [bots, group.memberIds]);
-  return <Layer modal={!closing}><div className="ui-scrim-light fixed inset-0 z-40" inert={closing} aria-hidden={closing || undefined}
-    onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <div ref={clip} className="pointer-events-none absolute overflow-clip">
-      <aside ref={dialog} id="room-topics-drawer" role="dialog" aria-modal="true" aria-labelledby="room-topics-title" tabIndex={-1} data-closing={closing || undefined}
-        className="room-topics-drawer pointer-events-auto absolute inset-y-0 left-0 flex w-full max-w-[440px] flex-col border-r border-hairline bg-panel text-ink shadow-2xl">
-        <header className="flex items-center gap-2 px-4 py-3">
-          <div className="min-w-0 flex-1">
-            <h2 id="room-topics-title" className="text-[17px] font-semibold">{t(mode === "new" ? "task.newShort" : "room.topics")}</h2>
-            <p className="truncate text-[12px] text-ink-secondary">{group.name}</p>
-          </div>
-          {mode === "list" && <button type="button" className="ui-icon-button" aria-label={t("task.newShort")} title={t("task.newShort")} onClick={onNew}><Plus size={16} /></button>}
-          <button type="button" className="ui-icon-button" aria-label={t("common.close")} onClick={onClose}><X size={16} /></button>
-        </header>
-        {mode === "new" ? <div className="min-h-0 overflow-y-auto p-3"><FeedComposer group={group} members={members} onStarted={onClose} /></div>
-          : <TopicList group={group} selected={selected} onPick={onPick} onRemove={remove} />}
-      </aside>
-    </div>
-  </div></Layer>;
+  return <div className="ui-scrim-light pointer-events-none absolute inset-0 z-40 overflow-clip" inert={closing} aria-hidden={closing || undefined}>
+    <aside ref={dialog} id="room-topics-drawer" role="dialog" aria-labelledby="room-topics-title" tabIndex={-1} data-closing={closing || undefined}
+      className="room-topics-drawer pointer-events-auto absolute inset-y-0 left-0 flex w-full max-w-[440px] flex-col border-r border-hairline bg-panel text-ink shadow-2xl">
+      <header className="flex items-center gap-2 px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <h2 id="room-topics-title" className="text-[17px] font-semibold">{t(composing ? "task.newShort" : "room.topics")}</h2>
+          <p className="truncate text-[12px] text-ink-secondary">{group.name}</p>
+        </div>
+        {!composing && showSettings && <button type="button" className="ui-icon-button" aria-label={t("room.panel.openAria", { name: group.name })} title={t("room.panel.open")} onClick={onSettings}><Settings size={16} /></button>}
+        {!composing && <button type="button" className="ui-icon-button" aria-label={t("task.newShort")} title={t("task.newShort")} onClick={onNew}><Plus size={16} /></button>}
+        <button type="button" className="ui-icon-button" aria-label={t("common.close")} onClick={onClose}><X size={16} /></button>
+      </header>
+      {composing ? <div className="min-h-0 overflow-y-auto p-3"><FeedComposer group={group} members={members} /></div>
+        : <TopicList group={group} selected={selected} onPick={onPick} onRemove={remove} />}
+    </aside>
+  </div>;
 }

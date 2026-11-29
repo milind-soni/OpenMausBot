@@ -190,6 +190,9 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const closeDrawer = useCallback(() => { hideDrawer(); menuButtonRef.current?.focus(); }, [hideDrawer]);
   const notificationFeed = useNotificationFeed() && !remoteClient;
   const advanced = useAdvancedMode(), skillBurger = useFeature("skillBurger"), roomFeed = useRoomFeed(group);
+  useEffect(() => {
+    if (!roomFeed && state.roomTopics) dispatch({ type: "closeRoomTopics", groupId: state.roomTopics.groupId });
+  }, [roomFeed, state.roomTopics, dispatch]);
   const mainRoomThread = roomFeed && state.forkPanel?.kind === "group" && state.forkPanel.ownerId === group?.id ? state.forkPanel : null;
   const sideThread = state.forkPanel && !mainRoomThread;
   const roomPanelOpen = useRoomPanelShown({ group, state, simple: !advanced && !remoteClient });
