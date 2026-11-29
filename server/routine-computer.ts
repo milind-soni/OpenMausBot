@@ -12,9 +12,9 @@ export function routineComputer(value: unknown, routine: { target?: Routine["tar
 /** A bot on its team's computer works there on every turn, so its routines may keep only the cloud computer. */
 export const TEAM_COMPUTER_REFUSAL = "This bot works on its team's cloud computer, so its routines can't keep another computer. Clear the computer, or take the bot off the team computer first.";
 
-/** Why a routine of this bot can't keep `computer`, or null when it can. */
-export function keptComputerRefusal(computer: RoutineComputer | undefined, onTeamComputer: boolean): string | null {
-  return computer && computer !== "cloud" && onTeamComputer ? TEAM_COMPUTER_REFUSAL : null;
+/** Throws when a routine keeps a computer other than the cloud one for a bot on its team's computer. */
+export function refuseKeptComputer(routine: { botId: string; computer?: RoutineComputer }, onTeamComputer?: (botId: string) => boolean): void {
+  if (routine.computer && routine.computer !== "cloud" && onTeamComputer?.(routine.botId)) throw new Error(TEAM_COMPUTER_REFUSAL);
 }
 
 /** The computer the person chose for a chat; a place a turn picked on its own (Auto) is not kept, nor any by a bot on its team's computer. */
