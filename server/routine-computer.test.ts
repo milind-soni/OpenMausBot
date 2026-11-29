@@ -160,7 +160,7 @@ describe("the start check of a run that keeps a computer", () => {
     const pins: Record<string, "vm" | "cloud"> = { "on-vm": "vm", "on-cloud": "cloud" };
     const joined = (run: { botId: string; computer?: "local" | "vm" | "cloud"; target: "bot" }, threadId: string) => runCloudComputerOwner(run, {
       bot: (botId) => bots[botId] ?? null,
-      provider: (bot, runOn, pinned, thread) => (thread ? pins[thread] ?? bot.computer : pinned ?? bot.computer) === "cloud" ? "box" : null,
+      provider: (bot, _runOn, pinned, thread) => (thread ? pins[thread] ?? bot.computer : pinned ?? bot.computer) === "cloud" ? "box" : null,
       owner: (bot) => `owner-${bot.id}`,
     }, threadId);
     expect(joined({ botId: "plain", computer: "cloud", target: "bot" }, "on-vm")).toBeNull();
