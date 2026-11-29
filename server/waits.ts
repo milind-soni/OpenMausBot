@@ -40,10 +40,15 @@ export type WaitCondition =
   | { kind: "file_changed"; path: string; before: FileStamp | null }
   | { kind: "process_running" | "process_gone"; process: string }
   | { kind: "bot_idle"; botId: string; botName: string; sawBusy: boolean };
+/** Whose turn set a wait: "owner" where only the Cloud's owner had spoken, "person" any other person's own request. */
+export type WaitSetBy = "owner" | "person";
 export interface WaitNotice { status: "fired" | "expired" | "stopped"; text: string }
 export interface WaitRecord {
   id: string; botId: string; threadId: string; label: string; condition: WaitCondition; followUp?: string;
   assignmentId?: string;
+  /** Security invariant: harness-set only, from the records of the turn that set it (wait-host.ts waitSetBy). Absent, on an
+   * older record or a turn that proved nothing, its follow-up counts as an outside event's run. */
+  setBy?: WaitSetBy;
   createdAt: number; expiresAt: number; nextCheckAt: number; errors: number; cardMessageId?: string;
   /** Decided and saved first; posted once its chat is free. */
   ending?: WaitNotice;
@@ -52,6 +57,8 @@ export interface NewWait {
   botId: string; threadId: string; label: string; condition: NewWaitCondition; followUp?: string; hours?: number; assignmentId?: string;
   /** Asked again right before the wait is stored, after the checks `create` awaits; a refusal text stores nothing, so work stopped meanwhile leaves no wait behind. Never saved. */
   stillAllowed?: () => string | null;
+  /** Read once, as the wait is stored, so what reached the chat during the checks `create` awaits counts. Never saved as given. */
+  setBy?: () => WaitSetBy | undefined;
 }
 export type CreateWaitResult =
   | { state: "created"; wait: WaitRecord; note?: string }
@@ -87,6 +94,7 @@ const recordSchema = z.object({
   condition: conditionSchema,
   followUp: z.string().optional(),
   assignmentId: z.string().optional(),
+  setBy: z.enum(["owner", "person"]).optional().catch(undefined),
   createdAt: z.number(),
   expiresAt: z.number(),
   nextCheckAt: z.number(),
@@ -198,6 +206,7 @@ export class WaitManager {
     const crowded = this.limitRefusal(input);
     if (crowded) return crowded;
     const now = this.now();
+    const setBy = input.setBy?.();
     const wait: WaitRecord = {
       id: randomUUID(),
       botId: input.botId,
@@ -206,6 +215,7 @@ export class WaitManager {
       condition,
       ...(input.followUp ? { followUp: input.followUp } : {}),
       ...(input.assignmentId ? { assignmentId: input.assignmentId } : {}),
+      ...(setBy ? { setBy } : {}),
       createdAt: now,
       expiresAt: now + (input.hours ?? WAIT_HOURS.default) * 3_600_000,
       nextCheckAt: now + interval(condition.kind, 0),
