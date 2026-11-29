@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { t } from "@/lib/i18n";
+import { imeComposing } from "@/lib/send-key";
 import { latestWebPanels, setWebPanels, useWebPanels } from "@/lib/web-panel-preferences";
 import { MAX_WEB_PANELS, MAX_WEB_PANEL_NAME, newWebPanelId, validateWebPanel } from "@/lib/web-panels";
 
@@ -64,7 +65,7 @@ export function PinnedPanelsSettings() {
           </>}>
           <SettingsField label={t("webPanels.settings.renameName")}>
             <input value={name} maxLength={MAX_WEB_PANEL_NAME} aria-invalid={error === "name"} onChange={(event) => { setName(event.target.value); setError(""); }}
-              onKeyDown={(event) => { if (event.key === "Enter") rename(); }} className={cn(SETTINGS_INPUT, error === "name" && "border-danger/60")} />
+              onKeyDown={(event) => { if (event.key === "Enter" && !imeComposing(event.nativeEvent)) rename(); }} className={cn(SETTINGS_INPUT, error === "name" && "border-danger/60")} />
           </SettingsField>
           {error === "name" && <p role="alert" className="text-[12px] leading-4 text-danger">{t("webPanels.settings.nameInvalid", { max: MAX_WEB_PANEL_NAME })}</p>}
         </SettingsDialog>

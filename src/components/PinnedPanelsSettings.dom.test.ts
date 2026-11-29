@@ -59,6 +59,30 @@ describe("renaming a pinned panel", () => {
     expect(byLabel("Rename Delivery")).toBeTruthy();
   });
 
+  it.each([
+    ["a composing Enter", { isComposing: true }],
+    ["an Enter with the IME key code", { keyCode: 229 }],
+  ] as const)("keeps the draft after %s and saves on ordinary Enter", async (_label, init) => {
+    await click(byLabel("Rename Report"));
+    const input = dialog().querySelector<HTMLInputElement>("input")!;
+    input.focus();
+    input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    await inputName("配信");
+    const enter = (options: KeyboardEventInit = {}) => act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...options }));
+    });
+
+    await enter(init);
+    expect(dialog()).toContain(input);
+    expect(input.value).toBe("配信");
+    expect(saved()[0]).toEqual({ id: "panel-1", name: "Report", page });
+
+    input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "配信" }));
+    await enter();
+    expect(dialog()).toBeNull();
+    expect(saved()[0]).toEqual({ id: "panel-1", name: "配信", page });
+  });
+
   it("renames a web URL without losing an edit made while the dialog was open", async () => {
     await click(byLabel("Rename CI"));
     await act(async () => setWebPanels([...saved(), { id: "panel-3", name: "Notes", url: "https://notes.example/" }]));
