@@ -1,0 +1,23 @@
+{
+  "name": "openmausbot",
+  "version": "0.1.0",
+  "description": "Self-host OpenMausBot, run bots on Local VM / cloud / this-computer desktops, and drive the team through the official stdio MCP server.",
+  "author": {
+    "name": "Milind Soni",
+    "email": "46266943+milind-soni@users.noreply.github.com"
+  },
+  "homepage": "https://mausbot.com",
+  "repository": "https://github.com/milind-soni/OpenMausBot",
+  "license": "Apache-2.0",
+  "keywords": [
+    "openmausbot",
+    "mausbot",
+    "self-hosting",
+    "mcp",
+    "agents",
+    "local-vm",
+    "desktop-harness",
+    "agent-skills"
+  ],
+  "mcpServers": "./.mcp.json"
+}

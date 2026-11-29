@@ -1,0 +1,26 @@
+{
+  "name": "openmausbot",
+  "description": "Agent skills for self-hosting OpenMausBot, its VM/desktop harness, and its MCP server",
+  "owner": {
+    "name": "OpenMausBot",
+    "email": "46266943+milind-soni@users.noreply.github.com"
+  },
+  "plugins": [
+    {
+      "name": "openmausbot",
+      "displayName": "OpenMausBot",
+      "source": "./plugins/openmausbot",
+      "description": "Self-host OpenMausBot, run bots on Local VM / cloud / this-computer desktops, and drive the team through the official stdio MCP server.",
+      "category": "productivity",
+      "keywords": [
+        "openmausbot",
+        "mausbot",
+        "self-hosting",
+        "mcp",
+        "agents",
+        "local-vm",
+        "desktop-harness"
+      ]
+    }
+  ]
+}

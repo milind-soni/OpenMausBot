@@ -1,0 +1,39 @@
+{
+  "name": "openmausbot",
+  "version": "0.1.0",
+  "description": "Self-host OpenMausBot, run bots on Local VM / cloud / this-computer desktops, and drive the team through the official stdio MCP server.",
+  "author": {
+    "name": "Milind Soni",
+    "email": "46266943+milind-soni@users.noreply.github.com",
+    "url": "https://github.com/milind-soni"
+  },
+  "homepage": "https://mausbot.com",
+  "repository": "https://github.com/milind-soni/OpenMausBot",
+  "license": "Apache-2.0",
+  "keywords": [
+    "openmausbot",
+    "mausbot",
+    "self-hosting",
+    "mcp",
+    "agents",
+    "local-vm",
+    "desktop-harness",
+    "agent-skills"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "OpenMausBot",
+    "shortDescription": "Self-host and drive OpenMausBot",
+    "longDescription": "Skills and the official OpenMausBot stdio MCP server for agents that need to run or operate OpenMausBot. Covers self-hosting the harness server (npx/Docker/VPS with a pairing link), giving bots a computer (This computer, Local VM, Boat cloud desktop, or BYO VPS), and coordinating bots and channels through `openmausbot mcp` while the desktop app or server is running. Mutating MCP tools need a paired session token; the server does not approve requests, delete data, or control computer lifecycle. OpenMausBot is an independent open-source project; not affiliated with xAI, Meta, OpenAI, or Manus.",
+    "developerName": "Milind Soni",
+    "category": "Productivity",
+    "websiteURL": "https://mausbot.com",
+    "logo": "./assets/icon.svg",
+    "defaultPrompt": [
+      "Self-host OpenMausBot on this machine and print a pairing link.",
+      "Give a bot a Local VM and explain how Screen preview and Take control work.",
+      "Configure the OpenMausBot MCP server and list bots through it."
+    ]
+  }
+}

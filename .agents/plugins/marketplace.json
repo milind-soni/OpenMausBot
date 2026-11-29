@@ -1,0 +1,20 @@
+{
+  "name": "openmausbot",
+  "interface": {
+    "displayName": "OpenMausBot"
+  },
+  "plugins": [
+    {
+      "name": "openmausbot",
+      "source": {
+        "source": "local",
+        "path": "./plugins/openmausbot"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
