@@ -158,7 +158,7 @@ export function BrowserProfilesManager({ bot, onProfileChanged, disabled = false
   // On My Cloud a My Chrome profile keeps waiting for a lent Chrome, so it has no built-in sign-ins to list.
   const usesMyChrome = (profile: BrowserProfile | undefined) => profile?.browser === "chrome" && (profile.attachedChrome || myChrome || myChromeLendable);
   const chromeNote = (profile: BrowserProfile | undefined) => profile?.attachedChrome
-    ? <p className="text-[11px] leading-relaxed text-ink-secondary">{t("settings.profiles.myChromeConfigured")}</p>
+    ? <p className="text-[11px] leading-4 text-ink-secondary">{t("settings.profiles.myChromeConfigured")}</p>
     : <>
       <p className="text-[11px] leading-relaxed text-ink-secondary">{t("settings.profiles.myChromeHint")}</p>
       {myChromeOn && <p className="text-[11px] leading-relaxed text-ink-secondary">{t("settings.profiles.myChromeLent", { name: myChromeOn.name, device: computerDeviceText(myChromeOn.device) })}</p>}
