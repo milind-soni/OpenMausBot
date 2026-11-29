@@ -6432,5 +6432,7 @@
   "server.github.card.connectInApps": "Kết nối GitHub từ thẻ này trong ứng dụng trên máy tính, hoặc trong Ứng dụng.",
   "githubSignIn.title": "Đăng nhập GitHub",
   "githubSignIn.tokenPlaceholder": "github_pat_…",
-  "shortcuts.start-fresh": "Bắt đầu lại cuộc trò chuyện này (giữ nguyên tin nhắn)"
+  "shortcuts.start-fresh": "Bắt đầu lại cuộc trò chuyện này (giữ nguyên tin nhắn)",
+  "botIdentity.ai.keyNeeded": "Cần khóa API hình ảnh để tạo ảnh. Các gói đăng ký AI như Antigravity hoặc Gemini không tạo được ảnh ở đây.",
+  "botIdentity.ai.getGeminiKey": "Lấy khóa API Gemini"
 }
