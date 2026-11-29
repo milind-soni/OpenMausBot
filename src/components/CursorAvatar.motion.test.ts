@@ -4,8 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MausAvatar, type MausAvatarHandle, type MausAvatarProps } from "./Avatar";
+import { CursorAvatar } from "./CursorAvatar";
 import { mascotClock } from "./mascot-clock";
-import { BLINK_MS, MOTION, PoseBlend, REST_POSE, blinkOpenness, bodyPose, criticalSpring, loopSeed } from "./mascot-motion";
+import { ACTIVE_STATES, BLINK_MS, MOTION, PoseBlend, REST_POSE, blinkOpenness, bodyPose, criticalSpring, loopSeed } from "./mascot-motion";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -49,7 +50,9 @@ afterEach(() => {
 });
 
 const render = (avatars: Array<Partial<MausAvatarProps> & { ref?: React.Ref<MausAvatarHandle> }>) =>
-  act(() => root.render(avatars.map((props, key) => createElement(MausAvatar, { key, color: "green", ...props }))));
+  act(() => root.render(avatars.map(({ animated, bodyId, state = "idle", ref, ...props }, key) => bodyId
+    ? createElement(MausAvatar, { key, color: "green", bodyId, state, animated, ref, ...props })
+    : createElement(CursorAvatar, { key, state, size: props.size, ref, resting: !(animated ?? ACTIVE_STATES.has(state)), pointerGaze: 1 }))));
 const run = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
 const svgs = () => [...host.querySelectorAll("svg")];
 const bodyOf = (svg: SVGSVGElement) => svg.querySelector(":scope > g > g:nth-child(2)")!;
@@ -283,7 +286,7 @@ describe("CursorAvatar at rest and under the pointer", () => {
   it("follows from anywhere in its row and lets go when the pointer leaves the row", () => {
     const adds = vi.spyOn(document, "addEventListener");
     const removes = vi.spyOn(document, "removeEventListener");
-    act(() => root.render(createElement("button", { type: "button" }, createElement(MausAvatar, { color: "green", state: "idle", size: 36, animated: false }))));
+    act(() => root.render(createElement("button", { type: "button" }, createElement(CursorAvatar, { state: "idle", size: 36, resting: true, pointerGaze: 1 }))));
     run(200);
     const svg = svgs()[0]!;
     placeAt(svg, 36);
