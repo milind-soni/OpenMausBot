@@ -1293,10 +1293,10 @@ it("tells the Chief a teammate's turn stopped because its engine's settings chan
 const titledHandoffs = () => {
   const routes = join(mkdtempSync(join(tmpdir(), "omb-handed-title-")), "routes.json");
   writeFileSync(routes, JSON.stringify({
-    "Message:\nImplement the CSV export": "CSV export build",
-    "Message:\nAdd the header row": "Header row follow-up",
-    "Message:\nSpec the PDF export": "PDF export spec",
-    "Message:\nRun the release QA": "Named by the model",
+    "User: Implement the CSV export": "CSV export build",
+    "User: Add the header row": "Header row follow-up",
+    "User: Spec the PDF export": "PDF export spec",
+    "User: Run the release QA": "Named by the model",
   }));
   return { FAKE_CLAUDE_TEXT_ROUTES: routes };
 };
