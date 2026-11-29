@@ -207,6 +207,32 @@ describe("fitting one tool schema to Gemini's per-tool limit", () => {
   const GEMINI = toolSchemaProfile("gemini")!;
   const keys = () => ({ type: "array", items: { type: "integer" }, allOf: Array.from({ length: 200 }, () => ({ maxItems: 16 })) });
 
+  it("gives every array without items a string item type in a schema that already fits, and keeps declared items", () => {
+    const schema = { type: "object", $defs: { tags: { type: "array" } }, properties: {
+      attendees: { type: "array", description: "Email addresses" }, include: { type: ["array", "null"] },
+      ids: { type: "array", items: { type: "integer" } }, tags: { $ref: "#/$defs/tags" },
+      group: { type: "object", properties: { domains: { type: "array" } } },
+    } };
+    const original = structuredClone(schema);
+    const fit = fitToolSchema(schema, GEMINI);
+    expect(fit.outcome).toBe("kept");
+    if (fit.outcome !== "kept") return;
+    expect(fit.schema).toEqual({ type: "object", $defs: { tags: { type: "array", items: { type: "string" } } }, properties: {
+      attendees: { type: "array", description: "Email addresses", items: { type: "string" } },
+      include: { type: ["array", "null"], items: { type: "string" } },
+      ids: { type: "array", items: { type: "integer" } }, tags: { $ref: "#/$defs/tags" },
+      group: { type: "object", properties: { domains: { type: "array", items: { type: "string" } } } },
+    } });
+    expect(schema).toEqual(original);
+  });
+
+  it("returns a schema whose arrays all declare items as the same object", () => {
+    const schema = { type: "object", properties: { ids: { type: "array", items: { type: "integer" } }, name: { type: "string" } } };
+    const fit = fitToolSchema(schema, GEMINI);
+    expect(fit.outcome).toBe("kept");
+    if (fit.outcome === "kept") expect(fit.schema).toBe(schema);
+  });
+
   it("keeps an integer array's items when a nested field is collapsed", () => {
     const schema = { type: "object", properties: { group: { type: "object", properties: { keys: keys() } } } };
     expect(schemaBytes(schema)).toBeGreaterThan(GEMINI.maxSchemaBytes);
