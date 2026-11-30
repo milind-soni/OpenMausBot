@@ -243,8 +243,8 @@ export class BrowserRecorder {
     // Subscribed before the starting URL is read: a navigation that lands while that read is in flight must win.
     let navigated = false;
     this.#offs.push(session.on("Runtime.bindingCalled", (params) => this.#bound(params)));
-    this.#offs.push(session.on("Page.frameNavigated", (params) => { navigated = true; this.#navigated(params); }));
-    this.#offs.push(session.on("Page.navigatedWithinDocument", (params) => { navigated = true; this.#withinDocument(params); }));
+    this.#offs.push(session.on("Page.frameNavigated", (params) => { if (this.#navigated(params)) navigated = true; }));
+    this.#offs.push(session.on("Page.navigatedWithinDocument", (params) => { if (this.#withinDocument(params)) navigated = true; }));
     // No navigation event fires for a page that is already open, so the trace starts with the page the person sees.
     const here = await session.send<{ result?: { value?: unknown } }>("Runtime.evaluate", {
       expression: "location.href", returnByValue: true, awaitPromise: false,
@@ -324,20 +324,22 @@ export class BrowserRecorder {
     });
   }
 
-  #navigated(params: Params): void {
+  #navigated(params: Params): boolean {
     const frame = params.frame;
-    if (!frame || typeof frame !== "object") return;
+    if (!frame || typeof frame !== "object") return false;
     const info = frame as Record<string, unknown>;
-    if (info.parentId) return;
+    if (info.parentId) return false;
     if (typeof info.id === "string") this.#mainFrameId = info.id;
-    if (typeof info.url !== "string" || !info.url) return;
+    if (typeof info.url !== "string" || !info.url) return false;
     this.#sawUrl(info.url);
+    return true;
   }
 
-  #withinDocument(params: Params): void {
-    if (this.#mainFrameId && params.frameId !== this.#mainFrameId) return;
-    if (typeof params.url !== "string" || !params.url) return;
+  #withinDocument(params: Params): boolean {
+    if (this.#mainFrameId && params.frameId !== this.#mainFrameId) return false;
+    if (typeof params.url !== "string" || !params.url) return false;
     this.#sawUrl(params.url);
+    return true;
   }
 
   #sawUrl(url: string): void {

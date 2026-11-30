@@ -195,7 +195,7 @@ export function TeachMe({ botId, threadId, open, onClose }: { botId: string; thr
       <div className="flex items-center gap-2">
         <h2 className="min-w-0 flex-1 text-[14px] font-semibold">{t("skillBurger.teach.title")}</h2>
         <button type="button" onClick={close} className="rounded-md px-1.5 py-0.5 text-[12px] text-ink-secondary hover:bg-ink/[0.06]">{t("skillBurger.teach.discard")}</button>
-        <button type="button" className="ui-button ui-button-sm ui-button-primary" onClick={() => void save(phase)}>{t("skillBurger.teach.save")}</button>
+        <button type="button" className="ui-button ui-button-sm ui-button-primary" disabled={closingUi} onClick={() => void save(phase)}>{t("skillBurger.teach.save")}</button>
       </div>
       <label className="mt-2 flex min-w-0 flex-col gap-1">
         <span className="text-[11px] text-ink-tertiary">{t("skillBurger.teach.summary")}</span>

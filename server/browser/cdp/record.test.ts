@@ -53,6 +53,18 @@ describe("BrowserRecorder", () => {
     ]);
   });
 
+  it("keeps the starting URL when an iframe navigates during that read", async () => {
+    const { session } = fakeSession("https://mail.example.com/inbox", (emit) => {
+      emit("Page.frameNavigated", { frame: { id: "F2", parentId: "F1", url: "https://ads.example.com/frame" } });
+    });
+    const recorder = new BrowserRecorder({ session });
+    await recorder.start();
+    const trace = await recorder.stop();
+    expect(trace.events.filter((event) => event.kind === "navigation")).toEqual([
+      expect.objectContaining({ kind: "navigation", url: "https://mail.example.com/inbox" }),
+    ]);
+  });
+
   it("injects one binding and page script, records actions and pages, and takes them away on stop", async () => {
     const { session, sent, emit } = fakeSession();
     const recorder = new BrowserRecorder({ session, now: () => 1_000 });
