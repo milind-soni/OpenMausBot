@@ -9,6 +9,7 @@ import type { AcpDriverHooks } from "./driver-hooks.ts";
 import type { AcpHost, AcpLink } from "./host.ts"; import type { AppliedConfig } from "./applied-config.ts";
 import type { AcpTurnSteering } from "./steer.ts";
 import { isOwnScreenToolName } from "../../mcp-tool-images.ts";
+import type { ToolCallDetails } from "./tool-call-details.ts";
 
 export type AcpAskFinish = (
   behavior: string,
@@ -46,6 +47,8 @@ export interface AcpTurn {
   ownScreenToolIds: Set<string>;
   /** The servers OpenMausBot mounted for this turn that carry its own computer/browser tools. */
   ownScreen: ReadonlySet<string>;
+  /** What this turn's tool call notifications said, for a permission request that names only the call. */
+  toolDetails: ToolCallDetails;
   interruptTimer: ReturnType<typeof setTimeout> | null;
   stopQuietWatch: (() => void) | null;
   flushAssistantText: () => void;

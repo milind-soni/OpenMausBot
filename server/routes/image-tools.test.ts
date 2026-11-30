@@ -49,6 +49,17 @@ describe("generate_image for a turn", () => {
     expect(attached).toEqual([{ bytes: PNG, mime: "image/png" }]);
   });
 
+  it("attaches a square GIF for an animated avatar request", async () => {
+    const gif = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ data: [{ b64_json: gif.toString("base64") }] })));
+    const cfg = { imageGen: { ...CFG.imageGen, primary: { provider: "openai" as const, model: "gpt-image-2.6-flare" } } };
+    const { deps: d, attached } = deps({ cfg, fetchImpl });
+    const result = await generateImageForTurn({ prompt: "A looping owl avatar", aspect: "1:1", format: "gif" }, d);
+    expect(result).toEqual({ status: 201, body: { text: expect.stringContaining("attached to this turn's reply") } });
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toMatchObject({ output_format: "gif" });
+    expect(attached).toEqual([{ bytes: gif, mime: "image/gif" }]);
+  });
+
   it("says so when the backup made the image, and why the base did not", async () => {
     const { deps: d } = deps({ cfg: { ...CFG, imageGen: { ...CFG.imageGen, key: "" } } });
     const result = await generateImageForTurn({ prompt: "owl" }, d);

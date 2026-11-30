@@ -1170,7 +1170,7 @@
   "team.deleteKeepBotsSimple": "Các bot và group chat của phòng ban vẫn được giữ cùng các cuộc trò chuyện, chỉ không thuộc phòng ban nào nữa. Phòng ban và các hướng dẫn chia sẻ của phòng ban sẽ bị xóa. Hành động này không thể hoàn tác.",
   "team.delete": "Xóa phòng ban",
   "teamSettings.menu": "Cài đặt cho tất cả bot…",
-  "teamSettings.title": "Thiết lập cho tất cả bot trong {name}",
+  "teamSettings.title": "Cài đặt cho tất cả bot trong {name}",
   "teamSettings.general": "Chung",
   "teamSettings.close": "Đóng cài đặt phòng ban",
   "teamSettings.intro": "Áp dụng cho {count} bot trong phòng ban này, từng bot một, với cùng quy trình kiểm tra như cài đặt riêng của từng bot. Các bot bị từ chối sẽ được bỏ qua và liệt kê kèm lý do.",
