@@ -1,6 +1,7 @@
 // A Team Cloud member's own MausBot when they leave (team-member-left.ts `stopBot` and `deleteBot`): every turn of it
 // stops, then it is deleted the app's own way.
 import type { RoutineManager } from "../routines.ts";
+import { stopRoomTurns } from "../room-turn-stop.ts";
 import type { BotRecord, Store } from "../store.ts";
 
 export interface MemberOwnBotDeps {
@@ -25,17 +26,12 @@ export function createMemberOwnBot(deps: MemberOwnBotDeps) {
       if (!bot) return;
       const routines = deps.routines();
       const run = routines?.activeRunForBot(botId);
-      const groupTurns = deps.groupTurnsForBot(botId);
-      for (const groupTurn of groupTurns) {
-        deps.cancelGroupTurnOperations(groupTurn.group.id, groupTurn.threadId);
-        deps.revokeInternalCapabilitiesForThread(groupTurn.threadId);
-      }
+      const roomStop = stopRoomTurns(deps.groupTurnsForBot(botId), { ...deps, interruptTurn: (threadId) => deps.interruptTurn(bot, threadId) });
       await Promise.allSettled([
         deps.interruptAllDirectThreads(botId),
         run ? routines!.cancelRun(run.id, cause) : undefined,
-        ...groupTurns.map((groupTurn) => deps.interruptTurn(bot, groupTurn.threadId)),
+        roomStop,
       ]);
-      for (const groupTurn of groupTurns) deps.closeOpenApprovals(groupTurn.threadId);
     },
     /** Deletes a member's own MausBot, which stops being their default bot first; it is theirs again if that fails. */
     async remove(botId: string): Promise<boolean> {

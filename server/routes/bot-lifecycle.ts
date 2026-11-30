@@ -2,6 +2,7 @@ import type { ProviderRegistry } from "../harness/registry.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { BotRecord, GroupRecord, Store } from "../store.ts";
+import { stopRoomTurns } from "../room-turn-stop.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export interface BotLifecycleRouteDeps {
@@ -45,14 +46,10 @@ export function createBotLifecycleRoutes(deps: BotLifecycleRouteDeps): RouteHand
               }
               await routines!.cancelRun(routineRun.id);
             }
-            const groupTurns = groupTurnsForBot(bot.id);
-            for (const groupTurn of groupTurns) {
-              cancelGroupTurnOperations(groupTurn.group.id, groupTurn.threadId);
-              revokeInternalCapabilitiesForThread(groupTurn.threadId);
-            }
-            await Promise.allSettled(groupTurns.map((groupTurn) =>
-              runningTurnInstance(bot, groupTurn.threadId)?.adapter.interruptTurn(groupTurn.threadId)));
-            for (const groupTurn of groupTurns) closeOpenApprovals(groupTurn.threadId);
+            await stopRoomTurns(groupTurnsForBot(bot.id), {
+              cancelGroupTurnOperations, revokeInternalCapabilitiesForThread, closeOpenApprovals,
+              interruptTurn: (threadId) => runningTurnInstance(bot, threadId)?.adapter.interruptTurn(threadId),
+            });
           }),
       );
       return json(res, 200, { ok: true });

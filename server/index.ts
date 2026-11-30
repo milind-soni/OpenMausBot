@@ -49,6 +49,7 @@ import { signInCardResumePrompt, signInCardWaits, signInOutcome } from "../share
 import { createRoomTurnLevels } from "./room-turn-level.ts";
 import { createSignInSettle } from "./host/sign-in-settle.ts"; import { createNoTerminal } from "./host/no-terminal.ts"; import { createPlaceMoves, type ComputerSelection } from "./host/place-move.ts"; import { createPersonLanguages, THIS_COMPUTER } from "./host/person-languages.ts"; import "./server-line-packs.ts"; import { conversationLanguage, serverLine, setConversationLanguage } from "./server-lines.ts";
 import { RoomMemberLock } from "./room-member-lock.ts";
+import { stopRoomTurns } from "./room-turn-stop.ts";
 import { approvalHeldNote, approvalHeldReason, approvalModeForOrigin, autoVerdict, deliverFullAccessApproval, undeliveredApprovalTool } from "./auto-approve.ts"; import { readsOwnFiles } from "./own-file-reads.ts"; import { recordHeldReason, withHeldReason } from "./routine-held-reasons.ts";
 import { bindSafetyFloor, denyAtSafetyFloor, heldAtSafetyFloor, safetyFloorOn } from "./safety-floor-gate.ts";
 import { CommandAllowlistStore, commandAllowlistCandidate } from "./command-allowlist.ts";
@@ -8622,13 +8623,11 @@ async function stopBotForEmergencyApprovalDowngrade(botId: string): Promise<void
 
   const groupTurns = groupTurnsForBot(bot.id);
   if (groupTurns.length) {
-    for (const groupTurn of groupTurns) { revokeInternalCapabilitiesForThread(groupTurn.threadId); cancelGroupTurnOperations(groupTurn.group.id, groupTurn.threadId); }
-    const results = await Promise.allSettled([
-      directStop,
-      ...groupTurns.map((groupTurn) => runningTurnInstance(bot, groupTurn.threadId)?.adapter.interruptTurn(groupTurn.threadId)),
-    ]);
-    for (const groupTurn of groupTurns) closeOpenApprovals(groupTurn.threadId);
-    const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+    const [direct, room] = await Promise.all([Promise.allSettled([directStop]), stopRoomTurns(groupTurns, {
+      cancelGroupTurnOperations, revokeInternalCapabilitiesForThread, closeOpenApprovals,
+      interruptTurn: (threadId) => runningTurnInstance(bot, threadId)?.adapter.interruptTurn(threadId),
+    })]);
+    const failure = [...direct, ...room].find((result): result is PromiseRejectedResult => result.status === "rejected");
     if (failure) throw failure.reason;
     return;
   }

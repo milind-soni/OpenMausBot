@@ -36,6 +36,7 @@ import { profileSnapshot } from "../profile-revision.ts";
 import { recordProfileChange } from "../profile-versions.ts";
 import { memberBotPatchViolation, requestSource, type RequestAuth } from "../request-auth.ts"; import { defaultBotPatchRefusal, ownsDefaultBot } from "../default-bot.ts";
 import type { RoutineManager } from "../routines.ts";
+import { stopRoomTurns } from "../room-turn-stop.ts";
 import type { SessionRegistry } from "../sessions.ts";
 import { parseConnectorTools } from "../connector-tools.ts";
 import { sectionKey, type BotRecord, type GroupRecord, type Store, type TaskRecord } from "../store.ts";
@@ -678,14 +679,10 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         await interruptAllDirectThreads(existingBot.id);
         const routine = routines!.activeBotRunForBot(existingBot.id);
         if (routine) await routines!.cancelRun(routine.id);
-        const groupTurns = groupTurnsForBot(existingBot.id);
-        for (const groupTurn of groupTurns) {
-          cancelGroupTurnOperations(groupTurn.group.id, groupTurn.threadId);
-          revokeInternalCapabilitiesForThread(groupTurn.threadId);
-        }
-        await Promise.allSettled(groupTurns.map((groupTurn) =>
-          runningTurnInstance(existingBot, groupTurn.threadId)?.adapter.interruptTurn(groupTurn.threadId)));
-        for (const groupTurn of groupTurns) closeOpenApprovals(groupTurn.threadId);
+        await stopRoomTurns(groupTurnsForBot(existingBot.id), {
+          cancelGroupTurnOperations, revokeInternalCapabilitiesForThread, closeOpenApprovals,
+          interruptTurn: (threadId) => runningTurnInstance(existingBot, threadId)?.adapter.interruptTurn(threadId),
+        });
       }
       const chiefMovedSections =
         Boolean(existingBot?.chiefOfStaff) &&
