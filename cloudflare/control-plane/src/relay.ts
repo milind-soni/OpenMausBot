@@ -4,7 +4,7 @@
 import { z } from "zod";
 
 import { errorResponse, HTTPError, json, readBoundedJSON } from "./http";
-import { installationKindSchema, recordInstallationKind, recordReportedAppVersion, requireInstallation } from "./installations";
+import { installationKindSchema, recordInstallationKind, reportedAppVersionStatement, requireInstallationAndRead } from "./installations";
 
 const HOUR_MS = 60 * 60 * 1_000;
 export const RELAY_TOKEN_TTL_S = 12 * 60 * 60;
@@ -300,16 +300,20 @@ export async function relayStanding(env: Env, installationId: string, now = Date
 }
 
 export async function issueRelayToken(request: Request, env: Env): Promise<Response> {
-  const installation = await requireInstallation(request, env);
-  const parsed = requestSchema.safeParse(await readBoundedJSON(request).catch(() => null));
-  if (!parsed.success) throw new HTTPError(400, "invalid_request");
+  // The hourly request carries the running release. It joins the check-in batch, so a failed write does not leave
+  // last_seen_at fresh on the release this computer just replaced.
+  let reported: z.infer<typeof requestSchema> | undefined;
+  const { installation } = await requireInstallationAndRead(request, env, null, async (row) => {
+    const parsed = requestSchema.safeParse(await readBoundedJSON(request).catch(() => null));
+    if (!parsed.success) throw new HTTPError(400, "invalid_request");
+    reported = parsed.data;
+    if (parsed.data.appVersion === row.app_version) return [];
+    return [reportedAppVersionStatement(env, row.installation_id, parsed.data.appVersion)];
+  });
+  if (!reported) throw new HTTPError(500, "internal_error");
+  if (reported.appVersion !== installation.app_version) installation.app_version = reported.appVersion;
   const now = Date.now();
-  // The one request every relay-capable desktop makes each hour: it keeps the stored release current, so a desktop
-  // that updated itself is never judged by the version it registered with.
-  if (parsed.data.appVersion !== installation.app_version) {
-    await recordReportedAppVersion(env, installation.installation_id, parsed.data.appVersion).catch(() => undefined);
-  }
-  if (parsed.data.kind) await recordInstallationKind(env, installation.installation_id, parsed.data.kind);
+  if (reported.kind) await recordInstallationKind(env, installation.installation_id, reported.kind);
   const [limited] = await env.DB.batch([limitStatement(env, installation.installation_id, now)]);
   if (limited?.meta.changes === 0) {
     const response = errorResponse(429, "rate_limited");
@@ -334,15 +338,15 @@ export async function issueRelayToken(request: Request, env: Env): Promise<Respo
   // Counted for every relay-capable desktop, in the rollout or not: the tunnel path retires on these numbers.
   const counted = await recordUse(env, {
     installationId: installation.installation_id,
-    appVersion: parsed.data.appVersion,
-    e2e: parsed.data.devices.e2e,
-    legacy: parsed.data.devices.legacy,
+    appVersion: reported.appVersion,
+    e2e: reported.devices.e2e,
+    legacy: reported.devices.legacy,
     continent: region,
     token: included,
     now,
   });
   if (!counted) return relaySchemaMissing();
-  await recordLegacyClear(env, { installationId: installation.installation_id, legacy: parsed.data.devices.legacy, now });
+  await recordLegacyClear(env, { installationId: installation.installation_id, legacy: reported.devices.legacy, now });
   if (!included) return unavailable();
   const iat = Math.floor(now / 1000);
   const token = await mintRelayToken({ kid: settings.kid, hid: hostId, iid: installation.installation_id, iat, exp: iat + RELAY_TOKEN_TTL_S }, settings.signingKey);

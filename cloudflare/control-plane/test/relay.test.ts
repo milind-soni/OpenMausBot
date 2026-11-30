@@ -353,3 +353,63 @@ describe("a Worker deployed before migration 0015", () => {
     expect((await call(oldEnv, "/v1/installations/self", { token: credential, method: "GET" })).status).toBe(200);
   });
 });
+
+const VERSION_WRITE = Symbol("version-write");
+
+/** The reported-release UPDATE fails. A batch that contains it fails before any statement runs. */
+function versionWriteFails(db: D1Database): D1Database {
+  const wrap = (statement: D1PreparedStatement, sql: string): D1PreparedStatement => new Proxy(statement, {
+    get(target, property) {
+      if (property === VERSION_WRITE) return { fail: /UPDATE\s+installations\s+SET\s+app_version\s*=/i.test(sql), statement: target };
+      if (property === "bind") return (...values: unknown[]) => wrap(target.bind(...values), sql);
+      if (property === "run" && /UPDATE\s+installations\s+SET\s+app_version\s*=/i.test(sql)) return () => Promise.reject(new Error("version write failed"));
+      const value: unknown = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return new Proxy(db, {
+    get(target, property) {
+      if (property === "prepare") return (sql: string) => wrap(target.prepare(sql), sql);
+      if (property === "batch") {
+        return (statements: D1PreparedStatement[]) => {
+          const marked = statements.map((each) => (each as unknown as Record<symbol, { fail: boolean; statement: D1PreparedStatement }>)[VERSION_WRITE]);
+          if (marked.some((each) => each?.fail)) return Promise.reject(new Error("version write failed"));
+          return target.batch(marked.map((each) => each.statement));
+        };
+      }
+      const value: unknown = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+describe("a relay token whose reported release cannot be stored", () => {
+  it("does not count the computer as recently seen, so the version cutoff keeps its tunnel", async () => {
+    const { credential, id } = await installation("version-write-fails@example.test");
+    const seenAt = Date.now() - 3 * 24 * 60 * 60 * 1000;
+    await env.DB.prepare("UPDATE installations SET app_version = ?, last_seen_at = ? WHERE id = ?").bind("0.1.140", seenAt, id).run();
+    const label = crypto.randomUUID().replaceAll("-", "").slice(0, 32);
+    const hostname = `c-${label}.${env.COMPANION_HOST_SUFFIX}`;
+    await env.DB.prepare(
+      `INSERT INTO installation_endpoints
+        (installation_id, provider_account, hostname, tunnel_name, tunnel_id, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'ready', ?, ?)`,
+    ).bind(id, env.CLOUDFLARE_ACCOUNT_ID, hostname, `omb-c-${label}`, crypto.randomUUID(), seenAt, seenAt).run();
+
+    const live = relayEnv({ TUNNEL_MIN_APP_VERSION: "0.1.145" });
+    const response = await call(
+      { ...live, DB: versionWriteFails(env.DB) } as unknown as Env,
+      "/v1/installations/self/relay-token",
+      { token: credential, body: { appVersion: "0.1.151", devices: { e2e: 0, legacy: 1 } } },
+    );
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "internal_error" });
+    expect(await env.DB.prepare("SELECT app_version, last_seen_at FROM installations WHERE id = ?").bind(id).first())
+      .toEqual({ app_version: "0.1.140", last_seen_at: seenAt });
+
+    forgetTunnelRelease();
+    await releaseTunnels(live, readConfig(live), "version-write-fails");
+    expect(await env.DB.prepare("SELECT status FROM installation_endpoints WHERE installation_id = ?").bind(id).first())
+      .toEqual({ status: "ready" });
+  });
+});

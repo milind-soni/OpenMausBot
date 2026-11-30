@@ -356,15 +356,18 @@ export async function requireInstallation(
 }
 
 /** Authenticates the installation and records that it was seen. An optional
- * read of its own data rides in the same D1 batch, saving a round trip. */
+ * read of its own data, and any extra writes, ride in the same D1 batch, so
+ * a failure rolls the check-in back with them. */
 export async function requireInstallationAndRead<T>(
   request: Request,
   env: Env,
   read: ((installationId: string) => D1PreparedStatement) | null,
+  extraWrites?: (installation: InstallationCredentialRow) => readonly D1PreparedStatement[] | Promise<readonly D1PreparedStatement[]>,
 ): Promise<{ installation: InstallationCredentialRow; row: T | null }> {
   const installation = await authenticateInstallation(request, env);
   if (!installation) throw new HTTPError(401, "unauthorized");
 
+  const extra = extraWrites ? await extraWrites(installation) : [];
   const now = Date.now();
   const statements = [
     env.DB.prepare(
@@ -377,6 +380,7 @@ export async function requireInstallationAndRead<T>(
           SET last_seen_at = ?
         WHERE id = ? AND revoked_at IS NULL`,
     ).bind(now, installation.installation_id),
+    ...extra,
   ];
   // After the writes: a batch is one transaction, so a failed read rolls the
   // check-in back with it.
@@ -391,14 +395,22 @@ export async function requireInstallationAndRead<T>(
 /** Keeps `app_version` current: registration is not the only time an app
  * says which release it runs, and endpoint allocation can depend on it. The
  * caller has already compared it with the stored value. */
+export function reportedAppVersionStatement(
+  env: Env,
+  installationId: string,
+  appVersion: string,
+): D1PreparedStatement {
+  return env.DB.prepare(
+    "UPDATE installations SET app_version = ? WHERE id = ? AND revoked_at IS NULL",
+  ).bind(appVersion, installationId);
+}
+
 export async function recordReportedAppVersion(
   env: Env,
   installationId: string,
   appVersion: string,
 ): Promise<void> {
-  await env.DB.prepare(
-    "UPDATE installations SET app_version = ? WHERE id = ? AND revoked_at IS NULL",
-  ).bind(appVersion, installationId).run();
+  await reportedAppVersionStatement(env, installationId, appVersion).run();
 }
 
 /** Stores the kind a client reported. Best effort: without migration 0016 nothing is stored. */
