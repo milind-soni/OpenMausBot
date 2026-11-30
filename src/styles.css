@@ -1,4 +1,11 @@
-@import "tailwindcss";
+@import "tailwindcss" source("../src");
+@source "../index.html";
+@source "../rail.html";
+/* The dev previews under scripts/testing render with this stylesheet too. */
+@source "../scripts/testing/*-preview.tsx";
+@source not "./locales";
+@source not "./**/*.test.ts";
+@source not "./**/*.test.tsx";
 @import "@fontsource-variable/inter";
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
@@ -2306,6 +2313,25 @@ body {
   background: transparent;
 }
 
+/* Firefox does not inherit scrollbar-color from :root; every overflow pane
+   (dialogs, menus, settings, chat) gets the same thumb as WebKit above.
+   The gate is the engine, not a selector: -moz-appearance is a Gecko property
+   that Chromium does not recognize, so this holds in every Firefox version and
+   never in Chromium. Testing a webkit selector instead is fragile, because a
+   Firefox release can answer it differently. In Chromium, setting
+   scrollbar-color on an element turns off its ::-webkit-scrollbar rules there,
+   which drops the glass track margins (.glass-scroller). */
+@supports (-moz-appearance: none) {
+  :is(.overflow-y-auto, .overflow-auto, .overflow-x-auto, .overflow-y-scroll, .overflow-x-scroll, .overflow-scroll) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-scrollbar) transparent;
+  }
+}
+[class*="scrollbar-width:none"],
+[class*="scrollbar]:hidden"] {
+  scrollbar-width: none;
+}
+
 @keyframes panel-in {
   from { transform: translateX(28px); opacity: 0; }
   to { transform: translateX(0); opacity: 1; }
@@ -3988,3 +4014,11 @@ button:disabled.bg-danger {
 :root[data-reduced-motion="true"] .thread-tab,
 :root[data-reduced-motion="true"] .thread-tab::before,
 :root[data-reduced-motion="true"] .thread-tab-indicator { animation: none !important; transition: none !important; }
+
+/* The composer's end buttons in the order a bot set for the person (Advanced mode; src/lib/composer-layout.ts). With no
+   order set the variables are unset, every button is 0, and the buttons keep their order in the markup. */
+[data-composer-actions] > [data-composer-end="stop"] { order: var(--composer-order-stop, 0); }
+[data-composer-actions] > [data-composer-context] { order: var(--composer-order-context, 0); }
+[data-composer-actions] > [data-composer-end="mic"] { order: var(--composer-order-mic, 0); }
+[data-composer-actions] > [data-call-root] { order: var(--composer-order-call, 0); }
+[data-composer-actions] > :is([data-composer-send], [data-composer-follow-up]) { order: var(--composer-order-send, 0); }

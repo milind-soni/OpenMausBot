@@ -1,5 +1,6 @@
 // Real server, fake engine: a Chief of Staff changes the setup of a bot shared with different people when that bot is in
-// a department the Chief is in charge of, and still may not for one outside its departments.
+// a department the Chief is in charge of, and still may not for one outside its departments. A bot seen by fewer people
+// than the Chief is listed without its name and changed only on the person's card.
 import { spawn, type ChildProcess } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -23,14 +24,15 @@ const bot = async (name: string) => (await api("GET", "/api/bots")).body.bots.fi
 beforeAll(async () => {
   fixture = await launchVerificationServer();
   const port = Number(new URL(fixture.info.url).port);
-  for (const [name, section] of [["Dept Chief", "Work"], ["Editor", "Editing"], ["Payroll", "Private"]]) {
+  for (const [name, section] of [["Dept Chief", "Work"], ["Editor", "Editing"], ["Desk", "Editing"], ["Payroll", "Private"]]) {
     const created = await api("POST", "/api/bots", { name, section });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
   }
-  const chief = await api("PATCH", `/api/bots/${(await bot("Dept Chief")).id}`, { chiefOfStaff: true, managedSections: ["Editing"], acknowledgePeerScope: true });
+  const chief = await api("PATCH", `/api/bots/${(await bot("Dept Chief")).id}`, { chiefOfStaff: true, managedSections: ["Editing"], acknowledgePeerScope: true,
+    visibility: { people: ["ada@example.test", "bo@example.test"] } });
   expect(chief.status, JSON.stringify(chief.body)).toBe(200);
-  for (const name of ["Editor", "Payroll"]) {
-    const shared = await api("PATCH", `/api/bots/${(await bot(name)).id}`, { visibility: "admins" });
+  for (const [name, visibility] of [["Editor", { people: ["ada@example.test"] }], ["Payroll", "admins"]] as const) {
+    const shared = await api("PATCH", `/api/bots/${(await bot(name)).id}`, { visibility });
     expect(shared.status, JSON.stringify(shared.body)).toBe(200);
   }
   await waitForExit(fixture.child, { signal: "SIGTERM" });
@@ -54,12 +56,13 @@ afterAll(async () => {
   await fixture?.close();
 });
 
-it("lets the Chief list and change a shared bot in its department, and not one outside it", async () => {
+it("lets the Chief list and change a shared bot in its department, on the card when fewer people see it, and not one outside it", async () => {
   const chief = await bot("Dept Chief");
   const editor = await bot("Editor");
+  const desk = await bot("Desk");
   const payroll = await bot("Payroll");
-  expect(chief).toMatchObject({ chiefOfStaff: true, managedSections: ["Editing"] });
-  expect([editor.visibility, payroll.visibility]).toEqual(["admins", "admins"]);
+  expect(chief).toMatchObject({ chiefOfStaff: true, managedSections: ["Editing"], visibility: { people: ["ada@example.test", "bo@example.test"] } });
+  expect([editor.visibility, desk.visibility ?? "everyone", payroll.visibility]).toEqual([{ people: ["ada@example.test"] }, "everyone", "admins"]);
   const minted = await fetch(fixture.info.url + "/api/testing/internal-capability", {
     method: "POST", headers: { "content-type": "application/json", "x-openmausbot-test-capability": key },
     body: JSON.stringify({ botId: chief.id, threadId: chief.threadId, kind: "agents" }),
@@ -69,12 +72,22 @@ it("lets the Chief list and change a shared bot in its department, and not one o
 
   const catalog = await api("GET", "/api/internal/team-setup-catalog", undefined, token);
   expect(catalog.status, JSON.stringify(catalog.body)).toBe(200);
-  expect((catalog.body.bots as any[]).map((entry) => entry.name).sort()).toEqual(["Dept Chief", "Editor"]);
+  expect(catalog.body.bots).toHaveLength(3);
+  expect(catalog.body.bots).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: chief.id, name: "Dept Chief" }),
+    { id: editor.id, section: "Editing", chiefOfStaff: false, restricted: true },
+    expect.objectContaining({ id: desk.id, name: "Desk", section: "Editing" }),
+  ]));
 
   const change = (target: any) => api("POST", "/api/internal/profile-requests", { fromBotId: chief.id, fromThreadId: chief.threadId,
     forBotId: target.id, changes: { title: "Proofreader" }, reason: "The person asked." }, token);
-  const allowed = await change(editor);
-  expect(allowed.body.state, JSON.stringify(allowed.body)).toBe("applied");
+  expect((await change(desk)).body.state).toBe("applied");
+  expect((await bot("Desk")).title).toBe("Proofreader");
+  const carded = await change(editor);
+  expect(carded.body.state, JSON.stringify(carded.body)).toBe("pending");
+  expect((await bot("Editor")).title).toBe("");
+  const approved = await api("POST", `/api/threads/${chief.threadId}/respond`, { requestId: carded.body.requestId, behavior: "allow" });
+  expect(approved.status, JSON.stringify(approved.body)).toBe(200);
   expect((await bot("Editor")).title).toBe("Proofreader");
   const refused = await change(payroll);
   expect(refused.status, JSON.stringify(refused.body)).toBeGreaterThanOrEqual(400);

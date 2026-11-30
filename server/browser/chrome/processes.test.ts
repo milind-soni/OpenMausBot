@@ -116,7 +116,8 @@ describe("the process sweep", () => {
     const [entry] = registry.list();
     expect(entry).toMatchObject({ userDataDir, ownerPid: process.pid });
     const killed: number[] = [];
-    const report = await sweep({ root, registry, list: async () => [chrome(entry!.pid, userDataDir)], kill: async (pid) => { killed.push(pid); } });
+    // On Linux the launch records the process's real start time, so the listing carries the same one.
+    const report = await sweep({ root, registry, list: async () => [{ ...chrome(entry!.pid, userDataDir), startTime: entry!.startTime ?? "t" }], kill: async (pid) => { killed.push(pid); } });
     expect(killed).toEqual([]);
     expect(report.temporaryRemoved).toEqual([]);
     expect(await failed).toBeInstanceOf(Error);

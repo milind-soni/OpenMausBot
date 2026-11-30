@@ -342,6 +342,23 @@ describe("PATCH /api/bots/:id toolsOff", () => {
   });
 });
 
+describe("PATCH /api/bots/:id localVm", () => {
+  it("stores keepDesktopRunning, clears it with null, and refuses a malformed value", async () => {
+    const { store, bot, patch } = fixture();
+    expect((await patch(bot.id, { localVm: { keepDesktopRunning: true } })).status).toBe(200);
+    expect(store.bot(bot.id)?.localVm).toEqual({ keepDesktopRunning: true });
+    const other = store.createBot({ name: "Echo" });
+    expect(store.bot(other.id)?.localVm).toBeUndefined();
+    expect((await patch(bot.id, { localVm: { keepDesktopRunning: false } })).status).toBe(200);
+    expect(store.bot(bot.id)?.localVm).toEqual({ keepDesktopRunning: false });
+    expect((await patch(bot.id, { localVm: null })).status).toBe(200);
+    expect(store.bot(bot.id)?.localVm).toBeUndefined();
+    const refused = await patch(bot.id, { localVm: { keepDesktopRunning: "yes" } });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe("localVm must be { keepDesktopRunning?: boolean }");
+  });
+});
+
 describe("PATCH /api/bots/:id liveVoice", () => {
   it.each(["nuri", "juni", "flitz", "brise", "sillage", "nira", "harema", "shida", "noeul"])("saves %s as the bot's Live call voice", async (liveVoice) => {
     const { store, bot, patch } = fixture();
@@ -629,6 +646,19 @@ describe("PATCH /api/bots/:id unread", () => {
     expect(store.taskByThread(bot.id, openThreadId)?.unread).toBe(true);
     expect(store.taskByThread(bot.id, openThreadId)?.heldUnread).toBeDefined();
     expect(store.bot(bot.id)?.unread).toBe(true);
+  });
+});
+
+describe("PATCH /api/bots/:id memoryLearnAboutMe", () => {
+  it("saves the switch for learning into About me only as true or false, and leaves what was saved on a bad value", async () => {
+    const { store, bot, patch } = fixture();
+    expect(store.bot(bot.id)?.memoryLearnAboutMe).toBeUndefined();
+    expect((await patch(bot.id, { memoryLearnAboutMe: false })).status).toBe(200);
+    expect(store.bot(bot.id)?.memoryLearnAboutMe).toBe(false);
+    expect((await patch(bot.id, { memoryLearnAboutMe: "off" })).status).toBe(400);
+    expect(store.bot(bot.id)?.memoryLearnAboutMe).toBe(false);
+    expect((await patch(bot.id, { memoryLearnAboutMe: true })).status).toBe(200);
+    expect(store.bot(bot.id)?.memoryLearnAboutMe).toBe(true);
   });
 });
 
