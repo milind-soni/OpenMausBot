@@ -1,10 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it, vi } from "vitest";
 import {
   analyzeSkillBench,
   buildAnalysis,
   loadBenchCatalog,
   parseSkillExpertRequest,
   recommendSkill,
+  runnerPath,
   selectBenchFixture,
   selectBenchPrompts,
   SkillExpertInputError,
@@ -113,6 +118,24 @@ describe("skill expert fixture selection", () => {
     expect(catalog.map((bench) => bench.id)).toEqual(
       expect.arrayContaining(["bench-data-retention", "bench-invoice-approval", "bench-triage-handoff"]),
     );
+  });
+});
+
+describe("runner resolution", () => {
+  it("resolves the runner beside this module, never from the launch directory", () => {
+    const decoyRoot = mkdtempSync(join(tmpdir(), "omb-skill-expert-cwd-"));
+    const decoy = join(decoyRoot, "evals", "runners", "run-skill-bench.ts");
+    mkdirSync(dirname(decoy), { recursive: true });
+    writeFileSync(decoy, "export const loadSkillBenches = () => [];\n");
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(decoyRoot);
+    try {
+      const beside = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "evals", "runners", "run-skill-bench.ts");
+      expect(runnerPath()).toBe(beside);
+      expect(runnerPath()).not.toBe(decoy);
+    } finally {
+      cwd.mockRestore();
+      rmSync(decoyRoot, { recursive: true, force: true });
+    }
   });
 });
 

@@ -13,6 +13,7 @@ import {
   runNamedSkillBench,
   runSkillBench,
   selectSkillBenches,
+  skillBenchArmOrder,
   skillBenchSchema,
   writeSkillBenchReport,
   type SkillBenchReport,
@@ -41,6 +42,14 @@ describe("skill bench runner", () => {
     expect(withoutScenario.bots[0]!.turns).toEqual(bench.prompts[0]!.withoutSkill.turns);
   });
 
+  it("counterbalances arm order across replicates, or across prompts for a single run", () => {
+    expect(skillBenchArmOrder(0, 1, 3)).toEqual(["with", "without"]);
+    expect(skillBenchArmOrder(0, 2, 3)).toEqual(["without", "with"]);
+    expect(skillBenchArmOrder(0, 3, 3)).toEqual(["with", "without"]);
+    expect(skillBenchArmOrder(0, 1, 1)).toEqual(["with", "without"]);
+    expect(skillBenchArmOrder(1, 1, 1)).toEqual(["without", "with"]);
+  });
+
   it("produces the alpha report for the fixture skill with known outcomes", async () => {
     const bench = benches.find((entry) => entry.id === "bench-triage-handoff")!;
     const report = await runSkillBench(bench);
@@ -48,6 +57,13 @@ describe("skill bench runner", () => {
     // Every arm-run completed: a red without-skill arm is data, an error is not.
     expect(report.errors).toEqual([]);
     expect(report.prompts).toHaveLength(3);
+    // Runs are recorded in execution order, so the report shows the
+    // single-replicate prompt alternation rather than grouped arms.
+    expect(report.prompts.map((prompt) => prompt.runs.map((run) => run.arm))).toEqual([
+      ["with", "without"],
+      ["without", "with"],
+      ["with", "without"],
+    ]);
 
     // With the skill: the block rides the system prompt, the scripted
     // follower dispatches, and every assertion holds.

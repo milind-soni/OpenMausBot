@@ -210,11 +210,23 @@ export function buildArmScenario(
   });
 }
 
+/** Counterbalances elapsed time, which carries fixed boot cost per run: with
+ * several replicates the starting arm alternates by replicate; with one run
+ * per arm it alternates by prompt instead. */
+export function skillBenchArmOrder(
+  promptIndex: number,
+  replicate: number,
+  replicates: number,
+): readonly [SkillBenchArm, SkillBenchArm] {
+  const withFirst = replicates > 1 ? replicate % 2 === 1 : promptIndex % 2 === 0;
+  return withFirst ? ["with", "without"] : ["without", "with"];
+}
+
 export async function runSkillBench(bench: SkillBenchFixture, replicates = bench.replicates): Promise<SkillBenchReport> {
   const runs: SkillBenchArmRun[] = [];
-  for (const prompt of bench.prompts) {
-    for (const arm of ["with", "without"] as const) {
-      for (let replicate = 1; replicate <= replicates; replicate += 1) {
+  for (const [promptIndex, prompt] of bench.prompts.entries()) {
+    for (let replicate = 1; replicate <= replicates; replicate += 1) {
+      for (const arm of skillBenchArmOrder(promptIndex, replicate, replicates)) {
         const result = await runScenario(buildArmScenario(bench, prompt, arm, replicate));
         runs.push({ promptId: prompt.id, arm, replicate, result });
       }

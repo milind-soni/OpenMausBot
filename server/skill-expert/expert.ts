@@ -102,10 +102,11 @@ interface RunnerModule {
 /** The runner is a source-checkout tool: a packaged server ships no evals.
  * Resolving it from disk keeps the eval world (and its dev-only tooling) out
  * of the bundled server; a package answers 503 until evals ship with it. */
-function runnerPath(): string | null {
+export function runnerPath(): string | null {
   const here = dirname(fileURLToPath(import.meta.url));
+  // Never candidate from process.cwd(): the launch directory is
+  // attacker-controlled and the import runs with the server's permissions.
   const candidates = [
-    join(process.cwd(), "evals", "runners", "run-skill-bench.ts"),
     join(here, "..", "..", "evals", "runners", "run-skill-bench.ts"),
     join(here, "..", "evals", "runners", "run-skill-bench.ts"),
   ];
