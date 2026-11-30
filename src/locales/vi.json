@@ -5412,8 +5412,6 @@
   "native.dialog.removeServer.button": "Xóa",
   "native.dialog.removeServer.title": "Xóa {name} khỏi ứng dụng này?",
   "native.dialog.removeServer.detail": "Máy chủ vẫn chạy và các bot của bạn vẫn ở đó. Bạn sẽ cần mã ghép nối mới để thêm lại.",
-  "native.lendTray.whyShared": "giờ có người khác đăng nhập vào đó, nên nó không còn dùng máy tính này như của riêng bạn.",
-  "native.lendTray.whyNotOwner": "ứng dụng này không còn đăng nhập vào đó với tư cách chủ sở hữu. Hãy mở nó từ ứng dụng này và đăng nhập với tư cách chủ sở hữu.",
   "settings.section.phoneDevices": "Điện thoại và thiết bị",
   "devices.pair": "Ghép nối thiết bị",
   "devices.paired": "Đã ghép nối",

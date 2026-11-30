@@ -5412,8 +5412,6 @@
   "native.dialog.removeServer.button": "Kaldır",
   "native.dialog.removeServer.title": "{name} bu uygulamadan kaldırılsın mı?",
   "native.dialog.removeServer.detail": "Sunucu çalışmaya devam eder ve botlarınız orada kalır. Yeniden eklemek için yeni bir eşleştirme kodu gerekir.",
-  "native.lendTray.whyShared": "artık başka kişiler de oturum açıyor, bu yüzden bu bilgisayarı yalnızca sizinki olarak kullanmıyor.",
-  "native.lendTray.whyNotOwner": "bu uygulama artık orada sahibi olarak oturum açmış değil. Bu uygulamadan açın ve sahibi olarak oturum açın.",
   "settings.section.phoneDevices": "Telefon ve cihazlar",
   "devices.pair": "Cihaz eşleştir",
   "devices.paired": "Eşleştirilmiş",

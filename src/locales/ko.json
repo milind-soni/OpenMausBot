@@ -7207,8 +7207,6 @@
   "native.dialog.removeServer.button": "제거",
   "native.dialog.removeServer.title": "이 앱에서 {name}을(를) 제거할까요?",
   "native.dialog.removeServer.detail": "서버는 계속 실행되고 봇도 그대로 남습니다. 다시 추가하려면 새 페어링 코드가 필요합니다.",
-  "native.lendTray.whyShared": "이제 다른 사람도 로그인하므로 이 컴퓨터를 나만의 컴퓨터로 더 이상 사용하지 않습니다.",
-  "native.lendTray.whyNotOwner": "이 앱이 더 이상 소유자로 로그인되어 있지 않습니다. 이 앱에서 열고 소유자로 로그인하세요.",
   "settings.section.phoneDevices": "휴대폰 및 기기",
   "devices.pair": "기기 페어링",
   "devices.paired": "페어링됨",

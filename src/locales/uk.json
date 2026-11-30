@@ -3547,8 +3547,6 @@
   "native.dialog.removeServer.button": "Вилучити",
   "native.dialog.removeServer.title": "Вилучити {name} із цього застосунку?",
   "native.dialog.removeServer.detail": "Сервер працюватиме далі, а ваші боти залишаться на ньому. Щоб додати його знову, знадобиться новий код прив'язки.",
-  "native.lendTray.whyShared": "тепер до нього входять інші люди, тому він більше не використовує цей комп'ютер як лише ваш.",
-  "native.lendTray.whyNotOwner": "цей застосунок більше не ввійшов у нього як власник. Відкрийте його з цього застосунку й увійдіть як власник.",
   "settings.section.phoneDevices": "Телефон і пристрої",
   "devices.pair": "Прив'язати пристрій",
   "devices.paired": "Прив'язані",

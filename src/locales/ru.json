@@ -6685,8 +6685,6 @@
   "native.dialog.removeServer.button": "Удалить",
   "native.dialog.removeServer.title": "Удалить {name} из этого приложения?",
   "native.dialog.removeServer.detail": "Сервер продолжит работать, и ваши боты останутся на нём. Чтобы добавить его снова, понадобится новый код сопряжения.",
-  "native.lendTray.whyShared": "теперь в него входят другие люди, поэтому он больше не использует этот компьютер как только ваш.",
-  "native.lendTray.whyNotOwner": "это приложение больше не вошло в него как владелец. Откройте его из этого приложения и войдите как владелец.",
   "settings.section.phoneDevices": "Телефон и устройства",
   "devices.pair": "Сопрячь устройство",
   "devices.paired": "Сопряжённые",

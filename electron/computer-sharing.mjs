@@ -352,10 +352,10 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
     }
     throw new Error("Computer sharing is turned off on this computer. Restart the desktop after enabling it.");
   };
-  const endCloud = (env, reason, why) => {
+  const endCloud = (env, reason) => {
     disconnect(env, records[env.id]);
     if (records[env.id]?.enabled) store({ ...records, [env.id]: { ...records[env.id], enabled: false, stopped: { reason, at: now() } } });
-    status.set(env.id, { connected: false, problem: reason, ...(why ? { why } : {}) });
+    status.set(env.id, { connected: false, problem: reason });
     changed();
   };
   const requireGrant = async (env, grant) => {
@@ -616,7 +616,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
             await call("result", { jobId: job.id, result });
           }
         } catch (error) {
-          if (error?.problem === "not-own" && grant.own) { endCloud(env, "not-own", error.why); break; }
+          if (error?.problem === "not-own" && grant.own) { endCloud(env, "not-own"); break; }
           if (error instanceof Paused) {
             if (running.get(env.id) === live) disconnect(env, grant, true);
             status.set(env.id, { connected: false, problem: "paused" });

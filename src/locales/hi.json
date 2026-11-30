@@ -3114,8 +3114,6 @@
   "native.dialog.removeServer.button": "हटाएँ",
   "native.dialog.removeServer.title": "{name} को इस ऐप से हटाएँ?",
   "native.dialog.removeServer.detail": "सर्वर चलता रहेगा और आपके बॉट वहीं रहेंगे। इसे फिर से जोड़ने के लिए नया पेयरिंग कोड चाहिए होगा।",
-  "native.lendTray.whyShared": "अब दूसरे लोग भी इसमें साइन इन करते हैं, इसलिए यह इस कंप्यूटर को सिर्फ़ आपका मानकर इस्तेमाल नहीं करता।",
-  "native.lendTray.whyNotOwner": "यह ऐप अब इसमें मालिक के रूप में साइन इन नहीं है। इसे इस ऐप से खोलें और मालिक के रूप में साइन इन करें।",
   "settings.section.phoneDevices": "फ़ोन और डिवाइस",
   "devices.pair": "डिवाइस जोड़ें",
   "devices.paired": "जुड़े हुए",

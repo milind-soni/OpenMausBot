@@ -5920,8 +5920,6 @@
   "native.dialog.removeServer.button": "Quitar",
   "native.dialog.removeServer.title": "¿Quitar {name} de esta app?",
   "native.dialog.removeServer.detail": "El servidor sigue funcionando y tus bots se quedan allí. Necesitarás un código de vinculación nuevo para volver a añadirlo.",
-  "native.lendTray.whyShared": "ahora otras personas inician sesión en él, así que ya no usa este ordenador como solo tuyo.",
-  "native.lendTray.whyNotOwner": "esta app ya no tiene la sesión iniciada en él como propietario. Ábrelo desde esta app e inicia sesión como propietario.",
   "settings.section.phoneDevices": "Teléfono y dispositivos",
   "devices.pair": "Emparejar un dispositivo",
   "devices.paired": "Emparejados",
