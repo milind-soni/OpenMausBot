@@ -366,6 +366,58 @@ describe("skills library rollback", () => {
     expect(Object.keys(skills.readManifest(botA))).toEqual([name]);
   });
 
+  it("drops a stale storageRevision when the interrupted copy was revision-backed", () => {
+    const name = unique("revision");
+    const created = skills.stageSkillWrite(botA, { action: "create", files: [{ path: "SKILL.md", content: SKILL(name, "Original.") }] });
+    if ("error" in created) throw new Error(created.error);
+    expect(skills.applyStagedSkillWrite(botA, created.id)).toMatchObject({ name });
+    const proposed = SKILL(name, "Reviewed replacement.");
+    const staged = skills.stageSkillWrite(botA, { action: "update", targetName: name, files: [{ path: "SKILL.md", content: proposed }] });
+    if ("error" in staged) throw new Error(staged.error);
+    expect(skills.applyStagedSkillWrite(botA, staged.id)).toMatchObject({ name });
+
+    const [copy] = skills.listMigratableSkills(botA);
+    expect(skills.readManifest(botA)[name]!.storageRevision).toBeTruthy();
+    expect(copy!.directory).toContain(join("skills", ".revisions"));
+    migration.archiveSkillDirectory(
+      copy!.directory!,
+      library.libraryArchiveDirectory(library.skillsLibraryRoot(), botA, name),
+      copy!.sha256,
+    );
+    expect(skills.readSkillFile(botA, name)).toBeNull();
+
+    expect(migration.restoreBotSkillsFromLibrary({ id: botA }).outcomes).toEqual([
+      expect.objectContaining({ name, outcome: "restored" }),
+    ]);
+    expect(skills.readSkillFile(botA, name)).toBe(proposed);
+    expect(skills.readManifest(botA)[name]!.storageRevision).toBeUndefined();
+    expect(skills.listSkills(botA).map((skill) => [skill.name, skill.enabled])).toEqual([[name, true]]);
+  });
+
+  it("restores a copy whose assignment only reached the pending file before the patch threw", () => {
+    const name = unique("pending-rollback");
+    const content = SKILL(name, "Migrated before the save failed.");
+    try {
+      skills.installSkill(botA, "private:test", [{ path: "SKILL.md", content }]);
+      skills.setSkillEnabled(botA, name, true);
+      const bots = [{ id: botA, assignedSkills: undefined as string[] | undefined }];
+      expect(() => migration.runSkillsLibraryBootSweep({
+        bots,
+        patch: () => { throw new Error("fixture bot save failed"); },
+      })).toThrow("fixture bot save failed");
+      expect(skills.listSkills(botA)).toEqual([]);
+      expect(migration.readPendingAssignments()[botA]).toEqual([name]);
+
+      expect(migration.restoreBotSkillsFromLibrary({ id: botA }).outcomes).toEqual([
+        expect.objectContaining({ botId: botA, name, outcome: "restored" }),
+      ]);
+      expect(skills.readSkillFile(botA, name)).toBe(content);
+      expect(skills.listSkills(botA).map((skill) => [skill.name, skill.enabled])).toEqual([[name, true]]);
+    } finally {
+      migration.writePendingAssignments({});
+    }
+  });
+
   it("restores the library's current reviewed text when it changed after the migration", () => {
     const name = unique("updated");
     const first = SKILL(name, "First revision.");
@@ -405,6 +457,11 @@ describe("skills library rollback", () => {
     skills.installSkill(botA, "private:test", [{ path: "SKILL.md", content: SKILL(name) }]);
     skills.setSkillEnabled(botA, name, true);
     migration.migrateBotSkillsToLibrary(botA);
+    const bots = [{ id: botA, assignedSkills: undefined as string[] | undefined }];
+    migration.runSkillsLibraryBootSweep({
+      bots,
+      patch: (botId, assignedSkills) => { bots[0] = { id: botId, assignedSkills }; },
+    });
 
     expect(migration.restoreBotSkillsFromLibrary({ id: botA, assignedSkills: [] }).outcomes).toEqual([
       expect.objectContaining({ name, outcome: "skipped", detail: expect.stringContaining("not assigned") }),
@@ -471,5 +528,28 @@ describe("skills library rollback", () => {
       expect(readdirSync(join(workspaceDir(bot), "skills"))).toEqual([shared]);
       expect(skills.readSkillFile(bot, shared)).toBe(SKILL(shared));
     }
+  });
+
+  it("separates restored and skipped outcomes so a sweep log counts only restorations", () => {
+    const name = unique("sweep-mixed");
+    const bots = [botA, botB].map((id) => ({ id, assignedSkills: undefined as string[] | undefined }));
+    for (const bot of bots) {
+      skills.installSkill(bot.id, "private:test", [{ path: "SKILL.md", content: SKILL(name) }]);
+      skills.setSkillEnabled(bot.id, name, true);
+      migration.migrateBotSkillsToLibrary(bot.id);
+    }
+    migration.runSkillsLibraryBootSweep({
+      bots,
+      patch: (botId, assignedSkills) => {
+        const index = bots.findIndex((bot) => bot.id === botId);
+        bots[index] = { id: botId, assignedSkills };
+      },
+    });
+
+    const report = migration.runSkillsLibraryRollbackSweep({
+      bots: [{ id: botA, assignedSkills: [name] }, { id: botB, assignedSkills: [] }],
+    });
+    expect(report.outcomes.filter((outcome) => outcome.outcome === "restored").map((outcome) => outcome.botId)).toEqual([botA]);
+    expect(report.outcomes.filter((outcome) => outcome.outcome === "skipped").map((outcome) => outcome.botId)).toEqual([botB]);
   });
 });

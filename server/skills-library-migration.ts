@@ -293,8 +293,11 @@ export function restoreBotSkillsFromLibrary(
   const index = readSkillLibraryIndex(root);
   const optedOut = librarySkillOptOuts(bot.id);
   const skillsRoot = join(workspaceDir(bot.id), "skills");
+  const pending = new Set(readPendingAssignments(root)[bot.id] ?? []);
   const wanted = (name: string) =>
-    bot.assignedSkills?.includes(name) === true || (index[name]?.everyBot === true && !optedOut.has(name));
+    bot.assignedSkills?.includes(name) === true ||
+    pending.has(name) ||
+    (index[name]?.everyBot === true && !optedOut.has(name));
   const skip = (name: string, detail: string) => outcomes.push({ botId: bot.id, name, outcome: "skipped", detail });
   const restore = (name: string, source: string, entry: SkillManifestEntry) => {
     const target = adoptSkillDirectory(source, skillsRoot, name);

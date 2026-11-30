@@ -2831,8 +2831,9 @@ if (skillsLibraryEnabled(cfg)) {
 } else {
   try {
     const restored = runSkillsLibraryRollbackSweep({ bots: store.bots });
+    const restoredCount = restored.outcomes.filter((outcome) => outcome.outcome === "restored").length;
     if (restored.outcomes.length) {
-      console.log(`[skills-library] rollback: ${restored.outcomes.length} skill copy(ies) restored`);
+      console.log(`[skills-library] rollback: ${restoredCount} skill copy(ies) restored, ${restored.outcomes.length - restoredCount} skipped`);
     }
   } catch (error) {
     console.error(`[skills-library] rollback failed: ${error instanceof Error ? error.message : String(error)}`);

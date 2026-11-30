@@ -1386,9 +1386,14 @@ export function restoreManifestEntry(botId: string, name: string, entry: SkillMa
   const manifest = readManifest(botId);
   const existing = manifest[name];
   if (existing) {
-    return existing.sha256 === parsed.data.sha256
-      ? { restored: true }
-      : { error: `skill "${name}" already exists with different content` };
+    if (existing.sha256 !== parsed.data.sha256) return { error: `skill "${name}" already exists with different content` };
+    if (!existing.storageRevision) return { restored: true };
+    // The restored directory replaces the revision the interrupted migration archived.
+    const { storageRevision: _storageRevision, ...withoutRevision } = existing;
+    manifest[name] = withoutRevision;
+    writeManifest(botId, manifest);
+    syncSkillLinks(botId);
+    return { restored: true };
   }
   manifest[name] = parsed.data;
   writeManifest(botId, manifest);
