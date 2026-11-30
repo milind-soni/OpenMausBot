@@ -684,7 +684,7 @@ export function ModelPicker({
               <div role="group" aria-label={t("model.scope.label")} className="flex gap-1">
                 {(["thread", "bot"] as const).map((value) => (
                   <button key={value} type="button" aria-pressed={scope === value} onClick={() => setScope(value)}
-                    className={cn("h-6 rounded-full px-2.5 text-[12px] leading-4",
+                    className={cn("flex min-h-6 items-center rounded-full px-2.5 py-0.5 text-center text-[12px] leading-4",
                       scope === value ? "bg-ink/[0.08] font-medium text-ink" : "text-ink-secondary hover:bg-ink/[0.06] hover:text-ink")}>
                     {value === "bot" ? t("model.scope.bot") : t("model.scope.thread")}
                   </button>
