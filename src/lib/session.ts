@@ -17,7 +17,7 @@ export interface TeamSession { id: string; name: string; role: string }
 export type SessionState =
   | { kind: "loopback"; trust?: "service" }
   | { kind: "session"; id: string; label: string; email?: string; scopes: string[]; expiresAt: number; cloudGuest?: true; openedThreads?: string[]; reactor?: string; team?: TeamSession; teamSignIn?: string }
-  | { kind: "unauthenticated"; error: string }
+  | { kind: "unauthenticated"; error: string; errorKey?: string }
   | { kind: "unreachable"; error: string };
 
 type SessionProfile = { name?: string; email?: string; avatarUrl?: string };
@@ -54,7 +54,8 @@ export async function readSessionState(fetchImpl: typeof serverFetch = serverFet
   const record = Object(body) as Record<string, unknown>;
   if (res.status === 401 || res.status === 403) {
     const fallback = typeof record.error === "string" ? record.error : `${res.status}`;
-    return { kind: "unauthenticated", error: serverErrorText(body, fallback) };
+    const errorKey = typeof record.errorKey === "string" && record.errorKey.startsWith("serverError.") ? record.errorKey : undefined;
+    return { kind: "unauthenticated", error: serverErrorText(body, fallback), ...(errorKey ? { errorKey } : {}) };
   }
   if (!res.ok) return { kind: "unreachable", error: `${res.status} ${res.statusText}` };
   if (record.kind === "session" && typeof record.id === "string") {
@@ -227,8 +228,15 @@ export function verifyEmailSignIn(input: { email: string; code: string; label: s
   return postAuth("/api/auth/email/verify", { email: input.email, code: input.code, label: input.label }, fetchImpl);
 }
 
-export function reasonWorthShowing(reason: string | undefined): string | null {
+const QUIET_PAIR_AUTH_ERRORS = new Set([
+  "serverError.auth.proxyPair",
+  "serverError.auth.loopbackPair",
+  "serverError.auth.crossOrigin",
+]);
+
+export function reasonWorthShowing(reason: string | undefined, errorKey?: string): string | null {
   if (!reason) return null;
-  if (/through a proxy|loopback host required|cross-origin request|^40[13]$/i.test(reason)) return null;
+  if (errorKey && QUIET_PAIR_AUTH_ERRORS.has(errorKey)) return null;
+  if (/through a proxy|loopback host required|cross-origin request|tramite un proxy|host loopback|ricevuta cross-origin|^40[13]$/i.test(reason)) return null;
   return reason;
 }

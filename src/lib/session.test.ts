@@ -197,7 +197,13 @@ describe("a session read that the server refuses with a language key", () => {
     expect(await readSessionState(server)).toEqual({
       kind: "unauthenticated",
       error: itPack["serverError.auth.browserNotSignedIn"],
+      errorKey: "serverError.auth.browserNotSignedIn",
     });
+  });
+
+  it("keeps proxy pairing advice off the reason line by key", () => {
+    expect(reasonWorthShowing("vietato: proxy", "serverError.auth.proxyPair")).toBeNull();
+    expect(reasonWorthShowing("vietato: proxy")).toBe("vietato: proxy");
   });
 });
 

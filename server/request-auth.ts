@@ -1,6 +1,5 @@
 // Loopback requests (Host and Origin both loopback) or paired sessions (bearer, cookie, stream ticket); a session swaps the loopback rule for same-origin (CSRF) and a scope check.
 // Browsers never get loopback trust: a page a bot opens is a browser on this machine too.
-import { TEAM_LEFT_REFUSAL } from "../shared/cloud-hints.ts";
 import type { IncomingMessage } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
@@ -712,18 +711,18 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
   }
 
   if (session && via) {
-    if (via === "cookie" && !isSameOrigin(req)) return deny(403, "forbidden: cross-origin request");
+    if (via === "cookie" && !isSameOrigin(req)) return deny(403, userError("serverError.auth.crossOrigin"));
     // A browser sign-in's session is its cookie, never a bearer token.
-    if (via === "bearer" && session.cookieOnly) return deny(401, "unauthorized: this session belongs to a browser; sign in with a pairing code");
+    if (via === "bearer" && session.cookieOnly) return deny(401, userError("serverError.auth.browserSessionBearer"));
     if (via === "cookie" && session.cookieOnly && (!["GET", "HEAD", "OPTIONS"].includes(method) || mutatingPublicRoute(method, path)) &&
       !provesSameOrigin(req)) {
-      return deny(403, "forbidden: this browser's session makes changes only from its own page");
+      return deny(403, userError("serverError.auth.browserSessionOwnPage"));
     }
     const narrowed = options.restricted?.(session, method, path, options.url) ?? null;
     if (narrowed) return deny(403, narrowed);
     const needed = requiredScope(method, path, options.features ?? {});
     if (!session.scopes.includes(needed)) {
-      return deny(403, options.scopeRefusal?.(method, path) ?? `forbidden: this session lacks the ${needed} scope`);
+      return deny(403, options.scopeRefusal?.(method, path) ?? userError("serverError.auth.lacksScope", { scope: needed }));
     }
     // Redeeming a stream ticket does not renew: an unattended open stream must not keep a session alive.
     if (via !== "ticket") options.sessions.renew(session.id);
@@ -733,7 +732,7 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
   // A removed member's invalid credential must not fall back to loopback owner.
   if (via) {
     const presented = via === "bearer" ? bearer : via === "cookie" ? cookie : null;
-    if (presented && options.sessions.leftTeam(presented)) return deny(401, TEAM_LEFT_REFUSAL);
+    if (presented && options.sessions.leftTeam(presented)) return deny(401, userError("serverError.auth.teamLeft"));
     return deny(401, userError("serverError.auth.sessionExpired"));
   }
 
@@ -747,14 +746,14 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
         req.headers["x-openmausbot-companion"] !== "1" ||
         !/^[\w-]{1,128}$/.test(headerValue(req.headers["x-openmausbot-companion-device"]) ?? "") ||
         (companionDenial({ path, method, authenticated: true }) && !isCompanionNotice(method, path))
-      ) return deny(403, "forbidden: invalid companion request");
+      ) return deny(403, userError("serverError.auth.invalidCompanion"));
       return { auth: { kind: "loopback", scopes: LOOPBACK_SCOPES, companionDevice: headerValue(req.headers["x-openmausbot-companion-device"]) }, status: 401, error: "" };
     }
     const desktopOwner = options.loopbackMutationToken !== undefined &&
       secureTokenMatch(headerValue(req.headers[DESKTOP_OWNER_HEADER]), options.loopbackMutationToken) && fromOwnPage(req);
     if (fromBrowser(req) && !desktopOwner && !options.trustLocalBrowser) return deny(401, userError("serverError.auth.browserNotSignedIn"));
     if (options.loopbackMutationToken !== undefined && mutatingPublicRoute(method, path) && !desktopOwner) {
-      return deny(403, "forbidden: this change must come from the desktop app or a paired device");
+      return deny(403, userError("serverError.auth.desktopOrPaired"));
     }
     if (options.loopbackMutationToken === undefined && options.loopbackTrust === "service") {
       if (
@@ -770,7 +769,7 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
       }
       // On a shared server "local" includes every bot's shell: default deny outside SERVICE_ALLOW.
       if (!serviceAllowed(method, path)) {
-        return deny(403, "forbidden: on this shared server a local request without a session may only use the service routes; sign in to change settings, people or access");
+        return deny(403, userError("serverError.auth.sharedServerServiceOnly"));
       }
       return { auth: { kind: "loopback", scopes: SERVICE_SCOPES, trust: "service" }, status: 401, error: "" };
     }
@@ -778,10 +777,10 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
   }
 
   if (proxied) {
-    return deny(403, "forbidden: this request came through a proxy (pair this device to use the server remotely)");
+    return deny(403, userError("serverError.auth.proxyPair"));
   }
   if (!isLoopbackHost(headerValue(req.headers.host))) {
-    return deny(403, "forbidden: loopback host required (pair this device to use the server remotely)");
+    return deny(403, userError("serverError.auth.loopbackPair"));
   }
-  return deny(403, "forbidden: cross-origin request");
+  return deny(403, userError("serverError.auth.crossOrigin"));
 }
