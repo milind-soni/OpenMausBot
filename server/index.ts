@@ -168,7 +168,6 @@ import {
   skillAuthoringEnabled,
   skillReviewEnabled,
   skillReviewSteps,
-  skillRouterEnabled,
   autoRecallEnabled,
   captureQuietMs,
   roomMemoryCaptureEnabled,
@@ -382,7 +381,6 @@ import {
   readSkillFile, removeSkill,
   rejectStagedSkillWrite,
   setSkillEnabled,
-  skillIndexSources,
   skillPackageStamps,
   stageSkillWrite,
   undoSkillWrite,
@@ -391,11 +389,7 @@ import { fetchSkillFromSource, skillImportToken } from "./skill-fetch.ts";
 import { ensureTaskWorkspaceWithSkills, harnessSkillLinks } from "./skill-task-links.ts"; import { changedWords, createLendingLifts, handedInSince } from "./host/lending-lifts.ts"; import { deviceWord } from "./lent-computers.ts"; import { sendingSession } from "./sending-sessions.ts";
 import { importedSkillRequest, parseSkillManageReferences, previousSkillVersion, skillCardCopy, skillRequestReferences } from "./skill-request-card.ts";
 import { skillReferencesSha256 } from "./skill-storage.ts";
-import { createSkillsLibraryHost } from "./host/skills-library.ts";
-import { createSkillIndexStore, invalidateOnAssignedSkills } from "./skill-router/index-store.ts";
-import { createConfiguredSkillEmbeddingProvider } from "./skill-router/openai-provider.ts";
-import { createSkillPromptRouter, skillRoutingText } from "./skill-router/prompt.ts";
-import { createSkillRouter } from "./skill-router/router.ts";
+import { createSkillsLibraryHost } from "./host/skills-library.ts"; import { createSkillRoutingHost } from "./host/skill-router.ts";
 import { skillExport } from "./skill-export.ts";
 import { pickBotName } from "./names.ts";
 import { botSkillTemplateSchema, newBotApproval, newBotDefaultsSchema } from "./new-bot-defaults.ts";
@@ -2781,23 +2775,7 @@ const routineHolds = CLOUD_HOME ? createRoutineHoldsHost({ dataDir: DATA_DIR, st
 const skillsHost = createSkillsLibraryHost({ store, cfg, appendSkillRequestCard, engineConfig: (instanceId) => providerConfigs()[instanceId], instanceOf: (instanceId) => { const instance = registry.get(instanceId); return instance ? { instanceId, driverKind: instance.driverKind } : undefined; },
   projectVmWorkspace: (bot, threadId) => !CLOUD_HOME && !cloudGuestOpened(threadId) && (chosenPin(store.taskByThread(bot.id, threadId)) ?? bot.computer) === "vm" && (localVmMode(cfg) !== "pool" || localVmSeatPool.affinitySeat(threadId) !== null)
     ? localVmTargetForStatus(bot.id, threadId).workspaceDir : undefined });
-const skillEmbeddings = createConfiguredSkillEmbeddingProvider(cfg);
-const skillIndex = createSkillIndexStore({
-  provider: skillEmbeddings,
-  loadBotSkills: (botId) => {
-    const live = store.bot(botId);
-    return live ? skillIndexSources(botId, skillsLibraryEnabled(cfg) ? live.assignedSkills ?? [] : undefined) : [];
-  },
-});
-invalidateOnAssignedSkills(store, (botId) => skillIndex.invalidate(botId));
-const skillPromptRouter = createSkillPromptRouter({ router: createSkillRouter({ provider: skillEmbeddings, store: skillIndex }), store: skillIndex });
-
-/** Names the router picked for this turn, or undefined to keep the full skills index. */
-async function routedSkillNames(botId: string, threadId: string, message: string): Promise<readonly string[] | undefined> {
-  if (!skillRouterEnabled(cfg)) return undefined;
-  const selection = await skillPromptRouter.select({ botId, threadId, message });
-  return selection.routed ? selection.names : undefined;
-}
+const skillRouting = createSkillRoutingHost({ store, cfg: () => cfg, libraryOn: () => skillsLibraryEnabled(cfg) });
 const { listBotSkills, readBotSkillFile } = skillsHost; const cloudConnections = createCloudConnectionsHost({ cloudHome: CLOUD_HOME, ownHome: ownHome.owner, config: () => cfg, environmentId: ENVIRONMENT_ID, mcpOAuth, heldKeys, mcpKeys: (name) => mcpKeys.given(name), dataDir: DATA_DIR, email: { accounts: () => emailService.store.list(), adopt: (accounts) => emailService.adopt(accounts) }, stayedNotices: { bots: () => store.bots, language: (threadId) => threadLanguage(threadId), say: (threadId, text, kind) => { store.appendMessage(threadId, kind === "line" ? { role: "bot", kind: "text", text } : { role: "bot", kind: "activity", tool: { name: `notice: ${text}`, ok: true } }); }, notify: (text, bot, threadId) => notify(buildNoticeNotification(bot, threadId, text)), lent: (runsOn) => { const at = sharedComputers.runsOn(CLOUD_HOME_LENDER, runsOn); return Boolean(at.online ?? at.known?.lent); } }, engines: async () => selectableInstances(await registry.describe()).filter((instance) => readyToRun(instance, selectionContext)).map((instance) => instance.instanceId) }); const lentMcp = createLentMcp({ cfg: () => cfg, keys: mcpKeys, computers: sharedComputers, policy: (servers) => managedPolicy.filterMcp(servers), bot: (id) => store.bot(id), principal: (turn) => (CLOUD_TEAM || !botLending() ? null : sharedComputerPrincipal(turn)), notice: (turn) => (CLOUD_HOME ? cloudLendingRefusalNotice(turn) : null), refusal: (turn) => (CLOUD_HOME ? cloudLendingRefusalForBot(turn) : null), mint: (turn) => mintInternalCapability({ ...turn, kind: "lent", depth: 0, skillAuthoring: false, createdBots: 0, openedThreads: 0 }), active: (turn) => activeInternalGenerationByThread.get(turn.threadId) === turn.generation, origin: `http://127.0.0.1:${PORT}`, personal: CLOUD_PERSONAL, place: CLOUD_HOME ? "My Cloud" : "this server" }); // Security: a team Cloud lends nothing, so nobody's own computer serves its bots.
 const emailHost = createEmailHost({ service: emailService, dataDir: DATA_DIR, bot: (id) => store.bot(id), inRoom: (threadId) => Boolean(store.groupByThread(threadId)), appendMessage: (threadId, message) => { store.appendMessage(threadId, message as Parameters<typeof store.appendMessage>[1]); }, appAllowed: () => managedPolicy.appAllowed("email"), onChange: (listener) => store.onChange(listener as never), markOutside: (threadId) => outsideLineage.mark(threadId) });
 const phones = createPhones({
@@ -8240,7 +8218,7 @@ async function beginTurn(
       applyAgentsBridge(threadId, integrations, cfg, bot, turnEngine(instance, providerConfigs(), registry.lastSnapshot(instance.instanceId), cwd));
       const confined = proactive.fence.confines(threadId), apiFenced = botApiThread(threadId); if (confined || apiFenced) for (const key of Object.keys(integrations) as Array<keyof typeof integrations>) if (!(apiFenced ? BOT_API_TOOLS : READ_AND_DRAFT_TOOLS).has(key)) delete integrations[key];
       const selectionRulesStable = Boolean(integrations.agents) && bot.computer !== "off" && !inheritedTeamComputer(bot), memoryOpts = { managedWrites: Boolean(integrations.agents), fileTools: worksInWorkspace && !apiFenced, enabled: bot.memoryEnabled !== false, writesRefused: notesRefused };
-      const turnSkillNames = privateWorkspace ? await routedSkillNames(bot.id, threadId, text) : undefined;
+      const turnSkillNames = privateWorkspace ? await skillRouting.names(bot.id, threadId, text) : undefined;
       setup.lap("sync"); const prompt = buildSystemPrompt(persona, liveBot?.soul ?? bot.soul ?? "", [
         { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(teamHost.profileFor(threadId, cfg.profile)) }, { id: "people", label: "People", text: teamMessages.prompt(bot.id, threadId, Boolean(integrations.agents)) }, { id: "long-waits", label: "Waiting on the person", text: teammatePrompts.personBehind(bot.id, threadId) ? teamMessages.longWaits(threadId) : "" },
         { id: "setup", label: "Setup", text: setupSystemPrompt(setupMode, {
@@ -10019,11 +9997,7 @@ async function runClaimedGroupMemberTurn(
   // The start-up probe of this engine is part of setup, and the bridge decision needs the engine's version.
   const engineRead = registry.engineRead(instance.instanceId); if (engineRead) await engineRead;
   applyAgentsBridge(threadId, integrations, cfg, bot, turnEngine(instance, providerConfigs(), registry.lastSnapshot(instance.instanceId), cwd));
-  const roomSkillNames = workspace ? await routedSkillNames(bot.id, threadId, skillRoutingText({
-    assignment: orchestration?.turnInstructions,
-    latest: roomTurnBrief(threadId, bot, hop, latestUser),
-    turn: text,
-  })) : undefined;
+  const roomSkillNames = workspace ? await skillRouting.roomNames(bot.id, threadId, text, orchestration?.turnInstructions, roomTurnBrief(threadId, bot, hop, latestUser)) : undefined;
   const roomSystem = buildSystemPrompt(system, store.bot(bot.id)?.soul ?? bot.soul ?? "", [
     { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(teamHost.profileFor(threadId, cfg.profile)) }, { id: "people", label: "People", text: teamMessages.prompt(bot.id, threadId, Boolean(integrations.agents)) },
     { id: "files", label: "File locations", text: workspace ? workspaceLocationsPrompt(bot.id, cwd, readyBot.cwd, { attachFile: Boolean(integrations.agents) && !CLOUD_HOME && !HOSTED_WORKSPACE }) + teamFilesHost.promptLine(bot.id) : "" },

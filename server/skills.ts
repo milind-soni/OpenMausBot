@@ -28,7 +28,6 @@ import {
 } from "./skill-folder.ts";
 import { LEARN_SOURCE_PREFIX } from "./skill-learn.ts";
 import { libraryDescriptionsAt, librarySkillFilePath, librarySkillsForBot, librarySkillsToOffer, skillLibraryEvents, type LibrarySkillListing } from "./skill-library.ts";
-import type { SkillIndexSource } from "./skill-router/types.ts";
 import { readManagedLinks, writeManagedLinks } from "./skill-link-registry.ts";
 import {
   directoryEntryState, entryExistsWithoutFollowing, formatKb, isSkillReferencePath, learnedSkillDirectoryMatches, publishReviewedRevision,
@@ -320,8 +319,7 @@ function removeOwnedNativeLink(
 
 function writeManifest(botId: string, manifest: SkillManifest): void {
   mkdirSync(skillStateDir(botId), { recursive: true, mode: 0o700 });
-  writeFileAtomic(manifestPath(botId), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
-  skillLibraryEvents.emit("invalidate", { kind: "manifest", botIds: [botId] });
+  writeFileAtomic(manifestPath(botId), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 }); skillLibraryEvents.emit("invalidate", { kind: "manifest", botIds: [botId] }); // the router's index hears every manifest write
 }
 
 const NATIVE_SKILL_DIRS = [".claude/skills", ".agents/skills", ".grok/skills"];
@@ -1254,23 +1252,9 @@ export function undoSkillWrite(
   return { undone: true };
 }
 
-/** The enabled skills a router indexes: the same name and description the full index shows. */
-export function skillIndexSources(botId: string, assignedLibrary?: readonly string[], startedAt?: number): SkillIndexSource[] {
-  const manifest = readManifest(botId);
-  const describe = libraryDescriptionsAt(startedAt);
-  return resolveBotSkills(botId, assignedLibrary)
-    .filter((skill) => skill.enabled)
-    .map((skill) => ({
-      name: skill.name,
-      description: manifest[skill.name] ? skill.description : describe(skill.name, skill.description),
-    }));
-}
-
-/** `selected`: the names a router chose for this turn; only those lines, in the enabled list's order. */
 export function skillsSystemPrompt(botId: string, assignedLibrary?: readonly string[], startedAt?: number, selected?: readonly string[]): string {
   syncSkillLinks(botId);
-  const chosen = selected && new Set(selected);
-  const enabled = resolveBotSkills(botId, assignedLibrary).filter((skill) => skill.enabled && (!chosen || chosen.has(skill.name)));
+  const chosen = selected && new Set(selected), enabled = resolveBotSkills(botId, assignedLibrary).filter((skill) => skill.enabled && (!chosen || chosen.has(skill.name)));
   if (!enabled.length) {
     loggedIndexOmissions.delete(botId);
     return "";
