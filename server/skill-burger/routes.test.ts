@@ -12,6 +12,7 @@ import { dispatchRoutes } from "../routes/table.ts";
 import { createSkillBurgerRoutes, type SkillBurgerRouteDeps } from "./routes.ts";
 import { createExecutors } from "./executors.ts";
 import { startRun } from "./runner.ts";
+import type { SkillBurgerRecordings } from "./recording.ts";
 
 const servers: Server[] = [];
 afterEach(async () => {
@@ -158,4 +159,27 @@ it("lets a Team member who can chat with the bot add a burger for everyone, and 
   person = "ada@acme.test";
   expect((await api("/api/skill-burgers")).body.skills[0].canChange).toBe(true);
   expect((await api(`/api/skill-burgers/${name}`, { method: "DELETE" })).status).toBe(200);
+});
+
+it.each(["session", "visibility", "chat"])("does not start recording when %s access changes during browser setup", async (changed) => {
+  let live = true, visible = true;
+  let access: "chat" | "view" = "chat";
+  let starts = 0;
+  const recordings: SkillBurgerRecordings = {
+    start: async () => { starts += 1; return { startedAt: 1 }; },
+    stop: async () => ({ error: "not recording", status: 409 }),
+    cancel: async () => true, cancelSession: async () => 0,
+  };
+  const { api, bot } = await serve({
+    recordings, live: () => live, sees: () => visible, levelOf: () => access, sessionOf: () => "session-1",
+    recording: { open: async () => {
+      if (changed === "session") live = false;
+      if (changed === "visibility") visible = false;
+      if (changed === "chat") access = "view";
+      return { url: "ws://127.0.0.1:9222/devtools/browser/one" };
+    } },
+  }, ["client"]);
+  expect((await api("/api/skill-burgers/record/start", send("POST", { botId: bot, threadId: "t1" }))).status)
+    .toBe(changed === "session" ? 401 : changed === "visibility" ? 404 : 403);
+  expect(starts).toBe(0);
 });

@@ -1,10 +1,12 @@
 // A person's live demonstration, attached to the browser their pane shows. The recorder watches the browser over its
 // own DevTools connection, the same separate client the dialog watch uses, so it never widens what the bot's driver may
 // send. Every page target gets its own recorder; the traces are merged on stop and normalized by the caller.
-import { BrowserRecorder, type RecorderSession } from "../browser/cdp/record.ts";
+import { BrowserRecorder, type RecorderSession } from "./browser-recorder.ts";
 import type { Params } from "../browser/cdp/connection.ts";
 import { connectCdp, type Cdp, type CdpEvent, type CdpListeners } from "../browser-sites.ts";
 import { normalizeTrace, type RecordedEvent, type RecordedTrace } from "../../shared/skill-burger/record.ts";
+import { randomUUID } from "node:crypto";
+import type { TurnOwner, TurnResources } from "../turn-resources.ts";
 
 type Connect = (url: string, timeoutMs: number, listeners: CdpListeners) => Promise<Cdp>;
 
@@ -59,6 +61,7 @@ export class RecordingWatch {
   }
 
   async stop(): Promise<RecordedTrace> {
+    this.#closed = true;
     const recorders = [...this.#recorders.values(), ...this.#retired];
     this.#recorders.clear();
     this.#retired = [];
@@ -74,6 +77,7 @@ export class RecordingWatch {
   }
 
   #event(message: CdpEvent): void {
+    if (this.#closed) return;
     const page = pageSession(message);
     if (page) {
       this.#record(page);
@@ -135,80 +139,105 @@ export class RecordingWatch {
 }
 
 export interface SkillBurgerRecordings {
-  start(botId: string, threadId: string, url: string, owner?: string): Promise<{ startedAt: number } | { error: string; status: number }>;
+  start(botId: string, threadId: string, url: string, owner?: string, target?: RecordingTarget): Promise<{ startedAt: number } | { error: string; status: number }>;
   stop(botId: string, threadId: string): Promise<RecordedTrace | { error: string; status: number }>;
   cancel(botId: string, threadId: string): Promise<boolean>;
   /** Stops every recording a session started, so signing that session out does not leave a browser watched. */
   cancelSession(owner: string): Promise<number>;
 }
 
+export interface RecordingTarget {
+  session: string;
+  isCurrent(): boolean;
+}
+
 /** Live recordings by conversation: one at a time, in memory, and dropped when the browser or the app goes. */
-export function createRecordings(options: { connect?: Connect; now?: () => number } = {}): SkillBurgerRecordings {
-  const watching = new Map<string, RecordingWatch>();
-  const starting = new Set<string>();
-  const cancelled = new Set<string>();
-  const owners = new Map<string, string>();
+export function createRecordings(options: { connect?: Connect; now?: () => number; resources?: Pick<TurnResources, "claim" | "releaseOne"> } = {}) {
+  type Recording = {
+    watch: RecordingWatch;
+    owner: string | undefined;
+    target: RecordingTarget | undefined;
+    claim: TurnOwner;
+    starting: boolean;
+    cancelled: boolean;
+    stopping?: Promise<RecordedTrace>;
+  };
+  const watching = new Map<string, Recording>();
   const key = (botId: string, threadId: string) => `${botId}\n${threadId}`;
+  const finish = (id: string, recording: Recording) => {
+    recording.stopping ??= recording.watch.stop().finally(() => {
+      if (recording.target) options.resources?.releaseOne(`browser:${recording.target.session}`, recording.claim);
+      if (!recording.starting && watching.get(id) === recording) watching.delete(id);
+    });
+    return recording.stopping;
+  };
+  const discard = (id: string, recording: Recording) => {
+    recording.cancelled = true;
+    return finish(id, recording).catch(() => undefined);
+  };
   return {
-    async start(botId, threadId, url, owner) {
+    async start(botId: string, threadId: string, url: string, owner?: string, target?: RecordingTarget) {
       const id = key(botId, threadId);
-      if (watching.has(id) || starting.has(id)) return { error: "This conversation is already recording.", status: 409 };
-      starting.add(id);
-      if (owner) owners.set(id, owner);
+      if (watching.has(id)) return { error: "This conversation is already recording.", status: 409 };
+      if (target && !target.isCurrent()) return { error: "Recording access changed. Open the conversation again.", status: 409 };
       const watch = new RecordingWatch({ ...(options.connect ? { connect: options.connect } : {}), ...(options.now ? { startedAt: options.now() } : {}) });
+      const recording: Recording = { watch, owner, target, claim: { threadId: `recording:${threadId}`, generation: randomUUID() }, starting: true, cancelled: false };
+      watching.set(id, recording);
+      if (target && options.resources && !options.resources.claim(`browser:${target.session}`, recording.claim)) {
+        watching.delete(id);
+        return { error: "This browser is in use. Stop its browser work before recording.", status: 409 };
+      }
       try {
         await watch.start(url);
       } catch {
-        starting.delete(id);
-        owners.delete(id);
-        await watch.stop().catch(() => undefined);
+        recording.starting = false;
+        await discard(id, recording);
+        if (watching.get(id) === recording) watching.delete(id);
         return { error: "The browser did not share a recording connection. Open its panel and try again.", status: 503 };
       }
-      starting.delete(id);
-      if (cancelled.delete(id)) {
-        owners.delete(id);
-        await watch.stop().catch(() => undefined);
+      recording.starting = false;
+      if (recording.cancelled || (target && !target.isCurrent())) {
+        await discard(id, recording);
+        if (watching.get(id) === recording) watching.delete(id);
         return { error: "The recording was cancelled.", status: 409 };
       }
-      watching.set(id, watch);
       return { startedAt: watch.startedAt };
     },
-    async stop(botId, threadId) {
+    async stop(botId: string, threadId: string) {
       const id = key(botId, threadId);
-      const watch = watching.get(id);
-      if (!watch) return { error: "This conversation is not recording.", status: 409 };
-      watching.delete(id);
-      owners.delete(id);
-      return watch.stop();
-    },
-    async cancel(botId, threadId) {
-      const id = key(botId, threadId);
-      const watch = watching.get(id);
-      if (watch) {
-        watching.delete(id);
-        owners.delete(id);
-        await watch.stop().catch(() => undefined);
-        return true;
+      const recording = watching.get(id);
+      if (!recording) return { error: "This conversation is not recording.", status: 409 };
+      if (recording.starting || recording.cancelled || (recording.target && !recording.target.isCurrent())) {
+        await discard(id, recording);
+        return { error: "The recording was cancelled.", status: 409 };
       }
-      if (!starting.has(id)) return false;
-      cancelled.add(id);
+      const trace = await finish(id, recording);
+      return recording.cancelled || (recording.target && !recording.target.isCurrent())
+        ? { error: "The recording was cancelled.", status: 409 } : trace;
+    },
+    async cancel(botId: string, threadId: string) {
+      const id = key(botId, threadId);
+      const recording = watching.get(id);
+      if (!recording || recording.cancelled) return false;
+      await discard(id, recording);
       return true;
     },
-    async cancelSession(owner) {
-      let stopped = 0;
-      for (const [id, watch] of watching) {
-        if (owners.get(id) !== owner) continue;
-        watching.delete(id);
-        owners.delete(id);
-        await watch.stop().catch(() => undefined);
-        stopped += 1;
+    async cancelSession(owner: string) {
+      const stopped: Promise<unknown>[] = [];
+      for (const [id, recording] of watching) {
+        if (recording.owner !== owner || recording.cancelled) continue;
+        stopped.push(discard(id, recording));
       }
-      for (const id of starting) {
-        if (owners.get(id) !== owner) continue;
-        cancelled.add(id);
-        stopped += 1;
+      await Promise.all(stopped);
+      return stopped.length;
+    },
+    recheck(): void {
+      for (const [id, recording] of watching) {
+        if (!recording.cancelled && recording.target && !recording.target.isCurrent()) void discard(id, recording);
       }
-      return stopped;
+    },
+    working(session: string): boolean {
+      return [...watching.values()].some((recording) => recording.target?.session === session && !recording.cancelled);
     },
   };
 }

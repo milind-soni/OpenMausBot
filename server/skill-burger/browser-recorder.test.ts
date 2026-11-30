@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { Params } from "./connection.ts";
-import { BrowserRecorder, RECORDER_BINDING, RECORDER_SCRIPT, type RecorderSession } from "./record.ts";
+import type { Params } from "../browser/cdp/connection.ts";
+import { BrowserRecorder, RECORDER_BINDING, RECORDER_SCRIPT, type RecorderSession } from "./browser-recorder.ts";
 
 function fakeSession(currentUrl?: string, duringHrefRead?: (emit: (method: string, params: Params) => void) => void) {
   const sent: Array<{ method: string; params: Params }> = [];
@@ -10,6 +10,7 @@ function fakeSession(currentUrl?: string, duringHrefRead?: (emit: (method: strin
   const session: RecorderSession = {
     send: async (method, params = {}) => {
       sent.push({ method, params });
+      if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "F1" } } } as never;
       if (method === "Runtime.evaluate" && params.expression === "location.href") {
         duringHrefRead?.(emit);
         return (currentUrl ? { result: { value: currentUrl } } : {}) as never;
@@ -77,15 +78,26 @@ describe("BrowserRecorder", () => {
     ]);
   });
 
+  it("keeps a main-frame history change that arrives during the initial URL read", async () => {
+    const { session } = fakeSession("https://mail.example.com/inbox", (emit) => {
+      emit("Page.navigatedWithinDocument", { frameId: "F1", url: "https://mail.example.com/inbox#compose" });
+    });
+    const recorder = new BrowserRecorder({ session });
+    await recorder.start();
+    expect((await recorder.stop()).events.filter((event) => event.kind === "navigation")).toEqual([
+      expect.objectContaining({ url: "https://mail.example.com/inbox#compose" }),
+    ]);
+  });
+
   it("injects one binding and page script, records actions and pages, and takes them away on stop", async () => {
     const { session, sent, emit } = fakeSession();
     const recorder = new BrowserRecorder({ session, now: () => 1_000 });
     await recorder.start();
     expect(sent.map((one) => one.method)).toEqual([
-      "Page.enable", "Runtime.enable", "Runtime.addBinding", "Page.addScriptToEvaluateOnNewDocument", "Runtime.evaluate", "Runtime.evaluate",
+      "Page.enable", "Page.getFrameTree", "Runtime.enable", "Runtime.addBinding", "Page.addScriptToEvaluateOnNewDocument", "Runtime.evaluate", "Runtime.evaluate",
     ]);
-    expect(sent[2]!.params).toEqual({ name: RECORDER_BINDING });
-    expect(sent[3]!.params).toEqual({ source: RECORDER_SCRIPT });
+    expect(sent[3]!.params).toEqual({ name: RECORDER_BINDING });
+    expect(sent[4]!.params).toEqual({ source: RECORDER_SCRIPT });
 
     emit("Page.frameNavigated", { frame: { id: "F1", url: "https://mail.example.com/compose" } });
     emit("Runtime.bindingCalled", binding({ kind: "click", selector: "#new", role: "button", name: "New message", url: "https://mail.example.com/compose" }));

@@ -15,7 +15,7 @@ import { applyChoices, draftView } from "../../shared/skill-burger/draft-view.ts
 import { applyEdit, editUndo, insertFix } from "./edit.ts";
 import type { RunHistory } from "./history.ts";
 import { readRecording, removeRecording, saveRecording } from "./record.ts";
-import type { SkillBurgerRecordings } from "./recording.ts";
+import type { RecordingTarget, SkillBurgerRecordings } from "./recording.ts";
 import { defaultDataDir } from "../data-dir.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
@@ -45,6 +45,10 @@ export interface SkillBurgerRouteDeps {
   actorOf?(auth: RequestAuth): string | null;
   /** The session that started a live recording, so revoking it can stop the watch. */
   sessionOf?(auth: RequestAuth): string | null;
+  /** Whether the sign-in still authorizes a recording after asynchronous browser setup. */
+  live?(auth: RequestAuth): boolean;
+  /** Revalidates hosted workspace access after browser discovery, before the watch opens. */
+  authorize?(req: import("node:http").IncomingMessage, auth: RequestAuth): Promise<{ status: number; error: string } | null>;
   /** A teammate a run handed work to, by the id or name it used: its name and role now. */
   teammate?(idOrName: string): { id?: string; name: string; role?: string } | undefined;
   /** Each burger's recent runs. */
@@ -52,7 +56,7 @@ export interface SkillBurgerRouteDeps {
   /** Where recordings live; <dataDir>/recordings/<bot>/<id>.jsonl. */
   dataDir?: string;
   /** A live recording's DevTools connection to the bot's running browser, or why it has none. */
-  recording?: { open(auth: RequestAuth, botId: string, threadId: string): Promise<{ url: string } | { error: string; status: number }> };
+  recording?: { open(auth: RequestAuth, botId: string, threadId: string): Promise<{ url: string } & Partial<RecordingTarget> | { error: string; status: number }> };
   /** The server's live recordings, one per conversation. */
   recordings?: SkillBurgerRecordings;
   root?: string;
@@ -244,10 +248,24 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       // A trace Stop could not save stays here for its retry: a new demonstration would replace it with nothing saved.
       if (stoppedTraces.has(`${botId}\n${threadId}`)) return json(res, 409, { error: "Save or discard the last demonstration before recording a new one." });
       if (!deps.recording || !deps.recordings) return json(res, 503, { error: "Recording is not available here." });
+      if (deps.live && !deps.live(auth)) return json(res, 401, { error: "Sign in again before recording." });
       const opened = await deps.recording.open(auth, botId, threadId);
       if ("error" in opened) return json(res, opened.status, { error: opened.error });
-      const started = await deps.recordings.start(botId, threadId, opened.url, deps.sessionOf?.(auth) ?? undefined);
+      const refused = await deps.authorize?.(req, auth);
+      if (refused) return json(res, refused.status, { error: refused.error });
+      if (deps.live && !deps.live(auth)) return json(res, 401, { error: "Sign in again before recording." });
+      if (!deps.owns(botId, threadId) || !deps.sees(auth, threadId)) return json(res, 404, { error: "No such conversation." });
+      if (!mayAdd(auth, botId)) return json(res, 403, { error: CANT_ADD });
+      const target = opened.session && opened.isCurrent ? {
+        session: opened.session,
+        isCurrent: () => opened.isCurrent!() && (!deps.live || deps.live(auth)) && deps.owns(botId, threadId) && deps.sees(auth, threadId) && mayAdd(auth, botId),
+      } : undefined;
+      const started = await deps.recordings.start(botId, threadId, opened.url, deps.sessionOf?.(auth) ?? undefined, target);
       if ("error" in started) return json(res, started.status, { error: started.error });
+      if ((deps.live && !deps.live(auth)) || !deps.owns(botId, threadId) || !deps.sees(auth, threadId) || !mayAdd(auth, botId)) {
+        await deps.recordings.cancel(botId, threadId);
+        return json(res, 403, { error: "Recording access changed. Open the conversation again." });
+      }
       return json(res, 201, { recording: { botId, threadId, startedAt: started.startedAt } });
     }
     if (path === SKILL_BURGER_RECORD_STOP_PATH) {
@@ -267,6 +285,9 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       }
       const trace = stoppedTraces.get(stopKey) ?? await deps.recordings.stop(botId, threadId);
       if ("error" in trace) return json(res, trace.status, { error: trace.error });
+      if ((deps.live && !deps.live(auth)) || !deps.owns(botId, threadId) || !deps.sees(auth, threadId) || !mayAdd(auth, botId)) {
+        return json(res, 403, { error: "Recording access changed. Open the conversation again." });
+      }
       try {
         const saved = saveRecording({ dataDir: deps.dataDir ?? defaultDataDir(), botId, threadId, trace });
         if ("error" in saved) {

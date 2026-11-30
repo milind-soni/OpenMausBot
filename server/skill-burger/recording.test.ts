@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { RECORDER_BINDING } from "../browser/cdp/record.ts";
+import { RECORDER_BINDING } from "./browser-recorder.ts";
 import type { Cdp, CdpEvent, CdpListeners } from "../browser-sites.ts";
 import { createRecordings, RecordingWatch } from "./recording.ts";
 
@@ -129,4 +129,18 @@ it("closes the DevTools connection when the watch cannot start", async () => {
   expect(await recordings.start("bot-1", "t1", "wss://127.0.0.1:9222/devtools/browser/one")).toMatchObject({ status: 503 });
   expect(closed).toBe(1);
   expect(await recordings.cancel("bot-1", "t1")).toBe(false);
+});
+
+it("does not carry a cancelled failed start into the next recording", async () => {
+  let fail: (error: Error) => void = () => {};
+  const firstConnection = new Promise<Cdp>((_resolve, reject) => { fail = reject; });
+  const browser = fakeBrowser();
+  let attempts = 0;
+  const recordings = createRecordings({ connect: (...args) => attempts++ === 0 ? firstConnection : browser.connect(...args) });
+  const first = recordings.start("bot", "t1", "ws://127.0.0.1:9222/devtools/browser/one", "owner");
+  expect(await recordings.cancelSession("owner")).toBe(1);
+  fail(new Error("connection failed"));
+  expect(await first).toMatchObject({ status: 503 });
+  expect(await recordings.start("bot", "t1", "ws://127.0.0.1:9222/devtools/browser/one", "owner")).toHaveProperty("startedAt");
+  await recordings.cancel("bot", "t1");
 });

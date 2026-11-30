@@ -10,7 +10,7 @@ import { workflowSchema } from "../../shared/skill-burger/format.ts";
 import { json, readBody } from "../harness/http.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { dispatchRoutes } from "../routes/table.ts";
-import { BrowserRecorder, RECORDER_BINDING, type RecorderSession } from "../browser/cdp/record.ts";
+import { BrowserRecorder, RECORDER_BINDING, type RecorderSession } from "./browser-recorder.ts";
 import { listRecordings, readRecording, recordingPath, saveRecording, type SavedRecording } from "./record.ts";
 import { createSkillBurgerRoutes, SKILL_BURGER_RECORD_COMPILE_PATH, SKILL_BURGER_RECORD_PATH, SKILL_BURGER_RECORD_START_PATH, SKILL_BURGER_RECORD_STOP_PATH, type SkillBurgerRouteDeps } from "./routes.ts";
 import type { SkillBurgerRecordings } from "./recording.ts";

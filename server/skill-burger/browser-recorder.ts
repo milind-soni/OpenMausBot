@@ -2,10 +2,10 @@
 // pages in between. The page reports through one Runtime binding so no page script or target has to be polled; the
 // frames are optional. A passkey or one-time-code page pauses everything until the person leaves it.
 
-import { isSensitivePage, normalizeTrace, type RecordedEvent, type RecordedTrace } from "../../../shared/skill-burger/record.ts";
-import type { CdpSession, Params } from "./connection.ts";
-import { parseSelector } from "./selectors.ts";
-import { Screencast, type ScreencastFrame, type ScreencastOptions } from "./screencast.ts";
+import { isSensitivePage, normalizeTrace, type RecordedEvent, type RecordedTrace } from "../../shared/skill-burger/record.ts";
+import type { CdpSession, Params } from "../browser/cdp/connection.ts";
+import { parseSelector } from "../browser/cdp/selectors.ts";
+import { Screencast, type ScreencastFrame, type ScreencastOptions } from "../browser/cdp/screencast.ts";
 
 export const RECORDER_BINDING = "__ombRecordBinding";
 
@@ -235,6 +235,8 @@ export class BrowserRecorder {
     this.#started = true;
     const session = this.#session;
     await session.send("Page.enable");
+    const tree = await session.send<{ frameTree?: { frame?: { id?: string } } }>("Page.getFrameTree");
+    this.#mainFrameId = tree.frameTree?.frame?.id ?? null;
     await session.send("Runtime.enable").catch(() => undefined);
     await session.send("Runtime.addBinding", { name: RECORDER_BINDING });
     const added = await session.send<{ identifier?: string }>("Page.addScriptToEvaluateOnNewDocument", { source: RECORDER_SCRIPT });

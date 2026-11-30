@@ -183,10 +183,11 @@ describe("sweepEngineSessions", () => {
   it("keeps a session whose folder looks old but has a file written to lately", async () => {
     const files = seed();
     const deep = join(claude, "projects", "-home-work", ENDED, "tool-results", "r.txt");
-    put(deep, "rewritten", 60_000);
+    writeFileSync(deep, "rewritten");
+    utimesSync(deep, new Date(NOW), new Date(NOW));
     utimesSync(join(claude, "projects", "-home-work", ENDED, "tool-results"), new Date(NOW - 10 * DAY), new Date(NOW - 10 * DAY));
     utimesSync(join(claude, "projects", "-home-work", ENDED), new Date(NOW - 10 * DAY), new Date(NOW - 10 * DAY));
-    const result = await sweepEngineSessions(await deps("on"));
+    const result = await sweepEngineSessions(await deps("on", { now: () => NOW + 60_000 }));
     expect(result.sessions).toBe(0);
     for (const file of files.ended) expect(existsSync(file)).toBe(true);
   });
