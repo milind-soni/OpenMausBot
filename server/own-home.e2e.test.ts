@@ -143,7 +143,7 @@ it("Make Garage server my home: bots, chats, memory and routines arrive, this co
 
 it("this computer then works for Garage server by itself, and never for the server it shares with others", async () => {
   const places: Array<{ id: string; name: string; origin: string }> = [garage.place, family.place];
-  const target = createLendingTarget({ account: () => null, environments: () => places, ownHome: () => fx.main.home() });
+  const target = createLendingTarget({ account: () => null, environments: () => places, ownHome: () => fx.main.home(), owns: () => true });
   expect(target.places().map((place) => place.origin)).toEqual([garage.base]);
   expect(target.cloud(family.place)).toBeNull();
   const lent = mkdtempSync(join(fx.root, "lent-"));

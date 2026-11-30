@@ -3,6 +3,11 @@ export function createLendingTarget<E extends { origin: string; cloud?: { id: st
   environments: () => E[];
   /** A server of the person's own their bots moved to, while home is there. */
   ownHome?: () => { origin: string; environmentId: string } | null;
+  /** The saved home is still that server's one owner's, by its own fresh answer for the chosen environment; false when
+   * left out, so a caller that does not supply it never lends the saved home automatically. */
+  owns?: (entry: E) => boolean;
+  /** Starts asking the saved home again whether it still qualifies; `owns` is false while the answer is unknown. */
+  refresh?: () => void;
   /** The clean workspace: nothing is lent while its workspace for nobody who can reach the bots runs. */
   clean?: { stranded(): boolean } | null;
 }): {

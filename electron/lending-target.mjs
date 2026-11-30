@@ -6,8 +6,10 @@
  * to that server's identity (`own:<environment id>` as its account), last. Security: never a Team Cloud, nor a server that
  * only signed in with their account (`isOwnCloud`), nor one connected by hand that the person did not make their home; and
  * nothing while the clean workspace for nobody who can reach the bots runs (`clean`, clean-workspace.mjs). A profile the
- * person opened keeps this computer lent as before: the sign-in alone decides. */
-export function createLendingTarget({ account, environments, ownHome = () => null, clean = null }) {
+ * person opened keeps this computer lent as before: the sign-in alone decides. A saved home is lent automatically only
+ * while `owns` says its own fresh answer still names this person as its one owner at the chosen environment; `refresh`
+ * starts that check when the answer is not known yet. */
+export function createLendingTarget({ account, environments, ownHome = () => null, owns = () => false, refresh = () => {}, clean = null }) {
   let lastHome = null;
   const signedIn = () => (clean?.stranded() ? null : account());
   const mine = () => {
@@ -37,8 +39,9 @@ export function createLendingTarget({ account, environments, ownHome = () => nul
     environment,
     places() {
       const home = environment(), own = ownHome();
+      if (own) refresh();
       const others = environments().filter((entry) => entry.cloud && entry !== home && signedIn()?.isOwnCloud?.(entry.origin));
-      const theirs = own ? environments().filter((entry) => entry.origin === own.origin && !entry.cloud && !entry.team && !entry.home) : [];
+      const theirs = own ? environments().filter((entry) => entry.origin === own.origin && !entry.cloud && !entry.team && !entry.home && owns(entry)) : [];
       return [...(home ? [home] : []), ...others, ...theirs];
     },
   };
