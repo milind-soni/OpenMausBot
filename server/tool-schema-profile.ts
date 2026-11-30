@@ -327,15 +327,32 @@ export type SchemaFit =
   | { outcome: "trimmed" | "loosened" | "minimal"; schema: Json; bytes: number; from: number }
   | { outcome: "dropped"; bytes: number; from: number };
 
+/** Gemini's GenerateContentRequest refuses any array without `items` (Antigravity CLI 1.5.x, milind-soni/OpenMausBot#8103):
+ * a schema that fits the byte and depth limits otherwise goes out exactly as written, and some array in it names no
+ * `items`. Fill every declared array's `items` in, using the same projection the placeholder path uses; a tuple or a
+ * boolean `items` is tamed the same way. */
+function withArrayItems(schema: Json): Json {
+  const declaresArray = (node: Json): boolean =>
+    includesArray(node.type as string | readonly unknown[] | undefined) ||
+    (!("type" in node) && ("items" in node || Array.isArray(node.prefixItems)));
+  walk(schema, 0, (node) => {
+    if (!declaresArray(node)) return;
+    if ("items" in node && isObject(node.items) && !Array.isArray(node.items)) return;
+    node.items = itemsOf(node, schema);
+  });
+  return schema;
+}
+
 /** Least loss first, stopping at the first form that fits. */
 export function fitToolSchema(schema: Json, profile: ToolSchemaProfile): SchemaFit {
   const typed = profile.id === "moonshot" ? withTypedMixedEnums(schema) : schema;
-  const measured = profile.measureInlined ? inlineRefs(typed) : typed;
-  const from = schemaBytes(measured ?? typed);
-  if (measured && fits(measured, profile)) return { outcome: "kept", schema: typed, bytes: from };
+  const geminiSafe = profile.id === "gemini" ? withArrayItems(structuredClone(typed)) : typed;
+  const measured = profile.measureInlined ? inlineRefs(geminiSafe) : geminiSafe;
+  const from = schemaBytes(measured ?? geminiSafe);
+  if (measured && fits(measured, profile)) return { outcome: "kept", schema: geminiSafe, bytes: from };
   const fitted = (outcome: "trimmed" | "loosened" | "minimal", form: Json): SchemaFit => ({ outcome, schema: form, bytes: schemaBytes(form), from });
 
-  const working = structuredClone(measured ?? typed);
+  const working = structuredClone(measured ?? geminiSafe);
   if (measured) {
     stripAnnotations(working);
     if (fits(working, profile)) return fitted("trimmed", working);

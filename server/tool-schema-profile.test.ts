@@ -261,6 +261,17 @@ describe("fitting one tool schema to Gemini's per-tool limit", () => {
     } } } });
   });
 
+  it("names items on an array that fits the limits untouched, and leaves the caller's schema alone", () => {
+    const schema = { type: "object", properties: { tags: { type: "array", description: "Tags." }, flag: { type: "array", items: true } } };
+    const fit = fitToolSchema(structuredClone(schema) as Json, GEMINI);
+    expect(fit.outcome).toBe("kept");
+    expect(fit.schema).toEqual({ type: "object", properties: {
+      tags: { type: "array", description: "Tags.", items: { type: "string" } },
+      flag: { type: "array", items: { type: "string" } },
+    } });
+    expect((schema.properties as Json).tags).toEqual({ type: "array", description: "Tags." });
+  });
+
   it("falls back to a string item when shared anyOf refs fan out past the visit budget", () => {
     const $defs: Json = { D7: { type: "integer" } };
     for (let level = 6; level >= 0; level -= 1) {
