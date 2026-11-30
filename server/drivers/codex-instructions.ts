@@ -18,7 +18,7 @@ export function codexSandboxNote(
   if (platform !== "linux") return "";
   const sandboxPolicy = (params.turn.sandboxPolicy as { type?: unknown } | undefined)?.type;
   if (typeof sandboxPolicy === "string") {
-    return sandboxPolicy === "dangerFullAccess" ? "" : CODEX_LINUX_SANDBOX_NOTE;
+    return sandboxPolicy === "dangerFullAccess" || sandboxPolicy === "externalSandbox" ? "" : CODEX_LINUX_SANDBOX_NOTE;
   }
   if (typeof params.thread.permissions === "string") return "";
   const threadSandbox = params.thread.sandbox;
