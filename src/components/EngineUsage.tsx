@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as R
 import { createPortal } from "react-dom";
 
 import { cn } from "@/lib/cn";
+import { useComposerLayout } from "@/lib/composer-layout";
+import { useStoreDispatch } from "@/state/store-select";
 import { t } from "@/lib/i18n";
-import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
-import { sameItems, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import {
   limitLine, limitsCheckedAt, loadLimits, releaseLimit, reportsUsage, resetTime, usageBars, usageRows, usageTone, useEngineLimits, USAGE_BARS, windowLabel,
   type EngineLimit, type UsageTone,
@@ -109,62 +109,17 @@ const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
 const RING_INK: Record<UsageTone, string> = { fine: "text-success", near: "text-warning", out: "text-danger" };
 
 /** A ring drawn clockwise from the top for the usage left; at the limit it is empty and struck through. */
-export function UsageRing({ limit, className }: { limit?: EngineLimit; className?: string }) {
-  const tone = reportsUsage(limit) ? usageTone(limit) : null;
-  const left = !tone || tone === "out" ? 0 : Math.max(0, 100 - (limit?.usedPercent ?? 0));
+export function UsageRing({ limit, className }: { limit: EngineLimit; className?: string }) {
+  const tone = usageTone(limit);
+  const left = tone === "out" ? 0 : Math.max(0, 100 - (limit.usedPercent ?? 0));
   const middle = RING / 2;
   return (
-    <svg aria-hidden="true" data-usage-ring={tone ?? "unknown"} width={RING} height={RING} viewBox={`0 0 ${RING} ${RING}`} className={cn("shrink-0", tone ? RING_INK[tone] : "text-ink-secondary", className)}>
-      <circle cx={middle} cy={middle} r={RING_RADIUS} fill="none" stroke="currentColor" strokeWidth={RING_STROKE} strokeDasharray={tone ? undefined : "2 2"} opacity={tone ? 0.3 : 0.65} />
+    <svg aria-hidden="true" data-usage-ring={tone} width={RING} height={RING} viewBox={`0 0 ${RING} ${RING}`} className={cn("shrink-0", RING_INK[tone], className)}>
+      <circle cx={middle} cy={middle} r={RING_RADIUS} fill="none" stroke="currentColor" strokeWidth={RING_STROKE} opacity={0.3} />
       {left > 0 && <circle cx={middle} cy={middle} r={RING_RADIUS} fill="none" stroke="currentColor" strokeWidth={RING_STROKE} strokeLinecap="round"
         strokeDasharray={`${(RING_LENGTH * left) / 100} ${RING_LENGTH}`} transform={`rotate(-90 ${middle} ${middle})`} />}
       {tone === "out" && <path d={`M3 ${RING - 3}L${RING - 3} 3`} stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" />}
     </svg>
-  );
-}
-
-const QUOTA_DRIVERS = new Set(["claudeAgent", "codex", "grokAgent", "opencodeGo", "antigravityAgent"]);
-
-export function ChatHeaderUsage() {
-  const team = useStoreSelector((state) => Boolean(state.config?.team));
-  const admin = useOwnerOrAdmin();
-  return !team || admin ? <ChatHeaderUsageRings /> : null;
-}
-
-function ChatHeaderUsageRings() {
-  const limits = useEngineLimits();
-  const dispatch = useStoreDispatch();
-  const instances = useStoreSelector((state) => state.instances.filter((instance) =>
-    QUOTA_DRIVERS.has(instance.driverKind) && instance.snapshot?.billing === "subscription" && instance.snapshot.authenticated === true), sameItems);
-  const accounts = new Map<string, { name: string; limit?: EngineLimit }>(limits.map((limit) =>
-    [limit.engine, { name: limit.name, limit }]));
-  for (const instance of instances) {
-    if (!accounts.has(instance.instanceId)) accounts.set(instance.instanceId, { name: instance.displayName });
-  }
-  if (!accounts.size) return null;
-  const now = Date.now();
-  return (
-    <div data-chathead-usage role="group" aria-label={t("limits.title")} className="hidden min-w-0 flex-wrap items-center gap-0.5 @min-[48rem]/chathead:flex">
-      {[...accounts].map(([engine, { name, limit }]) => {
-        const windows = limit ? usageRows(limit) : [];
-        const details = windows.length ? windows.map((row) => [
-          windowLabel(row.window, limit?.meter),
-          t("planUsage.left", { remaining: row.left }),
-          row.resetsAt !== null && row.resetsAt > now ? t("limits.resets", { time: resetTime(row.resetsAt, now) }) : null,
-        ].filter(Boolean).join(" · ")) : [t("planUsage.notReported")];
-        return (
-          <button key={engine} type="button" data-usage-engine={engine} aria-label={[name, ...details].join(", ")}
-            onClick={() => dispatch({ type: "toggleAppSettings", open: true, section: "usage" })}
-            className="group/quota relative flex size-6 shrink-0 items-center justify-center rounded-full hover:bg-ink/[0.06] focus-visible:bg-ink/[0.06]">
-            <UsageRing limit={limit} className="size-5" />
-            <span aria-hidden="true" className="menu-surface pointer-events-none absolute start-0 top-full z-50 mt-1 hidden w-max max-w-64 px-2.5 py-1.5 text-start text-[12px] text-ink group-hover/quota:block group-focus-visible/quota:block">
-              <span className="block font-medium">{name}</span>
-              {details.map((text) => <span key={text} className="block text-ink-secondary">{text}</span>)}
-            </span>
-          </button>
-        );
-      })}
-    </div>
   );
 }
 
@@ -275,6 +230,8 @@ function UsageCard({ limit, anchor, onEnter, onLeave }: { limit: EngineLimit; an
  * same rows open at the top of the model menu for keyboard and touch. */
 export function UsageBars({ engine, compact = false, hover = true, className }: { engine: string | undefined; compact?: boolean; hover?: boolean; className?: string }) {
   const limit = useEngineUsage(engine);
+  // The person may ask a bot for one ring instead (src/lib/composer-layout.ts); a click on it opens Spending.
+  const ring = useComposerLayout().usage === "ring", dispatch = useStoreDispatch();
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const spot = useRef<HTMLSpanElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -293,8 +250,10 @@ export function UsageBars({ engine, compact = false, hover = true, className }: 
   return (
     // An empty title keeps the button's own tooltip from opening over the card.
     <span ref={spot} title="" data-usage-bars={tone} data-usage-warn={tone === "fine" ? undefined : ""} className={cn("flex shrink-0 items-center", className)}
-      onPointerEnter={enter} onPointerLeave={leave} onPointerDown={() => later(() => setAnchor(null), 0)}>
-      <UsageGlyph limit={limit} className={compact && tone === "fine" ? "@max-4xl/chathead:hidden" : undefined} />
+      onPointerEnter={enter} onPointerLeave={leave} onPointerDown={() => later(() => setAnchor(null), 0)}
+      onClick={ring ? (event) => { event.preventDefault(); event.stopPropagation(); dispatch({ type: "toggleAppSettings", open: true, section: "usage" }); } : undefined}>
+      {ring ? <UsageRing limit={limit} className={compact && tone === "fine" ? "@max-4xl/chathead:hidden" : undefined} />
+        : <UsageGlyph limit={limit} className={compact && tone === "fine" ? "@max-4xl/chathead:hidden" : undefined} />}
       <span className="sr-only">{limitLine(limit, Date.now(), ", ")}</span>
       {anchor && createPortal(<UsageCard limit={limit} anchor={anchor} onEnter={() => enter()} onLeave={leave} />, document.body)}
     </span>

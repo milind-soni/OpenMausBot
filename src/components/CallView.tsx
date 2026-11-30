@@ -258,7 +258,7 @@ export function CallTargetButton({
 
   if (lineHeldElsewhere) return null;
   return (
-    <div ref={rootRef} className="relative flex items-center gap-0.5">
+    <div ref={rootRef} data-call-root={placement} className="relative flex items-center gap-0.5">
       <button
         ref={buttonRef}
         disabled={liveElsewhere || (onLiveCall && media.phase === "ending")}
