@@ -1,3 +1,5 @@
+import type { LiveCodexProgressFrame } from "../shared/wire.ts";
+
 export interface SseFanoutClient {
   res: {
     write(chunk: string): boolean;
@@ -32,6 +34,17 @@ export function deliverSseFrame(client: SseFanoutClient, kind: string, frame: st
     return "sent";
   } catch {
     return "disconnected";
+  }
+}
+
+type LiveProgressClient = SseFanoutClient & { admin: boolean; appWindow: boolean; sessionId?: string; pushKey?: string };
+
+/** Only the local app streams receive this frame. Status is ephemeral and has no replay cursor. */
+export function deliverLiveCodexProgress(clients: Iterable<LiveProgressClient>, progress: LiveCodexProgressFrame): void {
+  const frame = `data: ${JSON.stringify(progress)}\n\n`;
+  for (const client of clients) {
+    if (!client.admin || !client.appWindow || client.sessionId || client.pushKey) continue;
+    if (deliverSseFrame(client, progress.kind, frame) === "disconnected") client.close();
   }
 }
 
