@@ -789,16 +789,16 @@ describe("ChatMarkdown attachments", () => {
     const message = { threadId: "thread-1", messageId: "message-1" };
     try {
       const html = renderToStaticMarkup(createElement(ChatMarkdown, {
-        text: "See https://github.com/a/app/pull/7 and [report.pdf](/work/report.pdf).",
+        text: "See https://github.com/a/app/pull/7 and [report.zip](/work/report.zip).",
         message,
-        delivered: { "report.pdf": "/store/delivered-report.pdf" },
+        delivered: { "report.zip": "/store/delivered-report.zip" },
       }));
       expect(html).toContain('data-github-ref="pull"');
       expect(html).toContain("<span>#7</span>");
       expect(html).toContain('title="Save a copy"');
-      expect(save).toHaveBeenCalledWith("/store/delivered-report.pdf", "report.pdf", message);
-      expect(html).not.toContain("/store/delivered-report.pdf");
-      expect(html).not.toContain("/work/report.pdf");
+      expect(save).toHaveBeenCalledWith("/store/delivered-report.zip", "report.zip", message);
+      expect(html).not.toContain("/store/delivered-report.zip");
+      expect(html).not.toContain("/work/report.zip");
     } finally {
       save.mockRestore();
     }
@@ -838,6 +838,18 @@ describe("ChatMarkdown attachments", () => {
       text: "[Report](file:///Users/maus/100%2541%20report.html)", message: { threadId: "thread-1", messageId: "message-1" },
     }));
     expect(html).toContain('title="Preview page: 100%41 report.html"');
+  });
+
+  it("constrains long file paths to max-w-full and applies break-all to prevent bubble overflow", () => {
+    const longPath = "C:\\Users\\frank\\Documents\\Playground\\ObsidianVault\\Projects\\autofabric\\research\\paper\\formal_verification_receipt.json";
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, {
+      text: "已保存到 `" + longPath + "`",
+      message: { threadId: "thread-1", messageId: "message-1" },
+    }));
+    expect(html).toContain("max-w-full");
+    expect(html).toContain("min-w-0");
+    expect(html).toContain("break-all");
+    expect(html).toContain("shrink-0");
   });
 
   it("names a delivered copy by its literal file name, without decoding it", () => {
@@ -907,6 +919,7 @@ describe("ChatMarkdown attachments", () => {
       reason: "",
       savedTo: "",
       outsideWorkspace: false,
+      canOpenOutside: false,
       retryable: false,
       folder: {
         name: "04_post",
@@ -941,6 +954,7 @@ describe("ChatMarkdown attachments", () => {
         reason: outsideWorkspace ? "the linked file is outside this conversation's workspace" : "",
         savedTo: "",
         outsideWorkspace,
+        canOpenOutside: false,
         retryable: !outsideWorkspace,
         folder: null,
         save: vi.fn(async () => undefined),
@@ -1008,7 +1022,7 @@ describe("ChatMarkdown attachments", () => {
       const outsideSave = () => {
         vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue(null);
         return vi.spyOn(AttachmentPreview, "useLocalFileSave").mockReturnValue({
-          state: "failed", reason: "", savedTo: "", outsideWorkspace: true, retryable: false, folder: null,
+          state: "failed", reason: "", savedTo: "", outsideWorkspace: true, canOpenOutside: false, retryable: false, folder: null,
           save: vi.fn(async () => undefined),
         });
       };
@@ -1041,7 +1055,7 @@ describe("ChatMarkdown attachments", () => {
         const reveal = vi.fn(async () => "shown" as const);
         (window as { ogb?: unknown }).ogb = { revealInFolder: reveal, remoteClient: { active: false } };
         vi.spyOn(AttachmentPreview, "useLocalFileSave").mockReturnValue({
-          state: "idle", reason: "", savedTo: "", outsideWorkspace: false, retryable: false, folder: null,
+          state: "idle", reason: "", savedTo: "", outsideWorkspace: false, canOpenOutside: false, retryable: false, folder: null,
           save: vi.fn(async () => undefined),
         });
         const host = document.createElement("div");
@@ -1070,6 +1084,7 @@ describe("ChatMarkdown attachments", () => {
         reason: "the linked file is outside this conversation's workspace",
         savedTo: "",
         outsideWorkspace: false,
+        canOpenOutside: false,
         retryable: true,
         folder: null,
         save: vi.fn(async () => undefined),
@@ -1087,16 +1102,51 @@ describe("ChatMarkdown attachments", () => {
         probe.mockRestore();
       }
     });
+
+    it("keeps Save this file available when revealOnClick is true and the server sets canOpenOutside", () => {
+      vi.stubGlobal("window", { ogb: { revealInFolder, remoteClient: { active: false } } });
+      const probe = vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue(true);
+      const save = vi.spyOn(AttachmentPreview, "useLocalFileSave").mockReturnValue({
+        state: "failed",
+        reason: "the linked file is outside this conversation's workspace",
+        savedTo: "",
+        outsideWorkspace: true,
+        canOpenOutside: true,
+        retryable: false,
+        folder: null,
+        save: vi.fn(async () => undefined),
+      });
+      try {
+        const html = renderToStaticMarkup(createElement(ChatMarkdown, {
+          text: "[report.html](C:\\Users\\Maus\\_draft\\report.html)", message: { threadId: "thread-1", messageId: "message-1" },
+        }));
+        expect(html).toContain("Save this file");
+        expect(html).toContain("This file is outside this chat&#x27;s working folder, so it can&#x27;t be saved from here");
+      } finally {
+        vi.unstubAllGlobals();
+        save.mockRestore();
+        probe.mockRestore();
+      }
+    });
   });
 
   it("makes a message-authorized file link downloadable", () => {
     const html = renderToStaticMarkup(createElement(ChatMarkdown, {
-      text: "[Download the report](/workspace/final-report.pdf)",
+      text: "[Download the report](/workspace/final-report.zip)",
       message: { threadId: "thread-1", messageId: "message-1" },
     }));
     expect(html).toContain('title="Save a copy"');
-    expect(html).not.toContain("/workspace/final-report.pdf");
+    expect(html).not.toContain("/workspace/final-report.zip");
     expect(html).toContain("type=\"button\"");
+  });
+
+  it("opens a linked PDF in the preview, keeping its path private", () => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, {
+      text: "[final-report.pdf](/workspace/final-report.pdf)",
+      message: { threadId: "thread-1", messageId: "message-1" },
+    }));
+    expect(html).toContain('title="Preview: final-report.pdf"');
+    expect(html).not.toContain("/workspace/final-report.pdf");
   });
 
   it("does not nest a preview button in an anchor or block in a paragraph", () => {

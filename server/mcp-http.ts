@@ -261,7 +261,7 @@ export class RemoteMcpClient {
     const onAbort = () => {
       void this.notify("notifications/cancelled", { requestId: id, reason: "Request cancelled" }, AbortSignal.timeout(2_000)).catch(() => {});
     };
-    signal.addEventListener("abort", onAbort, { once: true });
+    if (method !== "initialize") signal.addEventListener("abort", onAbort, { once: true });
     const reply = this.target.type === "sse" ? this.sseRequest(id, frame, signal) : this.streamableRequest(id, frame, signal);
     return reply.finally(() => signal.removeEventListener("abort", onAbort));
   }

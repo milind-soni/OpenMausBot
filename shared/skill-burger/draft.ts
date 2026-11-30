@@ -7,6 +7,7 @@
 import { redactSecretsInText } from "../redact.ts";
 import { DELEGATE_MAX_ROUNDS, textLine, type Workflow, type WorkflowRef, type WorkflowStep, type WorkflowTeammate, type WorkflowText } from "./format.ts";
 import { appMeta, BARE_READ } from "./apps.ts";
+import { FILE_EXT, fileTargetPattern } from "./file-target.ts";
 import { askOf, askTextOf, burgerLayers, burgerWorthy, type BurgerLayer, type RunMessage } from "./layers.ts";
 
 const PIPE_MIN = 6;
@@ -52,10 +53,25 @@ function parsedOutput(layer: BurgerLayer): unknown {
   if (!layer.output) return undefined;
   let value: unknown;
   try { value = JSON.parse(layer.output); } catch { return layer.output; }
-  // One tool of a multi-app call answers in its own slot of the shared result.
+  if (layer.kind !== "app" || layer.replay !== "exact") return value;
+  const frame = isRecord(value) && isRecord(value.result) ? value.result : value;
+  const content = Array.isArray(frame) ? frame : isRecord(frame) && Array.isArray(frame.content) ? frame.content : undefined;
+  const part = content?.find((one) => isRecord(one) && one.type === "text" && "text" in one);
+  if (isRecord(part)) {
+    value = part.text;
+    if (typeof value === "string") {
+      try { value = JSON.parse(value); } catch { return value; }
+    }
+  }
+  if (layer.tool.includes(".")) return value;
   const index = /#(\d+)$/.exec(layer.id)?.[1];
   const results = isRecord(value) && isRecord(value.data) && Array.isArray(value.data.results) ? value.data.results : undefined;
-  return index !== undefined && results ? results[Number(index)] : value;
+  if (results) {
+    const result = index !== undefined ? results[Number(index)] : results.find((one) => isRecord(one) && one.tool_slug === layer.tool) ?? (results.length === 1 ? results[0] : undefined);
+    const response = isRecord(result) && isRecord(result.response) ? result.response : undefined;
+    return response && "data" in response ? response.data : value;
+  }
+  return isRecord(value) && "data" in value ? value.data : value;
 }
 
 /** Where `target` sits in `value`, as a dotted path; "" for the value itself. */
@@ -82,7 +98,6 @@ function argName(key: string | undefined, taken: Record<string, unknown>): strin
 
 /** A value in the ask whose kind gives it a name: a web address, an email, a site, a file, a path, a date, quoted words. */
 export interface AskValue { value: string; name: string }
-const FILE_EXT = /\.(?:md|csv|json|txt|py|js|ts|tsx|html|ya?ml|pdf|png|jpe?g|sh|log|xlsx?|docx?|zip|toml|xml|sql)$/i;
 
 /** The typed values of an ask, longest first so a web address wins over the site inside it. */
 export function askValues(ask: string): AskValue[] {
@@ -109,12 +124,14 @@ interface Recorded { id: string; output: unknown; read: boolean }
 
 export interface DraftOptions {
   summary?: string;
+  /** Inputs of the workflow being extended: recorded values reuse these defaults or take a free name. */
+  existingArgs?: Workflow["args"];
   /** Who a teammate is, from the id or name the run used: its name and role now. */
   teammate?: (idOrName: string) => { id?: string; name: string; role?: string } | undefined;
 }
 
 class Drafter {
-  readonly args: Workflow["args"] = {};
+  readonly args: Workflow["args"];
   readonly steps: WorkflowStep[] = [];
   private readonly recorded: Recorded[] = [];
   private readonly ask: string;
@@ -124,6 +141,7 @@ class Drafter {
   private readonly options: DraftOptions;
 
   constructor(ask: string, summary: string, options: DraftOptions = {}) {
+    this.args = { ...options.existingArgs };
     this.askText = ask;
     this.ask = ask.toLowerCase();
     this.summary = summary;
@@ -165,7 +183,8 @@ class Drafter {
   private composer(id: string, field: string, example: string, looked = false, file?: string): WorkflowRef | null {
     const read = [...this.recorded].reverse().find((entry) => entry.read) ?? [...this.recorded].reverse().find((entry) => entry.output !== undefined && entry.output !== "");
     if (!read && !looked) return null;
-    const aiId = `${id}_write`;
+    let aiId = `${id}_write`;
+    for (let n = 2; this.steps.some((step) => step.id === aiId); n += 1) aiId = `${id}_write_${n}`;
     const what = file ?? `the ${field.replace(/_/g, " ")}`;
     const request = this.request(400);
     this.steps.push({
@@ -200,16 +219,13 @@ class Drafter {
   }
 
   /** A message with the ask's typed values in it as parts: ["QA-test ", {"$arg": "site"}, " for…"]. */
-  private text(message: string, mode: "message" | "path" = "message"): WorkflowText {
+  private text(message: string): WorkflowText {
     const parts: Array<string | WorkflowRef> = [message];
     for (const { value } of this.typed) {
       for (let i = 0; i < parts.length; i += 1) {
         const part = parts[i];
         if (typeof part !== "string" || !part.includes(value)) continue;
-        const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const before = FILE_EXT.test(value) ? "[\\w.-]" : "[\\w./-]";
-        const pieces = mode === "path" ? part.split(new RegExp(`(?<!${before})${escaped}(?![\\w./-])`, "g")) : part.split(value);
-        if (pieces.length < 2) continue;
+        const pieces = part.split(value);
         const ref = this.askArg(value, undefined);
         parts.splice(i, 1, ...pieces.flatMap((piece, index) => (index ? [ref, piece] : [piece])));
         i += pieces.length * 2 - 2;
@@ -288,7 +304,11 @@ class Drafter {
 
   private delegate(id: string, layer: BurgerLayer, label: string): WorkflowStep {
     const [first = [], ...later] = layer.delegation!.rounds;
-    const tasks = first.flatMap((call) => call.bots.map((bot) => ({ bot: this.teammate(bot), message: this.text(call.message), ...(call.doneWhen ? { doneWhen: call.doneWhen.slice(0, 1_000) } : {}) })));
+    const tasks = first.flatMap((call) => {
+      const from = this.pipe(call.message);
+      const message = from ? [from] : this.text(call.message);
+      return call.bots.map((bot) => ({ bot: this.teammate(bot), message, ...(call.doneWhen ? { doneWhen: call.doneWhen.slice(0, 1_000) } : {}) }));
+    });
     const unique = tasks.filter((task, index) => tasks.findIndex((other) => other.bot.name === task.bot.name) === index).slice(0, 8);
     // What an extra round asked, with this run's inputs shown as their names, so a later run doesn't copy its values.
     const example = later.flat().map((call) => `${namesLine(call.bots.map((bot) => this.teammate(bot).name))}: ${textLine(this.text(call.message))}`).join("\n").slice(0, EXAMPLE_MAX);
@@ -335,12 +355,13 @@ class Drafter {
         example: redactSecretsInText(heredoc[3]!).slice(0, EXAMPLE_MAX),
       });
     } else if (layer.kind === "shell") {
-      const cwd = typeof layer.args.cwd === "string" && !new RegExp(CONVERSATION_FOLDER.source).test(layer.args.cwd) ? layer.args.cwd : undefined;
+      const cwd = typeof layer.args.cwd === "string" ? layer.args.cwd.replace(CONVERSATION_FOLDER, ".") : undefined;
       this.steps.push({ id, kind: "shell", label: label.replace(CONVERSATION_FOLDER, "."), run: this.shell(command.replace(CONVERSATION_FOLDER, ".")), ...(cwd ? { cwd } : {}) });
     } else if (layer.kind === "file") {
       const content = String(layer.args.content ?? "");
       const path = String(layer.args.path).replace(CONVERSATION_FOLDER, ".");
-      this.steps.push({ id, kind: "file", label, path: this.text(path, "path"), content: (this.value(id, content, "content", layer.afterRead, path.split(/[\\/]/).pop()) as string | WorkflowRef) });
+      for (const { value } of this.typed) if (fileTargetPattern(value).test(path)) this.askArg(value, undefined);
+      this.steps.push({ id, kind: "file", label, path, content: (this.value(id, content, "content", layer.afterRead, path.split(/[\\/]/).pop()) as string | WorkflowRef) });
     } else if (layer.kind === "browser") {
       const url = String(layer.args.url);
       this.steps.push({ id, kind: "browser", label, action: "open", url: this.inAsk(url) ? this.askArg(url, "url") : url });

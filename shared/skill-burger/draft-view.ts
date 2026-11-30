@@ -3,7 +3,8 @@
 // step repeats exactly or is the bot's to redo with judgement. Built on the server from the same draft a save writes,
 // so the step ids the person unticks are the ids that are saved. The person's choices (steps left out, inputs renamed
 // or given another value) are applied here too, the same way the save applies them.
-import { textLine, type Workflow, type WorkflowStep } from "./format.ts";
+import { textLine, workflowSchema, type Workflow, type WorkflowStep } from "./format.ts";
+import { fileTargetParts } from "./file-target.ts";
 import { askOf, type BurgerLayer, type LayerKind, type RunMessage } from "./layers.ts";
 
 const ASKED_MAX = 1_200;
@@ -52,25 +53,30 @@ export interface DraftChoices {
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
+/** The app or file step a generated writer prepares a field for. */
+export function composedFor(id: string): string | null {
+  return /^(.+)_write(?:_\d+)?$/.exec(id)?.[1] ?? null;
+}
+
 /** The steps whose output `node` uses. */
 function refsIn(node: unknown, into = new Set<string>()): Set<string> {
   if (Array.isArray(node)) node.forEach((item) => refsIn(item, into));
   else if (node && typeof node === "object") {
     const record = node as Record<string, unknown>;
     if (typeof record.$step === "string") into.add(record.$step);
-    for (const [key, value] of Object.entries(record)) if (key !== "id") refsIn(value, into);
+    for (const value of Object.values(record)) refsIn(value, into);
   }
   return into;
 }
 
 const needsOf = (step: WorkflowStep) => [...refsIn({ ...step, id: undefined })].filter((id) => id !== step.id);
 
-function detailOf(step: WorkflowStep): string | undefined {
+function detailOf(step: WorkflowStep, args: Workflow["args"]): string | undefined {
   switch (step.kind) {
     case "shell": return step.run.split("\n").find((line) => line.trim() && !/^cd\s/.test(line.trim()))?.trim().slice(0, 200);
     case "app": return step.tool;
     case "browser": return typeof step.url === "string" ? step.url : `{${"$arg" in step.url ? step.url.$arg : step.url.$step}}`;
-    case "file": return textLine(step.path);
+    case "file": return textLine(fileTargetParts(step.path, args));
     default: return undefined;
   }
 }
@@ -87,8 +93,8 @@ export function draftView(workflow: Workflow, layers: readonly BurgerLayer[], me
     const layer = layerOf(step.id);
     const base: DraftStepView = {
       id: step.id, kind: step.kind, label: step.label, exact: step.kind !== "ai" && !(step.kind === "decide" && !step.rules?.length), needs: needsOf(step),
-      ...(step.kind === "app" ? { app: step.app } : {}), ...(detailOf(step) ? { detail: detailOf(step) } : {}),
-      ...(layer?.tries && !step.id.endsWith("_write") ? { tries: layer.tries } : {}),
+      ...(step.kind === "app" ? { app: step.app } : {}), ...(detailOf(step, workflow.args) ? { detail: detailOf(step, workflow.args) } : {}),
+      ...(layer?.tries && !composedFor(step.id) ? { tries: layer.tries } : {}),
     };
     if (step.kind !== "delegate") return base;
     const delegation = layer?.delegation;
@@ -118,19 +124,22 @@ export function dependents(steps: ReadonlyArray<{ id: string; needs: readonly st
   return [...out];
 }
 
-/** Renames an arg everywhere it is used: references and the OMB_ARG_ variables in commands. */
-function renameArg(steps: WorkflowStep[], from: string, to: string): WorkflowStep[] {
-  const env = new RegExp(`OMB_ARG_${from.toUpperCase()}(?![A-Z0-9_])`, "g");
+/** Renames args in references, prompt placeholders and the OMB_ARG_ variables in commands. */
+function renameArgs(steps: WorkflowStep[], names: ReadonlyMap<string, string>): WorkflowStep[] {
+  const prompt = (text: string) => text.replace(/\{([a-z][a-z0-9_]{0,39})\}/g, (token, from: string) => names.has(from) ? `{${names.get(from)}}` : token);
   const walk = (node: unknown): unknown => {
     if (Array.isArray(node)) return node.map(walk);
     if (!node || typeof node !== "object") return node;
     const record = node as Record<string, unknown>;
-    if (record.$arg === from && Object.keys(record).length === 1) return { $arg: to };
+    if (typeof record.$arg === "string" && names.has(record.$arg) && Object.keys(record).length === 1) return { $arg: names.get(record.$arg) };
     return Object.fromEntries(Object.entries(record).map(([key, value]) => [key, walk(value)]));
   };
   return steps.map((step) => {
     const renamed = walk(step) as WorkflowStep;
-    return renamed.kind === "shell" ? { ...renamed, run: renamed.run.replace(env, `OMB_ARG_${to.toUpperCase()}`) } : renamed;
+    if (renamed.kind === "shell") renamed.run = renamed.run.replace(/OMB_ARG_([A-Z][A-Z0-9_]*)/g, (token, from: string) => names.has(from.toLowerCase()) ? `OMB_ARG_${names.get(from.toLowerCase())!.toUpperCase()}` : token);
+    if ((renamed.kind === "ai" || renamed.kind === "decide") && renamed.prompt) renamed.prompt = prompt(renamed.prompt);
+    if (renamed.check && typeof renamed.check === "object") renamed.check.says = prompt(renamed.check.says);
+    return renamed;
   });
 }
 
@@ -138,23 +147,68 @@ function renameArg(steps: WorkflowStep[], from: string, to: string): WorkflowSte
 export function applyChoices(workflow: Workflow, choices: DraftChoices | undefined): Workflow | { error: string } {
   if (!choices) return workflow;
   const skip = new Set(choices.skip ?? []);
-  let steps = workflow.steps.filter((step) => !skip.has(step.id) && !(step.id.endsWith("_write") && skip.has(step.id.replace(/_write$/, ""))));
+  let steps = workflow.steps.filter((step) => {
+    const parent = composedFor(step.id);
+    return !skip.has(step.id) && !(parent && skip.has(parent));
+  });
   if (!steps.length) return { error: "Keep at least one step." };
   const kept = new Set(steps.map((step) => step.id));
   for (const step of steps) {
     const missing = needsOf(step).find((id) => !kept.has(id) && workflow.steps.some((one) => one.id === id));
     if (missing) return { error: `"${step.label}" uses what "${workflow.steps.find((one) => one.id === missing)!.label}" returns; leave both out or keep both.` };
   }
-  const args: Workflow["args"] = {};
-  const used = (name: string) => JSON.stringify(steps).includes(`"$arg":"${name}"`) || JSON.stringify(steps).includes(`{${name}}`) || steps.some((step) => step.kind === "shell" && new RegExp(`OMB_ARG_${name.toUpperCase()}(?![A-Z0-9_])`).test(step.run));
-  for (const [name, arg] of Object.entries(workflow.args)) {
+  const names = new Map<string, string>();
+  const taken = new Set<string>();
+  for (const name of Object.keys(workflow.args)) {
     const choice: { name?: string; value?: string } | undefined = choices.inputs?.[name];
     const to = choice?.name?.trim().toLowerCase().replace(/[^a-z0-9_]+/g, "_") || name;
     if (!ARG_NAME.test(to)) return { error: `"${choice?.name}" can't be an input's name: use letters, numbers and _ only, starting with a letter.` };
-    if (to !== name && (to in args || (to in workflow.args && !(choices.inputs?.[to]?.name)))) return { error: `There is already an input named ${to}.` };
-    if (to !== name) steps = renameArg(steps, name, to);
+    if (taken.has(to)) return { error: `There is already an input named ${to}.` };
+    names.set(name, to);
+    taken.add(to);
+  }
+  const fileInputs = new Set<string>();
+  const fileBindings = new Map<string, ReturnType<typeof fileTargetParts>>();
+  steps = steps.map((step) => {
+    if (step.kind !== "file") return step;
+    const parts = fileTargetParts(step.path, workflow.args);
+    fileBindings.set(step.id, typeof parts === "string" ? parts : parts.map((part) => typeof part === "string" ? part : { $arg: names.get(part.$arg)! }));
+    if (typeof parts === "string") return step;
+    const path = parts.map((part) => {
+      if (typeof part === "string") return part;
+      fileInputs.add(names.get(part.$arg)!);
+      return choices.inputs?.[part.$arg]?.value ?? String(workflow.args[part.$arg]!.default);
+    }).join("");
+    return { ...step, path };
+  });
+  steps = renameArgs(steps, names);
+  const args: Workflow["args"] = {};
+  const used = (name: string) => fileInputs.has(name) || JSON.stringify(steps).includes(`"$arg":"${name}"`) || JSON.stringify(steps).includes(`{${name}}`) || steps.some((step) => step.kind === "shell" && new RegExp(`OMB_ARG_${name.toUpperCase()}(?![A-Z0-9_])`).test(step.run));
+  for (const [name, arg] of Object.entries(workflow.args)) {
+    const to = names.get(name)!;
+    const choice = choices.inputs?.[name];
     if (!used(to)) continue;
     args[to] = { ...arg, ...(choice?.value !== undefined ? { default: choice.value } : {}) };
   }
-  return { ...workflow, args, steps };
+  for (const name of fileInputs) {
+    const value = args[name]!.default;
+    if (value === "") return { error: `The file input "${name}" needs a nonempty saved value.` };
+  }
+  if (steps.some((step) => step.kind === "file" && (!step.path || step.path.length > 1_000))) return { error: "A file target must be between 1 and 1000 characters." };
+  for (const step of steps) {
+    if (step.kind === "file" && JSON.stringify(fileTargetParts(step.path, args)) !== JSON.stringify(fileBindings.get(step.id))) {
+      return { error: `The saved input values change which input controls the target of "${step.label}". Choose distinct file values that keep this target linked to the same input.` };
+    }
+  }
+  const chosen = { ...workflow, args, steps };
+  const renamed = [...names].filter(([from, to]) => from !== to);
+  if (renamed.length) {
+    const parsed = workflowSchema.safeParse(chosen);
+    const limit = !parsed.success && parsed.error.issues.find((issue) => issue.code === "too_big" && issue.origin === "string" && issue.path[0] === "steps");
+    if (limit && limit.code === "too_big") {
+      const inputs = renamed.map(([from, to]) => `"${from}" to "${to}"`).join(", ");
+      return { error: `Renaming input names (${inputs}) makes "${steps[Number(limit.path[1])]!.label}" exceed its ${limit.maximum}-character limit.` };
+    }
+  }
+  return chosen;
 }

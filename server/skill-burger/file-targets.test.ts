@@ -52,6 +52,7 @@ it.skipIf(process.platform === "win32").each([
   const saved = saveWorkflowSkill({ root, name: "archive-report", origin: "lead", botIds: ["lead"], workflow: chosen });
   if ("error" in saved) throw new Error(saved.error);
   const workflow = readWorkflowSkill(saved.name, root)!.workflow;
+  expect(workflow.steps[0]).toMatchObject({ kind: "file", path: `${prefix}report.txt` });
   const filename = override ? "current report.txt" : "report.txt";
   const result = await startRun({ name: saved.name, botId: "lead", threadId: "current", sha256: saved.sha256, workflow, ...(override ? { args: { report: filename } } : {}) }, depsIn(root));
   expect(result).toMatchObject({ ok: true, status: "ok" });
@@ -75,6 +76,76 @@ it("still rejects a selected file target outside the conversation before writing
   expect(existsSync(join(root, "outside.txt"))).toBe(false);
   expect(existsSync(join(cwd, "report.txt"))).toBe(false);
   expect(existsSync(join(cwd, "archive.txt"))).toBe(false);
+});
+
+it.each([
+  { value: "saved report.txt", labelled: true }, { value: "README", labelled: true },
+  { value: "saved report.txt", labelled: false }, { value: "README", labelled: false },
+])("keeps a file-only input after saving $value with labelled=$labelled", async ({ value, labelled }) => {
+  const root = mkdtempSync(join(tmpdir(), "burger-file-target-choice-"));
+  roots.push(root);
+  const draft = draftWorkflow(recorded("reports/report.txt"))!;
+  if (!labelled) delete draft.workflow.args.file!.label;
+  const chosen = applyChoices(draft.workflow, { skip: ["s2"], inputs: { file: { name: "output", value } } });
+  if ("error" in chosen) throw new Error(chosen.error);
+  expect(chosen.args).toEqual({ output: { default: value, ...(labelled ? { label: "file" } : {}) } });
+  expect(chosen.steps[0]).toMatchObject({ kind: "file", path: `reports/${value}` });
+  const saved = saveWorkflowSkill({ root, name: "file-only", origin: "lead", botIds: ["lead"], workflow: chosen });
+  if ("error" in saved) throw new Error(saved.error);
+  const workflow = readWorkflowSkill(saved.name, root)!.workflow;
+  for (const args of [undefined, { output: "current report.txt" }]) {
+    const result = await startRun({ name: saved.name, botId: "lead", threadId: "current", sha256: saved.sha256, workflow, args }, depsIn(root));
+    expect(result).toMatchObject({ ok: true, status: "ok" });
+    expect(readFileSync(join(root, "reports", args?.output ?? value), "utf8")).toBe(content);
+  }
+  expect(existsSync(join(root, "reports", "report.txt"))).toBe(false);
+});
+
+it("refuses a saved default that would capture another step's literal target", () => {
+  const workflow = workflowSchema.parse({ version: 1, summary: "Write and archive a report", args: { file: { default: "report.txt", label: "file" } }, steps: [
+    { id: "s1", kind: "file", label: "Report", path: "report.txt", content },
+    { id: "s2", kind: "file", label: "Fixed archive", path: "archive.txt", content: "archive" },
+  ] });
+  expect(applyChoices(workflow, { inputs: { file: { value: "archive.txt" } } })).toEqual({ error: expect.stringContaining('target of "Fixed archive"') });
+  expect(workflow.steps.map((step) => step.kind === "file" && step.path)).toEqual(["report.txt", "archive.txt"]);
+});
+
+it.each(["", "a".repeat(1_001), "archive.txt"])("refuses a saved file input that loses its usable target (%#. case)", (value) => {
+  const workflow = workflowSchema.parse({ version: 1, summary: "Write two reports", args: { file: { default: "report.txt" }, archive: { default: "archive.txt" } }, steps: [
+    { id: "s1", kind: "file", label: "Report", path: "report.txt", content },
+    { id: "s2", kind: "file", label: "Archive", path: "archive.txt", content },
+  ] });
+  expect(applyChoices(workflow, { inputs: { file: { value } } })).toHaveProperty("error");
+  expect(workflow.steps[0]).toMatchObject({ path: "report.txt" });
+});
+
+it("fills overlapping defaults once without interpreting a selected filename as another input", async () => {
+  const root = mkdtempSync(join(tmpdir(), "burger-file-target-overlap-"));
+  roots.push(root);
+  const workflow = workflowSchema.parse({ version: 1, summary: "Write the selected report", args: {
+    folder: { default: "reports/report.txt" }, file: { default: "report.txt" }, other: { default: "other.txt" },
+  }, steps: [
+    { id: "s1", kind: "file", label: "Write the report", path: "reports/report.txt", content },
+    { id: "s2", kind: "file", label: "Keep the literal suffix", path: "report.txt.bak", content },
+  ] });
+  const result = await startRun({ name: "overlap", botId: "lead", threadId: "current", sha256: "test", workflow,
+    args: { folder: "other.txt", file: "wrong.txt", other: "also-wrong.txt" } }, depsIn(root));
+  expect(result).toMatchObject({ ok: true, status: "ok" });
+  expect(readFileSync(join(root, "other.txt"), "utf8")).toBe(content);
+  expect(readFileSync(join(root, "report.txt.bak"), "utf8")).toBe(content);
+  expect(existsSync(join(root, "wrong.txt"))).toBe(false);
+  expect(existsSync(join(root, "also-wrong.txt"))).toBe(false);
+});
+
+it("keeps brace text in a literal target instead of treating it as a template", async () => {
+  const root = mkdtempSync(join(tmpdir(), "burger-file-target-braces-"));
+  roots.push(root);
+  const workflow = workflowSchema.parse({ version: 1, summary: "Write a literal target", args: { file: { default: "report.txt" } }, steps: [
+    { id: "s1", kind: "file", label: "Write literal braces", path: "{file}.txt", content },
+  ] });
+  expect(await startRun({ name: "braces", botId: "lead", threadId: "current", sha256: "test", workflow, args: { file: "other.txt" } }, depsIn(root))).toMatchObject({ ok: true, status: "ok" });
+  expect(readFileSync(join(root, "{file}.txt"), "utf8")).toBe(content);
+  expect(existsSync(join(root, "other.txt"))).toBe(false);
 });
 
 it.skipIf(process.platform === "win32")("keeps a filename that only contains the named file as a substring", async () => {
