@@ -30,6 +30,18 @@ async function within<T>(work: Promise<T>, ms: number, error: () => Error): Prom
   }
 }
 
+async function firstPageUrl(port: string): Promise<string> {
+  const signal = AbortSignal.timeout(10_000);
+  for (;;) {
+    const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal });
+    if (!response.ok) throw new Error(`Chrome's DevTools target list returned HTTP ${response.status}`);
+    const targets = await response.json() as Array<{ type: string; webSocketDebuggerUrl?: string }>;
+    const url = targets.find((target) => target.type === "page" && target.webSocketDebuggerUrl)?.webSocketDebuggerUrl;
+    if (url) return url;
+    await delay(100, undefined, { signal });
+  }
+}
+
 export async function openHeadlessChrome(profile: string, executable = CHROME_PATH): Promise<HeadlessPage> {
   const chrome = spawn(executable, ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
     `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank"], { stdio: "ignore" });
@@ -44,8 +56,7 @@ export async function openHeadlessChrome(profile: string, executable = CHROME_PA
       try { port = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]!.trim(); } catch {}
     }
     if (!port) throw new Error(`Chrome did not start${spawnError ? `: ${spawnError.message}` : ""}`);
-    const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as Array<{ type: string; webSocketDebuggerUrl: string }>;
-    const opening = new WebSocket(targets.find((target) => target.type === "page")!.webSocketDebuggerUrl);
+    const opening = new WebSocket(await firstPageUrl(port));
     socket = opening;
     await new Promise((done, fail) => { opening.onopen = done; opening.onerror = () => fail(new Error("Chrome's DevTools connection did not open")); });
   } catch (error) {
