@@ -4593,5 +4593,9 @@
   "serverError.auth.sharedServerServiceOnly": "forbidden: on this shared server a local request without a session may only use the service routes; sign in to change settings, people or access",
   "serverError.auth.proxyPair": "forbidden: this request came through a proxy (pair this device to use the server remotely)",
   "serverError.auth.loopbackPair": "forbidden: loopback host required (pair this device to use the server remotely)",
-  "serverError.auth.lacksScope": "forbidden: this session lacks the {scope} scope"
+  "serverError.auth.lacksScope": "forbidden: this session lacks the {scope} scope",
+  "automations.pauseAll": "Alle pausieren",
+  "automations.resumeAll": "Alle fortsetzen",
+  "automations.pausedAll.one": "1 Automatisierung pausiert.",
+  "automations.pausedAll.other": "{count} Automatisierungen pausiert."
 }
