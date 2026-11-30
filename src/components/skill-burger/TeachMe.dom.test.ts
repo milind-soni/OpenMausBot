@@ -43,6 +43,7 @@ beforeEach(() => {
     if (path === "/api/skill-burgers/record/start") return { recording: { botId: "scout", threadId: "t1", startedAt: 1 } };
     if (path === "/api/skill-burgers/record/stop") return { recording };
     if (path === "/api/skill-burgers/record/compile") return { draft };
+    if (path === "/api/skill-burgers/record/scout/rec-1") return { removed: true };
     if (path === "/api/skill-burgers") return { skill };
     throw new Error(`unexpected ${path}`);
   });
@@ -94,6 +95,25 @@ it("drops a demonstration the person does not want", async () => {
   expect(fixture.api).toHaveBeenCalledWith("/api/skill-burgers/record/stop", { method: "POST", body: JSON.stringify({ botId: "scout", threadId: "t1", discard: true }) });
   expect(fixture.closed).toHaveBeenCalledTimes(1);
   expect(phase()).toBeUndefined();
+});
+
+it("deletes a saved demonstration the person discards at the preview", async () => {
+  await render();
+  await act(async () => { byText("Stop")!.click(); await settle(); });
+  expect(phase()).toBe("preview");
+  await act(async () => { byText("Discard")!.click(); await settle(); });
+  expect(fixture.api).toHaveBeenCalledWith("/api/skill-burgers/record/scout/rec-1", { method: "DELETE" });
+  expect(fixture.closed).toHaveBeenCalledTimes(1);
+  expect(phase()).toBeUndefined();
+});
+
+it("deletes a saved demonstration left at the preview when the panel goes away", async () => {
+  await render();
+  await act(async () => { byText("Stop")!.click(); await settle(); });
+  expect(phase()).toBe("preview");
+  await act(async () => { root.unmount(); await settle(); });
+  root = createRoot(host);
+  expect(fixture.api).toHaveBeenCalledWith("/api/skill-burgers/record/scout/rec-1", { method: "DELETE" });
 });
 
 it("says why it cannot start", async () => {

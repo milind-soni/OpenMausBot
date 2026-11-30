@@ -11,7 +11,7 @@ import { json, readBody } from "../harness/http.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { dispatchRoutes } from "../routes/table.ts";
 import { BrowserRecorder, RECORDER_BINDING, type RecorderSession } from "../browser/cdp/record.ts";
-import { listRecordings, readRecording, recordingPath, saveRecording } from "./record.ts";
+import { listRecordings, readRecording, recordingPath, saveRecording, type SavedRecording } from "./record.ts";
 import { createSkillBurgerRoutes, SKILL_BURGER_RECORD_COMPILE_PATH, SKILL_BURGER_RECORD_PATH, SKILL_BURGER_RECORD_START_PATH, SKILL_BURGER_RECORD_STOP_PATH, type SkillBurgerRouteDeps } from "./routes.ts";
 import type { SkillBurgerRecordings } from "./recording.ts";
 import { traceToRunMessages, type RecordedTrace } from "../../shared/skill-burger/record.ts";
@@ -242,4 +242,30 @@ it("keeps a recording made in a conversation the person cannot see out of reach"
   expect((await api(`/api/skill-burgers/record/${bot}/${id}`)).status).toBe(404);
   expect((await api(SKILL_BURGER_RECORD_COMPILE_PATH, send({ botId: bot, id }))).status).toBe(404);
   expect((await api("/api/skill-burgers", send({ botId: bot, recordingId: id, summary: "Send it" }))).status).toBe(404);
+});
+
+it("deletes a saved demonstration for its own bot and conversation only", async () => {
+  const { api, bot, root } = await serve({ levelOf: () => "chat" }, ["chat"]);
+  const mine = saveRecording({ dataDir: root, botId: bot, trace: await recordedTrace() }) as SavedRecording;
+  const other = saveRecording({ dataDir: root, botId: "other-bot", id: "other-demo", trace: await recordedTrace() }) as SavedRecording;
+  const hidden = saveRecording({ dataDir: root, botId: bot, threadId: "secret", trace: await recordedTrace() }) as SavedRecording;
+  const drop = (path: string) => api(path, { method: "DELETE" });
+
+  expect((await drop(`/api/skill-burgers/record/${bot}/missing`)).status).toBe(404);
+  expect((await drop(`/api/skill-burgers/record/${bot}/..%2Fescape`)).status).toBe(404);
+  expect((await drop(`/api/skill-burgers/record/${bot}/other-demo`)).status).toBe(404);
+  expect(existsSync(recordingPath(root, "other-bot", other.id))).toBe(true);
+  expect((await drop(`/api/skill-burgers/record/${bot}/${hidden.id}`)).status).toBe(404);
+  expect(existsSync(recordingPath(root, bot, hidden.id))).toBe(true);
+
+  expect((await drop(`/api/skill-burgers/record/${bot}/${mine.id}`)).body).toEqual({ removed: true });
+  expect(existsSync(recordingPath(root, bot, mine.id))).toBe(false);
+  expect((await drop(`/api/skill-burgers/record/${bot}/${mine.id}`)).status).toBe(404);
+});
+
+it("refuses to delete a demonstration for a viewer", async () => {
+  const { api, bot, root } = await serve({ levelOf: () => "view" }, ["chat"]);
+  const saved = saveRecording({ dataDir: root, botId: bot, trace: await recordedTrace() }) as SavedRecording;
+  expect((await api(`/api/skill-burgers/record/${bot}/${saved.id}`, { method: "DELETE" })).status).toBe(403);
+  expect(existsSync(recordingPath(root, bot, saved.id))).toBe(true);
 });

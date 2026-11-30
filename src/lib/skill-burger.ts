@@ -67,6 +67,11 @@ export async function compileRecording(botId: string, recordingId: string): Prom
   return draft;
 }
 
+/** Drops a demonstration that was saved to disk but not kept: the preview's Discard. */
+export async function discardRecording(botId: string, recordingId: string): Promise<void> {
+  await api(`/api/skill-burgers/record/${encodeURIComponent(botId)}/${encodeURIComponent(recordingId)}`, { method: "DELETE" });
+}
+
 const path = (name: string, query = "") => `/api/skill-burgers/${encodeURIComponent(name)}${query ? `?${query}` : ""}`;
 
 /** Undo or remove: takes away the copy with this hash; one that changed since is refused. */

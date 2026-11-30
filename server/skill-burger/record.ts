@@ -2,7 +2,7 @@
 // <dataDir>/recordings/<bot>/<id>.jsonl. The folder is 0700 and the file 0600: a demonstration can hold anything the
 // person typed, even after normalization only keeps non-secret steps.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 
 import { RECORDED_MAX_BYTES, normalizeTrace, type RecordedEvent, type RecordedTrace } from "../../shared/skill-burger/record.ts";
@@ -143,6 +143,18 @@ export function readRecording(dataDir: string, botId: string, id: string): Recor
     };
   } catch {
     return null;
+  }
+}
+
+/** Drops one saved demonstration; false when there is no such file under this bot. */
+export function removeRecording(dataDir: string, botId: string, id: string): boolean {
+  let path: string;
+  try { path = recordingPath(dataDir, botId, id); } catch { return false; }
+  try {
+    unlinkSync(path);
+    return true;
+  } catch {
+    return false;
   }
 }
 

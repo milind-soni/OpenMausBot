@@ -14,7 +14,7 @@ import { applyDecisions, decisionsPrompt, parseDecisions, type Decisions } from 
 import { applyChoices, draftView } from "../../shared/skill-burger/draft-view.ts";
 import { applyEdit, editUndo, insertFix } from "./edit.ts";
 import type { RunHistory } from "./history.ts";
-import { readRecording, saveRecording } from "./record.ts";
+import { readRecording, removeRecording, saveRecording } from "./record.ts";
 import type { SkillBurgerRecordings } from "./recording.ts";
 import { defaultDataDir } from "../data-dir.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -266,14 +266,16 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       if (!draft) return json(res, 422, { error: "There is nothing here a bot can repeat yet." });
       return json(res, 200, { draft: draftView(draft.workflow, draft.layers, messages) });
     }
-    const recordingRead = /^\/api\/skill-burgers\/record\/([^/]+)\/([^/]+)$/.exec(path);
-    if (recordingRead && method === "GET") {
-      const botId = decodeURIComponent(recordingRead[1]!);
-      const recordingId = decodeURIComponent(recordingRead[2]!);
+    const recordingItem = /^\/api\/skill-burgers\/record\/([^/]+)\/([^/]+)$/.exec(path);
+    if (recordingItem && (method === "GET" || method === "DELETE")) {
+      const botId = decodeURIComponent(recordingItem[1]!);
+      const recordingId = decodeURIComponent(recordingItem[2]!);
       if (!RECORDING_ID.test(botId) || !RECORDING_ID.test(recordingId)) return json(res, 404, { error: "No such recording." });
       if (!mayAdd(auth, botId)) return json(res, 403, { error: CANT_ADD });
       const trace = readRecording(deps.dataDir ?? defaultDataDir(), botId, recordingId);
-      return trace && mayUseRecording(auth, botId, trace.threadId) ? json(res, 200, { trace }) : json(res, 404, { error: "No such recording." });
+      if (!trace || !mayUseRecording(auth, botId, trace.threadId)) return json(res, 404, { error: "No such recording." });
+      if (method === "DELETE") return removeRecording(deps.dataDir ?? defaultDataDir(), botId, recordingId) ? json(res, 200, { removed: true }) : json(res, 404, { error: "No such recording." });
+      return json(res, 200, { trace });
     }
     if (path !== SKILL_BURGERS_PATH && !path.startsWith(`${SKILL_BURGERS_PATH}/`)) return PASS;
     const botIds = deps.botIds();

@@ -4,7 +4,7 @@ import { Check, Loader2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { t } from "@/lib/i18n";
-import { compileRecording, saveBurger, startTeaching, stopTeaching, type SavedRecording } from "@/lib/skill-burger";
+import { compileRecording, discardRecording, saveBurger, startTeaching, stopTeaching, type SavedRecording } from "@/lib/skill-burger";
 import type { DraftView } from "../../../shared/skill-burger/draft-view";
 import { DraftInputs, DraftSteps, type InputChoices } from "./DraftSteps";
 
@@ -32,6 +32,8 @@ export function TeachMe({ botId, threadId, open, onClose }: { botId: string; thr
   const begun = useRef(false);
   const started = useRef(false);
   const cancelled = useRef(false);
+  // A demonstration on disk from Stop but not yet saved as a burger: leaving it must not leave the file behind.
+  const saved = useRef<SavedRecording | null>(null);
   // Unmounting the panel must not leave the server watching the page for good.
   const watching = useRef(false);
   watching.current = phase.state === "recording" || phase.state === "reading";
@@ -53,11 +55,17 @@ export function TeachMe({ botId, threadId, open, onClose }: { botId: string; thr
   useEffect(() => () => {
     cancelled.current = true;
     if (started.current && watching.current) void stopTeaching(botId, threadId, true).catch(() => undefined);
+    const recording = saved.current;
+    saved.current = null;
+    if (recording) void discardRecording(botId, recording.id).catch(() => undefined);
   }, [botId, threadId]);
   useEffect(() => { if (phase.state === "preview") summaryField.current?.focus(); }, [phase.state]);
 
   const close = () => {
     if (watching.current) void stopTeaching(botId, threadId, true).catch(() => undefined);
+    const recording = saved.current;
+    saved.current = null;
+    if (recording) void discardRecording(botId, recording.id).catch(() => undefined);
     setPhase({ state: "idle" });
     begun.current = false;
     setSummary("");
@@ -72,6 +80,7 @@ export function TeachMe({ botId, threadId, open, onClose }: { botId: string; thr
     try {
       const recording = await stopTeaching(botId, threadId);
       if (!recording) throw new Error(t("skillBurger.teach.empty"));
+      saved.current = recording;
       const draft = await compileRecording(botId, recording.id);
       if (!draft) throw new Error(t("skillBurger.teach.empty"));
       setSummary("");
@@ -95,6 +104,7 @@ export function TeachMe({ botId, threadId, open, onClose }: { botId: string; thr
         botId, recordingId: preview.recording.id, summary: words,
         ...(skipped.size ? { skip: [...skipped] } : {}), ...(Object.keys(changed).length ? { inputs: changed } : {}),
       });
+      saved.current = null;
       setPhase({ state: "saved" });
     } catch (cause) {
       setPhase(preview);
