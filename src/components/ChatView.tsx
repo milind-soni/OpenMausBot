@@ -49,6 +49,7 @@ import { isCancelledTranscriptRow, PERSON_STOPPED_TURN_NAME } from "../../shared
 import { stopNoticeDue, useStoppedAt } from "@/lib/stop-turn";
 import { THIS_COMPUTER_NOT_READY } from "../../shared/your-computer";
 import { BotAvatar } from "./Avatar";
+import { ClusterLabel } from "./RoomClusterLabel";
 import { TurnPresence } from "./TurnPresence";
 import { showToolCallsEnabled } from "@/lib/feature-flags";
 import { stateForBot } from "@/lib/mascot";
@@ -686,7 +687,9 @@ const MessagesList = memo(function MessagesList({
               const peer = peerLine(m) ?? peerRequest(m, botId);
               const user = m.role === "user" && !peer;
               if (!user && isPureLeakedSystemHarnessMessage(m.text) && !m.attachments?.length) return null;
-              return (
+              // A teammate the person tagged here answers in its own name (server/tagged-answer.ts).
+              const teammate = m.role === "bot" && m.from && m.from.botId !== botId ? m.from : undefined;
+              const bubble = (
                 <Bubble
                   message={m}
                   emerging={m.id === emergingId}
@@ -705,6 +708,9 @@ const MessagesList = memo(function MessagesList({
                   onReply={onReply} forked={forked.has(m.id)} earlierRound={earlier.get(m.id)}
                 />
               );
+              return teammate
+                ? <><ClusterLabel bot={bots.find((one) => one.id === teammate.botId)} name={teammate.name} color={teammate.color} />{bubble}</>
+                : bubble;
             }
           }
         })();
@@ -781,8 +787,8 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
   });
 
   const lastBotTextId = useMemo(
-    () => [...messages].reverse().find((m) => m.role === "bot" && m.kind === "text")?.id,
-    [messages],
+    () => [...messages].reverse().find((m) => m.role === "bot" && m.kind === "text" && (!m.from || m.from.botId === bot.id))?.id,
+    [messages, bot.id],
   ); const unreadDivider = useUnreadDivider({ threadId: bot.threadId, messages: chatMessages, following });
 
   const bots = useStoreSelector((s) => s.bots, sameDrawnBots);

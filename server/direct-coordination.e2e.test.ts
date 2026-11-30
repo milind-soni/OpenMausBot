@@ -160,6 +160,23 @@ it("lets a bot ask a bot in another department directly, with nothing set up fir
   expect(said.some((message: any) => message.text === "Clive says yes: the latest PHP is fine for us.")).toBe(true);
 }), 45_000);
 
+it("shows a tagged teammate's answer in the asker's chat under its own name (#8096)", () => fixture(async f => {
+  await f.api(`/api/bots/${f.chief.id}`, { managedSections: [] }, "PATCH");
+  f.plan[f.lead.id] = {
+    steps: [{ arguments: { bot_ids: ["Clive"], message: "Can we upgrade to the latest PHP version?", consult: true } }],
+    reply: "Asked Clive", resumeReply: "Nothing to add.",
+  };
+  f.plan[f.chief.id] = { reply: "Yes, the latest PHP version is fine for us." };
+  f.save();
+  await f.cli("send", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--text", "@Clive can we upgrade to the latest PHP version?");
+  expect((await f.cli("wait", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--timeout", "30")).status).toBe("settled");
+  expect(f.evidence().find((turn: any) => turn.botId === f.lead.id).system).toContain("its answer shows in this chat under its own name");
+  const said = await f.messages(f.lead.activeTaskId);
+  expect(said).toContainEqual(expect.objectContaining({ role: "bot", kind: "text", text: "Yes, the latest PHP version is fine for us.",
+    from: expect.objectContaining({ botId: f.chief.id, name: "Clive" }) }));
+  expect(said.filter((message: any) => message.roomRequest?.phase === "result")).toHaveLength(1);
+}), 45_000);
+
 it.each([false, true])("starts independent work immediately and frees the Chief while waiting (source fails: %s)", fail => fixture(async f => {
   const sourceGate = join(f.session.info.dataDir, "source-ready");
   const childGate = join(f.session.info.dataDir, "child-ready");
