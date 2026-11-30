@@ -146,12 +146,12 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
 
   const holdModel = (selection: ModelSelection, scope: "model" | "credits", resetsAt?: number): void => {
     const at = now(), named = resetsAt !== undefined && resetsAt > at ? resetsAt : undefined;
-    // A refusal that names no reset still uses the usage meter's time for that model's allowance, when it has one.
-    const metered = named ? undefined : deps.resetAt?.(selection.instanceId, selection.model) ?? undefined;
+    // A refusal that names no reset still uses a full usage meter's time for that model (what blockedUntil returns).
+    const metered = named ? undefined : deps.blockedUntil(selection.instanceId, selection.model) ?? undefined;
     const untilReset = named ?? (metered !== undefined && metered > at ? metered : undefined);
-    // A named reset is tried again after MODEL_HOLD_MS in case the window ended early; a meter reading is the real time.
+    // Tried again after MODEL_HOLD_MS in case the window ended early, named reset and full meter alike.
     heldModels.set(modelKey(selection), { until: untilReset === undefined ? Math.min(at + UNNAMED_LIMIT_MS, at + MODEL_HOLD_MS)
-      : named ? Math.min(untilReset, at + MODEL_HOLD_MS) : untilReset, ...(untilReset ? { resetsAt: untilReset } : {}), scope });
+      : Math.min(untilReset, at + MODEL_HOLD_MS), ...(untilReset ? { resetsAt: untilReset } : {}), scope });
     save();
   };
 
@@ -311,8 +311,8 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     passedOver,
     /** This model alone, held by its own limit; null when it is not. */
     modelHeld,
-    /** This model's own limit refused a turn: it is held until the reset the limit named, an hour when it named none,
-     * and at most MODEL_HOLD_MS. */
+    /** This model's own limit refused a turn: it is held until the reset the limit named, a full usage meter's reset
+     * when it named none, an hour when neither is known, and at most MODEL_HOLD_MS. */
     holdModel,
     /** The AI refused a turn because it is signed out. */
     noteSignedOut,
