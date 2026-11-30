@@ -223,7 +223,20 @@ export class WaitManager {
     };
     this.commit(() => this.waits.push(wait));
     if (wait.followUp) {
-      const cardMessageId = this.options.showCard(wait as WaitRecord & { followUp: string });
+      let cardMessageId: string | undefined;
+      try {
+        cardMessageId = this.options.showCard(wait as WaitRecord & { followUp: string });
+      } catch (error) {
+        // The card is how the person cancels this wait, so a call whose card cannot be written must leave nothing
+        // behind: the tool call fails and the model asks again, instead of a wait nobody can see. When that cleanup
+        // also fails, the caller still needs the reason the card could not be written.
+        try {
+          this.commit(() => { this.waits = this.waits.filter((w) => w !== wait); });
+        } catch (cleanupError) {
+          console.error(`wait ${wait.id}: could not take the wait back out`, cleanupError);
+        }
+        throw error;
+      }
       if (cardMessageId) {
         try { this.commit(() => { wait.cardMessageId = cardMessageId; }); } catch (error) { console.error(`wait ${wait.id}: could not store the card id`, error); }
       }

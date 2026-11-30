@@ -286,6 +286,31 @@ describe("WaitManager", () => {
     expect(h.showCard).toHaveBeenCalledTimes(1);
   });
 
+  it("stores no wait when its card could not be written, so a failed call leaves nothing behind", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const h = harness();
+    // A message database that refuses the append: the tool call fails, and the model will ask again.
+    h.showCard.mockImplementation(() => { throw new Error("disk full"); });
+    await expect(h.create({ kind: "file_exists", path: "/r.txt" }, { followUp: "Summarise it." })).rejects.toThrow("disk full");
+    expect(h.manager.list("bot-1")).toEqual([]);
+    expect(h.reload().owners()).toEqual([]);
+    error.mockRestore();
+  });
+
+  it("reports the card's own error when taking the wait back out also fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const h = harness();
+    h.showCard.mockImplementation(() => { throw new Error("card append failed"); });
+    // The first save stores the wait; the cleanup save fails too, as a full disk would.
+    let saves = 0;
+    vi.spyOn(h.manager as unknown as { save(): void }, "save").mockImplementation(() => {
+      saves += 1;
+      if (saves === 2) throw new Error("cleanup save failed");
+    });
+    await expect(h.create({ kind: "file_exists", path: "/r.txt" }, { followUp: "Summarise it." })).rejects.toThrow("card append failed");
+    error.mockRestore();
+  });
+
   it("fires once: one line, one follow-up, the card settled, and the wait gone", async () => {
     const h = harness();
     await h.create({ kind: "file_exists", path: "/r.txt" }, { label: "the report", followUp: "Summarise it." });
