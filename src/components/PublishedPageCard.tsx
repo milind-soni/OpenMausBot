@@ -8,7 +8,6 @@ import { usePageOpener } from "@/lib/page-open";
 import { t } from "@/lib/i18n";
 import { api, useStore, type Message } from "@/state/store";
 import { ASK_CHIP, ASK_CHIP_IDLE, ASK_PRIMARY_BUTTON } from "./AskCard";
-import { openOwnerPage } from "./app/app-api";
 
 const usageLine = (card: Card) => card.usage ? t("chat.page.usage", { pages: card.usage.pages, limit: card.usage.limit }) : null;
 
@@ -38,7 +37,6 @@ export function PublishedPageCard({ message }: { message: Message }) {
     finally { setBusy(false); }
   };
   const usage = usageLine(card), owner = card.visibility === "owner";
-  const open = () => (owner && card.pageId ? void openOwnerPage(card.pageId, card.url!) : openPage(card.url!));
   return (
     <div data-published-page={card.pageId ?? "limit"} className="w-full max-w-md overflow-hidden rounded-xl border border-hairline/40 bg-panel px-3 py-2.5 text-sm">
       <div className="flex min-w-0 items-center gap-2">
@@ -49,14 +47,14 @@ export function PublishedPageCard({ message }: { message: Message }) {
       </div>
       {card.state === "live" && card.url && <>
         {card.uncertain && <p role="status" className="mt-1 text-[13px] text-ink-secondary">{t("chat.page.uncertain")}</p>}
-        <a href={card.url} dir="ltr" onClick={(event) => { event.preventDefault(); open(); }}
+        <a href={card.url} dir="ltr" onClick={(event) => { event.preventDefault(); openPage(card.url!); }}
           className="mt-1 block truncate text-[13px] text-accent-text hover:underline">{card.url}</a>
         <div className="mt-2 flex flex-wrap gap-1.5">
           <button type="button" onClick={copy} className={cn(ASK_CHIP, ASK_CHIP_IDLE)}>
             {copied === "copied" ? <Check size={14} /> : <Copy size={14} />}
             {t(copied === "copied" ? "chat.page.copied" : "chat.page.copyLink")}
           </button>
-          <button type="button" onClick={open} className={cn(ASK_CHIP, ASK_CHIP_IDLE)}>
+          <button type="button" onClick={() => openPage(card.url!)} className={cn(ASK_CHIP, ASK_CHIP_IDLE)}>
             <ArrowUpRight size={14} />{t("chat.page.open")}
           </button>
           <button type="button" onClick={() => void unpublish()} disabled={busy} className={cn(ASK_CHIP, ASK_CHIP_IDLE)}>

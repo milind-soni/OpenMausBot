@@ -1,4 +1,3 @@
-import { openExternalLink } from "@/lib/app-links";
 import { t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/store";
 import type { AppBlockedReason, AppDocument } from "../../../shared/app";
@@ -144,13 +143,4 @@ export async function unpublishPage(pageId: string): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-/** Opens an owner-only page. A browser signed in to this server opens its link as it is; the desktop app's system browser
- * is not signed in, so it gets a one-time link that lets that browser in for this page alone. */
-export async function openOwnerPage(pageId: string, url: string): Promise<void> {
-  if (!window.ogb?.openExternal) return openExternalLink(url);
-  let once = url;
-  try { once = (await api<{ url: string }>(`/api/published-pages/${encodeURIComponent(pageId)}/open`, { method: "POST", body: "{}" })).url; } catch { /* the plain link still opens where the owner is signed in */ }
-  await openExternalLink(once);
 }

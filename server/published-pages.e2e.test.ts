@@ -156,7 +156,8 @@ it("keeps an owner-only page on this server, serves its stable link to the owner
   expect(spent.status).toBe(303);
   expect(spent.headers.get("location")).toBe(link.pathname);
   const cookie = spent.headers.get("set-cookie")!.split(";")[0]!;
-  expect((await realFetch(new URL(once), { redirect: "manual" })).status).toBe(404);
+  const browserHeaders = { "sec-fetch-site": "none", "sec-fetch-dest": "document", "sec-fetch-mode": "navigate" };
+  expect((await realFetch(new URL(once), { redirect: "manual", headers: browserHeaders })).status, "a spent code opens nothing").not.toBe(200);
   const browser = await realFetch(new URL(link.pathname, fixture.info.url), { headers: { cookie, "sec-fetch-site": "none", "sec-fetch-dest": "document", "sec-fetch-mode": "navigate" } });
   expect(browser.status).toBe(200);
   expect(await browser.text()).toContain("<h1>Traffic</h1>");

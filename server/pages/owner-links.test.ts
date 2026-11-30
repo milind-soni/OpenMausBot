@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PublishedPageFiles } from "./owner-files.ts";
-import { createOwnerPageLinks, OWNER_PAGE_COOKIE } from "./owner-links.ts";
+import { createOwnerPageLinks, OWNER_PAGE_CODE, OWNER_PAGE_COOKIE } from "./owner-links.ts";
 
 const PAGE = "abcdefghijklmnopqrstuvwxyz";
 const STABLE = `/api/published-pages/${PAGE}/`;
@@ -67,6 +67,7 @@ describe("an owner-only page's stable link", () => {
     expect(sent.headers).not.toHaveProperty("access-control-allow-origin");
     expect(String(sent.headers!["content-security-policy"])).toContain("sandbox allow-scripts");
     expect(String(sent.headers!["content-security-policy"])).toContain("https://cloud.example.test");
+    expect(String(sent.headers!["content-security-policy"])).toContain("base-uri https://cloud.example.test/api/owner-page-files/;");
     expect(baseOf(sent.body)).toMatch(/^\/api\/owner-page-files\/[A-Za-z0-9_-]{43}\/$/);
     expect(String(sent.body)).toContain("<h1>Traffic</h1>");
     expect(String(sent.body)).not.toContain("<!doctype html><h1>");
@@ -127,18 +128,17 @@ describe("an owner-only page's token folder", () => {
 });
 
 describe("opening an owner-only page in a browser that is not signed in", () => {
-  const codeOf = (url: string) => new URL(url).searchParams.get("code")!;
+  const codeOf = (url: string) => new URL(url).searchParams.get(OWNER_PAGE_CODE)!;
 
   it("spends a one-time code for a page cookie, and moves the browser to the link without the code", () => {
     const links = linksFor();
     const url = links.openUrl(PAGE, OWNER);
-    expect(url).toMatch(new RegExp(`^https://cloud\\.example\\.test${STABLE}\\?code=[A-Za-z0-9_-]{43}$`));
-    const spent = early(links, `${STABLE}?code=${codeOf(url)}&period=2026-11`, { host: "cloud.example.test", "x-forwarded-proto": "https" });
+    expect(url).toMatch(new RegExp(`^https://cloud\\.example\\.test${STABLE}\\?${OWNER_PAGE_CODE}=[A-Za-z0-9_-]{43}$`));
+    const spent = early(links, `${STABLE}?${OWNER_PAGE_CODE}=${codeOf(url)}&period=2026-11`, { host: "cloud.example.test", "x-forwarded-proto": "https" });
     expect(spent).toMatchObject({ handled: true, status: 303, headers: { location: `${STABLE}?period=2026-11` } });
     const cookie = String(spent.headers!["set-cookie"]);
     expect(cookie).toMatch(new RegExp(`^${OWNER_PAGE_COOKIE}=[A-Za-z0-9_-]{43}; Path=${STABLE}; HttpOnly; SameSite=Lax; Max-Age=86400; Secure$`));
-    const again = early(links, `${STABLE}?code=${codeOf(url)}`);
-    expect(again).toMatchObject({ handled: true, status: 404 });
+    expect(early(links, `${STABLE}?${OWNER_PAGE_CODE}=${codeOf(url)}`).handled, "a spent code leaves the request to the gate").toBe(false);
 
     const held = cookie.split(";")[0]!;
     const opened = early(links, STABLE, { cookie: `other=1; ${held}`, host: "cloud.example.test" });
@@ -146,9 +146,10 @@ describe("opening an owner-only page in a browser that is not signed in", () => 
     expect(baseOf(opened.body)).toMatch(/^\/api\/owner-page-files\//);
   });
 
-  it("leaves the gate to answer a browser with no code and no cookie, or a cookie for nothing", () => {
+  it("leaves the gate to answer a browser with no code and no cookie, a cookie for nothing, or a page's own code query", () => {
     const links = linksFor();
     expect(early(links, STABLE).handled).toBe(false);
+    expect(early(links, `${STABLE}?code=abc`).handled).toBe(false);
     expect(early(links, STABLE, { cookie: `${OWNER_PAGE_COOKIE}=${"a".repeat(43)}` }).handled).toBe(false);
   });
 
@@ -157,9 +158,9 @@ describe("opening an owner-only page in a browser that is not signed in", () => 
     const links = linksFor({ now: () => now });
     const stale = links.openUrl(PAGE, OWNER);
     now += 2 * 60_000 + 1;
-    expect(early(links, `${STABLE}?code=${codeOf(stale)}`)).toMatchObject({ handled: true, status: 404 });
+    expect(early(links, `${STABLE}?${OWNER_PAGE_CODE}=${codeOf(stale)}`).handled).toBe(false);
     const fresh = links.openUrl(PAGE, { key: "session:s1", allowed: () => live });
-    const cookie = String(early(links, `${STABLE}?code=${codeOf(fresh)}`).headers!["set-cookie"]).split(";")[0]!;
+    const cookie = String(early(links, `${STABLE}?${OWNER_PAGE_CODE}=${codeOf(fresh)}`).headers!["set-cookie"]).split(";")[0]!;
     expect(early(links, STABLE, { cookie }).handled).toBe(true);
     live = false;
     expect(early(links, STABLE, { cookie }).handled).toBe(false);
@@ -168,7 +169,7 @@ describe("opening an owner-only page in a browser that is not signed in", () => 
   it("stops answering a cookie once the page is no longer owner-only", () => {
     let owner = true;
     const links = linksFor({ ownerPage: () => owner });
-    const cookie = String(early(links, `${STABLE}?code=${codeOf(links.openUrl(PAGE, OWNER))}`).headers!["set-cookie"]).split(";")[0]!;
+    const cookie = String(early(links, `${STABLE}?${OWNER_PAGE_CODE}=${codeOf(links.openUrl(PAGE, OWNER))}`).headers!["set-cookie"]).split(";")[0]!;
     owner = false;
     expect(early(links, STABLE, { cookie }).handled).toBe(false);
   });

@@ -2,7 +2,7 @@
 // - The page's address is its stable link, /api/published-pages/<id>/. It answers only the owner: a request the sign-in
 //   gate vouches for (an admin session, or this computer's own app), or a browser holding the page's own cookie.
 // - That cookie comes from a one-time code. The owner's app asks for one (POST .../open) and opens the stable link with
-//   `?code=` in a browser; the code is spent on first use, two minutes at most, and the answer moves the browser to the
+//   `?omb_page_code=` in a browser; the code is spent on first use, two minutes at most, and the answer moves the browser to the
 //   link without it. The cookie is HttpOnly, scoped to that page's path, and answers only while the page is still
 //   owner-only and the session that asked for it is still signed in.
 // - The page runs in an opaque-origin sandbox, which sends no cookie with its own files, so its relative URLs resolve to
@@ -22,6 +22,8 @@ import type { PublishedPageFiles } from "./owner-files.ts";
 export const OWNER_PAGE_FILES_PREFIX = "/api/owner-page-files/";
 export const OWNER_PAGE_PREFIX = "/api/published-pages/";
 export const OWNER_PAGE_COOKIE = "omb_owner_page";
+/** The one-time code's query name: one a page is unlikely to use for itself. */
+export const OWNER_PAGE_CODE = "omb_page_code";
 const OWNER_PAGE_PATH = /^\/api\/published-pages\/([a-z0-9]{20,63})(\/.*)?$/;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const DAY_MS = 24 * 60 * 60_000;
@@ -34,6 +36,8 @@ const MAX_CODES = 200;
 export function ownerPageCsp(origin: string): string {
   return BOT_HTML_CSP.split("; ").map((directive) => {
     if (/^(script|style|font|img|media|connect|worker)-src /.test(directive)) return `${directive} ${origin}`;
+    // The page's relative URLs resolve to its token folder through the <base> written ahead of it.
+    if (directive === "base-uri 'none'") return `base-uri ${origin}${OWNER_PAGE_FILES_PREFIX}`;
     return directive === "default-src 'none'" ? `default-src ${origin}` : directive;
   }).join("; ").concat("; sandbox allow-scripts allow-forms allow-modals allow-downloads allow-top-navigation-by-user-activation");
 }
@@ -146,7 +150,7 @@ export function createOwnerPageLinks(deps: {
       sweep(codes, CODE_MS, MAX_CODES);
       const code = token();
       codes.set(code, { pageId, viewer: viewer.key, allowed: viewer.allowed, used: now() });
-      return `${(deps.pageOrigin?.() ?? "").replace(/\/+$/, "")}${OWNER_PAGE_PREFIX}${pageId}/?code=${code}`;
+      return `${(deps.pageOrigin?.() ?? "").replace(/\/+$/, "")}${OWNER_PAGE_PREFIX}${pageId}/?${OWNER_PAGE_CODE}=${code}`;
     },
 
     /** Ahead of the sign-in gate: the token folders, a code being spent, and the stable link for a browser holding the
@@ -200,18 +204,16 @@ export function createOwnerPageLinks(deps: {
       if (!page || (method !== "GET" && method !== "HEAD") || !deps.ownerPage(page[1]!)) return false;
       const pageId = page[1]!;
       const params = new URLSearchParams(search);
-      const code = params.get("code");
-      if (code !== null) {
-        const grant = codes.get(code);
-        codes.delete(code);
-        if (!live(grant, pageId, CODE_MS)) {
-          answer(res, 404, "This link has expired. Open the page again from the app.");
-          return true;
-        }
+      const code = params.get(OWNER_PAGE_CODE);
+      const granted = code === null ? undefined : codes.get(code);
+      if (code !== null) codes.delete(code);
+      // A spent or unknown code is ignored: the page's cookie, or the owner's sign-in at the gate, may still open it.
+      if (code !== null && live(granted, pageId, CODE_MS)) {
+        const grant = granted;
         sweep(cookies, DAY_MS, MAX_TOKENS);
         const cookie = token();
         cookies.set(cookie, { ...grant, used: now() });
-        params.delete("code");
+        params.delete(OWNER_PAGE_CODE);
         const rest = params.toString();
         const secure = requestOrigin(req)?.startsWith("https://") === true;
         redirect(res, 303, `${OWNER_PAGE_PREFIX}${pageId}${page[2] ?? "/"}${rest ? `?${rest}` : ""}`, {

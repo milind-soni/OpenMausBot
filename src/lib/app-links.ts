@@ -44,7 +44,7 @@ export function platformLabel(platform?: string): string | null {
 
 export async function openExternalLink(url: string): Promise<void> {
   if (window.ogb?.openExternal) {
-    await window.ogb.openExternal(url);
+    await window.ogb.openExternal(await ownerPageOnce(url));
     return;
   }
   window.open(url, "_blank", "noopener,noreferrer");
@@ -54,4 +54,21 @@ export async function openExternalLink(url: string): Promise<void> {
 export async function openEmailDraft(url: string): Promise<void> {
   if (window.ogb) return openExternalLink(url);
   window.location.href = url;
+}
+
+/** An owner-only page's link, `/api/published-pages/<id>/`, opens only where the owner is signed in, and the system browser
+ * the desktop app hands links to is not. It gets the same link with a one-time code instead, which lets that browser in
+ * for this page alone; anything else, or a server that refuses, keeps the link as it was. */
+async function ownerPageOnce(url: string): Promise<string> {
+  let link: URL;
+  try { link = new URL(url); } catch { return url; }
+  const pageId = /^\/api\/published-pages\/([a-z0-9]{20,63})\/$/.exec(link.pathname)?.[1];
+  if (!pageId || link.search || link.hash) return url;
+  try {
+    const { api } = await import("@/state/api");
+    const once = new URL((await api<{ url: string }>(`/api/published-pages/${pageId}/open`, { method: "POST", body: "{}" })).url);
+    return once.origin === link.origin && once.pathname === link.pathname ? once.href : url;
+  } catch {
+    return url;
+  }
 }
