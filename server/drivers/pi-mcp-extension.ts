@@ -9,7 +9,7 @@ import { ASK_USER_TOOL, formatQuestionAnswers, MAX_OPTIONS, MAX_QUESTIONS, parse
 import { CALL_TOOL, directoryCallTarget, isDirectoryTool } from "../mcp-directory.ts";
 import { REMOTE_MCP_STARTUP_MS } from "../mcp-http.ts";
 import { modelVisible, withUiExtension } from "../mcp-app-observer.ts";
-import { MCP_RESULT_OUTPUT_SCHEMA, mcpContentToPiContent, type PiToolContent } from "../mcp-tool-content.ts";
+import { mcpContentToPiContent, type PiToolContent } from "../mcp-tool-content.ts";
 import { AGENTS_TOOL_TIMEOUT_SECONDS } from "./agents-tool-limit.ts";
 
 interface McpServerDef {
@@ -71,8 +71,6 @@ interface PiToolDefinition {
   label: string;
   description: string;
   parameters: TSchema;
-  /** The MCP `CallToolResult` shape, so a codemode script receives the tool's `structuredContent`. */
-  outputSchema?: unknown;
   /** Pi 1.0+: declared to the model and never callable from other tools, as Pi documents for tools that ask the user. */
   exposure?: "model-only";
   execute(
@@ -741,8 +739,6 @@ export default async function (pi: PiExtensionApi): Promise<void> {
           label: `${serverName}:${toolName}`,
           description: typeof tool.description === "string" ? tool.description : `${toolName} (MCP tool from ${serverName})`,
           parameters,
-          // The full CallToolResult, so a codemode script receives the MCP `structuredContent`.
-          outputSchema: MCP_RESULT_OUTPUT_SCHEMA,
           async execute(_toolCallId, params, signal, _onUpdate, ctx) {
             const target = directoryTool ? directoryCallTarget(toolName, params) : toolName;
             if (scope !== undefined && (enforcementFailed

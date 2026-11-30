@@ -22,7 +22,9 @@ function oneContentBlock(block: unknown): PiToolContent {
     case "text":
       return { type: "text", text: String(block.text ?? "") };
     case "image":
-      return { type: "image", data: String(block.data ?? ""), mimeType: String(block.mimeType ?? "") };
+      return typeof block.data === "string" && typeof block.mimeType === "string"
+        ? { type: "image", data: block.data, mimeType: block.mimeType }
+        : { type: "text", text: "[unsupported MCP content image]" };
     case "audio":
       // pi's model content has no audio; keep a placeholder so the block is visible, never silent.
       return { type: "text", text: `[audio ${String(block.mimeType ?? "unknown type")} omitted]` };
@@ -47,30 +49,3 @@ function oneContentBlock(block: unknown): PiToolContent {
 export function mcpContentToPiContent(content: unknown): PiToolContent[] {
   return (Array.isArray(content) ? content : []).map(oneContentBlock);
 }
-
-/** Schema of the `CallToolResult` every MCP tool returns: what programmatic callers (pi codemode
- * scripts) receive in `structuredContent`. `structuredContent` stays open because a server may
- * send any JSON value, including one it declares no schema for. */
-export const MCP_RESULT_OUTPUT_SCHEMA = {
-  type: "object",
-  properties: {
-    content: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: {
-          type: { enum: ["text", "image", "audio", "resource_link", "resource"] },
-          text: { type: "string" },
-          data: { type: "string" },
-          mimeType: { type: "string" },
-        },
-        required: ["type"],
-        additionalProperties: true,
-      },
-    },
-    structuredContent: {},
-    isError: { type: "boolean" },
-  },
-  required: ["content"],
-  additionalProperties: true,
-} as const;

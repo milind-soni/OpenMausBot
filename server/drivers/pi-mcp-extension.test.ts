@@ -75,6 +75,7 @@ describe("MCP content conversion", () => {
       { type: "resource", resource: { uri: "x://img", mimeType: "image/jpeg", blob: "aW1n" } },
       { type: "resource", resource: { uri: "x://bin", mimeType: "application/pdf", blob: "Ymlu" } },
       { type: "weird", foo: 1 },
+      { type: "image", data: 5, mimeType: "image/png" },
       "nonsense",
     ])).toEqual([
       { type: "text", text: "hi" },
@@ -85,6 +86,7 @@ describe("MCP content conversion", () => {
       { type: "image", data: "aW1n", mimeType: "image/jpeg" },
       { type: "text", text: "[binary resource x://bin (application/pdf) omitted]" },
       { type: "text", text: "[unsupported MCP content weird]" },
+      { type: "text", text: "[unsupported MCP content image]" },
       { type: "text", text: "[unsupported MCP content]" },
     ]);
   });
@@ -534,7 +536,6 @@ describe("Pi MCP extension registration", () => {
     await extension({ registerTool(tool) { tools.push(tool); }, on(event, handler) { handlers.set(event, handler); } });
     try {
       expect(tools.map((tool) => tool.name)).toEqual(["voicenote_show_voice_note"]);
-      expect(tools[0].outputSchema).toBeDefined();
       const result = await tools[0].execute("call", {}, undefined, undefined, { ui: { confirm: async () => true } });
       expect(result.structuredContent).toEqual({ id: "abc" });
       expect(result.details).toMatchObject({ server: "voicenote", tool: "show_voice_note", meta: { voicenote: { id: "abc" } } });
