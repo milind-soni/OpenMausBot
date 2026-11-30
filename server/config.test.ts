@@ -57,6 +57,11 @@ const reloaded = (patch: object, cfg: AppConfig = {}) =>
   changedInstanceIds(engineLaunches(instanceConfigs(cfg), {}), engineLaunches(instanceConfigs({ ...cfg, ...patch } as AppConfig), {}));
 
 describe("configuration boundaries", () => {
+  it("keeps the optional promotions preference in stored config and patches", () => {
+    expect(parseStoredConfig({ features: { promotions: false } }).features).toEqual({ promotions: false });
+    expect(parseConfigPatch({ features: { promotions: true } }).features).toEqual({ promotions: true });
+    expect(() => parseConfigPatch({ features: { promotions: "off" } })).toThrow();
+  });
   it("loads and takes a retired features.teamBoard without keeping it: the Team Board has no switch", () => {
     expect(parseStoredConfig({ features: { teamBoard: true, threadTabs: true } }).features).toEqual({ threadTabs: true });
     expect(parseConfigPatch({ features: { teamBoard: false } }).features).toEqual({});
@@ -575,13 +580,37 @@ describe("configuration boundaries", () => {
     expect(browserEngineAttachCdpUrl({ browserEngine: { attachCdpUrl: "" } })).toBeNull();
   });
 
-  it("takes browserEngine.idleTimeoutMinutes as whole minutes up to the engine's own hour", () => {
-    for (const value of [1, 10, 60]) {
+  it("keeps a private per-profile Chrome address while migrating a legacy partition", () => {
+    const configured = { id: "Scout", name: "Scout Chrome", browser: "chrome", cdpUrl: " http://127.0.0.1:9333 " };
+    expect(parseStoredConfig({ browserProfiles: [configured] }).browserProfiles).toEqual([
+      { ...configured, id: "scout", partitionId: "Scout", cdpUrl: "http://127.0.0.1:9333" },
+    ]);
+    for (const cdpUrl of ["", "70000", "ftp://localhost:9333", "https://", "https://somehost:70000"]) {
+      expect(() => parseStoredConfig({ browserProfiles: [{ ...configured, cdpUrl }] })).toThrow("browserProfiles.0.cdpUrl");
+    }
+    expect(() => parseStoredConfig({ browserProfiles: [{ id: "scout", name: configured.name, cdpUrl: configured.cdpUrl }] })).toThrow("browserProfiles.0.cdpUrl");
+    expect(() => parseConfigPatch({ browserProfiles: [{ ...configured, id: "scout" }] })).toThrow();
+  });
+
+  it("takes browserEngine.idleTimeoutMinutes as whole minutes from 0 (never) up to the engine's own hour, and clears on null patch", () => {
+    for (const value of [0, 1, 10, 60]) {
       expect(parseStoredConfig({ browserEngine: { idleTimeoutMinutes: value } })).toEqual({ browserEngine: { idleTimeoutMinutes: value } });
       expect(parseConfigPatch({ browserEngine: { idleTimeoutMinutes: value } })).toEqual({ browserEngine: { idleTimeoutMinutes: value } });
     }
-    for (const value of [0, 61, 2.5, -1, "10"]) expect(() => parseConfigPatch({ browserEngine: { idleTimeoutMinutes: value } })).toThrow();
+    expect(parseConfigPatch({ browserEngine: { idleTimeoutMinutes: null } })).toEqual({ browserEngine: { idleTimeoutMinutes: null } });
+    expect(() => parseStoredConfig({ browserEngine: { idleTimeoutMinutes: null } })).toThrow("browserEngine.idleTimeoutMinutes");
+    for (const value of [61, 2.5, -1, "10"]) expect(() => parseConfigPatch({ browserEngine: { idleTimeoutMinutes: value } })).toThrow();
     expect(parseConfigPatch({ browserEngine: { attachCdpUrl: "9333", idleTimeoutMinutes: 5 } })).toEqual({ browserEngine: { attachCdpUrl: "9333", idleTimeoutMinutes: 5 } });
+
+    const path = join(DATA_DIR, "config.json");
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(path, JSON.stringify({ browserEngine: { engine: "chrome", idleTimeoutMinutes: 0 } }));
+    try {
+      saveConfig({ browserEngine: { idleTimeoutMinutes: null } });
+      expect(JSON.parse(readFileSync(path, "utf8")).browserEngine).toEqual({ engine: "chrome" });
+    } finally {
+      rmSync(path, { force: true });
+    }
   });
 
   it("keeps a browser profile's My Chrome choice through saving, loading and migration, and nothing else", () => {
@@ -1358,6 +1387,44 @@ describe("Instance CLI override", () => {
     (persisted.custom.config as Record<string, unknown>).url = "https://changed.example.test/v1";
     expect(cfg.instances!.custom.config).toMatchObject({ url: "https://custom.example.test/v1" });
   });
+
+  it("validates openaiCompat.customHeaders in config and propagates them only to non-overridden non-built-in compat instances", () => {
+    const parsed = parseStoredConfig({
+      openaiCompat: {
+        url: "https://gw.example/v1",
+        customHeaders: { enabled: true, headers: [{ name: "X-Maus-Thread-ID", value: "{threadId}" }] },
+      },
+    });
+    expect(parsed.openaiCompat?.customHeaders).toEqual({
+      enabled: true,
+      headers: [{ name: "X-Maus-Thread-ID", value: "{threadId}", required: true, secret: false }],
+    });
+    expect(() => parseConfigPatch({
+      openaiCompat: { customHeaders: { enabled: true, headers: [{ name: "Authorization", value: "Bearer evil" }] } },
+    })).toThrow();
+    expect(() => parseConfigPatch({
+      openaiCompat: { customHeaders: { enabled: true, headers: [{ name: "X-Bad", value: "a\r\nb" }] } },
+    })).toThrow();
+
+    const cfg: AppConfig = {
+      openaiCompat: parsed.openaiCompat,
+      instances: {
+        openaiCompat: { driver: "openai-compat", config: {} },
+        inherited: { driver: "openai-compat" },
+        openai: { driver: "openai-compat", config: { url: "https://api.openai.com/v1", apiKeyEnv: "OMB_OPENAI_API_KEY" } },
+        openrouter: { driver: "openai-compat", config: { url: "https://openrouter.ai/api/v1", apiKeyEnv: "OMB_OPENROUTER_API_KEY" } },
+        "openai-compat-added": { driver: "openai-compat", config: { url: "https://generativelanguage.googleapis.com/v1beta/openai", key: "gemini-key" } },
+        override: { driver: "openai-compat", config: { url: "https://other.example/v1", customHeaders: { enabled: false, headers: [] } } },
+      },
+    };
+    const resolved = instanceConfigs(cfg);
+    expect(resolved.openaiCompat!.config).toMatchObject({ customHeaders: parsed.openaiCompat!.customHeaders });
+    expect(resolved.inherited!.config).toMatchObject({ customHeaders: parsed.openaiCompat!.customHeaders });
+    expect(resolved.openai!.config).not.toHaveProperty("customHeaders");
+    expect(resolved.openrouter!.config).not.toHaveProperty("customHeaders");
+    expect(resolved["openai-compat-added"]!.config).not.toHaveProperty("customHeaders");
+    expect(resolved.override!.config).toMatchObject({ customHeaders: { enabled: false, headers: [] } });
+  });
 });
 
 describe("OpenCode Go configuration", () => {
@@ -1913,6 +1980,15 @@ describe("credential env preference", () => {
     expect(JSON.parse(readFileSync(path, "utf8")).instances.openaiCompat).toEqual({
       ...entry, config: driver === "openai-compat" ? {} : entry.config,
     });
+  });
+
+  it("preserves per-profile CDP targets through settings edits", () => {
+    const profile = { id: "scout", name: "Scout", browser: "chrome", cdpUrl: "9333" };
+    writeFileSync(join(DATA_DIR, "config.json"), JSON.stringify({ browserProfiles: [profile] }));
+    saveConfig({ browserProfiles: [{ id: "scout", name: "Scout Chrome", browser: "chrome" }] });
+    expect(loadConfig().browserProfiles).toEqual([{ ...profile, name: "Scout Chrome" }]);
+    saveConfig({ browserProfiles: [{ id: "scout", name: "Scout Built-in" }] });
+    expect(loadConfig().browserProfiles).toEqual([{ id: "scout", name: "Scout Built-in" }]);
   });
 
   it("loads legacy browser profiles without resetting config and canonicalizes them on the next write", () => {

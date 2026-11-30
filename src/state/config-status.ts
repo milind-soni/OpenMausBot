@@ -12,6 +12,11 @@ export type NestedKeyName = "ttsKey" | "fishAudioKey" | "geminiTtsKey" | "cartes
 
 export interface ImageSlotStatus { provider: ImageProvider; model: string; configured: boolean }
 
+export interface OpenAiCompatCustomHeadersSummary {
+  enabled: boolean;
+  headers: Array<{ name: string; value?: string; configured: boolean; required: boolean; secret: boolean }>;
+}
+
 /** GET /api/config — configured flags only; secrets are never echoed. */
 export interface ConfigStatus {
   /** The workspace's banner picture (GET /api/workspace/banner), by a version that changes with it; null without one. */
@@ -37,7 +42,10 @@ export interface ConfigStatus {
   anthropic?: SavedKey & { everyClaudeBot?: boolean };
   openai?: SavedKey;
   openrouter?: SavedKey;
-  openaiCompat?: SavedKey & { url?: string };
+  openaiCompat?: SavedKey & {
+    url?: string;
+    customHeaders?: OpenAiCompatCustomHeadersSummary | { configured: boolean };
+  };
   /** what this server is entitled to; Settings shows only what works here.
    * `license` reaches admins only, and only while the key is inside its
    * warning window or grace period. */
@@ -80,6 +88,7 @@ export interface ConfigStatus {
   /** The server cannot read its saved routines, so none runs until it can. */
   routinesUnreadable?: true;
   threads?: { maxConcurrentPerBot: number; eventLogMaxBytes?: number; eventLogRetentionDays?: number };
+  threadTitles?: { model: Pick<ModelSelection, "instanceId" | "model"> | null; followUp: boolean; instances: string[] };
   automaticRecovery?: { enabled: boolean; backup?: ModelSelection };
   /** Prompt-cache keep-warm for idle Claude threads. Absent from older servers. */
   cacheKeepWarm?: { enabled: boolean; windowMinutes: number };
@@ -169,7 +178,7 @@ export interface ConfigStatus {
   /** What a paired phone calls this computer; "" uses the default. */
   computerName?: string;
   /** Opt-in flags. Absent means off. */
-  features?: { skillAuthoring: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; savedSteps?: boolean; savedStepsHere?: boolean; usbPhoneTakeover?: boolean; skillBurger?: boolean; threadTabs?: boolean; roomFeed?: boolean; roomFeedSince?: number; suggestedReplies?: boolean };
+  features?: { skillAuthoring: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; savedSteps?: boolean; savedStepsHere?: boolean; usbPhoneTakeover?: boolean; skillBurger?: boolean; threadTabs?: boolean; roomFeed?: boolean; roomFeedSince?: number; suggestedReplies?: boolean; promotions?: boolean };
   /** First-run progress: whether the welcome tour was finished and which
    * one-time hints were dismissed. Server-owned so it follows the workspace. */
   onboarding?: OnboardingStatus;
@@ -240,6 +249,8 @@ export interface BrowserEngineSummary {
   proxySaved?: boolean;
   /** Team Cloud only: whether this caller may change the shared SOCKS5 upstream. */
   proxyEditable?: boolean;
+  /** Idle close timeout in minutes (0 keeps browsers open; unset means 10 min on desktop or 3 min on Cloud). */
+  idleTimeoutMinutes?: number;
 }
 
 export interface BrowserProfile {
@@ -248,6 +259,8 @@ export interface BrowserProfile {
   /** "chrome": the profile's bots use the person's own Chrome (My Chrome).
    * Absent is the built-in browser. */
   browser?: "chrome";
+  /** The server config supplies a CDP address for this profile. */
+  attachedChrome?: true;
   /** Read-only durable Electron routing inherited from legacy profiles.
    * Config PATCH payloads must omit it. */
   partitionId?: string;

@@ -6,7 +6,9 @@ import { keySaved } from "@/lib/product-events";
 import { addedServers } from "@/lib/openai-compat-endpoints";
 import { GLM_ENDPOINTS } from "../../shared/glm-provider";
 import { cn } from "@/lib/cn";
+import { useAdvancedMode } from "@/lib/interface-mode";
 import { KEY_FIELD } from "./keys/KeyRow";
+import { OpenAiCompatCustomHeaders } from "./OpenAiCompatCustomHeaders";
 import { Select } from "./Select";
 
 export function modelIds(text: string): string[] {
@@ -93,6 +95,9 @@ function AddedServers({ servers }: { servers: ReturnType<typeof addedServers> })
   const [url, setUrl] = useState("");
   const [key, setKey] = useState("");
   const [models, setModels] = useState("");
+  /** The server serves a local model from a tunnel, VPN or reverse-proxy address. A technical choice, so Advanced only. */
+  const [local, setLocal] = useState(false);
+  const advanced = useAdvancedMode();
   const [busy, setBusy] = useState<"add" | "other" | null>(null);
   /** The last failure, and the server whose model-ID editor it belongs to (shown there instead of below the add form). */
   const [error, setError] = useState<{ text: string; at?: string } | null>(null);
@@ -125,12 +130,12 @@ function AddedServers({ servers }: { servers: ReturnType<typeof addedServers> })
     "add",
     () => api("/api/instances/openai-compat", {
       method: "POST",
-      body: JSON.stringify({ displayName: name.trim(), url: url.trim(), key: key.trim(), ...(modelIds(models).length ? { models: modelIds(models) } : {}) }),
+      body: JSON.stringify({ displayName: name.trim(), url: url.trim(), key: key.trim(), ...(modelIds(models).length ? { models: modelIds(models) } : {}), ...(advanced && local ? { local: true } : {}) }),
     }).then(
       (added) => { keySaved("custom_endpoint", "settings", "unverified"); return added; },
       (cause: unknown) => { keySaved("custom_endpoint", "settings", "error"); throw cause; },
     ),
-    () => { setName(""); setUrl(""); setKey(""); setModels(""); },
+    () => { setName(""); setUrl(""); setKey(""); setModels(""); setLocal(false); },
   );
 
   return (
@@ -236,6 +241,7 @@ function AddedServers({ servers }: { servers: ReturnType<typeof addedServers> })
               </div>
               {error?.at === server.instanceId && <div role="alert" className="text-[12px] leading-4 text-danger">{error.text}</div>}
               {unreadable === server.instanceId && <p role="status" className="text-[12px] leading-4 text-ink-secondary">{t("apiInstances.modelsUnreadable")}</p>}
+              {advanced && <OpenAiCompatCustomHeaders server={server} disabled={busy !== null} />}
             </div>
           )}
         </div>
@@ -260,6 +266,13 @@ function AddedServers({ servers }: { servers: ReturnType<typeof addedServers> })
         <input value={models} onChange={(e) => setModels(e.target.value)} placeholder={t("apiInstances.models")} aria-label={t("apiInstances.models")}
           spellCheck={false} disabled={busy !== null} className={INPUT} />
         <p className="text-[12px] leading-4 text-ink-secondary">{t("apiInstances.modelsHint")}</p>
+        {advanced && <label className="flex items-start gap-2 text-[13px]">
+          <input className="mt-1 accent-accent" type="checkbox" checked={local} onChange={(e) => setLocal(e.target.checked)} disabled={busy !== null} />
+          <span className="text-ink">
+            {t("apiInstances.localModel")}
+            <span className="mt-0.5 block text-[12px] leading-4 text-ink-secondary">{t("apiInstances.localModelHint")}</span>
+          </span>
+        </label>}
         <button
           type="button"
           onClick={add}
