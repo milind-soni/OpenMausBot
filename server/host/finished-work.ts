@@ -1,6 +1,6 @@
-// Work one bot hands a teammate is finished once its result is reported back, whether it was done, failed or was stopped.
-// The standing work thread closes, which folds it out of the sidebar. A thread coordinate_bots opened with thread "new" for
-// that one hand-off (`openedBy.oneShot`) is due to close, and closes into the archive once no bot works there and nothing
+// Work one bot hands a teammate is finished once its result is reported back. When it was done, the standing work thread
+// closes, which folds it out of the sidebar. A thread coordinate_bots opened with thread "new" for that one hand-off
+// (`openedBy.oneShot`) is due to close whether the work was done, failed or was stopped, and closes into the archive once no bot works there and nothing
 // there waits on the person. The person's Stop makes it due only an hour later, so a stop by mistake can be taken back by
 // writing there: a thread the person wrote in, or one a post_to_thread reached, stays open for good. A new message takes the
 // due close off, and brings a closed thread back. Every other thread stays as it is.
@@ -236,8 +236,9 @@ export function createHandedClose(deps: HandedCloseDeps): HandedClose {
       const task = store.taskByThread(child.botId, child.threadId);
       if (!task?.openedBy || !closesOnResult(task, parent.botId, child.botId)) return;
       const stopped = stoppedByPerson(child, parent, deps.node);
-      if (task.openedBy.kind === "work" && !stopped) {
-        if (!deps.working(child.threadId)) finishHandedThread(store, child.botId, child.threadId, parent.botId, now());
+      // The standing work thread closes only on done work, as before: the opener's next work goes on in it.
+      if (task.openedBy.kind === "work") {
+        if (child.status === "completed" && !deps.working(child.threadId)) finishHandedThread(store, child.botId, child.threadId, parent.botId, now());
         return;
       }
       store.setTaskOpenedBy(child.botId, child.threadId, { ...task.openedBy, closesAt: now() + (stopped ? STOP_GRACE_MS : 0) });

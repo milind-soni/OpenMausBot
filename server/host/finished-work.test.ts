@@ -224,9 +224,12 @@ describe("createHandedClose", () => {
     }
   });
 
-  it("only closes the standing work thread when its work fails", () => {
+  it("leaves the standing work thread open when its work fails, and only closes it when work is done", () => {
     const { record, start } = world({ openedBy: opened({ kind: "work" }) });
-    start().ended(failed, chief, false);
+    const close = start();
+    close.ended(failed, chief, false);
+    expect(record.closedBy).toBeUndefined();
+    close.ended(work({}), chief, false);
     expect(record.closedBy?.botId).toBe("chief");
     expect(record.archivedAt).toBeUndefined();
   });
@@ -389,13 +392,11 @@ describe("createHandedClose", () => {
     expect(record.openedBy).toEqual(oneShot());
   });
 
-  it("keeps the standing work thread the person stopped open for an hour too, then only closes it", () => {
+  it("leaves the standing work thread the person stopped open", () => {
     const { record, start } = world({ openedBy: opened({ kind: "work" }) });
     start().ended(personStop, chief, false);
+    vi.advanceTimersByTime(2 * STOP_GRACE_MS);
     expect(record.closedBy).toBeUndefined();
-    vi.advanceTimersByTime(STOP_GRACE_MS);
-    expect(record.closedBy).toEqual({ botId: "chief", name: "Clive", at: 1_000_000 + STOP_GRACE_MS });
-    expect(record.archivedAt).toBeUndefined();
     expect(record.openedBy).toEqual(opened({ kind: "work" }));
   });
 
