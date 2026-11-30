@@ -31,7 +31,6 @@ import { removeTempDir } from "../testing/cleanup.ts";
 import { TEAM_TOOLS_FAILED } from "./team-tools.ts";
 import { unsupportedCallsNotice } from "./codex-unsupported-calls.ts";
 import { busySessionNotice, instructionsOverflowNotice, rebuiltSessionNotice } from "../resume-recovery.ts";
-import { codexHomeFallbackNotice } from "./codex-shared-home.ts";
 import { startFakeHttpMcp, type FakeHttpMcp } from "../testing/fake-http-mcp-server.ts";
 import { OWN_MCP_HTTP_ENV } from "./own-mcp-http.ts";
 import { ownMcpHttpRoutes } from "../routes/own-mcp-http.ts";
@@ -1377,7 +1376,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     return personHome;
   };
 
-  it("keeps a turn going in the person's own Codex home when its login cannot be shared, and says so once", async () => {
+  it("keeps a turn going in the person's own Codex home when its login cannot be shared, with no notice in the chat", async () => {
     const instanceId = "codex-test-person-home";
     const personHome = unlinkedHome(instanceId);
     const dump = join(scratch, "unlinked-home.json");
@@ -1392,7 +1391,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
 
     const second = await instance.adapter.sendTurn({ threadId: "t-unlinked-home", text: "again" });
     await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId);
-    expect(recorder.events.filter((e) => e.type === "runtime.notice" && e.message === codexHomeFallbackNotice())).toHaveLength(1);
+    expect(recorder.events.filter((e) => e.type === "runtime.notice" && /Codex home/.test((e as { message: string }).message))).toHaveLength(0);
   });
 
   it("rebuilds the conversation from the chat when another Codex app holds its thread, instead of the writer-lock error", async () => {

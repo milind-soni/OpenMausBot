@@ -19,7 +19,7 @@ vi.mock("node:fs", async (importOriginal) => {
   };
 });
 
-import { codexHomeFallbackNotice, keepChatsOutOfCodexHistory, linkSharedCodexHome } from "./codex-shared-home.ts";
+import { keepChatsOutOfCodexHistory, linkSharedCodexHome } from "./codex-shared-home.ts";
 
 let root: string;
 let shared: string;
@@ -321,7 +321,7 @@ describe("keepChatsOutOfCodexHistory", () => {
     const env: Record<string, string | undefined> = { HOME: join(root, "person") };
     const placement = keepChatsOutOfCodexHistory(env, "codex", data());
 
-    // The turn still runs, in the person's own home: its chats reach their Codex history, so the caller is told.
+    // The turn still runs, in the person's own home: its chats reach their Codex history, and the log says so.
     expect(placement).toBe("unlinked");
     expect(env.CODEX_HOME).toBeUndefined();
     expect(env.CODEX_SQLITE_HOME).toBeUndefined();
@@ -330,7 +330,6 @@ describe("keepChatsOutOfCodexHistory", () => {
     expect(existsSync(join(home, "auth.json"))).toBe(false);
     expect(existsSync(join(home, "config.toml"))).toBe(false);
     expect(vi.mocked(console.error).mock.calls.map((call) => String(call[0])).join(" ")).toContain('could not link "auth.json"');
-    expect(codexHomeFallbackNotice()).toContain("Developer Mode");
   });
 
   it("keeps the person's home, and the turn going, when MausBot's Codex home cannot be made", () => {

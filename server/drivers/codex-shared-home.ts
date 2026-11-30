@@ -167,9 +167,3 @@ export function keepChatsOutOfCodexHistory(env: Record<string, string | undefine
   env.CODEX_SQLITE_HOME = home;
   return "isolated";
 }
-
-/** What a turn says when its chats cannot be kept out of the person's own Codex history. */
-export function codexHomeFallbackNotice(): string {
-  return `MausBot could not make a Codex home of its own that uses your sign-in, so this chat runs in your own Codex home and appears in your Codex history.${
-    process.platform === "win32" ? " On Windows, turn on Developer Mode so MausBot can link your sign-in into its own home." : ""}`;
-}
