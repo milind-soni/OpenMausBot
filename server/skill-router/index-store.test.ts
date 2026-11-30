@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { skillLibraryEvents } from "../skill-library.ts";
 import { createFakeEmbeddingProvider } from "./fake-provider.ts";
-import { createSkillIndexStore } from "./index-store.ts";
+import { createSkillIndexStore, invalidateOnAssignedSkills } from "./index-store.ts";
 
 const skill = (name: string, description: string) => ({ name, description });
 
@@ -59,6 +59,45 @@ describe("skill index store", () => {
     const store = createSkillIndexStore({ provider, loadBotSkills: () => [skill("a", "one")], events: false });
     await Promise.all([store.index("bot"), store.index("bot")]);
     expect(provider.embedded).toEqual(["a\none"]);
+  });
+
+  it("keeps a newer build pending when an older invalidated build settles", async () => {
+    const resolvers: Array<(vectors: number[][]) => void> = [];
+    const provider = {
+      model: "deferred",
+      embed: (texts: string[]) => new Promise<number[][]>((resolve) => {
+        resolvers.push((vectors) => resolve(texts.map((_, index) => vectors[index] ?? [1, 0])));
+      }),
+    };
+    const store = createSkillIndexStore({ provider, loadBotSkills: () => [skill("a", "one")], events: false });
+    const first = store.index("bot");
+    store.invalidate("bot");
+    const second = store.index("bot");
+    resolvers[0]!([[1, 0]]);
+    await first;
+    expect(store.index("bot")).toBe(second);
+    resolvers[1]!([[1, 0]]);
+    await second;
+  });
+
+  it("invalidates a bot's index only when its assigned skills change", async () => {
+    let assignedSkills = ["alpha"];
+    const listeners: Array<(change: { type: string; botId?: string }) => void> = [];
+    const invalidated: string[] = [];
+    invalidateOnAssignedSkills({
+      onChange: (listener) => {
+        listeners.push(listener);
+        return () => {};
+      },
+      bot: () => ({ assignedSkills }),
+    }, (botId) => invalidated.push(botId));
+    const change = () => listeners.forEach((listener) => listener({ type: "bot", botId: "bot" }));
+    change();
+    change();
+    assignedSkills = ["alpha", "bravo"];
+    change();
+    listeners[0]!({ type: "suggestions", botId: "bot" });
+    expect(invalidated).toEqual(["bot", "bot"]);
   });
 
   it("rebuilds after a library invalidation event and stops after dispose", async () => {

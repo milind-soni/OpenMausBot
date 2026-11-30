@@ -12,6 +12,11 @@ export interface SkillSelection {
   routed: boolean;
 }
 
+/** A room turn routes by its active assignment, then the message or mention that started it. */
+export function skillRoutingText(parts: { assignment?: string; latest?: string; turn: string }): string {
+  return [parts.assignment, parts.latest, parts.turn].map((part) => part?.trim()).find(Boolean) ?? "";
+}
+
 /**
  * Runs the router for one turn and remembers its answer by index content and message, so
  * `route`'s repeat suppression never changes what an identical turn is shown.

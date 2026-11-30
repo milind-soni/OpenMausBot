@@ -45,16 +45,17 @@ export function createOpenAIEmbeddingProvider(options: OpenAIEmbeddingProviderOp
 
 /**
  * The configured embeddings provider, or one that rejects so the router keeps
- * ranking by words. Only `model` comes from `skillRouter`; the URL and key fall
- * back to `openaiCompat`.
+ * ranking by words. A model-only `skillRouter` inherits the compatibility URL
+ * and key together; an explicit `skillRouter.url` never borrows that key.
  */
 export function createConfiguredSkillEmbeddingProvider(
   cfg: Pick<AppConfig, "skillRouter" | "openaiCompat">,
   fetchImpl?: typeof fetch,
 ): EmbeddingProvider {
-  const url = cfg.skillRouter?.url?.trim() || cfg.openaiCompat?.url?.trim();
+  const routerUrl = cfg.skillRouter?.url?.trim();
+  const url = routerUrl || cfg.openaiCompat?.url?.trim();
   const model = cfg.skillRouter?.model?.trim();
-  const apiKey = cfg.skillRouter?.apiKey?.trim() || cfg.openaiCompat?.key?.trim();
+  const apiKey = routerUrl ? cfg.skillRouter?.apiKey?.trim() : cfg.openaiCompat?.key?.trim();
   if (!url || !model) {
     return {
       model: "unconfigured",

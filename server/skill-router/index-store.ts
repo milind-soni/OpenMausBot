@@ -93,7 +93,9 @@ export function createSkillIndexStore(options: SkillIndexStoreOptions): SkillInd
       const running = pending.get(botId);
       if (running) return running;
       const startedAt = generation;
-      const building = build(botId, sources, startedAt).finally(() => pending.delete(botId));
+      const building = build(botId, sources, startedAt).finally(() => {
+        if (pending.get(botId) === building) pending.delete(botId);
+      });
       pending.set(botId, building);
       return building;
     },
@@ -102,6 +104,24 @@ export function createSkillIndexStore(options: SkillIndexStoreOptions): SkillInd
       if (events) events.off("invalidate", listener);
     },
   };
+}
+
+/** Drops a bot's cached index when its stored skill assignment changes; `patchBot` emits a bot change for every write. */
+export function invalidateOnAssignedSkills(
+  store: {
+    onChange(listener: (change: { type: string; botId?: string }) => void): unknown;
+    bot(id: string): { assignedSkills?: readonly string[] } | null;
+  },
+  invalidate: (botId: string) => void,
+): void {
+  const assigned = new Map<string, string>();
+  store.onChange((change) => {
+    if (change.type !== "bot" || !change.botId) return;
+    const current = (store.bot(change.botId)?.assignedSkills ?? []).join("\u0000");
+    if (assigned.has(change.botId) && assigned.get(change.botId) === current) return;
+    assigned.set(change.botId, current);
+    invalidate(change.botId);
+  });
 }
 
 function scoped(sources: readonly SkillIndexSource[], scope: SkillIndexScope): ScopedSource[] {

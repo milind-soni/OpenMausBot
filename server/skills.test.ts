@@ -109,7 +109,7 @@ describe("skills prompt index budget", () => {
     const full = skillsSystemPrompt(bot);
     const narrowed = skillsSystemPrompt(bot, undefined, undefined, ["charlie", "alpha"]);
     expect(narrowed).toContain("- charlie: Writes invoices.");
-    expect(narrowed).toMatch(/- charlie: Writes invoices\. Read ".*charlie\/SKILL\.md"\./);
+    expect(narrowed).toContain(`- charlie: Writes invoices. Read ${JSON.stringify(join(workspaceDir(bot), "skills", "charlie", "SKILL.md"))}.`);
     expect(narrowed).toContain("- alpha: Reviews a PR.");
     expect(narrowed).not.toContain("- bravo:");
     expect(narrowed).not.toContain("omitted");

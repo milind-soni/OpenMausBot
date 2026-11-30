@@ -392,9 +392,9 @@ import { ensureTaskWorkspaceWithSkills, harnessSkillLinks } from "./skill-task-l
 import { importedSkillRequest, parseSkillManageReferences, previousSkillVersion, skillCardCopy, skillRequestReferences } from "./skill-request-card.ts";
 import { skillReferencesSha256 } from "./skill-storage.ts";
 import { createSkillsLibraryHost } from "./host/skills-library.ts";
-import { createSkillIndexStore } from "./skill-router/index-store.ts";
+import { createSkillIndexStore, invalidateOnAssignedSkills } from "./skill-router/index-store.ts";
 import { createConfiguredSkillEmbeddingProvider } from "./skill-router/openai-provider.ts";
-import { createSkillPromptRouter } from "./skill-router/prompt.ts";
+import { createSkillPromptRouter, skillRoutingText } from "./skill-router/prompt.ts";
 import { createSkillRouter } from "./skill-router/router.ts";
 import { skillExport } from "./skill-export.ts";
 import { pickBotName } from "./names.ts";
@@ -2789,6 +2789,7 @@ const skillIndex = createSkillIndexStore({
     return live ? skillIndexSources(botId, skillsLibraryEnabled(cfg) ? live.assignedSkills ?? [] : undefined) : [];
   },
 });
+invalidateOnAssignedSkills(store, (botId) => skillIndex.invalidate(botId));
 const skillPromptRouter = createSkillPromptRouter({ router: createSkillRouter({ provider: skillEmbeddings, store: skillIndex }), store: skillIndex });
 
 /** Names the router picked for this turn, or undefined to keep the full skills index. */
@@ -10018,7 +10019,11 @@ async function runClaimedGroupMemberTurn(
   // The start-up probe of this engine is part of setup, and the bridge decision needs the engine's version.
   const engineRead = registry.engineRead(instance.instanceId); if (engineRead) await engineRead;
   applyAgentsBridge(threadId, integrations, cfg, bot, turnEngine(instance, providerConfigs(), registry.lastSnapshot(instance.instanceId), cwd));
-  const roomSkillNames = workspace ? await routedSkillNames(bot.id, threadId, latestUserText ?? text) : undefined;
+  const roomSkillNames = workspace ? await routedSkillNames(bot.id, threadId, skillRoutingText({
+    assignment: orchestration?.turnInstructions,
+    latest: roomTurnBrief(threadId, bot, hop, latestUser),
+    turn: text,
+  })) : undefined;
   const roomSystem = buildSystemPrompt(system, store.bot(bot.id)?.soul ?? bot.soul ?? "", [
     { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(teamHost.profileFor(threadId, cfg.profile)) }, { id: "people", label: "People", text: teamMessages.prompt(bot.id, threadId, Boolean(integrations.agents)) },
     { id: "files", label: "File locations", text: workspace ? workspaceLocationsPrompt(bot.id, cwd, readyBot.cwd, { attachFile: Boolean(integrations.agents) && !CLOUD_HOME && !HOSTED_WORKSPACE }) + teamFilesHost.promptLine(bot.id) : "" },

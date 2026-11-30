@@ -139,6 +139,18 @@ describe("configuring the skill router's provider", () => {
     }));
   });
 
+  it("never sends the compatibility key to the router's own endpoint", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(json([[1, 0]]));
+    const provider = createConfiguredSkillEmbeddingProvider({
+      skillRouter: { url: "https://router.example.test", model: "embed-small" },
+      openaiCompat: { url: "https://compat.example.test/v1", key: "compat-key" },
+    }, fetchMock);
+    await provider.embed(["alpha"]);
+    expect(fetchMock).toHaveBeenCalledWith("https://router.example.test/v1/embeddings", expect.objectContaining({
+      headers: { "content-type": "application/json" },
+    }));
+  });
+
   it("keeps the word-ranking fallback when no URL or model is configured", async () => {
     const provider = createConfiguredSkillEmbeddingProvider({});
     expect(provider.model).toBe("unconfigured");

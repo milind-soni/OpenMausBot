@@ -12,7 +12,7 @@ const RERANK_MIN_CANDIDATES = 4;
 const RERANK_MAX_TOP = 0.65;
 const RERANK_MAX_SPREAD = 0.1;
 const RERANK_LEXICAL_WEIGHT = 0.05;
-const MAX_THREADS = 100;
+const MAX_CONVERSATIONS = 100;
 
 interface ScoredEntry {
   entry: SkillIndexEntry;
@@ -49,15 +49,15 @@ export function createSkillRouter(options: { provider: EmbeddingProvider; store:
   const turns = new Map<string, number>();
   const suggested = new Map<string, Map<string, number>>();
 
-  function beginTurn(threadId: string): number {
-    const turn = (turns.get(threadId) ?? 0) + 1;
-    turns.set(threadId, turn);
-    if (turns.size <= MAX_THREADS) return turn;
+  function beginTurn(conversation: string): number {
+    const turn = (turns.get(conversation) ?? 0) + 1;
+    turns.set(conversation, turn);
+    if (turns.size <= MAX_CONVERSATIONS) return turn;
     let oldest: string | null = null;
     let oldestTurn = Number.POSITIVE_INFINITY;
-    for (const [id, value] of turns) {
-      if (value < oldestTurn && id !== threadId) {
-        oldest = id;
+    for (const [key, value] of turns) {
+      if (value < oldestTurn && key !== conversation) {
+        oldest = key;
         oldestTurn = value;
       }
     }
@@ -68,9 +68,9 @@ export function createSkillRouter(options: { provider: EmbeddingProvider; store:
     return turn;
   }
 
-  function suppressed(threadId: string, turn: number): Set<string> {
+  function suppressed(conversation: string, turn: number): Set<string> {
     const names = new Set<string>();
-    const byName = suggested.get(threadId);
+    const byName = suggested.get(conversation);
     if (!byName) return names;
     for (const [name, suggestedAt] of byName) {
       if (turn - suggestedAt < DEDUP_TURNS) names.add(name);
@@ -79,12 +79,12 @@ export function createSkillRouter(options: { provider: EmbeddingProvider; store:
     return names;
   }
 
-  function markSuggested(threadId: string, turn: number, pointers: readonly SkillPointer[]): void {
+  function markSuggested(conversation: string, turn: number, pointers: readonly SkillPointer[]): void {
     if (!pointers.length) return;
-    let byName = suggested.get(threadId);
+    let byName = suggested.get(conversation);
     if (!byName) {
       byName = new Map();
-      suggested.set(threadId, byName);
+      suggested.set(conversation, byName);
     }
     for (const pointer of pointers) byName.set(pointer.name, turn);
   }
@@ -92,16 +92,16 @@ export function createSkillRouter(options: { provider: EmbeddingProvider; store:
   function fallback(
     input: SkillRouterInput,
     reason: SkillRouterFallbackReason,
-    threadId: string,
+    conversation: string,
     turn: number,
   ): SkillRouterResult {
     try {
-      const excluded = suppressed(threadId, turn);
+      const excluded = suppressed(conversation, turn);
       const pointers = rankSkills(options.store.sources(input.botId), input.message)
         .filter((skill) => !excluded.has(skill.name))
         .slice(0, SELECTION_LIMIT)
         .map((skill) => ({ name: skill.name, description: skill.description, score: 0 }));
-      markSuggested(threadId, turn, pointers);
+      markSuggested(conversation, turn, pointers);
       return { pointers, mode: "fallback", reason };
     } catch {
       return { pointers: [], mode: "none", reason };
@@ -111,9 +111,9 @@ export function createSkillRouter(options: { provider: EmbeddingProvider; store:
   async function route(input: SkillRouterInput): Promise<SkillRouterResult> {
     const message = input.message.trim();
     if (!message) return { pointers: [], mode: "none", reason: "empty-message" };
-    const threadId = input.threadId ?? input.botId;
-    const turn = beginTurn(threadId);
-    if (input.enabled === false) return fallback(input, "disabled", threadId, turn);
+    const conversation = conversationKey(input.botId, input.threadId ?? input.botId);
+    const turn = beginTurn(conversation);
+    if (input.enabled === false) return fallback(input, "disabled", conversation, turn);
 
     try {
       const entries = await options.store.index(input.botId);
@@ -128,17 +128,19 @@ export function createSkillRouter(options: { provider: EmbeddingProvider; store:
       const mean = scores.reduce((sum, score) => sum + score, 0) / scores.length;
       const variance = scores.reduce((sum, score) => sum + (score - mean) ** 2, 0) / scores.length;
       const threshold = Math.max(mean + SIGMA_THRESHOLD * Math.sqrt(variance), ABSOLUTE_FLOOR);
-      let candidates = scored.filter((candidate) => candidate.score >= threshold);
+      let candidates = scored
+        .filter((candidate) => candidate.score >= threshold)
+        .sort((left, right) => right.score - left.score || compareNames(left.entry.name, right.entry.name));
       if (shouldRerank(scores)) candidates = lexicalRerank(message, candidates);
-      const excluded = suppressed(threadId, turn);
+      const excluded = suppressed(conversation, turn);
       const pointers = candidates
         .filter((candidate) => !excluded.has(candidate.entry.name))
         .slice(0, SELECTION_LIMIT)
         .map(({ entry, score }) => ({ name: entry.name, description: entry.description, score }));
-      markSuggested(threadId, turn, pointers);
+      markSuggested(conversation, turn, pointers);
       return { pointers, mode: "embedding" };
     } catch {
-      return fallback(input, "provider-error", threadId, turn);
+      return fallback(input, "provider-error", conversation, turn);
     }
   }
 
@@ -150,10 +152,16 @@ export function createSkillRouter(options: { provider: EmbeddingProvider; store:
         suggested.clear();
         return;
       }
-      turns.delete(threadId);
-      suggested.delete(threadId);
+      const suffix = `\u0000${threadId}`;
+      for (const key of turns.keys()) if (key.endsWith(suffix)) turns.delete(key);
+      for (const key of suggested.keys()) if (key.endsWith(suffix)) suggested.delete(key);
     },
   };
+}
+
+/** Rooms share one thread, so a bot's repeat suppression must not hide another bot's skills. */
+function conversationKey(botId: string, threadId: string): string {
+  return `${botId}\u0000${threadId}`;
 }
 
 function lexicalRerank(message: string, candidates: readonly ScoredEntry[]): ScoredEntry[] {

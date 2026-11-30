@@ -59,6 +59,29 @@ describe("skill router selection", () => {
     expect(result.pointers.map((pointer) => pointer.name)).toEqual(["a", "b", "c"]);
   });
 
+  it("sorts threshold survivors by cosine before the three-item limit", async () => {
+    const zeros = Array.from({ length: 16 }, (_, index) => entry(`zero-${index}`, 0));
+    const router = createSkillRouter({
+      provider: queryProvider(),
+      store: storeWith([entry("a", 0.9), entry("b", 0.92), entry("c", 0.94), entry("z", 1), ...zeros]),
+    });
+    const result = await router.route({ botId: "bot", message: "anything" });
+    expect(result.pointers.map((pointer) => [pointer.name, pointer.score])).toEqual([
+      ["z", 1],
+      ["c", 0.94],
+      ["b", 0.92],
+    ]);
+  });
+
+  it("breaks equal scores by name", async () => {
+    const router = createSkillRouter({
+      provider: queryProvider(),
+      store: storeWith([entry("d", 0.36), entry("c", 0.36), entry("b", 0.36), entry("a", 0.36), entry("e", 0.36)]),
+    });
+    expect((await router.route({ botId: "bot", message: "anything" })).pointers.map((pointer) => pointer.name))
+      .toEqual(["a", "b", "c"]);
+  });
+
   it("reranks four close candidates by lexical overlap and slices the result", async () => {
     const router = createSkillRouter({
       provider: queryProvider(),
@@ -136,6 +159,18 @@ describe("skill router dedup", () => {
     expect((await router.route({ botId: "bot", threadId: "one", message: "x" })).pointers).toEqual([]);
     router.resetThread("one");
     expect((await router.route({ botId: "bot", threadId: "one", message: "x" })).pointers).toHaveLength(1);
+  });
+
+  it("keeps a shared room thread's dedup state per bot", async () => {
+    const router = createSkillRouter({
+      provider: queryProvider(),
+      store: storeWith([entry("clear", 1), entry("a", 0), entry("b", 0), entry("c", 0), entry("d", 0)]),
+    });
+    const names = async (botId: string) =>
+      (await router.route({ botId, threadId: "room", message: "x" })).pointers.map((pointer) => pointer.name);
+    expect(await names("first")).toEqual(["clear"]);
+    expect(await names("second")).toEqual(["clear"]);
+    expect(await names("first")).toEqual([]);
   });
 
   it("dedups fallback pointers too", async () => {

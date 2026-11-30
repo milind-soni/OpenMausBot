@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createSkillPromptRouter } from "./prompt.ts";
+import { createSkillPromptRouter, skillRoutingText } from "./prompt.ts";
 import type { SkillIndexSource, SkillRouter, SkillRouterResult } from "./types.ts";
 
 const skill = (name: string, description: string): SkillIndexSource => ({ name, description });
@@ -28,6 +28,15 @@ afterEach(() => {
 });
 
 describe("skill prompt router", () => {
+  it("routes a room turn by its assignment before the latest message", () => {
+    expect(skillRoutingText({ assignment: "Invoice the customer", latest: "How is the weather?", turn: "room context" }))
+      .toBe("Invoice the customer");
+    expect(skillRoutingText({ latest: "Mentioned by Lead: save the cut steps", turn: "room context" }))
+      .toBe("Mentioned by Lead: save the cut steps");
+    expect(skillRoutingText({ latest: "How is the weather?", turn: "room context" })).toBe("How is the weather?");
+    expect(skillRoutingText({ turn: "room context" })).toBe("room context");
+  });
+
   it("keeps an identical turn's selection and forgets it when the index changes", async () => {
     let sources = [skill("alpha", "chases invoices")];
     const { router, calls, answer } = scriptedRouter();
