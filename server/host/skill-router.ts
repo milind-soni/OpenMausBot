@@ -32,8 +32,11 @@ export function createSkillRoutingHost(deps: SkillRoutingHostDeps): {
   });
   invalidateOnAssignedSkills(deps.store, (botId) => index.invalidate(botId));
   const prompt = createSkillPromptRouter({ router: createSkillRouter({ provider, store: index }), store: index });
+  let libraryMode = deps.libraryOn();
   async function names(botId: string, threadId: string, message: string): Promise<readonly string[] | undefined> {
     if (!skillRouterEnabled(deps.cfg())) return undefined;
+    // Turning the library on or off changes which skills a bot has, and the index caches them: rebuild on the switch.
+    if (deps.libraryOn() !== libraryMode) { libraryMode = deps.libraryOn(); index.invalidate(botId); }
     const selection = await prompt.select({ botId, threadId, message });
     return selection.routed ? selection.names : undefined;
   }

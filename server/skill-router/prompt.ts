@@ -48,12 +48,15 @@ export function createSkillPromptRouter(options: {
     async select(input) {
       const message = input.message.trim();
       if (!message) return { names: [], routed: false };
-      const key = [input.botId, input.threadId ?? "", version(input.botId), hash([message])].join("\u0000");
+      const indexVersion = version(input.botId);
+      const key = [input.botId, input.threadId ?? "", indexVersion, hash([message])].join("\u0000");
       const cached = cache.get(key);
       if (cached) return { names: cached, routed: true };
       let abandoned = false;
       const result = await withinTimeout(options.router.route({ ...input, abandoned: () => abandoned }), timeoutMs, () => { abandoned = true; });
       if (!result || (!result.pointers.length && result.mode !== "embedding")) return { names: [], routed: false };
+      // The assignments moved while the router ran: its names belong to the old index, so fall back to the full one.
+      if (version(input.botId) !== indexVersion) return { names: [], routed: false };
       const names = result.pointers.map((pointer) => pointer.name);
       remember(key, names);
       return { names, routed: true };
