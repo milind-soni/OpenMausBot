@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
-import { Cloud, Gift, Megaphone, Rocket, UsersRound } from "lucide-react";
+import { Cloud, Megaphone, Rocket, UsersRound } from "lucide-react";
 import type { CloudOffer } from "../../../electron/cloud-home.mjs";
 import { itemSeen, rememberNoticeSeen, withDownloadedUpdate, type HistoryAction, type HistoryItem, type HistoryMark, type HistoryModal } from "@/lib/announcement-history";
 import { appVersion, desktopAppVersion } from "@/lib/app-links";
-import { openEmailDraft, openExternalLink } from "@/lib/app-links";
+import { openExternalLink } from "@/lib/app-links";
 import { cn } from "@/lib/cn";
+import { EARLIER_WHATS_NEW_NOTICE } from "@/lib/notices";
 import { activeLocale, t } from "@/lib/i18n";
 import { reportTeams, teamsAction } from "@/lib/teams-whats-new";
 import { installUpdate, useUpdaterState } from "@/lib/updater";
@@ -24,14 +25,13 @@ import { BODY_TEXT, CHIP, DATE_TEXT, downloadedUpdate, MARK_TILE, QUIET_BUTTON, 
 import { useAnnouncements, type Announcements } from "./use-announcements";
 
 const BUILT_IN_MARK: Record<HistoryMark, ComponentType<IconProps>> = {
-  teams: UsersRound, cloud: Cloud, boat: Gift, modelgo: ModelgoMark, grok: GrokBotMark, "product-hunt": Rocket,
+  teams: UsersRound, cloud: Cloud, modelgo: ModelgoMark, grok: GrokBotMark, "product-hunt": Rocket,
 };
 type NoticeItem = Exclude<HistoryItem, { source: "release" }>;
 
 /** A button that opens what an announcement's own notice opens, never anything else. */
 export interface AnnouncementRun {
   url: (url: string) => void;
-  email: (url: string) => void;
   place: (place: AnnouncementPlace) => void;
   cloudAdd: (action: Extract<HistoryAction, { cloud_add: unknown }>["cloud_add"]) => void;
   cloudHowTo: () => void;
@@ -39,7 +39,6 @@ export interface AnnouncementRun {
 
 function run(action: HistoryAction | AnnouncementAction, to: AnnouncementRun) {
   if ("open_url" in action) to.url(action.open_url);
-  else if ("email" in action) to.email(action.email);
   else if ("open" in action) to.place(action.open);
   else if ("cloud_add" in action) to.cloudAdd(action.cloud_add);
   else to.cloudHowTo();
@@ -142,7 +141,7 @@ function Replay({ modal, found, whatsNew, onClose }: { modal: HistoryModal; foun
   }
   if (modal === "whats-new") {
     if (!whatsNew) return null;
-    return <WhatsNewPopup view={whatsNew} report={(action, slide) => reportWhatsNew(action, slide, whatsNew)} onDone={done}
+    return <WhatsNewPopup view={whatsNew} report={(action, slide) => reportWhatsNew(action, slide, whatsNew, EARLIER_WHATS_NEW_NOTICE)} onDone={done}
       onBuy={slide => dispatch({ type: "openCloudAdd", source: WHATS_NEW_SOURCES[slide] })} />;
   }
   if (moving) return <GrokMoveDialog onClose={onClose} />;
@@ -163,7 +162,6 @@ export function AnnouncementsPage() {
   useEffect(() => { if (found.unread) found.markRead(); }, [found.unread]);
   const to: AnnouncementRun = {
     url: url => void openExternalLink(url).catch(() => undefined),
-    email: url => void openEmailDraft(url).catch(() => undefined),
     place: place => dispatch(announcementPlaceAction(place)),
     cloudAdd: source => dispatch({ type: "openCloudAdd", source }),
     cloudHowTo: () => dispatch({ type: "cloudHowTo", open: true }),

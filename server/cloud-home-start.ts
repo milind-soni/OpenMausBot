@@ -5,6 +5,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { chmodSync, chownSync, closeSync, existsSync, lstatSync, openSync, readFileSync, realpathSync, statSync, type Stats } from "node:fs";
 import { isIP } from "node:net";
+import { Readable } from "node:stream";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
@@ -14,6 +15,8 @@ import {
 import { procHidepid } from "./bot-box/hidepid.ts";
 import { boxMemory, heapSizeArgs } from "./box-memory.ts";
 import { BROWSER_CGROUP_ENV, prepareBrowserCgroup, spawnInCgroup } from "./browser/memory-cgroup.ts";
+import { CLOCK_FD_ENV } from "./cloud-clock.ts";
+import { startClockKeeper } from "./cloud-clock-keeper.ts";
 import { clearRecordsFromOtherMachines } from "./data-dir-lease.ts";
 import { OOM_SCORE, protectInit, protectSupervisor, spawnWithOomScore } from "./oom-score.ts";
 import { restartLine, restartPolicy } from "./restart.ts";
@@ -56,6 +59,8 @@ const SERVER_ENV_NAMES = new Set([
   "OMB_IMAGE_ENGINES",
   // The conversation logs' cap and age limit (server/host/thread-log-sweep.ts), off unless the Admin sets it.
   "OMB_THREAD_LOG_SWEEP", "OMB_THREAD_LOG_CAP", "OMB_THREAD_LOG_CUT",
+  // The canonical event log's bounds and drain concurrency: memory traded for completeness.
+  "OMB_EVENT_LOG_BATCH_LINES", "OMB_EVENT_LOG_QUEUE_BYTES", "OMB_EVENT_LOG_QUEUE_EVENTS", "OMB_EVENT_LOG_DRAIN_THREADS",
   // An ended Cloud started only for its owner's export: the server runs frozen (server/move-freeze.ts).
   "OMB_CLOUD_EXPORT_ONLY",
   // The idle task workspaces' dependency sweep (server/host/start-upkeep.ts), off unless set: the Admin may turn it on.
@@ -264,8 +269,10 @@ export function cloudHomeChildEnvironments(config: CloudHomeConfig, env: NodeJS.
   const dataDir = cloudHomeDataDir(env, home);
   const server: NodeJS.ProcessEnv = {
     ...allowed, HOME: home, OMB_DATA_DIR: dataDir,
-    // Node keys the entries by its own version and the file's hash, so a stale entry is never used after an image upgrade.
-    NODE_COMPILE_CACHE: posix.join(dataDir, "cache", "node-compile"),
+    // desktop-entry.mjs enables Node's compile cache in-process (OMB_SERVER_COMPILE_CACHE) without setting
+    // NODE_COMPILE_CACHE, so child Node processes (engine CLIs, MCP servers, bot shells) never inherit it,
+    // and flushes + prunes stale Node-version caches automatically.
+    OMB_SERVER_COMPILE_CACHE: posix.join(dataDir, "cache", "node-compile"),
     OMB_PORT: "8799", OMB_WEBHOOK_PORT: "8800", OMB_PUBLIC_URL: config.publicOrigin,
     OMB_WEBHOOK_PUBLIC_URL: env.OMB_WEBHOOK_PUBLIC_URL || config.publicOrigin,
     [CLOUD_SECRETS_FD_ENV]: String(SECRETS_FD),
@@ -395,11 +402,16 @@ export function codeTrustProblem(files: readonly string[], home: string, stat: (
   return null;
 }
 
-/** Secrets go over an inherited pipe, never the environment; it is written and closed at once. */
+/** The server's "check the clock" pipe (server/cloud-clock.ts), when the supervisor keeps the clock. */
+const CLOCK_FD = 4;
+
+/** Secrets go over an inherited pipe, never the environment; it is written and closed at once. `clockPipe`: one more pipe,
+ * the child's descriptor 4, that the child writes "check" lines to (server/cloud-clock-keeper.ts reads them). */
 export function spawnWithSecrets(command: string, args: string[], env: NodeJS.ProcessEnv, secrets: Record<string, string>,
-  ids?: { uid: number; gid: number } | null, capture = false): ChildProcess {
-  const child = spawn(command, args, { env,
-    stdio: capture ? ["inherit", "pipe", "pipe", "pipe"] : ["inherit", "inherit", "inherit", "pipe"],
+  ids?: { uid: number; gid: number } | null, capture = false, clockPipe = false): ChildProcess {
+  const stdio: ("inherit" | "pipe")[] = capture ? ["inherit", "pipe", "pipe", "pipe"] : ["inherit", "inherit", "inherit", "pipe"];
+  if (clockPipe) stdio.push("pipe");
+  const child = spawn(command, args, { env: clockPipe ? { ...env, [CLOCK_FD_ENV]: String(CLOCK_FD) } : env, stdio,
     ...(ids ? { uid: ids.uid, gid: ids.gid } : {}) });
   const pipe = child.stdio[SECRETS_FD] as NodeJS.WritableStream | null;
   pipe?.on("error", () => {});
@@ -453,7 +465,7 @@ export function startCloudHome(processEnv: NodeJS.ProcessEnv = process.env) {
   const tunnelIds = ids && tunnelToken ? passwdIds(readFileSync("/etc/passwd", "utf8"), TUNNEL_USER) : null;
   if (ids && tunnelToken && !tunnelIds) throw new Error(`The ${TUNNEL_USER} user is missing from this image, so its tunnel cannot start.`);
   if (ids) {
-    const problem = codeTrustProblem([process.execPath, fileURLToPath(import.meta.url), join(here, "index.js"), edgeBin, edgeFiles.config, edgeFiles.routes,
+    const problem = codeTrustProblem([process.execPath, fileURLToPath(import.meta.url), join(here, "index.js"), ...(existsSync(join(here, "desktop-entry.mjs")) ? [join(here, "desktop-entry.mjs")] : []), edgeBin, edgeFiles.config, edgeFiles.routes,
       ...(tunnelToken ? [tunnelBin] : [])], home);
     if (problem) throw new Error(`This image's code is not safe to run as root: ${problem}. Rebuild it with docker build --target cloud-home.`);
   }
@@ -485,10 +497,18 @@ export function startCloudHome(processEnv: NodeJS.ProcessEnv = process.env) {
       if (!again?.(code, signal)) stop(true);
     });
   };
+  // The clock (server/cloud-clock-keeper.ts): root keeps it right after a resume the provider left it behind on. Root only.
+  const keeper = ids && process.platform === "linux" ? startClockKeeper(config.adminOrigin) : null;
   const policy = restartPolicy();
+  const serverEntry = existsSync(join(here, "desktop-entry.mjs")) ? join(here, "desktop-entry.mjs") : join(here, "index.js");
   const runServer = () => {
     if (stopping) return;
-    watch(inServerGroup(() => spawnWithOomScore(OOM_SCORE.server, () => spawnWithSecrets(process.execPath, [...heapSizeArgs(boxMemory().cgroupLimit, server.NODE_OPTIONS), join(here, "index.js")], server, secrets, ids))), (code, signal) => {
+    watch(inServerGroup(() => spawnWithOomScore(OOM_SCORE.server, () => {
+      const child = spawnWithSecrets(process.execPath, [...heapSizeArgs(boxMemory().cgroupLimit, server.NODE_OPTIONS), serverEntry], server, secrets, ids, false, Boolean(keeper));
+      const pipe = child.stdio[CLOCK_FD];
+      if (keeper && pipe instanceof Readable) keeper.listen(pipe);
+      return child;
+    })), (code, signal) => {
       if (!policy.again(code, stopping, signal)) return false;
       console.warn(`cloud home: ${restartLine(code, policy.delayMs())}`);
       if (policy.delayMs() > 0) restartTimer = setTimeout(runServer, policy.delayMs());

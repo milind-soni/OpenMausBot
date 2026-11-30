@@ -1,5 +1,6 @@
 import { liveSavePatch } from "../live-config.ts";
 import { signInEnvRefusal } from "../sign-in-env.ts";
+import { seatInviteRefusal } from "../license-seats.ts";
 import * as boat from "../boat.ts";
 import { boatCreateRecoverySnapshot, retireDeletedBoatCreate } from "../boat-create-idempotency.ts";
 import { boatDeletionSnapshot } from "../boat-delete-journal.ts";
@@ -17,6 +18,7 @@ import {
   builtInBrowserEnabled,
   changedInstanceIds,
   engineLaunches,
+  isValidSshAlias,
   loadConfig,
   localVmMode,
   mergeOpenCodeProviderKeys,
@@ -39,7 +41,7 @@ import type { SessionRegistry } from "../sessions.ts";
 import type { SharedComputerControl } from "../shared-computer-control.ts";
 import type { SharedComputers } from "../shared-computers.ts";
 import { parseSkillMd } from "../skills.ts";
-import type { Store } from "../store.ts";
+import type { BotRecord, Store } from "../store.ts";
 import * as tts from "../tts/index.ts";
 import { DEFAULT_DEEPSEEK_VOICE } from "../../shared/deepseek-voice.ts";
 import * as vps from "../vps-computer.ts";
@@ -84,6 +86,9 @@ export interface ConfigRouteDeps {
   sharedMembership: () => boolean;
   lendingEnabled(): boolean;
   providerConfigs(): InstanceConfigMap;
+  vpsIdleMs(): number;
+  vpsIdles: ConfigRouteDeps["localVmIdles"];
+  vpsServerSwitched?(bot: BotRecord): void;
   localVmIdleMs(): number;
   localVmIdles: { values(): Iterable<Pick<ComputerIdleTimer, "setIdleMs">> };
   localVmActiveThreads: { readonly size: number };
@@ -127,7 +132,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
   const {
     store, cfg, registry, sessions, browserCleanup, browserLive, browserRuntime, usedBrowserSessions, decider,
     closeBrowser, browserEngineSwitched, sharedComputers, sharedComputerControl, hostedModels, cloudHome: CLOUD_HOME, sharedMembership, lendingEnabled, providerConfigs,
-    localVmIdleMs, localVmIdles, localVmActiveThreads, localVmLifecycleBusy, localVmImageBusy, localVmModeChangeBusy, localVmModeChanging,
+    vpsIdleMs, vpsIdles, localVmIdleMs, localVmIdles, localVmActiveThreads, localVmLifecycleBusy, localVmImageBusy, localVmModeChangeBusy, localVmModeChanging,
     providerConfigBusy, computerProviderConfigTransitions, managedBoatOwners, providerOperationConflict,
     perBotLocalVmCountForModeChange, checkedModelSelection, policyModelRefusal, browserSessionSpec, configStatus,
     configForAccess, resyncOpenCodeProviderKeys, revokeEngineCapabilities, reloadProviders, broadcast, drainQueuedSends, ownProfile, ownHints, postiz,
@@ -147,6 +152,18 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       const patch = parseConfigPatchForPerson(body);
       if (deps.cloudTeam && patch.browserEngine?.egress?.proxy !== undefined && !(auth.kind === "session" && auth.session.teamRole === "owner")) {
         return json(res, 403, { error: "Only the Team Cloud owner can configure the browser proxy." });
+      }
+      if (patch.threadTitles?.model) {
+        const checked = checkedModelSelection(patch.threadTitles.model, undefined, true);
+        if (!checked.ok) return json(res, checked.status, refusalBody(checked));
+        const target = registry.get(checked.selection.instanceId);
+        if (!target?.enabled) return json(res, 400, { error: "Enable the engine before selecting it for thread titles." });
+        const refusal = policyModelRefusal(target);
+        if (refusal) return json(res, 403, { error: refusal, code: "managed_policy" });
+        if (!target.generateText) return json(res, 400, { error: "This engine cannot generate thread titles." });
+        const model = target.models.options.find((option) => option.id === checked.selection.model);
+        if (model?.orgBlocked || model?.needsCliUpdate) return json(res, 400, { error: "This model is unavailable for thread titles." });
+        patch.threadTitles.model = checked.selection;
       }
       if (patch.profile && ownProfile) {
         // The address is the verified claim's; a profile names no other.
@@ -172,6 +189,8 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       // Saved, it would be overruled by the environment at once: say so instead of answering 200 with nothing changed.
       const signInPinned = signInEnvRefusal(patch.signIn);
       if (signInPinned) return json(res, 409, { error: signInPinned, code: "signin_env" });
+      const seatsFull = seatInviteRefusal(patch.signIn);
+      if (seatsFull) return json(res, 409, { ...userError("serverError.seats.full", { seats: String(seatsFull.seats), used: String(seatsFull.used) }), code: "seats_full" });
       if (patch.newBotDefaults) {
         if (patch.newBotDefaults.profile.modelSelection) {
           const checked = checkedModelSelection(patch.newBotDefaults.profile.modelSelection);
@@ -504,6 +523,10 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         const check = await tts.verifyKey("gemini", newTts.geminiKey);
         if (!check.ok) return json(res, 400, { error: check.message });
       }
+      if (newTts?.cartesiaKey) {
+        const check = await tts.verifyKey("cartesia", newTts.cartesiaKey);
+        if (!check.ok) return json(res, 400, { error: check.message });
+      }
       const deciderKey = patch.decider ? deciderPatchKey(patch.decider, cfg.decider) : null;
       if (deciderKey) {
         const check = await decider.testKey(deciderKey.check);
@@ -598,6 +621,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
           if (persisted.tts?.key !== undefined) persisted.tts.key = "";
           if (persisted.tts?.fishKey !== undefined) persisted.tts.fishKey = "";
           if (persisted.tts?.geminiKey !== undefined) persisted.tts.geminiKey = "";
+          if (persisted.tts?.cartesiaKey !== undefined) persisted.tts.cartesiaKey = "";
           if (persisted.decider?.key !== undefined) persisted.decider.key = "";
           if (persisted.decider?.openrouterKey !== undefined) persisted.decider.openrouterKey = "";
           if (persisted.decider?.workersAiToken !== undefined) persisted.decider.workersAiToken = "";
@@ -637,6 +661,14 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       postiz?.configSaved(patch);
       // A saved key reaches an engine through the environment its status read uses, often with no reload.
       if (patchMayChangeEngineStatus(patch)) registry.forgetSnapshots();
+      if (changingVpsAlias) {
+        for (const bot of store.bots) {
+          if (!isValidSshAlias(bot.vpsAlias)) deps.vpsServerSwitched?.(bot);
+        }
+      }
+      if (patch.vpsIdle?.timeoutMinutes !== undefined) {
+        for (const idle of vpsIdles.values()) idle.setIdleMs(vpsIdleMs());
+      }
       if (patch.localVm?.idleTimeoutMinutes !== undefined) {
         for (const idle of localVmIdles.values()) idle.setIdleMs(localVmIdleMs());
       }

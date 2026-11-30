@@ -5,15 +5,17 @@ import { useFeature, type Feature } from "@/lib/use-feature";
 import { api, type ConfigStatus } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { SettingRow, SettingsGroup, SettingsRows, Switch } from "../../SettingsPrimitives";
+import { useSettingsShell } from "../settings-shell";
 
 const COPY: Record<Feature, { title: LocaleKey; line: LocaleKey }> = {
   skillBurger: { title: "settings.features.skillBurger", line: "settings.features.skillBurgerLine" },
   threadTabs: { title: "settings.features.threadTabs", line: "settings.features.threadTabsLine" },
-  roomFeed: { title: "settings.features.roomFeed", line: "settings.features.roomFeedLine" },
-  teamBoard: { title: "settings.features.teamBoard", line: "settings.features.teamBoardLine" },
+  suggestedReplies: { title: "settings.features.suggestedReplies", line: "settings.features.suggestedRepliesLine" },
+  skillsLibrary: { title: "settings.features.skillsLibrary", line: "settings.features.skillsLibraryLine" },
+  promotions: { title: "settings.features.promotions", line: "settings.features.promotionsLine" },
 };
 
-/** One switch kept in this place's config.json; shown once its server says it knows the switch (the board: only a Team Cloud's). */
+/** One switch kept in this place's config.json; shown once its server says it knows the switch. */
 function FeatureRow({ name }: { name: Feature }) {
   const on = useFeature(name);
   const known = useStoreSelector((state) => typeof state.config?.features?.[name] === "boolean");
@@ -44,13 +46,16 @@ function FeatureRow({ name }: { name: Feature }) {
 }
 
 export function FeaturesPage() {
+  // The Skills section the library switch reveals is on the Bots page, which only Advanced lists.
+  const { ctx } = useSettingsShell();
   return (
     <SettingsGroup block="features">
       <SettingsRows>
         <FeatureRow name="skillBurger" />
         <FeatureRow name="threadTabs" />
-        <FeatureRow name="roomFeed" />
-        <FeatureRow name="teamBoard" />
+        <FeatureRow name="suggestedReplies" />
+        {ctx.advanced && <FeatureRow name="skillsLibrary" />}
+        <FeatureRow name="promotions" />
       </SettingsRows>
     </SettingsGroup>
   );

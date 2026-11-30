@@ -91,6 +91,8 @@ export interface LimitClockOptions {
   waiting?: () => boolean;
   /** The known reset times changed. */
   onChange?: () => void;
+  /** Fresh usage showed this engine's refusal is over before the reset it named. */
+  onHoldReleased?: (engine: string, heldUntil: number) => void;
   now?: () => number;
   /** Where the refusals' holds are kept across restarts; none in tests that need no file. */
   file?: string;
@@ -158,6 +160,18 @@ export class LimitResetClock {
   /** Whether only the usage meter holds this engine now, with no refusal of its own. */
   meterOnly(engine: string, model?: string): boolean {
     return this.refusal(engine) === null && this.blockedUntil(engine, model) !== null;
+  }
+
+  /** What holds this engine for `model` now, as far as is known: `"engine"` when a refusal holds it or its usage meter
+   * covers every model of the account, `"model"` when only a meter that covers some models does (OpenCode's meter is the
+   * Go subscription's, so at its limit the account's other providers still run), null when nothing does. */
+  holdScope(engine: string, model?: string): "engine" | "model" | null {
+    const now = this.now();
+    const refused = this.refusal(engine);
+    const usage = this.meterFor(engine, model);
+    const until = Math.max(refused ?? 0, usage?.blocked && usage.resetsAt !== null ? usage.resetsAt : 0);
+    if (until <= now) return null;
+    return refused === null && usage?.driver === "opencode" && model !== undefined ? "model" : "engine";
   }
 
   /** The engine's usage reading when its meter covers `model` (every model when none is named): OpenCode's meter is
@@ -256,9 +270,11 @@ export class LimitResetClock {
       next.set(limit.engine, limit);
       this.readAt.set(limit.engine, this.now());
       if (meterHoldsEngine(row.driver) && fetchedAt >= (this.heldAt.get(limit.engine) ?? 0) && holdGone(row, limit, this.refusals.get(limit.engine), this.guessed.has(limit.engine))) {
+        const heldUntil = this.refusals.get(limit.engine);
         this.refusals.delete(limit.engine);
         this.heldAt.delete(limit.engine);
         released = true;
+        if (heldUntil !== undefined) this.options.onHoldReleased?.(limit.engine, heldUntil);
       }
     }
     if (released) this.saveHolds();

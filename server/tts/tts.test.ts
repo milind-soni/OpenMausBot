@@ -192,6 +192,7 @@ describe("configuration", () => {
     const described = describeVoice(cfg({ key: "sk-secret", voice: "v-1" }));
     expect(described).toEqual({ configured: true, ready: true, voice: "v-1", provider: "elevenlabs", baseUrl: "", model: "" });
     expect(JSON.stringify(described)).not.toContain("sk-secret");
+    expect(describeVoice(cfg({ key: "sk-secret", voice: "v-1", baseUrl: "http://127.0.0.1:4123" })).baseUrl).toBe("http://127.0.0.1:4123");
   });
 
   it("distinguishes 'no key' from 'no voice picked'", async () => {
@@ -463,6 +464,20 @@ describe("Fish Audio", () => {
     expect(seen.at(-1)!.headers.model).toBe("s2.1-pro-free");
     expect(describeVoice(cfg({ ...ready, provider: "elevenlabs", fishModel: "s2.1-pro-free" })))
       .not.toHaveProperty("fishModel");
+  });
+
+  it("sends the selected Drama 3 model and optional synthesis settings", async () => {
+    const { describeVoice, speak } = await voice();
+    const fishSynthesis = { temperature: 0, topP: 0.9, speed: 1.25, mp3Bitrate: 128 } as const;
+    const tuned = cfg({ ...ready, fishModel: "drama-3", fishSynthesis });
+    expect(describeVoice(tuned)).toMatchObject({ fishModel: "drama-3", fishSynthesis });
+    await speak(tuned, "hello there");
+    const call = seen.at(-1)!;
+    expect(call.headers.model).toBe("drama-3");
+    expect(JSON.parse(call.body)).toEqual({
+      text: "hello there", reference_id: "fish-1", format: "mp3", sample_rate: 44_100,
+      mp3_bitrate: 128, latency: "normal", temperature: 0, top_p: 0.9, prosody: { speed: 1.25 },
+    });
   });
 
   it("returns a useful bounded error without echoing arbitrary response bodies", async () => {
@@ -746,6 +761,7 @@ describe("included voice", () => {
     const { describeVoice } = await voice();
     const described = describeVoice(cfg({ voice: "v-1" }));
     expect(described).toEqual({ configured: true, ready: true, voice: "v-1", provider: "elevenlabs", baseUrl: "", model: "", included: true });
+    expect(describeVoice(cfg({ voice: "v-1", playbackRate: 1.5 }))).toHaveProperty("playbackRate", 1.5);
     expect(JSON.stringify(described)).not.toContain(INCLUDED);
     expect(describeVoice(cfg({ key: "sk-own", voice: "v-1" }))).not.toHaveProperty("included");
     expect(describeVoice(cfg({ provider: "fish", voice: "v-1" }))).toMatchObject({ configured: false });

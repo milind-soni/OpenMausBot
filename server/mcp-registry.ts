@@ -3,6 +3,7 @@ import { z } from "zod";
 import { RESERVED_MCP_NAMES, slugMcpName } from "../shared/mcp-name.ts";
 import type { McpServerSpec, RemoteMcpSpec, StdioMcpSpec } from "./contracts.ts";
 import { MCP_RESTART_ENV } from "./mcp-app-catalog.ts";
+import { trimmedHeaderValues, unsendableHeader } from "./bot-box/broker-headers.ts";
 
 export { importedMcpServerName } from "../shared/mcp-name.ts";
 
@@ -29,9 +30,10 @@ export interface StoredStdioMcpServer extends StdioMcpSpec {
   /** "Show its apps in chat": stored only as `false`; on by default. */
   apps?: false;
 }
-/** An app pre-registered with the server's authorization server; its secret is a credential, never listed. */
+/** An app pre-registered with the server's authorization server; its secret is a credential, never listed. Without a
+ * client ID it holds only the scopes the sign-in asks for, and the app registers itself. */
 export interface McpOAuthClientConfig {
-  clientId: string;
+  clientId?: string;
   clientSecret?: string;
   scopes?: string[];
   /** Where the app is registered to return, when it is an https address rather than this computer's loopback: the only
@@ -39,8 +41,10 @@ export interface McpOAuthClientConfig {
   redirectUri?: string;
 }
 
-/** The return address a configured app may name: this server's https address, at the callback path. */
+/** The return address a configured app may name: this server's https address, at the callback path. An empty value asks
+ * for the default loopback address instead. */
 export function mcpConfiguredRedirectError(value: string): string | null {
+  if (!value) return null;
   let url: URL;
   try {
     url = new URL(value);
@@ -84,7 +88,7 @@ export interface RemoteMcpServerListing {
   enabled: boolean;
   resultBudget?: number;
   apps: boolean;
-  oauth?: { clientId: string; scopes: string[]; clientSecretConfigured: boolean; redirectUri?: string };
+  oauth?: { clientId?: string; scopes: string[]; clientSecretConfigured: boolean; redirectUri?: string; redirectUriDefault?: boolean };
   runsOn?: McpRunsOn;
   bot?: string;
 }
@@ -200,6 +204,10 @@ function headerError(name: string, value: string): string | null {
   return null;
 }
 
+function unsendableHeaderError(name: string, value: string): string | null {
+  return unsendableHeader({ [name]: value }) ? `Header “${name}” has characters that are not allowed in a header (such as a curly quote or a control character).` : null;
+}
+
 /** Credentials belong in a write-only header, not in the address the listing shows. */
 function urlError(value: string): string | null {
   let parsed: URL;
@@ -245,8 +253,8 @@ const SCOPE = /^[\x21\x23-\x5b\x5d-\x7e]+$/;
 const CLIENT_SECRET_MAX = 4_096;
 
 const oauthClientSchema = z.object({
-  clientId: z.string().trim().min(1, "Enter the client ID of the app registered with this server's sign-in provider.").max(512)
-    .regex(CLIENT_ID, "A client ID is printable text on one line."),
+  clientId: z.string().trim().max(512)
+    .refine((value) => !value || CLIENT_ID.test(value), "A client ID is printable text on one line.").optional(),
   clientSecret: z.string().min(1).max(CLIENT_SECRET_MAX).regex(CLIENT_ID, "A client secret is printable text on one line.").optional(),
   scopes: z.array(z.string().max(256).regex(SCOPE, "Scopes are single words, like offline_access or api://my-app/mcp.read.")).max(32).optional(),
   redirectUri: z.string().trim().max(2_048).optional(),
@@ -279,6 +287,13 @@ function resolveOAuthClient(
   saved: McpOAuthClientConfig | undefined,
 ): { ok: true; value: McpOAuthClientConfig | undefined } | { ok: false; error: string } {
   if (!incoming) return { ok: true, value: undefined };
+  const scopes = [...new Set(incoming.scopes ?? [])];
+  if (!incoming.clientId) {
+    if (!scopes.length || incoming.clientSecret !== undefined || incoming.redirectUri) {
+      return { ok: false, error: "Enter the client ID of the app registered with this server's sign-in provider." };
+    }
+    return { ok: true, value: { scopes } };
+  }
   let clientSecret: string | undefined;
   if (incoming.clientSecret === true) {
     if (!saved?.clientSecret || saved.clientId !== incoming.clientId) {
@@ -288,12 +303,13 @@ function resolveOAuthClient(
   } else {
     clientSecret = incoming.clientSecret;
   }
-  const scopes = [...new Set(incoming.scopes ?? [])];
-  if (incoming.redirectUri !== undefined) {
+  if (incoming.redirectUri) {
     const redirectError = mcpConfiguredRedirectError(incoming.redirectUri);
     if (redirectError) return { ok: false, error: redirectError };
   }
-  const redirectUri = incoming.redirectUri ?? (saved?.clientId === incoming.clientId ? saved.redirectUri : undefined);
+  const redirectUri = incoming.redirectUri === ""
+    ? undefined
+    : incoming.redirectUri ?? (saved?.clientId === incoming.clientId ? saved.redirectUri : undefined);
   return {
     ok: true,
     value: {
@@ -385,7 +401,10 @@ function parseRemote(raw: unknown, mutation: boolean, existing?: StoredMcpServer
   }
   const headers = resolveSecrets(incoming, existing && isRemoteMcpServer(existing) ? existing.headers : undefined);
   if (!headers.ok) return headers;
-  const invalidHeader = Object.entries(headers.values).map(([name, value]) => headerError(name, value)).find((error) => error !== null);
+  // The whitespace a paste leaves around a value (a trailing newline) is dropped, on a save and on a read of what an earlier
+  // version saved. A save refuses what still cannot be sent; a stored one is read as it is, and the broker refuses only its request.
+  headers.values = trimmedHeaderValues(headers.values);
+  const invalidHeader = Object.entries(headers.values).map(([name, value]) => headerError(name, value) ?? (mutation ? unsendableHeaderError(name, value) : null)).find((error) => error !== null);
   if (invalidHeader) return { ok: false, error: invalidHeader };
   const oauth = resolveOAuthClient(parsed.data.oauth, existing && isRemoteMcpServer(existing) ? existing.oauth : undefined);
   if (!oauth.ok) return oauth;
@@ -503,7 +522,7 @@ export function listMcpServers(raw: Record<string, unknown> | undefined): McpSer
         apps: server.apps !== false,
         ...(server.oauth ? {
           oauth: {
-            clientId: server.oauth.clientId,
+            ...(server.oauth.clientId ? { clientId: server.oauth.clientId } : {}),
             scopes: server.oauth.scopes ?? [],
             clientSecretConfigured: Boolean(server.oauth.clientSecret),
             ...(server.oauth.redirectUri ? { redirectUri: server.oauth.redirectUri } : {}),

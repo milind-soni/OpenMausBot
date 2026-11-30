@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { FolderOpen, Plus, Server } from "lucide-react";
+import { FolderOpen, Plus, Server, Users } from "lucide-react";
 
 import { appSwitchPatch } from "@/lib/bot-app-access";
 import { skillsLibraryEnabled } from "@/lib/feature-flags";
@@ -9,9 +9,7 @@ import { mcpServersForBot, mcpServersOfBot, mcpSwitch, useMcpServers } from "@/l
 import { fetchMemoryOverview, markMemoryReviewed, MEMORY_INDEX, saveMemoryDoc, saveThreadNotes, type LendingReview } from "@/lib/memory";
 import { openExternalLink } from "@/lib/app-links";
 import type { Routine } from "@/lib/routines";
-import type { SkillImportSummary } from "../../../shared/skill-import";
 import { shortPath } from "@/lib/short-path";
-import { skillImportLines } from "@/lib/skill-import";
 import { ApiError, type Bot } from "@/state/store";
 import { useDesktopCapabilities } from "../DesktopCapabilities";
 import { connectAppFromBot } from "../AppGrantPrompt";
@@ -22,7 +20,7 @@ import { useBotEditor } from "../bot-settings/BotEditorContext";
 import { OrgSkillsCard } from "../bot-settings/OrgSkillsCard";
 import { SavedWorkflowsCard } from "../skill-burger/SavedWorkflowsCard";
 import { isBurgerSource } from "../../../shared/skill-burger/saved";
-import { SkillReviewDialog, skillSwitchOn, useManagedSkills, type ManagedSkill } from "../bot-settings/SkillsSection";
+import { canUseOnAllBots, onAllBots, SkillReviewDialog, skillSwitchOn, useManagedSkills, useSkillImport, type ManagedSkill } from "../bot-settings/SkillsSection";
 import { useBotApps, type BotApp } from "../bot-settings/useBotApps";
 import { useChoosesVisibility, VisibilitySection } from "../bot-settings/VisibilitySection";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
@@ -242,42 +240,23 @@ export function SkillsPage({ bot }: PageContext) {
   const { request: api } = useBotEditor();
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
   const skills = useManagedSkills(bot);
-  const [source, setSource] = useState("");
-  const [importing, setImporting] = useState(false);
-  const [imported, setImported] = useState<string[]>([]);
+  const { source, setSource, importing, imported, submit, canPick } = useSkillImport(bot.id, skills, t("botPanel.skills.importFailed"));
   const libraryOn = skillsLibraryEnabled(state.config), skillBurger = useFeature("skillBurger");
   const own = skills.skills.filter((skill) => skill.origin !== "project" && !isBurgerSource(skill.source));
   const project = skills.skills.filter((skill) => skill.origin === "project");
 
   const remove = async (skill: ManagedSkill) => {
     if (skills.working) return;
-    if (!window.confirm(t(skill.origin === "library" ? "skills.unassignConfirm" : "botPanel.skills.removeConfirm", { name: skill.name }))) return;
+    if (!window.confirm(t(skill.origin === "library" ? "skills.unassignConfirm" : skill.allBots ? "skills.allBots.removeConfirm" : "botPanel.skills.removeConfirm", { name: skill.name }))) return;
     skills.setWorking(skill.name);
     skills.setError("");
     try {
-      await api(`/api/bots/${bot.id}/skills/${encodeURIComponent(skill.name)}`, { method: "DELETE" });
+      await api(`/api/bots/${bot.id}/skills/${encodeURIComponent(skill.name)}${skill.allBots ? "/all-bots" : ""}`, { method: "DELETE" });
       await skills.refresh();
     } catch (cause) {
       skills.setError(errorText(cause, t("botPanel.skills.removeFailed")));
     } finally {
       skills.setWorking("");
-    }
-  };
-  const importSkill = async () => {
-    const trimmed = source.trim();
-    if (!trimmed || importing) return;
-    setImporting(true);
-    skills.setError("");
-    setImported([]);
-    try {
-      const result = await api<{ imported?: SkillImportSummary[] }>(`/api/bots/${bot.id}/skills`, { method: "POST", body: JSON.stringify({ source: trimmed }) });
-      setImported(skillImportLines(result.imported ?? []));
-      setSource("");
-      await skills.refresh();
-    } catch (cause) {
-      skills.setError(errorText(cause, t("botPanel.skills.importFailed")));
-    } finally {
-      setImporting(false);
     }
   };
   const browse = () => {
@@ -301,16 +280,26 @@ export function SkillsPage({ bot }: PageContext) {
           <SwitchRow
             key={skill.name}
             data-panel-row={`skill:${skill.name}`}
-            title={skill.name}
+            title={onAllBots(skill) ? <>{skill.name}<span data-panel-tag="all-bots" title={t("skills.allBots.tagHint")} className="ml-1.5 rounded bg-ink/[0.06] px-1.5 py-px align-[1px] text-[11px] font-normal text-ink-secondary">{t("skills.allBots.tag")}</span></> : skill.name}
             hint={skill.description || skill.source}
             label={t("botSettings.simple.skillToggle", { name: skill.name })}
             color={bot.color}
             checked={skillSwitchOn(skill)}
             disabled={Boolean(skills.working)}
             onChange={() => void skills.toggle(skill)}
-            extra={skill.origin === "imported" || skill.origin === "native" ? undefined : <TrashButton data-panel-action={`remove-skill:${skill.name}`} label={t("botPanel.skills.remove", { name: skill.name })} disabled={Boolean(skills.working)} onClick={() => void remove(skill)} />}
+            extra={skill.origin === "imported" || skill.origin === "native" ? undefined : <>
+              {canUseOnAllBots(skill) && (
+                <button type="button" data-panel-action={`all-bots-skill:${skill.name}`} aria-label={t("skills.allBots.useName", { name: skill.name })} title={t("skills.allBots.use")}
+                  disabled={Boolean(skills.working)} onClick={() => void skills.putOnAllBots(skill)}
+                  className="flex size-7 shrink-0 items-center justify-center rounded-lg text-ink-tertiary hover:bg-ink/[0.05] hover:text-ink disabled:cursor-not-allowed disabled:opacity-50">
+                  <Users size={15} />
+                </button>
+              )}
+              <TrashButton data-panel-action={`remove-skill:${skill.name}`} label={t("botPanel.skills.remove", { name: skill.name })} disabled={Boolean(skills.working)} onClick={() => void remove(skill)} />
+            </>}
           />
         ))}
+        {skills.note && <NoteRow>{skills.note}</NoteRow>}
         {skills.error && !skills.reviewing && <NoteRow tone="warn">{skills.error}</NoteRow>}
       </Card>
       {project.length > 0 && (
@@ -327,12 +316,17 @@ export function SkillsPage({ bot }: PageContext) {
           value={source}
           placeholder={t("botPanel.skills.importPlaceholder")}
           label={t("skills.import.label")}
-          action={importing ? t("skills.import.importing") : t("common.add")}
-          disabled={importing}
+          action={t(importing === "url" ? "skills.import.importing" : "common.add")}
+          disabled={Boolean(importing)}
           onChange={setSource}
-          onSubmit={() => void importSkill()}
+          onSubmit={() => void submit("url")}
         />
-        {imported.map((line) => <NoteRow key={line}>{line}</NoteRow>)}
+        {canPick && (
+          <LinkRow data-panel-link="choose-skill-folder" icon={FolderOpen} disabled={Boolean(importing)} onClick={() => void submit("folder")}>
+            {t(importing === "folder" ? "skills.import.importing" : "templateImport.chooseFolder")}
+          </LinkRow>
+        )}
+        {imported?.map((line) => <NoteRow key={line}>{line}</NoteRow>)}
         <LinkRow data-panel-link="browse-skills" onClick={browse}>{t("botPanel.skills.browse")}</LinkRow>
       </Card>
       {skills.reviewing && (

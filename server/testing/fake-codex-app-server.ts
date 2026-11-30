@@ -59,6 +59,7 @@
 //   FAKE_CODEX_TEXT_MODE  `codex exec`: ok (default) | fail | exit | hang | tool | noisy
 //   FAKE_CODEX_TEXT_REFUSE  `codex exec`: comma-separated models answered with the 400 a ChatGPT account gets for gpt-5.4-mini
 //   FAKE_CODEX_TEXT_BLOCK  `codex exec`: comma-separated models answered with the 403 OpenAI sends a region it does not serve
+//   FAKE_CODEX_CATALOG_FAILURES  the first N null-cursor model/list requests fail (count in FAKE_CODEX_STATE)
 //   FAKE_CODEX_LUNA  "1": model/list also offers gpt-6-luna
 //   FAKE_CODEX_TIERS  "1": model/list rows list a Fast service tier, as codex-cli 0.167.2 does; gpt-page-two
 //     already runs on it by default. Set FAKE_CODEX_ULTRAFAST="1" alongside it to also include Ultrafast.
@@ -659,7 +660,19 @@ process.stdin.on("data", (chunk) => {
         out({ jsonrpc: "2.0", id: msg.id, result: { account, requiresOpenaiAuth: true } });
         break;
       }
-      case "model/list":
+      case "model/list": {
+        if ((msg.params?.cursor ?? null) === null && process.env.FAKE_CODEX_CATALOG_FAILURES && process.env.FAKE_CODEX_STATE) {
+          let listed = 0;
+          try {
+            listed = Number(readFileSync(process.env.FAKE_CODEX_STATE, "utf8")) || 0;
+          } catch {}
+          const quota = Number(process.env.FAKE_CODEX_CATALOG_FAILURES) || 0;
+          writeFileSync(process.env.FAKE_CODEX_STATE, String(listed + 1));
+          if (listed < quota) {
+            out({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: "model catalog unavailable" } });
+            break;
+          }
+        }
         if (msg.params?.cursor === "page-2") {
           out({
             jsonrpc: "2.0",
@@ -699,6 +712,7 @@ process.stdin.on("data", (chunk) => {
           });
         }
         break;
+      }
       case "config/read":
         logStartup("config/read");
         if (process.env.FAKE_CODEX_CONFIG_HOLD_FILE && existsSync(process.env.FAKE_CODEX_CONFIG_HOLD_FILE) && !msg.released) {
@@ -770,7 +784,7 @@ process.stdin.on("data", (chunk) => {
           threadReply({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: msg.params?.threadId }, sandbox: resolvedSandbox(msg.params ?? {}) } });
         } else if (msg.params?.permissions && (!experimentalApi || mode === "config-profile-unsupported")) {
           out({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "experimental API required for permissions" } });
-        } else if (mode === "resume" || mode === "plan-unsupported-input" || mode === "review-events" || mode === "helper-events" || mode === "instructions-unsupported" || mode === "config-profile" || mode === "config-profile-unsupported" || mode === "async-question" ||
+        } else if (mode === "resume" || mode === "plan-unsupported-input" || mode === "review-events" || mode === "helper-events" || mode === "instructions-unsupported" || mode === "instructions-unknown-variant" || mode === "config-profile" || mode === "config-profile-unsupported" || mode === "async-question" ||
             (mode === "resume-then-missing" && !existsSync(process.env.FAKE_CODEX_STATE ?? ""))) {
           threadReply({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: msg.params?.threadId, ...(process.env.FAKE_CODEX_ROLLOUT ? { path: process.env.FAKE_CODEX_ROLLOUT } : {}) }, sandbox: resolvedSandbox(msg.params ?? {}) } });
         } else {
@@ -778,9 +792,11 @@ process.stdin.on("data", (chunk) => {
         }
         break;
       case "thread/inject_items":
-        if (mode === "instructions-unsupported") {
+        if (mode === "instructions-unsupported" || mode === "instructions-unknown-variant") {
           dump();
-          out({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "method not found" } });
+          out({ jsonrpc: "2.0", id: msg.id, error: mode === "instructions-unsupported"
+            ? { code: -32601, message: "method not found" }
+            : { code: -32600, message: "Invalid request: unknown variant `thread/inject_items`, expected one of `initialize`, `thread/start`, `thread/resume`" } });
           break;
         }
         out({ jsonrpc: "2.0", id: msg.id, result: {} });
@@ -987,7 +1003,8 @@ process.stdin.on("data", (chunk) => {
         }
         if (mode === "mcp-image") {
           out({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: nativeTurnId } } });
-          notify("item/completed", { item: { id: "t1", type: "mcpToolCall", tool: "screenshot", status: "completed", result: { content: [{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" }] } } });
+          notify("item/completed", { item: { id: "t0", type: "mcpToolCall", server: "computer", tool: "screenshot", status: "completed", result: { content: [{ type: "image", data: "Y29tcHV0ZXI=", mimeType: "image/png" }] } } });
+          notify("item/completed", { item: { id: "t1", type: "mcpToolCall", server: "omarchy-bridge", tool: "screenshot", status: "completed", result: { content: [{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" }] } } });
           finishTurn();
           break;
         }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { RESERVED_MCP_NAMES } from "../../shared/mcp-name";
 import { HOSTED_MCP_APPS, hostedConnections, hostedMcpApp, hostedServerName, preferredHostedServer, type HostedApp } from "./hosted-mcp-apps";
 
 describe("hosted MCP apps", () => {
@@ -66,6 +67,14 @@ describe("hosted MCP apps", () => {
     expect(preferredHostedServer([on, off], famulor)?.name).toBe("famulor-2");
     expect(preferredHostedServer([off], famulor)?.name).toBe("famulor");
     expect(hostedConnections([off, on]).famulor).toBe(true);
+  });
+
+  it("offers the person's own Composio account as one MCP server, apart from the built-in bridge", () => {
+    const app = HOSTED_MCP_APPS.find((candidate) => candidate.id === "composio-connect")!;
+    expect(app).toMatchObject({ label: "Composio Connect", url: "https://connect.composio.dev/mcp" });
+    expect("key" in app).toBe(false);
+    expect(RESERVED_MCP_NAMES.has("composio")).toBe(true);
+    expect(RESERVED_MCP_NAMES.has(app.id)).toBe(false);
   });
 
   it("counts each app on its own server", () => {

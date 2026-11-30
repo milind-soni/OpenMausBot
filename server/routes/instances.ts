@@ -1,9 +1,11 @@
 import { agentEndpointAddress, discoverAgentEndpointModels, hasExplicitModel, isGatewayEndpoint } from "../agent-endpoint-models.ts";
 import { codexEndpointSchema, codexEndpointUpdateSchema, newCodexEndpoint, updateCodexEndpoint, withCodexEndpointInfo, isCodexEndpoint } from "../codex-endpoints.ts";
 import { userError, userErrorFields } from "../user-errors.ts";
+import { signInReasonOf } from "../../shared/sign-in-outcome.ts";
 import { modelManifest } from "../model-manifest/manifest.ts";
 import { randomUUID } from "node:crypto";
 import { providerIconError } from "../../shared/provider-icon.ts";
+import { isGlmOrigin } from "../../shared/glm-provider.ts";
 import {
   assertSeparateClaudeAccount,
   configuredAccountDirectory,
@@ -27,8 +29,9 @@ import {
   withClaudeBedrockInfo,
 } from "../claude-bedrock.ts";
 import { updateClaudeCli } from "../claude-update.ts";
-import { persistableInstanceConfigs, saveConfig, withInstanceCli, type AppConfig } from "../config.ts";
+import { instanceConfigs, persistableInstanceConfigs, saveConfig, withInstanceCli, type AppConfig } from "../config.ts";
 import { addEndpoint, addEndpointSchema, changeEndpointAddress, endpointBaseUrl, endpointModelsReadable, isAddedEndpoint, localServerAlreadyAdded, withEndpointUrls } from "../openai-compat-endpoints.ts";
+import { CustomHeaderValidationError, mergeCustomHeadersPatch } from "../drivers/openai-compat-headers.ts";
 import { findOllama, probeOllama } from "../drivers/ollama.ts";
 import type { InstanceConfigMap, ModelSelection, ProviderInstance } from "../contracts.ts";
 import { removeAntigravityProfile } from "../drivers/antigravity-acp.ts";
@@ -68,6 +71,17 @@ export interface InstanceRouteDeps {
   checkInstance?(instance: ProviderInstance): Promise<EngineCheck>;
   /** Whether an added server lists its models (server/openai-compat-endpoints.ts); replaced in tests. */
   endpointModelsReadable?(config: { url: string; key: string; catalog?: unknown }): Promise<boolean>;
+}
+
+/** The engines as a member (a client-scope session) sees them: names, models and capabilities, never the signed-in
+ * account, CLI paths, sign-in commands or a server's address. */
+function memberInstances(described: unknown): unknown[] {
+  return (Array.isArray(described) ? described as Array<Record<string, any>> : []).map((instance) => ({
+    instanceId: instance.instanceId, driverKind: instance.driverKind, displayName: instance.displayName, readOnly: true,
+    ...(instance.icon ? { icon: instance.icon } : {}), ...(instance.access ? { access: instance.access } : {}),
+    models: instance.models, ...(instance.capabilities ? { capabilities: instance.capabilities } : {}),
+    snapshot: { state: instance.snapshot?.state, ...(typeof instance.snapshot?.authenticated === "boolean" ? { authenticated: instance.snapshot.authenticated } : {}) },
+  }));
 }
 
 export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
@@ -117,6 +131,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       return json(res, 200, { instances: hidden.map(([instanceId, entry]) => ({ instanceId, driverKind: entry.driver, displayName: entry.displayName ?? BUILT_IN_DRIVERS.find((driver) => driver.driverKind === entry.driver)?.metadata.displayName ?? instanceId })) });
     }
     if (method === "GET" && path === "/api/instances") {
+      // A member reads what picking a model and steering a turn need; a rescan and a fresh read stay the admin's.
+      if (auth.kind === "session" && !auth.scopes.includes("admin")) return json(res, 200, { instances: memberInstances(await describeInstances()) });
       // Rescan PATH: Windows never pushes PATH changes into a live process, so a CLI installed since launch stays invisible.
       resetPathCache();
       if (url.searchParams.get("fresh") === "1") registry.forgetSnapshots();
@@ -198,10 +214,16 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
         // Checked again here, inside the busy section, so two quick adds cannot both pass the settings check.
         const duplicate = parsed.data.catalog ? localServerAlreadyAdded(instances, parsed.data.url) : null;
         if (duplicate) return json(res, 409, { error: duplicate });
-        const added = addEndpoint(instances, parsed.data);
-        if ("error" in added) return json(res, 400, { error: added.error });
-        await persistProviderInstance(added.instanceId, instances);
-        return json(res, 201, { instanceId: added.instanceId, instances: await describeInstances() });
+        try {
+          const added = addEndpoint(instances, parsed.data);
+          if ("error" in added) return json(res, 400, { error: added.error });
+          await persistProviderInstance(added.instanceId, instances);
+          if (isGlmOrigin(parsed.data.url)) await registry.refreshModels(added.instanceId).catch(() => false);
+          return json(res, 201, { instanceId: added.instanceId, instances: await describeInstances() });
+        } catch (error) {
+          if (error instanceof CustomHeaderValidationError) return json(res, 400, { error: error.message });
+          throw error;
+        }
       } finally { providerConfigBusy.set(false); }
     }
 
@@ -394,7 +416,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
           return json(res, 200, { instances: await describeInstances() });
         }
         if (action === "auth/complete") {
-          const body = await readBody(req);
+          const body = await readBody(req, 8192);
           const flowId = typeof body?.flowId === "string" ? body.flowId : "";
           // `code` for a pasted sign-in code (Claude), `callbackUrl` for a browser callback
           const callbackUrl = typeof body?.callbackUrl === "string" ? body.callbackUrl : typeof body?.code === "string" ? body.code : "";
@@ -409,7 +431,9 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       } catch (error) {
         const requestedStatus = error && typeof error === "object" ? (error as { status?: unknown }).status : undefined;
         const status = typeof requestedStatus === "number" && [400, 401, 404, 409, 413, 415].includes(requestedStatus) ? requestedStatus : 500;
-        return json(res, status, { error: error instanceof Error ? error.message : String(error), ...userErrorFields(error) });
+        // `reason`: why a sign-in did not go on, as a fixed code (shared/sign-in-outcome.ts), such as `wrong_code` or `interrupted`.
+        const reason = action.startsWith("auth/") ? signInReasonOf(error) : null;
+        return json(res, status, { error: error instanceof Error ? error.message : String(error), ...userErrorFields(error), ...(reason ? { reason } : {}) });
       }
     }
 
@@ -426,7 +450,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
         return json(res, 415, { error: "content-type must be application/json" });
       }
-      const body = await readBody(req);
+      const body = await readBody(req, 4096);
       const cli = typeof body?.cli === "string" ? body.cli.trim() : "";
       if (!cli || /[\n\r]/.test(cli)) return json(res, 400, { error: "cli must be a non-empty path" });
       const driver = typeof body?.driver === "string" ? BUILT_IN_DRIVERS.find((d) => d.driverKind === body.driver) : undefined;
@@ -441,7 +465,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
         return json(res, 415, { error: "content-type must be application/json" });
       }
-      await readBody(req);
+      await readBody(req, 4096);
       const target = registry.cliTarget(claudeUpdate[1]);
       if (!target) return json(res, 404, { error: "no such provider instance" });
       if (target.driverKind !== "claudeAgent") {
@@ -496,8 +520,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
         const instances = persistableInstanceConfigs(result.config);
         if (!result.ok || !Object.hasOwn(instances, instanceId)) return json(res, 404, { error: `unknown instance "${instanceId}"` });
         const entry = instances[instanceId];
-        if ((body.configDir !== undefined && entry.driver !== "claudeAgent") || (body.displayName !== undefined && !["claudeAgent", "codex"].includes(entry.driver))) {
-          return json(res, 400, { error: "Account settings are available for Claude and ChatGPT accounts only." });
+        if ((body.configDir !== undefined && entry.driver !== "claudeAgent") || (body.displayName !== undefined && !["claudeAgent", "codex", "antigravityAgent"].includes(entry.driver))) {
+          return json(res, 400, { error: "Account settings are available for Claude, ChatGPT and Google Gemini (Antigravity) accounts only." });
         }
         if (body.hidden === true && providerInUse(instanceId)) {
           return json(res, 409, { error: "Choose another model for the bots and default model using this provider before hiding it." });
@@ -517,6 +541,31 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
           const { replyWaitMinutes: _previous, ...rest } = (entry.config ?? {}) as Record<string, unknown>;
           entry.config = body.replyWaitMinutes === null ? rest : { ...rest, replyWaitMinutes: body.replyWaitMinutes };
         }
+        if (body.url !== undefined || body.apiKey !== undefined) {
+          if (!ownerOrAdmin(auth)) return json(res, 403, { error: "Only the owner or an admin can change a server's address or key." });
+          if (!isAddedEndpoint(instanceId, entry)) return json(res, 400, { error: "The base URL and key can be changed here for added OpenAI-compatible servers only." });
+          const changed = changeEndpointAddress(instances, instanceId, { url: body.url, apiKey: body.apiKey });
+          if ("error" in changed) return json(res, changed.status, { error: changed.error });
+          // A model list read from the server's /models is read again from the new address or with the new key.
+          const config = entry.config as { url: string; key: string; catalog?: unknown; managedModels?: unknown };
+          if ((changed.addressChanged || body.apiKey !== undefined) && !Array.isArray(config.managedModels)) detect = { url: config.url, key: config.key, catalog: config.catalog };
+        }
+        if (body.customHeaders !== undefined) {
+          if (!ownerOrAdmin(auth)) return json(res, 403, { error: "Only the owner or an admin can configure custom headers." });
+          if (entry.driver !== "openai-compat") return json(res, 400, { error: "Custom request headers are available for OpenAI-compatible instances only." });
+          const { customHeaders: previous, ...rest } = (entry.config ?? {}) as Record<string, unknown>;
+          const effectivePrevious = previous ?? (isAddedEndpoint(instanceId, entry)
+            ? undefined
+            : (instanceConfigs(cfg)[instanceId]?.config as { customHeaders?: unknown } | undefined)?.customHeaders);
+          try {
+            entry.config = body.customHeaders === null
+              ? rest
+              : { ...rest, customHeaders: mergeCustomHeadersPatch(body.customHeaders, effectivePrevious) };
+          } catch (error) {
+            if (error instanceof CustomHeaderValidationError) return json(res, 400, { error: error.message });
+            throw error;
+          }
+        }
         if (body.models !== undefined) {
           if (!isAddedEndpoint(instanceId, entry)) return json(res, 400, { ...userError("serverError.instance.modelsUnsupported") });
           const { managedModels: _previous, ...rest } = (entry.config ?? {}) as Record<string, unknown>;
@@ -526,15 +575,6 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
             return json(res, 409, { ...userError("serverError.instance.defaultModelRemoved", { model: defaultModel }) });
           }
           entry.config = models.length ? { ...rest, managedModels: models } : rest;
-        }
-        if (body.url !== undefined || body.apiKey !== undefined) {
-          if (!ownerOrAdmin(auth)) return json(res, 403, { error: "Only the owner or an admin can change a server's address or key." });
-          if (!isAddedEndpoint(instanceId, entry)) return json(res, 400, { error: "The base URL and key can be changed here for added OpenAI-compatible servers only." });
-          const changed = changeEndpointAddress(instances, instanceId, { url: body.url, apiKey: body.apiKey });
-          if ("error" in changed) return json(res, changed.status, { error: changed.error });
-          // A model list read from the server's /models is read again from the new address or with the new key.
-          const config = entry.config as { url: string; key: string; catalog?: unknown; managedModels?: unknown };
-          if ((changed.addressChanged || body.apiKey !== undefined) && !Array.isArray(config.managedModels)) detect = { url: config.url, key: config.key, catalog: config.catalog };
         }
         if (body.displayName !== undefined) entry.displayName = body.displayName;
         if (body.configDir !== undefined) {
