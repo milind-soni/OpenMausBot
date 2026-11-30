@@ -456,13 +456,16 @@ describe("configurable live startup history limits", () => {
     expect(liveInitialInput(history, { historyMessages: 16, historyMessageChars: 80, historyTotalChars: 1_500 })).toHaveLength(15);
     expect(liveInitialInput(history, { historyMessages: 0 })).toEqual([]);
 
+    const short = Array.from({ length: 150 }, (_, index) => ({ role: "user" as const, text: `m-${index}` }));
+    expect(selectLiveHistory(short, { historyMessages: 200, historyMessageChars: 100, historyTotalChars: 60_000 }, "openai")).toHaveLength(128);
+
     const picked = selectLiveHistory(history, { historyMessages: 200, historyMessageChars: 150, historyTotalChars: 60_000 }, "openai");
-    expect(picked).toHaveLength(128);
+    expect(picked).toHaveLength(40);
     expect(picked.at(-1)?.text.startsWith("msg-149 ")).toBe(true);
     for (const item of picked) expect(item.text.length).toBeLessThanOrEqual(150);
 
     const cappedByTotal = selectLiveHistory(history, { historyMessages: 200, historyMessageChars: 200, historyTotalChars: 60_000 }, "openai");
-    expect(cappedByTotal).toHaveLength(120);
+    expect(cappedByTotal).toHaveLength(30);
 
     const longNewest = [{ role: "user" as const, text: "older" }, { role: "assistant" as const, text: `lead-${"q".repeat(7_000)}` }];
     const singleOversized = selectLiveHistory(longNewest, { historyMessages: 8, historyMessageChars: 8_000, historyTotalChars: 6_000 }, "openai");

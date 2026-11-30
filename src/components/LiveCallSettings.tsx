@@ -5,6 +5,7 @@ import {
   liveHistoryCaps, resolveLiveHistoryLimits,
 } from "../../shared/live-call";
 import { intlLocale, t } from "@/lib/i18n";
+import { useAdvancedMode } from "@/lib/interface-mode";
 import { liveDisclosure, liveKeyCopy, liveKeyFormKey } from "@/lib/call-mode";
 import { api, useStore, type Bot, type ConfigStatus } from "@/state/store";
 import type { LiveHistoryLimits, LiveSettings } from "../../shared/wire";
@@ -15,7 +16,7 @@ import { KeysLink } from "./keys/KeysLink";
 import { Select } from "./Select";
 
 const IDLE_CHOICES = [1, 2, 3, 5, 10, 15, 30, 60];
-const STANDBY_CHOICES = Array.from({ length: 56 }, (_, index) => index + 5);
+const STANDBY_CHOICES = [5, 10, 15, 20, 30, 45, 60];
 const HISTORY_MESSAGE_CHOICES = [0, 4, 8, 16, 32, 64, 100, 128, 200];
 const HISTORY_MESSAGE_CHAR_CHOICES = [200, 400, 600, 1_000, 2_000, 4_000, 8_000, 12_000];
 const HISTORY_TOTAL_CHAR_CHOICES = [1_000, 3_000, 6_000, 12_000, 20_000, 24_000, 40_000, 60_000];
@@ -29,6 +30,7 @@ function limitChoices(choices: number[], current: number, min: number, max: numb
 /** With `bot`, the bot on the call: it can have a voice of its own, and the other voice is the default for every other bot. */
 export function LiveCallSettings({ bot, onClose }: { bot?: Pick<Bot, "id" | "name" | "liveVoice" | "liveOverride">; onClose: () => void }) {
   const { state, dispatch } = useStore();
+  const advanced = useAdvancedMode();
   const live: LiveSettings = state.config?.live ?? { configured: false, voice: "", readTypedReplies: true, idleMinutes: 5 };
   const [saving, setSaving] = useState(false);
   const [changingKey, setChangingKey] = useState(false);
@@ -197,7 +199,7 @@ export function LiveCallSettings({ bot, onClose }: { bot?: Pick<Bot, "id" | "nam
           />
         </label>
         <div id={standbyHintId} className="-mt-2 text-[12px] text-ink-tertiary">{t("call.live.standbyHint")}</div>
-        {live.standby === true && <label className="flex items-center justify-between gap-2">
+        {advanced && live.standby === true && <label className="flex items-center justify-between gap-2">
           <span className="text-ink-secondary">{t("call.live.standbyTimeout")}</span>
           <Select
             size="sm"
@@ -205,12 +207,13 @@ export function LiveCallSettings({ bot, onClose }: { bot?: Pick<Bot, "id" | "nam
             disabled={saving}
             onChange={(event) => void save({ standbyIdleSeconds: Number(event.target.value) })}
           >
-            {STANDBY_CHOICES.map((seconds) => (
+            {[...new Set([...STANDBY_CHOICES, live.standbyIdleSeconds ?? LIVE_STANDBY_IDLE_SECONDS_DEFAULT])].sort((a, b) => a - b).map((seconds) => (
               <option key={seconds} value={seconds}>{seconds}s</option>
             ))}
           </Select>
         </label>}
       </>}
+      {advanced && <>
       {historyRows.map((row) => (
         <label key={row.key} className="flex items-center justify-between gap-2">
           <span className="text-ink-secondary">{t(row.label)}</span>
@@ -234,6 +237,7 @@ export function LiveCallSettings({ bot, onClose }: { bot?: Pick<Bot, "id" | "nam
           totalChars: historyCaps.maxTotalChars.toLocaleString(intlLocale()),
         })}
       </div>
+      </>}
       <div className="flex items-center justify-between gap-2 border-t border-hairline/60 pt-2">
         <span className="text-ink-secondary">{t(copy.key)}</span>
         <span className="flex gap-2">

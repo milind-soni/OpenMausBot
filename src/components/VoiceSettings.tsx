@@ -19,6 +19,7 @@ import {
   type RemoteVoiceProvider,
 } from "@/lib/local-voice";
 import { t } from "@/lib/i18n";
+import { useAdvancedMode } from "@/lib/interface-mode";
 import { cn } from "@/lib/cn";
 import { voiceKeyDraftValue, type VoiceKeyDraft } from "@/lib/voice-key-draft";
 import { VoicePicker, type PickerVoice } from "./VoicePicker";
@@ -44,6 +45,7 @@ export function VoiceSettings({
 }) {
   const { state, dispatch } = useStore();
   const tts = state.config?.tts;
+  const advanced = useAdvancedMode();
 
   const [keyDraft, setKeyDraft] = useState<VoiceKeyDraft>({ provider: null, value: "" });
   const [serverUrl, setServerUrl] = useState("");
@@ -419,12 +421,12 @@ export function VoiceSettings({
           >
             {FISH_TTS_MODELS.map((model) => (
               <option key={model} value={model}>
-                {model === "s2.1-pro" ? t("voice.fish.modelPro") : model === "s2.1-pro-free" ? t("voice.fish.modelFree") : "Drama 3"}
+                {model === "s2.1-pro" ? t("voice.fish.modelPro") : model === "s2.1-pro-free" ? t("voice.fish.modelFree") : t("voice.fish.modelDrama")}
               </option>
             ))}
           </Select>
           <div className="mt-1.5 text-[12px] leading-relaxed text-ink-secondary">{t("voice.fish.modelHint")}</div>
-          <form key={JSON.stringify(tts.fishSynthesis)} onSubmit={(event) => {
+          {advanced && <form key={JSON.stringify(tts.fishSynthesis)} onSubmit={(event) => {
             event.preventDefault();
             const data = new FormData(event.currentTarget);
             const fishSynthesis: FishSynthesis = {};
@@ -457,7 +459,7 @@ export function VoiceSettings({
                 {t("common.save")}
               </button>
             </fieldset>
-          </form>
+          </form>}
         </div>
       )}
 
@@ -642,7 +644,7 @@ export function VoiceSettings({
         />
       </div>
 
-      <div data-bot-voice-playback-rate className="mt-4 flex items-center justify-between gap-4">
+      {(advanced || bot.voicePlaybackRate !== undefined) && <div data-bot-voice-playback-rate className="mt-4 flex items-center justify-between gap-4">
         <div className="min-w-0">
           <div className="text-[13px] font-medium text-ink">{t("voice.playbackRate")}</div>
           <div className="mt-0.5 text-[12px] leading-relaxed text-ink-secondary">{t("voice.playbackRate.botHelp")}</div>
@@ -652,7 +654,7 @@ export function VoiceSettings({
           <option value="">{t("voice.playbackRate.default")}</option>
           {VOICE_PLAYBACK_RATES.map((rate) => <option key={rate} value={rate}>{rate}×</option>)}
         </Select>
-      </div>
+      </div>}
 
       <div data-voice-every-reply className="mt-4 flex items-center justify-between gap-4">
         <div>

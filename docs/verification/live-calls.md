@@ -212,7 +212,7 @@ Fish Audio's live service.
 
 ## GPT-Live standby
 
-The Live settings dialog can opt direct OpenAI GPT-Live WebRTC calls into standby. It sends `session.wake_policy.type: "speech"` and `session.idle_timeout_s` (whole seconds, 5–60; default 15), as [OpenAI documents](https://developers.openai.com/api/docs/guides/live-conversations#configure-standby). Standby is off by default and does not apply to Azure or custom endpoints. The microphone track and WebRTC session remain connected; `idleMinutes` still controls the app's own idle hang-up.
+The Live settings dialog can opt direct OpenAI GPT-Live WebRTC calls into standby. It sends `session.wake_policy.type: "speech"` and `session.idle_timeout_s` (whole seconds, 5–60; default 15; the seconds picker shows in Advanced mode), as [OpenAI documents](https://developers.openai.com/api/docs/guides/live-conversations#configure-standby). Standby is off by default and does not apply to Azure or custom endpoints. The microphone track and WebRTC session remain connected; `idleMinutes` still controls the app's own idle hang-up.
 
 ```sh
 OMB_VITEST_WORKERS=3 pnpm exec vitest run server/live-call.test.ts server/live-settings.test.ts server/routes/live.test.ts server/config.test.ts server/live-call-controller.test.ts src/components/LiveCallBar.render.test.ts

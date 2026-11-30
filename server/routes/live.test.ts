@@ -326,8 +326,9 @@ describe("a Fish Audio call", () => {
 describe("live history limit route validation", () => {
   it("accepts history limits within the provider's cap and rejects exceeding or out-of-range values", async () => {
     const d = deps();
-    expect(await request(d, "PATCH", "/api/live/settings", { historyMessages: 32, historyMessageChars: 2_000, historyTotalChars: 12_000 }))
-      .toMatchObject({ status: 200, body: { live: { historyMessages: 32, historyMessageChars: 2_000, historyTotalChars: 12_000 } } });
+    expect(await request(d, "PATCH", "/api/live/settings", { historyMessages: 32, historyMessageChars: 2_000, historyTotalChars: 4_000 }))
+      .toMatchObject({ status: 200, body: { live: { historyMessages: 32, historyMessageChars: 2_000, historyTotalChars: 4_000 } } });
+    expect((await request(d, "PATCH", "/api/live/settings", { historyTotalChars: 12_000 })).status).toBe(400);
     expect((await request(d, "PATCH", "/api/live/settings", { historyMessages: 200 })).status).toBe(400);
     expect((await request(d, "PATCH", "/api/live/settings", { historyMessageChars: 99 })).status).toBe(400);
     expect((await request(d, "PATCH", "/api/live/settings", { historyTotalChars: 499 })).status).toBe(400);

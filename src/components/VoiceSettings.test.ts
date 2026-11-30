@@ -6,12 +6,18 @@ import type { Bot } from "@/state/store";
 
 const fixture = vi.hoisted(() => ({
   api: vi.fn(),
+  advanced: true,
   config: { tts: { configured: true, provider: "elevenlabs", voice: "" } } as Record<string, unknown>,
 }));
 vi.mock("@/state/store", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/state/store")>(),
   api: fixture.api,
   useStore: () => ({ state: { config: fixture.config }, dispatch: vi.fn() }),
+}));
+
+vi.mock("@/lib/interface-mode", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/interface-mode")>(),
+  useAdvancedMode: () => fixture.advanced,
 }));
 
 const { VoiceSettings } = await import("./VoiceSettings");
@@ -28,6 +34,7 @@ let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   fixture.config = { tts: { configured: true, provider: "elevenlabs", voice: "" } };
+  fixture.advanced = true;
   document.documentElement.dataset.reducedMotion = "true";
   host = document.createElement("div");
   document.body.append(host);
@@ -129,6 +136,19 @@ it("offers Drama 3 and saves Fish synthesis settings with blank fields omitted",
   expect(fixture.api).toHaveBeenLastCalledWith("/api/config", {
     method: "PUT", body: JSON.stringify({ tts: { fishSynthesis: { temperature: 0, speed: 1.5, mp3Bitrate: 128 } } }),
   });
+});
+
+
+it("keeps the Fish synthesis form and a new per-bot speed in Advanced mode", async () => {
+  fixture.advanced = false;
+  fixture.config = { tts: { configured: true, provider: "fish", voice: "fish-1" } };
+  fixture.api.mockResolvedValue({ voices: [] });
+  await render(bot("pepper"), vi.fn());
+  expect(host.querySelector('select[aria-label="Fish Audio model"]')).not.toBeNull();
+  expect(host.querySelector("form")).toBeNull();
+  expect(host.querySelector("[data-bot-voice-playback-rate]")).toBeNull();
+  await render({ ...bot("pepper"), voicePlaybackRate: 1.5 }, vi.fn());
+  expect(host.querySelector<HTMLSelectElement>("[data-bot-voice-playback-rate] select")?.value).toBe("1.5");
 });
 
 

@@ -1,5 +1,6 @@
 import { requestNotificationPermission } from "@/lib/notify";
 import { t } from "@/lib/i18n";
+import { useAdvancedMode } from "@/lib/interface-mode";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { type Bot } from "@/state/store";
 import { Select } from "../Select";
@@ -21,8 +22,10 @@ export function VoiceSection({
   const { draft } = useBotEditor();
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields);
   const live = state.config?.live;
-  const canChooseService = useOwnerOrAdmin() === true;
+  const advanced = useAdvancedMode();
   const override = bot.liveOverride;
+  // Simple mode still shows a choice already made, so it can be undone there.
+  const canChooseService = useOwnerOrAdmin() === true && (advanced || override !== undefined);
   const provider = override?.provider ?? live?.provider;
   const liveVoicePicker = (override || live?.configured) && provider !== "fish" && provider !== "elevenlabs";
   const fishAgentId = override?.provider === "fish" ? override.fishAgentId ?? "" : "";

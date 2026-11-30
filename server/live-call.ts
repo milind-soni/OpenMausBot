@@ -1,9 +1,8 @@
 // The provider key never leaves the harness: the renderer only ever holds the SDP answer and its media connection.
 import { CLOUD_HOME_PLACE } from "./system-prompt.ts";
 import type { LiveHistoryLimits, LiveProvider } from "../shared/wire.ts";
-import { resolveLiveHistoryLimits } from "../shared/live-call.ts";
 import type { Message } from "./store.ts";
-import { LIVE_STANDBY_IDLE_SECONDS_DEFAULT } from "../shared/live-call.ts";
+import { LIVE_STANDBY_IDLE_SECONDS_DEFAULT, resolveLiveHistoryLimits } from "../shared/live-call.ts";
 
 export const LIVE_MODEL = "gpt-live-1";
 const OPENAI_BASE = "https://api.openai.com";
@@ -142,7 +141,6 @@ export function liveAuthHeaders(provider: LiveProvider, key: string): Record<str
   return provider === "azure" ? { "api-key": key } : { authorization: `Bearer ${key}` };
 }
 
-// Provider startup caps live in shared/live-call.ts; defaults stay 8 messages / 600 chars / 6,000 total.
 const CREATE_TIMEOUT_MS = 20_000;
 
 export interface LiveBot {

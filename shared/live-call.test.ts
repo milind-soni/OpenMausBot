@@ -208,7 +208,7 @@ describe("Live call history limits", () => {
       historyTotalChars: 500,
     });
     expect(liveHistoryCaps(undefined)).toEqual(LIVE_HISTORY_PROVIDER_CAPS.openai);
-    expect(liveHistoryCaps("openai")).toEqual({ maxMessages: 128, maxMessageChars: 8_000, maxTotalChars: 24_000 });
+    expect(liveHistoryCaps("openai")).toEqual({ maxMessages: 128, maxMessageChars: 6_000, maxTotalChars: 6_000 });
     expect(liveHistoryCaps("fish")).toEqual({ maxMessages: 100, maxMessageChars: 4_000, maxTotalChars: 20_000 });
     expect(liveHistoryCaps("gemini")).toEqual({ maxMessages: 200, maxMessageChars: 12_000, maxTotalChars: 60_000 });
   });
@@ -220,7 +220,7 @@ describe("Live call history limits", () => {
     expect(resolveLiveHistoryLimits({ historyMessages: 200, historyMessageChars: 12_000, historyTotalChars: 60_000 }, "gemini"))
       .toEqual({ historyMessages: 200, historyMessageChars: 12_000, historyTotalChars: 60_000 });
     expect(resolveLiveHistoryLimits({ historyMessages: 200, historyMessageChars: 12_000, historyTotalChars: 60_000 }, "openai"))
-      .toEqual({ historyMessages: 128, historyMessageChars: 8_000, historyTotalChars: 24_000 });
+      .toEqual({ historyMessages: 128, historyMessageChars: 6_000, historyTotalChars: 6_000 });
     expect(resolveLiveHistoryLimits({ historyMessages: -5, historyMessageChars: Number.NaN, historyTotalChars: 50 }, "openai"))
       .toEqual({ historyMessages: 0, historyMessageChars: 600, historyTotalChars: 500 });
   });

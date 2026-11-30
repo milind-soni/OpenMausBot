@@ -263,10 +263,14 @@ export const LIVE_HISTORY_MIN: LiveHistoryLimits = {
   historyTotalChars: 500,
 };
 
+/** GPT-Live caps a session's startup history at 128 messages and 8,192 tokens. 6,000 characters stays inside the token
+ * cap even for text that takes about one token a character, so GPT-Live calls can carry more messages, never more text. */
+const GPT_LIVE_HISTORY_CAPS: LiveHistoryCaps = { maxMessages: 128, maxMessageChars: 6_000, maxTotalChars: 6_000 };
+
 export const LIVE_HISTORY_PROVIDER_CAPS: Record<LiveProvider, LiveHistoryCaps> = {
-  openai: { maxMessages: 128, maxMessageChars: 8_000, maxTotalChars: 24_000 },
-  azure: { maxMessages: 128, maxMessageChars: 8_000, maxTotalChars: 24_000 },
-  custom: { maxMessages: 128, maxMessageChars: 8_000, maxTotalChars: 24_000 },
+  openai: GPT_LIVE_HISTORY_CAPS,
+  azure: GPT_LIVE_HISTORY_CAPS,
+  custom: GPT_LIVE_HISTORY_CAPS,
   fish: { maxMessages: 100, maxMessageChars: 4_000, maxTotalChars: 20_000 },
   elevenlabs: { maxMessages: 100, maxMessageChars: 4_000, maxTotalChars: 20_000 },
   gemini: { maxMessages: 200, maxMessageChars: 12_000, maxTotalChars: 60_000 },

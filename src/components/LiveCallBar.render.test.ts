@@ -10,6 +10,12 @@ import { LiveCallSettings } from "./LiveCallSettings";
 import { LiveKeySetup } from "./LiveKeySetup";
 import type { LiveSettings } from "../../shared/wire";
 
+const mode = vi.hoisted(() => ({ advanced: false }));
+vi.mock("@/lib/interface-mode", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/interface-mode")>(),
+  useAdvancedMode: () => mode.advanced,
+}));
+
 const bot: Bot = {
   id: "atlas",
   threadId: "thread-atlas",
@@ -33,6 +39,7 @@ const renderOnCloud = (element: ReturnType<typeof createElement>) => {
 const CLOUD_DISCLOSURE = `A Live call sends your voice to OpenAI, along with the chat&#x27;s recent messages, the bot&#x27;s answers and the details of any approval it asks for. The OpenAI key stays in the Cloud.`;
 
 afterEach(() => {
+  mode.advanced = false;
   resetLiveMedia();
   endCall();
   vi.unstubAllGlobals();
@@ -152,7 +159,11 @@ describe("LiveCallSettings", () => {
       return renderToStaticMarkup(createElement(BotEditorStore, { value, children: createElement(LiveCallSettings, { onClose: vi.fn() }) }));
     };
     const base = { configured: true, voice: "marin", readTypedReplies: true, idleMinutes: 5 };
+    expect(withLive({ ...base, standby: true, standbyIdleSeconds: 10 })).toContain("Use lower-cost standby during silence");
+    expect(withLive({ ...base, standby: true, standbyIdleSeconds: 10 })).not.toContain("Pause after this many seconds");
+    mode.advanced = true;
     expect(withLive({ ...base, standby: true, standbyIdleSeconds: 10 })).toMatch(/<option value="10" selected="">10s<\/option>/);
+    expect(withLive({ ...base, standby: true, standbyIdleSeconds: 12 })).toMatch(/<option value="12" selected="">12s<\/option>/);
     expect(withLive({ ...base, provider: "azure", standby: true, standbyIdleSeconds: 10 })).not.toContain("Use lower-cost standby during silence");
   });
 
@@ -251,19 +262,28 @@ describe("LiveCallSettings history limits", () => {
     return renderToStaticMarkup(createElement(BotEditorStore, { value, children: createElement(LiveCallSettings, { onClose: vi.fn() }) }));
   }
 
+  it("keeps the history limits in Advanced mode", () => {
+    const simple = renderWithLive({ configured: true, provider: "openai", voice: "marin", readTypedReplies: true, idleMinutes: 5 });
+    expect(simple).not.toContain("Chat messages a call starts with");
+    expect(simple).not.toContain("Characters per message");
+  });
+
   it("shows configurable history selects capped by the active provider", () => {
+    mode.advanced = true;
     const openai = renderWithLive({ configured: true, provider: "openai", voice: "marin", readTypedReplies: true, idleMinutes: 5 });
-    expect(openai).toContain("Chat history messages");
-    expect(openai).toContain("Chars per message");
-    expect(openai).toContain("Total history chars");
-    const messagesSelect = /Chat history messages[\s\S]*?<select[\s\S]*?<\/select>/.exec(openai)?.[0] ?? "";
+    expect(openai).toContain("Chat messages a call starts with");
+    expect(openai).toContain("Characters per message");
+    expect(openai).toContain("Characters in all");
+    const messagesSelect = /Chat messages a call starts with[\s\S]*?<select[\s\S]*?<\/select>/.exec(openai)?.[0] ?? "";
     expect(messagesSelect).toContain('value="128"');
     expect(messagesSelect).not.toContain('value="200"');
-    expect(openai).toContain('value="24000"');
-    expect(openai).not.toContain('value="60000"');
+    expect(messagesSelect).toMatch(/<option value="8" selected="">8<\/option>/);
+    const totalSelect = /Characters in all[\s\S]*?<select[\s\S]*?<\/select>/.exec(openai)?.[0] ?? "";
+    expect(totalSelect).toMatch(/<option value="6000" selected="">/);
+    expect(totalSelect).not.toContain('value="12000"');
 
     const gemini = renderWithLive({ configured: true, provider: "gemini", voice: "marin", readTypedReplies: true, idleMinutes: 5, historyMessages: 200, historyMessageChars: 12_000, historyTotalChars: 60_000 });
-    const geminiMessagesSelect = /Chat history messages[\s\S]*?<select[\s\S]*?<\/select>/.exec(gemini)?.[0] ?? "";
+    const geminiMessagesSelect = /Chat messages a call starts with[\s\S]*?<select[\s\S]*?<\/select>/.exec(gemini)?.[0] ?? "";
     expect(geminiMessagesSelect).toContain('value="200"');
     expect(gemini).toContain('value="60000"');
   });

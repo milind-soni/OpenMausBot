@@ -370,7 +370,7 @@ describe("live history limit settings", () => {
     expect(liveSettingsFor({ live: { provider: "gemini", historyMessages: 200, historyMessageChars: 12_000, historyTotalChars: 60_000 } } as AppConfig))
       .toMatchObject({ provider: "gemini", historyMessages: 200, historyMessageChars: 12_000, historyTotalChars: 60_000 });
     expect(liveSettingsFor({ live: { provider: "openai", historyMessages: 200, historyMessageChars: 12_000, historyTotalChars: 60_000 } } as AppConfig))
-      .toMatchObject({ historyMessages: 128, historyMessageChars: 8_000, historyTotalChars: 24_000 });
+      .toMatchObject({ historyMessages: 128, historyMessageChars: 6_000, historyTotalChars: 6_000 });
   });
 
   it("validates history limit patches against the effective provider's limit", () => {
