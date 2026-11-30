@@ -129,6 +129,17 @@ describe("openmausbot command line", () => {
       expect(pairingBlock({ ...base, inviteUrl: invite, phone: "ios" })).toContain(qrToString(link));
     });
 
+    it("still gives the camera a QR for an address the phone app refuses, and says what the app needs", () => {
+      const tailnetIp = "http://100.101.102.103:8799/pair#code=ABCD-EFGH-JKLM";
+      const out = pairingBlock({ ...base, link: tailnetIp });
+      expect(out).toContain(qrToString(tailnetIp));
+      expect(out).toContain("Phone         scan with your camera to open it in the browser");
+      expect(out).toContain("The MausBot app can't connect to 100.101.102.103:8799.");
+      expect(out).toContain("npx openmausbot serve --lan");
+      expect(pairingBlock(base)).not.toContain("can't connect");
+      expect(pairingBlock({ ...base, link: "http://192.168.1.20:8799/pair#code=ABCD-EFGH-JKLM" })).not.toContain("can't connect");
+    });
+
     it("says until when as a clock time, and tomorrow when a code outlives today", () => {
       expect(untilText(now + 10 * 60_000, now)).not.toMatch(/tomorrow|minutes/);
       expect(untilText(now + 24 * 3_600_000, now)).toMatch(/^tomorrow /);
