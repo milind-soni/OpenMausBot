@@ -198,7 +198,7 @@ describe("Pi MCP tool names and output bounds", () => {
 describe("StdioMcp", () => {
   it("advertises the MCP Apps extension and retries without it when a server refuses", async () => {
     const dump = join(tempDir(), "init.jsonl");
-    const script = fakeMcpScript(`
+    const script = (`
       import { appendFileSync } from "node:fs";
       let buffer = "";
       process.stdin.setEncoding("utf8");
