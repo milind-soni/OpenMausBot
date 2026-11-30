@@ -63,6 +63,7 @@ function fixture(extra: Partial<BotPatchRouteDeps> = {}) {
     levelOf: () => "chat",
     mainThreadTasks: (botId: string) => store.tasks(botId).filter((task) => !privateThreads.has(task.threadId)),
     activeGroupTurnForBot: () => null,
+    groupTurnsForBot: () => [],
     ...extra,
   } as unknown as BotPatchRouteDeps;
   const handler = createBotPatchRoutes(deps);
