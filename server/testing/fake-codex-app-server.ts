@@ -1001,7 +1001,8 @@ process.stdin.on("data", (chunk) => {
         }
         if (mode === "mcp-image") {
           out({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: nativeTurnId } } });
-          notify("item/completed", { item: { id: "t1", type: "mcpToolCall", tool: "screenshot", status: "completed", result: { content: [{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" }] } } });
+          notify("item/completed", { item: { id: "t0", type: "mcpToolCall", server: "computer", tool: "screenshot", status: "completed", result: { content: [{ type: "image", data: "Y29tcHV0ZXI=", mimeType: "image/png" }] } } });
+          notify("item/completed", { item: { id: "t1", type: "mcpToolCall", server: "omarchy-bridge", tool: "screenshot", status: "completed", result: { content: [{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" }] } } });
           finishTurn();
           break;
         }
