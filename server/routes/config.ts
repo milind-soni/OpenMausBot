@@ -2,6 +2,8 @@ import { liveSavePatch } from "../live-config.ts";
 import { signInEnvRefusal } from "../sign-in-env.ts";
 import { seatInviteRefusal } from "../license-seats.ts";
 import * as boat from "../boat.ts";
+import { BOAT_SIGN_IN_MARK } from "../../shared/boat-sign-in.ts";
+import { boatSignIn } from "../boat-sign-in-use.ts";
 import { boatCreateRecoverySnapshot, retireDeletedBoatCreate } from "../boat-create-idempotency.ts";
 import { boatDeletionSnapshot } from "../boat-delete-journal.ts";
 import { browserEngineStatus, browserSessionId } from "../browser-engine.ts";
@@ -290,8 +292,11 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         }
       }
       if (patch.box?.token !== undefined) patch.box.token = patch.box.token.trim();
-      const currentBoatToken = cfg.box?.token?.trim() ?? "";
-      const nextBoatToken = patch.box?.token === undefined ? currentBoatToken : patch.box.token;
+      if (patch.box?.token === BOAT_SIGN_IN_MARK) return json(res, 400, { error: "That doesn't look like a Boat API key: they start with boat_.", code: "key_rejected" });
+      // "Sign in with Boat" may be the credential in use, with or without a saved key: it is named by its mark, so a key
+      // saved over it, or removed from beside it, is checked as the change of account it is.
+      const currentBoatToken = cfg.box?.signIn ? BOAT_SIGN_IN_MARK : cfg.box?.token?.trim() ?? "";
+      const nextBoatToken = patch.box?.token === undefined ? currentBoatToken : patch.box.token || (boatSignIn()?.connected() ? BOAT_SIGN_IN_MARK : "");
       const changingBoatToken = patch.box?.token !== undefined && nextBoatToken !== currentBoatToken;
       const currentVpsAlias = vpsSshAlias(cfg);
       const nextVpsAlias = patch.vps === undefined
@@ -655,6 +660,11 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
           for (const request of browserCleanupRequests) browserCleanup.abort(request);
         }
         throw error;
+      }
+      if (patch.box?.token) {
+        // The key was set last, so it is the one used from now on; if that cannot be saved the sign-in stays in use, and Settings shows which.
+        await boatSignIn()?.preferKey().catch(() => undefined);
+        Object.assign(cfg, loadConfig());
       }
       for (const key of resetKeys) if (key) forgetKey(key);
       localVmModeChanged?.();

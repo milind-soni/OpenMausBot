@@ -249,6 +249,10 @@ export class BoatSignIn {
     };
   }
 
+  scopeOf(method: string, path: string): BoatScope | null {
+    return boatScopeFor(method, path);
+  }
+
   /** The scope this call needs and the person unticked; null when it may go ahead. */
   missingScope(method: string, path: string): BoatScope | null {
     const needed = boatScopeFor(method, path);
