@@ -15,7 +15,6 @@ const SELF_HOSTED = "self-hosted";
 function emptyHint(empty: BitwardenEmptySummary): string {
   if (empty.total === 0) return t("settings.vault.bitwarden.emptyVault");
   if (empty.hiddenPasswords > 0) return t("settings.vault.bitwarden.emptyHiddenPasswords", { total: String(empty.total), count: String(empty.hiddenPasswords) });
-  if (empty.noWebsite > 0) return t("settings.vault.bitwarden.emptyNoWebsite", { total: String(empty.total), count: String(empty.noWebsite) });
   return t("settings.vault.bitwarden.emptyUnsupported", { total: String(empty.total) });
 }
 

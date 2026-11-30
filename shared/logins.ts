@@ -76,8 +76,6 @@ export interface BitwardenEmptySummary {
   total: number;
   /** Login items skipped because they had no password (including hidden-password collections). */
   hiddenPasswords: number;
-  /** Login items with a password that had no usable http(s) website address. */
-  noWebsite: number;
 }
 
 /** Bitwarden, connected through its command line tool with an account's API key and master password, none of which

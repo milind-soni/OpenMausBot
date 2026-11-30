@@ -138,7 +138,12 @@ function entryOf(item: BwItem): ItemEntry {
 const listedAsSecret = (entry: ItemEntry) => (entry.type === SECURE_NOTE && entry.has.notes) || entry.main !== undefined;
 
 function valueOf(item: BwItem, entry: ItemEntry, field: string | undefined, now: number): string | undefined {
-  if (!field) return item.type === SECURE_NOTE && item.notes?.trim() ? item.notes : customValue(item, entry.main);
+  if (!field) {
+    const own = item.type === SECURE_NOTE && item.notes?.trim() ? item.notes : customValue(item, entry.main);
+    if (entry.main !== undefined) return own;
+    // A login has no custom field of its own to read: its name reads the password, like `bw://<name>` does.
+    return own ?? (item.type === LOGIN ? item.login?.password ?? undefined : undefined);
+  }
   const builtIn = BUILT_IN.find((one) => sameText(one, field));
   if (builtIn === "password") return item.login?.password ?? undefined;
   if (builtIn === "username") return item.login?.username ?? undefined;
@@ -172,6 +177,8 @@ export class BitwardenLogins implements VaultProvider {
   private logins: LoginEntry[] = [];
   private entries = new Map<string, ItemEntry>();
   private ambiguousNames = new Set<string>();
+  /** Logins that filled no site — an empty or non-http(s) URI list — so they list as secrets, not nowhere. */
+  private unplaced = new Set<string>();
   private refreshedAt: number | null = null;
   private syncedAt: number | null = null;
   private emptySummary: BitwardenEmptySummary | undefined;
@@ -190,7 +197,7 @@ export class BitwardenLogins implements VaultProvider {
   status(): BitwardenStatus {
     const credentials = this.credentials();
     if (!credentials) return { connected: false };
-    const items = this.logins.length + [...this.entries.values()].filter(listedAsSecret).length;
+    const items = this.logins.length + this.listedSecrets().length;
     return {
       connected: true, server: hostOf(credentials.serverUrl), ...(this.account ? { account: this.account } : {}),
       items,
@@ -249,6 +256,7 @@ export class BitwardenLogins implements VaultProvider {
     this.logins = [];
     this.entries = new Map();
     this.ambiguousNames = new Set();
+    this.unplaced = new Set();
     this.refreshedAt = null;
     this.syncedAt = null;
     this.emptySummary = undefined;
@@ -285,8 +293,8 @@ export class BitwardenLogins implements VaultProvider {
       }
       const active = (listed as BwItem[]).filter((item) => !item.deletedDate);
       let hiddenPasswords = 0;
-      let noWebsite = 0;
       const usable: Array<{ item: BwItem; entry: ItemEntry; hosts: Set<string> }> = [];
+      const unplacedLogins: Array<{ item: BwItem; entry: ItemEntry; hosts: Set<string> }> = [];
       const other: Array<{ item: BwItem; entry: ItemEntry; hosts: Set<string> }> = [];
       for (const item of active) {
         if (item.type !== LOGIN && item.type !== SECURE_NOTE) continue;
@@ -294,37 +302,42 @@ export class BitwardenLogins implements VaultProvider {
         let hosts = new Set<string>();
         if (item.type === LOGIN) {
           if (!item.login?.password) hiddenPasswords++;
-          else {
-            hosts = new Set((item.login.uris ?? []).flatMap((uri) => normalizeLoginHost(uri?.uri) ?? []));
-            if (hosts.size === 0) noWebsite++;
-          }
+          else hosts = new Set((item.login.uris ?? []).flatMap((uri) => normalizeLoginHost(uri?.uri) ?? []));
         }
-        // Keep website logins and listed secrets first so non-website logins never push them out of MAX_ITEMS.
-        const bucket = hosts.size > 0 || listedAsSecret(entry) ? usable : other;
+        // Keep website logins and listed secrets first, then unplaced passworded logins, so filler never evicts website logins from MAX_ITEMS.
+        const bucket = hosts.size > 0 || listedAsSecret(entry) ? usable
+          : item.type === LOGIN && item.login?.password ? unplacedLogins
+          : other;
         bucket.push({ item, entry, hosts });
       }
       const nameCounts = new Map<string, number>();
       for (const { entry } of usable) nameCounts.set(nameKey(entry.name), (nameCounts.get(nameKey(entry.name)) ?? 0) + 1);
+      for (const { entry } of unplacedLogins) nameCounts.set(nameKey(entry.name), (nameCounts.get(nameKey(entry.name)) ?? 0) + 1);
       for (const { entry } of other) nameCounts.set(nameKey(entry.name), (nameCounts.get(nameKey(entry.name)) ?? 0) + 1);
       const ambiguousNames = new Set<string>();
       for (const [key, count] of nameCounts) if (count >= 2) ambiguousNames.add(key);
       const logins: LoginEntry[] = [];
       const entries = new Map<string, ItemEntry>();
-      for (const { item, entry, hosts } of [...usable, ...other].slice(0, MAX_ITEMS)) {
+      const unplaced = new Set<string>();
+      for (const { item, entry, hosts } of [...usable, ...unplacedLogins, ...other].slice(0, MAX_ITEMS)) {
         entries.set(item.id, entry);
-        if (item.type !== LOGIN || !item.login?.password || hosts.size === 0) continue;
+        if (item.type !== LOGIN || !item.login?.password) continue;
+        let placed = false;
         for (const [site, siteHosts] of bySite(hosts)) {
           logins.push({ id: `${ID_PREFIX}${item.id}:${site}`, itemId: item.id, site, hosts: siteHosts, exactHost: false,
             username: item.login.username ?? "", hasTotp: Boolean(parseTotpKey(item.login.totp)) });
+          placed = true;
         }
+        if (!placed) unplaced.add(item.id);
       }
       if (stale()) return this.status();
       this.logins = logins.sort((a, b) => a.site.localeCompare(b.site) || a.username.localeCompare(b.username));
       this.entries = entries;
+      this.unplaced = unplaced;
       this.ambiguousNames = ambiguousNames;
       if (this.session?.credentials === credentialKey(credentials) && this.session.hasAccount) this.account = this.session.account;
-      const totalListed = this.logins.length + [...entries.values()].filter(listedAsSecret).length;
-      this.emptySummary = totalListed === 0 ? { total: active.length, hiddenPasswords, noWebsite } : undefined;
+      const totalListed = this.logins.length + this.listedSecrets().length;
+      this.emptySummary = totalListed === 0 ? { total: active.length, hiddenPasswords } : undefined;
       this.refreshedAt = this.now();
       this.error = undefined;
       return this.status();
@@ -457,8 +470,14 @@ export class BitwardenLogins implements VaultProvider {
         return { kind: "login", id: entry.id, site: entry.site, hosts: [...entry.hosts], exactHost: false, username: entry.username, hasTotp: entry.hasTotp,
           source: "bitwarden", bots: "all", createdAt: 0, ...(used === undefined ? {} : { lastUsedAt: used }) };
       }),
-      ...[...this.entries.values()].filter(listedAsSecret).sort((a, b) => a.name.localeCompare(b.name)).map((entry): LinkedItem => ({ kind: "secret", ...this.secretOf(entry) })),
+      ...this.listedSecrets().sort((a, b) => a.name.localeCompare(b.name)).map((entry): LinkedItem => ({ kind: "secret", ...this.secretOf(entry) })),
     ];
+  }
+
+  /** The entries the list shows as secrets: a name reads a Secure Note's text or a custom field — or, for a login
+   * that filled no site, its password. */
+  private listedSecrets(): ItemEntry[] {
+    return [...this.entries.values()].filter((entry) => listedAsSecret(entry) || this.unplaced.has(entry.itemId));
   }
 
   /** The item a `bw://` reference names, by id or by name: null for one that names no item, more than one (two items of

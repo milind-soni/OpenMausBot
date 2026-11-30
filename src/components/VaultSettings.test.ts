@@ -319,10 +319,9 @@ describe("Settings → Vault: logins", () => {
 
   it("explains why a connected Bitwarden account lists 0 logins and secrets", async () => {
     for (const [empty, needle] of [
-      [{ total: 0, hiddenPasswords: 0, noWebsite: 0 }, "Bitwarden returned 0 items"],
-      [{ total: 3, hiddenPasswords: 2, noWebsite: 0 }, "hidden by collection permissions"],
-      [{ total: 2, hiddenPasswords: 0, noWebsite: 2 }, "no website address"],
-      [{ total: 2, hiddenPasswords: 0, noWebsite: 0 }, "website logins with passwords"],
+      [{ total: 0, hiddenPasswords: 0 }, "Bitwarden returned 0 items"],
+      [{ total: 3, hiddenPasswords: 2 }, "hidden by collection permissions"],
+      [{ total: 2, hiddenPasswords: 0 }, "website logins with passwords"],
     ] as const) {
       fixture.api.mockResolvedValueOnce({ logins: [], secrets: [], onePassword: OFF, bitwarden: { connected: true, account: "bots@acme.test", items: 0, empty } });
       await render();
@@ -330,13 +329,13 @@ describe("Settings → Vault: logins", () => {
       act(() => root.unmount());
       root = createRoot(host);
     }
-    fixture.api.mockResolvedValueOnce({ logins: [], secrets: [], onePassword: OFF, bitwarden: { connected: true, account: "bots@acme.test", items: 0, error: "Bitwarden could not be read.", empty: { total: 0, hiddenPasswords: 0, noWebsite: 0 } } });
+    fixture.api.mockResolvedValueOnce({ logins: [], secrets: [], onePassword: OFF, bitwarden: { connected: true, account: "bots@acme.test", items: 0, error: "Bitwarden could not be read.", empty: { total: 0, hiddenPasswords: 0 } } });
     await render();
     expect(host.querySelector("[data-bitwarden-empty-hint]")).toBeNull();
     act(() => root.unmount());
     root = createRoot(host);
     fixture.api
-      .mockResolvedValueOnce({ logins: [], secrets: [], onePassword: OFF, bitwarden: { connected: true, account: "bots@acme.test", items: 0, empty: { total: 0, hiddenPasswords: 0, noWebsite: 0 } } })
+      .mockResolvedValueOnce({ logins: [], secrets: [], onePassword: OFF, bitwarden: { connected: true, account: "bots@acme.test", items: 0, empty: { total: 0, hiddenPasswords: 0 } } })
       .mockRejectedValueOnce(new Error("Bitwarden stayed locked."));
     await render();
     expect(host.querySelector("[data-bitwarden-empty-hint]")?.textContent).toContain("Bitwarden returned 0 items");

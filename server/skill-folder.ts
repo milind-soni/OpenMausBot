@@ -1,7 +1,7 @@
 // A skill folder brought in from outside: SKILL.md and every file beside it, written once into a fresh folder and
 // checked by hash whenever it is used, never read or written through a link.
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { z } from "zod";
 
@@ -21,12 +21,18 @@ const unsafeCharacter = (char: string) => char < " " || char === "\u007f" || '<>
 const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\..*)?$/i;
 const SCRIPT = /\.(?:sh|bash|zsh|fish|ps1|psm1|bat|cmd|py|rb|pl|php|lua|js|mjs|cjs|ts)$/i;
 
+/** Why one path segment may not name a file: characters a filesystem or Windows refuses, a trailing dot or space,
+ *  a Windows device name, or more than 255 bytes. Null when the segment may be used. */
+export function unsafeFileNameProblem(part: string): "name" | null {
+  return !part || part === "." || part === ".." || [...part].some(unsafeCharacter) || /[. ]$/.test(part) ||
+    WINDOWS_DEVICE.test(part) || Buffer.byteLength(part, "utf8") > 255 ? "name" : null;
+}
+
 /** Why `path` (relative, "/"-separated) may not be written inside a skill folder; null when it may. */
 export function skillFilePathProblem(path: string, folder = false): SkippedSkillFileReason | null {
   const parts = path.split("/");
   for (const part of parts) {
-    if (!part || part === "." || part === ".." || [...part].some(unsafeCharacter) || /[. ]$/.test(part) ||
-      WINDOWS_DEVICE.test(part) || Buffer.byteLength(part, "utf8") > 255) return "name";
+    if (unsafeFileNameProblem(part)) return "name";
     if (part.startsWith(".")) return "hidden";
     if (GENERATED.has(part.toLowerCase())) return "generated";
   }
@@ -173,7 +179,10 @@ export function writeSkillFolder(
   files: ReadonlyArray<{ path: string; content: string | Uint8Array; executable?: boolean }>,
 ): void {
   mkdirSync(folder, { mode: 0o700 });
-  writeFileSync(join(folder, "SKILL.md"), skillMd, { mode: 0o600, flag: "wx" });
+  // A directory default ACL can ignore the mode passed to writeFileSync and leave the owner-execute bit set.
+  const skillMdPath = join(folder, "SKILL.md");
+  writeFileSync(skillMdPath, skillMd, { mode: 0o600, flag: "wx" });
+  chmodSync(skillMdPath, 0o600);
   for (const file of files) {
     const target = resolve(folder, file.path);
     // Security: refused here too, whatever the caller checked, so no path can leave the folder.
@@ -187,7 +196,9 @@ export function writeSkillFolder(
       if (directoryEntryState(at) === "missing") mkdirSync(at, { mode: 0o700 });
       if (directoryEntryState(at) !== "directory") throw new Error(`${file.path} has no real folder to go in`);
     }
-    writeFileSync(target, file.content, { mode: file.executable ? 0o700 : 0o600, flag: "wx" });
+    const mode = file.executable ? 0o700 : 0o600;
+    writeFileSync(target, file.content, { mode, flag: "wx" });
+    chmodSync(target, mode);
   }
 }
 

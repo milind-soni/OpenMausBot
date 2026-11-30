@@ -3,11 +3,12 @@
 // names itself and connects only to public addresses, so a bot's shell reaches neither this server's loopback routes,
 // the local network, the cloud metadata service nor Fly's private network, whatever name it uses.
 import { createServer, request as httpRequest, type ClientRequest, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { connect, type Socket } from "node:net";
+import type { Socket } from "node:net";
 import type { Duplex } from "node:stream";
 
-import { resolveTarget, type ResolvedAddress } from "../browser/egress/gate.ts";
+import { connectChecked, resolveTarget, type ResolvedAddress } from "../browser/egress/gate.ts";
 import { refusalFor, type EgressRules } from "../browser/egress/policy.ts";
+import { guardedHandler } from "./broker-headers.ts";
 
 export interface EgressGateOptions {
   socketPath: string;
@@ -15,7 +16,11 @@ export interface EgressGateOptions {
   decide?(target: { host: string; port: number }, addresses: readonly ResolvedAddress[]): Promise<string | null>;
   resolve?(host: string): Promise<ResolvedAddress[]>;
   onRefusal?(target: { host: string; port: number }, reason: string): void;
+  /** How long a CONNECT waits for the destination to answer before a 502. */
+  connectTimeoutMs?: number;
 }
+
+const CONNECT_TIMEOUT_MS = 20_000;
 
 export interface BoxEgressGate {
   socketPath: string;
@@ -69,7 +74,7 @@ export function openBoxEgressGate(options: EgressGateOptions): Promise<BoxEgress
   const pinnedLookup = (addresses: ResolvedAddress[]) => (_host: string, lookupOptions: { all?: boolean }, callback: (...args: any[]) => void) =>
     lookupOptions.all ? callback(null, addresses) : callback(null, addresses[0]!.address, addresses[0]!.family);
 
-  const server: Server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+  const server: Server = createServer(guardedHandler("box network gate", async (req: IncomingMessage, res: ServerResponse) => {
     let url: URL;
     try {
       url = new URL(req.url ?? "");
@@ -95,7 +100,7 @@ export function openBoxEgressGate(options: EgressGateOptions): Promise<BoxEgress
     res.on("close", () => { if (!res.writableFinished) upstream.destroy(); });
     upstream.on("error", () => { if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain" }).end("The connection failed.\n"); else res.destroy(); });
     req.pipe(upstream);
-  });
+  }));
   server.on("connection", track);
   server.on("connect", async (req: IncomingMessage, client: Duplex, head: Buffer) => {
     const target = parseConnectTarget(req.url);
@@ -104,16 +109,19 @@ export function openBoxEgressGate(options: EgressGateOptions): Promise<BoxEgress
     if (client.destroyed) return;
     if ("refused" in verdict) { client.end(`HTTP/1.1 403 Forbidden\r\nX-Omb-Blocked: ${verdict.refused}\r\nConnection: close\r\n\r\n`); return; }
     if ("unresolved" in verdict) { client.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n"); return; }
-    const upstream = track(connect({ host: target.host, port: target.port, autoSelectFamily: true, lookup: pinnedLookup(verdict.addresses) as never }));
-    let connected = false;
-    upstream.once("connect", () => {
-      connected = true;
-      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-      if (head.length) upstream.write(head);
-      upstream.pipe(client);
-      client.pipe(upstream);
-    });
-    upstream.once("error", () => { if (!connected && !client.destroyed) client.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n"); });
+    // Every checked address gets its own attempt, and one that never answers ends with a 502 the caller can retry.
+    let upstream: Socket;
+    try {
+      upstream = await connectChecked(target.port, verdict.addresses, track, client, undefined, options.connectTimeoutMs ?? CONNECT_TIMEOUT_MS);
+    } catch {
+      if (!client.destroyed) client.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
+      return;
+    }
+    if (client.destroyed) { upstream.destroy(); return; }
+    client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+    if (head.length) upstream.write(head);
+    upstream.pipe(client);
+    client.pipe(upstream);
     upstream.on("close", () => client.destroy());
     client.on("close", () => upstream.destroy());
   });

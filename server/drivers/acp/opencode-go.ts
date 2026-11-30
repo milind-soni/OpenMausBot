@@ -1,5 +1,5 @@
 // OpenCode over ACP; Zen, Go, OpenRouter and local providers are models it discovers, not separate drivers.
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
 
@@ -15,7 +15,7 @@ import { createAcpDriver, type AccountErrorCode, type AcpConfig, type AcpSupport
 import { offeredModels } from "./config-options.ts";
 import type { AcpRequestSteer } from "./steer.ts";
 import { declareTypedOpenCodeModel } from "./opencode-typed-model.ts";
-import { OPENCODE_GO_MODEL_PREFIX } from "../../../shared/opencode-model-id.ts";
+import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel } from "../../../shared/opencode-model-id.ts";
 import {
   declareLiveOpenCodeModels,
   keepOpenCodeModelsFresh,
@@ -26,6 +26,7 @@ import {
   type OpenCodeRefreshSchedule,
 } from "./opencode-model-refresh.ts";
 import { openCodePromptUnreachedModel } from "./opencode-unreached.ts";
+import { unconfirmedModelCatalog } from "../../startup-model-catalog.ts";
 import { parseOpenCodeLogLine } from "./quiet-status.ts";
 import type { ModelCatalog, ModelVariantOption, ProviderDriver, ProviderErrorCode } from "../../contracts.ts";
 import { execCliBoxed } from "../../procs.ts";
@@ -196,7 +197,7 @@ function runOpenCodeModelsVerbose(
     execCliBoxed(
       cli,
       ["models", "--verbose"],
-      { timeout: 20_000, maxBuffer: 8 * 1024 * 1024, env: environment, box: { allowEnv } },
+      { timeout: 20_000, maxBuffer: 8 * 1024 * 1024, env: environment, box: { allowEnv, engine: "opencodeGo" } },
       (error, stdout, stderr) => {
         if (error) {
           reject(Object.assign(new Error(stderr?.trim() || error.message, { cause: error }), {
@@ -218,7 +219,7 @@ const MODELS_REFRESH_TIMEOUT_MS = 75_000;
 
 function refreshOpenCodeModelCache(cli: string, environment: Record<string, string | undefined>, allowEnv: readonly string[]): Promise<boolean> {
   return new Promise((resolve) => {
-    execCliBoxed(cli, ["models", "--refresh"], { timeout: MODELS_REFRESH_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, env: environment, box: { allowEnv } }, (error) => resolve(!error));
+    execCliBoxed(cli, ["models", "--refresh"], { timeout: MODELS_REFRESH_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, env: environment, box: { allowEnv, engine: "opencodeGo" } }, (error) => resolve(!error));
   });
 }
 
@@ -235,6 +236,43 @@ function withEfforts(
   if (!efforts) return option;
   const { variants: _verbose, ...rest } = option;
   return efforts.length ? { ...rest, variants: efforts } : rest;
+}
+
+/** Whether a Go login is still on file: the `opencode-go` entry of `auth.json` (or `OPENCODE_AUTH_CONTENT`). */
+function storedGoLogin(env: Record<string, string | undefined>): boolean {
+  const texts = [env.OPENCODE_AUTH_CONTENT?.trim()];
+  for (const path of storedAuthPaths(env)) {
+    try { texts.push(readFileSync(path, "utf8")); } catch {}
+  }
+  for (const raw of texts) {
+    if (!raw) continue;
+    try {
+      const entry = (JSON.parse(raw) as Record<string, unknown>)["opencode-go"];
+      const record = entry && typeof entry === "object" && !Array.isArray(entry)
+        ? entry as { key?: unknown; access?: unknown; refresh?: unknown } : undefined;
+      if (record && (record.key || record.access || record.refresh)) return true;
+    } catch {}
+  }
+  return false;
+}
+
+/** A partial listing (OpenCode 2's shared background service can answer before its catalog refetch has reached the
+ * Go provider) must not silently hide the Go models an account still holds: keep the earlier read's Go models and
+ * mark the read unconfirmed, so the next start reads the catalog again instead of the partial one standing for hours. */
+function withHeldGoModels(
+  catalog: ModelCatalog,
+  previous: ModelCatalog,
+  environment: Record<string, string | undefined>,
+): ModelCatalog {
+  if (!storedGoLogin(environment)) return catalog;
+  if (catalog.options.some((option) => option.id.startsWith(OPENCODE_GO_MODEL_PREFIX))) return catalog;
+  const held = previous.options.filter((option) => option.id.startsWith(OPENCODE_GO_MODEL_PREFIX)
+    && !catalog.options.some((present) => present.id === option.id));
+  if (!held.length) return catalog;
+  // The startup cache asks about the very object it is handed, so the merged copy is the one marked.
+  const merged = { ...catalog, options: [...catalog.options, ...held] };
+  unconfirmedModelCatalog(merged);
+  return merged;
 }
 
 /** `models --verbose` is OpenCode 1 only (2 rejects the flag). Plain `opencode models` on 2 answers from a
@@ -277,7 +315,9 @@ export async function discoverOpenCodeModels(
     const previous = lastSuccessfulCatalog.get(cli);
     return previous ? { ...previous } : NO_MODELS;
   }
-  if (options.refresh && !sameModelIds(lastSuccessfulCatalog.get(cli), catalog)) {
+  const previous = lastSuccessfulCatalog.get(cli);
+  if (previous) catalog = withHeldGoModels(catalog, previous, environment);
+  if (options.refresh && !sameModelIds(previous, catalog)) {
     catalogRevisions.set(cli, (catalogRevisions.get(cli) ?? 0) + 1);
   }
   lastSuccessfulCatalog.set(cli, catalog);
@@ -413,7 +453,12 @@ export function ensureOpenCodeInjectModel(
     models,
   };
   config.provider = providers;
-  writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`);
+  // The provider entry carries its apiKey, so this file is the server user's alone: the mode applies only when
+  // the write creates it, so an existing file is chmodded too.
+  writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+  try {
+    chmodSync(path, 0o600);
+  } catch {}
   return native;
 }
 
@@ -777,20 +822,32 @@ const ACCOUNT_ERROR_TEXT: ReadonlyArray<readonly [RegExp, AccountErrorCode]> = [
  * refusal holds that login's free models and leaves the account available. */
 const FREE_MODEL_LIMIT = /\bfree(?:UsageLimitError|\s+usage\s+limit)\b/iu;
 
-/** How far a usage limit OpenCode reported reaches: one provider's shared free allowance (with the free models that
- * allowance holds), the Go subscription's models, or the whole account. */
+/** A usage limit the error names as the Go subscription's, by its error name or its wording ("OpenCode Go weekly usage
+ * limit reached"), whatever model the session had selected. */
+const GO_NAMED_LIMIT = /\bGoUsageLimitError\b|\bGo\b.{0,60}\b(?:[Uu]sage|[Ww]eekly|[Mm]onthly|5-hour|[Dd]aily|[Hh]ourly)\s+[Ll]imit/u; // "Go" as named: never a lowercase "go to …"
+
+/** How far a usage limit OpenCode reported reaches: one provider's models — the Go subscription's when the refusal or
+ * the failing model names Go, else the failing model's provider's — or one provider's shared free allowance (with the
+ * free models that allowance holds). A limit that names no provider, or names one this instance lists no models of,
+ * reaches the whole account: there is nothing smaller known to hold. */
 export function openCodeLimitFacts(text: string, model?: string, catalog?: ModelCatalog): { limit: "engine" | "model"; limitModels?: string[] } {
+  const failing = model ? (typedOpenCodeModel(model) ?? model) : undefined;
   if (!FREE_MODEL_LIMIT.test(text)) {
-    if (!model?.startsWith(OPENCODE_GO_MODEL_PREFIX)) return { limit: "engine" };
+    const provider = GO_NAMED_LIMIT.test(text) || failing?.startsWith(OPENCODE_GO_MODEL_PREFIX) ? "opencode-go"
+      : failing?.includes("/") ? failing.slice(0, failing.indexOf("/")) : "";
+    if (!provider) return { limit: "engine" };
+    const prefix = `${provider}/`;
     const listed = [...lastSuccessfulCatalog.values(), ...(catalog ? [catalog] : [])].flatMap((known) => known.options.map((option) => option.id));
-    const paid = (catalog && catalogPrices.get(catalog)?.paid) ?? [];
-    return { limit: "model", limitModels: [...new Set([model, ...paid, ...listed].filter((id) => id.startsWith(OPENCODE_GO_MODEL_PREFIX)))] };
+    const paid = provider === "opencode-go" ? ((catalog && catalogPrices.get(catalog)?.paid) ?? []) : [];
+    const models = [...new Set([failing ?? "", ...paid, ...listed].filter((id) => id.startsWith(prefix)))];
+    // No model of the named provider is known to hold: the account is held rather than a wrong model guessed.
+    return models.length ? { limit: "model", limitModels: models } : { limit: "engine" };
   }
-  const provider = model?.includes("/") ? model.slice(0, model.indexOf("/")) : "";
+  const provider = failing?.includes("/") ? failing.slice(0, failing.indexOf("/")) : "";
   const offered = new Set(catalog?.options.map((option) => option.id));
   const free = catalog && catalogPrices.get(catalog)?.free;
   const shared = provider ? (free ?? []).filter((id) => offered.has(id) && id.startsWith(`${provider}/`)) : [];
-  const models = [...new Set(model ? [model, ...shared] : shared)];
+  const models = [...new Set(failing ? [failing, ...shared] : shared)];
   return models.length > 1 ? { limit: "model", limitModels: models } : { limit: "model" };
 }
 
