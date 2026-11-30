@@ -11088,13 +11088,7 @@ function appendSkillRequestCard(args: {
   };
 } & Pick<SkillRequestCardData, "shared">): { requestId: string; summary: string } {
   const requestId = randomUUID();
-  const copy = args.staged.action === "rename"
-    ? {
-      title: `Rename skill "${args.staged.from}" to "${args.staged.name}"?`,
-      subtitle: `${args.staged.gist}\n\nAssignments, sharing and its files move with it.`,
-      tool: "stage_skill",
-    }
-    : skillCardCopy(args.staged);
+  const copy = skillCardCopy(args.staged);
   const payload: SkillRequestCardData = {
     version: 1,
     requestId,
@@ -11137,9 +11131,7 @@ function appendSkillRequestCard(args: {
   });
   return {
     requestId,
-    summary: args.staged.action === "rename"
-      ? `Renamed skill "${args.staged.from}" to "${args.staged.name}".`
-      : `${copy.title} ${args.staged.gist}`.trim(),
+    summary: args.staged.action === "rename" ? `Renamed skill "${args.staged.from}" to "${args.staged.name}".` : `${copy.title} ${args.staged.gist}`.trim(),
   };
 }
 

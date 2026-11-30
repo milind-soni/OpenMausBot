@@ -11,6 +11,7 @@ type SkillFile = { path: string; content: string };
 export function skillCardCopy(staged: {
   action: "create" | "update" | "rename";
   name: string;
+  from?: string;
   gist: string;
   warnings: string[];
   files?: Array<{ path: string }>;
@@ -22,9 +23,11 @@ export function skillCardCopy(staged: {
     title: staged.action === "create"
       ? `Enable skill "${staged.name}"?`
       : staged.action === "rename"
-        ? `Rename skill "${staged.name}"?`
+        ? `Rename skill "${staged.from}" to "${staged.name}"?`
         : `Update skill "${staged.name}"?`,
-    subtitle: `${staged.gist || staged.name}\n\nAdds one line to the prompt index; the body is read only when used.${referenceNote}${warnings}`,
+    subtitle: staged.action === "rename"
+      ? `${staged.gist}\n\nAssignments, sharing and its files move with it.`
+      : `${staged.gist || staged.name}\n\nAdds one line to the prompt index; the body is read only when used.${referenceNote}${warnings}`,
     tool: "stage_skill",
   };
 }
