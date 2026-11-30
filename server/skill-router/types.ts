@@ -34,8 +34,8 @@ export interface SkillRouterInput {
   threadId?: string;
   /** False skips embeddings and ranks by shared words instead. Defaults to true. */
   enabled?: boolean;
-  /** True once the caller stopped waiting: the result is discarded, so it must not record pointers. */
-  abandoned?: () => boolean;
+  /** False once the caller no longer wants this answer (it timed out or the index moved): do not record pointers. */
+  keep?: () => boolean;
 }
 
 export type SkillRouterFallbackReason = "disabled" | "provider-error";

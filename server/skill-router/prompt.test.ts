@@ -83,14 +83,14 @@ describe("skill prompt router", () => {
     expect(await pending).toEqual({ names: [], routed: false });
   });
 
-  it("tells a route that resolved after the timeout that its result is abandoned", async () => {
+  it("tells a route that resolved after the timeout not to keep its result", async () => {
     vi.useFakeTimers();
     let abandonedAtResolve: boolean | undefined;
     const select = createSkillPromptRouter({
       router: {
         route: async (input) => {
           await new Promise((resolve) => setTimeout(resolve, 5_000));
-          abandonedAtResolve = input.abandoned?.();
+          abandonedAtResolve = input.keep?.();
           return pointers("alpha");
         },
         resetThread: () => {},
@@ -102,7 +102,25 @@ describe("skill prompt router", () => {
     await vi.advanceTimersByTimeAsync(20);
     expect(await pending).toEqual({ names: [], routed: false });
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(abandonedAtResolve).toBe(true);
+    expect(abandonedAtResolve).toBe(false);
+  });
+
+  it("tells a route whose index moved not to keep its result", async () => {
+    let sources = [skill("alpha", "one")];
+    let keep: (() => boolean) | undefined;
+    const select = createSkillPromptRouter({
+      router: {
+        route: async (input) => {
+          sources = [skill("alpha", "renamed")];
+          keep = input.keep;
+          return pointers("alpha");
+        },
+        resetThread: () => {},
+      },
+      store: { sources: () => sources },
+    });
+    expect(await select.select({ botId: "bot", message: "invoice" })).toEqual({ names: [], routed: false });
+    expect(keep?.()).toBe(false);
   });
 
   it("keeps the full index when a fallback ranked nothing, and trusts an empty embedding result", async () => {
