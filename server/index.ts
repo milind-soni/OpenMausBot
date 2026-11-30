@@ -491,7 +491,7 @@ import { agentsProxyLaunch, agentsToolBridgeEnv, applyAgentsBridge, bridgedToolT
 import { harnessMcpTokenEnv } from "./harness-mcp-token.ts";
 import { vpsComputerTools, vpsComputerTurn } from "./vps-computer-rpc.ts";
 import { loadBundledSkills, loadUserSkills, mergeSkills, renderSkillInstructions, selectBundledSkills, skillsLibraryEnabled, readSkillLibraryIndex } from "./skill-library.ts";
-import { runSkillsLibraryBootSweep } from "./skills-library-migration.ts";
+import { runSkillsLibraryBootSweep, runSkillsLibraryRollbackSweep } from "./skills-library-migration.ts";
 import { installedPlaybookInstructions } from "./installed-playbooks.ts";
 import type { PackageImportDeps } from "./package-import.ts";
 import { createPresetStore } from "./presets.ts"; import { createShareWiring } from "./host/share.ts";
@@ -2827,6 +2827,15 @@ if (skillsLibraryEnabled(cfg)) {
     }
   } catch (error) {
     console.error(`[skills-library] boot sweep failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+} else {
+  try {
+    const restored = runSkillsLibraryRollbackSweep({ bots: store.bots });
+    if (restored.outcomes.length) {
+      console.log(`[skills-library] rollback: ${restored.outcomes.length} skill copy(ies) restored`);
+    }
+  } catch (error) {
+    console.error(`[skills-library] rollback failed: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 // Reconcile stale bot references before Electron can ACK the journal, so id reuse never attaches a bot to someone else's new account.
