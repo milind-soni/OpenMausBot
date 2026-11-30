@@ -393,9 +393,9 @@ import { importedSkillRequest, parseSkillManageReferences, previousSkillVersion,
 import { skillReferencesSha256 } from "./skill-storage.ts";
 import { createSkillsLibraryHost } from "./host/skills-library.ts";
 import { createSkillIndexStore } from "./skill-router/index-store.ts";
+import { createConfiguredSkillEmbeddingProvider } from "./skill-router/openai-provider.ts";
 import { createSkillPromptRouter } from "./skill-router/prompt.ts";
 import { createSkillRouter } from "./skill-router/router.ts";
-import type { EmbeddingProvider } from "./skill-router/types.ts";
 import { skillExport } from "./skill-export.ts";
 import { pickBotName } from "./names.ts";
 import { botSkillTemplateSchema, newBotApproval, newBotDefaultsSchema } from "./new-bot-defaults.ts";
@@ -2781,8 +2781,7 @@ const routineHolds = CLOUD_HOME ? createRoutineHoldsHost({ dataDir: DATA_DIR, st
 const skillsHost = createSkillsLibraryHost({ store, cfg, appendSkillRequestCard, engineConfig: (instanceId) => providerConfigs()[instanceId], instanceOf: (instanceId) => { const instance = registry.get(instanceId); return instance ? { instanceId, driverKind: instance.driverKind } : undefined; },
   projectVmWorkspace: (bot, threadId) => !CLOUD_HOME && !cloudGuestOpened(threadId) && (chosenPin(store.taskByThread(bot.id, threadId)) ?? bot.computer) === "vm" && (localVmMode(cfg) !== "pool" || localVmSeatPool.affinitySeat(threadId) !== null)
     ? localVmTargetForStatus(bot.id, threadId).workspaceDir : undefined });
-// No embedding provider is configurable yet, so the router ranks by words until one is.
-const skillEmbeddings: EmbeddingProvider = { model: "unconfigured", embed: async () => { throw new Error("no embedding provider configured"); } };
+const skillEmbeddings = createConfiguredSkillEmbeddingProvider(cfg);
 const skillIndex = createSkillIndexStore({
   provider: skillEmbeddings,
   loadBotSkills: (botId) => {

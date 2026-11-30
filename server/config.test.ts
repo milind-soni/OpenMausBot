@@ -1718,6 +1718,9 @@ describe("credential env preference", () => {
     "OPENAI_COMPAT_URL",
     "OPENAI_COMPAT_MODEL",
     "OPENAI_COMPAT_PROVIDER",
+    "OMB_SKILL_ROUTER_URL",
+    "OMB_SKILL_ROUTER_MODEL",
+    "OMB_SKILL_ROUTER_API_KEY",
     "BOX_TOKEN",
     "OPENCODE_API_KEY",
     "OMB_TTS_KEY",
@@ -1765,6 +1768,28 @@ describe("credential env preference", () => {
     expect(cfg.opencodeGo).toEqual({ apiKey: "env-ocg" });
     expect(cfg.tts).toEqual({ key: "env-tts", fishKey: "env-fish", voice: "narrator" });
     expect(cfg.imageGen).toEqual({ key: "env-image" });
+  });
+
+  it("prefers env over the config file for the skill router's embedding settings", () => {
+    writeFileSync(
+      join(DATA_DIR, "config.json"),
+      JSON.stringify({ skillRouter: { url: "https://file.example.test/v1", model: "file-model", apiKey: "file-key" } }),
+    );
+    process.env.OMB_SKILL_ROUTER_URL = "https://env.example.test";
+    process.env.OMB_SKILL_ROUTER_MODEL = "env-model";
+    process.env.OMB_SKILL_ROUTER_API_KEY = "env-key";
+    expect(loadConfig().skillRouter).toEqual({ url: "https://env.example.test", model: "env-model", apiKey: "env-key" });
+  });
+
+  it("keeps the other skill router settings when one is saved", () => {
+    const path = join(DATA_DIR, "config.json");
+    writeFileSync(path, JSON.stringify({ skillRouter: { url: "https://embed.example.test/v1", model: "embed-small" } }));
+    saveConfig({ skillRouter: { apiKey: "saved-key" } });
+    expect(JSON.parse(readFileSync(path, "utf8")).skillRouter).toEqual({
+      url: "https://embed.example.test/v1",
+      model: "embed-small",
+      apiKey: "saved-key",
+    });
   });
 
   it("uses a preset voice only when the person has not chosen one or another provider", () => {
