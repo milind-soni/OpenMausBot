@@ -67,8 +67,8 @@ export const ClusterLabel = memo(function ClusterLabel({ bot, name, color, to = 
   );
 }, sameLabel);
 
-/** A reply another bot wrote in this bot's chat (a teammate the person tagged here) shows that bot's name above it. */
-export function TeammateNamed({ message, botId, bots, children }: { message: Message; botId: string; bots: readonly Bot[]; children: ReactNode }) {
-  const from = message.role === "bot" && message.from?.botId !== botId ? message.from : undefined;
-  return from ? <><ClusterLabel bot={bots.find((one) => one.id === from.botId)} name={from.name} color={from.color} />{children}</> : children;
+/** A reply another bot wrote in this bot's chat (a teammate the person tagged here) gets that bot's name above it; other rows keep their bubble as is. */
+export function teammateNamed(message: Message, botId: string, bots: readonly Bot[], bubble: ReactNode): ReactNode {
+  const from = message.role === "bot" && message.from && message.from.botId !== botId ? message.from : undefined;
+  return from ? <><ClusterLabel bot={bots.find((one) => one.id === from.botId)} name={from.name} color={from.color} />{bubble}</> : bubble;
 }
