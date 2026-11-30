@@ -410,7 +410,7 @@ describe("a Gemini Live session", () => {
       await vi.advanceTimersByTimeAsync(4_999);
       expect(t.callbacks.onNotice).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
-      expect(t.callbacks.onNotice).toHaveBeenCalledWith(expect.stringContaining("Gemini Live model"));
+      expect(t.callbacks.onNotice).toHaveBeenCalledWith(expect.stringContaining("mute"));
       t.socket().receive({ voiceActivity: { voiceActivityType: "ACTIVITY_END" } });
       expect(t.callbacks.onNotice).toHaveBeenLastCalledWith(null);
 

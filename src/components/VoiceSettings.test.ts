@@ -115,8 +115,8 @@ describe("VoiceSettings", () => {
 });
 
 
-it("offers Drama 3 and saves Fish synthesis settings with blank fields omitted", async () => {
-  fixture.config = { tts: { configured: true, provider: "fish", voice: "fish-1", fishSynthesis: { topP: 0.8 } } };
+it("offers Drama 3 in the Fish Audio model picker, with no synthesis knobs", async () => {
+  fixture.config = { tts: { configured: true, provider: "fish", voice: "fish-1" } };
   fixture.api.mockResolvedValue({ voices: [] });
   await render(bot("pepper"), vi.fn());
   const model = host.querySelector<HTMLSelectElement>('select[aria-label="Fish Audio model"]')!;
@@ -124,28 +124,14 @@ it("offers Drama 3 and saves Fish synthesis settings with blank fields omitted",
   model.value = "drama-3";
   await act(async () => model.dispatchEvent(new Event("change", { bubbles: true })));
   expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ tts: { fishModel: "drama-3" } }) });
-
-  const form = host.querySelector("form")!;
-  const topP = form.querySelector<HTMLInputElement>('input[name="topP"]')!;
-  expect(topP.value).toBe("0.8");
-  topP.value = "";
-  form.querySelector<HTMLInputElement>('input[name="temperature"]')!.value = "0";
-  form.querySelector<HTMLInputElement>('input[name="speed"]')!.value = "1.5";
-  form.querySelector<HTMLSelectElement>('select[name="mp3Bitrate"]')!.value = "128";
-  await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-  expect(fixture.api).toHaveBeenLastCalledWith("/api/config", {
-    method: "PUT", body: JSON.stringify({ tts: { fishSynthesis: { temperature: 0, speed: 1.5, mp3Bitrate: 128 } } }),
-  });
+  expect(host.querySelector('input[name="topP"]')).toBeNull();
 });
 
 
-it("keeps the Fish synthesis form and a new per-bot speed in Advanced mode", async () => {
+it("keeps a new per-bot speed in Advanced mode, showing Simple mode one already set", async () => {
   fixture.advanced = false;
-  fixture.config = { tts: { configured: true, provider: "fish", voice: "fish-1" } };
   fixture.api.mockResolvedValue({ voices: [] });
   await render(bot("pepper"), vi.fn());
-  expect(host.querySelector('select[aria-label="Fish Audio model"]')).not.toBeNull();
-  expect(host.querySelector("form")).toBeNull();
   expect(host.querySelector("[data-bot-voice-playback-rate]")).toBeNull();
   await render({ ...bot("pepper"), voicePlaybackRate: 1.5 }, vi.fn());
   expect(host.querySelector<HTMLSelectElement>("[data-bot-voice-playback-rate] select")?.value).toBe("1.5");
