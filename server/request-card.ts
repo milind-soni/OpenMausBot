@@ -21,9 +21,8 @@ export function runtimeRequestCardFields(event: RequestOpened, context: RequestC
     requestType: permission ? "permission" : "question",
     tool: permission ? event.tool : undefined,
     questionRequest: questions
-      ? { version: 1, questions, ...(event.origin === "output" ? { origin: "output" as const } : {}) }
+      ? { version: 1, questions, ...(event.origin === "output" ? { origin: "output" as const } : {}), ...(event.declinable ? { declinable: true as const } : {}) }
       : undefined,
-    ...(event.declinable ? { declinable: true as const } : {}),
     commandAllowlist: context.commandAllowlist,
     allowKey: context.allowKey,
     // A guest's turn cannot leave a session grant behind.

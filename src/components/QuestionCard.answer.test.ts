@@ -171,7 +171,7 @@ describe("QuestionCard answered in one step", () => {
   });
 
   it("declines a card that says it can be declined", () => {
-    mount(card([name], { declinable: true }));
+    mount(card([name], { questionRequest: { version: 1, questions: [name], declinable: true } }));
     act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Decline"]')!.click());
     expect(dispatch.mock.calls[0]![0]).toMatchObject({ type: "decideRequest", threadId: "t1", requestId: "req-1", behavior: "deny" });
     mount(card([name]));

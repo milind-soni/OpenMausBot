@@ -1902,8 +1902,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         respondToRequest: async (threadId, requestId, decision) => {
           const elicited = await sessions.get(threadId)?.elicit.answer(requestId, decision.behavior, decision.message);
           if (elicited === "failed") return "unavailable";
-          if (elicited === "declined") return "rejected";
-          if (elicited === "sent") return decision.behavior === "allow" ? "allowed-once" : decision.behavior === "answer" ? "answered" : "rejected";
+          if (elicited) return elicited === "declined" || decision.behavior === "deny" ? "rejected" : decision.behavior === "allow" ? "allowed-once" : "answered";
           const broker = sessions.get(threadId)?.broker ?? active.get(threadId)?.broker;
           if (!broker) return "unavailable";
           const behavior = decision.behavior === "answer" ? "answer" : decision.behavior;

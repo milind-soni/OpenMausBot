@@ -165,8 +165,8 @@ export function QuestionCard({
     <AskCard
       ariaLabel={t("question.aria.card")}
       header={header}
-      onDismiss={card.declinable && !sending ? () => dispatch({ type: "decideRequest", threadId, requestId: card.requestId!, behavior: "deny", onError: () => setFailed(true) }) : undefined}
-      dismissLabel={card.declinable ? t("question.decline") : undefined}
+      onDismiss={card.questionRequest?.declinable && !sending ? () => dispatch({ type: "decideRequest", threadId, requestId: card.requestId!, behavior: "deny", onError: () => setFailed(true) }) : undefined}
+      dismissLabel={card.questionRequest?.declinable ? t("question.decline") : undefined}
       title={title ?? (asker ? t("question.card.named", { name: asker.name }) : t("question.card.title"))}
       meta={!single ? t("question.progress", { answered: answered.filter(Boolean).length, count: questions.length }) : undefined}
       footer={needsSubmit && current.options.length > 0 ? (

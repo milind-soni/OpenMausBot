@@ -697,8 +697,6 @@ export interface OptionCardData extends WaitCardField, ComputerAskField, AccessR
   skillRequest?: SkillRequestCardData;
   /** A provider's structured question set. */
   questionRequest?: QuestionRequestCardData;
-  /** This question may be declined: the asker hears the refusal instead of waiting out its timeout. */
-  declinable?: true;
   /** The options are the whole answer: clients offer no free-text reply. */
   fixedOptions?: boolean;
   quotaSwitch?: QuotaSwitchCardData;
