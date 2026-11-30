@@ -264,11 +264,36 @@ describe("recentWork (DB-backed)", () => {
     });
 
     expect(lines.map((line) => line.threadId)).toEqual(["t-unanswered", "room-ops", "t-friday"]);
-    expect(lines[0]!.at).toBe(now - 10 * 60_000);
+    expect(lines[0]!.at).toBe(now - 2 * day);
+    expect(lines[0]!.activityAt).toBe(now - 10 * 60_000);
     expect(lines[0]!.messageId).toBe("u-bot");
     expect(lines[1]!.digest).toBeUndefined(); // other bot's digest must not leak
     expect(lines[2]!.digest).toContain("files: changed server/recent-work.ts");
     expect(lines[2]!.digest).toContain("tools: edit_file ×3");
+
+    const prompt = recentWorkPrompt(lines, now);
+    expect(prompt).toContain(`- ${whenLabel(now - 2 * day, now)} · 1:1 with Milind · "Waiting on reply"`);
+    expect(prompt).toContain(`· newer activity: ${whenLabel(now - 10 * 60_000, now)}`);
+  });
+
+  it("includes conversations dropped by the ten-line cap in the omission count", () => {
+    const now = new Date(2026, 8, 16, 15, 0).getTime();
+    const threads = Array.from({ length: 15 }, (_, i) => ({
+      threadId: `t${i}`,
+      where: "1:1 with Milind",
+      title: `Task ${i}`,
+      private: true,
+    }));
+    const latest = threads.map((t, i) => ({
+      threadId: t.threadId,
+      messageId: `m${i}`,
+      at: now - i * 60_000,
+      head: `Short status ${i}.`,
+    }));
+    const lines = recentWorkLines(threads, latest);
+    expect(lines).toHaveLength(10);
+    const prompt = recentWorkPrompt(lines, now);
+    expect(prompt).toContain("…(5 more recent conversations; use session_search to browse)");
   });
 });
 
