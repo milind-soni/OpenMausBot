@@ -177,7 +177,12 @@ export function parseSkillExpertRequest(body: unknown): SkillExpertRequest {
     }
     replicates = record.replicates as number;
   }
-  return { ...(fixture === undefined ? {} : { fixture }), ...(skill === undefined ? {} : { skill }), ...(prompts === undefined ? {} : { prompts }), ...(replicates === undefined ? {} : { replicates }) };
+  const request: SkillExpertRequest = {};
+  if (fixture !== undefined) request.fixture = fixture;
+  if (skill !== undefined) request.skill = skill;
+  if (prompts !== undefined) request.prompts = prompts;
+  if (replicates !== undefined) request.replicates = replicates;
+  return request;
 }
 
 export async function loadBenchCatalog(): Promise<BenchFixture[]> {
