@@ -737,7 +737,10 @@ person's MausBot from outside it: no other bot is told of it.
 other bot on the team, in any department, someone's Chief included, with nothing to set up (`canReach` in
 `server/peer-roster.ts`). Each bot's roster lists them all, its own department first; a Chief's lists its own team
 first and everyone else as reachable. Reaching a bot gives no authority over it: supervision, incidents, the inbox,
-setup changes and automations follow ownership and departments as above (`hasAuthority`, `canManage`). Only two
+setup changes and automations follow ownership and departments as above (`hasAuthority`, `canManage`). A Chief's setup
+change (profile, model, skills, team setup or deletion) to a bot that not everyone who can see the Chief can see waits
+on the person's card, at Full access too, and `list_team_setup` lists such a bot without its name, title or model
+(`setupChangeCovered`). Only two
 things narrow reach: archived bots, and the audience rule below (a bot shared with different people; a person's own MausBot is the
 one exception, above). A turn in someone's
 private chat may ask any bot, and the work it hands on stays in that person's audience; it never hands work into a room
