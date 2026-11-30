@@ -6250,6 +6250,6 @@
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "settings.continueAfterLimit.group": "Kullanım sınırına ulaşıldığında",
   "settings.continueAfterLimit.title": "Sınır yenilenince kendiliğinden devam et",
-  "settings.continueAfterLimit.desc": "Kullanım sınırında duran bir tur, sınır yenilendikten sonra düğmeye basmadan kaldığı yerden devam eder. Sınır yenilenince planınızı yeniden kullanır.",
+  "settings.continueAfterLimit.desc": "Bir tur kullanım sınırında durduğunda ve yapay zekâ sınırın ne zaman yenileneceğini bildirdiğinde, yenilemeden sonra düğmeye basmadan kaldığı yerden devam eder. Sınır yenilenince planınızı yeniden kullanır.",
   "settings.continueAfterLimit.error": "Bu ayar kaydedilemedi. Lütfen yeniden deneyin."
 }

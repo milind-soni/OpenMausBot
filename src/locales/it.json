@@ -12346,6 +12346,6 @@
   "server.github.card.connectInApps": "Connetti GitHub da questa scheda nell'app sul tuo computer, oppure in App.",
   "settings.continueAfterLimit.group": "Quando si raggiunge un limite di utilizzo",
   "settings.continueAfterLimit.title": "Continua da solo quando il limite si azzera",
-  "settings.continueAfterLimit.desc": "Un turno interrotto da un limite di utilizzo riprende da dove si era fermato dopo l'azzeramento, senza premere alcun pulsante. Usa di nuovo il tuo piano quando il limite si azzera.",
+  "settings.continueAfterLimit.desc": "Quando un turno si ferma per un limite di utilizzo e l'IA indica quando si azzera, riprende da dove si era fermato dopo l'azzeramento, senza premere alcun pulsante. Usa di nuovo il tuo piano quando il limite si azzera.",
   "settings.continueAfterLimit.error": "Impossibile salvare questa impostazione. Riprova."
 }

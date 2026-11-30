@@ -7451,6 +7451,6 @@
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "settings.continueAfterLimit.group": "Gdy zostanie osiągnięty limit użycia",
   "settings.continueAfterLimit.title": "Kontynuuj samodzielnie po zresetowaniu limitu",
-  "settings.continueAfterLimit.desc": "Tura zatrzymana przez limit użycia wznawia się po zresetowaniu limitu od miejsca, w którym stanęła, bez naciskania przycisku. Po zresetowaniu limitu ponownie zużywa Twój plan.",
+  "settings.continueAfterLimit.desc": "Gdy tura zatrzyma się na limicie użycia, a AI poda, kiedy limit się zresetuje, po resecie wznawia się od miejsca, w którym stanęła, bez naciskania przycisku. Po zresetowaniu limitu ponownie zużywa Twój plan.",
   "settings.continueAfterLimit.error": "Nie udało się zapisać tego ustawienia. Spróbuj ponownie."
 }

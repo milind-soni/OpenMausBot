@@ -6431,6 +6431,6 @@
   "shortcuts.start-fresh": "Bắt đầu lại cuộc trò chuyện này (giữ nguyên tin nhắn)",
   "settings.continueAfterLimit.group": "Khi đạt giới hạn sử dụng",
   "settings.continueAfterLimit.title": "Tự tiếp tục khi giới hạn được đặt lại",
-  "settings.continueAfterLimit.desc": "Một lượt bị dừng do giới hạn sử dụng sẽ tiếp tục từ chỗ đã dừng sau khi đặt lại, không cần bấm nút. Nó dùng lại gói của bạn khi giới hạn được đặt lại.",
+  "settings.continueAfterLimit.desc": "Khi một lượt dừng do giới hạn sử dụng và AI cho biết khi nào giới hạn được đặt lại, lượt đó sẽ tiếp tục từ chỗ đã dừng sau khi đặt lại, không cần bấm nút. Nó dùng lại gói của bạn khi giới hạn được đặt lại.",
   "settings.continueAfterLimit.error": "Không thể lưu cài đặt này. Vui lòng thử lại."
 }

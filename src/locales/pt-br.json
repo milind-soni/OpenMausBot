@@ -12466,6 +12466,6 @@
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "settings.continueAfterLimit.group": "Quando um limite de uso é atingido",
   "settings.continueAfterLimit.title": "Continuar sozinho quando o limite for renovado",
-  "settings.continueAfterLimit.desc": "Um turno interrompido por um limite de uso continua de onde parou depois da renovação, sem apertar nenhum botão. Ele volta a usar seu plano quando o limite é renovado.",
+  "settings.continueAfterLimit.desc": "Quando um turno para por um limite de uso e a IA informa quando ele é renovado, ele continua de onde parou depois da renovação, sem apertar nenhum botão. Ele volta a usar seu plano quando o limite é renovado.",
   "settings.continueAfterLimit.error": "Não foi possível salvar esta configuração. Tente novamente."
 }

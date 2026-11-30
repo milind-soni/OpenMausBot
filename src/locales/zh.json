@@ -12261,6 +12261,6 @@
   "server.github.card.connectInApps": "请在电脑上的应用中通过此卡片连接 GitHub，或在“应用”中连接。",
   "settings.continueAfterLimit.group": "达到使用上限时",
   "settings.continueAfterLimit.title": "额度重置后自动继续",
-  "settings.continueAfterLimit.desc": "因使用上限而停下的回合会在额度重置后从中断处继续,无需点击按钮。额度重置后会再次消耗您的套餐。",
+  "settings.continueAfterLimit.desc": "当某个回合因使用上限而停下且 AI 告知了重置时间时,它会在重置后从中断处继续,无需点击按钮。额度重置后会再次消耗您的套餐。",
   "settings.continueAfterLimit.error": "无法保存此设置,请重试。"
 }

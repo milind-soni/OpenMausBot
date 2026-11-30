@@ -6755,6 +6755,6 @@
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "settings.continueAfterLimit.group": "Cuando se alcanza un límite de uso",
   "settings.continueAfterLimit.title": "Continuar solo cuando se restablezca el límite",
-  "settings.continueAfterLimit.desc": "Un turno que se detiene por un límite de uso continúa donde se quedó tras el restablecimiento, sin pulsar nada. Vuelve a usar tu plan cuando el límite se restablece.",
+  "settings.continueAfterLimit.desc": "Cuando un turno se detiene por un límite de uso y la IA indica cuándo se restablece, continúa donde se quedó tras el restablecimiento, sin pulsar nada. Vuelve a usar tu plan cuando el límite se restablece.",
   "settings.continueAfterLimit.error": "No se pudo guardar este ajuste. Inténtalo de nuevo."
 }
