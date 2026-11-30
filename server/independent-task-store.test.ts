@@ -22,14 +22,14 @@ describe("independent bot task state", () => {
     const bot = store.createBot({}, { seedMessages: false });
     store.setActivity(bot.id, "working", "room-a");
     store.setActivity(bot.id, "working", "room-b");
-    expect(store.busyRoomThreads(bot.id).sort()).toEqual(["room-a", "room-b"]);
+    expect(store.roomActivities.busyThreads(bot.id).sort()).toEqual(["room-a", "room-b"]);
     expect(store.busyForRoomThread(bot.id, "room-c")).toBe(false);
     expect(store.busyForRoomThread(bot.id, "room-a")).toBe(true);
     store.setActivity(bot.id, "idle", "room-a");
     expect(bot).toMatchObject({ activity: "working", busy: true });
-    expect(store.roomActivity(bot.id, "room-a")).toEqual({ activity: "idle", busy: false });
+    expect(store.roomActivities.of(bot.id, "room-a")).toEqual({ activity: "idle", busy: false });
     store.setActivity(bot.id, "waiting-on-you", "room-b");
-    expect(store.roomActivity(bot.id, "room-b")).toEqual({ activity: "waiting-on-you", busy: true });
+    expect(store.roomActivities.of(bot.id, "room-b")).toEqual({ activity: "waiting-on-you", busy: true });
     store.setActivity(bot.id, "idle", "room-b");
     expect(bot).toMatchObject({ activity: "idle", busy: false });
     store.setTaskActivity(bot.id, bot.threadId, "working");

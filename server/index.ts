@@ -4138,15 +4138,14 @@ function groupMemberBotAvailability(botId: string, operation: GroupTurnOperation
   if (operation.cancelled || operation.cancellation.signal.aborted) return "cancelled";
   const bot = store.bot(botId);
   if (!bot || bot.hidden) return "unavailable";
-  if (store.busyForRoomThread(botId, operation.threadId) || roomThreadsFull(botId, operation.threadId)) return "busy";
+  if (roomTurnBlocked(botId, operation.threadId)) return "busy";
   return "ready";
 }
 
 /** One bot's turns in different room threads run at once, within the same per-bot thread limit as its own chats. */
-function roomThreadsFull(botId: string, threadId: string): boolean {
-  const others = new Set([...roomMemberLock.threads(botId), ...store.busyRoomThreads(botId)]);
-  others.delete(threadId);
-  return others.size >= maxConcurrentBotThreads(cfg, botThreadsHost(cloudPlanTier.starter()));
+function roomTurnBlocked(botId: string, threadId: string): boolean {
+  const others = new Set([...roomMemberLock.threads(botId), ...store.roomActivities.busyThreads(botId)]); others.delete(threadId);
+  return store.busyForRoomThread(botId, threadId) || others.size >= maxConcurrentBotThreads(cfg, botThreadsHost(cloudPlanTier.starter()));
 }
 
 /** One synchronous step, so threads woken by the same release cannot all read the member as free. */
@@ -4415,7 +4414,7 @@ function groupProviderHandshakeSettled(operation: GroupTurnOperation): void {
   clearCancelledProviderHandshake(operation.threadId, `group:${operation.id}`);
 }
 
-/** Every room thread this bot has a turn in: one bot's turns in different room threads run at once. */
+/** Every room thread this bot has a turn in. */
 function groupTurnsForBot(botId: string): { group: GroupRecord; threadId: string }[] {
   const turns = new Map<string, { group: GroupRecord; threadId: string }>();
   for (const group of store.groups) {
@@ -4429,17 +4428,14 @@ function groupTurnsForBot(botId: string): { group: GroupRecord; threadId: string
         : Boolean(store.groupTaskByThread(group.id, threadId));
       if (ownsThread) turns.set(threadId, { group, threadId });
     }
-    if (group.busyBotId === botId && ![...turns.values()].some((turn) => turn.group.id === group.id)) {
-      turns.set(group.threadId, { group, threadId: group.threadId });
-    }
+    if (group.busyBotId === botId && ![...turns.values()].some((turn) => turn.group.id === group.id)) turns.set(group.threadId, { group, threadId: group.threadId });
   }
   return [...turns.values()];
 }
 
 /** The bot's room turn in threadId when it has one there, else any of its room turns. */
 function activeGroupTurnForBot(botId: string, threadId?: string): { group: GroupRecord; threadId: string } | null {
-  const turns = groupTurnsForBot(botId);
-  return turns.find((turn) => turn.threadId === threadId) ?? turns[0] ?? null;
+  const turns = groupTurnsForBot(botId); return turns.find((turn) => turn.threadId === threadId) ?? turns[0] ?? null;
 }
 
 const groupWithThread = (group: GroupRecord) => {
@@ -6566,7 +6562,7 @@ bus.subscribe((event: RuntimeEvent) => {
         const card = store.messagesFor(event.threadId).find((candidate) => candidate.id === message.id)?.card;
         if (card && !card.answered) {
           if (bot) store.setTaskActivity(bot.id, event.threadId, "waiting-on-you");
-          else if (store.roomActivity(asker.id, event.threadId).busy) store.setActivity(asker.id, "waiting-on-you", event.threadId);
+          else if (store.roomActivities.of(asker.id, event.threadId).busy) store.setActivity(asker.id, "waiting-on-you", event.threadId);
           if (event.requestId) askCards.showWaitingOnPersonChip(event.threadId, event.requestId, asker, permission ? "approval" : "answer");
           const notificationBot = (routineRun && routineSourceOwner(routineRun)?.bot) || asker;
           notify(buildNotification(
@@ -6585,7 +6581,7 @@ bus.subscribe((event: RuntimeEvent) => {
       const waiting = bot ?? (speaker ? store.bot(speaker.botId) : undefined);
       if (bot && turnWaitedOnPerson(store.taskByThread(bot.id, event.threadId))) {
         store.setTaskActivity(bot.id, event.threadId, "working");
-      } else if (!bot && waiting && turnWaitedOnPerson(store.roomActivity(waiting.id, event.threadId))) store.setActivity(waiting.id, "working", event.threadId);
+      } else if (!bot && waiting && turnWaitedOnPerson(store.roomActivities.of(waiting.id, event.threadId))) store.setActivity(waiting.id, "working", event.threadId);
       const messageId = event.requestId ? askMessageByRequest.get(`${event.threadId}:${event.requestId}`) : null;
       if (messageId) {
         const existing = store.messagesFor(event.threadId).find((m) => m.id === messageId);
@@ -8626,10 +8622,7 @@ async function stopBotForEmergencyApprovalDowngrade(botId: string): Promise<void
 
   const groupTurns = groupTurnsForBot(bot.id);
   if (groupTurns.length) {
-    for (const groupTurn of groupTurns) {
-      revokeInternalCapabilitiesForThread(groupTurn.threadId);
-      cancelGroupTurnOperations(groupTurn.group.id, groupTurn.threadId);
-    }
+    for (const groupTurn of groupTurns) { revokeInternalCapabilitiesForThread(groupTurn.threadId); cancelGroupTurnOperations(groupTurn.group.id, groupTurn.threadId); }
     const results = await Promise.allSettled([
       directStop,
       ...groupTurns.map((groupTurn) => runningTurnInstance(bot, groupTurn.threadId)?.adapter.interruptTurn(groupTurn.threadId)),
@@ -9543,7 +9536,7 @@ async function runClaimedGroupMemberTurn(
     return true;
   }
   // The last-line guard for a 1:1 that re-claimed the bot, or a room thread that filled its thread limit, after the member wait settled.
-  if (store.busyForRoomThread(bot.id, threadId) || roomThreadsFull(bot.id, threadId)) {
+  if (roomTurnBlocked(bot.id, threadId)) {
     if (orchestration) {
       orchestration.result.outcome = "busy";
       return true;
@@ -9755,7 +9748,7 @@ async function runClaimedGroupMemberTurn(
     reportDispatchError(message);
     return true;
   }
-  if (store.busyForRoomThread(bot.id, threadId) || roomThreadsFull(bot.id, threadId)) {
+  if (roomTurnBlocked(bot.id, threadId)) {
     if (orchestration) {
       orchestration.result.outcome = "busy";
       return true;
@@ -10051,7 +10044,7 @@ async function runClaimedGroupMemberTurn(
     isCancelled?.() ||
     // This thread's own speaker: another thread's member claiming meanwhile moves the room-wide busyBotId, never this turn.
     groupSpeakers.get(threadId) !== roomSpeaker ||
-    !store.roomActivity(bot.id, threadId).busy
+    !store.roomActivities.of(bot.id, threadId).busy
   ) {
     groupSpeakers.delete(threadId);
     const remaining = activeGroupSpeaker(group.id);

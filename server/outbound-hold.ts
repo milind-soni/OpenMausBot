@@ -16,7 +16,7 @@ export const OUTBOUND_HOLD_MS = 9 * 60_000;
 export type OutboundHoldBot = Pick<BotRecord, "id" | "name" | "color" | "outbound" | "avatarUrl" | "notifications">;
 
 export interface OutboundHoldDeps {
-  store: Pick<Store, "appendMessage" | "bot" | "messagesFor" | "patchMessage" | "roomActivity" | "setActivity" | "setTaskActivity" | "taskByThread">;
+  store: Pick<Store, "appendMessage" | "bot" | "messagesFor" | "patchMessage" | "roomActivities" | "setActivity" | "setTaskActivity" | "taskByThread">;
   dataDir: string;
   outboundRequests: OutboundRequestService;
   /** How long a "Send on your behalf?" card waits before it times out. */
@@ -84,7 +84,7 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
         outboundRequests.forget(held.requestId);
         if (active()) {
           if (owner?.group) {
-            if (activeGroupTurnForBot(currentSender.id, threadId)?.threadId === threadId && turnWaitedOnPerson(store.roomActivity(currentSender.id, threadId))) store.setActivity(currentSender.id, "working", threadId);
+            if (activeGroupTurnForBot(currentSender.id, threadId)?.threadId === threadId && turnWaitedOnPerson(store.roomActivities.of(currentSender.id, threadId))) store.setActivity(currentSender.id, "working", threadId);
           } else if (turnWaitedOnPerson(store.taskByThread(currentSender.id, threadId))) {
             store.setTaskActivity(currentSender.id, threadId, "working");
           }
