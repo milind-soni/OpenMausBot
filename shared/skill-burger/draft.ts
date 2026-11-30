@@ -265,16 +265,15 @@ class Drafter {
       const existing = Object.entries(this.args).find(([, arg]) => arg.default === value)?.[0];
       const name = existing ?? argName(typed ? this.typed.find((one) => one.value === value)!.name : flag, this.args);
       const env = `$OMB_ARG_${name.toUpperCase()}`;
+      const pattern = fileTargetPattern(value, typed && (FILE_EXT.test(value) || this.fileValues.some((one) => one.value === value)));
+      const starts = new Set([...out.matchAll(pattern)].map((match) => match.index));
       let quote: string | null = null;
       let rebuilt = "";
       let atCommand = true;
       for (let i = 0; i < out.length; i += 1) {
         const char = out[i]!;
-        // A file the person named may sit in a folder ("./top5.md"): a slash before it is still its start.
-        const before = typed && FILE_EXT.test(value) ? /[\w.-]/ : /[\w./-]/;
-        const boundary = !before.test(out[i - 1] ?? " ") && !/[\w./-]/.test(out[i + value.length] ?? " ");
         const allowed = typed ? quote !== "'" : quote === null && !atCommand;
-        if (out.startsWith(value, i) && boundary && allowed) {
+        if (starts.has(i) && allowed) {
           rebuilt += quote === '"' ? env : `"${env}"`;
           i += value.length - 1;
           atCommand = false;

@@ -39,6 +39,37 @@ const depsIn = (cwd: string): RunDeps => ({
 });
 
 it.skipIf(process.platform === "win32").each([
+  { path: "README", operand: "README", prefix: "" },
+  { path: "README", operand: "./README", prefix: "" },
+  { path: "reports/README", operand: "reports/README", prefix: "reports/" },
+  { path: "README", operand: "'./README'", prefix: "" },
+  { path: "reports/README", operand: '"reports/README"', prefix: "reports/" },
+  { path: "reports/README", operand: "./reports/README", prefix: "", named: "reports/README" },
+])("keeps an extensionless target aligned with its shell operand $operand", async ({ path, operand, prefix, named = "README" }) => {
+  const root = mkdtempSync(join(tmpdir(), "burger-extensionless-target-"));
+  roots.push(root);
+  const messages = recorded(path);
+  messages[0] = { id: "ask", role: "user", kind: "text", text: `Write "${named}" and copy it to the archive.` };
+  messages[2] = { id: "copy", role: "bot", kind: "activity", tool: { name: "Bash", ok: true, input: JSON.stringify({ command: `cp ${operand} archive.txt` }) } };
+  const { workflow, fileTargets } = draftWorkflow(messages)!;
+  expect(await startRun({ name: "extensionless", botId: "lead", threadId: "current", sha256: "test", workflow, fileTargets, args: { text: "NOTES 2026" } }, depsIn(root))).toMatchObject({ ok: true, status: "ok" });
+  expect(readFileSync(join(root, prefix, "NOTES 2026"), "utf8")).toBe(content);
+  expect(readFileSync(join(root, "archive.txt"), "utf8")).toBe(content);
+  expect(existsSync(join(root, path))).toBe(false);
+});
+
+it.each(["bash -c 'README'", 'python -c \'print("README")\''])("keeps an extensionless target literal when the shell consumes it as code (%s)", (command) => {
+  const messages = recorded("reports/README");
+  messages[0] = { id: "ask", role: "user", kind: "text", text: 'Write "README" and run the command.' };
+  messages[2] = { id: "code", role: "bot", kind: "activity", tool: { name: "mcp__computer__exec", ok: true, input: JSON.stringify({ command }) } };
+  const { workflow, fileTargets } = draftWorkflow(messages)!;
+  expect(workflow.args).toEqual({});
+  expect(fileTargets).toEqual({});
+  expect(workflow.steps[0]).toMatchObject({ kind: "file", path: "reports/README" });
+  expect(workflow.steps[1]).toMatchObject({ kind: "shell", run: command });
+});
+
+it.skipIf(process.platform === "win32").each([
   { name: "a plain filename", source: "report.txt", prefix: "", override: true },
   { name: "a filename under a fixed folder", source: "reports/report.txt", prefix: "reports/", override: true },
   { name: "the recorded conversation's folder", source: `${conversation}/reports/report.txt`, prefix: "./reports/", override: true },

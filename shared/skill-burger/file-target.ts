@@ -36,7 +36,7 @@ export function fileTargetParts(step: Extract<WorkflowStep, { kind: "file" }>, b
 
 export const FILE_EXT = /\.(?:md|csv|json|txt|py|js|ts|tsx|html|ya?ml|pdf|png|jpe?g|sh|log|xlsx?|docx?|zip|toml|xml|sql)$/i;
 
-export function fileTargetPattern(value: string, filename = FILE_EXT.test(value)): RegExp {
+export function fileTargetPattern(value: string, filename = true): RegExp {
   const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const before = filename ? "[\\w.-]" : "[\\w./-]";
   return new RegExp(`(?<!${before})${escaped}(?![\\w./-])`, "g");
@@ -50,7 +50,7 @@ export function inferFileTargetParts(path: string, args: Workflow["args"]): stri
     for (let i = 0; i < parts.length; i += 1) {
       const part = parts[i];
       if (typeof part !== "string") continue;
-      const pieces = part.split(fileTargetPattern(arg.default, arg.label === "file" || FILE_EXT.test(arg.default) || !/[\\/]/.test(arg.default)));
+      const pieces = part.split(fileTargetPattern(arg.default));
       if (pieces.length < 2) continue;
       parts.splice(i, 1, ...pieces.flatMap((piece, index) => index ? [{ $arg: name }, piece] : [piece]));
       i += pieces.length * 2 - 2;
