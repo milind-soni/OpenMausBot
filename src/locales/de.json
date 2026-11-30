@@ -4573,5 +4573,9 @@
   "approval.status.teammateSkills": "Team-Skills geändert",
   "approval.applied.skill.teammates": "{name} hat Skills im Team geändert: {title}",
   "skills.request.reviewTeammates": "Prüfe jede Änderung, bevor du sie anwendest",
-  "publishedApps.access.owner": "Nur du"
+  "publishedApps.access.owner": "Nur du",
+  "automations.pauseAll": "Alle pausieren",
+  "automations.resumeAll": "Alle fortsetzen",
+  "automations.pausedAll.one": "1 Automatisierung pausiert.",
+  "automations.pausedAll.other": "{count} Automatisierungen pausiert."
 }
