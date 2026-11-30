@@ -1,11 +1,11 @@
-import { Fragment, memo } from "react";
+import { Fragment, memo, type ReactNode } from "react";
 
 import { BotAvatar } from "./Avatar";
 import { cn } from "@/lib/cn";
 import { sameDrawnBots } from "@/lib/drawn-bots";
 import { MAUS_COLOR_NAMES, normalizeState, type MausColor } from "@/lib/mascot";
 import type { RoomAddressee } from "@/lib/room-addressees";
-import type { Bot } from "@/state/store";
+import type { Bot, Message } from "@/state/store";
 
 function isPaletteColor(color: string | undefined): color is MausColor {
   return (MAUS_COLOR_NAMES as readonly string[]).includes(color ?? "");
@@ -66,3 +66,9 @@ export const ClusterLabel = memo(function ClusterLabel({ bot, name, color, to = 
     </div>
   );
 }, sameLabel);
+
+/** A reply another bot wrote in this bot's chat (a teammate the person tagged here) shows that bot's name above it. */
+export function TeammateNamed({ message, botId, bots, children }: { message: Message; botId: string; bots: readonly Bot[]; children: ReactNode }) {
+  const from = message.role === "bot" && message.from?.botId !== botId ? message.from : undefined;
+  return from ? <><ClusterLabel bot={bots.find((one) => one.id === from.botId)} name={from.name} color={from.color} />{children}</> : children;
+}
