@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { PlanFetch } from "../plan-usage.ts";
 import { antigravityProfileDirectory } from "./antigravity-acp.ts";
-import { defaultNativeSignInStore, nativeAccessToken, readNativeAccessToken, type NativeSignInStore } from "./antigravity-native-sign-in.ts";
+import { defaultNativeSignInStore, hasNativeSignIn, nativeAccessToken, readNativeAccessToken, type NativeSignInStore } from "./antigravity-native-sign-in.ts";
 import { antigravityNativePlanUsage } from "./antigravity-usage-limits.ts";
 
 const NOW = Date.parse("2026-11-23T04:40:00Z");
@@ -60,6 +60,12 @@ describe("which stored sign-in's access token is used", () => {
     expect(await readNativeAccessToken("native", {}, NOW, store(dead("file-access")).value)).toBeNull();
     expect(await readNativeAccessToken("native", {}, NOW, store(null).value)).toBeNull();
   });
+
+  it("is still a stored sign-in when its token has expired", async () => {
+    expect(await hasNativeSignIn("native", store(live("file-access")).value)).toBe(true);
+    expect(await hasNativeSignIn("native", store(dead("file-access")).value)).toBe(true);
+    expect(await hasNativeSignIn("native", store(null).value)).toBe(false);
+  });
 });
 
 describe("a native-CLI account's limits", () => {
@@ -89,9 +95,15 @@ describe("a native-CLI account's limits", () => {
 
   it("are no row, and ask Google nothing, without a live token or once the switch is off", async () => {
     const { requests, deps } = fixture();
-    expect(await antigravityNativePlanUsage("native", {}, deps, async () => null)).toBeNull();
-    expect(await antigravityNativePlanUsage("native", {}, deps, async () => { throw new Error("keychain"); })).toBeNull();
+    expect(await antigravityNativePlanUsage("native", {}, deps, async () => null, true, async () => false)).toBeNull();
+    expect(await antigravityNativePlanUsage("native", {}, deps, async () => { throw new Error("keychain"); }, true, async () => false)).toBeNull();
     expect(await antigravityNativePlanUsage("native", {}, deps, async () => "native-access", false)).toBeNull();
+    expect(requests).toEqual([]);
+  });
+
+  it("are stale, not no row, while a sign-in is stored without a live token", async () => {
+    const { requests, deps } = fixture();
+    expect(await antigravityNativePlanUsage("native", {}, deps, async () => null, true, async () => true)).toBe("stale");
     expect(requests).toEqual([]);
   });
 });
