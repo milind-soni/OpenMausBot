@@ -136,7 +136,7 @@ function decodeLegacyDescriptor(
   };
 }
 
-const CERTIFIED_LINUX_DRIVER = "0.41.3";
+const CERTIFIED_LINUX_DRIVER = "0.63.3";
 
 /** The certified build from any source; on Omarchy also the package-owned system driver of the same minor line at or
  * above it (electron/cua-linux.cjs `compatibleSystemDriverVersion`). */
@@ -224,7 +224,7 @@ export function decodeLinuxDescriptor(value: LinuxConnectionDescriptor): LocalCo
     !isAbsolute(daemon.socketPath) ||
     !Number.isInteger(daemon.pid) ||
     (daemon.pid as number) <= 0 ||
-    daemon.contractVersion !== "0.8.0" ||
+    daemon.contractVersion !== "0.9.0" ||
     daemon.toolsListSchemaVersion !== "1" ||
     daemon.capabilityVersion !== "1" ||
     daemon.mcpProtocolVersion !== "2025-06-18" ||

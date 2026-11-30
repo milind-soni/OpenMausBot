@@ -5384,7 +5384,7 @@
   "computer.preview.cantConnect": "無法連線到螢幕。",
   "computer.preview.retry": "重試預覽",
   "computer.linux.title": "本機控制",
-  "computer.linux.meta": "Beta · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.41.3",
+  "computer.linux.meta": "Beta · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.63.3",
   "computer.linux.metaOmarchy": "實驗性 · Omarchy (Hyprland) · Wayland",
   "computer.linux.ready": "就緒",
   "computer.linux.waylandBadge": "在 Wayland 上無法使用",

@@ -4989,7 +4989,7 @@
   "computer.preview.cantConnect": "화면에 연결하지 못했어요.",
   "computer.preview.retry": "미리보기 다시 시도",
   "computer.linux.title": "로컬 제어",
-  "computer.linux.meta": "베타 · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.41.3",
+  "computer.linux.meta": "베타 · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.63.3",
   "computer.linux.metaOmarchy": "실험적 · Omarchy (Hyprland) · Wayland",
   "computer.linux.ready": "준비됨",
   "computer.linux.waylandBadge": "Wayland에서는 사용 불가",

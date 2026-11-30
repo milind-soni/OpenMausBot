@@ -25,7 +25,7 @@ Electron main process
   Desktop / Cherry Studio / LibreChat.
 - **Local desktop use = `cua-driver`**. macOS packages the Rust Mach-O in app
   Resources; Windows x64 packages `cua-driver.exe`, its background helper and the
-  matching UniFFI SDK outside ASAR; Ubuntu x64 packages the certified 0.41.3 ELF
+  matching UniFFI SDK outside ASAR; Ubuntu x64 packages the certified 0.63.3 ELF
   plus its cursor-theme sidecar outside ASAR. Each remains paired with the
   application release. The Linux support applies to the Ubuntu 24.04 GNOME/Xorg
   beta and guarded GNOME/Wayland beta;

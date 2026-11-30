@@ -6055,7 +6055,7 @@
   "computer.preview.cantConnect": "无法连接到屏幕。",
   "computer.preview.retry": "重试预览",
   "computer.linux.title": "本机控制",
-  "computer.linux.meta": "测试版 · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.41.3",
+  "computer.linux.meta": "测试版 · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.63.3",
   "computer.linux.metaOmarchy": "实验性 · Omarchy (Hyprland) · Wayland",
   "computer.linux.ready": "就绪",
   "computer.linux.waylandBadge": "在 Wayland 上不可用",
