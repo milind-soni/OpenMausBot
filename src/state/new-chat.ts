@@ -1,4 +1,5 @@
 import type { Dispatch } from "react";
+import { noteNewChatLanding } from "@/lib/drafts";
 import type { Action, AppState, Bot } from "./store";
 
 /** A blank new chat with one bot: shown in place of its open conversation and made into one by the first send. */
@@ -108,7 +109,10 @@ export function createNewChat(effects: Effects) {
       action.onError?.();
       return true;
     }
-    made.then((threadId) => effects.dispatch({ ...action, threadId }), (error: unknown) => {
+    made.then((threadId) => {
+      if (isNewChatThread(action.threadId)) noteNewChatLanding(action.sendId, threadId);
+      effects.dispatch({ ...action, threadId });
+    }, (error: unknown) => {
       effects.showError(error);
       action.onError?.();
     });

@@ -1297,6 +1297,21 @@ describe("setupCommands", () => {
     expect(command).toContain("VNC_PW=CHANGE_ME");
   });
 
+  it("maps the Docker host gateway for new Linux desktops", () => {
+    const mapping = "--add-host host.docker.internal:host-gateway";
+    expect(setupCommands("docker", "linux").run).toContain(mapping);
+    const target = perBotLocalVmTarget("bot-a");
+    const args = containerRunArgs("docker", "secret", target, {
+      platform: "linux", resources: { memoryGb: 4, cpus: 2 }, hostUser: null,
+    });
+    expect(args.slice(0, args.indexOf(IMAGE)).join(" ")).toContain(mapping);
+    expect(args).toContain("127.0.0.1::6901");
+    expect(args).not.toContain("--network");
+    for (const [runtime, platform] of [["docker", "darwin"], ["docker", "win32"], ["podman", "linux"], ["container", "darwin"]] as const) {
+      expect(setupCommands(runtime, platform).run).not.toContain(mapping);
+    }
+  });
+
   it("offers a start command for a stopped compatible desktop", () => {
     expect(setupCommands("docker", "linux").start).toBe(`docker start ${CONTAINER}`);
   });

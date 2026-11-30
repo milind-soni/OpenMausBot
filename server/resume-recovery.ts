@@ -45,6 +45,17 @@ export function rebuiltSessionNotice(engine: string): string {
   return `${engine} could not reopen this conversation's session, so it went on in a new one started from the chat; results of earlier tool calls did not carry over.`;
 }
 
+export function busySessionNotice(engine: string): string {
+  return `${engine} could not reopen this conversation's session because another ${engine} app or process still has it open, so it went on in a new one started from the chat; results of earlier tool calls did not carry over.`;
+}
+
 export function instructionsOverflowNotice(engine: string): string {
   return `${engine} moved this conversation to a new session: its accumulated developer instruction blocks were close to the provider's system-prompt limit, so the superseded ones did not carry over.`;
+}
+
+/** The notice for a session a driver replaced, naming a busy writer ahead of the other rebuild reasons. */
+export function sessionRebuildNotice(engine: string, busy: boolean, droppedSession: string | null): string {
+  return busy ? busySessionNotice(engine)
+    : droppedSession === "instruction-overflow" ? instructionsOverflowNotice(engine)
+    : rebuiltSessionNotice(engine);
 }

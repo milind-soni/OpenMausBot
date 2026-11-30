@@ -313,3 +313,55 @@ describe("OpenMausBot's own tools", () => {
     }
   });
 });
+
+describe("cleaning a tool schema for Gemini's engines", () => {
+  const GEMINI = toolSchemaProfile("gemini")!;
+
+  it("strips an x-* extension so the engine keeps the tool", () => {
+    const schema = {
+      type: "object",
+      properties: {
+        deviceType: { type: "string", enum: ["MOBILE", "DESKTOP"], "x-google-enum-descriptions": ["A phone.", "A computer."] },
+      },
+    };
+    const fit = fitToolSchema(schema, GEMINI);
+    if (fit.outcome !== "kept") throw new Error(`expected kept, got ${fit.outcome}`);
+    expect(JSON.stringify(fit.schema)).not.toContain("x-google");
+    expect((fit.schema.properties as Json).deviceType).toEqual({ type: "string", enum: ["MOBILE", "DESKTOP"] });
+  });
+
+  it("inlines a local $ref and drops the definitions so the engine keeps the tool", () => {
+    const schema = {
+      type: "object",
+      $defs: { Target: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+      properties: { target: { $ref: "#/$defs/Target", description: "Where it goes." } },
+    };
+    const fit = fitToolSchema(schema, GEMINI);
+    if (fit.outcome !== "kept") throw new Error(`expected kept, got ${fit.outcome}`);
+    expect((fit.schema.properties as Json).target).toEqual({
+      type: "object", properties: { id: { type: "string" } }, required: ["id"], description: "Where it goes.",
+    });
+    expect(fit.schema.$defs).toBeUndefined();
+  });
+
+  it("keeps a schema that only x-* extensions push over the limit whole instead of trimming it", () => {
+    const long = Array.from({ length: 50 }, (_, index) => `Choice number ${index} spelled out at greater length`);
+    const schema = {
+      type: "object",
+      properties: {
+        mode: { type: "string", enum: ["one", "two"], "x-google-enum-descriptions": ["First mode.", "Second mode."] },
+        sizes: { type: "string", enum: Array.from({ length: 50 }, (_, index) => `size-${index}`), "x-google-enum-descriptions": long },
+      },
+    };
+    expect(schemaBytes(schema)).toBeGreaterThan(GEMINI.maxSchemaBytes);
+    const fit = fitToolSchema(schema, GEMINI);
+    if (fit.outcome !== "kept") throw new Error(`expected kept, got ${fit.outcome}`);
+    expect(fit.bytes).toBeLessThanOrEqual(GEMINI.maxSchemaBytes);
+    expect(JSON.stringify(fit.schema)).not.toContain("x-google");
+  });
+
+  it("leaves a schema without those keywords as it was", () => {
+    const schema = { type: "object", properties: { id: { type: "string", description: "The id." } }, required: ["id"] };
+    expect(fitToolSchema(schema, GEMINI)).toEqual({ outcome: "kept", schema, bytes: schemaBytes(schema) });
+  });
+});

@@ -49,6 +49,7 @@ export type BotPatch = Partial<
     | "recordBrowserSteps"
     | "mcpServers"
     | "modelSelection"
+    | "localVm"
   >
 > & {
   computer?: Bot["computer"] | null;

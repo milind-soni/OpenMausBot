@@ -1,4 +1,5 @@
 {
+  "settings.threads.saving": "Wird gespeichert …",
   "voice.gemini.keyPlaceholder": "Google AI Studio API-Schlüssel einfügen",
   "voice.gemini.model": "Gemini-Sprachmodell",
   "keys.label.geminiTts": "Gemini-Sprach-API-Schlüssel",
@@ -409,12 +410,6 @@
   "star.title": "Gefällt dir {app}?",
   "star.body": "Ein Stern auf GitHub hilft mehr Menschen, es zu finden.",
   "star.button": "Stern auf GitHub geben",
-  "boatOffer.title": "50 $ Boat-Guthaben für dich",
-  "boatOffer.body": "Boat betreibt die Cloud-Computer hinter MausBot. Buch bei Boat den Tarif für 100 $ oder einen größeren und sag Boat dann, dass MausBot dich geschickt hat. Dann schreibt Boat deinem Boat-Konto 50 $ Guthaben gut.",
-  "boatOffer.yourself": "Du forderst es selbst an: Es passiert nicht automatisch.",
-  "boatOffer.get": "Zu Boat",
-  "boatOffer.claim": "Gekauft: meine 50 $ anfordern",
-  "boatOffer.mailFailed": "Deine E-Mail-App konnte nicht geöffnet werden. Schreib stattdessen an {address}.",
   "cloudIntro.badge.one": "1 Tag kostenlos",
   "cloudIntro.badge.many": "{days} Tage kostenlos",
   "cloudIntro.title": "Deine Bots arbeiten weiter, auch wenn dieser Computer aus ist",
@@ -4481,6 +4476,8 @@
   "settings.features.skillBurgerLine": "Speichert den Lauf eines Bots als Schritte, die du erneut ausführen kannst",
   "settings.features.threadTabs": "Thread-Tabs",
   "settings.features.threadTabsLine": "Zeigt die Threads eines Bots als Tabs über dem Chat",
+  "settings.features.promotions": "Werbenachrichten",
+  "settings.features.promotionsLine": "Upgrade-Angebote und gesponserte Nachrichten anzeigen.",
   "settings.features.suggestedReplies": "Antwortvorschläge",
   "settings.features.suggestedRepliesLine": "Schlägt nach einer Bot-Antwort vor, was du als Nächstes schreiben könntest. Die KI des Bots schreibt ihn mit ihrem kleinsten Modell, das verbraucht etwas von deinem Abo oder API-Guthaben.",
   "composer.placeholder.newThread": "Einen Thread in {name} beginnen",
@@ -4567,5 +4564,9 @@
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "approval.status.teammateSkills": "Team-Skills geändert",
   "approval.applied.skill.teammates": "{name} hat Skills im Team geändert: {title}",
-  "skills.request.reviewTeammates": "Prüfe jede Änderung, bevor du sie anwendest"
+  "skills.request.reviewTeammates": "Prüfe jede Änderung, bevor du sie anwendest",
+  "automations.pauseAll": "Alle pausieren",
+  "automations.resumeAll": "Alle fortsetzen",
+  "automations.pausedAll.one": "1 Automatisierung pausiert.",
+  "automations.pausedAll.other": "{count} Automatisierungen pausiert."
 }
