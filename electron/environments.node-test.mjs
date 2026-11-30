@@ -105,12 +105,19 @@ test("native workspace choices use saved IDs and connect opens settings without 
   const calls = [];
   const items = env.workspaceMenuTemplate(state, { onSwitch: (id) => calls.push(["switch", id]), onConnect: () => calls.push(["settings"]), onForget: (id) => calls.push(["forget", id]) });
   assert.equal(items.find((item) => item.id === "workspace-cloud").checked, true);
-  assert.equal(items.find((item) => item.id === "workspace-connect").label, "Connect to a server…");
+  assert.equal(items.find((item) => item.id === "workspace-connect").label, "Connect to another computer…");
   items.find((item) => item.id === "workspace-local").click();
   items.find((item) => item.id === "workspace-connect").click();
   items.find((item) => item.id === "workspace-forget").click();
   assert.deepEqual(calls, [["switch", "local"], ["settings"], ["forget", "cloud"]]);
   assert.equal(state.activeId, "cloud");
+});
+
+test("with an own server as home, this computer is not offered as a place", () => {
+  const state = { environments: [{ id: "aliyun", name: "Aliyun", origin: "https://aliyun.example" }], activeId: "aliyun" };
+  const items = env.workspaceMenuTemplate(state, { onSwitch() {}, onConnect() {}, onForget() {}, localPlace: false });
+  assert.equal(items.some((item) => item.id === "workspace-local"), false);
+  assert.equal(items.find((item) => item.id === "workspace-aliyun").checked, true);
 });
 
 test("Add a Cloud… sits just under the saved servers only where main offers it, and My Cloud's line can say Always on", () => {

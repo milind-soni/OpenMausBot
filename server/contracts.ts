@@ -9,6 +9,7 @@ import type {
 import type { LocalModelFacts, OllamaProblem } from "../shared/local-model.ts";
 import type { ProviderIcon } from "../shared/provider-icon.ts";
 import type { ContextBreakdown } from "../shared/context-breakdown.ts";
+import type { SignInOutcome } from "../shared/sign-in-outcome.ts";
 
 export type { CloudBackend, EffortLevel, ModelSelection } from "../shared/wire.ts";
 export type {
@@ -138,6 +139,10 @@ export interface SendTurnInput {
   toolScope?: ToolScope;
   /** A guest turn: no shell or command execution, no reads outside its folder. Sent only to drivers whose guestTurns is "confined". */
   guestConfined?: boolean;
+  /** Work from the person's other place while it may not run commands here (server/bot-link/far-side.ts): no shell,
+   * command execution or reads outside the working folders, at the level `approvalMode` says (writes in the working
+   * folder only). Sent only to drivers whose guestTurns is "confined". */
+  linkLimited?: true;
   /** Why this turn is confined, in the owner's words, for a refusal to end with. */
   confinedWhy?: string;
   /** Images for this user turn only; kept out of replay transcripts. */
@@ -150,6 +155,9 @@ export interface SendTurnInput {
   resumeCursor?: unknown;
   /** Start without the previous native context or retained process; wins over resumeCursor. */
   sessionReset?: boolean;
+  /** No later turn resumes this session (a room turn that sends the whole conversation each time), so a driver whose engine
+   * can skip saving it does: the engine's own apps list every saved session as the person's history. */
+  ephemeral?: boolean;
   /** Hold the startup ACK until prompt dispatch (Claude: first model activity); a retired transient setup failure or sign-in refusal may reject with TurnNotStartedError. */
   startupRecovery?: boolean;
   /** Given to a driver with `capabilities.engineAdmission`: awaited right before it starts an engine process ("process") or
@@ -347,14 +355,18 @@ export interface ProviderAdapter {
    * still on that session takes it: otherwise `ok` is false and nothing was sent to the engine. `usage` is null when the
    * engine reports none for the compaction. */
   compactSession?(threadId: ThreadId, options: { botId?: string; session: string; model?: string | null; selectionNow?: () => { instanceId: string; model: string | null } | undefined; signal?: AbortSignal }): Promise<EngineCompactResult>;
-  /** Starting a thread's engine before its first message, so that message finds it running. `start` launches the process
-   * exactly as a turn with this input would and sends it nothing; it resolves true once the process is launched. The next
-   * sendTurn on the thread takes that process when its launch would have been the same and it has started up (`ready`),
-   * and replaces it otherwise. `held`: one is launching or waiting. `drop` stops one that no turn took; a taken one is
-   * the turn's own. */
+  /** Starting a thread's engine before its next message, so that message finds it running. `start` launches the process
+   * exactly as a turn with this input would and sends it nothing; it resolves true once the process is launched, and the
+   * process closes by itself after `waitMs` (a driver default when absent) with no turn. The next sendTurn on the thread
+   * takes that process when its launch would have been the same, it resumes the same engine session (or none, for a
+   * process started without one), it has started up (`ready`) and it is not older than its wait by the wall clock (it
+   * waited through a sleep); it is replaced otherwise. `held`: one is launching or waiting. `running`: the thread has a
+   * process up of any kind (one waiting, or one a turn used and kept), so there is nothing to start. `drop` stops one that
+   * no turn took; a taken one is the turn's own. */
   prestart?: {
-    start(input: SendTurnInput): Promise<boolean>;
+    start(input: SendTurnInput, waitMs?: number): Promise<boolean>;
     held(threadId: ThreadId): boolean;
+    running(threadId: ThreadId): boolean;
     ready(threadId: ThreadId): boolean;
     drop(threadId: ThreadId): void;
   };
@@ -393,6 +405,15 @@ export interface ProviderSnapshot {
   authenticated?: boolean;
   /** The CLI path runs another program: it answered --version as something other than this engine's own CLI. */
   notEngineCli?: true;
+  /** The account runs Google's native Antigravity CLI, not the pinned (Classic) runtime. */
+  nativeCli?: true;
+  /** Not ready because its runtime is being installed on this computer right now. */
+  installing?: true;
+  /** With `unavailable`: its status check could not finish (out of time, killed, no room to start it), which says nothing
+   * about whether it is installed. Never a reason to show that no AI is connected. */
+  busy?: true;
+  /** With `available`: its program file is there but its status check could not finish yet; it is checked again. */
+  unverified?: true;
   /** Display identity from the provider CLI, never credentials; `method` is a personal login or the workspace API key. */
   account?: { email?: string; organization?: string; method?: "login" | "api-key" };
   version?: string | null;
@@ -504,8 +525,9 @@ export interface ProviderAuthenticationStart {
   expiresAt: string | null;
   /** A short-lived code to enter only at the provider's authorization URL. */
   userCode?: string;
-  /** The provider's page shows a code after the sign-in, which the person pastes back (Antigravity's native CLI). */
-  pasteCode?: boolean;
+  /** `pasted-code`: the page the link leads to ends on a code (or an address holding it) that the person pastes back, and
+   * not on a redirect to this computer. */
+  kind?: "pasted-code";
 }
 
 export interface ProviderAuthenticationStatus extends Omit<ProviderAuthenticationStart, "phase"> {
@@ -513,6 +535,9 @@ export interface ProviderAuthenticationStatus extends Omit<ProviderAuthenticatio
   phase: "waiting" | "verifying" | "succeeded" | "failed" | "expired" | "cancelled";
   /** Safe, actionable copy; never unfiltered CLI output or credentials. */
   message?: string;
+  /** Why it ended, as a fixed code (shared/sign-in-outcome.ts), where the engine's sign-in knows; `interrupted` for a
+   * sign-in the server's stop or restart cut short. Absent on `waiting`, `verifying` and `succeeded`. */
+  reason?: SignInOutcome;
 }
 
 export interface ModelCatalog {
@@ -528,6 +553,8 @@ export interface ModelCatalog {
     contextWindow?: number;
     /** Discovery hints; the native session revalidates these before each turn. */
     variants?: ModelVariantOption[];
+    /** Effort levels this model accepts when narrower/wider than the engine default. */
+    effortLevels?: readonly EffortLevel[];
     /** The organization of the signed-in account turned this model off: the engine would answer with another. */
     orgBlocked?: true;
     /** The installed CLI is too old for this model: the version it needs. */
@@ -584,6 +611,8 @@ export interface TextGenerationOptions {
   /** One of this instance's models instead of the driver's quick-call choice: the helper model setting, and the setup
    * card's quick model (side-jobs.ts). */
   model?: string;
+  /** A one-shot call can reject the resolved model before sending the prompt. */
+  checkModel?: (model: string) => void;
   /** How long the caller will wait; drivers with their own process timer use it instead of their default. */
   timeoutMs?: number;
   /** For a bot's own engine whose driver picks a small model of its own. */
@@ -604,6 +633,8 @@ export interface ProviderInstance {
   readonly displayName: string | undefined;
   readonly enabled: boolean;
   readonly models: ModelCatalog;
+  /** An unmanaged OpenRouter connection, where upkeep can name a model from this account's catalog. */
+  readonly openRouter?: true;
   /** True while the catalog is the driver's fixed list or a failed read's leftover, not a list the engine gave. */
   readonly modelsUnconfirmed?: boolean;
   /** Set with modelsUnconfirmed when the engine's last read of its list failed: why, for the picker to say. */
@@ -624,6 +655,8 @@ export interface ProviderInstance {
   readonly cancelAuthentication?: () => Promise<void>;
   /** Remove the provider CLI's stored sign-in on this server; never touches another instance's home. */
   readonly signOut?: () => Promise<void>;
+  /** Drops what was last learned about this instance's sign-in, so the next read asks the engine again. */
+  readonly forgetAuthentication?: () => void;
   readonly adapter: ProviderAdapter;
   snapshot(): Promise<ProviderSnapshot>;
   /** Cheap one-shot text call (titles, summaries); the signal is a best-effort cap. */
@@ -647,6 +680,8 @@ export interface ProviderDriver<Config = unknown> {
     displayName: string;
     supportsMultipleInstances?: boolean;
     access?: EngineAccess;
+    /** Set when the app's sign-in uses a subscription on this account (Google, ChatGPT, Claude): bots may say no API key is needed. */
+    signInAccount?: string;
     /** What the engine's own CLI answers to `--version`; another answer means the CLI path runs another program. */
     cliVersion?: RegExp;
   };

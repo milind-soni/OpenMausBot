@@ -679,8 +679,11 @@ describe("LimitResetClock and the turns that follow a refusal", () => {
     expect(instance.blockedUntil("opencodeGo", "typed::opencode-go/new-model"), "a Go model typed by hand").toBe(NOW + 4 * HOUR);
     expect(instance.blockedUntil("opencodeGo"), "no model named: the whole engine, as before").toBe(NOW + 4 * HOUR);
     expect(instance.blockedUntil("opencodeGo", "opencode/big-pickle")).toBeNull();
+    expect(instance.holdScope("opencodeGo", "opencode-go/kimi-k2"), "a meter that covers some models holds them as model scope").toBe("model");
+    expect(instance.holdScope("opencodeGo", "opencode/big-pickle")).toBeNull();
     instance.noteRefusal("opencodeGo", NOW + 2 * HOUR);
     expect(instance.blockedUntil("opencodeGo", "opencode/big-pickle"), "a refusal of the whole account still holds every model").not.toBeNull();
+    expect(instance.holdScope("opencodeGo", "opencode-go/kimi-k2"), "a refusal of the whole account is engine scope").toBe("engine");
     expect(instance.resetAt("opencodeGo", "opencode/big-pickle"), "a free model resets with the refusal, not the Go meter").toBeLessThan(NOW + 4 * HOUR);
     expect(instance.resetAt("opencodeGo", "opencode-go/kimi-k2")).toBe(NOW + 4 * HOUR);
   });
@@ -689,6 +692,7 @@ describe("LimitResetClock and the turns that follow a refusal", () => {
     const instance = new LimitResetClock({ accounts: () => accounts, now: () => NOW });
     instance.noteUsage(report(claude([100, NOW + 2 * HOUR], [40, NOW + 3 * 24 * HOUR])));
     expect(instance.blockedUntil("claude", "claude-sonnet-5")).toBe(NOW + 2 * HOUR);
+    expect(instance.holdScope("claude", "claude-sonnet-5"), "a meter that covers the whole account is engine scope").toBe("engine");
   });
 
   it("ends a hold at once on Try again now, saved across a restart, and a new refusal holds it again", () => {
@@ -720,5 +724,20 @@ describe("LimitResetClock and the turns that follow a refusal", () => {
     instance.noteRuntimeEvent("claude", { ...refused("t1"), limit: "credits" } as RuntimeEvent);
     expect(instance.blockedUntil("claude")).toBeNull();
     expect(instance.report().engines).toEqual([]);
+  });
+
+  it("tells the failovers when fresh usage ends a Codex refusal before its reset", () => {
+    const codexAccounts = [{ id: "codex", name: "Codex", driver: "codex" as const, environment: {} }];
+    const released: Array<[string, number]> = [];
+    const instance = new LimitResetClock({ accounts: () => codexAccounts, now: () => NOW, onHoldReleased: (engine, heldUntil) => released.push([engine, heldUntil]) });
+    instance.noteRefusal("codex", NOW + 23 * HOUR);
+    instance.noteUsage(report(codex([99, NOW + 2 * HOUR], [99, NOW + 23 * HOUR + 30_000])));
+    expect(released, "usage still showing the window that refused keeps the hold").toEqual([]);
+    instance.noteUsage({ fetchedAt: iso(NOW - 30_000), providers: [codex([3, NOW + 4 * HOUR], [8, NOW + 5 * 24 * HOUR])] });
+    expect(released, "a read from before the refusal says nothing").toEqual([]);
+    instance.noteUsage(report(codex([3, NOW + 4 * HOUR], [8, NOW + 5 * 24 * HOUR])));
+    expect(released).toEqual([["codex", NOW + 23 * HOUR]]);
+    expect(instance.blockedUntil("codex")).toBeNull();
+    instance.stop();
   });
 });

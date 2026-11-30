@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { applyStartupPreferences, parseArgs, runAccess, runLogin, runOnboardingCommand, serverEntry, type CliOptions, verifyPhoneEndpoint } from "./cli.ts";
+import { serveReadyTimeoutMs } from "./headless/args.ts";
 import { browserSignInLines, formatSessions, pairingBlock, qrToString, untilText } from "./cli-pairing.ts";
 import { reachableAddresses } from "./lan-address.ts";
 import { readAdminActivityRange } from "./admin-activity.ts";
@@ -102,7 +103,7 @@ describe("openmausbot command line", () => {
       const out = pairingBlock(base);
       expect(out).toMatch(/^Pairing code {3}ABCD-EFGH-JKLM {3}works once, until .+ · everything$/m);
       expect(out).toContain(`Link           ${link}`);
-      expect(out).toContain("＋ → Connect to a server, paste the link");
+      expect(out).toContain("＋ → Connect to another computer, paste the link");
       expect(out).toContain(qrToString(link));
       expect(out).toContain("For a phone (chat and approvals only)   npx openmausbot pair --phone");
       expect(out).not.toMatch(/omb_pair_|phone app:|this computer:/);
@@ -126,6 +127,17 @@ describe("openmausbot command line", () => {
       expect(out).not.toContain(qrToString(link));
       expect(out).not.toContain(invite);
       expect(pairingBlock({ ...base, inviteUrl: invite, phone: "ios" })).toContain(qrToString(link));
+    });
+
+    it("still gives the camera a QR for an address the phone app refuses, and says what the app needs", () => {
+      const tailnetIp = "http://100.101.102.103:8799/pair#code=ABCD-EFGH-JKLM";
+      const out = pairingBlock({ ...base, link: tailnetIp });
+      expect(out).toContain(qrToString(tailnetIp));
+      expect(out).toContain("Phone         scan with your camera to open it in the browser");
+      expect(out).toContain("The MausBot app can't connect to 100.101.102.103:8799.");
+      expect(out).toContain("npx openmausbot serve --lan");
+      expect(pairingBlock(base)).not.toContain("can't connect");
+      expect(pairingBlock({ ...base, link: "http://192.168.1.20:8799/pair#code=ABCD-EFGH-JKLM" })).not.toContain("can't connect");
     });
 
     it("says until when as a clock time, and tomorrow when a code outlives today", () => {
@@ -695,4 +707,16 @@ describe.skipIf(process.platform === "win32")("serve --domain", () => {
       await removeTempDir(home);
     }
   }, 120_000);
+});
+
+describe("serve readiness wait", () => {
+  it("defaults to a minute, honors OMB_SERVE_READY_TIMEOUT_MS, and keeps the default on a bad value", () => {
+    expect(serveReadyTimeoutMs({})).toBe(60_000);
+    expect(serveReadyTimeoutMs({ OMB_SERVE_READY_TIMEOUT_MS: "10m" })).toBe(600_000);
+    expect(serveReadyTimeoutMs({ OMB_SERVE_READY_TIMEOUT_MS: "nonsense" })).toBe(60_000);
+    expect(serveReadyTimeoutMs({ OMB_SERVE_READY_TIMEOUT_MS: "1s" })).toBe(60_000);
+    expect(serveReadyTimeoutMs({ OMB_SERVE_READY_TIMEOUT_MS: "  5m " })).toBe(300_000);
+    expect(serveReadyTimeoutMs({ OMB_SERVE_READY_TIMEOUT_MS: "120000" })).toBe(120_000);
+    expect(serveReadyTimeoutMs({ OMB_SERVE_READY_TIMEOUT_MS: "90" })).toBe(60_000);
+  });
 });

@@ -34,6 +34,17 @@ the one requested, the turn stops before sending your message. Check the native
 Codex sandbox setup and selected access mode, then retry. MausBot does not
 silently replace that policy with broader access.
 
+## Old MausBot conversations in ChatGPT or Codex
+
+If your history contains entries titled “Context from OpenMausBot…”, they may be from an older MausBot setup. Codex session isolation applies to new sessions where MausBot can use a separate Codex home. It leaves existing history in place, and MausBot has no bulk cleanup tool for it.
+
+1. Open ChatGPT or Codex in the account and workspace where the entries appear. Use “Context from OpenMausBot” to find candidates.
+2. Open each candidate and check its date and messages against your MausBot activity. A matching title alone is insufficient. Leave any chat whose origin is unclear or that you still use.
+3. In the ChatGPT web sidebar, open that chat's **•••** menu and choose **Archive**. In the desktop app's Codex history sidebar, hover over the chat and choose **Archive chat**. If Codex says archiving will stop running work or remove a scheduled task, leave that chat in place.
+4. To restore an entry, open **Settings → Archived chats** in the app where you archived it and choose **Unarchive**.
+
+Archive entries one at a time so your personal chats stay in the sidebar. OpenAI documents both flows in [Archiving ChatGPT chats](https://help.openai.com/en/articles/8809935-deleting-and-archiving-chats-in-chatgpt) and [Archiving Codex chats](https://help.openai.com/en/articles/20001333-archiving-and-deleting-codex-chats-in-the-chatgpt-app).
+
 ## Windows notes
 
 Use a real `.exe`, `.cmd`, or resolvable command path in the engine override. If a CLI was installed in WSL, the Windows desktop app cannot treat that Linux binary as a native Windows executable without an explicit bridge or wrapper.

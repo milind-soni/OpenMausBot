@@ -44,6 +44,15 @@ describe("reading Composio's answers", () => {
     expect(event).toMatchObject({ id: "teams-1", joinUrl: teams });
   });
 
+  it("reads whether Gmail and Outlook mail is still unread, and says nothing when the answer did not", () => {
+    expect(messageFromData({ messageId: "m-1", threadId: "t-1", labelIds: ["INBOX"] }).unread).toBe(false);
+    expect(threadFromData({ messages: [{ messageId: "m-1", labelIds: ["UNREAD"] }, { messageId: "m-2", labelIds: [] }, { messageId: "m-3" }] }).map((message) => message.unread))
+      .toEqual([true, false, undefined]);
+    expect(outlookMessagesFromData({ value: [{ id: "o-1", isRead: false }, { id: "o-2", isRead: true }, { id: "o-3" }] }).map((message) => message.unread))
+      .toEqual([true, false, undefined]);
+    expect(outlookMessageFromData({ id: "o-1", isRead: true }).unread).toBe(false);
+  });
+
   it("reads mail headers, profiles, single messages, threads and the calendar list", () => {
     const emails = emailsFromData(fixture("composio-gmail-fetch"));
     expect(emails.map((email) => [email.id, email.threadId, email.from, email.subject])).toEqual([
@@ -51,6 +60,7 @@ describe("reading Composio's answers", () => {
       ["newsletter-1", "thread-news", "News <news@example.test>", "This week in tech"],
     ]);
     expect(emails[0]!.preview).toBe("Can you send the Q3 numbers by Friday? Thanks");
+    expect(emails.map((email) => email.unread)).toEqual([true, undefined]);
     expect(profileFromData(fixture("composio-gmail-profile"))).toBe("admin@example.test");
     expect(messageFromData(fixture("composio-gmail-message"))).toMatchObject({ id: "m-1", threadId: "t-1", subject: "Q3 numbers" });
     expect(threadFromData(fixture("composio-gmail-thread")).map((message) => message.from)).toEqual(["ada@pin.example", "omkar@example.test"]);
@@ -252,14 +262,15 @@ describe("a check's reads", () => {
 
   it("reads Outlook inbox messages and single messages with preview, conversation id, and shortened-page fallback", async () => {
     const messages = [
-      { id: "o1", conversationId: "conv-1", receivedDateTime: "2026-10-22T08:00:00Z", from: { emailAddress: { name: "Ada", address: "ada@x.test" } }, subject: "First", bodyPreview: "Can you review?" },
+      { id: "o1", conversationId: "conv-1", receivedDateTime: "2026-10-22T08:00:00Z", from: { emailAddress: { name: "Ada", address: "ada@x.test" } }, subject: "First", bodyPreview: "Can you review?", webLink: "https://outlook.office365.com/owa/?ItemID=o1" },
       { id: "o2", conversationId: "conv-2", receivedDateTime: "2026-10-22T09:00:00Z", from: { emailAddress: { address: "bob@x.test" } }, subject: "Second", bodyPreview: "Latest update" },
     ];
     expect(outlookMessagesFromData({ value: messages }).map((m) => [m.id, m.threadId, m.from, m.preview, m.app])).toEqual([
       ["o2", "conv-2", "bob@x.test", "Latest update", "outlook"],
       ["o1", "conv-1", "Ada <ada@x.test>", "Can you review?", "outlook"],
     ]);
-    expect(outlookMessageFromData(messages[0])).toMatchObject({ id: "o1", threadId: "conv-1", from: "Ada <ada@x.test>", preview: "Can you review?", app: "outlook" });
+    expect(outlookMessageFromData(messages[0])).toMatchObject({ id: "o1", threadId: "conv-1", from: "Ada <ada@x.test>", preview: "Can you review?", app: "outlook", link: "https://outlook.office365.com/owa/?ItemID=o1" });
+    expect(outlookMessageFromData(messages[1]).link).toBeUndefined();
 
     const { deps, frames } = relay({
       OUTLOOK_LIST_MESSAGES: (args) => {
@@ -276,5 +287,8 @@ describe("a check's reads", () => {
     expect(frames.filter((one) => one.slug === "OUTLOOK_LIST_MESSAGES").map((one) => Number(one.args!.top))).toEqual([20, 10]);
     expect(await session.outlookMessage("o1")).toMatchObject({ id: "o1", app: "outlook" });
     expect(await session.outlookMessage("gone")).toBeNull();
+    const outlookReads = frames.filter((one) => one.slug?.startsWith("OUTLOOK_"));
+    expect(outlookReads.length).toBeGreaterThan(0);
+    expect(outlookReads.every((one) => (one.args!.select as string[]).includes("webLink"))).toBe(true);
   });
 });

@@ -5,6 +5,7 @@ import type { spawnCli } from "../../procs.ts";
 import { noticeFailure } from "../../chat-notices.ts";
 import { errorReplyFailure, type ErrorReplyFailure } from "../engine-errors.ts";
 import type { AcpConfig } from "./core.ts";
+import type { AcpDriverHooks } from "./driver-hooks.ts";
 import type { AcpHost, AcpLink } from "./host.ts"; import type { AppliedConfig } from "./applied-config.ts";
 import type { AcpTurnSteering } from "./steer.ts";
 
@@ -29,6 +30,8 @@ export interface AcpTurn {
     usagePeak: number | null;
     usageLast: number | null;
     usageCompacted: boolean;
+    /** A chunk the driver read as a failed model call, kept out of `text` while it is the agent's last words. */
+    failedChunk: { chunk: string; failure: string } | null;
     /** Stop went unanswered: only the cancel timeout settles the turn, once its session is closed or its process gone. */
     cancelling: boolean;
   };
@@ -58,6 +61,8 @@ export interface AcpSession {
   sessionKey: string | null;
   sessionId: string | null;
   sessionConfigResult: any;
+  /** Monotonic counter incremented on live `current_mode_update` notifications so an in-flight `session/set_mode` response cannot overwrite a newer server update. */
+  modeVersion: number;
   initResult: any;
   authenticated: boolean;
   idleTimer: ReturnType<typeof setTimeout> | null;
@@ -85,6 +90,17 @@ export function trackRunningTool(current: AcpTurn, update: { toolCallId?: unknow
   const status = update.status ?? defaultStatus;
   if (status === "completed" || status === "failed") current.runningTools.delete(update.toolCallId);
   else if (status === "pending" || status === "in_progress") current.runningTools.add(update.toolCallId);
+}
+
+/** Adds a text chunk to the unsent reply and gives the text to stream. A chunk `read` names a failed model call is held
+ * back from both, so no flush sends it; later words return it ahead of themselves, as it was not the agent's last. */
+export function receiveText(state: AcpTurn["state"], delta: string, read: AcpDriverHooks["replyFailure"]): string {
+  const released = state.failedChunk?.chunk ?? "";
+  const failure = read?.(delta) ?? null;
+  state.failedChunk = failure === null ? null : { chunk: delta, failure };
+  const received = failure === null ? released + delta : released;
+  state.text += received;
+  return received;
 }
 
 /** Words the person can see: the turn has replied, and the wordless window after a tool is closed. */
@@ -120,6 +136,17 @@ export interface AcpTurnEnd {
   error?: Omit<ErrorReplyFailure, "stopReason">;
 }
 
+const TOOL_CALL_TAIL = ["</parameter>", "</invoke>", "<tool_call>"];
+
+/** A reply whose tail is tool-call markup no tool ran: the model wrote the call as text. A tag inside an unclosed ```
+ * example block is a cut-off sample, not a leak. The tags are matched as models write them (lower case), and an open
+ * `<parameter` only while it is still unclosed, so prose ending on a type such as `Promise<Parameter>` is a reply. */
+export function endsOnToolCallMarkup(text: string): boolean {
+  const trimmed = text.trimEnd();
+  if (!trimmed || (trimmed.match(/```/g)?.length ?? 0) % 2 === 1) return false;
+  return TOOL_CALL_TAIL.some((tag) => trimmed.endsWith(tag)) || /<parameter(?:\s+name=[^<>]*)?$/.test(trimmed);
+}
+
 /** How a settling turn ends, once its last text is out. A Stop the agent answers with end_turn (OpenCode does) is the
  * person's stop. A reply that is only a provider's error body fails the turn in plain words. Otherwise `end_turn` with
  * nothing to show is a lost turn: a provider may cut a reasoning-only stream and still answer end_turn, and a turn that
@@ -128,12 +155,15 @@ export interface AcpTurnEnd {
 export function endTurn(current: AcpTurn, ok: boolean, stopReason: string | null, ai: string): AcpTurnEnd {
   const ended = ok && stopReason === null;
   const errorReply = ended && !current.state.stopped && !current.state.repliedText ? errorReplyFailure(ai, current.state.text) : null;
+  const toolCallTail = ended && !current.state.stopped && !errorReply && current.runningTools.size === 0 && current.endedToolIds.size === 0
+    && endsOnToolCallMarkup(current.state.text);
   if (!errorReply) current.flushAssistantText();
   if (ended && current.state.stopped) return { ok, stopReason: "cancelled" };
   if (errorReply) {
     const { stopReason: failed, ...error } = errorReply;
     return { ok: false, stopReason: failed, error };
   }
+  if (toolCallTail) return { ok: false, stopReason: "tool_call_fragment", error: noticeFailure("chat.notice.acpToolCallFragment", { provider: ai }) };
   if (ended && !current.state.producedItem) return { ok: false, stopReason: "empty_turn", error: noticeFailure("chat.notice.acpEmpty", { provider: ai }) };
   if (ended && current.state.repliedText && current.state.thoughtSinceTool) return { ok: false, stopReason: "ended_after_tools", error: noticeFailure("chat.notice.acpEndedAfterTools", { provider: ai }) };
   return { ok, stopReason };
