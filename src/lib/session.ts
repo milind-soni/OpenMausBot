@@ -1,3 +1,4 @@
+import { productName } from "./brand";
 import { t } from "./i18n";
 import { serverErrorText } from "./server-error";
 import { forgetSharedSession } from "./session-reuse";
@@ -142,9 +143,10 @@ function deviceFromUserAgent(userAgent: string): { browser: DeviceBrowser; os?: 
   return os ? { browser, os } : { browser };
 }
 
-export function defaultDeviceLabel(userAgent: string = navigator.userAgent): string {
+/** The desktop app's window is Chromium too, so its user agent alone would name it Chrome. */
+export function defaultDeviceLabel(userAgent: string = navigator.userAgent, desktopApp = typeof window !== "undefined" && Boolean(window.ogb?.workspaces)): string {
   const { browser, os } = deviceFromUserAgent(userAgent);
-  const browserName = t(`pair.deviceBrowser.${browser}`);
+  const browserName = desktopApp ? productName() : t(`pair.deviceBrowser.${browser}`);
   if (!os) return browserName;
   return t("pair.deviceOnOs", { browser: browserName, os: t(`pair.deviceOs.${os}`) });
 }

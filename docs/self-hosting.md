@@ -1489,8 +1489,9 @@ chosen backup that can carry on, the bot waits for the reset and the
 notification says so ("…no backup you chose can take over"); no other AI is
 picked for it. Nobody is asked.
 
-- **Which AI.** For one model's own limit, the same AI's default model first;
-  then the backups chosen for the bot or in Automatic recovery, in that order.
+- **Which AI.** The backups chosen for the bot or in Automatic recovery, in
+  that order; for one model's own limit or its credits, the same AI's default
+  model after them.
   Only an AI that can run a turn now (installed, signed in,
   allowed by your organisation, not limited itself) with the tools and the
   working folder the current one has, and one the conversation's approval level

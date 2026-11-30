@@ -41,6 +41,11 @@ export function boxProxyEnvNames(boxed: boolean = botBox.enabled()): string[] {
   return boxed ? [...BOX_PROXY_ENV, ...BOX_NO_PROXY_ENV] : [];
 }
 
+/** Codex's own bubblewrap needs mount(), which the bot box's seccomp filter refuses: there the box is the sandbox. */
+export function codexInSeccompBox(): boolean {
+  return botBox.enabled() && botBox.seccomp() !== null;
+}
+
 /** A person's own stdio server mounted as configured gets its env only through Codex's own environment (env_vars),
  * which the bot box would otherwise cut down to its allow-list: the app-server spawn lets those names through. */
 export function customServerEnvBox(

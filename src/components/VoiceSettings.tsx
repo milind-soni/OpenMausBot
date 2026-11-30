@@ -1,6 +1,7 @@
 // Security: the harness holds the cloud provider keys; the renderer never talks to ElevenLabs or Fish Audio itself.
 import { DEFAULT_OPENAI_VOICE, OPENAI_VOICES } from "../../shared/openai-voice";
 import { DEFAULT_DEEPSEEK_VOICE, DEEPSEEK_VOICES } from "../../shared/deepseek-voice";
+import { FISH_TTS_MODELS, type FishTtsModel } from "../../shared/fish-voice";
 import { useEffect, useRef, useState } from "react";
 import { Check, Loader2, Volume2 } from "lucide-react";
 
@@ -18,18 +19,14 @@ import {
   type RemoteVoiceProvider,
 } from "@/lib/local-voice";
 import { t } from "@/lib/i18n";
+import { useAdvancedMode } from "@/lib/interface-mode";
 import { cn } from "@/lib/cn";
 import { voiceKeyDraftValue, type VoiceKeyDraft } from "@/lib/voice-key-draft";
 import { VoicePicker, type PickerVoice } from "./VoicePicker";
 import { Select } from "./Select";
 import { Switch } from "./SettingsPrimitives";
 import { KeysLink } from "./keys/KeysLink";
-
-const FISH_MODELS = [
-  { value: "s2.1-pro", label: "voice.fish.modelPro" },
-  { value: "s2.1-pro-free", label: "voice.fish.modelFree" },
-] as const;
-type FishModel = (typeof FISH_MODELS)[number]["value"];
+import { VOICE_PLAYBACK_RATES } from "../../shared/voice-playback";
 
 export function VoiceSettings({
   bot,
@@ -37,11 +34,12 @@ export function VoiceSettings({
   workspaceConfigurationLocked = false,
 }: {
   bot: Bot;
-  onPatch: (patch: Partial<Pick<Bot, "voice" | "speakReplies" | "voiceNotes" | "voiceNoteEveryReply">>) => void;
+  onPatch: (patch: Partial<Pick<Bot, "voice" | "speakReplies" | "voiceNotes" | "voiceNoteEveryReply">> & { voicePlaybackRate?: number | null }) => void;
   workspaceConfigurationLocked?: boolean;
 }) {
   const { state, dispatch } = useStore();
   const tts = state.config?.tts;
+  const advanced = useAdvancedMode();
 
   const [keyDraft, setKeyDraft] = useState<VoiceKeyDraft>({ provider: null, value: "" });
   const [serverUrl, setServerUrl] = useState("");
@@ -266,11 +264,11 @@ export function VoiceSettings({
       .finally(() => setSavingServer(false));
   };
 
-  const saveFishModel = (next: FishModel) => {
-    if (next === tts?.fishModel || savingFishModel) return;
+  const saveFishModel = (fishModel: FishTtsModel) => {
+    if (fishModel === tts?.fishModel || savingFishModel) return;
     setSavingFishModel(true);
     setError(null);
-    api("/api/config", { method: "PUT", body: JSON.stringify({ tts: { fishModel: next } }) })
+    api("/api/config", { method: "PUT", body: JSON.stringify({ tts: { fishModel } }) })
       .then((status: ConfigStatus) => dispatch({ type: "configStatus", config: status }))
       .catch((e: Error) => setError(e.message))
       .finally(() => setSavingFishModel(false));
@@ -414,14 +412,14 @@ export function VoiceSettings({
           <div className="mb-1.5 text-[13px] text-ink-secondary">{t("voice.fish.model")}</div>
           <Select
             value={tts.fishModel ?? "s2.1-pro"}
-            onChange={(e) => saveFishModel(e.target.value as FishModel)}
+            onChange={(e) => saveFishModel(e.target.value as FishTtsModel)}
             disabled={savingFishModel}
             aria-label={t("voice.fish.model")}
             className="w-full"
           >
-            {FISH_MODELS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {t(option.label)}
+            {FISH_TTS_MODELS.map((model) => (
+              <option key={model} value={model}>
+                {model === "s2.1-pro" ? t("voice.fish.modelPro") : model === "s2.1-pro-free" ? t("voice.fish.modelFree") : t("voice.fish.modelDrama")}
               </option>
             ))}
           </Select>
@@ -560,7 +558,7 @@ export function VoiceSettings({
               </Select>
             )}
             <button
-              onClick={() => void speaker.speak(t("voice.sample"), { voiceId: bot.voice, botId: bot.id })}
+              onClick={() => void speaker.speak(t("voice.sample"), { voiceId: bot.voice, botId: bot.id, playbackRate: bot.voicePlaybackRate ?? tts?.playbackRate ?? 1 })}
               disabled={!ready || preparingSample}
               aria-busy={preparingSample}
               title={ready ? t("voice.hear") : t("voice.pickFirst")}
@@ -609,6 +607,18 @@ export function VoiceSettings({
           onClick={() => onPatch({ voiceNotes: bot.voiceNotes === false })}
         />
       </div>
+
+      {(advanced || bot.voicePlaybackRate !== undefined) && <div data-bot-voice-playback-rate className="mt-4 flex items-center justify-between gap-4">
+        <div className="min-w-0">
+          <div className="text-[13px] font-medium text-ink">{t("voice.playbackRate")}</div>
+          <div className="mt-0.5 text-[12px] leading-relaxed text-ink-secondary">{t("voice.playbackRate.botHelp")}</div>
+        </div>
+        <Select size="sm" aria-label={t("voice.playbackRate")} value={String(bot.voicePlaybackRate ?? "")}
+          onChange={(event) => onPatch({ voicePlaybackRate: event.target.value ? Number(event.target.value) : null })}>
+          <option value="">{t("voice.playbackRate.default")}</option>
+          {VOICE_PLAYBACK_RATES.map((rate) => <option key={rate} value={rate}>{rate}×</option>)}
+        </Select>
+      </div>}
 
       <div data-voice-every-reply className="mt-4 flex items-center justify-between gap-4">
         <div>

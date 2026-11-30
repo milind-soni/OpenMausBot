@@ -4,6 +4,7 @@ import { api, MESSAGE_PAGE_SIZE, type Action, type AppState, type Message } from
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import type { SearchHit } from "@/lib/search-hit";
 import { t } from "@/lib/i18n";
+import { scrollToCenter } from "@/lib/scroll-within";
 
 const FLASH_CLASSES = ["ring-2", "ring-accent/70", "rounded-2xl", "transition-shadow"];
 
@@ -126,7 +127,7 @@ export function useFocusMessage(threadId: string, ready: boolean, rootRef?: RefO
         return;
       }
       const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-      target.scrollIntoView({ block: "center", behavior: reducedMotion ? "auto" : "smooth" });
+      scrollToCenter(target, reducedMotion ? "auto" : "smooth");
       target.classList.add(...FLASH_CLASSES);
       // A reply split into bubbles and table cards has several text roots; a quoted reply's text is not the message's.
       const found = target.querySelectorAll<HTMLElement>(".chat-md, .chat-text");
