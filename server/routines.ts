@@ -40,7 +40,7 @@ import { cancelUnfinishedRuns, interruptRunTurns } from "./routine-stops.ts";
 import { sanitizeInput } from "./routine-input.ts";
 import { applyCheckResult, codedLine, keptRunOutput, routineLine, runLineFields, type RoutineLine, type RoutineLineCodes, type RoutineTroubleCode } from "./routine-lines.ts";
 import { checkHold, CHECK_BOOT_HOLD_MS, type CheckHold } from "./routine-check-pacing.ts";
-import { clearQueuedLent, resolveRoutineResultsThread, routineRunDefinition, runLent, type ResultsThreadAllocation } from "./routine-run-definition.ts";
+import { clearQueuedLent, resolveRoutineResultsThread, routineRunDefinition, type ResultsThreadAllocation } from "./routine-run-definition.ts";
 
 export type { RoutineContextAttachment, RoutineIntervalWindow, RoutineRunStatus, RoutineRunTrigger };
 export { intervalHasRestrictions } from "./routine-intervals.ts";
@@ -641,7 +641,7 @@ export class RoutineManager {
     const destination = { ...routine, ...clean };
     if (destination.botId !== routine.botId) delete destination.resultsThreadId;
     const discardResults = this.applyResultsInput(destination, patch.resultsThreadId);
-    let stopped: ReturnType<typeof cancelUnfinishedRuns> | undefined;
+    let stopped: ReturnType<typeof cancelUnfinishedRuns> | undefined, clearedLent: RoutineRun[] = [];
     this.commitMutation(() => {
       Object.assign(routine, clean, {
         resultsThreadId: destination.resultsThreadId,
@@ -650,7 +650,7 @@ export class RoutineManager {
         updatedAt: Math.max(now, routine.updatedAt + 1),
       });
       if (patch.enabled !== undefined) delete routine.heldFor;
-      for (const key of ["continuity", "sameConversation", "modelSelection", "overlap", "runOnStartup", "access", "deliver", "useLentComputer"] as const) if (!clean[key]) delete routine[key]; const noLent = routine.sourceThreadId !== undefined || routine.installedPackage !== undefined; if (noLent) delete routine.useLentComputer; if (clean.useLentComputer !== true || !clean.enabled || noLent) clearQueuedLent(this.runs, routine.id);
+      for (const key of ["continuity", "sameConversation", "modelSelection", "overlap", "runOnStartup", "access", "deliver", "useLentComputer"] as const) if (!clean[key]) delete routine[key]; const noLent = routine.sourceThreadId !== undefined || routine.installedPackage !== undefined; if (noLent) delete routine.useLentComputer; if (clean.useLentComputer !== true || !clean.enabled || noLent) clearedLent = clearQueuedLent(this.runs, routine.id);
       if (!clean.checks) for (const key of ["checks", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt"] as const) delete routine[key];
       if (Object.hasOwn(patch, "timeoutMinutes") && patch.timeoutMinutes == null) {
         delete routine.timeoutMinutes;
@@ -658,7 +658,7 @@ export class RoutineManager {
       if (patch.enabled === false) stopped = cancelUnfinishedRuns(this.runs, routine.id, this.now(), "paused");
       if (request) this.rememberRoutineRequest(request, routine.id, now);
     }, discardResults);
-    for (const run of stopped?.cancelled ?? []) this.emitRun(run);
+    for (const run of stopped?.cancelled ?? []) this.emitRun(run); for (const run of clearedLent) if (run.status === "queued") this.emitRun(run);
     interruptRunTurns(stopped?.waited ?? [], this.options);
     this.emitRoutine(routine);
     return this.routineWithHealth(routine);
@@ -1159,7 +1159,7 @@ export class RoutineManager {
             : "Could not create a task for this run");
           continue;
         }
-        Object.assign(run, { threadId: task.threadId, startedAt, status: "running", ...runLent(this.routines.find((candidate) => candidate.id === run.routineId)) } satisfies Partial<RoutineRun>); this.clock.from(run, "workedMs", startedAt); delete run.workedMs; this.clock.stop(run, "busyMs", true);
+        Object.assign(run, { threadId: task.threadId, startedAt, status: "running" } satisfies Partial<RoutineRun>); this.clock.from(run, "workedMs", startedAt); delete run.workedMs; this.clock.stop(run, "busyMs", true);
         try { this.save(); } catch (error) { Object.assign(run, { status: "queued", startedAt: undefined } satisfies Partial<RoutineRun>); throw error; }
         this.emitRun(run); closeSaves(); // the handoff yields: the start's write carried the pass's waiting marks, and later ones land at the pass's end
         try {

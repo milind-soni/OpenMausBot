@@ -136,7 +136,7 @@ export function AutomationPanel({ automation, sentence, onClose, onEdit, onDelet
                   <button type="button" disabled={!run.threadId} onClick={() => actions.openRun(automation, run)} title={run.threadId ? t("automations.panel.open") : undefined}
                     className="flex w-full items-baseline gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-raised disabled:hover:bg-transparent">
                     <span className="shrink-0 text-ink-secondary">{line.when}</span>
-                    <span className={cn("shrink-0 font-semibold", line.mark === "✓" ? "text-success" : line.mark === "✗" ? "text-danger" : "text-warning")}>{line.mark}</span>{run.useLentComputer && <Laptop size={12} className="shrink-0 text-ink-secondary" aria-label={t("routines.lentComputer.run")} />}
+                    <span className={cn("shrink-0 font-semibold", line.mark === "✓" ? "text-success" : line.mark === "✗" ? "text-danger" : "text-warning")}>{line.mark}</span>{run.useLentComputer && <span role="img" aria-label={t("routines.lentComputer.run")} title={t("routines.lentComputer.run")} className="flex shrink-0"><Laptop size={12} className="text-ink-secondary" aria-hidden="true" /></span>}
                     <span className="min-w-0 truncate text-ink">{line.text}</span>
                   </button>
                 </li>

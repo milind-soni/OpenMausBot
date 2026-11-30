@@ -14,7 +14,7 @@ const routine = (patch: Partial<Routine> = {}): Routine => ({
 });
 
 const run = (patch: Partial<RoutineRun> = {}): RoutineRun => ({
-  id: "run-1", routineId: "routine-1", routineName: "Nightly check", target: "bot", botId: "bot-1",
+  id: "run-1", routineId: "routine-1", routineName: "Nightly check", prompt: "Open Notepad.", target: "bot", botId: "bot-1",
   runOn: "maus", scheduledFor: 1, status: "running", manual: false, threadId: "thread-1",
   useLentComputer: true, createdAt: 1, ...patch,
 });
@@ -66,6 +66,11 @@ describe("routine lending proof", () => {
     expect(routineLentPerson(facts({ packaged: () => true }))).toBeNull();
     // An edit by something else since the person's record was written no longer matches it.
     expect(routineLentPerson(facts({ routines: [routine({ prompt: "Changed by a bot." })] , authored: (candidate) => candidate.prompt === "Open Notepad." }))).toBeNull();
+  });
+
+  it("lends nothing when the queued run no longer matches the routine the person saved", () => {
+    expect(routineLentPerson(facts({ runs: [run({ prompt: "Changed by a bot." })] }))).toBeNull();
+    expect(routineLentPerson(facts({ runs: [run({ botId: "bot-2" })] }))).toBeNull();
   });
 
   it("lends nothing when the opt-in was revoked before the run started", () => {

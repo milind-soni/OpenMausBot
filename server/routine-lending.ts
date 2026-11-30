@@ -1,5 +1,5 @@
 // A routine may use the computer the one person lends their own server. The routine that person saved, with the opt-in
-// they checked, is the proof in place of a message they typed. A run carries that opt-in as it stood when the run started,
+// they checked, is the proof in place of a message they typed. A run carries that opt-in as it stood when it was queued,
 // so unchecking the box or turning the routine off stops the runs after it, and every condition here fails closed.
 import { OWN_SERVER_LENDER, type OwnServer } from "./person-key.ts";
 import type { Routine, RoutineRun } from "./routines.ts";
@@ -40,6 +40,9 @@ export function routineLentPerson(facts: RoutineLendFacts): string | null {
   const routine = facts.routines.find((candidate) => candidate.id === run.routineId);
   // Security: a routine a chat card proposed keeps its source thread, and one nobody recorded as theirs is not proof.
   if (!routine || routine.target !== "bot" || routine.sourceThreadId !== undefined) return null;
+  // Security: the run must execute the text and bot the person's record covers; an edit after it was queued leaves the
+  // copy stale, and the ownership record only speaks for the routine as it stands now.
+  if (run.prompt !== routine.prompt || run.botId !== routine.botId) return null;
   if (facts.packaged(run.routineId) || !facts.authored(routine)) return null;
   return OWN_SERVER_LENDER;
 }

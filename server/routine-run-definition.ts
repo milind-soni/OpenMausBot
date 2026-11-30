@@ -41,13 +41,15 @@ export function routineRunDefinition(routine: Routine): Pick<RoutineRun,
   };
 }
 
-/** The opt-in a run carries, read from its routine when the run starts: a queued run the person unchecked, or one whose
- * routine they turned off, starts without it. */
+/** The opt-in a run carries, read when it is queued while the routine is on: unchecking it clears queued runs, and
+ * turning the routine off cancels them, so the occurrence that uses up a schedule keeps the opt-in it was queued with. */
 export function runLent(routine: Pick<Routine, "target" | "enabled" | "useLentComputer"> | undefined): Pick<RoutineRun, "useLentComputer"> {
   return { useLentComputer: routine?.target === "bot" && routine.enabled && routine.useLentComputer === true ? true : undefined };
 }
 
-/** The runs of a routine that have not started lose the opt-in the moment it is unchecked or the routine is turned off. */
-export function clearQueuedLent(runs: RoutineRun[], routineId: string): void {
-  for (const run of runs) if (run.routineId === routineId && run.status === "queued") delete run.useLentComputer;
+/** The runs of a routine that have not started lose the opt-in the moment it is unchecked; the caller tells their cards. */
+export function clearQueuedLent(runs: RoutineRun[], routineId: string): RoutineRun[] {
+  const cleared = runs.filter((run) => run.routineId === routineId && run.status === "queued" && run.useLentComputer === true);
+  for (const run of cleared) delete run.useLentComputer;
+  return cleared;
 }

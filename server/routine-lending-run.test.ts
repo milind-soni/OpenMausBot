@@ -67,6 +67,23 @@ describe("a routine's lent-computer opt-in on its runs", () => {
     expect(again.listRuns()[0]!.useLentComputer).toBe(true);
   });
 
+  it("keeps the opt-in for the occurrence that uses up a once schedule", async () => {
+    const h = harness();
+    const routine = h.manager.create(input({ schedule: { type: "once", at: h.now } }));
+    expect(routine.enabled).toBe(true);
+    await h.manager.tick();
+    expect(h.started).toHaveLength(1);
+    expect(h.manager.listRuns()[0]).toMatchObject({ status: "running", useLentComputer: true });
+    expect(h.manager.listRoutines()[0]!.enabled).toBe(false);
+  });
+
+  it("does not lend a manual run of a routine that is off", () => {
+    const h = harness();
+    const routine = h.manager.create(input());
+    h.manager.update(routine.id, { enabled: false });
+    expect(h.manager.runNow(routine.id)?.useLentComputer).toBeUndefined();
+  });
+
   it("drops it from a queued run the moment it is unchecked, so that run starts without it", async () => {
     const h = harness();
     const routine = h.manager.create(input());
