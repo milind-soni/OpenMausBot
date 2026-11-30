@@ -2456,6 +2456,11 @@
   "chat.page.freeLimit": "Vous avez utilisé vos {limit} pages gratuites. MausBot Cloud vous en donne plus, et des pages sans le badge.",
   "chat.page.planLimit": "Vous avez utilisé les {limit} pages de votre forfait {plan}. Retirez une page pour faire de la place.",
   "chat.page.morePages": "Obtenir plus de pages",
+  "chat.page.ownerOnly": "Vous seul",
+  "chat.page.anyoneLink": "Toute personne disposant du lien",
+  "chat.page.ownerPublished": "Publiée pour vous",
+  "chat.page.makeOwnerHint": "Vous seul pouvez l’ouvrir",
+  "chat.page.makePublicHint": "Toute personne disposant du lien peut l’ouvrir",
   "chat.preview.older": "Version précédente",
   "chat.preview.newer": "Version suivante",
   "chat.preview.version": "v{n}",
@@ -4167,5 +4172,6 @@
   "server.github.card.description": "Connectez GitHub pour que {bot} puisse pousser son travail vers vos dépôts.",
   "server.github.card.connectInApps": "Connectez GitHub depuis cette carte dans l'app de votre ordinateur, ou dans Apps.",
   "githubSignIn.title": "Connexion à GitHub",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "publishedApps.access.owner": "Vous seul"
 }

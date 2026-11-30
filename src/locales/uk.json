@@ -2920,6 +2920,11 @@
   "chat.page.freeLimit": "Ви використали свої {limit} безкоштовних сторінок. MausBot Cloud дає більше, і сторінки без значка.",
   "chat.page.planLimit": "Ви використали всі {limit} сторінок плану {plan}. Зніміть одну сторінку з публікації, щоб звільнити місце.",
   "chat.page.morePages": "Отримати більше сторінок",
+  "chat.page.ownerOnly": "Лише ви",
+  "chat.page.anyoneLink": "Усі, хто має посилання",
+  "chat.page.ownerPublished": "Опубліковано для вас",
+  "chat.page.makeOwnerHint": "Відкрити можете лише ви",
+  "chat.page.makePublicHint": "Відкрити може будь-хто з посиланням",
   "chat.preview.older": "Попередня версія",
   "chat.preview.newer": "Наступна версія",
   "chat.preview.version": "v{n}",
@@ -4436,5 +4441,6 @@
   "server.github.card.description": "Підключіть GitHub, щоб {bot} міг надсилати роботу у ваші репозиторії.",
   "server.github.card.connectInApps": "Підключіть GitHub через цю картку в застосунку на комп'ютері або в розділі «Застосунки».",
   "githubSignIn.title": "Вхід у GitHub",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "publishedApps.access.owner": "Лише ви"
 }

@@ -16,7 +16,7 @@ import type { AppDocument, AppPayload } from "../../../shared/app";
 import { marksMessage, pointMessage, readPointEvent } from "../../../shared/app-frame/point";
 import type { PublishedPageCard, PublishedPageVisibility } from "../../../shared/published-page";
 import { canonicalDownloadFilename } from "../AttachmentPreview";
-import { appDownloadPath, publishAppPage, unpublishPage } from "./app-api";
+import { appDownloadPath, openOwnerPage, publishAppPage, unpublishPage } from "./app-api";
 import { AppFrame, type AppFrameHandle } from "./AppFrame";
 import type { AppSelection } from "./app-frame-host";
 import { ASK_CHIP, ASK_CHIP_IDLE, ASK_CHIP_PICKED, ASK_PRIMARY_BUTTON } from "../AskCard";
@@ -87,7 +87,7 @@ export function usePageShare(threadId: string, messageId: string, published: Pub
     setAgain(false);
   };
   const toggleVisibility = () => setVisibility((current) => (current === "owner" ? "public" : "owner"));
-  return { share, url: live?.url, visibility, again, unpublished: published?.state === "unpublished", run, unpublish, toggleVisibility };
+  return { share, url: live?.url, pageId: live?.pageId, visibility, again, unpublished: published?.state === "unpublished", run, unpublish, toggleVisibility };
 }
 
 /** On a phone the OS share sheet (Save to Files, Share); elsewhere a download, which Electron turns into its save dialog. */
@@ -264,7 +264,7 @@ export function PageToolbar({ version, point, share, save, ready, fullScreen, ro
           aria-label={t("chat.preview.save")} title={t("chat.preview.save")}>
           {save.busy ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
         </button>
-        <button type="button" className={TOOL} disabled={!share.url} onClick={() => share.url && void openExternalLink(share.url)}
+        <button type="button" className={TOOL} disabled={!share.url} onClick={() => share.url && void (owner && share.pageId ? openOwnerPage(share.pageId, share.url) : openExternalLink(share.url))}
           aria-label={t("chat.preview.openTab")} title={share.url ? t("chat.preview.openTab") : t("chat.preview.openTabNeedsLink")}>
           <ArrowUpRight size={15} />
         </button>
@@ -291,7 +291,7 @@ export function PageNotes({ version, point, share, save, room, className }: Pick
       <div key="link" data-page-link className="flex min-w-0 flex-wrap items-center gap-2 rounded-2xl bg-inset px-3 py-2 text-[13px]">
         {owner ? <Lock size={14} className="shrink-0 text-ink-tertiary" aria-hidden="true" /> : <Globe size={14} className="shrink-0 text-ink-tertiary" aria-hidden="true" />}
         <span className="shrink-0 font-medium text-ink">{share.again ? t("chat.preview.updatedLink") : t(owner ? "chat.page.ownerPublished" : "chat.preview.published")}</span>
-        <a href={share.url} dir="ltr" onClick={(event) => { event.preventDefault(); void openExternalLink(share.url!); }}
+        <a href={share.url} dir="ltr" onClick={(event) => { event.preventDefault(); void (owner && share.pageId ? openOwnerPage(share.pageId, share.url!) : openExternalLink(share.url!)); }}
           className="min-w-0 flex-1 truncate text-accent-text hover:underline">{share.url}</a>
         <button type="button" onClick={copy} className={cn(ASK_CHIP, ASK_CHIP_IDLE)}>
           {copied === "copied" ? <Check size={14} /> : <Copy size={14} />}{t(copied === "copied" ? "chat.page.copied" : "chat.page.copyLink")}

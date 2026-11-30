@@ -7009,6 +7009,11 @@
   "chat.page.freeLimit": "無料の{limit}ページを使い切りました。MausBot Cloudならもっと作れて、バッジも付きません。",
   "chat.page.planLimit": "{plan}プランの{limit}ページをすべて使いました。空きを作るには、どれかのページの公開を停止してください。",
   "chat.page.morePages": "ページを増やす",
+  "chat.page.ownerOnly": "自分のみ",
+  "chat.page.anyoneLink": "リンクを知っている全員",
+  "chat.page.ownerPublished": "あなた専用に公開しました",
+  "chat.page.makeOwnerHint": "自分だけが開けます",
+  "chat.page.makePublicHint": "リンクを知っている全員が開けます",
   "chat.preview.older": "前のバージョン",
   "chat.preview.newer": "次のバージョン",
   "chat.preview.version": "v{n}",
@@ -8291,5 +8296,6 @@
   "server.github.card.description": "GitHub に接続すると、{bot} が作業をあなたのリポジトリにプッシュできます。",
   "server.github.card.connectInApps": "コンピューターのアプリのこのカード、またはアプリ画面から GitHub に接続してください。",
   "githubSignIn.title": "GitHub サインイン",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "publishedApps.access.owner": "自分のみ"
 }

@@ -6751,6 +6751,11 @@
   "chat.page.freeLimit": "무료 페이지 {limit}개를 모두 썼어요. MausBot Cloud에서는 더 많은 페이지를, 배지 없이 쓸 수 있어요.",
   "chat.page.planLimit": "{plan} 요금제의 페이지 {limit}개를 모두 썼어요. 자리를 만들려면 페이지 하나의 게시를 취소하세요.",
   "chat.page.morePages": "페이지 더 받기",
+  "chat.page.ownerOnly": "나만",
+  "chat.page.anyoneLink": "링크가 있는 모든 사용자",
+  "chat.page.ownerPublished": "나에게만 게시됨",
+  "chat.page.makeOwnerHint": "나만 열 수 있어요",
+  "chat.page.makePublicHint": "링크가 있는 누구나 열 수 있어요",
   "chat.preview.older": "이전 버전",
   "chat.preview.newer": "이후 버전",
   "chat.preview.version": "v{n}",
@@ -7983,5 +7988,6 @@
   "server.github.card.description": "GitHub를 연결하면 {bot}이(가) 작업을 내 저장소로 푸시할 수 있습니다.",
   "server.github.card.connectInApps": "컴퓨터의 앱에서 이 카드로, 또는 앱 화면에서 GitHub를 연결하세요.",
   "githubSignIn.title": "GitHub 로그인",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "publishedApps.access.owner": "나만"
 }

@@ -4809,6 +4809,11 @@
   "chat.page.freeLimit": "Bạn đã dùng hết {limit} trang miễn phí. MausBot Cloud cho bạn thêm trang, và trang không có huy hiệu.",
   "chat.page.planLimit": "Bạn đã dùng hết {limit} trang của gói {plan}. Gỡ một trang xuống để có chỗ.",
   "chat.page.morePages": "Thêm trang",
+  "chat.page.ownerOnly": "Chỉ bạn",
+  "chat.page.anyoneLink": "Bất kỳ ai có liên kết",
+  "chat.page.ownerPublished": "Đã xuất bản cho bạn",
+  "chat.page.makeOwnerHint": "Chỉ bạn mở được",
+  "chat.page.makePublicHint": "Bất kỳ ai có liên kết đều mở được",
   "chat.preview.older": "Phiên bản trước",
   "chat.preview.newer": "Phiên bản sau",
   "chat.preview.version": "v{n}",
@@ -6432,5 +6437,6 @@
   "server.github.card.connectInApps": "Kết nối GitHub từ thẻ này trong ứng dụng trên máy tính, hoặc trong Ứng dụng.",
   "githubSignIn.title": "Đăng nhập GitHub",
   "githubSignIn.tokenPlaceholder": "github_pat_…",
-  "shortcuts.start-fresh": "Bắt đầu lại cuộc trò chuyện này (giữ nguyên tin nhắn)"
+  "shortcuts.start-fresh": "Bắt đầu lại cuộc trò chuyện này (giữ nguyên tin nhắn)",
+  "publishedApps.access.owner": "Chỉ bạn"
 }

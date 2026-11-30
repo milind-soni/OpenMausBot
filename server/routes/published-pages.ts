@@ -3,7 +3,7 @@
 //
 // The internal handler runs inside index.ts's /api/internal/ block, after the capability bearer is checked: the bot and
 // its conversation come from the capability, never the body, and only the bot's own folders are read.
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import type { PublishedPageCard } from "../../shared/published-page.ts";
 import type { PublishablePage } from "../chat-apps.ts";
@@ -90,18 +90,20 @@ export interface AppPages {
 export const appPageSource = (threadId: string, messageId: string) => `app:${threadId}/${messageId}`;
 
 export interface OwnerPages {
-  /** The token folder the page loads from for this viewer (pages/owner-links.ts). */
-  folder(pageId: string, viewer: OwnerPageViewer): string;
+  /** Answers one file of the page at its stable link for this viewer (pages/owner-links.ts). */
+  servePage(req: IncomingMessage, res: ServerResponse, method: string, pageId: string, rest: string | undefined, search: string, viewer: OwnerPageViewer): void;
+  /** The stable link with a one-time code that opens it once in a browser (pages/owner-links.ts). */
+  openUrl(pageId: string, viewer: OwnerPageViewer): string;
   /** True for a page this server keeps for the owner alone (`owner-pages.json`); never for a public page. */
   ownerOnly(pageId: string): boolean;
   /** True while the session that opened the page is still signed in; absent trusts the token's own lifetime. */
   sessionLive?(sessionId: string): boolean;
 }
 
-/** GET /api/published-pages/<pageId>/: an owner-only page's stable link, which moves a viewer the owner's own sign-in
- * vouches for to the token folder the sandboxed page loads from. Anonymous requests never reach it: the sign-in gate
- * answers first. POST /api/published-pages/<pageId>/unpublish: the card's Unpublish. POST .../messages/<id>/app/publish: a
- * page card's Share. All admin-scope routes, so only the owner's own app. */
+/** GET /api/published-pages/<pageId>/: an owner-only page's stable link, for a viewer the owner's own sign-in vouches for
+ * (a browser holding the page's cookie is answered ahead of the gate). POST /api/published-pages/<pageId>/open: a one-time
+ * link that opens it in a browser. POST /api/published-pages/<pageId>/unpublish: the card's Unpublish. POST
+ * .../messages/<id>/app/publish: a page card's Share. All admin-scope routes, so only the owner's own app. */
 export function createPublishedPageRoutes(publisher: PagePublisher, apps?: AppPages, ownerPages?: OwnerPages): RouteHandler {
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
     const match = UNPUBLISH_ROUTE.exec(path);
@@ -109,27 +111,20 @@ export function createPublishedPageRoutes(publisher: PagePublisher, apps?: AppPa
       const outcome = await publisher.unpublish({ pageId: match[1] });
       return void json(res, outcome.status, outcome.status === 200 ? { ok: true, card: outcome.card } : { error: outcome.text });
     }
-    if ((method === "GET" || method === "HEAD") && ownerPages) {
-      const page = OWNER_PAGE_ROUTE.exec(path);
-      if (page && ownerPages.ownerOnly(page[1]!)) {
-        // Security: a member, a guest and a service-trust bot shell read this as a page that does not exist.
-        if (!ownerOrAdmin(auth)) return void json(res, 404, { error: "Not found." });
-        if (page[2] === undefined) {
-          res.writeHead(308, { location: `${path}/${url.search}`, "cache-control": "private, no-store" });
-          res.end();
-          return;
-        }
-        // Its sandbox sends no cookie with the page's own files, so it loads from a token folder minted for this viewer.
-        const viewer: OwnerPageViewer = { key: auth.kind === "session" ? `session:${auth.session.id}` : auth.kind,
-          allowed: () => auth.kind !== "session" || (ownerPages.sessionLive?.(auth.session.id) ?? true) };
-        res.writeHead(303, { location: `${ownerPages.folder(page[1]!, viewer)}${page[2].slice(1)}${url.search}`, "cache-control": "private, no-store" });
-        res.end();
-        return;
-      }
+    const page = ownerPages ? OWNER_PAGE_ROUTE.exec(path) : null;
+    const open = page && method === "POST" && page[2] === "/open";
+    if (ownerPages && page && (open || method === "GET" || method === "HEAD") && ownerPages.ownerOnly(page[1]!)) {
+      // Security: a member, a guest and a service-trust bot shell read this as a page that does not exist.
+      if (!ownerOrAdmin(auth)) return void json(res, 404, { error: "Not found." });
+      // A grant lasts only while the session that asked for it is signed in; this computer's own app has none to end.
+      const viewer: OwnerPageViewer = { key: auth.kind === "session" ? `session:${auth.session.id}` : auth.kind,
+        allowed: () => auth.kind !== "session" || (ownerPages.sessionLive?.(auth.session.id) ?? true) };
+      if (open) return void json(res, 200, { url: ownerPages.openUrl(page[1]!, viewer) });
+      return ownerPages.servePage(req, res, method, page[1]!, page[2], url.search, viewer);
     }
-    const page = apps ? APP_PUBLISH_ROUTE.exec(path) : null;
-    if (!apps || !page || method !== "POST") return PASS;
-    const [, threadId, messageId] = page as unknown as [string, string, string];
+    const appPage = apps ? APP_PUBLISH_ROUTE.exec(path) : null;
+    if (!apps || !appPage || method !== "POST") return PASS;
+    const [, threadId, messageId] = appPage as unknown as [string, string, string];
     const bot = apps.botOf(threadId);
     if (!bot) return void json(res, 404, userError("serverError.page.roomOrClosed"));
     const body = appPublishBody.safeParse(await readBody(req, 4_096) ?? {});
