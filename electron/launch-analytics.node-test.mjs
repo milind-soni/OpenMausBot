@@ -1,20 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createLaunchAnalytics, launchAnalyticsAllowed } from "./launch-analytics.mjs";
+import { analyticsSilenced, createLaunchAnalytics, launchAnalyticsAllowed } from "./launch-analytics.mjs";
 
 const ON = { packaged: true, env: {} };
 
-function launch({ choice = null, lastVersion = null, version = "0.1.170", packaged = true, env = {}, platform = "darwin" } = {}) {
+function launch({ choice = null, lastVersion = null, version = "0.1.170", packaged = true, env = {}, platform = "darwin", install = () => "install-id" } = {}) {
   const sent = [];
   let clock = 1_000;
   const analytics = createLaunchAnalytics({
     fetch: async (url, init) => { sent.push({ url, init, body: JSON.parse(init.body) }); return { ok: true }; },
-    choice: () => choice, lastVersion, version, platform, packaged, env, now: () => clock, id: "launch-id",
+    choice: () => choice, installId: install, lastVersion, version, platform, packaged, env, now: () => clock, id: "launch-id",
   });
   return { analytics, sent, tick: (ms) => { clock += ms; } };
 }
 
-test("each stage of one launch is sent once, under that launch's own id, with no person profile", () => {
+test("each stage of one launch is sent once, under the install's id, marked as launch telemetry, with no person profile", () => {
   const { analytics, sent, tick } = launch();
   analytics.stage("started", { hidden: false });
   tick(1_500);
@@ -27,10 +27,10 @@ test("each stage of one launch is sent once, under that launch's own id, with no
   assert.equal(sent[0].url, "https://us.i.posthog.com/i/v0/e/");
   const [first, , ready, shown] = sent.map(({ body }) => body);
   assert.equal(first.event, "desktop_launch");
-  assert.equal(first.distinct_id, "launch-id");
+  assert.deepEqual(sent.map(({ body }) => body.distinct_id), Array(4).fill("install-id"), "a launch is no user of its own");
   assert.deepEqual(first.properties, {
-    stage: "started", ms: 0, first_launch: true, updated: false, hidden: false, app_version: "0.1.170", platform: "desktop", surface: "main",
-    $os: "Mac OS X", $process_person_profile: false,
+    stage: "started", ms: 0, first_launch: true, updated: false, hidden: false, telemetry: "launch", launch_id: "launch-id",
+    app_version: "0.1.170", platform: "desktop", surface: "main", $os: "Mac OS X", $process_person_profile: false,
   });
   assert.equal(ready.properties.ms, 3_500);
   assert.equal(shown.properties.reason, "painted");
@@ -60,6 +60,27 @@ test("nothing is sent with the switch off, in development, under the smoke tests
   }
 });
 
+test("a launch that may not send asks for no install id, so none is made; and with none to send under, nothing is sent", () => {
+  for (const options of [{ choice: false }, { packaged: false }, { env: { CI: "true" } }, { lastVersion: "0.1.112" }]) {
+    let asked = 0;
+    const { analytics, sent } = launch({ ...options, install: () => { asked++; return "install-id"; } });
+    analytics.stage("started");
+    assert.equal(analytics.installId(), null, JSON.stringify(options));
+    assert.deepEqual([asked, sent.length], [0, 0], JSON.stringify(options));
+  }
+  const none = launch({ install: () => null });
+  none.analytics.stage("started");
+  assert.equal(none.sent.length, 0);
+  assert.equal(launch().analytics.installId(), "install-id");
+});
+
+test("a development build, a smoke test and CI are silenced; the packaged app on a person's computer is not", () => {
+  assert.equal(analyticsSilenced({ packaged: true, env: {} }), false);
+  assert.equal(analyticsSilenced({ packaged: false, env: {} }), true);
+  assert.equal(analyticsSilenced({ packaged: true, env: { OMB_SMOKE_TEST: "1" } }), true);
+  assert.equal(analyticsSilenced({ packaged: true, env: { CI: "true" } }), true);
+});
+
 test("with no choice kept, only a first launch or one after a version that kept page opt-outs sends", () => {
   assert.equal(launchAnalyticsAllowed({ ...ON, choice: true, firstLaunch: false, lastVersion: "0.1.1" }), true);
   assert.equal(launchAnalyticsAllowed({ ...ON, choice: false, firstLaunch: true, lastVersion: null }), false);
@@ -72,7 +93,7 @@ test("with no choice kept, only a first launch or one after a version that kept 
 
 test("a send that throws or rejects never reaches the launch", async () => {
   for (const fetch of [() => { throw new Error("offline"); }, async () => { throw new Error("offline"); }]) {
-    const analytics = createLaunchAnalytics({ fetch, choice: () => true, lastVersion: null, version: "1.0.0", platform: "win32", packaged: true, env: {} });
+    const analytics = createLaunchAnalytics({ fetch, choice: () => true, installId: () => "install-id", lastVersion: null, version: "1.0.0", platform: "win32", packaged: true, env: {} });
     assert.doesNotThrow(() => analytics.stage("started"));
   }
   await new Promise((resolve) => setImmediate(resolve));
