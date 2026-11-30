@@ -53,8 +53,8 @@ import { TurnPresence } from "./TurnPresence";
 import { showToolCallsEnabled } from "@/lib/feature-flags";
 import { stateForBot } from "@/lib/mascot";
 import { flatPreview, peerLine, peerPreview, peerRequest } from "@/lib/peer-message"; import { PeerCompactRow, PeerLabel, PeerMessagesContext, PeerOpenedActions } from "./PeerExchange"; import { earlierAnswers } from "@/lib/check-rounds";
-import { lastRequests } from "@/lib/automation-note"; import { automationNoteRow } from "./AutomationNoteRow";
-import { showWorkingDots } from "@/lib/turn-tail";
+import { lastRequests } from "@/lib/automation-note"; import { automationNoteRow } from "./AutomationNoteRow"; import { teammateNamed } from "./RoomClusterLabel";
+import { regenerateTarget, showWorkingDots } from "@/lib/turn-tail";
 import { lastNonReceipt } from "@/lib/receipts";
 import { useTurnLive } from "@/state/turn-status"; import { isLiveReply, StreamingReplyContext, streamedReply, useHasLiveReply, useLiveRow, useLiveTranscriptLayout } from "@/state/live-reply"; import { useTurnNow } from "./NowCard"; import { useThreadRoutineRun } from "@/state/older-routine-runs";
 import { ChatMarkdown } from "./ChatMarkdown";
@@ -686,7 +686,7 @@ const MessagesList = memo(function MessagesList({
               const peer = peerLine(m) ?? peerRequest(m, botId);
               const user = m.role === "user" && !peer;
               if (!user && isPureLeakedSystemHarnessMessage(m.text) && !m.attachments?.length) return null;
-              return (
+              return teammateNamed(m, botId, bots, (
                 <Bubble
                   message={m}
                   emerging={m.id === emergingId}
@@ -704,7 +704,7 @@ const MessagesList = memo(function MessagesList({
                   replyTarget={lookups.replyTarget(m)}
                   onReply={onReply} forked={forked.has(m.id)} earlierRound={earlier.get(m.id)}
                 />
-              );
+              ));
             }
           }
         })();
@@ -781,8 +781,8 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
   });
 
   const lastBotTextId = useMemo(
-    () => [...messages].reverse().find((m) => m.role === "bot" && m.kind === "text")?.id,
-    [messages],
+    () => regenerateTarget(messages, bot.id),
+    [messages, bot.id],
   ); const unreadDivider = useUnreadDivider({ threadId: bot.threadId, messages: chatMessages, following });
 
   const bots = useStoreSelector((s) => s.bots, sameDrawnBots);
