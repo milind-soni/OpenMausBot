@@ -14,6 +14,7 @@ import { cjkSearchText, cjkTokenParts, ensureSearchIndex, ftsPhrase, hasCjk, wit
 import { attentionSelect } from "./message-db-attention.ts";
 import { MessageSearchWorker } from "./message-search-worker.ts"; import { messageWritten } from "./message-writes.ts";
 import { searchMessagesInDatabase, type SearchHit } from "./message-search-query.ts";
+import type { TurnDigest } from "../shared/digest.ts";
 import type { Notification, NotificationLogEntry } from "../shared/notification.ts";
 export type { SearchHit } from "./message-search-query.ts";
 
@@ -908,15 +909,14 @@ export const LATEST_SAID_BY_BOT_SQL =
   "SELECT j.value, (SELECT m2.id FROM messages m2 " +
   "WHERE m2.thread_id = j.value AND m2.kind = 'text' AND m2.role = 'bot' AND m2.text IS NOT NULL AND m2.at >= ? " +
   "AND (json_extract(m2.json, '$.from.botId') IS NULL OR json_extract(m2.json, '$.from.botId') = ?) " +
-  "ORDER BY m2.at DESC LIMIT 1) FROM json_each(?) j) " +
+  "ORDER BY m2.at DESC, m2.rowid DESC LIMIT 1) FROM json_each(?) j) " +
   "SELECT m.thread_id, m.id, m.at, substr(m.text, 1, 400) AS head " +
   "FROM latest CROSS JOIN messages m ON m.thread_id = latest.thread_id AND m.id = latest.id " +
-  "WHERE latest.id IS NOT NULL ORDER BY m.at DESC LIMIT ?";
+  "WHERE latest.id IS NOT NULL ORDER BY m.at DESC, m.rowid DESC LIMIT ?";
 
 export function latestSaidByBot(threadIds: readonly string[], botId: string, since: number, limit = 20): ThreadLatest[] {
   if (!threadIds.length) return [];
-  const rows = db()
-    .prepare(LATEST_SAID_BY_BOT_SQL)
+  const rows = prepared(LATEST_SAID_BY_BOT_SQL)
     .all(since, botId, JSON.stringify([...new Set(threadIds)]), limit) as Array<{ thread_id: string; id: string; at: number; head: string }>;
   return rows.map((row) => ({
     threadId: row.thread_id,
@@ -924,6 +924,36 @@ export function latestSaidByBot(threadIds: readonly string[], botId: string, sin
     at: row.at,
     head: row.head.replace(/\s+/g, " ").trim(),
   }));
+}
+
+/** One newest digest per thread for a bot inside the window; uses messages_thread_at so short-reply fallback never scans. */
+export const LATEST_DIGEST_BY_BOT_SQL =
+  "WITH latest(thread_id, id) AS MATERIALIZED (" +
+  "SELECT j.value, (SELECT m2.id FROM messages m2 " +
+  "WHERE m2.thread_id = j.value AND m2.kind = 'digest' AND m2.at >= ? " +
+  "AND json_extract(m2.json, '$.digest.botId') = ? " +
+  "ORDER BY m2.at DESC, m2.rowid DESC LIMIT 1) FROM json_each(?) j) " +
+  "SELECT m.thread_id, m.at, json_extract(m.json, '$.digest') AS digest " +
+  "FROM latest CROSS JOIN messages m ON m.thread_id = latest.thread_id AND m.id = latest.id " +
+  "WHERE latest.id IS NOT NULL";
+
+export function latestDigestsByBot(threadIds: readonly string[], botId: string, since: number): Map<string, TurnDigest> {
+  const out = new Map<string, TurnDigest>();
+  const ids = [...new Set(threadIds.filter((id) => id.length > 0))];
+  if (!ids.length) return out;
+  const rows = prepared(LATEST_DIGEST_BY_BOT_SQL)
+    .all(since, botId, JSON.stringify(ids)) as Array<{ thread_id: string; at: number; digest: string | null }>;
+  for (const row of rows) {
+    if (!row.digest) continue;
+    try {
+      const parsed = JSON.parse(row.digest) as TurnDigest;
+      if (parsed && typeof parsed === "object") {
+        if (typeof parsed.at !== "number") parsed.at = row.at;
+        out.set(row.thread_id, parsed);
+      }
+    } catch {}
+  }
+  return out;
 }
 
 export interface MemoryFileStat {

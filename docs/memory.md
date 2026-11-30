@@ -390,9 +390,12 @@ guesses. Three things close that gap without attaching transcripts:
 
 - **The recent-work brief.** Every turn's system prompt, 1:1 or room, carries
   a short block: the newest thing the bot said in each of its *other*
-  conversations over the last two days — `today 09:05 · 1:1 with Milind ·
-  "Invoice reconciliation" · you said: "Sent the three flagged invoices…"`.
-  At most ten lines and about 350 tokens; the current conversation is not
+  conversations over the last 7 days — `today 09:05 · 1:1 with Milind ·
+  "Invoice reconciliation" · you said: "Sent the three flagged invoices…"
+  [thread: <threadId>, msg: <messageId>]`. When the newest reply is too short
+  to be informative (such as `"Done."`), it appends a compact summary from that
+  turn's existing digest (changed files, memory updates, or tools). At most ten
+  lines within a bounded display-cost budget; the current conversation is not
   listed. When a brief in a room names a private 1:1 chat, the room gets a
   chip — *Lead's recent-work brief covers 1 private chat with you* — once per
   chat, the same rule as recalled messages.

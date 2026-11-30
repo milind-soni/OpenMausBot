@@ -19,7 +19,9 @@ import { closeMessageDb,
   openCardRows,
   logNotification,
   openRescueMessages,
+  LATEST_DIGEST_BY_BOT_SQL,
   LATEST_SAID_BY_BOT_SQL,
+  latestDigestsByBot,
   latestSaidByBot,
   markNotificationLogRead,
   prepared,
@@ -340,6 +342,74 @@ describe("message-db", () => {
     expect(latestSaidByBot(["dm", "dm", "room", "dm"], "me", now - 48 * hour).map((row) => row.threadId)).toEqual(["dm", "room"]);
     expect(latestSaidByBot(["dm", "dm", "room"], "me", now - 48 * hour, 2).map((row) => row.threadId)).toEqual(["dm", "room"]);
     expect(latestSaidByBot([], "me", 0)).toEqual([]);
+  });
+
+  it("latestSaidByBot breaks same-millisecond ties deterministically by rowid DESC", () => {
+    const at = Date.UTC(2026, 8, 16, 12);
+    insertMessage("t-a", msg("a1", "first in t-a", { role: "bot", at }));
+    insertMessage("t-a", msg("a2", "second in t-a", { role: "bot", at }));
+    insertMessage("t-b", msg("b1", "first in t-b", { role: "bot", at }));
+    expect(latestSaidByBot(["t-a", "t-b"], "me", at - 1000)).toEqual([
+      { threadId: "t-b", messageId: "b1", at, head: "first in t-b" },
+      { threadId: "t-a", messageId: "a2", at, head: "second in t-a" },
+    ]);
+  });
+
+  it("latestDigestsByBot returns only the bot's newest digest per thread inside the window and uses an index seek", () => {
+    const now = Date.UTC(2026, 8, 16, 12);
+    const hour = 3_600_000;
+    const digestRow = (id: string, threadId: string, botId: string, at: number, changed: string[]): Message => ({
+      ...msg(id, "[digest]", { role: "bot", at }),
+      kind: "digest",
+      digest: {
+        turnId: `turn-${id}`,
+        botId,
+        threadId,
+        at,
+        durationMs: 100,
+        tools: [{ name: "edit_file", count: 1, failed: 0 }],
+        files: { changed, added: [], deleted: [] },
+        memory: [],
+        reply: "Done.",
+        hookCoverage: "full",
+      },
+    });
+    insertMessage("dm", digestRow("d-old", "dm", "me", now - 3 * hour, ["old.ts"]));
+    insertMessage("dm", digestRow("d-new", "dm", "me", now - hour, ["server/recent-work.ts"]));
+    insertMessage("room", digestRow("r-mine", "room", "me", now - 2 * hour, ["server/message-db.ts"]));
+    insertMessage("room", digestRow("r-other", "room", "them", now - 30 * 60_000, ["other.ts"]));
+    // A malformed digest missing botId must NOT match any bot in a multi-bot room.
+    insertMessage("room-null", {
+      ...msg("rn-null", "[digest]", { role: "bot", at: now - 10 * 60_000 }),
+      kind: "digest",
+      digest: {
+        turnId: "turn-null",
+        botId: undefined as unknown as string,
+        threadId: "room-null",
+        at: now - 10 * 60_000,
+        durationMs: 10,
+        tools: [],
+        files: { changed: ["leak.ts"], added: [], deleted: [] },
+        memory: [],
+        reply: "Done.",
+        hookCoverage: "full",
+      },
+    });
+    insertMessage("stale", digestRow("s-old", "stale", "me", now - 10 * 24 * hour, ["stale.ts"]));
+
+    const digests = latestDigestsByBot(["dm", "room", "room-null", "stale", "empty"], "me", now - 7 * 24 * hour);
+    expect([...digests.keys()].sort()).toEqual(["dm", "room"]);
+    expect(digests.get("dm")?.files?.changed).toEqual(["server/recent-work.ts"]);
+    expect(digests.get("room")?.files?.changed).toEqual(["server/message-db.ts"]);
+    expect(latestDigestsByBot([], "me", 0).size).toBe(0);
+
+    const plan = prepared(`EXPLAIN QUERY PLAN ${LATEST_DIGEST_BY_BOT_SQL}`)
+      .all(now - 7 * 24 * hour, "me", JSON.stringify(["dm"]))
+      .map((row) => String((row as { detail: string }).detail))
+      .join("\n");
+    expect(plan).toContain("SEARCH m2 USING INDEX messages_thread_at");
+    expect(plan).toContain("SEARCH m USING INDEX sqlite_autoindex_messages_1");
+    expect(plan.split("\n")).not.toContain("SCAN m");
   });
 
   it("recall names the bot behind a line another bot delivered with ask_bot", () => {
