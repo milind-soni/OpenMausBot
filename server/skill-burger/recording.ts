@@ -196,14 +196,14 @@ export function createRecordings(options: { connect?: Connect; now?: () => numbe
     },
     async cancelSession(owner) {
       let stopped = 0;
-      for (const [id, watch] of [...watching]) {
+      for (const [id, watch] of watching) {
         if (owners.get(id) !== owner) continue;
         watching.delete(id);
         owners.delete(id);
         await watch.stop().catch(() => undefined);
         stopped += 1;
       }
-      for (const id of [...starting]) {
+      for (const id of starting) {
         if (owners.get(id) !== owner) continue;
         cancelled.add(id);
         stopped += 1;
