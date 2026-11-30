@@ -17,6 +17,7 @@ import {
   writeMemoryDoc,
 } from "./memory-store.ts";
 import { redactSecretsInText } from "./redact.ts";
+import { notifyMemoryChange } from "./memory-connectors.ts";
 import { memoryFilesOnDisk, readMemoryText, workspaceDir } from "./workspace.ts";
 
 export type MemoryActor = "bot" | "person" | "import" | "upkeep";
@@ -355,6 +356,7 @@ export function recordMemoryChange(botId: string, change: MemoryChangeInput): Me
   if (change.threadId) entry.threadId = change.threadId;
   if (revertUnavailableReason) entry.revertUnavailableReason = revertUnavailableReason;
   enqueue(botId, entry);
+  notifyMemoryChange(entry);
   return entry;
 }
 

@@ -370,6 +370,8 @@ const appConfigSchema = z.object({
   instances: instanceConfigMapSchema.optional(),
   /** Loose on purpose: one bad server entry is skipped later, never fails the whole file. */
   mcpServers: z.record(z.string(), z.unknown()).optional(),
+  /** One-way memory connectors, file-only like mcpServers: `{ kind: "hindsight" | "webhook", url, token?, bots: { <botId>: <bank> } }`. */
+  memoryConnectors: z.array(z.unknown()).optional(),
 });
 const storedAppConfigSchema = appConfigSchema.extend(helperStoredShape).extend({
   vpsServers: storedVpsServersSchema,
@@ -382,7 +384,7 @@ const storedAppConfigSchema = appConfigSchema.extend(helperStoredShape).extend({
       .optional(),
   }).optional(),
 });
-const appConfigPatchSchema = appConfigSchema.omit({ instances: true, mcpServers: true, cliStartup: true, customDomain: true })
+const appConfigPatchSchema = appConfigSchema.omit({ instances: true, mcpServers: true, memoryConnectors: true, cliStartup: true, customDomain: true })
   .extend({ threads: threadsPatchSchema.optional(), newBots: newBotsPatchSchema.optional(), imageGen: imageGenPatchSchema.optional(), browserEngine: browserEnginePatchSchema.optional() }); export const CONFIG_PATCH_FIELDS = appConfigPatchSchema.shape;
 const jsonObjectSchema = z.record(z.string(), z.json());
 
@@ -403,6 +405,8 @@ export interface AppConfig extends HelperConfig, Pick<z.output<typeof appConfigS
     phone?: "ios" | "android";
   };
   mcpServers?: Record<string, unknown>;
+  /** The person's own memory sinks, each opted in per bot by id; see memory-connectors.ts. */
+  memoryConnectors?: unknown[];
   language?: string; computerName?: string;
   xai?: { key?: string; url?: string };
   mistral?: { key?: string };
