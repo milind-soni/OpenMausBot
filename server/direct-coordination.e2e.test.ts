@@ -160,7 +160,7 @@ it("lets a bot ask a bot in another department directly, with nothing set up fir
   expect(said.some((message: any) => message.text === "Clive says yes: the latest PHP is fine for us.")).toBe(true);
 }), 45_000);
 
-it("shows a tagged teammate's answer in the asker's chat under its own name (#8096)", () => fixture(async f => {
+it("shows a tagged teammate's answer in the asker's chat under its own name", () => fixture(async f => {
   await f.api(`/api/bots/${f.chief.id}`, { managedSections: [] }, "PATCH");
   f.plan[f.lead.id] = {
     steps: [{ arguments: { bot_ids: ["Clive"], message: "Can we upgrade to the latest PHP version?", consult: true } }],

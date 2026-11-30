@@ -50,7 +50,7 @@ describe("a delegation run", () => {
     expect(delegation.replies[0]!.text).toContain("Kiwi: 3 findings");
   });
 
-  it("reads a tagged teammate's answer, a text row in its own name, as that teammate's reply (#8096)", () => {
+  it("reads a tagged teammate's answer, a text row in its own name, as that teammate's reply", () => {
     const asText = run.map((message): RunMessage => message.kind === "activity" && message.roomRequest?.phase === "result"
       ? { id: message.id, role: "bot", kind: "text", text: message.tool?.output, from: message.from, roomRequest: message.roomRequest } : message);
     const [before, after] = [burgerLayers(run), burgerLayers(asText)];

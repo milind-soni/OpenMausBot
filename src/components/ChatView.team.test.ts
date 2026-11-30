@@ -91,7 +91,7 @@ it.each([[false, "[data-chathead-privacy='shared']"], [true, "[data-chathead-sha
   setAdvancedMode(false);
 });
 
-it("labels a tagged teammate's answer with its name, and leaves the chat's own bot unlabelled (#8096)", () => {
+it("labels a tagged teammate's answer with its name, and leaves the chat's own bot unlabelled", () => {
   draw(luna([
     { id: "u1", role: "user", kind: "text", at: 1, text: "@Chief how much did we spend today?" },
     { id: "c1", role: "bot", kind: "text", at: 2, text: "$4.20 today.", from: { botId: "chief", name: "Chief", color: "red" }, roomRequest: { id: "h1", phase: "result" } },
