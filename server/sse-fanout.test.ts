@@ -4,7 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { deliverSseFrame, openSseHeartbeat, SSE_MAX_BUFFERED_BYTES, type SseFanoutClient } from "./sse-fanout.ts";
+import { deliverLiveCodexProgress, deliverSseFrame, openSseHeartbeat, SSE_MAX_BUFFERED_BYTES, type SseFanoutClient } from "./sse-fanout.ts";
 
 type TestClient = SseFanoutClient & { drains: (() => void)[] };
 
@@ -91,6 +91,18 @@ describe("deliverSseFrame", () => {
     });
     expect(deliverSseFrame(client, "message", "message-1")).toBe("disconnected");
   });
+});
+
+it("delivers ephemeral Codex progress to local admin windows", () => {
+  const window = (overrides: Partial<{ admin: boolean; appWindow: boolean; sessionId: string; pushKey: string }> = {}) => ({
+    ...fakeClient({ write: vi.fn(() => true) }), admin: true, appWindow: true, ...overrides,
+  });
+  const local = window();
+  const other = [window({ admin: false }), window({ appWindow: false }), window({ sessionId: "remote" }), window({ pushKey: "companion:phone" })];
+  const frame = { kind: "live.codex.progress", callId: "call", text: "Checking the result" } as const;
+  deliverLiveCodexProgress([local, ...other], frame);
+  expect(local.res.write).toHaveBeenCalledWith(`data: ${JSON.stringify(frame)}\n\n`);
+  for (const client of other) expect(client.res.write).not.toHaveBeenCalled();
 });
 
 describe("openSseHeartbeat", () => {
