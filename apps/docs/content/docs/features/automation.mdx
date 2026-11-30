@@ -28,6 +28,36 @@ A bot schedules, changes, pauses, resumes, and deletes its own routines from cha
 
 Without a chosen thread, each run reports into the bot's main thread as it is when the run starts, wherever the routine was made, so results follow you to the conversation you are in. Changing the destination affects future runs, not the messages older runs left. If you delete a results thread, its hidden execution threads become visible so you can still inspect their work and respond to approvals.
 
+### Claude Code routines that use custom MCP tools
+
+Start with the bot's **Access** settings. Enable the custom MCP server for
+that bot and check **Tool selection**. If **Only allow listed tools** is on,
+keep `native:*` and add the exact tool selector, such as `mcp:notes:find_note`.
+This is the tool scope (`toolScope`). It controls which tools Claude can find
+and call. Approval is checked separately.
+
+MausBot enables Claude Code's `ToolSearch` by default and respects opt-outs
+such as `ENABLE_TOOL_SEARCH=false`. Discovery can happen on demand. Name the
+server, tool and intended action in the routine's instructions so Claude knows
+what to look up. Use **Run now** on a test record and open **See run** or
+**Run logs** to check what happened. If Claude cannot find the tool, check the
+server's connection, the bot's tool selection and the selected model's support
+for `ToolSearch`.
+
+A routine's schedule determines when it runs. With **Approve for me**, Claude
+Code's Auto mode reviews each tool call. If the run shows an approval card,
+review the action and approve it once. **Always allow**, when offered, saves
+an approval (`alwaysAllow`) for the exact provider instance, MCP tool and server
+configuration. It can answer a matching future request that reaches MausBot.
+If Claude Code denies the call before it asks, that saved approval cannot
+answer it. For writes that require review, keep a person available to approve
+them or schedule a read-only step that prepares what they need to review.
+
+For a schedule that persists across conversations, create a routine in
+**Automations** or ask your bot to schedule one. The chat tool is `trigger`
+with `action: "create"` and `when: "schedule"` (formerly `create_trigger`).
+MausBot disables Claude Code's session-scoped `CronCreate` in its managed turns.
+
 ### Remember the last run
 
 Each run starts fresh by default. For work that builds on last time, such as a QA pass, monitoring or follow-ups, turn on **Remember the last run** under the routine's instructions. Each run then starts with the previous run's report (up to 2,000 characters), so the bot knows what it found before. It is available for repeating routines that one bot runs; team goals don't carry it yet. You can also ask the bot in chat to turn it on.
