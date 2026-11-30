@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach } from "vitest";
+import { describe, expect, it, beforeEach, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -305,6 +305,45 @@ describe("skills library boot sweep", () => {
 const unique = (prefix: string) => `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
 
 describe("skills library rollback", () => {
+  it("removes only an uncommitted adopted copy when its manifest write fails, then retries", () => {
+    const name = unique("failed-manifest");
+    const content = SKILL(name);
+    library.installLibrarySkill({ name, instructions: content, source: "lib", reviewState: "approved" });
+    const write = vi.spyOn(skills, "writeManifest").mockImplementationOnce(() => { throw new Error("manifest write failed"); });
+    try {
+      expect(migration.restoreBotSkillsFromLibrary({ id: botB, assignedSkills: [name] }).outcomes).toEqual([
+        expect.objectContaining({ name, outcome: "skipped", detail: "manifest write failed" }),
+      ]);
+      expect(existsSync(join(workspaceDir(botB), "skills", name))).toBe(false);
+      expect(skills.readManifest(botB)[name]).toBeUndefined();
+    } finally {
+      write.mockRestore();
+    }
+    expect(migration.restoreBotSkillsFromLibrary({ id: botB, assignedSkills: [name] }).outcomes).toEqual([
+      expect.objectContaining({ name, outcome: "restored" }),
+    ]);
+    expect(skills.readSkillFile(botB, name)).toBe(content);
+  });
+
+  it("preserves a committed private copy when native link synchronization fails", () => {
+    const name = unique("failed-links");
+    const content = SKILL(name);
+    library.installLibrarySkill({ name, instructions: content, source: "lib", reviewState: "approved" });
+    const links = vi.spyOn(skills, "syncSkillLinks").mockImplementationOnce(() => { throw new Error("links unavailable"); });
+    try {
+      expect(migration.restoreBotSkillsFromLibrary({ id: botB, assignedSkills: [name] }).outcomes).toEqual([
+        expect.objectContaining({ name, outcome: "restored", detail: expect.stringContaining("links unavailable") }),
+      ]);
+      expect(skills.readManifest(botB)[name]).toBeDefined();
+      expect(readFileSync(join(workspaceDir(botB), "skills", name, "SKILL.md"), "utf8")).toBe(content);
+      expect(skills.readSkillFile(botB, name)).toBe(content);
+    } finally {
+      links.mockRestore();
+    }
+    expect(migration.restoreBotSkillsFromLibrary({ id: botB, assignedSkills: [name] }).outcomes).toEqual([]);
+    expect(skills.readSkillFile(botB, name)).toBe(content);
+  });
+
   it("puts a migrated private copy back so the flag-off reads leave the bot unchanged", () => {
     const name = unique("rollback");
     const content = SKILL(name, "Precious bytes.");

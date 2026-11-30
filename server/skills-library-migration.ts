@@ -42,12 +42,10 @@ export function restoreManifestEntry(botId: string, name: string, entry: SkillMa
     const { storageRevision: _storageRevision, ...withoutRevision } = existing;
     manifest[name] = withoutRevision;
     writeManifest(botId, manifest);
-    syncSkillLinks(botId);
     return { restored: true };
   }
   manifest[name] = parsed.data;
   writeManifest(botId, manifest);
-  syncSkillLinks(botId);
   return { restored: true };
 }
 
@@ -330,7 +328,6 @@ export function restoreBotSkillsFromLibrary(
     try {
       written = restoreManifestEntry(bot.id, name, entry);
     } catch (error) {
-      // The directory is adopted but its entry never committed: drop it so a later sweep can finish.
       rmSync(target, { recursive: true, force: true });
       throw error;
     }
@@ -338,7 +335,13 @@ export function restoreBotSkillsFromLibrary(
       rmSync(target, { recursive: true, force: true });
       throw new Error(written.error);
     }
-    outcomes.push({ botId: bot.id, name, outcome: "restored" });
+    let detail: string | undefined;
+    try {
+      syncSkillLinks(bot.id);
+    } catch (error) {
+      detail = `The private copy was restored, but native links could not be synchronized: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    outcomes.push({ botId: bot.id, name, outcome: "restored", ...(detail ? { detail } : {}) });
   };
 
   const copies = archivedCopies(root, bot.id);
