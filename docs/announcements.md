@@ -232,7 +232,7 @@ the list newest first and moves `updatedAt` forward. Read the diff, then merge i
   `src/components/AppNotices.tsx`), then add one entry to `BUILT_IN_ANNOUNCEMENTS` in `src/lib/announcement-history.ts`:
   its notice id, its date, its title and body keys, its mark, whom it is for (`for`, from the same facts as its notice's
   own rules), and either the popup it reopens (`{ modal }`, drawn by `AnnouncementsPage`'s replay) or its buttons
-  (`{ buttons }`: open a page, write an email, open Add a Cloud). Give an offer its `until` to show Ended after it. Its
+  (`{ buttons }`: open a page, open Add a Cloud). Give an offer its `until` to show Ended after it. Its
   date newer than the person's last look is what raises the dot.
 
 ## Turning it off

@@ -25,7 +25,6 @@ export const TOGETHER_NOTICE = "together-default";
 export const PRODUCT_HUNT_NOTICE = "product-hunt-launch-2026-10";
 export const PRODUCT_HUNT_URL = "https://www.producthunt.com/products/mausbot";
 export const PRODUCT_HUNT_UNTIL = Date.UTC(2026, 10, 1);
-export const BOAT_OFFER_NOTICE = "boat-credit-2026-11";
 /** The Move from Grok Bot popup: each person sees it once, first of all, after their welcome. */
 export const GROK_MOVE_NOTICE = "grok-move-2026-11";
 /** The sponsor's card for ModelGo, later a slide of What's new 2026-11b: kept as seen with What's new, and listed in Announcements. */
@@ -54,7 +53,6 @@ export const NOTICES = [
   CLOUD_TRIAL_NOTICE,
   CLOUD_NOTICE,
   TOGETHER_NOTICE,
-  BOAT_OFFER_NOTICE,
   ANNOUNCEMENT_NOTICE,
   STAR_NOTICE,
 ] as const;

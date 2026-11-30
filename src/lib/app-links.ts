@@ -50,12 +50,6 @@ export async function openExternalLink(url: string): Promise<void> {
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
-/** A browser hands a mailto: link to its own mail app; the desktop app's window may not navigate to one, so main opens it. */
-export async function openEmailDraft(url: string): Promise<void> {
-  if (window.ogb) return openExternalLink(url);
-  window.location.href = url;
-}
-
 /** An owner-only page's link, `/api/published-pages/<id>/`, opens only where the owner is signed in, and the system browser
  * the desktop app hands links to is not. It gets the same link with a one-time code instead, which lets that browser in
  * for this page alone; anything else, or a server that refuses, keeps the link as it was. */

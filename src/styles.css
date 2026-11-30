@@ -1,4 +1,11 @@
-@import "tailwindcss";
+@import "tailwindcss" source("../src");
+@source "../index.html";
+@source "../rail.html";
+/* The dev previews under scripts/testing render with this stylesheet too. */
+@source "../scripts/testing/*-preview.tsx";
+@source not "./locales";
+@source not "./**/*.test.ts";
+@source not "./**/*.test.tsx";
 @import "@fontsource-variable/inter";
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
