@@ -272,7 +272,8 @@ export function normalizeTrace(input: unknown, options: NormalizeOptions = {}): 
     if (!event) continue;
     const redacted = redactEvent(event);
     if (!redacted) continue;
-    if (!options.includeSensitive && redacted.url && isSensitivePage(redacted.url)) continue;
+    const url = "url" in redacted ? redacted.url : undefined;
+    if (!options.includeSensitive && url && isSensitivePage(url)) continue;
     parsed.push(redacted);
   }
   parsed.sort((a, b) => a.at - b.at);

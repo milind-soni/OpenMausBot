@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { draftWorkflow } from "../../shared/skill-burger/draft.ts";
 import { workflowSchema } from "../../shared/skill-burger/format.ts";
@@ -12,8 +12,9 @@ import type { RequestAuth } from "../request-auth.ts";
 import { dispatchRoutes } from "../routes/table.ts";
 import { BrowserRecorder, RECORDER_BINDING, type RecorderSession } from "../browser/cdp/record.ts";
 import { listRecordings, readRecording, recordingPath, saveRecording } from "./record.ts";
-import { createSkillBurgerRoutes, SKILL_BURGER_RECORD_PATH, type SkillBurgerRouteDeps } from "./routes.ts";
-import { traceToRunMessages } from "../../shared/skill-burger/record.ts";
+import { createSkillBurgerRoutes, SKILL_BURGER_RECORD_COMPILE_PATH, SKILL_BURGER_RECORD_PATH, SKILL_BURGER_RECORD_START_PATH, SKILL_BURGER_RECORD_STOP_PATH, type SkillBurgerRouteDeps } from "./routes.ts";
+import type { SkillBurgerRecordings } from "./recording.ts";
+import { traceToRunMessages, type RecordedTrace } from "../../shared/skill-burger/record.ts";
 
 const servers: Server[] = [];
 const roots: string[] = [];
@@ -137,4 +138,108 @@ it("saves and reads one recording without the route", async () => {
   const read = readRecording(root, "bot-1", (saved as { id: string }).id)!;
   expect(read.events.length).toBe(4);
   expect(read.botId).toBe("bot-1");
+});
+
+const liveRecordings = (trace: RecordedTrace, calls: string[] = []): SkillBurgerRecordings => ({
+  start: async (botId, threadId, url) => { calls.push(`start ${botId} ${threadId} ${url}`); return { startedAt: 1_000 }; },
+  stop: async () => trace,
+  cancel: async () => { calls.push("cancel"); return true; },
+});
+const liveBrowser = { open: async () => ({ url: "wss://127.0.0.1:9222/devtools/browser/one" }) };
+
+it("starts, stops, reads, compiles and saves a live demonstration", async () => {
+  const trace = await recordedTrace();
+  const calls: string[] = [];
+  const { api, bot, root } = await serve({ recordings: liveRecordings(trace, calls), recording: liveBrowser });
+  const started = await api(SKILL_BURGER_RECORD_START_PATH, send({ botId: bot, threadId: "t1" }));
+  expect(started.status).toBe(201);
+  expect(started.body.recording).toEqual({ botId: bot, threadId: "t1", startedAt: 1_000 });
+  expect(calls).toEqual([`start ${bot} t1 wss://127.0.0.1:9222/devtools/browser/one`]);
+
+  const stopped = await api(SKILL_BURGER_RECORD_STOP_PATH, send({ botId: bot, threadId: "t1" }));
+  expect(stopped.status).toBe(201);
+  expect(stopped.body.recording).toMatchObject({ botId: bot, threadId: "t1", count: 4 });
+  const id = stopped.body.recording.id as string;
+
+  const read = await api(`/api/skill-burgers/record/${bot}/${id}`);
+  expect(read.status).toBe(200);
+  expect(read.body.trace.events).toHaveLength(4);
+
+  const compiled = await api(SKILL_BURGER_RECORD_COMPILE_PATH, send({ botId: bot, id }));
+  expect(compiled.status).toBe(200);
+  expect(compiled.body.draft.steps.length).toBeGreaterThan(0);
+  expect(compiled.body.draft.inputs).toBeDefined();
+
+  const saved = await api("/api/skill-burgers", send({ botId: bot, recordingId: id, summary: "Send the invoice to Priya" }));
+  expect(saved.status).toBe(201);
+  expect(saved.body.skill).toMatchObject({ summary: "Send the invoice to Priya", botId: bot });
+  expect(existsSync(recordingPath(root, bot, id))).toBe(true);
+});
+
+it("lets the person record only where they can chat, and only in their own conversation", async () => {
+  const trace = await recordedTrace();
+  {
+    const { api, bot } = await serve({ recordings: liveRecordings(trace), recording: liveBrowser, levelOf: () => "view" }, ["chat"]);
+    expect((await api(SKILL_BURGER_RECORD_START_PATH, send({ botId: bot, threadId: "t1" }))).status).toBe(403);
+    expect((await api(SKILL_BURGER_RECORD_STOP_PATH, send({ botId: bot, threadId: "t1" }))).status).toBe(403);
+  }
+  {
+    const { api, bot } = await serve({ recordings: liveRecordings(trace), recording: liveBrowser });
+    expect((await api(SKILL_BURGER_RECORD_START_PATH, send({ botId: bot, threadId: "secret" }))).status).toBe(404);
+    expect((await api(SKILL_BURGER_RECORD_START_PATH, send({ botId: bot }))).status).toBe(400);
+  }
+});
+
+it("says why a recording cannot start, and drops one the person left", async () => {
+  const trace = await recordedTrace();
+  {
+    const { api, bot } = await serve({ recordings: liveRecordings(trace), recording: { open: async () => ({ error: "Open this bot's browser first.", status: 409 }) } });
+    const answer = await api(SKILL_BURGER_RECORD_START_PATH, send({ botId: bot, threadId: "t1" }));
+    expect(answer).toMatchObject({ status: 409, body: { error: "Open this bot's browser first." } });
+  }
+  {
+    const cancelled = vi.fn(async () => true);
+    const recordings: SkillBurgerRecordings = { start: async () => ({ startedAt: 1 }), stop: async () => ({ error: "not recording", status: 409 }), cancel: cancelled };
+    const { api, bot } = await serve({ recordings, recording: liveBrowser });
+    expect((await api(SKILL_BURGER_RECORD_STOP_PATH, send({ botId: bot, threadId: "t1", discard: true }))).body).toEqual({ cancelled: true });
+    expect(cancelled).toHaveBeenCalledWith(bot, "t1");
+  }
+  {
+    const { api, bot } = await serve();
+    expect((await api(SKILL_BURGER_RECORD_START_PATH, send({ botId: bot, threadId: "t1" }))).status).toBe(503);
+  }
+});
+
+it("refuses an empty or missing recording, and reads one only for people who can see the bot", async () => {
+  {
+    const trace = await recordedTrace();
+    const recordings: SkillBurgerRecordings = { start: async () => ({ startedAt: 1 }), stop: async () => ({ ...trace, events: [] }), cancel: async () => true };
+    const { api, bot } = await serve({ recordings, recording: liveBrowser });
+    expect((await api(SKILL_BURGER_RECORD_STOP_PATH, send({ botId: bot, threadId: "t1" }))).status).toBe(422);
+  }
+  {
+    const { api, bot, root } = await serve({ levelOf: () => "chat" }, ["chat"]);
+    const saved = saveRecording({ dataDir: root, botId: bot, trace: await recordedTrace() });
+    const id = (saved as { id: string }).id;
+    expect((await api(SKILL_BURGER_RECORD_COMPILE_PATH, send({ botId: bot, id: "missing" }))).status).toBe(404);
+    expect((await api(`/api/skill-burgers/record/${bot}/..%2Fescape`)).status).toBe(404);
+    expect((await api("/api/skill-burgers", send({ botId: bot, recordingId: "missing", summary: "x" }))).status).toBe(404);
+    expect((await api(`/api/skill-burgers/record/${bot}/${id}`)).status).toBe(200);
+  }
+  {
+    const { api, bot, root } = await serve({ levelOf: () => "none" }, ["chat"]);
+    const saved = saveRecording({ dataDir: root, botId: bot, trace: await recordedTrace() });
+    const id = (saved as { id: string }).id;
+    expect((await api(`/api/skill-burgers/record/${bot}/${id}`)).status).toBe(403);
+    expect((await api(SKILL_BURGER_RECORD_COMPILE_PATH, send({ botId: bot, id }))).status).toBe(403);
+  }
+});
+
+it("keeps a recording made in a conversation the person cannot see out of reach", async () => {
+  const { api, bot, root } = await serve({ levelOf: () => "chat" }, ["chat"]);
+  const saved = saveRecording({ dataDir: root, botId: bot, threadId: "secret", trace: await recordedTrace() });
+  const id = (saved as { id: string }).id;
+  expect((await api(`/api/skill-burgers/record/${bot}/${id}`)).status).toBe(404);
+  expect((await api(SKILL_BURGER_RECORD_COMPILE_PATH, send({ botId: bot, id }))).status).toBe(404);
+  expect((await api("/api/skill-burgers", send({ botId: bot, recordingId: id, summary: "Send it" }))).status).toBe(404);
 });

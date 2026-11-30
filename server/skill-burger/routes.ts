@@ -7,14 +7,15 @@ import { z } from "zod";
 
 import { draftFromLayers, draftWorkflow } from "../../shared/skill-burger/draft.ts";
 import { askOf, burgerLayers, burgerWorthy, type RunMessage } from "../../shared/skill-burger/layers.ts";
-import { normalizeTrace, RECORDED_MAX_EVENTS } from "../../shared/skill-burger/record.ts";
+import { normalizeTrace, RECORDED_MAX_EVENTS, traceToRunMessages } from "../../shared/skill-burger/record.ts";
 import { cleanSummary, summaryPrompt } from "../../shared/skill-burger/summary.ts";
 import { caseName, type Workflow } from "../../shared/skill-burger/format.ts";
 import { applyDecisions, decisionsPrompt, parseDecisions, type Decisions } from "../../shared/skill-burger/decisions.ts";
 import { applyChoices, draftView } from "../../shared/skill-burger/draft-view.ts";
 import { applyEdit, editUndo, insertFix } from "./edit.ts";
 import type { RunHistory } from "./history.ts";
-import { saveRecording } from "./record.ts";
+import { readRecording, saveRecording } from "./record.ts";
+import type { SkillBurgerRecordings } from "./recording.ts";
 import { defaultDataDir } from "../data-dir.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
@@ -24,6 +25,9 @@ export const SKILL_BURGERS_PATH = "/api/skill-burgers";
 export const SKILL_BURGER_SUMMARY_PATH = "/api/skill-burger-summary";
 export const SKILL_BURGER_DRAFT_PATH = "/api/skill-burger-draft";
 export const SKILL_BURGER_RECORD_PATH = "/api/skill-burgers/record";
+export const SKILL_BURGER_RECORD_START_PATH = "/api/skill-burgers/record/start";
+export const SKILL_BURGER_RECORD_STOP_PATH = "/api/skill-burgers/record/stop";
+export const SKILL_BURGER_RECORD_COMPILE_PATH = "/api/skill-burgers/record/compile";
 
 export interface SkillBurgerRouteDeps {
   /** The conversation's messages on its active branch. */
@@ -45,11 +49,16 @@ export interface SkillBurgerRouteDeps {
   history?: Pick<RunHistory, "list">;
   /** Where recordings live; <dataDir>/recordings/<bot>/<id>.jsonl. */
   dataDir?: string;
+  /** A live recording's DevTools connection to the bot's running browser, or why it has none. */
+  recording?: { open(auth: RequestAuth, botId: string, threadId: string): Promise<{ url: string } | { error: string; status: number }> };
+  /** The server's live recordings, one per conversation. */
+  recordings?: SkillBurgerRecordings;
   root?: string;
 }
 
 const NOT_YOURS = "Only the person who saved this Skill Burger, or an admin, can change it.";
 const CANT_ADD = "Only people who can chat with this bot can add its Skill Burgers.";
+const RECORDING_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
 const id = z.string().min(1).max(100);
 const isObject = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -63,6 +72,9 @@ const recordBody = z.object({
   trace: z.unknown().optional(),
   events: z.array(z.unknown()).max(RECORDED_MAX_EVENTS).optional(),
 }).strict();
+const teachBody = z.object({ botId: id, threadId: z.string().min(1).max(200) }).strict();
+const stopRecordBody = teachBody.extend({ discard: z.boolean().optional() }).strict();
+const compileRecordBody = z.object({ botId: id, id: z.string().regex(RECORDING_ID) }).strict();
 /** What the person changed on the card before saving: steps left out, inputs renamed or given another value. */
 const choices = {
   skip: z.array(z.string().max(48)).max(60).optional(),
@@ -70,6 +82,8 @@ const choices = {
 };
 const saveBody = z.union([
   z.object({ botId: id, threadId: z.string().min(1).max(200), summary: z.string().max(160).optional(), name: z.string().max(64).optional(), ...choices }).strict(),
+  // A demonstration's steps, saved with the edits the person made on its card.
+  z.object({ botId: id, recordingId: z.string().regex(RECORDING_ID), summary: z.string().max(160).optional(), name: z.string().max(64).optional(), ...choices }).strict(),
   // Undo of a removal: the workflow the list read before removing it, put back where it was under its name.
   z.object({ workflow: z.unknown(), name: z.string().max(64), botId: id.optional() }).strict(),
 ]);
@@ -148,6 +162,8 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
     return Boolean(actor && saverOf(name, deps.root) === actor);
   };
   const drafted = (messages: readonly RunMessage[], summary?: string) => draftWorkflow(messages, { ...(summary ? { summary } : {}), ...(deps.teammate ? { teammate: deps.teammate } : {}) });
+  /** A recording made in a conversation is read only by someone who can see that conversation. */
+  const mayUseRecording = (auth: RequestAuth, botId: string, threadId: string | undefined) => !threadId || (deps.owns(botId, threadId) && deps.sees(auth, threadId));
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
     if (path === SKILL_BURGER_DRAFT_PATH) {
       // The card's view of the finished run: the same draft a save writes, so its step ids are the ones saved.
@@ -201,13 +217,71 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       if ("error" in saved) return json(res, 422, saved);
       return json(res, 201, { recording: saved });
     }
+    if (path === SKILL_BURGER_RECORD_START_PATH) {
+      // A person demonstrates in the browser their pane shows; only someone who can chat with the bot starts it, and
+      // only in a conversation of that bot they can see.
+      if (method !== "POST") return json(res, 405, { error: "Use POST." });
+      const body = teachBody.safeParse(await readBody(req));
+      if (!body.success) return json(res, 400, { error: "Send botId and threadId." });
+      const { botId, threadId } = body.data;
+      if (!deps.owns(botId, threadId) || !deps.sees(auth, threadId)) return json(res, 404, { error: "No such conversation." });
+      if (!mayAdd(auth, botId)) return json(res, 403, { error: CANT_ADD });
+      if (!deps.recording || !deps.recordings) return json(res, 503, { error: "Recording is not available here." });
+      const opened = await deps.recording.open(auth, botId, threadId);
+      if ("error" in opened) return json(res, opened.status, { error: opened.error });
+      const started = await deps.recordings.start(botId, threadId, opened.url);
+      if ("error" in started) return json(res, started.status, { error: started.error });
+      return json(res, 201, { recording: { botId, threadId, startedAt: started.startedAt } });
+    }
+    if (path === SKILL_BURGER_RECORD_STOP_PATH) {
+      // Stop keeps what the person showed as one saved recording; discard drops it, for a flow they left.
+      if (method !== "POST") return json(res, 405, { error: "Use POST." });
+      const body = stopRecordBody.safeParse(await readBody(req));
+      if (!body.success) return json(res, 400, { error: "Send botId and threadId." });
+      const { botId, threadId, discard } = body.data;
+      if (!deps.owns(botId, threadId) || !deps.sees(auth, threadId)) return json(res, 404, { error: "No such conversation." });
+      if (!mayAdd(auth, botId)) return json(res, 403, { error: CANT_ADD });
+      if (!deps.recordings) return json(res, 503, { error: "Recording is not available here." });
+      if (discard) {
+        await deps.recordings.cancel(botId, threadId);
+        return json(res, 200, { cancelled: true });
+      }
+      const trace = await deps.recordings.stop(botId, threadId);
+      if ("error" in trace) return json(res, trace.status, { error: trace.error });
+      const saved = saveRecording({ dataDir: deps.dataDir ?? defaultDataDir(), botId, threadId, trace });
+      if ("error" in saved) return json(res, 422, saved);
+      return json(res, 201, { recording: saved });
+    }
+    if (path === SKILL_BURGER_RECORD_COMPILE_PATH) {
+      // The saved steps as the card shows them, so the ids the person keeps are the ids a save writes.
+      if (method !== "POST") return json(res, 405, { error: "Use POST." });
+      const body = compileRecordBody.safeParse(await readBody(req));
+      if (!body.success) return json(res, 400, { error: "Send botId and the recording id." });
+      const { botId, id: recordingId } = body.data;
+      if (!mayAdd(auth, botId)) return json(res, 403, { error: CANT_ADD });
+      const trace = readRecording(deps.dataDir ?? defaultDataDir(), botId, recordingId);
+      if (!trace || !mayUseRecording(auth, botId, trace.threadId)) return json(res, 404, { error: "No such recording." });
+      const messages = traceToRunMessages(trace);
+      const draft = drafted(messages);
+      if (!draft) return json(res, 422, { error: "There is nothing here a bot can repeat yet." });
+      return json(res, 200, { draft: draftView(draft.workflow, draft.layers, messages) });
+    }
+    const recordingRead = /^\/api\/skill-burgers\/record\/([^/]+)\/([^/]+)$/.exec(path);
+    if (recordingRead && method === "GET") {
+      const botId = decodeURIComponent(recordingRead[1]!);
+      const recordingId = decodeURIComponent(recordingRead[2]!);
+      if (!RECORDING_ID.test(botId) || !RECORDING_ID.test(recordingId)) return json(res, 404, { error: "No such recording." });
+      if (!mayAdd(auth, botId)) return json(res, 403, { error: CANT_ADD });
+      const trace = readRecording(deps.dataDir ?? defaultDataDir(), botId, recordingId);
+      return trace && mayUseRecording(auth, botId, trace.threadId) ? json(res, 200, { trace }) : json(res, 404, { error: "No such recording." });
+    }
     if (path !== SKILL_BURGERS_PATH && !path.startsWith(`${SKILL_BURGERS_PATH}/`)) return PASS;
     const botIds = deps.botIds();
     if (path === SKILL_BURGERS_PATH) {
       if (method === "GET") return json(res, 200, { skills: listWorkflowSkills(deps.root).map((skill) => ({ ...skill, canChange: mayChange(auth, skill.name) })) });
       if (method !== "POST") return json(res, 405, { error: "Use GET or POST." });
       const body = saveBody.safeParse(await readBody(req));
-      if (!body.success) return json(res, 400, { error: "Send botId and threadId." });
+      if (!body.success) return json(res, 400, { error: "Send botId with a threadId or a recordingId." });
       let saved;
       const savedBy = deps.actorOf?.(auth) ?? null;
       if ("workflow" in body.data) {
@@ -215,6 +289,18 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
         const { workflow, name, botId } = body.data;
         if (!admin(auth) && !(botId && mayAdd(auth, botId))) return json(res, 403, { error: NOT_YOURS });
         saved = saveWorkflowSkill({ workflow, name, origin: botId, savedBy, botIds, root: deps.root });
+      } else if ("recordingId" in body.data) {
+        // A demonstration: the same draft its preview showed, with the steps and inputs the person kept.
+        const { botId, recordingId, summary, name, skip, inputs } = body.data;
+        if (!mayAdd(auth, botId)) return json(res, 403, { error: CANT_ADD });
+        const trace = readRecording(deps.dataDir ?? defaultDataDir(), botId, recordingId);
+        if (!trace || !mayUseRecording(auth, botId, trace.threadId)) return json(res, 404, { error: "No such recording." });
+        const messages = traceToRunMessages(trace);
+        const draft = drafted(messages, summary);
+        if (!draft) return json(res, 422, { error: "This recording has nothing to save yet." });
+        const chosen = applyChoices(draft.workflow, { ...(skip ? { skip } : {}), ...(inputs ? { inputs } : {}) });
+        if ("error" in chosen) return json(res, 422, { error: chosen.error });
+        saved = saveWorkflowSkill({ workflow: chosen, name, origin: botId, savedBy, botIds, root: deps.root });
       } else {
         const { botId, threadId, summary, name, skip, inputs } = body.data;
         if (!deps.owns(botId, threadId) || !deps.sees(auth, threadId)) return json(res, 404, { error: "No such conversation." });

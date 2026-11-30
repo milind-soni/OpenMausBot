@@ -25,11 +25,46 @@ function changed(): void {
   if (typeof window !== "undefined") window.dispatchEvent(new Event(CHANGED));
 }
 
-export async function saveBurger(input: { botId: string; threadId: string; summary?: string; name?: string } & DraftChoices): Promise<SavedWorkflow> {
+export async function saveBurger(input: { botId: string; summary?: string; name?: string } & DraftChoices & ({ threadId: string } | { recordingId: string })): Promise<SavedWorkflow> {
   const { skill } = await api<{ skill: SavedWorkflow }>("/api/skill-burgers", { method: "POST", body: JSON.stringify(input) });
   changed();
   try { globalThis.localStorage?.removeItem("omb-skill-burger-closes"); } catch {}
   return skill;
+}
+
+/** A saved demonstration: its steps are the recording's, not a thread's, until they are saved as a burger. */
+export interface SavedRecording {
+  id: string;
+  botId: string;
+  threadId?: string;
+  startedAt: number;
+  endedAt?: number;
+  count: number;
+  truncated?: boolean;
+}
+
+/** Starts watching the browser the bot's pane shows for this conversation. */
+export async function startTeaching(botId: string, threadId: string): Promise<{ startedAt: number }> {
+  const { recording } = await api<{ recording: { startedAt: number } }>("/api/skill-burgers/record/start", {
+    method: "POST", body: JSON.stringify({ botId, threadId }),
+  });
+  return { startedAt: recording.startedAt };
+}
+
+/** Stops watching and keeps the steps; `discard` drops them instead (the person left the flow). */
+export async function stopTeaching(botId: string, threadId: string, discard = false): Promise<SavedRecording | null> {
+  const { recording } = await api<{ recording?: SavedRecording }>("/api/skill-burgers/record/stop", {
+    method: "POST", body: JSON.stringify({ botId, threadId, ...(discard ? { discard: true } : {}) }),
+  });
+  return recording ?? null;
+}
+
+/** The saved steps, drafted the way a save writes them. */
+export async function compileRecording(botId: string, recordingId: string): Promise<DraftView | null> {
+  const { draft } = await api<{ draft: DraftView | null }>("/api/skill-burgers/record/compile", {
+    method: "POST", body: JSON.stringify({ botId, id: recordingId }),
+  });
+  return draft;
 }
 
 const path = (name: string, query = "") => `/api/skill-burgers/${encodeURIComponent(name)}${query ? `?${query}` : ""}`;
