@@ -853,8 +853,8 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   }
   if (member === "session_read") {
     if (args.scope === "threads" && typeof args.thread_id === "string") return { text: threadReadText(await api(`/api/internal/session-search?${new URLSearchParams({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, scope: "threads", threadId: args.thread_id.trim(), ...(typeof args.message_id === "string" && args.message_id.trim() ? { before: args.message_id.trim() } : {}), ...(typeof args.limit === "number" && Number.isFinite(args.limit) ? { limit: String(Math.trunc(args.limit)) } : {}) }).toString()}`)) };
-    const threadId = typeof args.thread_id === "string" ? args.thread_id.trim() : "";
-    const messageId = typeof args.message_id === "string" ? args.message_id.trim() : "";
+    const threadId = String(args.thread_id ?? "").trim();
+    const messageId = String(args.message_id ?? "").trim();
     if (!threadId || !messageId) {
       return { text: "Reading a message needs both thread_id and message_id, copied from a session_search hit.", isError: true };
     }
