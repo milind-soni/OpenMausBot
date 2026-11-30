@@ -193,6 +193,52 @@ describe("signing in", () => {
     expect(fake.counts.token).toBe(0);
   });
 
+  it("signing in again while the held token is due for renewal: the account check may renew it, and nothing waits on itself", async () => {
+    const { state, persistence } = memory();
+    const checks: number[] = [];
+    const signIn = signInWith(persistence, {
+      // What the server does before a new account replaces the one in use: it asks Boat with the credential held now.
+      beforeConnect: async () => { checks.push((await boatFetch(SIGNED_IN, "/sandboxes?limit=1")).status); return null; },
+    });
+    await connect(signIn);
+    const first = tokensOf(state.value);
+    advance(58 * MINUTE);
+    const { answer } = await connect(signIn);
+    expect(answer.status).toBe(200);
+    expect(checks).toEqual([401, 200]);
+    expect(fake.counts.refresh).toBe(1);
+    expect(tokensOf(state.value).refresh).not.toBe(first.refresh);
+    expect((await boatFetch(SIGNED_IN, "/sandboxes")).status).toBe(200);
+  });
+
+  it("a refused or unsaved sign-in over a working one leaves the working one working: nothing is revoked", async () => {
+    const { state, persistence } = memory();
+    let refusal: string | null = null;
+    const signIn = signInWith(persistence, { beforeConnect: async () => refusal });
+    await connect(signIn);
+    const kept = state.value;
+    refusal = "stop active bot work and computer control before changing the Boat account";
+    const refused = await connect(signIn);
+    expect(refused.answer).toMatchObject({ status: 400, text: expect.stringContaining("stop active bot work") });
+    refusal = null;
+    state.fail = true;
+    expect((await connect(signIn)).answer.status).toBe(400);
+    state.fail = false;
+    expect(fake.counts.revoke).toBe(0);
+    expect(state.value).toBe(kept);
+    expect(signIn.status(false, "owner")).toMatchObject({ state: "connected", last: { outcome: "not-saved" } });
+    expect((await boatFetch(SIGNED_IN, "/sandboxes")).status).toBe(200);
+  });
+
+  it("a refused first sign-in gives back what Boat issued", async () => {
+    const { state, persistence } = memory();
+    const signIn = signInWith(persistence, { beforeConnect: async () => "that Boat account cannot access the remembered cloud computers from this installation" });
+    expect((await connect(signIn)).answer.status).toBe(400);
+    expect(fake.counts.revoke).toBe(1);
+    expect(state.value).toBeNull();
+    expect(signIn.status(false, "owner")).toEqual({ available: true, state: "none", keySaved: false, last: { outcome: "refused" } });
+  });
+
   it("signing in again does not revoke: a revoke would end the new connection too", async () => {
     const signIn = signInWith(memory().persistence);
     await connect(signIn);
@@ -293,7 +339,11 @@ describe("renewing", () => {
   it("keeps using a token that is still good while Boat cannot be reached, then says so; the connection is kept", async () => {
     const { state, persistence } = memory();
     let down = false;
-    const signIn = signInWith(persistence, { api: () => (down ? "http://127.0.0.1:9/api/v1" : fake.api) });
+    const unreachable: typeof fetch = async (input, init) => {
+      if (down) throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
+      return fetch(input, init);
+    };
+    const signIn = signInWith(persistence, { fetch: unreachable });
     await connect(signIn);
     advance(56 * MINUTE);
     down = true;

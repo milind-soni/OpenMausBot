@@ -297,7 +297,8 @@ export class BoatSignIn {
     if (!this.enabled || !flow || !state || !sameText(state, flow.state)) return Promise.resolve(invalid);
     if (flow.expiresAt <= this.now() || (host ?? "").toLowerCase() !== new URL(flow.redirectUri).host) return Promise.resolve(invalid);
     this.flow = null;
-    return this.exclusive(() => this.finish(flow, params)).catch((error) => {
+    // Not under the change lock: checking the new account may itself use (and renew) the connection held now.
+    return this.finish(flow, params).catch((error) => {
       console.error(`boat sign-in: callback failed: ${error instanceof Error ? error.message : "error"}`);
       return this.settle(flow, "failed", "Sign-in did not complete. Return to the app and try again.");
     });
@@ -329,7 +330,7 @@ export class BoatSignIn {
     const scopes = answer.scopes ?? [...BOAT_SIGN_IN_SCOPES];
     const refusal = await this.options.beforeConnect?.(answer.access).catch(() => "The cloud computers this installation remembers could not be checked.");
     if (refusal) {
-      await this.revoke(answer.refresh);
+      await this.giveBack(answer.refresh);
       return this.settle(flow, "refused", `Not signed in: ${refusal}`.slice(0, 400));
     }
     const account = holds(scopes, "account.read") ? await this.readAccount(answer.access) : undefined;
@@ -337,19 +338,33 @@ export class BoatSignIn {
       v: 1, refresh: answer.refresh, access: answer.access, expiresAt: this.now() + answer.expiresIn * 1000, scopes,
       ...(account ? { account } : {}), prefer: "signIn", connectedAt: this.now(),
     };
-    try {
-      await this.save(next);
-    } catch {
-      await this.revoke(answer.refresh);
+    // Only the swap is under the change lock, so it never lands in the middle of a renewal.
+    const saved = await this.exclusive(async () => {
+      try {
+        await this.save(next);
+      } catch {
+        return false;
+      }
+      this.document = next;
+      this.unsaved = false;
+      this.retryAfter = 0;
+      this.refreshedAt = this.now();
+      return true;
+    });
+    if (!saved) {
+      await this.giveBack(answer.refresh);
       return this.settle(flow, "not-saved", "The sign-in could not be saved on this computer. Return to the app and try again.");
     }
-    this.document = next;
-    this.unsaved = false;
-    this.retryAfter = 0;
-    this.refreshedAt = this.now();
     // The earlier connection's tokens are only dropped, never revoked: a revoke gives up the app's access to the account,
     // and the account may be the one just connected.
     return this.settle(flow, "connected", "You can close this tab and return to the app.");
+  }
+
+  /** Tokens Boat issued for a sign-in that was not kept. Revoking gives up the app's access to the account, so it is done
+   * only when no working connection is held; otherwise they are dropped and run out by themselves. */
+  private async giveBack(refresh: string): Promise<void> {
+    if (this.document && !this.document.needsSignIn) return;
+    await this.revoke(refresh);
   }
 
   private async readAccount(bearer: string): Promise<{ name?: string; email?: string } | undefined> {

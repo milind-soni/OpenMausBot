@@ -44,7 +44,7 @@ const body = (req: IncomingMessage) => new Promise<string>((done) => {
   req.on("end", () => done(text));
 });
 
-export async function startFakeBoat(clientId: string, redirectUris: string[]): Promise<FakeBoat> {
+export async function startFakeBoat(clientId: string, redirectUris: string[], apiKeys: string[] = []): Promise<FakeBoat> {
   let now = 0;
   let nextId = 1;
   const codes = new Map<string, { challenge: string; redirectUri: string; scopes: string[]; used: boolean }>();
@@ -116,6 +116,8 @@ export async function startFakeBoat(clientId: string, redirectUris: string[]): P
       counts.api += 1;
       const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1] ?? "";
       bearers.push(bearer);
+      // A pasted API key of the same account: every action.
+      if (apiKeys.includes(bearer)) return json(res, 200, url.pathname === "/api/v1/me" ? { ok: true, user: { login: "maya-shah" } } : { ok: true, sandboxes: [] });
       const grant = grants.find((one) => one.access === bearer && !one.ended);
       if (!grant) return json(res, 401, { ok: false, error: "unauthorized", message: "Invalid token" });
       const needs = url.pathname === "/api/v1/me" ? "account.read" : req.method === "POST" ? "sandbox.create" : "sandbox.read";
