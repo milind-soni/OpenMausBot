@@ -4569,5 +4569,9 @@
   "approval.applied.skill.teammates": "{name} hat Skills im Team geändert: {title}",
   "skills.request.reviewTeammates": "Prüfe jede Änderung, bevor du sie anwendest",
   "botIdentity.ai.keyNeeded": "Bilder brauchen einen Bild-API-Schlüssel. KI-Abos wie Antigravity oder Gemini können hier keine Bilder erstellen.",
-  "botIdentity.ai.getGeminiKey": "Gemini-API-Schlüssel holen"
+  "botIdentity.ai.getGeminiKey": "Gemini-API-Schlüssel holen",
+  "automations.pauseAll": "Alle pausieren",
+  "automations.resumeAll": "Alle fortsetzen",
+  "automations.pausedAll.one": "1 Automatisierung pausiert.",
+  "automations.pausedAll.other": "{count} Automatisierungen pausiert."
 }
