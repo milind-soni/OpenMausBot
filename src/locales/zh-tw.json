@@ -12373,5 +12373,9 @@
   "keys.vps.servers.hintPlain": "可依名稱新增更多伺服器；之後每個機器人皆可在各自設定中指定其中一台，上方這台則維持為預設伺服器。",
   "keys.vps.servers.editIn": "在「裝置」中編輯 {name}",
   "keys.vps.field.sshSettingsName": "SSH 設定中的名稱",
-  "keys.vps.field.inherited": "{value}（預設）"
+  "keys.vps.field.inherited": "{value}（預設）",
+  "settings.continueAfterLimit.group": "達到使用上限時",
+  "settings.continueAfterLimit.title": "額度重置後自動繼續",
+  "settings.continueAfterLimit.desc": "因使用上限而停下的回合會在額度重置後從中斷處繼續,無需點擊按鈕。額度重置後會再次消耗您的方案。",
+  "settings.continueAfterLimit.error": "無法儲存此設定,請重試。"
 }

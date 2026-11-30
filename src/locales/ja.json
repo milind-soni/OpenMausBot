@@ -8287,5 +8287,9 @@
   "server.github.card.description": "GitHub に接続すると、{bot} が作業をあなたのリポジトリにプッシュできます。",
   "server.github.card.connectInApps": "コンピューターのアプリのこのカード、またはアプリ画面から GitHub に接続してください。",
   "githubSignIn.title": "GitHub サインイン",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "settings.continueAfterLimit.group": "利用上限に達したとき",
+  "settings.continueAfterLimit.title": "上限がリセットされたら自動で続ける",
+  "settings.continueAfterLimit.desc": "利用上限で止まったターンは、リセット後にボタンを押さなくても止まった続きから再開します。上限がリセットされると、再びお使いのプランを消費します。",
+  "settings.continueAfterLimit.error": "この設定を保存できませんでした。もう一度お試しください。"
 }

@@ -7448,5 +7448,9 @@
   "server.github.card.description": "Połącz z GitHubem, aby {bot} mógł wysyłać swoją pracę do Twoich repozytoriów.",
   "server.github.card.connectInApps": "Połącz z GitHubem przez tę kartę w aplikacji na komputerze albo w Aplikacjach.",
   "githubSignIn.title": "Logowanie do GitHuba",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "settings.continueAfterLimit.group": "Gdy zostanie osiągnięty limit użycia",
+  "settings.continueAfterLimit.title": "Kontynuuj samodzielnie po zresetowaniu limitu",
+  "settings.continueAfterLimit.desc": "Tura zatrzymana przez limit użycia wznawia się po zresetowaniu limitu od miejsca, w którym stanęła, bez naciskania przycisku. Po zresetowaniu limitu ponownie zużywa Twój plan.",
+  "settings.continueAfterLimit.error": "Nie udało się zapisać tego ustawienia. Spróbuj ponownie."
 }

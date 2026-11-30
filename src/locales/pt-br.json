@@ -12463,5 +12463,9 @@
   "server.github.card.description": "Conecte o GitHub para que {bot} possa enviar o trabalho para os seus repositórios.",
   "server.github.card.connectInApps": "Conecte o GitHub por este cartão no app do seu computador, ou em Apps.",
   "githubSignIn.title": "Login no GitHub",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "settings.continueAfterLimit.group": "Quando um limite de uso é atingido",
+  "settings.continueAfterLimit.title": "Continuar sozinho quando o limite for renovado",
+  "settings.continueAfterLimit.desc": "Um turno interrompido por um limite de uso continua de onde parou depois da renovação, sem apertar nenhum botão. Ele volta a usar seu plano quando o limite é renovado.",
+  "settings.continueAfterLimit.error": "Não foi possível salvar esta configuração. Tente novamente."
 }

@@ -6752,5 +6752,9 @@
   "server.github.card.description": "Conecta GitHub para que {bot} pueda subir su trabajo a tus repositorios.",
   "server.github.card.connectInApps": "Conecta GitHub desde esta tarjeta en la app de tu ordenador o en Apps.",
   "githubSignIn.title": "Inicio de sesión en GitHub",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "settings.continueAfterLimit.group": "Cuando se alcanza un límite de uso",
+  "settings.continueAfterLimit.title": "Continuar solo cuando se restablezca el límite",
+  "settings.continueAfterLimit.desc": "Un turno que se detiene por un límite de uso continúa donde se quedó tras el restablecimiento, sin pulsar nada. Vuelve a usar tu plan cuando el límite se restablece.",
+  "settings.continueAfterLimit.error": "No se pudo guardar este ajuste. Inténtalo de nuevo."
 }

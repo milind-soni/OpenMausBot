@@ -6428,5 +6428,9 @@
   "server.github.card.connectInApps": "Kết nối GitHub từ thẻ này trong ứng dụng trên máy tính, hoặc trong Ứng dụng.",
   "githubSignIn.title": "Đăng nhập GitHub",
   "githubSignIn.tokenPlaceholder": "github_pat_…",
-  "shortcuts.start-fresh": "Bắt đầu lại cuộc trò chuyện này (giữ nguyên tin nhắn)"
+  "shortcuts.start-fresh": "Bắt đầu lại cuộc trò chuyện này (giữ nguyên tin nhắn)",
+  "settings.continueAfterLimit.group": "Khi đạt giới hạn sử dụng",
+  "settings.continueAfterLimit.title": "Tự tiếp tục khi giới hạn được đặt lại",
+  "settings.continueAfterLimit.desc": "Một lượt bị dừng do giới hạn sử dụng sẽ tiếp tục từ chỗ đã dừng sau khi đặt lại, không cần bấm nút. Nó dùng lại gói của bạn khi giới hạn được đặt lại.",
+  "settings.continueAfterLimit.error": "Không thể lưu cài đặt này. Vui lòng thử lại."
 }

@@ -6247,5 +6247,9 @@
   "server.github.card.description": "{bot} işini depolarınıza gönderebilsin diye GitHub'ı bağlayın.",
   "server.github.card.connectInApps": "GitHub'ı bilgisayarınızdaki uygulamada bu karttan ya da Uygulamalar'dan bağlayın.",
   "githubSignIn.title": "GitHub oturumu",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "settings.continueAfterLimit.group": "Kullanım sınırına ulaşıldığında",
+  "settings.continueAfterLimit.title": "Sınır yenilenince kendiliğinden devam et",
+  "settings.continueAfterLimit.desc": "Kullanım sınırında duran bir tur, sınır yenilendikten sonra düğmeye basmadan kaldığı yerden devam eder. Sınır yenilenince planınızı yeniden kullanır.",
+  "settings.continueAfterLimit.error": "Bu ayar kaydedilemedi. Lütfen yeniden deneyin."
 }

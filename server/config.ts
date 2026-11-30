@@ -195,6 +195,7 @@ const featureConfigSchema = z.object({
   /** Computer sharing. Off unless true, set by hand: there is no Settings toggle. */
   sharedComputers: z.boolean().optional(),
   claudeUserMcp: z.boolean().optional(), // Claude bots also load this machine's Claude Code MCP servers. Off unless true: tools cost tokens.
+  continueAfterLimit: z.boolean().optional(), // A conversation whose turn stopped on a usage limit continues by itself once the limit resets. Off unless true.
   claudeUserSkills: z.boolean().optional(), // Claude bots also load the skills in ~/.claude/skills, in place. Off unless true.
   /** Retired: generated thread titles are always on. Still accepted so older config files load. */
   llmThreadTitles: z.boolean().optional(),
@@ -609,6 +610,10 @@ export function builtInBrowserEnabled(cfg: AppConfig, _env: NodeJS.ProcessEnv = 
 export function sharedComputersEnabled(cfg: AppConfig): boolean { return cfg.features?.sharedComputers === true; }
 /** A self-hosted server's own admin pairings may lend their computer unless this is false (each desktop asks its person first). */
 export function ownerLendingEnabled(cfg: AppConfig): boolean { return cfg.features?.sharedComputers !== false; }
+
+export function continueAfterLimitEnabled(cfg: Pick<AppConfig, "features">): boolean {
+  return cfg.features?.continueAfterLimit === true;
+}
 
 export function claudeUserMcpEnabled(cfg: Pick<AppConfig, "features">): boolean {
   return cfg.features?.claudeUserMcp === true;

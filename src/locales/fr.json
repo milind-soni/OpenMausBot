@@ -4164,5 +4164,9 @@
   "server.github.card.description": "Connectez GitHub pour que {bot} puisse pousser son travail vers vos dépôts.",
   "server.github.card.connectInApps": "Connectez GitHub depuis cette carte dans l'app de votre ordinateur, ou dans Apps.",
   "githubSignIn.title": "Connexion à GitHub",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "settings.continueAfterLimit.group": "Quand une limite d'utilisation est atteinte",
+  "settings.continueAfterLimit.title": "Reprendre automatiquement quand la limite est réinitialisée",
+  "settings.continueAfterLimit.desc": "Un tour arrêté par une limite d'utilisation reprend là où il s'était arrêté après la réinitialisation, sans bouton à presser. Il utilise de nouveau votre forfait une fois la limite réinitialisée.",
+  "settings.continueAfterLimit.error": "Impossible d'enregistrer ce réglage. Réessayez."
 }

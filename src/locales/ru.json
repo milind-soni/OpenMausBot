@@ -7502,5 +7502,9 @@
   "server.github.card.description": "Подключите GitHub, чтобы {bot} мог отправлять работу в ваши репозитории.",
   "server.github.card.connectInApps": "Подключите GitHub через эту карточку в приложении на компьютере или в разделе «Приложения».",
   "githubSignIn.title": "Вход в GitHub",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "settings.continueAfterLimit.group": "Когда достигнут лимит использования",
+  "settings.continueAfterLimit.title": "Продолжать самостоятельно после сброса лимита",
+  "settings.continueAfterLimit.desc": "Ход, остановленный лимитом использования, после сброса продолжается с того места, где остановился, без нажатия кнопки. Как только лимит сброшен, снова расходуется ваш тариф.",
+  "settings.continueAfterLimit.error": "Не удалось сохранить эту настройку. Попробуйте ещё раз."
 }

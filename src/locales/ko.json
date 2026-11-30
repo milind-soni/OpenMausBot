@@ -7979,5 +7979,9 @@
   "server.github.card.description": "GitHub를 연결하면 {bot}이(가) 작업을 내 저장소로 푸시할 수 있습니다.",
   "server.github.card.connectInApps": "컴퓨터의 앱에서 이 카드로, 또는 앱 화면에서 GitHub를 연결하세요.",
   "githubSignIn.title": "GitHub 로그인",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "settings.continueAfterLimit.group": "사용 한도에 도달했을 때",
+  "settings.continueAfterLimit.title": "한도가 초기화되면 자동으로 이어서 진행",
+  "settings.continueAfterLimit.desc": "사용 한도로 멈춘 턴은 초기화 후 버튼을 누르지 않아도 멈춘 곳부터 이어집니다. 한도가 초기화되면 다시 요금제를 사용합니다.",
+  "settings.continueAfterLimit.error": "이 설정을 저장하지 못했습니다. 다시 시도해 주세요."
 }

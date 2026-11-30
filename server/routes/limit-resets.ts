@@ -44,6 +44,35 @@ const text = (value: unknown, max: number) => typeof value === "string" && value
 // so a padded id that only matched after trimming would reach a conversation those checks never saw.
 const exactId = (value: unknown) => typeof value === "string" && value && value.length <= 128 && value === value.trim() ? value : null;
 
+export type ContinueAfterReset =
+  | { ok: true; status: 200 | 201; routine: Routine | undefined; messageId?: string }
+  | { ok: false; status: number; error: string };
+
+/** Sets up the one-time automation that continues a conversation once its engine's limit resets; 200 with the one already
+ * waiting when there is one. Behind the stopped turn's button and the "continue by itself" setting. */
+export async function continueAfterReset(deps: LimitResetRouteDeps, botId: string, threadId: string, auth?: RequestAuth): Promise<ContinueAfterReset> {
+  const title = deps.threadTitle(botId, threadId);
+  if (title === null) return { ok: false, status: 404, error: "no such conversation" };
+  const existing = waitingIn(deps.routines.listRoutines(), botId, threadId);
+  if (existing) return { ok: true, status: 200, routine: existing };
+  const engine = deps.threadEngine(botId, threadId);
+  if (!engine) return { ok: false, status: 409, error: "This conversation has no engine to wait for." };
+  const short = title.length > MAX_TITLE ? `${title.slice(0, MAX_TITLE - 1).trimEnd()}…` : title;
+  const schedule: Omit<LimitResetSchedule, "at"> = { type: "limit_reset", engine, repeat: "once" };
+  try {
+    const submitted = await deps.requests.submit({ botId, threadId, proposal: { action: "create", routine: {
+      name: `Continue “${short}”`.slice(0, 80), instructions: continueInstructions(short, deps.engineName(engine)), schedule,
+    } } });
+    const routineId = submitted.result?.resultId;
+    const routine = routineId ? deps.routines.listRoutines().find((candidate) => candidate.id === routineId) : undefined;
+    if (routine && auth) deps.created?.(routine.id, auth);
+    return { ok: true, status: 201, routine, messageId: submitted.messageId };
+  } catch (error) {
+    const status = (error as { status?: unknown }).status;
+    return { ok: false, status: typeof status === "number" ? status : 400, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 export function createLimitResetRoutes(deps: LimitResetRouteDeps): RouteHandler {
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
     if (path === "/api/limit-resets" && method === "GET") {
@@ -63,26 +92,8 @@ export function createLimitResetRoutes(deps: LimitResetRouteDeps): RouteHandler 
       const body = await readBody(req, 4096) as Record<string, unknown> | null;
       const botId = exactId(body?.botId), threadId = exactId(body?.threadId);
       if (!botId || !threadId) return json(res, 400, { error: "botId and threadId are required" });
-      const title = deps.threadTitle(botId, threadId);
-      if (title === null) return json(res, 404, { error: "no such conversation" });
-      const existing = waitingIn(deps.routines.listRoutines(), botId, threadId);
-      if (existing) return json(res, 200, { routine: existing });
-      const engine = deps.threadEngine(botId, threadId);
-      if (!engine) return json(res, 409, { error: "This conversation has no engine to wait for." });
-      const short = title.length > MAX_TITLE ? `${title.slice(0, MAX_TITLE - 1).trimEnd()}…` : title;
-      const schedule: Omit<LimitResetSchedule, "at"> = { type: "limit_reset", engine, repeat: "once" };
-      try {
-        const submitted = await deps.requests.submit({ botId, threadId, proposal: { action: "create", routine: {
-          name: `Continue “${short}”`.slice(0, 80), instructions: continueInstructions(short, deps.engineName(engine)), schedule,
-        } } });
-        const routineId = submitted.result?.resultId;
-        const routine = routineId ? deps.routines.listRoutines().find((candidate) => candidate.id === routineId) : undefined;
-        if (routine) deps.created?.(routine.id, auth);
-        return json(res, 201, { routine, messageId: submitted.messageId });
-      } catch (error) {
-        const status = (error as { status?: unknown }).status;
-        return json(res, typeof status === "number" ? status : 400, { error: error instanceof Error ? error.message : String(error) });
-      }
+      const made = await continueAfterReset(deps, botId, threadId, auth);
+      return json(res, made.status, made.ok ? { routine: made.routine, ...(made.messageId ? { messageId: made.messageId } : {}) } : { error: made.error });
     }
     if (path === "/api/limit-resets/after-reset" && method === "POST") {
       const body = await readBody(req, 4096) as Record<string, unknown> | null;

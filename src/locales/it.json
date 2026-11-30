@@ -12343,5 +12343,9 @@
   "server.github.card.clone": "{bot} non è riuscito a clonare {repo}: GitHub non è connesso.",
   "server.github.card.fetch": "{bot} non è riuscito a scaricare da {repo}: GitHub non è connesso.",
   "server.github.card.description": "Connetti GitHub perché {bot} possa inviare il suo lavoro ai tuoi repository.",
-  "server.github.card.connectInApps": "Connetti GitHub da questa scheda nell'app sul tuo computer, oppure in App."
+  "server.github.card.connectInApps": "Connetti GitHub da questa scheda nell'app sul tuo computer, oppure in App.",
+  "settings.continueAfterLimit.group": "Quando si raggiunge un limite di utilizzo",
+  "settings.continueAfterLimit.title": "Continua da solo quando il limite si azzera",
+  "settings.continueAfterLimit.desc": "Un turno interrotto da un limite di utilizzo riprende da dove si era fermato dopo l'azzeramento, senza premere alcun pulsante. Usa di nuovo il tuo piano quando il limite si azzera.",
+  "settings.continueAfterLimit.error": "Impossibile salvare questa impostazione. Riprova."
 }
