@@ -3,6 +3,7 @@ import { createElement, type Dispatch } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getDraft, recoverFailedComposerSend } from "@/lib/drafts";
 import { StoreProvider, useStore, type Action, type AppState, type Bot, type Message } from "./store";
 import { newChatBot, newChatThreadId } from "./new-chat";
 
@@ -38,6 +39,7 @@ let creates: Array<{ projectId?: string }>;
 let sends: Array<{ threadId?: string; text: string }>;
 let taskPatches: string[];
 let createAnswer: Promise<Response> | null;
+let rejectMessage: boolean;
 let switchAnswer: Promise<Response> | null;
 let patchAnswer: Promise<Response> | null;
 
@@ -50,6 +52,7 @@ beforeEach(async () => {
   sends = [];
   taskPatches = [];
   createAnswer = null;
+  rejectMessage = false;
   switchAnswer = null;
   patchAnswer = null;
   const stored = new Map<string, string>();
@@ -67,6 +70,7 @@ beforeEach(async () => {
     if (path === "/api/bots/bot/messages") {
       const body = JSON.parse(String(init?.body));
       sends.push(body);
+      if (rejectMessage) return json({ error: "not sent" }, 500);
       return json({ threadId: body.threadId, message: { ...line(body.sendId), sendId: body.sendId } });
     }
     if (/^\/api\/bots\/bot\/tasks\/[^/]+$/.test(path) && init?.method === "PATCH") {
@@ -285,6 +289,23 @@ describe("a new conversation opens blank and is made by its first send", () => {
     await vi.waitFor(() => expect(sends).toHaveLength(1));
 
     expect(creates).toEqual([{ projectId: "folder-1" }]);
+  });
+
+  it("puts a failed first message back in the conversation that was created", async () => {
+    rejectMessage = true;
+    const failed = vi.fn();
+    openBlank();
+    send("Hi", { onError: () => {
+      failed();
+      recoverFailedComposerSend({
+        draftId: `bot:bot:${DRAFT}`, revision: 0, attachments: [], sendId: "send-Hi", text: "Hi", requestText: "Hi", threadId: DRAFT,
+      });
+    } });
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce());
+
+    expect(sends).toEqual([expect.objectContaining({ threadId: "made", text: "Hi" })]);
+    expect(getDraft(localStorage, "bot:bot:made")).toBe("Hi");
+    expect(getDraft(localStorage, `bot:bot:${DRAFT}`)).toBe("");
   });
 
   it("gives the message back when the conversation cannot be made, and makes nothing", async () => {

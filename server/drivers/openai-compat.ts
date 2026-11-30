@@ -3,10 +3,12 @@
 import { titleCaseModelId, type ModelCatalog, type ProviderDriver } from "../contracts.ts";
 import { onWorkspaceServer, operatorEnvKey } from "../credential-env.ts";
 import { isLoopback } from "../provider-key-check.ts";
+import { isGlmOrigin } from "../../shared/glm-provider.ts";
 import { lmStudioV1Catalog } from "./local-inject.ts";
 import { isContextName, isOllama, pickedName, serveWithWindow } from "./ollama-context.ts";
 import { isOllamaServer, OLLAMA_PLACEHOLDER_KEY, ollamaOrigin, ollamaUnavailable, onOllamaPort, probeOllama, thinkingEffort, type OllamaModel, type OllamaStatus } from "./ollama.ts";
 import { createOpenAIChatRuntime } from "./openai-chat.ts";
+import { decodeCustomHeaders, type OpenAICompatCustomHeadersConfig } from "./openai-compat-headers.ts";
 import { decodeReasoningEfforts, reasoningBody, reasoningCatalog, reasoningChoices, rememberReasoning, waitForCatalog, type ReasoningChoices } from "./compat-reasoning.ts";
 import {
   freeDefault, freeFallbackCatalog, freeLabel, freeToolModels, freeToolsFirst, isOpenRouterOrigin, openRouterFreeTier,
@@ -106,6 +108,17 @@ export interface OpenAICompatConfig {
   reasoningEfforts?: Record<string, string[]>;
   /** How long a turn waits for the next piece of a reply before giving up; unset follows the server's default. */
   replyWaitMinutes?: number;
+  /** Opt-in outbound HTTP headers with trusted runtime variables such as {threadId}. */
+  customHeaders?: OpenAICompatCustomHeadersConfig;
+  /** The server serves a local model from an address that is not on this machine or network: a tunnel, a VPN
+   * hostname or a reverse proxy in front of Ollama, LM Studio or llama.cpp. Local-model turn handling applies. */
+  local?: boolean;
+}
+
+/** Whether a turn on this server gets local-model handling: text-form tool-call recovery, the repeat guard and
+ * corrective rounds. An address on this network says yes on its own; `local` opts in one that is not. */
+export function servesLocalModel(config: Pick<OpenAICompatConfig, "url" | "local">): boolean {
+  return config.local === true || onThisNetwork(config.url);
 }
 
 const CATALOGS = ["openai", "lmstudio", "ollama"] as const;
@@ -163,6 +176,7 @@ function decodeConfig(raw: unknown): OpenAICompatConfig {
   const ownKey = typeof config.apiKeyEnv === "string" && OWN_KEY_ENVS.has(config.apiKeyEnv);
   if (config.catalog !== undefined && !CATALOGS.includes(config.catalog as never)) throw new Error("catalog must be \"openai\", \"lmstudio\" or \"ollama\"");
   if (config.replyWaitMinutes !== undefined && !isReplyWait(config.replyWaitMinutes)) throw new Error(`replyWaitMinutes must be a whole number from 1 to ${MAX_REPLY_WAIT_MINUTES}`);
+  if (config.local !== undefined && typeof config.local !== "boolean") throw new Error("local must be a boolean");
   const envUrl = ownKey ? undefined : process.env.OPENAI_COMPAT_URL;
   const inherits = !ownKey && onWorkspaceServer(config.url, envUrl);
   return {
@@ -170,6 +184,8 @@ function decodeConfig(raw: unknown): OpenAICompatConfig {
     ...(config.managedModels ? { managedModels: config.managedModels as string[] } : {}),
     ...(reasoningEfforts ? { reasoningEfforts } : {}),
     ...(isReplyWait(config.replyWaitMinutes) ? { replyWaitMinutes: config.replyWaitMinutes } : {}),
+    ...(config.local === true ? { local: true } : {}),
+    ...(config.customHeaders !== undefined ? { customHeaders: decodeCustomHeaders(config.customHeaders) } : {}),
     url: (typeof config.url === "string" && config.url ? config.url : envUrl || "https://openrouter.ai/api/v1")
       .replace(/\/+$/, ""),
     apiKeyEnv: typeof config.apiKeyEnv === "string" && config.apiKeyEnv
@@ -223,7 +239,8 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
     const missingKey = !ownKeyVariable || OWN_KEY_ENVS.has(config.apiKeyEnv)
       ? "No API key — open Settings → AI → Providers."
       : `no API key — set ${config.apiKeyEnv} or add it to the instance config`;
-    const seeded = config.catalog === "openai" ? OPENAI_MODELS : isOllamaServer(config) ? NO_MODELS : DEFAULT_MODELS;
+    const glm = isGlmOrigin(config.url);
+    const seeded = config.catalog === "openai" ? OPENAI_MODELS : isOllamaServer(config) || glm ? NO_MODELS : DEFAULT_MODELS;
     let catalog: ModelCatalog = config.managedModels
       ? { default: config.managedModels[0], options: config.managedModels.map(id => ({ id, label: id })) }
       : config.model
@@ -346,7 +363,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
             label: openRouter ? freeLabel(label, row) : label,
             ...(contextWindow ? { contextWindow } : {}),
             ...(takesEffort(id, row) ? { variants: EFFORT_CHOICES } : {}),
-            ...(config.catalog === "openai" ? {} : { custom: true }),
+            ...(config.catalog === "openai" || glm ? {} : { custom: true }),
           });
         }
         if (!options.length) return;
@@ -391,6 +408,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
 
     // The first list says which models can call tools, and is what the engine list shows right after adding Ollama.
     if (loading && isOllamaServer(config)) await Promise.race([loading, new Promise((done) => { setTimeout(done, OLLAMA_FIRST_LIST_MS).unref(); })]);
+    let firstGlmList: Promise<unknown> | null = glm && loading ? loading.finally(() => { firstGlmList = null; }) : null;
 
     const runtime = createOpenAIChatRuntime({
       input,
@@ -404,7 +422,11 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
       models: () => reasoningCatalog(catalog, reasoningFor),
       prepareTurn: (turn, signal) => loading && (turn.variant || isOllamaServer(config)) ? waitForCatalog(loading, signal) : undefined,
       selectedReasoning: (model, variant) => Boolean(variant && fact(model)?.thinking?.choices.includes(variant)),
-      refreshModels: fetchModels,
+      refreshModels: async () => { if (firstGlmList) {
+          await firstGlmList;
+          if (catalog !== seeded) return;
+        }
+        await fetchModels(); },
       imageInput: (model) => fact(model)?.vision ?? true,
       ...(gemini ? { videoBytes: GEMINI_VIDEO_BYTES } : {}),
       toolUse: (model) => fact(model)?.tools ?? true,
@@ -433,7 +455,8 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
       missingKeyError: missingKey,
       unavailableReason: missingKey,
       timeoutMs: config.replyWaitMinutes ? config.replyWaitMinutes * 60_000 : idleTimeoutMs(),
-      ...(onThisNetwork(config.url) ? { livenessEveryMs: livenessEveryMs(), localModel: true } : {}),
+      ...(config.customHeaders ? { customHeaders: config.customHeaders } : {}),
+      ...(servesLocalModel(config) ? { livenessEveryMs: livenessEveryMs(), localModel: true } : {}),
       reasoning: true,
       billing: "metered",
       includeUsageInCompleted: true,

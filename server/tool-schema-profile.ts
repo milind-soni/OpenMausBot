@@ -327,9 +327,22 @@ export type SchemaFit =
   | { outcome: "trimmed" | "loosened" | "minimal"; schema: Json; bytes: number; from: number }
   | { outcome: "dropped"; bytes: number; from: number };
 
+/** The Gemini Schema subset the Antigravity and Gemini CLIs convert: an `x-*` extension such as
+ * `x-google-enum-descriptions`, or a local `$ref` it cannot resolve, makes the engine drop the whole tool from its call
+ * registry with no refusal, the way an oversized schema does: the model still reads the tool's definition, but every
+ * call fails as an unknown tool. Cleaning the schema before it is fitted keeps those tools registered; keywords the
+ * engine accepts pass through untouched. A schema whose refs do not all inline (a cycle, a ref that resolves to
+ * nothing) keeps its refs as they were rather than half-inline them. */
+function geminiSafeSchema(schema: Json): Json {
+  const clean = structuredClone(schema);
+  stripAnnotations(clean);
+  const inlined = inlineRefs(clean);
+  return inlined && !JSON.stringify(inlined).includes('"$ref"') ? inlined : clean;
+}
+
 /** Least loss first, stopping at the first form that fits. */
 export function fitToolSchema(schema: Json, profile: ToolSchemaProfile): SchemaFit {
-  const typed = profile.id === "moonshot" ? withTypedMixedEnums(schema) : schema;
+  const typed = profile.id === "moonshot" ? withTypedMixedEnums(schema) : profile.id === "gemini" ? geminiSafeSchema(schema) : schema;
   const measured = profile.measureInlined ? inlineRefs(typed) : typed;
   const from = schemaBytes(measured ?? typed);
   if (measured && fits(measured, profile)) return { outcome: "kept", schema: typed, bytes: from };

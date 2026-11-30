@@ -59,7 +59,7 @@ export function MoreMenu({ stream, ready, typing, setting, zoom, pip, onViewport
   return (
     <details ref={menu} className="relative shrink-0">
       <summary className="list-none cursor-pointer rounded-md p-1.5 text-ink-secondary hover:bg-inset hover:text-ink [&::-webkit-details-marker]:hidden" aria-label={t("browser.panel.menu")} title={t("browser.panel.menu")}><EllipsisVertical size={16} /></summary>
-      <div className="absolute right-0 top-full z-40 mt-2 flex w-56 flex-col rounded-xl border border-hairline/50 bg-card p-1 text-[12px] text-ink shadow-xl" role="menu">
+      <div className="absolute right-0 bottom-full z-40 mb-2 max-h-[max(0px,calc(var(--browser-menu-room,100dvh)-1rem))] w-56 overflow-y-auto rounded-xl border border-hairline/50 bg-card p-1 text-[12px] text-ink shadow-xl" role="menu">
         {stream ? section(<>
           <div className="px-3 pb-1 pt-1.5 text-[11px] text-ink-tertiary">{t("browser.viewport.title")}</div>
           {VIEWPORTS.map((viewport) => (

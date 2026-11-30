@@ -528,7 +528,7 @@ describe("the model picker in Simple mode", () => {
     for (const label of ["Only this thread", "Thread + bot default"]) {
       const button = opened.nodes.find((node) => node.type === "button" && node.props.children === label)!;
       const classes = String(button.props.className).split(" ");
-      expect.soft(classes).toEqual(expect.arrayContaining(["min-h-6", "py-1"]));
+      expect.soft(classes).toEqual(expect.arrayContaining(["w-full", "py-1.5"]));
       expect.soft(classes).not.toContain("h-6");
     }
   });
