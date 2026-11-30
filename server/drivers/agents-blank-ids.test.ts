@@ -18,7 +18,7 @@ async function run(name: string, args: Json, answer: Json = { ok: true, messageI
     apiResponse: async (path, init) => ({ ok: true, status: 200, body: await client.api(path, init) }),
   };
   const result = await callTool(name, args, {
-    botId: "bot-blank", threadId: "thread-blank", depth: 0, externalRuntime: false, sharedComputers: true, client,
+    botId: "bot-blank", threadId: "thread-blank", externalRuntime: false, sharedComputers: true, client,
   });
   return { result, sent };
 }
