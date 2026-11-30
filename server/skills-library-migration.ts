@@ -326,7 +326,14 @@ export function restoreBotSkillsFromLibrary(
   const skip = (name: string, detail: string) => outcomes.push({ botId: bot.id, name, outcome: "skipped", detail });
   const restore = (name: string, source: string, entry: SkillManifestEntry) => {
     const target = adoptSkillDirectory(source, skillsRoot, name);
-    const written = restoreManifestEntry(bot.id, name, entry);
+    let written: ReturnType<typeof restoreManifestEntry>;
+    try {
+      written = restoreManifestEntry(bot.id, name, entry);
+    } catch (error) {
+      // The directory is adopted but its entry never committed: drop it so a later sweep can finish.
+      rmSync(target, { recursive: true, force: true });
+      throw error;
+    }
     if ("error" in written) {
       rmSync(target, { recursive: true, force: true });
       throw new Error(written.error);
