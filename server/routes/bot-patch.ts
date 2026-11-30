@@ -678,12 +678,14 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         await interruptAllDirectThreads(existingBot.id);
         const routine = routines!.activeBotRunForBot(existingBot.id);
         if (routine) await routines!.cancelRun(routine.id);
-        for (const groupTurn of groupTurnsForBot(existingBot.id)) {
+        const groupTurns = groupTurnsForBot(existingBot.id);
+        for (const groupTurn of groupTurns) {
           cancelGroupTurnOperations(groupTurn.group.id, groupTurn.threadId);
           revokeInternalCapabilitiesForThread(groupTurn.threadId);
-          await runningTurnInstance(existingBot, groupTurn.threadId)?.adapter.interruptTurn(groupTurn.threadId).catch(() => {});
-          closeOpenApprovals(groupTurn.threadId);
         }
+        await Promise.allSettled(groupTurns.map((groupTurn) =>
+          runningTurnInstance(existingBot, groupTurn.threadId)?.adapter.interruptTurn(groupTurn.threadId)));
+        for (const groupTurn of groupTurns) closeOpenApprovals(groupTurn.threadId);
       }
       const chiefMovedSections =
         Boolean(existingBot?.chiefOfStaff) &&

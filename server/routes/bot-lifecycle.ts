@@ -45,12 +45,14 @@ export function createBotLifecycleRoutes(deps: BotLifecycleRouteDeps): RouteHand
               }
               await routines!.cancelRun(routineRun.id);
             }
-            for (const groupTurn of groupTurnsForBot(bot.id)) {
+            const groupTurns = groupTurnsForBot(bot.id);
+            for (const groupTurn of groupTurns) {
               cancelGroupTurnOperations(groupTurn.group.id, groupTurn.threadId);
               revokeInternalCapabilitiesForThread(groupTurn.threadId);
-              await runningTurnInstance(bot, groupTurn.threadId)?.adapter.interruptTurn(groupTurn.threadId).catch(() => {});
-              closeOpenApprovals(groupTurn.threadId);
             }
+            await Promise.allSettled(groupTurns.map((groupTurn) =>
+              runningTurnInstance(bot, groupTurn.threadId)?.adapter.interruptTurn(groupTurn.threadId)));
+            for (const groupTurn of groupTurns) closeOpenApprovals(groupTurn.threadId);
           }),
       );
       return json(res, 200, { ok: true });
