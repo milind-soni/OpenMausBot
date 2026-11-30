@@ -172,6 +172,18 @@ it("with Continue by itself on, the stopped turn sets up its own run and finishe
   });
 }, 120_000);
 
+it("with Continue by itself on and a backup carrying on, no run is set up for the reset", async () => {
+  await withLimitFixture({ recovery: { enabled: true, backup: codex }, features: { continueAfterLimit: true } }, async ({ api, control, limit }) => {
+    limit(Math.floor(Date.now() / 1000) + 25);
+    const { bot } = await control("new-bot", "--name", "Planner");
+    const threadId = bot.activeTaskId;
+    await control("send", "--bot", bot.id, "--task", threadId, "--text", "Draft the launch plan");
+    expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("settled");
+    expect((await messagesOf(api, threadId)).findLast((message) => message.role === "bot" && message.kind === "text")).toMatchObject({ text: "done from fake codex" });
+    expect((await api("GET", "/api/routines")).routines.filter((routine: any) => routine.sourceThreadId === threadId)).toEqual([]);
+  });
+}, 120_000);
+
 it("continues on the backup engine with one line, and goes back to its own engine after the reset", async () => {
   await withLimitFixture({ recovery: { enabled: true, backup: codex } }, async ({ api, control, limit, lift, claudePrompts, evidence }) => {
     const resetsAt = Math.floor(Date.now() / 1000) + 25;
