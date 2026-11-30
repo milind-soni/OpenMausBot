@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { simpleParser } from "mailparser";
 
-import "../server-line-packs.ts";
 import { draftsFolder, MAX_FILE_ATTACHMENT_BYTES, openGuard, saveDraft, sendMessage } from "./client.ts";
 import { createEmailHost, type EmailFileReader } from "./host.ts";
 import { createEmailService } from "./service.ts";
