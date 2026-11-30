@@ -25,10 +25,10 @@ const DEFER = { [DEFER_TOOLS_ENV]: "1" };
 
 /** Bytes Claude Code sends up front for the agents server when the budget was last set; each may move at most 2%. */
 const UP_FRONT_BASELINE: Record<string, { whole: number; deferred: number }> = {
-  default: { whole: 3896, deferred: 1428 },
-  specialist: { whole: 1495, deferred: 1256 },
-  fullest: { whole: 3896, deferred: 1789 },
-  board: { whole: 3896, deferred: 1862 },
+  default: { whole: 3896, deferred: 1454 },
+  specialist: { whole: 1495, deferred: 1282 },
+  fullest: { whole: 3896, deferred: 1815 },
+  board: { whole: 3896, deferred: 1888 },
 };
 
 const listed = (env: Record<string, string>) => agentsToolList(env).listed as Array<{ name: string; description: string; inputSchema: unknown; _meta?: Record<string, unknown> }>;

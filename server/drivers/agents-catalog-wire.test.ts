@@ -94,38 +94,38 @@ const FULL = "skills+shared+voice+x+team+images+hosting";
 
 /** Bytes when the budget was last set; a profile may move at most 2% either way (lower it to lock in a win). */
 const BUDGET_BASELINE: Record<string, number> = {
-  "default": 62850,
-  "voice": 63631,
-  "shared": 65115,
-  "shared+voice": 65896,
-  "skills": 66779,
-  "skills+voice": 67560,
-  "skills+shared": 69044,
-  "skills+shared+voice": 69825,
-  "non-chief": 54477,
-  "voice+non-chief": 55258,
-  "shared+non-chief": 56742,
-  "shared+voice+non-chief": 57523,
-  "skills+non-chief": 56798,
-  "skills+voice+non-chief": 57579,
-  "skills+shared+non-chief": 59063,
-  "skills+shared+voice+non-chief": 59844,
-  "skills+shared+voice+cloud-home": 69581,
-  "skills+shared+voice+non-chief+cloud-home": 59600,
-  "default+legacy-switches": 62850,
-  "default+mausbot": 63501,
-  "skills+shared+voice+mausbot": 70476,
-  "skills+shared+voice+x": 73664,
-  "skills+shared+voice+x+team": 73664,
-  "default+no-computer-pick": 61638,
+  "default": 63465,
+  "voice": 64246,
+  "shared": 65730,
+  "shared+voice": 66511,
+  "skills": 67394,
+  "skills+voice": 68175,
+  "skills+shared": 69659,
+  "skills+shared+voice": 70440,
+  "non-chief": 55092,
+  "voice+non-chief": 55873,
+  "shared+non-chief": 57357,
+  "shared+voice+non-chief": 58138,
+  "skills+non-chief": 57413,
+  "skills+voice+non-chief": 58194,
+  "skills+shared+non-chief": 59678,
+  "skills+shared+voice+non-chief": 60459,
+  "skills+shared+voice+cloud-home": 70196,
+  "skills+shared+voice+non-chief+cloud-home": 60215,
+  "default+legacy-switches": 63465,
+  "default+mausbot": 64116,
+  "skills+shared+voice+mausbot": 71091,
+  "skills+shared+voice+x": 74279,
+  "skills+shared+voice+x+team": 74279,
+  "default+no-computer-pick": 62253,
   "default+room": 58198,
   "non-chief+room": 49650,
-  "skills+shared+voice+x+team+images": 75611,
-  "default+images": 64797,
-  "skills+shared+voice+x+team+images+hosting": 77535,
-  "default+hosting": 64713,
-  "default+tools-off": 58533,
-  "skills+shared+voice+x+team+board": 74388,
+  "skills+shared+voice+x+team+images": 76226,
+  "default+images": 65412,
+  "skills+shared+voice+x+team+images+hosting": 78150,
+  "default+hosting": 65328,
+  "default+tools-off": 59148,
+  "skills+shared+voice+x+team+board": 75003,
   "default+room+board": 60530,
 };
 
@@ -390,7 +390,7 @@ describe("agents proxy tools/list golden", () => {
     const names = (name: string) => toolsOf(wires[name]!).map((tool) => tool.name);
     expect(names("default+no-computer-pick")).toEqual(names("default").filter((tool) => tool !== "select_computer"));
     for (const name of ["default", "non-chief"]) {
-      expect(names(`${name}+room`), name).toEqual(names(name).filter((tool) => !["select_computer", "wait_until", "list_waits", "cancel_wait", "check_back", "burst", "rename_thread", "set_main_thread"].includes(tool)));
+      expect(names(`${name}+room`), name).toEqual(names(name).filter((tool) => !["select_computer", "wait_until", "list_waits", "cancel_wait", "check_back", "burst", "rename_thread", "set_main_thread", "chat_folders"].includes(tool)));
     }
     for (const [name, profile] of Object.entries(PROFILES)) {
       expect(names(name).includes("select_computer"), name).toBe(profile.env.OMB_COMPUTER_SELECTION === "1");
