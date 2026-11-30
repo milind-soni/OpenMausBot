@@ -12254,5 +12254,20 @@
   "server.github.card.clone": "{bot} 无法克隆 {repo}：GitHub 未连接。",
   "server.github.card.fetch": "{bot} 无法从 {repo} 拉取：GitHub 未连接。",
   "server.github.card.description": "连接 GitHub 后，{bot} 就能把工作推送到你的仓库。",
-  "server.github.card.connectInApps": "请在电脑上的应用中通过此卡片连接 GitHub，或在“应用”中连接。"
+  "server.github.card.connectInApps": "请在电脑上的应用中通过此卡片连接 GitHub，或在“应用”中连接。",
+  "pair.deviceOnOs": "{browser} on {os}",
+  "pair.deviceBrowser.edge": "Edge",
+  "pair.deviceBrowser.opera": "Opera",
+  "pair.deviceBrowser.chrome": "Chrome",
+  "pair.deviceBrowser.firefox": "Firefox",
+  "pair.deviceBrowser.safari": "Safari",
+  "pair.deviceBrowser.browser": "Browser",
+  "pair.deviceOs.iphone": "iPhone",
+  "pair.deviceOs.ipad": "iPad",
+  "pair.deviceOs.android": "Android",
+  "pair.deviceOs.mac": "Mac",
+  "pair.deviceOs.windows": "Windows",
+  "pair.deviceOs.linux": "Linux",
+  "serverError.auth.browserNotSignedIn": "unauthorized: this browser is not signed in. Open the sign-in link that openmausbot serve or openmausbot pair prints on this computer, or pair it with a code from Settings → Devices",
+  "serverError.auth.sessionExpired": "unauthorized: this session has expired or was revoked; pair this device again"
 }

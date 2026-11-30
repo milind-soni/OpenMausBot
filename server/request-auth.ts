@@ -9,6 +9,8 @@ import { BOT_PROFILE_PATCH_FIELDS } from "./bot-profile.ts";
 import { LICENSE_PROOF_HEADER } from "./license-proof.ts";
 import type { Scope, SessionRecord, SessionRegistry } from "./sessions.ts";
 import { denyReason as companionDenial, isCompanionNotice } from "../companion/src/routes.ts";
+import type { ServerTextParams } from "../shared/server-text.ts";
+import { userError, type UserError, type UserErrorKey } from "./user-errors.ts";
 
 /** `owner`: the machine's owner. `service`: a shared server where every bot's shell is a loopback caller too,
  * so loopback without a session may reach only SERVICE_ALLOW. */
@@ -28,6 +30,8 @@ export interface RequestAuthResult {
   auth: RequestAuth | null;
   status: 401 | 403;
   error: string;
+  errorKey?: UserErrorKey;
+  errorParams?: ServerTextParams;
 }
 
 const LOOPBACK_SCOPES: readonly Scope[] = ["admin", "client"];
@@ -164,7 +168,7 @@ function localBrowserTrust(env: NodeJS.ProcessEnv, fromSource: boolean, trust: L
   return { trusted: true, warning: `${LOCAL_BROWSER_TRUST}=1: browsers on this machine act as the owner (development only)` };
 }
 
-export const BROWSER_SIGN_IN = "unauthorized: this browser is not signed in. Open the sign-in link that openmausbot serve or openmausbot pair prints on this computer, or pair it with a code from Settings → Devices";
+export const BROWSER_SIGN_IN = userError("serverError.auth.browserNotSignedIn").error;
 
 export function isAllowedOrigin(origin: string | undefined | null): boolean {
   if (!origin) return true; // non-browser clients (CLIs, curl, tests) send none
@@ -687,7 +691,8 @@ function secureTokenMatch(actual: string | undefined, expected: string): boolean
 export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions): RequestAuthResult {
   const method = req.method ?? "GET";
   const path = options.url.pathname;
-  const deny = (status: 401 | 403, error: string): RequestAuthResult => ({ auth: null, status, error });
+  const deny = (status: 401 | 403, body: string | UserError): RequestAuthResult =>
+    typeof body === "string" ? { auth: null, status, error: body } : { auth: null, status, error: body.error, errorKey: body.errorKey, errorParams: body.errorParams };
 
   // A presented session credential wins over the loopback rule.
   const bearer = bearerToken(req.headers.authorization);
@@ -729,7 +734,7 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
   if (via) {
     const presented = via === "bearer" ? bearer : via === "cookie" ? cookie : null;
     if (presented && options.sessions.leftTeam(presented)) return deny(401, TEAM_LEFT_REFUSAL);
-    return deny(401, "unauthorized: this session has expired or was revoked; pair this device again");
+    return deny(401, userError("serverError.auth.sessionExpired"));
   }
 
   const proxied = isProxied(req);
@@ -747,7 +752,7 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
     }
     const desktopOwner = options.loopbackMutationToken !== undefined &&
       secureTokenMatch(headerValue(req.headers[DESKTOP_OWNER_HEADER]), options.loopbackMutationToken) && fromOwnPage(req);
-    if (fromBrowser(req) && !desktopOwner && !options.trustLocalBrowser) return deny(401, BROWSER_SIGN_IN);
+    if (fromBrowser(req) && !desktopOwner && !options.trustLocalBrowser) return deny(401, userError("serverError.auth.browserNotSignedIn"));
     if (options.loopbackMutationToken !== undefined && mutatingPublicRoute(method, path) && !desktopOwner) {
       return deny(403, "forbidden: this change must come from the desktop app or a paired device");
     }

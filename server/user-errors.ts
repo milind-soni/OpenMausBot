@@ -4,6 +4,9 @@ import { formatServerText, type ServerErrorBody, type ServerTextParams } from ".
 
 /** The client translates by key and falls back to this English, which the server keeps sending for older clients. */
 export const USER_ERROR = {
+  "serverError.auth.browserNotSignedIn":
+    "unauthorized: this browser is not signed in. Open the sign-in link that openmausbot serve or openmausbot pair prints on this computer, or pair it with a code from Settings → Devices",
+  "serverError.auth.sessionExpired": "unauthorized: this session has expired or was revoked; pair this device again",
   "serverError.pair.codeWrong": "pairing code is wrong or has expired; create a new one on the server",
   "serverError.pair.tooMany": "Too many wrong codes. Try again at {time}.",
   ...PAIRING_INPUT_PROBLEM_TEXT,

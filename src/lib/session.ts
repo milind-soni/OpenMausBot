@@ -53,7 +53,8 @@ export async function readSessionState(fetchImpl: typeof serverFetch = serverFet
   const body: unknown = await res.json().catch(() => ({}));
   const record = Object(body) as Record<string, unknown>;
   if (res.status === 401 || res.status === 403) {
-    return { kind: "unauthenticated", error: typeof record.error === "string" ? record.error : `${res.status}` };
+    const fallback = typeof record.error === "string" ? record.error : `${res.status}`;
+    return { kind: "unauthenticated", error: serverErrorText(body, fallback) };
   }
   if (!res.ok) return { kind: "unreachable", error: `${res.status} ${res.statusText}` };
   if (record.kind === "session" && typeof record.id === "string") {
@@ -120,10 +121,31 @@ export function takeInvitedEmailFromLocation(): string | null {
   return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) ? email : null;
 }
 
+type DeviceBrowser = "edge" | "opera" | "chrome" | "firefox" | "safari" | "browser";
+type DeviceOs = "iphone" | "ipad" | "android" | "mac" | "windows" | "linux";
+
+function deviceFromUserAgent(userAgent: string): { browser: DeviceBrowser; os?: DeviceOs } {
+  const browser: DeviceBrowser = /Edg\//.test(userAgent) ? "edge"
+    : /OPR\//.test(userAgent) ? "opera"
+    : /Chrome\//.test(userAgent) ? "chrome"
+    : /Firefox\//.test(userAgent) ? "firefox"
+    : /Safari\//.test(userAgent) ? "safari"
+    : "browser";
+  const os: DeviceOs | undefined = /iPhone/.test(userAgent) ? "iphone"
+    : /iPad/.test(userAgent) ? "ipad"
+    : /Android/.test(userAgent) ? "android"
+    : /Mac OS X/.test(userAgent) ? "mac"
+    : /Windows/.test(userAgent) ? "windows"
+    : /Linux/.test(userAgent) ? "linux"
+    : undefined;
+  return os ? { browser, os } : { browser };
+}
+
 export function defaultDeviceLabel(userAgent: string = navigator.userAgent): string {
-  const browser = /Edg\//.test(userAgent) ? "Edge" : /OPR\//.test(userAgent) ? "Opera" : /Chrome\//.test(userAgent) ? "Chrome" : /Firefox\//.test(userAgent) ? "Firefox" : /Safari\//.test(userAgent) ? "Safari" : "Browser";
-  const os = /iPhone/.test(userAgent) ? "iPhone" : /iPad/.test(userAgent) ? "iPad" : /Android/.test(userAgent) ? "Android" : /Mac OS X/.test(userAgent) ? "Mac" : /Windows/.test(userAgent) ? "Windows" : /Linux/.test(userAgent) ? "Linux" : "";
-  return os ? `${browser} on ${os}` : browser;
+  const { browser, os } = deviceFromUserAgent(userAgent);
+  const browserName = t(`pair.deviceBrowser.${browser}`);
+  if (!os) return browserName;
+  return t("pair.deviceOnOs", { browser: browserName, os: t(`pair.deviceOs.${os}`) });
 }
 
 /** A retry with the same id returns the same session, and nobody who merely shares this address can guess it. */

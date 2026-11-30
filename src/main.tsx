@@ -45,19 +45,18 @@ const teamName = () => serverFetch("/.well-known/openmausbot/environment").then(
 
 async function chooseRoot(): Promise<React.ReactNode> {
   const home = window.ogb?.home;
+  await pageLanguage;
   if (location.pathname === "/home" && home) return <HomeScreen bridge={home} manage={window.ogb?.cloudPlan?.manage} />;
   if (location.pathname === "/pair") {
     const signIn = takeBrowserSignInFromLocation();
     if (signIn) {
       const preview = await previewBrowserSignIn(signIn);
-      await pageLanguage;
       return preview ? <BrowserSignInPage credential={signIn} owner={preview.owner} team={preview.team} /> : <PairPage initialCode={null} reason={t("pair.browser.signInFailed")} />;
     }
     return <PairPage initialCode={takePairingCodeFromLocation()} initialEmail={takeInvitedEmailFromLocation()} />;
   }
   const session = await readSessionState();
   if (session.kind === "unauthenticated") {
-    await pageLanguage;
     if (session.error === TEAM_LEFT_REFUSAL) {
       signInGateShown("team_left");
       return <TeamLeftPage team={await teamName()} />;
@@ -70,7 +69,6 @@ async function chooseRoot(): Promise<React.ReactNode> {
   if (session.kind === "session") rememberTeamSignIn(session.teamSignIn);
   if (session.kind === "loopback" && session.trust === "service") {
     signInGateShown("service_trust");
-    await pageLanguage;
     return <PairPage initialCode={null} reason={t("pair.serviceTrust")} />;
   }
   if (location.pathname === "/desktop-viewer") {
@@ -79,7 +77,6 @@ async function chooseRoot(): Promise<React.ReactNode> {
   }
   if (location.pathname === "/local-app") {
     const { LocalAppWindow } = await import("./local-app-window");
-    await pageLanguage;
     return <LocalAppWindow id={new URLSearchParams(location.search).get("id") ?? ""} />;
   }
   const { default: App } = await (appPage ?? loadApp());

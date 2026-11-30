@@ -4436,5 +4436,20 @@
   "server.github.card.description": "Підключіть GitHub, щоб {bot} міг надсилати роботу у ваші репозиторії.",
   "server.github.card.connectInApps": "Підключіть GitHub через цю картку в застосунку на комп'ютері або в розділі «Застосунки».",
   "githubSignIn.title": "Вхід у GitHub",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "pair.deviceOnOs": "{browser} on {os}",
+  "pair.deviceBrowser.edge": "Edge",
+  "pair.deviceBrowser.opera": "Opera",
+  "pair.deviceBrowser.chrome": "Chrome",
+  "pair.deviceBrowser.firefox": "Firefox",
+  "pair.deviceBrowser.safari": "Safari",
+  "pair.deviceBrowser.browser": "Browser",
+  "pair.deviceOs.iphone": "iPhone",
+  "pair.deviceOs.ipad": "iPad",
+  "pair.deviceOs.android": "Android",
+  "pair.deviceOs.mac": "Mac",
+  "pair.deviceOs.windows": "Windows",
+  "pair.deviceOs.linux": "Linux",
+  "serverError.auth.browserNotSignedIn": "unauthorized: this browser is not signed in. Open the sign-in link that openmausbot serve or openmausbot pair prints on this computer, or pair it with a code from Settings → Devices",
+  "serverError.auth.sessionExpired": "unauthorized: this session has expired or was revoked; pair this device again"
 }
