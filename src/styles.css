@@ -2010,7 +2010,11 @@ body {
   0%, 94% { --settings-fade: 10px; }
   100% { --settings-fade: 0px; }
 }
-/* Settings scroll-mask; thumb colour comes from the overflow-* rules below. */
+/* A thin thumb that stays visible, so a long Settings page shows it goes on. */
+.settings-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-scrollbar) transparent;
+}
 @property --settings-fade-top {
   syntax: "<length>";
   inherits: false;
