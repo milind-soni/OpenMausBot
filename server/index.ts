@@ -9396,6 +9396,7 @@ type GroupTurnOrchestration = {
   roomHandoffId?: string;
   resumed?: boolean;
   systemInstructions: string;
+  skillRoutingText?: string;
   turnInstructions?: string;
   liveRoster?: string;
   turnNote?: string;
@@ -9997,7 +9998,7 @@ async function runClaimedGroupMemberTurn(
   // The start-up probe of this engine is part of setup, and the bridge decision needs the engine's version.
   const engineRead = registry.engineRead(instance.instanceId); if (engineRead) await engineRead;
   applyAgentsBridge(threadId, integrations, cfg, bot, turnEngine(instance, providerConfigs(), registry.lastSnapshot(instance.instanceId), cwd));
-  const roomSkillNames = workspace ? await skillRouting.roomNames(bot.id, threadId, text, orchestration?.turnInstructions, roomTurnBrief(threadId, bot, hop, latestUser)) : undefined;
+  const roomSkillNames = workspace ? await skillRouting.roomNames(bot.id, threadId, text, orchestration?.skillRoutingText ?? orchestration?.turnInstructions, roomTurnBrief(threadId, bot, hop, latestUser)) : undefined;
   const roomSystem = buildSystemPrompt(system, store.bot(bot.id)?.soul ?? bot.soul ?? "", [
     { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(teamHost.profileFor(threadId, cfg.profile)) }, { id: "people", label: "People", text: teamMessages.prompt(bot.id, threadId, Boolean(integrations.agents)) },
     { id: "files", label: "File locations", text: workspace ? workspaceLocationsPrompt(bot.id, cwd, readyBot.cwd, { attachFile: Boolean(integrations.agents) && !CLOUD_HOME && !HOSTED_WORKSPACE }) + teamFilesHost.promptLine(bot.id) : "" },
@@ -10489,7 +10490,7 @@ async function runGroupGoalStep(args: {
         () => groupProviderHandshakeSettled(args.operation),
         args.skillAuthoringClaim,
         {
-          systemInstructions: args.instructions,
+          systemInstructions: args.instructions, skillRoutingText: args.instructions,
           followMentions: false,
           result,
           goalRunId: run.runId,
