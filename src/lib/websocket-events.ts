@@ -1,7 +1,7 @@
 import { relayLink, type LiveEventSourceLike } from "./relay-server";
 
 export function isDirectWebBrowser(): boolean {
-  return typeof window !== "undefined" && !window.ogb?.platform && !relayLink();
+  return typeof window !== "undefined" && typeof WebSocket === "function" && !window.ogb?.platform && !relayLink();
 }
 
 export function websocketEvents(url: string): LiveEventSourceLike {
