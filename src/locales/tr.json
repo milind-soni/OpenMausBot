@@ -1170,7 +1170,7 @@
   "team.deleteKeepBotsSimple": "Botları ve grup sohbetleri, konuşmalarıyla birlikte kalır ama hiçbir departmanda olmaz. Departman ve paylaşılan talimatları silinir. Bu işlem geri alınamaz.",
   "team.delete": "Departmanı sil",
   "teamSettings.menu": "Tüm botların ayarları…",
-  "teamSettings.title": "{name} ekibindeki tüm botlar için ayarla",
+  "teamSettings.title": "{name} ekibindeki tüm botların ayarları",
   "teamSettings.general": "Genel",
   "teamSettings.close": "Departman ayarlarını kapat",
   "teamSettings.intro": "Bu departmandaki {count} bota, her botun kendi ayarlarındaki denetimlerin aynısıyla birer birer uygulanır. Reddedilecek botlar atlanır ve nedeniyle birlikte listelenir.",

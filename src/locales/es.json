@@ -1464,7 +1464,7 @@
   "team.deleteKeepBotsSimple": "Sus bots y chats de grupo se quedan, con sus conversaciones, fuera de cualquier departamento. Se eliminan el departamento y sus instrucciones compartidas. No se puede deshacer.",
   "team.delete": "Eliminar departamento",
   "teamSettings.menu": "Ajustes para todos los bots…",
-  "teamSettings.title": "Configurar para todos los bots de {name}",
+  "teamSettings.title": "Ajustes para todos los bots de {name}",
   "teamSettings.general": "General",
   "teamSettings.close": "Cerrar la configuración del departamento",
   "teamSettings.intro": "Se aplica a los {count} bots de este departamento, de uno en uno, con las mismas comprobaciones que la configuración de cada bot. Los bots que se rechazarían se omiten y aparecen con el motivo.",

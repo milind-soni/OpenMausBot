@@ -1659,7 +1659,7 @@
   "team.delete": "Usuń dział",
   "team.actions": "Działania dla działu {name}",
   "teamSettings.menu": "Ustawienia wszystkich botów…",
-  "teamSettings.title": "Ustaw dla wszystkich botów w dziale {name}",
+  "teamSettings.title": "Ustawienia wszystkich botów w dziale {name}",
   "teamSettings.general": "Ogólny",
   "teamSettings.close": "Zamknij ustawienia działu",
   "teamSettings.intro": "Dotyczy botów w tym dziale (liczba: {count}), po jednym naraz, z tymi samymi kontrolami co w ustawieniach każdego bota. Boty, które zostałyby odrzucone, są pomijane i wyświetlane z powodem.",

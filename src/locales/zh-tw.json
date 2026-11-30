@@ -1961,7 +1961,7 @@
   "team.delete": "刪除部門",
   "team.actions": "{name} 部門的動作",
   "teamSettings.menu": "所有機器人的設定…",
-  "teamSettings.title": "為 {name} 中的所有機器人設定",
+  "teamSettings.title": "{name} 中所有機器人的設定",
   "teamSettings.general": "一般",
   "teamSettings.close": "關閉部門設定",
   "teamSettings.intro": "套用至這個部門中的 {count} 個機器人，一次一個，並進行與各機器人自身設定相同的檢查。會被拒絕的機器人將被略過，並列出原因。",
