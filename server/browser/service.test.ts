@@ -705,4 +705,28 @@ describe("browsers on one computer", () => {
     const { existsSync } = await import("node:fs");
     expect(existsSync(replacement.downloadDir)).toBe(true);
   });
+
+  it("releases the profile's egress gate on close and drops closed temporary profiles from memory", async () => {
+    const released: Array<{ key: string; forget?: boolean }> = [];
+    const { service, call } = setup({
+      releaseEgress: (key, options) => { released.push({ key, forget: options?.forget }); },
+    });
+    const temp = { session: "guest-1", key: "temp:guest-1" };
+    await call("agent_browser_open", { url: "https://example.com/form" }, temp);
+    expect(service.profiles().map((p) => p.key)).toEqual(["temp:guest-1"]);
+    await service.close(temp.session);
+    expect(service.profiles()).toHaveLength(0);
+    expect(released).toEqual([{ key: "temp:guest-1", forget: true }]);
+  });
+
+  it("releases the profile's egress gate when Chrome exits unexpectedly", async () => {
+    const released: Array<{ key: string; forget?: boolean }> = [];
+    const { call, backend } = setup({
+      releaseEgress: (key, options) => { released.push({ key, forget: options?.forget }); },
+    });
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    backend.chromes[0]!.exit("killed");
+    await sleep(25);
+    expect(released).toEqual([{ key: "bot:a", forget: false }]);
+  });
 });

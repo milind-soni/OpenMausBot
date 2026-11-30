@@ -196,6 +196,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     host,
     ...(paneLink ? { pane: { backend: new PaneBackend(paneLink, DATA_DIR, (key) => browserEgress.open(key), { identity: () => cfg.browserEngine?.paneIdentity ?? "native" }), wanted: () => browserPaneWanted(cfg) } } : {}),
     egressPort: (key) => browserEgress.open(key),
+    releaseEgress: (key, options) => browserEgress.release(key, options),
     egressNotice: (key) => browserEgress.takeNotice(key),
     idleMs,
     language: deps.language,
@@ -704,7 +705,15 @@ export function createBrowserHost(deps: BrowserHostDeps) {
   function browserOwners(): Array<{ pid: number; start?: string; session: string; botIds: string[]; kind: "browser" }> {
     return [...usedBrowserSessions].flatMap(([session, spec]) => {
       // A browser attached to the person's own Chrome is theirs, not a bot's.
-      if (chromeTarget(session, spec) || attachesToChrome(spec.env)) return [];
+      if (attachesToChrome(spec.env)) return [];
+      const target = chromeTarget(session, spec);
+      if (target) {
+        const profile = chromeEngine.service.profiles().find((p) => p.key === target.key);
+        const pid = profile?.run?.opened.surface === "pane" ? null : (profile?.run?.opened.pid ?? null);
+        if (!pid || pid <= 0) return [];
+        const botIds = store.bots.filter((bot) => browserSessionsOf(bot.id, bot.browserProfile).includes(session)).map((bot) => bot.id);
+        return [{ pid, session, botIds, kind: "browser" as const }];
+      }
       let pid: number;
       try { pid = Number(readFileSync(browserDaemonFile(browserRuntimeEnv({ ...spec.env, AGENT_BROWSER_SESSION: session }), ".pid"), "utf8").trim()); } catch { return []; }
       // Only a pid checked to run this session's daemon (the file may outlive it on a Cloud's volume): browser-daemons.ts.
@@ -722,7 +731,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     for (const threadId of threadIds) {
       const browser = threadBrowser(threadId), botId = store.botByThread(threadId)?.id;
       const { session, spec } = browser ?? {};
-      if (session === undefined || !spec || chromeTarget(session, spec) || attachesToChrome(spec.env)) continue;
+      if (session === undefined || !spec || attachesToChrome(spec.env)) continue;
       if (store.bots.some((other) => other.id !== botId && browserSessionsOf(other.id, other.browserProfile).includes(session))) continue;
       sessions.set(session, spec);
     }
