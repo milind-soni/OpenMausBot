@@ -4574,5 +4574,9 @@
   "approval.applied.skill.teammates": "{name} hat Skills im Team geändert: {title}",
   "skills.request.reviewTeammates": "Prüfe jede Änderung, bevor du sie anwendest",
   "lend.why.off": "Computerfreigabe ist auf {name} ausgeschaltet, daher können seine Bots diesen Computer nicht nutzen. Bitte einen Bot dort, die Computerfreigabe wieder einzuschalten.",
-  "native.lend.sharingOff": "Computerfreigabe ist dort ausgeschaltet, daher können seine Bots diesen Computer nicht nutzen. Bitte einen Bot dort, die Computerfreigabe wieder einzuschalten."
+  "native.lend.sharingOff": "Computerfreigabe ist dort ausgeschaltet, daher können seine Bots diesen Computer nicht nutzen. Bitte einen Bot dort, die Computerfreigabe wieder einzuschalten.",
+  "automations.pauseAll": "Alle pausieren",
+  "automations.resumeAll": "Alle fortsetzen",
+  "automations.pausedAll.one": "1 Automatisierung pausiert.",
+  "automations.pausedAll.other": "{count} Automatisierungen pausiert."
 }

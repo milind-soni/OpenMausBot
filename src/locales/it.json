@@ -2253,7 +2253,7 @@
   "team.delete": "Elimina reparto",
   "team.actions": "Azioni per il reparto {name}",
   "teamSettings.menu": "Impostazioni per tutti i bot…",
-  "teamSettings.title": "Imposta per tutti i bot di {name}",
+  "teamSettings.title": "Impostazioni per tutti i bot di {name}",
   "teamSettings.general": "Generale",
   "teamSettings.close": "Chiudi impostazioni del reparto",
   "teamSettings.intro": "Si applica ai {count} bot di questo reparto, un bot alla volta, con gli stessi controlli delle impostazioni di ciascun bot. I bot che verrebbero rifiutati vengono saltati ed elencati con il motivo.",
