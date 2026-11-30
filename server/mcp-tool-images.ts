@@ -1,3 +1,5 @@
+import { providerMcpTool } from "./provider-tool-allow.ts";
+
 export interface McpImageContent {
   data: string;
   mimeType: string;
@@ -34,4 +36,18 @@ export function extractMcpImages(value: unknown): McpImageContent[] {
       ? (value as { content: unknown[] }).content
       : null;
   return arr ? arr.map(asImageBlock).filter((v): v is McpImageContent => v !== null) : [];
+}
+
+/**
+ * OpenMausBot's own computer and browser tools. The bot reads their screenshots; the chat gets none of them (the bot
+ * sends one with attach_file when asked). Custom servers can't take these names (shared/mcp-name.ts).
+ */
+export function isOwnScreenTool(server: unknown, tool: unknown): boolean {
+  return server === "computer" || server === "browser" || (server === "agents" && tool === "shared_computer");
+}
+
+/** The same check for a namespaced tool name, `mcp__<server>__<tool>`. */
+export function isOwnScreenToolName(name: unknown): boolean {
+  const parsed = typeof name === "string" ? providerMcpTool(name) : null;
+  return !!parsed && isOwnScreenTool(parsed.server, parsed.tool);
 }

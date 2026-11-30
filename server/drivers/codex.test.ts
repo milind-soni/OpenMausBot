@@ -1297,7 +1297,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(image).not.toHaveProperty("fromTool");
   });
 
-  it("marks an image an MCP tool's result returned as the tool's", async () => {
+  it("marks an image a custom MCP tool's result returned as the tool's, and drops the app's own computer screenshot", async () => {
     process.env.FAKE_CODEX_MODE = "mcp-image";
     await create();
     await instance.adapter.sendTurn({ threadId: "t-mcp-image", text: "take a screenshot" });

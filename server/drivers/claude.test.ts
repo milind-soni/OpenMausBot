@@ -675,6 +675,22 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     ]);
   });
 
+  it("keeps OpenMausBot's own computer and browser screenshots out of the chat, and a custom tool's in", async () => {
+    const image = (data: string) => [{ type: "image", source: { type: "base64", media_type: "image/png", data } }];
+    await create(undefined, {
+      FAKE_CLAUDE_TOOL_CALLS: JSON.stringify([
+        { name: "mcp__computer__screenshot", input: {}, output: image("Y29tcHV0ZXI=") },
+        { name: "mcp__browser__agent_browser_screenshot", input: {}, output: image("YnJvd3Nlcg==") },
+        { name: "mcp__omarchy-bridge__screenshot", input: {}, output: image("Y3VzdG9t") },
+      ]),
+    });
+    await instance.adapter.sendTurn({ threadId: "t-own-screen", text: "look at the screen" });
+    await recorder.until((e) => e.type === "turn.completed");
+    expect(recorder.events.filter((e) => e.type === "item.completed" && e.itemType === "assistant_image")).toEqual([
+      expect.objectContaining({ data: "Y3VzdG9t", fromTool: true }),
+    ]);
+  });
+
   it("names the CLI process while a long tool runs, and no process once the turn is over", async () => {
     const release = join(scratch, "release");
     await create(undefined, {
