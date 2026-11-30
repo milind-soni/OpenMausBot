@@ -1,5 +1,5 @@
-import { EventEmitter } from "node:events";
-import type { Server } from "node:http";
+import { EventEmitter, once } from "node:events";
+import { Agent, createServer, get, type Server } from "node:http";
 import type { NetworkInterfaceInfo } from "node:os";
 import { describe, expect, it } from "vitest";
 
@@ -58,6 +58,46 @@ describe("the LAN listener", () => {
     lan.emit("connection", stranger);
     lan.emit("connection", neighbour);
     expect([stranger.destroyed, neighbour.destroyed]).toEqual([true, false]);
+  });
+
+  it("opens a fresh HTTP connection for each Windows desktop loopback request", async () => {
+    const server = createServer((req, res) => res.end(req.url));
+    const hostname = listenHost(server, { OMB_DESKTOP_PARENT: "1" }, "win32");
+    const agent = new Agent({ keepAlive: true });
+    server.listen(0, hostname);
+    try {
+      await once(server, "listening");
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
+      for (const path of ["/", "/assets/index.js"]) {
+        const result = await new Promise<{ connection?: string; body: string; reusedSocket: boolean }>((resolve, reject) => {
+          const req = get({ hostname, port: address.port, path, agent, signal: AbortSignal.timeout(5_000) }, (res) => {
+            let body = "";
+            res.setEncoding("utf8");
+            res.on("data", (chunk: string) => { body += chunk; });
+            res.once("error", reject);
+            res.once("end", () => resolve({ connection: res.headers.connection, body, reusedSocket: req.reusedSocket }));
+          });
+          req.once("error", reject);
+        });
+        expect(result).toEqual({ connection: "close", body: path, reusedSocket: false });
+      }
+    } finally {
+      agent.destroy();
+      const closed = once(server, "close");
+      server.close();
+      await closed;
+    }
+  });
+
+  it("keeps the existing connection policy for standalone, non-Windows and LAN listeners", () => {
+    const server = createServer();
+    listenHost(server, {}, "win32");
+    expect(server.maxRequestsPerSocket).toBe(0);
+    listenHost(server, { OMB_DESKTOP_PARENT: "1" }, "linux");
+    expect(server.maxRequestsPerSocket).toBe(0);
+    listenHost(server, { OMB_DESKTOP_PARENT: "1", OMB_LAN: "1" }, "win32");
+    expect(server.maxRequestsPerSocket).toBe(0);
   });
 
   it("links to this network's address with OMB_LAN=1 only", () => {

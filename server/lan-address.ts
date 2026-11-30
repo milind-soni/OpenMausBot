@@ -50,8 +50,12 @@ export function privateConnection(localAddress: string | undefined, remoteAddres
 
 /** Where the server listens: loopback, or with OMB_LAN=1 every IPv4 address with each connection held to private ends,
  * so a new Wi-Fi network or DHCP lease needs no restart. */
-export function listenHost(server: Server, env: NodeJS.ProcessEnv = process.env): string {
-  if (env.OMB_LAN !== "1") return "127.0.0.1";
+export function listenHost(server: Server, env: NodeJS.ProcessEnv = process.env, platform = process.platform): string {
+  if (env.OMB_LAN !== "1") {
+    // Requests on reused HTTP connections can stall on Windows desktop loopback.
+    if (platform === "win32" && env.OMB_DESKTOP_PARENT === "1") server.maxRequestsPerSocket = 1;
+    return "127.0.0.1";
+  }
   server.on("connection", (socket: Socket) => {
     if (!privateConnection(socket.localAddress, socket.remoteAddress)) socket.destroy();
   });
