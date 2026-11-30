@@ -384,9 +384,12 @@ export function lmStudioV1Catalog(
 export async function probeLocalInjects(
   env: Record<string, string | undefined> = process.env,
   fetchImpl: typeof fetch = fetch,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<InjectedModel[]> {
   const seenHosts = new Set<string>();
   const hosts = LOCAL_HOSTS.filter((host) => {
+    // Rapid-MLX runs only on a Mac, so nothing else asks port 8000 (a common port for other local servers).
+    if (host.id === "rapid_mlx" && platform !== "darwin") return false;
     const key = host.baseUrl.replace(/\/$/, "");
     if (seenHosts.has(key)) return false;
     seenHosts.add(key);
@@ -436,13 +439,14 @@ export async function mergeLocalInject(
   catalog: ModelCatalog,
   env: Record<string, string | undefined> = process.env,
   fetchImpl: typeof fetch = fetch,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<ModelCatalog> {
   const vitest = env.VITEST ?? process.env.VITEST;
   const probe = env.OPENMAUSBOT_PROBE_LOCAL_INJECT ?? process.env.OPENMAUSBOT_PROBE_LOCAL_INJECT;
   if (vitest === "true" && probe !== "1") return catalog;
   // An engine's own config lists whatever it was last told to run, which may be a name that carries a window.
   catalog = { ...catalog, options: catalog.options.filter((option) => !isContextName(option.id)) };
-  const extras = await probeLocalInjects(env, fetchImpl);
+  const extras = await probeLocalInjects(env, fetchImpl, platform);
   if (!extras.length) return catalog;
   const liveApiIds = new Set(extras.map((extra) => extra.model));
   const options = catalog.options

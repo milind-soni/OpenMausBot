@@ -81,6 +81,7 @@ describe("Rapid-MLX discovery", () => {
           ],
         }));
       },
+      "darwin",
     );
     expect(rapidRequests).toEqual(["http://127.0.0.1:8000/v1/models"]);
     expect(catalog.options).toEqual([
@@ -109,7 +110,7 @@ describe("Rapid-MLX discovery", () => {
       rapidRequests.push([String(url), new Headers(init?.headers).get("Authorization")]);
       if (String(url).endsWith("/health")) return Response.json(health);
       return new Response("unauthorized", { status: 401 });
-    });
+    }, "darwin");
     expect(models).toEqual([]);
     expect(rapidRequests).toEqual([
       ["http://127.0.0.1:8000/v1/models", null],
@@ -126,7 +127,7 @@ describe("Rapid-MLX discovery", () => {
         return new Response(null, { status: 302, headers: { Location: "http://127.0.0.1:9999/health" } });
       }
       return new Response("unauthorized", { status: 401 });
-    });
+    }, "darwin");
     expect(models).toEqual([]);
     expect(rapidRequests).toEqual([
       ["http://127.0.0.1:8000/v1/models", null, "manual"],
@@ -145,7 +146,7 @@ describe("Rapid-MLX discovery", () => {
       }
       if (!authorization) return new Response("unauthorized", { status: 401 });
       return Response.json({ data: [{ id: "nomic-ai/chat", owned_by: "rapid-mlx", capabilities: ["text"] }] });
-    });
+    }, "darwin");
     expect(rapidRequests).toEqual([
       ["http://127.0.0.1:8000/v1/models", null],
       ["http://127.0.0.1:8000/health", null],
@@ -161,8 +162,18 @@ describe("Rapid-MLX discovery", () => {
         default_model: "other-chat",
         data: [{ id: "other-chat", owned_by: ownedBy, loaded: true }],
       }));
-    });
+    }, "darwin");
     expect(models).toEqual([]);
+  });
+
+  it.each(["linux", "win32"] as const)("never asks port 8000 on %s", async (platform) => {
+    const asked: string[] = [];
+    await probeLocalInjects({ RAPID_MLX_API_KEY: "rapid-secret" }, async (url) => {
+      asked.push(String(url));
+      return new Response("nope", { status: 500 });
+    }, platform);
+    expect(asked.filter((url) => url.startsWith("http://127.0.0.1:8000/"))).toEqual([]);
+    expect(asked.length).toBeGreaterThan(0);
   });
 });
 
