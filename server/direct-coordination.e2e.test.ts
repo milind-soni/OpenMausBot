@@ -175,6 +175,8 @@ it("shows a tagged teammate's answer in the asker's chat under its own name", ()
   expect(said).toContainEqual(expect.objectContaining({ role: "bot", kind: "text", text: "Yes, the latest PHP version is fine for us.",
     from: expect.objectContaining({ botId: f.chief.id, name: "Clive" }) }));
   expect(said.filter((message: any) => message.roomRequest?.phase === "result")).toHaveLength(1);
+  const request = said.find((message: any) => message.role === "user" && message.text.startsWith("@Clive"));
+  expect(said.find((message: any) => message.from?.botId === f.chief.id && message.kind === "text").requestMessageId).toBe(request.id);
 }), 45_000);
 
 it.each([false, true])("starts independent work immediately and frees the Chief while waiting (source fails: %s)", fail => fixture(async f => {

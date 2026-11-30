@@ -27,6 +27,12 @@ describe("a teammate tagged in another bot's one-to-one chat", () => {
 });
 
 describe("the tagged teammate's reply", () => {
+  it("belongs to the person's request, so Stop still finds that request", () => {
+    expect(taggedAnswerRow(answered, wesChat, chief, is("chief"), "u1")?.requestMessageId).toBe("u1");
+    expect(taggedAnswerRow(answered, wesChat, chief, is("chief"))).not.toHaveProperty("requestMessageId");
+  });
+
+
   it("hides secrets like the teammate row does", () => {
     const key = "sk-ant-api03-" + "x".repeat(40);
     expect(taggedAnswerRow({ ...answered, result: `key ${key}` }, wesChat, chief, is("chief"))?.text).not.toContain(key);

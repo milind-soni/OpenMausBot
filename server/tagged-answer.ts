@@ -13,10 +13,12 @@ export function taggedAnswerRow(
   parent: Pick<HandoffView, "botId" | "groupId" | "parentId">,
   bot: Pick<WireBot, "id" | "name" | "color"> | null | undefined,
   tagged: (botId: string) => boolean,
+  requestMessageId?: string,
 ): Omit<Message, "id" | "at"> | null {
   if (!bot || parent.groupId || parent.parentId || child.botId === parent.botId || child.mode !== "consult" || child.status !== "completed") return null;
   const text = tagged(child.botId) ? redactSecretsInText(child.result.trim()) : "";
-  return text ? { role: "bot", kind: "text", text, from: { botId: bot.id, name: bot.name, color: bot.color }, roomRequest: { id: child.id, phase: "result" } } : null;
+  return text ? { role: "bot", kind: "text", text, from: { botId: bot.id, name: bot.name, color: bot.color }, roomRequest: { id: child.id, phase: "result" },
+    ...(requestMessageId ? { requestMessageId } : {}) } : null;
 }
 
 /** The line the chat's own bot reads when it is told the people it tagged: their answer is already in the chat. */

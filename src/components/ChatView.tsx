@@ -781,7 +781,18 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
   });
 
   const lastBotTextId = useMemo(
-    () => [...messages].reverse().find((m) => m.role === "bot" && m.kind === "text" && (!m.from || m.from.botId === bot.id))?.id,
+    () => {
+      // A teammate's tagged answer is not this bot's reply: Regenerate stays on this bot's answer to the same request, or none.
+      let skippedTeammate = false;
+      for (let i = messages.length - 1; i >= 0; i--) {
+        const m = messages[i]!;
+        if (skippedTeammate && m.role === "user") return undefined;
+        if (m.role !== "bot" || m.kind !== "text") continue;
+        if (!m.from || m.from.botId === bot.id) return m.id;
+        skippedTeammate = true;
+      }
+      return undefined;
+    },
     [messages, bot.id],
   ); const unreadDivider = useUnreadDivider({ threadId: bot.threadId, messages: chatMessages, following });
 
