@@ -328,11 +328,11 @@ describe("Settings → Features", () => {
     expect(featureSwitches()).toEqual({ skillBurger: true, threadTabs: false, skillsLibrary: false });
     fixture.switches.find((props) => (props as { "data-feature-switch"?: string })["data-feature-switch"] === "skillsLibrary")!.onClick!({} as never);
     expect(api).toHaveBeenCalledWith("/api/config", { method: "PATCH", body: JSON.stringify({ features: { skillsLibrary: true } }) });
-    fixture.config = { features: { skillBurger: true, threadTabs: false, skillsLibrary: true } };
+    fixture.config = { features: { skillBurger: true, threadTabs: false, skillsLibrary: true }, rooms: { turnTimeoutMinutes: 5 } };
     render("features");
     expect(featureSwitches()).toEqual({ skillBurger: true, threadTabs: false, skillsLibrary: true });
     expect(render("bots"), "the switch reveals the Skills section it gates").toContain('data-settings-block="skills"');
-    fixture.config = { features: { skillBurger: true, threadTabs: false, skillsLibrary: false } };
+    fixture.config = { features: { skillBurger: true, threadTabs: false, skillsLibrary: false }, rooms: { turnTimeoutMinutes: 5 } };
     expect(render("bots")).not.toContain('data-settings-block="skills"');
   });
 
