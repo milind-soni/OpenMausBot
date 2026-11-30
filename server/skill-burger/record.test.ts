@@ -144,6 +144,7 @@ const liveRecordings = (trace: RecordedTrace, calls: string[] = []): SkillBurger
   start: async (botId, threadId, url) => { calls.push(`start ${botId} ${threadId} ${url}`); return { startedAt: 1_000 }; },
   stop: async () => trace,
   cancel: async () => { calls.push("cancel"); return true; },
+  cancelSession: async () => 0,
 });
 const liveBrowser = { open: async () => ({ url: "wss://127.0.0.1:9222/devtools/browser/one" }) };
 
@@ -199,7 +200,7 @@ it("says why a recording cannot start, and drops one the person left", async () 
   }
   {
     const cancelled = vi.fn(async () => true);
-    const recordings: SkillBurgerRecordings = { start: async () => ({ startedAt: 1 }), stop: async () => ({ error: "not recording", status: 409 }), cancel: cancelled };
+    const recordings: SkillBurgerRecordings = { start: async () => ({ startedAt: 1 }), stop: async () => ({ error: "not recording", status: 409 }), cancel: cancelled, cancelSession: async () => 0 };
     const { api, bot } = await serve({ recordings, recording: liveBrowser });
     expect((await api(SKILL_BURGER_RECORD_STOP_PATH, send({ botId: bot, threadId: "t1", discard: true }))).body).toEqual({ cancelled: true });
     expect(cancelled).toHaveBeenCalledWith(bot, "t1");
@@ -213,7 +214,7 @@ it("says why a recording cannot start, and drops one the person left", async () 
 it("refuses an empty or missing recording, and reads one only for people who can see the bot", async () => {
   {
     const trace = await recordedTrace();
-    const recordings: SkillBurgerRecordings = { start: async () => ({ startedAt: 1 }), stop: async () => ({ ...trace, events: [] }), cancel: async () => true };
+    const recordings: SkillBurgerRecordings = { start: async () => ({ startedAt: 1 }), stop: async () => ({ ...trace, events: [] }), cancel: async () => true, cancelSession: async () => 0 };
     const { api, bot } = await serve({ recordings, recording: liveBrowser });
     expect((await api(SKILL_BURGER_RECORD_STOP_PATH, send({ botId: bot, threadId: "t1" }))).status).toBe(422);
   }
@@ -298,6 +299,7 @@ it("keeps a stopped demonstration for a retry when its save fails", async () => 
     start: async () => ({ startedAt: 1 }),
     stop: async () => (stops++ === 0 ? trace : { error: "This conversation is not recording.", status: 409 }),
     cancel: async () => true,
+    cancelSession: async () => 0,
   };
   const blocked = await blockedRoot();
   const { api, bot } = await serve({ recordings, dataDir: blocked });
@@ -319,6 +321,7 @@ it("drops a stopped demonstration the person discards after its save failed", as
     start: async () => ({ startedAt: 1 }),
     stop: async () => (stops++ === 0 ? trace : { error: "This conversation is not recording.", status: 409 }),
     cancel: async () => true,
+    cancelSession: async () => 0,
   };
   const blocked = await blockedRoot();
   const { api, bot } = await serve({ recordings, dataDir: blocked });

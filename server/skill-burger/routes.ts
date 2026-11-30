@@ -43,6 +43,8 @@ export interface SkillBurgerRouteDeps {
   levelOf?(auth: RequestAuth, botId: string): "none" | "view" | "chat" | "edit";
   /** The person making the request (a Team Cloud member's key), or null for this computer's own owner. */
   actorOf?(auth: RequestAuth): string | null;
+  /** The session that started a live recording, so revoking it can stop the watch. */
+  sessionOf?(auth: RequestAuth): string | null;
   /** A teammate a run handed work to, by the id or name it used: its name and role now. */
   teammate?(idOrName: string): { id?: string; name: string; role?: string } | undefined;
   /** Each burger's recent runs. */
@@ -244,7 +246,7 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       if (!deps.recording || !deps.recordings) return json(res, 503, { error: "Recording is not available here." });
       const opened = await deps.recording.open(auth, botId, threadId);
       if ("error" in opened) return json(res, opened.status, { error: opened.error });
-      const started = await deps.recordings.start(botId, threadId, opened.url);
+      const started = await deps.recordings.start(botId, threadId, opened.url, deps.sessionOf?.(auth) ?? undefined);
       if ("error" in started) return json(res, started.status, { error: started.error });
       return json(res, 201, { recording: { botId, threadId, startedAt: started.startedAt } });
     }

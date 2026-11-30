@@ -135,9 +135,11 @@ export class RecordingWatch {
 }
 
 export interface SkillBurgerRecordings {
-  start(botId: string, threadId: string, url: string): Promise<{ startedAt: number } | { error: string; status: number }>;
+  start(botId: string, threadId: string, url: string, owner?: string): Promise<{ startedAt: number } | { error: string; status: number }>;
   stop(botId: string, threadId: string): Promise<RecordedTrace | { error: string; status: number }>;
   cancel(botId: string, threadId: string): Promise<boolean>;
+  /** Stops every recording a session started, so signing that session out does not leave a browser watched. */
+  cancelSession(owner: string): Promise<number>;
 }
 
 /** Live recordings by conversation: one at a time, in memory, and dropped when the browser or the app goes. */
@@ -145,22 +147,26 @@ export function createRecordings(options: { connect?: Connect; now?: () => numbe
   const watching = new Map<string, RecordingWatch>();
   const starting = new Set<string>();
   const cancelled = new Set<string>();
+  const owners = new Map<string, string>();
   const key = (botId: string, threadId: string) => `${botId}\n${threadId}`;
   return {
-    async start(botId, threadId, url) {
+    async start(botId, threadId, url, owner) {
       const id = key(botId, threadId);
       if (watching.has(id) || starting.has(id)) return { error: "This conversation is already recording.", status: 409 };
       starting.add(id);
+      if (owner) owners.set(id, owner);
       const watch = new RecordingWatch({ ...(options.connect ? { connect: options.connect } : {}), ...(options.now ? { startedAt: options.now() } : {}) });
       try {
         await watch.start(url);
       } catch {
         starting.delete(id);
+        owners.delete(id);
         await watch.stop().catch(() => undefined);
         return { error: "The browser did not share a recording connection. Open its panel and try again.", status: 503 };
       }
       starting.delete(id);
       if (cancelled.delete(id)) {
+        owners.delete(id);
         await watch.stop().catch(() => undefined);
         return { error: "The recording was cancelled.", status: 409 };
       }
@@ -172,6 +178,7 @@ export function createRecordings(options: { connect?: Connect; now?: () => numbe
       const watch = watching.get(id);
       if (!watch) return { error: "This conversation is not recording.", status: 409 };
       watching.delete(id);
+      owners.delete(id);
       return watch.stop();
     },
     async cancel(botId, threadId) {
@@ -179,12 +186,29 @@ export function createRecordings(options: { connect?: Connect; now?: () => numbe
       const watch = watching.get(id);
       if (watch) {
         watching.delete(id);
+        owners.delete(id);
         await watch.stop().catch(() => undefined);
         return true;
       }
       if (!starting.has(id)) return false;
       cancelled.add(id);
       return true;
+    },
+    async cancelSession(owner) {
+      let stopped = 0;
+      for (const [id, watch] of [...watching]) {
+        if (owners.get(id) !== owner) continue;
+        watching.delete(id);
+        owners.delete(id);
+        await watch.stop().catch(() => undefined);
+        stopped += 1;
+      }
+      for (const id of [...starting]) {
+        if (owners.get(id) !== owner) continue;
+        cancelled.add(id);
+        stopped += 1;
+      }
+      return stopped;
     },
   };
 }

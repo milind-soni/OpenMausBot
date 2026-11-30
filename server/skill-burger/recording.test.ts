@@ -50,6 +50,16 @@ it("records each page the browser attaches, then merges the steps on stop", asyn
   expect(browser.closed).toBe(1);
 });
 
+it("stops the watch a session started when that session is signed out", async () => {
+  const browser = fakeBrowser();
+  const recordings = createRecordings({ connect: browser.connect });
+  expect(await recordings.start("bot", "t1", "wss://127.0.0.1:9222/devtools/browser/one", "session-1")).toEqual({ startedAt: expect.any(Number) });
+  expect(await recordings.cancelSession("session-2")).toBe(0);
+  expect(await recordings.cancelSession("session-1")).toBe(1);
+  expect(browser.closed).toBe(1);
+  expect(await recordings.stop("bot", "t1")).toMatchObject({ status: 409 });
+});
+
 it("stops recording at a passkey or one-time-code page until the person leaves it", async () => {
   const browser = fakeBrowser();
   const watch = new RecordingWatch({ connect: browser.connect });
