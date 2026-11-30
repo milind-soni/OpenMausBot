@@ -504,6 +504,8 @@ function Call({ bot }: { bot: Bot }) {
   const [phase, setPhase] = useState<Phase>(initialPhase);
   const [heard, setHeard] = useState("");
   const [note, setNote] = useState<string | null>(null);
+  // The × hides this note's words only; "Try microphone" stays, since the call has stopped listening.
+  const [dismissedNote, setDismissedNote] = useState<string | null>(null);
   const pushToTalk = usePushToTalk(bot.id, bridge, phase === "listening", () => {
     setNote(t("call.turns.pushToTalkFailed"));
   });
@@ -834,7 +836,7 @@ function Call({ bot }: { bot: Bot }) {
 
       {note && (
         <div className="flex max-w-[460px] flex-col items-center gap-2 text-center text-[13px] text-warning">
-          <span className="flex items-start gap-1.5"><span className="min-w-0 break-words">{note}</span><DismissWarning onDismiss={() => setNote(null)} /></span>
+          {note !== dismissedNote && <span className="flex items-start gap-1.5"><span className="min-w-0 break-words">{note}</span><DismissWarning onDismiss={() => setDismissedNote(note)} /></span>}
           <button
             onClick={listen}
             className="rounded-full border border-warning/40 px-3 py-1.5 text-[12px] hover:bg-warning/10"
