@@ -1,10 +1,10 @@
 // The Email tools: small flat inputs validated against their advertised schema. Reads say so in their annotations, so an
-// engine's normal approval quiets them and asks about a send.
+// engine's normal approval quiets them and asks about a send or a move.
 import type { ValidateFunction } from "ajv";
 
-import { EMAIL_TOOL_NAMES, type EmailToolName } from "../../shared/email.ts";
+import { EMAIL_READ_TOOL_NAMES, EMAIL_TOOL_NAMES, type EmailToolName } from "../../shared/email.ts";
 import { compileToolSchema, schemaProblems } from "../mcp-schema-validator.ts";
-import { checkSendBudget, MAX_INLINE_BASE64_CHARS, inlineAttachments, LIST_MAX } from "./client.ts";
+import { checkSendBudget, MAX_INLINE_BASE64_CHARS, inlineAttachments, LIST_MAX, MOVE_MAX, MOVE_ROLES } from "./client.ts";
 
 const ACCOUNT = { type: "string", maxLength: 320, description: "Which mailbox, by its address. Leave out when there is one." };
 const MAILBOX = { type: "string", minLength: 1, maxLength: 200, description: "A mailbox from EMAIL_LIST_MAILBOXES. Default INBOX." };
@@ -31,6 +31,10 @@ export const EMAIL_TOOLS = [
       html: { type: "string", minLength: 1, maxLength: 200_000 },
       inline_images: { type: "array", maxItems: 4, items: { type: "object", additionalProperties: false, required: ["cid", "data_base64"], properties: { cid: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}$" }, data_base64: { type: "string", maxLength: MAX_INLINE_BASE64_CHARS } } } },
       mailbox: MAILBOX, reply_to_uid: { type: "integer", minimum: 1 } }, ["to", "subject", "text"], { readOnlyHint: false, destructiveHint: true, openWorldHint: true }),
+  tool("EMAIL_MOVE_MESSAGES", "Move 1 to 50 messages by uid to another folder in the same mailbox, or to its trash, junk or archive folder. Give exactly one of to (a folder path from EMAIL_LIST_MAILBOXES) or role. Moving to the trash is how mail is deleted, and the person can undo a move in any mail client. Answers with the uids moved and those not found.",
+    { account: ACCOUNT, mailbox: MAILBOX, uids: { type: "array", minItems: 1, maxItems: MOVE_MAX, uniqueItems: true, items: { type: "integer", minimum: 1 }, description: `The messages' uids, 1 to ${MOVE_MAX}.` },
+      to: { type: "string", minLength: 1, maxLength: 200, description: "A folder path from EMAIL_LIST_MAILBOXES." }, role: { type: "string", enum: [...MOVE_ROLES], description: "A folder found by its RFC 6154 SPECIAL-USE flag, when it has one." } },
+    ["uids"], { readOnlyHint: false, destructiveHint: true, openWorldHint: true }),
 ] as const;
 
 export type EmailTool = (typeof EMAIL_TOOLS)[number];
@@ -40,7 +44,7 @@ export function isEmailToolName(name: unknown): name is EmailToolName {
   return typeof name === "string" && (EMAIL_TOOL_NAMES as readonly string[]).includes(name);
 }
 
-export const isEmailRead = (name: EmailToolName) => name !== "EMAIL_SEND_MESSAGE";
+export const isEmailRead = (name: EmailToolName) => (EMAIL_READ_TOOL_NAMES as readonly string[]).includes(name);
 
 let validators: Map<string, ValidateFunction> | undefined;
 export function emailToolCallProblem(name: unknown, args: unknown): string | null {
@@ -53,6 +57,10 @@ export function emailToolCallProblem(name: unknown, args: unknown): string | nul
   if (name === "EMAIL_SEND_MESSAGE") {
     try { checkSendBudget(args); inlineAttachments((args as { inline_images?: import("./client.ts").InlineImage[] }).inline_images); }
     catch (error) { return (error as Error).message; }
+  }
+  if (name === "EMAIL_MOVE_MESSAGES") {
+    const move = args as { to?: unknown; role?: unknown };
+    if ((move.to === undefined) === (move.role === undefined)) return "EMAIL_MOVE_MESSAGES needs exactly one of to (a folder path from EMAIL_LIST_MAILBOXES) or role (trash, junk or archive).";
   }
   return null;
 }
