@@ -9585,6 +9585,8 @@
   "botIdentity.ai.usingProvider": "使用 {provider}，依「圖片生成」中的設定。",
   "botIdentity.ai.noProvider": "尚未設定圖片供應商。",
   "botIdentity.ai.openImageSettings": "開啟圖片設定",
+  "botIdentity.ai.keyNeeded": "產生圖片需要圖片 API 金鑰。Antigravity 或 Gemini 等 AI 訂閱無法在這裡產生圖片。",
+  "botIdentity.ai.getGeminiKey": "取得 Gemini API 金鑰",
   "imageGen.key.xai": "Grok（xAI）API 金鑰",
   "imageGen.key.openrouter": "OpenRouter API 金鑰",
   "server.voice.noNoteNoVoice": "這則回覆沒有語音留言：這個機器人還沒有設定聲音。",

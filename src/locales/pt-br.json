@@ -10874,6 +10874,8 @@
   "botIdentity.ai.usingProvider": "Usa {provider}, conforme definido em Geração de imagens.",
   "botIdentity.ai.noProvider": "Nenhum provedor de imagens configurado ainda.",
   "botIdentity.ai.openImageSettings": "Abrir as configurações de imagem",
+  "botIdentity.ai.keyNeeded": "Imagens precisam de uma chave de API de imagens. Assinaturas de IA como Antigravity ou Gemini não conseguem criá-las aqui.",
+  "botIdentity.ai.getGeminiKey": "Obter uma chave de API do Gemini",
   "imageGen.key.xai": "Chave de API do Grok (xAI)",
   "imageGen.key.openrouter": "Chave de API do OpenRouter",
   "connectedWorkspaces.localTitle": "Ambientes neste computador",

@@ -90,3 +90,14 @@ it.each([[false, "[data-chathead-privacy='shared']"], [true, "[data-chathead-sha
   expect(said()).toBe(t("team.sharedHeaderPeople"));
   setAdvancedMode(false);
 });
+
+it("labels a tagged teammate's answer with its name, and leaves the chat's own bot unlabelled", () => {
+  draw(luna([
+    { id: "u1", role: "user", kind: "text", at: 1, text: "@Chief how much did we spend today?" },
+    { id: "c1", role: "bot", kind: "text", at: 2, text: "$4.20 today.", from: { botId: "chief", name: "Chief", color: "red" }, roomRequest: { id: "h1", phase: "result" } },
+    { id: "l1", role: "bot", kind: "text", at: 3, text: "Anything else?" },
+  ]));
+  const block = (id: string) => container.querySelector(`[data-mid="${id}"]`)!.textContent;
+  expect(block("c1")).toContain("Chief");
+  expect(block("l1")).not.toContain("Luna");
+});

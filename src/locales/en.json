@@ -10975,6 +10975,8 @@
   "botIdentity.ai.usingProvider": "Uses {provider}, as set in Image generation.",
   "botIdentity.ai.noProvider": "No image provider is set up yet.",
   "botIdentity.ai.openImageSettings": "Open image settings",
+  "botIdentity.ai.keyNeeded": "Pictures need an image API key. AI subscriptions such as Antigravity or Gemini can't make them here.",
+  "botIdentity.ai.getGeminiKey": "Get a Gemini API key",
   "imageGen.key.xai": "Grok (xAI) API key",
   "imageGen.key.openrouter": "OpenRouter API key",
   "server.voice.noNoteNoVoice": "No voice note with this reply: this bot has no voice set up yet.",
