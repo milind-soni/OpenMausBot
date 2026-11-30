@@ -10,7 +10,7 @@ import { createOpenAIChatRuntime } from "./openai-chat.ts";
 import { decodeReasoningEfforts, reasoningBody, reasoningCatalog, reasoningChoices, rememberReasoning, waitForCatalog, type ReasoningChoices } from "./compat-reasoning.ts";
 import {
   freeDefault, freeFallbackCatalog, freeLabel, freeToolModels, freeToolsFirst, isOpenRouterOrigin, openRouterFreeTier,
-  withOpenRouterTurns, type OpenRouterModelRow,
+  textOnlyModels, withOpenRouterTurns, type OpenRouterModelRow,
 } from "./openrouter-free.ts";
 
 const DRIVER_KIND = "openai-compat";
@@ -239,6 +239,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
     const freeTier = () => openRouter ? openRouterFreeTier(apiKey, config.url) : Promise.resolve(null);
 
     const facts = new Map<string, OllamaModel>();
+    let textOnly = new Set<string>();
     const reasoningMetadata = new Map<string, ReasoningChoices>();
     const reasoningFor = (model: string) => reasoningChoices({
       model, catalog, metadata: reasoningMetadata, configured: config.reasoningEfforts,
@@ -350,6 +351,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
           });
         }
         if (!options.length) return;
+        if (openRouter) textOnly = new Set(textOnlyModels(rows));
         // llama.cpp serves its configured slot size, which can be below the model's training window; never autoload.
         for (const selected of rows.filter((row) => row.owned_by === "llamacpp" && typeof row.id === "string")) {
           try {
@@ -405,7 +407,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
       prepareTurn: (turn, signal) => loading && (turn.variant || isOllamaServer(config)) ? waitForCatalog(loading, signal) : undefined,
       selectedReasoning: (model, variant) => Boolean(variant && fact(model)?.thinking?.choices.includes(variant)),
       refreshModels: fetchModels,
-      imageInput: (model) => fact(model)?.vision ?? true,
+      imageInput: (model) => fact(model)?.vision ?? !textOnly.has(model),
       ...(gemini ? { videoBytes: GEMINI_VIDEO_BYTES } : {}),
       toolUse: (model) => fact(model)?.tools ?? true,
       ...(ollamaCandidate ? {
