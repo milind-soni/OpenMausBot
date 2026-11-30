@@ -4378,6 +4378,8 @@
   "decider.jobs.title": "它负责决定什么",
   "decider.jobs.roomRouting": "群组聊天里由谁回应",
   "decider.jobs.roomRoutingDetail": "在设为自动的群组聊天里，为每则没有 @提及任何人的消息挑选合适的机器人。当决策模型不确定或连不上时，由群组聊天负责人回应。",
+  "decider.jobs.turnEffort": "按消息选择推理强度",
+  "decider.jobs.turnEffortDetail": "对于推理强度设为自动的机器人，从其模型提供的级别中为你的每条消息选择 AI 思考的深度。使用你自己的密钥，回复开始前最多会多等一秒半；在 Claude 上，换用新级别会重启其会话。",
   "decider.jobs.browserClicks": "浏览器点击",
   "decider.jobs.toolSelection": "工具选择",
   "decider.jobs.placement": "工作在哪里运行",

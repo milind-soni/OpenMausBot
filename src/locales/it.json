@@ -4389,6 +4389,8 @@
   "decider.jobs.title": "Cosa decide",
   "decider.jobs.roomRouting": "Chi risponde nei gruppi",
   "decider.jobs.roomRoutingDetail": "Nei gruppi impostati su Auto, sceglie il bot adatto a ogni messaggio che nessuno ha citato con @. Se il modello decisionale è incerto o irraggiungibile, risponde il referente del gruppo.",
+  "decider.jobs.turnEffort": "Impegno di ragionamento per messaggio",
+  "decider.jobs.turnEffortDetail": "Per i bot con impegno su Auto, sceglie quanto l’IA riflette su ogni tuo messaggio, tra i livelli offerti dal suo modello. Usa la tua chiave, può aggiungere fino a un secondo e mezzo prima che inizi una risposta e, con Claude, un nuovo livello riavvia la sessione.",
   "decider.jobs.browserClicks": "Clic nel browser",
   "decider.jobs.toolSelection": "Scelta degli strumenti",
   "decider.jobs.placement": "Dove gira il lavoro",

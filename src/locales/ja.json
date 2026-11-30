@@ -3684,6 +3684,8 @@
   "decider.jobs.title": "判断すること",
   "decider.jobs.roomRouting": "ルームで応答するボット",
   "decider.jobs.roomRoutingDetail": "「自動」のルームで、@メンションのない各メッセージに適したボットを選びます。判断モデルが判断できないか接続できない場合は、ルームのリーダーが応答します。",
+  "decider.jobs.turnEffort": "メッセージごとの推論の深さ",
+  "decider.jobs.turnEffortDetail": "推論の深さが「自動」のボットで、メッセージごとに AI がどれだけ考えるかをモデルが用意するレベルから選びます。あなた自身のキーを使い、返信が始まるまで最大1.5秒かかることがあり、Claude ではレベルが変わるとセッションが再起動します。",
   "decider.jobs.browserClicks": "ブラウザーでのクリック",
   "decider.jobs.toolSelection": "ツールの選択",
   "decider.jobs.placement": "作業の実行場所",

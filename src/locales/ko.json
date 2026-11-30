@@ -3505,6 +3505,8 @@
   "decider.jobs.title": "판단하는 일",
   "decider.jobs.roomRouting": "대화방에서 누가 답할지",
   "decider.jobs.roomRoutingDetail": "자동으로 설정된 대화방에서 아무도 @멘션하지 않은 메시지마다 맞는 봇을 골라요. 의사결정 모델이 확신하지 못하거나 연결되지 않으면 대화방 리더가 답해요.",
+  "decider.jobs.turnEffort": "메시지별 추론 강도",
+  "decider.jobs.turnEffortDetail": "추론 강도가 자동인 봇에서 메시지마다 AI가 얼마나 깊이 생각할지 모델이 제공하는 단계 중에서 골라요. 내 키를 사용하고, 답변 시작 전에 최대 1.5초가 더 걸릴 수 있으며, Claude에서는 단계가 바뀌면 세션이 다시 시작돼요.",
   "decider.jobs.browserClicks": "브라우저 클릭",
   "decider.jobs.toolSelection": "도구 선택",
   "decider.jobs.placement": "작업 실행 위치",

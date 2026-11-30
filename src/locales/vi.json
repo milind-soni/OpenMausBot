@@ -2629,6 +2629,8 @@
   "decider.jobs.title": "Phạm vi quyết định",
   "decider.jobs.roomRouting": "Ai trả lời trong phòng",
   "decider.jobs.roomRoutingDetail": "Trong các phòng được đặt thành Tự động, mô hình sẽ chọn bot phù hợp cho mỗi tin nhắn không có ai được @nhắc đến. Khi mô hình quyết định không chắc chắn hoặc không thể kết nối, bot trưởng phòng sẽ trả lời.",
+  "decider.jobs.turnEffort": "Mức suy luận cho từng tin nhắn",
+  "decider.jobs.turnEffortDetail": "Với các bot có mức nỗ lực là Tự động, chọn mức AI suy nghĩ cho từng tin nhắn của bạn trong các mức mà mô hình cung cấp. Dùng khóa của riêng bạn, có thể thêm tối đa một giây rưỡi trước khi câu trả lời bắt đầu, và trên Claude, mức mới sẽ khởi động lại phiên.",
   "decider.jobs.browserClicks": "Thao tác nhấp trên trình duyệt",
   "decider.jobs.toolSelection": "Lựa chọn công cụ",
   "decider.jobs.placement": "Nơi chạy công việc",

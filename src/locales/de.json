@@ -859,6 +859,8 @@
   "settings.updates.opening": "Wird geöffnet…",
   "settings.updates.restartingShort": "Neustart…",
   "common.save": "Speichern",
+  "decider.jobs.turnEffort": "Denkaufwand pro Nachricht",
+  "decider.jobs.turnEffortDetail": "Wählt bei Bots mit Aufwand „Auto“ für jede deiner Nachrichten, wie gründlich die KI nachdenkt, aus den Stufen, die ihr Modell anbietet. Nutzt deinen eigenen Schlüssel, kann bis zu anderthalb Sekunden vor einer Antwort dauern, und bei Claude startet eine neue Stufe die Sitzung neu.",
   "common.cancel": "Abbrechen",
   "team.deleteKeepBotsSimple": "Ihre Bots und Gruppenchats bleiben samt Unterhaltungen erhalten, nur in keiner Abteilung mehr. Die Abteilung und ihre gemeinsamen Anweisungen werden gelöscht. Das lässt sich nicht rückgängig machen.",
   "common.add": "Hinzufügen",

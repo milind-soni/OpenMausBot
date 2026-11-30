@@ -2629,6 +2629,8 @@
   "decider.jobs.title": "Neye karar verir",
   "decider.jobs.roomRouting": "Odalarda kimin cevap vereceği",
   "decider.jobs.roomRoutingDetail": "Otomatik olarak ayarlanan odalarda, kimsenin @bahsetmediği her mesaja uyan botu seçer. karar modeli emin olamadığında veya ulaşılamadığında odanın lideri yanıt verir.",
+  "decider.jobs.turnEffort": "Mesaj başına akıl yürütme düzeyi",
+  "decider.jobs.turnEffortDetail": "Çaba düzeyi Otomatik olan botlarda, yapay zekânın her mesajın üzerine ne kadar düşüneceğini modelinin sunduğu düzeyler arasından seçer. Kendi anahtarını kullanır, yanıt başlamadan önce bir buçuk saniyeye kadar ekleyebilir ve Claude'da yeni bir düzey oturumu yeniden başlatır.",
   "decider.jobs.browserClicks": "Tarayıcı tıklamaları",
   "decider.jobs.toolSelection": "Araç seçimi",
   "decider.jobs.placement": "İşin nerede çalışacağı",

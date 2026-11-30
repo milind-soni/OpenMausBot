@@ -4426,6 +4426,8 @@
   "decider.jobs.title": "What it decides",
   "decider.jobs.roomRouting": "Who answers in rooms",
   "decider.jobs.roomRoutingDetail": "In rooms set to Auto, picks the bot that fits each message nobody @mentioned. When the decision model is unsure or unreachable, the room's lead answers.",
+  "decider.jobs.turnEffort": "Reasoning effort per message",
+  "decider.jobs.turnEffortDetail": "For bots whose effort is Auto, picks how hard the AI thinks about each of your messages, from the levels its model offers. Uses your own key, can add up to a second and a half before a reply starts, and on Claude a new level restarts its session.",
   "decider.jobs.browserClicks": "Browser clicks",
   "decider.jobs.toolSelection": "Tool selection",
   "decider.jobs.placement": "Where work runs",

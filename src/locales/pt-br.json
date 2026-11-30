@@ -4188,6 +4188,8 @@
   "decider.jobs.title": "O que ele decide",
   "decider.jobs.roomRouting": "Quem responde nos grupos",
   "decider.jobs.roomRoutingDetail": "Nos grupos em modo “Auto”, escolhe o bot mais adequado para cada mensagem sem @menções. Quando o modelo de decisão está em dúvida ou inacessível, o líder do grupo responde.",
+  "decider.jobs.turnEffort": "Esforço de raciocínio por mensagem",
+  "decider.jobs.turnEffortDetail": "Para bots com esforço em Auto, escolhe o quanto a IA pensa em cada mensagem sua, entre os níveis que o modelo oferece. Usa a sua própria chave, pode somar até um segundo e meio antes de a resposta começar e, no Claude, um nível novo reinicia a sessão.",
   "decider.jobs.browserClicks": "Cliques no navegador",
   "decider.jobs.toolSelection": "Seleção de ferramentas",
   "decider.jobs.placement": "Onde o trabalho roda",

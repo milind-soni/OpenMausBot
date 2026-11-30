@@ -638,6 +638,8 @@
   "settings.updates.opening": "Ouverture…",
   "settings.updates.restartingShort": "Redémarrage…",
   "common.save": "Enregistrer",
+  "decider.jobs.turnEffort": "Effort de raisonnement par message",
+  "decider.jobs.turnEffortDetail": "Pour les bots dont l’effort est sur Auto, choisit à quel point l’IA réfléchit à chacun de tes messages, parmi les niveaux proposés par son modèle. Utilise ta propre clé, peut ajouter jusqu’à une seconde et demie avant le début d’une réponse et, avec Claude, un nouveau niveau redémarre sa session.",
   "common.cancel": "Annuler",
   "team.deleteKeepBotsSimple": "Ses bots et ses discussions de groupe restent, avec leurs conversations, hors de tout département. Le département et ses instructions partagées sont supprimés. Cette action est irréversible.",
   "common.add": "Ajouter",
