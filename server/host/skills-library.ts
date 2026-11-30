@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { skillCalls, skillCommandTurnText } from "../../shared/skill-command.ts";
 import { isSkillSwitchAction, type SkillRequestCardData, type SkillShareRecord } from "../../shared/skill-request.ts";
 import { allowsTool } from "../../shared/tool-scope.ts";
-import { narrowestAudience, intersectAudience } from "../bot-visibility.ts";
+import { audienceWithin, narrowestAudience, intersectAudience } from "../bot-visibility.ts";
 import { DATA_DIR, type AppConfig } from "../config.ts";
 import { appendDecision } from "../decision-log.ts";
 import { UNDO_STALE, type DirectApply } from "../direct-apply.ts";
@@ -16,6 +16,7 @@ import { isNativeSkillEnabled } from "../native-skill-choices.ts";
 import { nativeSkillListing, nativeSkills, projectSkillListing, projectSkills, projectSkillsPrompt, readNativeSkillFile, type NativeSkill } from "../native-skills.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { readSectionContext } from "../section-context.ts";
+import { LEARN_SOURCE_PREFIX } from "../skill-learn.ts";
 import { librarySkillFilePath, librarySkillOptOuts, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, renameLibrarySkill, skillsLibraryEnabled } from "../skill-library.ts";
 import { findWorkflowSkill, skillBurgerEnabled, workflowSkillsPrompt } from "../skill-burger/store.ts";
 import { librarySkillFiles, ownSkillFiles, type StoredSkillFiles } from "../skill-side-files.ts";
@@ -546,7 +547,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       return { claimed: true, state: "undone" };
     },
 
-    undoRename(botId: string, threadId: string, message: Message, request: SkillRequestCardData & { action: "rename" }): UndoResult {
+    undoRename(_botId: string, threadId: string, message: Message, request: SkillRequestCardData & { action: "rename" }): UndoResult {
       if (!request.from) return { claimed: true, state: "invalid", error: "This change can't be undone here.", status: 409 };
       const entry = readSkillLibraryIndex()[request.name];
       if (!entry || entry.sha256 !== request.sha256 || readLibrarySkillFile(request.name) === null) {
