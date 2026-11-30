@@ -1,9 +1,10 @@
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check, CircleAlert, ExternalLink, Eye, EyeOff, Loader2, TriangleAlert } from "lucide-react";
 import { useStore } from "@/state/store";
 import { installCommandFor } from "@/state/engine-install";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { imeComposing } from "@/lib/send-key";
 import type { KeyResult, KeyVia } from "@/lib/analytics-allowlist";
 import { keyRemoved, keySaved, keySaveFailure, savedKeyResult } from "@/lib/product-events";
 import { InstanceProviderMark } from "../ProviderIcons";
@@ -306,6 +307,21 @@ export function KeyRow({
     focusAfter.current = "replace";
   };
 
+  const onKeyField = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent && imeComposing(event.nativeEvent)) {
+      event.stopPropagation();
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void save(draft);
+    } else if (event.key === "Escape" && replacing) {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelReplace();
+    }
+  };
+
   const input = (
     <input
       ref={inputRef}
@@ -322,16 +338,7 @@ export function KeyRow({
         setProblem(null);
         if (looksLikeKey(pasted) && !looksLikeOtherKey(row, pasted)) void save(pasted);
       }}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          void save(draft);
-        } else if (event.key === "Escape" && replacing) {
-          event.preventDefault();
-          event.stopPropagation();
-          cancelReplace();
-        }
-      }}
+      onKeyDown={onKeyField}
       disabled={busy === "saving"}
       placeholder={replacing ? t("keys.row.newKey") : t("keys.row.pasteKey")}
       aria-label={label}
@@ -377,16 +384,7 @@ export function KeyRow({
             setProblem(null);
             if (looksLikeKey(pasted) && !looksLikeOtherKey(row, pasted)) void save(pasted);
           }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              void save(draft);
-            } else if (event.key === "Escape" && replacing) {
-              event.preventDefault();
-              event.stopPropagation();
-              cancelReplace();
-            }
-          }}
+          onKeyDown={onKeyField}
           disabled={busy === "saving"}
           placeholder={replacing ? t("keys.row.newKey") : target.placeholderKey ? t(target.placeholderKey) : target.placeholder}
           aria-label={label}
