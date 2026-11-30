@@ -40,8 +40,9 @@ export function createSkillRoutingHost(deps: SkillRoutingHostDeps): {
     if (!skillRouterEnabled(deps.cfg())) return undefined;
     // Turning the library on or off changes which skills a bot has, and the index caches them: rebuild on the switch.
     if (deps.libraryOn() !== libraryMode) { libraryMode = deps.libraryOn(); index.invalidate(); }
+    const mode = libraryMode;
     const selection = await prompt.select({ botId, threadId, message });
-    if (!selection.routed) return undefined;
+    if (!selection.routed || deps.libraryOn() !== mode) return undefined;
     if (deps.libraryOn()) {
       // The prompt keeps only the conversation's snapshot: a skill assigned after it started must not route it away.
       const live = deps.store.bot(botId)?.assignedSkills ?? [];
