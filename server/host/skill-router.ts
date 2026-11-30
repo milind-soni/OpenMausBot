@@ -5,6 +5,7 @@ import { createSkillIndexStore, invalidateOnAssignedSkills } from "../skill-rout
 import { createConfiguredSkillEmbeddingProvider } from "../skill-router/openai-provider.ts";
 import { createSkillPromptRouter, skillRoutingText } from "../skill-router/prompt.ts";
 import { createSkillRouter } from "../skill-router/router.ts";
+import { conversationAssignedSkills } from "../skill-share.ts";
 import type { SkillIndexSource } from "../skill-router/types.ts";
 
 export interface SkillRoutingHostDeps {
@@ -15,6 +16,8 @@ export interface SkillRoutingHostDeps {
   cfg: () => AppConfig;
   /** Whether the shared skills library is on: a bot's assignments then narrow the index. */
   libraryOn: () => boolean;
+  /** When the conversation started: skills assigned later are withheld from its prompt. */
+  startedAt?: (threadId: string) => number | undefined;
 }
 
 /** The per-turn skill router: it picks the few skills a turn needs, and nothing when it is off. */
@@ -38,7 +41,14 @@ export function createSkillRoutingHost(deps: SkillRoutingHostDeps): {
     // Turning the library on or off changes which skills a bot has, and the index caches them: rebuild on the switch.
     if (deps.libraryOn() !== libraryMode) { libraryMode = deps.libraryOn(); index.invalidate(botId); }
     const selection = await prompt.select({ botId, threadId, message });
-    return selection.routed ? selection.names : undefined;
+    if (!selection.routed) return undefined;
+    if (deps.libraryOn()) {
+      // The prompt keeps only the conversation's snapshot: a skill assigned after it started must not route it away.
+      const live = deps.store.bot(botId)?.assignedSkills ?? [];
+      const admitted = new Set(skillIndexSources(botId, conversationAssignedSkills(botId, [...live], deps.startedAt?.(threadId))).map((source) => source.name));
+      if (selection.names.some((name) => !admitted.has(name))) return undefined;
+    }
+    return selection.names;
   }
   return {
     names,
