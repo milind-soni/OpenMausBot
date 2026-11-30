@@ -740,13 +740,14 @@ const TOOL_DEFINITIONS = [
   {
     name: "skill_manage",
     description:
-      "Create or update a reusable skill (SKILL.md), import one from GitHub or skills.sh (action import with source; same review as create, brings SKILL.md and references/*.md), or turn one of your own skills on or off, or delete it." + CHIEF_SKILLS_TARGET + " Never change a skill unless the person explicitly asked for that named skill." + APPLIES_OUTCOME,
+      "Create or update a reusable skill (SKILL.md), rename one (action rename with skill_name and new_name), import one from GitHub or skills.sh (action import with source; same review as create, brings SKILL.md and references/*.md), or turn one of your own skills on or off, or delete it." + CHIEF_SKILLS_TARGET + " Never change a skill unless the person explicitly asked for that named skill." + APPLIES_OUTCOME,
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        action: { type: "string", enum: ["create", "update", "import", "enable", "disable", "delete", "teammates"] },
+        action: { type: "string", enum: ["create", "update", "rename", "import", "enable", "disable", "delete", "teammates"] },
         skill_name: { type: "string", description: "Every action but create and import: the exact name from skills_list." },
+        new_name: { type: "string", description: "rename: the new name, lowercase letters, numbers and hyphens." },
         skill_md: { type: "string", description: "create or update: the full SKILL.md with its YAML frontmatter." },
         references: {
           type: "array",

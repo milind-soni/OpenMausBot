@@ -919,8 +919,25 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
         text: `A confirmation card is now visible to the user to ${verb} skill “${skillName}”. Nothing changes until they approve it. End this turn and wait for the decision.`,
       };
     }
+    if (args.action === "rename") {
+      const skillName = typeof args.skill_name === "string" ? args.skill_name.trim() : "";
+      const newName = typeof args.new_name === "string" ? args.new_name.trim() : "";
+      if (!skillName || !newName) {
+        return { text: "skill_manage needs skill_name (the exact name from skills_list) and new_name to rename a skill.", isError: true };
+      }
+      const baseRevision = typeof args.base_revision === "string" ? args.base_revision.trim() : "";
+      if (!baseRevision) {
+        return { text: `skill_manage needs base_revision to rename skill “${skillName}”: call skills_list and pass the revision it lists for that skill.`, isError: true };
+      }
+      const r = await api("/api/internal/skills/stage", {
+        method: "POST",
+        body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, action: "rename", skill_name: skillName, new_name: newName, base_revision: baseRevision }),
+      });
+      return completedProposalResult(r, `renaming skill “${skillName}” to “${newName}”`)
+        ?? { text: `The rename of skill “${skillName}” to “${newName}” did not complete.`, isError: true };
+    }
     if (args.action !== "create" && args.action !== "update" && args.action !== "import") {
-      return { text: `skill_manage action must be "create", "update", "import", "enable", "disable", "delete" or "teammates". It takes ${argumentNames(fullInputSchema(name))}.`, isError: true };
+      return { text: `skill_manage action must be "create", "update", "rename", "import", "enable", "disable", "delete" or "teammates". It takes ${argumentNames(fullInputSchema(name))}.`, isError: true };
     }
     const skillMd = typeof args.skill_md === "string" ? args.skill_md : "";
     if (!skillMd.trim() && args.action !== "import") {

@@ -222,7 +222,7 @@ describe("skill_manage", () => {
     const sent: unknown[] = [];
     const ctx = context({ client: { api: async (path) => { sent.push(path); return {}; }, apiResponse: async () => ({ ok: true, status: 200, body: {} }) } });
     expect(await callTool("skill_manage", { action: "save" }, ctx)).toEqual({
-      text: 'skill_manage action must be "create", "update", "import", "enable", "disable", "delete" or "teammates". It takes action, skill_name, skill_md, references, gist, base_revision, source, all_bots, changes.',
+      text: 'skill_manage action must be "create", "update", "rename", "import", "enable", "disable", "delete" or "teammates". It takes action, skill_name, new_name, skill_md, references, gist, base_revision, source, all_bots, changes.',
       isError: true,
     });
     expect((await callTool("skill_manage", { action: "create", source: "conversation" }, ctx)).text).toContain("---\\nname: file-expense\\ndescription:");
@@ -242,6 +242,24 @@ describe("skill_manage", () => {
     const tool = availableTools({ ...catalogProfileFromEnv({}), skillAuthoring: true }).find((entry) => entry.name === "skill_manage");
     expect(tool?.description).toContain("import one from GitHub or skills.sh");
     expect(tool?.inputSchema.properties).toMatchObject({ action: { enum: expect.arrayContaining(["import"]) } });
+  });
+
+  it("renames a shared skill by its exact name and revision", async () => {
+    const sent: Array<{ path: string; body: any }> = [];
+    const ctx = context({ client: {
+      api: async (path, init) => { sent.push({ path, body: JSON.parse(String(init?.body)) }); return { state: "applied", name: "new-name", action: "rename", summary: "Renamed skill old-name to new-name." }; },
+      apiResponse: async () => ({ ok: true, status: 200, body: {} }),
+    } });
+    const missing = await callTool("skill_manage", { action: "rename", skill_name: "old-name" }, ctx);
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toContain("new_name");
+    const result = await callTool("skill_manage", { action: "rename", skill_name: " old-name ", new_name: " new-name ", base_revision: " abc123def456 " }, ctx);
+    expect(result.isError).toBeFalsy();
+    expect(result.text).toContain("Applied renaming skill");
+    expect(sent).toEqual([{
+      path: "/api/internal/skills/stage",
+      body: { fromBotId: "bot-voice", fromThreadId: "thread-voice", action: "rename", skill_name: "old-name", new_name: "new-name", base_revision: "abc123def456" },
+    }]);
   });
 });
 
