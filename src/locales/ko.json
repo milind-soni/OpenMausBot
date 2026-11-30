@@ -1747,7 +1747,7 @@
   "team.delete": "부서 삭제",
   "team.actions": "{name} 부서 작업",
   "teamSettings.menu": "모든 봇 설정…",
-  "teamSettings.title": "{name}의 모든 봇에 설정",
+  "teamSettings.title": "{name}의 모든 봇 설정",
   "teamSettings.general": "일반",
   "teamSettings.close": "부서 설정 닫기",
   "teamSettings.intro": "이 부서의 봇 {count}개에 한 번에 하나씩, 각 봇의 개별 설정과 같은 검사를 거쳐 적용해요. 거부될 봇은 건너뛰고 이유와 함께 표시해요.",

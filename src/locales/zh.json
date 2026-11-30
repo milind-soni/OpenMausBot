@@ -2243,7 +2243,7 @@
   "team.delete": "删除部门",
   "team.actions": "{name} 部门的操作",
   "teamSettings.menu": "所有机器人的设置…",
-  "teamSettings.title": "为 {name} 中的所有机器人设置",
+  "teamSettings.title": "{name} 中所有机器人的设置",
   "teamSettings.general": "通用",
   "teamSettings.close": "关闭部门设置",
   "teamSettings.intro": "应用于此部门的 {count} 个机器人，逐个进行，检查规则与各机器人自己的设置相同。会被拒绝的机器人将被跳过，并列出原因。",

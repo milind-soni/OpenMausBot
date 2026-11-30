@@ -2279,7 +2279,7 @@
   "team.delete": "Delete department",
   "team.actions": "Actions for {name} department",
   "teamSettings.menu": "Settings for all bots…",
-  "teamSettings.title": "Set for all bots in {name}",
+  "teamSettings.title": "Settings for all bots in {name}",
   "teamSettings.general": "General",
   "teamSettings.close": "Close department settings",
   "teamSettings.intro": "Applies to the {count} bots in this department, one bot at a time, with the same checks as each bot's own settings. Bots that would be refused are skipped and listed with the reason.",
