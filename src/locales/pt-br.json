@@ -1,5 +1,8 @@
 {
   "voice.gemini.keyPlaceholder": "Cole sua chave de API do Google AI Studio",
+  "voice.cartesia.keyPlaceholder": "Cole sua chave de API da Cartesia",
+  "keys.label.cartesiaTts": "Chave de API da Cartesia",
+  "keys.purpose.cartesiaTts": "Vozes da Cartesia para respostas faladas, notas de voz e chamadas em turnos",
   "voice.gemini.model": "Modelo de voz do Gemini",
   "keys.label.geminiTts": "Chave de API de voz do Gemini",
   "keys.purpose.geminiTts": "Vozes do Gemini para respostas faladas, mensagens de voz e chamadas",
