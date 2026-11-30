@@ -142,6 +142,7 @@ posixOnly("Local VM Cua MCP bridge", () => {
         ...receipt,
         result: { ...receipt.result, content: [{ type: "text", text: expect.stringMatching(/could not confirm.*type_text.*foreground.*clipboard_write/s) }] },
       });
+      expect(results[index].result.content[0].text.startsWith(receipt.result.content[0]!.text), "keeps the driver's own line").toBe(true);
     }
     expect(results.slice(2)).toEqual(receipts.slice(2));
   });
