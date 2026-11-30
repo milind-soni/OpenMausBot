@@ -12203,7 +12203,7 @@
   "alwaysOn.mac.locked": "螢幕鎖定期間機器人無法操作畫面，鎖定時間可於「系統設定 → 鎖定螢幕」中調整。",
   "alwaysOn.mac.permissions": "若要讓機器人操作螢幕，請在「系統設定 → 隱私權與安全性」中，允許 {app} 使用「輔助使用」與「螢幕與系統錄音」權限。",
   "alwaysOn.add.line": "當這台電腦進入睡眠或你攜帶外出時，機器人仍會在該主機上持續運作。",
-  "alwaysOn.add.step1Devices": "在該電腦上安裝 {app}，開啟「設定 → 裝置」，並開啟「將這台 Mac 設為全天候主機」（Windows 或 Linux 系統則為「將這台電腦設為全天候主機」）。",
+  "alwaysOn.add.step1Devices": "在該電腦上安裝 {app}，開啟「設定 → 裝置」，並開啟「將這台 Mac 設為全天候主機」（Windows 或 Linux 系統則為「將這台電腦當作常開的家」）。",
   "alwaysOn.add.step2": "接著在該處開啟「你的其他電腦」並選擇「配對電腦」。兩台電腦皆需安裝 Tailscale 並登入相同帳號。",
   "alwaysOn.add.step3": "在此貼上畫面顯示的連結。",
   "alwaysOn.add.connect": "連線至此主機",
