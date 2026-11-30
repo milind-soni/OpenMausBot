@@ -8195,6 +8195,8 @@
   "settings.features.skillBurgerLine": "ボットの実行を、もう一度実行できる手順として保存します",
   "settings.features.threadTabs": "スレッドのタブ",
   "settings.features.threadTabsLine": "ボットのスレッドをチャットの上にタブで表示します",
+  "settings.features.promotions": "プロモーションメッセージ",
+  "settings.features.promotionsLine": "アップグレードの案内やスポンサーからのメッセージを表示します。",
   "settings.features.suggestedReplies": "返信の提案",
   "settings.features.suggestedRepliesLine": "ボットの返信のあとに、次に送りそうな一言を提案します。ボット自身の AI がいちばん小さいモデルで書くため、プランや API クレジットを少し使います。",
   "settings.features.error": "保存できませんでした。接続を確認して、もう一度お試しください。",

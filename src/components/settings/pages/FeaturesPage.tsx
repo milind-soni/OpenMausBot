@@ -11,6 +11,7 @@ const COPY: Record<Feature, { title: LocaleKey; line: LocaleKey }> = {
   threadTabs: { title: "settings.features.threadTabs", line: "settings.features.threadTabsLine" },
   suggestedReplies: { title: "settings.features.suggestedReplies", line: "settings.features.suggestedRepliesLine" },
   skillsLibrary: { title: "settings.features.skillsLibrary", line: "settings.features.skillsLibraryLine" },
+  promotions: { title: "settings.features.promotions", line: "settings.features.promotionsLine" },
 };
 
 /** One switch kept in this place's config.json; shown once its server says it knows the switch. */
@@ -51,6 +52,7 @@ export function FeaturesPage() {
         <FeatureRow name="threadTabs" />
         <FeatureRow name="suggestedReplies" />
         <FeatureRow name="skillsLibrary" />
+        <FeatureRow name="promotions" />
       </SettingsRows>
     </SettingsGroup>
   );
