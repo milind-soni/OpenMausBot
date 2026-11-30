@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 
 import { harnessMcpTokenEnv } from "../harness-mcp-token.ts";
+import { deskReach } from "./desk-caller.ts";
 import type { TurnDesk } from "./desk.ts";
 import type { BurgerTurn, StepEvent } from "./runs.ts";
 
@@ -44,6 +45,7 @@ export function burgerTurn(host: BurgerHostDeps, turn: CallingTurn, authorizatio
     cwd: host.cwd(turn.botId, turn.threadId),
     mayEditBurgers: host.mayEditBurgers(),
     ...(host.connectedApps ? { connected: () => host.connectedApps!(turn) } : {}),
+    desk: () => deskReach(host.desk?.(turn) ?? null),
     publish: (event: StepEvent) => host.publish(turn.threadId, { eventId: randomUUID(), createdAt: new Date().toISOString(), threadId: turn.threadId, itemType: "tool", ...event }),
     async internal(kind, path, body, signal) {
       if (kind === "agents") {

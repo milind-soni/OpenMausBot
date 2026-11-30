@@ -30,7 +30,7 @@ export interface StepEvent {
   output?: string;
 }
 
-export interface BurgerTurn extends Pick<ExecutorContext, "internal" | "connected"> {
+export interface BurgerTurn extends Pick<ExecutorContext, "internal" | "connected" | "desk"> {
   botId: string;
   threadId: string;
   cwd: string;
@@ -65,6 +65,16 @@ function stepEvents(turn: BurgerTurn, open: Map<string, Set<string>>): RunDeps["
   };
   return {
     started: start,
+    action(run, name, step, index, update) {
+      const id = `${itemId(run, step)}-a${index}`;
+      const seen = open.get(run) ?? new Set<string>();
+      open.set(run, seen);
+      if ("line" in update || !seen.has(id)) {
+        seen.add(id);
+        turn.publish({ type: "item.started", itemId: id, title: "line" in update ? update.line : step.label, input: JSON.stringify({ [RUN_STEP_MARK]: run, name, step: step.id, action: index }) });
+      }
+      if (!("line" in update)) turn.publish({ type: "item.completed", itemId: id, ok: update.ok, output: JSON.stringify({ state: update.ok ? "done" : "failed", ...(update.ok ? {} : { error: update.output }) }) });
+    },
     ended(run: string, name: string, step: WorkflowStep, result: StepResult) {
       start(run, name, step);
       turn.publish({
@@ -80,7 +90,7 @@ export function createSkillBurgerRuns(deps: { dataDir: string; root?: string; ho
   const history = createRunHistory(join(deps.dataDir, "skill-burger-runs"));
   const open = new Map<string, Set<string>>();
   const runDeps = (turn: BurgerTurn, signal: AbortSignal): RunDeps => ({
-    exec: deps.executors?.(turn) ?? createExecutors({ botId: turn.botId, cwd: turn.cwd, internal: turn.internal, ...(turn.connected ? { connected: turn.connected } : {}) }),
+    exec: deps.executors?.(turn) ?? createExecutors({ botId: turn.botId, cwd: turn.cwd, internal: turn.internal, ...(turn.connected ? { connected: turn.connected } : {}), ...(turn.desk ? { desk: turn.desk } : {}) }),
     events: stepEvents(turn, open),
     save: (state) => states.save(state),
     signal,
