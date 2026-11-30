@@ -42,4 +42,22 @@ describe("stopRoomTurns", () => {
     });
     expect(closed).toEqual(["gone"]);
   });
+  it("still stops the other room threads when one thread's cancel throws, and reports that failure", async () => {
+    const calls: string[] = [];
+    const results = await stopRoomTurns([turn("broken"), turn("next")], {
+      cancelGroupTurnOperations: (_group, threadId) => {
+        if (threadId === "broken") throw new Error("card write failed");
+        calls.push(`cancel ${threadId}`);
+      },
+      revokeInternalCapabilitiesForThread: (threadId) => calls.push(`revoke ${threadId}`),
+      interruptTurn: (threadId) => { calls.push(`interrupt ${threadId}`); return Promise.resolve(); },
+      closeOpenApprovals: (threadId) => calls.push(`close ${threadId}`),
+    });
+
+    expect(calls).toEqual(expect.arrayContaining([
+      "revoke broken", "interrupt broken", "close broken", "cancel next", "revoke next", "interrupt next", "close next",
+    ]));
+    expect(results.map((result) => result.status)).toEqual(["rejected", "fulfilled"]);
+    expect((results[0] as PromiseRejectedResult).reason).toEqual(new Error("card write failed"));
+  });
 });

@@ -8,20 +8,31 @@ export interface RoomTurnStopDeps {
   closeOpenApprovals(threadId: string): void;
 }
 
-/** Cancels and revokes every turn before any interrupt is sent; resolves with each interrupt's outcome. */
+/** Cancels and revokes every turn before any interrupt is sent (one thread's failure skips no other thread); resolves with each thread's outcome. */
 export function stopRoomTurns(
   turns: readonly { group: { id: string }; threadId: string }[],
   deps: RoomTurnStopDeps,
 ): Promise<PromiseSettledResult<unknown>[]> {
-  for (const turn of turns) {
-    deps.cancelGroupTurnOperations(turn.group.id, turn.threadId);
-    deps.revokeInternalCapabilitiesForThread(turn.threadId);
-  }
-  return Promise.allSettled(turns.map(async (turn) => {
+  const stopFailures = turns.map((turn) => {
+    const failures: unknown[] = [];
+    for (const step of [
+      () => deps.cancelGroupTurnOperations(turn.group.id, turn.threadId),
+      () => deps.revokeInternalCapabilitiesForThread(turn.threadId),
+    ]) {
+      try {
+        step();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    return failures;
+  });
+  return Promise.allSettled(turns.map(async (turn, index) => {
     try {
       await deps.interruptTurn(turn.threadId);
     } finally {
       deps.closeOpenApprovals(turn.threadId);
     }
+    if (stopFailures[index].length) throw stopFailures[index][0];
   }));
 }
