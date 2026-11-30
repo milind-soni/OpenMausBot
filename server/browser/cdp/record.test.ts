@@ -3,13 +3,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Params } from "./connection.ts";
 import { BrowserRecorder, RECORDER_BINDING, RECORDER_SCRIPT, type RecorderSession } from "./record.ts";
 
-function fakeSession() {
+function fakeSession(currentUrl?: string) {
   const sent: Array<{ method: string; params: Params }> = [];
   const listeners = new Map<string, Set<(params: Params) => void>>();
   const detachListeners = new Set<() => void>();
   const session: RecorderSession = {
     send: async (method, params = {}) => {
       sent.push({ method, params });
+      if (method === "Runtime.evaluate" && params.expression === "location.href") {
+        return (currentUrl ? { result: { value: currentUrl } } : {}) as never;
+      }
       return (method === "Page.addScriptToEvaluateOnNewDocument" ? { identifier: "script-1" } : {}) as never;
     },
     on: (method, listener) => {
@@ -42,7 +45,7 @@ describe("BrowserRecorder", () => {
     const recorder = new BrowserRecorder({ session, now: () => 1_000 });
     await recorder.start();
     expect(sent.map((one) => one.method)).toEqual([
-      "Page.enable", "Runtime.enable", "Runtime.addBinding", "Page.addScriptToEvaluateOnNewDocument", "Runtime.evaluate",
+      "Page.enable", "Runtime.enable", "Runtime.addBinding", "Page.addScriptToEvaluateOnNewDocument", "Runtime.evaluate", "Runtime.evaluate",
     ]);
     expect(sent[2]!.params).toEqual({ name: RECORDER_BINDING });
     expect(sent[3]!.params).toEqual({ source: RECORDER_SCRIPT });
@@ -68,6 +71,25 @@ describe("BrowserRecorder", () => {
     const trace = await recorder.stop();
     expect(trace.events).toHaveLength(1);
     expect(trace.events[0]).toMatchObject({ kind: "click", selector: "#save" });
+  });
+
+  it("starts on an open page with that page as its first step", async () => {
+    const { session, emit } = fakeSession("https://mail.example.com/inbox");
+    const recorder = new BrowserRecorder({ session, now: () => 1_000 });
+    await recorder.start();
+    emit("Runtime.bindingCalled", binding({ kind: "click", selector: "#compose", name: "Compose" }));
+    const trace = await recorder.stop();
+    expect(trace.events.map((event) => event.kind)).toEqual(["navigation", "click"]);
+    expect(trace.events[0]).toMatchObject({ kind: "navigation", url: "https://mail.example.com/inbox" });
+  });
+
+  it("does not start on a passkey or one-time-code page", async () => {
+    const { session, emit } = fakeSession("https://id.example.com/otp");
+    const recorder = new BrowserRecorder({ session });
+    await recorder.start();
+    expect(recorder.paused).toBe(true);
+    emit("Runtime.bindingCalled", binding({ kind: "fill", selector: "#code", field: "one-time code", value: "123456" }));
+    expect((await recorder.stop()).events).toEqual([]);
   });
 
   it("masks a secret fill before it reaches the trace", async () => {

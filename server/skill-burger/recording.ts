@@ -156,6 +156,7 @@ export function createRecordings(options: { connect?: Connect; now?: () => numbe
         await watch.start(url);
       } catch {
         starting.delete(id);
+        await watch.stop().catch(() => undefined);
         return { error: "The browser did not share a recording connection. Open its panel and try again.", status: 503 };
       }
       starting.delete(id);

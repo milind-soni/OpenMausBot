@@ -107,3 +107,16 @@ it("holds the conversation while its connection opens, and drops one cancelled m
   openSecond();
   expect(await pending).toMatchObject({ status: 409 });
 });
+
+it("closes the DevTools connection when the watch cannot start", async () => {
+  let closed = 0;
+  const recordings = createRecordings({
+    connect: async () => ({
+      send: async () => { throw new Error("The relay timed out."); },
+      close: () => { closed += 1; },
+    }),
+  });
+  expect(await recordings.start("bot-1", "t1", "wss://127.0.0.1:9222/devtools/browser/one")).toMatchObject({ status: 503 });
+  expect(closed).toBe(1);
+  expect(await recordings.cancel("bot-1", "t1")).toBe(false);
+});

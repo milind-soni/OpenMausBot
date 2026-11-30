@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -268,4 +268,60 @@ it("refuses to delete a demonstration for a viewer", async () => {
   const saved = saveRecording({ dataDir: root, botId: bot, trace: await recordedTrace() }) as SavedRecording;
   expect((await api(`/api/skill-burgers/record/${bot}/${saved.id}`, { method: "DELETE" })).status).toBe(403);
   expect(existsSync(recordingPath(root, bot, saved.id))).toBe(true);
+});
+
+it("replaces a demonstration only where the stored one can be read", async () => {
+  const { api, bot, root } = await serve({ levelOf: () => "chat" }, ["chat"]);
+  const trace = await recordedTrace();
+  const hidden = saveRecording({ dataDir: root, botId: bot, threadId: "secret", trace }) as SavedRecording;
+  const refused = await api(SKILL_BURGER_RECORD_PATH, send({ botId: bot, threadId: "t1", id: hidden.id, events: trace.events }));
+  expect(refused.status).toBe(404);
+  expect(readRecording(root, bot, hidden.id)!.threadId).toBe("secret");
+  const mine = saveRecording({ dataDir: root, botId: bot, trace }) as SavedRecording;
+  const replaced = await api(SKILL_BURGER_RECORD_PATH, send({ botId: bot, threadId: "t1", id: mine.id, events: trace.events.slice(0, 2) }));
+  expect(replaced.status).toBe(201);
+  expect(readRecording(root, bot, mine.id)!.events).toHaveLength(2);
+});
+
+async function blockedRoot() {
+  const root = mkdtempSync(join(tmpdir(), "burger-retain-"));
+  roots.push(root);
+  const blocked = join(root, "blocked");
+  writeFileSync(blocked, "");
+  return blocked;
+}
+
+it("keeps a stopped demonstration for a retry when its save fails", async () => {
+  const trace = await recordedTrace();
+  let stops = 0;
+  const recordings: SkillBurgerRecordings = {
+    start: async () => ({ startedAt: 1 }),
+    stop: async () => (stops++ === 0 ? trace : { error: "This conversation is not recording.", status: 409 }),
+    cancel: async () => true,
+  };
+  const blocked = await blockedRoot();
+  const { api, bot } = await serve({ recordings, dataDir: blocked });
+  expect((await api(SKILL_BURGER_RECORD_STOP_PATH, send({ botId: bot, threadId: "t1" }))).status).toBe(500);
+
+  rmSync(blocked);
+  const retried = await api(SKILL_BURGER_RECORD_STOP_PATH, send({ botId: bot, threadId: "t1" }));
+  expect(retried.status).toBe(201);
+  expect(retried.body.recording).toMatchObject({ botId: bot, threadId: "t1", count: 4 });
+  expect(stops).toBe(1);
+});
+
+it("drops a stopped demonstration the person discards after its save failed", async () => {
+  const trace = await recordedTrace();
+  let stops = 0;
+  const recordings: SkillBurgerRecordings = {
+    start: async () => ({ startedAt: 1 }),
+    stop: async () => (stops++ === 0 ? trace : { error: "This conversation is not recording.", status: 409 }),
+    cancel: async () => true,
+  };
+  const blocked = await blockedRoot();
+  const { api, bot } = await serve({ recordings, dataDir: blocked });
+  expect((await api(SKILL_BURGER_RECORD_STOP_PATH, send({ botId: bot, threadId: "t1" }))).status).toBe(500);
+  expect((await api(SKILL_BURGER_RECORD_STOP_PATH, send({ botId: bot, threadId: "t1", discard: true }))).body).toEqual({ cancelled: true });
+  rmSync(blocked);
+  expect((await api(SKILL_BURGER_RECORD_STOP_PATH, send({ botId: bot, threadId: "t1" }))).status).toBe(409);
 });

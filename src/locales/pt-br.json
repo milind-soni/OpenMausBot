@@ -12424,6 +12424,7 @@
   "skillBurger.teach.empty": "Ainda não há nada para aprender: mostre a página e repita os passos.",
   "skillBurger.teach.startFailed": "Não foi possível iniciar a gravação. Abra o navegador deste bot e tente de novo.",
   "skillBurger.teach.readFailed": "Não foi possível ler a gravação. Tente de novo.",
+  "skillBurger.teach.discardFailed": "Não foi possível remover a gravação. Tente de novo.",
   "skillBurger.teach.needSummary": "Diga em poucas palavras o que esta habilidade faz.",
   "devicesPage.attention.item": "{name}: {status}",
   "devicesPage.network.turnOff": "Desligar o Tailscale",

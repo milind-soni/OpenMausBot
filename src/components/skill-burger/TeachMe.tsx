@@ -30,13 +30,11 @@ export function TeachMe({ botId, threadId, open, onClose }: { botId: string; thr
   const [inputs, setInputs] = useState<InputChoices>({});
   const summaryField = useRef<HTMLInputElement>(null);
   const begun = useRef(false);
-  const started = useRef(false);
   const cancelled = useRef(false);
   // A demonstration on disk from Stop but not yet saved as a burger: leaving it must not leave the file behind.
   const saved = useRef<SavedRecording | null>(null);
-  // Unmounting the panel must not leave the server watching the page for good.
+  // The server keeps watching until Stop or Discard answers, so a failed Stop must still own the cancellation.
   const watching = useRef(false);
-  watching.current = phase.state === "recording" || phase.state === "reading";
 
   useEffect(() => {
     if (!open || begun.current) return;
@@ -45,7 +43,7 @@ export function TeachMe({ botId, threadId, open, onClose }: { botId: string; thr
     void startTeaching(botId, threadId).then(
       () => {
         if (cancelled.current) { void stopTeaching(botId, threadId, true).catch(() => undefined); return; }
-        started.current = true;
+        watching.current = true;
         setPhase({ state: "recording" });
       },
       (cause) => { if (!cancelled.current) setPhase({ state: "error", message: messageOf(cause, t("skillBurger.teach.startFailed")) }); },
@@ -54,18 +52,38 @@ export function TeachMe({ botId, threadId, open, onClose }: { botId: string; thr
 
   useEffect(() => () => {
     cancelled.current = true;
-    if (started.current && watching.current) void stopTeaching(botId, threadId, true).catch(() => undefined);
+    if (watching.current) void stopTeaching(botId, threadId, true).catch(() => undefined);
     const recording = saved.current;
     saved.current = null;
     if (recording) void discardRecording(botId, recording.id).catch(() => undefined);
   }, [botId, threadId]);
   useEffect(() => { if (phase.state === "preview") summaryField.current?.focus(); }, [phase.state]);
 
-  const close = () => {
-    if (watching.current) void stopTeaching(botId, threadId, true).catch(() => undefined);
+  const showProblem = (message: string) => {
+    setPhase((current) => (current.state === "preview" ? current : { state: "error", message }));
+    setProblem(message);
+  };
+
+  const close = async () => {
     const recording = saved.current;
-    saved.current = null;
-    if (recording) void discardRecording(botId, recording.id).catch(() => undefined);
+    if (recording) {
+      try {
+        await discardRecording(botId, recording.id);
+      } catch (cause) {
+        showProblem(messageOf(cause, t("skillBurger.teach.discardFailed")));
+        return;
+      }
+      saved.current = null;
+    }
+    if (watching.current) {
+      try {
+        await stopTeaching(botId, threadId, true);
+      } catch (cause) {
+        showProblem(messageOf(cause, t("skillBurger.teach.discardFailed")));
+        return;
+      }
+      watching.current = false;
+    }
     setPhase({ state: "idle" });
     begun.current = false;
     setSummary("");
@@ -79,9 +97,15 @@ export function TeachMe({ botId, threadId, open, onClose }: { botId: string; thr
     setPhase({ state: "reading" });
     try {
       const recording = await stopTeaching(botId, threadId);
+      watching.current = false;
+      if (cancelled.current) {
+        if (recording) void discardRecording(botId, recording.id).catch(() => undefined);
+        return;
+      }
       if (!recording) throw new Error(t("skillBurger.teach.empty"));
       saved.current = recording;
       const draft = await compileRecording(botId, recording.id);
+      if (cancelled.current) return;
       if (!draft) throw new Error(t("skillBurger.teach.empty"));
       setSummary("");
       setProblem("");
@@ -89,7 +113,7 @@ export function TeachMe({ botId, threadId, open, onClose }: { botId: string; thr
       setInputs({});
       setPhase({ state: "preview", recording, draft });
     } catch (cause) {
-      setPhase({ state: "error", message: messageOf(cause, t("skillBurger.teach.readFailed")) });
+      if (!cancelled.current) setPhase({ state: "error", message: messageOf(cause, t("skillBurger.teach.readFailed")) });
     }
   };
 

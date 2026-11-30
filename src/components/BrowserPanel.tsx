@@ -361,6 +361,13 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
   // While the app shows the pane, the stream underneath sends no frames; it resumes as soon as the pane hides.
   const [paneUp, setPaneUp] = useState(false);
   const [teaching, setTeaching] = useState(false);
+  // A request belongs to the conversation it was made in: the next scope mounts a fresh TeachMe that would otherwise
+  // start recording on its own.
+  const teachScope = useRef(scopedThread);
+  if (teachScope.current !== scopedThread) {
+    teachScope.current = scopedThread;
+    setTeaching(false);
+  }
   const covered = paneVisible && paneUp;
   const coveredSent = useRef(false);
   useEffect(() => {

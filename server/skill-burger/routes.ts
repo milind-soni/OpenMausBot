@@ -7,7 +7,7 @@ import { z } from "zod";
 
 import { draftFromLayers, draftWorkflow } from "../../shared/skill-burger/draft.ts";
 import { askOf, burgerLayers, burgerWorthy, type RunMessage } from "../../shared/skill-burger/layers.ts";
-import { normalizeTrace, RECORDED_MAX_EVENTS, traceToRunMessages } from "../../shared/skill-burger/record.ts";
+import { normalizeTrace, RECORDED_MAX_EVENTS, traceToRunMessages, type RecordedTrace } from "../../shared/skill-burger/record.ts";
 import { cleanSummary, summaryPrompt } from "../../shared/skill-burger/summary.ts";
 import { caseName, type Workflow } from "../../shared/skill-burger/format.ts";
 import { applyDecisions, decisionsPrompt, parseDecisions, type Decisions } from "../../shared/skill-burger/decisions.ts";
@@ -151,6 +151,13 @@ function createDecisionCache(limit = 200) {
 
 export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandler {
   const decisionsFor = createDecisionCache();
+  /** A stopped demonstration whose save failed stays here until its save is retried or the person discards it. */
+  const stoppedTraces = new Map<string, RecordedTrace>();
+  const holdStopped = (key: string, trace: RecordedTrace) => {
+    stoppedTraces.delete(key);
+    stoppedTraces.set(key, trace);
+    if (stoppedTraces.size > 8) stoppedTraces.delete(stoppedTraces.keys().next().value!);
+  };
   const admin = (auth: RequestAuth) => auth.scopes.includes("admin");
   const level = (auth: RequestAuth, botId: string) => (admin(auth) ? "edit" : deps.levelOf?.(auth, botId) ?? "none");
   /** Whoever can chat with the bot that made a run may add it for everyone. */
@@ -210,8 +217,14 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       const source = isObject(raw) ? raw : Array.isArray(raw) ? { events: raw } : {};
       const trace = normalizeTrace({ ...source, ...(body.data.events ? { events: body.data.events } : {}), ...(intent ? { intent } : {}) });
       if (!trace.events.length) return json(res, 422, { error: "The recording has no steps to keep." });
+      const dataDir = deps.dataDir ?? defaultDataDir();
+      // Replacing a stored demonstration takes the same access as reading or deleting it.
+      const existing = recordingId ? readRecording(dataDir, botId, recordingId) : null;
+      if (existing && !mayUseRecording(auth, botId, existing.threadId)) {
+        return json(res, 404, { error: "No such recording." });
+      }
       const saved = saveRecording({
-        dataDir: deps.dataDir ?? defaultDataDir(), botId, trace,
+        dataDir, botId, trace,
         ...(threadId ? { threadId } : {}), ...(recordingId ? { id: recordingId } : {}),
       });
       if ("error" in saved) return json(res, 422, saved);
@@ -242,15 +255,26 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       if (!deps.owns(botId, threadId) || !deps.sees(auth, threadId)) return json(res, 404, { error: "No such conversation." });
       if (!mayAdd(auth, botId)) return json(res, 403, { error: CANT_ADD });
       if (!deps.recordings) return json(res, 503, { error: "Recording is not available here." });
+      const stopKey = `${botId}\n${threadId}`;
       if (discard) {
+        stoppedTraces.delete(stopKey);
         await deps.recordings.cancel(botId, threadId);
         return json(res, 200, { cancelled: true });
       }
-      const trace = await deps.recordings.stop(botId, threadId);
+      const trace = stoppedTraces.get(stopKey) ?? await deps.recordings.stop(botId, threadId);
       if ("error" in trace) return json(res, trace.status, { error: trace.error });
-      const saved = saveRecording({ dataDir: deps.dataDir ?? defaultDataDir(), botId, threadId, trace });
-      if ("error" in saved) return json(res, 422, saved);
-      return json(res, 201, { recording: saved });
+      try {
+        const saved = saveRecording({ dataDir: deps.dataDir ?? defaultDataDir(), botId, threadId, trace });
+        if ("error" in saved) {
+          holdStopped(stopKey, trace);
+          return json(res, 422, saved);
+        }
+        stoppedTraces.delete(stopKey);
+        return json(res, 201, { recording: saved });
+      } catch {
+        holdStopped(stopKey, trace);
+        return json(res, 500, { error: "The demonstration could not be saved. Try again." });
+      }
     }
     if (path === SKILL_BURGER_RECORD_COMPILE_PATH) {
       // The saved steps as the card shows them, so the ids the person keeps are the ids a save writes.

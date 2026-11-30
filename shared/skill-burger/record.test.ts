@@ -45,7 +45,7 @@ describe("traceToRunMessages", () => {
       { kind: "screen-frame", at: 21, data: "A" },
       { kind: "screen-frame", at: 22, data: "B" },
     ]);
-    expect(trace.events.map((event) => event.kind === "navigation" ? event.url : event.selector ?? event.kind)).toEqual([
+    expect(trace.events.map((event) => event.kind === "navigation" ? event.url : "selector" in event ? event.selector ?? event.kind : event.kind)).toEqual([
       "https://example.com/a", "#first", "screen-frame", "#second",
     ]);
     // A run of frames keeps only the newest.
@@ -102,7 +102,7 @@ describe("secrets", () => {
       { kind: "click", at: 3, url: "https://id.example.com/otp", selector: "#code" },
       { kind: "navigation", at: 4, url: "https://mail.example.com/inbox" },
     ];
-    expect(traceOf(events).events.map((event) => event.url)).toEqual([
+    expect(traceOf(events).events.map((event) => ("url" in event ? event.url : undefined))).toEqual([
       "https://id.example.com/login", "https://mail.example.com/inbox",
     ]);
     expect(traceOf(events, {}, { includeSensitive: true }).events).toHaveLength(4);

@@ -240,6 +240,12 @@ export class BrowserRecorder {
     const added = await session.send<{ identifier?: string }>("Page.addScriptToEvaluateOnNewDocument", { source: RECORDER_SCRIPT });
     this.#scriptId = added.identifier ?? null;
     await session.send("Runtime.evaluate", { expression: RECORDER_SCRIPT, awaitPromise: false }).catch(() => undefined);
+    // No navigation event fires for a page that is already open, so the trace starts with the page the person sees.
+    const here = await session.send<{ result?: { value?: unknown } }>("Runtime.evaluate", {
+      expression: "location.href", returnByValue: true, awaitPromise: false,
+    }).catch(() => undefined);
+    const url = here?.result?.value;
+    if (typeof url === "string" && url) this.#sawUrl(url);
     this.#offs.push(session.on("Runtime.bindingCalled", (params) => this.#bound(params)));
     this.#offs.push(session.on("Page.frameNavigated", (params) => this.#navigated(params)));
     this.#offs.push(session.on("Page.navigatedWithinDocument", (params) => this.#withinDocument(params)));
@@ -323,19 +329,20 @@ export class BrowserRecorder {
     if (info.parentId) return;
     if (typeof info.id === "string") this.#mainFrameId = info.id;
     if (typeof info.url !== "string" || !info.url) return;
-    this.#currentUrl = info.url;
-    this.#paused = this.#sensitive(info.url) || this.#events.length >= this.#maxEvents;
-    if (this.#paused || !/^https?:\/\//i.test(info.url)) return;
-    this.#push({ kind: "navigation", at: this.#now(), url: info.url });
+    this.#sawUrl(info.url);
   }
 
   #withinDocument(params: Params): void {
     if (this.#mainFrameId && params.frameId !== this.#mainFrameId) return;
     if (typeof params.url !== "string" || !params.url) return;
-    this.#currentUrl = params.url;
-    this.#paused = this.#sensitive(params.url) || this.#events.length >= this.#maxEvents;
-    if (this.#paused || !/^https?:\/\//i.test(params.url)) return;
-    this.#push({ kind: "navigation", at: this.#now(), url: params.url });
+    this.#sawUrl(params.url);
+  }
+
+  #sawUrl(url: string): void {
+    this.#currentUrl = url;
+    this.#paused = this.#sensitive(url) || this.#events.length >= this.#maxEvents;
+    if (this.#paused || !/^https?:\/\//i.test(url)) return;
+    this.#push({ kind: "navigation", at: this.#now(), url });
   }
 
   #frame(frame: ScreencastFrame): void {

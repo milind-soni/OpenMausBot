@@ -12424,6 +12424,7 @@
   "skillBurger.teach.empty": "Nothing to learn from that yet: show the page and try the steps again.",
   "skillBurger.teach.startFailed": "The recording could not start. Open this bot's browser, then try again.",
   "skillBurger.teach.readFailed": "The recording could not be read. Try again.",
+  "skillBurger.teach.discardFailed": "The recording could not be removed. Try again.",
   "skillBurger.teach.needSummary": "Say in a few words what this skill does.",
   "devicesPage.attention.item": "{name}: {status}",
   "devicesPage.network.turnOff": "Turn Tailscale off",
