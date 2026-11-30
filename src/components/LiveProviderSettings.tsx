@@ -47,8 +47,8 @@ export function LiveProviderSettings({ locked = false, onSaving }: { locked?: bo
           disabled={saving || locked}
           onChange={(event) => void save({ provider: event.target.value as LiveProvider })}
         >
-          {(offerCodex || provider === "codex") && <option value="codex">{t("call.live.provider.codex")}</option>}
           <option value="openai">{t("call.live.provider.openai")}</option>
+          {(offerCodex || provider === "codex") && <option value="codex">{t("call.live.provider.codex")}</option>}
           <option value="azure">{t("call.live.provider.azure")}</option>
           <option value="fish">{t("call.live.provider.fish")}</option>
           <option value="gemini">{t("call.live.provider.gemini")}</option>

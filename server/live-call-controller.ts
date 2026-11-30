@@ -194,7 +194,7 @@ export class LiveCallController {
 
   async start(input: { auth: RequestAuth; device?: string; botId: string; botName: string; threadId: string; client: LiveClient; sdp?: string; relays?: readonly LiveRelayClient[] }): Promise<LiveCallStarted> {
     const settings = this.deps.settings();
-    if (settings.provider === "codex") {
+    if (settings.provider === "codex" || settings.endpoint?.provider === "codex") {
       const refusal = this.codexRefusal(input.auth, input.client);
       if (refusal) throw new LiveSessionError(refusal, 403);
     }
