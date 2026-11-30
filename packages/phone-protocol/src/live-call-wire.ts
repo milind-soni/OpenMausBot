@@ -29,6 +29,12 @@ export interface LiveCallState {
   error?: string;
 }
 
+export interface LiveCodexProgressFrame {
+  kind: "live.codex.progress";
+  callId: string;
+  text: string;
+}
+
 /** A line the bot said aloud on a Live call: when it began (epoch ms) and its words. */
 export interface LiveSpokenLine {
   at: number;
@@ -59,7 +65,7 @@ export interface LiveCallRecord {
  * the Gemini Live API on the person's Gemini key, which the client reaches with a single-use token the harness creates, or an
  * ElevenLabs agent the harness sets up on the person's ElevenLabs account, which the client reaches with a signed URL, or
  * "custom": an OpenAI-compatible server the person names (a gateway that serves the GPT-Live API), reached like OpenAI. */
-export type LiveProvider = "openai" | "azure" | "fish" | "gemini" | "elevenlabs" | "custom";
+export type LiveProvider = "openai" | "azure" | "fish" | "gemini" | "elevenlabs" | "custom" | "codex";
 
 /** A bot can choose GPT-Live or Fish Live 3 while sharing the workspace's provider credentials. */
 export type BotLiveOverride = { provider: "openai" } | { provider: "fish"; fishAgentId?: string };

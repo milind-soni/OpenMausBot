@@ -4580,5 +4580,9 @@
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "approval.status.teammateSkills": "Team-Skills geändert",
   "approval.applied.skill.teammates": "{name} hat Skills im Team geändert: {title}",
-  "skills.request.reviewTeammates": "Prüfe jede Änderung, bevor du sie anwendest"
+  "skills.request.reviewTeammates": "Prüfe jede Änderung, bevor du sie anwendest",
+  "automations.pauseAll": "Alle pausieren",
+  "automations.resumeAll": "Alle fortsetzen",
+  "automations.pausedAll.one": "1 Automatisierung pausiert.",
+  "automations.pausedAll.other": "{count} Automatisierungen pausiert."
 }
