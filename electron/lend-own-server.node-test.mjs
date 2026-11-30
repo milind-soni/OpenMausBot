@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { createComputerSharing, ownServerSession } from "./computer-sharing.mjs";
+import { NOT_SOLE_OWNER } from "./saved-home-sharing.mjs";
 import { createLendingIndicator } from "./lending-indicator.mjs";
 import { installServerLending } from "./server-lending.mjs";
 import { ownServerRefusal } from "./own-server-refusal.mjs";
@@ -129,11 +130,11 @@ test("a server of their own that takes an MCP call's caller hears that this comp
 });
 
 test("a narrower pairing, a server others sign in to, a team's server or a Cloud is never asked about and is never lent", async t => {
-  for (const [what, server] of [["client scope", selfHosted({ scopes: ["client"] })], ["others sign in there", selfHosted({ own: false })], ["team", selfHosted({ extra: { team: { id: "t", role: "admin" } } })], ["Cloud", selfHosted({ extra: { cloudHome: true } })]]) {
+  for (const [what, server, says] of [["client scope", selfHosted({ scopes: ["client"] }), /Only your own server can use this computer/], ["others sign in there", selfHosted({ own: false }), /not only yours/u], ["team", selfHosted({ extra: { team: { id: "t", role: "admin" } } }), /Only your own server can use this computer/], ["Cloud", selfHosted({ extra: { cloudHome: true } }), /Only your own server can use this computer/]]) {
     const mac = await desktop(t, server);
     assert.equal(await mac.sharing.ownServer(garage), null, what);
     assert.equal(await mac.sharing.ownOffer(garage), false, what);
-    await assert.rejects(mac.sharing.lendOwn(garage, { computer: true }), /Only your own server can use this computer/, what);
+    await assert.rejects(mac.sharing.lendOwn(garage, { computer: true }), says, what);
     await delay(30);
     assert.equal(server.connects.length, 0, what);
     assert.equal(mac.sharing.state(garage.id).enabled, false, what);
@@ -183,7 +184,7 @@ test("a new pairing of the same server keeps lending; that server getting other 
 
   server.own = false;
   mac.restart();
-  await until(() => mac.sharing.state(garage.id).problem === "not-own", "lending to end");
+  await until(() => mac.sharing.state(garage.id).problem === NOT_SOLE_OWNER, "lending to end");
   assert.equal(mac.sharing.state(garage.id).enabled, false);
   assert.equal(server.connects.length, 2, "nothing is lent to a narrower pairing");
 

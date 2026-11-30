@@ -19,14 +19,17 @@ const OWN_CHECK_MS = 30_000;
  */
 export function installServerLending({ ipcMain, guard, sharing, dialogs, validate, dialog, window, saved, candidate, flag, environments, active = () => null,
   openSettings = () => {}, now = Date.now, t = nativeText.englishText.t, log = () => {}, local = () => false, page = () => null, screen = async () => null,
-  allowScreen = async () => {} }) {
+  allowScreen = async () => {}, home = () => null }) {
   const checked = new Map();
+  /** The saved home whose bots moved here (own-home-main.mjs), when `env` is it: its fresh answer alone may grant it more. */
+  const savedHome = env => { const chosen = home(); return chosen && env?.id === chosen.id && env.origin === chosen.origin ? chosen : null; };
   /** A server of the person's own: one lent to before as theirs, else asked of the server, at most every 30 s. */
   const own = async env => {
     if (!candidate(env)) return false;
-    if (sharing().state(env.id).own === true) return true;
+    const kept = sharing().state(env.id);
+    if (kept.own === true && kept.enabled === true && (kept.connected === true || !savedHome(env))) return true;
     const hit = checked.get(env.id);
-    if (hit && hit.origin === env.origin && now() - hit.at < OWN_CHECK_MS) return hit.own;
+    if (hit && hit.origin === env.origin && now() - hit.at < OWN_CHECK_MS && !["not-sole-owner", "not-own", "machine-changed"].includes(kept.problem)) return hit.own;
     const answer = Boolean(await sharing().ownServer(env));
     checked.set(env.id, { at: now(), origin: env.origin, own: answer });
     return answer;
@@ -48,7 +51,8 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
   ipcMain.handle("sharing:state", guard("sharing:state", async (_event, id) => {
     const env = saved(id);
     const mine = await requireOwnOrFlag(env);
-    return { ...sharing().state(env.id), ...(mine ? { own: true } : {}) };
+    const { own: _kept, ...current } = sharing().state(env.id);
+    return { ...current, ...(mine ? { own: true } : {}) };
   }));
   // Picking a folder lends nothing by itself: a save does, and is checked there.
   ipcMain.handle("sharing:folder", guard("sharing:folder", () => dialogs.chooseFolder(t("native.picker.shareFolder"))));
@@ -63,11 +67,13 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
     const env = saved(id);
     const mine = await requireOwnOrFlag(env);
     const info = mine ? null : await sharing().identity(env);
+    const chosen = mine ? null : savedHome(env);
+    if (chosen && info.environmentId !== chosen.environmentId) throw new Error(t("native.lend.savedHomeChanged"));
     // Edits on the home folder or the system drive are kept only because confirmServerAccess asks about them first.
     const grant = { folders: await validate(input?.folders, { homeEdits: true }), terminal: input?.terminal === true, computer: input?.computer === true };
     if (!(await dialogs.confirmServerAccess(env, grant))) return null;
     saved(id);
-    return mine ? sharing().lendOwn(env, grant, { homeEdits: true }) : sharing().save(env, grant, info, { homeEdits: true });
+    return mine ? sharing().lendOwn(env, grant, { homeEdits: true }) : sharing().save(env, grant, info, { homeEdits: true, explicit: chosen !== null });
   }));
   /** Settings → Servers: each server of the person's own, and how lending to it is. */
   ipcMain.handle("sharing:servers", guard("sharing:servers", async () => {

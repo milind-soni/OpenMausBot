@@ -9,7 +9,7 @@ export interface SharingState {
   /** Lending is paused from the OpenMausBot icon's menu or Settings. */
   paused?: boolean;
   connected?: boolean;
-  /** Why it is not connected: "paused", or "not-own" / "machine-changed" once lending to that server ended. */
+  /** Why it is not connected: "paused"; "not-sole-owner" when the same server now has other people on it; "not-own" or "machine-changed" once lending to that server ended. */
   problem?: string;
   error?: string;
 }
@@ -42,7 +42,7 @@ export interface CloudLendingState {
   busy: boolean;
   connected?: boolean;
   /** Why lending is not connected. */
-  problem?: "connect-first" | "not-cloud" | "waiting" | "paused" | "asleep" | "signed-out" | "account-changed" | "machine-changed";
+  problem?: "connect-first" | "not-cloud" | "waiting" | "paused" | "asleep" | "signed-out" | "account-changed" | "machine-changed" | "not-sole-owner";
   error?: string;
   /** Commands may be run on this computer as the person. */
   terminal?: boolean;
