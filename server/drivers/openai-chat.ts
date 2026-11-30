@@ -432,10 +432,12 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
 
   const seesImages = (turn: SendTurnInput) =>
     options.imageInput?.(turn.model || options.models().default) ?? true;
+  /** Thread ids may coincide across bots, so what one bot sent is never replayed to another. */
+  const conversationKey = (turn: SendTurnInput) => JSON.stringify([turn.threadId, turn.botId ?? null]);
   const messagesFor = (turn: SendTurnInput, model: string): { messages: OpenAIChatMessage[]; record: DeliveredUserMessage } => {
     const halves = promptHalves(turn);
     const transcript = turn.transcript ?? [];
-    const replay = conversations.replay(turn.threadId, transcript, model);
+    const replay = conversations.replay(conversationKey(turn), transcript, model);
     const volatile = halves.volatile.trim();
     const note = halves.stable === null || (!turn.mentionTurn && replay.volatile === volatile) ? ""
       : volatileContextNote(volatile, Boolean(replay.volatile));
@@ -482,7 +484,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       dir, source: options.nativeLog.source,
       msg: JSON.parse(JSON.stringify(msg, (_key, part) => typeof part === "string" ? safeText(part) : part)),
     });
-    const grantsKey = JSON.stringify([turn.threadId, turn.botId ?? null]);
+    const grantsKey = conversationKey(turn);
     const granted = sessionGrants.get(grantsKey) ?? new Set<string>();
     keepRecent(sessionGrants, grantsKey, granted);
     const approval = createChatToolApproval({
@@ -571,7 +573,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           // Servers still starting join between rounds, never once the tools were dropped (none left while ask_user is allowed).
           const joined = !questionAllowed || tools.definitions.length ? await joinLateChatTools(tools, [ASK_USER_TOOL_DEFINITION]) : undefined;
           for (const message of joined ?? []) emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: safeText(message) });
-          native("out", { ...object(options.nativeLog.outgoing(turn, messages, model, tools.definitions)), ...conversations.repeated(turn.threadId, messages, tools.definitions),
+          native("out", { ...object(options.nativeLog.outgoing(turn, messages, model, tools.definitions)), ...conversations.repeated(conversationKey(turn), messages, tools.definitions),
             ...(process.env.OPENMAUS_LOG_CHAT_REQUESTS === "1" ? { messages, tools: tools.definitions } : {}) });
           let attempt = 0;
           let resends = 0;

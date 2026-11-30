@@ -75,8 +75,8 @@ export function createChatReplay() {
   const delivered = new Map<string, DeliveredUserMessage[]>();
   const lastSent = new Map<string, { tools: string; messages: string[] }>();
   return {
-    replay(threadId: string, transcript: readonly TranscriptEntry[], model: string) {
-      const found = replayDelivered(transcript, delivered.get(threadId) ?? [], model);
+    replay(conversation: string, transcript: readonly TranscriptEntry[], model: string) {
+      const found = replayDelivered(transcript, delivered.get(conversation) ?? [], model);
       const history: OpenAIChatMessage[] = [];
       for (let index = 0; index < transcript.length; index++) {
         history.push({ role: transcript[index]!.role, content: found.content.get(index) ?? transcript[index]!.text });
@@ -85,7 +85,7 @@ export function createChatReplay() {
       }
       const record = (request: Pick<DeliveredUserMessage, "text" | "sent" | "volatile">): DeliveredUserMessage => {
         const kept = { ...request, after: transcript.length ? fingerprint(transcript.at(-1)!.text) : "" };
-        keepRecent(delivered, threadId, [...found.matched, kept]);
+        keepRecent(delivered, conversation, [...found.matched, kept]);
         return kept;
       };
       return { history, volatile: found.volatile, record };
@@ -101,10 +101,10 @@ export function createChatReplay() {
       }
     },
     /** How much of the conversation's previous request this one starts with: all a provider's prompt cache can reuse. */
-    repeated(threadId: string, messages: readonly OpenAIChatMessage[], tools: readonly ChatToolDefinition[]) {
+    repeated(conversation: string, messages: readonly OpenAIChatMessage[], tools: readonly ChatToolDefinition[]) {
       const sent = { tools: fingerprint(JSON.stringify(tools)), messages: messages.map((message) => fingerprint(JSON.stringify(message))) };
-      const before = lastSent.get(threadId);
-      keepRecent(lastSent, threadId, sent);
+      const before = lastSent.get(conversation);
+      keepRecent(lastSent, conversation, sent);
       if (!before) return {};
       const changed = before.messages.findIndex((hash, index) => sent.messages[index] !== hash);
       return { repeats: { messages: changed < 0 ? before.messages.length : changed, of: before.messages.length, tools: before.tools === sent.tools } };

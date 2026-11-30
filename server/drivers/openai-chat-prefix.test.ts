@@ -164,6 +164,46 @@ describe("a conversation's requests to an OpenAI-compatible model", () => {
     expect(recorder.events).toContainEqual(expect.objectContaining({ type: "thread.token-usage.updated", contextTokens: 3002, contextWindow: 4096 }));
   });
 
+  it("only grow at the end after a reply cut at the output limit and continued, which the app stores as one reply", async () => {
+    const requests: ChatRequest[] = [];
+    const server = createServer(async (request, response) => {
+      if (request.method !== "POST") { response.setHeader("content-type", "application/json"); response.end('{"data":[]}'); return; }
+      let data = "";
+      for await (const part of request) data += part.toString();
+      const body = JSON.parse(data) as { messages: Array<{ role?: string; content?: unknown }> };
+      requests.push({ messages: body.messages });
+      const continuing = String(body.messages.at(-1)?.content).includes("cut at the output limit");
+      sse(response, { content: continuing ? " and the rest." : "The first part" }, continuing ? "stop" : "length");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("fixture did not bind TCP");
+    const instance = await OpenAICompatDriver.create({
+      instanceId: randomUUID(), displayName: "Cut fixture", enabled: true,
+      config: { url: `http://127.0.0.1:${address.port}/v1`, apiKeyEnv: "FIXTURE_CHAT_KEY", tools: false }, environment: { FIXTURE_CHAT_KEY: "fixture-credential-5b0f3c" },
+    });
+    const recorder = recordEvents(instance.adapter);
+    cleanups.push(async () => {
+      recorder.stop();
+      await instance.dispose();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    });
+    const threadId = randomUUID();
+    const transcript: Transcript = [];
+    for (const text of ["First question", "Second question"]) {
+      const done = recorder.events.length;
+      await instance.adapter.sendTurn({ threadId, botId: "cut-bot", text, model: "fixture-model", system: "Rules", transcript: [...transcript] });
+      expect(await recorder.until((event) => event.type === "turn.completed" && recorder.events.indexOf(event) >= done)).toMatchObject({ ok: true });
+      const replies = recorder.events.slice(done).flatMap((event) => event.type === "item.completed" && event.itemType === "assistant_text" ? [event.text!] : []);
+      expect(replies).toEqual(["The first part and the rest."]);
+      transcript.push({ role: "user", text }, ...replies.map((reply) => ({ role: "assistant" as const, text: reply })));
+    }
+    expect(requests).toHaveLength(4);
+    expect(changes(requests)).toEqual([]);
+    expect(requests[2]!.messages.map((message) => message.role)).toEqual(["system", "user", "assistant", "user", "assistant", "user"]);
+  });
+
   it("only grow at the end across turns that call tools, while the changing instructions move on", async () => {
     const lookup = await mcp("lookup");
     const chat = await conversation("lookup_get");
