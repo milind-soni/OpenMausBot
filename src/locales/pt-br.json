@@ -6753,7 +6753,7 @@
   "call.live.standbyHint": "Depois de um breve silêncio, a OpenAI pausa a IA da chamada e cobra menos. A chamada continua conectada, e ao falar você retoma a mesma conversa.",
   "call.live.standbyTimeout": "Pausar após este número de segundos",
   "call.live.historyMessages": "Mensagens do chat com que a chamada começa",
-  "call.live.historyMessageChars": "Caracteres por mensagem",
+  "call.live.historyMessageChars": "Caracteres em cada mensagem",
   "call.live.historyTotalChars": "Caracteres no total",
   "call.live.historyHint": "Enviado ao serviço de chamadas quando a chamada começa. Ele aceita até {messages} mensagens, {messageChars} caracteres cada e {totalChars} no total.",
   "call.live.key": "Chave da OpenAI",
