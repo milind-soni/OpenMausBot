@@ -18,6 +18,7 @@ import {
   peerName,
   peerRosterSystemPrompt,
   peerStatus,
+  setupChangeCovered,
   reachablePeers,
   reachRefusal,
   renderRoster,
@@ -167,6 +168,36 @@ describe("a Chief changes the setup of every bot in its departments", () => {
     expect(canManageSetup(clive, fleet[1]!)).toBe(true);
     expect(canManageSetup(self, fleet[1]!)).toBe(true);
     expect(canManageSetup(self, fleet[4]!)).toBe(false);
+  });
+});
+
+describe("a setup change applies without the person's card only when everyone who sees the Chief sees the bot", () => {
+  const chief = (visibility?: unknown) => ({ id: "chief", visibility });
+  const target = (visibility?: unknown) => ({ id: "target", visibility });
+  const ada = { people: ["ada@example.test"] };
+  const adaAndBo = { people: ["ada@example.test", "bo@example.test"] };
+
+  it("covers the same audience, a wider one, and any bot for a Chief only admins see", () => {
+    expect(setupChangeCovered(chief(), target())).toBe(true);
+    expect(setupChangeCovered(chief(ada), target(ada))).toBe(true);
+    expect(setupChangeCovered(chief(ada), target(adaAndBo))).toBe(true);
+    expect(setupChangeCovered(chief(ada), target("everyone"))).toBe(true);
+    expect(setupChangeCovered(chief(ada), target({ people: ["@example.test"] }))).toBe(true);
+    expect(setupChangeCovered(chief("admins"), target(ada))).toBe(true);
+  });
+
+  it("does not cover a bot seen by fewer people than the Chief", () => {
+    expect(setupChangeCovered(chief(), target("admins"))).toBe(false);
+    expect(setupChangeCovered(chief(), target(ada))).toBe(false);
+    expect(setupChangeCovered(chief(adaAndBo), target(ada))).toBe(false);
+    expect(setupChangeCovered(chief(ada), target("admins"))).toBe(false);
+    expect(setupChangeCovered(chief(ada), target({ people: ["bo@example.test"] }))).toBe(false);
+  });
+
+  it("always covers the Chief's own setup, and never a missing bot", () => {
+    expect(setupChangeCovered(chief(), { id: "chief", visibility: "admins" })).toBe(true);
+    expect(setupChangeCovered(undefined, target())).toBe(false);
+    expect(setupChangeCovered(chief(), null)).toBe(false);
   });
 });
 
