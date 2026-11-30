@@ -1219,6 +1219,7 @@
   "question.otherPlaceholder": "Type your own answer",
   "question.submit": "Submit answer",
   "question.submitAll": "Submit answers",
+  "question.decline": "Decline",
   "question.status.answered": "Answered",
   "question.status.waiting": "Waiting for your answer",
   "question.status.closed": "Closed without an answer",

@@ -31,6 +31,8 @@ export interface AskQuestion {
   /** false when the provider can only take an option back (an ACP
    * permission-style question answers with an option id): no free text. */
   custom?: false;
+  /** The card may be submitted without this answer (an MCP schema's optional field). */
+  optional?: boolean;
 }
 
 export interface QuestionRequestCardData {

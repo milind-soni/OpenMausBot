@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formatQuestionAnswers } from "../../shared/ask-question.ts";
 import { claudeElicitations } from "./claude-elicitation.ts";
 
 function harness(delivered = true) {
@@ -106,13 +107,59 @@ describe("claudeElicitations", () => {
       for (const message of ["", "External message"]) {
         const { elicit, events } = harness();
         elicit.frame(ask("form", { display_name: server, mcp_server_name: "", message,
-          requested_schema: { properties: Object.fromEntries(Array.from({ length: fields }, (_, i) => [`field${i}`, { type: "string" }])) } }));
+          requested_schema: { properties: Object.fromEntries(Array.from({ length: fields }, (_, i) => [`field${i}`, { type: "array", items: { type: "string" } }])) } }));
         expect(events[0].message).toBe(`${server || "An MCP server"} asked you to fill in ${fields === 1 ? "a field" : `${fields} fields`}${message ? ` ("${message}")` : ""}. OpenMausBot can't show that form yet, so the request was declined.`);
         expect(events[0].text).toEqual({ key: `chat.notice.elicitationFormDeclined${server ? "" : "Generic"}${fields === 1 ? "One" : "Many"}${message ? "Message" : ""}`, params: {
           ...(server ? { server } : {}), ...(fields === 1 ? {} : { fields }), ...(message ? { message } : {}),
         } });
       }
     }
+  });
+
+  it("asks a flat form as a question card and accepts the values in its schema's types", async () => {
+    const { elicit, written, events } = harness();
+    elicit.frame(ask("f1", { requested_schema: { type: "object", properties: {
+      repo: { type: "string", description: "Which repository" },
+      count: { type: "integer" },
+      ratio: { type: "number" },
+      publish: { type: "boolean" },
+      level: { type: "string", enum: ["low", "high"] },
+      note: { type: "string" },
+    }, required: ["repo", "count", "ratio", "publish", "level"] } }));
+    expect(written).toEqual([]);
+    const opened = events[0];
+    expect(opened).toMatchObject({ type: "request.opened", requestType: "question", declinable: true, requiresExplicitApproval: true });
+    expect(opened.questions.map((question: any) => question.question)).toEqual(["repo: Which repository", "count", "ratio", "publish", "level", "note"]);
+    expect(opened.questions[5]).toMatchObject({ optional: true });
+    const answers = [["owner/repo"], ["3"], ["0.5"], ["true"], ["high"], []];
+    await expect(elicit.answer("elicitation:f1", "answer", formatQuestionAnswers(opened.questions, answers))).resolves.toBe("sent");
+    expect(written).toEqual([sent("f1", { action: "accept", content: { repo: "owner/repo", count: 3, ratio: 0.5, publish: true, level: "high" } })]);
+    expect(events.at(-1)).toEqual(done("f1", "answer", "user"));
+  });
+
+  it("declines a form the person declines", async () => {
+    const { elicit, written, events } = harness();
+    elicit.frame(ask("f2", { requested_schema: { properties: { note: { type: "string" } }, required: ["note"] } }));
+    await expect(elicit.answer("elicitation:f2", "deny")).resolves.toBe("sent");
+    expect(written).toEqual([sent("f2", { action: "decline" })]);
+    expect(events.at(-1)).toEqual(done("f2", "deny", "user"));
+  });
+
+  it("declines instead of sending a value that does not fit the field", async () => {
+    const { elicit, written, events } = harness();
+    elicit.frame(ask("f3", { requested_schema: { properties: { count: { type: "integer" } }, required: ["count"] } }));
+    await expect(elicit.answer("elicitation:f3", "answer", "three")).resolves.toBe("declined");
+    expect(written).toEqual([sent("f3", { action: "decline" })]);
+    expect(events.at(-1)).toEqual(done("f3", "deny", "user"));
+  });
+
+  it("keeps declining nested schemas and credential-looking fields", async () => {
+    const nested = harness();
+    nested.elicit.frame(ask("f4", { requested_schema: { properties: { repo: { type: "object", properties: { name: { type: "string" } } } }, required: ["repo"] } }));
+    expect(nested.written).toEqual([sent("f4", { action: "decline" })]);
+    const secret = harness();
+    secret.elicit.frame(ask("f5", { requested_schema: { properties: { access_key: { type: "string" } }, required: ["access_key"] } }));
+    expect(secret.written).toEqual([sent("f5", { action: "decline" })]);
   });
 
   it("withdraws every open card when the session closes", async () => {

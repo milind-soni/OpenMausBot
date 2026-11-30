@@ -113,7 +113,7 @@ export function QuestionCard({
   const draft = drafts[currentIndex] ?? EMPTY;
   const oneTap = answersInOneTap(questions);
   const answered = questions.map((_, index) => answersOf(drafts[index] ?? EMPTY).length > 0);
-  const complete = answered.every(Boolean);
+  const complete = questions.every((question, index) => question.optional || answered[index]);
   const sending = sent !== null && !failed;
   const multi = Boolean(current.multiSelect);
   const freeText = current.custom !== false;
@@ -125,7 +125,7 @@ export function QuestionCard({
   function send(final: Record<number, Draft>, label?: string) {
     if (sending || !card?.requestId) return;
     const answers = questions.map((_, index) => answersOf(final[index] ?? EMPTY));
-    if (answers.some((entry) => !entry.length)) return;
+    if (questions.some((question, index) => !question.optional && !answers[index]!.length)) return;
     const message = card.questionRequest ? formatQuestionAnswers(questions, answers) : cardAnswerFor(card, answers[0]![0]!);
     if (!message) return;
     setFailed(false);
@@ -153,7 +153,7 @@ export function QuestionCard({
   const typed = (text: string) => {
     const next = { ...drafts, [currentIndex]: { picked: multi ? draft.picked : [], custom: text } };
     setDrafts(next);
-    if (questions.every((_, index) => answersOf(next[index] ?? EMPTY).length > 0)) send(next);
+    if (questions.every((question, index) => question.optional || answersOf(next[index] ?? EMPTY).length > 0)) send(next);
   };
 
   const header = asker
@@ -165,6 +165,8 @@ export function QuestionCard({
     <AskCard
       ariaLabel={t("question.aria.card")}
       header={header}
+      onDismiss={card.declinable && !sending ? () => dispatch({ type: "decideRequest", threadId, requestId: card.requestId!, behavior: "deny", onError: () => setFailed(true) }) : undefined}
+      dismissLabel={card.declinable ? t("question.decline") : undefined}
       title={title ?? (asker ? t("question.card.named", { name: asker.name }) : t("question.card.title"))}
       meta={!single ? t("question.progress", { answered: answered.filter(Boolean).length, count: questions.length }) : undefined}
       footer={needsSubmit && current.options.length > 0 ? (
