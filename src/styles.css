@@ -1,4 +1,9 @@
-@import "tailwindcss";
+@import "tailwindcss" source("../src");
+@source "../index.html";
+@source "../rail.html";
+@source not "./locales";
+@source not "./**/*.test.ts";
+@source not "./**/*.test.tsx";
 @import "@fontsource-variable/inter";
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
