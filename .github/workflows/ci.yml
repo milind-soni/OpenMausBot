@@ -293,6 +293,8 @@ jobs:
         run: pnpm exec vitest run --config evals/vitest.config.ts --reporter=default --reporter=github-actions
       - name: Tier 1 scenarios (scripted harness, no models)
         run: pnpm eval
+      - name: Skill bench (scripted with/without arms, no models)
+        run: pnpm eval:skill-bench
       - name: Tier 2 golden replay against committed baselines
         run: pnpm eval --golden
       - name: Tier 3 stays offline in CI (the skip is the pass condition)

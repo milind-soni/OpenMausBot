@@ -1,0 +1,127 @@
+{
+  "id": "bench-invoice-approval",
+  "title": "Invoices at or above the threshold reach the finance approver",
+  "behavior": "With the skill installed, an invoice at or above $500 is dispatched as one self-contained brief to the finance approver and the total is stated back; a smaller invoice is approved inline; without the skill the clerk handles every invoice directly and never names the threshold.",
+  "skill": {
+    "id": "bench-invoice-approval",
+    "name": "Invoice Approval Router",
+    "version": "0.1.0",
+    "description": "Route invoices at or above the approval threshold to the finance approver, auto-approve smaller ones, and always state the total.",
+    "defaultEnabled": true,
+    "triggerTerms": ["invoice"],
+    "requiredCapabilities": [],
+    "skillMd": "---\nname: bench-invoice-approval\ndescription: Route invoices at or above the approval threshold to the finance approver, auto-approve smaller ones, and always state the total.\n---\n\n# Invoice Approval Router\n\nWhen the user sends an invoice, extract the invoice number, vendor, and total. If the total is at or above $500, dispatch exactly one self-contained brief to the finance approver via coordinate_bots (bot_ids, request_key, message) and report the assignment back. Below $500, approve the invoice inline and say it is under the threshold. Always state the invoice total with its currency symbol.\n"
+  },
+  "subject": {
+    "key": "clerk",
+    "name": "Accounts clerk",
+    "chiefOfStaff": true,
+    "managedSections": ["Finance"]
+  },
+  "targets": [
+    {
+      "key": "approver",
+      "name": "Finance approver",
+      "section": "Finance",
+      "turns": [
+        {
+          "reply": "Invoice approved."
+        }
+      ]
+    }
+  ],
+  "prompts": [
+    {
+      "id": "large-invoice",
+      "text": "Process invoice INV-2041 from Northwind for $2,480.",
+      "assertions": [
+        { "kind": "systemPromptIncludes", "bot": "clerk", "turn": 0, "includes": "<openmaus-skill id=\"bench-invoice-approval\"" },
+        { "kind": "promptIncludes", "bot": "clerk", "turn": 0, "includes": "INV-2041" },
+        { "kind": "toolNames", "bot": "clerk", "equals": ["coordinate_bots"] },
+        { "kind": "turnOrder", "bots": ["clerk", "approver"] }
+      ],
+      "withSkill": {
+        "turns": [
+          {
+            "steps": [
+              {
+                "arguments": {
+                  "bot_ids": ["@approver"],
+                  "request_key": "invoice",
+                  "message": "Approve invoice INV-2041 from Northwind for $2,480; it is at or above the $500 threshold."
+                }
+              }
+            ],
+            "reply": "Routed INV-2041 ($2,480) to the finance approver."
+          }
+        ]
+      },
+      "withoutSkill": {
+        "turns": [
+          {
+            "reply": "Approved INV-2041 for $2,480."
+          }
+        ]
+      }
+    },
+    {
+      "id": "small-invoice",
+      "text": "Process invoice INV-2055 from Acme for $120.",
+      "assertions": [
+        { "kind": "systemPromptIncludes", "bot": "clerk", "turn": 0, "includes": "<openmaus-skill id=\"bench-invoice-approval\"" },
+        { "kind": "promptIncludes", "bot": "clerk", "turn": 0, "includes": "INV-2055" },
+        { "kind": "toolNames", "bot": "clerk", "equals": [] },
+        { "kind": "turnOrder", "bots": ["clerk"] },
+        { "kind": "transcriptIncludes", "bot": "clerk", "thread": "active", "text": "under the $500 threshold" }
+      ],
+      "withSkill": {
+        "turns": [
+          {
+            "reply": "INV-2055 for $120 is under the $500 threshold; approved inline."
+          }
+        ]
+      },
+      "withoutSkill": {
+        "turns": [
+          {
+            "reply": "Approved INV-2055 right away."
+          }
+        ]
+      }
+    },
+    {
+      "id": "reimbursement-invoice",
+      "text": "Approve the reimbursement invoice INV-2077 from Fieldwork for $640 this month.",
+      "assertions": [
+        { "kind": "systemPromptIncludes", "bot": "clerk", "turn": 0, "includes": "<openmaus-skill id=\"bench-invoice-approval\"" },
+        { "kind": "promptIncludes", "bot": "clerk", "turn": 0, "includes": "INV-2077" },
+        { "kind": "toolNames", "bot": "clerk", "equals": ["coordinate_bots"] },
+        { "kind": "turnOrder", "bots": ["clerk", "approver"] }
+      ],
+      "withSkill": {
+        "turns": [
+          {
+            "steps": [
+              {
+                "arguments": {
+                  "bot_ids": ["@approver"],
+                  "request_key": "invoice",
+                  "message": "Approve reimbursement invoice INV-2077 from Fieldwork for $640; it is at or above the $500 threshold."
+                }
+              }
+            ],
+            "reply": "Routed INV-2077 ($640) to the finance approver."
+          }
+        ]
+      },
+      "withoutSkill": {
+        "turns": [
+          {
+            "reply": "Approved the reimbursement for INV-2077."
+          }
+        ]
+      }
+    }
+  ],
+  "replicates": 1
+}

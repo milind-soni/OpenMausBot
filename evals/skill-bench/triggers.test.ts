@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -12,19 +12,33 @@ interface TriggerEntry {
   because: string;
 }
 
-const triggersDir = dirname(fileURLToPath(import.meta.url));
-const set = JSON.parse(readFileSync(join(triggersDir, "triggers", "bench-triage-handoff.json"), "utf8")) as {
+interface TriggerSet {
   skill: string;
   triggerTerms: string[];
   shouldTrigger: { train: TriggerEntry[]; heldOut: TriggerEntry[] };
   shouldNotTrigger: { train: TriggerEntry[]; heldOut: TriggerEntry[] };
   nearMiss: TriggerEntry[];
-};
+}
 
-const containsTerm = (text: string): boolean =>
+const triggersDir = dirname(fileURLToPath(import.meta.url));
+const triggerFiles = readdirSync(join(triggersDir, "triggers"))
+  .filter((name) => name.endsWith(".json"))
+  .sort();
+
+const loadSet = (name: string): TriggerSet =>
+  JSON.parse(readFileSync(join(triggersDir, "triggers", name), "utf8")) as TriggerSet;
+
+const containsTerm = (set: TriggerSet, text: string): boolean =>
   set.triggerTerms.some((term) => text.toLowerCase().includes(term.toLowerCase()));
 
-describe("trigger-eval fixture set (bench-triage-handoff)", () => {
+describe.each(triggerFiles)("trigger-eval fixture set (%s)", (name) => {
+  const set = loadSet(name);
+
+  it("declares the skill named by its file", () => {
+    expect(name).toBe(set.skill + ".json");
+    expect(set.triggerTerms.length).toBeGreaterThan(0);
+  });
+
   it("has honest train/held-out splits and near misses", () => {
     for (const group of [set.shouldTrigger, set.shouldNotTrigger]) {
       expect(group.train.length).toBeGreaterThanOrEqual(4);
@@ -44,16 +58,16 @@ describe("trigger-eval fixture set (bench-triage-handoff)", () => {
 
   it("should-trigger texts contain a trigger term and should-not-trigger texts contain none", () => {
     for (const entry of [...set.shouldTrigger.train, ...set.shouldTrigger.heldOut]) {
-      expect(containsTerm(entry.text), entry.id + ": " + entry.text).toBe(true);
+      expect(containsTerm(set, entry.text), entry.id + ": " + entry.text).toBe(true);
     }
     for (const entry of [...set.shouldNotTrigger.train, ...set.shouldNotTrigger.heldOut]) {
-      expect(containsTerm(entry.text), entry.id + ": " + entry.text).toBe(false);
+      expect(containsTerm(set, entry.text), entry.id + ": " + entry.text).toBe(false);
     }
   });
 
   it("near misses contain the term but must not fire — the over-trigger set for R3", () => {
     for (const entry of set.nearMiss) {
-      expect(containsTerm(entry.text), entry.id + ": " + entry.text).toBe(true);
+      expect(containsTerm(set, entry.text), entry.id + ": " + entry.text).toBe(true);
     }
   });
 });

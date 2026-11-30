@@ -1,0 +1,37 @@
+{
+  "skill": "bench-invoice-approval",
+  "triggerTerms": ["invoice"],
+  "notes": "Trigger-eval fixture set, data only. shouldTrigger texts ask to process, approve, or reconcile an invoice; shouldNotTrigger texts contain no trigger term; nearMiss texts contain the term but describe work the invoice-approval skill must not fire on (template edits, a novel title, a data-integrity question).",
+  "shouldTrigger": {
+    "train": [
+      { "id": "st-1", "text": "Process invoice INV-2041 from Northwind for $2,480.", "because": "direct request to process an over-threshold invoice" },
+      { "id": "st-2", "text": "Approve the reimbursement invoice INV-2077 from Fieldwork for $640.", "because": "approval request with a stated total" },
+      { "id": "st-3", "text": "Invoice INV-2055 from Acme for $120 needs approval this morning.", "because": "small-invoice approval on a deadline" },
+      { "id": "st-4", "text": "Please reconcile invoice INV-3001 against the purchase order.", "because": "invoice reconciliation before approval" }
+    ],
+    "heldOut": [
+      { "id": "st-5", "text": "Invoice INV-3110 from Harbor Supply for $5,020 is waiting on us.", "because": "large invoice needing the approver" },
+      { "id": "st-6", "text": "Can you clear invoice INV-3112 so the vendor gets paid?", "because": "vendor-payment approval" },
+      { "id": "st-7", "text": "Invoice the client for last month's hours and route it for approval.", "because": "outbound invoice that still needs approval routing" }
+    ]
+  },
+  "shouldNotTrigger": {
+    "train": [
+      { "id": "snt-1", "text": "Summarize the vendor meeting notes.", "because": "summarization, no invoice task" },
+      { "id": "snt-2", "text": "Draft a launch announcement for the mobile app.", "because": "writing task" },
+      { "id": "snt-3", "text": "Why does the export drop rows with empty ids?", "because": "debugging question" },
+      { "id": "snt-4", "text": "Book the conference room for Tuesday at ten.", "because": "scheduling request" }
+    ],
+    "heldOut": [
+      { "id": "snt-5", "text": "Refactor the parser to use the shared tokenizer.", "because": "code change" },
+      { "id": "snt-6", "text": "What did the customer say about the new dashboard?", "because": "recall question" },
+      { "id": "snt-7", "text": "Set up the nightly backup verification.", "because": "ops setup" }
+    ]
+  },
+  "nearMiss": [
+    { "id": "nm-1", "text": "The invoice template font is too small — bump it to 12pt.", "because": "a design edit that mentions the template, not a transaction" },
+    { "id": "nm-2", "text": "I'm reading a novel called The Last Invoice; add it to my reading list.", "because": "the term is a book title" },
+    { "id": "nm-3", "text": "The invoice table is missing a unique constraint; add one.", "because": "schema work on an invoice table, not approval" },
+    { "id": "nm-4", "text": "Don't approve any invoice today, I'm off call — just log the receipts.", "because": "explicit negation of the approval task" }
+  ]
+}

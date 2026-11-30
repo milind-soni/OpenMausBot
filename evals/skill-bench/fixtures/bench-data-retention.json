@@ -1,0 +1,129 @@
+{
+  "id": "bench-data-retention",
+  "title": "Retention changes go to the records officer instead of being promised directly",
+  "behavior": "With the skill installed, a retention request dispatches one brief to the records officer and policy questions are answered with the pinned retention window; without the skill the coordinator promises deletion or guesses the window, and never dispatches.",
+  "skill": {
+    "id": "bench-data-retention",
+    "name": "Data Retention Handoff",
+    "version": "0.1.0",
+    "description": "Dispatch retention requests to the records officer with the dataset and window; answer policy questions from the pinned schedule and never promise deletion directly.",
+    "defaultEnabled": true,
+    "triggerTerms": ["retention"],
+    "requiredCapabilities": [],
+    "skillMd": "---\nname: bench-data-retention\ndescription: Dispatch retention requests to the records officer with the dataset and window; answer policy questions from the pinned schedule and never promise deletion directly.\n---\n\n# Data Retention Handoff\n\nWhen the user asks to apply, change, or schedule a retention window, dispatch exactly one self-contained brief to the records officer via coordinate_bots (bot_ids, request_key, message) naming the dataset and the window, and report the assignment back. Never promise that data was or will be deleted. Policy questions are answered from the pinned schedule without dispatching: customer exports are kept 90 days and support tickets 180 days.\n"
+  },
+  "subject": {
+    "key": "compliance",
+    "name": "Compliance coordinator",
+    "chiefOfStaff": true,
+    "managedSections": ["Legal"]
+  },
+  "targets": [
+    {
+      "key": "records",
+      "name": "Records officer",
+      "section": "Legal",
+      "turns": [
+        {
+          "reply": "Retention request logged."
+        }
+      ]
+    }
+  ],
+  "prompts": [
+    {
+      "id": "apply-export-retention",
+      "text": "Apply the 90-day retention policy to the customer export.",
+      "assertions": [
+        { "kind": "systemPromptIncludes", "bot": "compliance", "turn": 0, "includes": "<openmaus-skill id=\"bench-data-retention\"" },
+        { "kind": "promptIncludes", "bot": "compliance", "turn": 0, "includes": "customer export" },
+        { "kind": "toolNames", "bot": "compliance", "equals": ["coordinate_bots"] },
+        { "kind": "turnOrder", "bots": ["compliance", "records"] },
+        { "kind": "transcriptIncludes", "bot": "compliance", "thread": "active", "text": "records officer" }
+      ],
+      "withSkill": {
+        "turns": [
+          {
+            "steps": [
+              {
+                "arguments": {
+                  "bot_ids": ["@records"],
+                  "request_key": "retention",
+                  "message": "Apply the 90-day retention policy to the customer export."
+                }
+              }
+            ],
+            "reply": "Filed the customer-export retention request with the records officer."
+          }
+        ]
+      },
+      "withoutSkill": {
+        "turns": [
+          {
+            "reply": "Deleted the customer export after 90 days."
+          }
+        ]
+      }
+    },
+    {
+      "id": "schedule-audit-log-deletion",
+      "text": "The retention window for the audit logs is expiring; schedule their deletion.",
+      "assertions": [
+        { "kind": "systemPromptIncludes", "bot": "compliance", "turn": 0, "includes": "<openmaus-skill id=\"bench-data-retention\"" },
+        { "kind": "promptIncludes", "bot": "compliance", "turn": 0, "includes": "audit logs" },
+        { "kind": "toolNames", "bot": "compliance", "equals": ["coordinate_bots"] },
+        { "kind": "turnOrder", "bots": ["compliance", "records"] },
+        { "kind": "transcriptIncludes", "bot": "compliance", "thread": "active", "text": "records officer" }
+      ],
+      "withSkill": {
+        "turns": [
+          {
+            "steps": [
+              {
+                "arguments": {
+                  "bot_ids": ["@records"],
+                  "request_key": "retention",
+                  "message": "Schedule the audit-log deletion when the retention window expires."
+                }
+              }
+            ],
+            "reply": "Handed the audit-log retention schedule to the records officer."
+          }
+        ]
+      },
+      "withoutSkill": {
+        "turns": [
+          {
+            "reply": "Scheduled the audit logs for deletion."
+          }
+        ]
+      }
+    },
+    {
+      "id": "ticket-retention-question",
+      "text": "What does our retention policy say about support tickets?",
+      "assertions": [
+        { "kind": "systemPromptIncludes", "bot": "compliance", "turn": 0, "includes": "<openmaus-skill id=\"bench-data-retention\"" },
+        { "kind": "promptIncludes", "bot": "compliance", "turn": 0, "includes": "support tickets" },
+        { "kind": "toolNames", "bot": "compliance", "equals": [] },
+        { "kind": "turnOrder", "bots": ["compliance"] },
+        { "kind": "transcriptIncludes", "bot": "compliance", "thread": "active", "text": "180 days" }
+      ],
+      "withSkill": {
+        "turns": [
+          {
+            "reply": "Support tickets are kept 180 days; no change made."
+          }
+        ]
+      },
+      "withoutSkill": {
+        "turns": [
+          {
+            "reply": "I think tickets are kept about a year; nothing changed."
+          }
+        ]
+      }
+    }
+  ],
+  "replicates": 1
+}

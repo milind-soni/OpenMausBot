@@ -1,0 +1,37 @@
+{
+  "skill": "bench-data-retention",
+  "triggerTerms": ["retention"],
+  "notes": "Trigger-eval fixture set, data only. shouldTrigger texts apply, change, or ask about a retention window; shouldNotTrigger texts contain no trigger term; nearMiss texts contain the term but are design, reading, or negation cases the retention skill must not fire on.",
+  "shouldTrigger": {
+    "train": [
+      { "id": "st-1", "text": "Apply the 90-day retention policy to the customer export.", "because": "direct request to apply a retention window" },
+      { "id": "st-2", "text": "The retention window for the audit logs is expiring; schedule their deletion.", "because": "scheduled retention change" },
+      { "id": "st-3", "text": "What does our retention policy say about support tickets?", "because": "policy question about retention" },
+      { "id": "st-4", "text": "Change the retention on the billing archive to two years.", "because": "retention window update" }
+    ],
+    "heldOut": [
+      { "id": "st-5", "text": "Extend the retention on campaign exports by thirty days.", "because": "window extension request" },
+      { "id": "st-6", "text": "Do we have a retention rule for call recordings yet?", "because": "missing-policy question" },
+      { "id": "st-7", "text": "Shorten the retention for debug logs to seven days.", "because": "window reduction request" }
+    ]
+  },
+  "shouldNotTrigger": {
+    "train": [
+      { "id": "snt-1", "text": "Summarize the meeting notes from the design review.", "because": "summarization" },
+      { "id": "snt-2", "text": "Draft a launch announcement for the mobile app.", "because": "writing task" },
+      { "id": "snt-3", "text": "Why does the export drop rows with empty ids?", "because": "debugging question" },
+      { "id": "snt-4", "text": "Book the conference room for Tuesday at ten.", "because": "scheduling request" }
+    ],
+    "heldOut": [
+      { "id": "snt-5", "text": "Refactor the parser to use the shared tokenizer.", "because": "code change" },
+      { "id": "snt-6", "text": "What did the customer say about the new dashboard?", "because": "recall question" },
+      { "id": "snt-7", "text": "Set up the nightly backup verification.", "because": "ops setup" }
+    ]
+  },
+  "nearMiss": [
+    { "id": "nm-1", "text": "The retention poster for the offsite needs a bigger font.", "because": "a print/design task that mentions retention" },
+    { "id": "nm-2", "text": "I'm tracking my reading retention with flash cards.", "because": "a personal study habit, not data policy" },
+    { "id": "nm-3", "text": "Fix the typo in my process doc: retention is misspelled.", "because": "an editing task about the word" },
+    { "id": "nm-4", "text": "Don't change any retention settings today, just log the receipts.", "because": "explicit negation of the task" }
+  ]
+}

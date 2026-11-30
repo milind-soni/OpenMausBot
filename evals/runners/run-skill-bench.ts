@@ -127,6 +127,46 @@ export function loadSkillBenches(): SkillBenchFixture[] {
     .map((name) => skillBenchSchema.parse(JSON.parse(readFileSync(join(BENCHES_DIR, name), "utf8"))));
 }
 
+export interface SkillBenchListing {
+  id: string;
+  title: string;
+  promptCount: number;
+  replicates: number;
+}
+
+export function listSkillBenches(benches: SkillBenchFixture[] = loadSkillBenches()): SkillBenchListing[] {
+  return benches.map((bench) => ({
+    id: bench.id,
+    title: bench.title,
+    promptCount: bench.prompts.length,
+    replicates: bench.replicates,
+  }));
+}
+
+export function loadSkillBenchFixture(id: string, benches: SkillBenchFixture[] = loadSkillBenches()): SkillBenchFixture {
+  const bench = benches.find((entry) => entry.id === id);
+  if (bench === undefined) {
+    const available = benches.map((entry) => entry.id).sort().join(", ");
+    throw new Error("unknown skill bench fixture " + id + "; available: " + (available || "(none)"));
+  }
+  return bench;
+}
+
+/** Splits requested fixture ids into the benches to run and the ids that do
+ * not exist. An empty request selects every bench. */
+export function selectSkillBenches(
+  benches: SkillBenchFixture[],
+  wanted: Iterable<string>,
+): { selected: SkillBenchFixture[]; missing: string[] } {
+  const ids = new Set(wanted);
+  const available = new Set(benches.map((bench) => bench.id));
+  const missing = [...ids].filter((id) => !available.has(id));
+  return {
+    selected: ids.size === 0 ? benches : benches.filter((bench) => ids.has(bench.id)),
+    missing,
+  };
+}
+
 /** Target keys this prompt's with-arm actually dispatches to: the scripted
  * steps' coordinate_bots calls name their targets as "@key" in bot_ids, so
  * the bench waits only where the prompt's own script sends work. */
@@ -183,6 +223,15 @@ export async function runSkillBench(bench: SkillBenchFixture, replicates = bench
   // Score the fixture the override produced: with --replicates the report
   // must publish the count that ran, not the fixture's default.
   return scoreSkillBench({ ...bench, replicates }, runs);
+}
+
+/** Named entry point for automation: CI and other callers pass a fixture id
+ * instead of loading and selecting the fixture themselves. */
+export async function runNamedSkillBench(
+  id: string,
+  options: { replicates?: number } = {},
+): Promise<SkillBenchReport> {
+  return runSkillBench(loadSkillBenchFixture(id), options.replicates);
 }
 
 const round = (value: number, digits = 1): number => Math.round(value * 10 ** digits) / 10 ** digits;
@@ -298,13 +347,11 @@ async function main(): Promise<number> {
   }
   const { wanted, replicates, outDir } = parsed.options;
   const all = loadSkillBenches();
-  const available = new Set(all.map((bench) => bench.id));
-  const missing = [...wanted].filter((id) => !available.has(id));
+  const { selected, missing } = selectSkillBenches(all, wanted);
   if (missing.length > 0) {
     console.error("unknown fixtures: " + missing.join(", "));
     return 2;
   }
-  const selected = wanted.size === 0 ? all : all.filter((bench) => wanted.has(bench.id));
   if (selected.length === 0) {
     console.error("no fixtures matched " + [...wanted].join(", "));
     return 2;
