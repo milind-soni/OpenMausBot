@@ -520,8 +520,8 @@ export function ModelPicker({
     </div>
   );
   const remote = window.ogb?.remoteClient?.active === true;
-  const canSetUpGlm = !remote && ownerOrAdmin === true && (state.instances.length === 0 || state.instances.some((instance) => !instance.readOnly));
-  const setUpGlm = () => { setRailId(GLM_SETUP_ID); setFullView(true); if (simpleView) setScope("bot"); };
+  const canSetUpGlm = advanced && !remote && ownerOrAdmin === true && !state.instances.some(isGlmInstance) && (state.instances.length === 0 || state.instances.some((instance) => !instance.readOnly));
+  const setUpGlm = () => { setRailId(GLM_SETUP_ID); setFullView(true); };
   const levels = offeredEffortLevels(active, selection.model);
   const writeEffort = (effort: EffortLevel | undefined) => {
     const { effort: _effort, ...model } = selection;
@@ -963,7 +963,7 @@ export function ModelPicker({
           }}
           onSetUp={openFull}
           onCheckAgain={(instance) => refreshModels(instance.instanceId)}
-          onManage={remote ? undefined : openEngines} onSetUpGlm={canSetUpGlm ? setUpGlm : undefined}
+          onManage={remote ? undefined : openEngines}
           onResetVariant={resetVariant}
         />
       ) : fullPane}

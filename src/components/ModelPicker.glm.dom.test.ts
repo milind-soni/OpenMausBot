@@ -72,13 +72,12 @@ async function open(readOnly = false) {
 const connect = '[data-model-glm-setup]';
 
 it.each([
-  ["international", "GLM (Z.ai)", "https://api.z.ai/api/paas/v4", true],
-  ["china", "GLM (Zhipu BigModel)", "https://open.bigmodel.cn/api/paas/v4", false],
-])("adds GLM in the %s region and selects a discovered model", async (region, displayName, url, advanced) => {
+  ["international", "GLM (Z.ai)", "https://api.z.ai/api/paas/v4"],
+  ["china", "GLM (Zhipu BigModel)", "https://open.bigmodel.cn/api/paas/v4"],
+])("adds GLM in the %s region and selects a discovered model", async (region, displayName, url) => {
   fixture.api.mockResolvedValue({ instanceId: glm.instanceId, instances: [local, { ...glm, url, displayName }] });
-  fixture.advanced = advanced;
   const menu = await open();
-  const setup = menu.querySelector<HTMLButtonElement>(advanced ? connect : "[data-simple-glm-setup]");
+  const setup = menu.querySelector<HTMLButtonElement>(connect);
   expect(setup).not.toBeNull();
   await act(async () => setup!.click());
   const form = menu.querySelector<HTMLFormElement>("form[data-glm-server]")!;
@@ -101,4 +100,11 @@ it.each([
 it.each([true, false])("does not offer GLM setup without provider management access (readOnly=%s)", async (readOnly) => {
   fixture.owner = readOnly;
   expect((await open(readOnly)).querySelector(connect)).toBeNull();
+});
+
+it("keeps GLM setup out of Simple mode", async () => {
+  fixture.advanced = false;
+  const menu = await open();
+  expect(menu.querySelector(connect)).toBeNull();
+  expect(menu.textContent).not.toContain("Set up GLM");
 });
