@@ -44,6 +44,8 @@ export interface AcpTurn {
   endedToolIds: Set<string>;
   /** OpenMausBot's own computer/browser calls: their screenshots stay out of the chat. */
   ownScreenToolIds: Set<string>;
+  /** The servers OpenMausBot mounted for this turn that carry its own computer/browser tools. */
+  ownScreen: ReadonlySet<string>;
   interruptTimer: ReturnType<typeof setTimeout> | null;
   stopQuietWatch: (() => void) | null;
   flushAssistantText: () => void;
@@ -90,7 +92,7 @@ export interface AcpSession {
 /** A `tool_call` without a status is pending (ACP's default); a `tool_call_update` without one leaves the call as it was. */
 export function trackRunningTool(current: AcpTurn, update: { toolCallId?: unknown; status?: unknown; title?: unknown }, defaultStatus?: "pending"): void {
   if (typeof update.toolCallId !== "string" || !update.toolCallId) return;
-  if (isOwnScreenToolName(update.title)) current.ownScreenToolIds.add(update.toolCallId);
+  if (isOwnScreenToolName(update.title, current.ownScreen)) current.ownScreenToolIds.add(update.toolCallId);
   const status = update.status ?? defaultStatus;
   if (status === "completed" || status === "failed") current.runningTools.delete(update.toolCallId);
   else if (status === "pending" || status === "in_progress") current.runningTools.add(update.toolCallId);
