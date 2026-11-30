@@ -117,7 +117,7 @@ export interface RoutineRequestServiceOptions {
   ) => { ok: true } | { ok: false; status: number; error: string };
   /** Re-authorizes a cross-bot target at propose and confirm time: the card can outlive the target's section. */
   validateTarget?: (proposerBotId: string, target: { botId: string; name: string }) => string | null;
-  engines?: LimitResetEngines;
+  engines?: LimitResetEngines; /** The computer the person chose for a chat, which a routine made there keeps. */ chatComputer?: (botId: string, threadId: string) => RoutineInput["computer"];
 }
 
 export interface ProposeRoutineRequestArgs {
@@ -934,7 +934,7 @@ export class RoutineRequestService {
   private readonly canPersist?: RoutineRequestServiceOptions["canPersist"];
   private readonly validateTarget?: RoutineRequestServiceOptions["validateTarget"];
   private readonly autoApply?: RoutineRequestServiceOptions["autoApply"];
-  private readonly engines?: LimitResetEngines;
+  private readonly engines?: LimitResetEngines; private readonly chatComputer?: RoutineRequestServiceOptions["chatComputer"];
 
   constructor(options: RoutineRequestServiceOptions) {
     this.store = options.store;
@@ -945,7 +945,7 @@ export class RoutineRequestService {
     this.canPersist = options.canPersist;
     this.validateTarget = options.validateTarget;
     this.autoApply = options.autoApply;
-    this.engines = options.engines;
+    this.engines = options.engines; this.chatComputer = options.chatComputer;
   }
 
   /** Writes the card without applying it, the first half of submit(); no production path stops here since Triggers v2. */
@@ -1386,12 +1386,10 @@ export class RoutineRequestService {
     const operation = payload.operation;
     const confirmationAt = this.now();
     switch (operation.action) {
-      case "create":
-        return this.routines.create(inputFromDefinition(
-          operation.routine,
-          operation.forBot?.botId ?? payload.botId,
-          confirmationAt,
-        ), {
+      case "create": {
+        // Only a routine for the chat's own bot keeps the chat's computer; another bot works on its own setting.
+        const botId = operation.forBot?.botId ?? payload.botId, computer = botId === payload.botId ? this.chatComputer?.(botId, payload.threadId) : undefined;
+        return this.routines.create({ ...inputFromDefinition(operation.routine, botId, confirmationAt), ...(computer ? { computer } : {}) }, {
           requestId: payload.requestId,
           messageId,
           botId: payload.botId,
@@ -1400,6 +1398,7 @@ export class RoutineRequestService {
           fingerprintVersion: ROUTINE_REQUEST_FINGERPRINT_VERSION,
           fingerprint,
         }).id;
+      }
       case "update": {
         const current = verifyManageSnapshot(operation, this.routines, operation.forBot?.botId ?? payload.botId);
         const updated = this.routines.update(
