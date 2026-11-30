@@ -336,6 +336,7 @@ export class BitwardenLogins implements VaultProvider {
       this.unplaced = unplaced;
       this.ambiguousNames = ambiguousNames;
       if (this.session?.credentials === credentialKey(credentials) && this.session.hasAccount) this.account = this.session.account;
+      else if (candidate) this.account = undefined;
       const totalListed = this.logins.length + this.listedSecrets().length;
       this.emptySummary = totalListed === 0 ? { total: active.length, hiddenPasswords } : undefined;
       this.refreshedAt = this.now();

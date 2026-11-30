@@ -580,5 +580,29 @@ describe("Bitwarden through its command line tool", () => {
     expect(loginCalls).toContain("logout");
     expect(loginForgotten).toBe(1);
     expect(loginVault.status()).toEqual({ connected: false });
+
+    // (g) Candidate connect whose post-unlock status cannot confirm userEmail clears any prior account email.
+    let failNextSessionStatus = false;
+    const nextCreds = { ...CREDENTIALS, clientId: "user.next-account" };
+    let currentSavedCreds = CREDENTIALS;
+    const switchVault = new BitwardenLogins({
+      credentials: () => currentSavedCreds,
+      run: async (args, env) => {
+        if (args[0] === "status") {
+          if (failNextSessionStatus && env?.BW_SESSION) return { code: 1, stdout: "", stderr: "timed out", timedOut: true };
+          return { code: 0, stdout: JSON.stringify({ status: "unlocked", userEmail: "first@acme.test" }), stderr: "", timedOut: false };
+        }
+        if (args[0] === "unlock") return { code: 0, stdout: "fake-switch-session", stderr: "", timedOut: false };
+        if (args[0] === "sync") return { code: 0, stdout: "Syncing complete.", stderr: "", timedOut: false };
+        if (args[0] === "list") return { code: 0, stdout: JSON.stringify(ITEMS), stderr: "", timedOut: false };
+        return { code: 0, stdout: "", stderr: "", timedOut: false };
+      },
+    });
+    expect(await switchVault.refresh(CREDENTIALS)).toEqual({ connected: true, server: "vault.bitwarden.com", account: "first@acme.test", items: 5 });
+    failNextSessionStatus = true;
+    currentSavedCreds = nextCreds;
+    const switched = await switchVault.refresh(nextCreds);
+    expect(switched).toEqual({ connected: true, server: "vault.bitwarden.com", items: 5 });
+    expect(switched.account).toBeUndefined();
   });
 });
