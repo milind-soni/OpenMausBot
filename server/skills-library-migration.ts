@@ -7,6 +7,7 @@ import { writeFileAtomic } from "./atomic.ts";
 import {
   installLibrarySkill,
   libraryArchiveDirectory,
+  listLibrarySkills,
   readSkillLibraryIndex,
   skillsLibraryRoot,
 } from "./skill-library.ts";
@@ -79,6 +80,10 @@ export function migrateBotSkillsToLibrary(botId: string, root: string = skillsLi
       continue;
     }
     const existing = readSkillLibraryIndex(root)[copy.name];
+    if (existing?.reviewState === "approved" && !listLibrarySkills(root).find((skill) => skill.name === copy.name)?.enabled) {
+      outcomes.push({ botId, name: copy.name, outcome: "skipped", detail: `the library copy of "${copy.name}" changed after review — repair or retire it before migrating` });
+      continue;
+    }
     if (existing && existing.sha256 !== copy.sha256) {
       outcomes.push({ botId, name: copy.name, outcome: "skipped", detail: `the library already has a different "${copy.name}" — rename one of them` });
       continue;
