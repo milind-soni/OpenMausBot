@@ -16,7 +16,7 @@ const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
 const SUBJECT = { type: "string", maxLength: 500, pattern: "^[^\\r\\n]*$" };
 const BODY = { type: "string", minLength: 1, maxLength: 200_000 };
 const INLINE_IMAGES = { type: "array", maxItems: 4, items: { type: "object", additionalProperties: false, required: ["cid", "data_base64"], properties: { cid: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}$" }, data_base64: { type: "string", maxLength: MAX_INLINE_BASE64_CHARS } } } };
-const ATTACHMENTS = { type: "array", minItems: 1, maxItems: MAX_FILE_ATTACHMENTS, items: { type: "string", minLength: 1, maxLength: 4096, pattern: "^[^\\r\\n]+$" },
+const ATTACHMENTS = { type: "array", maxItems: MAX_FILE_ATTACHMENTS, items: { type: "string", minLength: 1, maxLength: 4096, pattern: "^[^\\r\\n]+$" },
   description: `Files to attach, by path, from the same places as attach_file: your working folder and files in this chat. At most ${MAX_FILE_ATTACHMENTS}, ${MAX_FILE_ATTACHMENT_BYTES / 1024 ** 2} MB together.` };
 
 const tool = (name: EmailToolName, description: string, properties: Record<string, unknown>, required: string[], annotations: Record<string, boolean>) =>

@@ -8,15 +8,16 @@ import { draftsFolder, MAX_FILE_ATTACHMENT_BYTES, openGuard, saveDraft, sendMess
 import { createEmailHost, type EmailFileReader } from "./host.ts";
 import { createEmailService } from "./service.ts";
 import type { EmailAccount } from "./store.ts";
-import type { EmailToolResult } from "./tools.ts";
+import { emailToolCallProblem, type EmailToolResult } from "./tools.ts";
 
 const fake = vi.hoisted(() => ({
   boxes: [] as Array<{ path: string; specialUse?: string }>, appended: [] as Array<{ path: string; raw: Buffer; flags: string[] }>,
-  deleted: [] as string[], deleteFails: false, flags: new Map<string, string[]>(), smtpCalls: 0, raw: Buffer.alloc(0) as Buffer,
+  deleted: [] as string[], deleteFails: false, capabilities: new Map<string, boolean>(), flags: new Map<string, string[]>(), smtpCalls: 0, raw: Buffer.alloc(0) as Buffer,
 }));
 vi.mock("nodemailer", () => ({ createTransport: () => { fake.smtpCalls++; return { sendMail: async ({ raw, envelope }: any) => { fake.raw = raw; return { accepted: envelope.to }; }, close() {} }; } }));
 vi.mock("imapflow", () => ({ ImapFlow: class {
   on() {} async connect() {} async logout() {}
+  get capabilities() { return fake.capabilities; }
   async list() { return fake.boxes; }
   async getMailboxLock() { return { release() {} }; }
   async fetchOne(uid: string) { const flags = fake.flags.get(uid); return flags ? { uid: Number(uid), flags: new Set(flags) } : false; }
@@ -28,7 +29,7 @@ const account = { address: "me@example.test", username: "fake", password: "fake"
 const pdf = { filename: "report.pdf", contentType: "application/pdf", content: Buffer.from("%PDF-1.4 synthetic") };
 beforeEach(() => {
   fake.boxes = [{ path: "INBOX" }, { path: "Entwürfe", specialUse: "\\Drafts" }, { path: "Drafts" }];
-  fake.appended = []; fake.deleted = []; fake.deleteFails = false; fake.flags = new Map(); fake.smtpCalls = 0; fake.raw = Buffer.alloc(0);
+  fake.appended = []; fake.deleted = []; fake.deleteFails = false; fake.capabilities = new Map([["UIDPLUS", true]]); fake.flags = new Map(); fake.smtpCalls = 0; fake.raw = Buffer.alloc(0);
 });
 
 describe("drafts folder", () => {
@@ -75,6 +76,24 @@ describe("saving a draft", () => {
     expect(await saveDraft(account, openGuard, { subject: "v2", text: "b", replaceUid: 7 })).toEqual({ mailbox: "Entwürfe", uid: 41, oldDraftKept: 7 });
   });
 
+  it("keeps the old draft when the server can't remove one message alone (no UIDPLUS)", async () => {
+    fake.flags.set("7", ["\\Draft"]);
+    fake.capabilities = new Map();
+    expect(await saveDraft(account, openGuard, { subject: "v2", text: "b", replaceUid: 7 })).toEqual({ mailbox: "Entwürfe", uid: 41, oldDraftKept: 7 });
+    expect(fake.deleted).toEqual([]);
+  });
+
+  it("saves and removes nothing once the turn has ended", async () => {
+    fake.flags.set("7", ["\\Draft"]);
+    const ended = () => { throw new Error("turn ended"); };
+    await expect(saveDraft(account, openGuard, { subject: "v2", text: "b", replaceUid: 7 }, ended)).rejects.toThrow("turn ended");
+    let checks = 0;
+    const endsAfterSave = () => { if (++checks > 2) throw new Error("turn ended"); };
+    await expect(saveDraft(account, openGuard, { subject: "v2", text: "b", replaceUid: 7 }, endsAfterSave)).rejects.toThrow();
+    expect(fake.appended).toHaveLength(1);
+    expect(fake.deleted).toEqual([]);
+  });
+
   it("never removes a message that is not a draft, or one that is gone", async () => {
     fake.flags.set("8", ["\\Seen"]);
     await expect(saveDraft(account, openGuard, { subject: "v2", text: "b", replaceUid: 8 })).rejects.toMatchObject({ code: "refused" });
@@ -115,7 +134,7 @@ describe("the host", () => {
     const drafts: Array<Record<string, unknown>> = [];
     const mail = createEmailHost({ service, dataDir, bot: () => ({ id: "b1", name: "Ada" }), inRoom: () => false, appendMessage: (_t, row) => rows.push(row), markOutside: () => {},
       run: { sendMessage: (async (_a: unknown, _g: unknown, input: Record<string, unknown>) => { sent.push(input); return { messageId: "<1@x>", accepted: ["a@b.example"], rejected: [], filed: true }; }) as never,
-        saveDraft: (async (_a: unknown, _g: unknown, input: Record<string, unknown>) => { drafts.push(input); return { mailbox: "Drafts", uid: 3 }; }) as never } });
+        saveDraft: (async (_a: unknown, _g: unknown, input: Record<string, unknown>, assertActive?: () => void) => { if (typeof assertActive !== "function") throw new Error("no turn check"); drafts.push(input); return { mailbox: "Drafts", uid: 3 }; }) as never } });
     const call = (name: string, args: Record<string, unknown>) => mail.handle({ method: "tools/call", params: { name, arguments: args } }, { botId: "b1", threadId: "t1" }, () => {}, undefined, openFile) as Promise<EmailToolResult>;
     return { call, sent, drafts, rows };
   }
@@ -141,6 +160,13 @@ describe("the host", () => {
     const none = await host();
     expect((await none.call("EMAIL_SAVE_DRAFT", { subject: "s", text: "b", attachments: ["out/report.pdf"] })).isError).toBe(true);
     expect([...sent, ...drafts, ...none.sent, ...none.drafts]).toEqual([]);
+  });
+
+  it("takes an empty attachment list as no files", async () => {
+    for (const name of ["EMAIL_SEND_MESSAGE", "EMAIL_SAVE_DRAFT"]) expect(emailToolCallProblem(name, { to: ["a@b.example"], subject: "s", text: "b", attachments: [] })).toBeNull();
+    const { call, drafts } = await host();
+    expect((await call("EMAIL_SAVE_DRAFT", { subject: "s", text: "b", attachments: [] })).isError).toBeUndefined();
+    expect(drafts[0]).toEqual({ subject: "s", text: "b" });
   });
 
   it("a draft adds no sent row", async () => {

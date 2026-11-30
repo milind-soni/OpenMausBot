@@ -474,7 +474,8 @@ export function draftsFolder(boxes: ReadonlyArray<{ path: string; specialUse?: s
 
 /** Saves a draft flagged \Draft in the Drafts folder and sends nothing. `replaceUid`: the draft it updates, removed only
  * after the new one is saved, and only when it is a draft. */
-export async function saveDraft(account: EmailAccount, guard: EmailGuard, input: DraftInput): Promise<{ mailbox: string; uid?: number; replaced?: number; oldDraftKept?: number }> {
+export async function saveDraft(account: EmailAccount, guard: EmailGuard, input: DraftInput, assertActive?: () => void): Promise<{ mailbox: string; uid?: number; replaced?: number; oldDraftKept?: number }> {
+  assertActive?.();
   const composed = await compose(account, input);
   // A draft keeps its Bcc, like the Sent copy.
   composed.keepBcc = true;
@@ -489,11 +490,14 @@ export async function saveDraft(account: EmailAccount, guard: EmailGuard, input:
         if (!old) throw new EmailError("not-found", `No message with uid ${input.replaceUid} in ${folder}.`);
         if (!old.flags?.has("\\Draft")) throw new EmailError("refused", `uid ${input.replaceUid} in ${folder} is not a draft, so nothing was saved and it was left as it is.`);
       }
+      assertActive?.();
       const saved = await client.append(folder, raw, ["\\Draft", "\\Seen"]);
       const result = { mailbox: folder, ...(saved && saved.uid ? { uid: saved.uid } : {}) };
       if (!input.replaceUid) return result;
+      assertActive?.();
       // The new draft is saved by now: a failed removal is reported, not thrown, so it is not saved again.
-      const removed = await client.messageDelete(String(input.replaceUid), { uid: true }).catch(() => false);
+      // Without UIDPLUS the removal is a plain EXPUNGE, which would also remove other messages marked deleted.
+      const removed = client.capabilities.has("UIDPLUS") && await client.messageDelete(String(input.replaceUid), { uid: true }).catch(() => false);
       return { ...result, ...(removed ? { replaced: input.replaceUid } : { oldDraftKept: input.replaceUid }) };
     } finally { lock.release(); }
   });
