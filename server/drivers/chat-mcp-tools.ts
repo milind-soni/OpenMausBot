@@ -710,6 +710,9 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
       .sort((a, b) => Number(b.agents) - Number(a.agents)), room - searchRoom);
     for (const [index, { origin, tools: listed }] of offeredTools.entries()) {
       const tools = capToolList(listed, shares?.get(String(index)));
+      if (!tools.length && listed.length && limit !== null && origin.required && scope === undefined) {
+        throw new Error(`The model's ${limit}-tool limit leaves no tools for the ${origin.server === "agents" ? "agents server" : "Local VM"}`);
+      }
       if (tools.length < listed.length) {
         trimmed.push({ server: origin.server, listed: tools.length, of: listed.length });
         console.warn(`chat-mcp: "${origin.server}" listed ${tools.length} of ${listed.length} tools to fit the model's ${limit}-tool limit`);
