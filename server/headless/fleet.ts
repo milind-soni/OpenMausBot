@@ -282,16 +282,17 @@ async function deleteThreads(ctx: VerbContext, client: HeadlessClient, bot: Rec,
 
 export async function threadsVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const [wanted, ...threadIds] = ctx.positionals.map((value) => value.trim());
-  if (!wanted) throw usageError("name a bot", `openmausbot ${ctx.verb} BOT${ctx.verb === "threads delete" ? " THREAD…" : ""}`);
+  const byId = ctx.verb !== "threads list" && ctx.verb !== "threads clear";
+  if (!wanted) throw usageError("name a bot", `openmausbot ${ctx.verb} BOT${byId ? " THREAD…" : ""}`);
   const client = await ctx.client();
   const bot = findBot(await readBots(client), wanted);
   const tasks: Rec[] = bot.tasks ?? [];
   if (ctx.verb === "threads list") {
     return {
-      result: { bot: { id: bot.id, name: bot.name }, threads: tasks.map((task) => ({ id: task.threadId, title: task.title ?? null, busy: Boolean(task.busy), active: task.threadId === bot.threadId, createdAt: task.createdAt ?? null })) },
+      result: { bot: { id: bot.id, name: bot.name }, threads: tasks.map((task) => ({ id: task.threadId, title: task.title ?? null, busy: Boolean(task.busy), archived: task.archivedAt !== undefined, active: task.threadId === bot.threadId, createdAt: task.createdAt ?? null })) },
       exitCode: EXIT.done,
       human: tasks.length
-        ? table([["THREAD", "TITLE", "STATE"], ...tasks.map((task) => [task.threadId, `${task.threadId === bot.threadId ? "* " : ""}${task.title || "Untitled"}`, task.busy ? "working" : "idle"])])
+        ? table([["THREAD", "TITLE", "STATE"], ...tasks.map((task) => [task.threadId, `${task.threadId === bot.threadId ? "* " : ""}${task.title || "Untitled"}`, task.busy ? "working" : task.archivedAt !== undefined ? "archived" : "idle"])])
         : [`${bot.name} has no conversations.`],
     };
   }
@@ -300,13 +301,24 @@ export async function threadsVerb(ctx: VerbContext): Promise<VerbOutcome> {
     if (!tasks.length) return { result: { ok: true, deleted: [] }, exitCode: EXIT.done, human: [`${bot.name} has no conversations.`] };
     return deleteThreads(ctx, client, bot, tasks, true);
   }
-  if (!threadIds.length) throw usageError("name the conversations to delete", "openmausbot threads list BOT shows their ids");
-  const picked = threadIds.map((id) => {
+  const action = ctx.verb.slice("threads ".length);
+  if (!threadIds.length) throw usageError(`name the conversations to ${action}`, "openmausbot threads list BOT shows their ids");
+  const picked = [...new Map(threadIds.map((id) => {
     const task = tasks.find((candidate) => candidate.threadId === id);
     if (!task) throw new HeadlessError(`${bot.name} has no conversation ${id}`, EXIT.notFound, `openmausbot threads list "${bot.name}" shows them`);
-    return task;
-  });
-  return deleteThreads(ctx, client, bot, [...new Map(picked.map((task) => [task.threadId, task])).values()], false);
+    return [id, task] as const;
+  })).values()];
+  if (ctx.verb === "threads delete") return deleteThreads(ctx, client, bot, picked, false);
+  const archiving = ctx.verb === "threads archive";
+  const ids = picked.map((task) => task.threadId as string);
+  for (const id of ids) {
+    await client.json(`/api/bots/${encodeURIComponent(bot.id)}/tasks/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ archivedAt: archiving ? Date.now() : null }) });
+  }
+  return {
+    result: { ok: true, action, bot: { id: bot.id, name: bot.name }, [archiving ? "archived" : "unarchived"]: ids },
+    exitCode: EXIT.done,
+    human: [`${archiving ? "Archived" : "Unarchived"} ${plural(ids.length, "conversation")} of ${bot.name}.`],
+  };
 }
 
 async function computerChange(client: HeadlessClient, botId: string, action: "provision" | "sleep"): Promise<Rec> {
