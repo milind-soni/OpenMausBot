@@ -51,7 +51,8 @@ export function createSkillPromptRouter(options: {
       const key = [input.botId, input.threadId ?? "", version(input.botId), hash([message])].join("\u0000");
       const cached = cache.get(key);
       if (cached) return { names: cached, routed: true };
-      const result = await withinTimeout(options.router.route(input), timeoutMs);
+      let abandoned = false;
+      const result = await withinTimeout(options.router.route({ ...input, abandoned: () => abandoned }), timeoutMs, () => { abandoned = true; });
       if (!result || (!result.pointers.length && result.mode !== "embedding")) return { names: [], routed: false };
       const names = result.pointers.map((pointer) => pointer.name);
       remember(key, names);
@@ -68,9 +69,9 @@ function hash(parts: readonly string[]): string {
   return createHash("sha256").update(parts.join("\u0001")).digest("hex");
 }
 
-function withinTimeout<T>(work: Promise<T>, ms: number): Promise<T | null> {
+function withinTimeout<T>(work: Promise<T>, ms: number, onAbandon?: () => void): Promise<T | null> {
   return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(null), ms);
+    const timer = setTimeout(() => { onAbandon?.(); resolve(null); }, ms);
     timer.unref?.();
     work.then(
       (value) => {

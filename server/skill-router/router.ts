@@ -101,7 +101,7 @@ export function createSkillRouter(options: { provider: EmbeddingProvider; store:
         .filter((skill) => !excluded.has(skill.name))
         .slice(0, SELECTION_LIMIT)
         .map((skill) => ({ name: skill.name, description: skill.description, score: 0 }));
-      markSuggested(conversation, turn, pointers);
+      if (input.abandoned?.() !== true) markSuggested(conversation, turn, pointers);
       return { pointers, mode: "fallback", reason };
     } catch {
       return { pointers: [], mode: "none", reason };
@@ -137,7 +137,7 @@ export function createSkillRouter(options: { provider: EmbeddingProvider; store:
         .filter((candidate) => !excluded.has(candidate.entry.name))
         .slice(0, SELECTION_LIMIT)
         .map(({ entry, score }) => ({ name: entry.name, description: entry.description, score }));
-      markSuggested(conversation, turn, pointers);
+      if (input.abandoned?.() !== true) markSuggested(conversation, turn, pointers);
       return { pointers, mode: "embedding" };
     } catch {
       return fallback(input, "provider-error", conversation, turn);

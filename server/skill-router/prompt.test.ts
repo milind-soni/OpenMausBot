@@ -83,6 +83,28 @@ describe("skill prompt router", () => {
     expect(await pending).toEqual({ names: [], routed: false });
   });
 
+  it("tells a route that resolved after the timeout that its result is abandoned", async () => {
+    vi.useFakeTimers();
+    let abandonedAtResolve: boolean | undefined;
+    const select = createSkillPromptRouter({
+      router: {
+        route: async (input) => {
+          await new Promise((resolve) => setTimeout(resolve, 5_000));
+          abandonedAtResolve = input.abandoned?.();
+          return pointers("alpha");
+        },
+        resetThread: () => {},
+      },
+      store: { sources: () => [skill("alpha", "one")] },
+      timeoutMs: 20,
+    });
+    const pending = select.select({ botId: "bot", message: "invoice" });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(await pending).toEqual({ names: [], routed: false });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(abandonedAtResolve).toBe(true);
+  });
+
   it("keeps the full index when a fallback ranked nothing, and trusts an empty embedding result", async () => {
     const { router, answer } = scriptedRouter();
     const select = createSkillPromptRouter({ router, store: { sources: () => [skill("alpha", "one")] } });
