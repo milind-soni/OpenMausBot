@@ -21,8 +21,8 @@ export interface LimitResetRouteDeps {
   /** The engine this conversation runs on now. */
   threadEngine(botId: string, threadId: string): string | undefined;
   engineName(engine: string): string;
-  /** The automation the button made, for whoever's it is (a Cloud home's authors). */
-  created?(routineId: string, auth: RequestAuth): void;
+  /** The automation made, for whoever's it is (a Cloud home's authors); no auth when the setting made it. */
+  created?(routineId: string, auth?: RequestAuth): void;
 }
 
 const MAX_TITLE = 60;
@@ -49,7 +49,7 @@ export type ContinueAfterReset =
   | { ok: false; status: number; error: string };
 
 /** Sets up the one-time automation that continues a conversation once its engine's limit resets; 200 with the one already
- * waiting when there is one. Behind the stopped turn's button and the "continue by itself" setting. */
+ * waiting when there is one. */
 export async function continueAfterReset(deps: LimitResetRouteDeps, botId: string, threadId: string, auth?: RequestAuth): Promise<ContinueAfterReset> {
   const title = deps.threadTitle(botId, threadId);
   if (title === null) return { ok: false, status: 404, error: "no such conversation" };
@@ -65,7 +65,7 @@ export async function continueAfterReset(deps: LimitResetRouteDeps, botId: strin
     } } });
     const routineId = submitted.result?.resultId;
     const routine = routineId ? deps.routines.listRoutines().find((candidate) => candidate.id === routineId) : undefined;
-    if (routine && auth) deps.created?.(routine.id, auth);
+    if (routine) deps.created?.(routine.id, auth);
     return { ok: true, status: 201, routine, messageId: submitted.messageId };
   } catch (error) {
     const status = (error as { status?: unknown }).status;
