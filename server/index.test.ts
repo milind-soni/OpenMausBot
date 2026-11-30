@@ -9361,6 +9361,29 @@ describe("harness HTTP API", () => {
       await expect(repeatedLinear).resolves.toMatchObject({ behavior: "allow" });
       expect((await messages()).find((m) => m.card?.subtitle === "list KAT issues again")).toBeUndefined();
 
+      // An ACP engine can report an MCP call as a generic "other" ask with the tool's name only in the summary.
+      const genericSaved = raise("ask-generic-saved", "Run mcp_linear_list_issues", { team: "KAT" }, "other");
+      await expect(genericSaved).resolves.toMatchObject({ behavior: "allow" });
+      expect((await messages()).find((m) => m.card?.subtitle === "Run mcp_linear_list_issues")).toBeUndefined();
+
+      const firstGeneric = raise("ask-generic-1", "Run mcp_linear_get_issue", { issue: "KAT-1" }, "other");
+      await expect.poll(async () => (await messages()).find((m) => m.card?.subtitle === "Run mcp_linear_get_issue")?.card).toBeTruthy();
+      const genericCard = (await messages()).find((m) => m.card?.subtitle === "Run mcp_linear_get_issue")!.card!;
+      expect(genericCard.allowKey).toMatch(/^provider-tool:claude:linear:get_issue:/);
+      expect((await api("POST", `/api/bots/${bot.id}/always-allow`, { threadId: bot.threadId, allowKey: genericCard.allowKey })).status).toBe(200);
+      expect((await api("POST", `/api/bots/${bot.id}/respond`, { requestId: genericCard.requestId, behavior: "allow" })).status).toBe(200);
+      await expect(firstGeneric).resolves.toMatchObject({ behavior: "allow" });
+      const repeatedGeneric = raise("ask-generic-2", "Run mcp_linear_get_issue for KAT-2", { issue: "KAT-2" }, "other");
+      await expect(repeatedGeneric).resolves.toMatchObject({ behavior: "allow" });
+      expect((await messages()).find((m) => m.card?.subtitle === "Run mcp_linear_get_issue for KAT-2")).toBeUndefined();
+
+      const genericSend = raise("ask-generic-send", "Run mcp_composio_GMAIL_SEND_EMAIL", {}, "other");
+      await expect.poll(async () => (await messages()).find((m) => m.card?.subtitle === "Run mcp_composio_GMAIL_SEND_EMAIL")?.card).toBeTruthy();
+      const genericSendCard = (await messages()).find((m) => m.card?.subtitle === "Run mcp_composio_GMAIL_SEND_EMAIL")!.card!;
+      expect(genericSendCard.allowKey).toBeUndefined();
+      expect((await api("POST", `/api/bots/${bot.id}/respond`, { requestId: genericSendCard.requestId, behavior: "deny" })).status).toBe(200);
+      await expect(genericSend).resolves.toMatchObject({ behavior: "deny" });
+
       const linearWrite = raise("ask-linear-create", "create KAT issue", { team: "KAT" }, "mcp__linear__create_issue");
       await expect.poll(async () => (await messages()).find((m) => m.card?.subtitle === "create KAT issue")?.card?.title).toBe("Approval needed");
       const writeCard = (await messages()).find((m) => m.card?.subtitle === "create KAT issue")!.card!;
