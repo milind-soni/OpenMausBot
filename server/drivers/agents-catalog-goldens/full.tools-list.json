@@ -2443,7 +2443,7 @@
           },
           "base_revision": {
             "type": "string",
-            "description": "To update a skill shared with your team: its revision from skills_list."
+            "description": "To update or rename a skill shared with your team: its revision from skills_list."
           },
           "source": {
             "type": "string",
