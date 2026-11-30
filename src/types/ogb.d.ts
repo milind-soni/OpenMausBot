@@ -29,7 +29,7 @@ const __APP_VERSION__: string;
    * from being lent there. `screen`: why its apps and screen don't work yet while it is on (screen-status.mjs). */
   type DesktopLendView =
     | { name: string; lendable: true; on: boolean; connected: boolean; paused: boolean; screen?: "starting" | "permissions" | "blocked" | "off" | "not-running" | "unsupported" }
-    | { name: string; lendable: false; why: "team" | "cloud" | "not-owner" | "shared" | "old" | "unreachable" | "settings" };
+    | { name: string; lendable: false; why: "team" | "cloud" | "not-owner" | "shared" | "old" | "off" | "unreachable" | "settings" };
 
   type DesktopCapabilities = {
     host: {

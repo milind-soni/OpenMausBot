@@ -20,6 +20,7 @@ import { CALL_TOOL, DESCRIBE_TOOL, SEARCH_TOOL, ToolDirectory, directoryCallTarg
 import { AppObserver, modelVisible, withUiExtension } from "../mcp-app-observer.ts";
 import { appMountFor, mcpStdioServer } from "../mcp-gate-config.ts";
 import { REMOTE_MCP_STARTUP_MS, remoteMcpSpec } from "../mcp-http.ts";
+import { startCheckTimeout } from "../mcp-start-time.ts";
 import { compileToolSchema, schemaProblems, serverToolValidator, type ServerToolCheck } from "../mcp-schema-validator.ts";
 import { fitToolList, withoutDanglingReferences } from "../mcp-tool-schema.ts";
 import { listsComputerTool } from "../computer-tool-list.ts";
@@ -794,6 +795,14 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
   };
   try {
     if (signal.aborted) throw aborted();
+    // Waited for in the background too: what the turn can't run without, the computer and browser a computer-use turn acts
+    // through from its first step, and a server sharing its name with another, whose tools' names depend on the order.
+    const waited = (index: number) => {
+      const [name, descriptor] = servers[index]!;
+      return (index < builtIns && (mustHave(descriptor) || !OPTIONAL_BUILT_INS.has(name) || descriptor === integrations?.localComputer || descriptor === integrations?.browser))
+        || servers.filter(([other]) => other === name).length > 1;
+    };
+    const waitAll = !options.background || !servers.some(([, descriptor]) => descriptor === agentsServer);
     // Concurrent starts, consumed in config order so names and collision suffixes stay stable.
     const mounts = servers.map(async ([name, descriptor], index): Promise<Mounted> => {
       if (signal.aborted || closed) throw aborted();
@@ -809,7 +818,10 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
       const host: HostComputerStart | undefined = hostComputer
         ? await startHostComputer(hostComputerKey(descriptor), (record) => client.tools(signal, record, hostComputerMs), include, { quickMs: Math.min(startupMs, HOST_COMPUTER_QUICK_MS), firstMs: startupMs }, signal)
         : undefined;
-      const budgetMs = searchable.has(name) ? REMOTE_MCP_STARTUP_MS : index < builtIns ? (descriptor === agentsServer ? agentsMs : startupMs) : configuredStartupMs;
+      // A configured server joining in the background through a package runner gets as long as its start check gave it.
+      const joinsLater = !waitAll && !waited(index);
+      const budgetMs = searchable.has(name) ? REMOTE_MCP_STARTUP_MS : index < builtIns ? (descriptor === agentsServer ? agentsMs : startupMs)
+        : Math.max(configuredStartupMs, (joinsLater && startCheckTimeout(descriptor.command)) || 0);
       const tools = host ? (host.state === "listed" || host.state === "pending" ? host.tools : []) : await client.tools(signal, include, budgetMs, observers.get(name));
       if (!tools.length && scope === undefined && descriptor === integrations?.localComputer && (!host || host.state === "listed")) throw new Error("The Local VM listed no tools");
       // Harness mounts are known by descriptor, never by a name a configured server could claim. A grant
@@ -821,14 +833,6 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
     });
     const settled = mounts.map((mount, index) => mount.then((value) => { outcomes[index] = { status: "fulfilled", value }; },
       (reason: unknown) => { outcomes[index] = { status: "rejected", reason }; }).then(() => options.onSettled?.(servers[index]![0])));
-    // Waited for in the background too: what the turn can't run without, the computer and browser a computer-use turn acts
-    // through from its first step, and a server sharing its name with another, whose tools' names depend on the order.
-    const waited = (index: number) => {
-      const [name, descriptor] = servers[index]!;
-      return (index < builtIns && (mustHave(descriptor) || !OPTIONAL_BUILT_INS.has(name) || descriptor === integrations?.localComputer || descriptor === integrations?.browser))
-        || servers.filter(([other]) => other === name).length > 1;
-    };
-    const waitAll = !options.background || !servers.some(([, descriptor]) => descriptor === agentsServer);
     await Promise.all(settled.filter((_, index) => waitAll || waited(index)));
     await absorb();
     await layout(toolLimit);

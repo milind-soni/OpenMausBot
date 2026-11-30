@@ -30,9 +30,10 @@ export interface StoredStdioMcpServer extends StdioMcpSpec {
   /** "Show its apps in chat": stored only as `false`; on by default. */
   apps?: false;
 }
-/** An app pre-registered with the server's authorization server; its secret is a credential, never listed. */
+/** An app pre-registered with the server's authorization server; its secret is a credential, never listed. Without a
+ * client ID it holds only the scopes the sign-in asks for, and the app registers itself. */
 export interface McpOAuthClientConfig {
-  clientId: string;
+  clientId?: string;
   clientSecret?: string;
   scopes?: string[];
   /** Where the app is registered to return, when it is an https address rather than this computer's loopback: the only
@@ -87,7 +88,7 @@ export interface RemoteMcpServerListing {
   enabled: boolean;
   resultBudget?: number;
   apps: boolean;
-  oauth?: { clientId: string; scopes: string[]; clientSecretConfigured: boolean; redirectUri?: string; redirectUriDefault?: boolean };
+  oauth?: { clientId?: string; scopes: string[]; clientSecretConfigured: boolean; redirectUri?: string; redirectUriDefault?: boolean };
   runsOn?: McpRunsOn;
   bot?: string;
 }
@@ -252,8 +253,8 @@ const SCOPE = /^[\x21\x23-\x5b\x5d-\x7e]+$/;
 const CLIENT_SECRET_MAX = 4_096;
 
 const oauthClientSchema = z.object({
-  clientId: z.string().trim().min(1, "Enter the client ID of the app registered with this server's sign-in provider.").max(512)
-    .regex(CLIENT_ID, "A client ID is printable text on one line."),
+  clientId: z.string().trim().max(512)
+    .refine((value) => !value || CLIENT_ID.test(value), "A client ID is printable text on one line.").optional(),
   clientSecret: z.string().min(1).max(CLIENT_SECRET_MAX).regex(CLIENT_ID, "A client secret is printable text on one line.").optional(),
   scopes: z.array(z.string().max(256).regex(SCOPE, "Scopes are single words, like offline_access or api://my-app/mcp.read.")).max(32).optional(),
   redirectUri: z.string().trim().max(2_048).optional(),
@@ -286,6 +287,13 @@ function resolveOAuthClient(
   saved: McpOAuthClientConfig | undefined,
 ): { ok: true; value: McpOAuthClientConfig | undefined } | { ok: false; error: string } {
   if (!incoming) return { ok: true, value: undefined };
+  const scopes = [...new Set(incoming.scopes ?? [])];
+  if (!incoming.clientId) {
+    if (!scopes.length || incoming.clientSecret !== undefined || incoming.redirectUri) {
+      return { ok: false, error: "Enter the client ID of the app registered with this server's sign-in provider." };
+    }
+    return { ok: true, value: { scopes } };
+  }
   let clientSecret: string | undefined;
   if (incoming.clientSecret === true) {
     if (!saved?.clientSecret || saved.clientId !== incoming.clientId) {
@@ -295,7 +303,6 @@ function resolveOAuthClient(
   } else {
     clientSecret = incoming.clientSecret;
   }
-  const scopes = [...new Set(incoming.scopes ?? [])];
   if (incoming.redirectUri) {
     const redirectError = mcpConfiguredRedirectError(incoming.redirectUri);
     if (redirectError) return { ok: false, error: redirectError };
@@ -515,7 +522,7 @@ export function listMcpServers(raw: Record<string, unknown> | undefined): McpSer
         apps: server.apps !== false,
         ...(server.oauth ? {
           oauth: {
-            clientId: server.oauth.clientId,
+            ...(server.oauth.clientId ? { clientId: server.oauth.clientId } : {}),
             scopes: server.oauth.scopes ?? [],
             clientSecretConfigured: Boolean(server.oauth.clientSecret),
             ...(server.oauth.redirectUri ? { redirectUri: server.oauth.redirectUri } : {}),

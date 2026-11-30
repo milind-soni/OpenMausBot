@@ -190,6 +190,8 @@ export function updateClaudeEndpoint(cfg: AppConfig, instanceId: string, body: E
     if (body.cacheKeepWarm) config.cacheKeepWarm = true;
     else delete config.cacheKeepWarm;
   }
+  // Context windows were reported by the old address's gateway.
+  if (address !== endpointBaseUrl(saved.baseUrl)) delete config.endpointContextWindows;
   instances[instanceId] = {
     ...entry,
     ...(fields.displayName ? { displayName: fields.displayName } : {}),

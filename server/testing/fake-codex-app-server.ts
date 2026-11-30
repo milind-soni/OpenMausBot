@@ -784,7 +784,7 @@ process.stdin.on("data", (chunk) => {
           threadReply({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: msg.params?.threadId }, sandbox: resolvedSandbox(msg.params ?? {}) } });
         } else if (msg.params?.permissions && (!experimentalApi || mode === "config-profile-unsupported")) {
           out({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "experimental API required for permissions" } });
-        } else if (mode === "resume" || mode === "plan-unsupported-input" || mode === "review-events" || mode === "helper-events" || mode === "instructions-unsupported" || mode === "config-profile" || mode === "config-profile-unsupported" || mode === "async-question" ||
+        } else if (mode === "resume" || mode === "plan-unsupported-input" || mode === "review-events" || mode === "helper-events" || mode === "instructions-unsupported" || mode === "instructions-unknown-variant" || mode === "config-profile" || mode === "config-profile-unsupported" || mode === "async-question" ||
             (mode === "resume-then-missing" && !existsSync(process.env.FAKE_CODEX_STATE ?? ""))) {
           threadReply({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: msg.params?.threadId, ...(process.env.FAKE_CODEX_ROLLOUT ? { path: process.env.FAKE_CODEX_ROLLOUT } : {}) }, sandbox: resolvedSandbox(msg.params ?? {}) } });
         } else {
@@ -792,9 +792,11 @@ process.stdin.on("data", (chunk) => {
         }
         break;
       case "thread/inject_items":
-        if (mode === "instructions-unsupported") {
+        if (mode === "instructions-unsupported" || mode === "instructions-unknown-variant") {
           dump();
-          out({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "method not found" } });
+          out({ jsonrpc: "2.0", id: msg.id, error: mode === "instructions-unsupported"
+            ? { code: -32601, message: "method not found" }
+            : { code: -32600, message: "Invalid request: unknown variant `thread/inject_items`, expected one of `initialize`, `thread/start`, `thread/resume`" } });
           break;
         }
         out({ jsonrpc: "2.0", id: msg.id, result: {} });
