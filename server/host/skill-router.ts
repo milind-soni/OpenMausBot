@@ -39,7 +39,7 @@ export function createSkillRoutingHost(deps: SkillRoutingHostDeps): {
   async function names(botId: string, threadId: string, message: string): Promise<readonly string[] | undefined> {
     if (!skillRouterEnabled(deps.cfg())) return undefined;
     // Turning the library on or off changes which skills a bot has, and the index caches them: rebuild on the switch.
-    if (deps.libraryOn() !== libraryMode) { libraryMode = deps.libraryOn(); index.invalidate(botId); }
+    if (deps.libraryOn() !== libraryMode) { libraryMode = deps.libraryOn(); index.invalidate(); }
     const selection = await prompt.select({ botId, threadId, message });
     if (!selection.routed) return undefined;
     if (deps.libraryOn()) {
