@@ -15,6 +15,8 @@ function withResolvers<T>() {
 let server: Server;
 const seen: Array<{ method: string; url: string; headers: Record<string, string>; body: string }> = [];
 let refuse: { status: number; body: unknown } | null = null;
+// A self-hosted speech server that is still generating another clip: it answers `status` this many more times.
+let speechBusy: { times: number; status: number; retryAfter?: string } | null = null;
 
 const SHARED_VOICE = "SharedVoiceId0000001";
 const FISH_LONG_TAIL = "0327fdb5da9e4fd782899a8058c8ae2b";
@@ -137,6 +139,14 @@ beforeAll(async () => {
         return res.end(MP3);
       }
       if (path === "/v1/audio/speech") {
+        if (speechBusy && speechBusy.times > 0) {
+          speechBusy.times -= 1;
+          res.writeHead(speechBusy.status, {
+            "content-type": "application/json",
+            ...(speechBusy.retryAfter === undefined ? {} : { "retry-after": speechBusy.retryAfter }),
+          });
+          return res.end(JSON.stringify({ error: { message: "server busy: queue full", type: "invalid_request_error", code: speechBusy.status } }));
+        }
         res.writeHead(200, { "content-type": "audio/wav" });
         return res.end(WAV);
       }
@@ -638,6 +648,80 @@ describe("Chatterbox (local server)", () => {
     const message = await speak(cfg(chatCfg({ baseUrl: stubBase, voice: "alex" })), "hi").catch((e: Error) => e.message);
     refuse = null;
     expect(message).toContain("not loaded");
+  });
+
+  describe("while the server is busy with another clip", () => {
+    const speechPosts = () => seen.filter((c) => c.url === "/v1/audio/speech");
+    afterEach(() => { speechBusy = null; });
+
+    it("waits its turn and returns the clip, sending the same request again", async () => {
+      refuse = null;
+      seen.length = 0;
+      speechBusy = { times: 1, status: 429 };
+      const { speak } = await voice();
+      const audio = await speak(cfg(chatCfg({ baseUrl: stubBase, voice: "alex" })), "xin chào");
+      expect(Buffer.from(audio.bytes)).toEqual(WAV);
+      const posts = speechPosts();
+      expect(posts).toHaveLength(2);
+      expect(posts[1]!.body).toBe(posts[0]!.body);
+    });
+
+    it("honours Retry-After instead of its own backoff", async () => {
+      refuse = null;
+      seen.length = 0;
+      speechBusy = { times: 2, status: 429, retryAfter: "0" };
+      const { speak } = await voice();
+      const started = Date.now();
+      await speak(cfg(chatCfg({ baseUrl: stubBase, voice: "alex" })), "xin chào");
+      expect(Date.now() - started).toBeLessThan(200);
+      expect(speechPosts()).toHaveLength(3);
+    });
+
+    it("treats 503 as busy too", async () => {
+      refuse = null;
+      seen.length = 0;
+      speechBusy = { times: 1, status: 503, retryAfter: "0" };
+      const { speak } = await voice();
+      const audio = await speak(cfg(chatCfg({ baseUrl: stubBase, voice: "alex" })), "xin chào");
+      expect(Buffer.from(audio.bytes)).toEqual(WAV);
+      expect(speechPosts()).toHaveLength(2);
+    });
+
+    it("stops waiting the moment the caller gives up", async () => {
+      refuse = null;
+      seen.length = 0;
+      speechBusy = { times: Infinity, status: 429 };
+      const { speak } = await voice();
+      const stop = new AbortController();
+      const pending = speak(cfg(chatCfg({ baseUrl: stubBase, voice: "alex" })), "xin chào", undefined, undefined, stop.signal);
+      await vi.waitFor(() => expect(speechPosts()).toHaveLength(1));
+      stop.abort();
+      await expect(pending).rejects.toThrow();
+      const sent = speechPosts().length;
+      await new Promise((r) => setTimeout(r, 600));
+      expect(speechPosts()).toHaveLength(sent);
+    });
+
+    it("says the server stayed busy once the time runs out", async () => {
+      refuse = null;
+      seen.length = 0;
+      speechBusy = { times: Infinity, status: 429 };
+      const { speak } = await voice();
+      const message = await speak(cfg(chatCfg({ baseUrl: stubBase, voice: "alex" })), "xin chào", undefined, undefined, AbortSignal.timeout(400))
+        .catch((e: Error) => e.message);
+      expect(message).toMatch(/timed out/i);
+      expect(message).toMatch(/busy/i);
+    });
+
+    it("does not retry a refusal, and reads the OpenAI error shape", async () => {
+      refuse = { status: 400, body: { error: { message: "bad voice", type: "invalid_request_error" } } };
+      seen.length = 0;
+      const { speak } = await voice();
+      const message = await speak(cfg(chatCfg({ baseUrl: stubBase, voice: "alex" })), "hi").catch((e: Error) => e.message);
+      refuse = null;
+      expect(message).toContain("bad voice");
+      expect(speechPosts()).toHaveLength(1);
+    });
   });
 
   it("says when the server is unreachable, instead of hanging", async () => {

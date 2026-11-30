@@ -55,8 +55,10 @@ export class Speaker {
   private snapshot: SpeechSnapshot = IDLE;
   private watchers = new Set<(s: SpeechSnapshot) => void>();
   private token = 0;
-  private audio: HTMLAudioElement | null = null;
-  private objectUrl: string | null = null;
+  /** One output stream for every reply: a new media element per block reopens the device, and Bluetooth outputs
+   * drop the start of each new stream in Chromium. */
+  private context: AudioContext | null = null;
+  private source: AudioBufferSourceNode | null = null;
   private settlePlayback: ((finished: boolean) => void) | null = null;
   private request: AbortController | null = null;
   private localUtterance: SpeechSynthesisUtterance | null = null;
@@ -95,9 +97,9 @@ export class Speaker {
     this.settleLocalSpeech = null;
     this.localUtterance = null;
     if (typeof window !== "undefined") window.speechSynthesis?.cancel();
-    // Pausing or removing an <audio> source does not reliably fire `ended` or `error`.
     if (this.settlePlayback) this.settlePlayback(false);
-    else this.teardownAudio();
+    else this.stopClip();
+    this.idleOutput();
     if (this.snapshot.status !== "idle" || this.snapshot.error) this.set(IDLE);
   }
 
@@ -113,16 +115,22 @@ export class Speaker {
     };
   }
 
-  private teardownAudio() {
-    if (this.audio) {
-      this.audio.pause();
-      this.audio.src = "";
-      this.audio = null;
+  private stopClip() {
+    const source = this.source;
+    if (!source) return;
+    this.source = null;
+    source.onended = null;
+    try {
+      source.stop();
+    } catch {
+      // AudioBufferSourceNode.stop() throws before start().
     }
-    if (this.objectUrl) {
-      URL.revokeObjectURL(this.objectUrl);
-      this.objectUrl = null;
-    }
+    source.disconnect();
+  }
+
+  /** Lets the output, and a Bluetooth device behind it, sleep between replies. */
+  private idleOutput() {
+    if (this.context?.state === "running") void this.context.suspend().catch(() => {});
   }
 
   async speak(text: string, opts: SpeakOptions = {}): Promise<void> {
@@ -245,6 +253,7 @@ export class Speaker {
         const rendered = await next;
         if ("error" in rendered) {
           if (live()) {
+            this.idleOutput();
             this.set({ ...IDLE, error: rendered.error instanceof Error ? rendered.error.message : String(rendered.error) });
           }
           controller.abort();
@@ -257,7 +266,10 @@ export class Speaker {
         this.set({ status: "speaking", botId: opts.botId, messageId: opts.messageId, caption: pending[at]! });
         const played = await this.play(rendered.blob, live, opts.messageId, at, opts.playbackRate ?? 1);
         if (!played || !live()) {
-          if (live()) this.set({ ...IDLE, error: t("voice.error.clip") });
+          if (live()) {
+            this.idleOutput();
+            this.set({ ...IDLE, error: t("voice.error.clip") });
+          }
           controller.abort();
           return;
         }
@@ -265,6 +277,7 @@ export class Speaker {
         at += 1;
       }
       if (playedAll && live() && !finished) this.set(IDLE);
+      if (live()) this.idleOutput();
       if (this.request === controller) this.request = null;
     };
     const kick = () => {
@@ -305,7 +318,8 @@ export class Speaker {
         controller.abort();
         if (wasLive) {
           if (this.settlePlayback) this.settlePlayback(false);
-          else this.teardownAudio();
+          else this.stopClip();
+          this.idleOutput();
           this.set({ ...IDLE, error });
         }
         if (this.request === controller) this.request = null;
@@ -404,37 +418,38 @@ export class Speaker {
   private play(blob: Blob, live: () => boolean, probeMessageId?: string, probeBlock?: number, playbackRate = 1): Promise<boolean> {
     return new Promise((resolve) => {
       if (!live()) return resolve(false);
-      this.teardownAudio();
-      const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      audio.playbackRate = playbackRate;
-      audio.preservesPitch = true;
-      this.audio = audio;
-      this.objectUrl = url;
+      this.stopClip();
       let settled = false;
       const done = (ok: boolean) => {
         if (settled) return;
         settled = true;
-        audio.onended = null;
-        audio.onerror = null;
         if (probeMessageId !== undefined && probeBlock !== undefined) {
           recordBlockTiming(probeMessageId, probeBlock, "audioEnd");
         }
         if (this.settlePlayback === done) this.settlePlayback = null;
-        if (this.audio === audio) this.teardownAudio();
+        if (source && this.source === source) this.stopClip();
         resolve(ok);
       };
+      let source: AudioBufferSourceNode | null = null;
       this.settlePlayback = done;
-      audio.onended = () => done(true);
-      audio.onerror = () => done(false);
-      audio.play().then(
-        () => {
-          if (probeMessageId !== undefined && probeBlock !== undefined) {
-            recordBlockTiming(probeMessageId, probeBlock, "audioStart");
-          }
-        },
-        () => done(false),
-      );
+      const start = async () => {
+        const context = (this.context ??= new AudioContext());
+        await context.resume().catch(() => {});
+        const buffer = await context.decodeAudioData(await blob.arrayBuffer());
+        if (settled) return;
+        if (!live()) return done(false);
+        source = context.createBufferSource();
+        source.buffer = buffer;
+        source.playbackRate.value = playbackRate;
+        source.connect(context.destination);
+        source.onended = () => done(true);
+        this.source = source;
+        source.start();
+        if (probeMessageId !== undefined && probeBlock !== undefined) {
+          recordBlockTiming(probeMessageId, probeBlock, "audioStart");
+        }
+      };
+      start().catch(() => done(false));
     });
   }
 }

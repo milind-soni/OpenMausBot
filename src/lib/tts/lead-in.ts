@@ -5,7 +5,8 @@ const SILENT_PEAK = 256;
  * Chromium and Electron open the audio device when a clip starts, and some outputs (Bluetooth, sleeping
  * DACs) drop the first moments, which loses the first word. Silence ahead of the speech absorbs it.
  * Only 16-bit PCM WAV is padded; other formats come back untouched. A server that streams WAV leaves the
- * data size 0 or 0xFFFFFFFF, so the data runs to the end of the file.
+ * data size 0 or 0xFFFFFFFF, so the data runs to the end of the file; its sizes are rewritten even when no
+ * padding is needed, because decodeAudioData reads them.
  */
 export async function withLeadIn(blob: Blob): Promise<Blob> {
   const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -34,8 +35,9 @@ export async function withLeadIn(blob: Blob): Promise<Blob> {
       while (silent < wanted && body + silent + 2 <= end && Math.abs(view.getInt16(body + silent, true)) < SILENT_PEAK) {
         silent += 2;
       }
-      const pad = wanted - silent - ((wanted - silent) % frame);
-      if (pad <= 0) return blob;
+      const pad = Math.max(0, wanted - silent - ((wanted - silent) % frame));
+      const sized = view.getUint32(4, true) === bytes.length - 8 && size === end - body;
+      if (pad === 0 && sized) return blob;
 
       const out = new Uint8Array(body + pad + (end - body));
       out.set(bytes.subarray(0, body));

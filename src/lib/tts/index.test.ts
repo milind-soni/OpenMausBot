@@ -5,21 +5,48 @@ import { setLocale } from "../i18n";
 import { Speaker } from "./index";
 import { userError } from "../../../server/user-errors";
 
-class FakeAudio {
-  static latest: FakeAudio | null = null;
+class FakeSource {
+  static latest: FakeSource | null = null;
+  static started: string[] = [];
 
-  src: string;
-  playbackRate = 1;
-  preservesPitch = false;
+  buffer: unknown = null;
+  playbackRate = { value: 1 };
   onended: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  pause = vi.fn();
-  play = vi.fn(async () => {});
+  connected = false;
+  start = vi.fn(() => {
+    FakeSource.latest = this;
+    FakeSource.started.push(`clip-${FakeSource.started.length + 1}`);
+  });
+  stop = vi.fn();
+  connect = vi.fn(() => { this.connected = true; });
+  disconnect = vi.fn(() => { this.connected = false; });
+}
 
-  constructor(src: string) {
-    this.src = src;
-    FakeAudio.latest = this;
+class FakeAudioContext {
+  static created = 0;
+  static latest: FakeAudioContext | null = null;
+  static decode: (bytes: ArrayBuffer) => Promise<unknown> = async () => ({ duration: 1 });
+
+  state: "running" | "suspended" = "suspended";
+  destination = {};
+  resume = vi.fn(async () => { this.state = "running"; });
+  suspend = vi.fn(async () => { this.state = "suspended"; });
+  decodeAudioData = vi.fn((bytes: ArrayBuffer) => FakeAudioContext.decode(bytes));
+  createBufferSource = () => new FakeSource();
+
+  constructor() {
+    FakeAudioContext.created += 1;
+    FakeAudioContext.latest = this;
   }
+}
+
+function installAudio(): void {
+  FakeSource.latest = null;
+  FakeSource.started = [];
+  FakeAudioContext.created = 0;
+  FakeAudioContext.latest = null;
+  FakeAudioContext.decode = async () => ({ duration: 1 });
+  vi.stubGlobal("AudioContext", FakeAudioContext);
 }
 
 function json(body: unknown): Response {
@@ -31,11 +58,8 @@ function json(body: unknown): Response {
 
 describe("Speaker lifecycle", () => {
   beforeEach(() => {
-    FakeAudio.latest = null;
     vi.restoreAllMocks();
-    vi.stubGlobal("Audio", FakeAudio);
-    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:voice-test");
-    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    installAudio();
   });
 
   it("settles an in-progress speak when stop interrupts audio", async () => {
@@ -49,12 +73,12 @@ describe("Speaker lifecycle", () => {
     );
     const speaker = new Speaker();
     const speaking = speaker.speak("Hello there.");
-    await vi.waitFor(() => expect(FakeAudio.latest).not.toBeNull());
+    await vi.waitFor(() => expect(FakeSource.latest).not.toBeNull());
 
     speaker.stop();
 
     await expect(speaking).resolves.toBeUndefined();
-    expect(FakeAudio.latest!.pause).toHaveBeenCalled();
+    expect(FakeSource.latest!.stop).toHaveBeenCalled();
     expect(speaker.state).toEqual({ status: "idle" });
   });
 
@@ -92,17 +116,16 @@ describe("Speaker lifecycle", () => {
     );
     const speaker = new Speaker();
     const speaking = speaker.speak("Distinct voice.", { voiceId: "voice-bot", playbackRate: 1.5 });
-    await vi.waitFor(() => expect(FakeAudio.latest).not.toBeNull());
-    FakeAudio.latest!.onended?.();
+    await vi.waitFor(() => expect(FakeSource.latest).not.toBeNull());
+    FakeSource.latest!.onended?.();
     await speaking;
 
-    expect(FakeAudio.latest!.playbackRate).toBe(1.5);
-    expect(FakeAudio.latest!.preservesPitch).toBe(true);
+    expect(FakeSource.latest!.playbackRate.value).toBe(1.5);
     expect(bodies).toEqual([
       { text: "Distinct voice.", voiceId: "voice-bot" },
       { text: "Distinct voice.", voiceId: "voice-bot" },
     ]);
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:voice-test");
+    expect(FakeSource.latest!.connected).toBe(false);
   });
 
   it.each([
@@ -146,21 +169,19 @@ describe("Speaker lifecycle", () => {
     const speaker = new Speaker();
     const stream = speaker.begin({ messageId: "reply" });
     stream.push("Playing block.");
-    await vi.waitFor(() => expect(FakeAudio.latest).not.toBeNull());
-    const audio = FakeAudio.latest!;
-    let sourceAtFailure: string | undefined;
+    await vi.waitFor(() => expect(FakeSource.latest).not.toBeNull());
+    const audio = FakeSource.latest!;
+    let connectedAtFailure: boolean | undefined;
     speaker.subscribe(snapshot => {
-      if (snapshot.error) sourceAtFailure = audio.src;
+      if (snapshot.error) connectedAtFailure = audio.connected;
     });
 
     stream.fail("splitter unavailable");
     await stream.end();
 
-    expect(sourceAtFailure).toBe("");
-    expect(audio.pause).toHaveBeenCalled();
+    expect(connectedAtFailure).toBe(false);
+    expect(audio.stop).toHaveBeenCalled();
     expect(audio.onended).toBeNull();
-    expect(audio.onerror).toBeNull();
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:voice-test");
     expect(speaker.state).toEqual({ status: "idle", error: "splitter unavailable" });
   });
 
@@ -170,14 +191,14 @@ describe("Speaker lifecycle", () => {
     const old = speaker.begin({ messageId: "old" });
     const current = speaker.begin({ messageId: "current" });
     current.push("Current block.");
-    await vi.waitFor(() => expect(FakeAudio.latest).not.toBeNull());
-    const audio = FakeAudio.latest!;
+    await vi.waitFor(() => expect(FakeSource.latest).not.toBeNull());
+    const audio = FakeSource.latest!;
 
     old.fail("old failure");
     await old.end();
 
-    expect(audio.src).toBe("blob:voice-test");
-    expect(audio.pause).not.toHaveBeenCalled();
+    expect(audio.connected).toBe(true);
+    expect(audio.stop).not.toHaveBeenCalled();
     expect(speaker.state).toMatchObject({ status: "speaking", messageId: "current" });
     audio.onended?.();
     await current.end();
@@ -185,7 +206,7 @@ describe("Speaker lifecycle", () => {
 });
 
 describe("coded voice refusals", () => {
-  beforeEach(() => { FakeAudio.latest = null; });
+  beforeEach(() => { FakeSource.latest = null; });
 
   afterEach(() => {
     setLocale("en");
@@ -205,7 +226,7 @@ describe("coded voice refusals", () => {
     const speaker = new Speaker();
     await speaker.speak(text);
     expect(speaker.state).toEqual({ status: "idle", error: expected });
-    expect(FakeAudio.latest).toBeNull();
+    expect(FakeSource.latest).toBeNull();
   });
 
   it.each(["prepare", "speak"])("consumes string error params from /%s", async (phase) => {
@@ -231,11 +252,8 @@ describe("coded voice refusals", () => {
 
 describe("external voice claims", () => {
   beforeEach(() => {
-    FakeAudio.latest = null;
     vi.restoreAllMocks();
-    vi.stubGlobal("Audio", FakeAudio);
-    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:voice-test");
-    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    installAudio();
   });
 
   it("a new claim pauses the previous holder, and a stale release cannot clear the newer claim", () => {
@@ -297,12 +315,12 @@ describe("external voice claims", () => {
     );
     const speaker = new Speaker();
     const speaking = speaker.speak("Talking.");
-    await vi.waitFor(() => expect(FakeAudio.latest).not.toBeNull());
+    await vi.waitFor(() => expect(FakeSource.latest).not.toBeNull());
 
     speaker.claimExternalVoice(vi.fn());
 
     await expect(speaking).resolves.toBeUndefined();
-    expect(FakeAudio.latest!.pause).toHaveBeenCalled();
+    expect(FakeSource.latest!.stop).toHaveBeenCalled();
     expect(speaker.state).toEqual({ status: "idle" });
   });
 
@@ -336,27 +354,20 @@ interface SynthGate {
 describe("prefetch window", () => {
   let gates: SynthGate[] = [];
   let synthOrder: string[] = [];
-  let playedUrls: string[] = [];
+  let playedClips: string[] = [];
   let peakSynthesis = 0;
 
   const clip = () => new Response(new Blob(["mp3"]), { status: 200 });
 
   beforeEach(() => {
-    FakeAudio.latest = null;
+    FakeSource.latest = null;
     gates = [];
     synthOrder = [];
-    playedUrls = [];
+    playedClips = [];
     peakSynthesis = 0;
     vi.restoreAllMocks();
-    vi.stubGlobal("Audio", FakeAudio);
-    let urlCount = 0;
-    vi.spyOn(URL, "createObjectURL").mockImplementation(() => {
-      urlCount += 1;
-      const url = `blob:block-${urlCount}`;
-      playedUrls.push(url);
-      return url;
-    });
-    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    installAudio();
+    playedClips = FakeSource.started;
   });
 
   function installTts(utterances: string[]): void {
@@ -395,35 +406,35 @@ describe("prefetch window", () => {
     await vi.waitFor(() => expect(synthOrder).toEqual(["B0", "B1", "B2"]));
 
     gates[0]!.respond(clip());
-    await vi.waitFor(() => expect(playedUrls).toEqual(["blob:block-1"]));
+    await vi.waitFor(() => expect(playedClips).toEqual(["clip-1"]));
     expect(synthOrder).toEqual(["B0", "B1", "B2"]);
 
-    FakeAudio.latest!.onended?.();
+    FakeSource.latest!.onended?.();
     await vi.waitFor(() => expect(synthOrder).toEqual(["B0", "B1", "B2", "B3"]));
 
     gates[1]!.respond(clip());
-    await vi.waitFor(() => expect(playedUrls).toEqual(["blob:block-1", "blob:block-2"]));
-    FakeAudio.latest!.onended?.();
+    await vi.waitFor(() => expect(playedClips).toEqual(["clip-1", "clip-2"]));
+    FakeSource.latest!.onended?.();
     await vi.waitFor(() => expect(synthOrder).toEqual(["B0", "B1", "B2", "B3", "B4"]));
 
     gates[2]!.respond(clip());
-    await vi.waitFor(() => expect(playedUrls).toHaveLength(3));
-    FakeAudio.latest!.onended?.();
+    await vi.waitFor(() => expect(playedClips).toHaveLength(3));
+    FakeSource.latest!.onended?.();
     gates[3]!.respond(clip());
-    await vi.waitFor(() => expect(playedUrls).toHaveLength(4));
-    FakeAudio.latest!.onended?.();
+    await vi.waitFor(() => expect(playedClips).toHaveLength(4));
+    FakeSource.latest!.onended?.();
     gates[4]!.respond(clip());
-    await vi.waitFor(() => expect(playedUrls).toHaveLength(5));
-    FakeAudio.latest!.onended?.();
+    await vi.waitFor(() => expect(playedClips).toHaveLength(5));
+    FakeSource.latest!.onended?.();
     await speaking;
 
     expect(peakSynthesis).toBe(3);
-    expect(playedUrls).toEqual([
-      "blob:block-1",
-      "blob:block-2",
-      "blob:block-3",
-      "blob:block-4",
-      "blob:block-5",
+    expect(playedClips).toEqual([
+      "clip-1",
+      "clip-2",
+      "clip-3",
+      "clip-4",
+      "clip-5",
     ]);
     expect(speaker.state).toEqual({ status: "idle" });
   });
@@ -435,26 +446,26 @@ describe("prefetch window", () => {
     await vi.waitFor(() => expect(synthOrder).toEqual(["B0", "B1", "B2"]));
 
     gates[0]!.respond(clip());
-    await vi.waitFor(() => expect(playedUrls).toEqual(["blob:block-1"]));
-    FakeAudio.latest!.onended?.();
+    await vi.waitFor(() => expect(playedClips).toEqual(["clip-1"]));
+    FakeSource.latest!.onended?.();
     await vi.waitFor(() => expect(synthOrder).toEqual(["B0", "B1", "B2", "B3"]));
     gates[1]!.respond(clip());
-    await vi.waitFor(() => expect(playedUrls).toEqual(["blob:block-1", "blob:block-2"]));
+    await vi.waitFor(() => expect(playedClips).toEqual(["clip-1", "clip-2"]));
 
     expect(gates[2]!.settled).toBe(false);
     expect(gates[3]!.settled).toBe(false);
 
     gates[2]!.respond(clip());
     gates[3]!.respond(clip());
-    FakeAudio.latest!.onended?.();
-    await vi.waitFor(() => expect(playedUrls).toHaveLength(3));
-    FakeAudio.latest!.onended?.();
-    await vi.waitFor(() => expect(playedUrls).toHaveLength(4));
-    FakeAudio.latest!.onended?.();
+    FakeSource.latest!.onended?.();
+    await vi.waitFor(() => expect(playedClips).toHaveLength(3));
+    FakeSource.latest!.onended?.();
+    await vi.waitFor(() => expect(playedClips).toHaveLength(4));
+    FakeSource.latest!.onended?.();
     await speaking;
 
     expect(speaker.state).toEqual({ status: "idle" });
-    expect(playedUrls).toEqual(["blob:block-1", "blob:block-2", "blob:block-3", "blob:block-4"]);
+    expect(playedClips).toEqual(["clip-1", "clip-2", "clip-3", "clip-4"]);
   });
 
   it("plays prefetched blocks in order even when synthesis completes out of order", async () => {
@@ -469,15 +480,15 @@ describe("prefetch window", () => {
 
     gates[2]!.respond(clip());
     gates[1]!.respond(clip());
-    expect(playedUrls).toEqual([]);
+    expect(playedClips).toEqual([]);
 
     gates[0]!.respond(clip());
-    await vi.waitFor(() => expect(playedUrls).toEqual(["blob:block-1"]));
-    FakeAudio.latest!.onended?.();
-    await vi.waitFor(() => expect(playedUrls).toEqual(["blob:block-1", "blob:block-2"]));
-    FakeAudio.latest!.onended?.();
-    await vi.waitFor(() => expect(playedUrls).toEqual(["blob:block-1", "blob:block-2", "blob:block-3"]));
-    FakeAudio.latest!.onended?.();
+    await vi.waitFor(() => expect(playedClips).toEqual(["clip-1"]));
+    FakeSource.latest!.onended?.();
+    await vi.waitFor(() => expect(playedClips).toEqual(["clip-1", "clip-2"]));
+    FakeSource.latest!.onended?.();
+    await vi.waitFor(() => expect(playedClips).toEqual(["clip-1", "clip-2", "clip-3"]));
+    FakeSource.latest!.onended?.();
     await speaking;
 
     expect(captions).toEqual(["B0", "B1", "B2"]);
@@ -491,16 +502,16 @@ describe("prefetch window", () => {
     stream.push("B0");
     await vi.waitFor(() => expect(synthOrder).toEqual(["B0"]));
     gates[0]!.respond(clip());
-    await vi.waitFor(() => expect(playedUrls).toEqual(["blob:block-1"]));
+    await vi.waitFor(() => expect(playedClips).toEqual(["clip-1"]));
 
     stream.push("B1");
     await vi.waitFor(() => expect(synthOrder).toEqual(["B0", "B1"]));
 
     gates[1]!.respond(clip());
-    FakeAudio.latest!.onended?.();
-    await vi.waitFor(() => expect(playedUrls).toEqual(["blob:block-1", "blob:block-2"]));
+    FakeSource.latest!.onended?.();
+    await vi.waitFor(() => expect(playedClips).toEqual(["clip-1", "clip-2"]));
     const ending = stream.end();
-    FakeAudio.latest!.onended?.();
+    FakeSource.latest!.onended?.();
     await ending;
 
     expect(speaker.state).toEqual({ status: "idle" });
@@ -520,13 +531,13 @@ describe("prefetch window", () => {
       }),
     );
     gates[2]!.respond(clip());
-    await vi.waitFor(() => expect(playedUrls).toEqual(["blob:block-1"]));
+    await vi.waitFor(() => expect(playedClips).toEqual(["clip-1"]));
     expect(speaker.state).toEqual({ status: "speaking", caption: "B0" });
 
-    FakeAudio.latest!.onended?.();
+    FakeSource.latest!.onended?.();
     await expect(speaking).resolves.toBeUndefined();
     expect(speaker.state).toEqual({ status: "idle", error: "voice exploded" });
-    expect(playedUrls).toEqual(["blob:block-1"]);
+    expect(playedClips).toEqual(["clip-1"]);
   });
 
   it("aborts the prefetched syntheses left in flight when a block fails to render", async () => {
@@ -546,7 +557,7 @@ describe("prefetch window", () => {
     expect(speaker.state).toEqual({ status: "idle", error: "voice exploded" });
     expect(gates[1]!.signal?.aborted).toBe(true);
     expect(gates[2]!.signal?.aborted).toBe(true);
-    expect(playedUrls).toEqual([]);
+    expect(playedClips).toEqual([]);
   });
 
   it("aborts the prefetched syntheses left in flight when playback fails", async () => {
@@ -555,26 +566,111 @@ describe("prefetch window", () => {
     const speaking = speaker.speak("fails to play");
     await vi.waitFor(() => expect(synthOrder).toEqual(["B0", "B1", "B2"]));
 
+    FakeAudioContext.decode = async () => { throw new Error("EncodingError"); };
     gates[0]!.respond(clip());
-    await vi.waitFor(() => expect(playedUrls).toEqual(["blob:block-1"]));
-    FakeAudio.latest!.onerror?.();
     await expect(speaking).resolves.toBeUndefined();
 
     expect(speaker.state).toEqual({ status: "idle", error: "The generated voice clip couldn't be played." });
     expect(gates[1]!.signal?.aborted).toBe(true);
     expect(gates[2]!.signal?.aborted).toBe(true);
-    expect(playedUrls).toEqual(["blob:block-1"]);
+    expect(playedClips).toEqual([]);
+    expect(FakeAudioContext.latest!.state).toBe("suspended");
+  });
+});
+
+describe("one output stream", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    installAudio();
+  });
+
+  function tts(utterances: string[]): void {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) =>
+        String(input).endsWith("/prepare") ? json({ ready: true, utterances }) : new Response(new Blob(["wav"]), { status: 200 }),
+      ),
+    );
+  }
+
+  async function playThrough(count: number): Promise<void> {
+    for (let i = 1; i <= count; i++) {
+      await vi.waitFor(() => expect(FakeSource.started).toHaveLength(i));
+      FakeSource.latest!.onended?.();
+    }
+  }
+
+  it("plays every block of a reply through one context", async () => {
+    tts(["B0", "B1", "B2", "B3", "B4"]);
+    const speaker = new Speaker();
+    const speaking = speaker.speak("five blocks");
+    await playThrough(5);
+    await speaking;
+
+    expect(FakeSource.started).toEqual(["clip-1", "clip-2", "clip-3", "clip-4", "clip-5"]);
+    expect(FakeAudioContext.created).toBe(1);
+    expect(FakeSource.latest!.connected).toBe(false);
+    expect(FakeAudioContext.latest!.state).toBe("suspended");
+    expect(speaker.state).toEqual({ status: "idle" });
+  });
+
+  it("stops and disconnects the playing clip, and lets the output sleep", async () => {
+    tts(["Talking."]);
+    const speaker = new Speaker();
+    const speaking = speaker.speak("Talking.");
+    await vi.waitFor(() => expect(FakeSource.started).toHaveLength(1));
+    const playing = FakeSource.latest!;
+    expect(FakeAudioContext.latest!.state).toBe("running");
+
+    speaker.stop();
+
+    await expect(speaking).resolves.toBeUndefined();
+    expect(playing.stop).toHaveBeenCalled();
+    expect(playing.connected).toBe(false);
+    expect(playing.onended).toBeNull();
+    expect(FakeAudioContext.latest!.state).toBe("suspended");
+  });
+
+  it("never starts a clip whose decoding a stop overtook", async () => {
+    let decoded!: () => void;
+    FakeAudioContext.decode = () => new Promise((resolve) => { decoded = () => resolve({ duration: 1 }); });
+    tts(["Late."]);
+    const speaker = new Speaker();
+    const speaking = speaker.speak("Late.");
+    await vi.waitFor(() => expect(FakeAudioContext.latest?.decodeAudioData).toHaveBeenCalled());
+
+    speaker.stop();
+    decoded();
+    await speaking;
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(FakeSource.started).toEqual([]);
+    expect(speaker.state).toEqual({ status: "idle" });
+  });
+
+  it("wakes the same context for the next reply", async () => {
+    tts(["One."]);
+    const speaker = new Speaker();
+    const first = speaker.speak("One.");
+    await playThrough(1);
+    await first;
+    const context = FakeAudioContext.latest!;
+    expect(context.state).toBe("suspended");
+
+    const second = speaker.speak("One.");
+    await vi.waitFor(() => expect(FakeSource.started).toHaveLength(2));
+    expect(FakeAudioContext.created).toBe(1);
+    expect(context.state).toBe("running");
+    FakeSource.latest!.onended?.();
+    await second;
   });
 });
 
 describe("stream identification", () => {
   beforeEach(() => {
-    FakeAudio.latest = null;
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-    vi.stubGlobal("Audio", FakeAudio);
-    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:voice-test");
-    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    installAudio();
   });
 
   it("adopts the completed message id into the snapshot and probe records", async () => {
@@ -602,7 +698,7 @@ describe("stream identification", () => {
     for (const block of await stream.prepare("Hello. Bye.")) stream.push(block);
     for (const caption of ["Hello.", "Bye."]) {
       await vi.waitFor(() => expect(captions).toContain(caption));
-      FakeAudio.latest!.onended?.();
+      FakeSource.latest!.onended?.();
     }
     await stream.end();
     expect(speaker.state).toEqual({ status: "idle" });
