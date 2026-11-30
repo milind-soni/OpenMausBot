@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 
 import { harnessMcpTokenEnv } from "../harness-mcp-token.ts";
+import type { TurnDesk } from "./desk.ts";
 import type { BurgerTurn, StepEvent } from "./runs.ts";
 
 /** The calling turn, as the agents capability names it. */
@@ -20,6 +21,8 @@ export interface BurgerHostDeps {
   mayEditBurgers(): boolean;
   /** The apps this turn's bot is connected to, or null when that can't be told. */
   connectedApps?(turn: CallingTurn): Promise<readonly string[] | null>;
+  /** The computer this very turn mounted, or null when it mounted none (or is another turn). */
+  desk?(turn: CallingTurn): TurnDesk | null;
 }
 
 /** The run's view of the calling turn: `authorization` is the agents bearer the tool call came with. */

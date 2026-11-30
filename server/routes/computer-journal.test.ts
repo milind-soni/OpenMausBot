@@ -7,6 +7,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import type { JournalEntry } from "../saved-steps/driver-wire.ts";
 import type { JournalCapability, JournalScope } from "../saved-steps/journal.ts";
 import { COMPUTER_JOURNAL_PATH } from "../saved-steps/journal-tap.ts";
+import { createBurgerDesk } from "../skill-burger/desk.ts";
 import { createComputerJournalRoutes } from "./computer-journal.ts";
 import { dispatchRoutes } from "./table.ts";
 
@@ -18,14 +19,16 @@ afterEach(async () => {
 const HOST: JournalCapability = { botId: "b1", threadId: "t1", generation: "g1", kind: "computer" };
 const ENTRY: JournalEntry = { tool: "click", arguments: { element: "Save" }, result: { isError: false } };
 
-async function fixture(capability: JournalCapability = HOST, enabled = true) {
+async function fixture(capability: JournalCapability = HOST, enabled = true, withDesk = false) {
   let currentBody: unknown;
   const recorded: Array<{ scope: JournalScope; entry: JournalEntry }> = [];
+  const desk = createBurgerDesk({ enabled: () => true });
   const routes = [createComputerJournalRoutes({
     capability,
     enabled: () => enabled,
     readBody: async () => currentBody,
     record: (scope, entry) => void recorded.push({ scope, entry }),
+    ...(withDesk ? { desk } : {}),
   })];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -42,7 +45,7 @@ async function fixture(capability: JournalCapability = HOST, enabled = true) {
     const response = await fetch(base + path, { method, headers: { "content-type": "application/json" }, ...(method === "POST" ? { body: JSON.stringify(body) } : {}) });
     return { status: response.status, body: await response.json() as Record<string, unknown> };
   };
-  return { recorded, send };
+  return { recorded, send, desk };
 }
 
 describe(`POST ${COMPUTER_JOURNAL_PATH}`, () => {
@@ -64,6 +67,28 @@ describe(`POST ${COMPUTER_JOURNAL_PATH}`, () => {
       expect((await send(ENTRY)).status).toBe(403);
       expect(recorded).toEqual([]);
     }
+  });
+
+  it("records for the Skill Burger too, and for it alone when the bridge journals only for it", async () => {
+    const both = await fixture(HOST, true, true);
+    expect((await both.send(ENTRY)).status).toBe(200);
+    expect(both.recorded).toHaveLength(1);
+    const deskOnly = await fixture(HOST, true, true);
+    expect((await deskOnly.send(ENTRY, "POST", `${COMPUTER_JOURNAL_PATH}?for=desk`)).status).toBe(200);
+    expect(deskOnly.recorded).toEqual([]);
+    const vm = await fixture({ ...HOST, localVmTarget: {} }, false, true);
+    expect((await vm.send(ENTRY, "POST", `${COMPUTER_JOURNAL_PATH}?for=desk&place=vm`)).status).toBe(200);
+    expect(vm.recorded).toEqual([]);
+    for (const { desk } of [both, deskOnly]) desk.gateChecked(HOST);
+    vm.desk.gateChecked(HOST);
+    both.desk.settled("t1", "ask", new Set(["g1"]));
+    deskOnly.desk.settled("t1", "ask", new Set(["g1"]));
+    vm.desk.settled("t1", "ask", new Set(["g1"]));
+    expect(both.desk.snapshot("t1")).toMatchObject({ complete: true, calls: [{ tool: "click", place: "yourComputer" }] });
+    expect(deskOnly.desk.snapshot("t1")).toMatchObject({ complete: true, calls: [{ tool: "click", place: "yourComputer" }] });
+    expect(vm.desk.snapshot("t1")).toMatchObject({ complete: true, calls: [{ tool: "click", place: "localVm" }] });
+    const cloud = await fixture({ ...HOST, boxId: null }, true, true);
+    expect((await cloud.send(ENTRY)).status).toBe(403);
   });
 
   it("answers 400 to a malformed body", async () => {

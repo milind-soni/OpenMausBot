@@ -9,7 +9,8 @@ export interface WireElement {
   value_read?: true;
 }
 export interface WireApp { pid: number; name: string; bundle_id?: string; running?: boolean }
-export interface WireWindow { window_id: number; pid?: number; title: string; app_name?: string }
+/** `bounds`: where the driver put the window, when it said so in full. */
+export interface WireWindow { window_id: number; pid?: number; title: string; app_name?: string; bounds?: { x: number; y: number; width: number; height: number } }
 export interface SlimStructured {
   elements?: WireElement[];
   apps?: WireApp[];
@@ -62,6 +63,13 @@ const markValueRead = (raw: Rec, slim: Rec) => {
   if (typeof raw.value === "string") slim.value_read = true;
 };
 
+const markBounds = (raw: Rec, slim: Rec) => {
+  const bounds = raw.bounds;
+  if (!isRec(bounds)) return;
+  const box = pick(bounds, ["x", "y", "width", "height"], { x: "number", y: "number", width: "number", height: "number" });
+  if (Object.keys(box).length === 4 && Object.values(box).every((value) => Number.isFinite(value))) slim.bounds = box;
+};
+
 const COUNTS = ["element_count", "total_element_count", "returned_element_count", "filtered_element_count"] as const;
 const hasText = (value: unknown) => typeof value === "string" && value.trim() !== "";
 const countFits = (count: unknown, returned: number) => count === undefined || count === null || (typeof count === "number" && count <= returned);
@@ -78,7 +86,7 @@ function slimStructured(raw: Rec): SlimStructured {
   const out: SlimStructured = pick(raw, Object.keys(TOP_TYPES), TOP_TYPES);
   const elements = slimList<WireElement>(raw.elements, ELEMENT_TYPES, ["element_index", "role", "depth"], MAX_ELEMENTS, markValueRead);
   const apps = slimList<WireApp>(raw.apps, APP_TYPES, ["pid", "name"]);
-  const windows = slimList<WireWindow>(raw.windows, WINDOW_TYPES, ["window_id", "title"]);
+  const windows = slimList<WireWindow>(raw.windows, WINDOW_TYPES, ["window_id", "title"], Infinity, markBounds);
   if (elements) out.elements = elements;
   if (elements && elements.length === (raw.elements as unknown[]).length && wholeTree(raw) && !treeDegraded(raw)) out.elements_complete = true;
   if (apps) out.apps = apps;
