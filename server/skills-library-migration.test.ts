@@ -301,3 +301,175 @@ describe("skills library boot sweep", () => {
     expect(migration.readPendingAssignments()).toEqual({ [botB]: ["held-skill"] });
   });
 });
+
+const unique = (prefix: string) => `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
+
+describe("skills library rollback", () => {
+  it("puts a migrated private copy back so the flag-off reads leave the bot unchanged", () => {
+    const name = unique("rollback");
+    const content = SKILL(name, "Precious bytes.");
+    skills.installSkill(botA, "private:test", [{ path: "SKILL.md", content }]);
+    skills.setSkillEnabled(botA, name, true);
+    expect(migration.migrateBotSkillsToLibrary(botA).assignments[botA]).toEqual([name]);
+    expect(skills.listSkills(botA)).toEqual([]);
+
+    const rolled = migration.restoreBotSkillsFromLibrary({ id: botA, assignedSkills: [name] });
+    expect(rolled.outcomes).toEqual([expect.objectContaining({ botId: botA, name, outcome: "restored" })]);
+
+    const sha256 = library.readSkillLibraryIndex()[name]!.sha256;
+    expect(readFileSync(join(workspaceDir(botA), "skills", name, "SKILL.md"), "utf8")).toBe(content);
+    expect(skills.readSkillFile(botA, name)).toBe(content);
+    expect(skills.readManifest(botA)[name]).toMatchObject({ enabled: true, sha256, source: "private:test" });
+    expect(skills.listSkills(botA).map((skill) => [skill.name, skill.enabled])).toEqual([[name, true]]);
+    expect(skills.resolveBotSkills(botA, undefined).map((skill) => [skill.name, skill.enabled])).toEqual([[name, true]]);
+    expect(skills.skillsSystemPrompt(botA)).toContain(JSON.stringify(join(workspaceDir(botA), "skills", name, "SKILL.md")));
+  });
+
+  it("is idempotent: a second rollback adds no copy, entry or archive slot", () => {
+    const name = unique("twice");
+    skills.installSkill(botA, "private:test", [{ path: "SKILL.md", content: SKILL(name) }]);
+    skills.setSkillEnabled(botA, name, true);
+    migration.migrateBotSkillsToLibrary(botA);
+
+    expect(migration.restoreBotSkillsFromLibrary({ id: botA, assignedSkills: [name] }).outcomes).toEqual([
+      expect.objectContaining({ outcome: "restored" }),
+    ]);
+    expect(migration.restoreBotSkillsFromLibrary({ id: botA, assignedSkills: [name] }).outcomes).toEqual([]);
+
+    expect(readdirSync(join(workspaceDir(botA), "skills"))).toEqual([name]);
+    expect(readdirSync(join(library.skillsLibraryRoot(), "archive", botA))).toEqual([name]);
+    expect(Object.keys(skills.readManifest(botA))).toEqual([name]);
+  });
+
+  it("repairs a crash that archived the copy before dropping the manifest entry", () => {
+    const name = unique("partial");
+    const content = SKILL(name, "Archived, entry left behind.");
+    skills.installSkill(botB, "private:test", [{ path: "SKILL.md", content }]);
+    skills.setSkillEnabled(botB, name, true);
+    migration.migrateBotSkillsToLibrary(botB);
+    expect(library.readSkillLibraryIndex()[name]).toBeDefined();
+
+    skills.installSkill(botA, "private:test", [{ path: "SKILL.md", content }]);
+    skills.setSkillEnabled(botA, name, true);
+    const [copy] = skills.listMigratableSkills(botA);
+    migration.archiveSkillDirectory(
+      copy!.directory!,
+      library.libraryArchiveDirectory(library.skillsLibraryRoot(), botA, name),
+      copy!.sha256,
+    );
+    expect(existsSync(join(workspaceDir(botA), "skills", name))).toBe(false);
+    expect(skills.readManifest(botA)[name]).toMatchObject({ enabled: true, sha256: copy!.sha256 });
+
+    const rolled = migration.restoreBotSkillsFromLibrary({ id: botA, assignedSkills: [] });
+    expect(rolled.outcomes).toEqual([expect.objectContaining({ name, outcome: "restored" })]);
+    expect(skills.readSkillFile(botA, name)).toBe(content);
+    expect(Object.keys(skills.readManifest(botA))).toEqual([name]);
+  });
+
+  it("restores the library's current reviewed text when it changed after the migration", () => {
+    const name = unique("updated");
+    const first = SKILL(name, "First revision.");
+    const second = SKILL(name, "Second revision.");
+    skills.installSkill(botA, "private:test", [{ path: "SKILL.md", content: first }]);
+    skills.setSkillEnabled(botA, name, true);
+    migration.migrateBotSkillsToLibrary(botA);
+    const updated = library.updateLibrarySkill({
+      name,
+      instructions: second,
+      expectSha256: library.readSkillLibraryIndex()[name]!.sha256,
+    });
+    expect(updated).not.toHaveProperty("error");
+    expect(updated).not.toHaveProperty("stale");
+
+    expect(migration.restoreBotSkillsFromLibrary({ id: botA, assignedSkills: [name] }).outcomes).toEqual([
+      expect.objectContaining({ outcome: "restored" }),
+    ]);
+    expect(skills.readSkillFile(botA, name)).toBe(second);
+    expect(skills.readManifest(botA)[name]!.sha256).toBe(library.readSkillLibraryIndex()[name]!.sha256);
+  });
+
+  it("restores a copy the library switched off as off", () => {
+    const name = unique("switched-off");
+    skills.installSkill(botA, "private:test", [{ path: "SKILL.md", content: SKILL(name) }]);
+    skills.setSkillEnabled(botA, name, true);
+    migration.migrateBotSkillsToLibrary(botA);
+    expect(library.setLibrarySkillReviewState(name, "disabled")).not.toHaveProperty("error");
+
+    migration.restoreBotSkillsFromLibrary({ id: botA, assignedSkills: [name] });
+    expect(skills.listSkills(botA).map((skill) => [skill.name, skill.enabled])).toEqual([[name, false]]);
+    expect(skills.resolveBotSkills(botA, undefined)).toEqual([expect.objectContaining({ name, enabled: false })]);
+  });
+
+  it("does not resurrect an archived copy the bot is no longer assigned", () => {
+    const name = unique("unassigned");
+    skills.installSkill(botA, "private:test", [{ path: "SKILL.md", content: SKILL(name) }]);
+    skills.setSkillEnabled(botA, name, true);
+    migration.migrateBotSkillsToLibrary(botA);
+
+    expect(migration.restoreBotSkillsFromLibrary({ id: botA, assignedSkills: [] }).outcomes).toEqual([
+      expect.objectContaining({ name, outcome: "skipped", detail: expect.stringContaining("not assigned") }),
+    ]);
+    expect(skills.listSkills(botA)).toEqual([]);
+    expect(existsSync(join(library.skillsLibraryRoot(), "archive", botA, name, "SKILL.md"))).toBe(true);
+  });
+
+  it("never overwrites a private copy the bot imported again after the migration", () => {
+    const name = unique("reimported");
+    skills.installSkill(botA, "private:test", [{ path: "SKILL.md", content: SKILL(name, "Migrated bytes.") }]);
+    skills.setSkillEnabled(botA, name, true);
+    migration.migrateBotSkillsToLibrary(botA);
+    const reimported = SKILL(name, "Re-imported bytes.");
+    skills.installSkill(botA, "private:test", [{ path: "SKILL.md", content: reimported }]);
+
+    expect(migration.restoreBotSkillsFromLibrary({ id: botA, assignedSkills: [name] }).outcomes).toEqual([]);
+    expect(readdirSync(join(workspaceDir(botA), "skills"))).toEqual([name]);
+    expect(skills.readSkillFile(botA, name)).toBe(reimported);
+  });
+
+  it("keeps an approved library skill the bot had without a private copy", () => {
+    const name = unique("library-only");
+    const instructions = SKILL(name);
+    expect(library.installLibrarySkill({ name, instructions, source: "lib", reviewState: "approved" })).not.toHaveProperty("error");
+
+    const rolled = migration.restoreBotSkillsFromLibrary({ id: botB, assignedSkills: [name] });
+    expect(rolled.outcomes).toEqual([expect.objectContaining({ name, outcome: "restored" })]);
+    expect(skills.readSkillFile(botB, name)).toBe(instructions);
+    expect(skills.readManifest(botB)[name]!.sha256).toBe(library.readSkillLibraryIndex()[name]!.sha256);
+  });
+
+  it("does not materialize a switched-off or opted-out library skill", () => {
+    const off = unique("library-off");
+    const every = unique("library-every");
+    expect(library.installLibrarySkill({ name: off, instructions: SKILL(off), source: "lib", reviewState: "disabled" })).not.toHaveProperty("error");
+    expect(library.installLibrarySkill({ name: every, instructions: SKILL(every), source: "lib", reviewState: "approved" })).not.toHaveProperty("error");
+    expect(library.setLibrarySkillEveryBot(every, true)).toMatchObject({ everyBot: true });
+    try {
+      library.setLibrarySkillOptOut(botA, every, true);
+      expect(migration.restoreBotSkillsFromLibrary({ id: botA, assignedSkills: [off] }).outcomes).toEqual([]);
+      expect(skills.listSkills(botA)).toEqual([]);
+      expect(existsSync(join(workspaceDir(botA), "skills", off))).toBe(false);
+      expect(existsSync(join(workspaceDir(botA), "skills", every))).toBe(false);
+    } finally {
+      library.setLibrarySkillEveryBot(every, false);
+      library.setLibrarySkillOptOut(botA, every, false);
+    }
+  });
+
+  it("restores every bot in one sweep and leaves no staging directory behind", () => {
+    const shared = unique("sweep-shared");
+    for (const bot of [botA, botB]) {
+      skills.installSkill(bot, "private:test", [{ path: "SKILL.md", content: SKILL(shared) }]);
+      skills.setSkillEnabled(bot, shared, true);
+      migration.migrateBotSkillsToLibrary(bot);
+    }
+
+    const report = migration.runSkillsLibraryRollbackSweep({
+      bots: [{ id: botA, assignedSkills: [shared] }, { id: botB, assignedSkills: [shared] }],
+    });
+    expect(report.outcomes.map((outcome) => [outcome.botId, outcome.outcome])).toEqual([[botA, "restored"], [botB, "restored"]]);
+    for (const bot of [botA, botB]) {
+      expect(readdirSync(join(workspaceDir(bot), "skills"))).toEqual([shared]);
+      expect(skills.readSkillFile(bot, shared)).toBe(SKILL(shared));
+    }
+  });
+});
