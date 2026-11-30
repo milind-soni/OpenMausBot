@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as store from "@/state/store";
 import { BuiltInReplyWait, modelIds, originChanged, OtherOpenAiCompatServers, LmStudioServer, lmStudioBaseUrl } from "./OpenAiCompatServers";
 
-const fixture = vi.hoisted(() => ({ counting: false, values: [] as unknown[], index: 0, api: vi.fn(), track: vi.fn() }));
+const fixture = vi.hoisted(() => ({ counting: false, values: [] as unknown[], index: 0, api: vi.fn(), track: vi.fn(), advanced: false }));
 vi.mock("react", async (original) => {
   const react = await original<typeof import("react")>();
   return {
@@ -19,8 +19,9 @@ vi.mock("react", async (original) => {
 });
 vi.mock("@/state/store", async (original) => ({ ...await original<typeof import("@/state/store")>(), api: fixture.api }));
 vi.mock("@/lib/analytics", () => ({ track: fixture.track }));
+vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => fixture.advanced }));
 
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); fixture.advanced = false; });
 
 const instance = (instanceId: string, displayName: string, extra: Record<string, unknown> = {}) => ({
   instanceId, driverKind: "openai-compat", displayName,
@@ -112,8 +113,10 @@ describe("adding another OpenAI-compatible server", () => {
     expect(JSON.stringify(fixture.track.mock.calls)).not.toMatch(/ada|example|ZZtest|SECRET/);
   });
 
-  it("marks a server behind a tunnel as local only when the box is ticked", async () => {
+  it("marks a server behind a tunnel as local only when the box is ticked, a box Advanced shows", async () => {
     const box = () => form().find((node) => node.type === "input" && node.props.type === "checkbox")!;
+    expect(form().some((node) => node.type === "input" && node.props.type === "checkbox")).toBe(false);
+    fixture.advanced = true;
     expect(JSON.stringify(form().map((node) => node.props.children ?? ""))).toContain("tunnel");
     fixture.values = [];
     fixture.api.mockReset();

@@ -380,8 +380,10 @@ export class BrowserCleanupCoordinator {
 export const DEFAULT_BROWSER_IDLE_MINUTES = 10;
 export const CLOUD_HOME_BROWSER_IDLE_MINUTES = 3;
 
+/** 0 (never) is for a desktop or a self-hosted server: a Cloud home's small machine closes unused browsers on its own time. */
 export function browserIdleMs(cfg: { browserEngine?: { idleTimeoutMinutes?: number } }, { cloudHome = false }: { cloudHome?: boolean } = {}): number {
-  return (cfg.browserEngine?.idleTimeoutMinutes ?? (cloudHome ? CLOUD_HOME_BROWSER_IDLE_MINUTES : DEFAULT_BROWSER_IDLE_MINUTES)) * 60_000;
+  const minutes = cfg.browserEngine?.idleTimeoutMinutes;
+  return (minutes === undefined || (cloudHome && minutes === 0) ? (cloudHome ? CLOUD_HOME_BROWSER_IDLE_MINUTES : DEFAULT_BROWSER_IDLE_MINUTES) : minutes) * 60_000;
 }
 
 /** The sessions agent-browser has written a `<session>.pid` for (one per daemon, removed when it exits). */

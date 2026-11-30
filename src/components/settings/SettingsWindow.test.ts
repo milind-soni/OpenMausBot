@@ -317,9 +317,11 @@ describe("Settings → Features", () => {
     expect(featureSwitches()).toEqual({ skillBurger: true, threadTabs: false, suggestedReplies: false });
   });
 
-  it("shows the Skills library switch, off until turned on, and saves it on", async () => {
+  it("shows the Skills library switch in Advanced only, off until turned on, and saves it on", async () => {
     const { api } = await import("@/state/store");
     fixture.config = { features: { skillBurger: true, threadTabs: false, skillsLibrary: false } };
+    expect(render("features")).not.toContain("Skills library");
+    fixture.advanced = true;
     const html = render("features");
     expect(html).toContain("Skills library");
     expect(html).toContain("browse, import and assign skills");

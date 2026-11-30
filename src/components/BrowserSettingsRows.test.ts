@@ -217,6 +217,10 @@ describe("BrowserIdleTimeoutRow", () => {
     fixture.config = { features: { browser: true }, cloudHome: true, browserEngine: { kind: "engine" } };
     show();
     expect(select()?.value).toBe("3");
+    expect([...select()!.options].map((option) => option.value), "a Cloud home offers no Never").not.toContain("0");
+    fixture.config = { features: { browser: true }, cloudHome: true, browserEngine: { kind: "engine", idleTimeoutMinutes: 0 } };
+    show();
+    expect(select()?.value).toBe("3");
 
     fixture.config = { features: { browser: true }, browserEngine: { kind: "engine" } };
     show();

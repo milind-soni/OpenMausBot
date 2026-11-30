@@ -78,8 +78,10 @@ export function BrowserIdleTimeoutRow() {
   const { saving, error, save } = useConfigSave();
   if (!builtInBrowserEnabled(state.config)) return null;
 
-  const fallback = state.config?.cloudHome ? 3 : 10;
-  const current = state.config?.browserEngine?.idleTimeoutMinutes ?? fallback;
+  // A Cloud home's small machine always closes unused browsers in the end, so it offers no Never.
+  const cloud = state.config?.cloudHome === true, fallback = cloud ? 3 : 10;
+  const saved = state.config?.browserEngine?.idleTimeoutMinutes;
+  const current = saved === undefined || (cloud && saved === 0) ? fallback : saved;
   const options = current > 0 && !IDLE_TIMEOUT_PRESETS.includes(current as (typeof IDLE_TIMEOUT_PRESETS)[number])
     ? [...IDLE_TIMEOUT_PRESETS, current].sort((a, b) => a - b)
     : IDLE_TIMEOUT_PRESETS;
@@ -87,7 +89,7 @@ export function BrowserIdleTimeoutRow() {
   return (
     <SettingRow
       title={t("settings.browser.idleTimeout")}
-      subtitle={t("settings.browser.idleTimeoutHint")}
+      subtitle={cloud ? undefined : t("settings.browser.idleTimeoutHint")}
       message={error ? <p role="alert" className="text-danger">{error}</p> : null}
     >
       <Select
@@ -99,7 +101,7 @@ export function BrowserIdleTimeoutRow() {
         {options.map((minutes) => (
           <option key={minutes} value={String(minutes)}>{t("settings.browser.idleMinutes", { minutes })}</option>
         ))}
-        <option value="0">{t("settings.browser.idleNever")}</option>
+        {!cloud && <option value="0">{t("settings.browser.idleNever")}</option>}
       </Select>
     </SettingRow>
   );

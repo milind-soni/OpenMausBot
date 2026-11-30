@@ -5,6 +5,7 @@ import { useFeature, type Feature } from "@/lib/use-feature";
 import { api, type ConfigStatus } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { SettingRow, SettingsGroup, SettingsRows, Switch } from "../../SettingsPrimitives";
+import { useSettingsShell } from "../settings-shell";
 
 const COPY: Record<Feature, { title: LocaleKey; line: LocaleKey }> = {
   skillBurger: { title: "settings.features.skillBurger", line: "settings.features.skillBurgerLine" },
@@ -45,13 +46,15 @@ function FeatureRow({ name }: { name: Feature }) {
 }
 
 export function FeaturesPage() {
+  // The Skills section the library switch reveals is on the Bots page, which only Advanced lists.
+  const { ctx } = useSettingsShell();
   return (
     <SettingsGroup block="features">
       <SettingsRows>
         <FeatureRow name="skillBurger" />
         <FeatureRow name="threadTabs" />
         <FeatureRow name="suggestedReplies" />
-        <FeatureRow name="skillsLibrary" />
+        {ctx.advanced && <FeatureRow name="skillsLibrary" />}
         <FeatureRow name="promotions" />
       </SettingsRows>
     </SettingsGroup>

@@ -364,7 +364,7 @@ describe("closing this data dir's browsers nothing uses", () => {
     expect(browserIdleMs({})).toBe(10 * 60_000);
     expect(browserIdleMs({}, { cloudHome: true })).toBe(3 * 60_000);
     expect(browserIdleMs({ browserEngine: { idleTimeoutMinutes: 0 } })).toBe(0);
-    expect(browserIdleMs({ browserEngine: { idleTimeoutMinutes: 0 } }, { cloudHome: true })).toBe(0);
+    expect(browserIdleMs({ browserEngine: { idleTimeoutMinutes: 0 } }, { cloudHome: true })).toBe(3 * 60_000);
     expect(browserIdleMs({ browserEngine: { idleTimeoutMinutes: 2 } })).toBe(2 * 60_000);
     expect(browserIdleMs({ browserEngine: { idleTimeoutMinutes: 20 } }, { cloudHome: true })).toBe(20 * 60_000);
   });
