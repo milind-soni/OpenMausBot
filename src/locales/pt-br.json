@@ -2084,7 +2084,7 @@
   "team.delete": "Excluir equipe",
   "team.actions": "Ações da equipe {name}",
   "teamSettings.menu": "Configurações de todos os bots…",
-  "teamSettings.title": "Definir para todos os bots de {name}",
+  "teamSettings.title": "Configurações de todos os bots de {name}",
   "teamSettings.general": "Geral",
   "teamSettings.close": "Fechar as configurações da equipe",
   "teamSettings.intro": "Bots desta equipe aos quais a mudança se aplica: {count}. Ela é aplicada a um bot por vez, com as mesmas verificações das configurações de cada bot. Bots que seriam recusados são pulados e listados com o motivo.",
