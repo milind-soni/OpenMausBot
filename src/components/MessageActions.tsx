@@ -43,6 +43,16 @@ function focusVisible(target: EventTarget | null): boolean {
   }
 }
 
+/** The left and right edges the menu can be seen between: the window, cut to the nearest ancestor that clips sideways. */
+function menuRoom(from: Element | null): { left: number; right: number } {
+  for (let node = from?.parentElement; node; node = node.parentElement) {
+    if (!["hidden", "clip", "auto", "scroll"].includes(getComputedStyle(node).overflowX)) continue;
+    const box = node.getBoundingClientRect();
+    return { left: Math.max(0, box.left), right: Math.min(window.innerWidth, box.right) };
+  }
+  return { left: 0, right: window.innerWidth };
+}
+
 export function MessageActions({
   side,
   forceOpen = false,
@@ -185,7 +195,8 @@ export function MessageActions({
     const menuBox = menuRef.current?.getBoundingClientRect();
     if (pointAt && menuBox) {
       setMenuAbove(pointAt.clientY + menuBox.height > window.innerHeight - 8 && pointAt.clientY - menuBox.height > 8);
-      setMenuFlipped(pointAt.clientX + menuBox.width > window.innerWidth - 8 && pointAt.clientX - menuBox.width >= 8);
+      const room = menuRoom(rootRef.current);
+      setMenuFlipped(pointAt.clientX + menuBox.width > room.right - 8 && pointAt.clientX - menuBox.width >= room.left + 8);
       menuRef.current?.querySelector<HTMLButtonElement>("[role=menuitem]:not(:disabled)")?.focus();
       return;
     }
@@ -194,8 +205,9 @@ export function MessageActions({
     const rowBox = rootRef.current?.getBoundingClientRect();
     if (menuBox && rowBox) {
       const rtl = getComputedStyle(rootRef.current!).direction === "rtl";
-      const fitsRight = rowBox.left + menuBox.width <= window.innerWidth - 8;
-      const fitsLeft = rowBox.right - menuBox.width >= 8;
+      const room = menuRoom(rootRef.current);
+      const fitsRight = rowBox.left + menuBox.width <= room.right - 8;
+      const fitsLeft = rowBox.right - menuBox.width >= room.left + 8;
       const fitsStart = rtl ? fitsLeft : fitsRight;
       const fitsEnd = rtl ? fitsRight : fitsLeft;
       setMenuFlipped(mirrored ? !fitsEnd && fitsStart : !fitsStart && fitsEnd);
