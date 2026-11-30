@@ -1,11 +1,12 @@
 // Security: local browse only, with no registry and no network fetch, so an import is exactly the bytes pasted here.
-import { Search, X } from "lucide-react";
+import { Pencil, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { intlLocale, t } from "@/lib/i18n";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useStore } from "@/state/store";
 import { Card, Switch } from "./SettingsPrimitives";
+import { isSkillName } from "../../shared/skill-md";
 import type { SkillsLibrarySkillWire } from "../../shared/wire";
 import { Layer } from "./Layer";
 import { Select } from "./Select";
@@ -51,6 +52,9 @@ export function SkillsSection() {
   const [importing, setImporting] = useState(false);
   const [importMessage, setImportMessage] = useState("");
   const [assignBot, setAssignBot] = useState("");
+  const [renaming, setRenaming] = useState<SkillsLibrarySkillWire | null>(null);
+  const [renameError, setRenameError] = useState("");
+  const [renameBusy, setRenameBusy] = useState(false);
   const busy = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const advanced = useAdvancedMode();
@@ -245,6 +249,51 @@ export function SkillsSection() {
     }
   };
 
+  const renameSkill = async (skill: SkillsLibrarySkillWire, nextName: string) => {
+    if (busy.current) return;
+    busy.current = true;
+    setRenameBusy(true);
+    setRenameError("");
+    try {
+      // The PATCH compares the hash of the SKILL.md the person read, so read it now rather than trusting the list.
+      const current = await serverFetch(`/api/skills-library/${encodeURIComponent(skill.name)}`);
+      const currentBody = (await current.json()) as { text?: string; error?: string };
+      if (!current.ok || typeof currentBody.text !== "string") {
+        setRenameError(t("skills.library.renameStale"));
+        await refresh();
+        return;
+      }
+      const sha256 = await sha256Hex(currentBody.text);
+      const response = await serverFetch(`/api/skills-library/${encodeURIComponent(skill.name)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ rename: nextName, sha256 }),
+      });
+      const body = (await response.json()) as { error?: string };
+      if (response.status === 409) {
+        setRenameError(t("skills.library.renameStale"));
+        await refresh();
+        return;
+      }
+      if (!response.ok) {
+        setRenameError(
+          response.status === 422 && /already in the library|already exists|folder named/i.test(body.error ?? "")
+            ? t("skills.library.renameCollision", { name: nextName })
+            : body.error ?? t("skills.error.rename"),
+        );
+        if (response.status === 422) await refresh();
+        return;
+      }
+      setRenaming(null);
+      await refresh();
+    } catch (cause) {
+      setRenameError(cause instanceof Error ? cause.message : t("skills.error.rename"));
+    } finally {
+      busy.current = false;
+      setRenameBusy(false);
+    }
+  };
+
   const inputClass =
     "w-full rounded-lg border border-hairline/40 bg-inset px-3 py-2 text-[14px] text-ink placeholder:text-ink-secondary focus:outline-none";
 
@@ -306,6 +355,19 @@ export function SkillsSection() {
                     <button type="button" onClick={() => void view(skill)} className="min-w-0 flex-1 text-left" aria-label={t("skills.library.view", { skill: skill.name })}>
                       <div className="truncate font-mono text-[13px] text-ink">{skill.name}</div>
                       <div className="mt-0.5 line-clamp-2 text-[12px] text-ink-secondary">{skill.description}</div>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={t("skills.library.renameNamed", { skill: skill.name })}
+                      disabled={Boolean(working || importing)}
+                      onClick={() => {
+                        setRenameError("");
+                        setRenaming(skill);
+                      }}
+                      className="ui-button ui-button-sm shrink-0"
+                    >
+                      <Pencil size={14} aria-hidden="true" />
+                      {t("skills.library.rename")}
                     </button>
                     <Switch
                       checked={skill.enabled}
@@ -428,6 +490,92 @@ export function SkillsSection() {
       </Card>
 
       {viewing && <Layer modal><SkillSourceDialog viewing={viewing} error={error} working={Boolean(working)} onClose={() => { if (!working) setViewing(null); }} onEnable={() => void toggle(viewing.skill, true)} /></Layer>}
+      {renaming && (
+        <Layer modal>
+          <RenameSkillDialog
+            skill={renaming}
+            error={renameError}
+            busy={renameBusy}
+            onClose={() => { if (!renameBusy) setRenaming(null); }}
+            onSubmit={(name) => void renameSkill(renaming, name)}
+          />
+        </Layer>
+      )}
+    </div>
+  );
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  if (!globalThis.crypto?.subtle) throw new Error(t("skills.error.rename"));
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function RenameSkillDialog({ skill, error, busy, onClose, onSubmit }: {
+  skill: SkillsLibrarySkillWire;
+  error: string;
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: (name: string) => void;
+}) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [name, setName] = useState(skill.name);
+  useModalDialog(dialogRef, onClose);
+  useEffect(() => inputRef.current?.focus(), []);
+  const nextName = name.trim();
+  const same = nextName === skill.name;
+  const valid = isSkillName(nextName);
+  const problem = nextName !== "" && !same && !valid ? t("skills.library.renameInvalid") : "";
+  return (
+    <div
+      className="ui-scrim fixed inset-0 z-[90] flex items-center justify-center p-6"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !busy) onClose();
+      }}
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="skills-library-rename-title"
+        className="ui-modal flex w-full max-w-sm flex-col p-5"
+      >
+        <h2 id="skills-library-rename-title" className="text-[17px] font-semibold text-ink">
+          {t("skills.library.renameTitle", { skill: skill.name })}
+        </h2>
+        <form
+          className="mt-3 flex flex-col gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!busy && valid && !same) onSubmit(nextName);
+          }}
+        >
+          <label htmlFor="skills-library-rename-input" className="text-[13px] text-ink-secondary">
+            {t("skills.library.renameLabel")}
+          </label>
+          <input
+            ref={inputRef}
+            id="skills-library-rename-input"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            aria-invalid={problem ? true : undefined}
+            aria-describedby={problem ? "skills-library-rename-problem" : undefined}
+            className="w-full rounded-lg border border-hairline/40 bg-inset px-3 py-2 font-mono text-[14px] text-ink focus:outline-none"
+          />
+          {problem && <div id="skills-library-rename-problem" className="text-[12px] text-danger">{problem}</div>}
+          {error && <div role="alert" className="text-[12px] text-danger">{error}</div>}
+          <div className="mt-2 flex justify-end gap-2">
+            <button type="button" disabled={busy} onClick={onClose} className="ui-button">
+              {t("common.cancel")}
+            </button>
+            <button type="submit" disabled={busy || same || !valid} className="ui-button ui-button-primary">
+              {busy ? t("skills.library.renaming") : t("skills.library.rename")}
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   );
 }
