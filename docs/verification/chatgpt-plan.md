@@ -25,6 +25,13 @@ refresh-token reuse. If a process dies while holding that lock, the safe recover
 is to stop the old process, confirm it has exited, and remove only that account's
 `.credentials.lock` before reconnecting. We do not guess that a live lock is stale.
 
+OpenAI does not currently expose a supported remaining-usage endpoint for the
+desktop's direct OAuth flow
+([official devkit answer](https://github.com/openai/sign-in-with-chatgpt-devkit/issues/3#issuecomment-5936080960)).
+The account is therefore shown as quota unavailable, with the upstream limitation
+documented here; it never borrows the Codex CLI account's usage. Hosted
+device-code accounts still read each account's own Codex usage as described below.
+
 ## Hosted servers (Clouds, hosted workspaces)
 
 The local callback is not a hosted OAuth redirect, so the browser sign-in above

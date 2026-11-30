@@ -5708,6 +5708,8 @@
   "automations.when.everyLimitReset": "Each time your {engine} limit resets",
   "automations.limit.timeUnknown": "runs when the limit resets (time not known yet)",
   "limits.title": "AI usage limits",
+  "limits.unavailable": "quota unavailable",
+  "limits.chatGptPlanUnavailable": "OpenAI doesn't provide remaining usage to apps signed in with Continue with ChatGPT. Check Settings → Usage in ChatGPT.",
   "limits.used": "{engine}: {percent}% used",
   "limits.atLimit": "{engine}: at its limit",
   "limits.resets": "resets {time}",

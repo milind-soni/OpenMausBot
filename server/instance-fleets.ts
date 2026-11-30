@@ -1,6 +1,6 @@
 // The engine instances a fresh install starts with, and the ones an existing product fleet gains.
 // instanceConfigs (config.ts) copies every entry before it changes one.
-import type { InstanceConfigMap } from "./contracts.ts";
+import type { InstanceConfig, InstanceConfigMap } from "./contracts.ts";
 
 export const OPENAI_API_INSTANCE = "openai";
 export const OPENROUTER_API_INSTANCE = "openrouter";
@@ -85,3 +85,13 @@ export const PRODUCT_FLEET_ADDITIONS = {
   ...API_KEY_FLEET,
   ...CUSTOM_ONLY,
 } as const;
+
+/** A saved ChatGPT plan keeps the person's name, environment and config, but regains the built-in plan sign-in mode and Codex CLI path it predates. */
+export function withChatGptPlanDefaults(saved: InstanceConfig | undefined, codex: InstanceConfig | undefined): InstanceConfig | undefined {
+  const defaults = DEFAULT_FLEET.chatgpt;
+  if (saved?.driver !== defaults.driver) return saved;
+  const savedConfig = typeof saved.config === "object" && saved.config !== null && !Array.isArray(saved.config) ? saved.config : {};
+  const config: Record<string, unknown> = { ...(defaults.config as Record<string, unknown> | undefined), ...(savedConfig as Record<string, unknown>) };
+  const cli = (codex?.config as { cli?: unknown } | undefined)?.cli;
+  return { ...defaults, ...saved, config: config.cli || typeof cli !== "string" || !cli ? config : { ...config, cli } };
+}

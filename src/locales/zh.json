@@ -5665,6 +5665,8 @@
   "automations.when.everyLimitReset": "每次你的 {engine} 用量限制重置时",
   "automations.limit.timeUnknown": "用量限制重置时运行（时间尚未确定）",
   "limits.title": "AI 用量限额",
+  "limits.unavailable": "额度暂不可读",
+  "limits.chatGptPlanUnavailable": "OpenAI 目前不向通过“使用 ChatGPT 继续”登录的应用提供剩余额度。请在 ChatGPT 中查看“设置 → 用量”。",
   "limits.used": "{engine}：已用 {percent}%",
   "limits.atLimit": "{engine}：已达上限",
   "limits.resets": "{time} 重置",
