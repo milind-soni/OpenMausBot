@@ -142,6 +142,20 @@ describe("Claude account configuration", () => {
     expect(calls(dir)[0]?.env).toEqual({ ANTHROPIC_BASE_URL: "https://api.anthropic.com", ANTHROPIC_API_KEY: "fixture-endpoint-key" });
   });
 
+  it("gives a gateway model the context window its catalog reported, and skips windows for models it no longer serves", async () => {
+    const endpointModels = ["workbuddy/deepseek-v4.1-flash[1m]", "claude/claude-haiku-5-5[1m]"];
+    const { endpointContextWindows } = ClaudeDriver.decodeConfig({
+      endpointModels, endpointContextWindows: { "workbuddy/deepseek-v4.1-flash[1m]": 1_000_000, gone: 64_000, "claude/claude-haiku-5-5[1m]": "big" },
+    });
+    expect(endpointContextWindows).toEqual({ "workbuddy/deepseek-v4.1-flash[1m]": 1_000_000 });
+    const provider = await create(account("endpoint-windows"), { ANTHROPIC_BASE_URL: "https://gateway.example", ANTHROPIC_API_KEY: "fixture-endpoint-key" },
+      { endpointModels, endpointContextWindows });
+    expect(provider.models.options).toEqual([
+      { id: "workbuddy/deepseek-v4.1-flash[1m]", label: "workbuddy/deepseek-v4.1-flash[1m]", custom: true, contextWindow: 1_000_000 },
+      { id: "claude/claude-haiku-5-5[1m]", label: "claude/claude-haiku-5-5[1m]", custom: true },
+    ]);
+  });
+
   it("preserves explicit custom endpoints and injected local models without inheriting subscription OAuth", async () => {
     const dir = account("custom");
     const provider = await create(dir, {

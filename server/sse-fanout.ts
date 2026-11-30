@@ -37,14 +37,14 @@ export function deliverSseFrame(client: SseFanoutClient, kind: string, frame: st
   }
 }
 
-type LiveProgressClient = SseFanoutClient & { admin: boolean; appWindow: boolean; sessionId?: string; pushKey?: string };
+type LiveProgressClient = { send(kind: string, json: string): boolean; admin: boolean; appWindow: boolean; sessionId?: string; pushKey?: string };
 
 /** Only the local app streams receive this frame. Status is ephemeral and has no replay cursor. */
 export function deliverLiveCodexProgress(clients: Iterable<LiveProgressClient>, progress: LiveCodexProgressFrame): void {
-  const frame = `data: ${JSON.stringify(progress)}\n\n`;
+  const json = JSON.stringify(progress);
   for (const client of clients) {
     if (!client.admin || !client.appWindow || client.sessionId || client.pushKey) continue;
-    if (deliverSseFrame(client, progress.kind, frame) === "disconnected") client.close();
+    client.send(progress.kind, json);
   }
 }
 

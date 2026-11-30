@@ -1,7 +1,9 @@
 // What GET /api/config tells the app about the server and its settings (re-exported by store.tsx).
 import type { EffortLevel, LiveSettings } from "../../shared/wire";
 import type { ImageComplexity, ImageProvider } from "../../shared/image-generation";
+import type { FishSynthesis, FishTtsModel } from "../../shared/fish-voice";
 import type { ToolGroup } from "../../shared/tool-groups";
+import type { VoicePlaybackRate } from "../../shared/voice-playback";
 import type { OnboardingStatus } from "@/lib/onboarding";
 import type { ModelSelection } from "./store";
 
@@ -60,7 +62,7 @@ export interface ConfigStatus {
   billing?: { currency?: string; prices?: Record<string, { inputPerMillion: number; outputPerMillion: number; cachedInputPerMillion?: number }> };
   composio: SavedKey & { mode?: "managed" | "self-hosted" | "unavailable" };
   /** `included`: cloud computers come with Cloud Pro, no key is saved. */
-  box: SavedKey & { included?: boolean };
+  box: SavedKey & { included?: boolean; /** A pasted API key is saved (`configured` is also true for a sign-in alone). */ keySaved?: boolean; signIn?: import("../../shared/boat-sign-in").BoatSignInStatus };
   /** `servers`: named servers for the per-bot picker; empty for client sessions, missing from an older server. */
   vps: { configured: boolean; sshAlias: string; servers?: { name: string; sshAlias: string; memoryGb?: number; cpus?: number }[]; memoryGb?: number; cpus?: number };
   rooms: { turnTimeoutMinutes: number };
@@ -109,12 +111,14 @@ export interface ConfigStatus {
     model?: string;
     /** Voice note with every reply, for every bot without its own choice. Absent from older servers. */
     everyReply?: boolean;
+    playbackRate?: VoicePlaybackRate;
     /** "elevenlabs": the person chose to be heard through their own ElevenLabs key (Scribe). Absent: the default. */
     hearWith?: "elevenlabs";
     /** The language the person speaks to Scribe (ISO 639 code); absent lets Scribe detect it. */
     hearLanguage?: string;
     /** Fish Audio speech model; present only while Fish is the provider. */
-    fishModel?: "s2.1-pro" | "s2.1-pro-free";
+    fishModel?: FishTtsModel;
+    fishSynthesis?: FishSynthesis;
     /** ElevenLabs voice comes with Cloud Pro; no key is saved. */
     included?: boolean;
   };
@@ -139,7 +143,7 @@ export interface ConfigStatus {
     sharedKey?: boolean;
     included?: boolean;
     enabled: boolean;
-    jobs: { roomRouting: boolean };
+    jobs: { roomRouting: boolean; turnEffort?: boolean };
   };
   /** The decision and extraction models' keys: which of the person's own are on file, never a key. */
   helpers?: {

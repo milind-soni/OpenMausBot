@@ -411,22 +411,35 @@ export function inlineAttachments(images: InlineImage[] = []) {
   });
 }
 
-export interface SendInput { to: string[]; cc?: string[]; bcc?: string[]; subject: string; text: string; html?: string; inline_images?: InlineImage[]; inReplyTo?: string; references?: string }
+/** A file from the bot's own places (server/bot-attachment.ts readBotFile), attached as it is. */
+export interface FileAttachment { filename: string; contentType: string; content: Buffer }
+export const MAX_FILE_ATTACHMENTS = 10;
+export const MAX_FILE_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+
+export interface SendInput { to: string[]; cc?: string[]; bcc?: string[]; subject: string; text: string; html?: string; inline_images?: InlineImage[]; files?: FileAttachment[]; inReplyTo?: string; references?: string }
+
+async function compose(account: EmailAccount, input: Omit<SendInput, "to"> & { to?: string[] }) {
+  const { files = [], inReplyTo, references } = input;
+  checkSendBudget({ ...input, files: undefined, inReplyTo: undefined, references: undefined });
+  if (files.length > MAX_FILE_ATTACHMENTS || files.reduce((total, file) => total + file.content.length, 0) > MAX_FILE_ATTACHMENT_BYTES) {
+    throw new EmailError("too-big", `At most ${MAX_FILE_ATTACHMENTS} files, ${MAX_FILE_ATTACHMENT_BYTES / 1024 ** 2} MB together, can be attached.`);
+  }
+  const attachments = [...inlineAttachments(input.inline_images), ...files];
+  const { default: MailComposer } = await import("nodemailer/lib/mail-composer");
+  return new MailComposer({
+    from: account.address, ...(input.to?.length ? { to: input.to } : {}), ...(input.cc?.length ? { cc: input.cc } : {}), ...(input.bcc?.length ? { bcc: input.bcc } : {}),
+    subject: input.subject, text: input.text, html: input.html, attachments, disableFileAccess: true, disableUrlAccess: true,
+    ...(inReplyTo ? { inReplyTo } : {}),
+    ...(references || inReplyTo ? { references: references ?? inReplyTo } : {}),
+  }).compile();
+}
 
 /** Sends as the mailbox's own address and files a copy in its Sent folder when it has one. */
 export async function sendMessage(account: EmailAccount, guard: EmailGuard, input: SendInput, assertActive?: () => void): Promise<{ messageId: string; accepted: string[]; rejected: string[]; filed: boolean }> {
   assertActive?.();
-  checkSendBudget({ ...input, inReplyTo: undefined, references: undefined });
-  const attachments = inlineAttachments(input.inline_images);
+  const composed = await compose(account, input);
   const server = account.smtp;
   if (!server) throw new EmailError("refused", `No outgoing server is set for ${account.address}.`);
-  const { default: MailComposer } = await import("nodemailer/lib/mail-composer");
-  const composed = new MailComposer({
-    from: account.address, to: input.to, ...(input.cc?.length ? { cc: input.cc } : {}), ...(input.bcc?.length ? { bcc: input.bcc } : {}),
-    subject: input.subject, text: input.text, html: input.html, attachments, disableFileAccess: true, disableUrlAccess: true,
-    ...(input.inReplyTo ? { inReplyTo: input.inReplyTo } : {}),
-    ...(input.references || input.inReplyTo ? { references: input.references ?? input.inReplyTo } : {}),
-  }).compile();
   const envelope = composed.getEnvelope();
   const raw = await composed.build();
   let sent: { accepted?: unknown[]; rejected?: unknown[]; messageId?: string };
@@ -449,6 +462,41 @@ export async function sendMessage(account: EmailAccount, guard: EmailGuard, inpu
     });
   } catch {}
   return { messageId: composed.messageId(), accepted: text(sent.accepted), rejected: text(sent.rejected), filed };
+}
+
+export interface DraftInput extends Omit<SendInput, "to"> { to?: string[]; mailbox?: string; replaceUid?: number }
+
+/** The folder drafts go in: the one named, else the one the server marks as Drafts, else one called Drafts. */
+export function draftsFolder(boxes: ReadonlyArray<{ path: string; specialUse?: string }>, named?: string): string | undefined {
+  if (named) return named;
+  return (boxes.find((box) => box.specialUse === "\\Drafts") ?? boxes.find((box) => /^(?:INBOX[./])?Drafts$/iu.test(box.path)))?.path;
+}
+
+/** Saves a draft flagged \Draft in the Drafts folder and sends nothing. `replaceUid`: the draft it updates, removed only
+ * after the new one is saved, and only when it is a draft. */
+export async function saveDraft(account: EmailAccount, guard: EmailGuard, input: DraftInput): Promise<{ mailbox: string; uid?: number; replaced?: number; oldDraftKept?: number }> {
+  const composed = await compose(account, input);
+  // A draft keeps its Bcc, like the Sent copy.
+  composed.keepBcc = true;
+  const raw = await composed.build();
+  return imapSession(account, guard, async (client) => {
+    const folder = draftsFolder(await client.list(), input.mailbox);
+    if (!folder) throw new EmailError("not-found", "This mailbox has no Drafts folder. Name one from EMAIL_LIST_MAILBOXES with mailbox.");
+    const lock = await client.getMailboxLock(folder);
+    try {
+      if (input.replaceUid) {
+        const old = await client.fetchOne(String(input.replaceUid), { uid: true, flags: true }, { uid: true });
+        if (!old) throw new EmailError("not-found", `No message with uid ${input.replaceUid} in ${folder}.`);
+        if (!old.flags?.has("\\Draft")) throw new EmailError("refused", `uid ${input.replaceUid} in ${folder} is not a draft, so nothing was saved and it was left as it is.`);
+      }
+      const saved = await client.append(folder, raw, ["\\Draft", "\\Seen"]);
+      const result = { mailbox: folder, ...(saved && saved.uid ? { uid: saved.uid } : {}) };
+      if (!input.replaceUid) return result;
+      // The new draft is saved by now: a failed removal is reported, not thrown, so it is not saved again.
+      const removed = await client.messageDelete(String(input.replaceUid), { uid: true }).catch(() => false);
+      return { ...result, ...(removed ? { replaced: input.replaceUid } : { oldDraftKept: input.replaceUid }) };
+    } finally { lock.release(); }
+  });
 }
 
 /** An address literal for the connection, keeping the name for the certificate. */

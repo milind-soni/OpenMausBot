@@ -2,8 +2,9 @@
 import type { IncomingMessage } from "node:http";
 import { z } from "zod";
 import type { LiveFishRelayCommand, LiveFishRelayEvent, LiveProvider, LiveSettings } from "../../shared/wire.ts";
-import { GEMINI_LIVE_VOICE_OPTIONS } from "../../shared/live-call.ts";
+import { GEMINI_LIVE_VOICE_OPTIONS, liveHistoryLimitError, parseGeminiLiveModel } from "../../shared/live-call.ts";
 import { azureLiveDeployment, azureOpenAiRoot, customLiveApiBase, customLiveModel, LiveSessionError, MAX_SDP_BYTES } from "../live-call.ts";
+import { LIVE_STANDBY_IDLE_SECONDS_MAX, LIVE_STANDBY_IDLE_SECONDS_MIN } from "../live-config.ts";
 import { LiveCallBusyError, type LiveCallController } from "../live-call-controller.ts";
 import { LIVE_CODEX_REFUSAL } from "../live-access.ts";
 import { RELAY_POLL_MS } from "../live-fish.ts";
@@ -15,7 +16,7 @@ export interface LiveRouteDeps {
   deviceRevoked?: (device: string) => void;
   resolveTarget(botId: string, threadId: string | undefined): { botId: string; botName: string; threadId: string } | null;
   settings(): LiveSettings;
-  saveSettings(patch: { provider?: LiveProvider; azureEndpoint?: string; azureDeployment?: string; customEndpoint?: string; customModel?: string; voice?: string; geminiVoice?: string; readTypedReplies?: boolean; idleMinutes?: number }): Promise<LiveSettings>;
+  saveSettings(patch: { provider?: LiveProvider; azureEndpoint?: string; azureDeployment?: string; customEndpoint?: string; customModel?: string; voice?: string; geminiVoice?: string; geminiModel?: string; readTypedReplies?: boolean; idleMinutes?: number; standby?: boolean; standbyIdleSeconds?: number; historyMessages?: number; historyMessageChars?: number; historyTotalChars?: number }): Promise<LiveSettings>;
   /** A running relayed (Fish Audio, Gemini or ElevenLabs) call's relay, only for the token its start answered with. */
   fishRelay(sessionId: string, token: string): { receive(events: LiveFishRelayEvent[], from?: number): void; poll(waitMs: number): Promise<{ commands: LiveFishRelayCommand[]; closed: boolean }> } | null;
 }
@@ -59,8 +60,15 @@ const settingsBody = z.object({
   voice: z.string().trim().max(40).regex(/^[a-z]*$/).optional(),
   // "" goes back to the default voice.
   geminiVoice: z.string().trim().refine((name) => name === "" || GEMINI_LIVE_VOICE_OPTIONS.some((option) => option.id === name)).optional(),
+  // "" goes back to the default model.
+  geminiModel: z.string().trim().max(80).transform((name) => name.replace(/^models\//, "")).refine((name) => name === "" || parseGeminiLiveModel(name) !== undefined).optional(),
   readTypedReplies: z.boolean().optional(),
   idleMinutes: z.number().int().min(1).max(60).optional(),
+  standby: z.boolean().optional(),
+  standbyIdleSeconds: z.number().int().min(LIVE_STANDBY_IDLE_SECONDS_MIN).max(LIVE_STANDBY_IDLE_SECONDS_MAX).optional(),
+  historyMessages: z.number().int().min(0).max(200).optional(),
+  historyMessageChars: z.number().int().min(100).max(12_000).optional(),
+  historyTotalChars: z.number().int().min(500).max(60_000).optional(),
 }).strict();
 
 const DEVICE_ID = /^[\w-]{1,128}$/;
@@ -144,6 +152,8 @@ export function createLiveRoutes(deps: LiveRouteDeps): RouteHandler {
         if (refusal) return json(res, 403, { error: refusal });
       }
       if (!Object.keys(parsed.data).length) return json(res, 400, { error: "nothing to save" });
+      const historyError = liveHistoryLimitError(parsed.data, parsed.data.provider ?? deps.settings().provider);
+      if (historyError) return json(res, 400, { error: historyError });
       return json(res, 200, { live: await deps.saveSettings(parsed.data) });
     }
 

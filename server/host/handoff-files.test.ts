@@ -622,6 +622,29 @@ describe("one coordinate_bots call", () => {
     expect(files.reserveDay("ana", HANDOFF_FILES_PER_DAY, 0)).toBeNull();
   });
 
+  it("says the record of the files could not be saved, so nobody is promised a notice that will not come", async () => {
+    const files = setup();
+    write("report.pdf");
+    // A full disk, a quota, a read-only data dir: the ledger cannot be replaced. A folder in its place refuses the rename
+    // on every platform without needing to take permissions away from the test's own user.
+    const ledger = join(DATA, "handoff-files.json");
+    rmSync(ledger, { recursive: true, force: true });
+    mkdirSync(ledger, { recursive: true });
+    try {
+      const result = await files.coordinate({
+        paths: ["report.pdf"], senderId: "ana", recipients: 1, saveOne: saver(),
+        send: async (passed) => {
+          files.sent("a1", ANA, passed!);
+          return { status: 200, body: { receipts: [{ botId: "ben", botName: "Ben", outcome: "queued", requestId: "a1" }] } };
+        },
+      });
+      expect(result.body.files).toContain("Passed report.pdf to @Ben");
+      expect(result.body.files).toContain("could not be saved");
+    } finally {
+      rmSync(ledger, { recursive: true, force: true });
+    }
+  });
+
   it("stores nothing for a call that is refused or reaches nobody", async () => {
     const files = setup();
     write("report.pdf", `unique ${serial}`);

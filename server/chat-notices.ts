@@ -151,6 +151,7 @@ export const CHAT_NOTICE = {
   "chat.notice.waitDone.processGone": "{label}: done. {process} stopped.",
   "chat.notice.waitDone.botIdle": "{label}: done. {botName} finished.",
   "chat.notice.waitBotGone": "Stopped waiting for {label}: {botName} no longer exists.",
+  "chat.notice.waitFollowUpLost": "{label}: its follow-up could not be started, so the work did not run.",
   "chat.notice.waitExpiredOne": "Stopped waiting for {label} after {hours} hour.",
   "chat.notice.waitExpiredMany": "Stopped waiting for {label} after {hours} hours.",
   "chat.notice.computerDesktopOnly": "Only the OpenMausBot app on this computer can let a bot use it. Open the app here, or let the bot work in its own browser or on a cloud desktop instead.",
