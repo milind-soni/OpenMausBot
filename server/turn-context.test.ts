@@ -34,6 +34,26 @@ describe("buildTurnContext", () => {
     expect(out.turnText.endsWith("hi")).toBe(true);
   });
 
+  it("tells the same engine that a folded conversation was compacted, not handed over, on a user's next message", () => {
+    const out = buildTurnContext({
+      text: "and her name?", transcript,
+      rewound: false, fresh: true, externallyUpdated: false, replaysNatively: false, folded: true,
+    });
+    expect(out.resume).toBe(false);
+    expect(out.turnText).toContain("was compacted and is continuing in a fresh engine session");
+    expect(out.turnText).not.toContain("switched this bot over to you");
+    expect(out.turnText).toContain("Assistant: Noted — Biscuit.");
+    expect(out.turnText).toContain("[Now reply to the user's latest message:]");
+    expect(out.turnText).not.toContain("[Continue the pending work");
+    expect(out.turnText.endsWith("and her name?")).toBe(true);
+  });
+
+  it("keeps the rewind and outside-update notices ahead of a fold", () => {
+    const base = { text: "hi", transcript, fresh: true, replaysNatively: false, folded: true };
+    expect(buildTurnContext({ ...base, rewound: true, externallyUpdated: false }).turnText).toContain("rewound this conversation");
+    expect(buildTurnContext({ ...base, rewound: false, externallyUpdated: true }).turnText).toContain("received an update outside");
+  });
+
   it.each([false, true])("instructs an automated post-fold turn to continue (native replay: %s)", (replaysNatively) => {
     const out = buildTurnContext({
       text: "Teammate result: the checks passed.", transcript,
