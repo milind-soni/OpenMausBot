@@ -180,7 +180,8 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
       return call(prompt, {
         ...options,
         ...generation,
-        ...(job === "thread-title" ? { finalTextOnly: true } : {}),
+        // The thread a title is for also fills a server's {threadId} request header.
+        ...(job === "thread-title" ? { finalTextOnly: true, threadId: bot.threadId } : {}),
         ...(checkModel ? { checkModel: (model: string) => {
           checkModel(model);
           deps.assertWithinBudget(budgetBot);
