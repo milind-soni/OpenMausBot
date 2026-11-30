@@ -26,6 +26,7 @@ export const EVALS_LANE = {
     "pnpm exec tsc -p evals/tsconfig.json",
     "pnpm exec vitest run --config evals/vitest.config.ts --reporter=default --reporter=github-actions",
     "pnpm eval",
+    "pnpm eval:skill-bench",
     "pnpm eval --golden",
     `output="$(pnpm eval --live 2>&1)"
 printf '%s\\n' "$output"
