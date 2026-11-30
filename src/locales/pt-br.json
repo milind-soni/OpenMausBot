@@ -10581,6 +10581,7 @@
   "chat.notice.waitDone.processGone": "Espera concluída: {label}. {process} parou.",
   "chat.notice.waitDone.botIdle": "Espera concluída: {label}. {botName} terminou.",
   "chat.notice.waitBotGone": "A espera por {label} foi encerrada: {botName} não existe mais.",
+  "chat.notice.waitFollowUpLost": "{label}: não foi possível iniciar a continuação, então o trabalho não foi feito.",
   "chat.notice.waitExpiredOne": "A espera por {label} foi encerrada após {hours} h.",
   "chat.notice.waitExpiredMany": "A espera por {label} foi encerrada após {hours} h.",
   "mcp.personal.oneHeader": "Conexões MCP pessoais aceitam um cabeçalho. Remova os cabeçalhos extras antes de salvar.",

@@ -10663,6 +10663,7 @@
   "chat.notice.waitDone.processGone": "{label}: done. {process} stopped.",
   "chat.notice.waitDone.botIdle": "{label}: done. {botName} finished.",
   "chat.notice.waitBotGone": "Stopped waiting for {label}: {botName} no longer exists.",
+  "chat.notice.waitFollowUpLost": "{label}: its follow-up could not be started, so the work did not run.",
   "chat.notice.waitExpiredOne": "Stopped waiting for {label} after {hours} hour.",
   "chat.notice.waitExpiredMany": "Stopped waiting for {label} after {hours} hours.",
   "mcp.personal.oneHeader": "Personal MCP connections support one header. Remove the extra headers before saving.",
