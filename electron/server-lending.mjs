@@ -26,13 +26,15 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
   /** A server of the person's own: one lent to before as theirs, else asked of the server, at most every 30 s. */
   const own = async env => {
     if (!candidate(env)) return false;
-    const kept = sharing().state(env.id);
-    if (kept.own === true && kept.enabled === true && (kept.connected === true || !savedHome(env))) return true;
+    const chosen = savedHome(env), kept = sharing().state(env.id);
+    if (!chosen && kept.own === true && kept.enabled === true) return true;
     const hit = checked.get(env.id);
     if (hit && hit.origin === env.origin && now() - hit.at < OWN_CHECK_MS && !["not-sole-owner", "not-own", "machine-changed"].includes(kept.problem)) return hit.own;
-    const answer = Boolean(await sharing().ownServer(env));
-    checked.set(env.id, { at: now(), origin: env.origin, own: answer });
-    return answer;
+    const answer = await sharing().ownServer(env);
+    // Security: a different environment answering at the saved home's address is not that home, however it describes itself.
+    const sure = Boolean(answer) && (!chosen || answer.environmentId === chosen.environmentId);
+    checked.set(env.id, { at: now(), origin: env.origin, own: sure });
+    return sure;
   };
   const requireOwnOrFlag = async env => {
     if (await own(env)) return true;

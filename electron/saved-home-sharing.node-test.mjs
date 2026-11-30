@@ -263,7 +263,7 @@ function lendingChannel({ response = 0, flag = true, identityEnvironment, chosen
     candidate: env => !env.home, flag: async () => flag, environments: () => [garage], active: () => garage, openSettings: () => {},
     home: () => ({ id: garage.id, origin: GARAGE, name: garage.name, environmentId: chosenEnvironment }), now: () => 1_000,
   });
-  return { handlers, calls, info };
+  return { handlers, calls, info, controller };
 }
 
 test("Settings saves fresh consent for the same verified saved home only, after its own native question", async () => {
@@ -301,4 +301,14 @@ test("Settings saves fresh consent for the same verified saved home only, after 
 
   await matching.handlers.get("sharing:revoke")({}, garage.id);
   assert.deepEqual(matching.calls.revoked, [garage.id], "Stop works without asking the server");
+});
+
+test("a different server at the saved address never receives an own grant, even when it calls itself sole-owned", async () => {
+  const chosenEnvironment = randomUUID();
+  const channel = lendingChannel({ identityEnvironment: randomUUID(), chosenEnvironment });
+  channel.controller.ownServer = async () => ({ sessionId: randomUUID(), environmentId: channel.info.environmentId });
+  await assert.rejects(channel.handlers.get("sharing:allow")({}, garage.id), /Only your own server/u);
+  await assert.rejects(channel.handlers.get("sharing:save")({}, garage.id, { folders: [], terminal: false, computer: true }), /different server answers at this address/u);
+  assert.deepEqual(channel.calls.saved, []);
+  assert.equal(channel.calls.confirm.length, 0, "no question names the saved home for another machine");
 });

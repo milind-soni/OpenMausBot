@@ -446,7 +446,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
   /** This desktop's sign-in on a server of the person's own, checked now (ownServerSession). */
   const ownIdentity = async env => {
     const described = await describe(env, false);
-    const problem = ownServerProblem(described.auth); if (problem !== null) throw Object.assign(new Error(problem === NOT_SOLE_OWNER ? t("native.lend.notSoleOwner") : t("native.lend.notOwnServer")), { problem, why: ownServerRefusal(described.auth) ?? "not-owner" });
+    const problem = ownServerProblem(described.auth); if (problem !== null) throw Object.assign(new Error(problem === NOT_SOLE_OWNER ? t("native.lend.notSoleOwner") : t("native.lend.notOwnServer")), { problem, why: ownServerRefusal(described.auth) ?? "not-owner", environmentId: described.info.environmentId });
     if (!described.supported) throw Object.assign(new Error(UPDATE_SERVER), { why: "old" });
     takes(env, { ...described, link: false, chrome: false });
     return described.info;
@@ -513,8 +513,8 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
               if (records[env.id]?.id === grant.id) store({ ...records, [env.id]: grant });
             }
           } else if (grant.own) {
-            // Pairing this desktop again keeps lending, as an admin of that same server only; any other answer ends it.
-            const info = await ownIdentity(env);
+            // Pairing this desktop again keeps lending, as an admin of that same server only; any other answer, or a different server behind the address, ends it.
+            const info = await ownIdentity(env).catch((error) => { if (error?.problem === NOT_SOLE_OWNER && error.environmentId && grant.environmentId && error.environmentId !== grant.environmentId) throw Object.assign(new Error(t("native.lend.homeChanged")), { problem: "machine-changed" }); throw error; });
             if (signal.aborted || running.get(env.id) !== live) break;
             if (info.environmentId !== grant.environmentId) { endCloud(env, "machine-changed"); break; }
             if (info.sessionId !== grant.sessionId) {
@@ -616,7 +616,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
             await call("result", { jobId: job.id, result });
           }
         } catch (error) {
-          if (error?.problem && (grant.own || (grant.cloud && ownHomeId(env) !== null)) && ["not-own", NOT_SOLE_OWNER, "machine-changed"].includes(error.problem)) { endCloud(env, error.problem, error.message); break; }
+          if (error?.problem && (grant.own || (grant.cloud && ownHomeId(env) !== null)) && ["not-own", NOT_SOLE_OWNER, "machine-changed"].includes(error.problem)) { if (signal.aborted || running.get(env.id) !== live || records[env.id]?.id !== grant.id) break; endCloud(env, error.problem, error.message); break; }
           if (error instanceof Paused) {
             if (running.get(env.id) === live) disconnect(env, grant, true);
             status.set(env.id, { connected: false, problem: "paused" });
