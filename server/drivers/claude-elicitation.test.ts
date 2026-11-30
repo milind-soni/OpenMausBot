@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatQuestionAnswers } from "../../shared/ask-question.ts";
+import { formatQuestionAnswers, QUESTION_DISMISS_MESSAGE } from "../../shared/ask-question.ts";
 import { claudeElicitations } from "./claude-elicitation.ts";
 
 function harness(delivered = true) {
@@ -153,6 +153,13 @@ describe("claudeElicitations", () => {
     expect(events.at(-1)).toEqual(done("f3", "deny", "user"));
   });
 
+  it("treats closing the card as a refusal", async () => {
+    const { elicit, written } = harness();
+    elicit.frame(ask("f3b", { requested_schema: { properties: { note: { type: "string" } }, required: ["note"] } }));
+    await expect(elicit.answer("elicitation:f3b", "answer", QUESTION_DISMISS_MESSAGE)).resolves.toBe("declined");
+    expect(written).toEqual([sent("f3b", { action: "decline" })]);
+  });
+
   it("keeps declining nested schemas and credential-looking fields", async () => {
     const nested = harness();
     nested.elicit.frame(ask("f4", { requested_schema: { properties: { repo: { type: "object", properties: { name: { type: "string" } } } }, required: ["repo"] } }));
@@ -160,6 +167,9 @@ describe("claudeElicitations", () => {
     const secret = harness();
     secret.elicit.frame(ask("f5", { requested_schema: { properties: { access_key: { type: "string" } }, required: ["access_key"] } }));
     expect(secret.written).toEqual([sent("f5", { action: "decline" })]);
+    const writeOnly = harness();
+    writeOnly.elicit.frame(ask("f6", { requested_schema: { properties: { value: { type: "string", writeOnly: true } }, required: ["value"] } }));
+    expect(writeOnly.written).toEqual([sent("f6", { action: "decline" })]);
   });
 
   it("withdraws every open card when the session closes", async () => {

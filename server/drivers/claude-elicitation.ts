@@ -5,7 +5,7 @@
 // becomes an approval card; a flat form (string, number, integer, boolean and enum fields, as the MCP spec allows)
 // becomes a question card; a link or a schema outside that spec is declined at once with a note in the chat.
 import type { RuntimeEvent } from "../../shared/runtime-events.ts";
-import { MAX_QUESTIONS, questionAnswersByQuestion, type AskQuestion } from "../../shared/ask-question.ts";
+import { MAX_QUESTIONS, QUESTION_DISMISS_MESSAGE, questionAnswersByQuestion, type AskQuestion } from "../../shared/ask-question.ts";
 import { noticeFailure, noticeSummary } from "../chat-notices.ts";
 import type { DRIVER_NOTICE } from "./driver-notices.ts";
 
@@ -51,6 +51,8 @@ function formOf(request: any): FormField[] | null {
     const field = raw as Record<string, unknown>;
     // Nested shapes are outside the spec: keep declining them rather than guess a widget.
     if (field.oneOf || field.anyOf || field.allOf || field.$ref || field.properties || field.items) return null;
+    // JSON Schema marks secrets two ways the name alone does not always show.
+    if (field.writeOnly === true || SECRET_FIELD.test(text(field.format))) return null;
     const description = text(field.description);
     const header = text(field.title).slice(0, 120);
     const base = {
@@ -93,7 +95,7 @@ function valueOf(field: FormField, answer: string): string | number | boolean | 
 
 /** The `accept` content for a card's answer, or null when a required field is still unanswered or malformed. */
 function contentOf(fields: readonly FormField[], message: string | undefined): Record<string, unknown> | null {
-  if (!message) return null;
+  if (!message || message === QUESTION_DISMISS_MESSAGE) return null;
   const answers = questionAnswersByQuestion(message, fields.map((field) => field.ask));
   const content: Record<string, unknown> = {};
   for (const field of fields) {
