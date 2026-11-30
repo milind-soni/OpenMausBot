@@ -7,12 +7,15 @@ import { z } from "zod";
 
 import { draftFromLayers, draftWorkflow } from "../../shared/skill-burger/draft.ts";
 import { askOf, burgerLayers, burgerWorthy, type RunMessage } from "../../shared/skill-burger/layers.ts";
+import { normalizeTrace, RECORDED_MAX_EVENTS } from "../../shared/skill-burger/record.ts";
 import { cleanSummary, summaryPrompt } from "../../shared/skill-burger/summary.ts";
 import { caseName, type Workflow } from "../../shared/skill-burger/format.ts";
 import { applyDecisions, decisionsPrompt, parseDecisions, type Decisions } from "../../shared/skill-burger/decisions.ts";
 import { applyChoices, draftView } from "../../shared/skill-burger/draft-view.ts";
 import { applyEdit, editUndo, insertFix } from "./edit.ts";
 import type { RunHistory } from "./history.ts";
+import { saveRecording } from "./record.ts";
+import { defaultDataDir } from "../data-dir.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
 import { findWorkflowSkill, listWorkflowSkills, readWorkflowSkill, removeWorkflowSkill, renameWorkflowSkill, replaceWorkflowSkill, saveWorkflowSkill, saverOf } from "./store.ts";
@@ -20,6 +23,7 @@ import { findWorkflowSkill, listWorkflowSkills, readWorkflowSkill, removeWorkflo
 export const SKILL_BURGERS_PATH = "/api/skill-burgers";
 export const SKILL_BURGER_SUMMARY_PATH = "/api/skill-burger-summary";
 export const SKILL_BURGER_DRAFT_PATH = "/api/skill-burger-draft";
+export const SKILL_BURGER_RECORD_PATH = "/api/skill-burgers/record";
 
 export interface SkillBurgerRouteDeps {
   /** The conversation's messages on its active branch. */
@@ -39,6 +43,8 @@ export interface SkillBurgerRouteDeps {
   teammate?(idOrName: string): { id?: string; name: string; role?: string } | undefined;
   /** Each burger's recent runs. */
   history?: Pick<RunHistory, "list">;
+  /** Where recordings live; <dataDir>/recordings/<bot>/<id>.jsonl. */
+  dataDir?: string;
   root?: string;
 }
 
@@ -46,7 +52,17 @@ const NOT_YOURS = "Only the person who saved this Skill Burger, or an admin, can
 const CANT_ADD = "Only people who can chat with this bot can add its Skill Burgers.";
 
 const id = z.string().min(1).max(100);
+const isObject = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const summaryBody = z.object({ botId: id, threadId: z.string().min(1).max(200) }).strict();
+/** A human demonstration: a normalized-or-raw trace, or just its events. */
+const recordBody = z.object({
+  botId: id,
+  threadId: z.string().min(1).max(200).optional(),
+  id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/).optional(),
+  intent: z.string().max(4_000).optional(),
+  trace: z.unknown().optional(),
+  events: z.array(z.unknown()).max(RECORDED_MAX_EVENTS).optional(),
+}).strict();
 /** What the person changed on the card before saving: steps left out, inputs renamed or given another value. */
 const choices = {
   skip: z.array(z.string().max(48)).max(60).optional(),
@@ -164,6 +180,26 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       const decisions = parseDecisions(decided);
       if (draft && decisions) decisionsFor.remember(run, draft.workflow, decisions);
       return json(res, 200, { summary: cleanSummary(reply) });
+    }
+    if (path === SKILL_BURGER_RECORD_PATH) {
+      // A demonstration saved for the person's own bot. Recording a thread they cannot see is refused, so no recording
+      // lands beside someone else's conversation.
+      if (method !== "POST") return json(res, 405, { error: "Use POST." });
+      const body = recordBody.safeParse(await readBody(req));
+      if (!body.success) return json(res, 400, { error: "Send botId and the recorded trace or events." });
+      const { botId, threadId, id: recordingId, intent } = body.data;
+      if (threadId && (!deps.owns(botId, threadId) || !deps.sees(auth, threadId))) return json(res, 404, { error: "No such conversation." });
+      if (level(auth, botId) !== "chat" && level(auth, botId) !== "edit") return json(res, 403, { error: CANT_ADD });
+      const raw = body.data.trace ?? { events: body.data.events ?? [] };
+      const source = isObject(raw) ? raw : Array.isArray(raw) ? { events: raw } : {};
+      const trace = normalizeTrace({ ...source, ...(body.data.events ? { events: body.data.events } : {}), ...(intent ? { intent } : {}) });
+      if (!trace.events.length) return json(res, 422, { error: "The recording has no steps to keep." });
+      const saved = saveRecording({
+        dataDir: deps.dataDir ?? defaultDataDir(), botId, trace,
+        ...(threadId ? { threadId } : {}), ...(recordingId ? { id: recordingId } : {}),
+      });
+      if ("error" in saved) return json(res, 422, saved);
+      return json(res, 201, { recording: saved });
     }
     if (path !== SKILL_BURGERS_PATH && !path.startsWith(`${SKILL_BURGERS_PATH}/`)) return PASS;
     const botIds = deps.botIds();

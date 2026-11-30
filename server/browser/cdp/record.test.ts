@@ -1,0 +1,115 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { Params } from "./connection.ts";
+import { BrowserRecorder, RECORDER_BINDING, RECORDER_SCRIPT, type RecorderSession } from "./record.ts";
+
+function fakeSession() {
+  const sent: Array<{ method: string; params: Params }> = [];
+  const listeners = new Map<string, Set<(params: Params) => void>>();
+  const detachListeners = new Set<() => void>();
+  const session: RecorderSession = {
+    send: async (method, params = {}) => {
+      sent.push({ method, params });
+      return (method === "Page.addScriptToEvaluateOnNewDocument" ? { identifier: "script-1" } : {}) as never;
+    },
+    on: (method, listener) => {
+      const set = listeners.get(method) ?? new Set();
+      listeners.set(method, set);
+      set.add(listener);
+      return () => set.delete(listener);
+    },
+    onDetach: (listener) => {
+      detachListeners.add(listener);
+      return () => detachListeners.delete(listener);
+    },
+  };
+  const emit = (method: string, params: Params) => {
+    for (const listener of listeners.get(method) ?? []) listener(params);
+  };
+  const detach = () => {
+    for (const listener of detachListeners) listener();
+  };
+  return { session, sent, emit, detach };
+}
+
+const binding = (payload: unknown) => ({ name: RECORDER_BINDING, payload: JSON.stringify(payload) });
+
+afterEach(() => { vi.useRealTimers(); });
+
+describe("BrowserRecorder", () => {
+  it("injects one binding and page script, records actions and pages, and takes them away on stop", async () => {
+    const { session, sent, emit } = fakeSession();
+    const recorder = new BrowserRecorder({ session, now: () => 1_000 });
+    await recorder.start();
+    expect(sent.map((one) => one.method)).toEqual([
+      "Page.enable", "Runtime.enable", "Runtime.addBinding", "Page.addScriptToEvaluateOnNewDocument", "Runtime.evaluate",
+    ]);
+    expect(sent[2]!.params).toEqual({ name: RECORDER_BINDING });
+    expect(sent[3]!.params).toEqual({ source: RECORDER_SCRIPT });
+
+    emit("Page.frameNavigated", { frame: { id: "F1", url: "https://mail.example.com/compose" } });
+    emit("Runtime.bindingCalled", binding({ kind: "click", selector: "#new", role: "button", name: "New message", url: "https://mail.example.com/compose" }));
+    emit("Runtime.bindingCalled", binding({ kind: "fill", selector: "input[name=to]", field: "email to", value: "priya@example.com", url: "https://mail.example.com/compose" }));
+
+    const trace = await recorder.stop();
+    expect(trace.events.map((event) => event.kind)).toEqual(["navigation", "click", "fill"]);
+    expect(trace.events[0]).toMatchObject({ kind: "navigation", url: "https://mail.example.com/compose" });
+    expect(sent.map((one) => one.method)).toContain("Runtime.removeBinding");
+    expect(sent.map((one) => one.method)).toContain("Page.removeScriptToEvaluateOnNewDocument");
+    expect(sent.find((one) => one.method === "Page.removeScriptToEvaluateOnNewDocument")!.params).toEqual({ identifier: "script-1" });
+  });
+
+  it("drops an event whose selector the driver cannot read", async () => {
+    const { session, emit } = fakeSession();
+    const recorder = new BrowserRecorder({ session });
+    await recorder.start();
+    emit("Runtime.bindingCalled", binding({ kind: "click", selector: "role=[name=\"x\"]", name: "Broken" }));
+    emit("Runtime.bindingCalled", binding({ kind: "click", selector: "#save", name: "Save" }));
+    const trace = await recorder.stop();
+    expect(trace.events).toHaveLength(1);
+    expect(trace.events[0]).toMatchObject({ kind: "click", selector: "#save" });
+  });
+
+  it("masks a secret fill before it reaches the trace", async () => {
+    const { session, emit } = fakeSession();
+    const recorder = new BrowserRecorder({ session });
+    await recorder.start();
+    emit("Runtime.bindingCalled", binding({ kind: "fill", selector: "#pw", field: "password", value: "hunter2", secret: true }));
+    const trace = await recorder.stop();
+    expect(JSON.stringify(trace)).not.toContain("hunter2");
+    expect(trace.events[0]).toMatchObject({ kind: "fill", secret: true });
+  });
+
+  it("pauses on passkey and one-time-code pages until the person leaves", async () => {
+    const { session, emit } = fakeSession();
+    const recorder = new BrowserRecorder({ session });
+    await recorder.start();
+    emit("Page.frameNavigated", { frame: { id: "F1", url: "https://id.example.com/login" } });
+    emit("Runtime.bindingCalled", binding({ kind: "click", selector: "#email", name: "Email" }));
+    emit("Page.frameNavigated", { frame: { id: "F1", url: "https://id.example.com/otp" } });
+    expect(recorder.paused).toBe(true);
+    emit("Runtime.bindingCalled", binding({ kind: "fill", selector: "#code", field: "one-time code", value: "123456" }));
+    emit("Page.frameNavigated", { frame: { id: "F1", url: "https://mail.example.com/inbox" } });
+    expect(recorder.paused).toBe(false);
+    const trace = await recorder.stop();
+    expect(trace.events.map((event) => event.kind)).toEqual(["navigation", "click", "navigation"]);
+    expect(JSON.stringify(trace)).not.toContain("123456");
+  });
+
+  it("captures screencast frames and stops the stream", async () => {
+    vi.useFakeTimers();
+    const { session, sent, emit } = fakeSession();
+    const recorder = new BrowserRecorder({ session, screencast: { quality: 60, everyNthFrame: 2 } });
+    await recorder.start();
+    expect(sent.some((one) => one.method === "Page.startScreencast")).toBe(true);
+    emit("Page.screencastFrame", {
+      data: Buffer.from("frame").toString("base64"), sessionId: 7,
+      metadata: { deviceWidth: 800, deviceHeight: 600, offsetTop: 0, pageScaleFactor: 1, scrollOffsetX: 0, scrollOffsetY: 0 },
+    });
+    vi.advanceTimersByTime(200);
+    expect(sent.some((one) => one.method === "Page.screencastFrameAck")).toBe(true);
+    const trace = await recorder.stop();
+    expect(trace.events[0]).toMatchObject({ kind: "screen-frame", mediaType: "image/jpeg", width: 800, height: 600 });
+    expect(sent.some((one) => one.method === "Page.stopScreencast")).toBe(true);
+  });
+});
