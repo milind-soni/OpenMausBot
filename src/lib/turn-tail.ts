@@ -28,7 +28,7 @@ export function awaitedMemberId(
   return lastMessage.from?.botId;
 }
 
-/** The reply Regenerate sits on: this bot's last text answer. A tagged teammate's answer in the chat (#8096) is not this
+/** The reply Regenerate sits on: this bot's last text answer. A tagged teammate's answer in the chat is not this
  * bot's reply, so it is skipped, but never past the person's line it answered: that request then has no reply of its own. */
 export function regenerateTarget(messages: readonly Message[], botId: string): string | undefined {
   let skippedTeammate = false;
