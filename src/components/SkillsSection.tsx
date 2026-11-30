@@ -23,9 +23,16 @@ export function filterLibrarySkills(
   });
 }
 
+export function unassignedBots(
+  skill: SkillsLibrarySkillWire,
+  bots: readonly { id: string; name: string }[],
+): { id: string; name: string }[] {
+  return bots.filter((bot) => !skill.assignedBots.some((assigned) => assigned.id === bot.id));
+}
+
 export function LibrarySkillMeta({ skill }: { skill: SkillsLibrarySkillWire }) {
   return (
-    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ink-secondary">
+    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-secondary">
       <span className="truncate" title={skill.source}>{t("skills.source", { source: skill.source })}</span>
       <span>{skill.version ? t("skills.library.version", { version: skill.version }) : t("skills.library.noVersion")}</span>
       <span>{t("skills.library.importedAt", { date: new Date(skill.importedAt).toLocaleDateString(intlLocale()) })}</span>
@@ -48,7 +55,6 @@ export function SkillsSection() {
   const [importText, setImportText] = useState("");
   const [importing, setImporting] = useState(false);
   const [importMessage, setImportMessage] = useState("");
-  const [assignBot, setAssignBot] = useState("");
   const busy = useRef(false);
 
   const bots = state.bots.filter((bot) => !bot.hidden);
@@ -112,9 +118,8 @@ export function SkillsSection() {
     }
   };
 
-  const assign = async (skill: SkillsLibrarySkillWire) => {
-    if (!assignBot) return;
-    await putAssignments(assignBot, skill.name, false);
+  const assign = async (skill: SkillsLibrarySkillWire, botId: string) => {
+    await putAssignments(botId, skill.name, false);
   };
 
   const unassign = async (skill: SkillsLibrarySkillWire, botId: string) => {
@@ -277,7 +282,7 @@ export function SkillsSection() {
                   <div className="mt-2 flex items-center justify-between gap-3 rounded-lg bg-inset px-2.5 py-2">
                     <div>
                       <div className="text-[12px] font-medium text-ink">{t("skills.library.everyBot")}</div>
-                      <div className="text-[11px] text-ink-secondary">{t("skills.library.everyBotHint")}</div>
+                      <div className="text-[12px] text-ink-secondary">{t("skills.library.everyBotHint")}</div>
                     </div>
                     <Switch
                       checked={skill.everyBot}
@@ -287,9 +292,9 @@ export function SkillsSection() {
                     />
                   </div>
                   {skill.warnings.length > 0 && (
-                    <div className="mt-1 text-[11px] text-warning">{skill.warnings.join(" · ")}</div>
+                    <div className="mt-1 text-[12px] text-warning">{skill.warnings.join(" · ")}</div>
                   )}
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-secondary">
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px] text-ink-secondary">
                     {skill.assignedBots.length === 0 ? (
                       <span>{t("skills.library.notAssigned")}</span>
                     ) : (
@@ -302,37 +307,31 @@ export function SkillsSection() {
                             title={t("skills.library.removeAssignment", { bot: bot.name })}
                             disabled={Boolean(working || importing)}
                             onClick={() => void unassign(skill, bot.id)}
-                            className="flex size-4 items-center justify-center rounded-full text-ink-secondary hover:bg-danger/10 hover:text-danger disabled:opacity-40"
+                            className="flex size-5 items-center justify-center rounded-full text-ink-secondary hover:bg-danger/10 hover:text-danger disabled:opacity-40 touch:size-6"
                           >
-                            <X size={11} />
+                            <X size={12} />
                           </button>
                         </span>
                       ))
                     )}
                   </div>
-                  {bots.length > 0 && (
+                  {unassignedBots(skill, bots).length > 0 && (
                     <div className="mt-1.5 flex items-center gap-1.5">
                       <Select
                         size="sm"
-                        aria-label={t("skills.library.assignLabel")}
-                        value={assignBot}
+                        aria-label={`${t("skills.library.assignLabel")}: ${skill.name}`}
+                        value=""
                         disabled={Boolean(working || importing)}
-                        onChange={(e) => setAssignBot(e.target.value)}
+                        onChange={(e) => {
+                          if (e.target.value) void assign(skill, e.target.value);
+                        }}
                         className="max-w-45"
                       >
                         <option value="">{t("skills.library.assignPickBot")}</option>
-                        {bots.map((bot) => (
+                        {unassignedBots(skill, bots).map((bot) => (
                           <option key={bot.id} value={bot.id}>{bot.name}</option>
                         ))}
                       </Select>
-                      <button
-                        type="button"
-                        disabled={!assignBot || Boolean(working || importing)}
-                        onClick={() => void assign(skill)}
-                        className="rounded-lg bg-control px-2.5 py-1 text-[12px] text-ink hover:bg-raised-hover disabled:opacity-50"
-                      >
-                        {t("skills.library.assign")}
-                      </button>
                     </div>
                   )}
                 </div>
