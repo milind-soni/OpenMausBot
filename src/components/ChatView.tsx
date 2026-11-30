@@ -738,6 +738,8 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
   const phone = useMediaQuery(PHONE_LAYOUT);
   const phoneMenu = phone && !remoteClient;
   const simpleHead = !advanced && !remoteClient, headTabs = useThreadTabsShown() && !inForkPanel; useTabsFrameOnRoot(headTabs ? (simpleHead ? "simple" : "advanced") : undefined);
+  const hasHeaderActivity = advanced && !inForkPanel;
+  const desktopActivityHeader = hasHeaderActivity && !phone && !headTabs;
   const canWrite = useCanWriteIn(bot.threadId, bot.yourAccess), mayWrite = canWrite !== false;
 
   const computerStarting = computerStartLine(state.computerStart, bot.name); useScreensWhile(Boolean(computerStarting));
@@ -912,8 +914,20 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
           simpleHead ? "px-5 pt-2.5 pb-2.5 max-md:pl-14 max-md:pr-3" : "px-5 py-3 pl-11 md:pl-5 max-md:pl-14 max-md:pr-3",
         )}
       >
-        <div data-chathead-row className={cn("flex items-center justify-between", phone ? "gap-2" : "@max-[30rem]/chathead:flex-wrap @max-[30rem]/chathead:gap-y-1 @min-[30rem]/chathead:grid @min-[30rem]/chathead:grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(max-content,1fr)]")}>{advanced && !inForkPanel && <ChatActivityControls key={bot.threadId} activity={activity} botId={bot.id} style={headerNoDragStyle} />}
-        <div data-chathead-identity className={cn("flex min-w-0 items-center gap-2", phone ? "flex-1" : "@max-[30rem]/chathead:basis-full @min-[30rem]/chathead:col-start-2 @min-[30rem]/chathead:justify-self-center", simpleHead && phone && "justify-center")} style={headerNoDragStyle}>{headTabs && <HeaderThreadTabs bot={bot} />}
+        <div data-chathead-row className={cn(
+          "flex items-center justify-between",
+          phone ? "gap-2" : desktopActivityHeader
+            ? "gap-x-2 @max-[44rem]/chathead:flex-wrap @max-[44rem]/chathead:gap-y-1 @min-[44rem]/chathead:grid @min-[44rem]/chathead:grid-cols-[minmax(min-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)]"
+            : "@max-[30rem]/chathead:flex-wrap @max-[30rem]/chathead:gap-y-1 @min-[30rem]/chathead:grid @min-[30rem]/chathead:grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(max-content,1fr)]",
+        )}>
+        {hasHeaderActivity && <ChatActivityControls key={bot.threadId} activity={activity} botId={bot.id} singleLine={desktopActivityHeader} style={headerNoDragStyle} />}
+        <div data-chathead-identity className={cn(
+          "flex min-w-0 items-center gap-2",
+          phone ? "flex-1" : desktopActivityHeader
+            ? "max-w-full @max-[44rem]/chathead:basis-full @min-[44rem]/chathead:col-start-2 @min-[44rem]/chathead:justify-self-center"
+            : "@max-[30rem]/chathead:basis-full @min-[30rem]/chathead:col-start-2 @min-[30rem]/chathead:justify-self-center",
+          simpleHead && phone && "justify-center",
+        )} style={headerNoDragStyle}>{headTabs && <HeaderThreadTabs bot={bot} />}
           {simpleHead ? (
             <ChatHeadPill
               bot={bot} switcher={!inForkPanel}
@@ -989,7 +1003,12 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
         </div>
         <div
           data-chathead-controls
-          className={cn("flex shrink-0 items-center gap-2", !phone && "@max-[30rem]/chathead:ml-auto @max-[30rem]/chathead:flex-wrap @max-[30rem]/chathead:justify-end @min-[30rem]/chathead:col-start-3 @min-[30rem]/chathead:justify-self-end")}
+          className={cn(
+            "flex shrink-0 items-center gap-2",
+            !phone && (desktopActivityHeader
+              ? "max-w-full @max-[44rem]/chathead:ms-auto @max-[44rem]/chathead:flex-wrap @max-[44rem]/chathead:justify-end @min-[44rem]/chathead:col-start-3 @min-[44rem]/chathead:justify-self-end"
+              : "@max-[30rem]/chathead:ml-auto @max-[30rem]/chathead:flex-wrap @max-[30rem]/chathead:justify-end @min-[30rem]/chathead:col-start-3 @min-[30rem]/chathead:justify-self-end"),
+          )}
         >{sharedChat && <ThreadPresenceFaces threadId={bot.threadId} />}
           {!simpleHead && (bot.busy || bot.waitingForTeammates) && (
             <button

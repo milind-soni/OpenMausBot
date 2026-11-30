@@ -1,6 +1,7 @@
 import { useMemo, useState, type CSSProperties } from "react";
 import { List } from "lucide-react";
 import { Switch } from "./SettingsPrimitives";
+import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { Message } from "@/state/store";
 import { useStoreDispatch } from "@/state/store-select";
@@ -50,7 +51,7 @@ export function chatActivityMessages(messages: Message[], advanced: boolean, act
 }
 
 /** The chat header's Chat activity button and, once opened, its two switches and the way to the bot's run history. */
-export function ChatActivityControls({ activity, botId, style }: { activity: ChatActivity; botId: string; style?: CSSProperties }) {
+export function ChatActivityControls({ activity, botId, singleLine, style }: { activity: ChatActivity; botId: string; singleLine: boolean; style?: CSSProperties }) {
   const dispatch = useStoreDispatch();
   const [open, setOpen] = useState(false);
   return (
@@ -59,7 +60,7 @@ export function ChatActivityControls({ activity, botId, style }: { activity: Cha
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((was) => !was)}
-        className="ui-pill shrink-0"
+        className={cn("ui-pill shrink-0", singleLine && "whitespace-nowrap")}
       ><List size={14} aria-hidden="true" />{t("chat.automation.activity")}</button>
       {open && (
         <section className="chat-run-log-actions flex min-w-0 flex-wrap items-center gap-1.5">

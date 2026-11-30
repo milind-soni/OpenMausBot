@@ -19,7 +19,7 @@ vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return { ...original, useStore: () => ({
     state: { ...original.initialState, config: fixture.showToolCalls ? { features: { showToolCalls: true } } : null,
-      instances: [{ instanceId: "test", driverKind: "codex", displayName: "Test" } as InstanceInfo] },
+      instances: [{ instanceId: "test", driverKind: "codex", displayName: "Test", snapshot: { state: "available" } } as InstanceInfo] },
     dispatch: fixture.dispatch,
   }) };
 });
@@ -291,12 +291,31 @@ describe("header name", () => {
     expect(watch(working("mcp__browser__browser_snapshot", true, "cloud", true))).toBe("");
   });
 
-  it("centres the bot in the header's middle column, with the controls in the last", () => {
-    const markup = renderToStaticMarkup(createElement(ChatView, { bot }));
+  it("gives chat activity and context controls room around the centred bot identity", () => {
+    const title = "A long role describing the work this bot does across team conversations";
+    const tasks = bot.tasks!.map((task) => ({ ...task, usage: {
+      input: 165_000, output: 5, costUsd: null, turns: 1, context: { tokens: 165_000, window: 200_000 },
+    } }));
+    const markup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, title, tasks, busy: false } }));
+    const controls = markup.slice(markup.indexOf("data-chathead-controls"), markup.indexOf('role="log"'));
+    expect(markup).not.toContain("data-chathead-tabs");
+    expect(markup).toMatch(new RegExp(`<span title="${title}" class="[^"]*truncate`));
+    expect(controls).toContain('data-testid="context-warning"');
+    expect(controls).toContain(">Compact now</button>");
+    const activity = markup.match(/<section aria-label="Chat activity"[^>]*><button[^>]*class="([^"]*)"/)?.[1] ?? "";
+    expect(activity).not.toBe("");
+    expect.soft(activity.split(" ")).toContain("whitespace-nowrap");
     const row = markup.match(/data-chathead-row="true" class="([^"]*)"/)?.[1] ?? "";
-    expect(row).toContain("@min-[30rem]/chathead:grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(max-content,1fr)]");
-    expect(markup).toMatch(/data-chathead-identity="true" class="[^"]*@min-\[30rem\]\/chathead:col-start-2[^"]*justify-self-center/);
-    expect(markup).toMatch(/data-chathead-controls="true" class="[^"]*@min-\[30rem\]\/chathead:col-start-3/);
+    expect.soft(row.split(" ")).toEqual(expect.arrayContaining([
+      "@max-[44rem]/chathead:flex-wrap", "@min-[44rem]/chathead:grid-cols-[minmax(min-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)]",
+    ]));
+    const identity = markup.match(/data-chathead-identity="true" class="([^"]*)"/)?.[1] ?? "";
+    expect.soft(identity.split(" ")).toEqual(expect.arrayContaining([
+      "min-w-0", "max-w-full", "@max-[44rem]/chathead:basis-full", "@min-[44rem]/chathead:col-start-2", "@min-[44rem]/chathead:justify-self-center",
+    ]));
+    expect.soft(controls.match(/class="([^"]*)"/)?.[1].split(" ")).toEqual(expect.arrayContaining([
+      "max-w-full", "@max-[44rem]/chathead:flex-wrap", "@min-[44rem]/chathead:col-start-3",
+    ]));
   });
 });
 
@@ -637,8 +656,8 @@ describe("thread control placement", () => {
     expect(markup).not.toMatch(/class="[^"]*chat-text[^"\n]*bg-bubble-user/);
   });
 
-  it("wraps the header into a name line and a chip line when the column is narrow", () => {
-    const markup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, busy: false } }));
+  it("wraps the fork header into a name line and a chip line when the column is narrow", () => {
+    const markup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, busy: false }, inForkPanel: true }));
     expect(markup).toContain("@container/chathead");
     const row = /data-chathead-row="[^"]*" class="([^"]*)"/.exec(markup)!;
     expect(row[1].split(" ")).toContain("@max-[30rem]/chathead:flex-wrap");
