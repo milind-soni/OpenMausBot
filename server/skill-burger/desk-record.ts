@@ -9,6 +9,7 @@ import type { ComputerPlace } from "../../shared/skill-burger/format.ts";
 import { askIdOf, computerRows, type ComputerRow, type RunMessage } from "../../shared/skill-burger/layers.ts";
 import { elementPath, type SlimStructured, type WireElement } from "../saved-steps/driver-wire.ts";
 import { matchElement } from "../saved-steps/resolve.ts";
+import { previewIsPartial } from "../tool-summary.ts";
 import { flipsToggle, OBSERVATION_TOOLS, unsafeStep, type ActionTool } from "../saved-steps/rules.ts";
 import type { DeskSnapshot } from "./desk.ts";
 
@@ -16,7 +17,6 @@ type Call = DeskSnapshot["calls"][number];
 interface Snapshot { pid?: number; windowId?: number; appName?: string; windowTitle?: string; elements: WireElement[]; complete: boolean }
 interface KnownWindow { title: string; pid?: number; width?: number; height?: number }
 
-const REDACTED = "[redacted]";
 /** Arguments that address a target in one run only; the action finds its target again instead. */
 const ADDRESSING = new Set(["element_token", "pid", "window_id", "session", "delivery_mode", "post_action_wait", "delay_ms"]);
 const KEPT: Record<string, readonly string[]> = {
@@ -43,23 +43,29 @@ const num = (value: unknown): number | undefined => (typeof value === "number" &
 const strings = (value: unknown): string[] | undefined => (Array.isArray(value) && value.length && value.every((item) => typeof item === "string" && item) ? value as string[] : undefined);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** Every argument the stored row still shows (not redacted, not clipped) agrees with what the computer was sent. */
+/** Every argument the stored row still shows (not masked, left out or cut) agrees with what the computer was sent. */
 export function rowAgrees(row: ComputerRow, call: Pick<Call, "tool" | "arguments" | "result">): boolean {
   if (row.tool !== call.tool || row.ok === call.result.isError) return false;
   const input = row.input ?? {};
   for (const key of new Set([...Object.keys(input), ...Object.keys(call.arguments)])) {
-    if (input[key] === REDACTED) continue;
+    const shown = input[key];
+    if (typeof shown === "string" && previewIsPartial(shown)) continue;
     if (!same(input[key], call.arguments[key])) return false;
   }
   return true;
 }
 
-/** The text an action types, or null when the secret scrub would change it. */
-function cleanText(value: unknown): string | null {
-  return typeof value === "string" && value.length <= 4_000 && redactSecretsInText(value) === value ? value : null;
+/** A row that touched a secret: its step is saved without any of its calls. */
+const SECRET = Symbol("secret");
+type Read = RecordedAction | null | typeof SECRET;
+
+/** The text an action types, null when it can't be kept, or SECRET when the secret scrub would change it. */
+function cleanText(value: unknown): string | null | typeof SECRET {
+  if (typeof value !== "string" || value.length > 4_000) return null;
+  return redactSecretsInText(value) === value ? value : SECRET;
 }
 
-function cloudAction(call: Call): RecordedAction | null {
+function cloudAction(call: Call): Read {
   const args = call.arguments;
   const kept = CLOUD_KEPT[call.tool];
   if (!kept || Object.keys(args).some((key) => !kept.includes(key))) return null;
@@ -77,10 +83,10 @@ function cloudAction(call: Call): RecordedAction | null {
       return at.point && call.screen && typeof args.direction === "string" ? { tool: "scroll", ...at, ...screen, direction: args.direction as "up", ...(num(args.amount) ? { amount: num(args.amount)! } : {}) } : null;
     case "type_text": {
       const text = cleanText(args.text);
-      return text === null ? null : { tool: "type_text", text };
+      return typeof text === "string" ? { tool: "type_text", text } : text;
     }
     case "key_press":
-      return typeof args.key === "string" && args.key && args.key !== REDACTED ? { tool: "press_key", key: args.key } : null;
+      return typeof args.key === "string" && args.key ? { tool: "press_key", key: args.key } : null;
     default:
       return null;
   }
@@ -138,7 +144,7 @@ class DriverReader {
     return null;
   }
 
-  action(call: Call): RecordedAction | null {
+  action(call: Call): Read {
     const { tool, arguments: args } = call;
     const kept = KEPT[tool];
     if (!kept) return null;
@@ -173,9 +179,10 @@ class DriverReader {
       const secret = unsafeStep({ tool: tool as ActionTool, args, window: recordedWindow, element }) === "secret-field";
       if (secret) {
         if (windowId !== undefined) this.secretWindows.add(windowId);
-        return null;
+        return SECRET;
       }
-    } else if (KEYBOARD.has(tool) && (windowId === undefined || this.secretWindows.has(windowId))) return null;
+    } else if (KEYBOARD.has(tool) && windowId !== undefined && this.secretWindows.has(windowId)) return SECRET;
+    else if (KEYBOARD.has(tool) && windowId === undefined) return null;
     const base = { app, ...(recordedWindow ? { window: recordedWindow } : {}), ...(element ? { element } : {}), ...(point ? { point } : {}), ...foreground };
     switch (tool) {
       case "click": case "double_click": case "right_click": {
@@ -188,7 +195,7 @@ class DriverReader {
       }
       case "type_text": case "set_value": {
         const text = cleanText(tool === "set_value" ? args.value : args.text);
-        if (text === null || (tool === "set_value" && !element)) return null;
+        if (typeof text !== "string" || (tool === "set_value" && !element)) return text === SECRET ? SECRET : null;
         return { tool, ...base, text };
       }
       case "press_key": {
@@ -233,6 +240,7 @@ export function deskRecording(messages: readonly RunMessage[], snapshot: DeskSna
   const rows = computerRows(messages);
   if (rows.length !== snapshot.calls.length || rows.some((row, index) => !rowAgrees(row, snapshot.calls[index]!))) return null;
   const actions = new Map<string, RecordedAction | null>();
+  const secret = new Set<string>();
   const reader = new DriverReader();
   snapshot.calls.forEach((call, index) => {
     if (LOOKS.has(call.tool) || call.tool.startsWith("list_") || call.tool.startsWith("get_")) {
@@ -240,8 +248,10 @@ export function deskRecording(messages: readonly RunMessage[], snapshot: DeskSna
       return;
     }
     if (on !== "cloud" && call.tool === "launch_app" && !call.result.isError) reader.look(call);
-    const action = call.result.isError ? null : on === "cloud" ? cloudAction(call) : reader.action(call);
-    actions.set(rows[index]!.id, action);
+    const refused = call.result.isError || call.result.rpcError || call.result.structured?.refusal;
+    const action = refused ? null : on === "cloud" ? cloudAction(call) : reader.action(call);
+    if (action === SECRET) secret.add(rows[index]!.id);
+    actions.set(rows[index]!.id, action === SECRET ? null : action);
   });
-  return { on, actions };
+  return { on, actions, ...(secret.size ? { secret } : {}) };
 }

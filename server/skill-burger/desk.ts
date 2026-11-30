@@ -15,7 +15,7 @@ export interface DeskSnapshot { requestId: string; calls: RecordedCall<DeskCall>
 /** The capability a computer call comes with, as far as the desk reads it. */
 export interface DeskCapability { kind: string; botId: string; threadId: string; generation: string; localVmTarget?: unknown; boxId?: string | null; teamComputerId?: string }
 
-/** The computer a turn mounted and what the turn allows on it. */
+/** The computer a turn mounted (none for a VPS desktop, which no saved step drives) and what the turn allows on it. */
 export interface TurnDesk {
   generation: string;
   computer?: { command: string; args: string[]; env: Record<string, string>; scope?: string; platform?: string };

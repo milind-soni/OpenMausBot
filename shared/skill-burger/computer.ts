@@ -82,7 +82,12 @@ export type RecordedAction = Omit<ComputerAction, "text"> & { text?: string };
 
 /** A run's desktop actions as the server recorded them: each desktop tool row's action, or null where that row can't be
  * repeated as recorded (a look at the screen has no action and isn't listed). */
-export interface DeskRecording { on: ComputerPlace; actions: ReadonlyMap<string, RecordedAction | null> }
+export interface DeskRecording {
+  on: ComputerPlace;
+  actions: ReadonlyMap<string, RecordedAction | null>;
+  /** Rows that touched a field holding a secret, typed into one, or typed a secret: their step keeps none of its calls. */
+  secret?: ReadonlySet<string>;
+}
 
 /** The `where` a step on `on` keeps: the person's own computer, or a computer the bot drives. */
 export const placeWhere = (on: ComputerPlace): "yourComputer" | "vm" => (on === "yourComputer" ? "yourComputer" : "vm");

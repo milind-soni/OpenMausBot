@@ -4,6 +4,7 @@ import { draftWorkflow } from "../../shared/skill-burger/draft.ts";
 import { renderWorkflowSkillMd, workflowSchema, type WorkflowStep } from "../../shared/skill-burger/format.ts";
 import type { RunMessage } from "../../shared/skill-burger/layers.ts";
 import type { SlimStructured } from "../saved-steps/driver-wire.ts";
+import { toolDetailPreview } from "../tool-summary.ts";
 import { deskRecording } from "./desk-record.ts";
 import type { DeskCall, DeskSnapshot } from "./desk.ts";
 
@@ -25,14 +26,12 @@ const LOOKS: Array<[string, Record<string, unknown>, SlimStructured]> = [
 ];
 const WIN = { pid: 42, window_id: 7 };
 
-/** What the chat stores: the same call with key, keys and element_token redacted. */
-const redacted = (args: Record<string, unknown>) => Object.fromEntries(Object.entries(args).map(([key, value]) => [key, /token|(^|[_.-])keys?$/i.test(key) ? "[redacted]" : value]));
 
 function run(actions: Array<[string, Record<string, unknown>]>, options: { place?: DeskCall["place"]; looks?: typeof LOOKS; server?: string } = {}) {
   let n = 0;
   const ask: RunMessage = { id: "ask", role: "user", kind: "text", text: ASK };
   const calls: Array<[string, Record<string, unknown>, SlimStructured]> = [...(options.looks ?? LOOKS), ...actions.map(([tool, args]): [string, Record<string, unknown>, SlimStructured] => [tool, args, {}])];
-  const rows: RunMessage[] = calls.map(([tool, args]) => ({ id: `r${++n}`, role: "bot", kind: "activity", tool: { name: `mcp__${options.server ?? "computer"}__${tool}`, ok: true, itemId: `i${n}`, input: JSON.stringify(redacted(args)) } }));
+  const rows: RunMessage[] = calls.map(([tool, args]) => ({ id: `r${++n}`, role: "bot", kind: "activity", tool: { name: `mcp__${options.server ?? "computer"}__${tool}`, ok: true, itemId: `i${n}`, input: toolDetailPreview(args) } }));
   const shell: RunMessage = { id: "sh", role: "bot", kind: "activity", tool: { name: "Bash", ok: true, itemId: "ish", input: JSON.stringify({ command: "cp notes.txt backup.txt" }), summary: "cp notes.txt backup.txt" } };
   const snapshot: DeskSnapshot = {
     requestId: "ask", complete: true, tainted: false,
@@ -98,14 +97,21 @@ describe("desktop actions recorded from what the computer saw", () => {
   });
 
   it("never keeps a step that touched a secret field, typed into one, or typed a secret", () => {
-    const secret = run([["click", { ...WIN, element_token: "s1:4" }], ["type_text", { ...WIN, text: "hunter2" }]]);
-    expect(computerStep(secret.messages, secret.snapshot).kind).toBe("ai");
+    const secret = run([["click", { ...WIN, element_token: "s1:2" }], ["click", { ...WIN, element_token: "s1:4" }], ["type_text", { ...WIN, text: "hunter2" }]]);
+    const typed = computerStep(secret.messages, secret.snapshot);
+    expect(typed).toMatchObject({ kind: "ai", prompt: expect.stringContaining("It used a secret, so it isn't saved here.") });
+    expect(JSON.stringify(typed)).not.toContain("hunter2");
     const set = run([["set_value", { element_token: "s1:4", value: "hunter2" }]]);
-    expect(computerStep(set.messages, set.snapshot).kind).toBe("ai");
+    const filled = computerStep(set.messages, set.snapshot);
+    expect(filled.kind).toBe("ai");
+    expect(JSON.stringify(filled)).not.toContain("hunter2");
     const key = run([["type_text", { element_token: "s1:1", text: "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ" }]]);
     const step = computerStep(key.messages, key.snapshot);
     expect(step.kind).toBe("ai");
     expect(JSON.stringify(step)).not.toContain("abcdefghijklmnop");
+    const refused = run([["click", { ...WIN, element_token: "s1:2" }]]);
+    refused.snapshot.calls = refused.snapshot.calls.map((call) => (call.tool === "click" ? { ...call, result: { isError: false, structured: { refusal: { code: "background_unavailable" } } } } : call));
+    expect(computerStep(refused.messages, refused.snapshot).kind).toBe("ai");
   });
 
   it("names the place from the computer, not the tool's server: own computer, Local VM, cloud", () => {

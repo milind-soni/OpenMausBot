@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { workflowSchema, type ComputerAction, type Workflow } from "../../shared/skill-burger/format.ts";
@@ -75,6 +76,21 @@ describe("a computer step replayed on the live screen", () => {
     ]);
     expect(JSON.stringify(driver.calls)).not.toMatch(/"pid":42|"window_id":7\b|s1:/);
     expect(rows).toEqual([[0, "started", "Type {text} in “Body”"], [0, "done", "done"], [1, "started", "Click “Save” in TextEdit"], [1, "done", "done"], [2, "started", "Press ⌘S"], [2, "done", "done"]]);
+  });
+
+  it("sends each driver tool only arguments its 0.41.3 schema takes, with the ones it requires", async () => {
+    const schemas = (JSON.parse(readFileSync(new URL("../../electron/fixtures/cua-driver-lent-tool-schemas.json", import.meta.url), "utf8")) as { tools: Record<string, { properties: Record<string, unknown>; required?: string[] }> }).tools;
+    const driver = fakeDriver();
+    const scroll: ComputerAction = { tool: "scroll", app: APP, window: WINDOW, element: { role: "AXTextArea", label: "Body", path: [] }, direction: "down", amount: 3 };
+    const drag: ComputerAction = { tool: "drag", app: APP, window: WINDOW, point: { x: 1, y: 2 }, to: { x: 3, y: 4 } };
+    const set: ComputerAction = { tool: "set_value", app: APP, window: WINDOW, element: { role: "AXTextArea", label: "Body", path: [] }, text: "Hi" };
+    expect(await run([BODY, SAVE, KEYS, PIXEL, scroll, drag, set, { tool: "press_key", app: APP, window: WINDOW, key: "return", modifiers: ["cmd"] }, { tool: "launch_app", app: APP }], reach(driver.session)).outcome).toMatchObject({ ok: true });
+    for (const { tool, args } of driver.calls.filter((call) => !call.tool.includes("cursor"))) {
+      const schema = schemas[tool]!;
+      expect(schema, tool).toBeDefined();
+      expect(Object.keys(args).filter((key) => !(key in schema.properties)), tool).toEqual([]);
+      expect((schema.required ?? []).filter((key) => !(key in args)), tool).toEqual([]);
+    }
   });
 
   it("hands the step to the bot when the element is ambiguous or gone, with nothing clicked", async () => {

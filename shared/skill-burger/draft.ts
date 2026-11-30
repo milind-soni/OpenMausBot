@@ -343,8 +343,11 @@ class Drafter {
     const raw = layer.args === undefined ? "" : JSON.stringify(layer.args);
     const command = layer.kind === "shell" ? String(layer.args?.command ?? "") : "";
     const heredoc = command ? HEREDOC.exec(command) : null;
-    let desktop: WorkflowStep | null = null;
-    if (raw && !layer.review && (MASKED.test(raw) || redactSecretsInText(raw) !== raw)) {
+    const touchedSecret = Boolean(layer.rows?.some((row) => this.options.desk?.secret?.has(row)));
+    // A recorded desktop step is built from what the computer saw, not the chat's masked rows; the saved step is scrubbed
+    // again as a whole below.
+    const desktop = layer.kind === "computer" && !touchedSecret ? this.computer(id, layer) : null;
+    if (touchedSecret || (!desktop && raw && !layer.review && (MASKED.test(raw) || redactSecretsInText(raw) !== raw))) {
       // A secret was part of the call: the step is saved without it, for the AI to do again with the person's own key.
       this.steps.push({ id, kind: "ai", deterministic: false, label, prompt: `Do this step again: ${label}. It used a secret, so it isn't saved here.` });
     } else if (layer.kind === "delegate" && layer.delegation) {
@@ -357,7 +360,7 @@ class Drafter {
         prompt: `Review what came back against the request and report to the person: ${this.request(600)}`,
         ...(from ? { input: { $step: from.id, path: "text" } } : {}), ...(words ? { example: redactSecretsInText(words).slice(0, EXAMPLE_MAX) } : {}),
       });
-    } else if (layer.kind === "computer" && (desktop = this.computer(id, layer))) {
+    } else if (desktop) {
       this.steps.push(desktop);
     } else if (layer.replay !== "exact" || !layer.args) {
       this.steps.push(this.ai(id, layer, label));
