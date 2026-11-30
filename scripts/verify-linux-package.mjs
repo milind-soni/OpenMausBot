@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { gunzipSync } from "node:zlib";
 import { LICENSE_FILES } from "./cua-linux-release.mjs";
 import {
   CLOUDFLARED_ASSETS,
@@ -561,6 +562,23 @@ try {
         !header.includes(`Length: ${statSync(appImage).size}`) || !header.includes(`SHA-1: ${sha1.digest("hex")}`)) {
       fail("The zsync sidecar does not describe the final AppImage");
     }
+    // The in-app updater checks the download against latest-linux.yml and reads the block map at the end of the file, so
+    // both must describe the AppImage as rewritten, not as electron-builder first wrote it.
+    const latest = readFileSync(path.join(releaseDir, "latest-linux.yml"), "utf8");
+    const entry = latest.split(/\n(?=\s*- url:)/).find((block) => new RegExp(`^\\s*- url: ${name.replace(/[.+]/g, "\\$&")}\\s*$`, "m").test(block)) ?? "";
+    const field = (key) => new RegExp(`^\\s*${key}: (\\S+)\\s*$`, "m").exec(entry)?.[1];
+    const bytes = readFileSync(appImage);
+    const sha512 = createHash("sha512").update(bytes).digest("base64");
+    const blockMapSize = bytes.readUInt32BE(bytes.length - 4);
+    if (field("sha512") !== sha512 || Number(field("size")) !== bytes.length || Number(field("blockMapSize")) !== blockMapSize) {
+      fail("latest-linux.yml does not describe the final AppImage (sha512, size or blockMapSize)");
+    }
+    if (!new RegExp(`^sha512: ${sha512.replace(/[+/]/g, "\\$&")}$`, "m").test(latest) && new RegExp(`^path: ${name.replace(/[.+]/g, "\\$&")}$`, "m").test(latest)) {
+      fail("latest-linux.yml's top-level sha512 does not match the final AppImage");
+    }
+    const map = JSON.parse(gunzipSync(bytes.subarray(bytes.length - 4 - blockMapSize, bytes.length - 4)).toString("utf8"));
+    const mapped = (map.files ?? []).reduce((sum, file) => sum + (file.sizes ?? []).reduce((one, size) => one + size, 0), 0);
+    if (mapped !== bytes.length - 4 - blockMapSize) fail(`The embedded block map covers ${mapped} bytes, not the ${bytes.length - 4 - blockMapSize} before it`);
   }
   const squashRoot = path.join(appImageExtracted, "squashfs-root");
   execFileSync(
