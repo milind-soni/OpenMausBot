@@ -12,6 +12,7 @@ import { entryExistsWithoutFollowing } from "./skill-storage.ts";
 import type { GitHubSkillOrigin } from "../shared/skill-import.ts";
 import { isSkillName, parseSkillMd, SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
 import type { SkillPackageStamp } from "./skills.ts";
+import { replaySkillRenameRecovery, skillRenameRecoveryPending, writeSkillRenameRecovery, type RenameRecoveryBot, type SkillRenameRecovery } from "./skill-rename-recovery.ts";
 
 export function skillsLibraryEnabled(cfg: AppConfig): boolean {
   return cfg.features?.skillsLibrary === true;
@@ -243,7 +244,8 @@ type SkillLibraryIndexRead =
   | { error: string };
 
 /** A missing index is an empty library; an unreadable one is not, and writers must refuse rather than replace it. */
-function readSkillLibraryIndexState(root: string): SkillLibraryIndexRead {
+function readSkillLibraryIndexState(root: string, recovering = false): SkillLibraryIndexRead {
+  if (!recovering && skillRenameRecoveryPending(root)) return { error: "skill rename recovery is unresolved" };
   try {
     const parsed: unknown = JSON.parse(readFileSync(libraryIndexPath(root), "utf8"));
     const result = skillLibraryIndexSchema.safeParse(parsed);
@@ -400,6 +402,7 @@ export function setLibrarySkillEveryBot(
 }
 
 export function listLibrarySkills(root: string = skillsLibraryRoot()): LibrarySkillListing[] {
+  if (skillRenameRecoveryPending(root)) return [];
   return Object.values(readSkillLibraryIndex(root))
     .map((entry) => librarySkillListing(root, entry))
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -498,6 +501,7 @@ function storeLibraryFolder(
 }
 
 export function readLibrarySkillFile(name: string, root: string = skillsLibraryRoot()): string | null {
+  if (skillRenameRecoveryPending(root)) return null;
   if (!isSkillName(name)) return null;
   const entry = readSkillLibraryIndex(root)[name];
   if (!entry) return null;
@@ -524,19 +528,6 @@ function renamedSkillMd(raw: string, from: string, to: string): string {
   const body = withFrontmatter.slice(bodyStart).replace(/^(#[ \t]+)([^\r\n]+?)[ \t]*$/m, (line, marks: string, title: string) =>
     normalized(title) === normalized(from) ? `${marks}${to}` : line);
   return withFrontmatter.slice(0, bodyStart) + body;
-}
-
-function readJsonFile(path: string): unknown {
-  try {
-    return JSON.parse(readFileSync(path, "utf8"));
-  } catch {
-    return undefined;
-  }
-}
-
-function writeJsonFile(path: string, value: unknown): void {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileAtomic(path, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -579,12 +570,6 @@ function moveTopLevelKey(value: Record<string, unknown>, from: string, to: strin
   return true;
 }
 
-function moveNamesInFile(path: string, move: (value: Record<string, unknown>) => boolean): void {
-  const parsed = readJsonFile(path);
-  if (!isRecord(parsed)) return;
-  if (move(parsed)) writeJsonFile(path, parsed);
-}
-
 function libraryOptOutFiles(dataDir: string): string[] {
   try {
     return readdirSync(join(dataDir, "skill-state"), { withFileTypes: true })
@@ -606,54 +591,64 @@ function libraryReferenceFiles(root: string, dataDir: string): string[] {
   ];
 }
 
-type LibraryReferenceSnapshot = Array<{ path: string; text: string | null }>;
-
-function snapshotLibraryReferences(root: string, dataDir: string): LibraryReferenceSnapshot {
-  return libraryReferenceFiles(root, dataDir).map((path) => {
-    try {
-      return { path, text: readFileSync(path, "utf8") };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { path, text: null };
-      throw error;
-    }
-  });
-}
-
-function restoreLibraryReferences(snapshot: LibraryReferenceSnapshot): void {
-  for (const file of snapshot) {
-    try {
-      if (file.text === null) rmSync(file.path, { force: true });
-      else writeFileAtomic(file.path, file.text, { mode: 0o600 });
-    } catch {
-      // One failed restore must not stop the others; the caller reports the rename as failed.
-    }
-  }
-}
-
-/** The name-keyed records outside the index that must follow a renamed library skill. */
-function moveLibraryNameReferences(root: string, dataDir: string, from: string, to: string): void {
-  // An assignment recorded for the next boot.
-  moveNamesInFile(join(root, "pending-assignments.json"), (value) => moveNamesInLists(value, from, to));
-  // When a teammate was given the skill, so an older conversation keeps its prompt.
-  moveNamesInFile(join(root, "shared-assignments.json"), (value) => moveNamesInBotMaps(value, from, to));
-  // Which conversations were already told a team skill became available.
-  moveNamesInFile(join(root, "share-notes.json"), (value) => {
+function renamedReferenceText(file: SkillRenameRecovery["references"][number]["file"], text: string | null, from: string, to: string): string | null {
+  let after = text;
+  if (text !== null) {
+    const value: unknown = JSON.parse(text);
     let changed = false;
-    for (const notes of Object.values(value)) {
-      if (isRecord(notes)) changed = moveNamesInLists(notes, from, to) || changed;
+    if (file === "library-opt-out.json") {
+      if (!Array.isArray(value) || !value.every((name) => typeof name === "string")) throw new Error("invalid library opt-outs");
+      const moved = movedNameList(value, from, to);
+      if (moved) after = `${JSON.stringify(moved, null, 2)}\n`;
+    } else {
+      if (!isRecord(value)) throw new Error("invalid library references");
+      if (file === "pending-assignments.json") changed = moveNamesInLists(value, from, to);
+      if (file === "shared-assignments.json") changed = moveNamesInBotMaps(value, from, to);
+      if (file === "skill-burger-savers.json") changed = moveTopLevelKey(value, from, to);
+      if (file === "share-notes.json") for (const notes of Object.values(value)) {
+        if (isRecord(notes)) changed = moveNamesInLists(notes, from, to) || changed;
+      }
+      if (changed) after = `${JSON.stringify(value, null, 2)}\n`;
     }
-    return changed;
-  });
-  // A saved burger's saver keeps its rename/remove right.
-  moveNamesInFile(join(root, "skill-burger-savers.json"), (value) => moveTopLevelKey(value, from, to));
-  // Each bot's own off switch for an every-bot skill.
-  for (const path of libraryOptOutFiles(dataDir)) {
-    const current = readJsonFile(path);
-    if (!Array.isArray(current)) continue;
-    const moved = movedNameList(current, from, to);
-    if (!moved) continue;
-    writeJsonFile(path, moved);
   }
+  return after;
+}
+
+function snapshotLibraryReferences(root: string, dataDir: string, from: string, to: string): SkillRenameRecovery["references"] {
+  return libraryReferenceFiles(root, dataDir).map((path) => {
+    let text: string | null;
+    try {
+      text = readFileSync(path, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      text = null;
+    }
+    const file = basename(path) as SkillRenameRecovery["references"][number]["file"];
+    return { file, ...(file === "library-opt-out.json" ? { botId: basename(dirname(path)) } : {}), before: text, after: renamedReferenceText(file, text, from, to) };
+  });
+}
+
+export function recoverLibrarySkillRename(input: {
+  root?: string;
+  dataDir?: string;
+  bots?: readonly RenameRecoveryBot[];
+  patchAssigned?: (botId: string, assignedSkills: string[]) => void;
+}): { recovered: boolean } | { error: string; saved?: true } {
+  const root = input.root ?? skillsLibraryRoot();
+  const result = replaySkillRenameRecovery({ ...input, root, dataDir: input.dataDir ?? DATA_DIR, committedSide: (record) => {
+    for (const file of record.references) {
+      if (renamedReferenceText(file.file, file.before, record.from, record.to) !== file.after) throw new Error("invalid rename reference transition");
+    }
+    const state = readSkillLibraryIndexState(root, true);
+    if ("error" in state) throw new Error(state.error);
+    const before = state.index[record.from];
+    const after = state.index[record.to];
+    if (before && !after && JSON.stringify(before) === record.beforeIdentity && libraryContentMatches(root, before)) return "before";
+    if (after && !before && JSON.stringify(after) === record.afterIdentity && libraryContentMatches(root, after)) return "after";
+    throw new Error("committed skill identity changed since the recovery record");
+  } });
+  if ("recovered" in result && result.recovered) skillLibraryEvents.emit("invalidate", { kind: "rename-recovery" });
+  return result;
 }
 
 /** A rename that keeps the library's bytes, files, review state and every place the old name was recorded. */
@@ -664,12 +659,14 @@ export function renameLibrarySkill(input: {
   root?: string;
   dataDir?: string;
   /** Every bot, so an assignment follows the name; `patchAssigned` persists it. */
-  bots?: readonly { id: string; assignedSkills?: string[] }[];
+  bots?: readonly RenameRecoveryBot[];
   patchAssigned?: (botId: string, assignedSkills: string[]) => void;
 }): LibrarySkillListing | { stale: true } | { error: string } {
   const root = input.root ?? skillsLibraryRoot();
   const dataDir = input.dataDir ?? DATA_DIR;
   const { from, to } = input;
+  const recovery = recoverLibrarySkillRename(input);
+  if ("error" in recovery) return recovery;
   if (!isSkillName(from)) return { error: "invalid skill name" };
   if (!isSkillName(to)) return { error: `"${to}" is not a valid skill name (lowercase letters, numbers and hyphens, at most 64)` };
   if (from === to) return { error: "the new name is the same as the old one" };
@@ -713,9 +710,9 @@ export function renameLibrarySkill(input: {
     rmSync(staged, { recursive: true, force: true });
     return { error: `the skill folder could not be renamed: ${error instanceof Error ? error.message : String(error)}` };
   }
-  let references: LibraryReferenceSnapshot;
+  let references: SkillRenameRecovery["references"];
   try {
-    references = snapshotLibraryReferences(root, dataDir);
+    references = snapshotLibraryReferences(root, dataDir, from, to);
   } catch (error) {
     rmSync(toDirectory, { recursive: true, force: true });
     return { error: `the references to the old name could not be read: ${error instanceof Error ? error.message : String(error)}` };
@@ -724,9 +721,19 @@ export function renameLibrarySkill(input: {
   delete nextIndex[from];
   nextIndex[to] = next;
   try {
+    writeSkillRenameRecovery(root, {
+      version: 1, from, to, beforeIdentity: JSON.stringify(entry), afterIdentity: JSON.stringify(next), references,
+      assignments: (input.bots ?? []).filter((bot) => bot.assignedSkills?.includes(from)).map((bot) => ({
+        id: bot.id, ...(bot.createdAt === undefined ? {} : { createdAt: bot.createdAt }),
+        before: [...bot.assignedSkills!], after: [...new Set(bot.assignedSkills!.map((name) => name === from ? to : name))].sort(),
+      })),
+    });
     writeSkillLibraryIndex(root, nextIndex);
   } catch (error) {
-    rmSync(toDirectory, { recursive: true, force: true });
+    const recovered = recoverLibrarySkillRename(input);
+    const committed = readSkillLibraryIndexState(root, true);
+    if (!("error" in committed) && !committed.index[to]) rmSync(toDirectory, { recursive: true, force: true });
+    if ("error" in recovered) return recovered;
     return { error: `could not update the skills library index: ${error instanceof Error ? error.message : String(error)}` };
   }
   const archiveSource = () => {
@@ -737,47 +744,28 @@ export function renameLibrarySkill(input: {
       // The old folder is unreferenced; a later rename to that name moves it aside first.
     }
   };
-  const patched: Array<{ botId: string; previous: string[] }> = [];
-  const applyAssignments = () => {
-    for (const bot of input.bots ?? []) {
-      const current = bot.assignedSkills;
-      if (!current?.includes(from)) continue;
-      const assigned = [...new Set(current.map((name) => (name === from ? to : name)))].sort();
-      if (!patched.some((change) => change.botId === bot.id)) patched.push({ botId: bot.id, previous: [...current] });
-      input.patchAssigned?.(bot.id, assigned);
-    }
-  };
-  try {
-    moveLibraryNameReferences(root, dataDir, from, to);
-    applyAssignments();
-  } catch (error) {
-    let indexRestored = false;
+  const completed = recoverLibrarySkillRename(input);
+  if ("error" in completed) {
+    if (completed.saved) return completed;
     try {
       writeSkillLibraryIndex(root, index);
-      indexRestored = true;
     } catch {}
+    const retained = readSkillLibraryIndexState(root, true);
+    const indexRestored = !("error" in retained) && !retained.index[to] && JSON.stringify(retained.index[from]) === JSON.stringify(entry);
     if (!indexRestored) {
-      // The committed index keeps the new name, so finish the rename rather than leave old assignments behind.
-      try {
-        applyAssignments();
-        moveLibraryNameReferences(root, dataDir, from, to);
+      const forward = recoverLibrarySkillRename(input);
+      if (!("error" in forward)) {
         archiveSource();
         skillLibraryEvents.emit("invalidate", { kind: "rename", name: to, from });
         return librarySkillListing(root, next);
-      } catch (forwardError) {
-        return { error: `the rename could not be completed or rolled back: ${forwardError instanceof Error ? forwardError.message : String(forwardError)}` };
       }
+      return forward;
     }
-    restoreLibraryReferences(references);
-    for (const change of patched.reverse()) {
-      try {
-        input.patchAssigned?.(change.botId, change.previous);
-      } catch {
-        // The bot keeps the new name; its assignment is re-read on the next listing.
-      }
-    }
+    const rollback = recoverLibrarySkillRename(input);
+    if ("error" in rollback) return rollback;
     rmSync(toDirectory, { recursive: true, force: true });
-    return { error: `the rename could not be completed: ${error instanceof Error ? error.message : String(error)}` };
+    const message = completed.error.replace(/^skill rename recovery is unresolved: /, "");
+    return { error: `the rename could not be completed: ${message}` };
   }
   archiveSource();
   skillLibraryEvents.emit("invalidate", { kind: "rename", name: to, from });
@@ -790,7 +778,9 @@ export function setLibrarySkillReviewState(
   root: string = skillsLibraryRoot(),
 ): LibrarySkillListing | { error: string } {
   if (!isSkillName(name)) return { error: "invalid skill name" };
-  const index = readSkillLibraryIndex(root);
+  const state = readSkillLibraryIndexState(root);
+  if ("error" in state) return state;
+  const index = state.index;
   const entry = index[name];
   if (!entry) return { error: `no library skill named "${name}"` };
   if (reviewState === "approved" && !libraryContentMatches(root, entry)) {

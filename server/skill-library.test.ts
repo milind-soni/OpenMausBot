@@ -8,7 +8,7 @@ import { JSX_PAGE_LIBRARIES, JSX_PAGE_MODULES } from "../shared/app-frame/jsx-pa
 import { BOT_HTML_CDNS } from "../shared/app-frame/csp.ts";
 import {
   installLibrarySkill, librarySkillDirectory, listLibrarySkills, loadBundledSkills, loadUserSkills, mergeSkills, parseSkillManifest,
-  readLibrarySkillFile, readSkillLibraryIndex, renameLibrarySkill, renderSkillInstructions, selectBundledSkills, setLibrarySkillEveryBot,
+  readLibrarySkillFile, readSkillLibraryIndex, recoverLibrarySkillRename, renameLibrarySkill, renderSkillInstructions, selectBundledSkills, setLibrarySkillEveryBot,
   type BundledSkill,
 } from "./skill-library.ts";
 
@@ -396,11 +396,13 @@ describe("renaming a library skill", () => {
       bots: [{ id: "bot-a", assignedSkills: ["old-name"] }],
       patchAssigned: () => { throw new Error("store is read-only"); },
     });
-    expect(renamed).toEqual({ error: "the rename could not be completed: store is read-only" });
+    expect(renamed).toEqual({ error: "skill rename recovery is unresolved: store is read-only" });
+    expect(readLibrarySkillFile("old-name", root)).toBeNull();
+    expect(recoverLibrarySkillRename({ root, bots: [{ id: "bot-a", assignedSkills: ["old-name"] }], patchAssigned: () => {} })).toEqual({ recovered: true });
     expect(readSkillLibraryIndex(root)["old-name"]?.sha256).toBe(installed.sha256);
     expect(readSkillLibraryIndex(root)["new-name"]).toBeUndefined();
     expect(readLibrarySkillFile("old-name", root)).toBe(renameSkillMd("old-name"));
-    expect(existsSync(librarySkillDirectory(root, "new-name"))).toBe(false);
+    expect(existsSync(librarySkillDirectory(root, "new-name"))).toBe(true);
   });
 
   it.skipIf(process.platform === "win32")("keeps the old name when an opt-out file cannot be migrated", () => {
@@ -448,14 +450,15 @@ describe("renaming a library skill", () => {
       bots: [{ id: "bot-a", assignedSkills: ["old-name"] }],
       patchAssigned: () => { throw new Error("store is read-only"); },
     });
-    expect(renamed).toEqual({ error: "the rename could not be completed: store is read-only" });
+    expect(renamed).toEqual({ error: "skill rename recovery is unresolved: store is read-only" });
     expect(readJson(join(root, "pending-assignments.json"))).toEqual({ "bot-a": ["old-name"] });
     expect(readJson(join(root, "shared-assignments.json"))).toEqual({ "bot-b": { "old-name": 1000 } });
     expect(readJson(join(root, "share-notes.json"))).toEqual({ "bot-b": { thread: ["old-name"] } });
     expect(readJson(join(root, "skill-burger-savers.json"))).toEqual({ "old-name": "owner@example.com" });
     expect(readJson(optOut)).toEqual(["old-name", "other"]);
+    expect(readSkillLibraryIndex(root)).toEqual({});
+    expect(recoverLibrarySkillRename({ root, dataDir, bots: [{ id: "bot-a", assignedSkills: ["old-name"] }], patchAssigned: () => {} })).toEqual({ recovered: true });
     expect(readSkillLibraryIndex(root)["old-name"]?.sha256).toBe(installed.sha256);
-    expect(existsSync(librarySkillDirectory(root, "new-name"))).toBe(false);
   });
 
   it.skipIf(process.platform === "win32")("keeps assignments on the committed new name when the index rollback fails", () => {

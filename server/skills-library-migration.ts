@@ -11,6 +11,7 @@ import {
   skillsLibraryRoot,
 } from "./skill-library.ts";
 import { listMigratableSkills, removeManifestEntry } from "./skills.ts";
+import { skillRenameRecoveryPending } from "./skill-rename-recovery.ts";
 
 export interface SkillMigrationOutcome {
   botId: string;
@@ -51,6 +52,7 @@ export function archiveSkillDirectory(source: string, archive: string, expectSha
 }
 
 export function migrateBotSkillsToLibrary(botId: string, root: string = skillsLibraryRoot()): SkillsMigrationReport {
+  if (skillRenameRecoveryPending(root)) throw new Error("skill rename recovery is unresolved");
   const outcomes: SkillMigrationOutcome[] = [];
   const assigned: string[] = [];
   for (const copy of listMigratableSkills(botId)) {
@@ -170,6 +172,7 @@ export function runSkillsLibraryBootSweep(options: {
   root?: string;
 }): SkillsMigrationReport {
   const root = options.root ?? skillsLibraryRoot();
+  if (skillRenameRecoveryPending(root)) throw new Error("skill rename recovery is unresolved");
   const outcomes: SkillMigrationOutcome[] = [];
   const assignments: Record<string, string[]> = {};
   const pending = options.patch ? readPendingAssignments(root) : {};
