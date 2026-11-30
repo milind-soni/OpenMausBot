@@ -124,7 +124,11 @@ function embeddedOctets(groups: number[]): number[] | null {
   return null;
 }
 
-/** Cloud metadata, link-local, unique-local, and the unspecified address, including the IPv4 a translator would send.
+/** The unique-local addresses that are cloud metadata services (AWS, Fly), as eight groups. */
+const METADATA_IPV6 = ["fd00:ec2:0:0:0:0:0:254", "fdaa:0:0:0:0:0:0:3"];
+
+/** Cloud metadata, link-local, and the unspecified address, including the IPv4 a translator would send. Other
+ * unique-local addresses stay usable for a local router (Tailscale and home IPv6 are fd00::/8).
  * The settings page imports this file, so this stays free of node:net. */
 function refusedImageHost(host: string): boolean {
   const bare = bareHost(host);
@@ -133,7 +137,7 @@ function refusedImageHost(host: string): boolean {
   const groups = ipv6Groups(bare);
   if (!groups) return false;
   const first = groups[0]!;
-  if (groups.every((part) => part === 0) || (first >= 0xfc00 && first <= 0xfdff) || (first >= 0xfe80 && first <= 0xfebf)) return true;
+  if (groups.every((part) => part === 0) || METADATA_IPV6.includes(groups.map((part) => part.toString(16)).join(":")) || (first >= 0xfe80 && first <= 0xfebf)) return true;
   const embedded = embeddedOctets(groups);
   return embedded !== null && refusedImageHost(embedded.join("."));
 }
@@ -153,7 +157,7 @@ export function normalizeImageGenerationUrl(value: string): string {
   const ipv4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
   const local = host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")
     || host === "host.docker.internal" || host === "host.containers.internal"
-    || host === "[::1]"
+    || host === "[::1]" || /^\[f[cd][0-9a-f]{2}:/.test(host)
     || (ipv4 && (Number(ipv4[1]) === 127 || Number(ipv4[1]) === 10
       || (Number(ipv4[1]) === 192 && Number(ipv4[2]) === 168)
       || (Number(ipv4[1]) === 172 && Number(ipv4[2]) >= 16 && Number(ipv4[2]) <= 31)));
