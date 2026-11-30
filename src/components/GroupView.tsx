@@ -492,7 +492,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
         </div>
       )}
       <PinnedSignInSlot cards={pinnedSignIns} />
-      <ThreadGoals key={group.threadId} thread={group} inForkPanel={inForkPanel} />
+      {advancedMode && <ThreadGoals key={group.threadId} thread={group} inForkPanel={inForkPanel} />}
 
       </GlassBar>
 

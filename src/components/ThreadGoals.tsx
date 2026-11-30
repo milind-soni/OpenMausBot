@@ -169,7 +169,8 @@ export function ThreadGoals({ thread, botId, canSwitchVersion, inForkPanel }: {
     return true;
   };
 
-  if (!latest && !failed && !open) return null;
+  // Nothing to pin until a goal is known; a home without the goals route, or a failed read, draws nothing.
+  if (!latest && !open) return null;
   return (
     <div className="px-4 pb-2">
       <section aria-label={t("chat.goals.title")} className={cn("chat-column flex min-w-0 items-center gap-2", pinned && "rounded-xl border border-hairline bg-card px-3 py-1")}>
