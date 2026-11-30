@@ -156,6 +156,13 @@ describe("a routine's own computer", () => {
     expect(routines.update(routine.id, { computer: null })).not.toHaveProperty("computer");
   });
 
+  it("refuses moving a routine with a kept computer to a bot on its team's computer, unless the move clears it", () => {
+    const { routines } = manager(["bot-a"]);
+    const routine = routines.create({ ...base, botId: "bot-b", computer: "vm" });
+    expect(() => routines.update(routine.id, { botId: "bot-a" })).toThrow(TEAM_COMPUTER_REFUSAL);
+    expect(routines.update(routine.id, { botId: "bot-a", computer: null })).not.toHaveProperty("computer");
+  });
+
   it("loads a kept computer and drops one that is unknown or on a room goal", () => {
     const saved: Routine = { ...manager().routines.create(base), computer: "vm" };
     expect(loadRoutine(saved, START)?.computer).toBe("vm");
