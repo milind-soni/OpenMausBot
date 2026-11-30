@@ -2,7 +2,8 @@
 // The standing work thread closes, which folds it out of the sidebar. A thread coordinate_bots opened with thread "new" for
 // that one hand-off (`openedBy.oneShot`) is due to close, and closes into the archive once no bot works there and nothing
 // there waits on the person. The person's Stop makes it due only an hour later, so a stop by mistake can be taken back by
-// writing there. A new message takes the due close off, and brings a closed thread back. Every other thread stays as it is.
+// writing there: a thread the person wrote in, or one a post_to_thread reached, stays open for good. A new message takes the
+// due close off, and brings a closed thread back. Every other thread stays as it is.
 import type { HandoffView } from "../coordinator.ts";
 import { STOPPED_BEFORE_RESUME, STOPPED_BEFORE_START, STOPPED_BY_USER, STOPPED_WITH_REQUEST, TURN_CUT } from "../runtime/types.ts";
 import type { Message, Store, TaskRecord } from "../store.ts";
@@ -10,18 +11,18 @@ import type { Message, Store, TaskRecord } from "../store.ts";
 /** How long a thread whose work the person stopped stays open before it closes. */
 export const STOP_GRACE_MS = 60 * 60_000;
 
-type FinishedTask = Pick<TaskRecord, "openedBy" | "closedBy" | "pinned" | "projectId">;
+type FinishedTask = Pick<TaskRecord, "openedBy" | "closedBy" | "pinned" | "projectId" | "askedAt">;
 
 /** Whether `task`, a thread of `ownerBotId` that `openerBotId` handed work to, closes now that the result is reported.
- * The standing work thread always does. A one-shot thread does too, unless the person kept it: pinned or filed in a
- * folder. A thread start_thread opened, the pair conversation, a burst's part, a room lane and a thread a bot opened on
- * itself never do. */
+ * The standing work thread always does. A one-shot thread does too, unless it was kept: pinned, filed in a folder, or
+ * written in by a person. A thread start_thread opened, one a post_to_thread reached, the pair conversation, a burst's
+ * part, a room lane and a thread a bot opened on itself never do. */
 export function closesOnResult(task: FinishedTask | undefined, openerBotId: string, ownerBotId: string): boolean {
   const openedBy = task?.openedBy;
   if (!task || !openedBy || task.closedBy || openedBy.botId !== openerBotId) return false;
   if (openedBy.kind === "work") return true;
   return openedBy.oneShot === true && openedBy.kind === undefined && ownerBotId !== openerBotId && !openedBy.burstId && !openedBy.roomLane
-    && task.pinned !== true && task.projectId === undefined;
+    && task.pinned !== true && task.projectId === undefined && task.askedAt === undefined;
 }
 
 /** Whether a one-shot thread may close into the archive now: nothing there waits on the person (it is unread, its bot asks
@@ -55,6 +56,14 @@ export function reopenHandedThread(store: Pick<Store, "patchTask" | "setTaskClos
   if (!archivedOnResult(task)) return;
   store.patchTask(ownerBotId, task.threadId, { archivedAt: undefined });
   store.setTaskClosedBy(ownerBotId, task.threadId, null);
+}
+
+/** A post_to_thread reached this thread: bots go on writing in it, so it is no longer one hand-off's and stays open after its work ends. */
+export function keepHandedThread(store: Pick<Store, "taskByThread" | "setTaskOpenedBy">, ownerBotId: string, threadId: string): void {
+  const openedBy = store.taskByThread(ownerBotId, threadId)?.openedBy;
+  if (!openedBy?.oneShot) return;
+  const { oneShot: _oneShot, closesAt: _closesAt, ...kept } = openedBy;
+  store.setTaskOpenedBy(ownerBotId, threadId, kept);
 }
 
 /** The causes a stop leaves on work that only went down with the request it was for, so whose stop it was is that request's. */

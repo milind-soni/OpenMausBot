@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HandoffView } from "../coordinator.ts";
 import type { BotRecord, Message, StoreChange, TaskRecord } from "../store.ts";
 import { WaitManager } from "../waits.ts";
-import { archivedOnResult, archivesOnResult, closesOnResult, createHandedClose, finishHandedThread, type HandedCloseDeps, opensAgain, reopenHandedThread, STOP_GRACE_MS, stoppedByPerson, SYSTEM_STOP } from "./finished-work.ts";
+import { archivedOnResult, archivesOnResult, closesOnResult, createHandedClose, finishHandedThread, type HandedCloseDeps, keepHandedThread, opensAgain, reopenHandedThread, STOP_GRACE_MS, stoppedByPerson, SYSTEM_STOP } from "./finished-work.ts";
 
 type Task = Parameters<typeof closesOnResult>[0];
 const opened = (more: Partial<NonNullable<TaskRecord["openedBy"]>> = {}): NonNullable<TaskRecord["openedBy"]> =>
@@ -33,8 +33,8 @@ describe("closesOnResult", () => {
     expect(closes({ openedBy: oneShot(), projectId: "folder-1" })).toBe(false);
   });
 
-  it("closes a thread \"new\" opened that the person wrote in during the work", () => {
-    expect(closes({ openedBy: oneShot(), askedAt: 1 } as Task)).toBe(true);
+  it("keeps a thread \"new\" opened that the person wrote in", () => {
+    expect(closes({ openedBy: oneShot(), askedAt: 1 })).toBe(false);
   });
 
   it("closes the standing work thread whether or not it was kept", () => {
@@ -367,14 +367,14 @@ describe("createHandedClose", () => {
     expect(record.archivedAt).toBe(1_000_000 + STOP_GRACE_MS);
   });
 
-  it("closes a one-shot thread a bot posted into and the person wrote in during the work", () => {
-    const { record, start, write } = world({ openedBy: oneShot(), askedAt: 5 });
-    const close = start();
-    write({ role: "bot", threadPost: { deliveryId: "d", fromBotId: "chief", fromThreadId: "chief-chat" } });
-    write({ role: "user" });
-    close.ended(work({}), chief, false);
-    expect(record.openedBy?.oneShot).toBe(true);
-    expect(record.archivedAt).toBe(1_000_000);
+  it("keeps a one-shot thread the person wrote in open, however its work ends", () => {
+    for (const ended of [work({}), work({ status: "failed" }), personStop]) {
+      const { record, start } = world({ openedBy: oneShot(), askedAt: 5 });
+      start().ended(ended, chief, false);
+      vi.advanceTimersByTime(2 * STOP_GRACE_MS);
+      expect(record.closedBy).toBeUndefined();
+      expect(record.archivedAt).toBeUndefined();
+    }
   });
 
   it("keeps a thread the person stopped open for an hour, then closes and archives it", () => {
@@ -483,5 +483,20 @@ describe("createHandedClose", () => {
     const { record, start } = world({ openedBy: oneShot() });
     start().ended(work({ status: "failed", outcome: "provider_error", groupId: "room-1" }), chief, false);
     expect(record.closedBy).toBeUndefined();
+  });
+});
+
+describe("keepHandedThread", () => {
+  it("takes the one-shot mark and any due close off a thread a post_to_thread reached, and leaves other threads alone", () => {
+    const tasks: Record<string, Partial<TaskRecord>> = { shot: { openedBy: oneShot({ closesAt: 5 }) }, plain: { openedBy: opened() } };
+    const written: unknown[] = [];
+    const store = {
+      taskByThread: (_botId: string, threadId: string) => tasks[threadId] as TaskRecord | undefined,
+      setTaskOpenedBy: (_botId: string, threadId: string, openedBy: TaskRecord["openedBy"]) => { written.push([threadId, openedBy]); return null; },
+    };
+    keepHandedThread(store, "lead", "shot");
+    keepHandedThread(store, "lead", "plain");
+    keepHandedThread(store, "lead", "gone");
+    expect(written).toEqual([["shot", opened()]]);
   });
 });
