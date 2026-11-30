@@ -237,6 +237,6 @@ const QUIET_PAIR_AUTH_ERRORS = new Set([
 export function reasonWorthShowing(reason: string | undefined, errorKey?: string): string | null {
   if (!reason) return null;
   if (errorKey && QUIET_PAIR_AUTH_ERRORS.has(errorKey)) return null;
-  if (/through a proxy|loopback host required|cross-origin request|tramite un proxy|host loopback|ricevuta cross-origin|^40[13]$/i.test(reason)) return null;
+  if (/through a proxy|loopback host required|cross-origin request|passata da un proxy|host loopback|richiesta cross-origin|^40[13]$/i.test(reason)) return null;
   return reason;
 }
