@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { hearingConfigShape } from "./hearing-config.ts";
+import { FISH_TTS_MODELS, fishSynthesisSchema } from "../../shared/fish-voice.ts";
+import { VOICE_PLAYBACK_RATES, type VoicePlaybackRate } from "../../shared/voice-playback.ts";
 
-export const FISH_TTS_MODELS = ["s2.1-pro", "s2.1-pro-free"] as const;
-export type FishTtsModel = (typeof FISH_TTS_MODELS)[number];
+export { FISH_TTS_MODELS, type FishTtsModel } from "../../shared/fish-voice.ts";
 
 export const voiceProviders = ["elevenlabs", "fish", "system", "chatterbox", "xai", "gemini", "openai", "deepseek", "cartesia"] as const;
 export type VoiceProvider = (typeof voiceProviders)[number];
@@ -22,7 +23,9 @@ export const ttsConfigSchema = z.object({
   model: z.string().optional(),
   ...hearingConfigShape,
   fishModel: z.enum(FISH_TTS_MODELS).optional(),
+  fishSynthesis: fishSynthesisSchema.optional(),
   everyReply: z.boolean().optional(),
+  playbackRate: z.number().refine((value): value is VoicePlaybackRate => VOICE_PLAYBACK_RATES.includes(value as VoicePlaybackRate), "playbackRate must be a supported voice speed").optional(),
 });
 
 export type TtsConfig = z.output<typeof ttsConfigSchema>;

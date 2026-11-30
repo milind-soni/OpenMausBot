@@ -1047,6 +1047,39 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(calls.some((call: { method: string }) => call.method === "turn/start")).toBe(false);
   });
 
+  it.each([
+    { approvalMode: "ask", approvalPolicy: "untrusted", approvalsReviewer: "user" },
+    { approvalMode: "auto", approvalPolicy: "on-request", approvalsReviewer: "auto_review" },
+  ] as const)("in the bot box with its seccomp filter, runs $approvalMode turns in the box's sandbox instead of Codex's own", async ({ approvalMode, approvalPolicy, approvalsReviewer }) => {
+    vi.spyOn(botBox, "enabled").mockReturnValue(true);
+    vi.spyOn(botBox, "seccomp").mockReturnValue("/data/box/seccomp.bpf");
+    await create({ mode: "resume" });
+    const dump = join(scratch, `box-sandbox-${approvalMode}.json`);
+    process.env.FAKE_CODEX_DUMP = dump;
+    await instance.adapter.sendTurn({ threadId: `t-box-sandbox-${approvalMode}`, text: "ls /", approvalMode });
+    await recorder.until((event) => event.type === "turn.completed");
+    expect(recorder.events.at(-1)).toMatchObject({ ok: true });
+    const calls = JSON.parse(readFileSync(dump, "utf8")).calls as Array<{ method: string; params: Record<string, unknown> }>;
+    expect(calls.find((call) => call.method === "thread/start")?.params).toMatchObject({ approvalPolicy, approvalsReviewer, sandbox: "workspace-write" });
+    expect(calls.find((call) => call.method === "turn/start")?.params).toMatchObject({
+      approvalPolicy, approvalsReviewer, sandboxPolicy: { type: "externalSandbox" },
+    });
+  });
+
+  it("keeps Codex's own sandbox when the box runs without a seccomp filter", async () => {
+    vi.spyOn(botBox, "enabled").mockReturnValue(true);
+    vi.spyOn(botBox, "seccomp").mockReturnValue(null);
+    await create({ mode: "resume" });
+    const dump = join(scratch, "box-no-seccomp.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    await instance.adapter.sendTurn({ threadId: "t-box-no-seccomp", text: "ls /", approvalMode: "ask" });
+    await recorder.until((event) => event.type === "turn.completed");
+    const calls = JSON.parse(readFileSync(dump, "utf8")).calls as Array<{ method: string; params: Record<string, unknown> }>;
+    expect(calls.find((call) => call.method === "turn/start")?.params).toMatchObject({
+      approvalPolicy: "on-request", sandboxPolicy: { type: "workspaceWrite" },
+    });
+  });
+
   it.each([false, true].flatMap(resumed => [null, {}, { type: "dangerFullAccess" }].map(sandbox => ({ resumed, sandbox }))))("refuses an absent or mismatched resolved sandbox: %j", async ({ resumed, sandbox }) => {
     await create({ mode: "resume" });
     const dump = join(scratch, "invalid-sandbox.json");
@@ -1313,10 +1346,11 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(image).not.toHaveProperty("fromTool");
   });
 
-  it("marks an image an MCP tool's result returned as the tool's", async () => {
+  it("marks an image a custom MCP tool's result returned as the tool's, and drops the app's own computer screenshot", async () => {
     process.env.FAKE_CODEX_MODE = "mcp-image";
     await create();
-    await instance.adapter.sendTurn({ threadId: "t-mcp-image", text: "take a screenshot" });
+    await instance.adapter.sendTurn({ threadId: "t-mcp-image", text: "take a screenshot",
+      integrations: { localComputer: { command: process.execPath, args: ["fixture-computer"], env: {}, scope: "local-computer" } } });
     await recorder.until((event) => event.type === "turn.completed");
     expect(recorder.events.filter((event) => event.type === "item.completed" && event.itemType === "assistant_image")).toEqual([
       expect.objectContaining({ data: "iVBORw0KGgo=", fromTool: true }),
@@ -3100,8 +3134,8 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(recorder.events.filter((event) => event.type === "turn.retrying")).toHaveLength(mode === "happy" ? 0 : 1);
   });
 
-  it("fails before user submission if native instruction updates are unsupported", async () => {
-    await create({ mode: "instructions-unsupported" });
+  it.each(["instructions-unsupported", "instructions-unknown-variant"])("fails before user submission if native instruction updates are unsupported (%s)", async (mode) => {
+    await create({ mode });
     const dump = join(scratch, "unsupported.json");
     process.env.FAKE_CODEX_DUMP = dump;
     await instance.adapter.sendTurn({ threadId: "t-old-codex", text: "go", system: "rules", resumeCursor: "old-session" });
