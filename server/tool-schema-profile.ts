@@ -333,7 +333,7 @@ export type SchemaFit =
  * boolean `items` is tamed the same way. */
 function withArrayItems(schema: Json): Json {
   const declaresArray = (node: Json): boolean =>
-    includesArray(node.type as string | readonly unknown[] | undefined) ||
+    includesArray((node.type ?? []) as string | readonly unknown[]) ||
     (!("type" in node) && ("items" in node || Array.isArray(node.prefixItems)));
   walk(schema, 0, (node) => {
     if (!declaresArray(node)) return;
