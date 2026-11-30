@@ -3263,6 +3263,8 @@
   "native.dialog.removeServer.button": "Retirer",
   "native.dialog.removeServer.title": "Retirer {name} de cette app ?",
   "native.dialog.removeServer.detail": "Le serveur continue de tourner et vos bots y restent. Il vous faudra un nouveau code d'appairage pour le rajouter.",
+  "native.lendTray.whyShared": "d'autres personnes s'y connectent maintenant, il n'utilise donc plus cet ordinateur comme le tien seul.",
+  "native.lendTray.whyNotOwner": "cette app n'y est plus connectée en tant que propriétaire. Ouvre-le depuis cette app et connecte-toi en tant que propriétaire.",
   "settings.section.phoneDevices": "Téléphone et appareils",
   "devices.pair": "Appairer un appareil",
   "devices.paired": "Appairés",

@@ -7533,6 +7533,8 @@
   "native.dialog.removeServer.button": "削除",
   "native.dialog.removeServer.title": "{name} をこのアプリから削除しますか？",
   "native.dialog.removeServer.detail": "サーバーは動き続け、ボットもそこに残ります。もう一度追加するには新しいペアリングコードが必要です。",
+  "native.lendTray.whyShared": "ほかの人もサインインするようになったため、このコンピューターをあなた専用として使わなくなりました。",
+  "native.lendTray.whyNotOwner": "このアプリは所有者としてサインインしていません。このアプリから開き、所有者としてサインインしてください。",
   "settings.section.phoneDevices": "スマホとデバイス",
   "devices.pair": "デバイスをペアリング",
   "devices.paired": "ペアリング済み",

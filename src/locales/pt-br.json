@@ -10283,6 +10283,8 @@
   "native.lendTray.myCloud": "My Cloud",
   "native.lendTray.whySignIn": "o login deste app nela terminou. Abra-a por este app para entrar de novo.",
   "native.lendTray.whyMoved": "o endereço dela mudou. Abra-a por este app para voltar a emprestar.",
+  "native.lendTray.whyShared": "outras pessoas entram nele agora, então ele não usa mais este computador como só seu.",
+  "native.lendTray.whyNotOwner": "este app não está mais conectado a ele como dono. Abra-o por este app e entre como dono.",
   "native.lendTray.whyAccount": "você entrou com outra conta agora. Entre com a conta com que emprestou para continuar.",
   "native.lendTray.whyNoServer": "este app ainda não tem um lugar salvo para ela. Abra o My Cloud por este app uma vez.",
   "native.lendTray.whyUnreachable": "este app não consegue alcançá-la. Verifique a internet e atualize o OpenMausBot se estiver desatualizado.",

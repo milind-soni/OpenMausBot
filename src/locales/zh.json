@@ -10252,6 +10252,8 @@
   "native.lendTray.myCloud": "My Cloud",
   "native.lendTray.whySignIn": "本应用与它的登录已结束。请从本应用打开它以重新登录。",
   "native.lendTray.whyMoved": "它的地址变了。请从本应用打开它，重新开始出借。",
+  "native.lendTray.whyShared": "现在有其他人登录它，所以它不再把这台电脑当作只属于你的电脑使用。",
+  "native.lendTray.whyNotOwner": "本应用已不再以所有者身份登录它。请从本应用打开它，并以所有者身份登录。",
   "native.lendTray.whyAccount": "你现在登录的是另一个账户。请用当初出借它的账户登录，才能继续出借。",
   "native.lendTray.whyNoServer": "本应用还没有保存它的位置。请先从本应用打开一次 My Cloud。",
   "native.lendTray.whyUnreachable": "本应用无法访问它。请检查网络连接；如果 OpenMausBot 版本过旧，请更新。",

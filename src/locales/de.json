@@ -4329,6 +4329,8 @@
   "voice.deepseek.tide": "Tide (männlich)",
   "call.capability.turnsNeedDeepSeekKey": "Füge einen DeepSeek-Schlüssel hinzu, um in Anrufen abwechselnd zu sprechen",
   "chat.notice.acpNodeTooOld": "{provider} braucht Node.js {needed} oder neuer, aber auf diesem Computer ist Node.js {found}. Aktualisiere Node.js von nodejs.org und sende deine Nachricht dann erneut.",
+  "native.lendTray.whyShared": "dort melden sich jetzt andere Personen an, daher nutzt er diesen Computer nicht mehr als nur deinen.",
+  "native.lendTray.whyNotOwner": "diese App ist dort nicht mehr als Besitzer angemeldet. Öffne ihn aus dieser App und melde dich als Besitzer an.",
   "chat.newChatHint": "Starte einen neuen Chat, um Tokens zu sparen.",
   "chat.newChatHintButton": "Neuer Chat",
   "alwaysOn.section": "Immer eingeschaltetes Zuhause",
