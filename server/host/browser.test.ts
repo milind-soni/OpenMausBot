@@ -538,14 +538,17 @@ describe("configured My Chrome targets", () => {
 });
 
 describe("how long an unused browser stays open", () => {
-  it("is three minutes on a Cloud home and ten on a desktop, unless config.json sets it (including 0 for never)", () => {
+  it("is three minutes on a Cloud home and ten on a desktop, unless config.json sets it (0 for never, on a desktop only)", () => {
     const cloud = setup(undefined, { cloudHome: true });
     expect(cloud.host.browserIdleMs()).toBe(3 * 60_000);
     cloud.cfg.browserEngine = { idleTimeoutMinutes: 20 };
     expect(cloud.host.browserIdleMs()).toBe(20 * 60_000);
     cloud.cfg.browserEngine = { idleTimeoutMinutes: 0 };
-    expect(cloud.host.browserIdleMs()).toBe(0);
-    expect(setup(undefined).host.browserIdleMs()).toBe(10 * 60_000);
+    expect(cloud.host.browserIdleMs(), "a Cloud home keeps closing unused browsers").toBe(3 * 60_000);
+    const desktop = setup(undefined);
+    expect(desktop.host.browserIdleMs()).toBe(10 * 60_000);
+    desktop.cfg.browserEngine = { idleTimeoutMinutes: 0 };
+    expect(desktop.host.browserIdleMs()).toBe(0);
   });
 });
 

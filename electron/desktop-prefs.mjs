@@ -33,6 +33,7 @@ const LANGUAGE = /^(?:[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,2})?$/i;
 const isLanguage = value => typeof value === "string" && value.length <= 24 && LANGUAGE.test(value);
 const CHAT_ID = /^[\w-]{1,128}$/;
 const INSTALL_ID = /^[A-Za-z0-9_-]{22,64}$/;
+const LOCAL_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Security: a write that fails (a full disk, a kill mid-write) leaves the last whole record, analytics opt-out included.
  * A file another tool saved with a byte-order mark (Notepad on Windows) still reads. */
@@ -62,7 +63,11 @@ function parse(raw) {
   const quickAsks = record.quickAsks && typeof record.quickAsks === "object" && !Array.isArray(record.quickAsks)
     ? Object.fromEntries(Object.entries(record.quickAsks).flatMap(([server, chat]) => { const parsed = parseChat(chat); return parsed ? [[server, parsed]] : []; }))
     : {};
+  // Security: with usage analytics off, its id and its last active day are not kept, whatever the file says.
+  const analyticsOn = record.analytics !== false;
   return { seen, ...(typeof record.analytics === "boolean" ? { analytics: record.analytics } : {}),
+    ...(analyticsOn && typeof record.analyticsId === "string" && INSTALL_ID.test(record.analyticsId) ? { analyticsId: record.analyticsId } : {}),
+    ...(analyticsOn && typeof record.activeDay === "string" && LOCAL_DAY.test(record.activeDay) ? { activeDay: record.activeDay } : {}),
     ...(isLanguage(record.language) ? { language: record.language } : {}),
     ...(typeof record.installId === "string" && INSTALL_ID.test(record.installId) ? { installId: record.installId } : {}),
     ...(updatesConsent ? { updatesConsent } : {}),
@@ -109,7 +114,30 @@ export function createDesktopPrefs({ read, write }) {
     },
     /** null until a choice is saved. */
     analytics: () => current().analytics ?? null,
-    setAnalytics(enabled) { save({ ...current(), analytics: enabled === true }); },
+    /** Security: turning the switch off deletes the analytics id and the day; turning it on again starts a new id. */
+    setAnalytics(enabled) {
+      const { analyticsId: _id, activeDay: _day, ...rest } = current();
+      save(enabled === true ? { ...current(), analytics: true } : { ...rest, analytics: false });
+    },
+    /**
+     * The one name usage analytics know this install by, from the app itself and from this computer's own page: random,
+     * made on first use, from nothing of the computer or the person, and nothing else's name (never `installId`).
+     * Security: null with the switch off, and none is made then.
+     */
+    analyticsId() {
+      const saved = current();
+      if (saved.analytics === false) return null;
+      if (saved.analyticsId) return saved.analyticsId;
+      const analyticsId = randomBytes(24).toString("base64url");
+      save({ ...saved, analyticsId });
+      return analyticsId;
+    },
+    /** The last local day (YYYY-MM-DD) the app itself reported use; null before any, and with the switch off. */
+    activeDay: () => (current().analytics === false ? null : current().activeDay ?? null),
+    setActiveDay(day) {
+      const saved = current();
+      if (saved.analytics !== false && typeof day === "string" && LOCAL_DAY.test(day) && saved.activeDay !== day) save({ ...saved, activeDay: day });
+    },
     /** null until a language is picked; "" is a pick too: follow the system. */
     language: () => current().language ?? null,
     setLanguage(language) {
@@ -172,8 +200,9 @@ export function createDesktopPrefs({ read, write }) {
  * `languageChanged(language, sender)`: tells this desktop's other pages the language picked on one of them;
  * `onLanguage(language)`: tells main, which draws its menus, tray and dialogs in it. `onShown(language, sender)`: the
  * language a page of the window shows, which main's words follow while nothing is picked. `prefs`: the record main reads too.
+ * `silenced()`: this run sends no analytics whatever the switch says (launch-analytics.mjs analyticsSilenced).
  */
-export function registerDesktopPrefs({ prefs: given, ipcMain, read, write, page, cloudOffered, cloudAccount, localConfig = () => null, languageChanged = () => {}, onLanguage = () => {}, onShown = () => {}, frame = null, now = Date.now, systemName = accountFullName }) {
+export function registerDesktopPrefs({ prefs: given, ipcMain, read, write, page, cloudOffered, cloudAccount, localConfig = () => null, languageChanged = () => {}, onLanguage = () => {}, onShown = () => {}, frame = null, silenced = () => false, now = Date.now, systemName = accountFullName }) {
   let prefs = given ?? null;
   const store = () => prefs ??= createDesktopPrefs({ read, write });
   const from = (channel, pages, handler) => (event, ...args) => {
@@ -194,12 +223,18 @@ export function registerDesktopPrefs({ prefs: given, ipcMain, read, write, page,
   ipcMain.handle("desktop-notices:seen", from("desktop-notices:seen", ANY, (_, id) => store().markSeen(id)));
   // A first run's default name for the profile: this computer's own page only, never a server's.
   ipcMain.handle("desktop-profile:system-name", from("desktop-profile:system-name", ["local"], () => systemName()));
-  // Security: a server's page learns only that this desktop turned analytics off, never that it is on.
+  // Security: a server's page learns only that this desktop turned analytics off, never that it is on. A silenced run
+  // reads as off on every page, so a development build or a test run sends no page event either.
   ipcMain.on("desktop-analytics:read", event => {
     try {
-      const asking = page(event), saved = store().analytics();
+      const asking = page(event), saved = silenced() ? false : store().analytics();
       event.returnValue = asking === "local" ? saved : asking && saved === false ? false : null;
     } catch { event.returnValue = null; }
+  });
+  // Security: only this computer's own page learns the id, so its events and the app's are one install's; a server's
+  // page, My Cloud's included, never does. None is made or told with the switch off or in a silenced run.
+  ipcMain.on("desktop-analytics:id", event => {
+    try { event.returnValue = page(event) === "local" && !silenced() ? store().analyticsId() : null; } catch { event.returnValue = null; }
   });
   ipcMain.handle("desktop-analytics:set", from("desktop-analytics:set", ["local"], (_, enabled) => { store().setAnalytics(enabled === true); }));
   ipcMain.on("desktop-language:read", event => {
