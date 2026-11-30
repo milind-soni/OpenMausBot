@@ -12,6 +12,13 @@ describe("live settings", () => {
     expect(liveSettingsFor({} as AppConfig)).toEqual({ configured: false, voice: "", readTypedReplies: true, idleMinutes: 5 });
   });
 
+  it("defaults the standby timeout only when standby is opted into", () => {
+    expect(liveSettingsFor({} as AppConfig)).not.toHaveProperty("standby");
+    expect(liveSettingsFor({ live: { standby: true } } as AppConfig)).toMatchObject({ standby: true, standbyIdleSeconds: 15 });
+    expect(liveSettingsFor({ live: { standby: true, standbyIdleSeconds: 60 } } as AppConfig)).toMatchObject({ standby: true, standbyIdleSeconds: 60 });
+    expect(liveSettingsFor({ live: { standbyIdleSeconds: 30 } } as AppConfig)).toMatchObject({ standbyIdleSeconds: 30 });
+  });
+
   it("reports saved values and where the key comes from, never the key", () => {
     const settings = liveSettingsFor({ live: { key: "sk-test", voice: "sol", readTypedReplies: false, idleMinutes: 12 } } as AppConfig);
     expect(settings).toEqual({ configured: true, keySource: "live", voice: "sol", readTypedReplies: false, idleMinutes: 12 });
@@ -28,9 +35,13 @@ describe("live settings", () => {
     expect(liveCallKey({ live: liveConfigWithEnv(stored, { OMB_LIVE_PROVIDER: "azure" }) })).toEqual({ key: legacy.key, source: "live" });
   });
 
-  it("reports a saved Gemini voice beside the GPT-Live one, and nothing when it is cleared", () => {
-    expect(liveSettingsFor({ live: { voice: "cedar", geminiVoice: "Kore" } } as AppConfig)).toMatchObject({ voice: "cedar", geminiVoice: "Kore" });
-    expect(liveSettingsFor({ live: { geminiVoice: "" } } as AppConfig)).not.toHaveProperty("geminiVoice");
+  it("reports a saved Gemini voice and model beside the GPT-Live one, and nothing when cleared", () => {
+    expect(liveSettingsFor({ live: { voice: "cedar", geminiVoice: "Kore", geminiModel: "gemini-3.1-flash-live-preview" } } as AppConfig))
+      .toMatchObject({ voice: "cedar", geminiVoice: "Kore", geminiModel: "gemini-3.1-flash-live-preview" });
+    expect(liveSettingsFor({ live: { geminiVoice: "", geminiModel: "" } } as AppConfig)).not.toHaveProperty("geminiVoice");
+    expect(liveSettingsFor({ live: { geminiModel: "" } } as AppConfig)).not.toHaveProperty("geminiModel");
+    expect(liveCallEndpoint({ live: { provider: "gemini", geminiModel: "gemini-3.1-flash-live-preview" } } as AppConfig, {})?.model)
+      .toBe("gemini-3.1-flash-live-preview");
   });
 });
 
@@ -361,5 +372,21 @@ describe("Live calls through ElevenLabs", () => {
     const settings = liveSettingsFor(cfg);
     expect(settings).toMatchObject({ configured: true, keySource: "elevenlabs", provider: "elevenlabs" });
     expect(JSON.stringify(settings)).not.toContain("eleven-secret");
+  });
+});
+
+describe("live history limit settings", () => {
+  it("keeps defaults omitted until configured and clamps over-cap limits to the active provider", () => {
+    expect(liveSettingsFor({ live: { provider: "gemini", historyMessages: 200, historyMessageChars: 12_000, historyTotalChars: 60_000 } } as AppConfig))
+      .toMatchObject({ provider: "gemini", historyMessages: 200, historyMessageChars: 12_000, historyTotalChars: 60_000 });
+    expect(liveSettingsFor({ live: { provider: "openai", historyMessages: 200, historyMessageChars: 12_000, historyTotalChars: 60_000 } } as AppConfig))
+      .toMatchObject({ historyMessages: 128, historyMessageChars: 6_000, historyTotalChars: 6_000 });
+  });
+
+  it("validates history limit patches against the effective provider's limit", () => {
+    expect(() => liveSavePatch({ provider: "openai" }, { historyMessages: 200 })).toThrow(expect.objectContaining({ status: 400 }));
+    expect(() => liveSavePatch({ provider: "fish" }, { historyMessageChars: 6_000 })).toThrow(expect.objectContaining({ status: 400 }));
+    expect(liveSavePatch({ provider: "openai" }, { provider: "gemini", historyMessages: 200, historyMessageChars: 10_000, historyTotalChars: 50_000 }))
+      .toEqual({ provider: "gemini", historyMessages: 200, historyMessageChars: 10_000, historyTotalChars: 50_000 });
   });
 });

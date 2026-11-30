@@ -1,7 +1,9 @@
 // What GET /api/config tells the app about the server and its settings (re-exported by store.tsx).
 import type { EffortLevel, LiveSettings } from "../../shared/wire";
 import type { ImageComplexity, ImageProvider } from "../../shared/image-generation";
+import type { FishSynthesis, FishTtsModel } from "../../shared/fish-voice";
 import type { ToolGroup } from "../../shared/tool-groups";
+import type { VoicePlaybackRate } from "../../shared/voice-playback";
 import type { OnboardingStatus } from "@/lib/onboarding";
 import type { ModelSelection } from "./store";
 
@@ -109,12 +111,14 @@ export interface ConfigStatus {
     model?: string;
     /** Voice note with every reply, for every bot without its own choice. Absent from older servers. */
     everyReply?: boolean;
+    playbackRate?: VoicePlaybackRate;
     /** "elevenlabs": the person chose to be heard through their own ElevenLabs key (Scribe). Absent: the default. */
     hearWith?: "elevenlabs";
     /** The language the person speaks to Scribe (ISO 639 code); absent lets Scribe detect it. */
     hearLanguage?: string;
     /** Fish Audio speech model; present only while Fish is the provider. */
-    fishModel?: "s2.1-pro" | "s2.1-pro-free";
+    fishModel?: FishTtsModel;
+    fishSynthesis?: FishSynthesis;
     /** ElevenLabs voice comes with Cloud Pro; no key is saved. */
     included?: boolean;
   };
