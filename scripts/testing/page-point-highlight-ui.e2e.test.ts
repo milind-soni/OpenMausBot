@@ -96,7 +96,7 @@ type Report = {
     await expect.poll(() => evaluate(`Boolean(document.querySelector('[data-page-fullscreen] iframe') && window.__pointReport)`), { timeout: 30_000 }).toBe(true);
     const frameBox = () => evaluate(`(() => { const r = document.querySelector('[data-page-fullscreen] iframe').getBoundingClientRect(); return { left: r.left, top: r.top }; })()`) as Promise<{ left: number; top: number }>;
     const report = () => evaluate("window.__pointReport") as Promise<Report>;
-    const drag = async () => {
+    const drag = async (kept = true) => {
       const box = await frameBox();
       const { phrase, hits } = await report();
       expect(hits).toEqual(["phrase", "phrase"]);
@@ -105,7 +105,8 @@ type Report = {
       await mouse("down");
       await mouse("move", String(Math.round(box.left + phrase.right - 1)), String(y), "--steps", "12");
       await mouse("up");
-      await expect.poll(report, { timeout: 10_000 }).toMatchObject({
+      // In Point mode the page takes the selection as a highlight at once, so it is not left selected.
+      if (kept) await expect.poll(report, { timeout: 10_000 }).toMatchObject({
         selected: "Selected phrase", moves: expect.arrayContaining([expect.objectContaining({ buttons: 1, target: "phrase", trusted: true })]),
       });
     };
@@ -119,9 +120,8 @@ type Report = {
     await ui("click", "--name", "Point");
     await expect.poll(() => evaluate(`document.querySelector('[data-page-fullscreen] button[aria-pressed=true]')?.textContent.trim()`)).toBe("Point");
     await expect.poll(async () => (await report()).cursor, { timeout: 10_000 }).toBe("crosshair");
-    await drag();
-    await expect.poll(() => evaluate(`![...document.querySelectorAll('[data-page-fullscreen] button')].find(b => b.textContent.trim() === 'Highlight selection')?.disabled`)).toBe(true);
-    await ui("click", "--name", "Highlight selection");
+    // In Point mode a selection becomes a highlight as the pointer lifts; there is no button for it.
+    await drag(false);
     await expect.poll(() => evaluate(`document.querySelector('[data-pointed-chip]')?.textContent`), { timeout: 10_000 }).toContain("Selected phrase");
     await expect.poll(async () => (await report()).highlights, { timeout: 10_000 }).toEqual(["Selected phrase"]);
     await expect.poll(async () => (await report()).marks, { timeout: 10_000 }).toEqual([{ number: "1", display: "block" }]);
@@ -157,7 +157,8 @@ type Report = {
         console.log(`Page point screenshot: ${path}`);
       }
     }
-    await ui("click", "--name", "Clear all");
+    await ui("click", "--name", "Remove “Selected phrase”");
+    await ui("click", "--name", "Remove “Pin target”");
     await expect.poll(() => evaluate("document.querySelectorAll('[data-pointed-chip]').length")).toBe(0);
     await expect.poll(async () => (await report()).marks, { timeout: 10_000 }).toEqual([]);
     await expect.poll(async () => (await report()).highlights, { timeout: 10_000 }).toBeNull();

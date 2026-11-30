@@ -13,7 +13,7 @@ import { MAX_WEB_PANELS } from "@/lib/web-panels";
 import type { AppPayload } from "../../../shared/app";
 import type { PublishedPageCard } from "../../../shared/published-page";
 import { botHtmlDocument } from "../../../shared/app-frame/document";
-import { highlightSelectionMessage, marksMessage, POINT_LIMITS, POINT_SELECTION_METHOD, POINTED_METHOD } from "../../../shared/app-frame/point";
+import { marksMessage, POINT_LIMITS, POINT_SELECTION_METHOD, POINTED_METHOD } from "../../../shared/app-frame/point";
 import { createAppPool, type AppPool } from "./app-pool";
 import { AppMessage, forgetAppRows } from "./AppMessage";
 import { PAGE_HEIGHT } from "./PageTools";
@@ -133,7 +133,7 @@ describe("a bot's page in the chat", () => {
     expect(chips()).toEqual([]);
     await click("Point", card());
     expect(posted).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "mausbot/point", params: { on: true } }, "*");
-    expect(card().textContent).toContain("select text and choose Highlight selection");
+    expect(card().textContent).toContain("or select text, to point at it");
     await fromFrame(PICK, window);
     expect(chips()).toEqual([]);
     await fromFrame(PICK, inlineFrame().contentWindow);
@@ -156,15 +156,14 @@ describe("a bot's page in the chat", () => {
     const page = payload({ doc: "d1", rev: 1, history: ["d0"] });
     await render(row(page));
     await click("Point", card());
-    const select = { jsonrpc: "2.0", method: POINT_SELECTION_METHOD, params: { state: "ready" } };
-    const highlight = button("Highlight selection", card());
+    // A selection becomes a highlight in the page itself as the pointer lifts: there is no button for it here.
+    const tooLong = { jsonrpc: "2.0", method: POINT_SELECTION_METHOD, params: { state: "too-long" } };
     const posted = vi.spyOn(inlineFrame().contentWindow!, "postMessage").mockImplementation(() => {});
-    await fromFrame(select, window);
-    expect(highlight.disabled).toBe(true);
-    await fromFrame(select, inlineFrame().contentWindow);
-    expect(highlight.disabled).toBe(false);
-    await click("Highlight selection", card());
-    expect(posted).toHaveBeenCalledWith(highlightSelectionMessage(), "*");
+    expect(button("Highlight selection", card())).toBeUndefined();
+    await fromFrame(tooLong, window);
+    expect(card().textContent).not.toContain("too long");
+    await fromFrame(tooLong, inlineFrame().contentWindow);
+    expect(card().textContent).toContain("This selection is too long");
     const first = { start: 0, end: 2, fingerprint: 7 };
     const second = { start: 6, end: 8, fingerprint: 7 };
     const { selector } = PICK.params;
@@ -198,8 +197,7 @@ describe("a bot's page in the chat", () => {
     expect(sent.pointed).toMatchObject([{ selector }, { selector, rev: 1, text: "42", range: second, note: "Wrong total" }]);
     expect(newer).toHaveBeenLastCalledWith(marksMessage([]), "*");
     await act(async () => { sent.restore(); });
-    await click("Clear all", host);
-    expect(newer).toHaveBeenLastCalledWith(marksMessage([]), "*");
+    expect(newer).toHaveBeenLastCalledWith(marksMessage([selector, { selector, range: second }]), "*");
   });
 
   it("sends Point and the numbered outlines again to the frame a reload puts in place", async () => {
@@ -334,16 +332,6 @@ describe("pointed chips", () => {
     const kept = takePointedChips("t1")!.pointed.map((element) => element.selector);
     expect(kept).toHaveLength(POINT_LIMITS.perMessage);
     expect(kept[0]).toBe("s0");
-  });
-
-  it("shows the count and clears only this conversation's points", () => {
-    for (let n = 0; n < 55; n++) addPointedChip("t1", chip(`s${n}`));
-    addPointedChip("t2", chip("other"));
-    act(() => root.render(createElement(PointedChips, { threadId: "t1" })));
-    expect(host.textContent).toContain("55 points");
-    act(() => button("Clear all", host).click());
-    expect(takePointedChips("t1")).toBeNull();
-    expect(takePointedChips("t2")!.pointed).toHaveLength(1);
   });
 
   it("carry the person's note on a part, trimmed and clipped, and keep it when the same part is picked again", () => {

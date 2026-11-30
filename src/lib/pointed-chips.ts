@@ -78,12 +78,6 @@ export function takePointedChips(threadId: string): { pointed: PointedElement[];
   };
 }
 
-export function clearPointedChips(threadId: string): void {
-  if (!chips[threadId]) return;
-  const { [threadId]: _cleared, ...rest } = chips;
-  set(rest);
-}
-
 export function forgetPointedChips(): void {
   set({});
 }

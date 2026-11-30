@@ -13,7 +13,7 @@ import { addPointedChip, usePointedChips } from "@/lib/pointed-chips";
 import { latestWebPanels, setWebPanels, useWebPanels } from "@/lib/web-panel-preferences";
 import { findPinnedPage, MAX_WEB_PANELS, togglePinnedPage, type PinnedChatPage } from "@/lib/web-panels";
 import type { AppDocument, AppPayload } from "../../../shared/app";
-import { highlightSelectionMessage, marksMessage, pointMessage, readPointEvent, type PointMark, type PointSelectionState } from "../../../shared/app-frame/point";
+import { marksMessage, pointMessage, readPointEvent, type PointMark, type PointSelectionState } from "../../../shared/app-frame/point";
 import type { PublishedPageCard } from "../../../shared/published-page";
 import { canonicalDownloadFilename } from "../AttachmentPreview";
 import { appDownloadPath, publishAppPage, unpublishPage } from "./app-api";
@@ -197,9 +197,6 @@ export function usePagePoint(args: { frame(): HTMLIFrameElement | null | undefin
   return {
     pointing, selection: args.ready ? selection : "none" as const,
     toggle: () => set(!on.current), stop: () => { if (on.current) set(false); },
-    highlight: () => {
-      if (on.current && latest.current.ready) latest.current.frame()?.contentWindow?.postMessage(highlightSelectionMessage(), "*");
-    },
   };
 }
 
@@ -322,13 +319,7 @@ export function PageNotes({ version, point, share, save, room, className }: Pick
     );
   }
   if (save.reason) rows.push(<p key="save" role="alert" dir="auto" className="px-1 text-[13px] text-danger">{save.reason}</p>);
-  if (point.pointing) rows.push(
-    <div key="hint" className="flex flex-wrap items-center gap-2 rounded-xl bg-accent/10 px-3 py-2 text-[13px] text-ink">
-      <span role="status" className="min-w-0 flex-1">{t(point.selection === "too-long" ? "chat.preview.pointSelectionTooLong" : "chat.preview.pointSelectionHint")}</span>
-      <button type="button" className={cn(ASK_CHIP, ASK_CHIP_IDLE, "disabled:opacity-50")} disabled={point.selection !== "ready"}
-        onPointerDown={(event) => event.preventDefault()} onClick={point.highlight}>{t("chat.preview.highlightSelection")}</button>
-    </div>,
-  );
+  if (point.pointing) rows.push(<div key="hint" role="status" className="rounded-2xl bg-accent/10 px-3 py-2 text-[13px] text-ink">{t(point.selection === "too-long" ? "chat.preview.pointSelectionTooLong" : "chat.preview.pointSelectionHint")}</div>);
   return rows.length ? <div className={cn("flex flex-col gap-2", className)}>{rows}</div> : null;
 }
 

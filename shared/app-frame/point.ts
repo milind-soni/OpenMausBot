@@ -446,6 +446,11 @@ export const APP_POINT_SOURCE = `(function () {
     var element = pickable(event.target);
     if (element && element !== current) { current = element; place(element); }
   }, true);
+  // Text selected while Point is on becomes a highlight as the pointer lifts, so no button is needed; Enter does the same.
+  // Registered before the listeners below, which stop the event for everything after them.
+  window.addEventListener("mouseup", function () {
+    if (on) setTimeout(function () { if (on && selectionOf()) highlightSelection(); }, 0);
+  }, true);
   ["pointerdown", "mousedown", "pointerup", "mouseup", "touchstart", "selectstart"].forEach(function (type) {
     window.addEventListener(type, function (event) {
       if (!on) return;

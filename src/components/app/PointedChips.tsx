@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Crosshair, Highlighter, StickyNote, X } from "lucide-react";
 import { t } from "@/lib/i18n";
-import { clearPointedChips, removePointedChip, setPointedNote, usePointedChips } from "@/lib/pointed-chips";
+import { removePointedChip, setPointedNote, usePointedChips } from "@/lib/pointed-chips";
 import { pointedLabel } from "../../../shared/app-frame/point";
 
 /** The parts of a page the person pointed at, waiting to go with their next message. Each is numbered as its outline
@@ -15,10 +15,6 @@ export function PointedChips({ threadId }: { threadId: string }) {
   const openLabel = open ? pointedLabel(open) ?? t("chat.preview.pointedPart") : "";
   return (
     <div data-pointed-chips className="mb-2">
-      <div className="mb-1 flex items-center gap-2 text-[12px] text-ink-secondary">
-        <span>{chips.length === 1 ? t("chat.preview.onePoint") : t("chat.preview.pointCount", { count: chips.length })}</span>
-        <button type="button" onClick={() => { clearPointedChips(threadId); setEditing(null); }} className="hover:text-ink hover:underline">{t("chat.preview.clearPoints")}</button>
-      </div>
       <div ref={list} className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
         {chips.map((chip, index) => {
           const label = pointedLabel(chip) ?? t("chat.preview.pointedPart");
