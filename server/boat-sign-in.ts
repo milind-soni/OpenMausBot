@@ -123,12 +123,13 @@ const sameText = (left: string, right: string): boolean => {
   return timingSafeEqual(a, b);
 };
 
-/** The origin the tokens go to: https, or a loopback stand-in in development and tests. */
+/** Boat's authorization server, as its own metadata document (boat.dev/.well-known/oauth-authorization-server) names it:
+ * `/api/box/oauth2/{authorize,token,revoke}` on the API's origin. https, or a loopback stand-in in development and tests. */
 export function boatOAuthBase(api: string): string | null {
   try {
     const parsed = new URL(api);
     const loopback = parsed.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname);
-    return parsed.protocol === "https:" || loopback ? `${parsed.origin}/api/boat/oauth2` : null;
+    return parsed.protocol === "https:" || loopback ? `${parsed.origin}/api/box/oauth2` : null;
   } catch {
     return null;
   }
@@ -328,7 +329,8 @@ export class BoatSignIn {
         : this.settle(flow, "failed", "Boat did not accept this sign-in. Return to the app and try again.");
     }
     const scopes = answer.scopes ?? [...BOAT_SIGN_IN_SCOPES];
-    const refusal = await this.options.beforeConnect?.(answer.access).catch(() => "The cloud computers this installation remembers could not be checked.");
+    const refusal = await this.unusable(answer.access, scopes)
+      ?? await this.options.beforeConnect?.(answer.access).catch(() => "The cloud computers this installation remembers could not be checked.");
     if (refusal) {
       await this.giveBack(answer.refresh);
       return this.settle(flow, "refused", `Not signed in: ${refusal}`.slice(0, 400));
@@ -358,6 +360,26 @@ export class BoatSignIn {
     // The earlier connection's tokens are only dropped, never revoked: a revoke gives up the app's access to the account,
     // and the account may be the one just connected.
     return this.settle(flow, "connected", "You can close this tab and return to the app.");
+  }
+
+  /** Why a sign-in just made cannot run cloud computers at all, in the person's words; null when it can. Asked before the
+   * account check, whose own words are about API keys. */
+  private async unusable(bearer: string, scopes: readonly string[]): Promise<string | null> {
+    const SEE = "the app must be allowed to see your sandboxes. Sign in again and keep \"sandbox.read\" ticked on Boat's screen.";
+    if (!holds(scopes, "sandbox.read")) return SEE;
+    try {
+      const response = await this.fetch(`${this.options.api()}/sandboxes?limit=1`, { headers: { authorization: `Bearer ${bearer}` }, redirect: "error", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+      if (response.ok) return null;
+      const body: any = await response.json().catch(() => null);
+      const code = typeof body?.error === "string" ? body.error : body?.error?.code ?? body?.code;
+      if (response.status === 400 && code === "org_required") {
+        return "you ticked several organizations and none of them is your default. Sign in again and tick one organization only on Boat's screen, or set a default organization in boat.dev.";
+      }
+      if (response.status === 403) return code === "api_key_action_forbidden" ? SEE : "boat.dev did not let this sign-in see your sandboxes. Sign in again and tick the organization and environments your cloud computers are in.";
+      return null;
+    } catch {
+      return null;
+    }
   }
 
   /** Tokens Boat issued for a sign-in that was not kept. Revoking gives up the app's access to the account, so it is done
@@ -512,7 +534,7 @@ export class BoatSignIn {
     }
     const next: BoatSignInDocument = {
       ...document, refresh: answer.refresh, access: answer.access, expiresAt: this.now() + answer.expiresIn * 1000,
-      scopes: answer.scopes ?? document.scopes,
+      scopes: answer.scopes ?? document.scopes, prefer: this.document?.prefer ?? document.prefer,
     };
     // From here the old refresh token is dead at Boat. The new one is saved before its access token goes to any caller.
     this.document = next;
@@ -527,16 +549,23 @@ export class BoatSignIn {
     return next.access;
   }
 
-  /** A pasted key was saved after the sign-in: it is the one used from now on. */
+  /** A pasted key was saved after the sign-in: it is the one used from now on. The switch is made here at once; the
+   * returned promise is its save, which the caller must not wait for inside anything the store itself waits on (the
+   * packaged app saves a key and this connection through one queue). */
   preferKey(): Promise<void> {
+    const document = this.document;
+    if (!this.enabled || !document || document.prefer === "key") return Promise.resolve();
+    this.document = { ...document, prefer: "key" };
+    this.changed();
     return this.exclusive(async () => {
-      const document = this.document;
-      if (!this.enabled || !document || document.prefer === "key") return;
-      const next = { ...document, prefer: "key" as const };
-      await this.save(next);
-      this.document = next;
-      this.changed();
+      if (this.document) await this.save(this.document);
     });
+  }
+
+  /** The next Boat call would first renew the token (and save it). */
+  renewalDue(): boolean {
+    const document = this.document;
+    return Boolean(this.enabled && document && !document.needsSignIn && (this.unsaved || document.expiresAt - this.now() <= REFRESH_MARGIN_MS));
   }
 
   /** Disconnect: Boat is told first, then the connection is forgotten here whatever Boat answered. */

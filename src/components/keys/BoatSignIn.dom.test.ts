@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BoatSignInStatus } from "../../../shared/boat-sign-in";
 import { setLocale } from "@/lib/i18n";
 
-const api = vi.fn(async (path: string, _init?: { method?: string }): Promise<unknown> => (path.endsWith("/start") ? { url: "https://boat.dev/api/boat/oauth2/authorize?client_id=x&state=y" } : { ok: true }));
+const api = vi.fn(async (path: string, _init?: { method?: string }): Promise<unknown> => (path.endsWith("/start") ? { url: "https://boat.dev/api/box/oauth2/authorize?client_id=x&state=y" } : { ok: true }));
 vi.mock("@/state/api", () => ({ api }));
 const openExternalLink = vi.fn(async (_url: string) => {});
 vi.mock("@/lib/app-links", () => ({ openExternalLink }));
@@ -39,19 +39,19 @@ it("not connected: the button with Boat's mark first, then \"or paste an API key
   expect(host.querySelector("[data-boat-disconnect]")).toBeNull();
   await click(button);
   expect(api).toHaveBeenCalledWith("/api/boat/sign-in/start", { method: "POST" });
-  expect(openExternalLink).toHaveBeenCalledWith("https://boat.dev/api/boat/oauth2/authorize?client_id=x&state=y");
+  expect(openExternalLink).toHaveBeenCalledWith("https://boat.dev/api/box/oauth2/authorize?client_id=x&state=y");
 });
 
 it("opens nothing but Boat's own sign-in page, whatever the server answers", async () => {
-  api.mockResolvedValueOnce({ url: "https://boat.dev.evil.example/api/boat/oauth2/authorize" });
+  api.mockResolvedValueOnce({ url: "https://boat.dev.evil.example/api/box/oauth2/authorize" });
   await show(NONE);
   await click(host.querySelector("[data-boat-sign-in]"));
   expect(openExternalLink).not.toHaveBeenCalled();
   expect(host.querySelector("[role=alert]")?.textContent).toBe("Couldn't open the sign-in page in your browser. Try again.");
-  for (const bad of ["https://boat.dev/other", "http://boat.dev/api/boat/oauth2/authorize", "https://user@boat.dev/api/boat/oauth2/authorize", "javascript:alert(1)", "https://boat.dev:444/api/boat/oauth2/authorize", 7, null]) {
+  for (const bad of ["https://boat.dev/other", "http://boat.dev/api/box/oauth2/authorize", "https://user@boat.dev/api/box/oauth2/authorize", "javascript:alert(1)", "https://boat.dev:444/api/box/oauth2/authorize", 7, null]) {
     expect(isBoatSignInUrl(bad), String(bad)).toBe(false);
   }
-  expect(isBoatSignInUrl("https://boat.dev/api/boat/oauth2/authorize?state=a")).toBe(true);
+  expect(isBoatSignInUrl("https://boat.dev/api/box/oauth2/authorize?state=a")).toBe(true);
 });
 
 it("waiting for Boat: says so, and Cancel spends the link", async () => {

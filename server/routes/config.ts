@@ -298,6 +298,12 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       const currentBoatToken = cfg.box?.signIn ? BOAT_SIGN_IN_MARK : cfg.box?.token?.trim() ?? "";
       const nextBoatToken = patch.box?.token === undefined ? currentBoatToken : patch.box.token || (boatSignIn()?.connected() ? BOAT_SIGN_IN_MARK : "");
       const changingBoatToken = patch.box?.token !== undefined && nextBoatToken !== currentBoatToken;
+      // The checks below call Boat with the sign-in. A token due for renewal must be saved before it is used, and the
+      // packaged app's save waits for this very request: renew it outside the request and ask for the save again.
+      if (changingBoatToken && [currentBoatToken, nextBoatToken].includes(BOAT_SIGN_IN_MARK) && url.searchParams.get("secretStorage") === "external" && boatSignIn()?.renewalDue()) {
+        void boatSignIn()?.accessToken().catch(() => undefined);
+        return json(res, 503, { error: "Your Boat account sign-in is being renewed. Save the key again in a moment." });
+      }
       const currentVpsAlias = vpsSshAlias(cfg);
       const nextVpsAlias = patch.vps === undefined
         ? currentVpsAlias
@@ -662,8 +668,9 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         throw error;
       }
       if (patch.box?.token) {
-        // The key was set last, so it is the one used from now on; if that cannot be saved the sign-in stays in use, and Settings shows which.
-        await boatSignIn()?.preferKey().catch(() => undefined);
+        // The key was set last, so it is the one used from now on. Never awaited: the packaged app saves this key and the
+        // sign-in through one queue, and this request is inside that queue's turn.
+        void boatSignIn()?.preferKey().catch(() => undefined);
         Object.assign(cfg, loadConfig());
       }
       for (const key of resetKeys) if (key) forgetKey(key);

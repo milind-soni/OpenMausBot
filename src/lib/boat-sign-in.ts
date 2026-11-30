@@ -25,7 +25,7 @@ export function isBoatSignInUrl(value: unknown): value is string {
   try { url = new URL(value); } catch { return false; }
   const boat = url.protocol === "https:" && url.hostname === "boat.dev" && url.port === "";
   const standIn = url.protocol === "http:" && LOCAL_HOSTS.includes(url.hostname);
-  return (boat || standIn) && url.username === "" && url.password === "" && url.pathname === "/api/boat/oauth2/authorize" && url.hash === "";
+  return (boat || standIn) && url.username === "" && url.password === "" && url.pathname === "/api/box/oauth2/authorize" && url.hash === "";
 }
 
 export async function startBoatSignIn(): Promise<void> {

@@ -34,7 +34,7 @@ const refusal = (status: number, error: string, message: string): Response =>
 function words(status: number, code: string, method: string, scope: BoatScope | null): string | null {
   if (status === 400) {
     return code === "org_required"
-      ? `Your Boat account sign-in covers several organizations and none of them is your default. Sign in to Boat again in ${SETTINGS} and tick one place, or set a default organization in boat.dev`
+      ? `Your Boat account sign-in covers several organizations and none of them is your default. Sign in to Boat again in ${SETTINGS} and tick one organization only on that screen, or set a default organization in boat.dev`
       : null;
   }
   if (status === 401) return BOAT_SIGN_IN_PROBLEM["needs-sign-in"];

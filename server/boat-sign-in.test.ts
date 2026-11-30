@@ -1,7 +1,7 @@
 // "Sign in with Boat" against a local stand-in for Boat (server/testing/fake-boat-oauth.ts): nothing here reaches boat.dev.
 import { createServer, request, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -11,7 +11,9 @@ import { BOAT_SIGN_IN_MARK } from "../shared/boat-sign-in.ts";
 import { boatFetch } from "./boat.ts";
 import { BOAT_SIGN_IN_CALLBACK_PATH, BOAT_SIGN_IN_CLIENT_ID, BOAT_SIGN_IN_PORTS, BOAT_SIGN_IN_SCOPES, BoatSignIn, boatScopeFor, type BoatSignInPersistence } from "./boat-sign-in.ts";
 import { createBoatSignInHost, type BoatSignInHost } from "./boat-sign-in-host.ts";
-import { BOAT_SIGN_IN_ENV, BOAT_SIGN_IN_FILE, createBoatSignInStore } from "./boat-sign-in-store.ts";
+import { BOAT_SIGN_IN_ENV, BOAT_SIGN_IN_FILE, createBoatSignInStore, type BoatSignInStore } from "./boat-sign-in-store.ts";
+import { createBoatSignInStore as createDesktopBoatSignInStore } from "../electron/boat-sign-in-store.mjs";
+import { createSecureCredentialState } from "../electron/secure-credential-state.mjs";
 import { setBoatSignIn } from "./boat-sign-in-use.ts";
 import { loadConfig, WORKSPACE_CREDENTIAL_ENV, type AppConfig } from "./config.ts";
 import { json } from "./harness/http.ts";
@@ -92,7 +94,7 @@ describe("signing in", () => {
     const { state, persistence } = memory();
     const signIn = signInWith(persistence);
     const started = new URL(signIn.start("owner", PORT).url);
-    expect(started.origin + started.pathname).toBe(`${fake.origin}/api/boat/oauth2/authorize`);
+    expect(started.origin + started.pathname).toBe(`${fake.origin}/api/box/oauth2/authorize`);
     expect(Object.fromEntries(started.searchParams)).toMatchObject({
       response_type: "code", client_id: BOAT_SIGN_IN_CLIENT_ID, redirect_uri: `http://127.0.0.1:${PORT}/api/boat/oauth/callback`,
       scope: BOAT_SIGN_IN_SCOPES.join(" "), code_challenge_method: "S256",
@@ -402,6 +404,19 @@ describe("what the person allowed", () => {
     expect(fake.counts.api).toBe(sent);
   });
 
+  it("a sign-in that cannot see sandboxes, or names no organization, is refused in its own words, never as a rejected API key", async () => {
+    const { state, persistence } = memory();
+    const signIn = signInWith(persistence, { beforeConnect: async () => "boat.dev rejected the Boat API key — update it in Settings → AI → Other services" });
+    const blind = await connect(signIn, { scopes: BOAT_SIGN_IN_SCOPES.filter((scope) => scope !== "sandbox.read") });
+    expect(blind.answer).toMatchObject({ status: 400, text: expect.stringContaining("keep \"sandbox.read\" ticked") });
+    fake.requireOrg(true);
+    const several = await connect(signIn);
+    expect(several.answer).toMatchObject({ status: 400, text: expect.stringContaining("tick one organization only on Boat's screen") });
+    for (const answer of [blind.answer, several.answer]) expect(answer.text).not.toContain("API key");
+    expect(state.value).toBeNull();
+    expect(signIn.status(false, "owner").last).toEqual({ outcome: "refused" });
+  });
+
   it("without account.read it connects and shows no account", async () => {
     const signIn = signInWith(memory().persistence);
     await connect(signIn, { scopes: BOAT_SIGN_IN_SCOPES.filter((scope) => scope !== "account.read") });
@@ -545,6 +560,41 @@ describe("where the connection is kept", () => {
     expect(excludedWorkspaceAuthPath(BOAT_SIGN_IN_FILE)).toBe(true);
     await store.persistence.write(null);
     expect(store.persistence.read()).toBeNull();
+  });
+
+  it("in the packaged app a key saved beside a sign-in never waits on the queue it is saved through", async () => {
+    // The app's real serialized credential writer, its real store, and the server's store, joined as the private port joins them.
+    const credentials = createSecureCredentialState({}, async () => {});
+    let server: BoatSignInStore;
+    const desktop = createDesktopBoatSignInStore({ packaged: true, read: () => credentials.read(), update: (derive) => credentials.update(derive), log: () => {} });
+    const port = { postMessage: (message: unknown) => { server.receive(message); } };
+    server = createBoatSignInStore({ dataDir: dir, env: { [BOAT_SIGN_IN_ENV]: "" }, post: (message) => desktop.receive(port, message) });
+    const signIn = signInWith(server.persistence);
+    expect((await connect(signIn)).answer.status).toBe(200);
+    const kept = () => JSON.parse(String(credentials.read().boatSignIn)) as { prefer: string; access: string };
+    expect(kept().prefer).toBe("signIn");
+
+    // The app saves a pasted key: the server's part of that save runs inside the writer's turn, as PUT /api/config does.
+    let saving: Promise<void> | undefined;
+    await credentials.update((document) => ({ ...document, boxToken: "boat_pasted_key_0003" }), async () => {
+      saving = signIn.preferKey();
+      // Used at once, though its save can only land after this turn ends.
+      expect(signIn.used(true)).toBe(false);
+    });
+    await saving;
+    expect(kept().prefer).toBe("key");
+    expect(credentials.read().boxToken).toBe("boat_pasted_key_0003");
+
+    // A renewal that comes due inside such a turn is started, not waited for, and is saved once the turn ends.
+    advance(58 * MINUTE);
+    expect(signIn.renewalDue()).toBe(true);
+    const before = kept().access;
+    let renewing: Promise<string> | undefined;
+    await credentials.update((document) => document, async () => { renewing = signIn.accessToken(); });
+    const renewed = await renewing!;
+    expect(renewed).not.toBe(before);
+    expect(kept()).toMatchObject({ access: renewed, prefer: "key" });
+    expect(signIn.renewalDue()).toBe(false);
   });
 
   it("the packaged app's server reads it from its environment once, then asks the app to read and save", async () => {
@@ -707,12 +757,32 @@ describe("on the server", () => {
   it("is not offered on a self-hosted server, a hosted Cloud or any other port: paste a key only", async () => {
     for (const more of [{ desktop: false }, { hosted: true }, { port: 5199 }, { port: 8800 }]) {
       make(more);
-      expect(host.statusPart(), JSON.stringify(more)).toEqual({ keySaved: false });
+      // Exactly what the config said before sign-in existed: nothing added.
+      expect(host.statusPart(), JSON.stringify(more)).toEqual({});
       expect((await call("POST", "/api/boat/sign-in/start")).status).toBe(403);
       expect((await get(`${BOAT_SIGN_IN_CALLBACK_PATH}?code=a&state=b`)).status).toBe(404);
       expect(host.signIn.used(false)).toBe(false);
     }
     for (const port of BOAT_SIGN_IN_PORTS) expect(make({ port }).statusPart().signIn?.available).toBe(true);
+  });
+
+  it("a sign-in Boat has ended can always be disconnected: it is only forgotten", async () => {
+    make();
+    const back = new URL(fake.approve((await call("POST", "/api/boat/sign-in/start")).body.url));
+    expect((await get(back.pathname + back.search)).status).toBe(200);
+    fake.disconnect();
+    // Found out by a call: the connection is now "sign in again".
+    const stored = JSON.parse(readFileSync(join(dir, BOAT_SIGN_IN_FILE), "utf8"));
+    writeFileSync(join(dir, BOAT_SIGN_IN_FILE), JSON.stringify({ ...stored, expiresAt: 0 }));
+    make();
+    Object.assign(cfg, loadConfig());
+    expect(cfg.box?.signIn).toBe(true);
+    expect((await boatFetch(cfg, "/sandboxes?limit=1")).status).toBe(401);
+    expect(host.statusPart().signIn?.state).toBe("needs-sign-in");
+    const revokes = fake.counts.revoke;
+    expect(await call("DELETE", "/api/boat/sign-in")).toEqual({ status: 200, body: { ok: true, revoked: true } });
+    expect(fake.counts.revoke).toBe(revokes);
+    expect(host.statusPart().signIn).toEqual({ available: true, state: "none", keySaved: false });
   });
 
   it("cancelling in the app spends the link", async () => {

@@ -63,7 +63,7 @@ export async function startFakeBoat(clientId: string, redirectUris: string[], ap
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://fake");
-    if (req.method === "POST" && url.pathname === "/api/boat/oauth2/token") {
+    if (req.method === "POST" && url.pathname === "/api/box/oauth2/token") {
       counts.token += 1;
       const form = new URLSearchParams(await body(req));
       if (form.get("client_id") !== clientId) return json(res, 401, { error: "invalid_client" });
@@ -104,7 +104,7 @@ export async function startFakeBoat(clientId: string, redirectUris: string[], ap
       }
       return json(res, 400, { error: "unsupported_grant_type" });
     }
-    if (req.method === "POST" && url.pathname === "/api/boat/oauth2/revoke") {
+    if (req.method === "POST" && url.pathname === "/api/box/oauth2/revoke") {
       counts.revoke += 1;
       const token = new URLSearchParams(await body(req)).get("token") ?? "";
       const grant = grants.find((one) => one.refresh === token || one.access === token);
@@ -137,7 +137,7 @@ export async function startFakeBoat(clientId: string, redirectUris: string[], ap
       const url = new URL(authorizeUrl);
       const params = url.searchParams;
       const redirectUri = params.get("redirect_uri") ?? "";
-      if (url.origin !== origin || url.pathname !== "/api/boat/oauth2/authorize" || params.get("response_type") !== "code" || params.get("client_id") !== clientId
+      if (url.origin !== origin || url.pathname !== "/api/box/oauth2/authorize" || params.get("response_type") !== "code" || params.get("client_id") !== clientId
         || !redirectUris.includes(redirectUri) || params.get("code_challenge_method") !== "S256" || !params.get("code_challenge") || !params.get("state")) {
         throw new Error("fake Boat: not an authorize address it accepts");
       }

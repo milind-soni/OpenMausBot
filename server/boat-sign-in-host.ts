@@ -37,8 +37,9 @@ export interface BoatSignInHostDeps {
 
 export interface BoatSignInHost {
   signIn: BoatSignIn;
-  /** For configStatus `box`: whether a key is saved, and the sign-in's state where it is offered. */
-  statusPart(): { keySaved: boolean; signIn?: BoatSignInStatus };
+  /** For configStatus `box`, only where sign-in is offered: whether a key is saved, and the sign-in's state. Elsewhere
+   * nothing, so that status is exactly what it was. */
+  statusPart(): { keySaved?: boolean; signIn?: BoatSignInStatus };
   /** Answers Boat's redirect; false when the request is not that. Runs before the sign-in gate: the state is the credential. */
   callback(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean>;
   routes: RouteHandler;
@@ -89,7 +90,7 @@ export function createBoatSignInHost(deps: BoatSignInHostDeps): BoatSignInHost {
 
   return {
     signIn,
-    statusPart: () => ({ keySaved: keySaved(), ...(enabled ? { signIn: signIn.status(keySaved()) } : {}) }),
+    statusPart: () => (enabled ? { keySaved: keySaved(), signIn: signIn.status(keySaved()) } : {}),
     receive: (message) => store.receive(message),
     async callback(req, res, url) {
       if (url.pathname !== BOAT_SIGN_IN_CALLBACK_PATH) return false;
@@ -117,7 +118,8 @@ export function createBoatSignInHost(deps: BoatSignInHostDeps): BoatSignInHost {
       }
       if (method === "DELETE" && path === "/api/boat/sign-in") {
         // Disconnecting changes the credential in use only when the sign-in is that credential.
-        const refusal = signIn.used(keySaved())
+        // A sign-in Boat has ended reaches nothing: it is only forgotten here, with nothing to check or revoke.
+        const refusal = signIn.used(keySaved()) && signIn.status(keySaved()).state === "connected"
           ? await checked(() => boatAccountChangeRefusal({ box: { token: BOAT_SIGN_IN_MARK } }, keySaved() ? { box: { token: deps.cfg.box?.token } } : null, deps.managedBoatOwners()))
           : null;
         if (refusal) return json(res, 409, { error: refusal });
