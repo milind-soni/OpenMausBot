@@ -348,7 +348,7 @@ describe("what the person allowed", () => {
     expect(created.status).toBe(403);
     expect(await created.json()).toMatchObject({ error: "api_key_action_forbidden", boatSignIn: true, message: expect.stringMatching(/does not let this app create a cloud computer: "sandbox\.create" was not allowed/) });
     const ran = await boatFetch(SIGNED_IN, "/sandboxes/bx_1/commands", { method: "POST", body: "{}" });
-    expect((await ran.json()).message).toContain("run commands on a cloud computer");
+    expect(((await ran.json()) as { message: string }).message).toContain("run commands on a cloud computer");
     expect(fake.counts.api).toBe(sent);
   });
 
