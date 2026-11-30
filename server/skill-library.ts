@@ -519,7 +519,7 @@ function renamedSkillMd(raw: string, from: string, to: string): string {
   const fieldsStart = frontmatter.index + frontmatter[0].indexOf(fields);
   const renamedFields = `${fields.slice(0, nameLine.index)}${nameLine[1]}${to}${fields.slice(nameLine.index + nameLine[0].length)}`;
   const withFrontmatter = raw.slice(0, fieldsStart) + renamedFields + raw.slice(fieldsStart + fields.length);
-  const bodyStart = frontmatter.index + frontmatter[0].length;
+  const bodyStart = frontmatter.index + frontmatter[0].length + renamedFields.length - fields.length;
   const normalized = (text: string) => text.trim().toLowerCase().replace(/[\s_-]+/g, "-").replace(/[^a-z0-9-]/g, "");
   const body = withFrontmatter.slice(bodyStart).replace(/^(#[ \t]+)([^\r\n]+?)[ \t]*$/m, (line, marks: string, title: string) =>
     normalized(title) === normalized(from) ? `${marks}${to}` : line);
@@ -560,18 +560,16 @@ function moveNamesInLists(value: Record<string, unknown>, from: string, to: stri
   return changed;
 }
 
-/** Renames a key in a one-level map of skill names, or in a map of bot ids to such maps. */
-function moveNameKeys(value: Record<string, unknown>, from: string, to: string): boolean {
-  if (!Object.hasOwn(value, from)) {
-    let changed = false;
-    for (const entry of Object.values(value)) {
-      if (isRecord(entry)) changed = moveNameKeys(entry, from, to) || changed;
-    }
-    return changed;
+/** Renames a key in each bot's map of skill names, never the bot ids themselves. */
+function moveNamesInBotMaps(value: Record<string, unknown>, from: string, to: string): boolean {
+  let changed = false;
+  for (const skills of Object.values(value)) {
+    if (!isRecord(skills) || !Object.hasOwn(skills, from)) continue;
+    if (!Object.hasOwn(skills, to)) skills[to] = skills[from];
+    delete skills[from];
+    changed = true;
   }
-  if (!Object.hasOwn(value, to)) value[to] = value[from];
-  delete value[from];
-  return true;
+  return changed;
 }
 
 function moveTopLevelKey(value: Record<string, unknown>, from: string, to: string): boolean {
@@ -582,12 +580,53 @@ function moveTopLevelKey(value: Record<string, unknown>, from: string, to: strin
 }
 
 function moveNamesInFile(path: string, move: (value: Record<string, unknown>) => boolean): void {
+  const parsed = readJsonFile(path);
+  if (!isRecord(parsed)) return;
+  if (move(parsed)) writeJsonFile(path, parsed);
+}
+
+function libraryOptOutFiles(dataDir: string): string[] {
   try {
-    const parsed = readJsonFile(path);
-    if (!isRecord(parsed)) return;
-    if (move(parsed)) writeJsonFile(path, parsed);
-  } catch {
-    // A record that cannot be rewritten must not leave the library half renamed.
+    return readdirSync(join(dataDir, "skill-state"), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => join(dataDir, "skill-state", entry.name, "library-opt-out.json"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+function libraryReferenceFiles(root: string, dataDir: string): string[] {
+  return [
+    join(root, "pending-assignments.json"),
+    join(root, "shared-assignments.json"),
+    join(root, "share-notes.json"),
+    join(root, "skill-burger-savers.json"),
+    ...libraryOptOutFiles(dataDir),
+  ];
+}
+
+type LibraryReferenceSnapshot = Array<{ path: string; text: string | null }>;
+
+function snapshotLibraryReferences(root: string, dataDir: string): LibraryReferenceSnapshot {
+  return libraryReferenceFiles(root, dataDir).map((path) => {
+    try {
+      return { path, text: readFileSync(path, "utf8") };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { path, text: null };
+      throw error;
+    }
+  });
+}
+
+function restoreLibraryReferences(snapshot: LibraryReferenceSnapshot): void {
+  for (const file of snapshot) {
+    try {
+      if (file.text === null) rmSync(file.path, { force: true });
+      else writeFileAtomic(file.path, file.text, { mode: 0o600 });
+    } catch {
+      // One failed restore must not stop the others; the caller reports the rename as failed.
+    }
   }
 }
 
@@ -596,7 +635,7 @@ function moveLibraryNameReferences(root: string, dataDir: string, from: string, 
   // An assignment recorded for the next boot.
   moveNamesInFile(join(root, "pending-assignments.json"), (value) => moveNamesInLists(value, from, to));
   // When a teammate was given the skill, so an older conversation keeps its prompt.
-  moveNamesInFile(join(root, "shared-assignments.json"), (value) => moveNameKeys(value, from, to));
+  moveNamesInFile(join(root, "shared-assignments.json"), (value) => moveNamesInBotMaps(value, from, to));
   // Which conversations were already told a team skill became available.
   moveNamesInFile(join(root, "share-notes.json"), (value) => {
     let changed = false;
@@ -608,25 +647,12 @@ function moveLibraryNameReferences(root: string, dataDir: string, from: string, 
   // A saved burger's saver keeps its rename/remove right.
   moveNamesInFile(join(root, "skill-burger-savers.json"), (value) => moveTopLevelKey(value, from, to));
   // Each bot's own off switch for an every-bot skill.
-  let botIds: string[];
-  try {
-    botIds = readdirSync(join(dataDir, "skill-state"), { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name);
-  } catch {
-    botIds = [];
-  }
-  for (const botId of botIds) {
-    const path = join(dataDir, "skill-state", botId, "library-opt-out.json");
+  for (const path of libraryOptOutFiles(dataDir)) {
     const current = readJsonFile(path);
     if (!Array.isArray(current)) continue;
     const moved = movedNameList(current, from, to);
     if (!moved) continue;
-    try {
-      writeJsonFile(path, moved);
-    } catch {
-      // The bot keeps its old entry until the file is writable; the library rename still completes.
-    }
+    writeJsonFile(path, moved);
   }
 }
 
@@ -655,7 +681,15 @@ export function renameLibrarySkill(input: {
   if (index[to]) return { error: `a skill named "${to}" is already in the library — choose a different name` };
   const fromDirectory = librarySkillDirectory(root, from);
   const toDirectory = librarySkillDirectory(root, to);
-  if (entryExistsWithoutFollowing(toDirectory)) return { error: `a folder named "${to}" is already in the library` };
+  if (entryExistsWithoutFollowing(toDirectory)) {
+    // Bytes no index entry names can be a source folder a failed archive left behind; set them aside so the name stays usable.
+    try {
+      mkdirSync(join(root, "archive", "unreferenced"), { recursive: true, mode: 0o700 });
+      renameSync(toDirectory, join(root, "archive", "unreferenced", `${to}.${randomUUID()}`));
+    } catch (error) {
+      return { error: `a folder named "${to}" could not be moved aside: ${error instanceof Error ? error.message : String(error)}` };
+    }
+  }
   let nextText: string;
   try {
     nextText = renamedSkillMd(readFileSync(join(fromDirectory, "SKILL.md"), "utf8"), from, to);
@@ -679,6 +713,13 @@ export function renameLibrarySkill(input: {
     rmSync(staged, { recursive: true, force: true });
     return { error: `the skill folder could not be renamed: ${error instanceof Error ? error.message : String(error)}` };
   }
+  let references: LibraryReferenceSnapshot;
+  try {
+    references = snapshotLibraryReferences(root, dataDir);
+  } catch (error) {
+    rmSync(toDirectory, { recursive: true, force: true });
+    return { error: `the references to the old name could not be read: ${error instanceof Error ? error.message : String(error)}` };
+  }
   const nextIndex = { ...index };
   delete nextIndex[from];
   nextIndex[to] = next;
@@ -688,17 +729,46 @@ export function renameLibrarySkill(input: {
     rmSync(toDirectory, { recursive: true, force: true });
     return { error: `could not update the skills library index: ${error instanceof Error ? error.message : String(error)}` };
   }
+  const archiveSource = () => {
+    try {
+      mkdirSync(join(root, "archive", "unreferenced"), { recursive: true, mode: 0o700 });
+      renameSync(fromDirectory, join(root, "archive", "unreferenced", `${from}.${randomUUID()}`));
+    } catch {
+      // The old folder is unreferenced; a later rename to that name moves it aside first.
+    }
+  };
   const patched: Array<{ botId: string; previous: string[] }> = [];
-  try {
-    moveLibraryNameReferences(root, dataDir, from, to);
+  const applyAssignments = () => {
     for (const bot of input.bots ?? []) {
       const current = bot.assignedSkills;
       if (!current?.includes(from)) continue;
       const assigned = [...new Set(current.map((name) => (name === from ? to : name)))].sort();
-      patched.push({ botId: bot.id, previous: [...current] });
+      if (!patched.some((change) => change.botId === bot.id)) patched.push({ botId: bot.id, previous: [...current] });
       input.patchAssigned?.(bot.id, assigned);
     }
+  };
+  try {
+    moveLibraryNameReferences(root, dataDir, from, to);
+    applyAssignments();
   } catch (error) {
+    let indexRestored = false;
+    try {
+      writeSkillLibraryIndex(root, index);
+      indexRestored = true;
+    } catch {}
+    if (!indexRestored) {
+      // The committed index keeps the new name, so finish the rename rather than leave old assignments behind.
+      try {
+        applyAssignments();
+        moveLibraryNameReferences(root, dataDir, from, to);
+        archiveSource();
+        skillLibraryEvents.emit("invalidate", { kind: "rename", name: to, from });
+        return librarySkillListing(root, next);
+      } catch (forwardError) {
+        return { error: `the rename could not be completed or rolled back: ${forwardError instanceof Error ? forwardError.message : String(forwardError)}` };
+      }
+    }
+    restoreLibraryReferences(references);
     for (const change of patched.reverse()) {
       try {
         input.patchAssigned?.(change.botId, change.previous);
@@ -706,22 +776,10 @@ export function renameLibrarySkill(input: {
         // The bot keeps the new name; its assignment is re-read on the next listing.
       }
     }
-    let restored = false;
-    try {
-      writeSkillLibraryIndex(root, index);
-      restored = true;
-    } catch {
-      // The new index names a folder that still exists; restoring it on the next write is the only safe step left.
-    }
-    if (restored) rmSync(toDirectory, { recursive: true, force: true });
+    rmSync(toDirectory, { recursive: true, force: true });
     return { error: `the rename could not be completed: ${error instanceof Error ? error.message : String(error)}` };
   }
-  try {
-    mkdirSync(join(root, "archive", "unreferenced"), { recursive: true, mode: 0o700 });
-    renameSync(fromDirectory, join(root, "archive", "unreferenced", `${from}.${randomUUID()}`));
-  } catch {
-    // The old folder is unreferenced and can be archived later; the rename itself is complete.
-  }
+  archiveSource();
   skillLibraryEvents.emit("invalidate", { kind: "rename", name: to, from });
   return librarySkillListing(root, next);
 }

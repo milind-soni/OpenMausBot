@@ -321,9 +321,11 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     if (!entry.source.startsWith(LEARN_SOURCE_PREFIX)) return { error: `skill "${change.name}" was imported — it cannot be renamed from here` };
     if (entry.reviewState !== "approved") return { error: `the library's "${change.name}" is switched off` };
     const audience = sourceAudience(self, threadId);
-    const wider = bots.filter((other) => other.id !== self.id && other.assignedSkills?.includes(change.name) && !audienceWithin(other.visibility, audience));
+    const wider = bots.filter((other) => other.id !== self.id
+      && (other.assignedSkills?.includes(change.name) === true || (entry.everyBot === true && !librarySkillOptOuts(other.id).has(change.name)))
+      && !audienceWithin(other.visibility, audience));
     if (wider.length) {
-      return { error: `skill "${change.name}" is also assigned to ${wider.map((other) => other.name).join(", ")}, which more people can see than can see this conversation — it is not renamed from here` };
+      return { error: `skill "${change.name}" is also on for ${wider.map((other) => other.name).join(", ")}, which more people can see than can see this conversation — it is not renamed from here` };
     }
     const read = change.baseRevision?.trim().toLowerCase() ?? "";
     if (read.length < SHARED_REVISION_CHARS || !entry.sha256.startsWith(read)) {

@@ -55,6 +55,9 @@ export function SkillsSection() {
   const [renaming, setRenaming] = useState<SkillsLibrarySkillWire | null>(null);
   const [renameError, setRenameError] = useState("");
   const [renameBusy, setRenameBusy] = useState(false);
+  const [renameFocus, setRenameFocus] = useState<string | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const renameButtons = useRef(new Map<string, HTMLButtonElement>());
   const busy = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const advanced = useAdvancedMode();
@@ -65,6 +68,13 @@ export function SkillsSection() {
     [skills],
   );
   const visible = filterLibrarySkills(skills, query, activeTag);
+
+  useEffect(() => {
+    if (!renameFocus) return;
+    const target = renameButtons.current.get(renameFocus) ?? searchRef.current;
+    setRenameFocus(null);
+    target?.focus();
+  }, [renameFocus, skills]);
 
   const refresh = async (cancelled?: () => boolean) => {
     try {
@@ -286,6 +296,7 @@ export function SkillsSection() {
       }
       setRenaming(null);
       await refresh();
+      setRenameFocus(nextName);
     } catch (cause) {
       setRenameError(cause instanceof Error ? cause.message : t("skills.error.rename"));
     } finally {
@@ -304,6 +315,7 @@ export function SkillsSection() {
           <div className="flex items-center gap-2">
             <Search size={15} className="shrink-0 text-ink-secondary" />
             <input
+              ref={searchRef}
               className={inputClass}
               placeholder={t("skills.library.searchPlaceholder")}
               aria-label={t("skills.library.searchPlaceholder")}
@@ -357,6 +369,10 @@ export function SkillsSection() {
                       <div className="mt-0.5 line-clamp-2 text-[12px] text-ink-secondary">{skill.description}</div>
                     </button>
                     <button
+                      ref={(node) => {
+                        if (node) renameButtons.current.set(skill.name, node);
+                        else renameButtons.current.delete(skill.name);
+                      }}
                       type="button"
                       aria-label={t("skills.library.renameNamed", { skill: skill.name })}
                       disabled={Boolean(working || importing)}

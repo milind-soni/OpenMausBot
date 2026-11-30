@@ -276,7 +276,7 @@ describe("renaming a library skill", () => {
     mkdirSync(join(dataDir, "skill-state", "bot-c"), { recursive: true });
     writeFileSync(join(dataDir, "skill-state", "bot-c", "library-opt-out.json"), JSON.stringify(["old-name", "other"]));
     writeFileSync(join(root, "pending-assignments.json"), JSON.stringify({ "bot-a": ["old-name"] }));
-    writeFileSync(join(root, "shared-assignments.json"), JSON.stringify({ "bot-b": { "old-name": 1000 } }));
+    writeFileSync(join(root, "shared-assignments.json"), JSON.stringify({ "old-name": { "other-skill": 5 }, "bot-b": { "old-name": 1000 } }));
     writeFileSync(join(root, "share-notes.json"), JSON.stringify({ "bot-b": { thread: ["old-name"] } }));
     writeFileSync(join(root, "skill-burger-savers.json"), JSON.stringify({ "old-name": "owner@example.com" }));
 
@@ -297,7 +297,7 @@ describe("renaming a library skill", () => {
     expect(bots.map((bot) => bot.assignedSkills)).toEqual([["keep", "new-name"], ["new-name"], undefined]);
     expect(readJson(join(dataDir, "skill-state", "bot-c", "library-opt-out.json"))).toEqual(["new-name", "other"]);
     expect(readJson(join(root, "pending-assignments.json"))).toEqual({ "bot-a": ["new-name"] });
-    expect(readJson(join(root, "shared-assignments.json"))).toEqual({ "bot-b": { "new-name": 1000 } });
+    expect(readJson(join(root, "shared-assignments.json"))).toEqual({ "old-name": { "other-skill": 5 }, "bot-b": { "new-name": 1000 } });
     expect(readJson(join(root, "share-notes.json"))).toEqual({ "bot-b": { thread: ["new-name"] } });
     expect(readJson(join(root, "skill-burger-savers.json"))).toEqual({ "new-name": "owner@example.com" });
   });
@@ -351,6 +351,22 @@ describe("renaming a library skill", () => {
     expect(listLibrarySkills(root).map((skill) => skill.name)).toEqual(["new-name"]);
   });
 
+  it("rewrites the heading after the frontmatter grows or shrinks", () => {
+    const { root } = scratchRoot();
+    const longName = "a-rather-long-skill-name";
+    const installed = installLibrarySkill({ name: longName, instructions: renameSkillMd(longName), source: "learn:test", reviewState: "approved", root });
+    if ("error" in installed) throw new Error(installed.error);
+
+    const shorter = renameLibrarySkill({ from: longName, to: "x", expectSha256: installed.sha256, root });
+    if ("error" in shorter) throw new Error(shorter.error);
+    if (!("sha256" in shorter)) throw new Error("the rename did not complete");
+    expect(readLibrarySkillFile("x", root)).toContain("\n# x\n");
+
+    const longer = renameLibrarySkill({ from: "x", to: "a-much-longer-skill-name", expectSha256: shorter.sha256, root });
+    if ("error" in longer) throw new Error(longer.error);
+    expect(readLibrarySkillFile("a-much-longer-skill-name", root)).toContain("\n# a-much-longer-skill-name\n");
+  });
+
   it.skipIf(process.platform === "win32")("puts the original back when the index cannot be written", () => {
     const { root } = scratchRoot();
     const installed = installLibrarySkill({ name: "old-name", instructions: renameSkillMd("old-name"), source: "learn:test", reviewState: "approved", root });
@@ -384,6 +400,116 @@ describe("renaming a library skill", () => {
     expect(readSkillLibraryIndex(root)["old-name"]?.sha256).toBe(installed.sha256);
     expect(readSkillLibraryIndex(root)["new-name"]).toBeUndefined();
     expect(readLibrarySkillFile("old-name", root)).toBe(renameSkillMd("old-name"));
+    expect(existsSync(librarySkillDirectory(root, "new-name"))).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")("keeps the old name when an opt-out file cannot be migrated", () => {
+    const { root, dataDir } = scratchRoot();
+    const installed = installLibrarySkill({ name: "old-name", instructions: renameSkillMd("old-name"), source: "learn:test", reviewState: "approved", root });
+    if ("error" in installed) throw new Error(installed.error);
+    const optOutDirectory = join(dataDir, "skill-state", "bot-c");
+    mkdirSync(optOutDirectory, { recursive: true });
+    const optOut = join(optOutDirectory, "library-opt-out.json");
+    writeFileSync(optOut, JSON.stringify(["old-name", "other"]));
+    writeFileSync(join(root, "pending-assignments.json"), JSON.stringify({ "bot-a": ["old-name"] }));
+    chmodSync(optOutDirectory, 0o500);
+    try {
+      const renamed = renameLibrarySkill({ from: "old-name", to: "new-name", expectSha256: installed.sha256, root, dataDir });
+      expect(renamed).toEqual({ error: expect.stringContaining("the rename could not be completed") });
+    } finally {
+      chmodSync(optOutDirectory, 0o700);
+    }
+    expect(readSkillLibraryIndex(root)["old-name"]?.sha256).toBe(installed.sha256);
+    expect(readSkillLibraryIndex(root)["new-name"]).toBeUndefined();
+    expect(readJson(join(root, "pending-assignments.json"))).toEqual({ "bot-a": ["old-name"] });
+    expect(readJson(optOut)).toEqual(["old-name", "other"]);
+    expect(existsSync(librarySkillDirectory(root, "new-name"))).toBe(false);
+  });
+
+  it("puts migrated references back when an assignment cannot be saved", () => {
+    const { root, dataDir } = scratchRoot();
+    const installed = installLibrarySkill({ name: "old-name", instructions: renameSkillMd("old-name"), source: "learn:test", reviewState: "approved", root });
+    if ("error" in installed) throw new Error(installed.error);
+    const optOutDirectory = join(dataDir, "skill-state", "bot-c");
+    mkdirSync(optOutDirectory, { recursive: true });
+    const optOut = join(optOutDirectory, "library-opt-out.json");
+    writeFileSync(optOut, JSON.stringify(["old-name", "other"]));
+    writeFileSync(join(root, "pending-assignments.json"), JSON.stringify({ "bot-a": ["old-name"] }));
+    writeFileSync(join(root, "shared-assignments.json"), JSON.stringify({ "bot-b": { "old-name": 1000 } }));
+    writeFileSync(join(root, "share-notes.json"), JSON.stringify({ "bot-b": { thread: ["old-name"] } }));
+    writeFileSync(join(root, "skill-burger-savers.json"), JSON.stringify({ "old-name": "owner@example.com" }));
+
+    const renamed = renameLibrarySkill({
+      from: "old-name",
+      to: "new-name",
+      expectSha256: installed.sha256,
+      root,
+      dataDir,
+      bots: [{ id: "bot-a", assignedSkills: ["old-name"] }],
+      patchAssigned: () => { throw new Error("store is read-only"); },
+    });
+    expect(renamed).toEqual({ error: "the rename could not be completed: store is read-only" });
+    expect(readJson(join(root, "pending-assignments.json"))).toEqual({ "bot-a": ["old-name"] });
+    expect(readJson(join(root, "shared-assignments.json"))).toEqual({ "bot-b": { "old-name": 1000 } });
+    expect(readJson(join(root, "share-notes.json"))).toEqual({ "bot-b": { thread: ["old-name"] } });
+    expect(readJson(join(root, "skill-burger-savers.json"))).toEqual({ "old-name": "owner@example.com" });
+    expect(readJson(optOut)).toEqual(["old-name", "other"]);
+    expect(readSkillLibraryIndex(root)["old-name"]?.sha256).toBe(installed.sha256);
+    expect(existsSync(librarySkillDirectory(root, "new-name"))).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")("keeps assignments on the committed new name when the index rollback fails", () => {
+    const { root } = scratchRoot();
+    const installed = installLibrarySkill({ name: "old-name", instructions: renameSkillMd("old-name"), source: "learn:test", reviewState: "approved", root });
+    if ("error" in installed) throw new Error(installed.error);
+    const bot = { id: "bot-a", assignedSkills: ["old-name"] };
+    let calls = 0;
+    let renamed: ReturnType<typeof renameLibrarySkill>;
+    try {
+      renamed = renameLibrarySkill({
+        from: "old-name",
+        to: "new-name",
+        expectSha256: installed.sha256,
+        root,
+        bots: [bot],
+        patchAssigned: (_botId, assignedSkills) => {
+          calls += 1;
+          if (calls === 1) {
+            chmodSync(root, 0o500);
+            throw new Error("store is read-only");
+          }
+          bot.assignedSkills = assignedSkills;
+        },
+      });
+    } finally {
+      chmodSync(root, 0o700);
+    }
+    expect(renamed!).toMatchObject({ name: "new-name" });
+    expect(readSkillLibraryIndex(root)["old-name"]).toBeUndefined();
+    expect(readSkillLibraryIndex(root)["new-name"]).toBeDefined();
+    expect(bot.assignedSkills).toEqual(["new-name"]);
+    expect(calls).toBe(2);
+  });
+
+  it.skipIf(process.platform === "win32")("lets an undo reclaim a source folder a failed archive left behind", () => {
+    const { root } = scratchRoot();
+    const installed = installLibrarySkill({ name: "old-name", instructions: renameSkillMd("old-name"), source: "learn:test", reviewState: "approved", root });
+    if ("error" in installed) throw new Error(installed.error);
+    mkdirSync(join(root, "archive"), { recursive: true });
+    chmodSync(join(root, "archive"), 0o500);
+    let renamed: ReturnType<typeof renameLibrarySkill>;
+    try {
+      renamed = renameLibrarySkill({ from: "old-name", to: "new-name", expectSha256: installed.sha256, root });
+    } finally {
+      chmodSync(join(root, "archive"), 0o700);
+    }
+    if (!("sha256" in renamed!)) throw new Error("the rename did not complete");
+    expect(existsSync(librarySkillDirectory(root, "old-name"))).toBe(true);
+    expect(existsSync(librarySkillDirectory(root, "new-name"))).toBe(true);
+
+    const undone = renameLibrarySkill({ from: "new-name", to: "old-name", expectSha256: renamed!.sha256, root });
+    expect(undone).toMatchObject({ name: "old-name" });
+    expect(readLibrarySkillFile("old-name", root)).toContain("\n# old-name\n");
     expect(existsSync(librarySkillDirectory(root, "new-name"))).toBe(false);
   });
 });

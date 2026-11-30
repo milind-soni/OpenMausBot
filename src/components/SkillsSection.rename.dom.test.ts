@@ -144,6 +144,21 @@ it("renames a skill after reading its file, sends its sha256, and refreshes the 
   expect(fixture.requests.filter((request) => request.method === "GET" && request.path === "/api/skills-library").length).toBeGreaterThan(1);
   expect(dialog()).toBeNull();
   expect(container.textContent).toContain("renamed-audit");
+  await waitFor(() => document.activeElement === container.querySelector('button[aria-label="Rename renamed-audit"]'));
+});
+
+it("returns focus to the search field when the renamed row is filtered out", async () => {
+  await renderSection();
+  const search = container.querySelector<HTMLInputElement>('input[aria-label="Search by name, description, or source"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "order-audit");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await openRename();
+  await typeName("renamed-audit");
+  await submit();
+  await waitFor(() => dialog() === null && document.activeElement === search);
+  expect(container.textContent).not.toContain("renamed-audit");
 });
 
 it("keeps the dialog open with a collision message and refreshes the list", async () => {
