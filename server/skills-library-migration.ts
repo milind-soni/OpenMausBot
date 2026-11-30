@@ -1,17 +1,30 @@
 // Per-bot skill copies move into the shared library; originals are archived write-once, and a manifest entry is dropped only after its archive and assignment are durable.
-import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
+import { skillFolderDigest } from "./skill-folder.ts";
 import {
   installLibrarySkill,
   libraryArchiveDirectory,
+  librarySkillDirectory,
+  librarySkillOptOuts,
   listLibrarySkills,
   readSkillLibraryIndex,
   skillsLibraryRoot,
+  type SkillLibraryEntry,
 } from "./skill-library.ts";
-import { listMigratableSkills, removeManifestEntry } from "./skills.ts";
+import {
+  listMigratableSkills,
+  readManifest,
+  removeManifestEntry,
+  restoreManifestEntry,
+  type SkillManifestEntry,
+} from "./skills.ts";
+import { directoryEntryState, entryExistsWithoutFollowing } from "./skill-storage.ts";
+import { workspaceDir } from "./workspace.ts";
+import { isSkillName } from "../shared/skill-md.ts";
 
 export interface SkillMigrationOutcome {
   botId: string;
@@ -192,6 +205,177 @@ export function runSkillsLibraryBootSweep(options: {
     writePendingAssignments({}, root);
   }
   return { ranAt: new Date().toISOString(), outcomes, assignments };
+}
+
+export interface SkillRestoreOutcome {
+  botId: string;
+  name: string;
+  outcome: "restored" | "skipped";
+  detail?: string;
+}
+
+export interface SkillsRollbackReport {
+  ranAt: string;
+  outcomes: SkillRestoreOutcome[];
+}
+
+/** The extra slots archiveSkillDirectory makes when a bot archives the same name twice. */
+const ARCHIVE_SLOT_SUFFIX = /\.[a-f0-9]{64}(?:\.\d+)?$/;
+
+function archivedCopies(root: string, botId: string): Map<string, string[]> {
+  const copies = new Map<string, string[]>();
+  let slots: string[];
+  try {
+    slots = readdirSync(join(root, "archive", botId), { withFileTypes: true })
+      .filter((slot) => slot.isDirectory())
+      .map((slot) => slot.name);
+  } catch {
+    return copies;
+  }
+  for (const slot of slots.sort()) {
+    const name = slot.replace(ARCHIVE_SLOT_SUFFIX, "");
+    if (!isSkillName(name)) continue;
+    copies.set(name, [...(copies.get(name) ?? []), join(root, "archive", botId, slot)]);
+  }
+  return copies;
+}
+
+function copyMatches(directory: string, entry: Pick<SkillLibraryEntry, "sha256" | "files" | "filesSha256">): boolean {
+  try {
+    if (sha256Hex(readFileSync(join(directory, "SKILL.md"), "utf8")) !== entry.sha256) return false;
+  } catch {
+    return false;
+  }
+  return !entry.filesSha256 || skillFolderDigest(directory, entry.files ?? []) === entry.filesSha256;
+}
+
+/** The shared entry supplies everything the private entry carried except the bot's own switch. */
+function libraryManifestEntry(entry: SkillLibraryEntry): SkillManifestEntry {
+  return {
+    description: entry.description,
+    enabled: entry.reviewState === "approved",
+    source: entry.source,
+    sha256: entry.sha256,
+    importedAt: entry.importedAt,
+    warnings: [...entry.warnings],
+    skippedFiles: [...entry.skippedFiles],
+    ...(entry.license ? { license: entry.license } : {}),
+    ...(entry.compatibility ? { compatibility: entry.compatibility } : {}),
+    ...(entry.files?.length ? { files: [...entry.files] } : {}),
+    ...(entry.filesSha256 ? { filesSha256: entry.filesSha256 } : {}),
+    ...(entry.github ? { github: { ...entry.github } } : {}),
+    ...(entry.package ? { package: { ...entry.package } } : {}),
+  };
+}
+
+function adoptSkillDirectory(source: string, skillsRoot: string, name: string): string {
+  if (directoryEntryState(skillsRoot) === "missing") mkdirSync(skillsRoot, { recursive: true, mode: 0o700 });
+  if (directoryEntryState(skillsRoot) !== "directory") throw new Error("the workspace skills path is not a directory");
+  const target = join(skillsRoot, name);
+  const staged = join(skillsRoot, `.restore-${name}-${randomUUID()}`);
+  try {
+    cpSync(source, staged, { recursive: true, force: false, errorOnExist: true });
+    if (entryExistsWithoutFollowing(target)) throw new Error("the skill path appeared during the restore");
+    renameSync(staged, target);
+    return target;
+  } catch (error) {
+    rmSync(staged, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/** Puts back the copies a switched-off library would otherwise hide: archived ones, then approved ones the bot has. */
+export function restoreBotSkillsFromLibrary(
+  bot: { id: string; assignedSkills?: readonly string[] },
+  root: string = skillsLibraryRoot(),
+): SkillsRollbackReport {
+  const outcomes: SkillRestoreOutcome[] = [];
+  const index = readSkillLibraryIndex(root);
+  const optedOut = librarySkillOptOuts(bot.id);
+  const skillsRoot = join(workspaceDir(bot.id), "skills");
+  const wanted = (name: string) =>
+    bot.assignedSkills?.includes(name) === true || (index[name]?.everyBot === true && !optedOut.has(name));
+  const skip = (name: string, detail: string) => outcomes.push({ botId: bot.id, name, outcome: "skipped", detail });
+  const restore = (name: string, source: string, entry: SkillManifestEntry) => {
+    const target = adoptSkillDirectory(source, skillsRoot, name);
+    const written = restoreManifestEntry(bot.id, name, entry);
+    if ("error" in written) {
+      rmSync(target, { recursive: true, force: true });
+      throw new Error(written.error);
+    }
+    outcomes.push({ botId: bot.id, name, outcome: "restored" });
+  };
+
+  const copies = archivedCopies(root, bot.id);
+  for (const [name, slots] of copies) {
+    try {
+      const skillState = readManifest(bot.id)[name];
+      if (skillState) {
+        // A crash between archiving and dropping the manifest entry: the directory is the only thing missing.
+        if (entryExistsWithoutFollowing(join(skillsRoot, name))) continue;
+        const slot = slots.find((candidate) => copyMatches(candidate, skillState));
+        if (!slot) {
+          skip(name, "the archived copy no longer matches this bot's entry");
+          continue;
+        }
+        restore(name, slot, skillState);
+        continue;
+      }
+      const library = index[name];
+      if (!library) {
+        skip(name, "the library no longer has this skill");
+        continue;
+      }
+      if (!wanted(name)) {
+        skip(name, "the skill is not assigned to this bot");
+        continue;
+      }
+      if (entryExistsWithoutFollowing(join(skillsRoot, name))) {
+        skip(name, "a private skill with this name is already in place");
+        continue;
+      }
+      const slot = slots.find((candidate) => copyMatches(candidate, library));
+      if (slot) {
+        restore(name, slot, libraryManifestEntry(library));
+        continue;
+      }
+      if (library.reviewState !== "approved") {
+        skip(name, "the library copy is switched off");
+        continue;
+      }
+      if (!copyMatches(librarySkillDirectory(root, name), library)) {
+        skip(name, "the library copy changed after review");
+        continue;
+      }
+      restore(name, librarySkillDirectory(root, name), libraryManifestEntry(library));
+    } catch (error) {
+      skip(name, error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  for (const [name, library] of Object.entries(index)) {
+    if (copies.has(name) || library.reviewState !== "approved" || !wanted(name)) continue;
+    if (readManifest(bot.id)[name] || entryExistsWithoutFollowing(join(skillsRoot, name))) continue;
+    try {
+      if (!copyMatches(librarySkillDirectory(root, name), library)) {
+        skip(name, "the library copy changed after review");
+        continue;
+      }
+      restore(name, librarySkillDirectory(root, name), libraryManifestEntry(library));
+    } catch (error) {
+      skip(name, error instanceof Error ? error.message : String(error));
+    }
+  }
+  return { ranAt: new Date().toISOString(), outcomes };
+}
+
+export function runSkillsLibraryRollbackSweep(options: {
+  bots: readonly { id: string; assignedSkills?: readonly string[] }[];
+  root?: string;
+}): SkillsRollbackReport {
+  const outcomes: SkillRestoreOutcome[] = [];
+  for (const bot of options.bots) outcomes.push(...restoreBotSkillsFromLibrary(bot, options.root).outcomes);
+  return { ranAt: new Date().toISOString(), outcomes };
 }
 
 export function botIdsWithSkillState(dataDir: string): string[] {

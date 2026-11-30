@@ -1377,3 +1377,21 @@ export function removeManifestEntry(botId: string, name: string, expectSha256: s
   syncSkillLinks(botId);
   return { removed: true };
 }
+
+/** Re-creates a private entry for a copy the library archived; an existing entry with other content wins. */
+export function restoreManifestEntry(botId: string, name: string, entry: SkillManifestEntry): { restored: true } | { error: string } {
+  if (!isSkillName(name)) return { error: "invalid skill name" };
+  const parsed = skillManifestEntrySchema.safeParse(entry);
+  if (!parsed.success) return { error: "the restored skill entry is invalid" };
+  const manifest = readManifest(botId);
+  const existing = manifest[name];
+  if (existing) {
+    return existing.sha256 === parsed.data.sha256
+      ? { restored: true }
+      : { error: `skill "${name}" already exists with different content` };
+  }
+  manifest[name] = parsed.data;
+  writeManifest(botId, manifest);
+  syncSkillLinks(botId);
+  return { restored: true };
+}
