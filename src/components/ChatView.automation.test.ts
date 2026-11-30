@@ -137,7 +137,7 @@ describe("an automation's line in the chat", () => {
     expect(caption("run-gone")?.querySelector("button")).toBeNull();
   });
 
-  it("never moves Regenerate onto an earlier request's answer when only a tagged teammate answered the latest (#8096)", async () => {
+  it("never moves Regenerate onto an earlier request's answer when only a tagged teammate answered the latest", async () => {
     const chief = { botId: "chief", name: "Chief", color: "red" as const };
     const asked: Message = { id: "u2", parentId: "m2", role: "user", kind: "text", text: "@Chief and the budget?", at: at(3) };
     await draw(transcript([asked, { id: "c2", parentId: "u2", role: "bot", kind: "text", text: "$4.20 today.", at: at(4), from: chief }]));
