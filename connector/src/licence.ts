@@ -74,11 +74,15 @@ export class LicenceDelivery {
     if (!licence || this.now() < this.retryAt) return Promise.resolve();
     const due = !this.settled || this.settled.licence !== licence || this.now() - this.settled.at >= (this.options.recheckMs ?? LICENCE_RECHECK_MS);
     if (!due) return Promise.resolve();
-    this.running = this.deliver(licence).finally(() => { this.running = null; });
+    this.running = this.deliver(licence).finally(() => {
+      this.running = null;
+      if (this.wanted !== licence) void this.tick();
+    });
     return this.running;
   }
 
-  private failed(why: string): void {
+  private failed(licence: string, why: string): void {
+    if (this.wanted !== licence) return;
     this.retryAt = this.now() + (this.options.retryMs ?? LICENCE_RETRY_MS);
     this.options.log(`could not save the licence MausBot sent: ${why}; trying again in ${Math.round((this.options.retryMs ?? LICENCE_RETRY_MS) / 60_000)} minutes`);
   }
@@ -101,20 +105,26 @@ export class LicenceDelivery {
     try {
       if (this.settle(licence, await this.options.home.licenceFile("check", licence))) return;
     } catch (error) {
-      return this.failed(errorText(error));
+      return this.failed(licence, errorText(error));
     }
+    if (this.wanted !== licence) return;
     // The audit line comes first: a licence the log could not record is not written.
     try {
       this.options.record({ event: "licence", what: "writing", by: "admin", fingerprint });
     } catch (error) {
-      return this.failed(`the audit log cannot be written (${errorText(error)})`);
+      return this.failed(licence, `the audit log cannot be written (${errorText(error)})`);
     }
+    if (this.wanted !== licence) return;
     let state: LicenceFileState;
     try {
       state = await this.options.home.licenceFile("write", licence);
     } catch (error) {
       try { this.options.record({ event: "licence", what: "failed", by: "admin", fingerprint }); } catch { /* the log said why already */ }
-      return this.failed(errorText(error));
+      return this.failed(licence, errorText(error));
+    }
+    if (this.wanted !== licence) {
+      if (state === "written" || state === "same") this.settled = { licence, at: this.now() };
+      return;
     }
     if (this.settle(licence, state) && state === "written") this.options.log(`saved the licence MausBot sent (${fingerprint}) to the server's data folder`);
   }

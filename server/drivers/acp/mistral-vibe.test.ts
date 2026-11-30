@@ -138,6 +138,50 @@ describe("Mistral (Vibe) ACP driver", () => {
     expect(JSON.parse(promptRows.at(-1)!)).toMatchObject({ model: "zai-glm-5-3-flash" });
   });
 
+  it("surfaces Vibe's thinking levels as model variants and applies the chosen one", async () => {
+    const { instance, recorder } = await create({
+      MISTRAL_API_KEY: "engine-fixture-key",
+      FAKE_ACP_VARIANTS: JSON.stringify({
+        "mistral-medium-3.5": {
+          id: "thinking",
+          currentValue: "max",
+          options: [
+            { value: "off", name: "Off" },
+            { value: "low", name: "Low" },
+            { value: "high", name: "High" },
+            { value: "xhigh", name: "Xhigh" },
+            { value: "max", name: "Max" },
+          ],
+        },
+      }),
+    });
+    expect(instance.adapter.capabilities.modelVariants).toBe(true);
+    const { turnId } = await instance.adapter.sendTurn({
+      threadId: "mistral-vibe-effort", text: "hello", model: "mistral-medium-3.5",
+      variant: "low", approvalMode: "ask",
+    });
+    await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+
+    expect(recorder.events).toContainEqual(expect.objectContaining({
+      type: "session.model-variants",
+      model: "mistral-medium-3.5",
+      variants: {
+        options: [
+          { id: "off", label: "Off" },
+          { id: "low", label: "Low" },
+          { id: "high", label: "High" },
+          { id: "xhigh", label: "Xhigh" },
+          { id: "max", label: "Max" },
+        ],
+        currentValue: "max",
+      },
+    }));
+    expect(JSON.parse(readFileSync(join(scratch, "launch.json.config.json"), "utf8"))).toContainEqual({
+      method: "session/set_config_option",
+      params: { sessionId: "fake-acp-session", configId: "thinking", value: "low" },
+    });
+  });
+
   // A close that fails re-loads in a fresh process instead: one more launch per new bearer.
   it.each([["1", 1], ["error", 3]])("closes the live session before re-loading it with a new MCP bearer, so vibe-acp streams each reply once (close: %s)", async (close, processes) => {
     const launches = join(scratch, "launches");
