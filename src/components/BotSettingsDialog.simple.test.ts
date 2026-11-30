@@ -422,6 +422,15 @@ describe("the bot panel in Simple mode", () => {
     expect(shown(panel(makeBot(), "access"))).toEqual({ tab: "computer", page: undefined });
   });
 
+  it("shows Keep this bot's desktop always running only for per-bot desktops", () => {
+    fixture.advanced = true;
+    fixture.storeState = { settingsOpen: true, botSettingsSection: "identity", botSettingsExpandAccordion: true, config: { localVm: { mode: "per-bot" } } };
+    expect(dialog(makeBot()).html).toContain("Keep this bot&#x27;s desktop always running");
+    fresh();
+    fixture.storeState = { ...fixture.storeState, config: { localVm: { mode: "shared" } } };
+    expect(dialog(makeBot()).html).not.toContain("Keep this bot&#x27;s desktop always running");
+  });
+
   it("shows no switch on any tab, and on Bot settings only Notifications and Bot API's: memory, upkeep, browser, record steps and Work until done live elsewhere", () => {
     const bot = makeBot();
     expect(switches(panel(bot).html)).toBe(0);

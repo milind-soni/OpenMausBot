@@ -319,7 +319,7 @@ export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" |
   section?: string;
   pinnedMessageId?: string;
   chiefOfStaff?: boolean;
-  managedSections?: string[];
+  managedSections?: string[]; localVm?: { keepDesktopRunning?: boolean };
   createdBy?: string; reportsTo?: string;
   composio?: boolean;
   connectorTools?: Record<string, ConnectorToolGrant>;

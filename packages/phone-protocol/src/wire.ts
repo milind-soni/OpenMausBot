@@ -353,7 +353,7 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   /** The coordinator for this bot's sidebar section. */
   chiefOfStaff?: boolean;
   /** Owner-selected additional teams this Chief may coordinate. */
-  managedSections?: string[];
+  managedSections?: string[]; /** When `keepDesktopRunning` is true, this bot's Local VM desktop is never stopped by the idle timer. */ localVm?: { keepDesktopRunning?: boolean };
   /** Team Cloud only: the lowercased email of the member who created the bot (or moved it in). */
   createdBy?: string;
   /** Team Cloud only: the lowercased email of the member the bot reports to, whose inbox its questions, approvals,

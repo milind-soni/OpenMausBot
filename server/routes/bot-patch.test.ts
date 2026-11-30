@@ -342,6 +342,23 @@ describe("PATCH /api/bots/:id toolsOff", () => {
   });
 });
 
+describe("PATCH /api/bots/:id localVm", () => {
+  it("stores keepDesktopRunning, clears it with null, and refuses a malformed value", async () => {
+    const { store, bot, patch } = fixture();
+    expect((await patch(bot.id, { localVm: { keepDesktopRunning: true } })).status).toBe(200);
+    expect(store.bot(bot.id)?.localVm).toEqual({ keepDesktopRunning: true });
+    const other = store.createBot({ name: "Echo" });
+    expect(store.bot(other.id)?.localVm).toBeUndefined();
+    expect((await patch(bot.id, { localVm: { keepDesktopRunning: false } })).status).toBe(200);
+    expect(store.bot(bot.id)?.localVm).toEqual({ keepDesktopRunning: false });
+    expect((await patch(bot.id, { localVm: null })).status).toBe(200);
+    expect(store.bot(bot.id)?.localVm).toBeUndefined();
+    const refused = await patch(bot.id, { localVm: { keepDesktopRunning: "yes" } });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe("localVm must be { keepDesktopRunning?: boolean }");
+  });
+});
+
 describe("PATCH /api/bots/:id liveVoice", () => {
   it.each(["nuri", "juni", "flitz", "brise", "sillage", "nira", "harema", "shida", "noeul"])("saves %s as the bot's Live call voice", async (liveVoice) => {
     const { store, bot, patch } = fixture();
