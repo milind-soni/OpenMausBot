@@ -20,9 +20,6 @@ const CHROME = process.env.OMB_CDP_CHROME ?? "/Applications/Google Chrome.app/Co
 const [WIDTH, HEIGHT] = [1280, 800];
 const PHONE = { width: 390, height: 844 };
 const SUBJECT = /^\/api\/(?:bots|threads|groups|routines)\//;
-/** The app's time-limited offer opens over the sidebar; its own Not now closes it. */
-const DISMISS_OFFER = `(() => { const button = [...document.querySelectorAll('[data-notice="boat-offer"] button')].find((entry) => entry.textContent.trim() === "Not now");
-  button?.click(); return Boolean(button); })()`;
 
 const CROWD = ["frank", "gina", "hugo", "iris", "jon", "kim"].map((name) => ({ email: `${name}@acme.test`, role: "member" as const }));
 
@@ -91,7 +88,6 @@ async function openChrome(profile: string) {
     },
     async shoot(file: string) {
       await delay(700);
-      if (await evaluate(DISMISS_OFFER)) await delay(500);
       const { data } = await send("Page.captureScreenshot", { format: "png" });
       writeFileSync(file, Buffer.from(data, "base64"));
       console.log(file);
@@ -302,7 +298,7 @@ try {
     { name: "department-access-preview", who: "ada", query: "mode=simple", act: async () => {
       for (const id of [payroll.id, helpdesk.id]) await as("ada", "PATCH", `/api/bots/${id}`, { section: "Finance" });
       await page.click('[aria-label="Actions for Finance department"]', "Finance's menu");
-      await page.until(`(() => { const item = [...document.querySelectorAll('[role=menuitem]')].find((entry) => entry.textContent.includes("Set for all bots")); item?.click(); return Boolean(item); })()`, "Set for all bots");
+      await page.until(`(() => { const item = [...document.querySelectorAll('[role=menuitem]')].find((entry) => entry.textContent.includes("Settings for all bots")); item?.click(); return Boolean(item); })()`, "Settings for all bots");
       await page.until(`(() => { const tab = [...document.querySelectorAll('[data-testid=team-settings-dialog] [role=tab]')].find((entry) => entry.textContent.trim() === "Access"); tab?.click(); return Boolean(tab); })()`, "the Access tab");
       const pick = (label: string, value: string) => page.evaluate(`(() => { const field = document.querySelector('[data-testid=team-settings-dialog] select[aria-label="${label}"]'); field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`);
       await pick("Everyone in Acme", "chat");
@@ -312,7 +308,7 @@ try {
     { name: "department-access-applied", who: "ada", query: "mode=simple", act: async () => {
       for (const id of [payroll.id, helpdesk.id]) await as("ada", "PATCH", `/api/bots/${id}`, { section: "Finance" });
       await page.click('[aria-label="Actions for Finance department"]', "Finance's menu");
-      await page.until(`(() => { const item = [...document.querySelectorAll('[role=menuitem]')].find((entry) => entry.textContent.includes("Set for all bots")); item?.click(); return Boolean(item); })()`, "Set for all bots");
+      await page.until(`(() => { const item = [...document.querySelectorAll('[role=menuitem]')].find((entry) => entry.textContent.includes("Settings for all bots")); item?.click(); return Boolean(item); })()`, "Settings for all bots");
       await page.until(`(() => { const tab = [...document.querySelectorAll('[data-testid=team-settings-dialog] [role=tab]')].find((entry) => entry.textContent.trim() === "Access"); tab?.click(); return Boolean(tab); })()`, "the Access tab");
       const pick = (label: string, value: string) => page.evaluate(`(() => { const field = document.querySelector('[data-testid=team-settings-dialog] select[aria-label="${label}"]'); field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`);
       await pick("Everyone in Acme", "chat");

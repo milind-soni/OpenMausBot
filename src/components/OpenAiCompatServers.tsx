@@ -4,8 +4,11 @@ import { api, useStore, type InstanceInfo } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { keySaved } from "@/lib/product-events";
 import { addedServers } from "@/lib/openai-compat-endpoints";
+import { GLM_ENDPOINTS } from "../../shared/glm-provider";
 import { cn } from "@/lib/cn";
+import { useAdvancedMode } from "@/lib/interface-mode";
 import { KEY_FIELD } from "./keys/KeyRow";
+import { OpenAiCompatCustomHeaders } from "./OpenAiCompatCustomHeaders";
 import { Select } from "./Select";
 
 export function modelIds(text: string): string[] {
@@ -92,6 +95,9 @@ function AddedServers({ servers }: { servers: ReturnType<typeof addedServers> })
   const [url, setUrl] = useState("");
   const [key, setKey] = useState("");
   const [models, setModels] = useState("");
+  /** The server serves a local model from a tunnel, VPN or reverse-proxy address. A technical choice, so Advanced only. */
+  const [local, setLocal] = useState(false);
+  const advanced = useAdvancedMode();
   const [busy, setBusy] = useState<"add" | "other" | null>(null);
   /** The last failure, and the server whose model-ID editor it belongs to (shown there instead of below the add form). */
   const [error, setError] = useState<{ text: string; at?: string } | null>(null);
@@ -124,18 +130,19 @@ function AddedServers({ servers }: { servers: ReturnType<typeof addedServers> })
     "add",
     () => api("/api/instances/openai-compat", {
       method: "POST",
-      body: JSON.stringify({ displayName: name.trim(), url: url.trim(), key: key.trim(), ...(modelIds(models).length ? { models: modelIds(models) } : {}) }),
+      body: JSON.stringify({ displayName: name.trim(), url: url.trim(), key: key.trim(), ...(modelIds(models).length ? { models: modelIds(models) } : {}), ...(advanced && local ? { local: true } : {}) }),
     }).then(
       (added) => { keySaved("custom_endpoint", "settings", "unverified"); return added; },
       (cause: unknown) => { keySaved("custom_endpoint", "settings", "error"); throw cause; },
     ),
-    () => { setName(""); setUrl(""); setKey(""); setModels(""); },
+    () => { setName(""); setUrl(""); setKey(""); setModels(""); setLocal(false); },
   );
 
   return (
     <div data-api-keys-other>
       <div className="mb-0.5 text-[13px] font-medium leading-[18px] text-ink">{t("apiInstances.title")}</div>
       <p className="mb-2 text-[12px] leading-4 text-ink-secondary">{t("apiInstances.subtitle")}</p>
+      <p className="mb-2 text-[12px] leading-4 text-ink-secondary">{t("apiInstances.noShellHint")}</p>
       {servers.length === 0 && <p className="text-[12px] leading-4 text-ink-secondary">{t("apiInstances.empty")}</p>}
       {servers.map((server) => {
         const newUrl = editUrl.trim().replace(/\/+$/, "");
@@ -234,6 +241,7 @@ function AddedServers({ servers }: { servers: ReturnType<typeof addedServers> })
               </div>
               {error?.at === server.instanceId && <div role="alert" className="text-[12px] leading-4 text-danger">{error.text}</div>}
               {unreadable === server.instanceId && <p role="status" className="text-[12px] leading-4 text-ink-secondary">{t("apiInstances.modelsUnreadable")}</p>}
+              {advanced && <OpenAiCompatCustomHeaders server={server} disabled={busy !== null} />}
             </div>
           )}
         </div>
@@ -258,6 +266,13 @@ function AddedServers({ servers }: { servers: ReturnType<typeof addedServers> })
         <input value={models} onChange={(e) => setModels(e.target.value)} placeholder={t("apiInstances.models")} aria-label={t("apiInstances.models")}
           spellCheck={false} disabled={busy !== null} className={INPUT} />
         <p className="text-[12px] leading-4 text-ink-secondary">{t("apiInstances.modelsHint")}</p>
+        {advanced && <label className="flex items-start gap-2 text-[13px]">
+          <input className="mt-1 accent-accent" type="checkbox" checked={local} onChange={(e) => setLocal(e.target.checked)} disabled={busy !== null} />
+          <span className="text-ink">
+            {t("apiInstances.localModel")}
+            <span className="mt-0.5 block text-[12px] leading-4 text-ink-secondary">{t("apiInstances.localModelHint")}</span>
+          </span>
+        </label>}
         <button
           type="button"
           onClick={add}
@@ -277,7 +292,7 @@ function useAddServer() {
   const { dispatch, refreshInstances } = useStore();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const add = (body: { displayName: string; url: string; key: string; catalog?: string }): Promise<boolean> => {
+  const add = (body: { displayName: string; url: string; key: string; catalog?: string }, onAdded?: (id: string) => void): Promise<boolean> => {
     setBusy(true);
     setError(null);
     return api("/api/instances/openai-compat", { method: "POST", body: JSON.stringify(body) }).then(
@@ -285,6 +300,7 @@ function useAddServer() {
         keySaved("custom_endpoint", "settings", "unverified");
         if (Array.isArray(created.instances)) dispatch({ type: "instances", instances: created.instances as InstanceInfo[] });
         else await refreshInstances({ reportErrors: true });
+        if (typeof created.instanceId === "string") onAdded?.(created.instanceId);
         return true;
       },
       (cause: unknown) => {
@@ -376,6 +392,36 @@ export function hasGeminiServer(instances: readonly InstanceInfo[]): boolean {
       return false;
     }
   });
+}
+
+export const GLM_SETUP_ID = "glm-setup";
+
+export function GlmServer({ onAdded }: { onAdded: (id: string) => void }) {
+  const [region, setRegion] = useState<keyof typeof GLM_ENDPOINTS>("international");
+  const [key, setKey] = useState("");
+  const { busy, error, add } = useAddServer();
+  const endpoint = GLM_ENDPOINTS[region];
+
+  return <form data-glm-server="" className="flex flex-col gap-2 px-3 py-3" onSubmit={(event) => {
+    event.preventDefault();
+    if (busy || !key.trim()) return;
+    void add({ displayName: endpoint.name, url: endpoint.url, key: key.trim() }, onAdded).then((added) => { if (added) setKey(""); });
+  }}>
+    <h2 className="text-[14px] font-semibold text-ink">{t("apiInstances.glmSetup")}</h2>
+    <label className="flex flex-col gap-1 text-[13px] text-ink-secondary">
+      {t("apiInstances.glmRegion")}
+      <Select value={region} onChange={(event) => setRegion(event.target.value === "china" ? "china" : "international")} disabled={busy}>
+        <option value="international">{t("apiInstances.glmInternational")}</option>
+        <option value="china">{t("apiInstances.glmChina")}</option>
+      </Select>
+    </label>
+    <label className="flex flex-col gap-1 text-[13px] text-ink-secondary">
+      {t("apiInstances.key")}
+      <input type="password" value={key} onChange={(event) => setKey(event.target.value)} autoComplete="off" disabled={busy} className={INPUT} />
+    </label>
+    <button type="submit" disabled={busy || !key.trim()} className="ui-button self-end">{t(busy ? "apiInstances.adding" : "apiInstances.add")}</button>
+    {error && <p role="alert" className="text-[12px] text-danger">{error}</p>}
+  </form>;
 }
 
 /** Google AI Studio in the Providers list: a Gemini API key, added as an OpenAI-compatible server at Google's address. */

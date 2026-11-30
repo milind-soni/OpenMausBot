@@ -172,6 +172,25 @@ describe("bounded scheduled overlap and run health", () => {
     expect(h.manager.listRuns().filter(run => run.status === "queued")).toHaveLength(0);
   });
 
+  it("holds the next scheduled occurrence while a finished run's thread works a follow-up", async () => {
+    const h = harness(start);
+    const live = new Set<string>();
+    h.options.turnLive = (run) => live.has(run.threadId ?? "");
+    h.manager.create(input());
+    h.setNow(start + 5 * 60_000); await h.manager.tick();
+    finish(h, "thread-1", true);
+    expect(h.manager.listRuns()[0].status).toBe("completed");
+    // The person's follow-up keeps the finished run's conversation busy.
+    live.add("thread-1");
+    h.setNow(start + 10 * 60_000); await h.manager.tick();
+    h.setNow(start + 15 * 60_000); await h.manager.tick();
+    expect(h.started).toHaveLength(1);
+    expect(realRuns(h.manager.listRuns()).map(run => run.status).sort()).toEqual(["completed", "queued"]);
+    live.delete("thread-1");
+    await h.manager.tick();
+    expect(h.started.map(turn => turn.threadId)).toEqual(["thread-1", "thread-2"]);
+  });
+
   it("does not let queue mode accumulate work when the bot is busy before its first run", async () => {
     const h = harness(start); h.setBot("busy");
     const routine = h.manager.create({ ...input(), overlap: "queue" });
@@ -4395,6 +4414,23 @@ describe("runs that report into a chat", () => {
     await h.manager.tick();
     expect(h.manager.listRuns().find((run) => run.id === queued.id)).toMatchObject({ eventSource: "wait", resultsThreadId: "chat-1", threadId: "chat-1", status: "running" });
     expect(h.taskTitles).toHaveLength(0);
+  });
+
+  it("keeps whose turn set a wait on its follow-up's run across a restart, tells where it reports, and gives no other event that word", () => {
+    const h = harness();
+    const asked: unknown[] = [];
+    h.options.eventResultsThread = (event) => { asked.push(event); return "results"; };
+    const event = { prompt: "[Wait finished: the build] Deploy.", botId: "maus-1", runOn: "maus" as const, receivedAt: Date.now() };
+    const owners = h.manager.enqueueWebhook({ ...event, webhookId: "wait:w1", webhookName: "the build", deliveryId: "w1", eventSource: "wait", waitSetBy: "owner" });
+    const unknown = h.manager.enqueueWebhook({ ...event, webhookId: "wait:w2", webhookName: "the tests", deliveryId: "w2", eventSource: "wait" });
+    const app = h.manager.enqueueWebhook({ ...event, webhookId: "trigger-1", webhookName: "Mail", deliveryId: "m1", eventSource: "app", waitSetBy: "owner" });
+    const hook = h.manager.enqueueWebhook({ ...event, webhookId: "hook", webhookName: "Hook", deliveryId: "d1", waitSetBy: "owner" });
+    expect(asked[0]).toMatchObject({ eventSource: "wait", waitSetBy: "owner" });
+    for (const manager of [h.manager, new RoutineManager(h.options)]) {
+      const run = (id: string) => manager.listRuns().find((one) => one.id === id)!;
+      expect(run(owners.id)).toMatchObject({ triggerSource: "webhook", eventSource: "wait", waitSetBy: "owner" });
+      for (const other of [unknown, app, hook]) expect(run(other.id)).not.toHaveProperty("waitSetBy");
+    }
   });
 
   it("finds a conversation's live run before an older finished one", async () => {

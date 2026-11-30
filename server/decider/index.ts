@@ -74,9 +74,10 @@ export function deciderEnabled(cfg: AppConfig): boolean {
   return helpersOn(cfg, deciderAccount(cfg));
 }
 
-/** Absent means on. */
+/** Absent means on, except turnEffort, which is on only when switched on. */
 export function deciderJobOn(cfg: AppConfig, job: DeciderJob): boolean {
-  return cfg.decider?.jobs?.[job] !== false;
+  const set = cfg.decider?.jobs?.[job];
+  return job === "turnEffort" ? set === true : set !== false;
 }
 
 export function deciderReady(cfg: AppConfig, job: DeciderJob): boolean {
@@ -117,7 +118,8 @@ export function describeDecider(cfg: AppConfig) {
     ...(provider === "openrouter" && deciderSharedKeyUsable(cfg) ? { sharedKey: true as const } : {}),
     ...(account?.included ? { included: true as const } : {}),
     enabled: deciderEnabled(cfg),
-    jobs: { roomRouting: deciderJobOn(cfg, "roomRouting") },
+    // turnEffort is listed only when switched on.
+    jobs: { roomRouting: deciderJobOn(cfg, "roomRouting"), ...(deciderJobOn(cfg, "turnEffort") ? { turnEffort: true as const } : {}) },
   };
 }
 
@@ -132,7 +134,8 @@ export interface DeciderKeyFallback {
 const KEY_FIELDS = ["key", "workersAiToken", "openrouterKey", "customKey"] as const;
 
 /** Jobs merge per job, because saveConfig replaces a section's nested objects whole. Saving any key switches the helper
- * models and their jobs on; clearing the last key with nothing to fall back on switches them off. */
+ * models and their jobs on; clearing the last key with nothing to fall back on switches them off. A save that ends switched on
+ * also lifts a `provider: "off"`, which Settings has no control for. */
 export function deciderSavePatch(
   patch: Partial<DeciderConfig>,
   current: DeciderConfig | undefined,
@@ -159,6 +162,7 @@ export function deciderSavePatch(
   } else if (patch.jobs) {
     next.jobs = { ...current?.jobs, ...patch.jobs };
   }
+  if (next.enabled === true && current?.provider === "off" && patch.provider === undefined) next.provider = undefined;
   if (next.enabled === true && !saving && !ownAfter && !fallbackHere) {
     return { ok: false, ...userError("serverError.decider.keyRequired") };
   }

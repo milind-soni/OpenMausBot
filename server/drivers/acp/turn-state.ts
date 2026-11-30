@@ -8,6 +8,8 @@ import type { AcpConfig } from "./core.ts";
 import type { AcpDriverHooks } from "./driver-hooks.ts";
 import type { AcpHost, AcpLink } from "./host.ts"; import type { AppliedConfig } from "./applied-config.ts";
 import type { AcpTurnSteering } from "./steer.ts";
+import { isOwnScreenToolName } from "../../mcp-tool-images.ts";
+import type { ToolCallDetails } from "./tool-call-details.ts";
 
 export type AcpAskFinish = (
   behavior: string,
@@ -41,6 +43,12 @@ export interface AcpTurn {
   runningTools: Set<string>;
   unkeyedToolIds: string[];
   endedToolIds: Set<string>;
+  /** OpenMausBot's own computer/browser calls: their screenshots stay out of the chat. */
+  ownScreenToolIds: Set<string>;
+  /** The servers OpenMausBot mounted for this turn that carry its own computer/browser tools. */
+  ownScreen: ReadonlySet<string>;
+  /** What this turn's tool call notifications said, for a permission request that names only the call. */
+  toolDetails: ToolCallDetails;
   interruptTimer: ReturnType<typeof setTimeout> | null;
   stopQuietWatch: (() => void) | null;
   flushAssistantText: () => void;
@@ -85,8 +93,9 @@ export interface AcpSession {
 }
 
 /** A `tool_call` without a status is pending (ACP's default); a `tool_call_update` without one leaves the call as it was. */
-export function trackRunningTool(current: AcpTurn, update: { toolCallId?: unknown; status?: unknown }, defaultStatus?: "pending"): void {
+export function trackRunningTool(current: AcpTurn, update: { toolCallId?: unknown; status?: unknown; title?: unknown }, defaultStatus?: "pending"): void {
   if (typeof update.toolCallId !== "string" || !update.toolCallId) return;
+  if (isOwnScreenToolName(update.title, current.ownScreen)) current.ownScreenToolIds.add(update.toolCallId);
   const status = update.status ?? defaultStatus;
   if (status === "completed" || status === "failed") current.runningTools.delete(update.toolCallId);
   else if (status === "pending" || status === "in_progress") current.runningTools.add(update.toolCallId);
@@ -136,6 +145,17 @@ export interface AcpTurnEnd {
   error?: Omit<ErrorReplyFailure, "stopReason">;
 }
 
+const TOOL_CALL_TAIL = ["</parameter>", "</invoke>", "<tool_call>"];
+
+/** A reply whose tail is tool-call markup no tool ran: the model wrote the call as text. A tag inside an unclosed ```
+ * example block is a cut-off sample, not a leak. The tags are matched as models write them (lower case), and an open
+ * `<parameter` only while it is still unclosed, so prose ending on a type such as `Promise<Parameter>` is a reply. */
+export function endsOnToolCallMarkup(text: string): boolean {
+  const trimmed = text.trimEnd();
+  if (!trimmed || (trimmed.match(/```/g)?.length ?? 0) % 2 === 1) return false;
+  return TOOL_CALL_TAIL.some((tag) => trimmed.endsWith(tag)) || /<parameter(?:\s+name=[^<>]*)?$/.test(trimmed);
+}
+
 /** How a settling turn ends, once its last text is out. A Stop the agent answers with end_turn (OpenCode does) is the
  * person's stop. A reply that is only a provider's error body fails the turn in plain words. Otherwise `end_turn` with
  * nothing to show is a lost turn: a provider may cut a reasoning-only stream and still answer end_turn, and a turn that
@@ -144,12 +164,15 @@ export interface AcpTurnEnd {
 export function endTurn(current: AcpTurn, ok: boolean, stopReason: string | null, ai: string): AcpTurnEnd {
   const ended = ok && stopReason === null;
   const errorReply = ended && !current.state.stopped && !current.state.repliedText ? errorReplyFailure(ai, current.state.text) : null;
+  const toolCallTail = ended && !current.state.stopped && !errorReply && current.runningTools.size === 0 && current.endedToolIds.size === 0
+    && endsOnToolCallMarkup(current.state.text);
   if (!errorReply) current.flushAssistantText();
   if (ended && current.state.stopped) return { ok, stopReason: "cancelled" };
   if (errorReply) {
     const { stopReason: failed, ...error } = errorReply;
     return { ok: false, stopReason: failed, error };
   }
+  if (toolCallTail) return { ok: false, stopReason: "tool_call_fragment", error: noticeFailure("chat.notice.acpToolCallFragment", { provider: ai }) };
   if (ended && !current.state.producedItem) return { ok: false, stopReason: "empty_turn", error: noticeFailure("chat.notice.acpEmpty", { provider: ai }) };
   if (ended && current.state.repliedText && current.state.thoughtSinceTool) return { ok: false, stopReason: "ended_after_tools", error: noticeFailure("chat.notice.acpEndedAfterTools", { provider: ai }) };
   return { ok, stopReason };

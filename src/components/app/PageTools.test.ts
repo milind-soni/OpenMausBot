@@ -13,7 +13,7 @@ import { MAX_WEB_PANELS } from "@/lib/web-panels";
 import type { AppPayload } from "../../../shared/app";
 import type { PublishedPageCard } from "../../../shared/published-page";
 import { botHtmlDocument } from "../../../shared/app-frame/document";
-import { marksMessage, POINT_LIMITS, POINTED_METHOD } from "../../../shared/app-frame/point";
+import { marksMessage, POINT_LIMITS, POINT_SELECTION_METHOD, POINTED_METHOD } from "../../../shared/app-frame/point";
 import { createAppPool, type AppPool } from "./app-pool";
 import { AppMessage, forgetAppRows } from "./AppMessage";
 import { PAGE_HEIGHT } from "./PageTools";
@@ -33,20 +33,25 @@ const openExternal = vi.fn(async () => true);
 const store = { state: {}, dispatch: vi.fn(), flushBotPatches: vi.fn(async () => null) } as unknown as ReturnType<typeof useStore>;
 const LINK = "https://page000000000000000000001.mausbot.page/";
 const LIVE: PublishedPageCard = { state: "live", title: "Pricing", pageId: "page000000000000000000001", url: LINK, usage: { pages: 1, limit: 5 } };
+const OWNER: PublishedPageCard = { state: "live", title: "Pricing", pageId: "page000000000000000000001",
+  url: "https://cloud.example.test/api/published-pages/page000000000000000000001/", visibility: "owner" };
 
 let host: HTMLDivElement;
 let root: Root;
 let pool: AppPool;
+let newestRev: number;
 
 function Chips() {
   const chips = usePointedChips("t1");
   return createElement("output", { "data-chips": JSON.stringify(chips.map(({ id: _id, ...chip }) => chip)) });
 }
 const render = async (message: Message) => {
+  newestRev = message.app?.rev ?? 0;
   await act(async () => {
     root.render(createElement(BotEditorStore, { value: store, children: [
       createElement(AppMessage, { key: "row", botId: "pepper", botName: "Pepper", threadId: "t1", message, pool }),
       createElement(Chips, { key: "chips" }),
+      createElement(PointedChips, { key: "points", threadId: "t1" }),
     ] }));
   });
   await settle();
@@ -70,12 +75,15 @@ const PICK = { jsonrpc: "2.0", method: POINTED_METHOD, params: { tag: "button", 
 
 beforeEach(() => {
   fetchMock.mockReset();
-  fetchMock.mockImplementation(async (path) => {
+  fetchMock.mockImplementation(async (path, init) => {
     const url = new URL(path, "http://omb.test");
-    if (url.pathname.endsWith("/app/publish")) return json(200, { ok: true, card: LIVE });
+    if (url.pathname.endsWith("/app/publish")) {
+      const asked = JSON.parse(String(init?.body ?? "{}")) as { visibility?: string };
+      return json(200, { ok: true, card: asked.visibility === "owner" ? OWNER : LIVE });
+    }
     if (url.pathname.endsWith("/unpublish")) return json(200, { ok: true, card: { ...LIVE, state: "unpublished" } });
     const rev = url.searchParams.get("rev");
-    return json(200, botHtmlDocument({ messageId: "a1", rev: rev === null ? 0 : Number(rev), html: `<p>${rev === null ? "newest" : `version ${Number(rev) + 1}`}</p>` }));
+    return json(200, botHtmlDocument({ messageId: "a1", rev: rev === null ? newestRev : Number(rev), html: `<p>${rev === null ? "newest" : `version ${Number(rev) + 1}`}</p>` }));
   });
   vi.stubGlobal("fetch", fetchMock);
   vi.stubGlobal("ogb", { openExternal });
@@ -130,7 +138,7 @@ describe("a bot's page in the chat", () => {
     expect(chips()).toEqual([]);
     await click("Point", card());
     expect(posted).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "mausbot/point", params: { on: true } }, "*");
-    expect(card().textContent).toContain("Click the part of the page you want changed.");
+    expect(card().textContent).toContain("or select text, to point at it");
     await fromFrame(PICK, window);
     expect(chips()).toEqual([]);
     await fromFrame(PICK, inlineFrame().contentWindow);
@@ -147,6 +155,54 @@ describe("a bot's page in the chat", () => {
     await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
     expect(button("Point", card()).getAttribute("aria-pressed")).toBe("false");
     expect(posted).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "mausbot/point", params: { on: false } }, "*");
+  });
+
+  it("sends highlights and their notes with element picks and clears or restores marks with the visible version", async () => {
+    const page = payload({ doc: "d1", rev: 1, history: ["d0"] });
+    await render(row(page));
+    await click("Point", card());
+    // A selection becomes a highlight in the page itself as the pointer lifts: there is no button for it here.
+    const tooLong = { jsonrpc: "2.0", method: POINT_SELECTION_METHOD, params: { state: "too-long" } };
+    const posted = vi.spyOn(inlineFrame().contentWindow!, "postMessage").mockImplementation(() => {});
+    expect(button("Highlight selection", card())).toBeUndefined();
+    await fromFrame(tooLong, window);
+    expect(card().textContent).not.toContain("too long");
+    await fromFrame(tooLong, inlineFrame().contentWindow);
+    expect(card().textContent).toContain("This selection is too long");
+    const first = { start: 0, end: 2, fingerprint: 7 };
+    const second = { start: 6, end: 8, fingerprint: 7 };
+    const { selector } = PICK.params;
+    const highlightPick = (range: typeof first) => ({ ...PICK, params: { ...PICK.params, range, text: "42", html: "" } });
+    await fromFrame(PICK, inlineFrame().contentWindow);
+    await fromFrame(highlightPick(first), inlineFrame().contentWindow);
+    await fromFrame(highlightPick(second), inlineFrame().contentWindow);
+    await fromFrame(highlightPick(first), inlineFrame().contentWindow);
+    expect(chips()).toHaveLength(3);
+    expect(posted).toHaveBeenLastCalledWith(marksMessage([selector, { selector, range: first }, { selector, range: second }]), "*");
+
+    await click("Earlier version", card());
+    await settle();
+    const older = vi.spyOn(inlineFrame().contentWindow!, "postMessage").mockImplementation(() => {});
+    await act(async () => { inlineFrame().dispatchEvent(new Event("load")); });
+    expect(older).toHaveBeenLastCalledWith(marksMessage(["", "", ""]), "*");
+    await click("Later version", card());
+    await settle();
+    const newer = vi.spyOn(inlineFrame().contentWindow!, "postMessage").mockImplementation(() => {});
+    await act(async () => { inlineFrame().dispatchEvent(new Event("load")); });
+    expect(newer).toHaveBeenLastCalledWith(marksMessage([selector, { selector, range: first }, { selector, range: second }]), "*");
+    await click("Remove “42”", host);
+    expect(newer).toHaveBeenLastCalledWith(marksMessage([selector, { selector, range: second }]), "*");
+    await click("Write a note on “42”", host);
+    const note = host.querySelector<HTMLInputElement>("[data-pointed-note]")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(note, "Wrong total");
+      note.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const sent = await act(async () => takePointedChips("t1")!);
+    expect(sent.pointed).toMatchObject([{ selector }, { selector, rev: 1, text: "42", range: second, note: "Wrong total" }]);
+    expect(newer).toHaveBeenLastCalledWith(marksMessage([]), "*");
+    await act(async () => { sent.restore(); });
+    expect(newer).toHaveBeenLastCalledWith(marksMessage([selector, { selector, range: second }]), "*");
   });
 
   it("sends Point and the numbered outlines again to the frame a reload puts in place", async () => {
@@ -169,7 +225,7 @@ describe("a bot's page in the chat", () => {
     await render(row(payload()));
     await click("Share", card());
     await settle();
-    expect(posts("/app/publish")).toEqual([{ rev: 0 }]);
+    expect(posts("/app/publish")).toEqual([{ rev: 0, visibility: "public" }]);
     await render(row(payload(), LIVE));
     expect(card().querySelector("[data-page-link]")?.textContent).toContain(LINK);
     expect(button("Copy link", card())).toBeDefined();
@@ -186,6 +242,32 @@ describe("a bot's page in the chat", () => {
     expect(card().querySelector("[data-page-link]")).toBeNull();
     expect(card().textContent).toContain("Unpublished. The link no longer opens.");
     expect(button("Open in new tab", card()).disabled).toBe(true);
+  });
+
+  it("chooses only you before sharing, and shares it that way", async () => {
+    await render(row(payload()));
+    await click("Anyone with the link", card());
+    expect(button("Only you", card()).getAttribute("aria-pressed")).toBe("true");
+    await click("Share", card());
+    await settle();
+    expect(posts("/app/publish")).toEqual([{ rev: 0, visibility: "owner" }]);
+  });
+
+  it("switches a published page between anyone with the link and only you", async () => {
+    await render(row(payload(), LIVE));
+    const chip = () => card().querySelector<HTMLElement>("[data-page-visibility]")!;
+    expect(chip().textContent).toContain("Anyone with the link");
+    expect(chip().getAttribute("aria-pressed")).toBe("false");
+    await click("Anyone with the link", card());
+    await settle();
+    expect(posts("/app/publish")).toEqual([{ rev: 0, visibility: "owner" }]);
+    expect(chip().textContent).toContain("Only you");
+    expect(chip().getAttribute("aria-pressed")).toBe("true");
+    await render(row(payload(), OWNER));
+    expect(card().querySelector("[data-page-link]")?.textContent).toContain("Published for you");
+    await click("Only you", card());
+    await settle();
+    expect(posts("/app/publish")).toEqual([{ rev: 0, visibility: "owner" }, { rev: 0, visibility: "public" }]);
   });
 
   it("shows publish_page's link on the page it published", async () => {
