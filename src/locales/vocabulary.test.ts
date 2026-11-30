@@ -43,6 +43,9 @@ const EN_ALLOWED: Record<string, string> = {
   "botAccess.cloud.boat": "the own-key provider picker names its two providers, Boat and a VPS",
   "botAccess.cloud.hostedBackendDescription": "the own-key provider picker names its two providers, Boat and a VPS",
   "botAccess.cloud.vpsAutoDescription": "the own-key provider picker's VPS line names its Cloud choice",
+  "boatSignIn.button": "the owner's wording for signing in with a person's own Boat account",
+  "boatSignIn.signedInAs": "names the person's own Boat account, as the key row does",
+  "boatSignIn.signedIn": "names the person's own Boat account, as the key row does",
 };
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
