@@ -11,7 +11,7 @@ import type { ThreadTarget } from "@/state/thread-navigation";
 import { rowSelectedSurface } from "./SidebarRowMarkers";
 import { isArchived, threadRecency } from "./SidebarThreadRow";
 
-const ROW_CLASS = "flex min-h-8 w-full items-center gap-1.5 rounded-md px-2 text-left leading-[18px] hover:bg-ink/[0.06] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus max-md:min-h-11";
+const ROW_CLASS = "flex min-h-8 w-full items-center gap-1.5 rounded-md px-2 text-start leading-[18px] hover:bg-ink/[0.06] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus max-md:min-h-11";
 
 export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEmail, welcoming, selectedId, onOpen }: {
   bots: Bot[];
