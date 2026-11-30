@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { AdoptedHome, UPDATE_FILES, enrolmentRefusal, findInstall, standaloneServerPresent } from "../src/adopted-home.ts";
+import { AdoptedHome, UPDATE_FILES, enrolmentRefusal, findInstall, standaloneServerPresent, type LicenceFileState } from "../src/adopted-home.ts";
 import { Agent, savedConfig, type Refusal, type Socket } from "../src/agent.ts";
 import { AuditLog, type AuditEvent, type AuditLine } from "../src/audit.ts";
 import { serveCustomerRunRequest } from "../src/customer-run-requests.ts";
@@ -454,6 +454,58 @@ describe("a customer-run server: its licence", () => {
     fixture.later(4 * 60_000);
     await fixture.delivery.tick();
     expect(fixture.licenceExecs()).toBe(checks + 1);
+  });
+
+  it("writes a newer licence at once when the one already being written fails", async () => {
+    let clock = 1_800_000_000_000;
+    let failWrite: (() => void) | null = null;
+    const written: string[] = [];
+    const home = {
+      licenceProof: null as string | null,
+      licenceFile(mode: "check" | "write", licence: string): Promise<LicenceFileState> {
+        if (mode === "check") return Promise.resolve("differs");
+        if (licence === LICENCE) return new Promise((_resolve, reject) => { failWrite = () => reject(new Error("disk full")); });
+        written.push(licence);
+        return Promise.resolve("written");
+      },
+    };
+    const delivery = new LicenceDelivery({ home, log: () => {}, record: () => {}, now: () => clock, retryMs: 5 * 60_000 });
+    const first = delivery.offer(LICENCE);
+    for (let i = 0; i < 8 && !failWrite; i++) await Promise.resolve();
+    const renewed = delivery.offer(RENEWED);
+    failWrite!();
+    await first;
+    await renewed;
+    await delivery.tick();
+    expect(written).toEqual([RENEWED]);
+    clock += 60_000;
+    await delivery.tick();
+    expect(written).toEqual([RENEWED]);
+  });
+
+  it("writes the wanted licence back when an older write lands after it was asked for again", async () => {
+    let clock = 1_800_000_000_000;
+    let finishRenewed: (() => void) | null = null;
+    const written: string[] = [];
+    const home = {
+      licenceProof: null as string | null,
+      licenceFile(mode: "check" | "write", licence: string): Promise<LicenceFileState> {
+        if (mode === "check") return Promise.resolve(licence === LICENCE && !written.includes(RENEWED) ? "same" : "differs");
+        if (licence === RENEWED) return new Promise((resolve) => { finishRenewed = () => { written.push(RENEWED); resolve("written"); }; });
+        written.push(licence);
+        return Promise.resolve("written");
+      },
+    };
+    const delivery = new LicenceDelivery({ home, log: () => {}, record: () => {}, now: () => clock, recheckMs: 60 * 60_000 });
+    await delivery.offer(LICENCE);
+    const renewing = delivery.offer(RENEWED);
+    for (let i = 0; i < 8 && !finishRenewed; i++) await Promise.resolve();
+    const again = delivery.offer(LICENCE);
+    finishRenewed!();
+    await renewing;
+    await again;
+    await delivery.tick();
+    expect(written).toEqual([RENEWED, LICENCE]);
   });
 
   it("saves it while remote management is paused: a licence is not a job on the server's bots", async () => {
