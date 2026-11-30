@@ -54,24 +54,24 @@ export function ChatActivityControls({ activity, botId, style }: { activity: Cha
   const dispatch = useStoreDispatch();
   const [open, setOpen] = useState(false);
   return (
-    <section aria-label={t("chat.automation.activity")} className="flex min-w-0 flex-wrap items-center gap-1.5" style={style}>
+    <section data-chat-activity="" aria-label={t("chat.automation.activity")} className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5" style={style}>
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((was) => !was)}
-        className="ui-pill shrink-0"
+        className="ui-pill shrink-0 whitespace-nowrap"
       ><List size={14} aria-hidden="true" />{t("chat.automation.activity")}</button>
       {open && (
         <section className="chat-run-log-actions flex min-w-0 flex-wrap items-center gap-1.5">
-          <label className="ui-pill shrink-0">
+          <label className="ui-pill shrink-0 whitespace-nowrap">
             {t("chat.automation.showInChat")}
             <Switch compact aria-label={t("chat.automation.showInChat")} checked={activity.routines} onClick={activity.toggleRoutines} />
           </label>
-          <label className="ui-pill shrink-0">
+          <label className="ui-pill shrink-0 whitespace-nowrap">
             {t("chat.automation.showTools")}
             <Switch compact aria-label={t("chat.automation.showTools")} checked={activity.tools} onClick={activity.toggleTools} />
           </label>
-          <button type="button" className="ui-pill" onClick={() => dispatch({ type: "showRoutines", section: "logs", botId })}>
+          <button type="button" className="ui-pill shrink-0 whitespace-nowrap" onClick={() => dispatch({ type: "showRoutines", section: "logs", botId })}>
             {t("chat.automation.openLogs")}
           </button>
         </section>

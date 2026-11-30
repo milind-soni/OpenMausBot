@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -294,9 +295,25 @@ describe("header name", () => {
   it("centres the bot in the header's middle column, with the controls in the last", () => {
     const markup = renderToStaticMarkup(createElement(ChatView, { bot }));
     const row = markup.match(/data-chathead-row="true" class="([^"]*)"/)?.[1] ?? "";
-    expect(row).toContain("@min-[30rem]/chathead:grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(max-content,1fr)]");
-    expect(markup).toMatch(/data-chathead-identity="true" class="[^"]*@min-\[30rem\]\/chathead:col-start-2[^"]*justify-self-center/);
-    expect(markup).toMatch(/data-chathead-controls="true" class="[^"]*@min-\[30rem\]\/chathead:col-start-3/);
+    expect(row.split(" ")).toContain("gap-x-2");
+    expect(row).toContain("@min-[30rem]/chathead:grid-cols-[minmax(min-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)]");
+    expect(markup).toMatch(/data-chathead-identity="true" class="[^"]*max-w-full[^"]*@min-\[30rem\]\/chathead:col-start-2[^"]*justify-self-center/);
+    expect(markup).toMatch(/data-chathead-controls="true" class="[^"]*max-w-full[^"]*@min-\[30rem\]\/chathead:col-start-3/);
+  });
+
+  it("keeps Chat activity on one line and wraps crowded non-tab headers before side controls overlap the role", () => {
+    const markup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, title: "Очень длинное описание бота" } }));
+    const section = markup.match(/<section[^>]*data-chat-activity[^>]*>[\s\S]*?<\/section>/)?.[0] ?? "";
+    const sectionClasses = section.match(/^<section[^>]*class="([^"]*)"/)?.[1]?.split(" ") ?? [];
+    const triggerClasses = section.match(/<button[^>]*class="([^"]*)"/)?.[1]?.split(" ") ?? [];
+    expect(sectionClasses).toEqual(expect.arrayContaining(["min-w-0", "max-w-full"]));
+    expect(triggerClasses).toEqual(expect.arrayContaining(["ui-pill", "shrink-0", "whitespace-nowrap"]));
+
+    const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+    expect(css).toContain("@container chathead (inline-size < 40rem)");
+    expect(css).toContain("@container chathead (inline-size < 56rem)");
+    expect(css).toContain('[data-look="chat-header"]:not([data-chathead-tabs]) [data-chathead-row]:has([data-testid="context-warning"], [data-chat-activity] [aria-expanded="true"])');
+    expect(css).toMatch(/\[data-chathead-tabs\] \[data-chathead-row\] \{[^}]*column-gap:\s*0/);
   });
 });
 

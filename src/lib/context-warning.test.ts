@@ -53,5 +53,10 @@ describe("context warning", () => {
     const busy = renderToStaticMarkup(createElement(ThreadContextWarningView, { name: "Scout", tokens: 180_000, window: 200_000, percent: 90, busy: true, pending: false, onCompact: vi.fn() }));
     expect(busy).toContain("disabled=\"\"");
     expect(busy).toContain("Stop this bot&#x27;s turn first");
+
+    const pillClasses = full.match(/data-testid="context-warning" class="([^"]*)"/)?.[1]?.split(" ") ?? [];
+    expect(pillClasses).toEqual(expect.arrayContaining(["max-w-full", "flex-wrap"]));
+    const buttonClasses = full.match(/<button[^>]*class="([^"]*)"[^>]*>Compact now<\/button>/)?.[1]?.split(" ") ?? [];
+    expect(buttonClasses).toEqual(expect.arrayContaining(["shrink-0", "whitespace-nowrap"]));
   });
 });

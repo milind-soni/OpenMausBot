@@ -3950,7 +3950,7 @@ button:disabled.bg-danger {
   :root[data-skin="midnight"][data-chat-tabs-frame] :is([data-sidebar], [data-places-rail], [data-chathead-tabs]) { --color-panel: #0a0a0a; }
   :root[data-chat-tabs-frame="simple"] [data-sidebar-top-row="simple"] { padding-top: 14px; }
   :root[data-chat-tabs-frame="simple"] [data-sidebar-top-row="simple"] :is([data-rail-toggle], [data-sidebar-top-buttons] button.size-9) { width: 32px; height: 32px; }
-  [data-chathead-tabs] [data-chathead-row] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; height: 100%; }
+  [data-chathead-tabs] [data-chathead-row] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 0; height: 100%; }
   [data-chathead-tabs] [data-chathead-identity] { grid-column: 2; justify-self: stretch; align-self: stretch; -webkit-app-region: drag !important; }
   [data-chathead-tabs] [data-chathead-identity] > :not([data-thread-tabs], [data-chathead-status]) { display: none; }
   [data-chathead-tabs="advanced"] [data-chathead-identity] { margin-inline-start: 8px; }
@@ -3988,3 +3988,39 @@ button:disabled.bg-danger {
 :root[data-reduced-motion="true"] .thread-tab,
 :root[data-reduced-motion="true"] .thread-tab::before,
 :root[data-reduced-motion="true"] .thread-tab-indicator { animation: none !important; transition: none !important; }
+
+/* Wrap crowded non-tab chat headers onto clean rows before side controls squeeze or overlap the bot pill and role. */
+@container chathead (inline-size < 40rem) {
+  [data-look="chat-header"]:not([data-chathead-tabs]) [data-chathead-row]:has([data-chat-activity]) {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 0.5rem;
+    row-gap: 0.25rem;
+  }
+  [data-look="chat-header"]:not([data-chathead-tabs]) [data-chathead-row]:has([data-chat-activity]) > [data-chathead-identity] {
+    flex: 1 1 12rem;
+    justify-self: auto;
+  }
+  [data-look="chat-header"]:not([data-chathead-tabs]) [data-chathead-row]:has([data-chat-activity]) > [data-chathead-controls] {
+    margin-inline-start: auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+}
+@container chathead (inline-size < 56rem) {
+  [data-look="chat-header"]:not([data-chathead-tabs]) [data-chathead-row]:has([data-testid="context-warning"], [data-chat-activity] [aria-expanded="true"]) {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 0.5rem;
+    row-gap: 0.25rem;
+  }
+  [data-look="chat-header"]:not([data-chathead-tabs]) [data-chathead-row]:has([data-testid="context-warning"], [data-chat-activity] [aria-expanded="true"]) > [data-chathead-identity] {
+    flex: 1 1 12rem;
+    justify-self: auto;
+  }
+  [data-look="chat-header"]:not([data-chathead-tabs]) [data-chathead-row]:has([data-testid="context-warning"], [data-chat-activity] [aria-expanded="true"]) > [data-chathead-controls] {
+    margin-inline-start: auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+}

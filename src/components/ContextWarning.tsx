@@ -8,9 +8,9 @@ import { formatTokens } from "@/lib/usage";
 import { api, type Bot, type Group, type Message } from "@/state/store";
 import { useStoreDispatch } from "@/state/store-select";
 
-const pill = "flex items-center gap-1.5 rounded-full border border-warning/40 bg-warning/10 px-2.5 py-1 text-[13px] text-ink";
-const calmPill = "flex items-center gap-1.5 rounded-full border border-hairline/40 bg-raised/50 px-2.5 py-1 text-[13px] text-ink-secondary";
-const action = "rounded-full px-1.5 font-medium text-accent hover:underline disabled:cursor-not-allowed disabled:opacity-50 disabled:no-underline";
+const pill = "flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-full border border-warning/40 bg-warning/10 px-2.5 py-1 text-[13px] text-ink";
+const calmPill = "flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-full border border-hairline/40 bg-raised/50 px-2.5 py-1 text-[13px] text-ink-secondary";
+const action = "shrink-0 whitespace-nowrap rounded-full px-1.5 font-medium text-accent hover:underline disabled:cursor-not-allowed disabled:opacity-50 disabled:no-underline";
 
 export function useContextAction() {
   const dispatch = useStoreDispatch();
@@ -36,7 +36,7 @@ export function ThreadContextWarningView({ name, tokens, window, percent, busy, 
     <span role="status" data-testid="context-warning" className={danger ? pill : calmPill}
       title={percent === undefined ? undefined : t("contextWarning.threadHint", { name, percent })}>
       <Gauge size={13} className={cn("shrink-0", danger ? "text-warning" : "text-ink-tertiary")} aria-hidden="true" />
-      <span className="tabular-nums">{reading}</span>
+      <span className="min-w-0 tabular-nums">{reading}</span>
       <button type="button" className={action} disabled={busy || pending} onClick={onCompact}
         title={busy ? t("contextWarning.busy") : undefined}>
         {pending ? t("contextWarning.compacting") : t("contextWarning.compactNow")}
