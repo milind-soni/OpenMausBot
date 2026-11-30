@@ -33,7 +33,8 @@ async function selectedFile(target, expected) {
 
 /** The folder must come from the native picker. Only admitted relative names and bounded file contents leave main. */
 export async function readChosenSkillFolder(chosen) {
-  const missingSkill = { error: "Choose a folder containing SKILL.md." };
+  // Problems are codes; the window words them in the person's language.
+  const missingSkill = { error: "missing" };
   const chosenInfo = await lstat(chosen);
   if (!chosenInfo.isDirectory()) return missingSkill;
   const root = await realpath(chosen);
@@ -44,7 +45,7 @@ export async function readChosenSkillFolder(chosen) {
     throw error;
   });
   if (!skillMd?.isFile() || skillMd.nlink !== 1) return missingSkill;
-  if (skillMd.size > SKILL_FOLDER_LIMITS.fileBytes) return { error: "SKILL.md is too large to import." };
+  if (skillMd.size > SKILL_FOLDER_LIMITS.fileBytes) return { error: "too-large" };
   const entries = [];
   let visited = 0;
   const walk = async (folder, prefix) => {
@@ -66,11 +67,11 @@ export async function readChosenSkillFolder(chosen) {
     return true;
   };
 
-  if (!await walk(root, "")) return { error: "This folder has too many entries. Choose the folder containing SKILL.md." };
+  if (!await walk(root, "")) return { error: "too-many" };
   const { take, skipped } = planSkillFolder(entries);
   const entry = take[0];
   if (entry?.path !== "SKILL.md") return missingSkill;
-  if (entry.size > SKILL_FOLDER_LIMITS.fileBytes) return { error: "SKILL.md is too large to import." };
+  if (entry.size > SKILL_FOLDER_LIMITS.fileBytes) return { error: "too-large" };
   const files = [];
   for (const { path, target, info, executable } of take) {
     files.push({ path, base64: await selectedFile(target, info), executable });

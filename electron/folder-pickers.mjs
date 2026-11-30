@@ -22,7 +22,7 @@ export function installFolderPickers({ ipcMain, dialog, windowFor, mainWindow, r
     const result = await dialog.showOpenDialog(win, { properties: ["openDirectory"] });
     const chosen = result.filePaths[0];
     if (result.canceled || !chosen || !isLocalSender(event)) return null;
-    const folder = await readChosenSkillFolder(chosen).catch(() => ({ error: "Could not read the skill folder." }));
+    const folder = await readChosenSkillFolder(chosen).catch(() => ({ error: "unreadable" }));
     return isLocalSender(event) ? folder : null;
   }));
 }

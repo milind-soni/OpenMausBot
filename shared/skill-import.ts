@@ -59,4 +59,7 @@ export interface SkillFolderUpload {
   files: Array<{ path: string; base64: string; executable: boolean }>;
 }
 
-export type PickedSkillFolder = (SkillFolderUpload & Pick<SkillImportSummary, "skipped" | "skippedCount">) | { error: string };
+/** Why a chosen folder could not be read; the window words it. */
+export type SkillFolderProblem = "missing" | "too-large" | "too-many" | "unreadable";
+
+export type PickedSkillFolder = (SkillFolderUpload & Pick<SkillImportSummary, "skipped" | "skippedCount">) | { error: SkillFolderProblem };

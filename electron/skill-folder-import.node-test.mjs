@@ -39,5 +39,5 @@ test("reads the chosen skill's files within the folder limits and skips links", 
     { path: "outside", reason: "link" },
   ]);
   assert.equal(result.skippedCount, 4);
-  assert.deepEqual(await readChosenSkillFolder(root), { error: "Choose a folder containing SKILL.md." });
+  assert.deepEqual(await readChosenSkillFolder(root), { error: "missing" });
 });
