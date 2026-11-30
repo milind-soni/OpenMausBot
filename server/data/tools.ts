@@ -479,11 +479,10 @@ export async function loadData(ctx: DataContext, input: LoadInput): Promise<Load
   const catalog = await ctx.database.listTables();
   const fold = (name: string) => name.toLowerCase();
   const existing = new Set(catalog.map((table) => fold(table.name)));
-  const blocked = (name: string) => {
-    const exact = catalog.find((table) => table.name === name);
-    const match = exact ?? catalog.find((table) => fold(table.name) === fold(name));
-    return match?.rowCount === null;
-  };
+  // First match wins in both maps, as catalog.find did; exact names take precedence over folded ones.
+  const byExact = new Map<string, (typeof catalog)[number]>(), byFolded = new Map<string, (typeof catalog)[number]>();
+  for (const table of catalog) { if (!byExact.has(table.name)) byExact.set(table.name, table); if (!byFolded.has(fold(table.name))) byFolded.set(fold(table.name), table); }
+  const blocked = (name: string) => (byExact.get(name) ?? byFolded.get(fold(name)))?.rowCount === null;
   const tables: LoadedTable[] = [];
   const reserved = new Set<string>();
   const suffixName = (stem: string, n: number) => `${stem.slice(0, 62 - String(n).length)}_${n}`;
