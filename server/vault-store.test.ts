@@ -58,14 +58,20 @@ describe("the saved logins store", () => {
     expect(new VaultStore({ dataDir: dir }).botTasksGithubToken()).toBe("second-token");
   });
 
-  it("restores the bot tasks token on disk after a save that wrote only one of its files", () => {
+  it("changes the bot tasks token, and changes it straight back, without touching an unreadable members' file", () => {
     const store = new VaultStore({ dataDir: dir });
+    store.create({ ...at("example.com"), username: "alice", password: PASSWORD, source: "settings", bots: "all" });
     store.setBotTasksGithubToken("old-token");
     mkdirSync(join(dir, MEMBER_SECRETS_FILE));
-    expect(() => store.setBotTasksGithubToken("new-token")).toThrow();
-    rmSync(join(dir, MEMBER_SECRETS_FILE), { recursive: true });
+    store.setBotTasksGithubToken("new-token");
+    expect(new VaultStore({ dataDir: dir }).botTasksGithubToken()).toBe("new-token");
+    // A failed config save rolls back at once, with the members' file still unreadable.
     store.setBotTasksGithubToken("old-token");
-    expect(new VaultStore({ dataDir: dir }).botTasksGithubToken()).toBe("old-token");
+    const reopened = new VaultStore({ dataDir: dir });
+    expect(reopened.botTasksGithubToken()).toBe("old-token");
+    expect(statSync(join(dir, MEMBER_SECRETS_FILE)).isDirectory()).toBe(true);
+    rmSync(join(dir, MEMBER_SECRETS_FILE), { recursive: true });
+    expect(new VaultStore({ dataDir: dir }).list().map((login) => login.username)).toEqual(["alice"]);
   });
 
   it("round-trips a login and keeps nothing readable on disk", () => {

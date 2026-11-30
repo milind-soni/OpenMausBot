@@ -1,6 +1,6 @@
 // Security: GitHub comments are untrusted. Raw HTML is parsed (rehype-raw) and then cut down to GitHub's own allowlist
 // (rehype-sanitize's default schema): no script, style, iframe, event handler or javascript: URL reaches the DOM.
-import { cloneElement, memo, type ComponentProps, type ReactNode } from "react";
+import { cloneElement, memo, useId, useMemo, type ComponentProps, type ReactNode } from "react";
 import Markdown, { type Components, type ExtraProps, type Options as MarkdownOptions } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
@@ -14,15 +14,16 @@ const SAFE_LINK = /^(?:https?:|mailto:)/i;
 const SAFE_IMAGE = /^https?:/i;
 
 const REMARK_PLUGINS: NonNullable<MarkdownOptions["remarkPlugins"]> = [remarkGfm];
-const REHYPE_PLUGINS: NonNullable<MarkdownOptions["rehypePlugins"]> = [rehypeRaw, [rehypeSanitize, defaultSchema]];
 // The sanitizer prefixes every id (clobbering), so remark-rehype adds none of its own and in-page links get the same prefix.
+// Each rendered text gets its own prefix, so two comments that both use footnote [^1] do not jump into each other.
 const REMARK_REHYPE_OPTIONS: NonNullable<MarkdownOptions["remarkRehypeOptions"]> = { clobberPrefix: "" };
-const ID_PREFIX = defaultSchema.clobberPrefix ?? "";
+const BASE_PREFIX = defaultSchema.clobberPrefix ?? "user-content-";
+const rehypePlugins = (prefix: string): NonNullable<MarkdownOptions["rehypePlugins"]> => [rehypeRaw, [rehypeSanitize, { ...defaultSchema, clobberPrefix: prefix }]];
 
 type Props<Tag extends keyof React.JSX.IntrinsicElements> = ComponentProps<Tag> & ExtraProps;
 const has = (className: unknown, name: string) => typeof className === "string" && className.split(/\s+/).includes(name);
 
-const COMPONENTS: Components = {
+const components = (prefix: string): Components => ({
   ...MARKDOWN_BLOCK_COMPONENTS,
   a({ href, id, children, "aria-describedby": describedBy, "aria-label": label }: Props<"a">) {
     if (href && SAFE_LINK.test(href)) {
@@ -30,7 +31,7 @@ const COMPONENTS: Components = {
     }
     // A footnote jump stays on the page; anything else (a GitHub-relative path) has nowhere to go here.
     if (href?.startsWith("#")) {
-      return <a href={`#${ID_PREFIX}${href.slice(1)}`} id={id} aria-describedby={describedBy} aria-label={label} className={LINK_CLASS}>{children}</a>;
+      return <a href={`#${prefix}${href.slice(1)}`} id={id} aria-describedby={describedBy} aria-label={label} className={LINK_CLASS}>{children}</a>;
     }
     return <span id={id} className="break-words">{children}</span>;
   },
@@ -77,14 +78,18 @@ const COMPONENTS: Components = {
     if (type !== "checkbox") return null;
     return <input type="checkbox" checked={checked === true} disabled readOnly className="me-1.5 align-[-1px] accent-accent" />;
   },
-};
+});
 
 /** A bot's or GitHub's text as GitHub shows it: GitHub-flavoured Markdown plus the HTML GitHub allows, such as
  * collapsible `<details>`. Wide tables and code scroll inside their own box. */
 export const TaskMarkdown = memo(function TaskMarkdown({ text, className }: { text: string; className?: string }) {
+  const instance = useId().replace(/[^A-Za-z0-9_-]/g, "");
+  const prefix = `${BASE_PREFIX}${instance}-`;
+  const plugins = useMemo(() => rehypePlugins(prefix), [prefix]);
+  const parts = useMemo(() => components(prefix), [prefix]);
   return (
     <div data-task-markdown="" dir="auto" className={cn("chat-md min-w-0 break-words text-[13px] leading-[18px] text-ink [&>*+*]:mt-2", className)}>
-      <Markdown remarkPlugins={REMARK_PLUGINS} remarkRehypeOptions={REMARK_REHYPE_OPTIONS} rehypePlugins={REHYPE_PLUGINS} components={COMPONENTS}>{text}</Markdown>
+      <Markdown remarkPlugins={REMARK_PLUGINS} remarkRehypeOptions={REMARK_REHYPE_OPTIONS} rehypePlugins={plugins} components={parts}>{text}</Markdown>
     </div>
   );
 });

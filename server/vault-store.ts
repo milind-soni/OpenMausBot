@@ -284,6 +284,25 @@ export class VaultStore {
     this.version++;
   }
 
+  /** Writes only the main file and leaves the members' secrets file as it is, for a change that touches no member's
+   * secret: one atomic write, so a failure never leaves half of it saved, and a damaged members' file does not block it. */
+  private writeMain(data: StoreFile): void {
+    if (this.unreadable === LOGINS_FILE) {
+      throw new Error(`The saved logins file (${LOGINS_FILE}) exists but could not be opened, so nothing was written over it. Restore it, or move it aside, then try again.`);
+    }
+    const team = data.secrets?.filter((secret) => !secret.person);
+    const parsed = fileSchema.parse({ ...data, logins: data.logins.map(toDisk), ...(team ? { secrets: team } : {}) });
+    const key = this.key(true)!;
+    mkdirSync(join(this.file, ".."), { recursive: true });
+    try {
+      writeFileAtomic(this.file, encryptBrowserState(JSON.stringify(parsed), key), { mode: 0o600 });
+    } finally {
+      // The next read takes both files from disk again.
+      this.cache = null;
+      this.version++;
+    }
+  }
+
   list(): LoginSummary[] {
     return this.read().logins.map(summarizeLogin).sort((a, b) => a.site.localeCompare(b.site) || a.username.localeCompare(b.username));
   }
@@ -527,9 +546,9 @@ export class VaultStore {
 
   setBotTasksGithubToken(token: string | null): void {
     const { botTasksGithubToken: previous, ...rest } = this.read();
-    if (this.unreadable) throw new Error("The vault could not be read.");
+    if (this.unreadable === LOGINS_FILE) throw new Error("The vault could not be read.");
     if ((previous ?? null) === token) return;
-    this.write(token ? { ...rest, botTasksGithubToken: token } : rest);
+    this.writeMain(token ? { ...rest, botTasksGithubToken: token } : rest);
   }
 
   onePasswordToken(): string | null {

@@ -85,9 +85,10 @@ export function BotTaskDetail({ id, settings, botName, onChanged }: {
     setSyncError("");
     try {
       const answer = await syncBotTask(task.id);
-      loading.current?.abort();
       setFailed(false);
       setTask(answer.task);
+      // A refresh that was running meanwhile may hold a newer revision; reload instead of dropping it.
+      void load();
       onChanged();
     } catch {
       setSyncError(t("botTasks.sync.failed"));
@@ -121,9 +122,9 @@ export function BotTaskDetail({ id, settings, botName, onChanged }: {
     setPostError("");
     try {
       const answer = await postBotTask(confirmation.id, confirmation.text, confirmation.ref, confirmation.sha);
-      loading.current?.abort();
       setFailed(false);
       setTask(answer.task);
+      void load();
       setText("");
       setMerge(false);
       setComposing(false);

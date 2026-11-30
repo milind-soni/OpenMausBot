@@ -23,6 +23,23 @@ describe("TaskMarkdown", () => {
   });
 
   it("still prefixes ids from raw HTML so they cannot clobber the page", () => {
-    expect(render('<a id="root" href="#root">x</a>')).toContain('id="user-content-root"');
+    expect(render('<a id="root" href="#root">x</a>')).toMatch(/ id="user-content-[\w-]+-root"/);
+  });
+
+  it("keeps footnote links inside their own comment when two comments use the same label", () => {
+    const one = createElement(TaskMarkdown, { text: "First[^1]\n\n[^1]: One" });
+    const two = createElement(TaskMarkdown, { text: "Second[^1]\n\n[^1]: Two" });
+    const html = renderToStaticMarkup(createElement("div", null, one, two));
+    const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((match) => match[1]!);
+    expect(new Set(ids).size).toBe(ids.length);
+    const [first, second] = html.split("Second");
+    for (const part of [first!, `Second${second!}`]) {
+      const own = [...part.matchAll(/ id="([^"]+)"/g)].map((match) => match[1]);
+      const targets = [...part.matchAll(/ href="#([^"]+)"/g)].map((match) => match[1]);
+      expect(targets).toHaveLength(2);
+      for (const target of targets) expect(own).toContain(target);
+      const described = part.match(/aria-describedby="([^"]+)"/)?.[1];
+      expect(own).toContain(described);
+    }
   });
 });

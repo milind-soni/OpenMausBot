@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -134,6 +134,24 @@ describe("creating and finding tasks", () => {
     expect(ids).toContain("tsk_7");
   });
 
+  it("keeps a finished task whose GitHub post is still running when the ledger is full", async () => {
+    settings = { ...settings, githubSync: false, allowOutboundComments: true };
+    const row = (index: number, status: string) => ({ id: `tsk_${index}`, title: "t", status, ownerBotId: "lin", createdBy: { kind: "system" }, createdAt: index, updatedAt: index, activity: [] });
+    const rows = Array.from({ length: BOT_TASK_LIMITS.tasksMax }, (_, index) => row(index, index === 2 ? "done" : "open"));
+    writeFileSync(join(dir, BOT_TASKS_FILE), JSON.stringify({ version: 1, tasks: [...rows.slice(0, 2), { ...rows[2], github: LINK }, ...rows.slice(3)] }));
+    let release!: () => void;
+    github = port({ postComment: vi.fn(() => new Promise<{ id: number; url: string }>((resolve) => { release = () => resolve({ id: 3, url: `${PULL_URL}#issuecomment-3` }); })) });
+    const tasks = make();
+    const posting = tasks.post("tsk_2", { text: "note", expectedRef: LINK, by: PERSON });
+    await vi.waitFor(() => expect(github!.postComment).toHaveBeenCalled());
+    refused(() => tasks.create({ title: "one more", ownerBotId: "lin", by: LIN }), 409, /still posting/);
+    release();
+    await expect(posting).resolves.toMatchObject({ url: `${PULL_URL}#issuecomment-3` });
+    expect(tasks.get("tsk_2").activity.at(-1)).toMatchObject({ type: "posted" });
+    tasks.create({ title: "one more", ownerBotId: "lin", by: LIN });
+    expect(tasks.list().map((task) => task.id)).not.toContain("tsk_2");
+  });
+
   it("skips a record whose evidence is not a list instead of failing the whole list", () => {
     const good = { id: "tsk_good", title: "t", status: "done", ownerBotId: "lin", createdBy: { kind: "system" }, createdAt: 1, updatedAt: 1, activity: [] };
     writeFileSync(join(dir, BOT_TASKS_FILE), JSON.stringify({ version: 1, tasks: [good, { ...good, id: "tsk_bad", evidence: {} }] }));
@@ -155,6 +173,25 @@ describe("creating and finding tasks", () => {
       rmSync(`${file}.bad-5000`, { recursive: true });
       tasks.comment("tsk_good", "note", LIN);
       expect(readFileSync(`${file}.bad-5000`, "utf8")).toBe(original);
+      expect(make().get("tsk_good").activity.map((entry) => entry.type)).toEqual(["comment"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("saves again once the unreadable file was moved aside by hand", () => {
+    vi.useFakeTimers({ now: 5_000, toFake: ["Date"] });
+    try {
+      const good = { id: "tsk_good", title: "t", status: "open", ownerBotId: "lin", createdBy: { kind: "system" }, createdAt: 1, updatedAt: 1, activity: [] };
+      const file = join(dir, BOT_TASKS_FILE);
+      const original = JSON.stringify({ version: 1, tasks: [good, { id: "tsk_bad" }] });
+      writeFileSync(file, original);
+      mkdirSync(`${file}.bad-5000`);
+      const tasks = make();
+      refused(() => tasks.comment("tsk_good", "note", LIN), 507, /move the file aside/);
+      renameSync(file, `${file}.moved`);
+      tasks.comment("tsk_good", "note", LIN);
+      expect(readFileSync(`${file}.moved`, "utf8")).toBe(original);
       expect(make().get("tsk_good").activity.map((entry) => entry.type)).toEqual(["comment"]);
     } finally {
       vi.useRealTimers();
@@ -565,6 +602,30 @@ describe("the explicit outbound comment", () => {
       chmodSync(dir, 0o700);
     }
     expect(github.postComment).not.toHaveBeenCalled();
+  });
+
+  it("reports a merged and commented pull request it could not save as merged", async () => {
+    settings = { ...settings, allowOutboundComments: true, allowMerge: true };
+    github = port({ postComment: vi.fn(async () => { chmodSync(dir, 0o500); return { id: 8, url: `${PULL_URL}#issuecomment-8` }; }) });
+    const { tasks, id } = linked();
+    try {
+      await expect(tasks.post(id, { text: "note", expectedRef: LINK, mergeHead: HEAD, by: PERSON }))
+        .rejects.toMatchObject({ status: 502, code: "merge_completed", message: expect.stringMatching(/accepted the comment.*Check GitHub/) });
+    } finally {
+      chmodSync(dir, 0o700);
+    }
+    expect(github.postComment).toHaveBeenCalledTimes(1);
+  });
+
+  it("says a comment GitHub accepted was not saved here", async () => {
+    settings = { ...settings, allowOutboundComments: true };
+    github = port({ postComment: vi.fn(async () => { chmodSync(dir, 0o500); return { id: 8, url: `${PULL_URL}#issuecomment-8` }; }) });
+    const { tasks, id } = linked();
+    try {
+      await refusedAsync(() => tasks.post(id, { text: "note", expectedRef: LINK, by: PERSON }), 502, /accepted the comment.*Check GitHub/);
+    } finally {
+      chmodSync(dir, 0o700);
+    }
   });
 
   it("does not post if GitHub rejects the pinned head", async () => {

@@ -1,6 +1,7 @@
 // The bot task ledger: tasks, their append-only log, the evidence rule, inbound GitHub sync and the explicit outbound
 // comment. Storage is `bot-tasks.json`; every change is saved before it is announced to `onChange` listeners.
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -82,7 +83,8 @@ export function createBotTasks(deps: BotTasksDeps) {
   };
   const save = (next: BotTask[], changed: readonly string[]) => {
     if (uncopied) {
-      if (!keepBotTasksCopy(file)) throw new BotTaskError(507, `Some tasks in ${BOT_TASKS_FILE} could not be read and the file could not be copied aside, so nothing is saved over it. Free disk space or move the file aside, then try again.`);
+      // A file that was moved aside meanwhile is no longer at risk of being replaced.
+      if (existsSync(file) && !keepBotTasksCopy(file)) throw new BotTaskError(507, `Some tasks in ${BOT_TASKS_FILE} could not be read and the file could not be copied aside, so nothing is saved over it. Free disk space or move the file aside, then try again.`);
       uncopied = false;
     }
     writeBotTasksFile(file, next);
@@ -169,10 +171,13 @@ export function createBotTasks(deps: BotTasksDeps) {
     void api.sync(task.id).catch(() => {});
   };
 
-  /** The ledger with room for one more task: when it is full, the finished task that changed longest ago goes. */
+  /** The ledger with room for one more task: when it is full, the finished task that changed longest ago goes. A task
+   * whose GitHub post is still running stays, so the post can record its result. */
   const roomForOne = (all: BotTask[]): BotTask[] => {
     if (all.length < BOT_TASK_LIMITS.tasksMax) return all;
-    const oldest = all.filter((task) => FINISHED_STATUSES.includes(task.status)).sort((a, b) => a.updatedAt - b.updatedAt)[0];
+    const finished = all.filter((task) => FINISHED_STATUSES.includes(task.status));
+    const oldest = finished.filter((task) => !posting.has(task.id)).sort((a, b) => a.updatedAt - b.updatedAt)[0];
+    if (!oldest && finished.length) throw new BotTaskError(409, `The ledger holds ${BOT_TASK_LIMITS.tasksMax} tasks, and the only finished ones are still posting to GitHub. Try again once the post finishes.`);
     if (!oldest) throw new BotTaskError(409, `All ${BOT_TASK_LIMITS.tasksMax} tasks the ledger holds are still open. Finish or cancel one, and the oldest finished task makes room.`);
     return all.filter((task) => task !== oldest);
   };
@@ -457,7 +462,14 @@ export function createBotTasks(deps: BotTasksDeps) {
           throw error;
         });
         const url = storedGithubUrl(posted.url);
-        const updated = commit(id, (current) => current, [activity(input.by, { type: "posted", url, ...(merged ? { merged: true } : {}) }, now(), `comment:${posted.id}`)]);
+        let updated: BotTask;
+        try {
+          updated = commit(id, (current) => current, [activity(input.by, { type: "posted", url, ...(merged ? { merged: true } : {}) }, now(), `comment:${posted.id}`)]);
+        } catch (error) {
+          log(`bot-tasks: saving the comment on ${refLabel(ref)} failed: ${error instanceof Error ? error.message : String(error)}`);
+          if (merged) throw new BotTaskError(502, "GitHub merged the pull request and accepted the comment, but saving that here failed. Check GitHub before retrying the comment.", "merge_completed");
+          throw new BotTaskError(502, "GitHub accepted the comment, but saving it here failed. Check GitHub before posting it again.");
+        }
         return { url, merged, task: updated };
       } finally {
         posting.delete(id);

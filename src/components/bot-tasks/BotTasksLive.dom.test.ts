@@ -153,8 +153,9 @@ describe("live bot tasks", () => {
     vi.stubGlobal("fetch", (input: string) => {
       const path = String(input);
       if (path.endsWith("/sync")) return json({ task: linked("Synced title") });
-      if (fetched.push(path) > 1) return new Promise<Response>((resolve) => { answerLoad = resolve; });
-      return json({ task: linked("Fix login"), ownerName: "Lin" });
+      const count = fetched.push(path);
+      if (count === 2) return new Promise<Response>((resolve) => { answerLoad = resolve; });
+      return json({ task: linked(count === 1 ? "Fix login" : "Synced title"), ownerName: "Lin" });
     });
     const enabled = { ...settings, githubSync: true };
     flushSync(() => root.render(createElement(BotTaskDetail, { id: "t1", settings: enabled, botName: (id: string) => id, onChanged: () => {} })));
@@ -164,9 +165,25 @@ describe("live bot tasks", () => {
     host.querySelector<HTMLButtonElement>("[data-bot-task-sync]")!.click();
     await settle();
     expect(host.textContent).toContain("Synced title");
+    expect(fetched, "the detail reloads after the sync").toHaveLength(3);
     answerLoad(new Response(JSON.stringify({ task: linked("Stale title"), ownerName: "Lin" }), { headers: { "content-type": "application/json" } }));
     await settle();
     expect(host.textContent).toContain("Synced title");
+  });
+
+  it("shows a newer revision that changed while the sync ran", async () => {
+    const linked = (name: string) => ({ ...summary("t1", name), github: { repo: "org/repo", number: 5, kind: "pull" }, activity: [] });
+    vi.stubGlobal("fetch", (input: string) => {
+      const path = String(input);
+      if (path.endsWith("/sync")) return json({ task: linked("Synced title") });
+      return json({ task: linked(fetched.push(path) === 1 ? "Fix login" : "Renamed meanwhile"), ownerName: "Lin" });
+    });
+    const enabled = { ...settings, githubSync: true };
+    flushSync(() => root.render(createElement(BotTaskDetail, { id: "t1", settings: enabled, botName: (id: string) => id, onChanged: () => {} })));
+    await settle();
+    host.querySelector<HTMLButtonElement>("[data-bot-task-sync]")!.click();
+    await settle();
+    expect(host.textContent).toContain("Renamed meanwhile");
   });
 
   it("shows a failed refresh even when the filters match no task", async () => {
