@@ -9,8 +9,9 @@ const fixture = vi.hoisted(() => ({
     instances: [{ instanceId: "claude", displayName: "Claude", snapshot: { state: "available", authenticated: true },
       models: { options: [{ id: "sonnet", label: "Sonnet" }] } }],
   },
-  api: vi.fn(), dispatch: vi.fn(),
+  api: vi.fn(), dispatch: vi.fn(), advanced: true,
 }));
+vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => fixture.advanced }));
 vi.mock("@/state/store", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/state/store")>()), api: fixture.api }));
 vi.mock("@/state/store-select", () => ({ useStoreDispatch: () => fixture.dispatch, useStoreSelector: (select: (state: typeof fixture.state) => unknown) => select(fixture.state) }));
 const { FeaturesPage } = await import("./FeaturesPage");
@@ -18,7 +19,7 @@ const { FeaturesPage } = await import("./FeaturesPage");
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
-  fixture.api.mockReset(); fixture.dispatch.mockReset();
+  fixture.api.mockReset(); fixture.dispatch.mockReset(); fixture.advanced = true;
   fixture.state.config.threadTitles = { model: null, followUp: false, instances: ["claude"] };
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
@@ -40,4 +41,11 @@ it("reports a failed setting change", async () => {
   await act(async () => root.render(createElement(FeaturesPage)));
   await act(async () => { (host.querySelector('[role="switch"]') as HTMLButtonElement).click(); });
   expect(host.querySelector('[role="alert"]')?.textContent).toBeTruthy();
+});
+
+it("keeps the title model and follow-up titles out of Simple mode", async () => {
+  fixture.advanced = false;
+  await act(async () => root.render(createElement(FeaturesPage)));
+  expect(host.querySelector("select")).toBeNull();
+  expect(host.textContent).not.toContain("Update thread titles");
 });

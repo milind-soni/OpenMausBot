@@ -4,6 +4,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { api, type InstanceInfo } from "@/state/store";
 import { useStoreActions, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
+import { useAdvancedMode } from "@/lib/interface-mode";
 import { cn } from "@/lib/cn";
 import { KEY_FIELD } from "./keys/KeyRow";
 import { Switch } from "./SettingsPrimitives";
@@ -205,12 +206,14 @@ export function OpenAiCompatCustomHeaders({ server, disabled = false }: { server
   );
 }
 
-/** Custom headers for the built-in OpenAI-compatible server when its base URL is configured. */
+/** Custom headers for the built-in OpenAI-compatible server when its base URL is configured. A technical setting, so
+ * Advanced only, like the header editor on each added server. */
 export function BuiltInCustomHeaders() {
+  const advanced = useAdvancedMode();
   const server = useStoreSelector((s) =>
     s.instances.find((instance) => instance.instanceId === "openaiCompat" && instance.driverKind === "openai-compat"),
   );
   const compatUrl = useStoreSelector((s) => s.config?.openaiCompat?.url);
-  if (!server || (!compatUrl && !server.customHeaders)) return null;
+  if (!advanced || !server || (!compatUrl && !server.customHeaders)) return null;
   return <OpenAiCompatCustomHeaders server={server} />;
 }

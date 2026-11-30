@@ -14,7 +14,9 @@ const fixture = vi.hoisted(() => ({
   refreshInstances: vi.fn(),
   instances: [] as store.InstanceInfo[],
   config: undefined as store.ConfigStatus | undefined,
+  advanced: true,
 }));
+vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => fixture.advanced }));
 
 vi.mock("@/state/store", async (original) => ({
   ...await original<typeof import("@/state/store")>(),
@@ -41,6 +43,7 @@ beforeEach(() => {
   fixture.refreshInstances.mockReset();
   fixture.instances = [];
   fixture.config = undefined;
+  fixture.advanced = true;
 });
 
 afterEach(() => {
@@ -110,6 +113,10 @@ describe("OpenAI-compatible custom request headers UI", () => {
     });
     fixture.config = { openaiCompat: { url: "https://gw.example/v1" } } as unknown as store.ConfigStatus;
     fixture.instances = [server];
+    fixture.advanced = false;
+    flushSync(() => root.render(createElement(BuiltInCustomHeaders)));
+    expect(host.querySelector('button[role="switch"]'), "Simple shows no header editor").toBeNull();
+    fixture.advanced = true;
     flushSync(() => root.render(createElement(BuiltInCustomHeaders)));
 
     fixture.api.mockResolvedValue({ instances: [server] });
