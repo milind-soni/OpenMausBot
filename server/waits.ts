@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { WAIT_HOURS, type WaitKind } from "../shared/waits.ts";
 import { writeFileAtomic } from "./atomic.ts";
+import { chatNotice } from "./chat-notices.ts";
 import { DATA_DIR } from "./config.ts";
 import { startDueTimer, type DueTimer } from "./due-timer.ts";
 import {
@@ -498,7 +499,7 @@ export class WaitManager {
    * went out under that status, and the host posts one notice per wait id and status, so this one needs another. */
   private followUpLost(wait: WaitRecord): void {
     try {
-      this.options.post(wait, { status: "stopped", text: `${wait.label}: its follow-up could not be started, so the work did not run.` });
+      this.options.post(wait, { status: "stopped", text: chatNotice("chat.notice.waitFollowUpLost", { label: wait.label }) });
     } catch (error) {
       console.error(`wait ${wait.id}: could not post`, error);
     }
