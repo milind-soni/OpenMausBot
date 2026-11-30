@@ -11,7 +11,7 @@ import { redactSecretsInText } from "./redact.ts";
 export function taggedAnswerRow(
   child: Pick<HandoffView, "id" | "botId" | "mode" | "status" | "result">,
   parent: Pick<HandoffView, "botId" | "groupId" | "parentId">,
-  bot: Pick<WireBot, "id" | "name" | "color"> | undefined,
+  bot: Pick<WireBot, "id" | "name" | "color"> | null | undefined,
   tagged: (botId: string) => boolean,
 ): Omit<Message, "id" | "at"> | null {
   if (!bot || parent.groupId || parent.parentId || child.botId === parent.botId || child.mode !== "consult" || child.status !== "completed") return null;
