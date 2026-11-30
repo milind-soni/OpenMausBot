@@ -20,7 +20,7 @@ export { BOAT_SIGN_IN_PORTS };
 /** The least the cloud computer features call (server/boat*.ts, server/cloud-computer-*.ts); one line each in SCOPE_USE. */
 export const BOAT_SIGN_IN_SCOPES = [
   "account.read", "sandbox.read", "sandbox.create", "sandbox.resume", "sandbox.stop", "sandbox.update",
-  "sandbox.delete-own", "exec", "file.read", "file.write", "desktop",
+  "sandbox.delete", "exec", "file.read", "file.write", "desktop",
 ] as const;
 export type BoatScope = (typeof BOAT_SIGN_IN_SCOPES)[number];
 
@@ -144,7 +144,7 @@ export function boatScopeFor(method: string, path: string): BoatScope | null {
   if (!sandbox) return null;
   const [, id, rest = ""] = sandbox;
   if (!id) return verb === "POST" ? "sandbox.create" : "sandbox.read";
-  if (!rest) return verb === "DELETE" ? "sandbox.delete-own" : verb === "PATCH" ? "sandbox.update" : "sandbox.read";
+  if (!rest) return verb === "DELETE" ? "sandbox.delete" : verb === "PATCH" ? "sandbox.update" : "sandbox.read";
   if (rest === "/resume") return "sandbox.resume";
   if (rest === "/stop") return "sandbox.stop";
   if (rest.startsWith("/commands")) return "exec";
@@ -156,7 +156,9 @@ export function boatScopeFor(method: string, path: string): BoatScope | null {
 }
 
 const holds = (granted: readonly string[], scope: string): boolean =>
-  granted.includes(scope) || (scope === "sandbox.delete-own" && granted.includes("sandbox.delete"));
+  // A sign-in made while the app asked only for "sandbox.delete-own" keeps working: it is not asked to sign in again,
+  // and Boat itself says so if it is asked to delete a computer it did not create.
+  granted.includes(scope) || (scope === "sandbox.delete" && granted.includes("sandbox.delete-own"));
 
 export class BoatSignIn {
   private readonly options: BoatSignInOptions;

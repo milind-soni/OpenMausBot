@@ -99,7 +99,7 @@ describe("signing in", () => {
       response_type: "code", client_id: BOAT_SIGN_IN_CLIENT_ID, redirect_uri: `http://127.0.0.1:${PORT}/api/boat/oauth/callback`,
       scope: BOAT_SIGN_IN_SCOPES.join(" "), code_challenge_method: "S256",
     });
-    for (const never of ["billing.write", "ssh", "environment.read", "environment.write", "environment.values.read", "sandbox.delete", "sandbox.fork", "agent.prompt", "host", "network.write", "snapshot.read", "snapshot.write"]) {
+    for (const never of ["billing.write", "ssh", "environment.read", "environment.write", "environment.values.read", "sandbox.delete-own", "sandbox.fork", "agent.prompt", "host", "network.write", "snapshot.read", "snapshot.write"]) {
       expect(BOAT_SIGN_IN_SCOPES as readonly string[]).not.toContain(never);
     }
     expect(signIn.status(false, "owner")).toMatchObject({ available: true, state: "none", pending: true });
@@ -425,10 +425,22 @@ describe("what the person allowed", () => {
     expect(status.account).toBeUndefined();
   });
 
-  it("sandbox.delete stands in for sandbox.delete-own", async () => {
+  it("a sign-in made when only sandbox.delete-own was asked for stays signed in; Boat's refusal to delete says what to do", async () => {
     const signIn = signInWith(memory().persistence);
-    await connect(signIn, { scopes: [...BOAT_SIGN_IN_SCOPES.filter((scope) => scope !== "sandbox.delete-own"), "sandbox.delete"] });
-    expect(signIn.status(false).missingScopes).toEqual([]);
+    await connect(signIn, { scopes: [...BOAT_SIGN_IN_SCOPES.filter((scope) => scope !== "sandbox.delete"), "sandbox.delete-own"] });
+    expect(signIn.status(false)).toMatchObject({ state: "connected", missingScopes: [] });
+    const refused = await boatFetch(SIGNED_IN, "/sandboxes/bx_made_with_a_key", { method: "DELETE" });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ boatSignIn: true, message: expect.stringContaining("keep \"sandbox.delete\" ticked") });
+  });
+
+  it("with sandbox.delete unticked, a delete is not sent and says which permission is missing", async () => {
+    const signIn = signInWith(memory().persistence);
+    await connect(signIn, { scopes: BOAT_SIGN_IN_SCOPES.filter((scope) => scope !== "sandbox.delete") });
+    expect(signIn.status(false).missingScopes).toEqual(["sandbox.delete"]);
+    const refused = await boatFetch(SIGNED_IN, "/sandboxes/bx_1", { method: "DELETE" });
+    expect(await refused.json()).toMatchObject({ error: "api_key_action_forbidden", message: expect.stringContaining("delete a cloud computer: \"sandbox.delete\" was not allowed") });
+    expect(fake.counts.api).toBe(0);
   });
 
   it("Boat's own refusals of a sign-in are put in plain words, not called a rejected API key", async () => {
@@ -448,7 +460,7 @@ describe("what the person allowed", () => {
       boatScopeFor("POST", "/sandboxes/bx_1/desktop?vnc=1"), boatScopeFor("GET", "/sandboxes/bx_1/files?path=a"), boatScopeFor("PUT", "/sandboxes/bx_1/files"),
       boatScopeFor("POST", "/sandboxes/bx_1/files/download-url"), boatScopeFor("POST", "/sandboxes/bx_1/files/upload-url"), boatScopeFor("GET", "/sandboxes/bx_1/artifacts?path=a"),
       boatScopeFor("GET", "/me"), boatScopeFor("GET", "/deletion-operations/op_1"),
-    ]).toEqual(["sandbox.read", "sandbox.create", "sandbox.read", "sandbox.update", "sandbox.delete-own", "sandbox.resume", "sandbox.stop", "exec", "exec", "desktop",
+    ]).toEqual(["sandbox.read", "sandbox.create", "sandbox.read", "sandbox.update", "sandbox.delete", "sandbox.resume", "sandbox.stop", "exec", "exec", "desktop",
       "file.read", "file.write", "file.read", "file.write", "file.read", "account.read", null]);
   });
 });

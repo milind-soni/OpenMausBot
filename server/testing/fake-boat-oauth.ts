@@ -120,7 +120,8 @@ export async function startFakeBoat(clientId: string, redirectUris: string[], ap
       if (apiKeys.includes(bearer)) return json(res, 200, url.pathname === "/api/v1/me" ? { ok: true, user: { login: "maya-shah" } } : { ok: true, sandboxes: [] });
       const grant = grants.find((one) => one.access === bearer && !one.ended);
       if (!grant) return json(res, 401, { ok: false, error: "unauthorized", message: "Invalid token" });
-      const needs = url.pathname === "/api/v1/me" ? "account.read" : req.method === "POST" ? "sandbox.create" : "sandbox.read";
+      const needs = url.pathname === "/api/v1/me" ? "account.read" : req.method === "POST" ? "sandbox.create" : req.method === "DELETE" ? "sandbox.delete" : "sandbox.read";
+      // A grant with only "sandbox.delete-own" deletes what it created; the fake has no such computer, so it refuses.
       if (!grant.scopes.includes(needs)) return json(res, 403, { ok: false, error: "api_key_action_forbidden", message: "The action is not on the key" });
       if (orgRequired && !url.searchParams.get("org") && !req.headers["x-boat-org"]) return json(res, 400, { ok: false, error: "org_required", message: "Name an organization" });
       if (url.pathname === "/api/v1/me") return json(res, 200, { ok: true, type: "user.info", user: { login: "maya-shah", email: "maya@example.com" } });

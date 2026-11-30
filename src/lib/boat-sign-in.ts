@@ -11,10 +11,11 @@ const LOCAL_HOSTS = ["127.0.0.1", "localhost"];
  * hosted Cloud, a self-hosted server and a page reached from another device show the key field alone. */
 export function boatSignInShown(
   config: Pick<ConfigStatus, "box"> | null | undefined,
-  page: Pick<Location, "hostname" | "port"> = window.location,
+  page: Pick<Location, "hostname" | "port"> | undefined = typeof window === "undefined" ? undefined : window.location,
 ): BoatSignInStatus | null {
   const status = config?.box?.signIn;
-  if (!status?.available || config?.box?.included) return null;
+  // No page (a server-side render): nothing is offered.
+  if (!page || !status?.available || config?.box?.included) return null;
   return LOCAL_HOSTS.includes(page.hostname) && BOAT_SIGN_IN_PORTS.includes(Number(page.port)) ? status : null;
 }
 

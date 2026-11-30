@@ -18,7 +18,7 @@ export const BOAT_SCOPE_USE: Record<BoatScope, string> = {
   "sandbox.resume": "wake a cloud computer",
   "sandbox.stop": "stop a cloud computer",
   "sandbox.update": "name a cloud computer and set when it stops by itself",
-  "sandbox.delete-own": "delete a cloud computer it created",
+  "sandbox.delete": "delete a cloud computer",
   exec: "run commands on a cloud computer",
   "file.read": "read files and the screen of a cloud computer",
   "file.write": "copy files to a cloud computer",
@@ -42,7 +42,7 @@ function words(status: number, code: string, method: string, scope: BoatScope | 
     return `Your Boat account sign-in does not reach this cloud computer: its organization or environment was not ticked when you signed in. Sign in to Boat again in ${SETTINGS} and tick it, or paste an API key there`;
   }
   if (method === "DELETE") {
-    return `Your Boat account sign-in may delete only the cloud computers it created, and boat.dev did not let it delete this one. Delete it in boat.dev, or paste an API key in ${SETTINGS}`;
+    return `boat.dev did not let your Boat account sign-in delete this cloud computer. Sign in to Boat again in ${SETTINGS} and keep "sandbox.delete" ticked, or delete it in boat.dev`;
   }
   if (scope) return boatScopeRefusal(scope);
   return `boat.dev refused this for your Boat account sign-in. ${AGAIN}`;
