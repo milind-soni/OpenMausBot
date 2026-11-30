@@ -33,6 +33,7 @@ import {
   removeSkill,
   scanSkillText,
   setSkillEnabled,
+  skillIndexSources,
   skillsSystemPrompt,
   stageSkillWrite,
   syncSkillLinks,
@@ -101,6 +102,28 @@ describe("skills prompt index budget", () => {
       expect(assembled.text).not.toContain("omitted");
       expect(warn).not.toHaveBeenCalled();
     } finally { warn.mockRestore(); }
+  });
+
+  it("narrows the index to the router's selection and spends fewer bytes", () => {
+    manifestSkills({ alpha: "Reviews a PR.", bravo: "Books travel.", charlie: "Writes invoices." });
+    const full = skillsSystemPrompt(bot);
+    const narrowed = skillsSystemPrompt(bot, undefined, undefined, ["charlie", "alpha"]);
+    expect(narrowed).toContain("- charlie: Writes invoices.");
+    expect(narrowed).toMatch(/- charlie: Writes invoices\. Read ".*charlie\/SKILL\.md"\./);
+    expect(narrowed).toContain("- alpha: Reviews a PR.");
+    expect(narrowed).not.toContain("- bravo:");
+    expect(narrowed).not.toContain("omitted");
+    expect(Buffer.byteLength(narrowed, "utf8")).toBeLessThan(Buffer.byteLength(full, "utf8"));
+  });
+
+  it("drops selected names the bot cannot use", () => {
+    manifestSkills({ alpha: "Reviews a PR.", bravo: "Books travel." }, ["bravo"]);
+    expect(skillsSystemPrompt(bot, undefined, undefined, ["bravo", "missing"])).toBe("");
+  });
+
+  it("gives the router the enabled skills' names and descriptions", () => {
+    manifestSkills({ alpha: "Reviews a PR.", bravo: "Books travel." }, ["bravo"]);
+    expect(skillIndexSources(bot)).toEqual([{ name: "alpha", description: "Reviews a PR." }]);
   });
 
   it("reports byte omissions in the prompt and logs omitted names once per skill set", () => {
