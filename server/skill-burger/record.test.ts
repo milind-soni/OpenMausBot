@@ -302,6 +302,8 @@ it("keeps a stopped demonstration for a retry when its save fails", async () => 
   const blocked = await blockedRoot();
   const { api, bot } = await serve({ recordings, dataDir: blocked });
   expect((await api(SKILL_BURGER_RECORD_STOP_PATH, send({ botId: bot, threadId: "t1" }))).status).toBe(500);
+  // A new demonstration would overwrite the retained one, so it is refused until the trace is saved or discarded.
+  expect((await api(SKILL_BURGER_RECORD_START_PATH, send({ botId: bot, threadId: "t1" }))).status).toBe(409);
 
   rmSync(blocked);
   const retried = await api(SKILL_BURGER_RECORD_STOP_PATH, send({ botId: bot, threadId: "t1" }));

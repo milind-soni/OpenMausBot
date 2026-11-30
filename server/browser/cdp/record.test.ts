@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Params } from "./connection.ts";
 import { BrowserRecorder, RECORDER_BINDING, RECORDER_SCRIPT, type RecorderSession } from "./record.ts";
 
-function fakeSession(currentUrl?: string) {
+function fakeSession(currentUrl?: string, duringHrefRead?: (emit: (method: string, params: Params) => void) => void) {
   const sent: Array<{ method: string; params: Params }> = [];
   const listeners = new Map<string, Set<(params: Params) => void>>();
   const detachListeners = new Set<() => void>();
@@ -11,6 +11,7 @@ function fakeSession(currentUrl?: string) {
     send: async (method, params = {}) => {
       sent.push({ method, params });
       if (method === "Runtime.evaluate" && params.expression === "location.href") {
+        duringHrefRead?.(emit);
         return (currentUrl ? { result: { value: currentUrl } } : {}) as never;
       }
       return (method === "Page.addScriptToEvaluateOnNewDocument" ? { identifier: "script-1" } : {}) as never;
@@ -40,6 +41,18 @@ const binding = (payload: unknown) => ({ name: RECORDER_BINDING, payload: JSON.s
 afterEach(() => { vi.useRealTimers(); });
 
 describe("BrowserRecorder", () => {
+  it("lets a navigation that lands during the first URL read win over that read", async () => {
+    const { session } = fakeSession("https://mail.example.com/inbox", (emit) => {
+      emit("Page.frameNavigated", { frame: { id: "F1", url: "https://mail.example.com/login" } });
+    });
+    const recorder = new BrowserRecorder({ session });
+    await recorder.start();
+    const trace = await recorder.stop();
+    expect(trace.events.filter((event) => event.kind === "navigation")).toEqual([
+      expect.objectContaining({ kind: "navigation", url: "https://mail.example.com/login" }),
+    ]);
+  });
+
   it("injects one binding and page script, records actions and pages, and takes them away on stop", async () => {
     const { session, sent, emit } = fakeSession();
     const recorder = new BrowserRecorder({ session, now: () => 1_000 });

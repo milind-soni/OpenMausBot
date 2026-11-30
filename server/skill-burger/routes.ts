@@ -239,6 +239,8 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       const { botId, threadId } = body.data;
       if (!deps.owns(botId, threadId) || !deps.sees(auth, threadId)) return json(res, 404, { error: "No such conversation." });
       if (!mayAdd(auth, botId)) return json(res, 403, { error: CANT_ADD });
+      // A trace Stop could not save stays here for its retry: a new demonstration would replace it with nothing saved.
+      if (stoppedTraces.has(`${botId}\n${threadId}`)) return json(res, 409, { error: "Save or discard the last demonstration before recording a new one." });
       if (!deps.recording || !deps.recordings) return json(res, 503, { error: "Recording is not available here." });
       const opened = await deps.recording.open(auth, botId, threadId);
       if ("error" in opened) return json(res, opened.status, { error: opened.error });

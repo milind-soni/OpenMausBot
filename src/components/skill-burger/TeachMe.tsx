@@ -35,6 +35,9 @@ export function TeachMe({ botId, threadId, open, onClose }: { botId: string; thr
   const saved = useRef<SavedRecording | null>(null);
   // The server keeps watching until Stop or Discard answers, so a failed Stop must still own the cancellation.
   const watching = useRef(false);
+  // A close in flight owns the panel: Stop must not paint a preview for a recording it just discarded.
+  const closing = useRef(false);
+  const [closingUi, setClosingUi] = useState(false);
 
   useEffect(() => {
     if (!open || begun.current) return;
@@ -65,32 +68,41 @@ export function TeachMe({ botId, threadId, open, onClose }: { botId: string; thr
   };
 
   const close = async () => {
-    const recording = saved.current;
-    if (recording) {
-      try {
-        await discardRecording(botId, recording.id);
-      } catch (cause) {
-        showProblem(messageOf(cause, t("skillBurger.teach.discardFailed")));
-        return;
+    if (closing.current) return;
+    closing.current = true;
+    setClosingUi(true);
+    try {
+      const recording = saved.current;
+      if (recording) {
+        try {
+          await discardRecording(botId, recording.id);
+        } catch (cause) {
+          showProblem(messageOf(cause, t("skillBurger.teach.discardFailed")));
+          return;
+        }
+        saved.current = null;
       }
-      saved.current = null;
-    }
-    if (watching.current) {
-      try {
-        await stopTeaching(botId, threadId, true);
-      } catch (cause) {
-        showProblem(messageOf(cause, t("skillBurger.teach.discardFailed")));
-        return;
+      if (watching.current) {
+        try {
+          await stopTeaching(botId, threadId, true);
+        } catch (cause) {
+          showProblem(messageOf(cause, t("skillBurger.teach.discardFailed")));
+          return;
+        }
+        watching.current = false;
       }
-      watching.current = false;
+      if (cancelled.current) return;
+      setPhase({ state: "idle" });
+      begun.current = false;
+      setSummary("");
+      setProblem("");
+      setSkipped(new Set());
+      setInputs({});
+      onClose();
+    } finally {
+      closing.current = false;
+      setClosingUi(false);
     }
-    setPhase({ state: "idle" });
-    begun.current = false;
-    setSummary("");
-    setProblem("");
-    setSkipped(new Set());
-    setInputs({});
-    onClose();
   };
 
   const stop = async () => {
@@ -98,6 +110,10 @@ export function TeachMe({ botId, threadId, open, onClose }: { botId: string; thr
     try {
       const recording = await stopTeaching(botId, threadId);
       watching.current = false;
+      if (closing.current) {
+        if (recording) void discardRecording(botId, recording.id).catch(() => undefined);
+        return;
+      }
       if (cancelled.current) {
         if (recording) void discardRecording(botId, recording.id).catch(() => undefined);
         return;
@@ -105,7 +121,7 @@ export function TeachMe({ botId, threadId, open, onClose }: { botId: string; thr
       if (!recording) throw new Error(t("skillBurger.teach.empty"));
       saved.current = recording;
       const draft = await compileRecording(botId, recording.id);
-      if (cancelled.current) return;
+      if (cancelled.current || closing.current) return;
       if (!draft) throw new Error(t("skillBurger.teach.empty"));
       setSummary("");
       setProblem("");
@@ -168,8 +184,8 @@ export function TeachMe({ botId, threadId, open, onClose }: { botId: string; thr
       <div className={row} role="status" data-teach-me="recording">
         <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent" />
         <span className="min-w-0 flex-1 truncate">{t("skillBurger.teach.recording")}</span>
-        <button type="button" onClick={close} className="rounded-md px-1.5 py-0.5 text-[12px] text-ink-secondary hover:bg-ink/[0.06]">{t("skillBurger.teach.discard")}</button>
-        <button type="button" className="ui-button ui-button-sm" onClick={() => void stop()}>{t("skillBurger.teach.stop")}</button>
+        <button type="button" disabled={closingUi} onClick={close} className="rounded-md px-1.5 py-0.5 text-[12px] text-ink-secondary hover:bg-ink/[0.06]">{t("skillBurger.teach.discard")}</button>
+        <button type="button" className="ui-button ui-button-sm" disabled={closingUi} onClick={() => void stop()}>{t("skillBurger.teach.stop")}</button>
       </div>
     );
   }

@@ -240,15 +240,17 @@ export class BrowserRecorder {
     const added = await session.send<{ identifier?: string }>("Page.addScriptToEvaluateOnNewDocument", { source: RECORDER_SCRIPT });
     this.#scriptId = added.identifier ?? null;
     await session.send("Runtime.evaluate", { expression: RECORDER_SCRIPT, awaitPromise: false }).catch(() => undefined);
+    // Subscribed before the starting URL is read: a navigation that lands while that read is in flight must win.
+    let navigated = false;
+    this.#offs.push(session.on("Runtime.bindingCalled", (params) => this.#bound(params)));
+    this.#offs.push(session.on("Page.frameNavigated", (params) => { navigated = true; this.#navigated(params); }));
+    this.#offs.push(session.on("Page.navigatedWithinDocument", (params) => { navigated = true; this.#withinDocument(params); }));
     // No navigation event fires for a page that is already open, so the trace starts with the page the person sees.
     const here = await session.send<{ result?: { value?: unknown } }>("Runtime.evaluate", {
       expression: "location.href", returnByValue: true, awaitPromise: false,
     }).catch(() => undefined);
     const url = here?.result?.value;
-    if (typeof url === "string" && url) this.#sawUrl(url);
-    this.#offs.push(session.on("Runtime.bindingCalled", (params) => this.#bound(params)));
-    this.#offs.push(session.on("Page.frameNavigated", (params) => this.#navigated(params)));
-    this.#offs.push(session.on("Page.navigatedWithinDocument", (params) => this.#withinDocument(params)));
+    if (!navigated && typeof url === "string" && url) this.#sawUrl(url);
     if (this.#screencastOptions) {
       this.#screencast = new Screencast(session as unknown as CdpSession, (frame) => this.#frame(frame));
       await this.#screencast.start(this.#screencastOptions).catch(() => undefined);

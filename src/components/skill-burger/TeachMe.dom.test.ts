@@ -97,6 +97,21 @@ it("drops a demonstration the person does not want", async () => {
   expect(phase()).toBeUndefined();
 });
 
+it("holds both recording buttons while Discard is in flight", async () => {
+  let release: (value: unknown) => void = () => {};
+  fixture.api.mockImplementation(async (path: string) => {
+    if (path === "/api/skill-burgers/record/start") return { recording: { botId: "scout", threadId: "t1", startedAt: 1 } };
+    if (path === "/api/skill-burgers/record/stop") return new Promise((resolve) => { release = resolve; });
+    throw new Error(`unexpected ${path}`);
+  });
+  await render();
+  await act(async () => { byText("Discard")!.click(); await settle(); });
+  expect(byText("Discard")!.disabled).toBe(true);
+  expect(byText("Stop")!.disabled).toBe(true);
+  await act(async () => { release({ cancelled: true }); await settle(); });
+  expect(fixture.closed).toHaveBeenCalledTimes(1);
+});
+
 it("deletes a saved demonstration the person discards at the preview", async () => {
   await render();
   await act(async () => { byText("Stop")!.click(); await settle(); });
