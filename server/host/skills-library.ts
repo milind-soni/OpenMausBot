@@ -549,17 +549,28 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       return { claimed: true, state: "undone" };
     },
 
-    undoRename(_botId: string, threadId: string, message: Message, request: SkillRequestCardData & { action: "rename" }): UndoResult {
+    undoRename(botId: string, threadId: string, message: Message, request: SkillRequestCardData & { action: "rename" }): UndoResult {
       if (!request.from) return { claimed: true, state: "invalid", error: "This change can't be undone here.", status: 409 };
       const entry = readSkillLibraryIndex()[request.name];
       if (!entry || entry.sha256 !== request.sha256 || readLibrarySkillFile(request.name) === null) {
         return { claimed: true, state: "invalid", error: UNDO_STALE, status: 409, stale: true };
       }
+      const bots = shareBotsNow();
+      const self = bots.find((bot) => bot.id === botId);
+      if (!self) return { claimed: true, state: "invalid", error: `no shared skill named "${request.name}"`, status: 409 };
+      // The forward rename refuses a wider audience, so its undo must too: neither may move a skill other people see.
+      const audience = sourceAudience(self, threadId);
+      const wider = bots.filter((other) => other.id !== self.id
+        && (other.assignedSkills?.includes(request.name) === true || (entry.everyBot === true && !librarySkillOptOuts(other.id).has(request.name)))
+        && !audienceWithin(other.visibility, audience));
+      if (wider.length) {
+        return { claimed: true, state: "invalid", status: 409, error: `skill "${request.name}" is also on for ${wider.map((other) => other.name).join(", ")}, which more people can see than can see this conversation — it is not renamed from here` };
+      }
       const renamed = renameLibrarySkill({
         from: request.name,
         to: request.from,
         expectSha256: request.sha256,
-        bots: shareBotsNow(),
+        bots,
         patchAssigned,
       });
       if ("stale" in renamed) return { claimed: true, state: "invalid", error: UNDO_STALE, status: 409, stale: true };

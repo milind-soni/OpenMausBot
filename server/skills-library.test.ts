@@ -293,6 +293,13 @@ describe("renaming a shared skill's audience", () => {
       const applied = host.harnessRename(from, "thread", name, to, installed.sha256, "full-access");
       expect(applied[0]).toBe(201);
       expect(library.readLibrarySkillFile(to)).toContain("\n# " + to + "\n");
+      // Undo moves the same skill, so it refuses the wider audience the forward rename refused.
+      library.setLibrarySkillOptOut(company.id, to, false);
+      const renamedSha = library.readSkillLibraryIndex()[to]!.sha256;
+      const undone = host.undoRename(author.id, "thread", { id: "card-message", card: {} } as never, { action: "rename", name: to, from: name, sha256: renamedSha } as never);
+      expect(undone).toMatchObject({ state: "invalid", status: 409 });
+      expect(String((undone as { error?: string }).error)).toContain("Company");
+      expect(library.readLibrarySkillFile(to)).not.toBeNull();
     } finally {
       library.setLibrarySkillOptOut(company.id, name, false);
       library.setLibrarySkillEveryBot(to, false);
