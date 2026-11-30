@@ -7,6 +7,8 @@ import { setLocale } from "@/lib/i18n";
 import type { Bot } from "@/state/store";
 
 const fx = vi.hoisted(() => ({ request: vi.fn() }));
+// "Open large" is an Advanced-mode action.
+vi.mock("@/lib/interface-mode", async (original) => ({ ...await original<typeof import("@/lib/interface-mode")>(), useAdvancedMode: () => true }));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return { ...original, useStore: () => ({ state: original.initialState, dispatch: vi.fn(), flushBotPatches: () => Promise.resolve() }) };

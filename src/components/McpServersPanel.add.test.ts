@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { setLocale } from "@/lib/i18n";
+import { setAdvancedMode } from "@/lib/interface-mode";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -357,6 +358,9 @@ describe("Adding an MCP server on a Team Cloud", () => {
   });
 
   it("shows the sign-in app's return address, copies it, and saves an edited one", async () => {
+    // The return address field and Copy are Advanced-mode controls.
+    setAdvancedMode(true);
+    onTestFinished(() => setAdvancedMode(false));
     fixture.servers = [{
       name: "mail", type: "http", url: "https://mail.example.com/mcp", headerKeys: [], enabled: true,
       oauth: { clientId: "fixture-client-id", scopes: [], clientSecretConfigured: false, redirectUri: "https://maus.example/mcp-oauth/callback", redirectUriDefault: false },
