@@ -1329,6 +1329,38 @@ describe("optimistic sent messages", () => {
     expect(removed.bots[0]?.activeLeafId).toBe(root.id);
   });
 
+  it("shows a delivered queued send when a live reply beats the queue acknowledgement", () => {
+    const sibling: Message = {
+      id: "older-reply", role: "bot", kind: "text", text: "Another branch", at: 2, parentId: root.id,
+    };
+    const reply: Message = {
+      id: "live-reply", role: "bot", kind: "text", text: "Finished", at: 3, parentId: root.id,
+    };
+    const delivered: Message = {
+      id: "delivered", role: "user", kind: "text", text: "Follow up", at: 4,
+      parentId: reply.id, sendId: "s", queueId: "q",
+    };
+    const { threadId } = bot;
+    const sent = reducer(
+      { ...initialState, bots: [{ ...bot, busy: true, messages: [root, sibling] }], selectedId: bot.id },
+      { type: "send", botId: bot.id, threadId, sendId: "s", text: "Follow up" },
+    );
+    expect(sent.bots[0]?.activeLeafId).toBe("optimistic-s");
+    const replied = reducer(sent, { type: "messageAdded", threadId, message: reply });
+    expect(replied.bots[0]?.activeLeafId).toBe("optimistic-s");
+    const removed = reducer(replied, { type: "optimisticMessageRemoved", threadId, sendId: "s" });
+    expect(removed.bots[0]?.messages).toEqual([root, sibling, reply]);
+    const queued = reducer(removed, { type: "pendingQueued", threadId, queueId: "q", text: "Follow up" });
+    expect(queued.pendingQueued[threadId]).toEqual([{ queueId: "q", text: "Follow up" }]);
+    const landed = reducer(queued, { type: "messageAdded", threadId, message: delivered });
+    const settled = reducer(landed, { type: "consumePendingQueued", threadId, queueId: "q" });
+    const openBot = settled.bots.find((candidate) => candidate.id === settled.selectedId)!;
+    expect(settled.pendingQueued[threadId]).toBeUndefined();
+    expect(openBot.messages).toEqual([root, sibling, reply, delivered]);
+    expect(visibleMessages(openBot).map((message) => message.id)).toEqual([root.id, reply.id, delivered.id]);
+    expect(openBot.activeLeafId).toBe(delivered.id);
+  });
+
   describe("edits", () => {
     const question: Message = { id: "q1", role: "user", kind: "text", text: "first try", at: 2, parentId: root.id };
     const answer: Message = { id: "a1", role: "bot", kind: "text", text: "old answer", at: 3, parentId: question.id };

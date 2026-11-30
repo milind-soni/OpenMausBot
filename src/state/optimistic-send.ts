@@ -24,6 +24,17 @@ export function optimisticUserMessage(
   };
 }
 
+export function leafAfterOptimisticRollback(messages: readonly Message[], optimistic: Message): string | null {
+  let leafId = optimistic.parentId ?? null;
+  for (let index = messages.indexOf(optimistic) + 1; index < messages.length; index++) {
+    const message = messages[index]!;
+    if ((message.parentId ?? null) !== leafId) continue;
+    if (message.sendId && message.id === optimisticMessageId(message.sendId)) continue;
+    leafId = message.id;
+  }
+  return leafId;
+}
+
 /** Whether the server's copy of a send is in these messages. */
 export function sendArrived(messages: readonly Message[] | undefined, sendId: string): boolean {
   return Boolean(messages?.some((message) => message.sendId === sendId && message.id !== optimisticMessageId(sendId)));
