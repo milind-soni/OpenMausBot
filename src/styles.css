@@ -4007,3 +4007,11 @@ button:disabled.bg-danger {
 :root[data-reduced-motion="true"] .thread-tab,
 :root[data-reduced-motion="true"] .thread-tab::before,
 :root[data-reduced-motion="true"] .thread-tab-indicator { animation: none !important; transition: none !important; }
+
+/* The composer's end buttons in the order a bot set for the person (Advanced mode; src/lib/composer-layout.ts). With no
+   order set the variables are unset, every button is 0, and the buttons keep their order in the markup. */
+[data-composer-actions] > [data-composer-end="stop"] { order: var(--composer-order-stop, 0); }
+[data-composer-actions] > [data-composer-context] { order: var(--composer-order-context, 0); }
+[data-composer-actions] > [data-composer-end="mic"] { order: var(--composer-order-mic, 0); }
+[data-composer-actions] > [data-call-root] { order: var(--composer-order-call, 0); }
+[data-composer-actions] > :is([data-composer-send], [data-composer-follow-up]) { order: var(--composer-order-send, 0); }

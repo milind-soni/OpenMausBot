@@ -61,6 +61,10 @@ where they belong instead of adding new places.
   Simple mode can turn off one feature at a time without switching to
   Advanced. A switch goes there only when its off state is clean: the feature
   is hidden whole, and nothing the person made is lost.
+  A second, by the owner's call: two looks a bot changes when the person asks
+  (`app_settings`), in either mode. How plan usage shows beside the model (bars,
+  the default, or one ring) has a row in Appearance in Advanced mode; the order of
+  the composer's end buttons has no row. Both default to what the app drew before.
 - **No new asks.** No new permission asks, approval cards, confirm dialogs,
   nags or waits that interrupt the person, and no default below Full access.
   A bot gets on with the work; a change that needs undoing gets **Undo**.
