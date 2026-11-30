@@ -13,6 +13,7 @@ import { writeFileAtomic } from "../atomic.ts";
 import { chiefLevel } from "../chief-level.ts";
 import { appendDecision } from "../decision-log.ts";
 import { UNDO_STALE, type DirectApply } from "../direct-apply.ts";
+import { setupChangeCovered } from "../peer-roster.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
 import { skillContentSha256, skillSwitchStillMatches, skillSwitchTarget, type SwitchableSkill } from "../skill-switch.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
@@ -147,7 +148,8 @@ export function createTeammateSkillsHost(deps: TeammateSkillsHostDeps) {
     const asked = checked(from, body);
     if ("status" in asked) return asked;
     // In a room, always the card: words a teammate posted there must not change bots' skills by themselves.
-    const applies = store.groupByThread(threadId) ? null : direct;
+    const covered = asked.changes.every((change) => setupChangeCovered(from, store.bot(change.botId)));
+    const applies = store.groupByThread(threadId) || !covered ? null : direct;
     const persistence = deps.persistence(from.id, threadId, !applies);
     if (!persistence.ok) return { status: persistence.status, body: { error: persistence.error } };
     const requestId = randomUUID();

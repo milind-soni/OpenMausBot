@@ -1156,6 +1156,19 @@ describe("createOpenAIChatRuntime transient retries", () => {
     expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: true });
   }, 20_000);
 
+  it.each([
+    [429, "retry after 400 seconds", "rate_limited"],
+    [503, "request 401 could not be completed", "server_error"],
+  ])("retries HTTP %i when its body contains a terminal-looking number", async (status, message, reason) => {
+    let requests = 0;
+    const refused = () => new Response(JSON.stringify({ error: { message } }), { status });
+    const events = await runRetryTurn(() => ++requests === 1 ? refused() : answer());
+    expect(requests).toBe(2);
+    expect(events.find((event) => event.type === "turn.retrying")).toMatchObject({ attempt: 1, reason });
+    expect(events.find((event) => event.type === "item.completed")).toMatchObject({ text: "Hello!" });
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: true });
+  }, 20_000);
+
   it("gives up after three 429s and reports the last one", async () => {
     let requests = 0;
     const events = await runRetryTurn(() => (requests++, rateLimited()));

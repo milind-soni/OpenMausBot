@@ -1836,7 +1836,7 @@
   "team.delete": "部署を削除",
   "team.actions": "{name}部署の操作",
   "teamSettings.menu": "すべてのボットの設定…",
-  "teamSettings.title": "{name}のすべてのボットに設定",
+  "teamSettings.title": "{name}のすべてのボットの設定",
   "teamSettings.general": "一般",
   "teamSettings.close": "部署設定を閉じる",
   "teamSettings.intro": "この部署の{count}体のボットに、各ボット自身の設定と同じチェックを行いながら、1体ずつ適用します。拒否されるボットはスキップされ、理由とともに一覧表示されます。",
