@@ -9256,7 +9256,7 @@ function undoSkillCard(botId: string, threadId: string, messageId: string): Undo
     return { claimed: true, state: "invalid", error: "Only a change that applied on its own can be undone here.", status: 409 };
   }
   if (request.botId !== botId || request.threadId !== threadId) return { claimed: true, state: "invalid", error: "this skill request belongs to a different bot", status: 403 };
-  const action = request.action; if (request.teammates) return teammateSkills.undo(botId, threadId, message, request); if (request.allBots) return allBotsSkills.undo(botId, threadId, message, request); if (isSkillSwitchAction(action)) return skillSwitch.undo(botId, threadId, message, { ...request, action });
+  const action = request.action; if (request.teammates) return teammateSkills.undo(botId, threadId, message, request); if (request.allBots) return allBotsSkills.undo(botId, threadId, message, request); if (isSkillSwitchAction(action)) return skillSwitch.undo(botId, threadId, message, { ...request, action }); if (action === "rename") return skillsHost.undoRename(botId, threadId, message, { ...request, action });
   if (request.shared) return skillsHost.undoReceipt(botId, threadId, message, { ...request, action, shared: request.shared });
   const undone = undoSkillWrite(botId, { stagedId: request.stagedId, name: request.name, action,
     ...(request.previous ? { previous: { skillMd: request.previous.preview, source: request.previous.source, references: request.previous.references ?? [] } } : {}),
@@ -11086,8 +11086,9 @@ function appendSkillRequestCard(args: {
   previous?: SkillRequestCardData["previous"];
   staged: {
     id: string;
-    action: "create" | "update";
+    action: "create" | "update" | "rename";
     name: string;
+    from?: string;
     gist: string;
     source: string;
     files: Array<{ path: string; content: string }>;
@@ -11097,7 +11098,13 @@ function appendSkillRequestCard(args: {
   };
 } & Pick<SkillRequestCardData, "shared">): { requestId: string; summary: string } {
   const requestId = randomUUID();
-  const copy = skillCardCopy(args.staged);
+  const copy = args.staged.action === "rename"
+    ? {
+      title: `Rename skill "${args.staged.from}" to "${args.staged.name}"?`,
+      subtitle: `${args.staged.gist}\n\nAssignments, sharing and its files move with it.`,
+      tool: "stage_skill",
+    }
+    : skillCardCopy(args.staged);
   const payload: SkillRequestCardData = {
     version: 1,
     requestId,
@@ -11106,6 +11113,7 @@ function appendSkillRequestCard(args: {
     stagedId: args.staged.id,
     action: args.staged.action,
     name: args.staged.name,
+    ...(args.staged.from ? { from: args.staged.from } : {}),
     gist: args.staged.gist,
     source: args.staged.source,
     preview: args.staged.files.find((file) => file.path === "SKILL.md")?.content ?? "",
@@ -11124,8 +11132,14 @@ function appendSkillRequestCard(args: {
     card: {
       title: copy.title,
       subtitle: copy.subtitle,
-      options: args.applied ? [] : [args.staged.action === "create" ? "Enable" : "Update", "Deny"],
-      ...(args.applied ? { answered: "allow", autoApplied: true, title: `Skill "${args.staged.name}" ${args.staged.action === "create" ? "enabled" : "updated"}` } : {}),
+      options: args.applied ? [] : [args.staged.action === "create" ? "Enable" : args.staged.action === "rename" ? "Rename" : "Update", "Deny"],
+      ...(args.applied ? {
+        answered: "allow",
+        autoApplied: true,
+        title: args.staged.action === "rename"
+          ? `Skill "${args.staged.from}" renamed to "${args.staged.name}"`
+          : `Skill "${args.staged.name}" ${args.staged.action === "create" ? "enabled" : "updated"}`,
+      } : {}),
       requestId,
       tool: copy.tool,
       skillRequest: payload,
@@ -11133,7 +11147,9 @@ function appendSkillRequestCard(args: {
   });
   return {
     requestId,
-    summary: `${copy.title} ${args.staged.gist}`.trim(),
+    summary: args.staged.action === "rename"
+      ? `Renamed skill "${args.staged.from}" to "${args.staged.name}".`
+      : `${copy.title} ${args.staged.gist}`.trim(),
   };
 }
 
@@ -13393,6 +13409,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           return json(res, 403, { error: "source conversation does not belong to sender" });
         }
         if (received.action === "teammates") { const staged = teammateSkills.stage(from, fromThreadId, received, appliesDirectly(from.id, fromThreadId)); return json(res, staged.status, staged.body); } const everywhere = await allBotsSkills.stage(from, fromThreadId, received, () => appliesDirectly(from.id, fromThreadId), (asked) => importedSkillRequest(asked, fetch, callSignal, () => skillImportToken(gitAudience(fromThreadId))), () => internalCapabilityIsActive(internalCapability) && skillAuthoringEnabled(cfg), () => (CLOUD_TEAM ? actingPeople.requester(fromThreadId, internalCapability.generation) : null)); if (everywhere) return json(res, everywhere.status, everywhere.body); if (isSkillSwitchAction(received.action)) { const staged = skillSwitch.stage(from, fromThreadId, received.action, received, appliesDirectly(from.id, fromThreadId)); return json(res, staged.status, staged.body); }
+        if (received.action === "rename") { const renamed = skillsHost.harnessRename(from, fromThreadId, typeof received.skill_name === "string" ? received.skill_name.trim() : "", typeof received.new_name === "string" ? received.new_name.trim() : "", received.base_revision, appliesDirectly(from.id, fromThreadId)); return json(res, renamed[0], renamed[1]); }
         const body = await importedSkillRequest(received, fetch, callSignal, () => skillImportToken(gitAudience(fromThreadId))); if ("importError" in body) return json(res, 422, { error: body.importError }); if (!internalCapabilityIsActive(internalCapability)) return json(res, 401, { error: TURN_ENDED_REFUSAL }); if (!skillAuthoringEnabled(cfg)) return json(res, 403, { error: "skill authoring is not enabled in Settings" });
         const direct = appliesDirectly(from.id, fromThreadId);
         const persistence = skillProposalPersistence(from.id, fromThreadId, !direct);
