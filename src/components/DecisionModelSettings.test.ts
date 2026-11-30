@@ -154,7 +154,7 @@ describe("DecisionModelSettings", () => {
     const effort = view.switches.find((node) => node.props["data-testid"] === "decider-job-turnEffort")!;
     expect(effort.props.checked).toBe(false);
     fixture.api.mockResolvedValue(fixture.config);
-    effort.props.onClick();
+    (effort.props.onClick as () => void)();
     await flush();
     expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ decider: { jobs: { turnEffort: true } } }) });
   });
