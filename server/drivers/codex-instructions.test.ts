@@ -40,6 +40,8 @@ describe("Codex effective developer instructions", () => {
       expect(note).toContain("nobody");
     }
     expect(codexSandboxNote(namedApprovalParams("full"), "linux")).toBe("");
+    // In the bot box Codex runs no sandbox of its own, so its uid mapping never applies.
+    expect(codexSandboxNote(namedApprovalParams("ask", true), "linux")).toBe("");
     expect(codexSandboxNote(namedApprovalParams("ask"), "darwin")).toBe("");
     expect(codexSandboxNote(namedApprovalParams("auto"), "win32")).toBe("");
 
