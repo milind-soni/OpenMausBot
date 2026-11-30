@@ -3912,7 +3912,7 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
       const problem = roomHandoffProblem(child, parent);
       const source = store.bot(parent.botId);
       const answer = problem || !source ? null
-        : taggedAnswerRow(child, parent, bot, taggedTeammates(parent.text, personalReach.peers(store.bots, source, parent.threadId)).map((one) => one.id));
+        : taggedAnswerRow(child, parent, bot, (botId) => taggedTeammates(parent.text, personalReach.peers(store.bots, source, parent.threadId)).some((one) => one.id === botId));
       store.appendMessage(parent.threadId, answer ?? {
         role: "bot", kind: "activity",
         roomRequest: { id: child.id, phase: "result" }, ...handoffFiles.returnedWith(child, parent),

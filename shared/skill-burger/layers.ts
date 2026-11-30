@@ -489,10 +489,10 @@ function repliesIn(run: readonly RunMessage[]): Map<string, Omit<DelegateReply, 
   for (const message of run) {
     const request = message.roomRequest;
     // A tagged teammate's answer is a text row in its own name (server/tagged-answer.ts); every other reply is an activity row.
-    if ((message.kind !== "activity" && message.kind !== "text") || request?.phase !== "result" || !request.id) continue;
+    if (request?.phase !== "result" || !request.id) continue;
     out.set(request.id, {
       name: message.from?.name ?? "", ...(message.from?.botId ? { botId: message.from.botId } : {}), requestId: request.id,
-      ok: message.tool?.ok !== false, text: message.tool?.output ?? (message.kind === "text" ? message.text : undefined) ?? message.tool?.name ?? "",
+      ok: message.tool?.ok !== false, text: message.tool?.output ?? message.tool?.name ?? message.text ?? "",
     });
   }
   return out;
