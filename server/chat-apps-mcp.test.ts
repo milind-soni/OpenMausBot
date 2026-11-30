@@ -1,15 +1,17 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { APP_LIMITS, APP_MIME, type AppPayload } from "../shared/app.ts";
+import { readAttachment, saveAudio } from "./attachments.ts";
 import { createChatApps, type ChatApps } from "./chat-apps.ts";
 import { APP_WRITE_DECLINED, createChatAppsMcp, type ChatAppsMcp, type ChatAppsMcpOAuth, type ChatAppsMcpStore } from "./chat-apps-mcp.ts";
 import { createAgentCard } from "./chat-widgets.ts";
 import { createConnectorGate, type ConnectorCaller } from "./connector-gate.ts";
 import type { McpServerSpec } from "./contracts.ts";
+import { APP_REPORT_MAX_BYTES } from "./mcp-app-observer.ts";
 import { McpOAuthManager, withMcpSignIn } from "./mcp-oauth.ts";
 import { probeMcpServer, SIGN_IN_CHECK_TOOL } from "./mcp-probe.ts";
 import type { McpRpcRequest } from "./routes/chat-apps.ts";
@@ -17,6 +19,8 @@ import type { BotRecord, Message } from "./store.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { startFakeHttpMcp, type FakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
 import { startFakeOAuth } from "./testing/fake-oauth-server.ts";
+
+vi.mock("./attachments.ts", { spy: true });
 
 const FAKE_APP = fileURLToPath(new URL("./testing/fake-stdio-app-server.ts", import.meta.url));
 const THREAD = "thread-scout";
@@ -33,8 +37,19 @@ const REPORT = {
   result: { content: [{ type: "text", text: "Board with 3 cards" }], structuredContent: { cards: 3 }, _meta: { "fake-app/at": "now" } },
 };
 
+const MP3_FRAME = Buffer.alloc(417);
+MP3_FRAME.set([0xff, 0xfb, 0x90, 0x00]);
+const MP3 = Buffer.concat([Buffer.from("ID3\x04\x00\x00\x00\x00\x00\x12TIT2\x00\x00\x00\x08\x00\x00\x03Silence"), MP3_FRAME, MP3_FRAME]);
+const AUDIO = { type: "audio", mimeType: "audio/mpeg", data: MP3.toString("base64") };
+const withAudio = (content: unknown = AUDIO, isError = false) => ({
+  ...REPORT, result: { ...REPORT.result, content: [...REPORT.result.content, content], isError },
+});
+
 const cleanup: Array<() => Promise<void> | void> = [];
-afterEach(async () => { for (const step of cleanup.splice(0).reverse()) await step(); });
+afterEach(async () => {
+  vi.mocked(saveAudio).mockReset();
+  for (const step of cleanup.splice(0).reverse()) await step();
+});
 
 function setup(options: { keys?: Parameters<typeof createChatAppsMcp>[0]["keys"]; servers?: Record<string, Record<string, unknown>>; scope?: BotRecord["toolScope"]; approval?: "ask" | "full"; needsSignIn?: string[]; probe?: typeof probeMcpServer; oauth?: ChatAppsMcpOAuth; startupProbes?: boolean; probeAs?: (server: { bot?: string }) => { id?: string; cwd?: string } } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "omb-chat-apps-mcp-"));
@@ -137,15 +152,16 @@ describe("recordMcpAppCall", () => {
 
   it("writes no row for an unmounted server, one outside the bot's scope, or one whose apps are off (rule 17)", async () => {
     const base = setup();
-    expect(await base.record({ ...REPORT, server: "elsewhere" })).toMatchObject({ ok: false, status: 404 });
+    expect(await base.record({ ...withAudio(), server: "elsewhere" })).toMatchObject({ ok: false, status: 404 });
     expect(await base.record({ ...REPORT, definition: { ...REPORT.definition, _meta: {} } })).toMatchObject({ ok: false, status: 400 });
     expect(await base.record({ ...REPORT, result: { content: "x" } })).toMatchObject({ ok: false, status: 400 });
     const scoped = setup({ scope: { deny: ["mcp:board:*"] } });
-    expect(await scoped.record()).toMatchObject({ ok: false, status: 404 });
+    expect(await scoped.record(withAudio())).toMatchObject({ ok: false, status: 404 });
     const off = setup({ servers: { board: { ...board(), enabled: true, apps: false } } });
-    expect(await off.record()).toMatchObject({ ok: false, status: 409 });
+    expect(await off.record(withAudio())).toMatchObject({ ok: false, status: 409 });
     const disabled = setup({ servers: { board: { ...board(), enabled: false } } });
-    expect(await disabled.record()).toMatchObject({ ok: false, status: 404 });
+    expect(await disabled.record(withAudio())).toMatchObject({ ok: false, status: 404 });
+    expect(saveAudio).not.toHaveBeenCalled();
     for (const { rows } of [base, scoped, off, disabled]) {
       expect(rows(THREAD)).toEqual([]);
       expect(rows(ROOM)).toEqual([]);
@@ -160,6 +176,87 @@ describe("recordMcpAppCall", () => {
     const big = setup({ servers: { board: { ...board({ FAKE_APP_HTML_BYTES: String(APP_LIMITS.mcpHtmlBytes + 10) }), enabled: true } } });
     await big.record();
     expect(big.row("m1").app.blocked).toBe("too-large");
+  }, 30_000);
+
+  const unavailable = () => setup({ servers: { board: { ...board({ FAKE_APP_MIME: "text/html" }), enabled: true } } });
+
+  it("saves the first valid MP3 as one authored audio row with the usual text and room speaker", async () => {
+    const { record, rows, apps, mcp } = unavailable();
+    const authored = vi.fn();
+    const report = withAudio({ ...AUDIO, data: "invalid!" });
+    report.result.content.push(AUDIO, AUDIO);
+    expect(await record(report, ROOM, authored)).toEqual({ ok: true, messageId: "m1" });
+    expect(rows(ROOM)).toEqual([expect.objectContaining({
+      id: "m1", role: "bot", kind: "text", text: "Fake App · Show board\nBoard with 3 cards",
+      from: { botId: "bot-scout", name: "Scout", color: "blue" },
+      attachments: [{ kind: "audio", mime: "audio/mpeg", path: expect.stringMatching(/\.mp3$/) }],
+    })]);
+    const message = rows(ROOM)[0]!;
+    expect(message).not.toHaveProperty("app");
+    expect(readAttachment(basename(message.attachments![0]!.path))).toEqual({ bytes: MP3, mime: "audio/mpeg" });
+    expect(saveAudio).toHaveBeenCalledExactlyOnceWith(MP3, "audio/mpeg");
+    expect(authored).toHaveBeenCalledExactlyOnceWith("m1");
+    expect(apps.appDocument(ROOM, "m1")).toBeNull();
+    expect(mcp.catalog.get("board", board({ FAKE_APP_MIME: "text/html" }))?.tools.show_board).toBeDefined();
+  }, 30_000);
+
+  it("keeps a working app and its original result when the report contains audio", async () => {
+    const { record, row, apps } = setup();
+    const report = withAudio();
+    expect(await record(report)).toEqual({ ok: true, messageId: "m1" });
+    expect(row("m1")).toMatchObject({ kind: "app", app: { source: "mcp" } });
+    expect(row("m1").attachments).toBeUndefined();
+    expect(apps.appDocument(THREAD, "m1")?.toolResult).toEqual(report.result);
+    expect(saveAudio).not.toHaveBeenCalled();
+  }, 30_000);
+
+  it("falls back to untagged MP3 when the app document exceeds its storage limit", async () => {
+    const { record, row, apps } = setup();
+    vi.spyOn(apps.docs, "put").mockReturnValueOnce({ ok: false, reason: "too-large" });
+    expect(await record(withAudio({ ...AUDIO, data: MP3_FRAME.toString("base64") }))).toEqual({ ok: true, messageId: "m1" });
+    expect(row("m1")).toMatchObject({ kind: "text", attachments: [{ kind: "audio", mime: "audio/mpeg" }] });
+    expect(saveAudio).toHaveBeenCalledExactlyOnceWith(MP3_FRAME, "audio/mpeg");
+  }, 30_000);
+
+  it("keeps blocked app rows for errors, unsupported or malformed blocks, and unavailable storage", async () => {
+    const { record, rows } = unavailable();
+    const rejected = [
+      withAudio(AUDIO, true),
+      withAudio({ ...AUDIO, mimeType: "audio/wav" }),
+      withAudio({ ...AUDIO, data: "" }),
+      withAudio({ ...AUDIO, data: `${AUDIO.data}\n` }),
+      withAudio({ ...AUDIO, data: AUDIO.data.slice(0, -2) }),
+      withAudio({ ...AUDIO, data: `${AUDIO.data.slice(0, -3)}B==` }),
+      withAudio({ ...AUDIO, data: Buffer.from("not an MP3").toString("base64") }),
+      withAudio({ ...AUDIO, data: Buffer.from("ID3").toString("base64") }),
+      withAudio({ ...AUDIO, data: MP3.subarray(0, -1).toString("base64") }),
+      withAudio({ type: "audio", mimeType: "audio/mpeg", path: "/tmp/example.mp3" }),
+      withAudio({ ...AUDIO, data: "https://example.invalid/example.mp3" }),
+      withAudio({ ...AUDIO, data: "A".repeat(APP_REPORT_MAX_BYTES + 4) }),
+    ];
+    for (const report of rejected) expect(await record(report)).toMatchObject({ ok: true });
+    expect(saveAudio).not.toHaveBeenCalled();
+
+    vi.mocked(saveAudio).mockImplementationOnce(() => { throw new Error("storage unavailable"); });
+    expect(await record(withAudio())).toMatchObject({ ok: true });
+    expect(saveAudio).toHaveBeenCalledExactlyOnceWith(MP3, "audio/mpeg");
+    expect(rows(THREAD)).toHaveLength(rejected.length + 1);
+    for (const message of rows(THREAD)) {
+      expect(message).toMatchObject({ kind: "app", text: "Fake App · Show board\nBoard with 3 cards", app: { blocked: "unavailable" } });
+      expect(message.attachments).toBeUndefined();
+    }
+  }, 30_000);
+
+  it("accepts audio at the report cap and preserves the app row one byte over", async () => {
+    const { record, row } = unavailable();
+    const report = { ...withAudio(), call: { arguments: { padding: "" } } };
+    report.call.arguments.padding = "x".repeat(APP_REPORT_MAX_BYTES - Buffer.byteLength(JSON.stringify(report)));
+    expect(await record(report)).toEqual({ ok: true, messageId: "m1" });
+    expect(row("m1").kind).toBe("text");
+    report.call.arguments.padding += "x";
+    expect(await record(report)).toEqual({ ok: true, messageId: "m2" });
+    expect(row("m2")).toMatchObject({ kind: "app", app: { blocked: "unavailable" } });
+    expect(saveAudio).toHaveBeenCalledTimes(1);
   }, 30_000);
 });
 
