@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { caseOf, teammateNames, type Workflow, type WorkflowRef, type WorkflowStep } from "../../shared/skill-burger/format.ts";
 import { redactSecretsInText } from "../../shared/redact.ts";
 import { appMeta } from "../../shared/skill-burger/apps.ts";
-import { fileTargetParts } from "../../shared/skill-burger/file-target.ts";
+import { fileTargetParts, parseFileTargets, type FileTargetBindings } from "../../shared/skill-burger/file-target.ts";
 import { collect, matchTeammates, missingPrompt, readReassignment, readReview, repliesText, reviewPrompt, sendRound, textOf, type DelegateExecutors, type DelegationState } from "./delegate-step.ts";
 
 export const STEP_TIMEOUT_MS = 60_000;
@@ -305,7 +305,7 @@ export async function runFrom(state: Omit<RunState, "waiting" | "createdAt"> & {
 
     deps.events.started(id, name, step);
     const limit = step.timeoutMs ?? STEP_TIMEOUT_MS;
-    const outcome = await timed(limit, deps.signal, (signal) => execute(step, args, workflow.args, results, deps.exec, signal))
+    const outcome = await timed(limit, deps.signal, (signal) => execute(step, args, results, deps.exec, signal))
       .catch((error: unknown): ExecResult => ({ ok: false, error: error instanceof Error ? error.message : String(error) }));
     if (deps.signal?.aborted) return envelope({ status: "cancelled" });
     if (outcome === "timeout") return fail(step, "timeout", `"${step.label}" took longer than ${Math.round(limit / 1000)} s${step.kind === "shell" && step.where === "vm"
@@ -332,7 +332,7 @@ function takeCase(workflow: Workflow, index: number, chosen: string): boolean {
   return !workflow.steps.slice(index + 1).some((step) => { const on = caseOf(step); return on?.decide === decide && on.case === chosen; });
 }
 
-async function execute(step: WorkflowStep, args: Record<string, unknown>, defaults: Workflow["args"], results: Record<string, StepResult>, exec: StepExecutors, signal: AbortSignal): Promise<ExecResult> {
+async function execute(step: WorkflowStep, args: Record<string, unknown>, results: Record<string, StepResult>, exec: StepExecutors, signal: AbortSignal): Promise<ExecResult> {
   switch (step.kind) {
     case "shell": {
       const stdin = step.stdin ? asText(resolve(step.stdin, args, results)) : undefined;
@@ -346,7 +346,7 @@ async function execute(step: WorkflowStep, args: Record<string, unknown>, defaul
       return /^https?:\/\//i.test(url) ? exec.browser({ url, where: step.where === "vm" ? "vm" : "browser", signal }) : { ok: false, error: `not a web address: ${clip(url, 80)}` };
     }
     case "file": {
-      const path = textOf(fileTargetParts(step.path, defaults), (ref) => resolve(ref, args, results));
+      const path = step.path;
       if (!path || path.length > 1_000) return { ok: false, error: "a file target must be between 1 and 1000 characters" };
       return exec.file({ path, content: asText(resolve(step.content, args, results)), signal });
     }
@@ -370,7 +370,9 @@ export async function missingApps(workflow: Workflow, exec: StepExecutors): Prom
   return needed.filter((app) => !have.has(squash(app)));
 }
 
-export async function startRun(input: { name: string; botId: string; threadId: string; sha256: string; workflow: Workflow; args?: Record<string, unknown> }, deps: RunDeps): Promise<RunEnvelope> {
+export async function startRun(input: { name: string; botId: string; threadId: string; sha256: string; workflow: Workflow; fileTargets?: FileTargetBindings; args?: Record<string, unknown> }, deps: RunDeps): Promise<RunEnvelope> {
+  const fileTargets = input.fileTargets === undefined ? {} : parseFileTargets(input.fileTargets, input.workflow);
+  if (!fileTargets) return { protocolVersion: 1, ok: false, run: randomUUID(), steps: [], error: { type: "runtime_error", message: "The saved file inputs do not match this workflow. Save it again before running it." } };
   const missing = await missingApps(input.workflow, deps.exec);
   if (missing.length) {
     const names = missing.map((app) => appMeta(app).label);
@@ -378,7 +380,9 @@ export async function startRun(input: { name: string; botId: string; threadId: s
   }
   const given = input.args ?? {};
   const defaults = Object.entries(input.workflow.args).filter(([name, arg]) => !Object.hasOwn(given, name) && arg.default !== undefined).map(([name, arg]) => ({ name, value: arg.default }));
-  const envelope = await runFrom({ id: randomUUID(), name: input.name, botId: input.botId, threadId: input.threadId, sha256: input.sha256, workflow: input.workflow, args: runArgs(input.workflow, input.args), results: {}, from: 0 }, deps);
+  const args = runArgs(input.workflow, input.args);
+  const workflow = { ...input.workflow, steps: input.workflow.steps.map((step) => step.kind === "file" ? { ...step, path: textOf(fileTargetParts(step, fileTargets), (ref) => resolve(ref, args, {})) } : step) };
+  const envelope = await runFrom({ id: randomUUID(), name: input.name, botId: input.botId, threadId: input.threadId, sha256: input.sha256, workflow, args, results: {}, from: 0 }, deps);
   return defaults.length ? { ...envelope, defaults } : envelope;
 }
 

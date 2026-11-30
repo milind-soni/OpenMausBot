@@ -5,13 +5,13 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
-import { draftFromLayers, draftWorkflow } from "../../shared/skill-burger/draft.ts";
+import { draftFromLayersWithTargets, draftWorkflow } from "../../shared/skill-burger/draft.ts";
 import { askOf, burgerLayers, burgerWorthy, type RunMessage } from "../../shared/skill-burger/layers.ts";
 import { cleanSummary, summaryPrompt } from "../../shared/skill-burger/summary.ts";
 import { caseName, type Workflow } from "../../shared/skill-burger/format.ts";
 import { applyDecisions, decisionsPrompt, parseDecisions, type Decisions } from "../../shared/skill-burger/decisions.ts";
-import { applyChoices, draftView } from "../../shared/skill-burger/draft-view.ts";
-import { applyEdit, editUndo, insertFix } from "./edit.ts";
+import { chooseWorkflow, draftView } from "../../shared/skill-burger/draft-view.ts";
+import { applyEditWithTargets, editUndo, insertFixWithTargets } from "./edit.ts";
 import type { RunHistory } from "./history.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
@@ -55,7 +55,7 @@ const choices = {
 const saveBody = z.union([
   z.object({ botId: id, threadId: z.string().min(1).max(200), summary: z.string().max(160).optional(), name: z.string().max(64).optional(), ...choices }).strict(),
   // Undo of a removal: the workflow the list read before removing it, put back where it was under its name.
-  z.object({ workflow: z.unknown(), name: z.string().max(64), botId: id.optional() }).strict(),
+  z.object({ workflow: z.unknown(), fileTargets: z.unknown().optional(), name: z.string().max(64), botId: id.optional() }).strict(),
 ]);
 const patchBody = z.union([
   z.object({ rename: z.string().min(1).max(64), sha256: z.string().max(64).optional() }).strict(),
@@ -142,7 +142,7 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       if (!deps.owns(botId, threadId) || !deps.sees(auth, threadId)) return json(res, 404, { error: "No such conversation." });
       const messages = deps.messages(threadId);
       const draft = drafted(messages);
-      return json(res, 200, { draft: draft ? draftView(draft.workflow, draft.layers, messages) : null });
+      return json(res, 200, { draft: draft ? draftView(draft.workflow, draft.layers, messages, draft.fileTargets) : null });
     }
     if (path === SKILL_BURGER_SUMMARY_PATH) {
       if (method !== "POST") return json(res, 405, { error: "Use POST." });
@@ -176,9 +176,9 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       const savedBy = deps.actorOf?.(auth) ?? null;
       if ("workflow" in body.data) {
         // Undo of a removal: whoever removed it may put it back.
-        const { workflow, name, botId } = body.data;
+        const { workflow, fileTargets, name, botId } = body.data;
         if (!admin(auth) && !(botId && mayAdd(auth, botId))) return json(res, 403, { error: NOT_YOURS });
-        saved = saveWorkflowSkill({ workflow, name, origin: botId, savedBy, botIds, root: deps.root });
+        saved = saveWorkflowSkill({ workflow, fileTargets, name, origin: botId, savedBy, botIds, root: deps.root });
       } else {
         const { botId, threadId, summary, name, skip, inputs } = body.data;
         if (!deps.owns(botId, threadId) || !deps.sees(auth, threadId)) return json(res, 404, { error: "No such conversation." });
@@ -186,9 +186,9 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
         const messages = deps.messages(threadId);
         const draft = drafted(messages, summary);
         if (!draft) return json(res, 422, { error: "This run has nothing to save yet." });
-        const chosen = applyChoices(applyDecisions(draft.workflow, decisionsFor.find(decisionRunKey(threadId, messages), draft.workflow)), { ...(skip ? { skip } : {}), ...(inputs ? { inputs } : {}) });
+        const chosen = chooseWorkflow(applyDecisions(draft.workflow, decisionsFor.find(decisionRunKey(threadId, messages), draft.workflow)), { ...(skip ? { skip } : {}), ...(inputs ? { inputs } : {}) }, draft.fileTargets);
         if ("error" in chosen) return json(res, 422, { error: chosen.error });
-        saved = saveWorkflowSkill({ workflow: chosen, name, origin: botId, savedBy, botIds, root: deps.root });
+        saved = saveWorkflowSkill({ ...chosen, name, origin: botId, savedBy, botIds, root: deps.root });
       }
       if ("error" in saved) return json(res, saved.taken ? 409 : 422, { error: saved.error });
       return json(res, 201, { skill: saved });
@@ -207,13 +207,13 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       if (!found || !sha256) return json(res, 404, { error: "No such skill." });
       const layers = fixLayers(deps.messages(threadId), run);
       if (!layers.length) return json(res, 422, { error: "The bot did nothing to fix it that could be saved." });
-      const fix = draftFromLayers(layers, askOf(deps.messages(threadId)) ?? "", found.workflow.summary, { existingArgs: found.workflow.args, ...(deps.teammate ? { teammate: deps.teammate } : {}) });
-      const next = insertFix({ ...found.workflow, args: fix.args }, step, fix.steps);
+      const fix = draftFromLayersWithTargets(layers, askOf(deps.messages(threadId)) ?? "", found.workflow.summary, { existingArgs: found.workflow.args, ...(deps.teammate ? { teammate: deps.teammate } : {}) });
+      const next = insertFixWithTargets({ ...found.workflow, args: fix.workflow.args }, step, fix.workflow.steps, found.fileTargets, fix.fileTargets);
       if ("error" in next) return json(res, 422, next);
-      const saved = replaceWorkflowSkill({ name: burger, workflow: next, sha256, root: deps.root });
+      const saved = replaceWorkflowSkill({ name: burger, ...next, sha256, root: deps.root });
       if ("stale" in saved) return stale();
       if ("error" in saved) return json(res, 422, saved);
-      return json(res, 200, { skill: saved, undo: editUndo.keep(burger, found.workflow, saved.sha256) });
+      return json(res, 200, { skill: saved, undo: editUndo.keep(burger, found.workflow, saved.sha256, found.fileTargets) });
     }
     if (method === "POST" && name.endsWith("/paths")) {
       const body = pathBody.safeParse(await readBody(req));
@@ -227,13 +227,13 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       if (!found || !sha256) return json(res, 404, { error: "No such skill." });
       const layers = judgementLayers(deps.messages(threadId), run);
       if (!layers.length) return json(res, 422, { error: "The bot did nothing for this case that could be saved." });
-      const recorded = draftFromLayers(layers, askOf(deps.messages(threadId)) ?? "", found.workflow.summary, { existingArgs: found.workflow.args });
-      const next = applyEdit({ ...found.workflow, args: recorded.args }, { action: "add_case", decide: { id: decide }, case: chosen, steps: recorded.steps });
+      const recorded = draftFromLayersWithTargets(layers, askOf(deps.messages(threadId)) ?? "", found.workflow.summary, { existingArgs: found.workflow.args });
+      const next = applyEditWithTargets({ ...found.workflow, args: recorded.workflow.args }, { action: "add_case", decide: { id: decide }, case: chosen, steps: recorded.workflow.steps }, found.fileTargets, recorded.fileTargets);
       if ("error" in next) return json(res, 422, next);
-      const saved = replaceWorkflowSkill({ name: burger, workflow: next, sha256, root: deps.root });
+      const saved = replaceWorkflowSkill({ name: burger, ...next, sha256, root: deps.root });
       if ("stale" in saved) return stale();
       if ("error" in saved) return json(res, 422, saved);
-      return json(res, 200, { skill: saved, undo: editUndo.keep(burger, found.workflow, saved.sha256) });
+      return json(res, 200, { skill: saved, undo: editUndo.keep(burger, found.workflow, saved.sha256, found.fileTargets) });
     }
     if (method === "GET" && name.endsWith("/runs")) {
       // A burger's recent runs, by the bots this person can see.
@@ -246,7 +246,7 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       if (runner) {
         if (level(auth, runner) === "none") return json(res, 404, { error: "No such skill." });
         const found = findWorkflowSkill(runner, name, deps.root);
-        return found ? json(res, 200, { workflow: found.workflow }) : json(res, 404, { error: "No such skill." });
+        return found ? json(res, 200, { workflow: found.workflow, fileTargets: found.fileTargets }) : json(res, 404, { error: "No such skill." });
       }
       const found = readWorkflowSkill(name, deps.root);
       return found ? json(res, 200, found) : json(res, 404, { error: "No such skill." });
@@ -258,7 +258,7 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       if ("undo" in body.data) {
         const kept = editUndo.take(body.data.undo);
         if (!kept || kept.name !== name) return json(res, 404, { error: "There is nothing to undo." });
-        const restored = replaceWorkflowSkill({ name, workflow: kept.previous, sha256: kept.sha256, root: deps.root });
+        const restored = replaceWorkflowSkill({ name, workflow: kept.previous, fileTargets: kept.fileTargets, sha256: kept.sha256, root: deps.root });
         if ("stale" in restored) return stale();
         return "error" in restored ? json(res, 422, { error: restored.error }) : json(res, 200, { skill: restored });
       }

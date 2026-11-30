@@ -77,6 +77,57 @@ it("saves a run for every chat, renames, undoes and puts a removal back", async 
   expect(await names(api)).toEqual(["invoice-to-priya"]);
 });
 
+it("returns explicit file bindings for copying and restoring without binding an unmarked import", async () => {
+  const { api, bot, root } = await serve();
+  const workflow = { version: 1, summary: "Write report", args: { file: { default: "report.txt" } }, steps: [
+    { id: "s1", kind: "file", label: "Report", path: "report.txt", content: "the report" },
+  ] };
+  const fileTargets = { s1: [{ $arg: "file" }] };
+  const saved = await api("/api/skill-burgers", send("POST", { name: "bound-report", workflow, fileTargets, botId: bot }));
+  expect(saved.status).toBe(201);
+  const snapshot = (await api("/api/skill-burgers/bound-report")).body;
+  expect(snapshot).toMatchObject({ workflow, fileTargets });
+  expect((await api(`/api/skill-burgers/bound-report?runner=${bot}`)).body).toEqual({ workflow, fileTargets });
+  expect((await api("/api/skill-burgers/bound-report", { method: "DELETE" })).status).toBe(200);
+  const restored = await api("/api/skill-burgers", send("POST", { name: "bound-report", workflow: snapshot.workflow, fileTargets: snapshot.fileTargets, botId: bot }));
+  expect(restored.status).toBe(201);
+  const loaded = (await api("/api/skill-burgers/bound-report")).body;
+  const writes: Array<{ path: string; content: string }> = [];
+  const result = await startRun({ name: "bound-report", botId: bot, threadId: "t1", sha256: restored.body.skill.sha256, workflow: loaded.workflow, fileTargets: loaded.fileTargets, args: { file: "current.txt" } }, {
+    exec: { ...createExecutors({ botId: bot, cwd: root, internal: async () => ({ ok: false, body: {} }) }), file: async ({ path, content }) => { writes.push({ path, content }); return { ok: true, output: {} }; } },
+    events: { started() {}, ended() {} }, save() {},
+  });
+  expect(result).toMatchObject({ ok: true, status: "ok" });
+  expect(writes).toEqual([{ path: "current.txt", content: "the report" }]);
+  expect((await api("/api/skill-burgers", send("POST", { name: "legacy-report", workflow, botId: bot }))).status).toBe(201);
+  expect((await api("/api/skill-burgers/legacy-report")).body.fileTargets).toEqual({});
+  expect((await api("/api/skill-burgers", send("POST", { name: "invalid-report", workflow, fileTargets: null, botId: bot }))).status).toBe(422);
+});
+
+it.each(["fix", "paths"])("carries newly recorded file bindings through %s and restores the previous snapshot on undo", async (action) => {
+  const run: RunMessage = { id: "run", role: "bot", kind: "activity", tool: { name: "run_workflow", ok: true, output: "run-token stopped; continue by judgement" } };
+  const write: RunMessage = { id: "repair", role: "bot", kind: "activity", tool: { name: "Write", ok: true, input: JSON.stringify({ file_path: "repair.txt", content: "fixed" }) } };
+  const ask: RunMessage = { id: "ask", role: "user", kind: "text", text: "Write repair.txt to fix the report." };
+  const { api, bot } = await serve({ messages: () => [ask, run, write, { ...run, id: "resume" }] });
+  const workflow = { version: 1, summary: "Write report", args: { file: { default: "report.txt" } }, steps: [
+    { id: "d1", kind: "decide", label: "Choose", cases: ["ready"], prompt: "Is it ready?" },
+    { id: "s1", kind: "file", label: "Report", path: "report.txt", content: "report" },
+  ] };
+  const fileTargets = { s1: [{ $arg: "file" }] };
+  expect((await api("/api/skill-burgers", send("POST", { name: "report", workflow, fileTargets, botId: bot }))).status).toBe(201);
+  const changed = await api(`/api/skill-burgers/report/${action}`, send("POST", {
+    runBotId: bot, threadId: "t1", run: "run-token", ...(action === "fix" ? { step: "s1" } : { decide: "d1", case: "ready" }),
+  }));
+  expect(changed.status).toBe(200);
+  const after = (await api("/api/skill-burgers/report")).body;
+  const addedId = action === "fix" ? "s1_fix1" : "c1";
+  expect(after.fileTargets).toMatchObject(fileTargets);
+  expect(after.fileTargets[addedId]).toEqual([{ $arg: "file_2" }]);
+  expect(after.workflow.args.file_2).toMatchObject({ default: "repair.txt" });
+  expect((await api("/api/skill-burgers/report", send("PATCH", { undo: changed.body.undo }))).status).toBe(200);
+  expect((await api("/api/skill-burgers/report")).body).toMatchObject({ workflow, fileTargets });
+});
+
 it("refuses a conversation the person can't see or that isn't the bot's, and a run with nothing to save", async () => {
   const { api, bot } = await serve();
   expect((await api("/api/skill-burgers", send("POST", { botId: bot, threadId: "t2" }))).status).toBe(404);

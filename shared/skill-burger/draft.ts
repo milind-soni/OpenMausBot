@@ -7,7 +7,7 @@
 import { redactSecretsInText } from "../redact.ts";
 import { DELEGATE_MAX_ROUNDS, textLine, type Workflow, type WorkflowRef, type WorkflowStep, type WorkflowTeammate, type WorkflowText } from "./format.ts";
 import { appMeta, BARE_READ } from "./apps.ts";
-import { FILE_EXT, fileTargetPattern } from "./file-target.ts";
+import { FILE_EXT, fileTargetPattern, inferFileTargetParts, type FileTargetBindings } from "./file-target.ts";
 import { askOf, askTextOf, burgerLayers, burgerWorthy, type BurgerLayer, type RunMessage } from "./layers.ts";
 
 const PIPE_MIN = 6;
@@ -24,6 +24,16 @@ const CONVERSATION_FOLDER = /(?:[A-Za-z]:)?(?:[\\/][^\s"'`\\/;|&<>()]+)*[\\/]tas
 const RUN_TEMP = /(?:\/private)?\/var\/folders\/[^\s"']+\/T\/tmp\.[A-Za-z0-9]+|\/tmp\/tmp\.[A-Za-z0-9]{6,}/;
 const SHELL_WORDS = new Set(["for", "in", "do", "done", "if", "then", "else", "fi", "while", "until", "case", "esac", "function", "select", "echo", "true", "false"]);
 const HEREDOC = /<<-?\s*(['"]?)(\w+)\1[^\n]*\n([\s\S]*?)\n\s*\2\b/;
+const COPY_OPERAND = String.raw`(?:'[^'\n]+'|"(?:\\.|[^"\\\n\x60$])*"|[^\s"'\\;&|<>\x60$()]+)`;
+const SIMPLE_COPY = new RegExp(`^(\\s*cp\\s+(?:--\\s+)?)(${COPY_OPERAND})(\\s+)(${COPY_OPERAND})(\\s*)$`);
+
+function copyFilenameOperands(command: string, values: readonly AskValue[]): string | null {
+  const copy = SIMPLE_COPY.exec(command);
+  if (!copy) return null;
+  const operand = (word: string) => word.startsWith("'") && values.some(({ value }) => fileTargetPattern(value).test(word.slice(1, -1)))
+    ? `"${word.slice(1, -1).replace(/["\\$`]/g, "\\$&")}"` : word;
+  return `${copy[1]}${operand(copy[2]!)}${copy[3]}${operand(copy[4]!)}${copy[5]}`;
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const capital = (words: string) => (words ? words[0]!.toUpperCase() + words.slice(1) : words);
@@ -133,33 +143,40 @@ export interface DraftOptions {
 class Drafter {
   readonly args: Workflow["args"];
   readonly steps: WorkflowStep[] = [];
+  readonly fileTargets: FileTargetBindings = {};
   private readonly recorded: Recorded[] = [];
   private readonly ask: string;
   private readonly askText: string;
   private readonly typed: AskValue[];
+  private readonly literalFiles: ReadonlySet<string>;
+  private readonly fileValues: readonly AskValue[];
   private readonly summary: string;
   private readonly options: DraftOptions;
 
-  constructor(ask: string, summary: string, options: DraftOptions = {}) {
+  constructor(ask: string, summary: string, layers: readonly BurgerLayer[], options: DraftOptions = {}) {
     this.args = { ...options.existingArgs };
     this.askText = ask;
     this.ask = ask.toLowerCase();
     this.summary = summary;
-    this.typed = askValues(ask);
+    const typed = askValues(ask);
+    this.fileValues = typed.filter(({ value }) => layers.some((layer) => layer.kind === "file" && typeof layer.args?.path === "string" && fileTargetPattern(value).test(layer.args.path)));
+    const commands = layers.filter((layer) => layer.kind === "shell").map((layer) => String(layer.args?.command ?? ""));
+    this.literalFiles = new Set(this.fileValues.filter(({ value }) => commands.some((command) => copyFilenameOperands(command, this.fileValues) === null && /['"\\]/.test(command) && command.replace(/['"\\]/g, "").includes(value.replace(/['"\\]/g, "")))).map(({ value }) => value));
+    this.typed = typed.filter(({ value }) => !this.literalFiles.has(value));
     this.options = options;
   }
 
   /** A whole word of the ask, not part of one ("site" is not in "sites"). */
   private wordInAsk(word: string): boolean {
-    if (word.length < ARG_MIN || /^\d{1,2}$/.test(word) || !/^[\w.@:/-]+$/.test(word)) return false;
+    if (this.literalFiles.has(word) || word.length < ARG_MIN || /^\d{1,2}$/.test(word) || !/^[\w.@:/-]+$/.test(word)) return false;
     return new RegExp(`(?:^|[^\\w.-])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[^\\w-])`, "i").test(this.askText);
   }
 
   private inAsk(value: string): boolean {
-    return value.length >= ARG_MIN && !/^\d{1,2}$/.test(value) && this.ask.includes(value.toLowerCase());
+    return !this.literalFiles.has(value) && value.length >= ARG_MIN && !/^\d{1,2}$/.test(value) && this.ask.includes(value.toLowerCase());
   }
 
-  private askArg(value: string, key: string | undefined): WorkflowRef {
+  private askArg(value: string, key: string | undefined): { $arg: string } {
     const existing = Object.entries(this.args).find(([, arg]) => arg.default === value)?.[0];
     if (existing) return { $arg: existing };
     // A connected app's field names its value best ("recipient_email" → recipient); text and commands have only the kind.
@@ -239,7 +256,7 @@ class Drafter {
    * value (a web address, a site, a file) outside single quotes; a plain word only as a whole argument outside any quotes,
    * never a program's name and never inside code a command carries in quotes. */
   private shell(run: string): string {
-    let out = run;
+    let out = copyFilenameOperands(run, this.fileValues.filter(({ value }) => !this.literalFiles.has(value))) ?? run;
     const plain = [...new Set(run.split(/[\s;&|()]+/).map((word) => word.replace(/^["'`]+|["'`;,)]+$/g, "")).filter((word) => !word.startsWith("-") && !SHELL_WORDS.has(word) && this.wordInAsk(word)))];
     const candidates = [...this.typed.map((one) => ({ value: one.value, typed: true })), ...plain.filter((word) => !this.typed.some((one) => one.value === word)).map((value) => ({ value, typed: false }))];
     for (const { value, typed } of candidates) {
@@ -360,7 +377,13 @@ class Drafter {
     } else if (layer.kind === "file") {
       const content = String(layer.args.content ?? "");
       const path = String(layer.args.path).replace(CONVERSATION_FOLDER, ".");
-      for (const { value } of this.typed) if (fileTargetPattern(value).test(path)) this.askArg(value, undefined);
+      const inputs: Workflow["args"] = {};
+      for (const { value } of this.typed) if (fileTargetPattern(value).test(path)) {
+        const ref = this.askArg(value, undefined);
+        inputs[ref.$arg] = this.args[ref.$arg]!;
+      }
+      const target = inferFileTargetParts(path, inputs);
+      if (typeof target !== "string") this.fileTargets[id] = target;
       this.steps.push({ id, kind: "file", label, path, content: (this.value(id, content, "content", layer.afterRead, path.split(/[\\/]/).pop()) as string | WorkflowRef) });
     } else if (layer.kind === "browser") {
       const url = String(layer.args.url);
@@ -383,7 +406,7 @@ function scrubbed(step: WorkflowStep, layer: BurgerLayer | undefined, drafter: {
   return drafter.ai(step);
 }
 
-export interface WorkflowDraft { workflow: Workflow; layers: BurgerLayer[] }
+export interface WorkflowDraft { workflow: Workflow; layers: BurgerLayer[]; fileTargets: FileTargetBindings }
 
 /** The run since the person's last ask as a workflow, or null when it has fewer than two finished steps. */
 export function draftWorkflow(messages: readonly RunMessage[], options: DraftOptions = {}): WorkflowDraft | null {
@@ -391,17 +414,22 @@ export function draftWorkflow(messages: readonly RunMessage[], options: DraftOpt
   if (!burgerWorthy(layers)) return null;
   const ask = askOf(messages) ?? "";
   const summary = (options.summary?.trim() || ask || layers.map(layerLabel).join(", ")).replace(/\s+/g, " ").slice(0, 160);
-  return { workflow: draftFromLayers(layers, askTextOf(messages) ?? ask, summary, options), layers };
+  return { ...draftFromLayersWithTargets(layers, askTextOf(messages) ?? ask, summary, options), layers };
 }
 
 /** Finished layers as a workflow's steps and args, with the same pipes, args, AI steps and scrubbing as a whole run. */
 export function draftFromLayers(layers: readonly BurgerLayer[], ask: string, summary: string, options: DraftOptions = {}): Workflow {
-  const drafter = new Drafter(ask, summary, options);
+  return draftFromLayersWithTargets(layers, ask, summary, options).workflow;
+}
+
+export function draftFromLayersWithTargets(layers: readonly BurgerLayer[], ask: string, summary: string, options: DraftOptions = {}): { workflow: Workflow; fileTargets: FileTargetBindings } {
+  const drafter = new Drafter(ask, summary, layers, options);
   layers.forEach((layer, index) => drafter.add(layer, index));
   const byId = new Map(layers.map((layer, index) => [`s${index + 1}`, layer]));
   const steps = drafter.steps.map((step) => scrubbed(step, byId.get(step.id), {
     ai: (secret) => ({ id: secret.id, kind: "ai", deterministic: false, label: secret.label, prompt: `Do this step again: ${secret.label}. It used a secret, so it isn't saved here.` }),
   }));
   const args = JSON.parse(redactSecretsInText(JSON.stringify(drafter.args))) as Workflow["args"];
-  return { version: 1, summary: redactSecretsInText(summary), args, steps };
+  const fileTargets = Object.fromEntries(steps.filter((step) => step.kind === "file" && Object.hasOwn(drafter.fileTargets, step.id)).map((step) => [step.id, drafter.fileTargets[step.id]!])) as FileTargetBindings;
+  return { workflow: { version: 1, summary: redactSecretsInText(summary), args, steps }, fileTargets };
 }

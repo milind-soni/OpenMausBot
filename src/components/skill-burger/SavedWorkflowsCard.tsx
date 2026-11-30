@@ -3,7 +3,7 @@ import { useState } from "react";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import type { LocaleKey } from "@/locales";
-import { readBurgerWorkflow, removeBurger, restoreBurger, runBurgerIn, useSavedBurgers, type SavedWorkflow } from "@/lib/skill-burger";
+import { readBurgerWorkflow, removeBurger, restoreBurger, runBurgerIn, useSavedBurgers, type BurgerWorkflowSnapshot, type SavedWorkflow } from "@/lib/skill-burger";
 import { useStoreDispatch } from "@/state/store-select";
 import { Card, NoteRow, TrashButton } from "../bot-panel/rows";
 import { MiniBurger } from "./MiniBurger";
@@ -12,7 +12,7 @@ import { LayerIcon } from "./SkillBurger";
 
 /** Takes a burger away, keeping what it takes to put it back. */
 export function useBurgerRemoval() {
-  const [removed, setRemoved] = useState<{ skill: SavedWorkflow; workflow: unknown } | null>(null);
+  const [removed, setRemoved] = useState<{ skill: SavedWorkflow; workflow: BurgerWorkflowSnapshot } | null>(null);
   const [problem, setProblem] = useState("");
   const fail = (cause: unknown, fallback: LocaleKey) => setProblem(cause instanceof Error && cause.message ? cause.message : t(fallback));
   const remove = async (skill: SavedWorkflow) => {

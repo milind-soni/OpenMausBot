@@ -4,7 +4,8 @@
 import { z } from "zod";
 
 import { appMeta } from "./apps.ts";
-import { fileTargetParts } from "./file-target.ts";
+import { fileTargetParts, type FileTargetBindings } from "./file-target.ts";
+import { yamlFrontmatterValue } from "../skill-md.ts";
 
 export const WORKFLOW_FILE = "workflow.json";
 export const WORKFLOW_TAG = "workflow";
@@ -148,7 +149,7 @@ export function textLine(value: WorkflowText): string {
   return typeof value === "string" ? value : value.map((part) => (typeof part === "string" ? part : "$arg" in part ? `{${part.$arg}}` : `{${part.$step}}`)).join("");
 }
 
-function stepLine(step: WorkflowStep, args: Workflow["args"]): string {
+function stepLine(step: WorkflowStep, args: Workflow["args"], fileTargets: FileTargetBindings): string {
   if (step.kind === "delegate") {
     const done = [...new Set(step.tasks.map((task) => task.doneWhen).filter(Boolean))];
     return [
@@ -160,7 +161,7 @@ function stepLine(step: WorkflowStep, args: Workflow["args"]): string {
   }
   if (step.kind === "decide") return `Decide: ${step.label} (${step.cases.map((one) => `"${one}"`).join(", ")})${step.prompt ? " (your judgement)" : ""}`;
   const where = step.kind === "app" ? appMeta(step.app).label : step.kind === "ai" ? "AI" : step.kind === "shell" ? "Command" : step.kind === "file" ? "File" : "Browser";
-  const target = step.kind === "file" ? fileTargetParts(step.path, args) : undefined;
+  const target = step.kind === "file" ? fileTargetParts(step, fileTargets) : undefined;
   const used = Object.keys(args).filter((name) => JSON.stringify(step).includes(`"$arg":"${name}"`) || (step.kind === "shell" && step.run.includes(`OMB_ARG_${name.toUpperCase()}`)) || JSON.stringify(target)?.includes(`"$arg":"${name}"`));
   const detail = used.map((name) => `${args[name]!.label ?? name}: ${name}${args[name]!.default === undefined ? "" : `, default ${JSON.stringify(args[name]!.default)}`}`);
   const what = step.kind === "shell" ? ` \`${step.run.split("\n", 1)[0]!.slice(0, 120)}\`` : step.kind === "app" ? ` (${step.tool})` : target ? ` \`${textLine(target)}\`` : "";
@@ -171,20 +172,21 @@ function stepLine(step: WorkflowStep, args: Workflow["args"]): string {
 }
 
 /** SKILL.md for a saved burger: the steps in words, so a bot can follow them even where nothing replays workflow.json. */
-export function renderWorkflowSkillMd(name: string, workflow: Workflow): string {
+export function renderWorkflowSkillMd(name: string, workflow: Workflow, fileTargets: FileTargetBindings = {}, workflowSha256?: string): string {
   const title = workflow.summary.replace(/[.!?]+$/, "");
   const lines = [
     "---",
     `name: ${name}`,
     `description: ${yamlScalar(workflow.summary)}`,
     `tags: ${WORKFLOW_TAG}`,
+    ...(Object.keys(fileTargets).length && workflowSha256 ? [`file-targets-v1: ${yamlFrontmatterValue(JSON.stringify({ version: 1, workflowSha256, targets: fileTargets }))}`] : []),
     "---",
     "",
     `# ${title}`,
     "",
     `A workflow saved from a run in chat. Run it with the run_workflow tool (name "${name}"), putting values from the request in its args. Where that tool isn't available, do these steps in order with the values in ${WORKFLOW_FILE} beside this file; a step marked as your judgement is yours to do well, the rest repeat exactly.`,
     "",
-    ...workflow.steps.map((step, index) => `${index + 1}. ${stepLine(step, workflow.args)}`),
+    ...workflow.steps.map((step, index) => `${index + 1}. ${stepLine(step, workflow.args, fileTargets)}`),
     "",
   ];
   return lines.join("\n");
