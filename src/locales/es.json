@@ -6756,5 +6756,7 @@
   "server.github.card.description": "Conecta GitHub para que {bot} pueda subir su trabajo a tus repositorios.",
   "server.github.card.connectInApps": "Conecta GitHub desde esta tarjeta en la app de tu ordenador o en Apps.",
   "githubSignIn.title": "Inicio de sesión en GitHub",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "botIdentity.ai.keyNeeded": "Las imágenes necesitan una clave de API de imágenes. Las suscripciones de IA como Antigravity o Gemini no pueden crearlas aquí.",
+  "botIdentity.ai.getGeminiKey": "Obtener una clave de API de Gemini"
 }

@@ -10802,6 +10802,8 @@
   "botIdentity.ai.usingProvider": "使用 {provider}，与“图片生成”中的设置一致。",
   "botIdentity.ai.noProvider": "还没有设置图片提供方。",
   "botIdentity.ai.openImageSettings": "打开图片设置",
+  "botIdentity.ai.keyNeeded": "生成图片需要图片 API 密钥。Antigravity 或 Gemini 等 AI 订阅无法在这里生成图片。",
+  "botIdentity.ai.getGeminiKey": "获取 Gemini API 密钥",
   "imageGen.key.xai": "Grok（xAI）API 密钥",
   "imageGen.key.openrouter": "OpenRouter API 密钥",
   "server.voice.noNoteNoVoice": "这条回复没有语音留言：这个机器人还没有设置声音。",
