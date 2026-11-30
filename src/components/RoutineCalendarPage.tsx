@@ -21,7 +21,6 @@ import {
   UsersRound,
   Video,
   X,
-  XCircle,
 } from "lucide-react";
 
 import { BotAvatar } from "@/components/Avatar";
@@ -58,11 +57,10 @@ import {
   type RoutineCalendarItem,
 } from "@/lib/routine-calendar";
 import { limitResetWhen } from "@/lib/limit-resets";
-import { LimitResetFields, type LimitResetChoice } from "./routines/LimitResetFields";
+import { LimitResetFields, type LimitResetChoice } from "./routines/LimitResetFields"; import { LendComputerField } from "./routines/LendComputerField"; import { RecentRunRow } from "./routines/RecentRunRow";
 import { DAY_NAMES, dayName, durationLabel, niceDate, niceTime, scheduleLabel } from "@/lib/schedule-label";
 import { Select } from "./Select";
 import {
-  isRoutineProblemRun,
   type Routine,
   type RoutineContextAttachment,
   type RoutineInput,
@@ -320,7 +318,7 @@ export function EventEditor({
   const [intervalTimeoutDefaultApplied, setIntervalTimeoutDefaultApplied] = useState(Boolean(existingRoutine));
   const [overlap, setOverlap] = useState<"skip" | "queue">(existingRoutine?.overlap ?? "skip");
   const [continuity, setContinuity] = useState(Boolean(existingRoutine?.continuity));
-  const [runOnStartup, setRunOnStartup] = useState(Boolean(existingRoutine?.runOnStartup));
+  const [runOnStartup, setRunOnStartup] = useState(Boolean(existingRoutine?.runOnStartup)); const [lendComputer, setLendComputer] = useState(Boolean(existingRoutine?.useLentComputer));
   const [recurrence, setRecurrence] = useState<RecurrenceChoice>(seed.limitReset ? "limit_reset" : recurrenceFor(schedule, initialAt));
   const [limitReset, setLimitReset] = useState<LimitResetChoice>(schedule.type === "limit_reset" ? schedule : { engine: seed.limitReset?.engine ?? "", repeat: "once" });
   const [cronDraft, setCronDraft] = useState(() => cronDraftFor(schedule.type === "cron" ? schedule : undefined, initialAt));
@@ -494,7 +492,7 @@ export function EventEditor({
           timeoutMinutes,
           overlap,
           continuity: routineTarget === "bot" && recurrence !== "none" && continuity,
-          runOnStartup: recurrence !== "none" && runOnStartup,
+          runOnStartup: recurrence !== "none" && runOnStartup, useLentComputer: routineTarget === "bot" && lendComputer,
           attachments: routineTarget === "room-goal" ? [] : attachments as RoutineContextAttachment[],
           ...(routineTarget === "bot" ? { resultsThreadId } : {}),
         };
@@ -953,7 +951,7 @@ export function EventEditor({
             <FileText size={18} className="mt-2.5 shrink-0 text-ink-secondary" />
             <textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={5} aria-label={t("routines.editor.descriptionLabel")} placeholder={isRoomGoal ? t("routines.goal.instructionsPlaceholder") : kind === "routine" ? (advanced ? t("routines.event.instructionsPlaceholder") : t("routines.editor.instructionsPlaceholder")) : t("routines.event.agendaPlaceholder")} className="min-w-0 flex-1 resize-y rounded-xl border border-hairline/50 bg-inset px-3.5 py-3 text-[13px] leading-relaxed text-ink outline-none placeholder:text-ink-tertiary focus:border-accent" />
           </div>
-          {continuityControl}
+          {continuityControl}{kind === "routine" && !isRoomGoal && existingRoutine?.sourceThreadId === undefined && <LendComputerField checked={lendComputer} onChange={setLendComputer} />}
 
           {advanced && attachmentsRow}
 
@@ -1329,6 +1327,11 @@ export function EventDetails({
             <div className="mt-0.5 text-[11px] leading-relaxed text-ink-secondary">{runsOn.hint}</div>
           </DrawerField>
         )}
+        {!isCall && (run?.useLentComputer || (!run && routine?.useLentComputer)) && (
+          <DrawerField label={t("routines.lentComputer.label")}>
+            <div className="flex items-start gap-2 text-[13px] text-ink"><Laptop size={14} className="mt-0.5 shrink-0 text-ink-secondary" aria-hidden="true" /><span>{t(run ? "routines.lentComputer.run" : "routines.lentComputer.card")}</span></div>
+          </DrawerField>
+        )}
         {!isCall && !isRoomGoal && <DrawerField label={t("routines.results.label")}><div className="text-[13px] text-ink">{resultsTitle}</div></DrawerField>}
         {attachments.length > 0 && <DrawerField label={t("routines.drawer.attachments")}><AttachmentChips attachments={attachments} />{call && <div className="mt-1.5 text-[11px] leading-relaxed text-ink-secondary">{t(call.botIds.length > 1 ? "routines.drawer.callSharedHelp" : "routines.drawer.callKeptHelp")}</div>}</DrawerField>}
         {advanced && !isCall && <DrawerField label={t("routines.drawer.runLimit")}><div className="text-[13px] text-ink">{safetyLimit == null ? t("routines.drawer.noTimeLimit", { duration: durationLabel(isRoomGoal ? (state.routineRunLimits?.goalMinutes ?? ROUTINE_GOAL_RUN_LIMIT_MINUTES) : (state.routineRunLimits?.runMinutes ?? ROUTINE_RUN_LIMIT_MINUTES)) }) : t("routines.drawer.stopsAfter", { duration: durationLabel(safetyLimit) })}</div></DrawerField>}
@@ -1375,40 +1378,6 @@ function DrawerField({ label, action, children }: { label: string; action?: Reac
       </div>
       {children}
     </section>
-  );
-}
-
-function runDurationLabel(run: RoutineRun): string | null {
-  if (run.startedAt == null || run.finishedAt == null || run.finishedAt < run.startedAt) return null;
-  const seconds = Math.round((run.finishedAt - run.startedAt) / 1_000);
-  if (seconds < 60) return `${seconds}s`;
-  return durationLabel(Math.round(seconds / 60));
-}
-
-function RecentRunRow({ run, current, onOpen }: { run: RoutineRun; current: boolean; onOpen: () => void }) {
-  const at = run.startedAt ?? run.scheduledFor;
-  const duration = runDurationLabel(run);
-  const ok = run.status === "completed" && (!run.goalStatus || run.goalStatus === "completed");
-  const problem = isRoutineProblemRun(run) || run.goalStatus === "failed" || run.goalStatus === "blocked";
-  const active = ["queued", "running", "waiting"].includes(run.status);
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      aria-label={t("routines.openRun", { name: run.routineName, status: routineRunLabel(run) })}
-      aria-current={current || undefined}
-      className={cn("flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-raised", current && "bg-raised")}
-    >
-      {ok
-        ? <CheckCircle2 size={14} className="shrink-0 text-success" aria-hidden="true" />
-        : problem
-          ? partlyDone(run) ? <CircleAlert size={14} className="shrink-0 text-warning" aria-hidden="true" /> : <XCircle size={14} className="shrink-0 text-danger" aria-hidden="true" />
-          : active
-            ? <Loader2 size={14} className="shrink-0 animate-spin text-accent" aria-hidden="true" />
-            : <CircleAlert size={14} className="shrink-0 text-ink-tertiary" aria-hidden="true" />}
-      <span className="min-w-0 flex-1 truncate text-[12px] text-ink">{new Date(at).toLocaleDateString(intlLocale(), { month: "short", day: "numeric" })}</span>
-      <span className="shrink-0 text-[11px] tabular-nums text-ink-secondary">{niceTime(at)}{duration ? ` · ${duration}` : ""}</span>
-    </button>
   );
 }
 

@@ -23,7 +23,7 @@ export function resolveRoutineResultsThread(
 }
 
 export function routineRunDefinition(routine: Routine): Pick<RoutineRun,
-  "routineName" | "prompt" | "durationMinutes" | "timeoutMinutes" | "attachments" | "target" | "groupId" | "botId" | "runOn" | "access" | "deliver" | "sameConversation"> {
+  "routineName" | "prompt" | "durationMinutes" | "timeoutMinutes" | "attachments" | "target" | "groupId" | "botId" | "runOn" | "access" | "deliver" | "sameConversation" | "useLentComputer"> {
   return {
     routineName: routine.name,
     prompt: routine.prompt,
@@ -37,5 +37,17 @@ export function routineRunDefinition(routine: Routine): Pick<RoutineRun,
     access: routine.access,
     deliver: routine.deliver,
     sameConversation: routine.sameConversation ? true : undefined,
+    ...runLent(routine),
   };
+}
+
+/** The opt-in a run carries, read from its routine when the run starts: a queued run the person unchecked, or one whose
+ * routine they turned off, starts without it. */
+export function runLent(routine: Pick<Routine, "target" | "enabled" | "useLentComputer"> | undefined): Pick<RoutineRun, "useLentComputer"> {
+  return { useLentComputer: routine?.target === "bot" && routine.enabled && routine.useLentComputer === true ? true : undefined };
+}
+
+/** The runs of a routine that have not started lose the opt-in the moment it is unchecked or the routine is turned off. */
+export function clearQueuedLent(runs: RoutineRun[], routineId: string): void {
+  for (const run of runs) if (run.routineId === routineId && run.status === "queued") delete run.useLentComputer;
 }
