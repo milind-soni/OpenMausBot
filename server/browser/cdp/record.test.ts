@@ -65,6 +65,18 @@ describe("BrowserRecorder", () => {
     ]);
   });
 
+  it("keeps the starting URL when an unknown frame reports a same-document navigation", async () => {
+    const { session } = fakeSession("https://mail.example.com/inbox", (emit) => {
+      emit("Page.navigatedWithinDocument", { frameId: "F2", url: "https://ads.example.com/frame#step" });
+    });
+    const recorder = new BrowserRecorder({ session });
+    await recorder.start();
+    const trace = await recorder.stop();
+    expect(trace.events.filter((event) => event.kind === "navigation")).toEqual([
+      expect.objectContaining({ kind: "navigation", url: "https://mail.example.com/inbox" }),
+    ]);
+  });
+
   it("injects one binding and page script, records actions and pages, and takes them away on stop", async () => {
     const { session, sent, emit } = fakeSession();
     const recorder = new BrowserRecorder({ session, now: () => 1_000 });

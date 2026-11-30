@@ -336,7 +336,8 @@ export class BrowserRecorder {
   }
 
   #withinDocument(params: Params): boolean {
-    if (this.#mainFrameId && params.frameId !== this.#mainFrameId) return false;
+    // Without the main frame's id an iframe's hash change is indistinguishable: keep the starting-page read.
+    if (!this.#mainFrameId || params.frameId !== this.#mainFrameId) return false;
     if (typeof params.url !== "string" || !params.url) return false;
     this.#sawUrl(params.url);
     return true;
