@@ -6621,6 +6621,8 @@
   "skills.library.importFiles": "Choose files…",
   "skills.library.importFilesDone": "Imported {count} skills, disabled for review.",
   "skills.library.importFilesFailed": "{count} files could not be imported: {names}",
+  "skills.library.importFileDone": "Imported 1 skill, disabled for review.",
+  "skills.library.importFileFailed": "{names} could not be imported.",
   "skills.library.importPlaceholder": "---\nname: my-skill\ndescription: What it does\n---\n\nInstructions…",
   "skills.library.importButton": "Import skill",
   "skills.library.importing": "Importing…",

@@ -6250,6 +6250,8 @@
   "skills.library.importFiles": "Escolher arquivos…",
   "skills.library.importFilesDone": "{count} habilidades importadas, desligadas para revisão.",
   "skills.library.importFilesFailed": "{count} arquivos não puderam ser importados: {names}",
+  "skills.library.importFileDone": "1 habilidade importada, desligada para revisão.",
+  "skills.library.importFileFailed": "Não foi possível importar {names}.",
   "skills.library.importPlaceholder": "---\nname: minha-habilidade\ndescription: O que ela faz\n---\n\nInstruções…",
   "skills.library.importButton": "Importar habilidade",
   "skills.library.importing": "Importando…",
