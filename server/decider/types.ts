@@ -9,11 +9,13 @@ export type OpenRouterApi = "chat" | "decisions";
  * chat is `POST {base}/chat/completions` (any OpenAI-compatible server, such as Gemini's, asked for strict JSON). */
 export type CustomApi = "systemone" | "decisions" | "chat";
 
-export type DeciderJob = "roomRouting" | "inboxTriage";
-export const DECIDER_JOBS: readonly DeciderJob[] = ["roomRouting", "inboxTriage"];
+/** turnEffort: Auto effort picks a person's turn's reasoning level; off unless switched on (it waits on the decision and
+ * can restart a warm session). */
+export type DeciderJob = "roomRouting" | "inboxTriage" | "turnEffort";
+export const DECIDER_JOBS: readonly DeciderJob[] = ["roomRouting", "inboxTriage", "turnEffort"];
 
-/** botDecide: a bot's own `decide` tool call. turnEffort has no job switch: it runs whenever Helpers is on with an own key. */
-export type DeciderSeam = DeciderJob | "keyCheck" | "botDecide" | "turnEffort";
+/** botDecide: a bot's own `decide` tool call. */
+export type DeciderSeam = DeciderJob | "keyCheck" | "botDecide";
 
 /** Every failure means "use today's rule". */
 export type DeciderFailure =

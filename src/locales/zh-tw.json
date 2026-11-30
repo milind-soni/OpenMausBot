@@ -3828,6 +3828,8 @@
   "decider.jobs.title": "決策項目",
   "decider.jobs.roomRouting": "聊天室中由誰回應",
   "decider.jobs.roomRoutingDetail": "在設為「自動」的聊天室中，替每則沒有 @提及任何人的訊息挑選最合適的機器人。若決策模型無法確定或無法連上，則由聊天室主導者回應。",
+  "decider.jobs.turnEffort": "依訊息選擇推理強度",
+  "decider.jobs.turnEffortDetail": "對於推理強度設為自動的機器人，從其模型提供的級別中為你的每則訊息選擇 AI 思考的深度。使用你自己的金鑰，回覆開始前最多會多等一秒半；在 Claude 上，換用新級別會重新啟動其工作階段。",
   "decider.jobs.browserClicks": "瀏覽器點擊",
   "decider.jobs.toolSelection": "工具選擇",
   "decider.jobs.placement": "工作執行位置",

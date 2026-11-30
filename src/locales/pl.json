@@ -3220,6 +3220,8 @@
   "decider.jobs.title": "Co decyduje",
   "decider.jobs.roomRouting": "Kto odpowiada w pokojach",
   "decider.jobs.roomRoutingDetail": "W pokojach ustawionych na Auto wybiera bota pasującego do każdej wiadomości bez oznaczenia @. Gdy model decyzyjny nie jest pewien lub jest nieosiągalny, odpowiada lider pokoju.",
+  "decider.jobs.turnEffort": "Wysiłek rozumowania dla każdej wiadomości",
+  "decider.jobs.turnEffortDetail": "W botach z wysiłkiem ustawionym na Auto wybiera, jak intensywnie AI ma myśleć nad każdą twoją wiadomością, spośród poziomów oferowanych przez model. Używa twojego klucza, może dodać do półtorej sekundy przed rozpoczęciem odpowiedzi, a w Claude nowy poziom uruchamia sesję od nowa.",
   "decider.jobs.browserClicks": "Kliknięcia w przeglądarce",
   "decider.jobs.toolSelection": "Wybór narzędzi",
   "decider.jobs.placement": "Gdzie wykonywana jest praca",

@@ -4436,5 +4436,7 @@
   "server.github.card.description": "Підключіть GitHub, щоб {bot} міг надсилати роботу у ваші репозиторії.",
   "server.github.card.connectInApps": "Підключіть GitHub через цю картку в застосунку на комп'ютері або в розділі «Застосунки».",
   "githubSignIn.title": "Вхід у GitHub",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "decider.jobs.turnEffort": "Глибина міркувань для кожного повідомлення",
+  "decider.jobs.turnEffortDetail": "Для ботів із зусиллям Auto вибирає, наскільки глибоко ШІ думає над кожним вашим повідомленням, із рівнів, які пропонує його модель. Використовує ваш власний ключ, може додати до півтори секунди перед початком відповіді, а в Claude новий рівень перезапускає сесію."
 }

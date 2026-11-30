@@ -4567,5 +4567,7 @@
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "approval.status.teammateSkills": "Team-Skills geändert",
   "approval.applied.skill.teammates": "{name} hat Skills im Team geändert: {title}",
-  "skills.request.reviewTeammates": "Prüfe jede Änderung, bevor du sie anwendest"
+  "skills.request.reviewTeammates": "Prüfe jede Änderung, bevor du sie anwendest",
+  "decider.jobs.turnEffort": "Denkaufwand pro Nachricht",
+  "decider.jobs.turnEffortDetail": "Wählt bei Bots mit Aufwand „Auto“ für jede deiner Nachrichten, wie gründlich die KI nachdenkt, aus den Stufen, die ihr Modell anbietet. Nutzt deinen eigenen Schlüssel, kann bis zu anderthalb Sekunden vor einer Antwort dauern, und bei Claude startet eine neue Stufe die Sitzung neu."
 }

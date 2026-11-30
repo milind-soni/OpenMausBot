@@ -2,7 +2,7 @@ import { offeredEffortLevels, type EffortLevel, type ModelSelection } from "../.
 import type { ProviderInstance } from "../contracts.ts";
 import type { AppConfig } from "../config.ts";
 import type { Message } from "../store.ts";
-import { deciderAccount, deciderEnabled, type Decider } from "./index.ts";
+import { deciderReady, type Decider } from "./index.ts";
 
 export const TURN_EFFORT_TIMEOUT_MS = 1_500;
 export const TURN_EFFORT_MIN_PROBABILITY = 0.8;
@@ -62,8 +62,8 @@ export async function decideTurnEffort(
 
 export function turnEffortLevels(config: AppConfig, selection: Pick<ModelSelection, "model" | "effort" | "variant">, instance: EffortInstance): readonly EffortLevel[] | undefined {
   const levels = offeredEffortLevels(instance, selection.model);
-  // No job switch: Helpers on, and an account the included relay does not stand in for.
-  return deciderEnabled(config) && Boolean(deciderAccount(config, "turnEffort")) && autoEffortEligible(selection, levels) ? levels : undefined;
+  // Switched on in Helpers (off unless chosen), with an account the included relay does not stand in for.
+  return deciderReady(config, "turnEffort") && autoEffortEligible(selection, levels) ? levels : undefined;
 }
 
 /** undefined keeps today's behaviour: no effort flag, so a timeout, an error or an uncertain answer never changes the turn. */

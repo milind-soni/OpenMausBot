@@ -9,7 +9,7 @@ import {
 
 const levels = ["low", "medium", "high"] as const;
 const signals = { text: "arruma o login", attachments: 0, priorTurnUsedTools: false };
-const config = { decider: { enabled: true, key: "tsk_test" } };
+const config = { decider: { enabled: true, key: "tsk_test", jobs: { turnEffort: true } } };
 const answer = (choice = "high", pTop = 0.95) => ({ ok: true as const, provider: "jev" as const, latencyMs: 1,
   answers: { type: "choice" as const, choice, pTop, margin: 0.9, probabilities: { [choice]: pTop } } });
 const mockDecider = (result: ReturnType<typeof answer> = answer()) => ({ choose: vi.fn().mockResolvedValue(result) }) as unknown as Pick<Decider, "choose">;
@@ -89,6 +89,8 @@ describe("automatic turn effort", () => {
     expect(turnEffortLevels(config, bot, limited)).toEqual(["low", "high"]);
     expect(turnEffortLevels(config, { ...bot, effort: "high" as const }, limited)).toBeUndefined();
     expect(turnEffortLevels({ decider: { enabled: true } }, bot, limited)).toBeUndefined();
+    expect(turnEffortLevels({ decider: { enabled: true, key: "tsk_test" } }, bot, limited), "off until switched on in Helpers").toBeUndefined();
+    expect(turnEffortLevels({ decider: { ...config.decider, jobs: { turnEffort: false } } }, bot, limited)).toBeUndefined();
     expect(turnEffortLevels(config, bot, instance())).toEqual(["low", "medium", "high", "max"]);
   });
 

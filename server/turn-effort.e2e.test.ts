@@ -68,6 +68,14 @@ afterAll(async () => {
   await new Promise<void>((resolve) => helper.close(() => resolve()));
 });
 
+it("stays off until the person switches it on in Helpers", async () => {
+  const count = requests.length;
+  await send("arruma o login");
+  expect(effortArg()).toBeUndefined();
+  expect(requests).toHaveLength(count);
+  await api("PUT", "/api/config", { decider: { jobs: { turnEffort: true } } });
+}, 30_000);
+
 it("asks the person's own decision model for effort and passes its choice to the engine", async () => {
   await send("arruma o login");
   expect(requests.at(-1)).toMatchObject({ state: expect.objectContaining({ message: "arruma o login" }) });

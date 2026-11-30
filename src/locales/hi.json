@@ -4019,5 +4019,7 @@
   "server.github.card.description": "GitHub कनेक्ट करें ताकि {bot} अपना काम आपकी रिपॉज़िटरी में पुश कर सके।",
   "server.github.card.connectInApps": "अपने कंप्यूटर के ऐप में इस कार्ड से, या Apps में, GitHub कनेक्ट करें।",
   "githubSignIn.title": "GitHub साइन-इन",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "decider.jobs.turnEffort": "हर संदेश के लिए सोचने का स्तर",
+  "decider.jobs.turnEffortDetail": "जिन बॉट का प्रयास Auto पर है, उनके लिए यह आपके हर संदेश पर AI कितना सोचे, यह उसके मॉडल के स्तरों में से चुनता है। यह आपकी अपनी कुंजी इस्तेमाल करता है, जवाब शुरू होने से पहले डेढ़ सेकंड तक जोड़ सकता है, और Claude पर नया स्तर उसका सत्र फिर से शुरू करता है।"
 }
