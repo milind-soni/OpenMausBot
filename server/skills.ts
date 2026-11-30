@@ -80,7 +80,7 @@ export interface SkillManifest {
   [name: string]: SkillManifestEntry;
 }
 
-const skillManifestEntrySchema = z.object({
+export const skillManifestEntrySchema = z.object({
   description: z.string(),
   enabled: z.boolean(),
   source: z.string(),
@@ -317,7 +317,7 @@ function removeOwnedNativeLink(
   return "preserved";
 }
 
-function writeManifest(botId: string, manifest: SkillManifest): void {
+export function writeManifest(botId: string, manifest: SkillManifest): void {
   mkdirSync(skillStateDir(botId), { recursive: true, mode: 0o700 });
   writeFileAtomic(manifestPath(botId), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
 }
@@ -1376,27 +1376,4 @@ export function removeManifestEntry(botId: string, name: string, expectSha256: s
   writeManifest(botId, manifest);
   syncSkillLinks(botId);
   return { removed: true };
-}
-
-/** Re-creates a private entry for a copy the library archived; an existing entry with other content wins. */
-export function restoreManifestEntry(botId: string, name: string, entry: SkillManifestEntry): { restored: true } | { error: string } {
-  if (!isSkillName(name)) return { error: "invalid skill name" };
-  const parsed = skillManifestEntrySchema.safeParse(entry);
-  if (!parsed.success) return { error: "the restored skill entry is invalid" };
-  const manifest = readManifest(botId);
-  const existing = manifest[name];
-  if (existing) {
-    if (existing.sha256 !== parsed.data.sha256) return { error: `skill "${name}" already exists with different content` };
-    if (!existing.storageRevision) return { restored: true };
-    // The restored directory replaces the revision the interrupted migration archived.
-    const { storageRevision: _storageRevision, ...withoutRevision } = existing;
-    manifest[name] = withoutRevision;
-    writeManifest(botId, manifest);
-    syncSkillLinks(botId);
-    return { restored: true };
-  }
-  manifest[name] = parsed.data;
-  writeManifest(botId, manifest);
-  syncSkillLinks(botId);
-  return { restored: true };
 }
