@@ -1,5 +1,6 @@
 // The desktop app's launch, stage by stage, for usage analytics: the app's pages can count only launches that got as
 // far as a page, so main says how far each launch got. It honours the same Usage analytics switch as the pages.
+// Every event goes under this install's analytics id (desktop-prefs.mjs), the one this computer's own page sends under.
 import { randomUUID } from "node:crypto";
 import { readLastRunVersion } from "./startup-cache-eviction.mjs";
 
@@ -32,13 +33,19 @@ function atLeast(version, minimum) {
   return true;
 }
 
+/** A run that sends no analytics whatever its switch says: a development build, the smoke tests, CI. Main keeps to it
+ * here, and the pages this desktop shows are told the switch is off (desktop-prefs.mjs). */
+export function analyticsSilenced({ packaged, env }) {
+  return !packaged || env.OMB_SMOKE_TEST === "1" || Boolean(env.CI);
+}
+
 /**
  * Security: main sends only where the pages would. The switch says so (`true`), or no choice was kept (`null`) and either
  * this is the computer's first launch or its last launch ran a version whose page had already moved any opt-out kept
  * only in the page's storage into the switch. Packaged builds only, never under the smoke tests or CI.
  */
 export function launchAnalyticsAllowed({ choice, firstLaunch, lastVersion, packaged, env }) {
-  if (!packaged || env.OMB_SMOKE_TEST === "1" || env.CI) return false;
+  if (analyticsSilenced({ packaged, env })) return false;
   if (choice === true) return true;
   if (choice !== null) return false;
   return firstLaunch || atLeast(lastVersion, OPT_OUT_KEPT_SINCE);
@@ -46,36 +53,48 @@ export function launchAnalyticsAllowed({ choice, firstLaunch, lastVersion, packa
 
 const allowed = (value, list) => (typeof value === "string" && list.includes(value) ? value : "other");
 
+/** One event to the app's analytics; resolves true once it was taken. Security: no address, no URL, no person. */
+export function sendDesktopEvent(fetch, { event, id, at, properties }) {
+  try {
+    return Promise.resolve(fetch(ENDPOINT, {
+      method: "POST", headers: { "content-type": "application/json" }, credentials: "omit", cache: "no-store",
+      body: JSON.stringify({ api_key: TOKEN, event, distinct_id: id, timestamp: new Date(at).toISOString(), properties: { ...properties, $process_person_profile: false } }),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    })).then(response => response?.ok === true, () => false);
+  } catch { return Promise.resolve(false); }
+}
+export const desktopOs = platform => OS[platform] ?? "other";
+
 /**
- * One `desktop_launch` event per stage reached, under a random id made for this launch alone and kept nowhere: it ties
- * the stages of one launch together, never one launch to another, to a page's id or to a person.
+ * One `desktop_launch` event per stage reached, under the install's analytics id (`installId()`, null while there is
+ * none to send under) and marked `telemetry: "launch"`, so a launch is never counted as a person using the app.
+ * `launch_id`, random and kept nowhere, ties the stages of one launch together.
  */
-export function createLaunchAnalytics({ fetch, choice, lastVersion, version, platform, packaged, env, now = Date.now, id = randomUUID() }) {
+export function createLaunchAnalytics({ fetch, choice, installId, lastVersion, version, platform, packaged, env, now = Date.now, id = randomUUID() }) {
   const startedAt = now();
   const firstLaunch = lastVersion === null;
   const updated = !firstLaunch && lastVersion !== version;
   const reached = new Set();
   let serverFailure = null;
+  const mayRun = () => launchAnalyticsAllowed({ choice: choice(), firstLaunch, lastVersion, packaged, env });
   const stage = (name, { reason, hidden } = {}) => {
     if (!LAUNCH_STAGES.includes(name) || reached.has(name)) return;
     reached.add(name);
-    if (!launchAnalyticsAllowed({ choice: choice(), firstLaunch, lastVersion, packaged, env })) return;
+    if (!mayRun()) return;
+    const install = installId();
+    if (!install) return;
     const why = reason ?? (name === "server_failed" ? serverFailure : undefined);
     const properties = {
       stage: name, ms: Math.max(0, Math.round(now() - startedAt)), first_launch: firstLaunch, updated,
       ...(typeof hidden === "boolean" ? { hidden } : {}), ...(why === undefined || why === null ? {} : { reason: allowed(why, LAUNCH_REASONS) }),
-      app_version: version, platform: "desktop", surface: "main", $os: OS[platform] ?? "other", $process_person_profile: false,
+      telemetry: "launch", launch_id: id, app_version: version, platform: "desktop", surface: "main", $os: desktopOs(platform),
     };
-    try {
-      void Promise.resolve(fetch(ENDPOINT, {
-        method: "POST", headers: { "content-type": "application/json" }, credentials: "omit", cache: "no-store",
-        body: JSON.stringify({ api_key: TOKEN, event: "desktop_launch", distinct_id: id, timestamp: new Date(now()).toISOString(), properties }),
-        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
-      })).catch(() => {});
-    } catch {}
+    void sendDesktopEvent(fetch, { event: "desktop_launch", id: install, at: now(), properties });
   };
   return {
     stage,
+    /** Whether this launch may send at all: the id to send under, or null. Security: none is made while it may not. */
+    installId: () => (mayRun() ? installId() : null),
     /** The latest reason a server child did not come up; sent with `server_failed`. */
     serverFailed(outcome) { serverFailure = outcome; },
     /** A recorded crash: only the main window's page counts. */
@@ -88,7 +107,7 @@ export function createLaunchAnalytics({ fetch, choice, lastVersion, version, pla
 /** This app's launch: Electron's own `app` and `session`, and the desktop's kept choices. */
 export function desktopLaunchAnalytics({ app, session, prefs, env = process.env }) {
   return createLaunchAnalytics({
-    fetch: (...args) => session.defaultSession.fetch(...args), choice: () => prefs.analytics(), lastVersion: readLastRunVersion(app.getPath("userData")),
+    fetch: (...args) => session.defaultSession.fetch(...args), choice: () => prefs.analytics(), installId: () => prefs.analyticsId(), lastVersion: readLastRunVersion(app.getPath("userData")),
     version: app.getVersion(), platform: process.platform, packaged: app.isPackaged, env,
   });
 }
