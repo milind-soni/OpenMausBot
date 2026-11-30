@@ -204,6 +204,8 @@ const featureConfigSchema = z.object({
   autoRecall: z.boolean().optional(),
   /** One shared skills store that bots read by assignment. Off unless true. */
   skillsLibrary: z.boolean().optional(),
+  /** Route only the skills that fit each turn into the prompt, by embeddings. Off unless true. */
+  skillRouter: z.boolean().optional(),
   shareLearnedSkills: z.enum(["off", "ask", "auto"]).optional(),
   /** Memory upkeep also reads a member bot's room turns. Off unless true. */
   roomMemoryCapture: z.boolean().optional(),
@@ -576,6 +578,10 @@ export function skillReviewSteps(cfg: AppConfig): number {
   const raw = cfg.features?.skillReviewSteps;
   const value = typeof raw === "number" && Number.isFinite(raw) ? Math.round(raw) : DEFAULT_SKILL_REVIEW_STEPS;
   return Math.min(MAX_SKILL_REVIEW_STEPS, Math.max(MIN_SKILL_REVIEW_STEPS, value));
+}
+
+export function skillRouterEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.skillRouter === true;
 }
 
 export function autoRecallEnabled(cfg: AppConfig): boolean {

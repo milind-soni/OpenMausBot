@@ -33,6 +33,7 @@ import { cacheUntilConfigChanges,
   showToolCallsEnabled,
   saveConfig,
   skillAuthoringEnabled,
+  skillRouterEnabled,
   sharedComputersEnabled,
   builtInBrowserEnabled,
   browserProfilePartitionId,
@@ -750,6 +751,14 @@ describe("configuration boundaries", () => {
   it("accepts only off, ask and auto for sharing learned skills", () => {
     expect(parseConfigPatch({ features: { shareLearnedSkills: "off" } })).toEqual({ features: { shareLearnedSkills: "off" } });
     expect(() => parseConfigPatch({ features: { shareLearnedSkills: "always" } })).toThrow("features.shareLearnedSkills");
+  });
+
+  it("keeps the skill router off unless config.json explicitly turns it on", () => {
+    expect(skillRouterEnabled({})).toBe(false);
+    expect(skillRouterEnabled({ features: {} })).toBe(false);
+    expect(skillRouterEnabled({ features: { skillRouter: true } })).toBe(true);
+    expect(parseConfigPatch({ features: { skillRouter: true } })).toEqual({ features: { skillRouter: true } });
+    expect(() => parseConfigPatch({ features: { skillRouter: "yes" } })).toThrow("features.skillRouter");
   });
 
   it("keeps computer sharing off unless config.json explicitly turns it on", () => {
