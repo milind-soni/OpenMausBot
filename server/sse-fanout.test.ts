@@ -95,14 +95,14 @@ describe("deliverSseFrame", () => {
 
 it("delivers ephemeral Codex progress to local admin windows", () => {
   const window = (overrides: Partial<{ admin: boolean; appWindow: boolean; sessionId: string; pushKey: string }> = {}) => ({
-    ...fakeClient({ write: vi.fn(() => true) }), admin: true, appWindow: true, ...overrides,
+    send: vi.fn(() => true), admin: true, appWindow: true, ...overrides,
   });
   const local = window();
   const other = [window({ admin: false }), window({ appWindow: false }), window({ sessionId: "remote" }), window({ pushKey: "companion:phone" })];
   const frame = { kind: "live.codex.progress", callId: "call", text: "Checking the result" } as const;
   deliverLiveCodexProgress([local, ...other], frame);
-  expect(local.res.write).toHaveBeenCalledWith(`data: ${JSON.stringify(frame)}\n\n`);
-  for (const client of other) expect(client.res.write).not.toHaveBeenCalled();
+  expect(local.send).toHaveBeenCalledWith("live.codex.progress", JSON.stringify(frame));
+  for (const client of other) expect(client.send).not.toHaveBeenCalled();
 });
 
 describe("openSseHeartbeat", () => {

@@ -4572,7 +4572,13 @@
       "approval.status.teammateSkills": "b830163e051fe1a5a3e4d90cc7ea09da116ea95efa75360c6cf175e25de95aeb",
       "approval.applied.skill.teammates": "a9f337ca8c48f80ae0f963dd024d2b721c2ee9bfa40667f427a15f2c64d3a913",
       "skills.request.reviewTeammates": "5a034d3c78251df4a06bd944b7ed73f154e6af862400ba2cf3e386555092f62d",
-      "activity.tool.team.chatFolders": "ded60e33908ec003aa872cce839ed85df0f9c38c3983ace7a55a7f9ac3348520"
+      "activity.tool.team.chatFolders": "ded60e33908ec003aa872cce839ed85df0f9c38c3983ace7a55a7f9ac3348520",
+      "publishedApps.access.owner": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.ownerOnly": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.anyoneLink": "5b7f701785be58f468f02335ce1cf992f11bd06d5be6ca4d926375207e360c82",
+      "chat.page.ownerPublished": "e19c4f6b48e09466763fa2cf8531b3d5ac153dddc568366e2abcb56b473cdb09",
+      "chat.page.makeOwnerHint": "3fa8258e1455bf1b782a4d5747ff70d9e80e8d431f5c993e52cefa7ed14cb5d9",
+      "chat.page.makePublicHint": "c398844aa187a6e9fbfe0c3dfe74abff41cda2310dbd68fc3bb833b4ce98e592"
     },
     "es": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -11334,7 +11340,13 @@
       "template.downloaded": "1f2ca7d9063727ab20c06007004dcd44786ed6889b203ee46efcb96cc378747c",
       "template.publishTitle": "56ea0de7c3d4152a8c309e55cb0d90b41e97b1de3e326d39dfb792f030b141d4",
       "notifications.clearAll": "29a390f9237e3c84e5641785eca25199620e53f7b6f4b9d843b23dcb5c12904f",
-      "notifications.cleared": "1465a1fea515a237e70954fa3b274d32af2b09194f7ad06ec230bd5f56773ba7"
+      "notifications.cleared": "1465a1fea515a237e70954fa3b274d32af2b09194f7ad06ec230bd5f56773ba7",
+      "publishedApps.access.owner": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.ownerOnly": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.anyoneLink": "5b7f701785be58f468f02335ce1cf992f11bd06d5be6ca4d926375207e360c82",
+      "chat.page.ownerPublished": "e19c4f6b48e09466763fa2cf8531b3d5ac153dddc568366e2abcb56b473cdb09",
+      "chat.page.makeOwnerHint": "3fa8258e1455bf1b782a4d5747ff70d9e80e8d431f5c993e52cefa7ed14cb5d9",
+      "chat.page.makePublicHint": "c398844aa187a6e9fbfe0c3dfe74abff41cda2310dbd68fc3bb833b4ce98e592"
     },
     "fr": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -15507,7 +15519,13 @@
       "engineSetup.device.interrupted": "da5805469e95823d3a7a5fcac7e3e892cf7e6ae3152fe9b5759d9291e2d81e46",
       "template.download": "d6eafe82359100423c93c5ce53c352c1b51ca1e699215fcec3f5c5dd9bf12d24",
       "template.downloaded": "1f2ca7d9063727ab20c06007004dcd44786ed6889b203ee46efcb96cc378747c",
-      "template.publishTitle": "56ea0de7c3d4152a8c309e55cb0d90b41e97b1de3e326d39dfb792f030b141d4"
+      "template.publishTitle": "56ea0de7c3d4152a8c309e55cb0d90b41e97b1de3e326d39dfb792f030b141d4",
+      "publishedApps.access.owner": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.ownerOnly": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.anyoneLink": "5b7f701785be58f468f02335ce1cf992f11bd06d5be6ca4d926375207e360c82",
+      "chat.page.ownerPublished": "e19c4f6b48e09466763fa2cf8531b3d5ac153dddc568366e2abcb56b473cdb09",
+      "chat.page.makeOwnerHint": "3fa8258e1455bf1b782a4d5747ff70d9e80e8d431f5c993e52cefa7ed14cb5d9",
+      "chat.page.makePublicHint": "c398844aa187a6e9fbfe0c3dfe74abff41cda2310dbd68fc3bb833b4ce98e592"
     },
     "hi": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -19532,7 +19550,13 @@
       "engineSetup.device.interrupted": "da5805469e95823d3a7a5fcac7e3e892cf7e6ae3152fe9b5759d9291e2d81e46",
       "template.download": "d6eafe82359100423c93c5ce53c352c1b51ca1e699215fcec3f5c5dd9bf12d24",
       "template.downloaded": "1f2ca7d9063727ab20c06007004dcd44786ed6889b203ee46efcb96cc378747c",
-      "template.publishTitle": "56ea0de7c3d4152a8c309e55cb0d90b41e97b1de3e326d39dfb792f030b141d4"
+      "template.publishTitle": "56ea0de7c3d4152a8c309e55cb0d90b41e97b1de3e326d39dfb792f030b141d4",
+      "publishedApps.access.owner": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.ownerOnly": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.anyoneLink": "5b7f701785be58f468f02335ce1cf992f11bd06d5be6ca4d926375207e360c82",
+      "chat.page.ownerPublished": "e19c4f6b48e09466763fa2cf8531b3d5ac153dddc568366e2abcb56b473cdb09",
+      "chat.page.makeOwnerHint": "3fa8258e1455bf1b782a4d5747ff70d9e80e8d431f5c993e52cefa7ed14cb5d9",
+      "chat.page.makePublicHint": "c398844aa187a6e9fbfe0c3dfe74abff41cda2310dbd68fc3bb833b4ce98e592"
     },
     "ja": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -27829,7 +27853,13 @@
       "template.downloaded": "1f2ca7d9063727ab20c06007004dcd44786ed6889b203ee46efcb96cc378747c",
       "template.publishTitle": "56ea0de7c3d4152a8c309e55cb0d90b41e97b1de3e326d39dfb792f030b141d4",
       "notifications.clearAll": "29a390f9237e3c84e5641785eca25199620e53f7b6f4b9d843b23dcb5c12904f",
-      "notifications.cleared": "1465a1fea515a237e70954fa3b274d32af2b09194f7ad06ec230bd5f56773ba7"
+      "notifications.cleared": "1465a1fea515a237e70954fa3b274d32af2b09194f7ad06ec230bd5f56773ba7",
+      "publishedApps.access.owner": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.ownerOnly": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.anyoneLink": "5b7f701785be58f468f02335ce1cf992f11bd06d5be6ca4d926375207e360c82",
+      "chat.page.ownerPublished": "e19c4f6b48e09466763fa2cf8531b3d5ac153dddc568366e2abcb56b473cdb09",
+      "chat.page.makeOwnerHint": "3fa8258e1455bf1b782a4d5747ff70d9e80e8d431f5c993e52cefa7ed14cb5d9",
+      "chat.page.makePublicHint": "c398844aa187a6e9fbfe0c3dfe74abff41cda2310dbd68fc3bb833b4ce98e592"
     },
     "pt-br": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -40209,7 +40239,13 @@
       "shortcuts.start-fresh": "19bcf7e74e775b74c257dd8df98d7ed9976ab58d0cf5fcae3bda1821658e2458",
       "activity.tool.team.chatFolders": "ded60e33908ec003aa872cce839ed85df0f9c38c3983ace7a55a7f9ac3348520",
       "serverError.seats.full": "638e90bb33590eb7754e4a04d944473c204e7b0e5da32cfb6ca5943def4b2291",
-      "settings.browser.proxySavedPlaceholder": "a42b501dbb0473824c0fd9108a5d7b03d8bb5f50094bb7e2df8e210d2273af04"
+      "settings.browser.proxySavedPlaceholder": "a42b501dbb0473824c0fd9108a5d7b03d8bb5f50094bb7e2df8e210d2273af04",
+      "publishedApps.access.owner": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.ownerOnly": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.anyoneLink": "5b7f701785be58f468f02335ce1cf992f11bd06d5be6ca4d926375207e360c82",
+      "chat.page.ownerPublished": "e19c4f6b48e09466763fa2cf8531b3d5ac153dddc568366e2abcb56b473cdb09",
+      "chat.page.makeOwnerHint": "3fa8258e1455bf1b782a4d5747ff70d9e80e8d431f5c993e52cefa7ed14cb5d9",
+      "chat.page.makePublicHint": "c398844aa187a6e9fbfe0c3dfe74abff41cda2310dbd68fc3bb833b4ce98e592"
     },
     "zh": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -52469,7 +52505,13 @@
       "skills.request.reviewTeammates": "5a034d3c78251df4a06bd944b7ed73f154e6af862400ba2cf3e386555092f62d",
       "pdf.loadFailed": "eef5c75e51b549988545e553e967b7f02e3c2934c30b7362a809bf4be1e8c17e",
       "pdf.refused": "b0f00fb1eb32e4d292d1d587fccbd01e488e4aabf4b345e27c219a87cdd4f9be",
-      "activity.tool.team.chatFolders": "ded60e33908ec003aa872cce839ed85df0f9c38c3983ace7a55a7f9ac3348520"
+      "activity.tool.team.chatFolders": "ded60e33908ec003aa872cce839ed85df0f9c38c3983ace7a55a7f9ac3348520",
+      "publishedApps.access.owner": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.ownerOnly": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.anyoneLink": "5b7f701785be58f468f02335ce1cf992f11bd06d5be6ca4d926375207e360c82",
+      "chat.page.ownerPublished": "e19c4f6b48e09466763fa2cf8531b3d5ac153dddc568366e2abcb56b473cdb09",
+      "chat.page.makeOwnerHint": "3fa8258e1455bf1b782a4d5747ff70d9e80e8d431f5c993e52cefa7ed14cb5d9",
+      "chat.page.makePublicHint": "c398844aa187a6e9fbfe0c3dfe74abff41cda2310dbd68fc3bb833b4ce98e592"
     },
     "zh-tw": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -63057,7 +63099,13 @@
       "approval.applied.skill.teammates": "a9f337ca8c48f80ae0f963dd024d2b721c2ee9bfa40667f427a15f2c64d3a913",
       "skills.request.reviewTeammates": "5a034d3c78251df4a06bd944b7ed73f154e6af862400ba2cf3e386555092f62d",
       "pdf.loadFailed": "eef5c75e51b549988545e553e967b7f02e3c2934c30b7362a809bf4be1e8c17e",
-      "pdf.refused": "b0f00fb1eb32e4d292d1d587fccbd01e488e4aabf4b345e27c219a87cdd4f9be"
+      "pdf.refused": "b0f00fb1eb32e4d292d1d587fccbd01e488e4aabf4b345e27c219a87cdd4f9be",
+      "publishedApps.access.owner": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.ownerOnly": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.anyoneLink": "5b7f701785be58f468f02335ce1cf992f11bd06d5be6ca4d926375207e360c82",
+      "chat.page.ownerPublished": "e19c4f6b48e09466763fa2cf8531b3d5ac153dddc568366e2abcb56b473cdb09",
+      "chat.page.makeOwnerHint": "3fa8258e1455bf1b782a4d5747ff70d9e80e8d431f5c993e52cefa7ed14cb5d9",
+      "chat.page.makePublicHint": "c398844aa187a6e9fbfe0c3dfe74abff41cda2310dbd68fc3bb833b4ce98e592"
     },
     "uk": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -67499,7 +67547,13 @@
       "engineSetup.device.interrupted": "da5805469e95823d3a7a5fcac7e3e892cf7e6ae3152fe9b5759d9291e2d81e46",
       "template.download": "d6eafe82359100423c93c5ce53c352c1b51ca1e699215fcec3f5c5dd9bf12d24",
       "template.downloaded": "1f2ca7d9063727ab20c06007004dcd44786ed6889b203ee46efcb96cc378747c",
-      "template.publishTitle": "56ea0de7c3d4152a8c309e55cb0d90b41e97b1de3e326d39dfb792f030b141d4"
+      "template.publishTitle": "56ea0de7c3d4152a8c309e55cb0d90b41e97b1de3e326d39dfb792f030b141d4",
+      "publishedApps.access.owner": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.ownerOnly": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.anyoneLink": "5b7f701785be58f468f02335ce1cf992f11bd06d5be6ca4d926375207e360c82",
+      "chat.page.ownerPublished": "e19c4f6b48e09466763fa2cf8531b3d5ac153dddc568366e2abcb56b473cdb09",
+      "chat.page.makeOwnerHint": "3fa8258e1455bf1b782a4d5747ff70d9e80e8d431f5c993e52cefa7ed14cb5d9",
+      "chat.page.makePublicHint": "c398844aa187a6e9fbfe0c3dfe74abff41cda2310dbd68fc3bb833b4ce98e592"
     },
     "vi": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -73937,7 +73991,13 @@
       "chat.export.title": "e166050a638bc66455f7246a251eeb2b2d68f1e2f4cd39b2a80bc24c7ed5e985",
       "shortcuts.start-fresh": "19bcf7e74e775b74c257dd8df98d7ed9976ab58d0cf5fcae3bda1821658e2458",
       "notifications.clearAll": "29a390f9237e3c84e5641785eca25199620e53f7b6f4b9d843b23dcb5c12904f",
-      "notifications.cleared": "1465a1fea515a237e70954fa3b274d32af2b09194f7ad06ec230bd5f56773ba7"
+      "notifications.cleared": "1465a1fea515a237e70954fa3b274d32af2b09194f7ad06ec230bd5f56773ba7",
+      "publishedApps.access.owner": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.ownerOnly": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.anyoneLink": "5b7f701785be58f468f02335ce1cf992f11bd06d5be6ca4d926375207e360c82",
+      "chat.page.ownerPublished": "e19c4f6b48e09466763fa2cf8531b3d5ac153dddc568366e2abcb56b473cdb09",
+      "chat.page.makeOwnerHint": "3fa8258e1455bf1b782a4d5747ff70d9e80e8d431f5c993e52cefa7ed14cb5d9",
+      "chat.page.makePublicHint": "c398844aa187a6e9fbfe0c3dfe74abff41cda2310dbd68fc3bb833b4ce98e592"
     },
     "tr": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -80194,7 +80254,13 @@
       "template.downloaded": "1f2ca7d9063727ab20c06007004dcd44786ed6889b203ee46efcb96cc378747c",
       "template.publishTitle": "56ea0de7c3d4152a8c309e55cb0d90b41e97b1de3e326d39dfb792f030b141d4",
       "notifications.clearAll": "29a390f9237e3c84e5641785eca25199620e53f7b6f4b9d843b23dcb5c12904f",
-      "notifications.cleared": "1465a1fea515a237e70954fa3b274d32af2b09194f7ad06ec230bd5f56773ba7"
+      "notifications.cleared": "1465a1fea515a237e70954fa3b274d32af2b09194f7ad06ec230bd5f56773ba7",
+      "publishedApps.access.owner": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.ownerOnly": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.anyoneLink": "5b7f701785be58f468f02335ce1cf992f11bd06d5be6ca4d926375207e360c82",
+      "chat.page.ownerPublished": "e19c4f6b48e09466763fa2cf8531b3d5ac153dddc568366e2abcb56b473cdb09",
+      "chat.page.makeOwnerHint": "3fa8258e1455bf1b782a4d5747ff70d9e80e8d431f5c993e52cefa7ed14cb5d9",
+      "chat.page.makePublicHint": "c398844aa187a6e9fbfe0c3dfe74abff41cda2310dbd68fc3bb833b4ce98e592"
     },
     "pl": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -87652,7 +87718,13 @@
       "template.downloaded": "1f2ca7d9063727ab20c06007004dcd44786ed6889b203ee46efcb96cc378747c",
       "template.publishTitle": "56ea0de7c3d4152a8c309e55cb0d90b41e97b1de3e326d39dfb792f030b141d4",
       "notifications.clearAll": "29a390f9237e3c84e5641785eca25199620e53f7b6f4b9d843b23dcb5c12904f",
-      "notifications.cleared": "1465a1fea515a237e70954fa3b274d32af2b09194f7ad06ec230bd5f56773ba7"
+      "notifications.cleared": "1465a1fea515a237e70954fa3b274d32af2b09194f7ad06ec230bd5f56773ba7",
+      "publishedApps.access.owner": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.ownerOnly": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.anyoneLink": "5b7f701785be58f468f02335ce1cf992f11bd06d5be6ca4d926375207e360c82",
+      "chat.page.ownerPublished": "e19c4f6b48e09466763fa2cf8531b3d5ac153dddc568366e2abcb56b473cdb09",
+      "chat.page.makeOwnerHint": "3fa8258e1455bf1b782a4d5747ff70d9e80e8d431f5c993e52cefa7ed14cb5d9",
+      "chat.page.makePublicHint": "c398844aa187a6e9fbfe0c3dfe74abff41cda2310dbd68fc3bb833b4ce98e592"
     },
     "ru": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -95164,7 +95236,13 @@
       "template.downloaded": "1f2ca7d9063727ab20c06007004dcd44786ed6889b203ee46efcb96cc378747c",
       "template.publishTitle": "56ea0de7c3d4152a8c309e55cb0d90b41e97b1de3e326d39dfb792f030b141d4",
       "notifications.clearAll": "29a390f9237e3c84e5641785eca25199620e53f7b6f4b9d843b23dcb5c12904f",
-      "notifications.cleared": "1465a1fea515a237e70954fa3b274d32af2b09194f7ad06ec230bd5f56773ba7"
+      "notifications.cleared": "1465a1fea515a237e70954fa3b274d32af2b09194f7ad06ec230bd5f56773ba7",
+      "publishedApps.access.owner": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.ownerOnly": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.anyoneLink": "5b7f701785be58f468f02335ce1cf992f11bd06d5be6ca4d926375207e360c82",
+      "chat.page.ownerPublished": "e19c4f6b48e09466763fa2cf8531b3d5ac153dddc568366e2abcb56b473cdb09",
+      "chat.page.makeOwnerHint": "3fa8258e1455bf1b782a4d5747ff70d9e80e8d431f5c993e52cefa7ed14cb5d9",
+      "chat.page.makePublicHint": "c398844aa187a6e9fbfe0c3dfe74abff41cda2310dbd68fc3bb833b4ce98e592"
     },
     "it": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -107090,7 +107168,13 @@
       "skills.request.reviewTeammates": "5a034d3c78251df4a06bd944b7ed73f154e6af862400ba2cf3e386555092f62d",
       "pdf.loadFailed": "eef5c75e51b549988545e553e967b7f02e3c2934c30b7362a809bf4be1e8c17e",
       "pdf.refused": "b0f00fb1eb32e4d292d1d587fccbd01e488e4aabf4b345e27c219a87cdd4f9be",
-      "activity.tool.team.chatFolders": "ded60e33908ec003aa872cce839ed85df0f9c38c3983ace7a55a7f9ac3348520"
+      "activity.tool.team.chatFolders": "ded60e33908ec003aa872cce839ed85df0f9c38c3983ace7a55a7f9ac3348520",
+      "publishedApps.access.owner": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.ownerOnly": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.anyoneLink": "5b7f701785be58f468f02335ce1cf992f11bd06d5be6ca4d926375207e360c82",
+      "chat.page.ownerPublished": "e19c4f6b48e09466763fa2cf8531b3d5ac153dddc568366e2abcb56b473cdb09",
+      "chat.page.makeOwnerHint": "3fa8258e1455bf1b782a4d5747ff70d9e80e8d431f5c993e52cefa7ed14cb5d9",
+      "chat.page.makePublicHint": "c398844aa187a6e9fbfe0c3dfe74abff41cda2310dbd68fc3bb833b4ce98e592"
     },
     "ko": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -115079,7 +115163,13 @@
       "template.downloaded": "1f2ca7d9063727ab20c06007004dcd44786ed6889b203ee46efcb96cc378747c",
       "template.publishTitle": "56ea0de7c3d4152a8c309e55cb0d90b41e97b1de3e326d39dfb792f030b141d4",
       "notifications.clearAll": "29a390f9237e3c84e5641785eca25199620e53f7b6f4b9d843b23dcb5c12904f",
-      "notifications.cleared": "1465a1fea515a237e70954fa3b274d32af2b09194f7ad06ec230bd5f56773ba7"
+      "notifications.cleared": "1465a1fea515a237e70954fa3b274d32af2b09194f7ad06ec230bd5f56773ba7",
+      "publishedApps.access.owner": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.ownerOnly": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "chat.page.anyoneLink": "5b7f701785be58f468f02335ce1cf992f11bd06d5be6ca4d926375207e360c82",
+      "chat.page.ownerPublished": "e19c4f6b48e09466763fa2cf8531b3d5ac153dddc568366e2abcb56b473cdb09",
+      "chat.page.makeOwnerHint": "3fa8258e1455bf1b782a4d5747ff70d9e80e8d431f5c993e52cefa7ed14cb5d9",
+      "chat.page.makePublicHint": "c398844aa187a6e9fbfe0c3dfe74abff41cda2310dbd68fc3bb833b4ce98e592"
     },
     "th": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",

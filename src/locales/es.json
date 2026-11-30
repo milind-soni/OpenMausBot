@@ -5475,6 +5475,11 @@
   "chat.page.freeLimit": "Ya usaste tus {limit} páginas gratis. MausBot Cloud te da más, y páginas sin la insignia.",
   "chat.page.planLimit": "Ya usaste las {limit} páginas de tu plan {plan}. Deja de publicar una para hacer sitio.",
   "chat.page.morePages": "Conseguir más páginas",
+  "chat.page.ownerOnly": "Solo tú",
+  "chat.page.anyoneLink": "Cualquiera con el enlace",
+  "chat.page.ownerPublished": "Publicada para ti",
+  "chat.page.makeOwnerHint": "Solo tú puedes abrirla",
+  "chat.page.makePublicHint": "Cualquiera con el enlace puede abrirla",
   "chat.preview.older": "Versión anterior",
   "chat.preview.newer": "Versión posterior",
   "chat.preview.version": "v{n}",
@@ -6780,5 +6785,6 @@
   "githubSignIn.title": "Inicio de sesión en GitHub",
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "botIdentity.ai.keyNeeded": "Las imágenes necesitan una clave de API de imágenes. Las suscripciones de IA como Antigravity o Gemini no pueden crearlas aquí.",
-  "botIdentity.ai.getGeminiKey": "Obtener una clave de API de Gemini"
+  "botIdentity.ai.getGeminiKey": "Obtener una clave de API de Gemini",
+  "publishedApps.access.owner": "Solo tú"
 }

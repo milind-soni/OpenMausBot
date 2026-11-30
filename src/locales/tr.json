@@ -4822,6 +4822,11 @@
   "chat.page.freeLimit": "{limit} ücretsiz sayfanızı kullandınız. MausBot Cloud size daha fazlasını verir, üstelik rozetsiz sayfalar.",
   "chat.page.planLimit": "{plan} planınızdaki {limit} sayfanın hepsini kullandınız. Yer açmak için bir sayfayı yayından kaldırın.",
   "chat.page.morePages": "Daha fazla sayfa alın",
+  "chat.page.ownerOnly": "Yalnızca sen",
+  "chat.page.anyoneLink": "Bağlantıya sahip herkes",
+  "chat.page.ownerPublished": "Senin için yayımlandı",
+  "chat.page.makeOwnerHint": "Yalnızca sen açabilirsin",
+  "chat.page.makePublicHint": "Bağlantıya sahip herkes açabilir",
   "chat.preview.older": "Önceki sürüm",
   "chat.preview.newer": "Sonraki sürüm",
   "chat.preview.version": "v{n}",
@@ -6275,5 +6280,6 @@
   "githubSignIn.title": "GitHub oturumu",
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "botIdentity.ai.keyNeeded": "Görsel oluşturmak için bir görsel API anahtarı gerekir. Antigravity veya Gemini gibi yapay zekâ abonelikleri burada görsel oluşturamaz.",
-  "botIdentity.ai.getGeminiKey": "Gemini API anahtarı al"
+  "botIdentity.ai.getGeminiKey": "Gemini API anahtarı al",
+  "publishedApps.access.owner": "Yalnızca sen"
 }

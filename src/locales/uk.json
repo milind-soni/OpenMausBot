@@ -2932,6 +2932,11 @@
   "chat.page.freeLimit": "Ви використали свої {limit} безкоштовних сторінок. MausBot Cloud дає більше, і сторінки без значка.",
   "chat.page.planLimit": "Ви використали всі {limit} сторінок плану {plan}. Зніміть одну сторінку з публікації, щоб звільнити місце.",
   "chat.page.morePages": "Отримати більше сторінок",
+  "chat.page.ownerOnly": "Лише ви",
+  "chat.page.anyoneLink": "Усі, хто має посилання",
+  "chat.page.ownerPublished": "Опубліковано для вас",
+  "chat.page.makeOwnerHint": "Відкрити можете лише ви",
+  "chat.page.makePublicHint": "Відкрити може будь-хто з посиланням",
   "chat.preview.older": "Попередня версія",
   "chat.preview.newer": "Наступна версія",
   "chat.preview.version": "v{n}",
@@ -4460,5 +4465,6 @@
   "githubSignIn.title": "Вхід у GitHub",
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "botIdentity.ai.keyNeeded": "Для зображень потрібен API-ключ для зображень. Підписки на ШІ, як-от Antigravity чи Gemini, тут їх не створюють.",
-  "botIdentity.ai.getGeminiKey": "Отримати API-ключ Gemini"
+  "botIdentity.ai.getGeminiKey": "Отримати API-ключ Gemini",
+  "publishedApps.access.owner": "Лише ви"
 }

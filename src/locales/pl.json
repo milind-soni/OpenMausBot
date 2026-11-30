@@ -6211,6 +6211,11 @@
   "chat.page.freeLimit": "Wykorzystano bezpłatne strony: {limit}. MausBot Cloud oferuje ich więcej oraz strony bez plakietki.",
   "chat.page.planLimit": "Wykorzystano limit stron w planie {plan}: {limit}. Anuluj publikację strony, aby zwolnić miejsce.",
   "chat.page.morePages": "Uzyskaj więcej stron",
+  "chat.page.ownerOnly": "Tylko ty",
+  "chat.page.anyoneLink": "Każdy, kto ma link",
+  "chat.page.ownerPublished": "Opublikowano dla ciebie",
+  "chat.page.makeOwnerHint": "Tylko ty możesz ją otworzyć",
+  "chat.page.makePublicHint": "Każdy, kto ma link, może ją otworzyć",
   "chat.preview.older": "Wcześniejsza wersja",
   "chat.preview.newer": "Późniejsza wersja",
   "chat.preview.version": "v{n}",
@@ -7476,5 +7481,6 @@
   "githubSignIn.title": "Logowanie do GitHuba",
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "botIdentity.ai.keyNeeded": "Do tworzenia obrazów potrzebny jest klucz API do obrazów. Subskrypcje AI, takie jak Antigravity czy Gemini, nie mogą ich tu tworzyć.",
-  "botIdentity.ai.getGeminiKey": "Uzyskaj klucz API Gemini"
+  "botIdentity.ai.getGeminiKey": "Uzyskaj klucz API Gemini",
+  "publishedApps.access.owner": "Tylko ty"
 }

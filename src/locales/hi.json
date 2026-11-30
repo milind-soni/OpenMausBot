@@ -2467,6 +2467,11 @@
   "chat.page.freeLimit": "आपने अपने {limit} मुफ़्त पेज इस्तेमाल कर लिए हैं। MausBot Cloud में और पेज मिलते हैं, और बिना बैज वाले पेज भी।",
   "chat.page.planLimit": "आपने अपने {plan} प्लान के सभी {limit} पेज इस्तेमाल कर लिए हैं। जगह बनाने के लिए कोई पेज हटाएं।",
   "chat.page.morePages": "और पेज पाएं",
+  "chat.page.ownerOnly": "केवल आप",
+  "chat.page.anyoneLink": "लिंक वाला कोई भी",
+  "chat.page.ownerPublished": "आपके लिए प्रकाशित",
+  "chat.page.makeOwnerHint": "इसे केवल आप खोल सकते हैं",
+  "chat.page.makePublicHint": "लिंक वाला कोई भी इसे खोल सकता है",
   "chat.preview.older": "पिछला वर्शन",
   "chat.preview.newer": "अगला वर्शन",
   "chat.preview.version": "v{n}",
@@ -4044,5 +4049,6 @@
   "githubSignIn.title": "GitHub साइन-इन",
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "botIdentity.ai.keyNeeded": "तस्वीरें बनाने के लिए इमेज API कुंजी चाहिए। Antigravity या Gemini जैसी AI सदस्यताएँ यहाँ तस्वीरें नहीं बना सकतीं।",
-  "botIdentity.ai.getGeminiKey": "Gemini API कुंजी पाएँ"
+  "botIdentity.ai.getGeminiKey": "Gemini API कुंजी पाएँ",
+  "publishedApps.access.owner": "केवल आप"
 }

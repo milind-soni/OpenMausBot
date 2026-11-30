@@ -7250,6 +7250,11 @@
   "chat.page.freeLimit": "你已用完 {limit} 個免費頁面。MausBot Cloud 能給你更多頁面，而且頁面不帶標記。",
   "chat.page.planLimit": "你已用完 {plan} 方案的全部 {limit} 個頁面。取消發佈一個頁面就能騰出空間。",
   "chat.page.morePages": "取得更多頁面",
+  "chat.page.ownerOnly": "僅限你自己",
+  "chat.page.anyoneLink": "任何擁有連結的人",
+  "chat.page.ownerPublished": "已為你發布",
+  "chat.page.makeOwnerHint": "只有你能開啟",
+  "chat.page.makePublicHint": "任何擁有連結的人都能開啟",
   "chat.preview.older": "上一個版本",
   "chat.preview.newer": "下一個版本",
   "chat.preview.version": "v{n}",
@@ -12402,5 +12407,6 @@
   "keys.vps.servers.hintPlain": "可依名稱新增更多伺服器；之後每個機器人皆可在各自設定中指定其中一台，上方這台則維持為預設伺服器。",
   "keys.vps.servers.editIn": "在「裝置」中編輯 {name}",
   "keys.vps.field.sshSettingsName": "SSH 設定中的名稱",
-  "keys.vps.field.inherited": "{value}（預設）"
+  "keys.vps.field.inherited": "{value}（預設）",
+  "publishedApps.access.owner": "僅限你自己"
 }

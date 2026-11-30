@@ -7029,6 +7029,11 @@
   "chat.page.freeLimit": "無料の{limit}ページを使い切りました。MausBot Cloudならもっと作れて、バッジも付きません。",
   "chat.page.planLimit": "{plan}プランの{limit}ページをすべて使いました。空きを作るには、どれかのページの公開を停止してください。",
   "chat.page.morePages": "ページを増やす",
+  "chat.page.ownerOnly": "自分のみ",
+  "chat.page.anyoneLink": "リンクを知っている全員",
+  "chat.page.ownerPublished": "あなた専用に公開しました",
+  "chat.page.makeOwnerHint": "自分だけが開けます",
+  "chat.page.makePublicHint": "リンクを知っている全員が開けます",
   "chat.preview.older": "前のバージョン",
   "chat.preview.newer": "次のバージョン",
   "chat.preview.version": "v{n}",
@@ -8315,5 +8320,6 @@
   "githubSignIn.title": "GitHub サインイン",
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "botIdentity.ai.keyNeeded": "画像の作成には画像用の API キーが必要です。Antigravity や Gemini などの AI サブスクリプションでは、ここで画像を作成できません。",
-  "botIdentity.ai.getGeminiKey": "Gemini の API キーを取得"
+  "botIdentity.ai.getGeminiKey": "Gemini の API キーを取得",
+  "publishedApps.access.owner": "自分のみ"
 }
