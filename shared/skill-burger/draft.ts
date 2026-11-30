@@ -27,14 +27,6 @@ const HEREDOC = /<<-?\s*(['"]?)(\w+)\1[^\n]*\n([\s\S]*?)\n\s*\2\b/;
 const COPY_OPERAND = String.raw`(?:'[^'\n]+'|"(?:\\.|[^"\\\n\x60$])*"|[^\s"'\\;&|<>\x60$()]+)`;
 const SIMPLE_COPY = new RegExp(`^(\\s*cp\\s+(?:--\\s+)?)(${COPY_OPERAND})(\\s+)(${COPY_OPERAND})(\\s*)$`);
 
-function copyFilenameOperands(command: string, values: readonly AskValue[]): string | null {
-  const copy = SIMPLE_COPY.exec(command);
-  if (!copy) return null;
-  const operand = (word: string) => word.startsWith("'") && values.some(({ value }) => fileTargetPattern(value).test(word.slice(1, -1)))
-    ? `"${word.slice(1, -1).replace(/["\\$`]/g, "\\$&")}"` : word;
-  return `${copy[1]}${operand(copy[2]!)}${copy[3]}${operand(copy[4]!)}${copy[5]}`;
-}
-
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const capital = (words: string) => (words ? words[0]!.toUpperCase() + words.slice(1) : words);
 
@@ -161,7 +153,7 @@ class Drafter {
     const typed = askValues(ask);
     this.fileValues = typed.filter(({ value }) => layers.some((layer) => layer.kind === "file" && typeof layer.args?.path === "string" && fileTargetPattern(value).test(layer.args.path)));
     const commands = layers.filter((layer) => layer.kind === "shell").map((layer) => String(layer.args?.command ?? ""));
-    this.literalFiles = new Set(this.fileValues.filter(({ value }) => commands.some((command) => copyFilenameOperands(command, this.fileValues) === null && /['"\\]/.test(command) && command.replace(/['"\\]/g, "").includes(value.replace(/['"\\]/g, "")))).map(({ value }) => value));
+    this.literalFiles = new Set(this.fileValues.filter(({ value }) => commands.some((command) => !SIMPLE_COPY.test(command) && /['"\\]/.test(command) && command.replace(/['"\\]/g, "").includes(value.replace(/['"\\]/g, "")))).map(({ value }) => value));
     this.typed = typed.filter(({ value }) => !this.literalFiles.has(value));
     this.options = options;
   }
@@ -252,11 +244,29 @@ class Drafter {
     return clean.length === 1 && typeof clean[0] === "string" ? clean[0] : clean;
   }
 
+  private shell(run: string): string {
+    const copy = SIMPLE_COPY.exec(run);
+    if (!copy) return this.shellWords(run);
+    const operand = (word: string): string | null => {
+      if (!word.startsWith("'") && !word.startsWith('"')) return null;
+      const raw = word.startsWith("'") ? word.slice(1, -1) : word.slice(1, -1).replace(/\\(["\\$`])/g, "$1");
+      if (!this.fileValues.some(({ value }) => !this.literalFiles.has(value) && fileTargetPattern(value).test(raw))) return null;
+      const inputs = Object.fromEntries(this.typed.map(({ value }, index) => [`input_${index}`, { default: value }]));
+      const parts = inferFileTargetParts(raw, inputs, (value) => fileTargetPattern(value, FILE_EXT.test(value) || this.fileValues.some((one) => one.value === value)));
+      if (typeof parts === "string") return null;
+      return `"${parts.map((part) => typeof part === "string" ? part.replace(/["\\$`]/g, "\\$&") : `$OMB_ARG_${this.askArg(inputs[part.$arg]!.default, undefined).$arg.toUpperCase()}`).join("")}"`;
+    };
+    const source = operand(copy[2]!);
+    const destination = operand(copy[4]!);
+    if (source === null && destination === null) return this.shellWords(run);
+    return `${copy[1]}${source ?? this.shellWords(`cp ${copy[2]}`).slice(3)}${copy[3]}${destination ?? this.shellWords(`cp ${copy[4]}`).slice(3)}${copy[5]}`;
+  }
+
   /** Values the person typed that the command repeats become OMB_ARG_<NAME>, where the shell would expand them: a typed
    * value (a web address, a site, a file) outside single quotes; a plain word only as a whole argument outside any quotes,
    * never a program's name and never inside code a command carries in quotes. */
-  private shell(run: string): string {
-    let out = copyFilenameOperands(run, this.fileValues.filter(({ value }) => !this.literalFiles.has(value))) ?? run;
+  private shellWords(run: string): string {
+    let out = run;
     const plain = [...new Set(run.split(/[\s;&|()]+/).map((word) => word.replace(/^["'`]+|["'`;,)]+$/g, "")).filter((word) => !word.startsWith("-") && !SHELL_WORDS.has(word) && this.wordInAsk(word)))];
     const candidates = [...this.typed.map((one) => ({ value: one.value, typed: true })), ...plain.filter((word) => !this.typed.some((one) => one.value === word)).map((value) => ({ value, typed: false }))];
     for (const { value, typed } of candidates) {

@@ -42,7 +42,7 @@ export function fileTargetPattern(value: string, filename = true): RegExp {
   return new RegExp(`(?<!${before})${escaped}(?![\\w./-])`, "g");
 }
 
-export function inferFileTargetParts(path: string, args: Workflow["args"]): string | FileTargetBindings[string] {
+export function inferFileTargetParts(path: string, args: Workflow["args"], patternFor: (value: string) => RegExp = fileTargetPattern): string | FileTargetBindings[string] {
   const parts: Array<string | { $arg: string }> = [path];
   const inputs = Object.entries(args).filter((entry): entry is [string, { default: string; label?: string }] => typeof entry[1].default === "string" && entry[1].default.length > 0)
     .sort((left, right) => right[1].default.length - left[1].default.length);
@@ -50,7 +50,7 @@ export function inferFileTargetParts(path: string, args: Workflow["args"]): stri
     for (let i = 0; i < parts.length; i += 1) {
       const part = parts[i];
       if (typeof part !== "string") continue;
-      const pieces = part.split(fileTargetPattern(arg.default));
+      const pieces = part.split(patternFor(arg.default));
       if (pieces.length < 2) continue;
       parts.splice(i, 1, ...pieces.flatMap((piece, index) => index ? [{ $arg: name }, piece] : [piece]));
       i += pieces.length * 2 - 2;

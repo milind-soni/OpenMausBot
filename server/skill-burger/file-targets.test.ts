@@ -39,6 +39,51 @@ const depsIn = (cwd: string): RunDeps => ({
 });
 
 it.skipIf(process.platform === "win32").each([
+  { path: "a$b.txt", operand: "'a$b.txt'", named: "a$b.txt", prefix: "" },
+  { path: "a`b.txt", operand: "'a`b.txt'", named: "a`b.txt", prefix: "" },
+  { path: "reports/$cache/a$b.txt", operand: "'reports/$cache/a$b.txt'", named: "a$b.txt", prefix: "reports/$cache/" },
+  { path: "a$b.txt", operand: '"a\\$b.txt"', named: "a$b.txt", prefix: "" },
+  { path: "a`b.txt", operand: '"a\\`b.txt"', named: "a`b.txt", prefix: "" },
+])("binds a quoted file operand before escaping its literal fragments ($operand)", async ({ path, operand, named, prefix }) => {
+  const root = mkdtempSync(join(tmpdir(), "burger-quoted-file-target-"));
+  roots.push(root);
+  const messages = recorded(path);
+  messages[0] = { id: "ask", role: "user", kind: "text", text: `Write "${named}" and copy it to the archive.` };
+  messages[2] = { id: "copy", role: "bot", kind: "activity", tool: { name: "Bash", ok: true, input: JSON.stringify({ command: `cp ${operand} archive.txt` }) } };
+  const { workflow, fileTargets } = draftWorkflow(messages)!;
+  const selected = "new $literal` report.txt";
+  expect(await startRun({ name: "quoted-file", botId: "lead", threadId: "current", sha256: "test", workflow, fileTargets, args: { text: selected } }, depsIn(root))).toMatchObject({ ok: true, status: "ok" });
+  expect(readFileSync(join(root, prefix, selected), "utf8")).toBe(content);
+  expect(readFileSync(join(root, "archive.txt"), "utf8")).toBe(content);
+  expect(existsSync(join(root, path))).toBe(false);
+});
+
+it.skipIf(process.platform === "win32")("keeps a longer quoted destination as an independent input", async () => {
+  const root = mkdtempSync(join(tmpdir(), "burger-quoted-file-inputs-"));
+  roots.push(root);
+  const messages = recorded("report.txt");
+  messages[0] = { id: "ask", role: "user", kind: "text", text: 'Write report.txt and copy it to "archive report.txt".' };
+  messages[2] = { id: "copy", role: "bot", kind: "activity", tool: { name: "Bash", ok: true, input: JSON.stringify({ command: "cp 'report.txt' 'archive report.txt'" }) } };
+  const { workflow, fileTargets } = draftWorkflow(messages)!;
+  expect(await startRun({ name: "quoted-inputs", botId: "lead", threadId: "current", sha256: "test", workflow, fileTargets,
+    args: { file: "selected source.txt", text: "selected archive.txt" } }, depsIn(root))).toMatchObject({ ok: true, status: "ok" });
+  expect(readFileSync(join(root, "selected source.txt"), "utf8")).toBe(content);
+  expect(readFileSync(join(root, "selected archive.txt"), "utf8")).toBe(content);
+  expect(existsSync(join(root, "archive selected source.txt"))).toBe(false);
+});
+
+it.each(["bash -c 'a$b.txt'", 'python -c \'print("a$b.txt")\''])("keeps a quoted file target literal when the shell consumes it as code (%s)", (command) => {
+  const messages = recorded("a$b.txt");
+  messages[0] = { id: "ask", role: "user", kind: "text", text: 'Write "a$b.txt" and run the command.' };
+  messages[2] = { id: "code", role: "bot", kind: "activity", tool: { name: "mcp__computer__exec", ok: true, input: JSON.stringify({ command }) } };
+  const { workflow, fileTargets } = draftWorkflow(messages)!;
+  expect(workflow.args).toEqual({});
+  expect(fileTargets).toEqual({});
+  expect(workflow.steps[0]).toMatchObject({ kind: "file", path: "a$b.txt" });
+  expect(workflow.steps[1]).toMatchObject({ kind: "shell", run: command });
+});
+
+it.skipIf(process.platform === "win32").each([
   { path: "README", operand: "README", prefix: "" },
   { path: "README", operand: "./README", prefix: "" },
   { path: "reports/README", operand: "reports/README", prefix: "reports/" },
