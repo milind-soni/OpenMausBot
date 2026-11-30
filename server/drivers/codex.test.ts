@@ -26,6 +26,7 @@ import { parseToml } from "../toml-lite.ts";
 import * as codexProcess from "./codex-process.ts";
 import { CODEX_SIGN_IN_EXPIRED, codexLimitFacts, codexNotSignedIn, codexSignInRefused, codexUserError } from "./codex-errors.ts";
 import { CODEX_USAGE_LIMIT_REACHED } from "../../shared/codex-usage-limit.ts";
+import { turnClockLine } from "../turn-clock.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { TEAM_TOOLS_FAILED } from "./team-tools.ts";
 import { unsupportedCallsNotice } from "./codex-unsupported-calls.ts";
@@ -1235,6 +1236,21 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     }>;
     expect(calls.map((call) => call.method)).toEqual(["initialize", "initialized", "config/read"]);
     expect(recorder.events.some((event) => event.type === "runtime.error" && event.message.includes("cannot safely update bot instructions"))).toBe(true);
+  });
+
+  it("trails the per-turn clock line, so a Codex session's first line stays the person's words", async () => {
+    vi.stubEnv("FAKE_CODEX_ECHO_INPUT", "1");
+    await create();
+    const dump = join(scratch, "clock.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    const clock = turnClockLine(Date.UTC(2026, 9, 13, 9, 30), "UTC");
+
+    await instance.adapter.sendTurn({ threadId: "t-clock-trails", text: `${clock}\n\ncut the middle` });
+    await recorder.until((event) => event.type === "turn.completed");
+
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    const turnStart = seen.calls.find((call: { method: string }) => call.method === "turn/start");
+    expect(turnStart.params.input).toEqual([{ type: "text", text: `cut the middle\n\n${clock}` }]);
   });
 
   it("sends current-turn images inline, so the boxed Codex never opens an attachments path", async () => {
