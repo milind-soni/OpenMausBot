@@ -33,13 +33,13 @@ import type { Routine, RoutineRun } from "./routines.ts";
 import type { WebhookAttempt, WebhookTrigger } from "./webhooks.ts";
 import type { PublishedPageCard } from "./published-page.ts";
 import type { InboxItem, InboxTask } from "./inbox.ts";
-import type { LiveCallRecord, LiveCallState } from "./live-call-wire.ts";
+import type { LiveCallRecord, LiveCallState, LiveCodexProgressFrame } from "./live-call-wire.ts";
 import type { ForkOrigin, TaskClosedBy, TaskOpenedBy } from "./task-provenance.ts"; import type { RoomThreadCloser } from "./room-threads.ts";
 import type { CompanionEndpointsSnapshot } from "./responses.ts";
 /** What a team bot's main chat is called, beside each person's own chats. */
 export const SHARED_CHAT_TITLE = "Shared chat";
 
-export type { LiveCallRecord, LiveCallState, LiveCallStatus, LiveClient, LiveElevenLabsSession, LiveElevenLabsTransport, LiveEndReason, LiveFishRelayCommand, LiveFishRelayEvent, LiveFishSessionToken, LiveFishTransport, LiveGeminiSession, LiveGeminiTransport, LiveKeySource, LiveProvider, LiveSettings, LiveSpokenLine } from "./live-call-wire.ts";
+export type { LiveCallRecord, LiveCallState, LiveCallStatus, LiveClient, LiveCodexProgressFrame, LiveElevenLabsSession, LiveElevenLabsTransport, LiveEndReason, LiveFishRelayCommand, LiveFishRelayEvent, LiveFishSessionToken, LiveFishTransport, LiveGeminiSession, LiveGeminiTransport, LiveKeySource, LiveProvider, LiveSettings, LiveSpokenLine } from "./live-call-wire.ts";
 export type { ForkOrigin, TaskClosedBy, TaskOpenedBy } from "./task-provenance.ts";
 export type { AuthPairResponse, AuthSessionResponse, BotCreateResponse, BotsResponse, BotUpdateResponse, CompanionE2EDescriptor, CompanionEndpointsSnapshot, InstancesResponse, LoopbackSessionResponse, PairedDevice, PairedSession, PairRequest, PairResponse, RoomCreateResponse, RoomTaskCreateResponse, RoomTaskUpdateResponse, RoomUpdateResponse, SearchHit, SearchResponse, SignedInSessionResponse, TaskResponse, WireComputerControl, WireInstance, WireMessagePage, WireModelOption } from "./responses.ts";
 
@@ -122,8 +122,8 @@ export interface WireTask extends InboxTask, HandoffStatusField {
   origin?: ForkOrigin;
   title: string;
   createdAt: number;
-  /** The first message already drove a title attempt for this thread, so a
-   * later one does not rename a thread the person may have retitled. */
+  /** Whether the title is eligible for automatic updates. Absent on older threads. */
+  titleMode?: "automatic" | "manual";
   titleFromFirstMessage?: true;
   /** Team Cloud only: this is the bot's main chat, everyone's who sees the bot. Its title is SHARED_CHAT_TITLE on every
    * person's copy, whatever is stored, and it can't be renamed. */
@@ -353,7 +353,7 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   /** The coordinator for this bot's sidebar section. */
   chiefOfStaff?: boolean;
   /** Owner-selected additional teams this Chief may coordinate. */
-  managedSections?: string[];
+  managedSections?: string[]; /** When `keepDesktopRunning` is true, this bot's Local VM desktop is never stopped by the idle timer. */ localVm?: { keepDesktopRunning?: boolean };
   /** Team Cloud only: the lowercased email of the member who created the bot (or moved it in). */
   createdBy?: string;
   /** Team Cloud only: the lowercased email of the member the bot reports to, whose inbox its questions, approvals,
@@ -373,11 +373,12 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   fallback?: ModelSelection[];
   /** Whether this bot gets the app's built-in browser. */
   browser?: boolean;
-  /** Record a screenshot and a short note of each browser action, kept with
-   * the conversation. Off unless true. */
+  /** Record a screenshot and a short note of each browser action, kept with the conversation. Off unless true. */
   recordBrowserSteps?: boolean;
   /** Capture facts from finished chats into memory and About me, and tidy nightly. On unless false. */
   memoryUpkeep?: boolean;
+  /** When false, capture and the dream add nothing to About me; the bot's own notes are kept and tidied as before. On unless false. */
+  memoryLearnAboutMe?: boolean;
   /** The model memory upkeep uses on this bot's OpenRouter connection; absent uses the connection's automatic pick. */
   memoryModel?: { instanceId: string; model: string };
   /** Prompt-cache keep-warm for this bot's Claude threads: true or false overrides the workspace setting; absent follows it. */
@@ -398,8 +399,7 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   /** What the bot is doing right now; transient like busy. */
   activity?: BotActivity;
   createdAt: number;
-  /** Who may see this bot on a workspace several people share. Absent means
-   * everyone. Sent to admins only; a member's copy of a bot never carries it. */
+  /** Who may see this bot on a workspace several people share. Absent means everyone. Sent to admins only; a member's copy of a bot never carries it. */
   visibility?: BotVisibility;
 }
 
@@ -824,8 +824,8 @@ export interface GroupTask {
   /** Epoch ms of the newest message, or createdAt when the thread has none. */
   updatedAt?: number;
   lastThreadOrderAt?: number;
-  /** The first message already drove a title attempt for this thread, so a
-   * later one does not rename a room the person may have retitled. */
+  /** Whether the title is eligible for automatic updates. Absent on older threads. */
+  titleMode?: WireTask["titleMode"];
   titleFromFirstMessage?: true;
   /** Whether a turn is actively running in this thread. */
   working?: boolean;
@@ -991,7 +991,7 @@ export type ServerFrame =
   | { kind: "bot.deleted"; botId: string }
   /** The whole fleet (PUT /api/bots/order) or every room (PUT /api/groups/order) in its new order; a member is sent only the ones they see. */
   | { kind: "bots.order"; botIds: string[] } | { kind: "groups.order"; groupIds: string[] } | WindowPrefFrame | { kind: "theme"; skin?: string } | /** The Apps page's catalog changed; the list is read again. */ { kind: "apps-catalog" }
-  | { kind: "live.call"; botId: string; threadId: string; call: LiveCallState | null }
+  | { kind: "live.call"; botId: string; threadId: string; call: LiveCallState | null } | LiveCodexProgressFrame
   /** A job is waiting for the phone whose registry key this is; it polls now. */
   | { kind: "device.job"; phone: string; id: string }
   /** Who is here on a Team Cloud (shared/team-presence.ts). */
