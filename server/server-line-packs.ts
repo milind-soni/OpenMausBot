@@ -5,6 +5,7 @@ import de from "../src/locales/de.json" with { type: "json" };
 import es from "../src/locales/es.json" with { type: "json" };
 import fr from "../src/locales/fr.json" with { type: "json" };
 import hi from "../src/locales/hi.json" with { type: "json" };
+import id from "../src/locales/id.json" with { type: "json" };
 import it from "../src/locales/it.json" with { type: "json" };
 import ja from "../src/locales/ja.json" with { type: "json" };
 import ko from "../src/locales/ko.json" with { type: "json" };
@@ -18,4 +19,4 @@ import zhTw from "../src/locales/zh-tw.json" with { type: "json" };
 import zh from "../src/locales/zh.json" with { type: "json" };
 import { addServerLinePacks } from "./server-lines.ts";
 
-addServerLinePacks({ de, es, fr, hi, it, ja, ko, pl, "pt-br": ptBr, ru, tr, uk, vi, zh, "zh-tw": zhTw });
+addServerLinePacks({ de, es, fr, hi, id, it, ja, ko, pl, "pt-br": ptBr, ru, tr, uk, vi, zh, "zh-tw": zhTw });

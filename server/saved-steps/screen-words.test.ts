@@ -15,6 +15,7 @@ describe("screen words", () => {
     ["tr", ["Gönder", "Sil", "SİL", "KALDIR", "Satın al", "Öde", "Sipariş ver", "Yayınla", "Kaydetme"]],
     ["vi", ["Gửi", "Xóa", "Xoá", "Mua ngay", "Thanh toán", "Đặt hàng", "Đăng", "Xác nhận", "Không lưu"]],
     ["hi", ["भेजें", "हटाएँ", "हटाएं", "खरीदें", "भुगतान करें", "ऑर्डर करें", "प्रकाशित करें", "सबमिट करें", "सहेजें नहीं"]],
+    ["id", ["Kirim", "Hapus", "Beli sekarang", "Bayar", "Buat pesanan", "Publikasikan", "Transfer", "Jangan simpan"]],
     ["ko", ["보내기", "전송", "삭제", "구매하기", "결제", "주문하기", "게시", "제출", "송금", "이체", "발행", "휴지통 비우기", "저장 안 함"]],
     ["ja", ["送信", "削除", "購入する", "支払う", "注文を確定する", "投稿", "振込", "保存しない", "ゴミ箱を空にする"]],
     ["zh", ["发送", "删除", "立即购买", "支付", "提交订单", "发布", "转账", "不存储", "清倒废纸篓"]],
@@ -33,7 +34,7 @@ describe("screen words", () => {
 
   it("know a secret field in each language", () => {
     for (const label of ["Password", "Enter your PIN", "One‑time code", "Passwort", "Contraseña", "Mot de passe", "Codice PIN", "Senha", "Hasło", "Пароль", "Пін-код",
-      "Şifre", "Mật khẩu", "पासवर्ड", "비밀번호", "암호", "인증번호", "パスワード", "暗証番号", "密码", "验证码", "密碼"]) {
+      "Şifre", "Mật khẩu", "पासवर्ड", "Kata sandi", "Masukkan PIN", "Kode verifikasi", "비밀번호", "암호", "인증번호", "パスワード", "暗証番号", "密码", "验证码", "密碼"]) {
       expect(namesSecret(label), label).toBe(true);
     }
     for (const label of ["Username", "Email", "Search", "Pinned", "Shopping list", "Benutzername", "Имя пользователя", "Notes", ""]) {
