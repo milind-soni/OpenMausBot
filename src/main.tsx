@@ -60,8 +60,15 @@ async function chooseRoot(): Promise<React.ReactNode> {
       signInGateShown("team_left");
       return <TeamLeftPage team={await teamName()} />;
     }
-    signInGateShown(endedBeforeReload() ? "session_ended" : "signed_out");
-    const pair = <PairPage initialCode={null} reason={endedBeforeReload() ? t("pair.sessionEnded") : session.error} reasonKey={session.errorKey} />;
+    const ended = endedBeforeReload();
+    signInGateShown(ended ? "session_ended" : "signed_out");
+    const pair = (
+      <PairPage
+        initialCode={null}
+        reason={ended ? t("pair.sessionEnded") : session.error}
+        reasonKey={ended ? undefined : session.errorKey}
+      />
+    );
     return home ? <SignedOutAtHome bridge={home} fallback={pair} /> : pair;
   }
   forgetEndedSession();
