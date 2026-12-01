@@ -1,0 +1,187 @@
+# OpenMausBot Helm chart
+
+A minimal Helm chart for deploying one OpenMausBot tenant on Kubernetes.
+
+## Prerequisites
+
+- Kubernetes >= 1.28
+- Helm >= 3.14
+- A PersistentVolume provisioner that supports `ReadWriteOnce`
+- An Ingress controller (only when `ingress.enabled` is true)
+
+## Quick start
+
+```sh
+helm template my-omb ./deploy/kubernetes \
+  --set publicURL=https://maus.example.com
+
+helm lint ./deploy/kubernetes \
+  --set publicURL=https://maus.example.com
+
+helm install my-omb ./deploy/kubernetes \
+  --set publicURL=https://maus.example.com
+
+helm install my-omb ./deploy/kubernetes \
+  --set publicURL=https://maus.example.com \
+  --set image.tag=0.1.190
+
+helm install my-omb ./deploy/kubernetes \
+  --set publicURL=https://maus.example.com \
+  --set ingress.enabled=true \
+  --set ingress.className=nginx \
+  --set ingress.tls.secretName=omb-tls
+```
+
+## Configuration
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `image.repository` | `ghcr.io/milind-soni/openmausbot` | Server image repository |
+| `image.tag` | `latest` | Server image tag. Pin to a release tag in production |
+| `image.pullPolicy` | `IfNotPresent` | Image pull policy |
+| `publicURL` | `""` (required) | Public HTTPS origin for pairing links and webhook URLs. Must be an https:// URL without path, query string or fragment |
+| `turnsMaxRunning` | `5` | Numeric `OMB_TURNS_MAX_RUNNING`. A 4 GiB harness limit supports 5 concurrent turns |
+| `storage.size` | `10Gi` | Size of the RWO PVC mounted at `/data` |
+| `storage.className` | `""` | StorageClass name (empty = cluster default) |
+| `resources.harness.requests.cpu` | `1` | Harness container CPU request |
+| `resources.harness.requests.memory` | `2Gi` | Harness container memory request |
+| `resources.harness.limits.cpu` | `4` | Harness container CPU limit |
+| `resources.harness.limits.memory` | `4Gi` | Harness container memory limit |
+| `resources.caddy.requests.cpu` | `50m` | Caddy container CPU request |
+| `resources.caddy.requests.memory` | `64Mi` | Caddy container memory request |
+| `resources.caddy.limits.cpu` | `200m` | Caddy container CPU limit |
+| `resources.caddy.limits.memory` | `128Mi` | Caddy container memory limit |
+| `ingress.enabled` | `false` | Enable TLS Ingress |
+| `ingress.className` | `""` | Ingress class name (required when enabled) |
+| `ingress.tls.secretName` | `""` | TLS secret name (required when ingress.enabled is true) |
+| `ingress.annotations` | `{}` | Additional Ingress annotations |
+| `caddy.image.repository` | `caddy` | Caddy image repository |
+| `caddy.image.tag` | `2.10.2` | Caddy image tag |
+| `caddy.image.pullPolicy` | `IfNotPresent` | Caddy image pull policy |
+
+## Image pinning
+
+Pin `image.tag` to a specific release (e.g. `0.1.190`) in production. The
+`latest` tag is rebuilt on every push to main and is not stable across
+deployments.
+
+## DNS and TLS Ingress
+
+1. Point your domain's A/AAAA record to the cluster's Ingress controller
+   external address.
+2. Enable the Ingress:
+   ```sh
+   helm install my-omb ./deploy/kubernetes \
+     --set publicURL=https://maus.example.com \
+     --set ingress.enabled=true \
+     --set ingress.className=nginx \
+     --set ingress.tls.secretName=omb-tls
+   ```
+3. For automated TLS certificates, add cert-manager annotations:
+   ```sh
+   helm install my-omb ./deploy/kubernetes \
+     --set publicURL=https://maus.example.com \
+     --set ingress.enabled=true \
+     --set ingress.className=nginx \
+     --set ingress.tls.secretName=omb-tls \
+     --set ingress.annotations.cert-manager\.io/cluster-issuer=letsencrypt-prod
+   ```
+
+The Ingress host is derived from `publicURL`. TLS is always configured when
+the Ingress is enabled.
+
+## Pairing
+
+After the pod is running, obtain a pairing link:
+
+```sh
+kubectl exec deploy/my-omb-openmausbot -c harness -- openmausbot pair
+```
+
+This prints a link like `https://maus.example.com/pair#code=...`. Paste it
+into the MausBot desktop app under **+ -> Connect to another computer**.
+
+## Single-writer / no scaling
+
+This chart deploys exactly one replica with a `Recreate` update strategy and
+an RWO PVC. Do not increase `replicas` — multiple pods would contend for the
+same volume. For multiple tenants, install separate releases; each release
+gets its own PVC.
+
+## Resource sizing and the numeric turn cap
+
+The server reads cgroup limits to decide how many turns run concurrently. On
+Kubernetes, `podPidsLimit` is set above the container and is not directly
+readable. The chart sets `turnsMaxRunning` to 5 by default, matching the
+4 GiB harness memory limit. See the
+[self-hosting docs](../../docs/self-hosting.md#how-many-processes-and-how-much-memory)
+for process and memory budgeting per concurrent bot.
+
+## Upgrade and rollback
+
+```sh
+helm upgrade my-omb ./deploy/kubernetes -f my-values.yaml
+helm rollback my-omb 0
+```
+
+The `Recreate` strategy terminates the old pod before the new one starts. The
+PVC and its data survive the upgrade.
+
+## Backup and restore
+
+OpenMausBot supports encrypted full-workspace export and import through the
+application UI (Settings -> Import & export). This is the supported backup
+path:
+
+- **Export**: produces an encrypted `.ombbackup` file containing conversations,
+  profiles, memories, reviewed skills, attachments, and non-secret settings.
+- **Import**: replacement restore — the existing workspace is replaced. A
+  safety copy of the previous workspace is retained under
+  `.backups/safety-<restore-id>/data` on the PVC.
+- **Credentials and connections** are excluded from the backup. Reconnect
+  providers after restore.
+- **Restart required**: after import, the server must restart to finish
+  recovery. On Kubernetes, `kubectl rollout restart deploy/my-omb-openmausbot`
+  triggers this.
+- **Single-writer precaution**: do not use the workspace during export or
+  import. Stop external editors and managed desktops before exporting.
+
+### Isolated restore verification
+
+The repository includes a workspace-backup verification workflow that runs
+against two isolated fixture servers (no live data):
+
+```sh
+node --experimental-strip-types scripts/verify-workspace-backup.ts
+```
+
+This is documented in
+[docs/verification/workspace-backups.md](../../docs/verification/workspace-backups.md).
+Do not run it against a live cluster or production data.
+
+## Static verification
+
+```sh
+helm lint ./deploy/kubernetes --set publicURL=https://maus.example.com
+
+node deploy/kubernetes/verify.mjs
+```
+
+The `verify.mjs` script runs `helm lint` and `helm template`, then parses the
+rendered YAML to assert structural invariants. It requires no cluster and no
+root `package.json` changes.
+
+## Unverified runtime behaviour
+
+The following are not covered by static verification and must be validated
+against a real cluster:
+
+- Chat and pairing flow end-to-end
+- Real engine turns (AI provider calls)
+- SSE event stream delivery through Caddy and Ingress
+- Routine execution and webhook delivery
+- Server restart recovery after workspace restore
+- PersistentVolume and StorageClass compatibility
+- Ingress controller compatibility (class, annotations, TLS termination)
+- Process limit behaviour and `OMB_TURNS_MAX_RUNNING` interaction with
+  cgroup limits

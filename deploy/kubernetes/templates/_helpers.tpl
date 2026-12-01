@@ -1,0 +1,60 @@
+{{- define "openmausbot.name" -}}
+{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{- define "openmausbot.fullname" -}}
+{{- if .Values.fullnameOverride }}
+{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
+{{- else }}
+{{- printf "%s-%s" .Release.Name (include "openmausbot.name" .) | trunc 63 | trimSuffix "-" }}
+{{- end }}
+{{- end }}
+
+{{- define "openmausbot.labels" -}}
+app.kubernetes.io/name: {{ include "openmausbot.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- end }}
+
+{{- define "openmausbot.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "openmausbot.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+
+{{- define "openmausbot.harnessContainerName" -}}harness{{- end }}
+{{- define "openmausbot.caddyContainerName" -}}caddy{{- end }}
+
+{{- define "openmausbot.validateValues" -}}
+{{- if not .Values.publicURL -}}
+{{- fail "publicURL is required. Set it to the HTTPS origin where this server is reachable (e.g. https://maus.example.com)." -}}
+{{- end -}}
+{{- if not (hasPrefix "https://" .Values.publicURL) -}}
+{{- fail (printf "publicURL must start with https://, got %q" .Values.publicURL) -}}
+{{- end -}}
+{{- $stripped := .Values.publicURL | trimPrefix "https://" -}}
+{{- if not $stripped -}}
+{{- fail "publicURL must have a non-empty host after https://" -}}
+{{- end -}}
+{{- if or (contains "/" $stripped) (contains "?" $stripped) (contains "#" $stripped) -}}
+{{- fail (printf "publicURL must not contain a path, query string or fragment, got %q" .Values.publicURL) -}}
+{{- end -}}
+{{- if contains ":" $stripped -}}
+{{- fail (printf "publicURL must not contain a port number, got %q" .Values.publicURL) -}}
+{{- end -}}
+{{- $turns := .Values.turnsMaxRunning -}}
+{{- if not (or (kindIs "float64" $turns) (kindIs "int64" $turns)) -}}
+{{- fail (printf "turnsMaxRunning must be a number, got %T" $turns) -}}
+{{- end -}}
+{{- $turnsInt := int $turns -}}
+{{- if lt $turnsInt 1 -}}
+{{- fail (printf "turnsMaxRunning must be a positive integer, got %v" $turns) -}}
+{{- end -}}
+{{- if and (kindIs "float64" $turns) (ne $turns (float64 $turnsInt)) -}}
+{{- fail (printf "turnsMaxRunning must be a positive integer, got %v" $turns) -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "openmausbot.hostFromPublicURL" -}}
+{{- .Values.publicURL | trimPrefix "https://" | trimSuffix "/" -}}
+{{- end -}}
