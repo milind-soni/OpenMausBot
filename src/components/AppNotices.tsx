@@ -43,7 +43,7 @@ import { openKeySettings } from "./keys/key-focus";
 import { ModelgoOfferCard, type ModelgoCardAction } from "./ModelgoOffer";
 import { LinkButton, NoticeCard, NoticeToast, NotNowButton } from "./NoticeCard";
 import { useDesktopNotices, useOtherDialogOpen } from "./notice-dialogs";
-import { localDesktopPage } from "./onboarding/WelcomeGate";
+import { localDesktopPage } from "./onboarding/welcome-viewer";
 import { UpdatesConsentDialog, updatesConsentBridge, useUpdatesConsent } from "./UpdatesConsent";
 import { useMausBotWelcomeDue } from "./MausBotWelcome";
 import { NewLookNotice, reportNewLook } from "./NewLookNotice";

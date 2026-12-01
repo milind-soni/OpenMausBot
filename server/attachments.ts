@@ -10,7 +10,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { link, open, unlink } from "node:fs/promises";
+import { link, open, readFile, stat, unlink } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { FILE_MAX_BYTES, PREVIEW_MAX_BYTES } from "../shared/upload-limits.ts";
 import { DATA_DIR } from "./config.ts";
@@ -757,13 +757,39 @@ export function attachmentExists(name: string): boolean {
   }
 }
 
-/** Only a bare filename inside ATTACHMENTS_DIR resolves: the route must never become a file server for the data dir. */
-export function readAttachment(name: string): { bytes: Buffer; mime: string } | null {
+function attachmentPath(name: string): string | null {
   if (!/^[A-Za-z0-9-]+\.(png|jpg|jpeg|gif|webp|mp3|wav)$/.test(name)) return null;
   const path = join(ATTACHMENTS_DIR, name);
-  if (extname(path) === ".jpeg") return null;
+  return extname(path) === ".jpeg" ? null : path;
+}
+
+export async function attachmentExistsAsync(name: string): Promise<boolean> {
+  const path = attachmentPath(name);
+  if (!path) return false;
+  try {
+    return (await stat(path)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** Only a bare filename inside ATTACHMENTS_DIR resolves: the route must never become a file server for the data dir. */
+export function readAttachment(name: string): { bytes: Buffer; mime: string } | null {
+  const path = attachmentPath(name);
+  if (!path) return null;
   try {
     return { bytes: readFileSync(path), mime: mimeForExt(extname(path)) };
+  } catch {
+    return null;
+  }
+}
+
+/** Async variant for HTTP handlers so attachment downloads do not block the event loop. */
+export async function readAttachmentAsync(name: string): Promise<{ bytes: Buffer; mime: string } | null> {
+  const path = attachmentPath(name);
+  if (!path) return null;
+  try {
+    return { bytes: await readFile(path), mime: mimeForExt(extname(path)) };
   } catch {
     return null;
   }
