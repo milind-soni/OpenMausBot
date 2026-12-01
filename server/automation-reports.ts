@@ -3,7 +3,8 @@
 // the automation, and a run with nothing to tell writes nothing. A card a run waits on is copied there, and answering
 // the copy answers the run. Nothing is written into a chat while a turn runs or settles in it: a line waits for the
 // next flush, which the server runs whenever it releases what was queued behind a turn, ahead of that queue. A routine
-// that delivers to the brief posts no line: its answer goes to the brief, which reads it as a small JSON result.
+// that delivers to the brief posts no line: its answer goes to the brief, which reads it as a small JSON result. A run
+// that already posted into a room or another thread said its piece there: its closing words post no second copy here.
 import { liveCardKind } from "../shared/live-approval.ts";
 import type { AutomationLine } from "../shared/routine-run.ts";
 import { ROUTINE_HANDOFF_WAIT } from "../shared/routines.ts";
@@ -127,6 +128,8 @@ const withNote = (reply: RunReply, note: string | null): RunReply =>
 export function createAutomationReports(deps: AutomationReportDeps) {
   const { store } = deps;
   const waiting = new Map<string, Waiting>();
+  /** Runs that posted into a room or another thread while they worked. */
+  const postedElsewhere = new Set<string>();
   let resumed = false;
   let flushing = false;
 
@@ -160,7 +163,12 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     return lines.flatMap((message) => message.attachments ?? []).filter((file) => file.kind !== "image" || !file.fromTool);
   };
 
-  const read = (run: RoutineRun, message: Message | undefined) => readRunReply(message?.text ?? "", sentWith(run, message).length > 0);
+  /** A run that posted into a room or another thread stays quiet here unless it asks the person or sends a file. */
+  const read = (run: RoutineRun, message: Message | undefined): RunReply => {
+    const files = sentWith(run, message).length > 0;
+    const reply = readRunReply(message?.text ?? "", files);
+    return !reply.quiet && reply.question === undefined && !files && postedElsewhere.has(run.id) ? { quiet: true } : reply;
+  };
 
   /** The automation's line before this run's in the chat, written or still waiting ahead of it, says a run failed. */
   const lastSaidFailed = (run: RoutineRun, threadId: string): boolean => {
@@ -276,7 +284,11 @@ export function createAutomationReports(deps: AutomationReportDeps) {
           waiting.set(run.id, run.status === "failed" ? { kind: "failure", run, detail: run.error ?? "" } : { kind: "reply", run });
         }
       }
-      for (const [key, line] of waiting) if (write(line)) waiting.delete(key);
+      for (const [key, line] of waiting) {
+        if (!write(line)) continue;
+        waiting.delete(key);
+        if (line.kind !== "card") postedElsewhere.delete(line.run.id);
+      }
     } finally {
       flushing = false;
     }
@@ -322,6 +334,11 @@ export function createAutomationReports(deps: AutomationReportDeps) {
 
   return {
     flush,
+    /** A run's own conversation posted into a room or another thread: that post is its report. */
+    postedElsewhere(threadId: string): void {
+      const run = deps.routines()?.runForThread(threadId);
+      if (run?.target === "bot" && (run.status === "running" || run.status === "waiting")) postedElsewhere.add(run.id);
+    },
     /** A run's turn ended: once the run is complete, its reply becomes one line in the chat it reports to, or nothing. */
     runSettled(run: RoutineRun, turnId?: string): void {
       if (run.target !== "bot" || run.status !== "completed" || !run.threadId) return;
@@ -337,6 +354,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
         const noted = withNote(reply, deps.notes?.take(run.id, deps.threadLanguage?.(run.threadId)) ?? null);
         if (noted.quiet) deps.routines()?.noteReport(run.id, { state: "quiet" });
         else if (bot) deps.notify("done", bot, run.threadId, noted.text, run);
+        postedElsewhere.delete(run.id);
       }
     },
     /** A run failed in a way the person is told about: one line says so where its reports go. */
