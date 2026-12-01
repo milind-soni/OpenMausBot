@@ -59,6 +59,12 @@ export class LiveK8sClient implements K8sClient {
           targetPort: 8787 as unknown as k8s.IntOrString,
           protocol: 'TCP',
         },
+        {
+          name: 'novnc',
+          port: 6901,
+          targetPort: 6901 as unknown as k8s.IntOrString,
+          protocol: 'TCP',
+        },
       ],
     };
     await this.core.createNamespacedService({
@@ -84,7 +90,10 @@ export class LiveK8sClient implements K8sClient {
         {
           name: 'desktop',
           image: spec.image,
-          ports: [{ containerPort: 8787, name: 'http', protocol: 'TCP' }],
+          ports: [
+            { containerPort: 8787, name: 'http', protocol: 'TCP' },
+            { containerPort: 6901, name: 'novnc', protocol: 'TCP' },
+          ],
           resources: spec.resources,
           env: [
             { name: 'OMB_COMPUTER_GATEWAY_TOKEN_SHA256', value: spec.gatewayTokenHash },

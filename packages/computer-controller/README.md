@@ -78,7 +78,7 @@ into the workspace.  The root lockfile will then include
 
 ## Container details
 
-- **Service port**: 8787 (container port 8787, targetPort 8787)
+- **Service ports**: 8787 (http, container port 8787, targetPort 8787), 6901 (novnc, container port 6901, targetPort 6901)
 - **Workspace mount**: `/home/cua/workspace`
 - **Endpoint format**: `http://computer-<uid>.<namespace>.svc.cluster.local:8787`
 - **Env propagation**: `OMB_COMPUTER_GATEWAY_TOKEN_SHA256` is set from `spec.gatewayTokenHash`

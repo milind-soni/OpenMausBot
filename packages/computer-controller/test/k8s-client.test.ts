@@ -373,8 +373,46 @@ describe('LiveK8sClient', () => {
     });
   });
 
+  describe('createService', () => {
+    it('creates ClusterIP Service with http:8787 and novnc:6901 ports', async () => {
+      const core = mockCoreV1Api();
+      const custom = mockCustomObjectsApi();
+      const client = new LiveK8sClient(createKubeConfig(core, custom), 'test-ns');
+
+      await client.createService({
+        name: 'computer-comp-uid-1',
+        namespace: 'test-ns',
+        labels: { 'app.kubernetes.io/part-of': 'openmausbot', 'mausbot.io/computer-uid': 'comp-uid-1' },
+        selector: { 'mausbot.io/computer-uid': 'comp-uid-1' },
+        ownerRef: OWNER_REF,
+      });
+
+      expect(core._calls.length).toBe(1);
+      const call = core._calls[0];
+      expect(call.method).toBe('createNamespacedService');
+      const body = (call.args as any).body;
+
+      expect(body.spec.type).toBe('ClusterIP');
+      expect(body.spec.ports).toHaveLength(2);
+
+      const httpPort = body.spec.ports.find((p: any) => p.name === 'http');
+      expect(httpPort).toBeDefined();
+      expect(httpPort.port).toBe(8787);
+      expect(httpPort.targetPort).toBe(8787);
+      expect(httpPort.protocol).toBe('TCP');
+
+      const novncPort = body.spec.ports.find((p: any) => p.name === 'novnc');
+      expect(novncPort).toBeDefined();
+      expect(novncPort.port).toBe(6901);
+      expect(novncPort.targetPort).toBe(6901);
+      expect(novncPort.protocol).toBe('TCP');
+
+      expect(body.spec.selector).toEqual({ 'mausbot.io/computer-uid': 'comp-uid-1' });
+    });
+  });
+
   describe('createPod', () => {
-    it('maps port 8787, mount /home/cua/workspace, token hash env, automountServiceAccountToken false', async () => {
+    it('maps ports 8787 (http) and 6901 (novnc), mount /home/cua/workspace, token hash env, automountServiceAccountToken false', async () => {
       const core = mockCoreV1Api();
       const custom = mockCustomObjectsApi();
       const client = new LiveK8sClient(createKubeConfig(core, custom), 'test-ns');
@@ -390,10 +428,17 @@ describe('LiveK8sClient', () => {
 
       expect(body.spec.containers).toHaveLength(1);
       const container = body.spec.containers[0];
-      expect(container.ports).toHaveLength(1);
-      expect(container.ports[0].containerPort).toBe(8787);
-      expect(container.ports[0].name).toBe('http');
-      expect(container.ports[0].protocol).toBe('TCP');
+      expect(container.ports).toHaveLength(2);
+
+      const httpPort = container.ports.find((p: any) => p.name === 'http');
+      expect(httpPort).toBeDefined();
+      expect(httpPort.containerPort).toBe(8787);
+      expect(httpPort.protocol).toBe('TCP');
+
+      const novncPort = container.ports.find((p: any) => p.name === 'novnc');
+      expect(novncPort).toBeDefined();
+      expect(novncPort.containerPort).toBe(6901);
+      expect(novncPort.protocol).toBe('TCP');
 
       expect(container.volumeMounts).toHaveLength(1);
       expect(container.volumeMounts[0].mountPath).toBe('/home/cua/workspace');
