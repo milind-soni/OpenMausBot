@@ -38,6 +38,9 @@ import type { ForkOrigin, TaskClosedBy, TaskOpenedBy } from "./task-provenance.t
 import type { CompanionEndpointsSnapshot } from "./responses.ts";
 /** What a team bot's main chat is called, beside each person's own chats. */
 export const SHARED_CHAT_TITLE = "Shared chat";
+/** How the sidebar draws a bot's job: plain text, an outlined chip, or a filled chip. */
+export const ROLE_BADGE_STYLES = ["text", "outline", "solid"] as const;
+export type RoleBadgeStyle = typeof ROLE_BADGE_STYLES[number];
 
 export type { LiveCallRecord, LiveCallState, LiveCallStatus, LiveClient, LiveCodexProgressFrame, LiveElevenLabsSession, LiveElevenLabsTransport, LiveEndReason, LiveFishRelayCommand, LiveFishRelayEvent, LiveFishSessionToken, LiveFishTransport, LiveGeminiSession, LiveGeminiTransport, LiveHistoryLimits, LiveKeySource, LiveProvider, LiveSettings, LiveSpokenLine } from "./live-call-wire.ts";
 export type { ForkOrigin, TaskClosedBy, TaskOpenedBy } from "./task-provenance.ts";
@@ -286,6 +289,10 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   mascotBody?: BotBodyId | null;
   /** Overrides both eyes and mouth. Absent or null preserves the body's default inks. */
   mascotFaceColor?: MascotFaceColor | null; /** Lowercase `#rrggbb` tint for the avatar body only. Absent or null uses `color`. */ mascotBodyColor?: string | null; mascotMaterial?: MascotMaterial | null;
+  /** How the job shows beside the name. Absent or null is plain text. */
+  roleBadgeStyle?: RoleBadgeStyle | null;
+  /** Lowercase `#rrggbb` for the job badge. Absent or null uses the avatar colour. */
+  roleBadgeColor?: string | null;
   /** App-owned attachment served as this bot's custom profile image;
    * always present on the wire, null when the bot has none. */
   avatarUrl: string | null;

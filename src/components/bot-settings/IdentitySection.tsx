@@ -12,6 +12,7 @@ import { Field, inputCls } from "./field";
 import type { BotPatch } from "./useBotSettingsDerived";
 import { useBotEditor } from "./BotEditorContext";
 import { PackageProvenance } from "./PackageProvenance";
+import { RoleBadgeControls, RoleBadgePreview } from "./RoleBadgeControls";
 import { ProposalStatus } from "./ProposalStatus";
 import { randomBotName } from "@/lib/random-bot-name";
 import { intlLocale, t } from "@/lib/i18n";
@@ -76,6 +77,13 @@ export function IdentitySection({
           onChange={(e) => patch({ title: e.target.value })}
         />
       </Field>}
+      {shows("title") && !draft && <div data-identity-role-badge className="block">
+        <div className="mb-1.5 flex items-center justify-between gap-3">
+          <span className="text-[13px] text-ink-secondary">{t("botSettings.roleBadge.title")}</span>
+          <span className="flex min-w-0 max-w-[60%]"><RoleBadgePreview bot={bot} /></span>
+        </div>
+        <RoleBadgeControls bot={bot} onPatch={patch} />
+      </div>}
       {shows("blurb") && <div className="block">
         <div className="mb-1.5 flex items-center justify-between gap-3">
           <label htmlFor={`bot-instructions-${bot.id}`} className="text-[13px] text-ink-secondary">

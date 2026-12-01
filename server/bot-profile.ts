@@ -13,6 +13,7 @@ import {
 } from "../shared/bot-avatar.ts";
 import { BOT_PROFILE_LIMITS, fitsOnOneLine } from "../shared/bot-profile.ts";
 import { REPLY_STYLES } from "../shared/reply-style.ts";
+import { ROLE_BADGE_STYLES } from "../shared/wire.ts";
 import { BOT_BODY_IDS, botBodySchema } from "../shared/bot-body.ts";
 import { VOICE_PLAYBACK_RATES, type VoicePlaybackRate } from "../shared/voice-playback.ts";
 
@@ -39,6 +40,8 @@ export const BOT_PROFILE_PATCH_FIELDS = [
   "voicePlaybackRate",
   "speakReplies",
   "replyStyle",
+  "roleBadgeStyle",
+  "roleBadgeColor",
 ] as const;
 
 export const profilePatchSchema = z.object({
@@ -84,6 +87,8 @@ export const profilePatchSchema = z.object({
   voicePlaybackRate: z.union([z.number().refine((value): value is VoicePlaybackRate => VOICE_PLAYBACK_RATES.includes(value as VoicePlaybackRate)), z.null()]).optional(),
   speakReplies: z.boolean({ error: "speakReplies must be true or false" }).optional(),
   replyStyle: z.enum(REPLY_STYLES, { error: "replyStyle must be default or conversational" }).optional(),
+  roleBadgeStyle: z.enum(ROLE_BADGE_STYLES).nullable().optional(),
+  roleBadgeColor: mascotBodyColorSchema.nullable().optional(),
 });
 
 export type BotProfilePatchInput = z.input<typeof profilePatchSchema>;
@@ -109,6 +114,8 @@ export type BotProfilePatch = Partial<
     | "voicePlaybackRate"
     | "speakReplies"
     | "replyStyle"
+    | "roleBadgeStyle"
+    | "roleBadgeColor"
   >
 >;
 
@@ -136,6 +143,12 @@ export function parseBotProfilePatch(input: BotProfilePatchInput, strict = false
     }
     if (issue?.path[0] === "mascotFaceColor") {
       return { ok: false, error: "mascotFaceColor must be white, black, or null" };
+    }
+    if (issue?.path[0] === "roleBadgeStyle") {
+      return { ok: false, error: `roleBadgeStyle must be ${ROLE_BADGE_STYLES.join(", ")}, or null` };
+    }
+    if (issue?.path[0] === "roleBadgeColor") {
+      return { ok: false, error: "roleBadgeColor must be a #rrggbb hex colour or null" };
     }
     if (issue?.path[0] === "mascotBodyColor") {
       return { ok: false, error: "mascotBodyColor must be a #rrggbb hex colour or null" };

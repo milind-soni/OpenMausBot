@@ -14,6 +14,8 @@ import { currentTaskBot, type Bot } from "@/state/store";
 import type { ApprovalMode } from "../../../shared/approval-mode";
 import { BOT_PROFILE_LIMITS } from "../../../shared/bot-profile";
 import { REPLY_STYLES, type ReplyStyle } from "../../../shared/reply-style";
+import { ROLE_BADGE_STYLES, type RoleBadgeStyle } from "../../../shared/wire";
+import { RoleBadgeControls, RoleBadgePreview } from "../bot-settings/RoleBadgeControls";
 import { ApprovalChip } from "../ComposerPlusMenu";
 import { useDesktopCapabilities } from "../DesktopCapabilities";
 import { DefaultBotHideRow } from "../DefaultBotControls";
@@ -85,6 +87,11 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
     tooltip: entry.id === "turns" && turnsHelp ? `${turnsHelp.label}. ${turnsHelp.reason}` : entry.id === "live" ? t("call.mode.liveHint") : callModeHint("turns", { config: state.config }),
   }));
 
+  const badgeOptions: SegmentOption<RoleBadgeStyle>[] = ROLE_BADGE_STYLES.map((style) => ({
+    value: style,
+    label: t(({ text: "botSettings.roleBadge.style.text", outline: "botSettings.roleBadge.style.outline", solid: "botSettings.roleBadge.style.solid" } as const)[style]),
+  }));
+  const badgeStyle = bot.roleBadgeStyle ?? "text";
   const replyOptions: SegmentOption<ReplyStyle>[] = REPLY_STYLES.map((style) => ({
     value: style,
     label: t(REPLY_STYLE_LABELS[style][0]),
@@ -259,6 +266,25 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
             className="min-w-0 flex-1 bg-transparent text-right text-[13px] text-ink-secondary outline-none placeholder:text-ink-tertiary focus:text-ink"
           />
         </label>
+        <ColRow data-panel-row="role-badge">
+          <div className="flex items-center gap-2.5">
+            <RowIcon icon={Tag} />
+            <RowText title={t("botSettings.roleBadge.title")} />
+            <span className="ms-auto flex min-w-0 max-w-[55%]"><RoleBadgePreview bot={bot} /></span>
+          </div>
+          <div className="pl-[38px]">
+            <Segmented
+              attr="data-role-badge-style"
+              label={t("botSettings.roleBadge.title")}
+              value={badgeStyle}
+              onChange={(style) => patch({ roleBadgeStyle: style === "text" ? null : style })}
+              options={badgeOptions}
+            />
+          </div>
+          {badgeStyle !== "text" && (
+            <div className="pl-[38px]"><RoleBadgeControls bot={bot} onPatch={patch} pills={false} /></div>
+          )}
+        </ColRow>
         {slackUrl && (
           <a data-panel-row="slack" href={slackUrl} target="_blank" rel="noopener noreferrer" className={cn(rowCls, "hover:bg-ink/[0.03]")}>
             <RowIcon icon={Slack} />

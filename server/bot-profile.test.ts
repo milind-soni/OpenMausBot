@@ -160,6 +160,34 @@ describe("mascotBodyColor", () => {
   });
 });
 
+describe("roleBadgeStyle", () => {
+  it.each(["text", "outline", "solid", null] as const)("accepts %s at both profile boundaries", (roleBadgeStyle) => {
+    for (const strict of [true, false]) {
+      expect(parseBotProfilePatch({ roleBadgeStyle }, strict)).toEqual({ ok: true, patch: { roleBadgeStyle } });
+    }
+  });
+
+  it.each(["neon", "", 1, {}])("rejects %j", (roleBadgeStyle) => {
+    expect(parseBotProfilePatch({ roleBadgeStyle } as never, true)).toEqual({
+      ok: false, error: "roleBadgeStyle must be text, outline, solid, or null",
+    });
+  });
+});
+
+describe("roleBadgeColor", () => {
+  it.each([["#12ab9f", "#12ab9f"], ["#ABCDEF", "#abcdef"], [null, null]] as const)("accepts %s at both profile boundaries", (input, saved) => {
+    for (const strict of [true, false]) {
+      expect(parseBotProfilePatch({ roleBadgeColor: input }, strict)).toEqual({ ok: true, patch: { roleBadgeColor: saved } });
+    }
+  });
+
+  it.each(["red", "#fff", "12ab9f", "url(#x)", ""])("rejects %j", (roleBadgeColor) => {
+    expect(parseBotProfilePatch({ roleBadgeColor } as never, true)).toEqual({
+      ok: false, error: "roleBadgeColor must be a #rrggbb hex colour or null",
+    });
+  });
+});
+
 describe("mascotMaterial", () => {
   it.each(["fluffy", "matte", "metallic", null] as const)("accepts %s at both profile boundaries", (mascotMaterial) => {
     for (const strict of [true, false]) {

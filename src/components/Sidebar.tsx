@@ -11,7 +11,7 @@ import { openBotRow } from "@/state/thread-navigation";
 import { openRoomRow } from "@/lib/last-room-thread";
 
 import { BotAvatar } from "./Avatar"; import { useMotionBeat } from "./mascot-beat";
-import { BotEngineMark, BotModelBadge, botTooltip } from "./BotModelBadge"; import { SidebarBotRole } from "./BotRole";
+import { BotEngineMark, BotModelBadge, botTooltip } from "./BotModelBadge"; import { roleBadgeHex, SidebarBotRole } from "./BotRole";
 import { stateForBot } from "@/lib/mascot";
 import { cn } from "@/lib/cn";
 import { searchMatchesThreads, useSearchDisclosure } from "@/lib/search-disclosure";
@@ -803,7 +803,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
                 <title>{t("call.live.badge")}</title>
               </Phone>
             )}
-            {!renaming && <BotPlaceMark mark={placeMark} />}{!simpleList && title && !renaming && <SidebarBotRole role={title} />}
+            {!renaming && <BotPlaceMark mark={placeMark} />}{title && !renaming && (!simpleList || (bot.roleBadgeStyle && bot.roleBadgeStyle !== "text")) && <SidebarBotRole role={title} style={bot.roleBadgeStyle} color={roleBadgeHex(bot)} />}
           </span>
           {last && !renaming && !expanded && (
             <span className={cn(
