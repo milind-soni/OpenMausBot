@@ -13,7 +13,7 @@ import { conversationLanguage, serverLine } from "../server-lines.ts";
 import { boxUploadsDir } from "../bot-box/plan.ts";
 import { harnessMcpTokenEnv } from "../harness-mcp-token.ts";
 import { AGENTS_NODE_FLAG, SPAWNED_PROXIES } from "../proxy-paths.ts";
-import { EmailError, LASTING_SENDING_FAULTS, LIST_MAX, listMailboxes, listMessages, readMessage, searchMessages, sendMessage, SendingError } from "./client.ts";
+import { EmailError, LASTING_SENDING_FAULTS, LIST_MAX, listMailboxes, MAX_FILE_ATTACHMENT_BYTES, listMessages, readMessage, saveDraft, searchMessages, sendMessage, SendingError, type FileAttachment } from "./client.ts";
 import { EMAIL_CANT_SEND_PROMPT, EMAIL_CANT_SEND_TEXT, EMAIL_INSTRUCTIONS, EMAIL_NOT_CONNECTED_TEXT, EMAIL_NOT_SENT_TEXT, EMAIL_PROMPT, EMAIL_TO_CONNECT_PROMPT } from "./instructions.ts";
 import { sendingProblem, type EmailService } from "./service.ts";
 import type { EmailAccount } from "./store.ts";
@@ -45,8 +45,11 @@ export interface EmailHostDeps {
   /** Calls back on what the store changes. */
   onChange?(listener: (change: { type: string; threadId?: string; botId?: string }) => void): unknown;
   /** Test seams. */
-  run?: Partial<{ listMailboxes: typeof listMailboxes; listMessages: typeof listMessages; searchMessages: typeof searchMessages; readMessage: typeof readMessage; sendMessage: typeof sendMessage }>;
+  run?: Partial<{ listMailboxes: typeof listMailboxes; listMessages: typeof listMessages; searchMessages: typeof searchMessages; readMessage: typeof readMessage; sendMessage: typeof sendMessage; saveDraft: typeof saveDraft }>;
 }
+
+/** Reads one of the calling bot's own files for an attachment, by attach_file's rule (server/bot-attachment.ts readBotFile). */
+export type EmailFileReader = (path: string) => Promise<{ name: string; mime: string; content: Buffer }>;
 
 /** Whether this bot gets the Email tools at all: off with connected apps off, or with a scope or grant record that leaves it out. */
 export function emailAllowedFor(bot: Pick<EmailBot, "composio" | "connectorScopes" | "connectorTools">): boolean {
@@ -83,7 +86,7 @@ export function createEmailHost(deps: EmailHostDeps) {
       for (const bot of bots) gone(join(root, bot, change.threadId));
     }
   });
-  const run = { listMailboxes, listMessages, readMessage, searchMessages, sendMessage, ...deps.run };
+  const run = { listMailboxes, listMessages, readMessage, searchMessages, sendMessage, saveDraft, ...deps.run };
   const allowedHere = () => deps.appAllowed?.() ?? true;
   const shown = (bot: EmailBot) => emailAllowedFor(bot) && !serverTurnedOff(bot.toolsOff, "email");
   const mounts = (bot: EmailBot) => allowedHere() && service.mounted() && shown(bot);
@@ -96,7 +99,24 @@ export function createEmailHost(deps: EmailHostDeps) {
     return accounts[0]!;
   }
 
-  async function call(name: EmailToolName, args: Record<string, any>, mailbox: EmailAccount, capability: { botId: string; threadId: string }, assertActive: () => void): Promise<EmailToolResult> {
+  async function files(paths: unknown, openFile: EmailFileReader | undefined): Promise<{ files?: FileAttachment[] }> {
+    if (!Array.isArray(paths) || !paths.length) return {};
+    if (!openFile) throw new EmailError("refused", "Files can't be attached from here.");
+    const files: FileAttachment[] = [];
+    let total = 0;
+    for (const path of paths as string[]) {
+      let file: Awaited<ReturnType<EmailFileReader>>;
+      try { file = await openFile(path); }
+      catch (error) { throw new EmailError("not-found", `${path} could not be attached: ${(error as Error).message}. Attach only files from your working folder or this chat, as with attach_file.`); }
+      // Stops reading at the cap rather than holding every file first.
+      total += file.content.length;
+      if (total > MAX_FILE_ATTACHMENT_BYTES) throw new EmailError("too-big", `The files come to more than ${MAX_FILE_ATTACHMENT_BYTES / 1024 ** 2} MB together, so nothing was attached.`);
+      files.push({ filename: file.name, contentType: file.mime, content: file.content });
+    }
+    return { files };
+  }
+
+  async function call(name: EmailToolName, args: Record<string, any>, mailbox: EmailAccount, capability: { botId: string; threadId: string }, assertActive: () => void, openFile?: EmailFileReader): Promise<EmailToolResult> {
     const { guard } = service;
     const box = typeof args.mailbox === "string" && args.mailbox ? args.mailbox : "INBOX";
     const limit = Math.min(args.limit ?? 20, LIST_MAX);
@@ -115,8 +135,10 @@ export function createEmailHost(deps: EmailHostDeps) {
           const references = [...ancestors, ...(original.messageId ? [original.messageId] : [])];
           threading = { ...(original.messageId ? { inReplyTo: original.messageId } : {}), ...(references.length ? { references: references.join(" ") } : {}) };
         }
-        return emailText({ account: from, ...await run.sendMessage(mailbox, guard, { to: args.to, subject: args.subject, text: args.text, ...pick(args, ["cc", "bcc", "html", "inline_images"]), ...threading }, assertActive) });
+        return emailText({ account: from, ...await run.sendMessage(mailbox, guard, { to: args.to, subject: args.subject, text: args.text, ...pick(args, ["cc", "bcc", "html", "inline_images"]), ...await files(args.attachments, openFile), ...threading }, assertActive) });
       }
+      case "EMAIL_SAVE_DRAFT":
+        return emailText({ account: from, ...await run.saveDraft(mailbox, guard, { subject: args.subject, text: args.text, ...pick(args, ["to", "cc", "bcc", "html", "inline_images", "mailbox"]), ...await files(args.attachments, openFile), ...(args.replace_uid ? { replaceUid: args.replace_uid } : {}) }) });
     }
   }
 
@@ -141,7 +163,8 @@ export function createEmailHost(deps: EmailHostDeps) {
 
     /** The JSON-RPC entry the harness proxy reaches: tools/list (what this bot may run) and tools/call (validate, verdict, run). */
     /** `readOnly`: only the reading tools, and what any other answers (work from the person's other place, server/bot-link/far-side.ts). */
-    async handle(body: unknown, capability: { botId: string; threadId: string }, assertActive: () => void, readOnly?: string): Promise<{ tools: EmailTool[]; instructions: string } | EmailToolResult> {
+    /** `openFile`: reads the bot's own files for `attachments`; without it no file can be attached. */
+    async handle(body: unknown, capability: { botId: string; threadId: string }, assertActive: () => void, readOnly?: string, openFile?: EmailFileReader): Promise<{ tools: EmailTool[]; instructions: string } | EmailToolResult> {
       const request = (body ?? {}) as { method?: unknown; params?: unknown };
       // Re-read the live bot on every call, so a permission change wins over a request authenticated under the old one.
       const verdict = (name: string): Verdict => {
@@ -171,7 +194,7 @@ export function createEmailHost(deps: EmailHostDeps) {
       if (isEmailRead(name)) deps.markOutside(capability.threadId);
       let result: EmailToolResult;
       try {
-        result = await call(name, args, mailbox, capability, assertActive);
+        result = await call(name, args, mailbox, capability, assertActive, openFile);
       } catch (error) {
         if (error instanceof SendingError) {
           if (!LASTING_SENDING_FAULTS.has(error.fault)) return emailError(EMAIL_NOT_SENT_TEXT(error.message));

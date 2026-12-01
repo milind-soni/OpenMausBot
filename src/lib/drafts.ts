@@ -421,7 +421,24 @@ export function rememberFailedComposerSend(
   return failed;
 }
 
+const newChatLandings = new Map<string, string>();
+
+/** The blank chat's first send is retried in the conversation it created. A failure after that lands in that conversation's draft. */
+export function noteNewChatLanding(sendId: string | undefined, threadId: string): void {
+  if (sendId) newChatLandings.set(sendId, threadId);
+}
+
+function landedSend(sent: ComposerSendSnapshot): ComposerSendSnapshot {
+  const threadId = sent.sendId ? newChatLandings.get(sent.sendId) : undefined;
+  if (!threadId || !sent.threadId?.startsWith("new-chat-") || !sent.draftId.endsWith(`:${sent.threadId}`)) return sent;
+  newChatLandings.delete(sent.sendId);
+  const draftId = `${sent.draftId.slice(0, -sent.threadId.length)}${threadId}`;
+  // The blank chat's revision is not this conversation's. An untouched new conversation takes the prompt back; one the person already edited keeps its text and holds the failure beside it.
+  return { ...sent, threadId, draftId, revision: draftRevision(draftId) === 0 ? 0 : -1, replyToId: undefined };
+}
+
 export function recoverFailedComposerSend(sent: ComposerSendSnapshot): "restored" | "outbox" {
+  sent = landedSend(sent);
   if (draftRevision(sent.draftId) !== sent.revision) {
     rememberFailedComposerSend(sent.draftId, {
       sendId: sent.sendId,

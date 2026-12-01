@@ -107,6 +107,15 @@ const messageOf = (err: FailureInput): string => {
  * stays nested. */
 const HTTP_STATUS = /\(status (\d{3})\b[^)]*\)|\bHTTP (\d{3})\b|\bAPI Error:? (\d{3})\b/i;
 
+function terminalPatternText(text: string): string {
+  const statusOffsets = new Set<number>();
+  for (const match of text.matchAll(/\(status (\d{3})\b|\bHTTP (\d{3})\b|\bAPI Error:? (\d{3})\b/gi)) {
+    statusOffsets.add(match.index + match[0].search(/\d{3}/));
+  }
+  if (!statusOffsets.size) return text;
+  return text.replace(/\b(?:40[0-4]|422)\b/g, (status, offset: number) => statusOffsets.has(offset) ? status : "?");
+}
+
 function opensOwnReport(
   text: string,
   match: RegExpExecArray,
@@ -190,13 +199,14 @@ function httpStatusVerdict(text: string, provider: { openAi?: boolean }): ErrorC
  * failure. A signal kill (negative code) is never retried. */
 export function classifyError(err: FailureInput, provider: { openAi?: boolean } = {}): ErrorClassification {
   const text = messageOf(err);
+  const terminalText = terminalPatternText(text);
   // A surrounding HTTP 5xx/429 must not replay a provider safety block.
   if (isProviderSafetyBlock(text)) return { transient: false, reason: "provider_safety" };
   if (err && "exitCode" in err) {
     const { exitCode: code } = err;
     if (code !== null && code < 0) return { transient: false, reason: "interrupted" };
     for (const { pattern, reason } of TERMINAL_PATTERNS) {
-      if (pattern.test(text)) return { transient: false, reason };
+      if (pattern.test(terminalText)) return { transient: false, reason };
     }
     const statusVerdict = httpStatusVerdict(text, provider);
     if (statusVerdict) return statusVerdict;
@@ -206,7 +216,7 @@ export function classifyError(err: FailureInput, provider: { openAi?: boolean } 
     return { transient: false, reason: "terminal_exit" };
   }
   for (const { pattern, reason } of TERMINAL_PATTERNS) {
-    if (pattern.test(text)) return { transient: false, reason };
+    if (pattern.test(terminalText)) return { transient: false, reason };
   }
   const statusVerdict = httpStatusVerdict(text, provider);
   if (statusVerdict) return statusVerdict;

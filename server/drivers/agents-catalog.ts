@@ -323,12 +323,12 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "list_chat_attachments",
-    description: "List files available to this conversation, including images generated during the current turn. Returns attachment_ref, name, mime and size. Use get_chat_attachment to obtain a readable Local VM path; do not guess host paths.",
+    description: "List this conversation's files, including images generated this turn. Returns attachment_ref, name, mime and size. Use get_chat_attachment for a Local VM path; never guess host paths.",
     inputSchema: { type: "object", additionalProperties: false, properties: {} },
   },
   {
     name: "get_chat_attachment",
-    description: "Copy one conversation attachment into this turn's Local VM. Get attachment_ref from list_chat_attachments. Optional destination_dir is relative to /home/cua/workspace; default attachments/inbox/<bot>/<thread>. Identical existing copies are reused; modified files are preserved under their names and a fresh unique copy is made. Returns local_path, attachment_ref, name, mime, size, reused. Never uses another bot's VM or downloads a supplied URL. Currently requires a Linux Local VM host.",
+    description: "Copy a listed attachment into this turn's Linux Local VM. Use attachment_ref from list_chat_attachments. Optional destination_dir is relative to /home/cua/workspace; default attachments/inbox/<bot>/<thread>. Reuses identical copies; preserves edited files with a new copy under a unique name. Returns local_path, attachment_ref, name, mime, size, reused. Never uses another bot's VM or downloads URLs.",
     inputSchema: {
       type: "object", additionalProperties: false,
       properties: {

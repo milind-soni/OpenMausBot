@@ -1,5 +1,5 @@
 // Mistral Vibe over ACP (`vibe-acp`, github.com/mistralai/mistral-vibe). Verified against
-// vibe-acp 3.1.1 on 2026-11-13:
+// vibe-acp 3.1.1 on 2026-11-13; re-checked against 3.1.2 on 2026-11-30:
 //
 //   - initialize answers protocolVersion 1, loadSession true, promptCapabilities.image true,
 //     sessionCapabilities {list, fork, close} and exactly one auth method:
@@ -12,9 +12,10 @@
 //   - A browser sign-in leaves a populated `$VIBE_HOME/whoami_cache.json`; `MISTRAL_API_KEY`
 //     (Settings → Connections → Model providers, plan key) works with no sign-in.
 //   - session/new exposes three config options: `mode` (MausBot's approval modes map there),
-//     `model`, and `thinking` (off | high). `thinking` follows the chosen model's own default;
-//     item-specific thought levels prove nothing here, so variants stay off.
-//   - `vibe-acp --version` prints "vibe-acp 3.1.1".
+//     `model`, and `thinking`. 3.1.2 offers off | low | high | xhigh | max, starting on the chosen
+//     model's own current level, so it rides the session as a model variant (`modelVariants`);
+//     discovery leaves variants off rather than switching through every model to read them.
+//   - `vibe-acp --version` prints "vibe-acp 3.1.2".
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -183,6 +184,8 @@ export const mistralVibeSupport: AcpSupport = {
   },
   // Model is a session config option (see header); ids pass through unchanged.
   selectModel: { configId: "model" },
+  // vibe-acp 3.1.2's `thinking` select is its reasoning effort for the chosen model.
+  modelVariants: true,
   shareProcess: true,
   closeBeforeLiveLoad: true,
   resolveModels: resolveMistralVibeModels,

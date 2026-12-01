@@ -49,6 +49,9 @@ export const CHAT_WIDTH_IDS = ["standard", "wide", "full"] as const;
 export const SEND_KEYS = ["enter", "shift-enter", "mod-enter"] as const;
 export const PLACE_SWATCHES = ["blue", "green", "amber", "rose", "violet", "slate"] as const;
 export const TALK_KEYS = ["ctrl-opt-space", "ctrl-shift-space", "opt-shift-space"] as const;
+/** The composer's end buttons, by name, in the order Advanced mode may draw them; today's order is the default. */
+export const COMPOSER_BUTTONS = ["stop", "context", "mic", "call", "send"] as const;
+export const USAGE_INDICATORS = ["bars", "ring"] as const;
 const pinnedPage = z.object({ name: z.string().trim().min(1).max(40), url: z.string().trim().max(2048).regex(/^https?:\/\/\S+$/, "an http(s) address") }).strict();
 
 /** Preferences kept in the window or behind the desktop app's own bridge, by setting id; the renderer applies a frame with
@@ -66,6 +69,8 @@ export const WINDOW_PREFS = {
   "appearance.pinnedCircles": z.boolean(),
   "appearance.universalPins": z.boolean(),
   "appearance.pinnedPages": z.array(pinnedPage).max(6),
+  "appearance.usageIndicator": z.enum(USAGE_INDICATORS),
+  "appearance.composerOrder": z.array(z.enum(COMPOSER_BUTTONS)).max(COMPOSER_BUTTONS.length).refine((order) => new Set(order).size === order.length, "each button once"),
   "appearance.showComputers": z.boolean(),
   "appearance.windowFrame": z.boolean(),
   "appearance.sidebarColor": z.enum([...PLACE_SWATCHES, "none"]),

@@ -319,7 +319,7 @@ describe("attentionUnpinAction", () => {
   it("unpins a room thread via pinGroupTask", () => {
     const room = group("g", "Crew", "g0", { tasks: [{ threadId: "g0", title: "Crew", createdAt: 0, pinned: true }] });
     const [entry] = crossBotPinnedThreads([], [room], {});
-    expect(attentionUnpinAction(entry)).toEqual({ type: "pinGroupTask", groupId: "g", threadId: "g0", pinned: false, title: "Crew" });
+    expect(attentionUnpinAction(entry)).toEqual({ type: "pinGroupTask", groupId: "g", threadId: "g0", pinned: false });
   });
 });
 

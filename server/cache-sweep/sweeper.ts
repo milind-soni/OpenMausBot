@@ -294,8 +294,9 @@ export function createCacheSweeper(deps: CacheSweeperDeps) {
 
   /** One at a time: a sweep, the emergency pass and a clear never run together. */
   const serial = <T>(work: () => Promise<T>): Promise<T> => {
-    const next = (running ?? Promise.resolve()).catch(() => {}).then(work);
-    running = next.finally(() => { if (running === next) running = null; });
+    const next = (running ?? Promise.resolve()).catch(() => {}).then(work)
+      .finally(() => { if (running === next) running = null; });
+    running = next;
     return next;
   };
 
