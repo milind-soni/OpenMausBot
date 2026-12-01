@@ -709,10 +709,9 @@ async function authorize(
 ) {
   // Listing can be denied to the broker's key scope; authorize must still
   // work, with the alias guardrails degrading to first-account behavior.
-  const [held, accounts] = await Promise.all([
-    heldSession(installation, env, ctx),
-    listConnectedAccounts(env, actingUser(installation), [slug]).catch(() => []),
-  ]);
+  // The session first: it can move the installation to another user, and the listing must be that user's.
+  const held = await heldSession(installation, env, ctx);
+  const accounts = await listConnectedAccounts(env, actingUser(installation), [slug]).catch(() => []);
   const serviceAccounts = accounts.filter((account) => account.toolkit?.slug?.toLowerCase() === slug);
   const plan = planAccountLink(
     slug,
