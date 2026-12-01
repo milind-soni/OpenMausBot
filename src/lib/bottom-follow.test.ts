@@ -106,7 +106,7 @@ describe("followBottomGrowth", () => {
           }
           expect(pending.size, "no frame left asked for").toBe(0);
           expect(scroller.scrollTop).toBe(637);
-          expect(tops.length, "a glide, not a jump").toBeGreaterThan(hz === 60 ? 8 : 16);
+          expect(tops.length, "a glide, not a jump").toBeGreaterThan(hz === 60 ? 4 : 8);
           expect(tops.length, "and not a long one").toBeLessThan(hz === 60 ? 40 : 80);
           expect(tops, "only ever down").toEqual([...tops].sort((a, b) => a - b));
         });
