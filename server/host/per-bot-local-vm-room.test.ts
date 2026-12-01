@@ -70,6 +70,19 @@ describe("making room for a per-bot desktop", () => {
     expect(removed).not.toHaveBeenCalled();
   });
 
+  it("does not count a desktop as removed when the remove action calls itself off after its own status read", async () => {
+    let current = true;
+    const { perBot, removed } = room();
+    vi.mocked(container.containerComputerAction).mockImplementation(async (action, _runner, _platform, _target, _resources, proceed) => {
+      current = false;
+      if (action === "remove" && !proceed?.()) throw new Error("The Local VM remove was called off");
+      return { ...stopped, container: "missing" };
+    });
+
+    expect(await perBot.problem("docker", () => current)).toMatch(/limit is 1/);
+    expect(removed).not.toHaveBeenCalled();
+  });
+
   it("removes nothing for a turn already called off", async () => {
     const { perBot, seen } = room();
 
