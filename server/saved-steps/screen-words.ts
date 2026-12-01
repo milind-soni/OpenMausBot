@@ -54,9 +54,9 @@ export const FINAL_ACTIONS: Readonly<Record<string, LanguageWords>> = {
   // Indonesian buttons add -kan/-i/-lah to the verb (Kirimkan, Bayarkan, Konfirmasikan), so the verbs that take them are stems.
   id: { words: ["kirim*", "mengirim*", "kirim ulang", "kirim pesan", "hapus*", "menghapus*", "hapus permanen", "buang", "membuang",
     "kosongkan tempat sampah", "kosongkan tong sampah", "pindahkan ke tempat sampah", "pindah ke tempat sampah", "jangan simpan",
-    "jangan menyimpan", "beli", "membeli", "beli sekarang", "checkout", "bayar*", "membayar*", "pembayaran*", "buat pesanan",
-    "membuat pesanan", "pesan sekarang", "lakukan pemesanan", "berlangganan", "berhenti berlangganan", "batalkan langganan", "posting",
-    "unggah*", "mengunggah*", "publikasikan", "menerbitkan", "terbitkan", "bagikan", "membagikan", "balas", "membalas", "komentar",
+    "jangan menyimpan", "beli", "belilah", "belikan", "membeli", "membelikan", "beli sekarang", "checkout", "bayar*", "membayar*", "pembayaran*",
+    "buat pesanan", "membuat pesanan", "pesan sekarang", "lakukan pemesanan", "berlangganan", "berhenti berlangganan", "batalkan langganan",
+    "posting", "unggah*", "mengunggah*", "publikasikan", "menerbitkan", "terbitkan", "bagikan", "membagikan", "balas", "membalas", "komentar",
     "mengomentari", "ajukan", "mengajukan", "setuju*", "menyetujui", "konfirmasi*", "mengonfirmasi*", "transfer*", "mentransfer*", "tarik dana",
     "tarik uang", "penarikan", "menarik dana", "menarik uang", "copot pemasangan", "hapus pemasangan", "atur ulang", "reset",
     "matikan komputer", "matikan perangkat", "matikan sistem", "mematikan komputer", "mematikan perangkat", "mematikan sistem",
