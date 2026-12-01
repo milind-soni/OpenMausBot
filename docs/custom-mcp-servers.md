@@ -350,12 +350,16 @@ Each server's row in Plugins has a **Bots** line that says who has it, and
 
 The line reads, for example, "Selected bots · 1 of 7 · new bots don't get it".
 If some bots narrowed their own list earlier, a server that everyone else has
-reads "5 of 7 bots · Ada, Ben have a fixed list without it". When the new-bot
+reads "5 of 7 bots · Ada, Ben have a fixed list without it". Change then shows that
+mixed state as it is, with none of the three choices ticked, and choosing **All bots**
+adds the server to those lists after you review who gains it. When the new-bot
 template names a server list, that list decides for new bots and the row says
 so. Saving shows who gains and who loses access, and **Undo** puts the previous
 selection back while nothing has changed since. The **Add server** sheet has the
 same choice, so a server for selected bots is saved that way before it is ever
-switched on.
+switched on. Saving checks the server as it will be stored, so a server that runs on
+another computer, belongs to one bot, is each person's own or is blocked by policy is
+refused before anything is written.
 
 Choosing bots for one server never changes a bot's other servers, and never
 changes whether a bot picks up servers added later. A bot on "every enabled
@@ -370,11 +374,32 @@ servers the list named.
 
 The global switch and the selection are separate. Switching the server off keeps
 who was selected, and switching it on gives it back to the same bots. **No bots**
-clears the selection. A bot that is working keeps the servers it started with
+clears the selection. Saving writes in a fixed order. The server goes off and is
+marked unfinished, each bot is saved, and the last write restores the switch and
+clears the mark. If something fails in between, the server stays off and cannot be
+switched on, by the switch, by a bot or by an edit, until you open Change and save the
+selection again. The message says whether nothing was saved or saving stopped part
+way, and whether the server is on or off as read back from what is stored. A bot's
+own selection is written to disk before it counts as saved, so a retry compares with
+what is on disk. A bot that is working keeps the servers it started with
 and gets the change from its next turn. A local script outside the desktop app
 can narrow a selection while a bot works but not widen one, the same rule as the
 bot's own list. Only the admin scope may choose, and on a Team Cloud also only
-for bots the person can edit; a paired phone may not.
+for bots the person can edit; a paired phone may not. That includes a bot that gains or
+loses the server only because the server's flag changed, with nothing written to the
+bot itself. On a Team Cloud the sheet, the counts on the list and every refusal cover
+only the bots you can see, and a refusal never names one you can't.
+
+A bot that was not picked for a selected-only server cannot test, restart, sign in to,
+turn on or edit it through `mcp_server`, with or without an approval card, and the
+server's address and command stay out of its list. It can still turn the server off
+or remove it where an administrator may. A bot that was picked and turns the server
+on changes only the switch: nobody is added to anything. Removing a server, from
+Plugins or by a bot, first clears its name from every bot's `mcpOptIns` and ends any
+Undo for it; if a bot can't be updated the removal does not go ahead. Undo is kept in
+memory for 30 minutes (the last 20 changes), so a restart, a removal or an edit of the
+server, or any later change to its bots, ends it, and it needs the same permissions as
+saving.
 
 The row shows a reason instead of a way to choose when the server belongs to one
 bot, is each person's own on a Team Cloud, runs on another computer, or is blocked
@@ -388,10 +413,22 @@ servers (agents, browser, computer, data), connected apps (they have their own
 per-bot access), servers lent from another computer, or each person's own
 connection on a Team Cloud.
 
+#### Moving to My Cloud and sharing
+
+A move to My Cloud sends a selected-only server with no bot chosen and switches it on
+only after My Cloud confirms that; each bot's own choice goes with the bot. A My Cloud
+that can't keep this (older, or on a Team Cloud) gets nothing for it and the move says
+it needs an update. A server that My Cloud already has open to every bot is left as it
+is and reported. A bot that was picked for selected-only servers goes only to a My Cloud
+that keeps its choice, and is refused before anything is created for it otherwise.
+Team export never carries a selected-only server, whether a bot names it in its list or
+was picked for it, and lists it as skipped: a package has no way to say which bots may
+use a server.
+
 #### Going back to a version without this
 
-An older version doesn't know the flag and refuses a stored server entry it
-doesn't recognize. It lists neither the entry nor mounts it for any bot, so a
+An older version doesn't know the flag, or the mark for an unfinished selection, and
+refuses a stored server entry it doesn't recognize. It lists neither the entry nor mounts it for any bot, so a
 selected-only server stays closed, and nobody can reopen it from that version's
 screen. Selected bots lose it until you update again, then switch it on again.
 That holds for the versions we checked, which all read entries strictly; we could

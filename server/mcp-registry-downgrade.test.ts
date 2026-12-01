@@ -31,6 +31,27 @@ const SERVERS = {
   hosted: { type: "http", url: "https://hosted.example/mcp", enabled: true, optIn: true },
 };
 
+describe("a build without selected-only servers, started on data this build wrote", () => {
+  it("reads every ordinary entry this build writes, so default behavior and a downgrade of plain data are unchanged", () => {
+    const ordinary = { notes: { command: "npx", args: ["notes-mcp"], enabled: true }, hosted: { type: "http", url: "https://hosted.example/mcp", headers: { Authorization: "k" }, enabled: false } };
+    for (const [name, raw] of Object.entries(ordinary)) {
+      const current = parseStoredMcpServer(name, raw);
+      expect(current.ok, name).toBe(true);
+      expect(earlierParse(current.ok ? current.server : null).success, `${name} as the current build stores it`).toBe(true);
+    }
+  });
+
+  it("refuses an entry left unfinished by an interrupted selection, with or without the flag, so it is neither listed nor mounted", () => {
+    const unfinished = { command: "npx", args: ["vinted-mcp"], enabled: false, optIn: true, accessPending: true };
+    const markedOnly = { command: "npx", args: ["vinted-mcp"], enabled: false, accessPending: true };
+    expect(parseStoredMcpServer("vinted", unfinished).ok).toBe(true);
+    expect(earlierParse(unfinished).success).toBe(false);
+    expect(earlierParse(markedOnly).success).toBe(false);
+    expect(earlierMounted({ vinted: unfinished, notes: SERVERS.notes })).toEqual(["notes"]);
+    expect(earlierListed({ vinted: unfinished, notes: SERVERS.notes })).toEqual(["notes"]);
+  });
+});
+
 describe("a build without selected-only servers, started on data that has one", () => {
   it("refuses the whole entry, so it is neither listed nor mounted for any bot", () => {
     expect(earlierParse(SERVERS.vinted).success).toBe(false);
