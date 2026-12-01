@@ -60,6 +60,27 @@ export const itemKey = Object.freeze({
 });
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+
+const pick = (source, names) => Object.fromEntries(names.filter((name) => source[name] !== undefined && source[name] !== null).map((name) => [name, source[name]]));
+
+export function modelForCloud(selection) {
+  return record(selection) ? pick(selection, ["instanceId", "model", "effort", "variant"]) : null;
+}
+
+/** A bot's fields for some parts, as My Cloud's PATCH takes them: never Custom approval, which only this computer's own
+ * window can grant. */
+export function botPatch(bot, parts) {
+  const body = {};
+  for (const part of parts) {
+    const names = BOT_PARTS[part];
+    if (names) Object.assign(body, pick(bot, names));
+  }
+  if (body.approvalMode === "custom") delete body.approvalMode;
+  if (record(body.modelSelection)) body.modelSelection = modelForCloud(body.modelSelection);
+  if (parts.includes("model") && record(body.modelSelection)) body.requireAvailableModel = true;
+  return body;
+}
+
 const KEY = /^(?:bot:[\w-]{1,128}|skill:[\w-]{1,128}:[a-z0-9-]{1,64}|login:[^|\s]{1,253}\|[^\n]{0,512}|1password|secret:[\w-]{1,128}|setting:[a-z]{1,40}|(?:routine|call|webhook|app-event):[\w-]{1,128}|(?:imported|library)-skill:[a-z0-9-]{1,64})$/u;
 const PART = /^[a-z]{1,20}$/u;
 const HASH = /^[\w:.-]{1,80}$/u;

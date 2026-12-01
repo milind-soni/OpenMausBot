@@ -15,7 +15,7 @@
 // redeemed at that Cloud alone, signed out after, as Copy does. A secret reaches main only over the server's private
 // port (server/login-handoff.ts) and goes only to that session.
 import { createHash } from "node:crypto";
-import { AUTOMATION_KINDS, BOT_PARTS, EMPTY, MOVE_BOT_PARTS, MOVE_KINDS, PICTURE_PART, differenceSignature, failedSummary, itemKey, parseSendSummary, pendingRows, planSend, resultKey } from "./cloud-send-parts.mjs";
+import { AUTOMATION_KINDS, BOT_PARTS, EMPTY, MOVE_BOT_PARTS, MOVE_KINDS, PICTURE_PART, botPatch, differenceSignature, failedSummary, itemKey, modelForCloud, parseSendSummary, pendingRows, planSend, resultKey } from "./cloud-send-parts.mjs";
 import { collectConnections, releaseConnections, sendConnections } from "./cloud-connections.mjs";
 import { createMoveKinds, mergeRoutines } from "./cloud-send-kinds.mjs";
 import { botsOnCloud } from "./cloud-logins.mjs";
@@ -49,7 +49,7 @@ export class CloudSendError extends Error {
   constructor(code, message, options) { super(message, options); this.name = "CloudSendError"; this.code = code; }
 }
 
-export { unanswered };
+export { botPatch, unanswered };
 
 /** Security: only a `serverError.*` key passes, so a server cannot make the page show any other catalog string. */
 export function namedRefusal(answer) {
@@ -80,22 +80,6 @@ function onePasswordRefusal(answer) {
     return Object.assign(new CloudSendError("refused", "My Cloud's 1Password did not accept this computer's token: it may have been revoked, expired, or lost access to its vault. Connect 1Password again in this computer's Settings → Vault, and it goes to My Cloud by itself."), { final: true });
   }
   return refusedError("refused", answer, "My Cloud could not connect 1Password.");
-}
-
-const pick = (source, names) => Object.fromEntries(names.filter((name) => source[name] !== undefined && source[name] !== null).map((name) => [name, source[name]]));
-
-/** A bot's fields for some parts, as My Cloud's PATCH takes them: never Custom approval, which only this computer's own
- * window can grant. */
-export function botPatch(bot, parts) {
-  const body = {};
-  for (const part of parts) {
-    const names = BOT_PARTS[part];
-    if (names) Object.assign(body, pick(bot, names));
-  }
-  if (body.approvalMode === "custom") delete body.approvalMode;
-  if (record(body.modelSelection)) body.modelSelection = pick(body.modelSelection, ["instanceId", "model", "effort", "variant"]);
-  if (parts.includes("model") && record(body.modelSelection)) body.requireAvailableModel = true;
-  return body;
 }
 
 const outcomeOf = (value) => record(value) && Number.isSafeInteger(value.at) && record(value.result) ? value : null;
@@ -755,7 +739,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     const bot = (await localBots(ctx)).get(row.id);
     if (!bot) throw new CloudSendError("gone", "This bot is no longer on this computer.");
     await assertKeepsSelection(ctx, bot);
-    const model = record(bot.modelSelection) ? pick(bot.modelSelection, ["instanceId", "model", "effort", "variant"]) : null;
+    const model = modelForCloud(bot.modelSelection);
     // A bot that moves into a team gets a main chat of the team's own there; its chats with the person arrive as theirs.
     const base = { id: bot.id, ...(team ? {} : { threadId: bot.threadId }), name: await arrivingName(ctx, bot), useDefaults: false };
     // Kept before asking: a send cut short while My Cloud makes the bot still knows the bot is its own (settleCreating).
