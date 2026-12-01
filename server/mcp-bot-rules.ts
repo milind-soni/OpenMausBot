@@ -178,8 +178,9 @@ export function botListing(
     ...(server.runsOn ? { runsOn: server.runsOn.label } : {}),
   };
   if (isRemoteMcpServer(server)) {
+    const scopes = server.oauth?.scopes?.length ? server.oauth.scopes : "the server's advertised scopes";
     const oauth = server.oauth?.clientId ? {
-      oauth: { clientId: server.oauth.clientId, scopes: server.oauth.scopes ?? [], redirectUri: server.oauth.redirectUri ?? mcpOAuthRedirectUri(server.url) },
+      oauth: { clientId: server.oauth.clientId, scopes, redirectUri: server.oauth.redirectUri ?? mcpOAuthRedirectUri(server.url) },
     } : {};
     return { ...common, transport: server.type ?? "http", url: botAddress(server.url), headerKeys: Object.keys(server.headers ?? {}), ...oauth };
   }

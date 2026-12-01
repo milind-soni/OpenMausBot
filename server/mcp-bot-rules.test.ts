@@ -157,6 +157,13 @@ describe("botListing", () => {
     expect(botListing("plain", remote({ oauth: undefined }), extra)).not.toHaveProperty("oauth");
   });
 
+  it("says sign-in uses the server's advertised scopes when none are saved", () => {
+    for (const scopes of [undefined, []]) {
+      const listing = botListing("entra", remote({ oauth: { clientId: "entra-app", scopes } }), extra);
+      expect(listing.oauth).toMatchObject({ scopes: "the server's advertised scopes" });
+    }
+  });
+
   it("strips the url query and redacts --api-key values in args", () => {
     const secret = "hunter2hunter2";
     const remoteListing = botListing("r", remote({ url: "https://mcp.example.com/mcp?key=topsecret123" }), extra);
