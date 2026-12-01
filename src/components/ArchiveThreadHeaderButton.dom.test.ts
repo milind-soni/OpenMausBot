@@ -12,7 +12,7 @@ import { ArchiveThreadHeaderButton, headerArchivableThread } from "./ArchiveThre
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const task = (threadId: string, extra: Partial<Task> = {}): Task => ({ threadId, title: threadId, createdAt: 1, ...extra });
-type HeaderBot = Pick<Bot, "id" | "threadId" | "mainThreadId" | "tasks" | "busy">;
+type HeaderBot = Pick<Bot, "id" | "threadId" | "mainThreadId" | "tasks" | "busy" | "switchingTo">;
 const kiwi = (threadId: string, tasks: Task[] = [task("main"), task("side")], extra: Partial<HeaderBot> = {}): HeaderBot =>
   ({ id: "kiwi", threadId, mainThreadId: "main", tasks, ...extra });
 
@@ -68,6 +68,11 @@ describe("Simple header Archive button", () => {
 
   it("can't archive the open thread while the bot is busy there, even when the thread has no busy mark of its own", () => {
     draw(kiwi("side", undefined, { busy: true }));
+    expect(button()?.disabled).toBe(true);
+  });
+
+  it("can't archive while a switch to another thread is still pending", () => {
+    draw(kiwi("side", [task("main"), task("side"), task("next")], { switchingTo: "next" }));
     expect(button()?.disabled).toBe(true);
   });
 });

@@ -12,7 +12,7 @@ export function headerArchivableThread(bot: Pick<Bot, "threadId" | "mainThreadId
   return task && !isArchived(task) ? task : undefined;
 }
 
-export function ArchiveThreadHeaderButton({ bot }: { bot: Pick<Bot, "id" | "threadId" | "mainThreadId" | "tasks" | "busy"> }) {
+export function ArchiveThreadHeaderButton({ bot }: { bot: Pick<Bot, "id" | "threadId" | "mainThreadId" | "tasks" | "busy" | "switchingTo"> }) {
   const dispatch = useStoreDispatch();
   const [toast, setToast] = useUndoToast();
   const task = headerArchivableThread(bot);
@@ -34,7 +34,7 @@ export function ArchiveThreadHeaderButton({ bot }: { bot: Pick<Bot, "id" | "thre
         type="button"
         data-archive-thread
         onClick={archive}
-        disabled={isWorking(task) || Boolean(bot.busy)}
+        disabled={isWorking(task) || Boolean(bot.busy) || Boolean(bot.switchingTo)}
         aria-label={t("task.archive")}
         title={t("task.archive")}
         className="flex size-9 shrink-0 items-center justify-center rounded-full text-ink-secondary transition-colors duration-[120ms] hover:bg-ink/[0.06] hover:text-ink active:bg-ink/[0.08] disabled:opacity-40 motion-reduce:transition-none"
