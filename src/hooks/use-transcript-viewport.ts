@@ -11,7 +11,7 @@ import {
   type TouchEvent,
   type WheelEvent,
 } from "react";
-import { BOTTOM_FOLLOW_THRESHOLD, followBottomGrowth, useBottomFollowResize } from "@/lib/bottom-follow";
+import { BOTTOM_FOLLOW_THRESHOLD, followBottomGrowth, haltBottomChase, useBottomFollowResize } from "@/lib/bottom-follow";
 import { afterPaint } from "@/lib/after-paint";
 import { useFocusMessage } from "@/lib/focus-message";
 import { settleNearScreen } from "@/lib/on-screen";
@@ -264,9 +264,9 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     followNow.current = { key: followNow.current.key, follow: after };
     followRef.current = after.mode === "following";
     const el = scrollRef.current;
-    if (el && before.mode === "following" && after.mode === "released" && smoothFollow()) {
-      // A smooth follow scroll keeps running after the reader takes over; an instant scroll to where it is halts it.
-      el.scrollTo({ top: el.scrollTop });
+    if (el && before.mode === "following" && after.mode === "released") {
+      haltBottomChase(el);
+      if (smoothFollow()) el.scrollTo({ top: el.scrollTop });
     }
     if (after.mode === "following") rememberTranscriptPosition(followNow.current.key, { atEnd: true });
     setFollowShown(after);
@@ -345,6 +345,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     const el = scrollRef.current;
     if (!el) return;
     if (!followRef.current) return noteLeftEnd();
+    haltBottomChase(el);
     el.scrollTo({ top: el.scrollHeight });
     lastTop.current = el.scrollTop;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- pinOn is the caller's dependency list
