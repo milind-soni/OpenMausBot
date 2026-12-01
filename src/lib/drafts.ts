@@ -413,6 +413,12 @@ function takeDraftSendRequest(id: string): boolean {
   return true;
 }
 
+/** An image upload failed: a Cite card send waiting for it is dropped, so the message is not sent without the image.
+ *  The text and the citation stay in the message box. */
+export function cancelDraftSendRequest(id: string): void {
+  takeDraftSendRequest(id);
+}
+
 function subscribeToSendRequests(id: string, listener: () => void): () => void {
   const listeners = sendRequestListeners.get(id) ?? new Set<() => void>();
   listeners.add(listener);

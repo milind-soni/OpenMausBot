@@ -48,6 +48,7 @@ const { setPendingIntent } = await import("@/lib/cloud-intent");
 const { setLocale } = await import("@/lib/i18n");
 const { api } = await import("@/state/store");
 const { addCitationToDraft, changeDraftAttachmentPending } = await import("@/lib/drafts");
+const { uploadDraftImage } = await import("@/lib/composer-uploads");
 
 const bot: Bot = {
   id: "bot", threadId: "selected", name: "Pepper", title: "", description: "", color: "green",
@@ -173,11 +174,12 @@ describe.each(SEND_KEYS)("in %s mode", (mode) => {
       source: { ownerType: "bot", ownerId: "bot", threadId: "selected", messageId: "m1", start: 0, end: 9, prefix: "", suffix: "" } } as const;
     render(createElement(Composer, { bot }));
     type(textarea(), "look at this");
-    flushSync(() => addCitationToDraft("bot:bot:selected", { ...citation, id: "c-keep" }, false));
+    flushSync(() => addCitationToDraft("bot:bot:selected", { ...citation, id: "c-keep", quote: "the kept quote" }, false));
     expect(sends()).toEqual([]);
     flushSync(() => addCitationToDraft("bot:bot:selected", citation, true));
     expect(sends()).toEqual([expect.objectContaining({ type: "send", botId: "bot", text: expect.stringContaining("look at this") })]);
-    expect(sends()[0].text).toContain("the quote");
+    expect(sends()[0].text).toContain("the kept quote");
+    expect(sends()[0].text.replace("the kept quote", "")).toContain("the quote");
     expect(textarea().value).toBe("");
   });
 
@@ -191,6 +193,23 @@ describe.each(SEND_KEYS)("in %s mode", (mode) => {
     expect(sends()).toEqual([]);
     flushSync(() => changeDraftAttachmentPending("bot:bot:selected", false));
     expect(sends()).toEqual([expect.objectContaining({ type: "send", botId: "bot", text: expect.stringContaining("the quote") })]);
+  });
+
+  it("a citation sent while an image upload fails is not sent without the image", async () => {
+    const citation = { kind: "citation", version: 1, id: "c-fail", quote: "the quote", size: 9,
+      source: { ownerType: "bot", ownerId: "bot", threadId: "selected", messageId: "m1", start: 0, end: 9, prefix: "", suffix: "" } } as const;
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "upload refused" }, { status: 413 })));
+    render(createElement(Composer, { bot }));
+    type(textarea(), "look at this");
+    flushSync(() => changeDraftAttachmentPending("bot:bot:selected", true));
+    const upload = uploadDraftImage("bot:bot:selected", new File(["image bytes"], "photo.png", { type: "image/png" }));
+    flushSync(() => addCitationToDraft("bot:bot:selected", citation, true));
+    await expect(upload).rejects.toThrow("upload refused");
+    flushSync(() => changeDraftAttachmentPending("bot:bot:selected", false));
+    expect(sends()).toEqual([]);
+    expect(textarea().value).toBe("look at this");
+    expect(press(textarea(), { ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(sends()).toEqual([expect.objectContaining({ type: "send", text: expect.stringContaining("the quote") })]);
   });
 
   it("the Cloud's first job starts on the same key", () => {
