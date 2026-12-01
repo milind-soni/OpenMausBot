@@ -31,8 +31,11 @@ const render = (bot: Bot) => {
   act(() => root!.render(createElement(Header, { bot })));
 };
 const q = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T & HTMLElement>(selector);
-const chips = () => [...document.querySelectorAll<HTMLElement>("[role=option]")];
+const trigger = () => q("[data-chathead-threads]")!.closest("button")!;
+const rows = () => [...document.querySelectorAll<HTMLElement>("[role=menuitemradio]")];
 const sent = () => dispatch.mock.calls.map(([action]) => action as Action);
+const nextFrame = () => act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+const press = (key: string) => act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
 
 beforeEach(() => { dispatch.mockClear(); onToggle.mockClear(); });
 afterEach(() => { act(() => root?.unmount()); root = null; document.body.innerHTML = ""; });
@@ -43,89 +46,95 @@ describe("the pill's thread switcher", () => {
     expect(q("[data-chathead-conversation]")?.textContent).toBe("Launch plan");
     act(() => q("[data-chathead-pill]")!.click());
     expect(onToggle).toHaveBeenCalledOnce();
-    expect(q("[role=listbox]")).toBeNull();
+    expect(q("[role=menu]")).toBeNull();
   });
 
-  it("opens on a click, never on hover, into the threads: pinned first, the open one selected", () => {
+  it("opens on a click, never on hover, into a menu under the pill: pinned first, the open one checked", () => {
     render(pepper(THREADS, "launch"));
-    act(() => { q("[data-chathead-threads]")!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); });
-    expect(q("[role=listbox]")).toBeNull();
-    act(() => q("[data-chathead-threads]")!.click());
-    expect(chips().map((chip) => chip.textContent)).toEqual(["Launch plan", "Weekly sales", "Berlin trip"]);
-    expect(chips()[0].getAttribute("aria-selected")).toBe("true");
-    expect(chips()[1].querySelector('[aria-label="Working"]')).not.toBeNull();
-    expect(chips()[0].querySelector('[aria-label="Pinned"]')).not.toBeNull();
+    act(() => { trigger().dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); });
+    expect(q("[role=menu]")).toBeNull();
+    act(() => trigger().click());
+    expect(trigger().getAttribute("aria-expanded")).toBe("true");
+    expect(q("[role=menu]")!.getAttribute("aria-label")).toBe("Pepper threads");
+    expect(rows().map((row) => row.title)).toEqual(["Launch plan", "Weekly sales", "Berlin trip"]);
+    expect(rows().map((row) => row.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
+    expect(rows()[1]!.querySelector('[aria-label="Working"]')).not.toBeNull();
+    expect(rows()[0]!.querySelector('[aria-label="Pinned"]')).not.toBeNull();
+    expect(rows()[2]!.textContent).toMatch(/ago|yesterday|\//);
   });
 
-  it("switches to a picked thread and folds back", () => {
+  it("switches to a picked thread and closes; the open one only closes", () => {
     render(pepper(THREADS, "launch"));
-    act(() => q("[data-chathead-threads]")!.click());
-    act(() => chips()[2].click());
+    act(() => trigger().click());
+    act(() => rows()[2]!.click());
     expect(sent()).toEqual([{ type: "switchTask", botId: "pepper", threadId: "trip" }]);
-    expect(q("[role=listbox]")).toBeNull();
+    expect(trigger().getAttribute("aria-expanded")).toBe("false");
+    act(() => trigger().click());
+    act(() => rows()[0]!.click());
+    expect(sent()).toHaveLength(1);
+    expect(trigger().getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("moves between threads with the arrow keys, and folds back on Escape", () => {
-    render(pepper(THREADS, "launch"));
-    act(() => q("[data-chathead-threads]")!.click());
-    act(() => chips()[0].focus());
-    act(() => { chips()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
-    expect(document.activeElement).toBe(chips()[1]);
-    act(() => { chips()[1].dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
-    expect(q("[role=listbox]")).toBeNull();
+  it("opens from the keyboard on the open thread, moves with the arrows, and Escape hands focus back to the pill", async () => {
+    render(pepper(THREADS, "trip"));
+    act(() => trigger().focus());
+    act(() => trigger().click());
+    await nextFrame();
+    expect(document.activeElement).toBe(rows()[2]);
+    press("ArrowUp");
+    expect(document.activeElement).toBe(rows()[1]);
+    press("Home");
+    expect(document.activeElement).toBe(rows()[0]);
+    press("Escape");
+    expect(q("[role=menu]")?.hasAttribute("inert") ?? true).toBe(true);
+    expect(document.activeElement).toBe(trigger());
     expect(sent()).toEqual([]);
+  });
+
+  it("starts a new thread from the menu's last row, which a view-only person does not get", () => {
+    render(pepper(THREADS, "launch"));
+    act(() => trigger().click());
+    const start = q('[data-menu-key="new-thread"]')!;
+    expect(start.textContent).toContain("New thread");
+    act(() => start.click());
+    expect(sent()).toEqual([{ type: "newTask", botId: "pepper" }]);
+    act(() => root?.unmount()); root = null; document.body.innerHTML = "";
+    render({ ...pepper(THREADS, "launch"), yourAccess: "view" } as Bot);
+    act(() => trigger().click());
+    expect(q('[data-menu-key="new-thread"]')).toBeNull();
+    expect(rows()).toHaveLength(3);
   });
 
   it("hides the focus ring after a pointer opens it, and shows it again once a key moves focus", () => {
     render(pepper(THREADS, "launch"));
     const pill = () => q("[data-chathead-switch]")!;
-    const press = (key: string) => act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
-    act(() => { q("[data-chathead-threads]")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); });
-    act(() => q("[data-chathead-threads]")!.click());
+    act(() => { trigger().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); });
+    act(() => trigger().click());
     expect(pill().hasAttribute("data-pointer-used")).toBe(true);
-    expect(document.activeElement).toBe(chips()[0]);
+    act(() => rows()[1]!.focus());
     press("a");
     press("Shift");
     expect(pill().hasAttribute("data-pointer-used")).toBe(true);
-    press("ArrowRight");
+    press("ArrowDown");
     expect(pill().hasAttribute("data-pointer-used")).toBe(false);
-    expect(document.activeElement).toBe(chips()[1]);
-  });
-
-  it("keeps the focus ring for the keyboard, and hands focus back to the pill on Escape", async () => {
-    render(pepper(THREADS, "launch"));
-    act(() => q("[data-chathead-threads]")!.focus());
-    act(() => { q("[data-chathead-threads]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
-    act(() => q("[data-chathead-threads]")!.click());
-    expect(q("[data-chathead-switch]")!.hasAttribute("data-pointer-used")).toBe(false);
-    expect(document.activeElement).toBe(chips()[0]);
-    act(() => { chips()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
-    await act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
-    expect(document.activeElement).toBe(q("[data-chathead-threads]"));
-    expect(q("[data-chathead-switch]")!.hasAttribute("data-pointer-used")).toBe(false);
-  });
-
-  it("starts a new thread from its plus", () => {
-    render(pepper(THREADS, "launch"));
-    act(() => q("[data-chathead-threads]")!.click());
-    act(() => q("[data-thread-chip-new]")!.click());
-    expect(sent()).toEqual([{ type: "newTask", botId: "pepper" }]);
+    expect(document.activeElement).toBe(rows()[2]);
   });
 
   it("shows for a bot whose second open thread another bot opened, beside its main thread", () => {
     const lead = { botId: "lead", name: "Lead", at: 1 };
     render(pepper([task("sales", "Weekly sales", 5), task("brief", "Launch brief", 3, { openedBy: lead })], "sales"));
-    act(() => q("[data-chathead-threads]")!.click());
-    expect(chips().map((chip) => chip.textContent)).toEqual(["Weekly sales", "Launch brief"]);
+    act(() => trigger().click());
+    expect(rows().map((row) => row.title)).toEqual(["Weekly sales", "Launch brief"]);
   });
 
-  it("Ctrl+Tab walks the threads in the order the pill lists them, wrapping", () => {
+  it("Ctrl+Tab walks the threads in the order the menu lists them, wrapping", () => {
     const helper = task("brief", "Launch brief", 4, { openedBy: { botId: "lead", name: "Lead", at: 1 } });
     const threads = [...THREADS, helper];
     render(pepper(threads, "launch"));
-    act(() => q("[data-chathead-threads]")!.click());
-    const order = chips().map((chip) => chip.dataset.threadChip!);
+    act(() => trigger().click());
+    const order = rows().map((row) => row.dataset.menuKey!.replace("thread:", ""));
     expect(order).toEqual(["launch", "sales", "brief", "trip"]);
+    press("Escape");
     const visited: string[] = [];
     let open = order[0]!;
     for (let step = 0; step < order.length; step += 1) {
