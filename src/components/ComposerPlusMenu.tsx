@@ -21,6 +21,7 @@ import { t } from "@/lib/i18n";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
 import { liveLineHeldElsewhere } from "./LiveCallBar";
 import { useMenuMotion } from "./MenuMotion";
+import { returnMenuFocus, useMenuPress } from "./menu-press";
 import { nextMenuIndex, SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
 import type { ApprovalChoice } from "./thread-approval";
 import { SIMPLE_CONTROL } from "./composer-simple";
@@ -242,9 +243,15 @@ function ComposerMenu({ items, renderTrigger }: { items: SidebarMenuItem[]; rend
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
+  // The mouse opens it on the press; a tap, Enter and Space on the click. A key press lands on the first row.
+  const press = useMenuPress((how) => {
+    const opening = !open;
+    setOpen(opening);
+    if (opening && how === "keyboard") requestAnimationFrame(() => rows()[0]?.focus());
+  });
   const close = (refocus: boolean) => {
     setOpen(false);
-    if (refocus) triggerRef.current?.focus();
+    if (refocus) returnMenuFocus(triggerRef.current, press.last.current, menuRef.current);
   };
   useEffect(() => {
     if (!open) return;
@@ -278,12 +285,7 @@ function ComposerMenu({ items, renderTrigger }: { items: SidebarMenuItem[]; rend
         aria-controls={open ? menuId : undefined}
         aria-label={t("common.add")}
         title={t("common.add")}
-        onClick={(event) => {
-          const opening = !open;
-          setOpen(opening);
-          // A keyboard press lands on the first row, as every menu here does.
-          if (opening && event.detail === 0) requestAnimationFrame(() => rows()[0]?.focus());
-        }}
+        {...press.triggerProps}
         className="flex shrink-0 rounded-full"
       >
         {renderTrigger(open)}
@@ -297,7 +299,7 @@ function ComposerMenu({ items, renderTrigger }: { items: SidebarMenuItem[]; rend
           data-composer-menu
           {...motion.exitProps}
           className={cn(
-            "popover-surface absolute bottom-full start-0 z-40 mb-2 w-max min-w-[200px] max-w-[280px] origin-bottom-left rounded-[12px] border-[0.5px] border-ink/10 bg-menu p-1",
+            "popover-surface absolute bottom-full start-0 z-40 mb-2 w-max min-w-[200px] max-w-[280px] origin-bottom-left rtl:origin-bottom-right rounded-[12px] border-[0.5px] border-ink/10 bg-menu p-1",
             motion.className,
           )}
         >
@@ -312,7 +314,7 @@ function ComposerMenu({ items, renderTrigger }: { items: SidebarMenuItem[]; rend
                 close(false);
                 item.onSelect();
               }}
-              className="flex h-8 w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-[14px] leading-5 text-ink transition-colors hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:outline-none disabled:opacity-50"
+              className="flex h-8 w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-[14px] leading-5 text-ink hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:outline-none disabled:opacity-50"
             >
               <span className={cn("flex size-4 shrink-0 items-center justify-center [&_svg]:size-4", item.active ? "text-accent" : "text-ink-secondary")} aria-hidden="true">{item.icon}</span>
               <span className="min-w-0 flex-1 truncate">{item.label}</span>
