@@ -56,6 +56,26 @@ describe("a menu trigger's press", () => {
     expect(toggles).toEqual(["pointer", "keyboard"]);
   });
 
+  it("keeps the mouse's focus change off the trigger only for the press that opens a menu which focuses itself", async () => {
+    function Focusing() {
+      const [open, setOpen] = useState(false);
+      const press = useMenuPress(() => setOpen((value) => !value), { focusesMenu: true, open });
+      return createElement("button", { type: "button", "aria-expanded": open, ...press.triggerProps }, "Model");
+    }
+    await act(async () => root.render(createElement(Focusing)));
+    const mousedown = () => {
+      const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      button().dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    await down();
+    expect(mousedown()).toBe(true);
+    await click();
+    await down();
+    expect(button().getAttribute("aria-expanded")).toBe("false");
+    expect(mousedown()).toBe(false);
+  });
+
   it("only takes a plain primary mouse press", () => {
     const base = { pointerType: "mouse", button: 0, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false };
     expect(opensOnPress(base)).toBe(true);

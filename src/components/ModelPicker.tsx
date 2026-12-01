@@ -348,7 +348,7 @@ export function ModelPicker({
     if (refocus) returnMenuFocus(triggerRef.current, press.last.current, null, { preventScroll: true });
   };
   // The mouse opens the picker on the press; a tap, Enter and Space on the click (menu-press.ts).
-  const press = useMenuPress(() => (open ? close(false) : openMenu()));
+  const press = useMenuPress(() => (open ? close(false) : openMenu()), { focusesMenu: true, open });
 
   const resetList = () => {
     setQuery("");

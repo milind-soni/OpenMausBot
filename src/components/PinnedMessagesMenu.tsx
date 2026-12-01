@@ -31,7 +31,7 @@ export function PinnedMessagesMenu({ pins, onJump, onUnpin, triggerClassName }: 
 }) {
   const [open, setOpen] = useState(false);
   const motion = useMenuMotion(open);
-  const press = useMenuPress(() => setOpen((shown) => !shown));
+  const press = useMenuPress(() => setOpen((shown) => !shown), { focusesMenu: true, open });
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
