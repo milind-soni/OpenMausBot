@@ -23,6 +23,7 @@ import type { EngineInstall } from "./engine-install"; import { holdRestoredUnre
 import { optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
 import { patchedGroups, roomAnswers, snapshotPatch } from "./room-frames";
 import { savedStateAction, type SavedOwner, type SavedSnapshot } from "./saved-state";
+import { withRoomTopics, type RoomTopics, type RoomTopicsAction } from "./room-topics";
 import { hydratedSelectedId, keepBotNavigation, keepGroupNavigation, navigatedSince, switchBotBranch, visibleMessages } from "./snapshot-navigation";
 export { visibleMessages } from "./snapshot-navigation";
 export { awayFromMainThread, botOpensTo, markedThread, openBot, openBotRow, openBotThread, openRoomThread, openThread, visibleNotificationThread, type ThreadTarget } from "./thread-navigation";
@@ -527,6 +528,7 @@ export interface AppState {
   computerOpen: boolean;
   inspectorOpen: boolean;
   forkPanel: ForkPanelState | null;
+  roomTopics: RoomTopics | null;
   activityOpen: boolean;
   /** Shared across bots. Unpinned, it closes on a chat switch and when another side panel opens; pinned, it stays open. */
   notificationsOpen: boolean;
@@ -658,7 +660,7 @@ export type Action =
   /** Applied only if no live.call frame landed and no later lookup answered while it was out. */
   | { type: "liveCallLookup"; call: LiveCallState | null; since: number; seq: number }
   | { type: "profileSaved"; profile: Partial<NonNullable<ConfigStatus["profile"]>> }
-  | { type: "select"; id: string; keepPanel?: boolean }
+  | { type: "select"; id: string; keepPanel?: boolean; roomTopics?: RoomTopics["focus"] } | RoomTopicsAction
   | {
       type: "send";
       botId: string;
@@ -858,7 +860,7 @@ function dismissOnboardingCard(state: AppState, botId: string): AppState {
 }
 
 export const CLOUD_LINK_SETTINGS = { type: "toggleAppSettings", open: true, section: "cloudAccount", cloudLink: true } as const satisfies Action;
-export function reducer(state: AppState, action: Action): AppState { return olderThanHeld(state, action) ? state : capHeldInBackground(reduceApp(state, action), action); }
+export function reducer(state: AppState, action: Action): AppState { return olderThanHeld(state, action) ? state : capHeldInBackground(withRoomTopics(reduceApp(state, action), action), action); }
 function reduceApp(state: AppState, action: Action): AppState {
   const [newChatState, newChatOnly] = reduceNewChat(state, action); if (newChatOnly) return newChatState; state = newChatState;
   if (action.type === "optimisticMessageRemoved") state = removeForkOptimistic(state, action);
@@ -1032,16 +1034,15 @@ function reduceApp(state: AppState, action: Action): AppState {
         config: { ...state.config, profile: { name: "", email: "", ...state.config.profile, ...action.profile } },
       } : state;
     case "select": {
+      const base = action.id === state.selectedId && state.activeView === "chat" ? state : closeUnpinnedTray(state);
+      const selection = { selectedId: action.id, activeView: "chat" as const, forkPanel: action.keepPanel && state.forkPanel?.ownerId === action.id ? state.forkPanel : null };
       const room = state.groups.find((g) => g.id === action.id);
       if (room) {
         return {
-          ...(action.id === state.selectedId && state.activeView === "chat" ? state : closeUnpinnedTray(state)),
+          ...base, ...selection,
           unreadDivider: openedUnreadDivider(state, room.threadId,
             room.tasks?.find((task) => task.threadId === room.threadId)?.unread ?? room.unread,
             room.messages, room.lastReadMessageId, room.hasMore),
-          activeView: "chat",
-          selectedId: action.id,
-          forkPanel: action.keepPanel && state.forkPanel?.ownerId === action.id ? state.forkPanel : null,
           groups: state.groups.map((g) => {
             if (g.id !== action.id) return g;
             const tasks = g.tasks?.map((task) => task.threadId === g.threadId && !roomFeedShows(state.config, g) ? { ...task, unread: false } : task);
@@ -1053,13 +1054,10 @@ function reduceApp(state: AppState, action: Action): AppState {
       return updateBot(
         withMascotMotion(
           {
-            ...(action.id === state.selectedId && state.activeView === "chat" ? state : closeUnpinnedTray(state)),
+            ...base, ...selection,
             unreadDivider: opened
               ? openedUnreadDivider(state, opened.threadId, threadOpensUnread(opened), visibleMessages(opened), threadReadCursor(opened), opened.hasMore)
               : state.unreadDivider,
-            activeView: "chat",
-            selectedId: action.id,
-            forkPanel: action.keepPanel && state.forkPanel?.ownerId === action.id ? state.forkPanel : null,
           },
           action.id,
           "switch",
@@ -1744,7 +1742,7 @@ function reduceApp(state: AppState, action: Action): AppState {
     case "markAllRoutineRunsSeen":
     case "refreshTaskPermissions":
     case "followBotModel":
-    case "loadDataSheet": case "makeNewChat":
+    case "openRoomTopics": case "closeRoomTopics": case "loadDataSheet": case "makeNewChat":
       return state;
     case "dataSheet":
       return {
@@ -1825,6 +1823,7 @@ export const initialState: AppState = {
   computerOpen: false,
   inspectorOpen: false,
   forkPanel: null,
+  roomTopics: null,
   activityOpen: false,
   notificationsOpen: false,
   notificationsPinned: false,
@@ -2194,7 +2193,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const wrapped: React.Dispatch<Action> = (action) => {
       store.flushFrames(); if (["select", "newTask", "switchTask", "newGroupTask", "switchGroupTask", "showChat", "showRoutines", "showTeamMap", "showFiles", "showWebPanel", "showPublishedApps", "showSkillBurgers", "showTeamFiles", "showAnnouncements"].includes(action.type)) selectionRevision.current++;
       // Pin before any await or optimistic state change.
-      action = pinBotThreadAction(action, stateRef.current.bots); action = launchTagged(action); holdMarkedUnread(action, stateRef.current); const fed = feedThreadAction(action, stateRef.current); if (!fed) return; action = fed;
+      action = pinBotThreadAction(action, stateRef.current.bots); action = launchTagged(action); holdMarkedUnread(action, stateRef.current); action = feedThreadAction(action, store.getState());
       if (runNewChat(action)) return;
       if (action.type === "taskSwitched") action = { ...action, bot: withTaskWrites(action.bot) as Bot };
       if (action.type === "botPatched") action = { ...action, bot: withTaskWrites(action.bot) };

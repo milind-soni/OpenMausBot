@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { RoomThreadSummariesResponse, RoomThreadSummary } from "../../../shared/room-threads";
 import { api, type Group, type GroupTask } from "@/state/store";
 
-/** A live line in a thread that is not on screen only moves its task's stamps, so the feed asks again once they settle. */
 const SETTLE_MS = 400;
 
 export interface FeedThread {
@@ -10,14 +9,12 @@ export interface FeedThread {
   summary: RoomThreadSummary & { first: NonNullable<RoomThreadSummary["first"]> };
 }
 
-/** The room's threads that have a first line, oldest first, so the newest sits at the foot of the feed and a thread
- * stays in its place when a reply comes in. Archived ones only when asked for. */
 export function feedThreads(tasks: readonly GroupTask[], summaries: readonly RoomThreadSummary[], archived = false): FeedThread[] {
   const byThread = new Map(tasks.filter((task) => archived || task.archivedAt === undefined).map((task) => [task.threadId, task]));
   return summaries.flatMap((summary) => {
     const task = byThread.get(summary.threadId);
     return task && summary.first ? [{ task, summary: summary as FeedThread["summary"] }] : [];
-  }).sort((a, b) => a.summary.first.at - b.summary.first.at || a.task.createdAt - b.task.createdAt);
+  }).sort((a, b) => b.summary.first.at - a.summary.first.at || b.task.createdAt - a.task.createdAt);
 }
 
 const stamps = (tasks: readonly GroupTask[] | undefined) =>

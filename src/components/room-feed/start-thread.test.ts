@@ -5,8 +5,8 @@ import { startFeedThread } from "./start-thread";
 type SendGroup = Extract<Action, { type: "sendGroup" }>;
 const send = (extra: Partial<SendGroup> = {}): SendGroup => ({ type: "sendGroup", groupId: "room", text: "Plan the launch", sendId: `s-${Math.random()}`, threadId: "feed-room", mode: "chat", ...extra });
 
-describe("a line sent from the room feed", () => {
-  it("makes a thread without making it the room's current one, opens it beside the feed, then sends there", async () => {
+describe("sending the first line of a new topic", () => {
+  it("opens the new topic and sends there without changing the shared thread", async () => {
     const request = vi.fn(async () => ({ group: { id: "room", threadId: "current" }, task: { threadId: "new" } }));
     const dispatch = vi.fn();
     const line = send();

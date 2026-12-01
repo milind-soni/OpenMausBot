@@ -22,9 +22,9 @@ const group = { id: "room", name: "Launch room", threadId: "current", memberIds:
 
 let root: Root | null = null;
 afterEach(() => { act(() => root?.unmount()); root = null; document.body.innerHTML = ""; fixture.dispatch.mockClear(); fixture.find.mockClear(); });
-const show = (work?: { kind: "needs" | "done"; label: string }) => {
+const show = (work?: { kind: "needs" | "done"; label: string }, compact = false) => {
   root = createRoot(document.body.appendChild(document.createElement("header")));
-  act(() => root!.render(createElement(ThreadPanelHeading, { group, task, messages: [], working: false, work, onClose: vi.fn() })));
+  act(() => root!.render(createElement(ThreadPanelHeading, { group, task, messages: [], working: false, work, compact, onClose: vi.fn() })));
 };
 const open = () => {
   show();
@@ -32,7 +32,11 @@ const open = () => {
 };
 const menuItem = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("[data-thread-overlay] button")].find((button) => button.textContent?.trim() === label);
 
-describe("the heading of a room thread beside its feed", () => {
+describe("the open topic's heading", () => {
+  it("shows the work status without repeating the room's name in its compact header", () => {
+    show({ kind: "needs", label: "Needs Mira" }, true);
+    expect(document.querySelector("header p")?.textContent).toBe("Needs Mira");
+  });
   it("says where its piece of work stands after the room's name, and nothing for a thread that is not one", () => {
     show({ kind: "needs", label: "Needs Mira" });
     expect(document.querySelector("header p")!.textContent).toBe("Launch room · Needs Mira");
@@ -44,7 +48,7 @@ describe("the heading of a room thread beside its feed", () => {
   });
 });
 
-describe("the menu of a room thread beside its feed", () => {
+describe("the open topic's header menu", () => {
   it("finds in that thread, not the room's current one", () => {
     open();
     act(() => menuItem("Find in conversation")!.click());

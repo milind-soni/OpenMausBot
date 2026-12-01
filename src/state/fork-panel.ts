@@ -1,3 +1,4 @@
+import { roomFeedShows } from "@/lib/room-feed";
 import { api } from "./api";
 import { loadFullThread } from "./message-history";
 import { optimisticMessageId, optimisticUserMessage } from "./optimistic-send";
@@ -17,7 +18,7 @@ export interface ForkPanelState {
 
 export type ForkPanelAction =
   | { type: "forkMessage"; kind: "bot" | "group"; ownerId: string; threadId: string; messageId?: string; branchLeafId?: string; onSuccess?: () => void; onError?: (message: string) => void }
-  | { type: "openForkPanel"; kind: "bot" | "group"; ownerId: string; threadId: string; loadId?: string; focusComposer?: boolean }
+  | { type: "openForkPanel"; kind: "bot" | "group"; ownerId: string; threadId: string; loadId?: string; focusComposer?: boolean; roomEntry?: true }
   | { type: "forkPanelLoaded"; threadId: string; loadId: string; messages: Message[]; activeLeafId: string | null }
   | { type: "forkPanelLoadFailed"; threadId: string; loadId: string }
   | { type: "forkPanelMessage"; threadId: string; message: Message; patch?: true }
@@ -29,6 +30,7 @@ export function reduceForkPanel(state: AppState, action: ForkPanelAction): AppSt
     case "forkMessage": return state;
     case "openForkPanel":
       return { ...state, settingsOpen: false, computerOpen: false, inspectorOpen: false, activityOpen: false,
+        ...(action.kind === "group" && roomFeedShows(state.config, state.groups.find((group) => group.id === action.ownerId)) ? { activeView: "chat", selectedId: action.ownerId } : {}),
         forkPanel: { kind: action.kind, ownerId: action.ownerId, threadId: action.threadId, messages: [], activeLeafId: null,
           loading: true, loadId: action.loadId ?? "", loadFailed: false, focusComposer: action.focusComposer } };
     case "forkPanelLoaded": {

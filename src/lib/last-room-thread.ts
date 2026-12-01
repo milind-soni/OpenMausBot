@@ -17,15 +17,25 @@ function lastRoomThread(viewer: Viewer, roomId: string): string | null {
   try { return localStorage.getItem(key(viewer, roomId)); } catch { return null; }
 }
 
+export function roomEntryThread(group: Pick<Group, "id" | "threadId" | "tasks">, viewer: Viewer, excluding?: string | null): string | undefined {
+  const available = group.tasks?.filter((task) => task.archivedAt === undefined && task.threadId !== excluding);
+  const last = lastRoomThread(viewer, group.id);
+  return available?.find((task) => task.threadId === last)?.threadId
+    ?? available?.find((task) => task.threadId === group.threadId)?.threadId
+    ?? available?.[0]?.threadId ?? (available === undefined && group.threadId !== excluding ? group.threadId : undefined);
+}
+
 export function openRoomRow(dispatch: (action: Action) => void, group: Group,
-  state: Pick<AppState, "config" | "activeView" | "selectedId" | "forkPanel">, viewer: Viewer): void {
-  const feed = roomFeedShows(state.config, group);
+  state: Pick<AppState, "config" | "activeView" | "selectedId" | "forkPanel" | "roomTopics">, viewer: Viewer): void {
+  if (!roomFeedShows(state.config, group)) { dispatch({ type: "select", id: group.id }); return; }
+  const here = state.activeView === "chat" && state.selectedId === group.id;
+  if (here && state.roomTopics?.groupId === group.id && state.roomTopics.focus === "list") return;
   const panel = state.forkPanel;
-  const available = (id: string) => group.tasks?.some((task) => task.threadId === id && task.archivedAt === undefined);
-  if (feed && state.activeView === "chat" && state.selectedId === group.id && panel?.kind === "group" && panel.ownerId === group.id && available(panel.threadId)) return;
-  dispatch({ type: "select", id: group.id });
-  const last = feed && lastRoomThread(viewer, group.id);
-  if (!last) return;
-  if (available(last)) dispatch(openFeedThread(group.id, last));
-  else if (group.tasks) rememberRoomThread(viewer, group.id, null);
+  const keep = here && panel?.kind === "group" && panel.ownerId === group.id && group.tasks?.some((task) => task.threadId === panel.threadId && task.archivedAt === undefined);
+  if (!keep) {
+    dispatch({ type: "select", id: group.id });
+    const target = viewer !== undefined && roomEntryThread(group, viewer);
+    if (target) dispatch(openFeedThread(group.id, target));
+  }
+  dispatch({ type: "openRoomTopics", groupId: group.id, focus: "list" });
 }

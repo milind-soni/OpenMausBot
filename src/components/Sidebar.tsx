@@ -166,7 +166,7 @@ export const GroupListItem = memo(function GroupListItem({ group, viewerEmail, d
   const last = group.messages.at(-1);
   return (
     <>
-    <div className={cn("group relative", railTile && "mx-auto w-[54px]")}>
+    <div data-sidebar-room={group.id} className={cn("group relative", railTile && "mx-auto w-[54px]")}>
     <button
       data-sidebar-group-row={group.id}
       aria-current={selected && !expanded ? "page" : undefined}

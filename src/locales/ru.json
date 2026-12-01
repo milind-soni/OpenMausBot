@@ -2571,6 +2571,7 @@
   "task.sharedChat": "Общий чат",
   "task.matching": "{count} подходящих веток",
   "task.list": "Ветки",
+  "room.topics": "Темы",
   "task.namedList": "Ветки: {name}",
   "task.collapseNamed": "Свернуть ветки {name}",
   "task.expandNamed": "Развернуть ветки {name}",

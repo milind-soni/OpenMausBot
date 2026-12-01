@@ -20,8 +20,6 @@ import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
 import { orderedThreadList } from "./SidebarThreadRow";
 import { useRoomFeed } from "./room-feed/use-room-feed";
 
-/** What acts on the room's current thread. With the feed that thread is one row among many, so these live in the menu
- * of the thread open beside the feed instead. */
 const THREAD_ITEMS = new Set(["find", "copy", "download", "turn-limit"]);
 
 function turnLimitLabel(minutes: number): string {

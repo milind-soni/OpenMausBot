@@ -1,6 +1,6 @@
 // A Team Cloud room whose work a bot split into threads, in the real app in headless Chrome: Lead splits Mira's ask with
-// board_add (one room thread per piece), and each work thread shows one short status on its feed row and over it when
-// it is open beside the feed (Up next, Writer working, Needs you, Needs Mira, Done, Stopped), with no switch and no
+// board_add (one room thread per piece), and each work thread shows one short status in the Topics drawer and over its
+// conversation (Up next, Writer working, Needs you, Needs Mira, Done, Stopped), with no switch and no
 // "Board" anywhere a person reads. A live change moves a row's status, and an empty room says a bot can split big work.
 // The pieces' states are written to board.json and the Cloud restarted on it; the dispatcher's quiet minutes last hours
 // here, so nothing moves them. Asked where the work stands, Lead (the synthetic Claude CLI) shows it in the thread with
@@ -65,7 +65,7 @@ async function openApp(size: readonly [string, string]) {
   const evaluate = async <T>(js: string) => (await browser("eval", js)).result as T;
   await browser("open", new URL("/package.json", preview.previewUrl).href);
   await evaluate(`(() => { for (const notice of ${JSON.stringify(NOTICES)}) localStorage.setItem(notice, "1"); return true; })()`);
-  await browser("open", preview.previewUrl);
+  await evaluate(`setTimeout(() => location.replace(${JSON.stringify(preview.previewUrl)}), 0); true`);
   const until = (js: string, timeout = 60_000) => expect.poll(() => evaluate<boolean>(`Boolean(${js})`), { timeout, interval: 400 }).toBe(true).catch(async (cause: unknown) => {
     await browser("screenshot", join(SHOTS, "failed.png")).catch(() => {});
     throw new Error(`${js} never held`, { cause });
@@ -193,9 +193,10 @@ async function openApp(size: readonly [string, string]) {
     expect(await mark("Pick the launch date"), "what waits on Mira does not wait on Olive").not.toBe("waiting");
     expect(await mark("Book the venue")).toBe("waiting");
     await app.evaluate(`document.querySelector('[data-feed-thread="${byTitle("Book the venue")}"] > button').click(); true`);
-    await app.until(`document.querySelector('[data-thread-panel="${byTitle("Book the venue")}"] [data-thread-work="needs"]')`);
+    await app.until(`document.querySelector('[data-room-chat-thread="${byTitle("Book the venue")}"] [data-thread-work="needs"]')`);
     expect(await app.evaluate<string>(`document.querySelector('[data-thread-work]').textContent`)).toBe("Needs you");
-    await app.skins("01-feed-and-thread-1440");
+    await app.skins("01-open-topic-1440");
+    await app.click("[data-room-topics]");
 
     // A live change moves the row: Olive marks the post's draft done, and its review is up next as before.
     const done = await team.as(olive, "PATCH", `/api/board/items/${byTitle("Draft the launch post")}`, { move: "done", result: "Draft in the doc." });
@@ -203,11 +204,11 @@ async function openApp(size: readonly [string, string]) {
     await app.until(`document.querySelector('[data-feed-thread="${byTitle("Draft the launch post")}"] [data-feed-work]')?.textContent === "Done"`);
   }, hostTimeout(300_000));
 
-  it("keeps the statuses where the feed and the thread share a narrow window, and an empty room hints at splitting", async () => {
+  it("keeps the statuses in the drawer and the open topic at narrow widths, and an empty room hints at splitting", async () => {
     await app!.browser("set", "viewport", ...NARROW);
     await new Promise((resolve) => setTimeout(resolve, 800));
     await app!.until(`document.querySelectorAll('[data-feed-thread] [data-feed-work]').length >= 5 && document.querySelector('[data-thread-work]')`);
-    await app!.browser("screenshot", join(SHOTS, "02-feed-and-thread-narrow-900-midnight.png"));
+    await app!.browser("screenshot", join(SHOTS, "02-topics-narrow-900-midnight.png"));
     await app!.browser("set", "viewport", ...WIDE);
     await app!.click(`[data-sidebar-group-row="${quiet.id}"]`);
     await app!.until("document.querySelector('[data-feed-split-hint]')");
@@ -225,10 +226,10 @@ async function openApp(size: readonly [string, string]) {
     await app!.click(`[data-sidebar-group-row="${launch.id}"]`);
     await app!.until(`document.querySelector('[data-feed-thread="${launch.threadId}"]')`);
     await app!.evaluate(`document.querySelector('[data-feed-thread="${launch.threadId}"] > button').click(); true`);
-    await app!.until(`document.querySelector('[data-thread-panel="${launch.threadId}"]')`);
+    await app!.until(`document.querySelector('[data-room-chat-thread="${launch.threadId}"]')`);
     const sent = await team.as(olive, "POST", `/api/groups/${launch.id}/messages`, { text: "@Lead where does the work stand?", threadId: launch.threadId });
     expect(sent.status, JSON.stringify(sent.body)).toBe(202);
-    await app!.until(`document.querySelector('[data-thread-panel="${launch.threadId}"] iframe[data-app-frame]')`, 90_000);
+    await app!.until(`document.querySelector('[data-room-chat-thread="${launch.threadId}"] iframe[data-app-frame]')`, 90_000);
     await new Promise((resolve) => setTimeout(resolve, 1_500));
     await app!.skins("05-work-view-in-thread-1440");
   }, hostTimeout(300_000));

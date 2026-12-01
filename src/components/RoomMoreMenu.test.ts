@@ -92,7 +92,7 @@ describe("RoomMoreMenu, the Room panel's round ⋯", () => {
     expect(menuOf(room()).items.find((entry) => entry.key === "copy")).toMatchObject({ label: "Copy as Markdown", heading: "Share", separatorBefore: true });
   });
 
-  it("with the room as its feed, leaves what acts on one thread to that thread's own menu beside the feed", () => {
+  it("keeps topic actions in the open topic's menu when the room supports Topics", () => {
     fixture.feed = true;
     fixture.findOpen = true;
     const used = room({ usage: { input: 1200, output: 300, costUsd: 0.42, turns: 2 } });

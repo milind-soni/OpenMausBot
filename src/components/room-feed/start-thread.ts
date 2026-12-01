@@ -11,9 +11,6 @@ const started = new Map<string, string>();
 /** The composer's id for a room feed's line that has no thread yet. */
 export const feedDraftThread = (groupId: string) => `feed-${groupId}`;
 
-/** A line written in the feed starts a thread of its own, made without becoming the room's current thread (that is
- * everyone's), opens it beside the feed, and is sent there; the room's usual responder answers it. Resolves to the new
- * thread, or null when it couldn't be made. */
 export async function startFeedThread(send: SendGroup, dispatch: (action: Action) => void, request: typeof api = api): Promise<string | null> {
   let threadId = send.sendId ? started.get(send.sendId) : undefined;
   if (!threadId) {

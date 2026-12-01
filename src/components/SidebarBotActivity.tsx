@@ -109,8 +109,6 @@ export function attentionJumpAction(entry: AttentionThread):
     : { type: "switchGroupTask", groupId: entry.groupId, threadId: entry.task.threadId };
 }
 
-/** Opens an activity row's thread; a room that shows its feed comes on screen with the thread beside the feed, its
- * current thread too. */
 export function attentionJump(dispatch: Dispatch<Action>, entry: AttentionThread, state: Pick<AppState, "config" | "groups">): void {
   if (entry.kind === "group" && roomFeedShows(state.config, state.groups.find((group) => group.id === entry.groupId))) {
     dispatch({ type: "select", id: entry.groupId });

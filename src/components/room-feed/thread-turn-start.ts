@@ -4,9 +4,7 @@ import type { Group, GroupTask } from "@/state/store";
 type Room = Pick<Group, "threadId" | "busyBotId" | "turnStartedAt">;
 type Thread = Pick<GroupTask, "threadId" | "working" | "busyBotId">;
 
-/** When the turn running in a room's thread beside its feed started, for its Thinking readout: the room's own stamp
- * for its current thread (the server keeps one per room, for that thread's speaker), otherwise when this window first
- * saw the thread working. Null while nothing runs there. `seen` keeps those first sightings between renders. */
+/** The server timestamps the speaker on the shared thread only. Other topics use the first time this viewer saw that speaker working. */
 export function threadTurnStart(room: Room, thread: Thread, seen: Map<string, number>, now = Date.now()): number | null {
   const speaker = thread.busyBotId ?? null;
   const key = `${thread.threadId}:${speaker ?? ""}`;

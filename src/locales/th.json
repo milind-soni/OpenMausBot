@@ -3504,6 +3504,7 @@
   "task.untitledChat": "แชตไม่มีชื่อ",
   "task.matching": "เธรดที่ตรงกัน {count} รายการ",
   "task.list": "เธรด",
+  "room.topics": "หัวข้อ",
   "task.namedList": "เธรดของ {name}",
   "task.collapseNamed": "ยุบเธรดของ {name}",
   "task.expandNamed": "ขยายเธรดของ {name}",

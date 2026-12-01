@@ -190,7 +190,7 @@ describe("group attention", () => {
     expect(attentionJumpAction(side)).toEqual({ type: "switchGroupTask", groupId: "g", threadId: "g1" });
   });
 
-  it("where the server has the room feed, shows the room and opens its thread beside the feed, its current one too; on an older server, as before", () => {
+  it("opens the activity row's topic in its room, including the shared current topic, without changing old homes", () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: true }) });
     const room = group("g", "Crew", "g0", { messages: [{ id: "m" }], tasks: [{ threadId: "g0", title: "Crew", createdAt: 0 }, { threadId: "g1", title: "Side", createdAt: 0 }] } as never);
     const entries = crossBotAttentionThreads([], { g0: [{}], g1: [{}] }, undefined, [room]);
