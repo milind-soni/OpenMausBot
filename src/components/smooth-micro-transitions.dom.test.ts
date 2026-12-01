@@ -54,7 +54,7 @@ describe("smooth micro-transitions", () => {
   });
 
   it("switches every new animation off under both reduced-motion settings", () => {
-    const css = readFileSync(join(process.cwd(), "src", "styles.css"), "utf8");
+    const css = readFileSync(join(process.cwd(), "src", "styles.css"), "utf8").replace(/\r\n/g, "\n"); // a Windows checkout has CRLF
     const media = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce) {\n  .turn-now-card"));
     const block = media.slice(0, media.indexOf("\n}\n"));
     const flagged = media.slice(0, media.indexOf("animation: none !important;"));
