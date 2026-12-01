@@ -743,6 +743,7 @@
   "cloudBuy.signIn.invalidEmail": "Digite um endereço de e-mail como nome@example.com.",
   "cloudBuy.signIn.rateLimited": "Muitos códigos foram pedidos agora há pouco. Aguarde um minuto e tente novamente.",
   "cloudBuy.signIn.failed": "Não foi possível acessar o MausBot Cloud. Verifique sua conexão e tente novamente.",
+  "cloudBuy.signIn.verifyFailed": "Não foi possível concluir o login. Use “Continuar no navegador” para terminar de fazer login.",
   "cloudBuy.signIn.saved": "Este computador tem um login do MausBot Cloud salvo que não consegue ler, então não é possível começar um novo login.",
   "cloudBuy.signIn.reset": "Apagar e enviar o código",
   "cloudBuy.signIn.savedWait": "Este computador ainda não conseguiu abrir o login do MausBot Cloud salvo. Se o sistema pedir para desbloquear o chaveiro, desbloqueie. O app tenta novamente sozinho e oferece apagar o login se ainda não conseguir.",
