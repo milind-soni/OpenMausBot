@@ -922,10 +922,10 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
         ...(images.length ? { images } : {}) };
     } catch (error) {
       const reason = error instanceof Error ? error.message : "MCP transport failed; execution outcome may be uncertain";
-      // A read-only call that timed out changed nothing: it keeps its server and the turn, unlike a write of unknown outcome.
-      if (tool.readOnly === true && reason === REQUEST_TIMED_OUT && !signal.aborted && !callSignal.aborted) {
+      // A read-only timeout changed nothing, unless the tool is required: that still ends the turn like any required failure.
+      if (tool.readOnly === true && !tool.required && reason === REQUEST_TIMED_OUT && !signal.aborted && !callSignal.aborted) {
         console.warn(`chat-mcp: read-only call on MCP server "${tool.server}" timed out; the server stays for this turn`);
-        return { ok: false, text: `${reason} That was a read-only tool on the MCP server "${tool.server}", so nothing was changed: call it again, or carry on without it.` };
+        return { ok: false, text: `${reason} The MCP server "${tool.server}" advertises that tool as read-only, but the call's outcome was not confirmed: check the state it would have changed before trying again.` };
       }
       if (signal.aborted || callSignal.aborted || tool.required) {
         await close();
