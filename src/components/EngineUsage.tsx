@@ -10,7 +10,7 @@ import {
   type EngineLimit, type UsageTone,
 } from "@/lib/limit-resets";
 import type { Routine } from "@/lib/routines";
-import { api, useStore, type Message } from "@/state/store";
+import { api, type Message } from "@/state/store";
 import { failedTurnNotice } from "@/lib/failed-turn";
 import { codexUsageLimitReached } from "../../shared/codex-usage-limit";
 import { openBotSettings } from "./bot-panel/panel-link";
@@ -19,7 +19,7 @@ import { threadUpdatedLabel } from "./SidebarThreadRow";
 /** The stopped turn's "Continue at 3:40 PM when your limit resets": one click sets up a one-time automation in this
  * conversation that picks up where it stopped. Undefined when there is nothing to offer. */
 export function useLimitResetContinue(botId: string | undefined, threadId: string | undefined, resetsAt: number | undefined) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const [state, setState] = useState<"idle" | "working" | "set">("idle");
   if (!botId || !threadId || !resetsAt || resetsAt <= Date.now() || state === "set") return undefined;
   return {
@@ -127,7 +127,7 @@ export function UsageRing({ limit, className }: { limit: EngineLimit; className?
  * clears and a fresh check. */
 export function UsageRows({ limit }: { limit: EngineLimit }) {
   const [checking, setChecking] = useState(false);
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const now = Date.now();
   const checkedAt = limit.checkedAt ?? limitsCheckedAt();
   return (
@@ -271,7 +271,7 @@ export function UsageMenuRows({ engine }: { engine: string | undefined }) {
 
 /** A phone's header has no model button: near or at the limit, the bars stand alone and open the bot's model. */
 export function UsageAlert({ engine }: { engine: string | undefined }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const limit = useEngineUsage(engine);
   if (!limit || usageTone(limit) === "fine") return null;
   const line = limitLine(limit, Date.now(), ", ");
