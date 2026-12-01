@@ -1,6 +1,6 @@
 import { redactSecretsInText } from "../shared/redact.ts";
 import { isSecretName } from "./redact.ts";
-import type { McpAuthState } from "./mcp-oauth.ts";
+import { type McpAuthState, mcpOAuthRedirectUri } from "./mcp-oauth.ts";
 import { isRemoteMcpServer, type StoredMcpServer } from "./mcp-registry.ts";
 
 export type McpOwner = "shared" | "own" | "theirs" | "person" | "elsewhere";
@@ -87,7 +87,10 @@ export function mergeBotUpdate(existing: StoredMcpServer, patch: Record<string, 
         clientSecret = keep && saved?.clientSecret !== undefined ? true : undefined;
         if (!keep && saved?.clientSecret !== undefined) dropped.push("oauth client secret");
       }
-      body.oauth = { clientId, ...(scopes ? { scopes } : {}), ...(clientSecret !== undefined ? { clientSecret } : {}) };
+      // `list` shows the default redirect URI when none is saved; sent back unchanged it stays unsaved, so it follows the address.
+      const sentRedirect = typeof sent?.redirectUri === "string" && (saved?.redirectUri !== undefined || sent.redirectUri !== mcpOAuthRedirectUri(existing.url)) ? sent.redirectUri : undefined;
+      const redirectUri = sentRedirect ?? saved?.redirectUri;
+      body.oauth = { clientId, ...(scopes ? { scopes } : {}), ...(clientSecret !== undefined ? { clientSecret } : {}), ...(redirectUri !== undefined ? { redirectUri } : {}) };
     }
     // A remote server's sign-in tokens belong to its address, so a new address starts signed out.
     if (moved) dropped.push("sign-in");
@@ -178,7 +181,15 @@ export function botListing(
     ...(server.runsOn ? { runsOn: server.runsOn.label } : {}),
   };
   if (isRemoteMcpServer(server)) {
-    return { ...common, transport: server.type ?? "http", url: botAddress(server.url), headerKeys: Object.keys(server.headers ?? {}) };
+    const url = botAddress(server.url);
+    const saved = server.oauth;
+    // The default redirect port is derived from the full URL, so it is shown only when nothing in the URL is hidden.
+    const redirectUri = saved?.redirectUri ?? (url === server.url ? mcpOAuthRedirectUri(server.url) : undefined);
+    const oauth = saved?.clientId ? {
+      oauth: { clientId: saved.clientId, ...(saved.scopes?.length ? { scopes: saved.scopes } : {}), ...(redirectUri ? { redirectUri } : {}) },
+      ...(saved.scopes?.length ? {} : { oauthScopes: "none saved: sign-in asks for the server's advertised scopes" }),
+    } : {};
+    return { ...common, transport: server.type ?? "http", url, headerKeys: Object.keys(server.headers ?? {}), ...oauth };
   }
   return {
     ...common,
