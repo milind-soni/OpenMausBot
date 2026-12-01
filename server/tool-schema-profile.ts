@@ -381,7 +381,10 @@ export function fitToolSchema(schema: Json, profile: ToolSchemaProfile, options:
     if (fits(top, profile)) return fitted("minimal", top);
   }
   const top = topLevelOnly(working, 0);
-  return options.keep === true ? { outcome: "minimal", schema: top, bytes: schemaBytes(top), from } : { outcome: "dropped", bytes: schemaBytes(top), from };
+  // A profile with a hard per-tool limit refuses the whole request over it, so a kept tool still has to fit; a soft
+  // list budget can carry it and decide per list.
+  const kept = options.keep === true && (profile.maxListBytes !== undefined || fits(top, profile));
+  return kept ? { outcome: "minimal", schema: top, bytes: schemaBytes(top), from } : { outcome: "dropped", bytes: schemaBytes(top), from };
 }
 
 /** A whole tool list fitted under `profile.maxListBytes`, undefined when the profile sets no budget. Least loss first,

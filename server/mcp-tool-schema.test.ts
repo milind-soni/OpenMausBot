@@ -238,17 +238,27 @@ describe("a tool list under a provider's schema profile", () => {
     expect(schemaBytes(tool!.inputSchema)).toBeLessThanOrEqual(12_000);
   });
 
-  it("keeps an entry tool that cannot fit at all, and still leaves out another tool that cannot", () => {
+  it("leaves out an entry tool whose shortest form would still break Kimi's per-tool limit", () => {
     const lines: string[] = [];
     const fitted = fitToolList([
       { name: "COMPOSIO_SEARCH_TOOLS", inputSchema: wideSchema(400) },
       { name: "configure_everything", inputSchema: wideSchema(400) },
     ], MOONSHOT, (line) => lines.push(line)) as Array<Record<string, any>>;
+    expect(fitted).toEqual([]);
+    expect(lines).toEqual([
+      expect.stringMatching(/^left out tool "COMPOSIO_SEARCH_TOOLS"/),
+      expect.stringMatching(/^left out tool "configure_everything"/),
+    ]);
+  });
+
+  it("keeps an entry tool over Gemini's per-tool target, because its list budget is soft", () => {
+    const lines: string[] = [];
+    const gemini = toolSchemaProfile("gemini")!;
+    const fitted = fitToolList([{ name: "COMPOSIO_SEARCH_TOOLS", inputSchema: wideSchema(400) }], gemini, (line) => lines.push(line)) as Array<Record<string, any>>;
     expect(fitted.map((tool) => tool.name)).toEqual(["COMPOSIO_SEARCH_TOOLS"]);
     expect(fitted[0]!.inputSchema).toMatchObject({ type: "object" });
     expect(lines).toEqual([
-      expect.stringMatching(/^kept only the top-level fields of tool "COMPOSIO_SEARCH_TOOLS"'s parameters \(\d+ to \d+ bytes\) to fit Kimi's 12000-byte limit for one tool; it is kept whatever its size, because a list without it cannot do its job$/),
-      expect.stringMatching(/^left out tool "configure_everything"/),
+      expect.stringMatching(/^kept only the top-level fields of tool "COMPOSIO_SEARCH_TOOLS"'s parameters \(\d+ to \d+ bytes\) to fit Gemini's 2000-byte limit for one tool; it is kept whatever its size/),
     ]);
   });
 
