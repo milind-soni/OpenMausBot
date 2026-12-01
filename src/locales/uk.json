@@ -1,4 +1,12 @@
 {
+  "chat.draftBlock.title": "Чернетка",
+  "chat.draftBlock.edited": "Змінено",
+  "chat.draftBlock.copy": "Копіювати",
+  "chat.draftBlock.copied": "Скопійовано",
+  "chat.draftBlock.copyFailed": "Не вдалося скопіювати",
+  "chat.draftBlock.useInMessage": "Вставити в повідомлення",
+  "activity.tool.team.showDraft": "Показати чернетку",
+  "serverError.draftBlock.notHere": "Цієї чернетки немає в цій розмові.",
   "chat.emailDraft.title": "Чернетка Gmail",
   "chat.emailDraft.sent": "Надіслано з Gmail",
   "chat.emailDraft.to": "Кому",

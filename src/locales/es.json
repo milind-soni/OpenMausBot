@@ -1,4 +1,12 @@
 {
+  "chat.draftBlock.title": "Borrador",
+  "chat.draftBlock.edited": "Editado",
+  "chat.draftBlock.copy": "Copiar",
+  "chat.draftBlock.copied": "Copiado",
+  "chat.draftBlock.copyFailed": "No se pudo copiar",
+  "chat.draftBlock.useInMessage": "Usar en el mensaje",
+  "activity.tool.team.showDraft": "Mostrar borrador",
+  "serverError.draftBlock.notHere": "Ese borrador no está en esta conversación.",
   "chat.emailDraft.title": "Borrador de Gmail",
   "chat.emailDraft.sent": "Enviado desde Gmail",
   "chat.emailDraft.to": "Para",

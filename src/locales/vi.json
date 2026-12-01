@@ -1,4 +1,12 @@
 {
+  "chat.draftBlock.title": "Bản nháp",
+  "chat.draftBlock.edited": "Đã sửa",
+  "chat.draftBlock.copy": "Sao chép",
+  "chat.draftBlock.copied": "Đã sao chép",
+  "chat.draftBlock.copyFailed": "Không sao chép được",
+  "chat.draftBlock.useInMessage": "Dùng trong tin nhắn",
+  "activity.tool.team.showDraft": "Hiện bản nháp",
+  "serverError.draftBlock.notHere": "Bản nháp đó không có trong cuộc trò chuyện này.",
   "chat.emailDraft.title": "Thư nháp Gmail",
   "chat.emailDraft.sent": "Đã gửi từ Gmail",
   "chat.emailDraft.to": "Đến",

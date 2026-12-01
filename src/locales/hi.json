@@ -1,4 +1,12 @@
 {
+  "chat.draftBlock.title": "ड्राफ़्ट",
+  "chat.draftBlock.edited": "बदला गया",
+  "chat.draftBlock.copy": "कॉपी करें",
+  "chat.draftBlock.copied": "कॉपी हो गया",
+  "chat.draftBlock.copyFailed": "कॉपी नहीं हो सका",
+  "chat.draftBlock.useInMessage": "संदेश में इस्तेमाल करें",
+  "activity.tool.team.showDraft": "ड्राफ़्ट दिखाएँ",
+  "serverError.draftBlock.notHere": "वह ड्राफ़्ट इस बातचीत में नहीं है।",
   "settings.threads.saving": "सहेजा जा रहा है…",
   "chat.emailDraft.title": "Gmail ड्राफ़्ट",
   "chat.emailDraft.sent": "Gmail से भेजा गया",

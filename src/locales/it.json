@@ -1,4 +1,12 @@
 {
+  "chat.draftBlock.title": "Bozza",
+  "chat.draftBlock.edited": "Modificata",
+  "chat.draftBlock.copy": "Copia",
+  "chat.draftBlock.copied": "Copiato",
+  "chat.draftBlock.copyFailed": "Impossibile copiare",
+  "chat.draftBlock.useInMessage": "Usa nel messaggio",
+  "activity.tool.team.showDraft": "Mostra bozza",
+  "serverError.draftBlock.notHere": "Quella bozza non è in questa conversazione.",
   "chat.emailDraft.title": "Bozza di Gmail",
   "chat.emailDraft.sent": "Inviata da Gmail",
   "chat.emailDraft.to": "A",

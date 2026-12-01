@@ -1,4 +1,12 @@
 {
+  "chat.draftBlock.title": "Rascunho",
+  "chat.draftBlock.edited": "Editado",
+  "chat.draftBlock.copy": "Copiar",
+  "chat.draftBlock.copied": "Copiado",
+  "chat.draftBlock.copyFailed": "Não foi possível copiar",
+  "chat.draftBlock.useInMessage": "Usar na mensagem",
+  "activity.tool.team.showDraft": "Mostrar rascunho",
+  "serverError.draftBlock.notHere": "Esse rascunho não está nesta conversa.",
   "voice.playbackRate": "Velocidade de reprodução",
   "voice.playbackRate.help": "Vale para Ler em voz alta, mensagens de voz e Um de cada vez.",
   "voice.playbackRate.botHelp": "Define a velocidade de reprodução do áudio deste bot.",
