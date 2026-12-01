@@ -17,6 +17,8 @@ import {
   resourceArgs,
   type DesktopResources,
 } from "./container-limits.ts";
+
+export type { DesktopResources };
 import {
   appleResourcesAreLimited,
   currentHostUser,
@@ -71,6 +73,7 @@ export const CUA_EXECUTABLE = "/usr/local/libexec/openmausbot/cua-driver";
 
 const RUNTIMES = ["docker", "podman", "container"] as const;
 export type Runtime = (typeof RUNTIMES)[number];
+export type ComputerRuntime = Runtime | "kubernetes";
 export type LifecycleAction = "pull" | "run" | "start" | "stop" | "remove";
 
 const INTERNAL_VIEWER_PORT = 6901;
@@ -238,8 +241,8 @@ async function installed(
 }
 
 export interface ContainerRuntimeStatus {
-  runtime: Runtime | null;
-  available: Runtime[];
+  runtime: ComputerRuntime | null;
+  available: ComputerRuntime[];
   daemonUp: boolean;
 }
 
@@ -265,14 +268,14 @@ async function readContainerRuntimeStatus(runner: CommandRunner, platform: NodeJ
 
 export interface ContainerComputerStatus {
   platform: NodeJS.Platform;
-  runtime: Runtime | null;
-  available: Runtime[];
+  runtime: ComputerRuntime | null;
+  available: ComputerRuntime[];
   daemonUp: boolean;
   image: boolean;
   imageMatches: boolean;
   managed: boolean;
   container: "running" | "stopped" | "missing";
-  network: "loopback" | "unsafe" | "unknown";
+  network: "loopback" | "cluster" | "unsafe" | "unknown";
   security: "hardened" | "unsafe" | "unknown";
   persistence: "durable" | "unsafe" | "unknown";
   desktopReady: boolean;
@@ -293,6 +296,10 @@ export interface ContainerComputerStatus {
   workspace_guest_path: string;
   viewer_port: number | null;
   viewer_url: string;
+  /** Gateway endpoint URL for Kubernetes provider (port 8787). */
+  endpoint?: string;
+  /** Hostname of the managed Kubernetes Service for the desktop viewer. */
+  viewer_host?: string;
 }
 
 function emptyStatus(platform: NodeJS.Platform, target: LocalVmTarget): ContainerComputerStatus {
@@ -329,7 +336,7 @@ function emptyStatus(platform: NodeJS.Platform, target: LocalVmTarget): Containe
 
 export function localVmRecreatableOnDemand(
   status: ContainerComputerStatus,
-): status is ContainerComputerStatus & { runtime: Runtime } {
+): status is ContainerComputerStatus & { runtime: ComputerRuntime } {
   return Boolean(status.runtime)
     && status.daemonUp
     && status.image
@@ -340,10 +347,11 @@ export function localVmRecreatableOnDemand(
 /** Fails closed on fields a partial inspect left "unknown", which `statusProblem` alone would let through. */
 export function localVmResumable(
   status: ContainerComputerStatus,
-): status is ContainerComputerStatus & { runtime: Runtime } {
+): status is ContainerComputerStatus & { runtime: ComputerRuntime } {
+  const networkOk = status.runtime === "kubernetes" ? status.network === "cluster" : status.network === "loopback";
   return Boolean(status.runtime) && status.daemonUp && status.image && status.container === "stopped"
     && existingContainerProblem(status) === null
-    && status.network === "loopback" && status.security === "hardened" && status.persistence === "durable";
+    && networkOk && status.security === "hardened" && status.persistence === "durable";
 }
 
 export function localVmWakeAction(status: ContainerComputerStatus): "run" | "start" | null {
@@ -493,16 +501,18 @@ export async function containerComputerStatus(
     return status;
   }
 
+  const containerRuntime = status.runtime as Runtime;
+
   try {
-    const { stdout } = await runner(status.runtime, ["image", "inspect", IMAGE]);
-    const image = inspectedImage(stdout, status.runtime);
+    const { stdout } = await runner(containerRuntime, ["image", "inspect", IMAGE]);
+    const image = inspectedImage(stdout, containerRuntime);
     status.image = imageLabelsMatch(image.labels);
     status.image_id = image.id;
   } catch {}
 
   try {
-    const { stdout } = await runner(status.runtime, ["inspect", target.containerName]);
-    if (status.runtime === "container") {
+    const { stdout } = await runner(containerRuntime, ["inspect", target.containerName]);
+    if (containerRuntime === "container") {
       const inspected = JSON.parse(stdout) as Array<{
         configuration?: {
           image?: string | { reference?: string; descriptor?: { digest?: string } };
@@ -556,7 +566,7 @@ export async function containerComputerStatus(
         Image?: string;
       }>;
       const detail = inspected[0];
-      const rootIsHostRoot = desktopRootIsHostRoot(status.runtime, platform, host);
+      const rootIsHostRoot = desktopRootIsHostRoot(containerRuntime, platform, host);
       status.container = detail?.State?.Running ? "running" : "stopped";
       status.stopped_at = status.container === "stopped" ? detail?.State?.FinishedAt ?? null : null;
       status.network = dockerPortsAreLocal(detail?.HostConfig?.PortBindings) ? "loopback" : "unsafe";
@@ -568,14 +578,14 @@ export async function containerComputerStatus(
         status.image_id !== null &&
         normalizeImageId(detail?.Image) === status.image_id;
       status.managed = containerOwnershipLabelsMatch(detail?.Config?.Labels, target);
-      if (status.managed) raisePidsLimit(target.containerName, detail?.HostConfig?.PidsLimit, runner.bind(null, status.runtime));
+      if (status.managed) raisePidsLimit(target.containerName, detail?.HostConfig?.PidsLimit, runner.bind(null, containerRuntime));
       status.persistence = dockerWorkspaceMountIsSafe(
         detail?.Mounts,
         platform,
         target.workspaceDir,
       ) ? "durable" : "unsafe";
       status.security = (
-        status.runtime === "podman"
+        containerRuntime === "podman"
           ? podmanSecurityIsHardened(detail?.HostConfig, detail?.EffectiveCaps, detail?.BoundingCaps, {
             requireNoNewPrivileges: rootIsHostRoot,
           })
@@ -589,11 +599,11 @@ export async function containerComputerStatus(
   if (options.probeDesktop !== false && canProbeLocalVmDesktop(status)) {
     try {
       const expected = `cua-driver ${CUA_DRIVER_VERSION}`;
-      const version = await runner(status.runtime, cuaExecArgs(["--version"], { container: target.containerName }), 8000);
+      const version = await runner(containerRuntime, cuaExecArgs(["--version"], { container: target.containerName }), 8000);
       if (version.stdout.trim() !== expected) throw new Error(`expected ${expected}`);
-      await runner(status.runtime, cuaExecArgs(["status", "--socket", CUA_SOCKET], { container: target.containerName }), 8000);
+      await runner(containerRuntime, cuaExecArgs(["status", "--socket", CUA_SOCKET], { container: target.containerName }), 8000);
       const health = await runner(
-        status.runtime,
+        containerRuntime,
         cuaExecArgs(["call", "health_report", "{}", "--socket", CUA_SOCKET], { container: target.containerName }),
         15_000,
       );
@@ -607,7 +617,7 @@ export async function containerComputerStatus(
       }
       const readinessShot = "/tmp/openmausbot-readiness.png";
       await runner(
-        status.runtime,
+        containerRuntime,
         cuaExecArgs([
           "call",
           "get_desktop_state",
@@ -620,7 +630,7 @@ export async function containerComputerStatus(
         20_000,
       );
       const captured = await runner(
-        status.runtime,
+        containerRuntime,
         ["exec", target.containerName, "base64", "-w0", readinessShot],
         20_000,
       );
@@ -632,7 +642,7 @@ export async function containerComputerStatus(
       status.desktop_error = error instanceof Error ? error.message.slice(0, 320) : null;
       try {
         const errorLog = await runner(
-          status.runtime,
+          containerRuntime,
           ["exec", target.containerName, "tail", "-n", "4", "/var/log/supervisor/cua-driver.error.log"],
           4000,
         );
@@ -854,6 +864,7 @@ export async function containerComputerAction(
   const runtime = before.runtime;
   if (!runtime) throw Object.assign(new Error(before.problem ?? "No container runtime is installed"), { status: 409 });
   if (!before.daemonUp) throw Object.assign(new Error(before.problem ?? `${runtime} is not running`), { status: 409 });
+  const containerRuntime = runtime as Runtime;
 
   if (action === "run" && before.container !== "missing") {
     throw Object.assign(new Error("A Local VM already exists; remove it before creating a replacement"), { status: 409 });
@@ -881,34 +892,34 @@ export async function containerComputerAction(
   }
 
   if (action === "pull") {
-    await prepareManagedImage(runtime, runner);
+    await prepareManagedImage(containerRuntime, runner);
   } else {
-    if (action === "run") await ensureVmWorkspace(platform, target, runtime);
-    if (action === "start" && runtime !== "container") {
-      await applyResourcesBeforeStart(target.containerName, resources, (args, timeoutMs) => runner(runtime, args, timeoutMs));
+    if (action === "run") await ensureVmWorkspace(platform, target, containerRuntime);
+    if (action === "start" && containerRuntime !== "container") {
+      await applyResourcesBeforeStart(target.containerName, resources, (args, timeoutMs) => runner(containerRuntime, args, timeoutMs));
     }
     const args =
       action === "run"
-        ? containerRunArgs(runtime, randomBytes(6).toString("base64url"), target, {
+        ? containerRunArgs(containerRuntime, randomBytes(6).toString("base64url"), target, {
           platform,
           resources,
           hostUser: currentHostUser(platform),
         })
         : action === "remove"
-          ? ["rm", runtime === "container" ? "--force" : "-f", target.containerName]
+          ? ["rm", containerRuntime === "container" ? "--force" : "-f", target.containerName]
           : [action, target.containerName];
-    await runner(runtime, args, 2 * 60_000);
+    await runner(containerRuntime, args, 2 * 60_000);
   }
   return containerComputerStatus(runner, platform, target);
 }
 
 export async function containerComputerExists(
-  runtime: Runtime,
+  runtime: ComputerRuntime,
   target: LocalVmTarget,
   runner: CommandRunner = sh,
 ): Promise<boolean> {
   try {
-    await runner(runtime, ["inspect", target.containerName], 8_000);
+    await runner(runtime as string, ["inspect", target.containerName], 8_000);
     return true;
   } catch {
     return false;
@@ -1080,7 +1091,7 @@ type ContainerMcpLaunch = {
 };
 
 export function containerComputerMcp(
-  runtime: Runtime,
+  runtime: ComputerRuntime,
   control?: { url: string; token: string },
   target: LocalVmTarget = SHARED_LOCAL_VM_TARGET,
 ): ContainerMcpLaunch {
@@ -1096,10 +1107,23 @@ export function containerComputerMcp(
 }
 
 export function setupCommands(
-  runtime: Runtime | null,
+  runtime: ComputerRuntime | null,
   platform: NodeJS.Platform = process.platform,
   target: LocalVmTarget = SHARED_LOCAL_VM_TARGET,
 ) {
+  if (runtime === "kubernetes") {
+    return {
+      install: null,
+      runtimeStart: null,
+      pull: null,
+      run: null,
+      start: null,
+      stop: null,
+      remove: null,
+      view: "",
+    };
+  }
+
   const install =
     platform === "darwin"
       ? "brew install podman; podman machine init; podman machine start"
@@ -1111,11 +1135,11 @@ export function setupCommands(
       ? "container system start"
       : runtime === "podman" && platform !== "linux"
         ? "podman machine init; podman machine start"
-        : runtime === "docker" && platform === "darwin"
-          ? "colima start || open -a Docker"
-          : runtime === "docker" && platform === "linux"
-            ? "sudo systemctl start docker"
-            : null;
+      : runtime === "docker" && platform === "darwin"
+        ? "colima start || open -a Docker"
+      : runtime === "docker" && platform === "linux"
+        ? "sudo systemctl start docker"
+      : null;
 
   if (!runtime) {
     return {
@@ -1129,22 +1153,23 @@ export function setupCommands(
       view: target.viewerPort ? `http://127.0.0.1:${target.viewerPort}/vnc.html` : "",
     };
   }
-  const command = (args: string[]) => [runtime, ...args].join(" ");
+  const containerRuntime = runtime as Runtime;
+  const command = (args: string[]) => [containerRuntime, ...args].join(" ");
   return {
     install,
     runtimeStart,
-    pull: command(baseImagePullArgs(runtime)),
+    pull: command(baseImagePullArgs(containerRuntime)),
     run:
-      runtime === "container" && target.key !== SHARED_LOCAL_VM_TARGET.key
+      containerRuntime === "container" && target.key !== SHARED_LOCAL_VM_TARGET.key
         ? null
-        : command(containerRunArgs(runtime, "CHANGE_ME", target, {
+        : command(containerRunArgs(containerRuntime, "CHANGE_ME", target, {
           platform,
           resources: DEFAULT_DESKTOP_RESOURCES,
           hostUser: null,
         })),
     start: command(["start", target.containerName]),
     stop: command(["stop", target.containerName]),
-    remove: command(["rm", runtime === "container" ? "--force" : "-f", target.containerName]),
+    remove: command(["rm", containerRuntime === "container" ? "--force" : "-f", target.containerName]),
     view: target.viewerPort ? `http://127.0.0.1:${target.viewerPort}/vnc.html` : "",
   };
 }

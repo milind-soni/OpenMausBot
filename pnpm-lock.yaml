@@ -46,6 +46,9 @@ importers:
       '@hpke/core':
         specifier: 1.9.0
         version: 1.9.0
+      '@kubernetes/client-node':
+        specifier: 2.0.2
+        version: 2.0.2(bare-buffer@3.7.4)
       '@lezer/highlight':
         specifier: 1.2.5
         version: 1.2.5

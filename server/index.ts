@@ -130,11 +130,6 @@ import { createAboutMe } from "./about-me.ts"; import { createPersonPreference }
 import { botMemoryUpdate, ownersOwnAsk } from "./memory-forget.ts";
 import { canManage, canManageSetup, setupChangeCovered, canReach, departmentRefusal, hasTeamAuthority, inChargeOfEvery, livePeerRoster, livePeerRosterBlock, peerName, peerRosterPrompt, peerRosterSystemPrompt, withElsewhere, peerStatus, peerStatusWords, reachablePeers, resolveTeammate, roomPeerRosterSystemPrompt, roomRosterLine } from "./peer-roster.ts"; import { createLinkedRoster } from "./host/linked-roster.ts"; import { roomPostRefusal, sharedNamesNote, unreachedMentionLines } from "./same-name-mentions.ts";
 import {
-  containerComputerAction,
-  containerComputerFrame,
-  containerComputerStatus,
-  containerExec,
-  containerRuntimeStatus,
   localVmWakeAction,
   perBotLocalVmTarget,
   poolLocalVmTarget,
@@ -142,9 +137,16 @@ import {
   setupCommands,
   VM_WORKSPACE_GUEST,
   type LocalVmTarget,
-  type Runtime,
+  type ComputerRuntime,
 } from "./container-computer.ts";
-import { containerComputerMcp } from "./local-vm-box.ts";
+import {
+  containerComputerAction,
+  containerComputerFrame,
+  containerComputerStatus,
+  containerComputerMcp,
+  containerExec,
+  containerRuntimeStatus,
+} from "./local-vm-provider.ts";
 import { attachedFileLine, attachForTurn, readBotFile, saveBotAttachment } from "./bot-attachment.ts"; import { attachNotFound } from "./attach-file-hint.ts"; import { cacheKeepWarmUnavailableReason } from "./claude-endpoints.ts";
 import {
   cacheUntilConfigChanges,
@@ -7850,7 +7852,7 @@ async function beginTurn(
         }
       };
       /** Idempotent per turn; a lazy attach leases the target it mounted against, not whatever resolves when the first screen call arrives. */
-      const claimAutoLocalVm = async (claimThreadId: string, pinnedTarget?: LocalVmTarget): Promise<{ target: LocalVmTarget; runtime: Runtime }> => {
+      const claimAutoLocalVm = async (claimThreadId: string, pinnedTarget?: LocalVmTarget): Promise<{ target: LocalVmTarget; runtime: ComputerRuntime }> => {
         const localVmTarget = pinnedTarget ?? localVmThreadTargets.get(claimThreadId) ?? { ...localVmTargetForThread(bot.id, claimThreadId) };
         await waitForLocalVmUpdate(localVmTarget, claimThreadId, () => directTurnClaimIsCurrent(bot.id, dispatchClaimId, claimThreadId));
         await bindTurnComputer(resourceOwner, `computer:vm:${localVmTarget.key}`, true);
@@ -7949,7 +7951,7 @@ async function beginTurn(
           if (!localVmSeen.has(poolCandidate.key) && !opts?.automationSource) return false;
         }
         const localVmTarget = { ...localVmTargetForThread(bot.id, threadId) };
-        let lazyReadyVm: { runtime: Runtime } | null = null;
+        let lazyReadyVm: { runtime: ComputerRuntime } | null = null;
         if (strict) {
           const seen = opts?.automationSource === "schedule" ? null : await containerComputerStatus(undefined, undefined, localVmTarget).catch(() => null);
           if (seen?.ready && seen.runtime && !localVmUpdates.observe(localVmTarget, seen) && !localVmImageBusy && !localVmModeChangeBusy && !localVmLifecycleBusy.has(localVmTarget.key)) lazyReadyVm = { runtime: seen.runtime };
@@ -7969,7 +7971,7 @@ async function beginTurn(
         }
         try {
           if (lazyReadyVm) {
-            integrations.localComputer = containerComputerMcp(
+            integrations.localComputer = await containerComputerMcp(
               lazyReadyVm.runtime,
               controlIntegration(bot.id, threadId, dispatchClaimId),
               localVmTarget, burgerDesk.enabled(),
@@ -7998,7 +8000,7 @@ async function beginTurn(
             return true;
           }
           const claimed = await claimAutoLocalVm(threadId);
-          integrations.localComputer = containerComputerMcp(
+          integrations.localComputer = await containerComputerMcp(
             claimed.runtime,
             controlIntegration(bot.id, threadId, dispatchClaimId),
             claimed.target, burgerDesk.enabled(),
@@ -9894,7 +9896,7 @@ async function runClaimedGroupMemberTurn(
       if (owner?.threadId !== threadId || owner.botId !== readyBot.id) {
         throw new Error("the Local VM lease expired while preparing the turn");
       }
-      integrations.localComputer = containerComputerMcp(
+      integrations.localComputer = await containerComputerMcp(
         vm.runtime,
         controlIntegration(readyBot.id, threadId, internalGeneration, { localVmTarget: target }),
         target,
@@ -11502,7 +11504,7 @@ async function readyLocalVmForTurn(botId: string, target: LocalVmTarget, isCurre
   return waitForLocalVmDesktop(status, () => containerComputerStatus(undefined, undefined, target), isCurrent);
 }
 
-async function existingPerBotLocalVmCount(runtime: Runtime) {
+async function existingPerBotLocalVmCount(runtime: ComputerRuntime) {
   return (await discoverExistingPerBotLocalVms(store.bots, runtime)).length;
 }
 
