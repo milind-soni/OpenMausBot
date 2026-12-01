@@ -9,9 +9,7 @@ import { z } from "zod";
 import type { ImageGenerationConfig } from "../shared/image-generation.ts";
 import { imageGenConfigSchema, imageGenPatchSchema, keepKeysOutOfImageModels, type ImageGenCredentialPatch } from "./image-generation-config.ts";
 import { botAvatarUrlSchema } from "../shared/bot-avatar.ts";
-import { writeFileAtomic } from "./atomic.ts";
-import { applySkillRouterEnv } from "./skill-router/settings.ts";
-export { skillRouterEnabled } from "./skill-router/settings.ts";
+import { writeFileAtomic } from "./atomic.ts"; import { applySkillRouterEnv } from "./skill-router/settings.ts"; export { skillRouterEnabled } from "./skill-router/settings.ts";
 import { isValidSshAlias, normalizeVpsConfig, storedVpsServersSchema, vpsConfigSchema, vpsIdleConfigSchema, vpsServersSchema, type VpsConfig, type VpsServer } from "./vps-config.ts";
 import { configBackupRefusal, configSaveRefusal, readConfigFile, writeConfigBackup } from "./config-backup.ts";
 import { defaultBotThreads, MAX_CONCURRENT_BOT_THREADS } from "./bot-thread-limits.ts";
@@ -324,9 +322,7 @@ const appConfigSchema = z.object({
     })
     .optional(),
   /** `model` seeds the default selection; `provider` pins an OpenRouter upstream (e.g. "fireworks"). */
-  openaiCompat: z.object({ key: secretText, url: optionalText, model: optionalText, provider: optionalText, customHeaders: openAiCompatConfigHeadersSchema.optional() }).optional(),
-  /** OpenAI-compatible embeddings for the skill router; `url` is a base with or without /v1. */
-  skillRouter: z.object({ url: optionalText, model: optionalText, apiKey: secretText }).optional(),
+  openaiCompat: z.object({ key: secretText, url: optionalText, model: optionalText, provider: optionalText, customHeaders: openAiCompatConfigHeadersSchema.optional() }).optional(), skillRouter: z.object({ url: optionalText, model: optionalText, apiKey: secretText }).optional(), // embeddings for the skill router; url is a base with or without /v1
   /** Composio project key; `userId`/`sessionId` reuse one Composio Session. */
   composio: z.object({ apiKey: secretText, userId: optionalText, sessionId: optionalText }).optional(),
   box: z.object({ token: secretText }).optional(),
@@ -425,9 +421,7 @@ export interface AppConfig extends HelperConfig, Pick<z.output<typeof appConfigS
   loopGuard?: LoopGuardConfig;
   safetyFloor?: { enabled?: boolean };
   billing?: { currency?: string; prices?: Record<string, { inputPerMillion: number; outputPerMillion: number; cachedInputPerMillion?: number }> };
-  openaiCompat?: { key?: string; url?: string; model?: string; provider?: string; customHeaders?: OpenAICompatCustomHeadersConfig };
-  /** OpenAI-compatible embeddings for the skill router; without one it ranks by words. */
-  skillRouter?: { url?: string; model?: string; apiKey?: string };
+  openaiCompat?: { key?: string; url?: string; model?: string; provider?: string; customHeaders?: OpenAICompatCustomHeadersConfig }; skillRouter?: { url?: string; model?: string; apiKey?: string }; // embeddings for the skill router; without one it ranks by words
   composio?: { apiKey?: string; userId?: string; sessionId?: string };
   /** Boat token (ascii.dev renamed Box to Boat); config key "box", env BOX_TOKEN. */
   box?: { token?: string; /** Set by loadConfig, never saved: "Sign in with Boat" is the credential in use. */ signIn?: boolean };
