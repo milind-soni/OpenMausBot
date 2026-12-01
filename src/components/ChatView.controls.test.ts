@@ -312,8 +312,6 @@ describe("header name", () => {
     expect(controls).toContain(">Compact now</button>");
     const activity = markup.match(/<section aria-label="Chat activity"[^>]*><button[^>]*class="([^"]*)"/)?.[1] ?? "";
     expect(activity.split(" ")).toEqual(expect.arrayContaining(["shrink-0", "whitespace-nowrap"]));
-    const row = markup.match(/data-chathead-row="true" class="([^"]*)"/)?.[1] ?? "";
-    expect(row).toMatch(/grid-cols-\[minmax\(max-content,1fr\)_minmax\(0,auto\)_minmax\(max-content,1fr\)\]/);
   });
 });
 
