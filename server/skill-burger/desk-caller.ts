@@ -1,7 +1,8 @@
 // How a Skill Burger run reaches the screen its own turn mounted. Security invariant: a driver computer (this computer, a
 // Local VM) is reached only through the turn's gated bridge, so the control gate and the person's consent apply to every
-// replayed call as to the bot's own; the cloud computer only through the server's own route with the turn's own
-// capability, never a new one. Replayed calls are not journalled.
+// replayed call as to the bot's own; the cloud computer only through the server's own route. Both go with a token the
+// server minted from the turn's own capability and marked as a replay, so the gate count and the journals leave its calls
+// out; no engine ever holds it.
 import { ChatMcpClient } from "../drivers/chat-mcp-tools.ts";
 import { SPAWNED_PROXIES } from "../proxy-paths.ts";
 import type { ComputerPlace } from "../../shared/skill-burger/format.ts";
@@ -92,6 +93,16 @@ function openCloud(computer: NonNullable<TurnDesk["computer"]>, fetchImpl: typeo
   };
 }
 
+/** The turn's computer with its token swapped for a replay token, when the server mints them. */
+function replayComputer(turn: TurnDesk, computer: NonNullable<TurnDesk["computer"]>, place: ComputerPlace): NonNullable<TurnDesk["computer"]> {
+  if (!turn.replay) return computer;
+  const key = place === "cloud" ? "OMB_MCP_TOKEN_COMPUTER" : "OMB_CONTROL_TOKEN";
+  const token = computer.env[key];
+  const marked = token ? turn.replay(token) : null;
+  if (!marked) throw new Error("this turn's computer could not be reached for a repeat");
+  return { ...computer, env: { ...computer.env, [key]: marked } };
+}
+
 /** The run's reach into the computer its own turn mounted, or null when it mounted none this run can drive. */
 export function deskReach(turn: TurnDesk | null, deps: { fetch?: typeof fetch; openDriver?: typeof openDriver } = {}): DeskReach | null {
   const computer = turn?.computer;
@@ -100,6 +111,9 @@ export function deskReach(turn: TurnDesk | null, deps: { fetch?: typeof fetch; o
   return {
     place,
     allowed: (tools) => turn.approvalFull() && tools.every((name) => allowsTool(turn.toolScope, { kind: "mcp", server: COMPUTER_SERVER, name })),
-    open: async (signal) => (place === "cloud" ? openCloud(computer, deps.fetch ?? fetch) : (deps.openDriver ?? openDriver)(computer, signal)),
+    open: async (signal) => {
+      const marked = replayComputer(turn, computer, place);
+      return place === "cloud" ? openCloud(marked, deps.fetch ?? fetch) : (deps.openDriver ?? openDriver)(marked, signal);
+    },
   };
 }

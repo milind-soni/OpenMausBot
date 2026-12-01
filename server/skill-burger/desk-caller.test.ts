@@ -30,6 +30,28 @@ describe("a run's reach into its turn's computer", () => {
     expect(deskReach({ generation: "g", approvalFull: () => true })).toBeNull();
   });
 
+  it("reaches the turn's computer with a replay token the server minted from the turn's own, or not at all", async () => {
+    const opened: Array<Record<string, string>> = [];
+    const openDriver = async (computer: { env: Record<string, string> }) => {
+      opened.push(computer.env);
+      return { tools: null, call: async () => ({ ok: true as const, structured: {} }), close: async () => {} };
+    };
+    const mint = (token: string) => (token === "turn-token" ? "replay-token" : null);
+    await deskReach({ generation: "g", computer: vm, approvalFull: () => true, replay: mint }, { openDriver })!.open(new AbortController().signal);
+    expect(opened).toEqual([{ ...vm.env, OMB_CONTROL_TOKEN: "replay-token" }]);
+    const refused = deskReach({ generation: "g", computer: vm, approvalFull: () => true, replay: () => null }, { openDriver })!;
+    await expect(refused.open(new AbortController().signal)).rejects.toThrow(/could not be reached/);
+    expect(opened).toHaveLength(1);
+    const sent: string[] = [];
+    const fetchImpl = (async (_url: string, init: RequestInit) => {
+      sent.push(String((init.headers as Record<string, string>).authorization));
+      return new Response(JSON.stringify({ result: { content: [] } }));
+    }) as unknown as typeof fetch;
+    const session = await deskReach({ generation: "g", computer: cloud, approvalFull: () => true, replay: (token) => `replay-${token}` }, { fetch: fetchImpl })!.open(new AbortController().signal);
+    await session.call("click", { x: 1, y: 1 }, new AbortController().signal);
+    expect(sent).toEqual(["Bearer replay-turn-cloud"]);
+  });
+
   it("calls the cloud computer with the turn's own capability and reads its answer", async () => {
     const sent: Array<{ url: string; auth: string; body: unknown }> = [];
     const fetchImpl = (async (url: string, init: RequestInit) => {

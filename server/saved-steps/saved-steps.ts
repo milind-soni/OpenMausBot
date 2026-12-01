@@ -126,6 +126,8 @@ export function createSavedSteps(deps: SavedStepsDeps): SavedSteps {
     dispatch,
     routes: createSavedStepsRoutes({ bot: deps.bot, forget: (botId, id) => recipes.forget(botId, id) }),
     gateChecked(capability) {
+      // A replay's calls are the server's own, never the bot's: neither journal counts them.
+      if (capability.replay) return;
       deps.desk?.gateChecked(capability);
       const scope = hostScope(capability);
       if (scope) journal.gateChecked(scope);

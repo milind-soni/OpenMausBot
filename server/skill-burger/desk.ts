@@ -12,8 +12,8 @@ export interface DeskCall extends JournalEntry {
 }
 export interface DeskSnapshot { requestId: string; calls: RecordedCall<DeskCall>[]; complete: boolean; tainted: boolean }
 
-/** The capability a computer call comes with, as far as the desk reads it. */
-export interface DeskCapability { kind: string; botId: string; threadId: string; generation: string; localVmTarget?: unknown; boxId?: string | null; teamComputerId?: string }
+/** The capability a computer call comes with, as far as the desk reads it; `replay`: a Skill Burger's own replay call. */
+export interface DeskCapability { kind: string; botId: string; threadId: string; generation: string; localVmTarget?: unknown; boxId?: string | null; teamComputerId?: string; replay?: boolean }
 
 /** The computer a turn mounted (none for a VPS desktop, which no saved step drives) and what the turn allows on it. */
 export interface TurnDesk {
@@ -22,9 +22,13 @@ export interface TurnDesk {
   toolScope?: unknown;
   /** The person's live approval mode for this turn is full access: no call of it stops to ask. */
   approvalFull(): boolean;
+  /** A token for the turn's computer, minted from the turn's own, whose calls the gate and the journals leave out. */
+  replay?(token: string): string | null;
 }
 
 export const DESK_JOURNAL_BYTES = 16 * 1024 * 1024;
+/** What the kept snapshots may weigh together, as JSON; a request's calls heavier than that are not kept. */
+export const DESK_SNAPSHOT_BYTES = 16 * 1024 * 1024;
 const SNAPSHOTS = 64;
 const TURNS = 256;
 
@@ -74,9 +78,23 @@ export function cloudScreenSize(tool: string, result: unknown): { width: number;
   return null;
 }
 
-export function createBurgerDesk(deps: { enabled(): boolean }) {
+export function createBurgerDesk(deps: { enabled(): boolean; replayToken?(token: string): string | null; snapshotBytes?: number }) {
   const journal = new ComputerJournal<DeskCall>({ totalBytes: DESK_JOURNAL_BYTES });
-  const snapshots = new Map<string, DeskSnapshot>();
+  const snapshots = new Map<string, DeskSnapshot & { bytes: number }>();
+  const snapshotCap = deps.snapshotBytes ?? DESK_SNAPSHOT_BYTES;
+  const keep = (threadId: string, snapshot: DeskSnapshot) => {
+    snapshots.delete(threadId);
+    const bytes = JSON.stringify(snapshot.calls).length;
+    if (bytes > snapshotCap) return;
+    remember(snapshots, threadId, { ...snapshot, bytes }, SNAPSHOTS);
+    let total = 0;
+    for (const kept of snapshots.values()) total += kept.bytes;
+    for (const [oldest, kept] of snapshots) {
+      if (total <= snapshotCap) break;
+      snapshots.delete(oldest);
+      total -= kept.bytes;
+    }
+  };
   const turns = new Map<string, TurnDesk>();
   const screens = new Map<string, { generation: string; size: { width: number; height: number } }>();
   const scopeOf = (capability: DeskCapability): JournalScope => ({ botId: capability.botId, threadId: capability.threadId, generation: capability.generation });
@@ -97,7 +115,7 @@ export function createBurgerDesk(deps: { enabled(): boolean }) {
     /** A cloud computer call through the server's own route: counted when it is asked and recorded once it answers. */
     async cloud<T>(capability: DeskCapability, request: unknown, answer: Promise<T>): Promise<T> {
       const params = isRecord(request) && request.method === "tools/call" && isRecord(request.params) ? request.params : null;
-      if (!deps.enabled() || !params || typeof params.name !== "string" || capability.kind !== "computer" || capability.teamComputerId) return answer;
+      if (!deps.enabled() || !params || typeof params.name !== "string" || capability.kind !== "computer" || capability.teamComputerId || capability.replay) return answer;
       const scope = scopeOf(capability);
       journal.gateChecked(scope);
       const result = await answer;
@@ -113,26 +131,35 @@ export function createBurgerDesk(deps: { enabled(): boolean }) {
     taint(scope: Pick<JournalScope, "threadId" | "generation">): void {
       journal.taint(scope);
     },
-    /** The person's request ended: its calls are kept for its card until the next request. */
+    /** The person's request ended: its calls are kept for its card until the next request, and its turn's mount (with
+     * its control tokens) is dropped. */
     settled(threadId: string, requestId: string, generations: ReadonlySet<string>): void {
       const taken = journal.take(threadId, generations);
       screens.delete(threadId);
-      if (taken) remember(snapshots, threadId, { requestId, ...taken }, SNAPSHOTS);
+      turns.delete(threadId);
+      if (taken) keep(threadId, { requestId, ...taken });
       else snapshots.delete(threadId);
     },
     ended(threadId: string, generations: ReadonlySet<string>): void {
       journal.take(threadId, generations);
       screens.delete(threadId);
       snapshots.delete(threadId);
+      turns.delete(threadId);
     },
-    snapshot: (threadId: string): DeskSnapshot | null => snapshots.get(threadId) ?? null,
+    snapshot(threadId: string): DeskSnapshot | null {
+      const kept = snapshots.get(threadId);
+      if (!kept) return null;
+      const { bytes: _bytes, ...snapshot } = kept;
+      return snapshot;
+    },
     remember(threadId: string, turn: TurnDesk): void {
       remember(turns, threadId, turn, TURNS);
     },
     /** The computer the turn `generation` of `threadId` mounted, or null for any other turn. */
     turn(threadId: string, generation: string): TurnDesk | null {
       const found = turns.get(threadId);
-      return found?.generation === generation ? found : null;
+      if (found?.generation !== generation) return null;
+      return deps.replayToken ? { ...found, replay: deps.replayToken } : found;
     },
   };
 }
