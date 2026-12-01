@@ -9,6 +9,7 @@ import { ThreadModelsLine } from "../ThreadModelsLine";
 import { t } from "@/lib/i18n";
 import { Select } from "../Select";
 import { BackupReasoning } from "../BackupReasoning";
+import { OtherAccountBackupButton } from "../OtherAccountBackupButton";
 import { backupNote } from "@/lib/engine-rail";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
@@ -159,6 +160,8 @@ export function FallbackChain({ bot, onChange }: { bot: Bot; onChange: (fallback
               </option>
             ))}
           </Select>
+          <OtherAccountBackupButton bot={bot} instances={state.instances} onAdd={onChange}
+            className="flex min-w-0 items-center gap-1 truncate rounded-lg px-2 py-1 text-[13px] text-accent hover:bg-raised-hover" />
         </div>
       )}
     </div>

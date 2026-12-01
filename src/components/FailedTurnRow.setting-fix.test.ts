@@ -10,12 +10,12 @@ import { setLocale } from "@/lib/i18n";
 const fixture = vi.hoisted(() => {
   vi.stubGlobal("window", {});
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
-  return { dispatch: vi.fn(), bots: [] as Bot[], admin: true as boolean | null, advanced: true, phone: false };
+  return { dispatch: vi.fn(), bots: [] as Bot[], instances: [] as InstanceInfo[], admin: true as boolean | null, advanced: true, phone: false };
 });
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return { ...original, useStore: () => ({
-    state: { ...original.initialState, config: {}, instances: [] as InstanceInfo[], bots: fixture.bots },
+    state: { ...original.initialState, config: {}, instances: fixture.instances, bots: fixture.bots },
     dispatch: fixture.dispatch, refreshInstances: vi.fn(), refreshModels: vi.fn(),
   }) };
 });
@@ -39,7 +39,7 @@ const buttons = (html: string) => (html.match(/<button[^>]*>[\s\S]*?<\/button>/g
 
 beforeEach(() => {
   setLocale("en");
-  Object.assign(fixture, { admin: true, advanced: true, phone: false });
+  Object.assign(fixture, { admin: true, advanced: true, phone: false, instances: [] });
   fixture.bots = [{ id: "scout", name: "Scout", threadId: "t-scout", modelSelection: { instanceId: "openrouter", model: "free-model" } } as Bot];
 });
 
@@ -86,5 +86,15 @@ describe("a failed turn one setting fixes", () => {
     expect(show(failedTurnTool("the process running this turn's AI ended — the turn was stopped"))).not.toContain("data-failed-turn-fix");
     fixture.bots = [];
     expect(show(failedTurnTool(CREDITS))).not.toContain("data-failed-turn-fix");
+  });
+
+  it("offers the same model on the bot's other account of that provider as a backup at a usage limit only", () => {
+    const account = (instanceId: string, displayName: string) => ({ instanceId, displayName, driverKind: "claudeAgent",
+      snapshot: { state: "available", authenticated: true }, models: { default: "claude-opus-5", options: [{ id: "claude-opus-5", label: "Opus" }] } }) as InstanceInfo;
+    fixture.instances = [account("claude-work", "Claude (work)"), account("claude-home", "Claude (home)")];
+    fixture.bots = [{ id: "scout", name: "Scout", threadId: "t-scout", modelSelection: { instanceId: "claude-work", model: "claude-opus-5" } } as Bot];
+    const limited = show(failedTurnTool("Claude has reached its usage limit. It resets at 3:40 PM."));
+    expect(buttons(limited)).toContain("Use Claude (home) as a backup");
+    expect(buttons(show(failedTurnTool(CREDITS)))).not.toContain("Use Claude (home) as a backup");
   });
 });

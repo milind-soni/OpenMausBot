@@ -208,3 +208,25 @@ describe("a bot's backup AIs in Simple", () => {
     expect(document.activeElement?.getAttribute("data-panel-action")).toBe("backup-add");
   });
 });
+
+describe("the one-tap backup on the bot's other account", () => {
+  const home = engine("claude-home", "Claude (home)", "claudeAgent", [["claude-sonnet-5", "Claude Sonnet 5"]]);
+  const offer = () => host.querySelector<HTMLElement>("[data-backup-other-account]");
+
+  it("adds the same model on the other account of the bot's provider in one tap", () => {
+    fixture.instances.push(home);
+    render();
+    expect(offer()?.textContent).toBe("Use Claude (home) as a backup");
+    click(offer());
+    expect(onChange).toHaveBeenCalledWith([{ instanceId: "claude-home", model: "claude-sonnet-5" }]);
+  });
+
+  it("is not offered once that account is a backup, or without another account", () => {
+    fixture.instances.push(home);
+    render([{ instanceId: "claude-home", model: "claude-sonnet-5" }]);
+    expect(offer()).toBeNull();
+    fixture.instances.pop();
+    render();
+    expect(offer()).toBeNull();
+  });
+});

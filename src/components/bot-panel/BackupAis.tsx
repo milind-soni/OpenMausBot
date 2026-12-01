@@ -4,6 +4,7 @@ import { ChevronDown, LifeBuoy, Plus } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { backupNote, configuredModelInstances } from "@/lib/engine-rail";
+import { MAX_BACKUPS } from "@/lib/other-account-backup";
 import { t } from "@/lib/i18n";
 import type { Typeahead } from "@/lib/menu-keys";
 import { pickerPlacement, type PickerPlacement } from "@/lib/picker-placement";
@@ -14,6 +15,7 @@ import { type Bot, type InstanceInfo } from "@/state/store";
 import { useMenuMotion } from "../MenuMotion";
 import { modelMenuKey, modelMenuPointerMove } from "../model-menu-keys";
 import { SIMPLE_POPOVER_WIDTH } from "../ModelPicker";
+import { OtherAccountBackupButton } from "../OtherAccountBackupButton";
 import { InstanceProviderMark } from "../ProviderIcons";
 import { SimpleModelMenu } from "../SimpleModelMenu";
 import { BackupReasoning } from "../BackupReasoning";
@@ -22,8 +24,7 @@ import { sameFields, useStoreActions, useStoreDispatch, useStoreSelector } from 
 
 type Backup = NonNullable<Bot["fallback"]>[number];
 
-/** As many as the server keeps for one bot. */
-export const MAX_BACKUPS = 5;
+export { MAX_BACKUPS };
 
 const NO_SELECTION = { instanceId: "", model: "" };
 /** One model of one account: a bot's backups may share an account, never a model. */
@@ -278,7 +279,8 @@ export function BackupAis({ bot, onChange }: { bot: Bot; onChange: (fallback: Ba
           </ol>
         )}
         {chain.length < MAX_BACKUPS && (
-          <div className="pl-[38px]">
+          <div className="flex flex-wrap items-center gap-2 pl-[38px]">
+            <OtherAccountBackupButton bot={bot} instances={state.instances} onAdd={onChange} className={cn(buttonCls, "max-w-full")} />
             <BackupChooser
               bot={bot}
               current={null}

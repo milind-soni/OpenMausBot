@@ -3696,6 +3696,8 @@
   "model.fallback.add": "Add a backup AI",
   "model.fallback.none": "No other AI is available",
   "model.fallback.addOption": "Add an AI…",
+  "model.fallback.otherAccount": "Use {account} as a backup",
+  "model.fallback.otherAccountHint": "Your other {provider} account has the same model. It takes over only when this one is at its usage limit or can't start.",
   "model.effort.label": "Reasoning effort",
   "model.effort.default": "Default",
   "model.effort.none": "None",
