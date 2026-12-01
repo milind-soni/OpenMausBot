@@ -46,6 +46,7 @@ const APNS_EXPIRATION_SECONDS = 24 * 60 * 60;
 /** APNs wants a provider token refreshed no more than every 20 and at least every 60 minutes. */
 export const APNS_TOKEN_WINDOW_MS = 50 * 60 * 1_000;
 const APNS_TIMEOUT_MS = 10_000;
+const UTF8 = new TextEncoder();
 
 const KEY_OR_TEAM_ID = /^[A-Z0-9]{10}$/;
 const BUNDLE_ID = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
@@ -116,24 +117,61 @@ export const sendSchema = z.strictObject({
 });
 export type PushSendRequest = z.infer<typeof sendSchema>;
 
+interface CachedApnsConfig {
+  keyId: unknown;
+  teamId: unknown;
+  bundleId: unknown;
+  rawKey: unknown;
+  environments: unknown;
+  config: ApnsConfig | null;
+}
+let cachedApnsConfig: CachedApnsConfig | null = null;
+
 export function readApnsConfig(env: Env): ApnsConfig | null {
   const vars = env as unknown as Partial<Record<string, unknown>>;
+  if (
+    cachedApnsConfig
+    && cachedApnsConfig.keyId === vars.APNS_KEY_ID
+    && cachedApnsConfig.teamId === vars.APNS_TEAM_ID
+    && cachedApnsConfig.bundleId === vars.APNS_BUNDLE_ID
+    && cachedApnsConfig.rawKey === vars.APNS_PRIVATE_KEY
+    && cachedApnsConfig.environments === vars.APNS_ENVIRONMENTS
+  ) {
+    return cachedApnsConfig.config;
+  }
+
+  let config: ApnsConfig | null = null;
   const keyId = vars.APNS_KEY_ID;
   const teamId = vars.APNS_TEAM_ID;
   const bundleId = vars.APNS_BUNDLE_ID;
   const rawKey = vars.APNS_PRIVATE_KEY;
-  if (typeof keyId !== "string" || !KEY_OR_TEAM_ID.test(keyId)) return null;
-  if (typeof teamId !== "string" || !KEY_OR_TEAM_ID.test(teamId)) return null;
-  if (typeof bundleId !== "string" || bundleId.length > 155 || !BUNDLE_ID.test(bundleId)) return null;
-  if (typeof rawKey !== "string") return null;
-  // `wrangler secret put` from a file keeps the newlines; a pasted value may carry them escaped.
-  const privateKey = rawKey.replace(/\\n/g, "\n").trim();
-  if (!/^-----BEGIN PRIVATE KEY-----\n[\s\S]+\n-----END PRIVATE KEY-----$/.test(privateKey)) return null;
-  const listed = typeof vars.APNS_ENVIRONMENTS === "string" && vars.APNS_ENVIRONMENTS.trim()
-    ? vars.APNS_ENVIRONMENTS.split(",").map((value) => value.trim())
-    : ["production"];
-  if (!listed.every((value) => value === "production" || value === "sandbox")) return null;
-  return { keyId, teamId, privateKey, bundleId, environments: new Set(listed as ApnsEnvironment[]) };
+  if (
+    typeof keyId === "string" && KEY_OR_TEAM_ID.test(keyId)
+    && typeof teamId === "string" && KEY_OR_TEAM_ID.test(teamId)
+    && typeof bundleId === "string" && bundleId.length <= 155 && BUNDLE_ID.test(bundleId)
+    && typeof rawKey === "string"
+  ) {
+    // `wrangler secret put` from a file keeps the newlines; a pasted value may carry them escaped.
+    const privateKey = rawKey.replace(/\\n/g, "\n").trim();
+    if (/^-----BEGIN PRIVATE KEY-----\n[\s\S]+\n-----END PRIVATE KEY-----$/.test(privateKey)) {
+      const listed = typeof vars.APNS_ENVIRONMENTS === "string" && vars.APNS_ENVIRONMENTS.trim()
+        ? vars.APNS_ENVIRONMENTS.split(",").map((value) => value.trim())
+        : ["production"];
+      if (listed.every((value) => value === "production" || value === "sandbox")) {
+        config = { keyId, teamId, privateKey, bundleId, environments: new Set(listed as ApnsEnvironment[]) };
+      }
+    }
+  }
+
+  cachedApnsConfig = {
+    keyId: vars.APNS_KEY_ID,
+    teamId: vars.APNS_TEAM_ID,
+    bundleId: vars.APNS_BUNDLE_ID,
+    rawKey: vars.APNS_PRIVATE_KEY,
+    environments: vars.APNS_ENVIRONMENTS,
+    config,
+  };
+  return config;
 }
 
 function base64url(bytes: ArrayBuffer | Uint8Array): string {
@@ -151,11 +189,14 @@ function pemBytes(pem: string): Uint8Array<ArrayBuffer> {
 }
 
 interface CachedToken {
-  fingerprint: string;
+  teamId: string;
+  keyId: string;
+  privateKey: string;
   window: number;
   jwt: string;
 }
 let cachedToken: CachedToken | null = null;
+let cachedApnsKey: { privateKey: string; key: CryptoKey } | null = null;
 
 export function forgetApnsToken(): void {
   cachedToken = null;
@@ -164,21 +205,33 @@ export function forgetApnsToken(): void {
 /** ES256 per RFC 7518 §3.4 is the raw r‖s signature WebCrypto returns. */
 export async function apnsProviderToken(config: ApnsConfig, now = Date.now()): Promise<string> {
   const window = Math.floor(now / APNS_TOKEN_WINDOW_MS);
-  const fingerprint = `${config.teamId}:${config.keyId}:${await sha256(config.privateKey)}`;
-  if (cachedToken && cachedToken.fingerprint === fingerprint && cachedToken.window === window) return cachedToken.jwt;
-  const key = await crypto.subtle.importKey(
-    "pkcs8",
-    pemBytes(config.privateKey),
-    { name: "ECDSA", namedCurve: "P-256" },
-    false,
-    ["sign"],
-  );
-  const encoder = new TextEncoder();
-  const header = base64url(encoder.encode(JSON.stringify({ alg: "ES256", kid: config.keyId })));
-  const claims = base64url(encoder.encode(JSON.stringify({ iss: config.teamId, iat: Math.floor((window * APNS_TOKEN_WINDOW_MS) / 1_000) })));
-  const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, encoder.encode(`${header}.${claims}`));
+  if (
+    cachedToken
+    && cachedToken.window === window
+    && cachedToken.teamId === config.teamId
+    && cachedToken.keyId === config.keyId
+    && cachedToken.privateKey === config.privateKey
+  ) {
+    return cachedToken.jwt;
+  }
+  let key: CryptoKey;
+  if (cachedApnsKey && cachedApnsKey.privateKey === config.privateKey) {
+    key = cachedApnsKey.key;
+  } else {
+    key = await crypto.subtle.importKey(
+      "pkcs8",
+      pemBytes(config.privateKey),
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["sign"],
+    );
+    cachedApnsKey = { privateKey: config.privateKey, key };
+  }
+  const header = base64url(UTF8.encode(JSON.stringify({ alg: "ES256", kid: config.keyId })));
+  const claims = base64url(UTF8.encode(JSON.stringify({ iss: config.teamId, iat: Math.floor((window * APNS_TOKEN_WINDOW_MS) / 1_000) })));
+  const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, UTF8.encode(`${header}.${claims}`));
   const jwt = `${header}.${claims}.${base64url(signature)}`;
-  cachedToken = { fingerprint, window, jwt };
+  cachedToken = { teamId: config.teamId, keyId: config.keyId, privateKey: config.privateKey, window, jwt };
   return jwt;
 }
 
@@ -304,19 +357,42 @@ function limitStatement(env: Env, store: PushStore, ownerId: string, action: str
   ).bind(ownerId, action, now, now, cutoff, cutoff, cutoff, limit);
 }
 
-/** Takes one from every window, or from none: with several, all are read before any is taken, so a request refused by one
- * limit does not spend another. */
+/** Takes one from every window, or from none: with several, SQLite evaluates the
+ * `NOT EXISTS` guard against the table before applying any row insert/update in
+ * one D1 round trip, so a request refused by one limit does not spend another. */
 async function takeLimits(env: Env, store: PushStore, limits: PushLimit[], now: number): Promise<boolean> {
-  if (limits.length > 1) {
-    const full = await env.DB.prepare(
-      `SELECT COUNT(*) AS full FROM ${store.limits}
-       WHERE window_started_at > ? AND (${limits.map(() => `(${store.owner} = ? AND action = ? AND attempts >= ?)`).join(" OR ")})`,
-    ).bind(now - HOUR_MS, ...limits.flatMap(({ owner, action, limit }) => [owner, action, limit]))
-      .first<{ full: number }>();
-    if (full?.full) return false;
+  if (limits.length === 0) return true;
+  if (limits.length === 1) {
+    const { owner, action, limit } = limits[0]!;
+    const result = await limitStatement(env, store, owner, action, limit, now).run();
+    return result.meta.changes > 0;
   }
-  const taken = await env.DB.batch(limits.map(({ owner, action, limit }) => limitStatement(env, store, owner, action, limit, now)));
-  return !taken.some((result) => result.meta.changes === 0);
+  const cutoff = now - HOUR_MS;
+  const rows = limits.map(() => "SELECT ? AS owner, ? AS action").join(" UNION ALL ");
+  const fullChecks = limits.map(() => `(${store.owner} = ? AND action = ? AND attempts >= ?)`).join(" OR ");
+  const result = await env.DB.prepare(
+    `INSERT INTO ${store.limits}
+      (${store.owner}, action, window_started_at, attempts, updated_at)
+     SELECT v.owner, v.action, ?, 1, ?
+       FROM (${rows}) v
+      WHERE NOT EXISTS (
+        SELECT 1 FROM ${store.limits}
+         WHERE window_started_at > ? AND (${fullChecks})
+      )
+     ON CONFLICT(${store.owner}, action) DO UPDATE SET
+       window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END,
+       attempts = CASE WHEN window_started_at <= ? THEN 1 ELSE attempts + 1 END,
+       updated_at = excluded.updated_at`,
+  ).bind(
+    now,
+    now,
+    ...limits.flatMap(({ owner, action }) => [owner, action]),
+    cutoff,
+    ...limits.flatMap(({ owner, action, limit }) => [owner, action, limit]),
+    cutoff,
+    cutoff,
+  ).run();
+  return result.meta.changes === limits.length;
 }
 
 export async function registerPushDevice(request: Request, env: Env): Promise<Response> {

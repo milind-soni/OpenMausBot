@@ -256,12 +256,17 @@ Tests never download the live file: `server/testing/setup.ts` and the verificati
 (`scripts/control-omb.ts`, which the renderer previews and UI tests run on) set `OMB_DISABLE_ANNOUNCEMENTS=1`, so their
 pages get no cards whatever `main` holds. The server's tests hand the store a fake fetch.
 
-## Moving the built-in sponsor offer into the feed later
+## The built-in sponsor card
 
-The sponsor's offer (`MODELGO_OFFER_NOTICE`) was What's new's last slide in `whats-new-2026-11b`; `whats-new-2026-11c`
-has no sponsor slide, and the offer stays listed in Announcements. To bring it back as a card: publish a `sponsor` card
-with the same words, its mark and `MODELGO_URL` as its `open_url`, in a release whose app treats the old seen ids as the
-card's (mark `announcement:<id>` seen when `modelgo-offer-2026-11` or `whats-new-2026-11b` is).
+The sponsor's offer (`MODELGO_OFFER_NOTICE`, `modelgo-offer-2026-11`) was What's new's last slide in `whats-new-2026-11b`,
+and closing What's new counts it seen; `whats-new-2026-11c` has no sponsor slide, and the offer stays listed in
+Announcements under that id. The card is back on its own as `MODELGO_CARD_NOTICE` (`modelgo-offer-2026-12`), a built-in
+corner card in the notice queue rather than a feed card: a new id, so everyone sees it once more, and nothing else (What's
+new included) counts it seen. Only its own buttons, its X or Escape do. It shows where `modelgoOfferable` allows it, to
+whoever may choose a place's providers (on a Team Cloud, its Owner and Admins, each in their own record), with promotional
+messages on, and never once ModelGo is set up (a saved key or a ready ModelGo provider). Moving it into the feed later
+means a `sponsor` card with the same words, its mark and `MODELGO_URL` as its `open_url`, in a release whose app treats
+`modelgo-offer-2026-12` as that card's seen id.
 
 ## Design notes
 

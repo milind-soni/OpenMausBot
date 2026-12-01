@@ -567,6 +567,7 @@
   "modelgoOffer.line": "API key เดียว ใช้ได้ทุกโมเดล",
   "modelgoOffer.sponsor": "ผู้สนับสนุน",
   "modelgoOffer.getKey": "รับคีย์ ModelGo",
+  "modelgoOffer.addKey": "เพิ่มคีย์",
   "modelgoOffer.name": "ModelGo",
   "modelgoOffer.link": "รับคีย์",
   "cloudIntro.badge.one": "ใช้ฟรี 1 วัน",
