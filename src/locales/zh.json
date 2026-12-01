@@ -6716,6 +6716,8 @@
   "canvas.botCountOne": "1 个机器人",
   "canvas.editBot": "编辑 {name}",
   "canvas.bot": "机器人",
+  "canvas.browsing": "正在浏览 {site}",
+  "canvas.browsingOpen": "{name} 正在浏览 {site}。打开它的浏览器",
   "canvas.openChat": "打开聊天",
   "canvas.openBotChat": "与 {name} 聊天",
   "canvas.region": "团队画布",

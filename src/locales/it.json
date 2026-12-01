@@ -6735,6 +6735,8 @@
   "canvas.botCountOne": "1 bot",
   "canvas.editBot": "Modifica {name}",
   "canvas.bot": "Bot",
+  "canvas.browsing": "Naviga su {site}",
+  "canvas.browsingOpen": "{name} naviga su {site}. Apri il suo browser",
   "canvas.openChat": "Apri chat",
   "canvas.openBotChat": "Apri la chat con {name}",
   "canvas.region": "Area del team",

@@ -6023,6 +6023,8 @@
   "canvas.botCountOne": "1 個機器人",
   "canvas.editBot": "編輯 {name}",
   "canvas.bot": "機器人",
+  "canvas.browsing": "正在瀏覽 {site}",
+  "canvas.browsingOpen": "{name} 正在瀏覽 {site}。開啟它的瀏覽器",
   "canvas.openChat": "開啟對話",
   "canvas.openBotChat": "開啟與 {name} 的對話",
   "canvas.region": "團隊畫布",
