@@ -19,9 +19,8 @@ export function showWorkingDots(
   return !turnEnded;
 }
 
-/** Whether the newest row is the person's send the server has not yet taken: the turn it starts shows from Enter, so its
- * status line arrives with the bubble rather than pushing it up a beat later. The server's copy lands with the busy
- * flag; a send it refuses is taken back, and the line with it. */
+/** Whether the newest row is the person's send the server has not yet taken: its optimistic stand-in. A send it refuses
+ * is taken back. (hooks/use-awaiting-turn carries the wait on to the frame that says the bot is busy.) */
 export function awaitingTurn(lastMessage: Message | undefined): boolean {
   return lastMessage?.role === "user" && lastMessage.sendId !== undefined && lastMessage.id === optimisticMessageId(lastMessage.sendId);
 }

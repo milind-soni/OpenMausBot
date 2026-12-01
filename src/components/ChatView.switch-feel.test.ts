@@ -82,6 +82,7 @@ async function paint() {
     flag.IS_REACT_ACT_ENVIRONMENT = false;
   }
 }
+let answerSend: (body: unknown) => void = () => {};
 const scroller = () => document.querySelector<HTMLElement>(".glass-scroller")!;
 const bubbles = () => [...document.querySelectorAll<HTMLElement>('[role="log"] [data-look="message-user"]')];
 const bubbleOf = (id: string) => document.querySelector<HTMLElement>(`[data-mid="${id}"] [data-look="message-user"]`);
@@ -91,10 +92,11 @@ beforeAll(async () => {
   Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get() { return isScroller(this) ? 900 : 0; } });
   Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get() { return isScroller(this) ? 120 * this.querySelectorAll("[data-mid]").length : 0; } });
   vi.stubGlobal("EventSource", FixtureEventSource);
-  // A send is taken by the server's live copy below; its POST is never answered.
+  // A send's POST is answered when the test says, as the server's reply lands before its live frames.
   vi.stubGlobal("fetch", (path: string, init?: RequestInit) => path.startsWith("/api/bots?")
     ? json({ bots: [{ ...announced("a", "Ada"), messages: transcript("a") }, { ...announced("b", "Bea"), messages: transcript("b") }], groups: [] })
-    : init?.method === "POST" && path.endsWith("/messages") ? new Promise(() => {}) : json(answers[path.replace(/\?.*$/, "")] ?? {}));
+    : init?.method === "POST" && path.endsWith("/messages") ? new Promise<Response>((done) => { answerSend = (body) => done(new Response(JSON.stringify(body), { status: 202 })); })
+    : json(answers[path.replace(/\?.*$/, "")] ?? {}));
   const container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -130,12 +132,23 @@ describe("a send", () => {
     const sent = bubbleOf("optimistic-feel-1");
     expect(sent).not.toBeNull();
     expect(sent!.className).toContain("animate-msg-in");
-    expect(document.querySelector('[role="log"] .turn-presence'), "the status line arrives with the bubble").not.toBeNull();
-    FixtureEventSource.opened[0]!.send({ kind: "message", threadId: "b-thread", message: {
-      id: "server-feel-1", role: "user", kind: "text", at: Date.now(), text: "One more thing", sendId: "feel-1", parentId: "b-answer-11",
-    } });
+    const presence = () => document.querySelector('[role="log"] .turn-presence');
+    expect(presence(), "the status line arrives with the bubble").not.toBeNull();
+    // The send's reply carries the server's copy before any live frame says the bot is busy.
+    const copy = { id: "server-feel-1", role: "user", kind: "text", at: Date.now(), text: "One more thing", sendId: "feel-1", parentId: "b-answer-11" };
+    await settle();
+    answerSend({ ok: true, threadId: "b-thread", message: copy });
     await frames();
     expect(bubbleOf("optimistic-feel-1")).toBeNull();
     expect(bubbleOf("server-feel-1"), "the same element, not a new row replaying its entrance").toBe(sent);
+    expect(presence(), "the status line holds until the bot is busy").not.toBeNull();
+    expect(document.querySelector('[role="log"] .turn-mascot-out'), "and does not start to leave").toBeNull();
+    expect(document.querySelector('[role="log"] [data-turn-status]')).not.toBeNull();
+    FixtureEventSource.opened[0]!.send({ kind: "bot", bot: { ...announced("b", "Bea"), busy: true, activity: "working", turnStartedAt: Date.now() } });
+    FixtureEventSource.opened[0]!.send({ kind: "message", threadId: "b-thread", message: copy });
+    await frames();
+    expect(bubbleOf("server-feel-1")).toBe(sent);
+    expect(document.querySelector('[role="log"] .turn-mascot-out')).toBeNull();
+    expect(presence()).not.toBeNull();
   });
 });
