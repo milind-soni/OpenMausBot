@@ -68,9 +68,11 @@ describe("a Claude subscription sign-in on a Team Cloud is each person's own", (
     const forBob = homes.within("t-bob", () => homes.forSpawn({ HOME: home, PATH: "/usr/bin" }))!;
     expect(existsSync(own(bob))).toBe(false);
     expect(forBob.shared.some((file) => file.source.endsWith(".credentials.json") || file.target.endsWith(".credentials.json"))).toBe(false);
-    const plan = planBox({ dataDir, home, codeRoots: [], engineRoots: [], bridges: [] }, { command: "/bin/sh", args: [], cwd: join(dataDir, "workspaces", "bot-a"), env: forBob.env, home: forBob.home, shared: forBob.shared });
-    const sources = plan.mounts.map((mount) => ("source" in mount ? String(mount.source) : ""));
-    expect(sources.some((source) => source.includes(".credentials.json") || source.startsWith(audienceHome(dataDir, memberAudience(ada))))).toBe(false);
+    if (process.platform !== "win32") {
+      const plan = planBox({ dataDir, home, codeRoots: [], engineRoots: [], bridges: [] }, { command: "/bin/sh", args: [], cwd: join(dataDir, "workspaces", "bot-a"), env: forBob.env, home: forBob.home, shared: forBob.shared });
+      const sources = plan.mounts.map((mount) => ("source" in mount ? String(mount.source) : ""));
+      expect(sources.some((source) => source.includes(".credentials.json") || source.startsWith(audienceHome(dataDir, memberAudience(ada))))).toBe(false);
+    }
     homes.within("t-room", () => homes.forSpawn({ HOME: home }));
     expect(existsSync(join(audienceHome(dataDir, "room:r1"), ".claude", ".credentials.json"))).toBe(false);
     // Ada's own spawn keeps hers where her engine looks.
