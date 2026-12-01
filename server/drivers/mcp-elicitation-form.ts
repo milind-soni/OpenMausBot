@@ -101,10 +101,8 @@ export function elicitationContent(fields: readonly ElicitationField[], message:
   return content;
 }
 
-type CardEvent = Omit<
-  Extract<RuntimeEvent, { type: "request.opened" | "request.resolved" }>,
-  "threadId" | "turnId" | "provider" | "providerInstanceId" | "createdAt" | "eventId"
->;
+type Body<T> = T extends unknown ? Omit<T, "threadId" | "turnId" | "provider" | "providerInstanceId" | "createdAt" | "eventId"> : never;
+type CardEvent = Body<Extract<RuntimeEvent, { type: "request.opened" | "request.resolved" }>>;
 
 /** Codex's `mcpServer/elicitation/request` as the same question card; false when its schema stays declined. */
 export function openCodexElicitationForm(input: {
