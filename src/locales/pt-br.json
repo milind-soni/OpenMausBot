@@ -10976,6 +10976,7 @@
   "videoGen.test.ok": "Funciona: a chave foi aceita e o OpenRouter tem o modelo escolhido. Nenhum clipe foi feito.",
   "videoGen.test.noCredit": "A chave foi aceita, mas esta conta do OpenRouter não tem crédito, e os modelos de vídeo são pagos.",
   "activity.tool.team.generateVideo": "Gerar vídeo",
+  "activity.tool.team.generateSpeech": "Gerar fala",
   "connectedWorkspaces.localTitle": "Ambientes neste computador",
   "connectedWorkspaces.missing": "ausente",
   "connectedWorkspaces.current": "Atual",

@@ -102,6 +102,7 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   generate_image: "activity.tool.team.generateImage",
   edit_image: "activity.tool.team.editImage",
   generate_video: "activity.tool.team.generateVideo",
+  generate_speech: "activity.tool.team.generateSpeech",
   list_bots: "activity.tool.team.listBots",
   list_room_targets: "activity.tool.team.listRoomTargets",
   list_rooms: "activity.tool.team.listRooms",

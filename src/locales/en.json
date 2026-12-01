@@ -11079,6 +11079,7 @@
   "videoGen.test.ok": "Works: the key is accepted and OpenRouter has the chosen model. No clip was made.",
   "videoGen.test.noCredit": "The key is accepted, but this OpenRouter account has no credit, and video models are paid.",
   "activity.tool.team.generateVideo": "Generate video",
+  "activity.tool.team.generateSpeech": "Generate speech",
   "server.voice.noNoteNoVoice": "No voice note with this reply: this bot has no voice set up yet.",
   "server.voice.noNoteFailed": "No voice note with this reply: the voice couldn't be made ({reason}).",
   "agentEndpoints.responses": "Uses an API key without OAuth. The gateway must support streaming Responses (/v1/responses), including tool calls. Chat Completions alone is not enough. Use HTTPS or a secure tunnel to localhost.",
