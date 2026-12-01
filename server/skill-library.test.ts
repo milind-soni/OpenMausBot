@@ -7,8 +7,9 @@ import { APP_LIMITS } from "../shared/app.ts";
 import { JSX_PAGE_LIBRARIES, JSX_PAGE_MODULES } from "../shared/app-frame/jsx-page.ts";
 import { BOT_HTML_CDNS } from "../shared/app-frame/csp.ts";
 import {
-  installLibrarySkill, librarySkillDirectory, listLibrarySkills, loadBundledSkills, loadUserSkills, mergeSkills, parseSkillManifest,
+  installLibrarySkill, librarySkillDirectory, librarySkillsForBot, listLibrarySkills, loadBundledSkills, loadUserSkills, mergeSkills, parseSkillManifest,
   readLibrarySkillFile, readSkillLibraryIndex, recoverLibrarySkillRename, renameLibrarySkill, renderSkillInstructions, selectBundledSkills, setLibrarySkillEveryBot,
+  skillsLibraryRoot,
   type BundledSkill,
 } from "./skill-library.ts";
 
@@ -204,6 +205,7 @@ describe("bundled phone-connection skill", () => {
     for (const futile of ["off and on", "Try reconnecting", "force-quitting", "VPN"]) expect(guide).toContain(futile);
     expect(guide.split("\n").length).toBeLessThanOrEqual(60);
   });
+
 });
 
 describe("bundled animated-avatar skill", () => {
@@ -514,5 +516,54 @@ describe("renaming a library skill", () => {
     expect(undone).toMatchObject({ name: "old-name" });
     expect(readLibrarySkillFile("old-name", root)).toContain("\n# old-name\n");
     expect(existsSync(librarySkillDirectory(root, "new-name"))).toBe(false);
+  });
+  it.each(["index rollback", "opt-out migration"])("keeps an every-bot skill hidden from a bot whose %s failed", (failure) => {
+    const dataDir = mkdtempSync(join(tmpdir(), "omb-skill-rename-exposure-"));
+    const root = skillsLibraryRoot(dataDir);
+    const installed = installLibrarySkill({ name: "old-name", instructions: renameSkillMd("old-name"), source: "learn:test", reviewState: "approved", root });
+    if ("error" in installed) throw new Error(installed.error);
+    setLibrarySkillEveryBot("old-name", true, root);
+    const optOutDirectory = join(dataDir, "skill-state", "bot-c");
+    mkdirSync(optOutDirectory, { recursive: true });
+    const optOut = join(optOutDirectory, "library-opt-out.json");
+    writeFileSync(optOut, `${JSON.stringify(["old-name"])}\n`);
+    const bot = { id: "bot-a", assignedSkills: ["old-name"] };
+    expect(librarySkillsForBot("bot-c", new Set(), new Set(), dataDir)).toEqual([]);
+
+    let renamed: ReturnType<typeof renameLibrarySkill>;
+    try {
+      if (failure === "opt-out migration") chmodSync(optOutDirectory, 0o500);
+      renamed = renameLibrarySkill({
+        from: "old-name",
+        to: "new-name",
+        expectSha256: installed.sha256,
+        root,
+        dataDir,
+        bots: [bot],
+        patchAssigned: () => {
+          if (failure === "index rollback") {
+            chmodSync(root, 0o500);
+            throw new Error("store is read-only");
+          }
+        },
+      });
+    } finally {
+      chmodSync(root, 0o700);
+      chmodSync(optOutDirectory, 0o700);
+    }
+    if (failure === "opt-out migration") {
+      // The index rollback worked, so the skill stays on its old name and the opted-out bot still has nothing.
+      expect(renamed!).toEqual({ error: expect.stringContaining("the rename could not be completed") });
+      expect(librarySkillsForBot("bot-c", new Set(), new Set(), dataDir)).toEqual([]);
+      expect(librarySkillsForBot("bot-a", new Set(), new Set(), dataDir).map((skill) => skill.name)).toEqual(["old-name"]);
+      return;
+    }
+    // The index rollback failed: nothing is exposed until the record is recovered, then the opt-out follows the skill.
+    expect(renamed!).toEqual({ error: expect.stringContaining("unresolved") });
+    expect(librarySkillsForBot("bot-a", new Set(), new Set(), dataDir)).toEqual([]);
+    expect(librarySkillsForBot("bot-c", new Set(), new Set(), dataDir)).toEqual([]);
+    expect(recoverLibrarySkillRename({ root, dataDir, bots: [bot], patchAssigned: () => {} })).toEqual({ recovered: true });
+    expect(librarySkillsForBot("bot-c", new Set(), new Set(), dataDir)).toEqual([]);
+    expect(librarySkillsForBot("bot-a", new Set(), new Set(), dataDir).map((skill) => skill.name)).toEqual(["new-name"]);
   });
 });

@@ -17,7 +17,6 @@ const LISTED_FROM = 1000;
 
 const LINES: Record<string, number> = {
   "server/index.ts": 15210,
-  "server/drivers/agents-call.ts": 1017, // skill_manage's per-action call handling: a new split-out driver module, one action per block
   "src/state/store.tsx": 3258,
   "electron/main.mjs": 3124,
   "server/store.ts": 2254,

@@ -239,6 +239,12 @@ export function libraryArchiveDirectory(root: string, botId: string, name: strin
   return join(root, "archive", botId, name);
 }
 
+/** Bytes no index entry names move here before the index changes; they are kept, never deleted. */
+function moveToUnreferencedArchive(root: string, directory: string, name: string): void {
+  mkdirSync(join(root, "archive", "unreferenced"), { recursive: true, mode: 0o700 });
+  renameSync(directory, join(root, "archive", "unreferenced", `${name}.${randomUUID()}`));
+}
+
 type SkillLibraryIndexRead =
   | { index: Record<string, SkillLibraryEntry> }
   | { error: string };
@@ -307,9 +313,9 @@ function librarySkillListing(root: string, entry: SkillLibraryEntry): LibrarySki
 
 const libraryOptOutSchema = z.array(z.string());
 
-function libraryOptOutPath(botId: string): string | null {
+function libraryOptOutPath(botId: string, dataDir: string): string | null {
   if (!/^[\w-]+$/.test(botId)) return null;
-  return join(DATA_DIR, "skill-state", botId, "library-opt-out.json");
+  return join(dataDir, "skill-state", botId, "library-opt-out.json");
 }
 
 const unreadableOptOutsWarned = new Set<string>();
@@ -324,8 +330,8 @@ function noLibraryOptOuts(path: string, why: string): ReadonlySet<string> {
 
 /** Names this bot has taken off its own list. An explicit assignment still wins; the shared copy stays. A list that is
  * there but cannot be read counts as none, so the bot keeps working with every every-bot skill; the server logs it once. */
-export function librarySkillOptOuts(botId: string): ReadonlySet<string> {
-  const path = libraryOptOutPath(botId);
+export function librarySkillOptOuts(botId: string, dataDir: string = DATA_DIR): ReadonlySet<string> {
+  const path = libraryOptOutPath(botId, dataDir);
   if (!path) return new Set();
   let text: string;
   try {
@@ -344,7 +350,7 @@ export function librarySkillOptOuts(botId: string): ReadonlySet<string> {
 
 export function setLibrarySkillOptOut(botId: string, name: string, optedOut: boolean): void {
   if (!isSkillName(name)) return;
-  const path = libraryOptOutPath(botId);
+  const path = libraryOptOutPath(botId, DATA_DIR);
   if (!path) return;
   const names = new Set(librarySkillOptOuts(botId));
   if (names.has(name) === optedOut) return;
@@ -355,9 +361,9 @@ export function setLibrarySkillOptOut(botId: string, name: string, optedOut: boo
 }
 
 /** Library skills this bot has: an explicit assignment, or every bot unless this bot opted out. */
-export function librarySkillsForBot(botId: string, assigned: ReadonlySet<string>, owned: ReadonlySet<string>): LibrarySkillListing[] {
-  const optedOut = librarySkillOptOuts(botId);
-  return listLibrarySkills().filter((skill) => !owned.has(skill.name) && (assigned.has(skill.name) || (skill.everyBot && !optedOut.has(skill.name))));
+export function librarySkillsForBot(botId: string, assigned: ReadonlySet<string>, owned: ReadonlySet<string>, dataDir: string = DATA_DIR): LibrarySkillListing[] {
+  const optedOut = librarySkillOptOuts(botId, dataDir);
+  return listLibrarySkills(skillsLibraryRoot(dataDir)).filter((skill) => !owned.has(skill.name) && (assigned.has(skill.name) || (skill.everyBot && !optedOut.has(skill.name))));
 }
 
 /** Library skills this bot can still add: not owned, not assigned, and not already on for every bot. */
@@ -488,10 +494,7 @@ function storeLibraryFolder(
     writeSkillFolder(staged, skillMd, files);
     const filesSha256 = skillFolderDigest(staged, files.map((file) => file.path), { remember: false });
     if (!filesSha256) throw new Error("the stored skill folder could not be read back");
-    if (entryExistsWithoutFollowing(directory)) {
-      mkdirSync(join(root, "archive", "unreferenced"), { recursive: true, mode: 0o700 });
-      renameSync(directory, join(root, "archive", "unreferenced", `${name}.${randomUUID()}`));
-    }
+    if (entryExistsWithoutFollowing(directory)) moveToUnreferencedArchive(root, directory, name);
     renameSync(staged, directory);
     return { filesSha256 };
   } catch (error) {
@@ -679,10 +682,8 @@ export function renameLibrarySkill(input: {
   const fromDirectory = librarySkillDirectory(root, from);
   const toDirectory = librarySkillDirectory(root, to);
   if (entryExistsWithoutFollowing(toDirectory)) {
-    // Bytes no index entry names can be a source folder a failed archive left behind; set them aside so the name stays usable.
     try {
-      mkdirSync(join(root, "archive", "unreferenced"), { recursive: true, mode: 0o700 });
-      renameSync(toDirectory, join(root, "archive", "unreferenced", `${to}.${randomUUID()}`));
+      moveToUnreferencedArchive(root, toDirectory, to);
     } catch (error) {
       return { error: `a folder named "${to}" could not be moved aside: ${error instanceof Error ? error.message : String(error)}` };
     }
@@ -738,11 +739,8 @@ export function renameLibrarySkill(input: {
   }
   const archiveSource = () => {
     try {
-      mkdirSync(join(root, "archive", "unreferenced"), { recursive: true, mode: 0o700 });
-      renameSync(fromDirectory, join(root, "archive", "unreferenced", `${from}.${randomUUID()}`));
-    } catch {
-      // The old folder is unreferenced; a later rename to that name moves it aside first.
-    }
+      moveToUnreferencedArchive(root, fromDirectory, from);
+    } catch {}
   };
   const completed = recoverLibrarySkillRename(input);
   if ("error" in completed) {
