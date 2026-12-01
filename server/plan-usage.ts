@@ -160,11 +160,7 @@ export function planAccountsFromInstances(instances: InstanceConfigMap, env: Nod
       environment: { ...entry.environment, ...(ownCodexHome ? { CODEX_HOME: chatgptAccountHome(id) } : {}) },
       ...(configDir ? { configDir } : {}),
       // Reading ~/.codex/auth.json for a browser-signed ChatGPT plan would report (and hold it on) another account's limit.
-      ...((config?.authMode === "chatgpt-plan" && !ownCodexHome) ||
-      ((driver === "claude" || driver === "antigravity") &&
-        (config?.usageMeter === false || (driver === "claude" && config?.requireApiKey === true)))
-        ? { noUsage: true as const }
-        : driver === "antigravity" && typeof config?.cli === "string" ? { antigravityCli: config.cli } : {}),
+      ...((config?.authMode === "chatgpt-plan" && !ownCodexHome) || ((driver === "claude" || driver === "antigravity") && config?.usageMeter === false) || (driver === "claude" && config?.requireApiKey === true) ? { noUsage: true as const } : driver === "antigravity" && typeof config?.cli === "string" ? { antigravityCli: config.cli } : {}),
     });
   }
   return accounts;
