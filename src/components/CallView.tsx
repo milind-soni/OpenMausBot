@@ -218,7 +218,8 @@ export function CallTargetButton({
         const saved = await flushBotPatches?.(targetId);
         if (pending.waiting === request) pending.waiting = 0;
         const provider = (saved ? saved.liveOverride?.provider : liveOverride) ?? config?.live?.provider;
-        if (pending.request === request) void startLiveCall({ botId: targetId, threadId: thread, provider });
+        const verbatim = provider === "gemini" && config?.live?.freeTalk !== true ? { verbatim: { voiceId: voices[0], playbackRate: config?.tts?.playbackRate } } : {};
+        if (pending.request === request) void startLiveCall({ botId: targetId, threadId: thread, provider, ...verbatim });
       };
       pending.waiting = request;
       if (isNewChatThread(liveThreadId)) {

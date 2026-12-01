@@ -220,6 +220,69 @@ describe("a Fish Audio call's relay", () => {
   });
 });
 
+describe("a verbatim call's relay", () => {
+  async function verbatim(clock = { now: 1_000 }) {
+    const relay = fakeRelay();
+    let session: FakeSession | null = null;
+    const hooks = { request: relay.request as never, connected: vi.fn(), heard: vi.fn(), said: vi.fn(), ended: vi.fn(), speak: vi.fn(), hearing: vi.fn(), now: () => clock.now };
+    const call = new FishCall({ ...transport, verbatim: true }, hooks, async (options) => (session = new FakeSession(options)));
+    await call.start();
+    return { call, session: session!, hooks, relay, clock };
+  }
+
+  it("opens a session that only hears", async () => {
+    const { session } = await verbatim();
+    expect(session.options.earsOnly).toBe(true);
+    const plain = await joined();
+    expect(plain.session.options).not.toHaveProperty("earsOnly");
+  });
+
+  it("sends every finished utterance to the bot, and says when the person starts and stops talking", async () => {
+    const { session, relay, hooks, clock } = await verbatim();
+    session.on.onConnect({ sessionId: "sess_1" });
+    clock.now = 1_200;
+    session.on.onUserTranscript({ segmentId: "s0", text: "what's on", final: false });
+    expect(hooks.hearing).toHaveBeenLastCalledWith(true);
+    clock.now = 2_000;
+    session.on.onUserTranscript({ segmentId: "s0", text: "what's on my calendar", final: true });
+    expect(hooks.hearing).toHaveBeenLastCalledWith(false);
+    session.on.onUserTranscript({ segmentId: "s1", text: "   ", final: true });
+    clock.now = 3_000;
+    session.on.onUserTranscript({ segmentId: "s2", text: "and tomorrow", final: true });
+    await flush();
+    expect(relay.events()).toEqual([
+      { type: "connected" },
+      { type: "heard", text: "what's on my calendar", startMs: 200, endMs: 1_000 },
+      { type: "delegate", id: "utterance-1", atMs: 1_000 },
+      { type: "heard", text: "and tomorrow", startMs: 2_000, endMs: 2_000 },
+      { type: "delegate", id: "utterance-2", atMs: 2_000 },
+    ]);
+  });
+
+  it("speaks the harness's words itself, exactly as sent, and never hands Gemini anything to say", async () => {
+    const { session, relay, hooks } = await verbatim();
+    relay.answer([
+      { type: "append", kind: "speech", content: "I want to run a command. May I? Please say yes or no.", delegationId: null },
+      { type: "append", kind: "commentary", content: "Two meetings.", delegationId: "utterance-1" },
+      { type: "append", kind: "thinking", content: "Looking at the calendar", delegationId: null },
+    ]);
+    await vi.waitFor(() => expect(hooks.speak).toHaveBeenCalledTimes(1));
+    await flush();
+    expect(hooks.speak).toHaveBeenCalledWith("I want to run a command. May I? Please say yes or no.");
+    expect(session.sendUserMessage).not.toHaveBeenCalled();
+  });
+
+  it("reports the read-aloud voice's turns, so the harness keeps what it hears then apart", async () => {
+    const { call, relay, clock } = await verbatim();
+    clock.now = 1_500;
+    call.voiceSpeaking(true);
+    clock.now = 2_500;
+    call.voiceSpeaking(false);
+    await flush();
+    expect(relay.events()).toEqual([{ type: "spoke", startMs: 500, endMs: 1_500 }]);
+  });
+});
+
 describe("a Fish Audio Live call on screen", () => {
   const live = { callId: "c1", botId: "b1", threadId: "t1", client: "desktop", voice: "agent", startedAt: 5, status: "connecting" } as const;
   let relay: ReturnType<typeof fakeRelay>;

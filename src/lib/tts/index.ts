@@ -369,6 +369,11 @@ export class Speaker {
     });
   }
 
+  /** Splits text into utterance blocks as a stream's `prepare` does, without taking the speaker. */
+  prepareText(text: string, opts: { voiceId?: string; signal?: AbortSignal } = {}): Promise<string[]> {
+    return localSystemVoiceActive() ? Promise.resolve([text]) : this.prepare(text, opts.voiceId, opts.signal ?? new AbortController().signal);
+  }
+
   private async prepare(text: string, voiceId: string | undefined, signal: AbortSignal): Promise<string[]> {
     const res = await serverFetch("/api/tts/prepare", {
       method: "POST",
