@@ -648,9 +648,7 @@ import { withScopeHint } from "./connector-scope-hint.ts"; import { accountsByAp
 import { connectorFileDeps, connectorFileScope, prepareConnectorFiles, withMissingFileHint } from "./connector-files.ts";
 import { createConnectorCards } from "./host/connector-cards.ts";
 import { createLoginMailCodes } from "./host/login-mail-codes.ts"; import { startEngineSessionSweep } from "./host/engine-session-sweep.ts"; import { createLateToolResults } from "./host/late-tool-results.ts"; import { internalBodyRefusal } from "./host/internal-body-ids.ts";
-import { onThreadMade, onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { bearerForGrants, createEnginePrestart, prestartClosed } from "./engine-prestart.ts"; import { prestartAllowed } from "./drivers/session-idle.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION } from "./host/warm-summary-host.ts";
-// growth99: the fork's customizations (growth99/README.md).
-import { installGrowth99 } from "../growth99/server/index.ts";
+import { onThreadMade, onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { bearerForGrants, createEnginePrestart, prestartClosed } from "./engine-prestart.ts"; import { prestartAllowed } from "./drivers/session-idle.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION } from "./host/warm-summary-host.ts"; import { installGrowth99 } from "../growth99/server/index.ts"; // growth99: the fork's customizations (growth99/README.md)
 
 const PORT = Number(process.env.OMB_PORT || process.env.OGB_PORT || 8799);
 const WEBHOOK_PORT = Number(process.env.OMB_WEBHOOK_PORT || PORT + 1);
@@ -12324,9 +12322,7 @@ const liveCalls = new LiveCallController({
   log: (line) => console.log(line),
 });
 sessions.onSessionRevoked((sessionId) => liveCalls.sessionRevoked(sessionId)); sessions.onSessionRevoked((sessionId) => { phonePush.forget(`session:${sessionId}`); phoneActivity.forget(`session:${sessionId}`); }); ROUTES.push(createPhonePushRoutes({ push: phonePush, live: (auth) => auth.kind === "loopback" || sessions.isLive(auth.session.id) }), createPhoneActivityRoutes({ push: phonePush, activity: phoneActivity, live: (auth) => auth.kind === "loopback" || sessions.isLive(auth.session.id) }));
-// growth99: the fork's customizations register here (growth99/README.md).
-installGrowth99({ dataDir: DATA_DIR, store, routes: ROUTES, teamCloud: Boolean(CLOUD_TEAM), audienceMoved: (ids) => { for (const group of store.groups.filter((room) => room.memberIds.some((id) => ids.includes(id)))) broadcast({ kind: "group", group: publicGroupState(group) }); broadcast({ kind: "sections", sections: store.sections }); audienceChanged(); }, people: signInAllowList, record: ({ auth, req }, row) => appendAdminAction(DATA_DIR, { category: "visibility", ...row, actor: adminActorFor(auth, req) }), log: (line) => console.warn(line) });
-ROUTES.push(createDataRoutes({
+/* growth99: the fork's customizations register here (growth99/README.md) */ installGrowth99({ dataDir: DATA_DIR, store, routes: ROUTES, teamCloud: Boolean(CLOUD_TEAM), audienceMoved: (ids) => { for (const group of store.groups.filter((room) => room.memberIds.some((id) => ids.includes(id)))) broadcast({ kind: "group", group: publicGroupState(group) }); broadcast({ kind: "sections", sections: store.sections }); audienceChanged(); }, people: signInAllowList, record: ({ auth, req }, row) => appendAdminAction(DATA_DIR, { category: "visibility", ...row, actor: adminActorFor(auth, req) }), log: (line) => console.warn(line) }); ROUTES.push(createDataRoutes({
   bot: (id) => store.bot(id),
   engine: dataEngine,
   sheets: dataSheets,
