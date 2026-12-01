@@ -47,6 +47,7 @@ const { setFollowUpDefault } = await import("@/lib/follow-up");
 const { setPendingIntent } = await import("@/lib/cloud-intent");
 const { setLocale } = await import("@/lib/i18n");
 const { api } = await import("@/state/store");
+const { addCitationToDraft, changeDraftAttachmentPending } = await import("@/lib/drafts");
 
 const bot: Bot = {
   id: "bot", threadId: "selected", name: "Pepper", title: "", description: "", color: "green",
@@ -165,6 +166,31 @@ describe.each(SEND_KEYS)("in %s mode", (mode) => {
     expectSendKey(mode, comment, () => onChange.mock.calls.length);
     expect(onChange).toHaveBeenCalledOnce();
     expect(onChange.mock.calls[0]![0]).toMatchObject({ id: "c1", comment: "why" });
+  });
+
+  it("a citation sent from the Cite card goes out with what was typed", () => {
+    const citation = { kind: "citation", version: 1, id: "c-send", quote: "the quote", size: 9,
+      source: { ownerType: "bot", ownerId: "bot", threadId: "selected", messageId: "m1", start: 0, end: 9, prefix: "", suffix: "" } } as const;
+    render(createElement(Composer, { bot }));
+    type(textarea(), "look at this");
+    flushSync(() => addCitationToDraft("bot:bot:selected", { ...citation, id: "c-keep" }, false));
+    expect(sends()).toEqual([]);
+    flushSync(() => addCitationToDraft("bot:bot:selected", citation, true));
+    expect(sends()).toEqual([expect.objectContaining({ type: "send", botId: "bot", text: expect.stringContaining("look at this") })]);
+    expect(sends()[0].text).toContain("the quote");
+    expect(textarea().value).toBe("");
+  });
+
+  it("a citation sent while a file is still uploading goes out once the upload ends", () => {
+    const citation = { kind: "citation", version: 1, id: "c-wait", quote: "the quote", size: 9,
+      source: { ownerType: "bot", ownerId: "bot", threadId: "selected", messageId: "m1", start: 0, end: 9, prefix: "", suffix: "" } } as const;
+    render(createElement(Composer, { bot }));
+    type(textarea(), "look at this");
+    flushSync(() => changeDraftAttachmentPending("bot:bot:selected", true));
+    flushSync(() => addCitationToDraft("bot:bot:selected", citation, true));
+    expect(sends()).toEqual([]);
+    flushSync(() => changeDraftAttachmentPending("bot:bot:selected", false));
+    expect(sends()).toEqual([expect.objectContaining({ type: "send", botId: "bot", text: expect.stringContaining("the quote") })]);
   });
 
   it("the Cloud's first job starts on the same key", () => {
