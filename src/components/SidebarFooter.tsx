@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { useRef } from "react";
 
 import { cn } from "@/lib/cn";
+import { railShown, usePlaces } from "@/lib/places";
 import { t } from "@/lib/i18n";
 import type { SidebarDensity } from "@/lib/sidebar-preferences";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -35,6 +36,8 @@ function SimpleSidebarFooter({ owner, archived }: { owner: string | null; archiv
   const place = useSimplePlace();
   const account = useSimpleAccount(place, owner, archived);
   const move = useAccountMoveLine(cloudHome);
+  // Beside the window's rail its foot holds Plan & billing, Announcements and Help; without one they crowd this row.
+  const crowded = !railShown(usePlaces());
   const footer = useRef<HTMLDivElement>(null);
   // The move's words open the account menu just below them, where the move's row is.
   const openAccount = () => footer.current?.querySelector("[data-sidebar-account]")?.closest("button")?.click();
@@ -47,7 +50,7 @@ function SimpleSidebarFooter({ owner, archived }: { owner: string | null; archiv
       <AccountMoveStatus kind={move.kind} place={move.place} retry={move.retry} onOpen={openAccount} className="ps-1" />
       <div className="flex items-center gap-2 not-first:mt-2">
         <SidebarProfileMenu simple={account} />
-        <SidebarConnectApps />
+        <SidebarConnectApps short={crowded} />
         <SidebarShortcuts look="simple" />
         <UpdateIndicator />
       </div>
