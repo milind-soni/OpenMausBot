@@ -1,0 +1,103 @@
+# Video generation
+
+Bots can make short video clips in a chat: ask "make a clip of…" and the bot
+calls its `generate_video` tool, on any engine. Each clip is paid from your own
+OpenRouter credit and takes one to several minutes.
+
+A clip is a working file. It is saved in the bot's working folder and is not
+shown in the chat until the bot calls `attach_file` with its path, so a bot
+can make several shots, edit them together and attach only the result.
+
+## Setup
+
+Open **Settings → AI → Video generation** (shown in Advanced mode). Choose:
+
+- **Provider**: OpenRouter, the only one for now.
+- **Model**: the models from OpenRouter's live video catalog
+  (`/api/v1/videos/models`, fetched without a key and kept for an hour), each
+  with what one second costs at 720p. Models that cannot make a clip from a
+  prompt, such as upscalers, are left out. The default is
+  `google/gemini-omni-1.2-flash`. When the catalog cannot be loaded, the page
+  says so, and no clip can be made until it loads, because its price would be
+  unknown.
+- **Clips per reply**: the most clips a bot may make in one turn (1–30,
+  default 12). Clips still being made count, so parallel calls cannot pass it.
+- **Daily spend cap**: the most dollars bots may spend on clips in one day on
+  this installation (1–1000, default 20). It is kept on disk, so a restart does
+  not reset it, and it starts again at local midnight.
+- **Key**: the same OpenRouter key as under **API keys**.
+- **Test** (once a key is saved): checks the key with OpenRouter and that the
+  chosen model is in its catalog. It makes no clip.
+
+Bots are shown `generate_video` only while a key is saved. It has no per-bot
+switch: every bot on the installation can use it, within the limits below.
+
+## What a bot can ask for
+
+| Parameter | Meaning |
+| --- | --- |
+| `prompt` | What happens in the clip, 1 to 4000 characters. |
+| `seconds` | Length, 1 to 30. The model's shortest supported length at or above it is used, or its longest. 5 when omitted. |
+| `aspect` | `16:9` (default), `9:16` or `1:1`. A shape the model does not make is refused with the ones it does. |
+| `resolution` | `480p`, `720p` (default) or `1080p`. The model's nearest size is used when it lacks the one asked. |
+| `audio` | Whether the clip has sound. The model's default when omitted. |
+| `first_frame`, `last_frame` | A PNG, JPEG or WebP in the working folder, up to 10 MB, that the clip starts from or ends on. |
+| `references` | Up to 4 images that fix the look or a character across clips. |
+| `save_as` | A new `.mp4` path in the working folder. `videos/clip-<yyyymmdd-hhmmss>.mp4` when omitted. |
+| `model` | Only when the person named one. It must be in the catalog. |
+| `quote` | `true` answers the price and the settings that would be used. Nothing is made, spent or counted. |
+
+The answer names the saved path, the settings used and the cost, for example
+`Saved videos/clip-20261201-193005.mp4 (5 s, 720p, 16:9, with audio), made by
+google/gemini-omni-1.2-flash on OpenRouter for $0.33.`
+
+## Price
+
+The price is worked out from the model's `pricing_skus` before anything is
+sent, and that estimate is held against the daily cap while the clip is made.
+When the job finishes, OpenRouter's own `usage.cost` replaces the estimate. A
+job that fails keeps its estimate counted, because OpenRouter can still charge
+for one.
+
+- Per-second prices use the SKU for the chosen size and sound, then the
+  unsuffixed one. A missing without-audio SKU is priced as with audio, never as
+  free.
+- Token-priced models (Seedance) are estimated as
+  width × height × 24 × seconds / 1024 tokens.
+- Image inputs and a per-generation minimum are added where the model lists
+  them. Where a model lists dearer long or reference rates without saying when
+  they start (HeyGen), the dearest is assumed.
+- A model whose price cannot be worked out is refused. Nothing is spent blind.
+
+## Guardrails
+
+- **Only for a person**: `generate_video` makes a clip only in a turn a
+  person's own message started. A routine, a webhook, an outside app, a guest
+  or a room goal's coordinator is refused, so nothing spends the key
+  unattended.
+- **Never sent twice**: OpenMausBot does not retry. A request OpenRouter turns
+  down with an HTTP 4xx is not billed, and frees its place in the reply and its
+  hold on the daily cap. An HTTP 5xx, no answer, a timeout after 14 minutes or
+  a stopped tool call can leave a paid job running: the bot is told so, the
+  estimate stays counted, and the bot is told not to make the clip again
+  without asking you.
+- **A stopped call stops waiting**: when the bot's tool call goes away, polling
+  stops. The job may still finish and be charged at OpenRouter.
+- **The key goes to OpenRouter only**: the status and download addresses in
+  OpenRouter's answers are used only when they are `https` on `openrouter.ai`
+  or a subdomain. Redirects are not followed with the key.
+- **Saving**: a path must be inside the bot's own folders (or its Local VM's
+  workspace), checked by the real path so a link cannot lead outside. Missing
+  folders are made. A file that is already there is never replaced: the call is
+  refused before anything is spent. The file is `.webm` when that is what came
+  back. Frame and reference images are read from the same folders only.
+
+## Limits
+
+A clip is limited to 250 MB. OpenRouter is polled every 10 seconds for the
+first minute and every 20 seconds after, waiting as long as an HTTP 429 asks.
+Provider error bodies are never shown or stored: an error names the provider,
+the HTTP status and the model ID, and a failed job adds its own `error` line,
+cut to 300 characters.
+
+Image inputs are sent to OpenRouter as base64 data URLs.

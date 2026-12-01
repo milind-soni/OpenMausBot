@@ -48,6 +48,15 @@ OpenAI as the base or the backup. A markup that is not a transparent PNG, or not
 the image's size, is refused before any request. It counts toward the images per
 reply and the daily cap like `generate_image`.
 
+With `save_as`, `generate_image` saves the image at that path in the bot's
+working folder instead of attaching it, and answers with the saved path. The
+file keeps the image's real type, so `owl.jpg` becomes `owl.png` when a PNG
+came back. A path outside the bot's folders, or one that is already there, is
+refused before any request. A saved image counts toward the daily cap, not
+toward **Images per reply**: it is a working file, such as a storyboard still
+for [video generation](video-generation.md), that the bot shows with
+`attach_file` only when you should see it.
+
 | Provider | Key | Default model | Endpoint |
 | --- | --- | --- | --- |
 | OpenAI | its own, in this section | `gpt-image-2` | `api.openai.com/v1/images/generations` |
