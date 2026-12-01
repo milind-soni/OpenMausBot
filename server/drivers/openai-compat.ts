@@ -373,6 +373,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
         }
         if (!options.length) return;
         // llama.cpp serves its configured slot size, which can be below the model's training window; never autoload.
+        const servingWindows = new Map<string, number>();
         for (const selected of rows.filter((row) => row.owned_by === "llamacpp" && typeof row.id === "string")) {
           try {
             const url = new URL(config.url);
@@ -384,15 +385,17 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
             const json = await props.json() as { default_generation_settings?: { n_ctx?: unknown } };
             const window = positiveTokens(json.default_generation_settings?.n_ctx);
             const option = options.find((option) => option.id === selected.id);
-            if (window && option) option.contextWindow = window;
+            if (window && option) {
+              option.contextWindow = window;
+              servingWindows.set(option.id, window);
+            }
           } catch {}
         }
         const freeTools = await freeTier() ? freeToolModels(rows) : [];
         const ordered = freeToolsFirst(options, freeTools);
         if (config.model && !ordered.some((model) => model.id === config.model)) {
           // A single-model llama.cpp server answers any model name with the one model it serves.
-          const only = rows.length === 1 && rows[0].owned_by === "llamacpp" ? options.find((option) => option.id === rows[0].id) : undefined;
-          const contextWindow = only?.contextWindow;
+          const contextWindow = rows.length === 1 && rows[0].owned_by === "llamacpp" ? servingWindows.get(String(rows[0].id)) : undefined;
           ordered.unshift({ id: config.model, label: config.model, ...(contextWindow ? { contextWindow } : {}), custom: true });
         }
         catalog = { default: config.model ?? freeDefault(freeTools) ?? ordered[0].id, options: ordered };

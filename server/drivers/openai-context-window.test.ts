@@ -114,3 +114,13 @@ it("keeps an unlisted bot model's window unknown when a llama.cpp server serves 
   try { await inst.refreshModels!(); expect(inst.models.options.find(option => option.id === "unlisted")).not.toHaveProperty("contextWindow"); }
   finally { await inst.dispose(); }
 });
+
+it("keeps an unlisted bot model's window unknown when a single-model llama.cpp server's /props fails", async () => {
+  vi.stubGlobal("fetch", vi.fn(async input => new URL(String(input)).pathname.endsWith("/models")
+    ? new Response(JSON.stringify({ data: [{ id: "Qwen3-30B-A3B-Q4_K_M.gguf", owned_by: "llamacpp", context_length: 40960 }] }))
+    : new Response("down", { status: 500 })));
+  const inst = await OpenAICompatDriver.create({ instanceId: "llama-alias-noprops", displayName: "Fixture", enabled: true,
+    config: { url: "http://127.0.0.1:9999/v1", apiKeyEnv: "TEST_KEY", model: "qwen3" }, environment: { TEST_KEY: KEY } });
+  try { await inst.refreshModels!(); expect(inst.models.options.find(option => option.id === "qwen3")).not.toHaveProperty("contextWindow"); }
+  finally { await inst.dispose(); }
+});
