@@ -166,6 +166,8 @@ The message for `send` and `run` can be the next word, `--text TEXT`,
 For a script that opens a new conversation, choose one `--send-id` per work item.
 Retry with the same caller, bot or room, message and ID. As long as the conversation
 still exists, `send --task new` and `run` reuse it, even after a server restart.
+If an older server creates the conversation without recording the ID, the CLI
+stops before sending. Retry with the printed `--task ID` and the same `--send-id`.
 
 BOTS is one or more bot names or ids, `--team NAME`, or `--all`. The commands
 that delete or stop many things (`bots delete`, `threads clear`, `threads

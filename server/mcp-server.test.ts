@@ -326,6 +326,15 @@ describe("MCP tool execution", () => {
     }, fetcher)).rejects.toThrow("OpenMausBot did not return the renamed task");
   });
 
+  it("returns the created task and a retry warning when the server ignores send_id", async () => {
+    const fetcher = vi.fn(async () => ({ task: { threadId: "legacy-thread" } }));
+    const result = await handleToolCall("create_task", {
+      target_type: "bot", target_id: "bot-1", send_id: "retry-new-task-01",
+    }, fetcher);
+    expect(result).toMatchObject({ success: true, task: { taskId: "legacy-thread" }, retryWarning: expect.stringMatching(/another conversation/) });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it("searches with encoded, bounded parameters", async () => {
     const fetcher = vi.fn(async () => ({ hits: [{ messageId: "m1" }] }));
     const result: any = await handleToolCall("search_messages", { query: "release notes", task_id: "task-1", limit: 100 }, fetcher);

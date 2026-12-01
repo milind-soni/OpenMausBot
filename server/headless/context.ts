@@ -98,6 +98,9 @@ export async function conversationFor(client: HeadlessClient, target: Target, ta
     const created = await client.tool("create_task", {
       target_type: target.type, target_id: target.id, title, ...(sendId !== undefined ? { send_id: sendId } : {}),
     });
+    if (created.retryWarning) {
+      throw new Error(`${created.retryWarning} Use --task ${created.task.taskId} with the same --send-id to send your message.`);
+    }
     return created.task.taskId;
   }
   if (task !== "current") return task;

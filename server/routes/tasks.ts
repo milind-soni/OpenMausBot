@@ -213,15 +213,15 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (phoneSecretSubmissions.hasBot(bot.id)) {
         return json(res, 409, { error: "this bot is securely saving a credential — try again when it finishes" });
       }
-      if (body.projectId !== undefined && (typeof body.projectId !== "string" || !store.project(bot.id, body.projectId))) {
-        return json(res, 400, { error: "projectId must belong to this bot" });
-      }
       const creationKey = taskCreationKey(body.sendId, bot.id, auth, actorKey);
       const existing = creationKey && store.tasks(bot.id).find(task => task.creationKey === creationKey);
       if (existing) {
         const refusal = cloudThreadRefusal(auth, existing.threadId);
         if (refusal) return json(res, 403, { error: refusal });
         return json(res, 200, { bot: publicBot(bot), task: wireTask(existing, bot.modelSelection) } satisfies TaskResponse);
+      }
+      if (body.projectId !== undefined && (typeof body.projectId !== "string" || !store.project(bot.id, body.projectId))) {
+        return json(res, 400, { error: "projectId must belong to this bot" });
       }
       // Who opened it decides who may answer its cards on a shared workspace, and on a team who sees it at all.
       const task = store.createTask(bot.id, typeof body.title === "string" ? body.title : undefined, body.select !== false, body.projectId, undefined, body.approvalMode, undefined, cwd,

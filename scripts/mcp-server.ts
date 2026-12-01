@@ -328,14 +328,14 @@ export const TOOLS: McpToolDefinition[] = [
   },
   {
     name: "create_task",
-    description: "Create and activate a fresh conversation task for a bot or user-created channel.",
+    description: "Create and activate a conversation for a bot or user-created channel, or return the conversation from an earlier keyed request.",
     inputSchema: {
       type: "object",
       properties: {
         target_type: { type: "string", enum: ["bot", "channel"] },
         target_id: { type: "string" },
         title: { type: "string", description: "Optional task title." },
-        send_id: SEND_ID_SCHEMA,
+        send_id: { type: "string", description: "Optional ID (16-80 letters, digits, - or _). Reuse it for the same target to recover the original task. Send the message separately." },
       },
       required: ["target_type", "target_id"],
       additionalProperties: false,
@@ -989,13 +989,13 @@ export async function handleToolCall(
       if (!isRecord(result?.task) || typeof result.task.threadId !== "string") {
         throw new Error("OpenMausBot did not return the created task");
       }
-      if (sendId && !result.task.creationKey) throw new Error("Update the OpenMausBot server to retry a send in a new conversation.");
       const activeTaskId = result.bot?.threadId ?? result.group?.threadId ?? result.task?.threadId;
       return {
         success: true,
         targetType: args.target_type,
         targetId,
         task: projectTask(result.task, activeTaskId),
+        ...(sendId && !result.task.creationKey ? { retryWarning: "The server created the task without applying send_id. Retrying create_task may create another conversation." } : {}),
       };
     }
 

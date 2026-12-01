@@ -46,6 +46,21 @@ describe("organizational folders through an isolated HTTP fixture", () => {
     await fixture.close();
   });
 
+  it("returns a keyed task after its project was deleted", async () => {
+    const { bot } = (await api("POST", "/api/bots", { name: "Retry probe" })).body;
+    const { project } = (await api("POST", `/api/bots/${bot.id}/projects`, { name: "Reports" })).body;
+    const path = `/api/bots/${bot.id}/tasks`;
+    const body = { title: "Daily report", projectId: project.id, sendId: "retry-new-task-01" };
+    const created = await api("POST", path, body);
+    expect(created.status).toBe(201);
+    expect((await api("DELETE", `/api/bots/${bot.id}/projects/${project.id}`)).status).toBe(200);
+    const retry = await api("POST", path, body);
+    expect(retry.status).toBe(200);
+    expect(retry.body.task.threadId).toBe(created.body.task.threadId);
+    expect(retry.body.bot.tasks).toHaveLength(created.body.bot.tasks.length);
+    expect((await api("POST", path, { ...body, sendId: "retry-new-task-02" })).status).toBe(400);
+  });
+
   it("moves a live thread between folders without changing its model or deleting history", async () => {
     const bot = (await api("POST", "/api/bots", { name: "Project fixture", modelSelection: selection(models[0]) })).body.bot;
     const originalThread = bot.threadId;
