@@ -18,6 +18,7 @@ const WIDEST = 720;
 const EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 const PART = "flex h-full min-w-0 items-center rounded-full outline-none transition-colors duration-[120ms] hover:bg-ink/[0.06] active:bg-ink/[0.08] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none";
 const CHIP = "flex h-7 max-w-42 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] leading-[18px] outline-none transition-colors duration-[120ms] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none";
+const NAVIGATION_KEYS = new Set(["Tab", "Enter", " ", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
 
 /** The widest the open pill may be while staying centred in the header and clear of the controls on either side. */
 function centredRoom(pill: HTMLElement): number {
@@ -33,6 +34,23 @@ function centredRoom(pill: HTMLElement): number {
 }
 
 export const tabTitle = (tab: ThreadTab): string => (tab.draft ? t("task.newShort") : !tab.title || tab.title === "New thread" ? t("task.untitledChat") : localizedTaskTitle(tab.title));
+
+/**
+ * Whether the pill was last used with a pointer, which hides its focus ring until a key moves or presses something.
+ * Chrome (158) matches :focus-visible on a scripted focus that follows an element showing its ring, and on any key,
+ * Shift or a letter included, pressed while an element has focus: without this, the chip focused on opening or the pill
+ * focused again after a pick would show the ring to someone who only clicked.
+ */
+function usePointerUse() {
+  const [pointer, setPointer] = useState(false);
+  useEffect(() => {
+    if (!pointer) return;
+    const key = (event: KeyboardEvent) => { if (NAVIGATION_KEYS.has(event.key)) setPointer(false); };
+    document.addEventListener("keydown", key, true);
+    return () => document.removeEventListener("keydown", key, true);
+  }, [pointer]);
+  return { pointer, onPointerDown: () => setPointer(true) };
+}
 
 /** The pill's width glides from what it was to what its new content needs, then lets go. */
 function useGlidingWidth(key: unknown) {
@@ -75,6 +93,7 @@ export function ThreadSwitcherPill({ bot, tabs, head, label, panelOpen, onToggle
   const active = openTabId(bot);
   const current = tabs.find((tab) => tab.threadId === active);
   const canWrite = bot.yourAccess !== "view";
+  const { pointer, onPointerDown } = usePointerUse();
 
   const close = (refocus: boolean) => {
     setOpen(false);
@@ -119,7 +138,7 @@ export function ThreadSwitcherPill({ bot, tabs, head, label, panelOpen, onToggle
   };
 
   return (
-    <div ref={box} data-chathead-switch={open ? "open" : "closed"} onKeyDown={open ? onKey : undefined}
+    <div ref={box} data-chathead-switch={open ? "open" : "closed"} data-pointer-used={pointer ? "" : undefined} onPointerDown={onPointerDown} onKeyDown={open ? onKey : undefined}
       className={cn("flex h-[39px] min-w-0 items-center overflow-hidden rounded-full p-[5.5px] text-ink", ELEVATED_FLOAT, !open && "max-w-full")} style={open ? { maxWidth: room } : undefined}>
       {open ? (
         <div key="open" className="flex min-w-0 animate-fade-in items-center gap-1 motion-reduce:animate-none">

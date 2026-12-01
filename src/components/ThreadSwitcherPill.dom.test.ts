@@ -76,6 +76,35 @@ describe("the pill's thread switcher", () => {
     expect(sent()).toEqual([]);
   });
 
+  it("hides the focus ring after a pointer opens it, and shows it again once a key moves focus", () => {
+    render(pepper(THREADS, "launch"));
+    const pill = () => q("[data-chathead-switch]")!;
+    const press = (key: string) => act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
+    act(() => { q("[data-chathead-threads]")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); });
+    act(() => q("[data-chathead-threads]")!.click());
+    expect(pill().hasAttribute("data-pointer-used")).toBe(true);
+    expect(document.activeElement).toBe(chips()[0]);
+    press("a");
+    press("Shift");
+    expect(pill().hasAttribute("data-pointer-used")).toBe(true);
+    press("ArrowRight");
+    expect(pill().hasAttribute("data-pointer-used")).toBe(false);
+    expect(document.activeElement).toBe(chips()[1]);
+  });
+
+  it("keeps the focus ring for the keyboard, and hands focus back to the pill on Escape", async () => {
+    render(pepper(THREADS, "launch"));
+    act(() => q("[data-chathead-threads]")!.focus());
+    act(() => { q("[data-chathead-threads]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    act(() => q("[data-chathead-threads]")!.click());
+    expect(q("[data-chathead-switch]")!.hasAttribute("data-pointer-used")).toBe(false);
+    expect(document.activeElement).toBe(chips()[0]);
+    act(() => { chips()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    await act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+    expect(document.activeElement).toBe(q("[data-chathead-threads]"));
+    expect(q("[data-chathead-switch]")!.hasAttribute("data-pointer-used")).toBe(false);
+  });
+
   it("starts a new thread from its plus", () => {
     render(pepper(THREADS, "launch"));
     act(() => q("[data-chathead-threads]")!.click());
