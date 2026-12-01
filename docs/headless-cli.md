@@ -163,6 +163,10 @@ one of its conversations.
 The message for `send` and `run` can be the next word, `--text TEXT`,
 `--message-file FILE`, or `-` to read it from stdin.
 
+For a script that opens a new conversation, choose one `--send-id` per work item.
+Retry with the same caller, bot or room, message and ID. As long as the conversation
+still exists, `send --task new` and `run` reuse it, even after a server restart.
+
 BOTS is one or more bot names or ids, `--team NAME`, or `--all`. The commands
 that delete or stop many things (`bots delete`, `threads clear`, `threads
 delete`, `stop --all`) first print exactly what they would touch, then ask. A

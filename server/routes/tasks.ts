@@ -8,6 +8,7 @@ import type { Handoffs } from "../delta-context.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
 import type { PhoneSecretSubmissionRegistry } from "../phone-secret.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
+import { taskCreationKey } from "../send-idempotency.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { SkillReview } from "../skill-review.ts";
 import type { ThreadTitleGate } from "../host/thread-titles.ts";
@@ -215,9 +216,16 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (body.projectId !== undefined && (typeof body.projectId !== "string" || !store.project(bot.id, body.projectId))) {
         return json(res, 400, { error: "projectId must belong to this bot" });
       }
+      const creationKey = taskCreationKey(body.sendId, bot.id, auth, actorKey);
+      const existing = creationKey && store.tasks(bot.id).find(task => task.creationKey === creationKey);
+      if (existing) {
+        const refusal = cloudThreadRefusal(auth, existing.threadId);
+        if (refusal) return json(res, 403, { error: refusal });
+        return json(res, 200, { bot: publicBot(bot), task: wireTask(existing, bot.modelSelection) } satisfies TaskResponse);
+      }
       // Who opened it decides who may answer its cards on a shared workspace, and on a team who sees it at all.
       const task = store.createTask(bot.id, typeof body.title === "string" ? body.title : undefined, body.select !== false, body.projectId, undefined, body.approvalMode, undefined, cwd,
-        auth.kind === "session" ? (created) => threadStarters.set(created.threadId, actorKey(auth)) : undefined);
+        auth.kind === "session" ? (created) => threadStarters.set(created.threadId, actorKey(auth)) : undefined, creationKey);
       if (!task) return json(res, 500, { error: "couldn't create that task" });
       madeThread(bot.id, task.threadId);
       return json(res, 201, { bot: publicBot(store.bot(bot.id)!), task: wireTask(task, store.bot(bot.id)!.modelSelection) } satisfies TaskResponse);

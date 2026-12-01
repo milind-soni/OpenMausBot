@@ -34,7 +34,7 @@ import type { WebhookAttempt, WebhookTrigger } from "./webhooks.ts";
 import type { PublishedPageCard } from "./published-page.ts";
 import type { InboxItem, InboxTask } from "./inbox.ts";
 import type { BotLiveOverride, LiveCallRecord, LiveCallState, LiveCodexProgressFrame } from "./live-call-wire.ts";
-import type { ForkOrigin, TaskClosedBy, TaskOpenedBy } from "./task-provenance.ts"; import type { RoomThreadCloser } from "./room-threads.ts";
+import type { TaskClosedBy, TaskCreation, TaskOpenedBy } from "./task-provenance.ts"; import type { RoomThreadCloser } from "./room-threads.ts";
 import type { CompanionEndpointsSnapshot } from "./responses.ts";
 /** What a team bot's main chat is called, beside each person's own chats. */
 export const SHARED_CHAT_TITLE = "Shared chat";
@@ -114,12 +114,10 @@ export interface BotMovedTo {
 }
 
 /** One task = one conversation with its own context, thread and provider session. */
-export interface WireTask extends InboxTask, HandoffStatusField {
+export interface WireTask extends InboxTask, HandoffStatusField, TaskCreation {
   /** Outstanding handoffs, not an active provider turn. */
   waitingForTeammates?: boolean;
   threadId: string;
-  /** The completed message whose visible history seeded this conversation. */
-  origin?: ForkOrigin;
   title: string;
   createdAt: number;
   /** Whether the title is eligible for automatic updates. Absent on older threads. */
@@ -803,13 +801,11 @@ export type GroupDefaultResponder =
   | { kind: "auto"; fallbackBotId?: string };
 
 /** One independent conversation inside a user-created channel. */
-export interface GroupTask {
+export interface GroupTask extends TaskCreation {
   threadId: string;
   /** Replies in this conversation that have not been read. */
   unread?: boolean;
   lastReadMessageId?: string;
-  /** The completed message whose visible history seeded this conversation. */
-  origin?: ForkOrigin;
   title: string;
   createdAt: number;
   pinnedCwd?: string | null;

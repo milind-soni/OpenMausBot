@@ -2,7 +2,7 @@
 // Model Context Protocol (MCP) server for OpenMausBot over JSON-RPC 2.0 stdio,
 // for external agents (Hermes, Claude Desktop, Cursor, etc.).
 import { allowedServerOrigin, EXAMPLE_ADDRESS } from "../electron/server-address.mjs";
-import { isRecord, projectMessage } from "./mcp-message-projection.ts";
+import { isRecord, projectMessage, sendReceipt } from "./mcp-message-projection.ts";
 import { readStdioLines } from "../server/stdio-lines.ts";
 
 /** A server's base URL: https anywhere, http only on loopback or a private network (LAN, Tailscale). */
@@ -335,6 +335,7 @@ export const TOOLS: McpToolDefinition[] = [
         target_type: { type: "string", enum: ["bot", "channel"] },
         target_id: { type: "string" },
         title: { type: "string", description: "Optional task title." },
+        send_id: SEND_ID_SCHEMA,
       },
       required: ["target_type", "target_id"],
       additionalProperties: false,
@@ -740,16 +741,6 @@ function sendIdArg(args: Record<string, unknown>): { sendId?: string } {
 
 /** What the server's 202 receipt says about a send: the message it stored,
  * or that it waits behind the running turn. */
-function sendReceipt(receipt: unknown) {
-  const body = isRecord(receipt) ? receipt : {};
-  const message = isRecord(body.message) ? body.message : undefined;
-  return {
-    ...(message && typeof message.id === "string" ? { messageId: message.id, at: message.at } : {}),
-    ...(body.queued === true ? { queued: true, queueId: body.queueId } : {}),
-    ...(body.steered === true ? { steered: true } : {}),
-  };
-}
-
 /** Hooks a caller can give a long tool call (the openmausbot CLI streams progress). */
 export interface ToolCallHooks {
   /** Each new state of the job a wait watches. */
@@ -993,10 +984,12 @@ export async function handleToolCall(
       const targetId = idArg(args, "target_id");
       const title = optionalStringArg(args, "title", { max: 80 });
       const route = taskRoute(args.target_type, targetId);
-      const result = await fetcher(route, { method: "POST", body: JSON.stringify(title ? { title } : {}) });
+      const { sendId } = sendIdArg(args);
+      const result = await fetcher(route, { method: "POST", body: JSON.stringify({ title, sendId }) });
       if (!isRecord(result?.task) || typeof result.task.threadId !== "string") {
         throw new Error("OpenMausBot did not return the created task");
       }
+      if (sendId && !result.task.creationKey) throw new Error("Update the OpenMausBot server to retry a send in a new conversation.");
       const activeTaskId = result.bot?.threadId ?? result.group?.threadId ?? result.task?.threadId;
       return {
         success: true,
