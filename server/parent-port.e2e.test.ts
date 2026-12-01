@@ -7,19 +7,28 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchVerificationServer } from "../scripts/control-omb.ts";
 
 const owner = randomBytes(32).toString("base64url");
+const realFetch = globalThis.fetch;
 let fixture: Awaited<ReturnType<typeof launchVerificationServer>>;
 
 beforeAll(async () => {
+  // The launcher's own first requests are the app's, so they carry its capability, as its window's do.
+  globalThis.fetch = (input, init = {}) => realFetch(input, { ...init, headers: { ...Object.fromEntries(new Headers(init.headers)), "x-openmausbot-desktop-owner": owner } });
   fixture = await launchVerificationServer({ ...process.env, OMB_TEST_DESKTOP_OWNER_TOKEN: owner });
 }, 90_000);
 afterAll(async () => {
+  globalThis.fetch = realFetch;
   await fixture?.close();
 });
 
 it("hears the owner capability the app posted before the server's own receiver was attached", async () => {
-  const bots = (headers: Record<string, string>) => fetch(`${fixture.info.url}/api/bots?messages=0`, { headers });
-  // Posted once, as the server starts; never sent again here, so only its arrival lets the app's own window in.
-  await expect.poll(async () => (await bots({ "x-openmausbot-desktop-owner": owner })).status, { timeout: 20_000 }).toBe(200);
-  expect((await bots({})).status).toBe(401);
-  expect((await bots({ "x-openmausbot-desktop-owner": randomBytes(32).toString("base64url") })).status).toBe(401);
+  const { bots } = await (await realFetch(`${fixture.info.url}/api/bots?messages=0`)).json() as { bots: Array<{ id: string }> };
+  const rename = (name: string, capability?: string) => realFetch(`${fixture.info.url}/api/bots/${bots[0].id}/profile`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json", origin: fixture.info.url, ...(capability ? { "x-openmausbot-desktop-owner": capability } : {}) },
+    body: JSON.stringify({ name }),
+  });
+  // Posted once, as the server starts, and never again here: only its arrival lets the app's own window make a change.
+  expect((await rename("Heard", owner)).status).toBe(200);
+  expect((await rename("No capability")).status).toBe(403);
+  expect((await rename("Another capability", randomBytes(32).toString("base64url"))).status).toBe(403);
 }, 60_000);
