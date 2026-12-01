@@ -53,6 +53,28 @@ start answer 409 `needsKey`; after the OpenAI key is saved through
 `PUT /api/config`, a phone's call starts with that key; a separate Live key
 then wins; neither key appears in the config or the log.
 
+## Codex sign-in on macOS
+
+The local macOS desktop app offers **Codex (ChatGPT sign-in)** in its existing
+**Service** picker. The server accepts this service from the authenticated
+desktop only. The saved setting leaves the previous service and its key in the
+existing configuration fields so an earlier release can read them.
+
+```sh
+pnpm exec vitest run server/live-codex.test.ts server/live-call-controller.test.ts server/live-settings.test.ts server/routes/live.test.ts server/sse-fanout.test.ts src/lib/live-call-media.test.ts
+```
+
+The Codex CLI fixture negotiates WebRTC SDP through a fake app-server. It
+checks that API-key sign-in and active tools are refused, the ephemeral thread
+has no tool environment or startup chat context, only the call's user
+transcript is relayed, and the process stops on hang-up. The controller checks
+that the transcript reaches the requested bot and thread, a spoken approval
+leaves the approval card in chat, and a preconnected socket closes on
+shutdown or cancellation. Progress reaches the current Codex peer through
+its WebRTC commentary channel, which accepts quiet context. Replies still
+use the Codex speech RPC. These checks use a disposable home and synthetic
+SDP.
+
 ## Azure OpenAI as the Live provider
 
 With `live.provider: "azure"` (`OMB_LIVE_PROVIDER=azure`) a call creates its
@@ -209,6 +231,19 @@ the delegate result, End and Fish's own end), `server/routes/live.test.ts`
 `src/lib/live-call-fish.test.ts` (client relay with a fake SDK session) and
 `src/components/keys/KeysPage.dom.test.ts`. No call has been placed against
 Fish Audio's live service.
+
+## GPT-Live standby
+
+`live.standby` in config.json (or `PATCH /api/live/settings`; there is no control in the app yet) opts direct OpenAI GPT-Live WebRTC calls into standby. It sends `session.wake_policy.type: "speech"` and `session.idle_timeout_s` (`live.standbyIdleSeconds`: whole seconds, 5–60; default 15), as [OpenAI documents](https://developers.openai.com/api/docs/guides/live-conversations#configure-standby). Standby is off by default and does not apply to Azure or custom endpoints. The microphone track and WebRTC session remain connected; `idleMinutes` still controls the app's own idle hang-up.
+
+```sh
+OMB_VITEST_WORKERS=3 pnpm exec vitest run server/live-call.test.ts server/live-settings.test.ts server/routes/live.test.ts server/config.test.ts server/live-call-controller.test.ts src/components/LiveCallBar.render.test.ts
+OMB_VITEST_WORKERS=3 pnpm exec vitest run server/live-call.e2e.test.ts
+pnpm typecheck
+pnpm i18n:check
+```
+
+The e2e uses the fake provider to check the request payload, persisted settings, `session.paused`/`session.resumed`, the call remaining live while a bot reply is appended during standby, and reuse of the same provider session afterward. OpenAI documents that the same session retains conversation history on resume; this fixture does not contact OpenAI to verify that behavior, billing or microphone audio.
 
 ## User path
 
