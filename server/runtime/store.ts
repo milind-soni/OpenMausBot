@@ -233,8 +233,11 @@ export function openRuntimeStore(path: string): RuntimeStore {
   }
   const db = new DatabaseSync(path);
   if (!memory) {
+    db.exec("PRAGMA busy_timeout = 5000");
     db.exec("PRAGMA journal_mode = WAL");
     db.exec("PRAGMA synchronous = NORMAL");
+    db.exec("PRAGMA journal_size_limit = 67108864");
+    db.exec("PRAGMA temp_store = MEMORY");
   }
   db.exec(SCHEMA);
 

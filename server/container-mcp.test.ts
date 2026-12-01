@@ -111,6 +111,42 @@ posixOnly("Local VM Cua MCP bridge", () => {
         `${CUA_EXECUTABLE} mcp --socket ${CUA_SOCKET}`,
     );
   });
+  it("explains unconfirmed accessibility input without changing other tool results", async () => {
+    const bin = await mkdtemp(join(tmpdir(), "openmausbot-container-mcp-input-"));
+    temporary.push(bin);
+    const receipts = [
+      ["Typed 14 character(s) (via targeted AT-SPI).", "unverifiable", "accessibility"],
+      ["Set value of element [42] to 'VM funcionando' (path=ax); but the element reads back ''.", "suspected_noop", "accessibility"],
+      ["Clicked element [43] (pid 245).", "unverifiable", "accessibility"],
+      ["Typed 14 character(s) as real key events (delivery_mode=foreground, focus_after=target); not verified — confirm with a screenshot.", "unverifiable", "global_input"],
+    ].map(([text, effect, route], id) => ({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }], structuredContent: { effect, route } } }));
+    const script = ["#!/bin/sh", ...receipts.map((receipt) => `IFS= read -r line && printf '%s\\n' '${JSON.stringify(receipt).replaceAll("'", "'\\''")}'`), ""].join("\n");
+    await writeFile(join(bin, "docker"), script, { mode: 0o700 });
+    const child = spawn(
+      process.execPath,
+      [fileURLToPath(new URL("./container-mcp.ts", import.meta.url)), "docker", CONTAINER, CUA_SOCKET],
+      { env: { ...process.env, OMB_EXTRA_PATH: bin, NODE_NO_WARNINGS: "1" }, stdio: ["pipe", "pipe", "pipe"] },
+    );
+    const calls = ["type_text", "set_value", "click", "type_text"].map((name, id) => JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: {} } }));
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
+    child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+    const closed = new Promise((resolve, reject) => { child.on("error", reject); child.on("close", resolve); });
+    child.stdin.end(calls.join("\n") + "\n");
+    expect(await closed, stderr).toBe(0);
+    const results = stdout.trim().split("\n").map((line) => JSON.parse(line));
+    expect(results).toHaveLength(4);
+    for (const [index, receipt] of receipts.slice(0, 2).entries()) {
+      expect(results[index]).toEqual({
+        ...receipt,
+        result: { ...receipt.result, content: [{ type: "text", text: expect.stringMatching(/could not confirm.*type_text.*foreground.*clipboard_write/s) }] },
+      });
+      expect(results[index].result.content[0].text.startsWith(receipt.result.content[0]!.text), "keeps the driver's own line").toBe(true);
+    }
+    expect(results.slice(2)).toEqual(receipts.slice(2));
+  });
+
   it("never hands an engine an error result that carries a screenshot", async () => {
     const bin = await mkdtemp(join(tmpdir(), "openmausbot-container-mcp-error-"));
     temporary.push(bin);

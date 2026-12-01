@@ -21,6 +21,7 @@ import { useDesktopCapabilities } from "./DesktopCapabilities";
 import { isRoutineApproval, isSkillApproval, pendingApprovals, spokenApprovalPrompt } from "./PendingApproval";
 import { titledCard } from "./ApprovalCard";
 import { chineseConsent, NO, YES } from "../../shared/call-consent";
+import { DismissWarning } from "./DismissWarning";
 
 type Phase = "listening" | "sending" | "working" | "speaking";
 
@@ -76,6 +77,8 @@ function GroupCall({ group, members }: { group: Group; members: Bot[] }) {
   const [phase, setPhase] = useState<Phase>(initialPhase);
   const [heard, setHeard] = useState("");
   const [note, setNote] = useState<string | null>(null);
+  // The × hides this note's words only; "Try microphone" stays, since the call has stopped listening.
+  const [dismissedNote, setDismissedNote] = useState<string | null>(null);
   const [speakingMemberId, setSpeakingMemberId] = useState<string | null>(null);
   const pushToTalk = usePushToTalk(group.id, bridge, phase === "listening", () => {
     setNote(t("call.turns.pushToTalkFailed"));
@@ -151,6 +154,8 @@ function GroupCall({ group, members }: { group: Group; members: Bot[] }) {
     [group.id, listen],
   );
 
+  const defaultPlaybackRate = useRef(state.config?.tts?.playbackRate ?? 1);
+  defaultPlaybackRate.current = state.config?.tts?.playbackRate ?? 1;
   const say = useCallback(
     async (text: string, member?: Bot) => {
       if (!alive.current || currentCall() !== group.id) return false;
@@ -158,7 +163,7 @@ function GroupCall({ group, members }: { group: Group; members: Bot[] }) {
       move("speaking");
       setSpeakingMemberId(member?.id ?? null);
       hush();
-      await speaker.speak(text, { botId: member?.id, voiceId: member?.voice });
+      await speaker.speak(text, { botId: member?.id, voiceId: member?.voice, playbackRate: member?.voicePlaybackRate ?? defaultPlaybackRate.current });
       return alive.current && currentCall() === group.id && sayGeneration.current === mine;
     },
     [group.id, hush, move],
@@ -535,7 +540,7 @@ function GroupCall({ group, members }: { group: Group; members: Bot[] }) {
 
       {note && (
         <div className="flex max-w-[520px] flex-col items-center gap-2 text-center text-[13px] text-warning">
-          <span>{note}</span>
+          {note !== dismissedNote && <span className="flex items-start gap-1.5"><span className="min-w-0 break-words">{note}</span><DismissWarning onDismiss={() => setDismissedNote(note)} /></span>}
           <button
             onClick={listen}
             className="rounded-full border border-warning/40 px-3 py-1.5 text-[12px] hover:bg-warning/10"

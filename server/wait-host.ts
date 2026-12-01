@@ -4,7 +4,7 @@ import type { Notification } from "../shared/notification.ts";
 import { buildNotification } from "./notify.ts";
 import type { RoutineManager, RoutineRun } from "./routines.ts";
 import type { BotRecord, Store } from "./store.ts";
-import type { WaitManager, WaitManagerOptions } from "./waits.ts";
+import type { WaitManager, WaitManagerOptions, WaitSetBy } from "./waits.ts";
 
 export interface WaitHostDeps {
   store: Pick<Store, "appendMessage" | "patchMessage" | "patchTask" | "messagesFor" | "bot">;
@@ -49,6 +49,25 @@ export function waitLineFields(
 ): { waitId?: string } {
   return run && originatingRunId && run.id === originatingRunId && run.eventSource === "wait" && run.triggerSource === "webhook"
     && run.deliveryId && run.webhookId === `wait:${run.deliveryId}` ? { waitId: run.deliveryId } : {};
+}
+
+/**
+ * Security invariant: whose turn sets a wait, from the harness's records only, so its follow-up is that person's work
+ * and not an outside event's. A person's own request, in a conversation no outside work has reached, proves it; so
+ * does the verified follow-up of a wait that carried it, which keeps what that wait had, however many waits deep. A
+ * guest's turn, a routine's run, an outside event's run and a follow-up of any of them prove nothing.
+ */
+export function waitSetBy(turn: {
+  personStarted: boolean; guest: boolean; outsideDriven: boolean;
+  /** The run this conversation is working in now, and whether this turn is that wait's verified follow-up. */
+  run: Pick<RoutineRun, "eventSource" | "waitSetBy"> | null; continuation: boolean;
+  /** Only the Cloud's owner has spoken in this conversation: a routine made here would be theirs. */
+  ownerOnly: () => boolean;
+}): WaitSetBy | undefined {
+  if (turn.guest || turn.outsideDriven) return undefined;
+  if (turn.run) return turn.continuation && turn.run.eventSource === "wait" ? turn.run.waitSetBy : undefined;
+  if (!turn.personStarted) return undefined;
+  return turn.ownerOnly() ? "owner" : "person";
 }
 
 interface WaitRunOwner {
@@ -139,6 +158,7 @@ export function createWaitHost(deps: WaitHostDeps): Pick<WaitManagerOptions, "so
         deliveryId: wait.id,
         receivedAt: now(),
         eventSource: "wait",
+        ...(wait.setBy ? { waitSetBy: wait.setBy } : {}),
         ...(deps.cloudHome ? {} : { resultsThreadId: wait.threadId }),
       });
     },

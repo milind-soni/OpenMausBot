@@ -32,6 +32,7 @@ import {
 import { localizedRelativeTime } from "@/lib/relative-time";
 import { shortPath } from "@/lib/short-path";
 import { activeLocale, t } from "@/lib/i18n";
+import { useAdvancedMode } from "@/lib/interface-mode";
 import { roomMemoryCaptureEnabled } from "@/lib/feature-flags";
 import { api, ApiError, type Bot, type ConfigStatus } from "@/state/store";
 import { Switch } from "../SettingsPrimitives";
@@ -112,6 +113,8 @@ export function LendingReviewNotice({ changed, stale, busy, onReviewed }: { chan
 
 export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; active?: boolean; onToggle: (enabled: boolean) => void }) {
   const { capabilities } = useDesktopCapabilities();
+  // A fine-grained choice: Advanced only. Every bot learns into About me unless this bot's switch says otherwise.
+  const advanced = useAdvancedMode();
   const [overview, setOverview] = useState<MemoryOverview | null>(null);
   const [journal, setJournal] = useState<MemoryJournalRow[] | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -356,6 +359,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
         onToggle={toggleUpkeep}
         onTidy={() => void tidyNow()}
         rooms={{ enabled: learnFromRooms, saving: roomsSaving, error: roomsError, onToggle: () => void toggleRooms() }}
+        aboutMe={advanced ? { enabled: bot.memoryLearnAboutMe !== false, onToggle: () => dispatch({ type: "updateBot", botId: bot.id, patch: { memoryLearnAboutMe: bot.memoryLearnAboutMe === false } }) } : undefined}
         model={active && bot.memoryUpkeep !== false
           ? <MemoryModelSetting key={bot.id} bot={bot} upkeep={upkeep} className="mt-3 border-t border-hairline/40" /> : undefined}
       />}
@@ -487,6 +491,7 @@ export function MemoryUpkeepCard({
   onToggle,
   onTidy,
   rooms,
+  aboutMe,
   model,
 }: {
   enabled: boolean;
@@ -495,6 +500,7 @@ export function MemoryUpkeepCard({
   onToggle: () => void;
   onTidy: () => void;
   rooms?: { enabled: boolean; saving: boolean; error: string; onToggle: () => void };
+  aboutMe?: { enabled: boolean; onToggle: () => void };
   model?: ReactNode;
 }) {
   return (
@@ -524,6 +530,15 @@ export function MemoryUpkeepCard({
             onClick={rooms.onToggle}
             className="disabled:cursor-wait disabled:opacity-50"
           />
+        </div>
+      )}
+      {enabled && aboutMe && (
+        <div className="mt-3 flex items-start justify-between gap-3 border-t border-hairline/40 pt-3">
+          <div className="min-w-0">
+            <div className="text-[13px] font-medium text-ink">{t("memory.learnAboutMe.title")}</div>
+            <p className="mt-0.5 text-[13px] leading-relaxed text-ink-secondary">{t("memory.learnAboutMe.subtitle")}</p>
+          </div>
+          <Switch checked={aboutMe.enabled} aria-label={t("memory.learnAboutMe.title")} onClick={aboutMe.onToggle} />
         </div>
       )}
       {enabled && status && !status.modelSteps && (

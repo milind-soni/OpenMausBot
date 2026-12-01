@@ -153,6 +153,24 @@ describe("fitting a list into its share", () => {
     } });
   });
 
+  it("adds items to an under-budget array before advertising it", () => {
+    const tool = {
+      name: "sample",
+      inputSchema: { type: "object", required: ["tags"], properties: {
+        tags: { type: "array" },
+        scores: { type: "array", items: { type: "integer", minimum: 0 } },
+      } },
+    };
+    const fitted = fitToolListToShare([tool], 500);
+    const schema = fitted.tools[0]!.inputSchema;
+    expect(fitted.fits).toBe(true);
+    expect(fitted.level.topLevelOnly).toBeFalsy();
+    expect(schema.properties.tags).toHaveProperty("items", { type: "string" });
+    expect(schema.properties.scores).toEqual(tool.inputSchema.properties.scores);
+    expect(schema.required).toEqual(["tags"]);
+    expect(tool.inputSchema.properties.tags).not.toHaveProperty("items");
+  });
+
   it("rebuilds an oversized array with its item type, and leaves a plain string array as it was", () => {
     const tool: ListedTool = {
       name: "sample", description: "A sample tool.",
