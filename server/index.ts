@@ -2816,10 +2816,7 @@ hostedModels?.reconcile(store);
 if (skillsLibraryEnabled(cfg) || skillRenameRecoveryPending(skillsLibraryRoot())) {
   try {
     const recovery = recoverLibrarySkillRename({ bots: store.bots, patchAssigned: (id, assignedSkills) => { store.patchBot(id, { assignedSkills }); } }); if ("error" in recovery) throw new Error(recovery.error); const sweep = skillsLibraryEnabled(cfg) ? runSkillsLibraryBootSweep({
-      bots: store.bots,
-      patch: (botId, assignedSkills) => {
-        store.patchBot(botId, { assignedSkills });
-      },
+      bots: store.bots, patch: (botId, assignedSkills) => { store.patchBot(botId, { assignedSkills }); },
     }) : { outcomes: [] };
     const applied = sweep.outcomes.filter((outcome) => outcome.outcome !== "skipped").length;
     if (sweep.outcomes.length) {
@@ -11076,9 +11073,7 @@ function appendSkillRequestCard(args: {
   previous?: SkillRequestCardData["previous"];
   staged: {
     id: string;
-    action: "create" | "update" | "rename";
-    name: string;
-    from?: string;
+    action: "create" | "update" | "rename"; name: string; from?: string;
     gist: string;
     source: string;
     files: Array<{ path: string; content: string }>;
@@ -11117,12 +11112,8 @@ function appendSkillRequestCard(args: {
       title: copy.title,
       subtitle: copy.subtitle,
       options: args.applied ? [] : [args.staged.action === "create" ? "Enable" : args.staged.action === "rename" ? "Rename" : "Update", "Deny"],
-      ...(args.applied ? {
-        answered: "allow",
-        autoApplied: true,
-        title: args.staged.action === "rename"
-          ? `Skill "${args.staged.from}" renamed to "${args.staged.name}"`
-          : `Skill "${args.staged.name}" ${args.staged.action === "create" ? "enabled" : "updated"}`,
+      ...(args.applied ? { answered: "allow", autoApplied: true,
+        title: args.staged.action === "rename" ? `Skill "${args.staged.from}" renamed to "${args.staged.name}"` : `Skill "${args.staged.name}" ${args.staged.action === "create" ? "enabled" : "updated"}`,
       } : {}),
       requestId,
       tool: copy.tool,
