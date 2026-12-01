@@ -84,7 +84,7 @@ it("replays received teammate requests as historical input after an instance swi
     expect(next.split("THIRD_PEER_REQUEST").length - 1).toBe(1);
   } finally {
     try {
-      if (session) { await session.close(); expect(existsSync(session.info.dataDir)).toBe(false); }
+      if (session) { await session.close(); expect.soft(existsSync(session.info.dataDir)).toBe(false); }
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
 }, hostTimeout(120_000));
