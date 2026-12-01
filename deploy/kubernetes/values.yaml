@@ -1,0 +1,51 @@
+image:
+  repository: ghcr.io/milind-soni/openmausbot
+  # -- Pin to a release tag (e.g. "0.1.190"). `latest` is rebuilt on every
+  # main push.
+  tag: latest
+  pullPolicy: IfNotPresent
+
+# -- Public HTTPS origin for pairing links and webhook URLs. Must be an
+# https:// URL without a path, query string or fragment. Required.
+publicURL: ""
+
+# -- Number of turns that may run simultaneously. A 4 GiB harness limit
+# supports 5 concurrent turns (see docs/self-hosting.md).
+turnsMaxRunning: 5
+
+storage:
+  # -- Size of the RWO PVC mounted at /data.
+  size: 10Gi
+  # -- StorageClass name. Leave empty for the cluster default.
+  className: ""
+
+resources:
+  harness:
+    requests:
+      cpu: "1"
+      memory: 2Gi
+    limits:
+      cpu: "4"
+      memory: 4Gi
+  caddy:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+ingress:
+  enabled: false
+  # -- Ingress class name (e.g. "nginx", "traefik"). Required when enabled.
+  className: ""
+  tls:
+    # -- TLS secret name. Required when ingress.enabled is true.
+    secretName: ""
+  annotations: {}
+
+caddy:
+  image:
+    repository: caddy
+    tag: "2.10.2"
+    pullPolicy: IfNotPresent

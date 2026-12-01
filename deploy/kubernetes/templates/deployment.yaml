@@ -1,0 +1,129 @@
+{{- include "openmausbot.validateValues" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "openmausbot.fullname" . }}
+  labels:
+    {{- include "openmausbot.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "openmausbot.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "openmausbot.selectorLabels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "openmausbot.fullname" . }}-data
+        - name: edge
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: caddy-config
+          configMap:
+            name: {{ include "openmausbot.fullname" . }}-caddy
+            defaultMode: 0444
+      containers:
+        - name: {{ include "openmausbot.harnessContainerName" . }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: OMB_PORT
+              value: "8799"
+            - name: OMB_WEBHOOK_PORT
+              value: "8800"
+            - name: OMB_TUNNEL_SOCKET
+              value: /run/openmausbot/http.sock
+            - name: OMB_WEBHOOK_SOCKET
+              value: /run/openmausbot/hooks.sock
+            - name: OMB_PUBLIC_URL
+              value: {{ .Values.publicURL | quote }}
+            - name: OMB_WEBHOOK_PUBLIC_URL
+              value: {{ .Values.publicURL | quote }}
+            - name: OMB_SERVER_NAME
+              value: {{ include "openmausbot.hostFromPublicURL" . | quote }}
+            - name: OMB_TURNS_MAX_RUNNING
+              value: {{ .Values.turnsMaxRunning | int | quote }}
+          ports:
+            - containerPort: 8799
+              name: harness
+              protocol: TCP
+            - containerPort: 8800
+              name: webhook
+              protocol: TCP
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: edge
+              mountPath: /run/openmausbot
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 8799
+              scheme: HTTP
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 8799
+              scheme: HTTP
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: {{ .Values.resources.harness.requests.cpu }}
+              memory: {{ .Values.resources.harness.requests.memory }}
+            limits:
+              cpu: {{ .Values.resources.harness.limits.cpu }}
+              memory: {{ .Values.resources.harness.limits.memory }}
+        - name: {{ include "openmausbot.caddyContainerName" . }}
+          image: "{{ .Values.caddy.image.repository }}:{{ .Values.caddy.image.tag }}"
+          imagePullPolicy: {{ .Values.caddy.image.pullPolicy }}
+          ports:
+            - containerPort: 8080
+              name: http
+              protocol: TCP
+          volumeMounts:
+            - name: edge
+              mountPath: /run/openmausbot
+              readOnly: true
+            - name: caddy-config
+              mountPath: /etc/caddy
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 8080
+              scheme: HTTP
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 8080
+              scheme: HTTP
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: {{ .Values.resources.caddy.requests.cpu }}
+              memory: {{ .Values.resources.caddy.requests.memory }}
+            limits:
+              cpu: {{ .Values.resources.caddy.limits.cpu }}
+              memory: {{ .Values.resources.caddy.limits.memory }}
