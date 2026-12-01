@@ -1,0 +1,73 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: computerclasses.mausbot.io
+spec:
+  group: mausbot.io
+  names:
+    kind: ComputerClass
+    plural: computerclasses
+    singular: computerclass
+    shortNames:
+      - computerclass
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required:
+            - spec
+          properties:
+            apiVersion:
+              type: string
+            kind:
+              type: string
+            metadata:
+              type: object
+            spec:
+              type: object
+              required:
+                - image
+                - resources
+                - persistence
+              properties:
+                image:
+                  type: string
+                  minLength: 1
+                resources:
+                  type: object
+                  properties:
+                    requests:
+                      type: object
+                      additionalProperties:
+                        type: string
+                    limits:
+                      type: object
+                      additionalProperties:
+                        type: string
+                runtimeClassName:
+                  type: string
+                persistence:
+                  type: object
+                  required:
+                    - size
+                  properties:
+                    size:
+                      type: string
+                      minLength: 1
+                    storageClassName:
+                      type: string
+                    reclaimPolicy:
+                      type: string
+                      enum:
+                        - Retain
+                        - Delete
+                      default: Retain
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: false
