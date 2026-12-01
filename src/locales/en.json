@@ -9804,6 +9804,8 @@
   "pair.onPhone": "On your phone?",
   "pair.openInApp": "Open in the {app} app",
   "pair.noCode": "No code? On the server, run",
+  "pair.noCode.app": "No code? Open {app} on that computer and make one in Settings → Devices.",
+  "pair.noCode.reopen": "Still asking for a code? Quit {app} and open it again.",
   "pair.invitedByEmail": "Invited by email?",
   "pair.notEncrypted": "This connection isn't encrypted.",
   "pairing.worksOnceUntil": "Works once, until {time}",

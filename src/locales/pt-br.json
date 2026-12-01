@@ -11100,6 +11100,8 @@
   "pair.onPhone": "No celular?",
   "pair.openInApp": "Abrir no app {app}",
   "pair.noCode": "Sem código? No servidor, rode",
+  "pair.noCode.app": "Sem código? Abra o {app} nesse computador e crie um em Configurações → Dispositivos.",
+  "pair.noCode.reopen": "Ainda pedindo um código? Feche o {app} e abra de novo.",
   "pair.invitedByEmail": "Convidado por e-mail?",
   "pair.notEncrypted": "Esta conexão não é criptografada.",
   "pairing.worksOnceUntil": "Funciona uma vez, até {time}",
