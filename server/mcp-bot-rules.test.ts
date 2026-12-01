@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { botChangeLines, botListing, botMayChange, botServerTarget, mcpOwner, mergeBotUpdate } from "./mcp-bot-rules.ts";
+import { mcpOAuthRedirectUri } from "./mcp-oauth.ts";
 import { parseMcpServerMutation, type StoredMcpServer, type StoredRemoteMcpServer, type StoredStdioMcpServer } from "./mcp-registry.ts";
 
 const REF = `secret-ref:${"a".repeat(32)}`;
@@ -148,6 +149,13 @@ describe("mergeBotUpdate", () => {
 
 describe("botListing", () => {
   const extra = { owner: "shared", authState: "none", forThisBot: true } as const;
+
+  it("shows a saved sign-in app's client ID, scopes and redirect URI, never its secret", () => {
+    const listing = botListing("entra", remote({ oauth: { clientId: "entra-app", clientSecret: "shh", scopes: ["api://corp/access_as_user"] } }), extra);
+    expect(listing.oauth).toEqual({ clientId: "entra-app", scopes: ["api://corp/access_as_user"], redirectUri: mcpOAuthRedirectUri("https://mcp.example.com/mcp") });
+    expect(JSON.stringify(listing)).not.toContain("shh");
+    expect(botListing("plain", remote({ oauth: undefined }), extra)).not.toHaveProperty("oauth");
+  });
 
   it("strips the url query and redacts --api-key values in args", () => {
     const secret = "hunter2hunter2";

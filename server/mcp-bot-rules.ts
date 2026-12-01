@@ -1,6 +1,6 @@
 import { redactSecretsInText } from "../shared/redact.ts";
 import { isSecretName } from "./redact.ts";
-import type { McpAuthState } from "./mcp-oauth.ts";
+import { type McpAuthState, mcpOAuthRedirectUri } from "./mcp-oauth.ts";
 import { isRemoteMcpServer, type StoredMcpServer } from "./mcp-registry.ts";
 
 export type McpOwner = "shared" | "own" | "theirs" | "person" | "elsewhere";
@@ -178,7 +178,10 @@ export function botListing(
     ...(server.runsOn ? { runsOn: server.runsOn.label } : {}),
   };
   if (isRemoteMcpServer(server)) {
-    return { ...common, transport: server.type ?? "http", url: botAddress(server.url), headerKeys: Object.keys(server.headers ?? {}) };
+    const oauth = server.oauth?.clientId ? {
+      oauth: { clientId: server.oauth.clientId, scopes: server.oauth.scopes ?? [], redirectUri: server.oauth.redirectUri ?? mcpOAuthRedirectUri(server.url) },
+    } : {};
+    return { ...common, transport: server.type ?? "http", url: botAddress(server.url), headerKeys: Object.keys(server.headers ?? {}), ...oauth };
   }
   return {
     ...common,
