@@ -2741,7 +2741,7 @@ const store = new Store(
 );
 const sharedVm = createSharedVmControl({ control: computerControl, store, mode: () => CLOUD_HOME ? null : localVmMode(cfg), botForThread, turnBots: directTurnBots,
   teamTurns: teamComputerTurns, teamComputer: (bot) => inheritedTeamComputer(bot)?.id, place: (bot, threadId) => turnSurfacePlan(bot, undefined, threadId).computer,
-  turnVmTargets: { get: (threadId) => localVmThreadTargets.get(threadId) }, busy: () => localVmModeChangeBusy || localVmImageBusy || localVmLifecycleBusy.has(SHARED_LOCAL_VM_TARGET.key) });
+  turnVmTargets: { get: (threadId) => localVmThreadTargets.get(threadId) }, busy: () => localVmModeChangeBusy || localVmImageBusy || localVmLifecycleBusy.has(SHARED_LOCAL_VM_TARGET.key), lifecycleBusy: { has: (key) => localVmLifecycleBusy.has(key) } });
 const outsideLineage = createOutsideLineage({
   home: Boolean(CLOUD_HOME), team: Boolean(CLOUD_TEAM), solo: () => cloudHome?.solo() === true, store,
   confinedNow: (threadId) => guestDrivenTurns.has(threadId), activeRun: activeRoutineRunForThread,
@@ -11485,7 +11485,7 @@ async function readyLocalVmForTurn(botId: string, target: LocalVmTarget, isCurre
     if (status.ready || !status.runtime) return status;
     if (!action) return waitForRunning ? waitForLocalVmDesktop(status, () => containerComputerStatus(undefined, undefined, target), isCurrent) : status;
     if (action === "run" && target.key.startsWith("bot:")) {
-      const limit = ownsProvision ? await perBotLocalVmRoom.problem(status.runtime) : perBotLocalVmLimitProblem(cfg, await perBotLocalVmRoom.count(status.runtime));
+      const limit = ownsProvision ? await perBotLocalVmRoom.problem(status.runtime, isCurrent) : perBotLocalVmLimitProblem(cfg, await perBotLocalVmRoom.count(status.runtime));
       if (!isCurrent() || limit) return { ...status, problem: limit ?? status.problem };
     }
 

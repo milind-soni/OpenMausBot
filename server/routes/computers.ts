@@ -8,6 +8,7 @@ import {
   containerComputerExists,
   containerComputerScreenshot,
   containerComputerStatus,
+  localVmCreateRefusal,
   SHARED_LOCAL_VM_TARGET,
   setupCommands,
   type LocalVmTarget,
@@ -63,7 +64,7 @@ export interface ComputerRouteDeps {
   localVmTargetForStatus(botId: string, threadId?: string): LocalVmTarget;
   localVmPayload(target: LocalVmTarget, auth: RequestAuth): Promise<unknown>;
   localVmInventoryPayload(): Promise<unknown>;
-  perBotLocalVmRoomProblem(runtime: Runtime): Promise<string | null>;
+  perBotLocalVmRoomProblem(runtime: Runtime, isCurrent: () => boolean): Promise<string | null>;
   teamComputersPayload(): Promise<unknown>;
   teamComputerInUse(computer: TeamComputerRecord): boolean;
   managedBoatOwners(): boat.ManagedBoatOwner[];
@@ -396,7 +397,9 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
           const before = await containerComputerStatus(undefined, undefined, target);
           if (!before.runtime) return json(res, 409, { error: before.problem ?? "No container runtime is installed" });
           if (!(await containerComputerExists(before.runtime, target))) {
-            const limit = await perBotLocalVmRoomProblem(before.runtime);
+            const refusal = localVmCreateRefusal(before);
+            if (refusal) return json(res, 409, { error: refusal });
+            const limit = await perBotLocalVmRoomProblem(before.runtime, () => true);
             if (limit) return json(res, 409, { error: limit });
           }
         }

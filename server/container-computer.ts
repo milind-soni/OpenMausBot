@@ -337,6 +337,9 @@ export function localVmRecreatableOnDemand(
     && status.create_supported;
 }
 
+export const localVmCreateRefusal = (status: Pick<ContainerComputerStatus, "image" | "create_supported" | "problem">): string | null =>
+  !status.image ? "Prepare the Cua desktop image before creating the Local VM" : status.create_supported ? null : status.problem ?? "This runtime cannot create a per-bot Local VM";
+
 /** Fails closed on fields a partial inspect left "unknown", which `statusProblem` alone would let through. */
 export function localVmResumable(
   status: ContainerComputerStatus,
@@ -858,12 +861,8 @@ export async function containerComputerAction(
   if (action === "run" && before.container !== "missing") {
     throw Object.assign(new Error("A Local VM already exists; remove it before creating a replacement"), { status: 409 });
   }
-  if (action === "run" && !before.image) {
-    throw Object.assign(new Error("Prepare the Cua desktop image before creating the Local VM"), { status: 409 });
-  }
-  if (action === "run" && !before.create_supported) {
-    throw Object.assign(new Error(before.problem ?? "This runtime cannot create a per-bot Local VM"), { status: 409 });
-  }
+  const createRefusal = action === "run" ? localVmCreateRefusal(before) : null;
+  if (createRefusal) throw Object.assign(new Error(createRefusal), { status: 409 });
   if (action === "start" && !localVmResumable(before)) {
     throw Object.assign(new Error(before.problem ?? "The Local VM is not stopped"), { status: 409 });
   }

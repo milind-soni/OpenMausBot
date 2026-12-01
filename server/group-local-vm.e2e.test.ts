@@ -257,6 +257,12 @@ describe("Local VM stop and resume", () => {
       expect(await create(taker)).toMatchObject({ status: 409, body: { error: expect.stringContaining("limit is 1") } });
       await api("PATCH", `/api/bots/${holder.id}`, { localVm: null });
 
+      const withImage = JSON.parse(readFileSync(stateFile, "utf8"));
+      vmState({ ...withImage, imageMissing: true });
+      expect(await create(taker)).toMatchObject({ status: 409, body: { error: expect.stringContaining("Prepare the Cua desktop image") } });
+      expect(JSON.parse(readFileSync(stateFile, "utf8")).actions).toEqual(withImage.actions);
+      vmState({ ...withImage, imageMissing: false });
+
       const before = JSON.parse(readFileSync(stateFile, "utf8")).actions.length;
       rmSync(dumpFile, { force: true }); rmSync(finishFile, { force: true });
       await api("POST", `/api/bots/${taker.id}/messages`, { text: "Use the computer." });

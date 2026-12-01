@@ -16,13 +16,14 @@ export interface PerBotLocalVmRoomDeps {
 export function createPerBotLocalVmRoom(deps: PerBotLocalVmRoomDeps) {
   const held = (target: LocalVmTarget) => deps.lifecycleBusy.has(target.key) || deps.held(target);
 
-  async function removeStopped(target: LocalVmTarget): Promise<boolean> {
-    if (held(target)) return false;
+  async function removeStopped(target: LocalVmTarget, isCurrent: () => boolean): Promise<boolean> {
+    if (held(target) || !isCurrent()) return false;
     deps.lifecycleBusy.add(target.key);
     try {
       const before = await containerComputerStatus(undefined, undefined, target, { probeDesktop: false });
       if (before.container !== "stopped" || !before.managed) return false;
       await keepFirefoxProfileBeforeRemove(target, before, () => containerComputerAction("stop", undefined, undefined, target));
+      if (deps.held(target) || !isCurrent()) return false;
       await containerComputerAction("remove", undefined, undefined, target);
     } finally {
       deps.lifecycleBusy.delete(target.key);
@@ -35,12 +36,13 @@ export function createPerBotLocalVmRoom(deps: PerBotLocalVmRoomDeps) {
     async count(runtime: Runtime): Promise<number> {
       return (await discoverExistingPerBotLocalVms(deps.bots(), runtime)).length;
     },
-    /** Call only while holding the provisioning fence: it may remove another bot's stopped desktop to make room. */
-    async problem(runtime: Runtime): Promise<string | null> {
+    /** Call only while holding the provisioning fence, and only for a create the runtime will accept: it may remove another
+     * bot's stopped desktop to make room. Nothing is removed once `isCurrent` turns false. */
+    async problem(runtime: Runtime, isCurrent: () => boolean): Promise<string | null> {
       const remaining = await reclaimStoppedPerBotLocalVms(await discoverExistingPerBotLocalVms(deps.bots(), runtime), localVmMaxInstances(deps.cfg()), {
         status: (target) => containerComputerStatus(undefined, undefined, target, { probeDesktop: false }),
         held,
-        remove: removeStopped,
+        remove: (target) => removeStopped(target, isCurrent),
       });
       return perBotLocalVmLimitProblem(deps.cfg(), remaining);
     },

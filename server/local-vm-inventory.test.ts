@@ -165,11 +165,31 @@ describe("reclaiming a per-bot desktop slot", () => {
     expect(removed).toEqual(["b", "c"]);
   });
 
-  it("keeps counting a desktop that changed or failed before removal", async () => {
-    const { existing, deps } = fixture({ a: stopped("2026-12-01T01:00:00Z"), b: stopped("2026-12-01T02:00:00Z") });
-    deps.remove.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error("rm failed"));
+  const attempted = (deps: ReturnType<typeof fixture>["deps"]) => deps.remove.mock.calls.map(([target]) => target.key);
 
-    expect(await reclaimStoppedPerBotLocalVms(existing, 1, deps)).toBe(2);
+  it("frees the slot with a newer desktop when the oldest changed or failed before removal", async () => {
+    for (const fail of [false, new Error("rm failed")]) {
+      const { existing, deps, removed } = fixture({ older: stopped("2026-12-01T01:00:00Z"), newer: stopped("2026-12-01T02:00:00Z") });
+      if (fail) deps.remove.mockRejectedValueOnce(fail);
+      else deps.remove.mockResolvedValueOnce(false);
+
+      expect(await reclaimStoppedPerBotLocalVms(existing, 2, deps)).toBe(1);
+      expect(attempted(deps)).toEqual([perBotLocalVmTarget("older").key, perBotLocalVmTarget("newer").key]);
+      expect(removed).toEqual(["newer"]);
+    }
+  });
+
+  it("stops removing once the remaining desktops cannot free the slot", async () => {
+    const { existing, deps, removed } = fixture({
+      a: stopped("2026-12-01T01:00:00Z"),
+      b: { container: "running", managed: true, stopped_at: null },
+      c: stopped("2026-12-01T02:00:00Z"),
+    });
+    deps.remove.mockResolvedValueOnce(false);
+
+    expect(await reclaimStoppedPerBotLocalVms(existing, 2, deps)).toBe(3);
+    expect(attempted(deps)).toEqual([perBotLocalVmTarget("a").key]);
+    expect(removed).toEqual([]);
   });
 
   it("skips a desktop whose status cannot be read", async () => {

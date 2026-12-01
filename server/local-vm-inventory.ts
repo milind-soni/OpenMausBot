@@ -81,7 +81,8 @@ export async function reclaimStoppedPerBotLocalVms(
     .sort((a, b) => stoppedAt(a.status?.stopped_at) - stoppedAt(b.status?.stopped_at));
   if (reclaimable.length < needed) return existing.length;
   let removed = 0;
-  for (const { target } of reclaimable.slice(0, needed)) {
+  for (const [index, { target }] of reclaimable.entries()) {
+    if (removed === needed || removed + reclaimable.length - index < needed) break;
     if (await deps.remove(target).catch(() => false)) removed += 1;
   }
   return existing.length - removed;
