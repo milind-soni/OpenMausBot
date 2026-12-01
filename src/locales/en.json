@@ -11048,7 +11048,6 @@
   "botIdentity.ai.usingProvider": "Uses {provider}, as set in Image generation.",
   "botIdentity.ai.noProvider": "No image provider is set up yet.",
   "botIdentity.ai.openImageSettings": "Open image settings",
-  "botIdentity.ai.keyNeeded": "Pictures need an image API key. AI subscriptions such as Antigravity or Gemini can't make them here.",
   "botIdentity.ai.getGeminiKey": "Get a Gemini API key",
   "imageGen.key.xai": "Grok (xAI) API key",
   "imageGen.key.openrouter": "OpenRouter API key",
@@ -12579,5 +12578,9 @@
   "boatSignIn.notSaved": "The Boat account sign-in could not be saved on this computer. Try again.",
   "boatSignIn.openFailed": "Couldn't open the sign-in page in your browser. Try again.",
   "boatSignIn.usesSignIn": "Cloud desktops use this sign-in: it was set after the Boat API key below.",
-  "boatSignIn.usesKey": "Cloud desktops use the Boat API key below: it was saved after this sign-in."
+  "boatSignIn.usesKey": "Cloud desktops use the Boat API key below: it was saved after this sign-in.",
+  "imageGen.engine.codex": "Bots on {names} can make images with Codex's own image tool, counted against your ChatGPT plan. Free plans can't.",
+  "imageGen.engine.grok": "Bots on {names} can make images with Grok's own image tool, counted against your SuperGrok plan.",
+  "imageGen.engine.none": "Bots on {names} need a provider set up here: those sign-ins can't make images in this app.",
+  "botIdentity.ai.providerNeeded": "Avatars need an image provider: an image API key or a Higgsfield sign-in. AI subscriptions can't make avatars."
 }

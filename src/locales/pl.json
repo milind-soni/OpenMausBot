@@ -7521,7 +7521,6 @@
   "server.github.card.connectInApps": "Połącz z GitHubem przez tę kartę w aplikacji na komputerze albo w Aplikacjach.",
   "githubSignIn.title": "Logowanie do GitHuba",
   "githubSignIn.tokenPlaceholder": "github_pat_…",
-  "botIdentity.ai.keyNeeded": "Do tworzenia obrazów potrzebny jest klucz API do obrazów. Subskrypcje AI, takie jak Antigravity czy Gemini, nie mogą ich tu tworzyć.",
   "botIdentity.ai.getGeminiKey": "Uzyskaj klucz API Gemini",
   "publishedApps.access.owner": "Tylko ty",
   "pair.backTo": "Wróć do: {place}"
