@@ -48,14 +48,54 @@ async function ensureTokenDir(): Promise<void> {
   await mkdir(TOKEN_DIR, { recursive: true, mode: 0o700 });
 }
 
+/** 32 random bytes encoded as base64url is always 43 characters. */
+const TOKEN_BASE64URL_LENGTH = 43;
+
+function isValidToken(token: string): boolean {
+  return typeof token === "string" && token.length === TOKEN_BASE64URL_LENGTH && /^[A-Za-z0-9\-_]+$/.test(token);
+}
+
+/** Per-target promise queue so concurrent calls for the same bot serialize token creation. */
+const tokenQueues = new Map<string, Promise<string>>();
+
 export async function resolveGatewayToken(target: LocalVmTarget): Promise<string> {
   const label = target.label;
   const filePath = tokenFilePath(label);
+
+  // Enter the per-target queue: only one creation at a time per bot.
+  const previous = tokenQueues.get(label);
+  if (previous) {
+    // Wait for the in-flight operation, then re-read the stored token.
+    await previous;
+    // Validate the stored token after the queue.
+    try {
+      const stored: StoredToken = JSON.parse(await readFile(filePath, "utf8"));
+      if (isValidToken(stored.token)) {
+        return stored.token;
+      }
+    } catch {
+    }
+    // If the stored token is invalid, fall through to create a new one.
+  }
+
+  const promise = resolveGatewayTokenInner(label, filePath);
+  tokenQueues.set(label, promise);
+  try {
+    return await promise;
+  } finally {
+    // Clean up the queue entry only if it is still ours.
+    if (tokenQueues.get(label) === promise) {
+      tokenQueues.delete(label);
+    }
+  }
+}
+
+async function resolveGatewayTokenInner(_label: string, filePath: string): Promise<string> {
   await ensureTokenDir();
 
   try {
     const stored: StoredToken = JSON.parse(await readFile(filePath, "utf8"));
-    if (stored.token && typeof stored.token === "string" && stored.token.length >= 32) {
+    if (isValidToken(stored.token)) {
       return stored.token;
     }
   } catch {
@@ -247,6 +287,7 @@ export async function kubernetesComputerStatus(
   target: LocalVmTarget,
   options: { probeDesktop?: boolean } = {},
 ): Promise<ContainerComputerStatus> {
+  assertValidTarget(target);
   return readKubernetesComputerStatus(target, options);
 }
 
@@ -537,6 +578,7 @@ export async function kubernetesMcp(target: LocalVmTarget): Promise<KubernetesMc
 }
 
 export async function kubernetesComputerExists(target: LocalVmTarget): Promise<boolean> {
+  assertValidTarget(target);
   const name = kubernetesResourceName(target);
   const cr = await getCR(name);
   return cr !== null;

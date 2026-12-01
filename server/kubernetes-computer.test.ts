@@ -34,8 +34,14 @@ vi.mock("./config.ts", () => ({
   DATA_DIR: mkdtempSync(join(tmpdir(), "omb-k8s-test-")),
 }));
 
+import { writeFileSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+
 vi.mock("./atomic.ts", () => ({
-  writeFileAtomic: vi.fn(),
+  writeFileAtomic: vi.fn((path: string, data: string, options?: { mode?: number }) => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, data, { mode: options?.mode ?? 0o600 });
+  }),
 }));
 
 import {
@@ -112,20 +118,42 @@ describe("resolveGatewayToken", () => {
     const token = await resolveGatewayToken(target);
     expect(token).toBeTruthy();
     expect(typeof token).toBe("string");
-    expect(token.length).toBeGreaterThanOrEqual(32);
+    // 32 random bytes encoded as base64url is always 43 characters
+    expect(token.length).toBe(43);
+    expect(token).toMatch(/^[A-Za-z0-9\-_]+$/);
   });
 
   it("reuses an existing valid token", async () => {
     const target = makeTarget("bot-2", "token-test-2");
-    const token = await resolveGatewayToken(target);
-    expect(token).toBeTruthy();
-    expect(token.length).toBeGreaterThanOrEqual(32);
+    const token1 = await resolveGatewayToken(target);
+    expect(token1.length).toBe(43);
+    const token2 = await resolveGatewayToken(target);
+    expect(token2).toBe(token1);
   });
 
   it("replaces an invalid stored token", async () => {
     const target = makeTarget("bot-3", "token-test-3");
     const token = await resolveGatewayToken(target);
-    expect(token.length).toBeGreaterThanOrEqual(32);
+    expect(token.length).toBe(43);
+    expect(token).toMatch(/^[A-Za-z0-9\-_]+$/);
+  });
+
+  it("serializes concurrent calls and returns one token with one creation", async () => {
+    const target = makeTarget("bot-4", "concurrency-test");
+    const results = await Promise.all([
+      resolveGatewayToken(target),
+      resolveGatewayToken(target),
+      resolveGatewayToken(target),
+      resolveGatewayToken(target),
+      resolveGatewayToken(target),
+    ]);
+    // All concurrent calls must return the exact same token
+    const first = results[0];
+    for (const token of results) {
+      expect(token).toBe(first);
+    }
+    expect(first.length).toBe(43);
+    expect(first).toMatch(/^[A-Za-z0-9\-_]+$/);
   });
 });
 
@@ -162,7 +190,7 @@ describe("kubernetesComputerExists", () => {
 
   it("returns true when CR exists", async () => {
     const api = mockK8s();
-    const target = makeTarget("bot-1", "exists-test");
+    const target = makeTarget("bot-1", "a".repeat(64));
     api.getNamespacedCustomObject.mockResolvedValue(makeCR(kubernetesResourceName(target), "Ready"));
 
     const exists = await kubernetesComputerExists(target);
@@ -178,12 +206,28 @@ describe("kubernetesComputerExists", () => {
 
   it("returns false when CR is 404", async () => {
     const api = mockK8s();
-    const target = makeTarget("bot-2", "not-exists");
+    const target = makeTarget("bot-2", "b".repeat(64));
     const err = new Error("Not Found") as any;
     err.statusCode = 404;
     api.getNamespacedCustomObject.mockRejectedValue(err);
 
     expect(await kubernetesComputerExists(target)).toBe(false);
+  });
+
+  it("rejects shared/pool targets without botId", async () => {
+    const target: LocalVmTarget = {
+      key: "shared",
+      containerName: "omb-shared",
+      workspaceDir: "/tmp",
+      viewerPort: null,
+      label: "shared",
+    };
+    await expect(kubernetesComputerExists(target)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("rejects targets with non-bot key pattern", async () => {
+    const target = makeTarget("bot-1", "invalid-key");
+    await expect(kubernetesComputerExists({ ...target, key: "pool:1" })).rejects.toMatchObject({ status: 409 });
   });
 });
 
@@ -196,6 +240,22 @@ describe("kubernetesComputerStatus", () => {
   afterEach(() => {
     delete process.env.OMB_COMPUTER_CLASS;
     delete process.env.OMB_COMPUTER_NAMESPACE;
+  });
+
+  it("rejects shared/pool targets without botId", async () => {
+    const target: LocalVmTarget = {
+      key: "shared",
+      containerName: "omb-shared",
+      workspaceDir: "/tmp",
+      viewerPort: null,
+      label: "shared",
+    };
+    await expect(kubernetesComputerStatus(target)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("rejects targets with non-bot key pattern", async () => {
+    const target = makeTarget("bot-1", "invalid-key");
+    await expect(kubernetesComputerStatus({ ...target, key: "pool:1" })).rejects.toMatchObject({ status: 409 });
   });
 
   it("returns empty status when no CR exists", async () => {

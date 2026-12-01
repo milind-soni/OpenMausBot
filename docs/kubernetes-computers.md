@@ -123,8 +123,9 @@ Docker fallback.
 
 1. The harness patches the `Computer` CR with `desiredState: Stopped`.
 2. The controller deletes the Pod but **retains** the PVC and Service.
-3. The harness deletes the `Computer` CR.
-4. The controller finalizer cleans up remaining resources.
+3. The controller finalizer cleans up remaining resources.
+
+Stop does **not** delete the `Computer` CR. The CR remains so the computer can be started again.
 
 ### Remove
 
@@ -133,6 +134,8 @@ Docker fallback.
    `ComputerClass.spec.persistence.reclaimPolicy`:
    - `Retain` (default) -- PVC survives.
    - `Delete` -- PVC is removed.
+
+Remove deletes the `Computer` CR. Unlike Stop, the CR is removed entirely.
 
 **Note:** There are no `spec.persistOnStop` or `spec.deleteOnStop` fields on
 the Computer CR. PVC lifecycle is determined solely by
@@ -150,8 +153,9 @@ contents are available.
 ### Delete
 
 When `reclaimPolicy: Delete`, the PVC is removed when the Computer CR is
-deleted. The next start creates a fresh PVC and the harness generates a new
-token.
+deleted. The next start creates a fresh PVC. The harness reuses the existing
+per-bot token stored in `/data/computer-gateway-tokens/`; a new token is
+generated only if that token file is lost or rotated.
 
 ## Token rotation without PVC deletion
 
