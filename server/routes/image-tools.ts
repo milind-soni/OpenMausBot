@@ -4,7 +4,7 @@ import { extname } from "node:path";
 import { z } from "zod";
 
 import { IMAGE_MAX_PER_TURN_DEFAULT, IMAGE_PROVIDERS } from "../../shared/image-generation.ts";
-import { IMAGE_PROMPT_MAX_CHARS } from "../drivers/agents-image-tools.ts";
+import { IMAGE_MAX_REFERENCES, IMAGE_PROMPT_MAX_CHARS } from "../drivers/agents-image-tools.ts";
 import {
   generateImage, imageGenerationReady, imageProviderName, imageSlots, markupProblem,
   type GeneratedImage, type ImageCredentials, type ImageInput,
@@ -32,6 +32,7 @@ const requestSchema = z.object({
   format: z.literal("gif").optional(),
   frames: z.number().int().min(2).max(16).optional(),
   frameDurationMs: z.number().int().min(20).max(2000).optional(),
+  references: z.array(z.string().trim().min(1).max(1000)).min(1).max(IMAGE_MAX_REFERENCES).optional(),
   save_as: saveAs,
 });
 
@@ -45,14 +46,21 @@ const editSchema = z.object({
 const SAVED_IMAGE_EXTENSIONS: Record<GeneratedImage["mime"], string> = { "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif" };
 const EDIT_IMAGE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
 
-/** A PNG, JPEG or WebP in the bot's own folders, or a sentence saying what is wrong with the path. */
-export async function readEditImage(file: string, folders: BotFolders): Promise<ImageInput | string> {
+/** The stored image at `file` when it was attached in this conversation, else null. */
+export type AttachedImage = (file: string) => string | null;
+
+/** A PNG, JPEG or WebP in the bot's own folders, or one attached in this conversation when `attached` is given, or a
+ * sentence saying what is wrong with the path. */
+export async function readEditImage(file: string, folders: BotFolders, attached?: AttachedImage): Promise<ImageInput | string> {
   let target: string;
   try {
     target = await botFileSource(file, folders);
   } catch (error) {
     if (!(error instanceof PageBundleError)) throw error;
-    return error.status === 403 ? "Only files in your working folder can be read. Save it there first." : `Nothing was found at ${file.slice(0, 200)}.`;
+    if (error.status !== 403) return `Nothing was found at ${file.slice(0, 200)}.`;
+    const sent = attached?.(file);
+    if (!sent) return attached ? "Only files in your working folder, or images attached in this conversation, can be read." : "Only files in your working folder can be read. Save it there first.";
+    target = sent;
   }
   const mime = EDIT_IMAGE_TYPES[extname(target).toLowerCase()];
   if (!mime) return `${file.slice(0, 200)} is not a PNG, JPEG or WebP image.`;
@@ -75,8 +83,10 @@ export interface ImageToolDeps {
   personTurn: boolean;
   daily: ImageDailyCap;
   fetchImpl?: typeof fetch;
-  /** Where `save_as` may write. */
+  /** Where `save_as` may write, and references may be read. */
   folders: BotFolders;
+  /** References may also be images attached in this conversation. */
+  attached: AttachedImage;
   turn: ImageTurn | null;
   /** Images still being made, per turn key: they count toward the limit before they are attached. */
   inFlight: Map<string, number>;
@@ -88,9 +98,9 @@ type Outcome = { status: number; body: { text: string } | { error: string } };
 export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, edit?: { image: ImageInput; markup?: ImageInput }): Promise<Outcome> {
   const parsed = requestSchema.safeParse(raw);
   if (!parsed.success) {
-    return { status: 400, body: { error: `generate_image takes a prompt (1 to ${IMAGE_PROMPT_MAX_CHARS} characters), an optional aspect (1:1, 16:9 or 9:16), an optional provider and an optional save_as path.` } };
+    return { status: 400, body: { error: `generate_image takes a prompt (1 to ${IMAGE_PROMPT_MAX_CHARS} characters), an optional aspect (1:1, 16:9 or 9:16), an optional provider, up to ${IMAGE_MAX_REFERENCES} reference image paths and an optional save_as path.` } };
   }
-  const { prompt, aspect, provider, format, frames, frameDurationMs, save_as: saveAs } = parsed.data;
+  const { prompt, aspect, provider, format, frames, frameDurationMs, references: referencePaths, save_as: saveAs } = parsed.data;
   if (!deps.personTurn) return { status: 403, body: { error: IMAGE_MESSAGES.notPerson } };
   const { turn } = deps;
   if (!turn) return { status: 409, body: { error: IMAGE_MESSAGES.noTurn } };
@@ -116,11 +126,17 @@ export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, ed
 
   const target = saveAs ? await saveTarget(saveAs, deps.folders, [...Object.values(SAVED_IMAGE_EXTENSIONS), ".jpeg"]) : null;
   if (typeof target === "string") return { status: 400, body: { error: target } };
+  const references: ImageInput[] = [];
+  for (const file of referencePaths ?? []) {
+    const image = await readEditImage(file, deps.folders, deps.attached);
+    if (typeof image === "string") return { status: 400, body: { error: image } };
+    references.push(image);
+  }
   if (!deps.daily.reserve()) return { status: 429, body: { error: IMAGE_MESSAGES.dailyCap(deps.daily.cap) } };
   let made = false;
   if (!target) deps.inFlight.set(turn.key, (deps.inFlight.get(turn.key) ?? 0) + 1);
   try {
-    const image = await generateImage(deps.cfg, { prompt, aspect, ...(format && { gif: { frames, frameDurationMs } }), ...(edit && { edit }) }, { slot, fetchImpl: deps.fetchImpl, signal: deps.signal });
+    const image = await generateImage(deps.cfg, { prompt, aspect, ...(format && { gif: { frames, frameDurationMs } }), ...(edit && { edit }), references }, { slot, fetchImpl: deps.fetchImpl, signal: deps.signal });
     made = true;
     if (!target && !turn.attach({ bytes: image.bytes, mime: image.mime })) return { status: 409, body: { error: IMAGE_MESSAGES.noTurn } };
     const backup = image.usedFallback ? `, the person's backup image provider${image.baseError ? `, because the base failed: ${image.baseError}` : ""}` : "";
@@ -179,7 +195,11 @@ export function imageTurn(store: ImageTurnStore, threadId: string, requireActive
   };
 }
 
-export function createImageToolRoutes(deps: ImageTurnStore & { config: () => ImageCredentials; dataDir: string; fetchImpl?: typeof fetch }) {
+export function createImageToolRoutes(deps: ImageTurnStore & {
+  config: () => ImageCredentials; dataDir: string; fetchImpl?: typeof fetch;
+  /** The stored image at `file` when it was attached in this thread, else null. */
+  conversationImage: (threadId: string, file: string) => string | null;
+}) {
   const inFlight = new Map<string, number>();
   const daily = createImageDailyCap(deps.dataDir);
   return {
@@ -187,6 +207,7 @@ export function createImageToolRoutes(deps: ImageTurnStore & { config: () => Ima
       const editing = ctx.path === "/api/internal/images/edit";
       if (ctx.method !== "POST" || (!editing && ctx.path !== "/api/internal/images/generate")) return PASS;
       const turn = imageTurn(deps, ctx.threadId, ctx.requireActive);
+      const attached: AttachedImage = (file) => deps.conversationImage(ctx.threadId, file);
       const call = new AbortController();
       ctx.res.once("close", () => { if (!ctx.res.writableEnded) call.abort(); });
       const body = await ctx.readBody();
@@ -196,13 +217,13 @@ export function createImageToolRoutes(deps: ImageTurnStore & { config: () => Ima
         const parsed = editSchema.safeParse(body);
         if (!parsed.success) return ctx.json(ctx.res, 400, { error: "edit_image takes a prompt, the path of the image to change and, optionally, the path of a transparent PNG of marks drawn over it and a save_as path." });
         request = { prompt: parsed.data.prompt, save_as: parsed.data.save_as };
-        const image = await readEditImage(parsed.data.image, ctx.folders);
-        const markup = parsed.data.markup ? await readEditImage(parsed.data.markup, ctx.folders) : undefined;
+        const image = await readEditImage(parsed.data.image, ctx.folders, attached);
+        const markup = parsed.data.markup ? await readEditImage(parsed.data.markup, ctx.folders, attached) : undefined;
         const problem = typeof image === "string" ? image : typeof markup === "string" ? markup : markup && markupProblem(image, markup);
         if (problem) return ctx.json(ctx.res, 400, { error: problem });
         edit = { image: image as ImageInput, ...(markup && { markup: markup as ImageInput }) };
       }
-      const outcome = await generateImageForTurn(request, { cfg: deps.config(), personTurn: ctx.personTurn, daily, fetchImpl: deps.fetchImpl, folders: ctx.folders, turn, inFlight, signal: call.signal }, edit);
+      const outcome = await generateImageForTurn(request, { cfg: deps.config(), personTurn: ctx.personTurn, daily, fetchImpl: deps.fetchImpl, folders: ctx.folders, attached, turn, inFlight, signal: call.signal }, edit);
       ctx.json(ctx.res, outcome.status, outcome.body);
     },
   };

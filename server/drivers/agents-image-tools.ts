@@ -2,6 +2,7 @@ import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { Json } from "./agents-client.ts";
 
 export const IMAGE_PROMPT_MAX_CHARS = 4000;
+export const IMAGE_MAX_REFERENCES = 4;
 export const IMAGE_TOOL_NAMES: ReadonlySet<string> = new Set(["generate_image", "edit_image"]);
 
 export async function callImageTool(name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
@@ -18,13 +19,13 @@ export const IMAGE_TOOL_DEFINITIONS = [
   {
     name: "edit_image",
     description:
-      "Change an image in your working folder from a text instruction, optionally guided by a markup PNG. The result is attached to your reply when the turn ends, unless you pass save_as. Needs a GPT-Image-2.6 model on OpenAI.",
+      "Change an image from an instruction, optionally guided by a markup PNG. Attached to your reply at turn end unless you pass save_as. Needs GPT-Image-2.6 on OpenAI.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         prompt: { type: "string", minLength: 1, maxLength: IMAGE_PROMPT_MAX_CHARS, description: "What to change, in English. Refer to the marks if there is a markup." },
-        image: { type: "string", minLength: 1, maxLength: 1000, description: "Path of the PNG, JPEG or WebP to change." },
+        image: { type: "string", minLength: 1, maxLength: 1000, description: "Path of the PNG, JPEG or WebP to change: in your working folder, or attached in this chat." },
         markup: { type: "string", minLength: 1, maxLength: 1000, description: "Path of a transparent PNG at the image's exact size, with marks (circles, arrows, scribbles) where to change." },
         save_as: SAVE_AS,
       },
@@ -34,7 +35,7 @@ export const IMAGE_TOOL_DEFINITIONS = [
   {
     name: "generate_image",
     description:
-      "Create one image from a text description; it is attached to your reply when the turn ends, unless you pass save_as, so do not describe or link it again. Write the prompt in English, concrete and visual.",
+      "Create one image from a description and optional reference images. It is attached to your reply at turn end unless you pass save_as; do not describe or link it again. Prompt in English, concrete and visual.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -45,6 +46,7 @@ export const IMAGE_TOOL_DEFINITIONS = [
         frames: { type: "integer", minimum: 2, maximum: 16, description: "GIF frame count; 9 when omitted." },
         frameDurationMs: { type: "integer", minimum: 20, maximum: 2000, description: "GIF milliseconds per frame; 200 when omitted." },
         provider: { type: "string", enum: ["openai", "xai", "gemini", "openrouter", "higgsfield", "custom"], description: "Only when the person named one; it must be their base or backup." },
+        references: { type: "array", items: { type: "string", minLength: 1, maxLength: 1000 }, minItems: 1, maxItems: IMAGE_MAX_REFERENCES, description: `Paths of up to ${IMAGE_MAX_REFERENCES} PNG, JPEG or WebP images to work from (a logo, a product, a character): in your working folder, or attached in this chat.` },
         save_as: SAVE_AS,
       },
       required: ["prompt"],

@@ -21,7 +21,7 @@ function okFetch(): typeof fetch {
 
 const scratch = () => mkdtempSync(join(tmpdir(), "omb-image-tools-"));
 
-function deps(overrides: { folder?: string; cfg?: Parameters<typeof generateImageForTurn>[1]["cfg"]; fetchImpl?: typeof fetch; parked?: number; live?: boolean; noTurn?: boolean; personTurn?: boolean; dailyCap?: number; dataDir?: string } = {}) {
+function deps(overrides: { folder?: string; cfg?: Parameters<typeof generateImageForTurn>[1]["cfg"]; fetchImpl?: typeof fetch; parked?: number; live?: boolean; noTurn?: boolean; personTurn?: boolean; dailyCap?: number; dataDir?: string; attached?: (file: string) => string | null } = {}) {
   const attached: GeneratedImage[] = [];
   const live = overrides.live ?? true;
   return {
@@ -33,6 +33,7 @@ function deps(overrides: { folder?: string; cfg?: Parameters<typeof generateImag
       fetchImpl: overrides.fetchImpl ?? okFetch(),
       inFlight: new Map<string, number>(),
       folders: async () => ({ roots: overrides.folder ? [overrides.folder] : [], vmWorkspace: null }),
+      attached: overrides.attached ?? (() => null),
       turn: overrides.noTurn ? null : {
         key: "thread:turn",
         parked: () => (overrides.parked ?? 0) + attached.length,
@@ -194,6 +195,53 @@ describe("generate_image for a turn", () => {
     expect((await generateImageForTurn(body, d)).status).toBe(400);
   });
 
+  it("makes the image from references in the working folder, in the order given, without attaching them", async () => {
+    const folder = scratch();
+    writeFileSync(join(folder, "orb.png"), PNG);
+    writeFileSync(join(folder, "arena.jpg"), Buffer.from("arena"));
+    const fetchImpl = okFetch();
+    const { deps: d, attached } = deps({ folder, fetchImpl });
+    const result = await generateImageForTurn({ prompt: "orb gladiators in the colosseum", references: ["orb.png", join(folder, "arena.jpg")] }, d);
+    expect(result).toEqual({ status: 201, body: { text: expect.stringContaining("OpenAI (gpt-image-2)") } });
+    const form = vi.mocked(fetchImpl).mock.calls[0]![1]!.body as FormData;
+    expect((form.getAll("image[]") as Blob[]).map((part) => part.type)).toEqual(["image/png", "image/jpeg"]);
+    expect(attached).toHaveLength(1);
+  });
+
+  it("reads an image attached in this conversation as a reference, and only that one", async () => {
+    const store = scratch();
+    const orb = join(store, "123e4567-e89b-42d3-a456-426614174000.png");
+    writeFileSync(orb, PNG);
+    const fetchImpl = okFetch();
+    const asked: string[] = [];
+    const { deps: d } = deps({ fetchImpl, attached: (file) => { asked.push(file); return file === orb ? orb : null; } });
+    expect((await generateImageForTurn({ prompt: "orb gladiators", references: [orb] }, d)).status).toBe(201);
+    expect(Buffer.from(await ((vi.mocked(fetchImpl).mock.calls[0]![1]!.body as FormData).get("image[]") as Blob).arrayBuffer())).toEqual(PNG);
+
+    const other = join(store, "secret.png");
+    writeFileSync(other, PNG);
+    expect(await generateImageForTurn({ prompt: "orb gladiators", references: [other] }, d)).toEqual({
+      status: 400, body: { error: "Only files in your working folder, or images attached in this conversation, can be read." },
+    });
+    expect(asked).toEqual([orb, other]);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a missing reference, one that is not an image, or more than four, before calling a provider or counting the day", async () => {
+    const folder = scratch();
+    writeFileSync(join(folder, "notes.txt"), "hi");
+    for (const name of ["a", "b", "c", "d", "e"]) writeFileSync(join(folder, `${name}.png`), PNG);
+    const fetchImpl = okFetch();
+    const { deps: d } = deps({ folder, fetchImpl, dailyCap: 1 });
+    expect(await generateImageForTurn({ prompt: "owl", references: ["gone.png"] }, d)).toEqual({ status: 400, body: { error: "Nothing was found at gone.png." } });
+    expect(await generateImageForTurn({ prompt: "owl", references: ["notes.txt"] }, d)).toEqual({ status: 400, body: { error: "notes.txt is not a PNG, JPEG or WebP image." } });
+    expect(await generateImageForTurn({ prompt: "owl", references: ["a.png", "b.png", "c.png", "d.png", "e.png"] }, d)).toEqual({
+      status: 400, body: { error: expect.stringContaining("up to 4 reference image paths") },
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect((await generateImageForTurn({ prompt: "owl", references: ["a.png", "b.png", "c.png", "d.png"] }, d)).status).toBe(201);
+  });
+
   it("returns the provider's redacted error, not its body", async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => new Response("Bearer openai-secret", { status: 500 }));
     const { deps: d } = deps({ fetchImpl });
@@ -214,6 +262,7 @@ describe("the generate_image route", () => {
       key: (threadId, turnId) => `${threadId}:${turnId}`,
       images: (key) => parked.get(key)?.length ?? 0,
       park: (key, image) => { parked.set(key, [...parked.get(key) ?? [], image]); },
+      conversationImage: () => null,
     });
     const res = new ServerResponse(new IncomingMessage(new Socket()));
     const call = async () => {
@@ -266,8 +315,24 @@ describe("the generate_image route", () => {
     expect([...r.parked.values()].flat()).toEqual([]);
   });
 
+  it("asks about attachments in the calling bot's own thread", async () => {
+    const asked: Array<[string, string]> = [];
+    const routes = createImageToolRoutes({
+      config: () => CFG, dataDir: scratch(), fetchImpl: okFetch(), liveTurn: () => "turn", key: (a, b) => a + b, images: () => 0, park: () => {},
+      conversationImage: (threadId, file) => { asked.push([threadId, file]); return null; },
+    });
+    const orb = join(scratch(), "orb.png");
+    writeFileSync(orb, PNG);
+    await routes.internal({
+      method: "POST", path: "/api/internal/images/generate", res: new ServerResponse(new IncomingMessage(new Socket())), json: () => {},
+      readBody: async () => ({ prompt: "owl", references: [orb] }), folders: async () => ({ roots: [scratch()], vmWorkspace: null }),
+      threadId: "thread-7", requireActive: () => {}, personTurn: true,
+    });
+    expect(asked).toEqual([["thread-7", orb]]);
+  });
+
   it("leaves other requests to the next route", async () => {
-    const routes = createImageToolRoutes({ config: () => CFG, dataDir: scratch(), liveTurn: () => "turn", key: (a, b) => a + b, images: () => 0, park: () => {} });
+    const routes = createImageToolRoutes({ config: () => CFG, dataDir: scratch(), liveTurn: () => "turn", key: (a, b) => a + b, images: () => 0, park: () => {}, conversationImage: () => null });
     const answered = vi.fn<(res: ServerResponse, status: number, body: unknown) => void>();
     const res = new ServerResponse(new IncomingMessage(new Socket()));
     const out = await routes.internal({ method: "POST", path: "/api/internal/voice-note", res, json: answered, readBody: async () => ({}), folders: async () => ({ roots: [], vmWorkspace: null }), threadId: "t", requireActive: () => {}, personTurn: true });
@@ -300,6 +365,7 @@ describe("the edit_image route", () => {
     const routes = createImageToolRoutes({
       config: () => ({ imageGen: { key: "openai-secret", primary: { provider: "openai" as const, model: "gpt-image-2.6-sunburst" }, maxPerTurn: 1 } }),
       dataDir: scratch(), fetchImpl, liveTurn: () => "turn", key: (a, b) => a + b, images: () => parked.length, park: (_key, image) => { parked.push(image); },
+      conversationImage: () => null,
     });
     const edit = async (body: Record<string, unknown>) => {
       let answer: { status: number; body: unknown } | undefined;

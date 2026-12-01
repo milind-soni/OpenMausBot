@@ -1443,7 +1443,7 @@
     },
     {
       "name": "edit_image",
-      "description": "Change an image in your working folder from a text instruction, optionally guided by a markup PNG. The result is attached to your reply when the turn ends, unless you pass save_as. Needs a GPT-Image-2.6 model on OpenAI.",
+      "description": "Change an image from an instruction, optionally guided by a markup PNG. Attached to your reply at turn end unless you pass save_as. Needs GPT-Image-2.6 on OpenAI.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1454,7 +1454,7 @@
           },
           "image": {
             "type": "string",
-            "description": "Path of the PNG, JPEG or WebP to change."
+            "description": "Path of the PNG, JPEG or WebP to change: in your working folder, or attached in this chat."
           },
           "markup": {
             "type": "string",
@@ -1473,7 +1473,7 @@
     },
     {
       "name": "generate_image",
-      "description": "Create one image from a text description; it is attached to your reply when the turn ends, unless you pass save_as, so do not describe or link it again. Write the prompt in English, concrete and visual.",
+      "description": "Create one image from a description and optional reference images. It is attached to your reply at turn end unless you pass save_as; do not describe or link it again. Prompt in English, concrete and visual.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1521,6 +1521,13 @@
               "custom"
             ],
             "description": "Only when the person named one; it must be their base or backup."
+          },
+          "references": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Paths of up to 4 PNG, JPEG or WebP images to work from (a logo, a product, a character): in your working folder, or attached in this chat."
           },
           "save_as": {
             "type": "string",

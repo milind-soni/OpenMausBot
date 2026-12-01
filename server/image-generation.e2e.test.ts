@@ -36,6 +36,8 @@ interface ImageFixture {
   api: (path: string, body?: unknown, method?: string) => Promise<unknown>;
   /** As the app in a browser sends it: a person's own line, not a local program's. */
   typed: (path: string, body: unknown) => Promise<unknown>;
+  /** Stores a picture as the composer does and returns its path. */
+  upload: (bytes: Buffer) => Promise<string>;
 }
 
 async function withImageFixture(test: (f: ImageFixture) => Promise<void>) {
@@ -53,6 +55,9 @@ async function withImageFixture(test: (f: ImageFixture) => Promise<void>) {
       images,
       api,
       typed: (path, body) => request(path, { method: "POST", body: JSON.stringify(body), headers: { origin: new URL(session.info.url).origin } }, session.info.url),
+      upload: async (bytes) => z.object({ path: z.string() }).parse(await request("/api/attachments", {
+        method: "POST", body: new Uint8Array(bytes), headers: { "content-type": "image/png", origin: new URL(session.info.url).origin },
+      }, session.info.url)).path,
       configure: async (patch) => { await api("/api/config", patch, "PUT"); },
       newBot: async (name) => botSchema.parse(await cli("new-bot", "--name", name)).bot,
       ask: async (bot, text) => {
@@ -158,3 +163,28 @@ it("makes no image for a goal's coordinator, whose files never reach the room's 
   expect(f.images.requests).toEqual([]);
   expect((await roomOf(f, room.id)).messages.flatMap((message) => message.attachments ?? []).filter((attachment) => attachment.kind === "image")).toEqual([]);
 }), 90_000);
+
+it("reads a picture attached in the chat as a reference, refuses an upload from elsewhere, and names the providers that take references", async () => withImageFixture(async (f) => {
+  await f.configure({ imageGen: { primary: { provider: "custom", model: "fixture-image" }, customUrl: f.images.url } });
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+  const orb = await f.upload(png);
+  const elsewhere = await f.upload(png);
+  const bot = await f.newBot("Orb painter");
+  f.savePlan({
+    [bot.id]: {
+      steps: [
+        { tool: "generate_image", arguments: { prompt: "orb gladiators in the colosseum", references: [orb] }, expectError: true },
+        { tool: "generate_image", arguments: { prompt: "orb gladiators in the colosseum", references: [elsewhere] }, expectError: true },
+      ],
+      reply: "No image this time.",
+    },
+  });
+  expect(await f.ask(bot, `Use this orb to make orb gladiators in the colosseum.\n\n<attached-image path="${orb}" name="orb.png" />`)).toBe("settled");
+
+  const errors = f.turnOf(bot.id).evidence.filter((entry) => entry.step).map((entry) => entry.response?.result.content[0]?.text);
+  expect(errors).toEqual([
+    "Custom cannot make an image from reference images; OpenAI, xAI, Gemini, and OpenRouter can",
+    "Only files in your working folder, or images attached in this conversation, can be read.",
+  ]);
+  expect(f.images.requests).toEqual([]);
+}), 60_000);
