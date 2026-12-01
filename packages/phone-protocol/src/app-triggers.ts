@@ -56,6 +56,7 @@ export interface AppTrigger {
   sourceThreadId?: string;
   /** Each run continues this automation's previous run conversation instead of starting a new one. */
   preferredThreadId?: string;
+  lastReportedThreadId?: string;
   sameConversation?: boolean;
   /** Events that started a run or joined one. */
   received: number;

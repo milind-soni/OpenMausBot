@@ -151,6 +151,7 @@ const storedWebhookSchema = z.object({
   lastRunId: z.string().optional(),
   resultsThreadId: z.string().min(1).optional(),
   preferredThreadId: z.string().min(1).optional(),
+  lastReportedThreadId: z.string().min(1).optional(),
   deliveryCount: z.number().int().nonnegative(),
   verificationPending: z.boolean().optional(),
   verifiedAt: z.number().finite().nonnegative().optional(),
@@ -533,6 +534,10 @@ export class WebhookManager {
     if (this.options.botState(clean.botId) === "missing") fail(400, "That MAUS no longer exists");
     if (clean.groupId) this.assertRoomMember(clean.botId, clean.groupId);
     if (patch.preferredThreadId && (clean.groupId || !this.options.canChooseEventThread?.(clean.botId, patch.preferredThreadId))) fail(400, "Choose an available conversation belonging to this bot");
+    if (clean.botId !== trigger.botId || clean.groupId) {
+      delete trigger.lastReportedThreadId;
+      delete trigger.resultsThreadId;
+    }
     if (patch.preferredThreadId) trigger.preferredThreadId = patch.preferredThreadId;
     else if (patch.preferredThreadId === null || clean.botId !== trigger.botId || clean.groupId) delete trigger.preferredThreadId;
     Object.assign(trigger, clean, { updatedAt: this.now() });
@@ -547,6 +552,14 @@ export class WebhookManager {
     this.save();
     this.emit(trigger);
     return publicTrigger(trigger);
+  }
+
+  rememberReport(id: string, botId: string, threadId: string): void {
+    const trigger = this.webhooks.find((item) => item.id === id && item.botId === botId);
+    if (!trigger || trigger.lastReportedThreadId === threadId) return;
+    trigger.lastReportedThreadId = threadId;
+    this.save();
+    this.emit(trigger);
   }
 
   remove(id: string): boolean {
@@ -815,7 +828,8 @@ export class WebhookManager {
     const admitted = this.admit(trigger, event, byPerson, now);
     if ("receipt" in admitted) return admitted.receipt;
     const { deliveryId } = admitted;
-    const preferred = trigger.preferredThreadId && this.options.canChooseEventThread?.(trigger.botId, trigger.preferredThreadId) ? trigger.preferredThreadId : undefined;
+    const choice = trigger.preferredThreadId ?? trigger.lastReportedThreadId;
+    const preferred = choice && this.options.canChooseEventThread?.(trigger.botId, choice) ? choice : undefined;
     if (trigger.delivery === "post") {
       // Never fall through to a task run.
       if (!this.options.post) fail(503, "This server cannot post webhook messages to chat");
@@ -829,6 +843,7 @@ export class WebhookManager {
       const text =
         raw && typeof raw === "object" && typeof raw.text === "string" && raw.text.trim() ? raw.text : serializePayload(event.payload);
       this.options.post(trigger.botId, threadId, text.slice(0, 20000));
+      if (this.options.canChooseEventThread?.(trigger.botId, threadId)) trigger.lastReportedThreadId = threadId;
       this.deliveries.push({ key: `${trigger.endpointId}:${deliveryId}`, runId: "post", at: now });
       if (this.deliveries.length > MAX_DELIVERIES) this.deliveries.splice(0, this.deliveries.length - MAX_DELIVERIES);
       trigger.lastReceivedAt = now;

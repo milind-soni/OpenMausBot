@@ -64,7 +64,7 @@ export interface AppTriggerManagerOptions {
   accountLimit?: (botId: string, app: string) => string[] | undefined;
   runs: {
     enqueue(input: { webhookId: string; webhookName: string; prompt: string; botId: string; runOn: RoutineRunOn; deliveryId: string; receivedAt: number; eventSource: "app"; sameConversation?: boolean; resultsThreadId?: string }): { id: string };
-    merge(triggerId: string, eventId: string, sameConversation: boolean, merge: (prompt: string) => string | null): { id: string } | null;
+    merge(triggerId: string, eventId: string, sameConversation: boolean, merge: (prompt: string) => string | null, resultsThreadId?: string): { id: string } | null;
     receipt(triggerId: string, eventId: string): { id: string } | null;
     pending(triggerId: string): number;
     cancelQueued(triggerId: string, message: string): void;
@@ -105,6 +105,7 @@ const storedSchema = z.object({
   ]).optional().catch(undefined),
   sourceThreadId: z.string().optional(),
   preferredThreadId: z.string().min(1).optional(),
+  lastReportedThreadId: z.string().min(1).optional(),
   sameConversation: z.boolean().optional().catch(undefined),
   received: z.number().int().nonnegative(),
   filtered: z.number().int().nonnegative(),
@@ -393,8 +394,16 @@ export class AppTriggerManager {
   }
 
   private resultsThreadId(trigger: AppTrigger): string | undefined {
-    const id = trigger.preferredThreadId;
+    const id = trigger.preferredThreadId ?? trigger.lastReportedThreadId;
     return id && this.options.canChooseEventThread?.(trigger.botId, id) ? id : undefined;
+  }
+
+  rememberReport(id: string, botId: string, threadId: string): void {
+    const trigger = this.triggers.find((item) => item.id === id && item.botId === botId);
+    if (!trigger || trigger.lastReportedThreadId === threadId) return;
+    trigger.lastReportedThreadId = threadId;
+    this.save();
+    this.emitTrigger(trigger);
   }
 
   async remove(id: string): Promise<boolean> {
@@ -559,7 +568,8 @@ export class AppTriggerManager {
         continue;
       }
       const block = eventBlock(trigger, { id: event.id, receivedAt: event.receivedAt, test: event.kind === "test", data });
-      const joined = this.options.runs.merge(trigger.id, event.id, trigger.sameConversation === true, (prompt) => mergeEventBlock(prompt, block));
+      const resultsThreadId = this.resultsThreadId(trigger);
+      const joined = this.options.runs.merge(trigger.id, event.id, trigger.sameConversation === true, (prompt) => mergeEventBlock(prompt, block), resultsThreadId);
       let runId = joined?.id;
       if (!runId) {
         if (this.options.runs.pending(trigger.id) >= DEFAULT_MAX_PENDING_RUNS) {
@@ -570,7 +580,7 @@ export class AppTriggerManager {
         runId = this.options.runs.enqueue({
           webhookId: trigger.id, webhookName: trigger.name, prompt: eventPrompt(trigger.prompt, block), botId: trigger.botId,
           runOn: trigger.runOn, deliveryId: event.id, receivedAt: event.receivedAt, eventSource: "app",
-          resultsThreadId: this.resultsThreadId(trigger), sameConversation: trigger.sameConversation,
+          resultsThreadId, sameConversation: trigger.sameConversation,
         }).id;
       }
       trigger.received += 1;

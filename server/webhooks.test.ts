@@ -99,6 +99,13 @@ describe("WebhookManager", () => {
     restarted.test(webhook.id, { id: "one" });
     if (delivery === "post") expect(h.posted.at(-1)?.threadId).toBe("weekly");
     else expect(h.queued.at(-1)?.resultsThreadId).toBe("weekly");
+    restarted.rememberReport(webhook.id, "sales", "weekly");
+    restarted.update(webhook.id, { preferredThreadId: null });
+    const reloaded = new WebhookManager(h.options);
+    expect(reloaded.list()[0]?.lastReportedThreadId).toBe("weekly");
+    reloaded.test(webhook.id, { id: "still-here" });
+    if (delivery === "post") expect(h.posted.at(-1)?.threadId).toBe("weekly");
+    else expect(h.queued.at(-1)?.resultsThreadId).toBe("weekly");
     h.options.canChooseEventThread = () => false;
     restarted.test(webhook.id, { id: "two" });
     if (delivery === "post") expect(h.posted.at(-1)?.threadId).toBe("post-thread-1");

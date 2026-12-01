@@ -46,14 +46,18 @@ export function createAutomationDestinations(deps: AutomationDestinationDeps) {
     return store.createTask(botId, `${name} · Results`, false, undefined, undefined, undefined, undefined, undefined,
       person ? (created) => cloud?.opened(created.threadId, person) : undefined)?.threadId;
   };
+  function isAvailable(botId: string, threadId: string): boolean {
+    const bot = store.bot(botId);
+    return Boolean(bot && !bot.hidden && available(store.taskByThread(botId, threadId)));
+  }
   return {
+    isAvailable,
     postThread(trigger: { botId: string; resultsThreadId?: string }, forceNew: boolean): string | undefined {
       const previous = trigger.resultsThreadId ? store.taskByThread(trigger.botId, trigger.resultsThreadId) : undefined;
       return !forceNew && available(previous) ? previous.threadId : store.createTask(trigger.botId, "Updates", false)?.threadId;
     },
     canChooseEventThread(botId: string, threadId: string): boolean {
-      const bot = store.bot(botId);
-      return !cloud && Boolean(bot && !bot.hidden && available(store.taskByThread(botId, threadId)));
+      return !cloud && isAvailable(botId, threadId);
     },
     /** The chat of its own an outside event's run reports into on a Cloud: never the person's, and never a wait's, which reports to the chat that set it. */
     eventChat(run: Pick<RoutineRun, "botId" | "routineName" | "resultsThreadId" | "eventSource">): string | undefined {

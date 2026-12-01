@@ -55,7 +55,7 @@ function manager(overrides: Partial<AppTriggerManagerOptions> = {}) {
         if (failure === "after-save") throw new Error("crashed after the run was saved");
         return run;
       },
-      merge: (triggerId, eventId, sameConversation, merge) => routines.mergeIntoQueuedRun(triggerId, eventId, sameConversation, merge),
+      merge: (triggerId, eventId, sameConversation, merge, resultsThreadId) => routines.mergeIntoQueuedRun(triggerId, eventId, sameConversation, merge, resultsThreadId),
       receipt: (triggerId, eventId) => routines.webhookRunReceipt(triggerId, eventId),
       pending: (triggerId) => routines.activeWebhookRunCount(triggerId),
       cancelQueued: (triggerId, message) => routines.cancelQueuedWebhook(triggerId, message),
@@ -83,8 +83,14 @@ describe("AppTriggerManager", () => {
     await restarted.runNow(saved.id);
     await drain(restarted);
     expect(runsOf(saved.id)[0]?.resultsThreadId).toBe("orders");
-    await triggers.update(saved.id, { preferredThreadId: null });
-    expect(triggers.snapshot().triggers[0]?.preferredThreadId).toBeUndefined();
+    restarted.rememberReport(saved.id, "bot-1", "orders");
+    await restarted.update(saved.id, { preferredThreadId: null });
+    const reloaded = manager(options);
+    expect(reloaded.snapshot().triggers[0]).toMatchObject({ lastReportedThreadId: "orders" });
+    expect(reloaded.snapshot().triggers[0]?.preferredThreadId).toBeUndefined();
+    await reloaded.runNow(saved.id);
+    await drain(reloaded);
+    expect(runsOf(saved.id).every((run) => run.resultsThreadId === "orders")).toBe(true);
   });
 
   it("rejects a concurrent duplicate before one event can queue two runs", async () => {

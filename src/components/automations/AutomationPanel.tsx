@@ -78,6 +78,7 @@ export function AutomationPanel({ automation, sentence, onClose, onEdit, onDelet
 
         {!state.config?.team && (routine?.target === "bot" || (!state.config?.cloudHome && ((webhook && !webhook.groupId) || automation.appTrigger))) && <fieldset disabled={Boolean(actions.busy)}>
           <ResultsDestination bot={state.bots.find((bot) => bot.id === automation.botId)} event={automation.kind !== "schedule"}
+            lastReportedThreadId={routine?.lastReportedThreadId ?? webhook?.lastReportedThreadId ?? webhook?.resultsThreadId ?? automation.appTrigger?.lastReportedThreadId}
             value={routine?.resultsThreadId ?? webhook?.preferredThreadId ?? automation.appTrigger?.preferredThreadId ?? null}
             onChange={(threadId) => void actions.setResultsThread(automation, threadId ?? null)} />
         </fieldset>}

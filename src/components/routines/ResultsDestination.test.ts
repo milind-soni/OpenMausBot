@@ -26,6 +26,11 @@ describe("routine result destination", () => {
     expect(html).not.toContain("Keep current destination");
   });
 
+  it("names the previous thread in the default option when it is available", () => {
+    const html = renderToStaticMarkup(createElement(ResultsDestination, { bot, value: null, lastReportedThreadId: "health", onChange: vi.fn() }));
+    expect(html).toContain("Same thread as last time (Fleet health)");
+  });
+
   it("preserves a legacy destination on unrelated edits", () => {
     const html = renderToStaticMarkup(createElement(ResultsDestination, { bot, value: undefined, allowCurrent: true, onChange: vi.fn() }));
     expect(html).toContain('value="current" selected=""');
