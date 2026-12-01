@@ -229,6 +229,16 @@ describe("math rendering", () => {
     );
   });
 
+  it("escapes an unclosed display fence instead of swallowing the rest of the message as math", () => {
+    const text = "Let me compute:\n$$\n1 + 2\n\n# Step two\n- item\n\nAnd more text after.";
+    const normalized = normalizeMathDelimiters(text);
+    expect(normalized).toContain("\\$\\$");
+    expect(normalized).toContain("# Step two");
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text }));
+    expect(html).not.toContain("katex-error");
+    expect(html).toContain("Step two");
+  });
+
   it("keeps prices literal instead of rendering the text between them as math", () => {
     for (const [text, expected] of [
       ["**1. R$ 120:** o plano custa R$ 120 por mês.", 0],
@@ -789,16 +799,16 @@ describe("ChatMarkdown attachments", () => {
     const message = { threadId: "thread-1", messageId: "message-1" };
     try {
       const html = renderToStaticMarkup(createElement(ChatMarkdown, {
-        text: "See https://github.com/a/app/pull/7 and [report.pdf](/work/report.pdf).",
+        text: "See https://github.com/a/app/pull/7 and [report.zip](/work/report.zip).",
         message,
-        delivered: { "report.pdf": "/store/delivered-report.pdf" },
+        delivered: { "report.zip": "/store/delivered-report.zip" },
       }));
       expect(html).toContain('data-github-ref="pull"');
       expect(html).toContain("<span>#7</span>");
       expect(html).toContain('title="Save a copy"');
-      expect(save).toHaveBeenCalledWith("/store/delivered-report.pdf", "report.pdf", message);
-      expect(html).not.toContain("/store/delivered-report.pdf");
-      expect(html).not.toContain("/work/report.pdf");
+      expect(save).toHaveBeenCalledWith("/store/delivered-report.zip", "report.zip", message);
+      expect(html).not.toContain("/store/delivered-report.zip");
+      expect(html).not.toContain("/work/report.zip");
     } finally {
       save.mockRestore();
     }
@@ -838,6 +848,18 @@ describe("ChatMarkdown attachments", () => {
       text: "[Report](file:///Users/maus/100%2541%20report.html)", message: { threadId: "thread-1", messageId: "message-1" },
     }));
     expect(html).toContain('title="Preview page: 100%41 report.html"');
+  });
+
+  it("constrains long file paths to max-w-full and applies break-all to prevent bubble overflow", () => {
+    const longPath = "C:\\Users\\frank\\Documents\\Playground\\ObsidianVault\\Projects\\autofabric\\research\\paper\\formal_verification_receipt.json";
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, {
+      text: "已保存到 `" + longPath + "`",
+      message: { threadId: "thread-1", messageId: "message-1" },
+    }));
+    expect(html).toContain("max-w-full");
+    expect(html).toContain("min-w-0");
+    expect(html).toContain("break-all");
+    expect(html).toContain("shrink-0");
   });
 
   it("names a delivered copy by its literal file name, without decoding it", () => {
@@ -1120,12 +1142,21 @@ describe("ChatMarkdown attachments", () => {
 
   it("makes a message-authorized file link downloadable", () => {
     const html = renderToStaticMarkup(createElement(ChatMarkdown, {
-      text: "[Download the report](/workspace/final-report.pdf)",
+      text: "[Download the report](/workspace/final-report.zip)",
       message: { threadId: "thread-1", messageId: "message-1" },
     }));
     expect(html).toContain('title="Save a copy"');
-    expect(html).not.toContain("/workspace/final-report.pdf");
+    expect(html).not.toContain("/workspace/final-report.zip");
     expect(html).toContain("type=\"button\"");
+  });
+
+  it("opens a linked PDF in the preview, keeping its path private", () => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, {
+      text: "[final-report.pdf](/workspace/final-report.pdf)",
+      message: { threadId: "thread-1", messageId: "message-1" },
+    }));
+    expect(html).toContain('title="Preview: final-report.pdf"');
+    expect(html).not.toContain("/workspace/final-report.pdf");
   });
 
   it("does not nest a preview button in an anchor or block in a paragraph", () => {

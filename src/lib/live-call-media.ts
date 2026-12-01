@@ -1,4 +1,4 @@
-// Its data channel may only send session.close; everything else about the call runs on the harness.
+// The GPT-Live data channel sends only session.close. Codex's v3 channel also accepts quiet commentary context.
 import { useSyncExternalStore } from "react";
 import type { LiveCallState, LiveElevenLabsSession, LiveElevenLabsTransport, LiveEndReason, LiveFishTransport, LiveGeminiSession, LiveGeminiTransport, LiveProvider } from "../../shared/wire";
 import { api, ApiError } from "@/state/store";
@@ -8,6 +8,7 @@ import { desktopCapabilitiesNow } from "./desktop";
 import { FishCall, isFishMicDenied, startFishAgentSession, type FishCallHooks, type FishSessionStarter } from "./live-call-fish";
 import { startElevenLabsLiveSession } from "./live-call-elevenlabs";
 import { startGeminiLiveSession } from "./live-call-gemini";
+import { listenLiveFrames } from "./live-events";
 import { t } from "./i18n";
 
 export type LiveMediaPhase = "idle" | "starting" | "live" | "ending" | "ended" | "failed";
@@ -112,6 +113,7 @@ let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 let closeTimer: ReturnType<typeof setTimeout> | null = null;
 let connectTimer: ReturnType<typeof setTimeout> | null = null;
 let stopGestureWait: (() => void) | null = null;
+let stopCodexProgress: (() => void) | null = null;
 let serverCall: LiveCallState | null = null;
 let serverAttached = false;
 const watchers = new Set<() => void>();
@@ -223,6 +225,17 @@ export async function startLiveCall(target: { botId: string; threadId: string; p
     // the event channel must exist before the offer is created
     const events = connection.createDataChannel("oai-events");
     channel = events;
+    if (target.provider === "codex") stopCodexProgress = listenLiveFrames({
+      onFrame: (frame) => {
+        if (frame.kind !== "live.codex.progress" || frame.callId !== state.callId || state.phase !== "live" ||
+            events.readyState !== "open" || typeof frame.text !== "string") return;
+        try {
+          events.send(JSON.stringify({
+            type: "session.context.append", channel: "commentary", content: [{ type: "input_text", text: frame.text }],
+          }));
+        } catch {}
+      },
+    });
     events.onopen = () => {
       if (mine === generation) goLiveWhenReady();
     };
@@ -307,6 +320,9 @@ async function startFishCall(target: { botId: string; threadId: string }, mine: 
     },
     said: (text) => {
       if (mine === generation) set({ caption: text.slice(-CAPTION_CHARS), heard: "" });
+    },
+    notice: (text) => {
+      if (mine === generation && isLiveCallRunning(state.phase)) set({ notice: text });
     },
     ended: () => {
       if (mine !== generation) return;
@@ -549,6 +565,8 @@ function release() {
   heardTimer = closeTimer = noticeTimer = connectTimer = null;
   stopGestureWait?.();
   stopGestureWait = null;
+  stopCodexProgress?.();
+  stopCodexProgress = null;
   stopCapturing();
   try { channel?.close(); } catch {}
   channel = null;

@@ -44,6 +44,16 @@ describe("where an automation reports on a Cloud", () => {
     expect(w.destinations.event({ webhookId: "w", webhookName: "Hook", botId: "bot" })).toBe("made-1");
     expect(w.outside).toEqual(["made-1"]);
   });
+
+  it("records the chat a wait's follow-up reports into as outside work only when nothing says a person's turn set the wait", () => {
+    const w = world("owner");
+    expect(w.destinations.event({ webhookId: "wait:1", webhookName: "Build", botId: "bot", eventSource: "wait", waitSetBy: "owner" })).toBe("made-1");
+    expect(w.destinations.event({ webhookId: "wait:2", webhookName: "Build", botId: "bot", eventSource: "wait", waitSetBy: "person" })).toBe("made-2");
+    expect(w.outside).toEqual([]);
+    expect(w.destinations.event({ webhookId: "wait:3", webhookName: "Build", botId: "bot", eventSource: "wait" })).toBe("made-3");
+    expect(w.destinations.event({ webhookId: "w", webhookName: "Hook", botId: "bot", eventSource: "app", waitSetBy: "owner" })).toBe("made-4");
+    expect(w.outside).toEqual(["made-3", "made-4"]);
+  });
 });
 
 describe("where an outside event reports on a desktop or self-hosted home", () => {

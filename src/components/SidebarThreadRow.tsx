@@ -130,6 +130,38 @@ export function HelperThreadGroup<T>({ tasks, renderThread }: { tasks: T[]; rend
   </div>;
 }
 
+const UNGROUPED_THREAD_LIMIT = 10;
+
+export function UngroupedThreadList<T extends ThreadRowTask>({ botId, tasks, activeId, heading, expanded: forceExpanded, renderThread }: {
+  botId: string;
+  tasks: T[];
+  activeId?: string;
+  heading: boolean;
+  expanded: boolean;
+  renderThread: (task: T) => ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => { if (forceExpanded || tasks.length <= UNGROUPED_THREAD_LIMIT) setExpanded(false); }, [forceExpanded, tasks.length]);
+  const priority = (task: T) => task.threadId === activeId ? 0 : task.pinned ? 1 : 2;
+  const ordered = [...tasks].sort((a, b) => priority(a) - priority(b));
+  const disclosure = tasks.length > UNGROUPED_THREAD_LIMIT && !forceExpanded;
+  const visible = disclosure ? ordered.slice(0, UNGROUPED_THREAD_LIMIT) : tasks;
+  const hidden = disclosure ? ordered.slice(UNGROUPED_THREAD_LIMIT) : [];
+  const listId = `ungrouped-threads-${botId}`;
+  return <>
+    {(heading && tasks.length > 0 || disclosure) && <div className="pl-6 pr-3 pb-1 pt-2 text-[12px] leading-4 text-ink-tertiary">{t("task.list")}</div>}
+    {visible.map(renderThread)}
+    {disclosure && <>
+      <div id={listId} role="group" aria-label={t("task.list")} hidden={!expanded}>{expanded && hidden.map(renderThread)}</div>
+      {/* Below the rows it shows, so Show less stays at the end of the list. */}
+      <button type="button" data-sidebar-ungrouped-disclosure="" aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded((value) => !value)}
+        className="inline-flex h-7 items-center ps-6 text-[13px] font-medium leading-4 text-ink-secondary hover:text-ink">
+        {expanded ? t("attach.showLess") : t("attach.showMore", { count: hidden.length })}
+      </button>
+    </>}
+  </>;
+}
+
 /** A bot's main thread leads every list of its threads, above pinned ones and whatever was written in last. */
 export function mainThreadFirst<T extends { threadId: string }>(tasks: T[], mainId?: string): T[] {
   const main = tasks.find((task) => task.threadId === mainId);
@@ -137,7 +169,7 @@ export function mainThreadFirst<T extends { threadId: string }>(tasks: T[], main
 }
 
 /** Default list shows each routine's newest run only; older runs stay under "Show all". */
-export function visibleSidebarThreads<T extends ThreadRowTask>(tasks: T[], activeId: string, query = "", folders: BotProject[] = [], showAll = false, routineRuns: readonly Pick<RoutineRun, "routineId" | "threadId" | "createdAt">[] = [], mainId?: string): T[] {
+export function visibleSidebarThreads<T extends ThreadRowTask>(tasks: T[], activeId: string, query = "", folders: BotProject[] = [], showAll = false, routineRuns: readonly Pick<RoutineRun, "routineId" | "threadId" | "createdAt">[] = [], mainId?: string, openLimit = 6): T[] {
   const needle = query.trim().toLowerCase();
   if (needle) {
     return tasks.filter((task) => task.title.toLowerCase().includes(needle) || folders.some((folder) => folder.id === task.projectId && folder.name.toLowerCase().includes(needle)));
@@ -162,7 +194,7 @@ export function visibleSidebarThreads<T extends ThreadRowTask>(tasks: T[], activ
     if (run && newestRun.get(run.routineId) !== run) return demandsAttention(task, activeId);
     return task.closedBy || isSnoozed(task)
       ? demandsAttention(task, activeId)
-      : open++ < 6 || demandsAttention(task, activeId);
+      : open++ < openLimit || demandsAttention(task, activeId);
   });
 }
 
@@ -318,6 +350,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(task.title);
   const displayTitle = localizedTaskTitle(task.title);
+  const previewAsTitle = !panel && Boolean(preview) && (!task.title || task.title === "New thread");
   const finishing = useRef(false);
   const actionRef = useRef<HTMLButtonElement>(null);
   const status = task.activity === "waiting-on-you" ? t("task.waiting") : isWaitingOnTeammate(task) ? t("task.waitingOnTeammate") : isWorking(task) ? activityLabel ?? t("chat.activity.working") : task.queued ? t("task.queued") : null;
@@ -343,7 +376,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
     if (title) onRename(task, title);
   };
   const heading = <span className={cn("flex min-w-0 flex-1 items-baseline gap-1.5", panel && "pe-6")}>
-    <span dir="auto" className={cn("min-w-0 flex-1 max-w-max truncate", task.unread && "font-semibold text-ink", (closed || archived || snoozed) && !current && "text-ink-tertiary")}>{displayTitle}</span>
+    <span dir="auto" title={previewAsTitle ? preview : undefined} className={cn("min-w-0 flex-1 max-w-max truncate", task.unread && "font-semibold text-ink", (closed || archived || snoozed) && !current && "text-ink-tertiary")}>{previewAsTitle ? preview : displayTitle}</span>
     {main && <MainThreadMark className="self-center" />}
     {byline && (
       <span className="min-w-0 max-w-[45%] shrink truncate font-normal text-ink-tertiary">{byline}</span>
@@ -374,6 +407,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
           {isWorking(task) && <span data-thread-working="" className="flex items-center gap-1 text-[12px] font-normal text-success">
             {t("chat.activity.working")}{task.turnStartedAt ? <><span aria-hidden="true">·</span><WorkingTimer since={task.turnStartedAt} /></> : null}
           </span>}
+        </span> : preview && !previewAsTitle ? <span className="flex min-w-0 flex-1 flex-col">
+          {heading}
+          <span dir="auto" title={preview} className="min-w-0 truncate text-[12px] font-normal leading-4 text-ink-tertiary">{preview}</span>
         </span> : heading}
       </button>}
       {advanced && task.link && <a href={task.link} target="_blank" rel="noreferrer" dir="ltr" title={task.link} aria-label={t("task.openLink", { link: threadLinkLabel(task.link) ?? task.link })}

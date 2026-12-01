@@ -35,7 +35,7 @@ export function ExtensionsMenu({ ready, extensions, onList, onOpen }: {
   return (
     <details ref={menu} className="relative shrink-0" onToggle={(event) => { if (event.currentTarget.open && ready) onList(); }}>
       <summary className="list-none cursor-pointer rounded-md p-1.5 text-ink-secondary hover:bg-inset hover:text-ink [&::-webkit-details-marker]:hidden" aria-label={t("browser.extensions.title")} title={t("browser.extensions.title")}><Puzzle size={16} /></summary>
-      <div className="absolute right-0 top-full z-40 mt-2 flex max-h-80 w-56 flex-col overflow-y-auto rounded-xl border border-hairline/50 bg-card p-1 text-[12px] text-ink shadow-xl" role="menu">
+      <div className="absolute right-0 bottom-full z-40 mb-2 max-h-[clamp(0px,calc(var(--browser-menu-room,100dvh)-1rem),20rem)] w-56 overflow-y-auto rounded-xl border border-hairline/50 bg-card p-1 text-[12px] text-ink shadow-xl" role="menu">
         <div className="px-3 pb-1 pt-1.5 text-[11px] text-ink-tertiary">{t("browser.extensions.title")}</div>
         {!ready ? <div className="px-3 py-1.5 text-ink-secondary">{t("browser.extensions.takeControl")}</div>
           : extensions && extensions.length === 0 ? <div className="px-3 py-1.5 text-ink-secondary">{t("browser.extensions.empty")}</div>

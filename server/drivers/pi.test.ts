@@ -14,6 +14,7 @@ import { removeTempDir } from "../testing/cleanup.ts";
 import { encodeInjectId, localHost } from "./local-inject.ts";
 import { piSessionDir } from "./pi-session.ts";
 import { buildMcpServers } from "./pi-mcp-servers.ts";
+import { agentsStartupMs } from "./chat-mcp-tools.ts";
 import {
   applyPiLocalCatalog,
   decodePiFrame,
@@ -203,7 +204,7 @@ describe("buildMcpServers", () => {
     });
     expect(servers).toEqual({
       composio: { command: "node", args: ["c"], env: { A: "1" } },
-      agents: { command: "node", args: ["a"], env: { B: "2" } },
+      agents: { command: "node", args: ["a"], env: { B: "2" }, startupMs: agentsStartupMs() },
       phone: { command: "node", args: ["p"], env: {} },
     });
   });
@@ -1518,6 +1519,24 @@ describe("PiDriver mid-turn steer (fake CLI)", () => {
     await expect(instance.adapter.steer!("t-refuse", "peer context")).resolves.toBe("refused");
     await instance.adapter.respondToRequest("t-refuse", "ask-1", { behavior: "allow" });
     await recorder.until((e) => e.type === "turn.completed");
+  });
+
+  it("refuses a steer that arrives before the turn's own prompt is accepted", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-pi-steer-"));
+    const dump = join(dir, "dump.jsonl");
+    await create({ FAKE_PI_DUMP: dump, FAKE_PI_MODE: "session-slow" });
+    const sent = instance.adapter.sendTurn({ threadId: "t-early", text: "queued wake" });
+    await recorder.until((e) => e.type === "turn.started");
+    // A steer sent ahead of the prompt starts its own run in pi, which then rejects the prompt as already processing.
+    await expect(instance.adapter.steer!("t-early", "addition to assignment")).resolves.toBe("refused");
+    await sent;
+    await recorder.until((e) => e.type === "turn.completed");
+    const rows = readFileSync(dump, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { steer?: unknown; prompt?: unknown });
+    expect(rows.some((row) => row.steer)).toBe(false);
+    expect(rows.some((row) => row.prompt)).toBe(true);
   });
 
   it("correlates concurrent steers by frame id so a refusal lands only on its own caller", async () => {

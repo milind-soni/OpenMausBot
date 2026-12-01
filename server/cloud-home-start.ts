@@ -269,8 +269,10 @@ export function cloudHomeChildEnvironments(config: CloudHomeConfig, env: NodeJS.
   const dataDir = cloudHomeDataDir(env, home);
   const server: NodeJS.ProcessEnv = {
     ...allowed, HOME: home, OMB_DATA_DIR: dataDir,
-    // Node keys the entries by its own version and the file's hash, so a stale entry is never used after an image upgrade.
-    NODE_COMPILE_CACHE: posix.join(dataDir, "cache", "node-compile"),
+    // desktop-entry.mjs enables Node's compile cache in-process (OMB_SERVER_COMPILE_CACHE) without setting
+    // NODE_COMPILE_CACHE, so child Node processes (engine CLIs, MCP servers, bot shells) never inherit it,
+    // and flushes + prunes stale Node-version caches automatically.
+    OMB_SERVER_COMPILE_CACHE: posix.join(dataDir, "cache", "node-compile"),
     OMB_PORT: "8799", OMB_WEBHOOK_PORT: "8800", OMB_PUBLIC_URL: config.publicOrigin,
     OMB_WEBHOOK_PUBLIC_URL: env.OMB_WEBHOOK_PUBLIC_URL || config.publicOrigin,
     [CLOUD_SECRETS_FD_ENV]: String(SECRETS_FD),
@@ -463,7 +465,7 @@ export function startCloudHome(processEnv: NodeJS.ProcessEnv = process.env) {
   const tunnelIds = ids && tunnelToken ? passwdIds(readFileSync("/etc/passwd", "utf8"), TUNNEL_USER) : null;
   if (ids && tunnelToken && !tunnelIds) throw new Error(`The ${TUNNEL_USER} user is missing from this image, so its tunnel cannot start.`);
   if (ids) {
-    const problem = codeTrustProblem([process.execPath, fileURLToPath(import.meta.url), join(here, "index.js"), edgeBin, edgeFiles.config, edgeFiles.routes,
+    const problem = codeTrustProblem([process.execPath, fileURLToPath(import.meta.url), join(here, "index.js"), ...(existsSync(join(here, "desktop-entry.mjs")) ? [join(here, "desktop-entry.mjs")] : []), edgeBin, edgeFiles.config, edgeFiles.routes,
       ...(tunnelToken ? [tunnelBin] : [])], home);
     if (problem) throw new Error(`This image's code is not safe to run as root: ${problem}. Rebuild it with docker build --target cloud-home.`);
   }
@@ -498,10 +500,11 @@ export function startCloudHome(processEnv: NodeJS.ProcessEnv = process.env) {
   // The clock (server/cloud-clock-keeper.ts): root keeps it right after a resume the provider left it behind on. Root only.
   const keeper = ids && process.platform === "linux" ? startClockKeeper(config.adminOrigin) : null;
   const policy = restartPolicy();
+  const serverEntry = existsSync(join(here, "desktop-entry.mjs")) ? join(here, "desktop-entry.mjs") : join(here, "index.js");
   const runServer = () => {
     if (stopping) return;
     watch(inServerGroup(() => spawnWithOomScore(OOM_SCORE.server, () => {
-      const child = spawnWithSecrets(process.execPath, [...heapSizeArgs(boxMemory().cgroupLimit, server.NODE_OPTIONS), join(here, "index.js")], server, secrets, ids, false, Boolean(keeper));
+      const child = spawnWithSecrets(process.execPath, [...heapSizeArgs(boxMemory().cgroupLimit, server.NODE_OPTIONS), serverEntry], server, secrets, ids, false, Boolean(keeper));
       const pipe = child.stdio[CLOCK_FD];
       if (keeper && pipe instanceof Readable) keeper.listen(pipe);
       return child;

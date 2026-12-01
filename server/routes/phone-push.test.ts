@@ -81,6 +81,14 @@ describe("/api/push/device", () => {
     }
   });
 
+  it("takes the largest registration a phone may send: the longest FCM token with a full channel list and a full mute list", async () => {
+    const { call } = await setup();
+    const ids = (from: number) => Array.from({ length: 200 }, (_, index) => `00000000-0000-4000-8000-${String(from + index).padStart(12, "0")}`);
+    const put = await call("PUT", "/api/push/device", { platform: "fcm", token: `a:${"x".repeat(4094)}`, pairing: "pair-tag-0001", kinds: ["approval", "question", "sign-in", "done"], botChannels: ids(0), mutedBots: ids(200) });
+    expect(put.status).toBe(200);
+    expect((put.body.device as { mutedBots: string[] }).mutedBots).toEqual(ids(200));
+  });
+
   it("answers off and keeps nothing while phone push is switched off", async () => {
     const { call, push } = await setup({ enabled: false });
     expect(await call("PUT", "/api/push/device", { platform: "apns", token: APNS })).toEqual({ status: 200, body: { push: "off", relay: "off", device: null } });
