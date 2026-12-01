@@ -334,9 +334,8 @@ export function createAutomationReports(deps: AutomationReportDeps) {
 
   return {
     flush,
-    /** A run's own conversation posted into a room or another thread: that post is its report. */
-    postedElsewhere(threadId: string): void {
-      const run = deps.routines()?.runForThread(threadId);
+    /** The run that made a post into a room or another thread (taken when the post began): that post is its report. */
+    postedElsewhere(run: RoutineRun | null): void {
       if (run?.target === "bot" && (run.status === "running" || run.status === "waiting")) postedElsewhere.add(run.id);
     },
     /** A run's turn ended: once the run is complete, its reply becomes one line in the chat it reports to, or nothing. */
