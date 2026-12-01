@@ -42,6 +42,8 @@ interface Options {
   sessionLive?: () => boolean;
   /** Who is asking: a loopback script by default. */
   auth?: RequestAuth;
+  /** Servers the policy turns away from now on. */
+  policy?: Set<string>;
   place?: (server: StoredMcpServer) => Promise<{ ok: true; server: StoredMcpServer } | { ok: false; error: string }>;
 }
 
@@ -63,7 +65,7 @@ async function setup(options: Options = {}) {
   const mcpServerResponse = () => ({ servers: listMcpServers(cfg.mcpServers) });
   const sessions = { isLive: options.sessionLive ?? (() => true) };
   const mcpBusy = { get: () => busy, set: (value: boolean) => { busy = value; } };
-  const policyRefusal = (name: string) => (options.blocked?.includes(name) ? "Blocked by policy." : undefined);
+  const policyRefusal = (name: string) => (options.blocked?.includes(name) || options.policy?.has(name) ? "Blocked by policy." : undefined);
   const config = createMcpConfig({
     cfg, sessions, mcpOAuth, teamConnections, cloudHome: null, fallbackPublicUrl: null, mcpConfigBusy: mcpBusy, mcpServerResponse,
     mcpPolicyRefusal: policyRefusal, persistMcpServers, savedCustomDomain: () => null, changed: () => {}, forgetAccess: (name) => access.forget(name),
@@ -115,7 +117,7 @@ async function setup(options: Options = {}) {
   };
   const mounted = (id: string) => Object.keys(customMcpServers(cfg as AppConfig, store.bot(id)!)).sort();
   const usable = (id: string, name: string) => mcpServerOnForBot(store.bot(id)!, { ...storedMcpSelectionFacts(cfg.mcpServers).find((facts) => facts.name === name)!, enabled: (cfg.mcpServers as Record<string, { enabled?: boolean }>)[name]!.enabled === true });
-  return { store, cfg, call, bot, add, enable, read, choose, mounted, usable, faults, trail, recorded };
+  return { store, cfg, config, call, bot, add, enable, read, choose, mounted, usable, faults, trail, recorded };
 }
 
 describe("the Personal Shopper example, over the routes", () => {
@@ -674,5 +676,65 @@ describe("batch 2: a hosted caller sees and changes only what they may", () => {
     expect(hiddenOne.status).toBe(403);
     expect(JSON.stringify(hiddenOne.body)).not.toContain(theirs);
     expect((cfg.mcpServers as Record<string, object>).vinted).toMatchObject({ optIn: true });
+  });
+});
+
+describe("batch 4: removal and Undo follow the server and the permissions as they are now", () => {
+  async function changed(options: Options = {}) {
+    const made = await setup(options);
+    const a = made.bot("Ada"), b = made.bot("Ben");
+    await made.add("notes");
+    await made.enable("notes");
+    const done = await made.choose("notes", { mode: "selected", bots: [a] });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    return { ...made, a, b, token: done.body.undo as string };
+  }
+  const undo = (call: (method: string, path: string, body?: unknown) => Promise<{ status: number; body: any }>, token: string) =>
+    call("POST", "/api/mcp/servers/notes/bots/undo", { token });
+
+  it("ends an Undo when the server is removed from Plugins, and a server of the same name added later cannot be undone into", async () => {
+    const { call, add, enable, choose, token, a, store } = await changed();
+    expect((await call("DELETE", "/api/mcp/servers/notes")).status).toBe(200);
+    await add("notes");
+    await enable("notes");
+    await choose("notes", { mode: "selected", bots: [a] });
+    expect((await undo(call, token)).status).toBe(410);
+    expect(store.bot(a)!.mcpOptIns).toEqual(["notes"]);
+  });
+
+  it("refuses an Undo of a server that was edited since, as a different server", async () => {
+    const { call, token, cfg } = await changed();
+    expect((await call("PUT", "/api/mcp/servers/notes", { command: "npx", args: ["other-mcp"] })).status).toBe(200);
+    const refused = await undo(call, token);
+    expect(refused).toMatchObject({ status: 409, body: { code: "stale" } });
+    expect((cfg.mcpServers as Record<string, object>).notes).toMatchObject({ optIn: true });
+  });
+
+  it("refuses an Undo once the server is one bots can no longer be chosen for", async () => {
+    const policy = new Set<string>();
+    const { call, token, store, a } = await changed({ policy });
+    policy.add("notes");
+    const refused = await undo(call, token);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toMatch(/can no longer be given/);
+    expect(store.bot(a)!.mcpOptIns).toEqual(["notes"]);
+  });
+
+  it("refuses an Undo that would give or take the server from a bot the caller may no longer change, even with no write to its record", async () => {
+    const levels: NonNullable<Options["levels"]> = {};
+    const { call, b, token, store, cfg } = await changed({ levels });
+    levels[b] = "view";
+    const refused = await undo(call, token);
+    expect(refused.status).toBe(403);
+    expect(store.bot(b)!.mcpOptIns).toBeUndefined();
+    expect((cfg.mcpServers as Record<string, object>).notes).toMatchObject({ optIn: true });
+  });
+
+  it("clears the grants and the Undo when a bot removes a server through the same removal path", async () => {
+    const { config, token, call, a, store, cfg } = await changed();
+    expect(config.remove("notes")).toMatchObject({ status: 200 });
+    expect(cfg.mcpServers).not.toHaveProperty("notes");
+    expect(store.bot(a)!.mcpOptIns).toBeUndefined();
+    expect((await undo(call, token)).status).toBe(410);
   });
 });
