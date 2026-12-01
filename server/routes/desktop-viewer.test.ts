@@ -143,6 +143,23 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+it("uses a controller-provided hostname from managed status instead of loopback", async () => {
+  // Upstream listens on 127.0.0.1 but managed status reports viewer_host 'localhost'.
+  statusOverrides = { viewer_host: "localhost" } as Partial<ContainerComputerStatus & { viewer_host?: string }>;
+  const answer = await open(`${base}/websockify`);
+  expect(answer.status).toBe(101);
+  expect(seenPath).toBe("/websockify");
+  // The upstream request used 'localhost' as hostname, not 127.0.0.1.
+  expect(seenHeaders.host).toMatch(/^localhost:/);
+  expect(seenHeaders.host).not.toMatch(/^127\.0\.0\.1:/);
+  // Credentials are still not forwarded.
+  expect(seenHeaders.cookie).toBeUndefined();
+  expect(seenHeaders.authorization).toBeUndefined();
+  expect(seenHeaders["x-forwarded-proto"]).toBeUndefined();
+  expect(seenHeaders["sec-websocket-protocol"]).toBeUndefined();
+  expect(touched).toContain("shared");
+});
+
 it("proxies opaque bytes and keeps workspace credentials out of the VM", async () => {
   const answer = await open(`${base}/websockify?host=evil.example&token=do-not-forward`, { authorization: `Bearer ${admin.token}`, "sec-websocket-protocol": "binary" });
   expect(answer.status).toBe(101);

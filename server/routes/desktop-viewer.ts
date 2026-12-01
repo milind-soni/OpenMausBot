@@ -18,6 +18,8 @@ const CONTROL_LEASE = /^[A-Za-z0-9_-]{16,120}$/;
 export interface DesktopConnection {
   port: number;
   password: string | null;
+  /** Controller-provided hostname; defaults to 127.0.0.1 when absent. */
+  hostname?: string;
   live?: () => boolean;
   touch?: () => void;
   /** Acquired only by WebSockets; release must not close other viewers. */
@@ -55,9 +57,7 @@ export function createDesktopViewer(deps: {
     if (!match) return PASS;
     res.setHeader("cache-control", "private, no-store");
     if (method !== "GET") return json(res, 405, { error: "method not allowed" });
-    // Also enforced at this boundary: admin and same-origin only.
     if (!auth.scopes.includes("admin") || !isSameOrigin(req)) return json(res, 403, { error: "forbidden" });
-    // A lease-bound viewer: both names or neither, holding before anything is inspected, rechecked on every liveness pass.
     const botId = url.searchParams.get("botId");
     const controlLeaseId = url.searchParams.get("controlLeaseId");
     const threadId = url.searchParams.get("threadId") ?? undefined;
@@ -96,7 +96,6 @@ export function createDesktopViewer(deps: {
       return json(res, typeof status === "number" && status >= 400 && status < 600 ? status : 502,
         { error: "The desktop is not available. Open it again from OpenMausBot." });
     }
-    // Inspection may outlive a closed tab or the handshake deadline.
     if (res.destroyed || upgrade?.socket.destroyed) return;
     const live = () => deps.live(auth) && deps.target(match[1])?.key === target.key && (connection.live?.() ?? true);
     if (!live()) return json(res, 401, { error: "Viewer access expired" });
@@ -111,9 +110,9 @@ export function createDesktopViewer(deps: {
       || typeof key !== "string" || !/^[A-Za-z0-9+/]{22}==$/.test(key)) {
       return json(res, 400, { error: "Invalid WebSocket handshake" });
     }
-    // Fixed host and path, port from an inspected managed container. Never forward cookies, bearer tokens, query parameters or forwarded headers.
+    // Never forward cookies, bearer tokens, query parameters or forwarded headers.
     const upstream = request({
-      hostname: "127.0.0.1", port: connection.port, path: "/websockify",
+      hostname: connection.hostname ?? "127.0.0.1", port: connection.port, path: "/websockify",
       headers: { Upgrade: "websocket", Connection: "Upgrade", "Sec-WebSocket-Key": key, "Sec-WebSocket-Version": "13" },
     });
     const { socket } = upgrade;
@@ -159,7 +158,6 @@ export function createDesktopViewer(deps: {
       if (pending.head.length) remote.write(pending.head);
       pending.head = Buffer.alloc(0);
       socket.pipe(remote).pipe(socket);
-      // A phone that vanishes without closing is found by TCP keepalive; the lease's beats then stop.
       socket.setKeepAlive(true, 15_000);
       connection.touch?.();
       recheck = setInterval(() => {
