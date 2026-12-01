@@ -78,7 +78,7 @@ export async function deliverMemoryNote(target: MemoryConnectorTarget, note: Mem
   if (!note.content) return false;
   const metadata = { botId: note.botId, path: note.path, id: note.id, at: note.at };
   const body = target.kind === "hindsight"
-    ? { items: [{ content: note.content, metadata }] }
+    ? { items: [{ content: note.content, metadata: { ...metadata, at: String(note.at) } }] }
     : { bank: target.bank, content: note.content, metadata };
   try {
     const response = await request(target.url, {

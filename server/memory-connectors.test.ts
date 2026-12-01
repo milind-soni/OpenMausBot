@@ -80,7 +80,7 @@ describe("delivering one note", () => {
     const note = { id: "e4", botId: "b1", path: "MEMORY.md", at: 8, content: "Tea is out" };
     await expect(deliverMemoryNote(target, note)).resolves.toBe(true);
     expect(received[0]!.path).toBe("/v1/default/banks/bank%20one/memories");
-    expect(received[0]!.body).toEqual({ items: [{ content: "Tea is out", metadata: { botId: "b1", path: "MEMORY.md", id: "e4", at: 8 } }] });
+    expect(received[0]!.body).toEqual({ items: [{ content: "Tea is out", metadata: { botId: "b1", path: "MEMORY.md", id: "e4", at: "8" } }] });
   });
 
   it("keeps an added line that starts with ++, which a file header never follows", () => {
