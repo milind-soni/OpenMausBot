@@ -15,7 +15,7 @@ import {
   makeVideo, planVideo, usdText, videoProvider, videoSettingsText,
   type VideoClock, type VideoCredentials, type VideoProviders,
 } from "../video-generation.ts";
-import { readEditImage } from "./image-tools.ts";
+import { readEditImage, type AttachedImage } from "./image-tools.ts";
 import { PASS } from "./table.ts";
 
 export const VIDEO_MESSAGES = {
@@ -54,6 +54,8 @@ export interface VideoToolDeps {
   threadId: string;
   daily: VideoDailyCap;
   folders: BotFolders;
+  /** An image attached in this conversation, readable as a frame or reference although it sits outside the folders. */
+  attached?: AttachedImage;
   /** Where a clip is downloaded before it is moved into the bot's folder. */
   tempDir: string;
   signal: AbortSignal;
@@ -103,7 +105,7 @@ export async function generateVideoForTurn(raw: unknown, deps: VideoToolDeps): P
   try {
     const images: ImageInput[] = [];
     for (const file of [...frameAsks.map((frame) => frame.file), ...ask.references ?? []]) {
-      const image = await readEditImage(file, deps.folders);
+      const image = await readEditImage(file, deps.folders, deps.attached);
       if (typeof image === "string") return refuse(400, image);
       images.push(image);
     }
@@ -156,7 +158,7 @@ export interface VideoRouteContext {
   folders: BotFolders;
 }
 
-export function createVideoToolRoutes(deps: { config: () => VideoCredentials; providers: VideoProviders; dataDir: string; liveTurn: (threadId: string) => string | undefined; clock?: VideoClock }) {
+export function createVideoToolRoutes(deps: { config: () => VideoCredentials; providers: VideoProviders; dataDir: string; conversationImage: (threadId: string, file: string) => string | null; liveTurn: (threadId: string) => string | undefined; clock?: VideoClock }) {
   const clips = new Map<string, { turn: string; count: number }>();
   const daily = createVideoDailyCap(deps.dataDir);
   return {
@@ -167,7 +169,7 @@ export function createVideoToolRoutes(deps: { config: () => VideoCredentials; pr
       ctx.res.once("close", () => { if (!ctx.res.writableEnded) call.abort(); });
       const outcome = await generateVideoForTurn(await ctx.readBody(), {
         cfg: deps.config(), providers: deps.providers, personTurn: ctx.personTurn, turn: deps.liveTurn(ctx.threadId) ?? null, clips, threadId: ctx.threadId,
-        daily, folders: ctx.folders, tempDir: join(deps.dataDir, "video-tmp"), signal: call.signal, clock: deps.clock,
+        daily, folders: ctx.folders, attached: (file) => deps.conversationImage(ctx.threadId, file), tempDir: join(deps.dataDir, "video-tmp"), signal: call.signal, clock: deps.clock,
       });
       ctx.json(ctx.res, outcome.status, outcome.body);
     },

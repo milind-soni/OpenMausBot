@@ -171,6 +171,15 @@ describe("generate_video for a turn", () => {
     expect(t.submits()).toEqual([]);
   });
 
+  it("animates an image attached in this conversation, though it sits outside the working folder", async () => {
+    const t = await setup();
+    const upload = join(scratch(), "orb.png");
+    writeFileSync(upload, PNG);
+    t.deps.attached = (file) => (file === upload ? upload : null);
+    expect(await t.make({ first_frame: upload, quote: true })).toMatchObject({ status: 200 });
+    expect(await t.make({ first_frame: join(scratch(), "other.png") })).toMatchObject({ status: 400 });
+  });
+
   it("refuses a save path that leaves the working folder or names a file that is there, before spending", async () => {
     const t = await setup();
     writeFileSync(join(t.folder, "taken.mp4"), "old");
@@ -259,7 +268,7 @@ describe("the generate_video route", () => {
   async function served() {
     const t = await setup();
     const live = new Map([["thread", "turn-1"]]);
-    const routes = createVideoToolRoutes({ config: () => t.deps.cfg, providers: t.deps.providers, dataDir: t.dataDir, liveTurn: (threadId) => live.get(threadId), clock: t.deps.clock });
+    const routes = createVideoToolRoutes({ config: () => t.deps.cfg, providers: t.deps.providers, dataDir: t.dataDir, conversationImage: () => null, liveTurn: (threadId) => live.get(threadId), clock: t.deps.clock });
     const passed: unknown[] = [];
     const server = createServer((req: IncomingMessage, res: ServerResponse) => {
       let body = "";
