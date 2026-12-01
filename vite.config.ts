@@ -51,6 +51,7 @@ export default defineConfig({
       input: { index: page("./index.html"), rail: page("./rail.html") },
       output: {
         manualChunks(id) {
+          if (/[\\/]src[\\/]locales[\\/]en\.json$/.test(id)) return "locale-en";
           if (!id.includes("node_modules")) return undefined;
           if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return "vendor-react";
           if (/[\\/]node_modules[\\/]lucide-react[\\/]/.test(id)) return "vendor-icons";
