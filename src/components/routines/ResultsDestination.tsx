@@ -50,11 +50,10 @@ export function previousResultsThread(bot: Bot | undefined, id: string | undefin
   return id && bot?.tasks?.find((task) => task.threadId === id && availableThread(task))?.threadId;
 }
 
-export function ResultsDestination({ bot, value, allowCurrent = false, team, event = false, lastReportedThreadId, onChange }: {
+export function ResultsDestination({ bot, value, allowCurrent = false, team, lastReportedThreadId, onChange }: {
   bot?: Bot;
   value: string | null | undefined;
   allowCurrent?: boolean;
-  event?: boolean;
   lastReportedThreadId?: string;
   /** A Team Cloud, where the routine reports to the person alone or to the bot's shared chat; read from the app when unset. */
   team?: boolean;
@@ -80,7 +79,7 @@ export function ResultsDestination({ bot, value, allowCurrent = false, team, eve
         </optgroup> : null;
       })}
     </Select>
-    <p id={`${id}-help`} className="text-[11px] leading-relaxed text-ink-secondary">{t(event ? "routines.results.eventPreviousHelp" : "routines.results.previousHelp")}</p>
+    <p id={`${id}-help`} className="text-[11px] leading-relaxed text-ink-secondary">{t("routines.results.previousHelp")}</p>
   </div>;
 }
 
