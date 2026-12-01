@@ -1178,7 +1178,7 @@ async function startServerOn(port, dataDir = runningDataDir ?? startupEnvironmen
   // once the server reports ready; applying them is idempotent, a token is required before the
   // desktop window can sign in locally, and without the grant "This computer" refuses every bot.
   if (identity.outcome === "ready" && serverSupervisor.isCurrent(proc)) {
-    syncDesktopMutationToken(proc); grantLocalComputer(proc, (child) => serverSupervisor.isCurrent(child));
+    syncDesktopMutationToken(proc); syncPhoneSecretKey(proc); grantLocalComputer(proc, (child) => serverSupervisor.isCurrent(child));
     return { proc };
   }
   slog(bootFailureMessage(port, identity));
