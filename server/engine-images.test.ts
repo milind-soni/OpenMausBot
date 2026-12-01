@@ -23,7 +23,7 @@ const CLAUDE: EngineImageFacts = { driverKind: "claudeAgent", snapshot: { ...sig
 
 describe("which sign-ins make pictures with the engine's own tool", () => {
   it("is Codex on its own ChatGPT login, and Grok on grok.com", () => {
-    expect(engineImageTool(CODEX_LOGIN)).toEqual({ engine: "codex", tools: ["image_gen"] });
+    expect(engineImageTool(CODEX_LOGIN)).toEqual({ engine: "codex", tools: ["image_gen.imagegen"] });
     expect(engineImageTool(GROK)).toEqual({ engine: "grok", tools: ["image_gen", "image_edit"] });
   });
 
@@ -49,7 +49,7 @@ describe("which sign-ins make pictures with the engine's own tool", () => {
   });
 
   it("is left out for a Codex model on another provider, a tool selection without it, and a bot with Images off", () => {
-    expect(botEngineImageTool(CODEX_LOGIN, { model: "gpt-5.6-sol" })).toEqual({ engine: "codex", tools: ["image_gen"] });
+    expect(botEngineImageTool(CODEX_LOGIN, { model: "gpt-5.6-sol" })).toEqual({ engine: "codex", tools: ["image_gen.imagegen"] });
     expect(botEngineImageTool(CODEX_LOGIN, { model: "omlx::qwen3" })).toBeNull();
     expect(botEngineImageTool(GROK, { toolScope: { allow: ["native:read_file", "native:image_gen"] } })).toEqual({ engine: "grok", tools: ["image_gen"] });
     expect(botEngineImageTool(GROK, { toolScope: { allow: ["native:read_file"] } })).toBeNull();
@@ -62,7 +62,7 @@ describe("what the bot is told", () => {
 
   it("no picture provider, ChatGPT on Codex: use image_gen, counted against the plan, never ask for a key", () => {
     const text = engineImagesPrompt({ appTools: false, engine: codex });
-    expect(text).toContain("use your own image_gen tool");
+    expect(text).toContain("use your own image_gen.imagegen tool");
     expect(text).toContain("counted against the person's ChatGPT plan");
     expect(text).toContain("Never ask the person for an image key.");
     expect(text).not.toContain("Settings");
@@ -91,9 +91,9 @@ describe("what the bot is told", () => {
       daily: createImageDailyCap(scratch()), maxPerTurn: () => undefined, personTurn: () => true, appReady: () => appReady, facts: () => facts,
     });
     const codexBot = { instanceId: "codex", driverKind: "codex" };
-    expect(host(CODEX_LOGIN).part(codexBot, {}, true).text).toContain("use your own image_gen tool");
+    expect(host(CODEX_LOGIN).part(codexBot, {}, true).text).toContain("use your own image_gen.imagegen tool");
     expect(host(CODEX_LOGIN, true).part(codexBot, {}, true).text).toContain("use generate_image");
-    expect(host(CODEX_LOGIN, true).part(codexBot, {}, false).text).toContain("use your own image_gen tool");
+    expect(host(CODEX_LOGIN, true).part(codexBot, {}, false).text).toContain("use your own image_gen.imagegen tool");
     expect(host(CHATGPT_PLAN).part({ instanceId: "chatgpt", driverKind: "codex" }, {}, true)).toEqual({ id: "images", label: "Pictures", text: "" });
     expect(host(CODEX_LOGIN).part(codexBot, { toolsOff: ["images"] }, true).text).toBe("");
   });

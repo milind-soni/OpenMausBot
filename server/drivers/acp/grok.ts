@@ -12,6 +12,7 @@ import { decodeInjectId, hostApiKey, localHost, mergeLocalInject } from "../loca
 import { createAcpDriver, type AcpSupport } from "./core.ts";
 import { LiveSwitchRefused } from "./driver-hooks.ts";
 import { grokLoginCheck } from "./grok-sign-in.ts";
+import { grokToolImages } from "./grok-media.ts";
 import { closeEndsBackgroundWork } from "./background-work.ts";
 import { readGrokFollowUp } from "./grok-follow-up.ts";
 import { GROK_CANCEL_META, GROK_INITIALIZE_META, GROK_PROMPT_COMPLETION, grokPromptOutcome, grokReportedFailure } from "./grok-signals.ts";
@@ -631,6 +632,8 @@ export const GROK_SUPPORT: AcpSupport = {
       effortApplied(turn.effort);
     }
   },
+
+  toolMedia: (update, { env, cwd }) => grokToolImages(update, [join(grokHome(env), "sessions"), cwd]),
 
   // A leaked API key silently flips the grok.com subscription to pay-as-you-go.
   transformEnv: (env) => {

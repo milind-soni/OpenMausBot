@@ -23,7 +23,7 @@ export interface EngineImageTool {
 }
 
 /**
- * Codex's `image_gen` tool, from codex-cli 0.146.0 to 0.167.0 (`codex-rs/core/src/tools/spec_plan.rs`
+ * Codex's `image_gen.imagegen` tool, from codex-cli 0.146.0 to 0.167.0 (`codex-rs/core/src/tools/spec_plan.rs`
  * `image_generation_available`): offered only on the `openai` provider with Codex's own ChatGPT login (not a Free plan,
  * not an API key, not a custom provider). The in-app ChatGPT plan sign-in runs Codex on a custom provider, which that
  * check refuses, and OpenAI's terms for that sign-in leave image generation out.
@@ -35,7 +35,7 @@ export function engineImageTool(facts: EngineImageFacts): EngineImageTool | null
   if (facts.access === "api" || facts.access === "custom" || snapshot?.state === "unavailable" || snapshot?.authenticated !== true) return null;
   if (facts.driverKind === "codex") {
     if (snapshot.chatgptPlan || snapshot.billing === "metered" || snapshot.account?.method === "api-key") return null;
-    return { engine: "codex", tools: ["image_gen"] };
+    return { engine: "codex", tools: ["image_gen.imagegen"] };
   }
   if (facts.driverKind === "grokAgent") return { engine: "grok", tools: ["image_gen", "image_edit"] };
   return null;
