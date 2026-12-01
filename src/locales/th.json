@@ -3891,7 +3891,6 @@
   "engineSetup.googleFailed": "การลงชื่อเข้าใช้ Google ไม่เสร็จ เริ่มอีกครั้ง",
   "engineSetup.signInTitle": "ลงชื่อเข้าใช้ {name}",
   "engineSetup.installTitle": "ติดตั้ง {name}",
-  "engineSetup.managedSignIn": "การตั้งค่า Antigravity แต่ละครั้งใช้บัญชี Google แยกกัน เบราว์เซอร์ของคุณดำเนินการลงชื่อเข้าใช้อย่างปลอดภัย",
   "engines.antigravity.switchCli": "เปลี่ยนไปใช้ Google Antigravity CLI",
   "engines.antigravity.switchCliNote": "Antigravity CLI ของ Google จะมาแทน runtime Classic หลังเปลี่ยนแล้ว คุณจะต้องลงชื่อเข้าใช้ Google อีกครั้ง",
   "engineSetup.terminalSignIn": "ลงชื่อเข้าใช้บัญชีให้เสร็จใน Terminal เปิดเมนูนี้อีกครั้ง แล้วเราจะตรวจให้อีกครั้ง",

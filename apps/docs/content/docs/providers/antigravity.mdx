@@ -17,6 +17,12 @@ MausBot connects to Google Antigravity through Google's official Agent Client Pr
 
 The runtime download is large because Google ships the ACP server and its local computer harness together. MausBot stores it in its own data directory; it does not modify a system installation.
 
+## Google account eligibility
+
+Google's [Antigravity terms](https://antigravity.google/terms) and [FAQ](https://antigravity.google/docs/faq/) do not allow third-party apps to access the service. MausBot therefore refuses a new Antigravity sign-in on personal `@gmail.com` or `@googlemail.com` accounts and removes the credentials it just stored, so no model request or usage lookup runs on the account. Use a Gemini API key instead.
+
+This check covers those two domains only. An account on another domain is not blocked by it, but the terms still apply. A sign-in that MausBot cannot match to a Google account email is also refused, because the account's eligibility cannot be checked. Sign-ins stored before this change are not checked until their account signs in again.
+
 ## After upgrading from the older agy integration
 
 Version 0.1.51 switched from the community `agy` CLI to Google's official ACP runtime. An existing Antigravity app or `agy` login does not sign this separate runtime in. Complete **Install official Antigravity** and **Sign in with Google** in the model picker, then refresh and choose a model available to that account.

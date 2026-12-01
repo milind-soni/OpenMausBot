@@ -3415,7 +3415,6 @@
   "engineSetup.googleNoLink": "Google 登入未回傳連結。",
   "engineSetup.signInTitle": "登入 {name}",
   "engineSetup.installTitle": "安裝 {name}",
-  "engineSetup.managedSignIn": "每個 Antigravity 設定都有自己的 Google 帳戶。安全登入會由你的瀏覽器完成。",
   "engineSetup.terminalSignIn": "請在終端機中完成帳戶登入。之後重新開啟此選單，我們會再檢查一次。",
   "engineSetup.injectDesc": "引擎只需安裝一次，之後即可搭配本機模型執行，不需要雲端登入。",
   "engineSetup.managedDesc": "{app} 會安裝自己已驗證的 Antigravity 執行環境。它與 Antigravity 應用程式及 agy CLI 各自獨立；請在這裡安裝、使用 Google 登入，接著這份模型清單就會依你的帳戶重新整理。",

@@ -3232,7 +3232,6 @@
   "engineSetup.googleFailed": "Google のサインインが完了しませんでした。もう一度始めてください。",
   "engineSetup.signInTitle": "{name} にサインイン",
   "engineSetup.installTitle": "{name} をインストール",
-  "engineSetup.managedSignIn": "Antigravity のセットアップごとに Google アカウントがあります。安全なサインインはブラウザーで完了します。",
   "engineSetup.terminalSignIn": "アカウントのサインインはターミナルで完了してください。その後このメニューを開き直せば、もう一度確認します。",
   "engineSetup.injectDesc": "エージェントを一度インストールすれば、ローカルモデルで動かせます。クラウドのサインインは不要です。",
   "engineSetup.managedDesc": "{app} は検証済みの独自 Antigravity ランタイムをインストールします。Antigravity アプリや agy CLI とは別物です。ここでインストールして Google でサインインすると、このモデル一覧があなたのアカウントから更新されます。",

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { killCliTree, spawnCli } from "../procs.ts";
 import type { ProviderAuthenticationStart, ProviderAuthenticationStatus } from "../contracts.ts";
 import { STARTUP_TIMEOUT_MS, type AntigravityProfile } from "./antigravity-acp.ts";
+import { ANTIGRAVITY_UNKNOWN_ACCOUNT_REFUSAL } from "./antigravity-eligibility.ts";
 import type { AntigravityRuntime } from "./antigravity-runtime.ts";
 
 export const ANTIGRAVITY_LOGIN_REDIRECT = "https://antigravity.google/oauth-callback";
@@ -99,6 +100,8 @@ export interface NativeLoginHooks {
   signedIn(): void;
   /** Whether the CLI accepts a session after it gave no exit in time. */
   confirm?(): Promise<boolean>;
+  /** A line for the person when the finished sign-in must not be kept; null keeps it. */
+  verify?(): Promise<string | null>;
 }
 
 /** Every `--login` process started that has not exited yet, ended flows included: one that outlived its kill can still
@@ -189,6 +192,14 @@ export class AntigravityCliLogin {
     }
   }
 
+  async #verify(): Promise<string | null> {
+    try {
+      return await this.#hooks.verify?.() ?? null;
+    } catch {
+      return ANTIGRAVITY_UNKNOWN_ACCOUNT_REFUSAL;
+    }
+  }
+
   #open(child: LoginFlow["child"], exited: Promise<number | null>, state: string | null): LoginFlow {
     let settle!: LoginFlow["settle"];
     const settled = new Promise<void>((resolveDone, rejectDone) => { settle = { resolve: resolveDone, reject: rejectDone }; });
@@ -203,13 +214,20 @@ export class AntigravityCliLogin {
     };
     flow.timer.unref?.();
     this.#flow = flow;
-    void exited.then((code) => {
+    void exited.then(async (code) => {
       clearTimeout(flow.timer);
       if (this.#flow !== flow) return;
       if (flow.submitted && code === 0) {
-        this.#end(flow, "succeeded");
-        this.#hooks.signedIn();
-        flow.settle.resolve();
+        const refusal = await this.#verify();
+        if (this.#flow !== flow) return;
+        if (refusal) {
+          this.#end(flow, "failed", refusal);
+          flow.settle.reject(new Error(refusal));
+        } else {
+          this.#end(flow, "succeeded");
+          this.#hooks.signedIn();
+          flow.settle.resolve();
+        }
       } else {
         this.#end(flow, "failed", FAILED);
         flow.settle.reject(new Error(FAILED));
@@ -261,13 +279,17 @@ export class AntigravityCliLogin {
     // No exit in time: a CLI that signed in and stayed up is told apart from one that is stuck.
     const accepted = await this.#hooks.confirm?.().catch(() => false);
     if (this.#flow === flow) {
-      if (accepted) {
-        this.#end(flow, "succeeded");
-        this.#hooks.signedIn();
-        flow.settle.resolve();
-      } else {
-        this.#end(flow, "failed", FAILED);
-        flow.settle.reject(new Error(FAILED));
+      const refusal = accepted ? await this.#verify() : null;
+      if (this.#flow === flow) {
+        if (accepted && !refusal) {
+          this.#end(flow, "succeeded");
+          this.#hooks.signedIn();
+          flow.settle.resolve();
+        } else {
+          const message = refusal ?? FAILED;
+          this.#end(flow, "failed", message);
+          flow.settle.reject(new Error(message));
+        }
       }
       await killCliTree(flow.child).catch(() => false);
     }

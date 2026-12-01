@@ -291,12 +291,12 @@ describe("the session setup for releases that write a workflow skill file", () =
 });
 
 describe("the Google sign-in's state", () => {
-  async function signIn(instanceId: string, source: string | Buffer) {
+  async function signIn(instanceId: string, source: string | Buffer, verify?: () => Promise<string | null>) {
     const fake = fakeRuntime(String(source));
     const runtime = await resolveAntigravityRuntime(fake.executable);
     const profile = await prepareAntigravityProfile({ instanceId, runtime, baseDir: fake.directory });
     const signedIn = vi.fn();
-    const controller = new AntigravityAuthController(signedIn);
+    const controller = new AntigravityAuthController(signedIn, verify);
     return { controller, signedIn, profile, flow: await controller.start(runtime, profile) };
   }
 
@@ -316,6 +316,25 @@ describe("the Google sign-in's state", () => {
     await done.controller.complete(done.flow.flowId!, `${redirect}?state=fixture&code=pasted`);
     expect(await done.controller.get(done.flow.flowId!)).toMatchObject({ phase: "succeeded" });
     expect(done.signedIn).toHaveBeenCalledOnce();
+  }, 60_000);
+
+  it("refuses a finished sign-in its verification will not keep", async () => {
+    const refusal = "Google's Antigravity terms do not allow personal @gmail.com accounts, so this sign-in was not kept.";
+    const verify = vi.fn(async () => refusal);
+    const done = await signIn("state-refused", readFileSync(FAKE_SIGNIN), verify);
+    const redirect = new URL(done.flow.authorizationUrl!).searchParams.get("redirect_uri")!;
+    await expect(done.controller.complete(done.flow.flowId!, `${redirect}?state=fixture&code=pasted`)).rejects.toThrow(refusal);
+    expect(verify).toHaveBeenCalledOnce();
+    expect(done.signedIn).not.toHaveBeenCalled();
+    expect(await done.controller.get(done.flow.flowId!)).toMatchObject({ phase: "failed", message: refusal });
+  }, 60_000);
+
+  it("refuses a sign-in when its verification cannot read the account", async () => {
+    const done = await signIn("state-unreadable", readFileSync(FAKE_SIGNIN), async () => { throw new Error("Google did not answer"); });
+    const redirect = new URL(done.flow.authorizationUrl!).searchParams.get("redirect_uri")!;
+    await expect(done.controller.complete(done.flow.flowId!, `${redirect}?state=fixture&code=pasted`)).rejects.toThrow("could not confirm");
+    expect(done.signedIn).not.toHaveBeenCalled();
+    expect(await done.controller.get(done.flow.flowId!)).toMatchObject({ phase: "failed" });
   }, 60_000);
 
   it("refuses a second redirect once one was accepted", async () => {

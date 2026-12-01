@@ -129,6 +129,29 @@ describe.skipIf(WINDOWS)("a sign-in run by the CLI", () => {
     expect(fixture.entries().find((entry) => entry.event === "login-code")).toMatchObject({ accepted: true, asAddress: false });
   }, 60_000);
 
+  it("refuses a finished sign-in its verification will not keep", async () => {
+    const { directory, runtime, env, fixture } = setup();
+    const refusal = "Google's Antigravity terms do not allow personal @gmail.com accounts, so this sign-in was not kept.";
+    const hooks = { signedIn: vi.fn(), verify: vi.fn(async () => refusal) };
+    const login = new TrackedLogin(hooks);
+    const started = await login.start(runtime, await profileOf(directory, runtime, env));
+    await expect(login.complete(started.flowId!, "fixture-code")).rejects.toThrow(refusal);
+    expect(hooks.verify).toHaveBeenCalledOnce();
+    expect(hooks.signedIn).not.toHaveBeenCalled();
+    expect(await login.get(started.flowId!)).toMatchObject({ phase: "failed", message: refusal });
+    expect(fixture.entries().find((entry) => entry.event === "login-code")).toMatchObject({ accepted: true });
+  }, 60_000);
+
+  it("refuses a kept-up CLI's sign-in when its verification cannot read the account", async () => {
+    const { directory, runtime, env } = setup({ FAKE_AGY_LOGIN: "stay" });
+    const hooks = { signedIn: vi.fn(), confirm: vi.fn(async () => true), verify: vi.fn(async () => { throw new Error("Google did not answer"); }) };
+    const login = new TrackedLogin(hooks, { submitMs: 400 });
+    const started = await login.start(runtime, await profileOf(directory, runtime, env));
+    await expect(login.complete(started.flowId!, "fixture-code")).rejects.toThrow("could not confirm");
+    expect(hooks.signedIn).not.toHaveBeenCalled();
+    expect(await login.get(started.flowId!)).toMatchObject({ phase: "failed" });
+  }, 60_000);
+
   it("hands the CLI the page's address when that is what was pasted", async () => {
     const { directory, runtime, env, fixture } = setup();
     const login = new TrackedLogin({ signedIn: () => {} });

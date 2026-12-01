@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "@/lib/i18n";
 import { BotEditorStore, type InstanceInfo, type useStore } from "@/state/store";
-import { EngineSetup } from "./EngineSetup";
+import { AntigravitySignIn, EngineSetup } from "./EngineSetup";
 
 const antigravity: InstanceInfo = {
   instanceId: "antigravity", driverKind: "antigravityAgent", displayName: "Antigravity",
@@ -128,6 +128,14 @@ it("says each account has its own Google account on the sign-in card, on either 
     expect(host.textContent).toContain("has its own Google account");
     expect(host.textContent).not.toContain("keeps one sign-in");
   }
+});
+
+it("says which Google accounts can connect on the account sign-in panel", () => {
+  vi.stubGlobal("ogb", { platform: "linux", remoteClient: { active: false }, openExternal: vi.fn(async () => {}) });
+  const store = { state: { config: {} }, dispatch: vi.fn(), refreshInstances: vi.fn(async () => {}), refreshModels: vi.fn(async () => {}) } as unknown as ReturnType<typeof useStore>;
+  flushSync(() => root.render(createElement(BotEditorStore, { value: store, children: createElement(AntigravitySignIn, { instance: antigravity, onDone: () => {} }) })));
+  expect(host.textContent).toContain("do not allow third-party apps");
+  expect(host.textContent).toContain("@gmail.com");
 });
 
 it("describes and labels the install as Google's Antigravity CLI, unless the path asks for the pinned runtime alone", () => {

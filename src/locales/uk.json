@@ -1487,7 +1487,6 @@
   "engineSetup.googleFailed": "Вхід через Google не завершено. Почніть знову.",
   "engineSetup.signInTitle": "Увійти в {name}",
   "engineSetup.installTitle": "Встановити {name}",
-  "engineSetup.managedSignIn": "Кожне налаштування Antigravity має власний акаунт Google. Ваш браузер виконує безпечний вхід.",
   "engineSetup.terminalSignIn": "Завершіть вхід в акаунт у терміналі. Потім знову відкрийте це меню, і ми перевіримо.",
   "engineSetup.injectDesc": "Встановіть агента один раз — і ви зможете запускати його з локальними моделями без входу в хмару.",
   "engineSetup.managedDesc": "{app} встановлює власний перевірений рантайм Antigravity. Він окремий від застосунку Antigravity і agy CLI; встановіть його тут, увійдіть через Google, і цей список моделей оновиться з вашого акаунта.",

@@ -3899,7 +3899,6 @@
   "engineSetup.googleFailed": "L'accesso con Google non è stato completato. Ricomincia.",
   "engineSetup.signInTitle": "Accedi a {name}",
   "engineSetup.installTitle": "Installa {name}",
-  "engineSetup.managedSignIn": "Ogni configurazione di Antigravity ha il suo account Google. Il browser completa l'accesso sicuro.",
   "engines.antigravity.switchCli": "Passa a Google Antigravity CLI",
   "engines.antigravity.switchCliNote": "La CLI Antigravity di Google sostituisce Classic runtime. Dopo il passaggio, accedi con Google ancora una volta.",
   "engineSetup.terminalSignIn": "Completa l'accesso all'account nel Terminale. Riapri questo menu dopo e ricontrolliamo.",

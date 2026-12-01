@@ -2314,7 +2314,6 @@
   "engineSetup.googleFailed": "Google girişi tamamlanamadı. Yeniden başlatın.",
   "engineSetup.signInTitle": "{name} servisine giriş yap",
   "engineSetup.installTitle": "{name} Kur",
-  "engineSetup.managedSignIn": "Her Antigravity kurulumunun kendi Google hesabı vardır. Güvenli girişi tarayıcınız tamamlar.",
   "engineSetup.terminalSignIn": "Hesap girişini Terminal'de tamamlayın. Ardından bu menüyü tekrar açtığınızda kontrol edeceğiz.",
   "engineSetup.injectDesc": "Ajanı bir kez kurun, ardından yerel modellerle çalıştırabilirsiniz; bulut girişi gerekmez.",
   "engineSetup.managedDesc": "{app} kendi doğrulanmış Antigravity çalışma zamanını kurar. Antigravity uygulaması ve agy CLI'dan ayrıdır; buradan kurun, Google ile giriş yapın, bu model listesi hesabınızdan yenilenecektir.",

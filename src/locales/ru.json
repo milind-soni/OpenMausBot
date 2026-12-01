@@ -2893,7 +2893,6 @@
   "engineSetup.googleFailed": "Вход через Google не завершён. Начните заново.",
   "engineSetup.signInTitle": "Вход в {name}",
   "engineSetup.installTitle": "Установить {name}",
-  "engineSetup.managedSignIn": "У каждого экземпляра Antigravity свой аккаунт Google. Безопасный вход выполняется в вашем браузере.",
   "engineSetup.terminalSignIn": "Завершите вход в аккаунт в Терминале. После этого снова откройте это меню, и мы проверим ещё раз.",
   "engineSetup.injectDesc": "Установите агента один раз, и вы сможете запускать его с локальными моделями — вход в облако не требуется.",
   "engineSetup.managedDesc": "{app} устанавливает собственную проверенную среду выполнения Antigravity. Она отдельна от приложения Antigravity и CLI agy: установите её здесь, войдите через Google, и этот список моделей обновится из вашего аккаунта.",

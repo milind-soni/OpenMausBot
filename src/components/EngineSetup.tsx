@@ -286,7 +286,13 @@ function installsAntigravityCli(instance: InstanceInfo): boolean {
 }
 
 export function AntigravitySignIn({ instance, onDone }: { instance: InstanceInfo; onDone: () => void }) {
-  return instance.install?.managed ? <ManagedEngineSetup instance={instance} signInOnly autoStart onDone={onDone} /> : <EngineSetup instance={instance} unframed />;
+  if (!instance.install?.managed) return <EngineSetup instance={instance} unframed />;
+  return (
+    <>
+      <p className="mt-2 text-[12px] leading-relaxed text-ink-secondary">{t("engineSetup.managedSignIn")}</p>
+      <ManagedEngineSetup instance={instance} signInOnly autoStart onDone={onDone} />
+    </>
+  );
 }
 
 type GoogleStart = { auth: { phase: string; flowId?: string; authorizationUrl?: string; kind?: string } };

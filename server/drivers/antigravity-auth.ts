@@ -20,6 +20,7 @@ import {
   validateAntigravityCallbackUrl,
   type AntigravityProfile,
 } from "./antigravity-acp.ts";
+import { ANTIGRAVITY_UNKNOWN_ACCOUNT_REFUSAL } from "./antigravity-eligibility.ts";
 import type { AntigravityRuntime } from "./antigravity-runtime.ts";
 
 const AUTH_TIMEOUT_MS = 5 * 60_000;
@@ -63,9 +64,11 @@ export class AntigravityAuthController {
   private flow: AuthFlow | null = null;
   private ended: ProviderAuthenticationStatus | null = null;
   private readonly onSignedIn: () => void;
+  private readonly verify: () => Promise<string | null>;
 
-  constructor(onSignedIn: () => void = () => {}) {
+  constructor(onSignedIn: () => void = () => {}, verify: () => Promise<string | null> = async () => null) {
     this.onSignedIn = onSignedIn;
+    this.verify = verify;
   }
 
   async start(runtime: AntigravityRuntime, profile: AntigravityProfile): Promise<ProviderAuthenticationStart> {
@@ -127,8 +130,15 @@ export class AntigravityAuthController {
   /** The flow's end: signed in, or one of the fixed lines. */
   private settle(flow: () => AuthFlow, signedIn: Promise<unknown>): Promise<void> {
     return signedIn.then(
-      () => {
-        if (this.end(flow(), "succeeded")) this.onSignedIn();
+      async () => {
+        const current = flow();
+        current.close();
+        const refusal = await this.verify().catch(() => ANTIGRAVITY_UNKNOWN_ACCOUNT_REFUSAL);
+        if (refusal) {
+          if (this.end(current, "failed", refusal)) throw new Error(refusal);
+          return;
+        }
+        if (this.end(current, "succeeded")) this.onSignedIn();
       },
       (error) => {
         const { phase, message } = failureLine(error);

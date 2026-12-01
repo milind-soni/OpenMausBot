@@ -57,7 +57,12 @@ const signedIn = () => existsSync(credentialFile);
 
 function signIn(): void {
   mkdirSync(join(credentialFile, ".."), { recursive: true });
-  writeFileSync(credentialFile, `${JSON.stringify({ fixture: "offline, not a credential" })}\n`, { mode: 0o600 });
+  // The default file is deliberately not a credential. A test that runs the app's account check asks for a readable
+  // shape, whose token it answers for itself.
+  const stored = process.env.FAKE_AGY_TOKEN_SHAPE === "readable"
+    ? { token: { access_token: "fixture-access-token", expiry: "2099-01-01T00:00:00Z" } }
+    : { fixture: "offline, not a credential" };
+  writeFileSync(credentialFile, `${JSON.stringify(stored)}\n`, { mode: 0o600 });
 }
 
 if (argv.includes("--login")) {

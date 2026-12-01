@@ -42,6 +42,7 @@ function pinnedRuntime(name = "agy_acp_server"): string {
 }
 
 afterEach(async () => {
+  vi.unstubAllGlobals();
   for (const instance of instances.splice(0)) await instance.dispose();
   rmSync(join(antigravityRuntimesRoot(DATA_DIR), `${process.platform}-${process.arch}`), { recursive: true, force: true });
   while (scratch.length) await removeTempDir(scratch.pop()!);
@@ -100,6 +101,30 @@ describe.skipIf(WINDOWS)("signing in to the native Antigravity CLI", () => {
 
     expect(fixture.methods()).not.toContain("authenticate");
   }, 120_000);
+
+  it("refuses a finished sign-in on a personal Gmail account and removes its sign-in", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => String(input).includes("/oauth2/v3/userinfo")
+      ? Response.json({ email: "person@gmail.com" })
+      : new Response("{}", { status: 404 })));
+    const fixture = nativeFixture(folder());
+    const instance = await create("antigravity-native-gmail", fixture, { FAKE_AGY_TOKEN_SHAPE: "readable" });
+    const started = await instance.startAuthentication!();
+    await expect(instance.completeAuthentication!(started.flowId!, "fixture-code")).rejects.toThrow("personal @gmail.com or @googlemail.com");
+    expect(existsSync(credentials("antigravity-native-gmail"))).toBe(false);
+    expect(await instance.snapshot()).toMatchObject({ authenticated: false });
+  }, 60_000);
+
+  it("keeps a finished sign-in on another domain", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => String(input).includes("/oauth2/v3/userinfo")
+      ? Response.json({ email: "person@example.com" })
+      : new Response("{}", { status: 404 })));
+    const fixture = nativeFixture(folder());
+    const instance = await create("antigravity-native-example", fixture, { FAKE_AGY_TOKEN_SHAPE: "readable" });
+    const started = await instance.startAuthentication!();
+    await instance.completeAuthentication!(started.flowId!, "fixture-code");
+    expect(await instance.getAuthentication!(started.flowId!)).toMatchObject({ phase: "succeeded" });
+    expect(existsSync(credentials("antigravity-native-example"))).toBe(true);
+  }, 60_000);
 
   it("reads a CLI signed in through --login as signed in, and runs the turn", async () => {
     const fixture = nativeFixture(folder());

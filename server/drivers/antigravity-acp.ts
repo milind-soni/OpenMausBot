@@ -226,6 +226,11 @@ export async function removeAntigravitySignIn(instanceId: string, baseDir = DATA
   for (const path of antigravitySignInPaths(instanceId, baseDir)) await rm(path, { force: true, maxRetries: 4, retryDelay: 250 });
 }
 
+/** Removes the sign-in file a refused sign-in just wrote. The other runtime's stored sign-in, if any, stays. */
+export async function removeAntigravitySignInFile(tokenPath: string): Promise<void> {
+  await rm(tokenPath, { force: true, maxRetries: 4, retryDelay: 250 });
+}
+
 /** The runtime asked for a Google sign-in although a token file is stored (a revoked or ineligible account). */
 export class AntigravitySignInRequired extends Error {
   constructor() {

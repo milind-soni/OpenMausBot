@@ -37,12 +37,14 @@ import {
   probeAntigravityModels,
   type AntigravityProfile,
   removeAntigravitySignIn,
+  removeAntigravitySignInFile,
   validateAntigravityRuntime,
   verifyAntigravityBrowserHelper,
 } from "./antigravity-acp.ts";
 import { antigravityHarnessFailure, antigravityLimitFacts, watchAntigravityPromptOutcome } from "./antigravity-turn-outcome.ts";
 import { splitAntigravityThinking } from "./antigravity-models.ts";
 import { AntigravityAuthController } from "./antigravity-auth.ts";
+import { ANTIGRAVITY_UNKNOWN_ACCOUNT_REFUSAL, hasStoredSignIn, verifyAntigravitySignIn } from "./antigravity-eligibility.ts";
 import { AntigravityCliLogin, type LoginProcesses } from "./antigravity-native-login.ts";
 import { NativeSignInCache, antigravityCliRefusedSession, antigravityCliSignIn, signOutAntigravityCli } from "./antigravity-native-status.ts";
 import { AcpDiscoveryRpcError, AcpDiscoveryTimeoutError } from "./acp/custom-model-catalog.ts";
@@ -359,10 +361,6 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
       scheduleAntigravityTempSweep(input.instanceId);
       scheduleAntigravityTempSweep(VERIFICATION_TEMP_KEY);
     });
-    const auth = new AntigravityAuthController(() => {
-      noteAntigravitySignedIn(antigravityTokenPath(input.instanceId));
-      void base.refreshModels?.();
-    });
     let signingOut: Promise<void> = Promise.resolve();
     let installFailure: string | undefined;
     // A GUI launch's raw PATH may omit the official runtime the model picker found.
@@ -377,6 +375,30 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
       });
       return { runtime, profile };
     };
+    const verifyCurrentSignIn = async (): Promise<string | null> => {
+      try {
+        const { runtime, profile } = await runtimeAndProfile();
+        const tokenPath = runtime.harnessPath === null ? antigravityCliTokenPath(input.instanceId) : profile.tokenPath;
+        // A runtime that reported success without writing a sign-in this app can read leaves no account to name or
+        // check; the flow stands as the runtime reported it.
+        if (!hasStoredSignIn(tokenPath)) return null;
+        return await verifyAntigravitySignIn({
+          tokenPath,
+          remove: async () => {
+            nativeSignIn.forget(input.instanceId);
+            await removeAntigravitySignInFile(tokenPath);
+          },
+        });
+      } catch {
+        nativeSignIn.forget(input.instanceId);
+        await removeAntigravitySignIn(input.instanceId).catch(() => undefined);
+        return ANTIGRAVITY_UNKNOWN_ACCOUNT_REFUSAL;
+      }
+    };
+    const auth = new AntigravityAuthController(() => {
+      noteAntigravitySignedIn(antigravityTokenPath(input.instanceId));
+      void base.refreshModels?.();
+    }, verifyCurrentSignIn);
     const alive = loginProcesses.get(input.instanceId) ?? new Map();
     loginProcesses.set(input.instanceId, alive);
     const login = new AntigravityCliLogin({
@@ -384,6 +406,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
         nativeSignIn.forget(input.instanceId);
         void base.refreshModels?.();
       },
+      verify: verifyCurrentSignIn,
       confirm: async () => {
         await nativeSignOutDone(input.instanceId);
         const { runtime, profile } = await runtimeAndProfile();

@@ -3933,7 +3933,7 @@
   "engineSetup.googleFailed": "Google sign-in did not finish. Start again.",
   "engineSetup.signInTitle": "Sign in to {name}",
   "engineSetup.installTitle": "Install {name}",
-  "engineSetup.managedSignIn": "Each Antigravity setup has its own Google account. Your browser completes the secure sign-in.",
+  "engineSetup.managedSignIn": "Each Antigravity setup has its own Google account. Google's Antigravity terms do not allow third-party apps to use the service, so personal @gmail.com and @googlemail.com accounts cannot be connected here; use a Gemini API key instead. Your browser completes the secure sign-in.",
   "engines.antigravity.switchCli": "Switch to Google Antigravity CLI",
   "engines.antigravity.switchCliNote": "Google's Antigravity CLI replaces the Classic runtime. After you switch, you sign in with Google once more.",
   "engineSetup.terminalSignIn": "Finish the account sign-in in Terminal. Reopen this menu afterward and we’ll check again.",

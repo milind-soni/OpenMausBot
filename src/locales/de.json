@@ -1476,7 +1476,6 @@
   "engineSetup.googleFailed": "Die Google-Anmeldung wurde nicht abgeschlossen. Starte sie erneut.",
   "engineSetup.signInTitle": "Bei {name} anmelden",
   "engineSetup.installTitle": "{name} installieren",
-  "engineSetup.managedSignIn": "Jede Antigravity-Einrichtung hat ein eigenes Google-Konto. Dein Browser schließt die sichere Anmeldung ab.",
   "engineSetup.terminalSignIn": "Schließ die Kontoanmeldung im Terminal ab. Öffne dieses Menü danach erneut, dann prüfen wir noch einmal.",
   "engineSetup.injectDesc": "Installiere den Agenten einmal, dann kannst du ihn mit lokalen Modellen betreiben — ohne Cloud-Anmeldung.",
   "engineSetup.managedDesc": "{app} installiert seine eigene geprüfte Antigravity-Laufzeit. Sie ist unabhängig von der Antigravity-App und der agy-CLI; installiere sie hier, melde dich mit Google an, und diese Modellliste aktualisiert sich aus deinem Konto.",

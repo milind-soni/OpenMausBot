@@ -1319,7 +1319,6 @@
   "engineSetup.googleFailed": "La connexion Google n'a pas abouti. Recommencez.",
   "engineSetup.signInTitle": "Se connecter à {name}",
   "engineSetup.installTitle": "Installer {name}",
-  "engineSetup.managedSignIn": "Chaque configuration Antigravity a son propre compte Google. Votre navigateur termine la connexion sécurisée.",
   "engineSetup.terminalSignIn": "Terminez la connexion au compte dans le Terminal. Rouvrez ensuite ce menu et nous vérifierons à nouveau.",
   "engineSetup.injectDesc": "Installez l'agent une fois, puis utilisez-le avec des modèles locaux — sans connexion au cloud.",
   "engineSetup.managedDesc": "{app} installe son propre runtime Antigravity vérifié. Il est distinct de l'application Antigravity et de la CLI agy ; installez-le ici, connectez-vous avec Google, et cette liste de modèles se mettra à jour depuis votre compte.",

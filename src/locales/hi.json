@@ -1317,7 +1317,6 @@
   "engineSetup.googleFailed": "Google साइन-इन पूरा नहीं हुआ। फिर से शुरू करें।",
   "engineSetup.signInTitle": "{name} में साइन इन करें",
   "engineSetup.installTitle": "{name} इंस्टॉल करें",
-  "engineSetup.managedSignIn": "हर Antigravity सेटअप का अपना Google खाता होता है। सुरक्षित साइन-इन आपका ब्राउज़र पूरा करता है।",
   "engineSetup.terminalSignIn": "खाते का साइन-इन टर्मिनल में पूरा करें। फिर यह मेन्यू दोबारा खोलें, हम फिर से जाँच लेंगे।",
   "engineSetup.injectDesc": "एजेंट एक बार इंस्टॉल करें, फिर लोकल मॉडल के साथ चलाएँ — क्लाउड साइन-इन की ज़रूरत नहीं।",
   "engineSetup.managedDesc": "{app} अपना सत्यापित Antigravity रनटाइम इंस्टॉल करता है। यह Antigravity ऐप और agy CLI से अलग है; इसे यहाँ इंस्टॉल करें, Google से साइन इन करें, और यह मॉडल सूची आपके खाते से ताज़ा हो जाएगी।",
