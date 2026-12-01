@@ -13,6 +13,10 @@ const imagesApiResponseSchema = z.object({
   data: z.array(z.object({ b64_json: z.string().min(1).nullish() })).min(1),
 });
 
+const geminiResponseSchema = z.object({
+  candidates: z.array(z.object({ content: z.object({ parts: z.array(z.object({ thought: z.boolean().optional(), inlineData: z.object({ data: z.string() }).optional() })) }).optional() })),
+});
+
 export interface ImageCredentials {
   imageGen?: ImageGenerationConfig;
   xai?: { key?: string };
@@ -39,6 +43,8 @@ export interface ImageRequest {
   gif?: { frames?: number; frameDurationMs?: number };
   /** Changes `image` instead of making a new one; `markup` is a transparent PNG of marks drawn over it. GPT-Image-2.6 only. */
   edit?: { image: ImageInput; markup?: ImageInput };
+  /** Images the new one is made from, such as a logo, a product shot or a character, in the order given. */
+  references?: readonly ImageInput[];
 }
 
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -75,6 +81,27 @@ export interface GeneratedSlotImage extends GeneratedImage, ImageSlot {
 }
 
 const OPENAI_SIZES: Record<ImageAspect, string> = { "1:1": "1024x1024", "16:9": "1536x1024", "9:16": "1024x1536" };
+const OPENAI_EDITS_URL = "https://api.openai.com/v1/images/edits";
+
+/** How a provider's request carries reference images. */
+interface ReferenceWire {
+  url: (slot: ImageSlot) => string;
+  /** The request body, from the fields a plain generation sends and the references. */
+  body: (plain: Record<string, unknown>, references: readonly ImageInput[], request: ImageRequest) => FormData | Record<string, unknown>;
+  /** Headers carrying the key, when it is not a bearer token. */
+  auth?: (key: string) => Record<string, string>;
+  /** The answer's base64 image when it is not an Images API answer: undefined when there is none. */
+  image?: (answer: unknown) => string | undefined;
+}
+
+const dataUrl = (image: ImageInput) => `data:${image.mime};base64,${image.bytes.toString("base64")}`;
+
+function multipart(fields: Record<string, unknown>, files: ReadonlyArray<readonly [field: string, image: ImageInput, name: string]>): FormData {
+  const form = new FormData();
+  for (const [key, value] of Object.entries(fields)) form.append(key, String(value));
+  for (const [field, image, name] of files) form.append(field, new Blob([new Uint8Array(image.bytes)], { type: image.mime }), name);
+  return form;
+}
 
 const PROVIDERS: Record<ImageProvider, {
   name: string;
@@ -83,14 +110,18 @@ const PROVIDERS: Record<ImageProvider, {
   url: (cfg: ImageCredentials) => string;
   editUrl?: string;
   body: (request: ImageRequest) => Record<string, unknown>;
+  /** Absent when the provider cannot make an image from reference images. */
+  references?: ReferenceWire;
 }> = {
   openai: {
     name: "OpenAI",
     missing: "Add an OpenAI image API key first",
     key: (cfg) => cfg.imageGen?.key,
     url: () => "https://api.openai.com/v1/images/generations",
-    editUrl: "https://api.openai.com/v1/images/edits",
+    editUrl: OPENAI_EDITS_URL,
     body: (request) => ({ size: OPENAI_SIZES[request.aspect ?? "1:1"], quality: request.draft ? "low" : "auto", output_format: "webp" }),
+    // GPT image models take up to 16 images as repeated image[] parts.
+    references: { url: () => OPENAI_EDITS_URL, body: (plain, references) => multipart(plain, references.map((image, index) => ["image[]", image, `reference-${index + 1}`] as const)) },
   },
   xai: {
     name: "xAI",
@@ -98,6 +129,8 @@ const PROVIDERS: Record<ImageProvider, {
     key: (cfg) => cfg.xai?.key,
     url: () => "https://api.x.ai/v1/images/generations",
     body: (request) => ({ response_format: "b64_json", aspect_ratio: request.aspect ?? "1:1" }),
+    // Multi-image editing takes up to five source images.
+    references: { url: () => "https://api.x.ai/v1/images/edits", body: (plain, references) => ({ ...plain, images: references.map((image) => ({ type: "image_url", url: dataUrl(image) })) }) },
   },
   gemini: {
     name: "Gemini",
@@ -106,6 +139,17 @@ const PROVIDERS: Record<ImageProvider, {
     // Google's OpenAI-compatible route; the native API has no stable Images shape.
     url: () => "https://generativelanguage.googleapis.com/v1beta/openai/images/generations",
     body: (request) => ({ response_format: "b64_json", size: OPENAI_SIZES[request.aspect ?? "1:1"], n: 1 }),
+    // The OpenAI-compatible route takes no input images, so references go to the native generateContent.
+    references: {
+      url: (slot) => `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(slot.model)}:generateContent`,
+      body: (_plain, references, request) => ({
+        contents: [{ parts: [{ text: request.prompt }, ...references.map((image) => ({ inlineData: { mimeType: image.mime, data: image.bytes.toString("base64") } }))] }],
+        generationConfig: { responseModalities: ["TEXT", "IMAGE"], imageConfig: { aspectRatio: request.aspect ?? "1:1" } },
+      }),
+      auth: (key) => ({ "x-goog-api-key": key }),
+      // A thinking model may also return draft images as thought parts; the final image is the last other one.
+      image: (answer) => geminiResponseSchema.safeParse(answer).data?.candidates[0]?.content?.parts.findLast((part) => part.inlineData && !part.thought)?.inlineData?.data,
+    },
   },
   openrouter: {
     name: "OpenRouter",
@@ -113,6 +157,10 @@ const PROVIDERS: Record<ImageProvider, {
     key: (cfg) => cfg.openrouter?.key,
     url: () => "https://openrouter.ai/api/v1/images",
     body: (request) => ({ aspect_ratio: request.aspect ?? "1:1" }),
+    references: {
+      url: () => "https://openrouter.ai/api/v1/images",
+      body: (plain, references) => ({ ...plain, input_references: references.map((image) => ({ type: "image_url", image_url: { url: dataUrl(image) } })) }),
+    },
   },
   higgsfield: {
     name: "Higgsfield",
@@ -133,6 +181,8 @@ const PROVIDERS: Record<ImageProvider, {
 export function imageProviderName(provider: ImageProvider): string {
   return PROVIDERS[provider].name;
 }
+
+const REFERENCE_PROVIDERS = new Intl.ListFormat("en").format(IMAGE_PROVIDERS.filter((provider) => PROVIDERS[provider].references).map(imageProviderName));
 
 export function imageProviderKey(cfg: ImageCredentials, provider: ImageProvider): string {
   return PROVIDERS[provider].key(cfg)?.trim() ?? "";
@@ -231,6 +281,12 @@ async function boundedResponseText(response: Response): Promise<string> {
   }
 }
 
+/** null when the answer has an image entry but no inline data, such as a url only. */
+function imagesApiImage(answer: unknown): string | null | undefined {
+  const parsed = imagesApiResponseSchema.safeParse(answer);
+  return parsed.success ? parsed.data.data[0]!.b64_json ?? null : undefined;
+}
+
 function unreached(error: unknown): boolean {
   const code = (error as { cause?: { code?: unknown } } | null)?.cause?.code;
   return typeof code === "string" && UNREACHED_CODES.has(code);
@@ -246,15 +302,18 @@ export async function generateImageWith(
 ): Promise<GeneratedImage> {
   const provider = PROVIDERS[slot.provider];
   if (!imageSlotConfigured(cfg, slot)) fail(provider.missing, 409, true);
+  const { edit } = request;
+  const references = request.references?.length ? request.references : undefined;
+  const wire = references && provider.references;
+  if (references && !wire) {
+    fail(`${provider.name} cannot make an image from reference images; ${REFERENCE_PROVIDERS} can`, 409, true);
+  }
   if (slot.provider === "higgsfield") {
     if (request.edit || request.gif) fail("Higgsfield makes new images only: no edits or animated GIFs", 409, true);
     return generateHiggsfieldImage({ model: slot.model, prompt: request.prompt, ...(request.aspect && { aspect: request.aspect }) }, { ...(cancel && { signal: cancel }) });
   }
 
   const apiKey = provider.key(cfg)?.trim();
-  const { edit } = request;
-  const headers: Record<string, string> = edit ? {} : { "content-type": "application/json" };
-  if (apiKey) headers.authorization = `Bearer ${apiKey}`;
   const gpt26 = supportsImageComplexity(slot);
   if (request.gif && !gpt26) fail("Animated GIFs need a GPT-Image-2.6 model (Sunburst or Flare) on OpenAI", 409, true);
   const complexity = gpt26 ? cfg.imageGen?.complexity : undefined;
@@ -264,27 +323,25 @@ export async function generateImageWith(
   };
   if (edit && !(gpt26 && provider.editUrl)) fail("Editing an image needs a GPT-Image-2.6 model (Sunburst or Flare) on OpenAI", 409, true);
   const { size: generatedSize, ...params } = provider.body(request);
-  const url = (edit && provider.editUrl) || provider.url(cfg);
+  const url = wire ? wire.url(slot) : (edit && provider.editUrl) || provider.url(cfg);
   const body = {
     model: slot.model, prompt: request.prompt, ...(edit ? params : { ...params, size: generatedSize }),
     ...(complexity && { complexity }), ...gif,
   };
-  const multipart = (fields: Record<string, unknown>, { image, markup }: NonNullable<typeof edit>) => {
-    const form = new FormData();
-    for (const [key, value] of Object.entries(fields)) form.append(key, String(value));
-    form.append("image", new Blob([new Uint8Array(image.bytes)], { type: image.mime }), "image");
-    if (markup) form.append("markup", new Blob([new Uint8Array(markup.bytes)], { type: markup.mime }), "markup.png");
-    return form;
-  };
+  const payload = wire && references ? wire.body(body, references, request)
+    : edit ? multipart(body, [["image", edit.image, "image"], ...edit.markup ? [["markup", edit.markup, "markup.png"] as const] : []])
+    : body;
+  const headers: Record<string, string> = payload instanceof FormData ? {} : { "content-type": "application/json" };
+  if (apiKey) Object.assign(headers, wire?.auth ? wire.auth(apiKey) : { authorization: `Bearer ${apiKey}` });
 
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const cancelled = () => cancel?.aborted === true && !timeoutSignal.aborted;
-  const send = async (payload: Record<string, unknown>): Promise<Response> => {
+  const send = async (content: FormData | Record<string, unknown>): Promise<Response> => {
     try {
       return await fetchImpl(url, {
         method: "POST",
         headers,
-        body: edit ? multipart(payload, edit) : JSON.stringify(payload),
+        body: content instanceof FormData ? content : JSON.stringify(content),
         redirect: "error",
         signal: cancel ? AbortSignal.any([timeoutSignal, cancel]) : timeoutSignal,
       });
@@ -295,7 +352,7 @@ export async function generateImageWith(
       fail(`Could not reach ${provider.name} image generation`, 502, unreached(error));
     }
   };
-  let response = await send(body);
+  let response = await send(payload);
 
   // Some Custom gateways accept only size "auto" and reject every exact size, so a failed exact size gets one retry with "auto".
   if (!response.ok && slot.provider === "custom" && !NOT_STARTED_STATUSES.has(response.status)) {
@@ -334,9 +391,8 @@ export async function generateImageWith(
   } catch {
     fail(`${provider.name} returned an invalid image response`, 502);
   }
-  const parsed = imagesApiResponseSchema.safeParse(parsedJson);
-  if (!parsed.success) fail(`${provider.name} returned no generated image`, 502);
-  const encoded = parsed.data.data[0]!.b64_json;
+  const encoded = (wire?.image ?? imagesApiImage)(parsedJson);
+  if (encoded === undefined) fail(`${provider.name} returned no generated image`, 502);
   if (!encoded) {
     // Never fetch a URL a provider returns; compatible gateways must answer with inline b64_json.
     fail(`${provider.name} image generation must return base64 image data (b64_json)`, 502);

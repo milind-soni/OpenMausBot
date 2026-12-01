@@ -119,6 +119,87 @@ describe("image edits", () => {
   });
 });
 
+describe("reference images", () => {
+  const orb = { bytes: Buffer.from("orb"), mime: "image/png" };
+  const arena = { bytes: Buffer.from("arena"), mime: "image/jpeg" };
+  const references = [orb, arena];
+  const dataUrl = (image: typeof orb) => `data:${image.mime};base64,${image.bytes.toString("base64")}`;
+  const sent = async (cfg: Parameters<typeof generateImage>[0], answer = imageResponse()) => {
+    const fetchMock = vi.fn<typeof fetch>(async () => answer);
+    const made = await generateImage(cfg, { prompt: "orb gladiators in the colosseum", aspect: "16:9", references }, { fetchImpl: fetchMock });
+    const [url, init] = fetchMock.mock.calls[0]!;
+    return { made, url, init: init!, fetchMock };
+  };
+
+  it("sends OpenAI each reference as an image[] part at /images/edits, keeping the size", async () => {
+    const { url, init } = await sent({ imageGen: { key: "openai-secret", primary: { provider: "openai", model: "gpt-image-2" } } });
+    const form = init.body as FormData;
+    expect(url).toBe("https://api.openai.com/v1/images/edits");
+    expect(init.headers).toEqual({ authorization: "Bearer openai-secret" });
+    expect(form.get("model")).toBe("gpt-image-2");
+    expect(form.get("size")).toBe("1536x1024");
+    const parts = form.getAll("image[]") as Blob[];
+    expect(await Promise.all(parts.map(async (part) => [part.type, Buffer.from(await part.arrayBuffer()).toString()]))).toEqual([["image/png", "orb"], ["image/jpeg", "arena"]]);
+  });
+
+  it("sends xAI the references as images at /images/edits", async () => {
+    const { url, init } = await sent({ xai: { key: "xai-secret" }, imageGen: { primary: { provider: "xai" } } });
+    expect(url).toBe("https://api.x.ai/v1/images/edits");
+    expect(init.headers).toMatchObject({ authorization: "Bearer xai-secret" });
+    expect(JSON.parse(String(init.body))).toEqual({
+      model: "grok-imagine-image-2.0", prompt: "orb gladiators in the colosseum", response_format: "b64_json", aspect_ratio: "16:9",
+      images: references.map((image) => ({ type: "image_url", url: dataUrl(image) })),
+    });
+  });
+
+  it("sends OpenRouter the references as input_references on its image endpoint", async () => {
+    const { url, init } = await sent({ openrouter: { key: "or-secret" }, imageGen: { primary: { provider: "openrouter" } } });
+    expect(url).toBe("https://openrouter.ai/api/v1/images");
+    expect(JSON.parse(String(init.body))).toEqual({
+      model: "google/gemini-2.5-flash-image", prompt: "orb gladiators in the colosseum", aspect_ratio: "16:9",
+      input_references: references.map((image) => ({ type: "image_url", image_url: { url: dataUrl(image) } })),
+    });
+  });
+
+  it("sends Gemini the references as inline parts to the native generateContent, and reads the final image from its answer", async () => {
+    const draft = { thought: true, inlineData: { mimeType: "image/png", data: Buffer.from("draft").toString("base64") } };
+    const answer = new Response(JSON.stringify({ candidates: [{ content: { parts: [draft, { text: "Here they are." }, { inlineData: { mimeType: "image/png", data: PNG.toString("base64") } }] } }] }));
+    const { made, url, init } = await sent({ imageGen: { geminiKey: "gemini-secret", primary: { provider: "gemini" } } }, answer);
+    expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent");
+    expect(init.headers).toEqual({ "content-type": "application/json", "x-goog-api-key": "gemini-secret" });
+    expect(JSON.parse(String(init.body))).toEqual({
+      contents: [{ parts: [
+        { text: "orb gladiators in the colosseum" },
+        ...references.map((image) => ({ inlineData: { mimeType: image.mime, data: image.bytes.toString("base64") } })),
+      ] }],
+      generationConfig: { responseModalities: ["TEXT", "IMAGE"], imageConfig: { aspectRatio: "16:9" } },
+    });
+    expect(made).toMatchObject({ provider: "gemini", bytes: PNG, mime: "image/png" });
+  });
+
+  it("says so when Gemini answers without an image", async () => {
+    const answer = new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "I can't make that." }] } }] }));
+    await expect(sent({ imageGen: { geminiKey: "gemini-secret", primary: { provider: "gemini" } } }, answer)).rejects.toThrow("Gemini returned no generated image");
+  });
+
+  it("moves past a base that cannot take references to a backup that can, without calling the base, and says why", async () => {
+    const cfg = { xai: { key: "xai-secret" }, imageGen: { customUrl: "http://127.0.0.1:4711/v1", customModel: "local", primary: { provider: "custom" as const }, fallback: { provider: "xai" as const } } };
+    const { made, fetchMock } = await sent(cfg);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(hostOf(fetchMock.mock.calls[0]!)).toBe("api.x.ai");
+    expect(made).toMatchObject({ provider: "xai", usedFallback: true, baseError: "Custom cannot make an image from reference images; OpenAI, xAI, Gemini, and OpenRouter can" });
+  });
+
+  it("refuses before any request when neither the base nor the backup can take references", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+    const cfg = { imageGen: { customUrl: "http://127.0.0.1:4711/v1", customModel: "local", primary: { provider: "custom" as const } } };
+    await expect(generateImage(cfg, { prompt: "orb", references }, { fetchImpl: fetchMock })).rejects.toMatchObject({
+      status: 409, message: "Custom cannot make an image from reference images; OpenAI, xAI, Gemini, and OpenRouter can",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
 describe("provider requests", () => {
   it("sends a Gemini key only to Google's OpenAI-compatible image route", async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
