@@ -4,7 +4,7 @@ import Markdown, { defaultUrlTransform, type Components, type ExtraProps, type O
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { fromMarkdown, type Options as MarkdownParseOptions } from "mdast-util-from-markdown";
-import { Check, Copy, Download, Eye, FolderOpen, LoaderCircle, RotateCcw, WrapText, X } from "lucide-react";
+import { Check, Download, Eye, FolderOpen, LoaderCircle, RotateCcw, WrapText } from "lucide-react"; import { CopyFeedbackIcon } from "./CopyFeedbackIcon";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
@@ -336,17 +336,17 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
           >
             {copied === "failed" ? (
               <>
-                <X size={12} className="text-danger" aria-hidden="true" />
+                <CopyFeedbackIcon state="failed" size={12} />
                 <span className="text-danger font-medium hidden sm:inline">{t("common.copyFailed")}</span>
               </>
             ) : copied === "copied" ? (
               <>
-                <Check size={12} className="text-success" aria-hidden="true" />
+                <CopyFeedbackIcon state="copied" size={12} />
                 <span className="text-success font-medium hidden sm:inline">{t("chat.code.copiedShort")}</span>
               </>
             ) : (
               <>
-                <Copy size={12} aria-hidden="true" />
+                <CopyFeedbackIcon state="idle" size={12} />
                 <span className="hidden sm:inline">{t("common.copy")}</span>
               </>
             )}

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act, createElement, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
@@ -217,5 +217,25 @@ describe("thinking shimmer box", () => {
     const phrase = host.querySelector(".thinking-shimmer")!;
     expect(phrase.textContent).toBe("Running a command");
     expect(phrase.querySelector(".thinking-sheen")?.getAttribute("aria-hidden")).toBe("true");
+  });
+});
+
+describe("TurnPresence arriving", () => {
+  it("is drawn in the commit that makes it visible, entering, not a frame later", () => {
+    const atCommit: boolean[] = [];
+    function Probe({ visible }: { visible: boolean }) {
+      useLayoutEffect(() => { atCommit.push(Boolean(host.querySelector(".turn-presence .turn-mascot-in"))); });
+      return createElement(TurnPresence, { avatar: null, visible, seed, since: null });
+    }
+    act(() => root.render(createElement(Probe, { visible: false })));
+    act(() => root.render(createElement(Probe, { visible: true })));
+    expect(atCommit.slice(0, 2)).toEqual([false, true]);
+    // Back after it left: it enters again rather than drawing the way out it last played.
+    act(() => root.render(createElement(Probe, { visible: false })));
+    act(() => void vi.advanceTimersByTime(400));
+    atCommit.length = 0;
+    act(() => root.render(createElement(Probe, { visible: true })));
+    expect(atCommit[0]).toBe(true);
+    expect(host.querySelector(".turn-mascot-out")).toBeNull();
   });
 });

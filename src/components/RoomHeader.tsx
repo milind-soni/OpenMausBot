@@ -11,7 +11,8 @@ import { openRoomPanel } from "@/lib/room-panel";
 import { chosenResponder, responderChoice, responderTitle } from "@/lib/room-responder";
 import { busyPlaceOf, roomSpeakerIds } from "@/lib/room-threads";
 import { formatTokens } from "@/lib/usage";
-import { useStore, type Bot, type Group } from "@/state/store";
+import type { Bot, Group } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import type { RoomQueueEntry } from "../../shared/wire";
 import { BotAvatar } from "./Avatar";
 import { RoomContextBadge } from "./ContextWarning";
@@ -29,8 +30,8 @@ import { GroupTaskPicker } from "./TaskPicker";
 import { ThreadPresenceFaces } from "./TeamPresence";
 
 export function DefaultResponderSelect({ group, members }: { group: Group; members: Bot[] }) {
-  const { state, dispatch } = useStore();
-  const jevOn = jevRoomRoutingOn(state.config);
+  const jevOn = useStoreSelector((state) => jevRoomRoutingOn(state.config));
+  const dispatch = useStoreDispatch();
   const responder = effectiveDefaultResponder(group, members);
 
   const change = (nextValue: string) => {
@@ -152,8 +153,9 @@ export function RoomHeader({
   feed?: boolean;
 }) {
   const { dragProps: headerDragProps, noDragStyle: headerNoDragStyle } = useCaptionChrome();
-  const { state, dispatch } = useStore();
-  const faces = memberMauses(group, members, busyPlaceOf(state.groups, state.bots));
+  const { groups, bots } = useStoreSelector((state) => ({ groups: state.groups, bots: state.bots }), sameFields);
+  const dispatch = useStoreDispatch();
+  const faces = memberMauses(group, members, busyPlaceOf(groups, bots));
   const pinned = (
     <PinnedMessagesMenu
       pins={pinnedPreview(group.messages, group.pinnedMessageId, t("room.aBot"), false)}
