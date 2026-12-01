@@ -54,3 +54,23 @@ it("leaves the desktop's own write alone", async () => {
   expect(await put(own, {})).toEqual({ status: 400, body: { error: "nothing to save" } });
   expect((await put(own, { signIn: { admins: [] } }))?.status).toBe(409);
 });
+
+describe.each([["through the desktop app", viaDesktop], ["through the standalone companion", standalone]])("profile photo writes from a paired phone %s", (_name, phone) => {
+  it.each(["PUT", "PATCH"])("lets the owner's photo past the guard (%s)", async (method) => {
+    for (const avatarUrl of ["/api/attachments/photo.png", ""]) {
+      expect((await put(phone, { profile: { avatarUrl } }, method))?.status).toBe(409);
+    }
+  });
+
+  it.each<Record<string, unknown>>([
+    { profile: { avatarUrl: "/api/attachments/photo.png", name: "Someone else" } },
+    { profile: { name: "Someone else" } },
+    { profile: { aboutMe: "x" } },
+    { profile: { avatarUrl: 5 } },
+    { profile: "x" },
+    { profile: { avatarUrl: "/api/attachments/photo.png" }, signIn: { admins: [] } },
+    { profile: { avatarUrl: "/api/attachments/photo.png" }, mistral: { key: "k" } },
+  ])("refuses any other profile change: %j", async (body) => {
+    expect(await put(phone, body, "PATCH")).toEqual({ status: 403, body: { error: SENTENCE } });
+  });
+});
