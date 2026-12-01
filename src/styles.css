@@ -2229,6 +2229,10 @@ body {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
+/* Inside a control last used with a pointer, focus that script moves, or a key that moves nothing, draws no ring. */
+[data-pointer-used] :focus-visible {
+  outline: none;
+}
 /* Settings: nav items, identity rows, search results and whole-row buttons (link, fold and card rows) take an inset
    ring, so it is never clipped by the card or drawn into the nav's edge. */
 [data-settings-look] :is([data-settings-page], [data-settings-hit], [data-settings-key-result], [data-settings-rows] > button, [data-settings-rows] > * > button[aria-expanded], [data-settings-fold] > button, [data-settings-rows] > button[data-pair-with-cloud]):focus-visible {
