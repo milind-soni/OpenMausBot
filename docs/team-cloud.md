@@ -86,6 +86,15 @@ keeps people apart on it. The bot box ([bot-box.md](bot-box.md)) is what makes t
   see and delete it in Settings → Vault, which shows a member their own secrets only; an Admin's Vault, exports and
   backups never list it, and leaving the team deletes it. A secret an Admin saves in Settings → Vault, or one typed into a
   card in a shared chat or a group chat, is the team's. One saved before this rule is the team's.
+- **Claude sign-ins.** A Claude subscription sign-in (Free, Pro, Max, Team or Enterprise) is each person's own on a
+  team, as Anthropic allows it for the subscriber's own use only: any User or Admin signs in with their own Claude account
+  in Settings → AI (`/api/instances/<id>/own-auth/*`, while the team's rules allow Claude), it is kept in their own
+  engine home, and only their own private chats and their routines there run on it. Another person's chat on the same
+  bot is refused with *"Sign in with your own Claude account in Settings → AI, or ask an admin to connect a Claude API
+  key"*, and a shared or group chat never runs on anyone's subscription. To share Claude with the team, an Admin connects
+  a Claude API key (an endpoint or Bedrock works too), billed to that key. A Claude sign-in that was the team's before
+  this rule becomes, once, the own sign-in of the Admin the admin activity log shows signed it in; with nothing showing
+  who, it serves nobody and each person signs in with their own. The server's log says which happened.
 - **1Password for the team.** An Admin connecting 1Password in Settings → Vault connects it for the whole team: the row
   says so, with the setup to use (*Use a dedicated vault and a read-only service account.*). Its secrets serve every
   team bot the vault (or item) is kept to, in shared, group and private chats alike, the same way a secret an Admin

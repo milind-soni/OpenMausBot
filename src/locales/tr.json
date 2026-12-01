@@ -3994,6 +3994,8 @@
   "engineSetup.claude.finishing": "Claude Code ile kontrol ediliyor…",
   "engineSetup.claude.connected": "Claude bağlandı. Modelleriniz yenileniyor.",
   "engineSetup.claude.connectedAccount": "Claude bağlandı",
+  "engines.ownSignIn.note": "Bu ekipte Claude aboneliğiyle açılan oturum yalnızca sizindir: onu yalnızca kendi sohbetleriniz ve rutinleriniz kullanır. Claude'u herkesle paylaşmak için bir yönetici Claude API anahtarı bağlar.",
+  "engines.ownSignIn.signedIn": "Kendi Claude hesabınızla oturum açıldı",
   "engineSetup.claude.invalidChallenge": "Claude Code geçerli bir Anthropic oturum açma bağlantısı döndürmedi. İptal edip tekrar deneyin.",
   "remote.signInAccess.title": "E-posta ile kimler oturum açabilir",
   "remote.signInAccess.subtitle": "Bu listedeki kişiler /pair adresinde e-postalarına gönderilen tek kullanımlık bir kodla oturum açarlar. Tam erişim, sahibin yapabileceği her şeydir; sohbet ve onaylar yalnızca botlarla konuşan kişiler içindir.",
@@ -6308,5 +6310,9 @@
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "botIdentity.ai.keyNeeded": "Görsel oluşturmak için bir görsel API anahtarı gerekir. Antigravity veya Gemini gibi yapay zekâ abonelikleri burada görsel oluşturamaz.",
   "botIdentity.ai.getGeminiKey": "Gemini API anahtarı al",
-  "publishedApps.access.owner": "Yalnızca sen"
+  "publishedApps.access.owner": "Yalnızca sen",
+  "serverError.engine.ownSignIn": "Burada {name} her kişinin kendi Claude aboneliğiyle çalışır. Ayarlar → AI bölümünde kendi Claude hesabınızla oturum açın veya bir yöneticiden Claude API anahtarı bağlamasını isteyin.",
+  "serverError.engine.ownSignInShared": "Burada {name} her kişinin kendi Claude aboneliğiyle çalışır ve paylaşılan ya da grup sohbeti kimsenin kendisine ait değildir. Kendi sohbetinizde kullanın veya bir yöneticiden Claude API anahtarı bağlamasını isteyin.",
+  "chat.notice.engineOwnSignIn": "Burada {name} her kişinin kendi Claude aboneliğiyle çalışır. Ayarlar → AI bölümünde kendi Claude hesabınızla oturum açın veya bir yöneticiden Claude API anahtarı bağlamasını isteyin.",
+  "chat.notice.engineOwnSignInShared": "Burada {name} her kişinin kendi Claude aboneliğiyle çalışır ve paylaşılan ya da grup sohbeti kimsenin kendisine ait değildir. Kendi sohbetinizde kullanın veya bir yöneticiden Claude API anahtarı bağlamasını isteyin."
 }
