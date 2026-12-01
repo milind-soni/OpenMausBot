@@ -21,7 +21,6 @@ import {
   antigravityCliSessionMode,
   antigravityCliTakesHttpMcp,
   antigravityCliToolBudget,
-  antigravityClientInfo,
   antigravityLaunchArgs,
   antigravityProfileAuthenticated,
   antigravityProfileDirectory,
@@ -275,7 +274,6 @@ const support: AcpSupport = {
   sessionSystemPrompt: (initialized, instanceId) => launched.get(instanceId)?.nativeCli === true && antigravityTakesSystemPrompt(initialized),
   // One model family's quota is not the account's: Gemini and the models that share another allowance keep running.
   limitFacts: (_text, model) => antigravityLimitFacts(model, [...support.models.options.map((option) => option.id), ...offeredModels]),
-  clientInfo: (instanceId) => antigravityClientInfo(launched.get(instanceId)?.version),
   // In `default` the native CLI asks before every edit; Auto-accept edits answers those, as `auto_edit` did.
   // Security: only a file edit inside the turn's folder is answered; one that names a command or another place is asked.
   allowsAlone: (instanceId, turn, toolCall) => launched.get(instanceId)?.nativeCli === true

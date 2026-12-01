@@ -73,7 +73,7 @@ describe("the native CLI's environment and sign-in file", () => {
       instanceId: "cli", baseDir, runtime: cliRuntime("/cli/antigravity"),
       baseEnv: { PATH: "/usr/bin", SSH_CONNECTION: "203.0.113.9 52144 10.0.0.2 22", AGY_CLI_DISABLE_AUTO_UPDATE: "0" },
     });
-    expect(cli.environment.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("1");
+    expect(cli.environment.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("true");
     expect(cli.environment.SSH_CONNECTION).toBe(ANTIGRAVITY_SSH_CONNECTION);
     expect(cli.environment.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
     // `tokenPath` is the pinned runtime's file on either runtime: the CLI's sign-in is asked of the CLI itself.
@@ -114,7 +114,7 @@ describe.skipIf(WINDOWS)("signing in with `antigravity acp --login`", () => {
     expect(launch.env.WAYLAND_DISPLAY).toBeUndefined();
     expect(launch.env.SSH_CONNECTION).toBe(ANTIGRAVITY_SSH_CONNECTION);
     expect(launch.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
-    expect(launch.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("1");
+    expect(launch.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("true");
     await login.complete(flow.flowId!, `${ANTIGRAVITY_LOGIN_REDIRECT}?state=fixture-state&code=good-code`);
     expect(signedIn).toBe(1);
     expect(existsSync(join(profile.directory, "antigravity-acp", "antigravity-oauth-token"))).toBe(true);
