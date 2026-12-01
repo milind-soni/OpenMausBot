@@ -981,3 +981,47 @@ describe("bulk bot settings (botIds)", () => {
     expect(colorFx.botPatches.filter((patch) => patch.body.color === "green")).toHaveLength(1);
   });
 });
+
+describe("the server's teammateSkills and maxTurnToolCalls", () => {
+  it("the owner sets either at once with Undo, from Simple or Advanced alike", async () => {
+    const { host, set, saved, cards, turn, cfg } = fixture();
+    const got = JSON.parse(String((await host.handle({ action: "get", id: "bots.teammateSkills" }, turn)).body.text));
+    expect(got).toMatchObject({ value: "apply", allowed: "apply, ask or off", where: expect.stringContaining("Settings → You and your bots → Limits → Lead bot can change teammates' skills"), inSimple: "set it as usual; never switch modes for it" });
+    const found = JSON.parse(String((await host.handle({ action: "find", query: "lead bot teammates' skills" }, turn)).body.text)) as Array<{ id: string }>;
+    expect(found[0]!.id).toBe("bots.teammateSkills");
+
+    expect((await set("bots.teammateSkills", "ask")).status).toBe(200);
+    expect(saved).toEqual([{ teammateSkills: "ask" }]);
+    expect(cards()[0]!.card).toMatchObject({ autoApplied: true, appSettingRequest: { settingId: "bots.teammateSkills" } });
+    expect(await host.undo({ threadId: turn.threadId, requestId: String(cards()[0]!.card.requestId) })).toEqual({ claimed: true, state: "undone" });
+    expect(saved.at(-1)).toEqual({ teammateSkills: "apply" });
+
+    expect(JSON.parse(String((await host.handle({ action: "get", id: "bots.maxTurnToolCalls" }, turn)).body.text))).toMatchObject({ value: "200" });
+    expect((await set("bots.maxTurnToolCalls", 60)).status).toBe(200);
+    expect(saved.at(-1)).toEqual({ maxTurnToolCalls: 60 });
+    expect(cfg.maxTurnToolCalls).toBe(60);
+    expect(await host.undo({ threadId: turn.threadId, requestId: String(cards().at(-1)!.card.requestId) })).toEqual({ claimed: true, state: "undone" });
+    expect(saved.at(-1)).toEqual({ maxTurnToolCalls: null });
+  });
+
+  it("refuses a turn that is not the owner's, and changes nothing", async () => {
+    const { set, saved } = fixture({ owner: false, ownerRefusal: "not-owner" });
+    for (const [id, value] of [["bots.teammateSkills", "off"], ["bots.maxTurnToolCalls", 60]] as const) {
+      const refused = await set(id, value);
+      expect(refused.status).toBe(403);
+      expect(refused.body.error).toContain("owner's own conversation");
+    }
+    expect(saved).toEqual([]);
+  });
+
+  it("takes only apply, ask or off, and 10 to 1000 tool calls", async () => {
+    const { set, saved } = fixture();
+    for (const value of ["sometimes", "", true]) expect((await set("bots.teammateSkills", value)).status).toBe(400);
+    for (const value of [5, 1001, 60.5, "lots"]) {
+      const bad = await set("bots.maxTurnToolCalls", value);
+      expect(bad.status).toBe(400);
+      expect(bad.body.error).toContain("10 to 1000");
+    }
+    expect(saved).toEqual([]);
+  });
+});

@@ -73,6 +73,8 @@ function profiles(): Record<string, Profile> {
   all["default+room+board"] = { env: { ...all["default+room"]!.env, OMB_TEAM_PEOPLE: "1", OMB_TEAM_BOARD: "1" } };
   // A bot whose person turned groups off; the fullest profile has every group on.
   all["default+tools-off"] = { env: { ...all.default!.env, OMB_TOOLS_OFF: "pages,meetings" } };
+  // A server whose teammateSkills is "off": a Chief keeps its tools but skill_manage loses the teammates action.
+  all["skills+teammates-off"] = { env: { ...all.skills!.env, OMB_TEAMMATE_SKILLS: "0" } };
   return all;
 }
 
@@ -127,6 +129,7 @@ const BUDGET_BASELINE: Record<string, number> = {
   "default+tools-off": 57807,
   "skills+shared+voice+x+team+board": 73662,
   "default+room+board": 59189,
+  "skills+teammates-off": 65722,
 };
 
 const RPC_PREFIX = '{"jsonrpc":"2.0","id":1,"result":';
@@ -230,6 +233,7 @@ describe("agents proxy tools/list golden", () => {
         if (profile.env.OMB_CLOUD_HOME === "1" && (tool.name === "select_computer" || OWN_CLOUD_TOOLS.includes(tool.name))) continue;
         if (profile.env.OMB_CHIEF_OF_STAFF === "0" && (CHIEF_TARGET_TOOLS.includes(tool.name) || tool.name === "skill_manage")) continue;
         if (profile.env.OMB_MAUSBOT === "1" && MAUSBOT_TOOLS.includes(tool.name)) continue;
+        if (profile.env.OMB_TEAMMATE_SKILLS === "0" && tool.name === "skill_manage") continue;
         if (profile.env.OMB_TEAM_BOARD === "1" && BOARD_TOOLS.includes(tool.name)) continue;
         expect(JSON.stringify(tool), `${name}: ${tool.name}`).toBe(full.get(tool.name));
       }
@@ -383,6 +387,20 @@ describe("agents proxy tools/list golden", () => {
       for (const trigger of ["trigger_info", "trigger", "delete_trigger"]) {
         expect(tools.get(trigger)!.inputSchema.properties, `${name}: ${trigger}`).toHaveProperty("for_bot_id");
       }
+    }
+  });
+
+  it("keeps a Chief's tools where the server turned teammates' skills off, leaving out only skill_manage's teammates action", () => {
+    type SchemaTool = Tool & { inputSchema: { properties: Record<string, { enum?: string[] }> } };
+    const off = toolsOf(wires["skills+teammates-off"]!) as SchemaTool[];
+    const chief = toolsOf(wires.skills!) as SchemaTool[];
+    expect(off.map((tool) => tool.name)).toEqual(chief.map((tool) => tool.name));
+    const skillManage = off.find((tool) => tool.name === "skill_manage")!;
+    expect(skillManage.inputSchema.properties.action!.enum).not.toContain("teammates");
+    expect(skillManage.inputSchema.properties).not.toHaveProperty("changes");
+    expect(JSON.stringify(skillManage)).toBe(JSON.stringify((toolsOf(wires["skills+non-chief"]!) as SchemaTool[]).find((tool) => tool.name === "skill_manage")));
+    for (const tool of off.filter((one) => one.name !== "skill_manage")) {
+      expect(JSON.stringify(tool), tool.name).toBe(JSON.stringify(chief.find((one) => one.name === tool.name)));
     }
   });
 

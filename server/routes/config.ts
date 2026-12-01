@@ -674,6 +674,8 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         Object.assign(cfg, loadConfig());
       }
       for (const key of resetKeys) if (key) forgetKey(key);
+      // null took the key out of the file; Object.assign above cannot take it out of the running config.
+      for (const key of ["teammateSkills", "maxTurnToolCalls"] as const) if (patch[key] === null) delete cfg[key];
       localVmModeChanged?.();
       postiz?.configSaved(patch);
       // A saved key reaches an engine through the environment its status read uses, often with no reload.
