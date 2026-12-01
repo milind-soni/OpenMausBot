@@ -184,6 +184,26 @@ describe("recall across memory layers (a Team Cloud)", () => {
     rmSync(WORKSPACES_DIR, { recursive: true, force: true });
   });
 
+  it("keeps each layer's matching passage when their topic files have the same name", () => {
+    const mine = `${BOT}--member-p_mine`;
+    writeMemoryTopic(mine, "project.md", "- The project deadline is personal-TUESDAY\n");
+    writeMemoryTopic(BOT, "project.md", "- The project deadline is team-FRIDAY\n");
+    const result = buildRecall({ botId: BOT, memoryIds: [mine, BOT], message: "project deadline", threadIds: [], label: () => "", author: () => "" });
+    expect(result?.notes).toBe(2);
+    expect(result?.text.match(/personal-TUESDAY/g)).toHaveLength(1);
+    expect(result?.text.match(/team-FRIDAY/g)).toHaveLength(1);
+  });
+
+  it("keeps a full-text hit from another layer beside a same-named topic hit", () => {
+    const mine = `${BOT}--member-p_mine`;
+    writeMemoryTopic(mine, "notes.md", "---\naliases: [project]\n---\n- The deadline is personal-TUESDAY\n");
+    writeMemoryTopic(BOT, "notes.md", "- The project deadline is team-FRIDAY\n");
+    const result = buildRecall({ botId: BOT, memoryIds: [mine, BOT], message: "project deadline", threadIds: [], label: () => "", author: () => "" });
+    expect(result?.notes).toBe(2);
+    expect(result?.text).toContain("personal-TUESDAY");
+    expect(result?.text).toContain("team-FRIDAY");
+  });
+
   it("reads the layers it is given and no other: the turn's own and the team's, never another member's", () => {
     const TEAM = BOT, MINE = `${BOT}--member-p_mine`, THEIRS = `${BOT}--member-p_theirs`;
     writeMemoryTopic(TEAM, "office.md", "---\naliases: [plant]\n---\n- The office plant is Fernando\n");
