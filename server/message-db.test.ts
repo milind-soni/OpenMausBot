@@ -705,3 +705,20 @@ describe("notification_log", () => {
     expect(rows.map((r) => r.id)).toContain("n3");
   });
 });
+
+describe("SQLite cache and prepared statement reuse", () => {
+  beforeEach(() => {
+    closeMessageDb();
+    rmSync(DATA_DIR, { recursive: true, force: true });
+    mkdirSync(DATA_DIR, { recursive: true });
+  });
+
+  it("applies the 16 MiB page cache PRAGMA and reuses cached statements until closed", () => {
+    const row = prepared("PRAGMA cache_size").get() as { cache_size: number };
+    expect(row.cache_size).toBe(-16384);
+    const first = prepared("SELECT 1 AS n");
+    expect(prepared("SELECT 1 AS n")).toBe(first);
+    closeMessageDb();
+    expect(prepared("SELECT 1 AS n") === first).toBe(false);
+  });
+});
