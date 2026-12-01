@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Archive,
@@ -35,8 +35,7 @@ import { usePhonePlaceState, type PhonePlaceState } from "./settings/phone-statu
 import { useSettingsPlace } from "./settings/settings-place";
 import { AccountMoveStatus, useAccountMove, type AccountMoveKind } from "./AccountMove";
 import { InitialsAvatar } from "./Avatar";
-const SignOutConfirm = lazy(() => import("./settings/SignOutConfirm").then((m) => ({ default: m.SignOutConfirm })));
-const AboutDialog = lazy(() => import("./AboutDialog").then((m) => ({ default: m.AboutDialog })));
+import { AboutDialog, SignOutConfirm } from "./lazy-views";
 import { CloudTile } from "./cloud-buy/parts";
 import { usageBridge } from "./CloudUsageMeter";
 import { useCloudPlanSnapshot } from "./CloudTrialNotice";
@@ -710,12 +709,12 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
           </span>
         )}
       />
-      {aboutOpen && <Suspense fallback={null}><AboutDialog open onClose={() => setAboutOpen(false)} /></Suspense>}
-      {signingOut && <Suspense fallback={null}><SignOutConfirm browser={signingOut === "browser"} here={signingOut === "browser" ? place.name : t("rail.thisComputer")}
+      {aboutOpen && <AboutDialog open onClose={() => setAboutOpen(false)} />}
+      {signingOut && <SignOutConfirm browser={signingOut === "browser"} here={signingOut === "browser" ? place.name : t("rail.thisComputer")}
         cloud={signingOut === "desktop" && summary.plan ? t("cloudSetup.myCloud") : null} onClose={() => setSigningOut(null)}
         onConfirm={() => signingOut === "browser"
           ? api("/api/auth/logout", { method: "POST" }).finally(() => location.reload())
-          : window.ogb?.cloudAccount?.signOut()} /></Suspense>}
+          : window.ogb?.cloudAccount?.signOut()} />}
       {accounts.sheet && <AccountsSheet adding={accounts.sheet.email} note={accounts.sheet.note} onClose={accounts.closeSheet} />}
     </>
   );

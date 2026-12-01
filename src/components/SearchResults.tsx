@@ -5,12 +5,11 @@ import { useStoreRef } from "@/state/store-ref";
 import { useStoreSelector } from "@/state/store-select";
 import { BotAvatar } from "./Avatar";
 import { cn } from "@/lib/cn";
-import type { SearchHit } from "@/lib/search-hit";
+import { MIN_QUERY, type SearchHit } from "@/lib/search-hit";
 import { landOnSearchHit } from "@/lib/focus-message";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { t } from "@/lib/i18n";
 
-export const MIN_QUERY = 2;
 const DEBOUNCE_MS = 250;
 
 export function SearchResults({ query, onLanded }: { query: string; onLanded: () => void }) {

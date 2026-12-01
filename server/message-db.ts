@@ -159,8 +159,10 @@ function db(): DatabaseSync {
   return handle;
 }
 
-/** One prepared statement per SQL text for the life of the open database. */
+/** One prepared statement per SQL text for the life of the open database. A connection db() has since replaced (its file
+ * went, or the data folder moved) prepares its own, uncached: a cached one would run on the other database. */
 function preparedOn(database: DatabaseSync, sql: string): StatementSync {
+  if (database !== handle) return database.prepare(sql);
   let statement = statements.get(sql);
   if (!statement) statements.set(sql, statement = database.prepare(sql));
   return statement;

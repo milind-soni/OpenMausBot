@@ -1,4 +1,3 @@
-import { lazy, Suspense } from "react";
 import { useOnCall } from "@/lib/call";
 import { track } from "@/lib/analytics";
 import type { Bot, Group } from "@/state/store";
@@ -6,7 +5,7 @@ import { CallTargetButton, type CallButtonPlacement } from "./CallView";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
 
-const GroupCall = lazy(() => import("./GroupCallBody"));
+import { GroupCall } from "./lazy-views";
 
 /** `fill` (Simple composer): a round button in that colour, with its glyph in `ink`. */
 export function GroupCallButton({ group, members, placement, fill, ink }: { group: Group; members: Bot[]; placement?: CallButtonPlacement; fill?: string; ink?: string }) {
@@ -37,9 +36,5 @@ export function RoomHeaderCallButton({ group, members }: { group: Group; members
 export function GroupCallOverlay({ group, members }: { group: Group; members: Bot[] }) {
   const active = useOnCall() === group.id;
   if (!active) return null;
-  return (
-    <Suspense fallback={null}>
-      <GroupCall group={group} members={members} />
-    </Suspense>
-  );
+  return <GroupCall group={group} members={members} />;
 }
