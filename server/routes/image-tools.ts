@@ -24,6 +24,7 @@ export const IMAGE_MESSAGES = {
   dailyCap: (cap: number) => `Bots on this computer have made ${cap} images today, the most allowed in one day, so no image was made. Tell the person it starts again after midnight.`,
 } as const;
 
+const saveAs = z.string().trim().min(1).max(1000).optional();
 const requestSchema = z.object({
   prompt: z.string().trim().min(1).max(IMAGE_PROMPT_MAX_CHARS),
   aspect: z.enum(["1:1", "16:9", "9:16"]).optional(),
@@ -31,13 +32,14 @@ const requestSchema = z.object({
   format: z.literal("gif").optional(),
   frames: z.number().int().min(2).max(16).optional(),
   frameDurationMs: z.number().int().min(20).max(2000).optional(),
-  save_as: z.string().trim().min(1).max(1000).optional(),
+  save_as: saveAs,
 });
 
 const editSchema = z.object({
   prompt: z.string().trim().min(1).max(IMAGE_PROMPT_MAX_CHARS),
   image: z.string().trim().min(1).max(1000),
   markup: z.string().trim().min(1).max(1000).optional(),
+  save_as: saveAs,
 });
 
 const SAVED_IMAGE_EXTENSIONS: Record<GeneratedImage["mime"], string> = { "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif" };
@@ -189,16 +191,18 @@ export function createImageToolRoutes(deps: ImageTurnStore & { config: () => Ima
       ctx.res.once("close", () => { if (!ctx.res.writableEnded) call.abort(); });
       const body = await ctx.readBody();
       let edit: { image: ImageInput; markup?: ImageInput } | undefined;
+      let request = body;
       if (editing) {
         const parsed = editSchema.safeParse(body);
-        if (!parsed.success) return ctx.json(ctx.res, 400, { error: "edit_image takes a prompt, the path of the image to change and, optionally, the path of a transparent PNG of marks drawn over it." });
+        if (!parsed.success) return ctx.json(ctx.res, 400, { error: "edit_image takes a prompt, the path of the image to change and, optionally, the path of a transparent PNG of marks drawn over it and a save_as path." });
+        request = { prompt: parsed.data.prompt, save_as: parsed.data.save_as };
         const image = await readEditImage(parsed.data.image, ctx.folders);
         const markup = parsed.data.markup ? await readEditImage(parsed.data.markup, ctx.folders) : undefined;
         const problem = typeof image === "string" ? image : typeof markup === "string" ? markup : markup && markupProblem(image, markup);
         if (problem) return ctx.json(ctx.res, 400, { error: problem });
         edit = { image: image as ImageInput, ...(markup && { markup: markup as ImageInput }) };
       }
-      const outcome = await generateImageForTurn(editing ? { prompt: (body as { prompt: string }).prompt } : body, { cfg: deps.config(), personTurn: ctx.personTurn, daily, fetchImpl: deps.fetchImpl, folders: ctx.folders, turn, inFlight, signal: call.signal }, edit);
+      const outcome = await generateImageForTurn(request, { cfg: deps.config(), personTurn: ctx.personTurn, daily, fetchImpl: deps.fetchImpl, folders: ctx.folders, turn, inFlight, signal: call.signal }, edit);
       ctx.json(ctx.res, outcome.status, outcome.body);
     },
   };

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -288,5 +288,35 @@ describe("the generate_image route", () => {
     expect(await pending).toEqual({ status: 409, body: { error: "Image generation was cancelled" } });
     expect(signal!.aborted).toBe(true);
     expect([...r.parked.values()].flat()).toEqual([]);
+  });
+});
+
+describe("the edit_image route", () => {
+  it("saves the edit at save_as in the working folder, parks nothing, and refuses a name already taken before calling the provider", async () => {
+    const folder = scratch();
+    writeFileSync(join(folder, "creator.png"), PNG);
+    const fetchImpl = okFetch();
+    const parked: GeneratedImage[] = [];
+    const routes = createImageToolRoutes({
+      config: () => ({ imageGen: { key: "openai-secret", primary: { provider: "openai" as const, model: "gpt-image-2.6-sunburst" }, maxPerTurn: 1 } }),
+      dataDir: scratch(), fetchImpl, liveTurn: () => "turn", key: (a, b) => a + b, images: () => parked.length, park: (_key, image) => { parked.push(image); },
+    });
+    const edit = async (body: Record<string, unknown>) => {
+      let answer: { status: number; body: unknown } | undefined;
+      await routes.internal({
+        method: "POST", path: "/api/internal/images/edit", res: new ServerResponse(new IncomingMessage(new Socket())),
+        json: (_res: ServerResponse, status: number, sent: unknown) => { answer = { status, body: sent }; },
+        readBody: async () => ({ prompt: "give her a red scarf", image: "creator.png", ...body }), folders: async () => ({ roots: [folder], vmWorkspace: null }),
+        threadId: "thread", requireActive: () => {}, personTurn: true,
+      });
+      return answer!;
+    };
+    expect(await edit({ save_as: "refs/creator-2.jpg" })).toEqual({ status: 201, body: { text: expect.stringContaining("Saved refs/creator-2.png, made by OpenAI (gpt-image-2.6-sunburst)") } });
+    expect(readFileSync(join(folder, "refs/creator-2.png"))).toEqual(PNG);
+    expect(await edit({ save_as: "creator.png" })).toEqual({ status: 400, body: { error: "creator.png already exists, choose another name." } });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(parked).toEqual([]);
+    expect((await edit({})).status).toBe(201);
+    expect(parked).toHaveLength(1);
   });
 });
