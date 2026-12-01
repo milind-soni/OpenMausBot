@@ -25,8 +25,8 @@ function Header({ bot }: { bot: Bot }) {
   useThreadCycleKeys();
   return createElement(ChatHeadPill, { bot, avatar: {} as never, privacy: null, onToggle, switcher: true });
 }
-const render = (bot: Bot) => {
-  store.state = { settingsOpen: false, pendingQueued: {}, bots: [bot], selectedId: bot.id, activeView: "chat", shortcutsOpen: false, newChat: null };
+const render = (bot: Bot, settingsOpen = false) => {
+  store.state = { settingsOpen, pendingQueued: {}, bots: [bot], selectedId: bot.id, activeView: "chat", shortcutsOpen: false, newChat: null };
   if (!root) root = createRoot(document.body.appendChild(document.createElement("div")));
   act(() => root!.render(createElement(Header, { bot })));
 };
@@ -96,6 +96,22 @@ describe("the pill's thread switcher", () => {
     act(() => trigger().focus());
     act(() => { trigger().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })); });
     expect(document.activeElement).toBe(trigger());
+    press("ArrowDown");
+    expect(document.activeElement).toBe(rows()[1]);
+  });
+
+  it("finds the open thread while the bot panel is open beside it", async () => {
+    const panel = document.body.appendChild(document.createElement("div"));
+    panel.id = "bot-panel";
+    panel.innerHTML = '<button type="button" role="switch" aria-checked="true">Setting</button>';
+    render(pepper(THREADS, "sales"), true);
+    expect(q("[data-chathead-pill]")!.getAttribute("aria-controls")).toBeTruthy();
+    act(() => trigger().focus());
+    act(() => trigger().click());
+    await nextFrame();
+    expect(document.activeElement).toBe(rows()[1]);
+    press("Escape");
+    act(() => { trigger().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })); });
     press("ArrowDown");
     expect(document.activeElement).toBe(rows()[1]);
   });

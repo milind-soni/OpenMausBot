@@ -43,7 +43,7 @@ function ThreadMark({ tab }: { tab: ThreadTab }) {
 
 /** The open thread's row in the pill's open menu. */
 function openThreadRow(pill: HTMLElement | null) {
-  const id = pill?.querySelector("[aria-controls]")?.getAttribute("aria-controls");
+  const id = pill?.querySelector('[aria-haspopup="menu"]')?.getAttribute("aria-controls");
   const menu = id ? document.getElementById(id) : null;
   const row = menu?.querySelector<HTMLElement>('[aria-checked="true"]');
   return menu && row ? { menu, row } : null;
@@ -99,7 +99,7 @@ export function ThreadSwitcherPill({ bot, tabs, head, label, panelOpen, onToggle
   };
   // A menu opened with the mouse leaves focus on the pill: an arrow then steps into it, at the open thread.
   const intoMenu = (event: ReactKeyboardEvent) => {
-    if (!open || (event.key !== "ArrowDown" && event.key !== "ArrowUp") || !(event.target as HTMLElement).hasAttribute("aria-controls")) return;
+    if (!open || (event.key !== "ArrowDown" && event.key !== "ArrowUp") || (event.target as HTMLElement).getAttribute("aria-haspopup") !== "menu") return;
     const row = openThreadRow(pill.current)?.row;
     if (!row) return;
     event.preventDefault();
