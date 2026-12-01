@@ -40791,7 +40791,19 @@
       "native.dialog.settingsReload.unchanged": "0860b1bf988f62a8d87b4b0ce76b2b36c71c4dbb0a3e6929845156dcd7742cbf",
       "native.dialog.settingsReload.failed": "2e5a43d7f00d767b2fb0d579e935bf6d5c7b2c9114f3577e2627e1e662cdc749",
       "native.dialog.settingsReload.keptLast": "2eef57c6ce8ee64ebeb2e0cd070245efa97576955045674aaf9b20b0a17b3a68",
-      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329"
+      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329",
+      "keys.composio.users.using": "2266945be2a6adecfd5e7687582de8ab7787beb674032080376cb6fd4031559f",
+      "keys.composio.users.switchBack": "fe080e0fb7e6fea9caa89c15ec3a1a340345b4762df6147c18ec86783905db3b",
+      "keys.composio.users.held": "98a0bfb24843369ea05f960cd7786f1aecfbb5d1d2fd4671d31626d90fb52d98",
+      "keys.composio.users.alsoHeld": "85186979480ec5bc8867c5b0f58c253d2628d565cb5aab776cc172d6a7e712b5",
+      "keys.composio.users.pickLabel": "ce6e298db0a6351efba191e50eb0ed16e5df9994a72a3c6d89e4cce9811e27ae",
+      "keys.composio.users.option": "935842c142b8e90509ae12d9dc155c904c6f5e8f9729df2289562b07bee93c01",
+      "keys.composio.users.use": "1bdab912ff958ff71a28fe2977ef279c9f5e320ea1591507069639cf60277230",
+      "keys.composio.users.none": "5a0dd7905418c9a93cda9fd90412bc1e2d90fc57eb6bd86c36b009fe3b8ae772",
+      "keys.composio.users.openApps": "4d95ac69d87a388e1780013bcd35ebb1c8952295ee69558ada798f808993eb9e",
+      "keys.composio.users.overCap": "b501dc3c58b9ce87946a1e74d04284c4531b092049f14875e87eaba86521d52e",
+      "keys.composio.users.unaligned": "cf58d2159d271243211f91c40632137ba73d226964a487804bc7265c7244e50a",
+      "keys.composio.users.truncated": "1902d1d5417c1725b915c59ac6f0906f8465f75bbd1e04676372ceef5fe5bb79"
     },
     "zh": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
