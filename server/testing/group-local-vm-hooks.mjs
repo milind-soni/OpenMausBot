@@ -16,7 +16,7 @@ registerHooks({
   load(url, context, nextLoad) {
     // Sign-in rescue: recorded in the state file, in order with the container actions, instead of running docker cp.
     if (url === profilesMock) return { format: 'module', shortCircuit: true, source: `
-      import { readFileSync } from 'node:fs';
+      import { readFileSync, writeFileSync } from 'node:fs';
       import { writeFileAtomic } from ${JSON.stringify(atomic)};
       const file = ${JSON.stringify(state)};
       export async function rescueFirefoxProfile(_runtime, target) {
@@ -27,6 +27,7 @@ registerHooks({
         return 'rescued';
       }
       export async function keepFirefoxProfileBeforeRemove(target, status, stop) {
+        while (JSON.parse(readFileSync(file, 'utf8')).holdRescue) { writeFileSync(file + '.rescue', target.key); await new Promise(r => setTimeout(r, 30)); }
         if (!status.runtime || status.container === 'missing' || !status.managed || status.imageMatches) return 'none';
         if (status.container === 'running') await stop();
         return rescueFirefoxProfile(status.runtime, target);

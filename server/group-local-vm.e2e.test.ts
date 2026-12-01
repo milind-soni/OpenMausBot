@@ -235,6 +235,7 @@ describe("Local VM stop and resume", () => {
     vmState({ containers: [] });
     await api("PATCH", "/api/config", { localVm: { mode: "per-bot", maxInstances: 1 } });
     const bots: any[] = [];
+    let reclaim: Promise<unknown> | undefined;
     const create = async (bot: any) => {
       const r = await fetch(`${base}/api/bots/${bot.id}/local-computer/run`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
       return { status: r.status, body: await r.json() as any };
@@ -275,7 +276,25 @@ describe("Local VM stop and resume", () => {
       ]);
       expect(readFileSync(saved, "utf8")).toBe("stays with the holder");
       expect((await api("GET", "/api/local-computer/instances")).instances.map((vm: any) => vm.name)).toEqual(["Slot taker"]);
+
+      await api("POST", `/api/bots/${taker.id}/local-computer/stop`, {});
+      vmState({ ...JSON.parse(readFileSync(stateFile, "utf8")), holdRescue: true });
+      rmSync(stateFile + ".rescue", { force: true });
+      reclaim = create(holder);
+      await until(() => existsSync(stateFile + ".rescue"), Boolean);
+      const take = await fetch(`${base}/api/bots/${taker.id}/computer/control`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "take" }) });
+      expect({ status: take.status, body: await take.json() }).toMatchObject({ status: 409, body: { error: expect.stringContaining("setup action is still running") } });
+      const paused = JSON.parse(readFileSync(stateFile, "utf8")).actions.length;
+      vmState({ ...JSON.parse(readFileSync(stateFile, "utf8")), holdRescue: false });
+      expect(await reclaim).toMatchObject({ status: 200 });
+      expect(JSON.parse(readFileSync(stateFile, "utf8")).actions.slice(paused)).toEqual([
+        { action: "remove", target: takerKey },
+        { action: "run", target: held.target_key },
+      ]);
     } finally {
+      vmState({ ...JSON.parse(readFileSync(stateFile, "utf8")), holdRescue: false });
+      await reclaim?.catch(() => {});
+      for (const bot of bots) await fetch(`${base}/api/bots/${bot.id}/computer/control`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "release" }) });
       writeFileSync(finishFile, "finish");
       for (const bot of bots) {
         await api("POST", `/api/bots/${bot.id}/interrupt`, {});

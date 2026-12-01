@@ -107,6 +107,9 @@ A stopped per-bot VM does not hold the cap against another bot. With the cap at
 one, a running VM, or a stopped one whose bot keeps its desktop running, still
 refuses the second bot. Once it is stopped and unheld, the second bot's turn
 removes it, keeps its durable folder, and creates its own.
+The fixture then pauses a Settings Create while its reclaim holds the other
+desktop, after the reservation and before the removal. A person's take of that
+desktop gets a 409, and the removal and the create finish once the pause ends.
 
 The pool regressions start two cold seats concurrently while one seat's
 inspection is blocked, then show a third turn waiting and reusing a released
