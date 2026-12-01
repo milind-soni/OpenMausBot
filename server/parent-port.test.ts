@@ -13,7 +13,7 @@ function appPort() {
   const sent: object[] = [];
   let started = false;
   let turn: (() => void) | null = null;
-  const deliver = (data: unknown) => { for (const listener of [...listeners]) listener({ data }); };
+  const deliver = (data: unknown) => { for (const listener of listeners.slice()) listener({ data }); };
   return {
     port: {
       on(_event: "message", listener: ParentMessageListener) {

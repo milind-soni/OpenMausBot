@@ -42,7 +42,7 @@ export function createParentDispatcher(port: ParentPortLike, options: { defer?: 
   port.on("message", (event) => {
     if (backlog && backlog.push(event) >= limit) backlog = null;
     // A snapshot: a receiver registered by another's handling starts with the backlog, which already holds this one.
-    for (const receiver of [...receivers]) {
+    for (const receiver of receivers.slice()) {
       if (receiver.waiting) receiver.waiting.push(event);
       else hand(receiver, event);
     }
