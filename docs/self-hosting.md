@@ -1497,7 +1497,9 @@ picked for it. Nobody is asked.
   working folder the current one has, and one the conversation's approval level
   can move to without asking (Auto-accept edits stays on an AI that has it).
   Never another sign-in to the same subscription, which would rotate accounts
-  around the provider's limit; a pay-per-use API key on the same AI is fine.
+  around the provider's limit; a pay-per-use API key on the same AI is fine,
+  either as the backup or as the AI that hit its limit (a key's spend limit
+  can then fall back to a subscription sign-in).
 - **What moves.** The person's message that met the limit is sent again on that
   AI, in that conversation alone; the bot's own model and its other
   conversations stay where they are. While the limit lasts, every new turn and
