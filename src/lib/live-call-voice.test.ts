@@ -2,10 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import { CallVoice, type CallVoiceSink } from "./live-call-voice";
 
 interface Played {
-  opts: { botId?: string; voiceId?: string; messageId?: string; playbackRate?: number };
+  opts: { botId?: string; voiceId?: string; messageId?: string; playbackRate?: number; onDrained?: () => void };
   pushes: string[];
   cancelled: boolean;
   finish: () => void;
+  /** Everything pushed so far has played; the stream stays open. */
+  drain: () => void;
 }
 
 /** A speaker whose streams play until the test finishes them. */
@@ -15,7 +17,7 @@ function fakeSpeaker() {
     begin(opts) {
       let drained!: () => void;
       const done = new Promise<void>((resolve) => { drained = resolve; });
-      const played: Played = { opts, pushes: [], cancelled: false, finish: () => drained() };
+      const played: Played = { opts, pushes: [], cancelled: false, finish: () => drained(), drain: () => opts.onDrained?.() };
       streams.push(played);
       return {
         push: (block) => { played.pushes.push(block); },
@@ -124,5 +126,36 @@ describe("a verbatim call's voice", () => {
     voice.say("Goodbye.");
     await settle();
     expect(streams).toHaveLength(1);
+  });
+
+  it("lets a line be said while a reply waits for its next words, and is quiet meanwhile", async () => {
+    const { sink, streams } = fakeSpeaker();
+    const voice = new CallVoice(sink);
+    const speaking = vi.fn();
+    const interrupted = vi.fn();
+    voice.start(target, { speaking, interrupted });
+    const reply = voice.begin({ botId: "bot" });
+    reply.push("Let me check.");
+    streams[0]!.drain();
+    expect(speaking.mock.calls).toEqual([[true], [false]]);
+    voice.hearingChanged(true);
+    expect(interrupted).not.toHaveBeenCalled();
+    expect(streams[0]!.cancelled).toBe(false);
+    voice.hearingChanged(false);
+    reply.push("Still looking.");
+    expect(streams).toHaveLength(1);
+    expect(streams[0]!.pushes).toEqual(["Let me check.", "Still looking."]);
+    streams[0]!.drain();
+    voice.say("I want to run a command. May I? Please say yes or no.");
+    await settle();
+    expect(streams).toHaveLength(2);
+    expect(streams[0]!.cancelled).toBe(true);
+    expect(streams[1]!.pushes).toEqual(["I want to run a command.", "May I?", "Please say yes or no."]);
+    reply.push("Found it.");
+    expect(streams).toHaveLength(2);
+    streams[1]!.finish();
+    await settle();
+    expect(streams[2]!.pushes).toEqual(["Found it."]);
+    expect(streams.flatMap((stream) => stream.pushes).filter((block) => block === "Let me check.")).toHaveLength(1);
   });
 });

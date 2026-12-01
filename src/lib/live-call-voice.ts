@@ -11,7 +11,7 @@ export interface CallVoiceTarget {
 
 /** The Speaker surface the call's voice drives. */
 export interface CallVoiceSink {
-  begin(opts: { botId?: string; voiceId?: string; messageId?: string; playbackRate?: number }): SpeechStream;
+  begin(opts: { botId?: string; voiceId?: string; messageId?: string; playbackRate?: number; onDrained?: () => void }): SpeechStream;
   prepareText(text: string, opts: { voiceId?: string; signal?: AbortSignal }): Promise<string[]>;
 }
 
@@ -42,6 +42,8 @@ export class CallVoice {
   private hooks: CallVoiceHooks = {};
   private waiting: Part[] = [];
   private playing: Part | null = null;
+  /** A reply that has said everything it has so far, its stream kept open for what it writes next, until another part speaks. */
+  private idle: Part | null = null;
   private hearing = false;
   private speakingNow = false;
 
@@ -58,6 +60,7 @@ export class CallVoice {
     this.waiting = [];
     if (this.playing?.stream) this.playing.stream.cancel();
     this.playing = null;
+    this.closeIdle();
     this.setSpeaking(false);
     this.target = null;
     this.hooks = {};
@@ -85,17 +88,18 @@ export class CallVoice {
     return {
       push: (block) => {
         if (part.gone || !block) return;
-        if (part.stream) part.stream.push(block);
-        else {
-          part.blocks.push(block);
-          // A reply cut off by the person picks up again with what it says next.
-          if (this.playing !== part && !this.waiting.includes(part)) this.waiting.unshift(part);
-          this.next();
+        if (this.playing === part) {
+          part.stream!.push(block);
+          return;
         }
+        part.blocks.push(block);
+        // A reply cut off by the person, or one that said all it had, picks up again with what it says next.
+        if (!this.waiting.includes(part)) this.waiting.unshift(part);
+        this.next();
       },
       end: () => {
         part.ended = true;
-        if (part.stream) this.finish(part);
+        if (this.playing === part) this.finish(part);
         else if (!part.blocks.length) this.forget(part);
         else this.next();
         return part.done;
@@ -151,13 +155,33 @@ export class CallVoice {
       this.setSpeaking(false);
       return;
     }
-    const [part] = this.waiting.splice(index, 1);
-    this.playing = part!;
-    const stream = this.sink.begin({ ...part!.opts, ...(part!.messageId ? { messageId: part!.messageId } : {}) });
-    part!.stream = stream;
+    const part = this.waiting.splice(index, 1)[0]!;
+    if (this.idle === part) this.idle = null;
+    else {
+      this.closeIdle();
+      const stream: SpeechStream = this.sink.begin({ ...part.opts, ...(part.messageId ? { messageId: part.messageId } : {}), onDrained: () => this.drained(part, stream) });
+      part.stream = stream;
+    }
+    this.playing = part;
     this.setSpeaking(true);
-    for (const block of part!.blocks.splice(0)) stream.push(block);
-    if (part!.ended) this.finish(part!);
+    for (const block of part.blocks.splice(0)) part.stream!.push(block);
+    if (part.ended) this.finish(part);
+  }
+
+  /** The playing reply said all it has so far: the voice is quiet, and other lines may speak, until it writes more. */
+  private drained(part: Part, stream: SpeechStream): void {
+    if (this.playing !== part || part.stream !== stream || part.ended) return;
+    this.playing = null;
+    this.idle = part;
+    this.next();
+  }
+
+  private closeIdle(): void {
+    const part = this.idle;
+    this.idle = null;
+    const stream = part?.stream;
+    if (part) part.stream = null;
+    stream?.cancel();
   }
 
   private finish(part: Part): void {
@@ -172,6 +196,7 @@ export class CallVoice {
 
   private forget(part: Part, stop = false): void {
     this.waiting = this.waiting.filter((waiting) => waiting !== part);
+    if (this.idle === part) this.closeIdle();
     if (this.playing === part) {
       if (stop) part.stream?.cancel();
       this.playing = null;

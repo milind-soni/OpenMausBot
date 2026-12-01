@@ -160,11 +160,12 @@ export class FishCall<S extends RelaySession = LiveFishSessionToken> {
   }
 
   private onTranscript(event: { segmentId: string; text: string; final: boolean }): void {
+    const verbatim = Boolean(this.transport.verbatim);
+    // First, so the read-aloud voice this stops has its turn closed before these words start: they are not its echo.
+    if (verbatim && !event.final && event.text.trim()) this.hooks.hearing?.(true);
     if (!this.segmentStarts.has(event.segmentId)) this.segmentStarts.set(event.segmentId, this.now());
     this.hooks.heard(event.text);
-    const verbatim = Boolean(this.transport.verbatim);
     if (!event.final) {
-      if (verbatim && event.text.trim()) this.hooks.hearing?.(true);
       if (!verbatim && event.text.trim()) this.holdTimer ??= setTimeout(() => this.releaseHeld(), HOLD_WHILE_HEARD_MS);
       return;
     }

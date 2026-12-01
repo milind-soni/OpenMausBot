@@ -297,6 +297,20 @@ describe("a verbatim call's relay", () => {
     expect(session.sendUserMessage).not.toHaveBeenCalled();
   });
 
+  it("closes the read-aloud voice's turn before the words that talked over it begin, on a clock that ticks each read", async () => {
+    const clock = { now: 1_000 };
+    const ticking = { get now() { clock.now += 1; return clock.now; }, set now(value: number) { clock.now = value; } };
+    const { call, session, relay, hooks } = await verbatim(ticking);
+    call.voiceSpeaking(true);
+    hooks.hearing.mockImplementation((on: boolean) => { if (on) call.voiceSpeaking(false); });
+    session.on.onUserTranscript({ segmentId: "s0", text: "yes", final: false });
+    session.on.onUserTranscript({ segmentId: "s0", text: "yes", final: true });
+    await flush();
+    const spoke = relay.events().find((event) => event.type === "spoke")!;
+    const heard = relay.events().find((event) => event.type === "heard")!;
+    expect(Number(heard.startMs)).toBeGreaterThanOrEqual(Number(spoke.endMs));
+  });
+
   it("reports the read-aloud voice's turns, so the harness keeps what it hears then apart", async () => {
     const { call, relay, clock } = await verbatim();
     clock.now = 1_500;

@@ -22,6 +22,8 @@ interface SpeakOptions {
   botId?: string;
   messageId?: string;
   playbackRate?: number;
+  /** A stream not yet ended has played every block pushed so far. */
+  onDrained?: () => void;
 }
 
 /** One spoken reply, fed block by block: blocks come from the committed
@@ -165,11 +167,16 @@ export class Speaker {
     let chain: Promise<void> = Promise.resolve();
     let closed = false;
     let pushed = false;
+    let outstanding = 0;
     return {
       push: (block) => {
         if (closed || !block || !live()) return;
         pushed = true;
-        chain = chain.then(() => (live() ? this.speakWithLocalSystem(block, opts, live) : undefined));
+        outstanding += 1;
+        chain = chain.then(() => (live() ? this.speakWithLocalSystem(block, opts, live) : undefined)).then(() => {
+          outstanding -= 1;
+          if (!outstanding && !closed && live()) opts.onDrained?.();
+        });
       },
       end: async () => {
         closed = true;
@@ -237,6 +244,7 @@ export class Speaker {
             playedAll = closed;
             break;
           }
+          if (at > 0) opts.onDrained?.();
           await new Promise<void>((resolve) => { wake = resolve; });
           wake = null;
           continue;

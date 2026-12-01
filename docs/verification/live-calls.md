@@ -257,7 +257,10 @@ its own lines go out as `speech` commands worded to be read as they stand
 call's chat through `CallVoice` (`src/lib/live-call-voice.ts`): one queue, the
 read-aloud voice, streamed replies through `SpokenReplyStream`, nothing new
 while the person talks, and talking over it stops it and mutes the rest of
-that message.
+that message. A reply that has said all it has so far releases the queue
+(the speaker stream's `onDrained`), so a prompt or update can be said while
+the bot works, and speech during that silence is not a barge-in. On these
+calls every bot reply in the chat is read, whoever it answers.
 
 On every call, a turn's last line nobody on the call asked for (a turn the
 coordinator resumes after teammates reply, a check-back, a routine) is read
