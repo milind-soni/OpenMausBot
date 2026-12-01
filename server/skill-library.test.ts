@@ -201,3 +201,21 @@ describe("bundled phone-connection skill", () => {
     expect(guide.split("\n").length).toBeLessThanOrEqual(60);
   });
 });
+
+describe("bundled animated-avatar skill", () => {
+  const skills = loadBundledSkills(join(process.cwd(), "skills"));
+  it("loads GIF generation instructions for animated avatar requests", () => {
+    for (const request of ["Make my avatar a GIF", "Create an animated avatar for Juniper", "Animate your avatar"]) {
+      const prompt = instructionsFor(request, [], skills);
+      expect(prompt, request).toContain('id="animated-avatar"');
+      expect(prompt).toContain('"format": "gif"');
+      expect(prompt).toContain("attached to the reply");
+    }
+  });
+
+  it("stays out of static avatar and other image requests", () => {
+    for (const request of ["Set bot avatar to this PNG", "Draw a logo for the team", "Make a GIF of a dancing cat"]) {
+      expect(instructionsFor(request, [], skills)).not.toContain('id="animated-avatar"');
+    }
+  });
+});

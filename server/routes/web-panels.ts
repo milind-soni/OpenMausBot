@@ -1,5 +1,5 @@
 import { checkFraming } from "../web-panel-framing.ts";
-import { PASS, type RouteHandler } from "./table.ts";
+import { PASS, type RouteHandler } from "./pass.ts";
 
 /** GET /api/web-panels/framing?url=…&origin=…: whether the page at `url` lets the app at `origin` frame it.
  * Security: it reaches only public pages and answers with a verdict, never a page's content. */

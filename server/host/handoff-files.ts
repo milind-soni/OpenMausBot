@@ -137,7 +137,9 @@ export function createHandoffFiles(deps: HandoffFilesDeps) {
     for (const batch of batches) for (const path of Object.keys(batch.placed ?? {})) removeInboxCopy(path);
   }
 
-  function save(): void {
+  /** Writes the ledger and reports whether it landed: a caller that tells the person what happened must not promise a
+   * notice the record will not carry across a restart. */
+  function save(): boolean {
     const state = load(), oldest = now() - KEPT_MS, today = new Date(now()).toISOString().slice(0, 10);
     const kept = state.batches.filter((batch) => batch.at >= oldest).slice(-KEPT_BATCHES);
     if (kept.length !== state.batches.length) removeCopies(state.batches.filter((batch) => !kept.includes(batch)));
@@ -145,8 +147,10 @@ export function createHandoffFiles(deps: HandoffFilesDeps) {
     for (const [botId, day] of Object.entries(state.days)) if (day.day !== today) delete state.days[botId];
     try {
       writeFileAtomic(file, JSON.stringify(state), { mode: 0o600 });
+      return true;
     } catch (error) {
       deps.log?.(`handoff files: could not save the record: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
     }
   }
 
@@ -435,12 +439,13 @@ export function createHandoffFiles(deps: HandoffFilesDeps) {
     // Only a teammate that got the files costs the sender's day.
     const unused = Math.max(0, call.recipients - got.length);
     if (unused) releaseDay(call.senderId, count * unused, bytes * unused);
-    save();
+    const recorded = save();
     if (!got.length) drop(staged.fresh);
     const names = staged.files.map((passed) => passed.name).join(", ");
     const open = missed.filter((receipt) => /^already sent\b/.test(receipt.detail ?? "")), elsewhere = missed.filter((receipt) => !open.includes(receipt));
     const said = [
       ...(got.length ? [`Passed ${names} to ${got.map(who).join(", ")}: copied into their own inbox, shown to the person on the hand-off line.`] : []),
+      ...(recorded ? [] : ["The record of these files could not be saved, so their inbox notice may not appear after a restart and the day's limit may not remember them."]),
       ...(open.length ? [`Not passed to ${open.map(who).join(", ")}: the same work is already with them and was not sent again, so these files did not go. Pass them in a message of its own, or with rework true once that work has finished.`] : []),
       ...(elsewhere.length ? [`Not passed to ${elsewhere.map(who).join(", ")}: that message went as an answer, a relay or a post, which carry no files. Send them in a new coordinate_bots message.`] : []),
     ].join(" ");

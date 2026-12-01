@@ -301,6 +301,32 @@ describe("long-poll", () => {
     await expect(answered!.json()).resolves.toEqual({ events: [], cursor: 7 });
   });
 
+  it("backs off D1 rechecks on an idle 25 s long-poll instead of reading every 2 s", async () => {
+    const { owner } = await withTrigger();
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    const readsBefore = h.d1.sqlLog.filter((sql) => sql.includes("acked_at IS NULL AND seq > ?")).length;
+    let answered: Response | undefined;
+    void h.poll(owner, "wait=25").then((response) => { answered = response; });
+    await untilPollReads(1);
+    await vi.advanceTimersByTimeAsync(25_000);
+    await expect(answered!.json()).resolves.toEqual({ events: [], cursor: 0 });
+    const reads = h.d1.sqlLog.filter((sql) => sql.includes("acked_at IS NULL AND seq > ?")).length - readsBefore;
+    expect(reads).toBeLessThanOrEqual(7);
+  });
+
+  it("wakes an in-isolate long-poll immediately when a new event is enqueued", async () => {
+    const { owner, triggerId } = await withTrigger();
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    let answered: Response | undefined;
+    void h.poll(owner, "wait=25").then((response) => { answered = response; });
+    await untilPollReads(1);
+    await h.deliver(message(triggerId, owner.userId, {}, "msg_instant"));
+    // Flush microtasks without advancing fake timers by 2 s
+    for (let i = 0; i < 20 && !answered; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    expect(answered?.status).toBe(200);
+    expect((await answered!.json() as { events: Array<{ id: string }> }).events.map((event) => event.id)).toEqual(["msg_instant"]);
+  });
+
   it("acks exactly the events at or below `after` and redelivers the rest", async () => {
     const { owner, triggerId } = await withTrigger();
     for (const id of ["msg_1", "msg_2", "msg_3"]) await h.deliver(message(triggerId, owner.userId, {}, id));

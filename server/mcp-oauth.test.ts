@@ -430,6 +430,16 @@ describe("a sign-in app registered in advance", () => {
     expect(new URL(started.authorizationUrl!).searchParams.get("scope")).toBe("mcp");
   });
 
+  it("registers itself with the scopes typed without a client ID", async () => {
+    await setup({ offlineAccess: true });
+    registered = { scopes: ["api://mcp/read"] };
+    const started = await manager.start("docs", mcp.url);
+    expect(new URL(started.authorizationUrl!).searchParams.get("scope")).toBe("api://mcp/read");
+    expect(oauth.counts.register).toBe(1);
+    await approve(started);
+    expect((await settled("docs", started.flowId)).phase).toBe("succeeded");
+  });
+
   it("uses the app in place of registration even when the server offers it", async () => {
     await setup({ preRegistered: { mine: null } });
     registered = { clientId: "mine" };

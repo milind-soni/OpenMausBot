@@ -80,6 +80,11 @@ export interface PeerLimitResendDeps<Opts, Outcome> {
   startTurn(botId: string, text: string, opts: Opts): Promise<unknown>;
 }
 
+/** A hand-off's outcome with the note ended() or bound() gave, if any. */
+export function withLimitNote<O extends { text: string }>(outcome: O, note: string | undefined): O {
+  return note ? { ...outcome, text: outcome.text ? `${outcome.text}\n\n${note}` : note } : outcome;
+}
+
 /**
  * Resends a bot-to-bot turn once to the bot's backup AI when its own AI hit a usage limit before anything ran. The
  * resend keeps the turn's options as they were (sender, provenance, the hand-off it answers), so it never gains authority.
@@ -105,8 +110,31 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
     unbound.delete(turn.threadId);
   }
 
-  /** At the turn's end, before its hand-off hears the outcome: keeps it for a resend only for a usage limit met before anything ran. */
-  function ended(event: EndedTurn, generation: string, capped: boolean): void {
+  /** The backup AI that takes this bot's next turn after `scope`'s limit, if one can. */
+  function nextBackup(current: BotRecord, scope: Claimed<Opts, Outcome>["scope"], logSkipped: boolean) {
+    const from = current.modelSelection, instance = registry.get(from.instanceId);
+    const { backups, skipped } = deps.takeover().weighBackups(current.id, from, scope, approvalModeFor(current));
+    if (logSkipped) deps.takeover().passedOver(current, from, scope, skipped);
+    return backups.find(candidate => {
+      const target = registry.get(candidate.instanceId);
+      return target?.enabled && (candidate.instanceId !== from.instanceId || candidate.model !== from.model)
+        && (candidate.instanceId === from.instanceId ? scope !== "engine" : !instance || limitBackupAllowed(instance, target, deps.providerConfigs()[candidate.instanceId]));
+    });
+  }
+
+  /** For the asking bot: the limit came after the turn had done part of the work, so it is not resent (no double actions). */
+  function partlyRanNote(botId: string, threadId: string, scope: Claimed<Opts, Outcome>["scope"]): string {
+    const current = store.projectBotForTask(botId, threadId), backup = current && nextBackup(current, scope, false);
+    const next = backup ? `Its backup AI, ${registry.get(backup.instanceId)?.displayName ?? backup.instanceId} (${backup.model}), takes its next work.`
+      : "It can take new work once its limit resets or a backup AI is set for it.";
+    return `The bot hit its AI usage limit partway through this work, after it had already done part of it, so it was not sent again automatically. ${next} Check what it finished and send again only what is left.`;
+  }
+
+  /**
+   * At the turn's end, before its hand-off hears the outcome: keeps it for a resend only for a usage limit met before anything
+   * ran. A limit met after the turn had done something returns the note its hand-off's outcome carries instead.
+   */
+  function ended(event: EndedTurn, generation: string, capped: boolean): string | undefined {
     const turn = running.get(event.threadId);
     if (turn?.generation !== generation) return;
     running.delete(event.threadId);
@@ -115,7 +143,8 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
     // Held only where the bot's own turn end resends it or reports the failure (never a room's thread).
     const stop = event.ok || capped || !store.botByThread(event.threadId) || !deps.quotaSwitchEnabled() ? undefined : deps.turnStops.read(event.threadId, event.turnId);
     const scope = stop && turnLimitScope(event, stop.flags, deps.turnStops.failureCause(event));
-    if (!scope || scope === "signed-out" || !nothingRan(store.activePath(event.threadId), turn.since, event.turnId, stop?.error)) return;
+    if (!scope || scope === "signed-out") return;
+    if (!nothingRan(store.activePath(event.threadId), turn.since, event.turnId, stop?.error)) return partlyRanNote(turn.botId, event.threadId, scope);
     claimed.set(event.threadId, { ...turn, scope, turnId: event.turnId, stopError: stop?.error });
     // The thread settled before the dispatch named this turn: resend now, once its hand-off has held the outcome.
     if (settled) setImmediate(() => resend(event.threadId));
@@ -127,10 +156,10 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
   }
 
   /** The dispatch named the turn after it had already ended: judges that end as ended() would have. */
-  function bound(threadId: string, turnId: string, generation: string): void {
+  function bound(threadId: string, turnId: string, generation: string): string | undefined {
     const early = unbound.get(threadId);
     if (early?.event.turnId !== turnId) return;
-    ended(early.event, generation, early.capped);
+    return ended(early.event, generation, early.capped);
   }
 
   /** Keeps the failed attempt's outcome for its hand-off while the resend is pending; false when none is. */
@@ -169,14 +198,7 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
         || (turn.latestUser && store.activePath(threadId).findLast(m => m.role === "user" && m.kind === "text")?.id !== turn.latestUser)
         // A file the turn made lands after its end was judged: anything it left by now still means no resend.
         || !nothingRan(store.activePath(threadId), turn.since, turn.turnId, turn.stopError)) return giveUp();
-      const from = current.modelSelection, instance = registry.get(from.instanceId);
-      const { backups, skipped } = deps.takeover().weighBackups(turn.botId, from, turn.scope, approvalModeFor(current));
-      deps.takeover().passedOver(current, from, turn.scope, skipped);
-      const backup = backups.find(candidate => {
-        const target = registry.get(candidate.instanceId);
-        return target?.enabled && (candidate.instanceId !== from.instanceId || candidate.model !== from.model)
-          && (candidate.instanceId === from.instanceId ? turn.scope !== "engine" : !instance || limitBackupAllowed(instance, target, deps.providerConfigs()[candidate.instanceId]));
-      });
+      const from = current.modelSelection, instance = registry.get(from.instanceId), backup = nextBackup(current, turn.scope, true);
       if (!backup) return giveUp();
       const checked = deps.checkedTaskModelSwitch(current, backup, false, false, true);
       const target = checked.ok ? registry.get(checked.selection.instanceId) : null;

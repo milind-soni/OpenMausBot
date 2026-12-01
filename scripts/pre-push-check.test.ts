@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { removeTempDir } from "../server/testing/cleanup.ts";
-import { checksFor, pushedCommits } from "./pre-push-check.mjs";
+import { checksFor, guardsPassed, pushedCommits } from "./pre-push-check.mjs";
 
 const names = (files: string[]) => checksFor(files).map((check: { name: string }) => check.name);
 const guards = (files: string[]) => checksFor(files).find((check: { name: string }) => check.name === "source guards")?.guards ?? [];
@@ -71,5 +71,20 @@ describe("the hook in a checkout without dependencies", () => {
     const run = spawnSync(hook, { cwd: dir, encoding: "utf8", input: "", timeout: 10_000, env: { ...process.env, OMB_SKIP_HOOKS: "1" } });
     expect(run.status).toBe(0);
     expect(run.stdout).toContain("skipped");
+  });
+});
+
+describe("what settles the guards", () => {
+  it("passes only when Vitest itself says it passed", () => {
+    expect(guardsPassed({ success: true, numFailedTests: 0, numFailedTestSuites: 0 })).toBe(true);
+  });
+
+  it("fails a suite that could not load, which has no failed test to count", () => {
+    expect(guardsPassed({ success: false, numFailedTests: 0, numFailedTestSuites: 1 })).toBe(false);
+  });
+
+  it("fails when a test failed, and when the report carries no verdict", () => {
+    expect(guardsPassed({ success: false, numFailedTests: 2, numFailedTestSuites: 1 })).toBe(false);
+    expect(guardsPassed({ numFailedTests: 0 })).toBe(false);
   });
 });
