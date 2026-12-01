@@ -128,13 +128,14 @@ describe("followBottomGrowth", () => {
     expect(scroller.scrollTop).toBe(680);
   });
 
-  it("ends after the stream ends even when it grew every frame", () => {
-    const scroller = scrollerWith((value) => Math.round(value * 2) / 2);
-    for (let i = 0; i < 200; i++) {
+  it("glides without a jump for as long as the stream grows, and ends after it ends", () => {
+    const scroller = scrollerWith((value) => Math.round(value * 2) / 2, { clientHeight: 5_000, scrollHeight: 5_500 });
+    for (let i = 0; i < 400; i++) {
       scroller.scrollHeight += 6;
       followBottomGrowth(scroller, true, true);
-      frame(1000 / 60);
+      frame(1000 / 120);
     }
+    expect(scroller.calls, "never landed by a jump while growing").toEqual([]);
     for (let i = 0; i < 200 && pending.size; i++) frame(1000 / 60);
     expect(pending.size).toBe(0);
     expect(scroller.scrollTop).toBe(scroller.scrollHeight - scroller.clientHeight);

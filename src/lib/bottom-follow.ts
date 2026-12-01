@@ -23,7 +23,7 @@ interface Chase {
 const chases = new WeakMap<BottomFollowScroller, Chase>();
 /** Per second: about half the gap closes in a 16 ms frame. */
 const CHASE_RATE = 40;
-/** A chase that has not arrived after this many frames (two seconds at 60 Hz) lands at once. */
+/** A chase that has not arrived this many frames after the last growth (two seconds at 60 Hz) lands at once. */
 const MAX_CHASE_FRAMES = 120;
 /** Growth past this share of the view lands at once instead of a long glide. */
 const SNAP_SHARE = 0.75;
@@ -85,12 +85,14 @@ export function followBottomGrowth(scroller: BottomFollowScroller, following: bo
     scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
     return true;
   }
-  const gap = bottomOf(scroller) - (chases.get(scroller)?.pos ?? scroller.scrollTop);
+  const active = chases.get(scroller);
+  const gap = bottomOf(scroller) - (active?.pos ?? scroller.scrollTop);
   if (gap > scroller.clientHeight * SNAP_SHARE) {
     land(scroller);
     return true;
   }
-  if (gap <= devicePixel() / 2 || chases.has(scroller)) return true;
+  if (active) active.frames = 0;
+  if (gap <= devicePixel() / 2 || active) return true;
   const chase: Chase = { raf: 0, pos: scroller.scrollTop, seen: scroller.scrollTop, lastTime: performance.now(), frames: 0 };
   chases.set(scroller, chase);
   chase.raf = requestAnimationFrame((time) => step(scroller, chase, time));
