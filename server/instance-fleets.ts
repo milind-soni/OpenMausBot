@@ -91,7 +91,8 @@ export function withChatGptPlanDefaults(saved: InstanceConfig | undefined, codex
   const defaults = DEFAULT_FLEET.chatgpt;
   if (saved?.driver !== defaults.driver) return saved;
   const savedConfig = typeof saved.config === "object" && saved.config !== null && !Array.isArray(saved.config) ? saved.config : {};
-  const config: Record<string, unknown> = { ...(defaults.config as Record<string, unknown> | undefined), ...(savedConfig as Record<string, unknown>) };
+  const fields = savedConfig as Record<string, unknown>;
+  const config: Record<string, unknown> = fields.managed || fields.endpoint ? { ...fields } : { ...(defaults.config as Record<string, unknown> | undefined), ...fields };
   const cli = (codex?.config as { cli?: unknown } | undefined)?.cli;
   return { ...defaults, ...saved, config: config.cli || typeof cli !== "string" || !cli ? config : { ...config, cli } };
 }
