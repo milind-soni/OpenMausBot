@@ -46,14 +46,12 @@ import { AcpDiscoveryRpcError, AcpDiscoveryTimeoutError } from "./acp/custom-mod
 import {
   antigravityInstallRunning,
   antigravityManagedInstallAvailable,
-  isAntigravityNativeAlias,
-  isAntigravityPinnedAlias,
   antigravityPathRunsNativeCli,
   installAntigravityRuntime,
+  refuseAntigravityTooOld,
   resolveAntigravityRuntime,
   type AntigravityRuntime,
 } from "./antigravity-runtime.ts";
-import { ANTIGRAVITY_NATIVE_CLI } from "./antigravity-cli-install.ts";
 import { acpFileEditWithin } from "./permission-command.ts";
 import { resolveAntigravityReleaseAsset } from "./antigravity-release.ts";
 import { AntigravityProcesses, stopOrphanedAntigravityRuntimesOnce } from "./antigravity-processes.ts";
@@ -182,7 +180,7 @@ const support: AcpSupport = {
     docsUrl: "https://github.com/agentclientprotocol/registry/tree/main/antigravity-acp",
     ...(antigravityManagedInstallAvailable()
       // A client from before the native CLI shows this size whatever else is sent: the pinned archive's, or none.
-      ? { managed: { label: "Install official Antigravity", downloadBytes: managedAsset?.archiveBytes ?? 0, ...(ANTIGRAVITY_NATIVE_CLI ? { sizeUnknown: true as const } : {}) } }
+      ? { managed: { label: "Install official Antigravity", downloadBytes: managedAsset?.archiveBytes ?? 0, sizeUnknown: true as const } }
       : {}),
   },
   images: true,
@@ -270,7 +268,10 @@ const support: AcpSupport = {
     },
   },
   processStarted: (child, instanceId) => launched.get(instanceId)?.nativeCli === true ? trackNative(instanceId, child) : runtimeProcesses.track(instanceId, child),
-  sessionSetupParams: antigravitySessionSetup,
+  sessionSetupParams: (initialized, system) => {
+    refuseAntigravityTooOld(initialized);
+    return antigravitySessionSetup(initialized, system);
+  },
   sessionSystemPrompt: (initialized, instanceId) => launched.get(instanceId)?.nativeCli === true && antigravityTakesSystemPrompt(initialized),
   // One model family's quota is not the account's: Gemini and the models that share another allowance keep running.
   limitFacts: (_text, model) => antigravityLimitFacts(model, [...support.models.options.map((option) => option.id), ...offeredModels]),
@@ -444,11 +445,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
             installRuntime: async () => {
               installFailure = undefined;
               try {
-                await installAntigravityRuntime({
-                  validate: validateAntigravityRuntime,
-                  native: isAntigravityNativeAlias(input.config.cli),
-                  ...(isAntigravityPinnedAlias(input.config.cli) ? { nativeByDefault: false } : {}),
-                });
+                await installAntigravityRuntime({ validate: validateAntigravityRuntime });
               } catch (error) {
                 installFailure = error instanceof Error ? error.message : String(error);
                 throw error;

@@ -39,7 +39,7 @@ import type { BoxRelay } from "../bot-box/relay.ts";
 import { ACP_CLIENT_INFO } from "./acp/driver-hooks.ts";
 import type { ModelCatalog } from "../contracts.ts";
 import type { ChildProcess } from "node:child_process";
-import type { AntigravityRuntime } from "./antigravity-runtime.ts";
+import { refuseAntigravityTooOld, type AntigravityRuntime } from "./antigravity-runtime.ts";
 import { ANTIGRAVITY_CLI_TOKEN_FILE } from "./antigravity-cli-install.ts";
 import { acpVariantOption, surveyModelVariants } from "./acp/config-options.ts";
 import { StderrTail, exitDetail } from "./acp/exit-report.ts";
@@ -538,6 +538,7 @@ export class AntigravityAcpClient {
       clientInfo: ACP_CLIENT_INFO,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
     }, Math.min(windowMs, Math.max(0, deadline - Date.now())), expired);
+    refuseAntigravityTooOld(initialized);
     this.initializationComplete = true;
     this.nativeStartupHint = undefined;
     this.stderrTail.clear();
