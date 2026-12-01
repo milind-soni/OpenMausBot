@@ -120,6 +120,49 @@ function requireContained(root, target) {
   }
 }
 
+const LGPL_COMPONENT = "wayland-protocols-plasma@0.3.12";
+const LGPL_COMPONENT_ID = `registry+https://github.com/rust-lang/crates.io-index#${LGPL_COMPONENT}`;
+// The crate's own plasma-wayland-protocols/COPYING.LIB, which the license report must reproduce verbatim.
+const LGPL_TEXT_SHA256 = "a9bdde5616ecdd1e980b44f360600ee8783b1f99b8cc83a2beb163a0a390e861";
+
+const unescapeHtml = (value) => value
+  .replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&amp;", "&");
+
+/** wayland-protocols-plasma declares MIT but compiles LGPL-2.1-or-later protocol definitions: its LGPL notice must ship. */
+function verifyLgplNotice({ components, notices, html, label }) {
+  const lgpl = components
+    .filter((component) => JSON.stringify(component.licenses).includes("LGPL"))
+    .map((component) => ({ key: `${component.name}@${component.version}`, licenses: component.licenses }));
+  if (
+    lgpl.length !== 1 ||
+    lgpl[0].key !== LGPL_COMPONENT ||
+    JSON.stringify(lgpl[0].licenses) !== JSON.stringify([{ expression: "MIT AND LGPL-2.1-or-later" }])
+  ) {
+    fail(`${label} SBOM must state MIT AND LGPL-2.1-or-later for ${LGPL_COMPONENT} and LGPL for nothing else`);
+  }
+  if (
+    !notices.includes("## LGPL-2.1-or-later protocol definitions") ||
+    !notices.includes(LGPL_TEXT_SHA256) ||
+    !notices.includes("`plasma_window_management`") ||
+    !notices.includes(`| wayland-protocols-plasma | 0.3.12 | MIT AND LGPL-2.1-or-later |`)
+  ) {
+    fail(`${label} notices are missing the LGPL-2.1 notice for ${LGPL_COMPONENT}`);
+  }
+  const sections = [...html.matchAll(/<section>([\s\S]*?)<\/section>/g)]
+    .map((match) => match[1])
+    .filter((section) => section.includes("<h4>GNU Lesser General Public License v2.1 or later</h4>"));
+  const users = sections.flatMap((section) => [...section.matchAll(/<li data-component-id="([^"]+)">/g)].map((match) => match[1]));
+  const text = sections.length === 1 ? /<pre>([\s\S]*)<\/pre>/.exec(sections[0])?.[1] : undefined;
+  if (
+    sections.length !== 1 ||
+    JSON.stringify(users) !== JSON.stringify([LGPL_COMPONENT_ID]) ||
+    text === undefined ||
+    createHash("sha256").update(unescapeHtml(text)).digest("hex") !== LGPL_TEXT_SHA256
+  ) {
+    fail(`${label} license report must carry ${LGPL_COMPONENT}'s COPYING.LIB as its LGPL-2.1 text`);
+  }
+}
+
 function verifyCompliance(licenses, label) {
   const notices = readFileSync(path.join(licenses, "THIRD_PARTY_NOTICES.md"), "utf8");
   const html = readFileSync(path.join(licenses, "THIRD_PARTY_LICENSES.html"), "utf8");
@@ -211,6 +254,7 @@ function verifyCompliance(licenses, label) {
   ) {
     fail(`${label} MPL component set changed`);
   }
+  verifyLgplNotice({ components, notices, html, label });
   const rootDependency = sbom.dependencies?.find(
     (dependency) => dependency.ref === "pkg:generic/cua-driver-linux-x64@0.63.3",
   );

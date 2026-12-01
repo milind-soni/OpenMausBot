@@ -14071,7 +14071,7 @@
       ],
       "licenses": [
         {
-          "expression": "MIT"
+          "expression": "MIT AND LGPL-2.1-or-later"
         }
       ],
       "description": "Generated API for the Plasma wayland protocol extensions",
@@ -14093,6 +14093,10 @@
         {
           "name": "openmausbot:cargo:crate-sha256",
           "value": "2b6d8cf1eb2c1c31ed1f5643c88a6e53538129d4af80030c8cabd1f9fa884d91"
+        },
+        {
+          "name": "openmausbot:cargo:declared-license",
+          "value": "MIT"
         }
       ]
     },

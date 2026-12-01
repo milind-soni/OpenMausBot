@@ -24,6 +24,10 @@ The shipped build graph contains exactly the following MPL-2.0 components. Their
 
 The complete MPL-2.0 text and package copyright notices appear in `THIRD_PARTY_LICENSES.html`. These files remain under their original licenses; OpenMausBot's and Cua's MIT licenses do not replace them.
 
+## LGPL-2.1-or-later protocol definitions
+
+`wayland-protocols-plasma` 0.3.12 is declared MIT by the crate, but it compiles Rust bindings from the KDE Plasma Wayland protocol definitions it bundles. The one the driver uses, `plasma_window_management`, and 16 others are LGPL-2.1-or-later, so the records state `MIT AND LGPL-2.1-or-later`. The LGPL-2.1 text is the crate's own `plasma-wayland-protocols/COPYING.LIB` (SHA-256 `a9bdde5616ecdd1e980b44f360600ee8783b1f99b8cc83a2beb163a0a390e861`), reproduced in `THIRD_PARTY_LICENSES.html`. Source: [wayland-protocols-plasma@0.3.12](https://crates.io/api/v1/crates/wayland-protocols-plasma/0.3.12/download) (crate SHA-256 `2b6d8cf1eb2c1c31ed1f5643c88a6e53538129d4af80030c8cabd1f9fa884d91`), repository https://github.com/smithay/wayland-rs.
+
 ## Scope and method
 
 The registry inventory is the union of two root-scoped `cargo-about 0.8.4` graphs: `cua-driver` with `portal-input` for `x86_64-unknown-linux-gnu`, and `cursor-theme-cli` for the same target. Development-only dependencies are excluded; build dependencies are retained. Raw workspace-unified Cargo metadata is not used as the inventory because features enabled only by unrelated workspace members would overstate the shipped graph.
@@ -390,7 +394,7 @@ The registry inventory is the union of two root-scoped `cargo-about 0.8.4` graph
 | vsimd | 0.8.0 | MIT | `5c3082ca00d5a5ef149bb8b555a72ae84c9c59f7250f013ac822ac2e49b19c64` |
 | wayland-backend | 0.3.15 | MIT | `2857dd20b54e916ec7253b3d6b4d5c4d7d4ca2c33c2e11c6c76a99bd8744755d` |
 | wayland-client | 0.31.14 | MIT | `645c7c96bb74690c3189b5c9cb4ca1627062bb23693a4fad9d8c3de958260144` |
-| wayland-protocols-plasma | 0.3.12 | MIT | `2b6d8cf1eb2c1c31ed1f5643c88a6e53538129d4af80030c8cabd1f9fa884d91` |
+| wayland-protocols-plasma | 0.3.12 | MIT AND LGPL-2.1-or-later | `2b6d8cf1eb2c1c31ed1f5643c88a6e53538129d4af80030c8cabd1f9fa884d91` |
 | wayland-protocols-wlr | 0.3.12 | MIT | `eb04e52f7836d7c7976c78ca0250d61e33873c34156a2a1fc9474828ec268234` |
 | wayland-protocols | 0.32.12 | MIT | `563a85523cade2429938e790815fd7319062103b9f4a2dc806e9b53b95982d8f` |
 | wayland-scanner | 0.31.10 | MIT | `9c324a910fd86ebdc364a3e61ec1f11737d3b1d6c273c0239ee8ff4bc0d24b4a` |

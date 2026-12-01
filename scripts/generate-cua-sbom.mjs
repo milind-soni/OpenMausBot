@@ -82,6 +82,24 @@ const EXPECTED_MPL_COMPONENTS = Object.freeze([
   "uniffi_meta@0.31.0",
   "uniffi_pipeline@0.31.0",
 ]);
+// Crates whose declared license understates what they ship, clarified in
+// about.toml for that crate alone. wayland-protocols-plasma declares MIT but
+// compiles bindings from the KDE protocol definitions it bundles: 17 of its 29
+// are LGPL-2.1-or-later, plasma_window_management (the one the driver uses)
+// among them. The LGPL text is that crate's own
+// plasma-wayland-protocols/COPYING.LIB.
+const CLARIFIED_LICENSES = Object.freeze({
+  "wayland-protocols-plasma@0.3.12": Object.freeze({
+    declared: "MIT",
+    expression: "MIT AND LGPL-2.1-or-later",
+    repository: "https://github.com/smithay/wayland-rs",
+  }),
+});
+const EXPECTED_LGPL_COMPONENTS = Object.freeze([
+  "wayland-protocols-plasma@0.3.12",
+]);
+const LGPL_TEXT_SHA256 =
+  "a9bdde5616ecdd1e980b44f360600ee8783b1f99b8cc83a2beb163a0a390e861";
 // Every Cua path package in the two shipped graphs (`cargo tree -e normal,build`
 // for the release target), including publish = false crates that cargo-about
 // leaves out of its local roots.
@@ -259,6 +277,22 @@ function normalizeLicense(expression, label) {
   return expression.replaceAll("/", " OR ").replace(/\s+/g, " ").trim();
 }
 
+/** The license expression the records state: the declared one, or the
+ * reviewed clarification for a crate in CLARIFIED_LICENSES. */
+function shippedLicense(pkg) {
+  const key = packageKey(pkg);
+  const clarified = CLARIFIED_LICENSES[key];
+  if (!clarified) return normalizeLicense(pkg.license ?? pkg.resolvedLicense, key);
+  if (
+    pkg.license !== clarified.declared ||
+    pkg.resolvedLicense !== clarified.expression ||
+    pkg.repository !== clarified.repository
+  ) {
+    throw new Error(`${key} no longer matches its reviewed license clarification`);
+  }
+  return clarified.expression;
+}
+
 function cargoReference(name, version) {
   return `pkg:cargo/${encodeURIComponent(name)}@${encodeURIComponent(version)}`;
 }
@@ -278,7 +312,7 @@ function registryComponent(pkg, cargoLockPackages) {
     purl: cargoReference(pkg.name, pkg.version),
     hashes: [{ alg: "SHA-256", content: locked.checksum }],
     licenses: [
-      { expression: normalizeLicense(pkg.license ?? pkg.resolvedLicense, key) },
+      { expression: shippedLicense(pkg) },
     ],
     ...(pkg.description ? { description: pkg.description } : {}),
     externalReferences: [
@@ -291,6 +325,9 @@ function registryComponent(pkg, cargoLockPackages) {
     properties: [
       { name: "openmausbot:cargo:package-id", value: pkg.id },
       { name: "openmausbot:cargo:crate-sha256", value: locked.checksum },
+      ...(CLARIFIED_LICENSES[key]
+        ? [{ name: "openmausbot:cargo:declared-license", value: CLARIFIED_LICENSES[key].declared }]
+        : []),
     ],
   };
 }
@@ -344,6 +381,7 @@ function mergeLicenseRecords(reports, selectedRegistry, interLicenseText) {
   const records = new Map();
   const registryCoverage = new Set();
   const mplComponents = new Set();
+  const lgplComponents = new Set();
 
   for (const report of reports) {
     for (const license of report.licenses) {
@@ -366,6 +404,12 @@ function mergeLicenseRecords(reports, selectedRegistry, interLicenseText) {
         record.usedBy.set(pkg.id, pkg);
         registryCoverage.add(pkg.id);
         if (license.id === "MPL-2.0") mplComponents.add(packageKey(pkg));
+        if (license.id.includes("LGPL")) {
+          if (sha256(license.text) !== LGPL_TEXT_SHA256) {
+            throw new Error(`${packageKey(pkg)} LGPL text differs from the reviewed COPYING.LIB`);
+          }
+          lgplComponents.add(packageKey(pkg));
+        }
       }
       records.set(recordKey, record);
     }
@@ -379,6 +423,11 @@ function mergeLicenseRecords(reports, selectedRegistry, interLicenseText) {
     mplComponents,
     EXPECTED_MPL_COMPONENTS,
     "MPL-2.0 component set",
+  );
+  assertExactSet(
+    lgplComponents,
+    EXPECTED_LGPL_COMPONENTS,
+    "LGPL component set",
   );
 
   records.set("inter-ofl-1.1", {
@@ -449,7 +498,7 @@ function renderLicenseHtml(records, registryPackages) {
     .sort((left, right) => packageKey(left).localeCompare(packageKey(right)))
     .map(
       (pkg) =>
-        `<tr data-package-id="${escapeHtml(pkg.id)}"><td><a href="${escapeHtml(componentLink(pkg))}">${escapeHtml(pkg.name)}</a></td><td>${escapeHtml(pkg.version)}</td><td><code>${escapeHtml(normalizeLicense(pkg.license ?? pkg.resolvedLicense, packageKey(pkg)))}</code></td></tr>`,
+        `<tr data-package-id="${escapeHtml(pkg.id)}"><td><a href="${escapeHtml(componentLink(pkg))}">${escapeHtml(pkg.name)}</a></td><td>${escapeHtml(pkg.version)}</td><td><code>${escapeHtml(shippedLicense(pkg))}</code></td></tr>`,
     )
     .join("\n");
   let previousId;
@@ -666,7 +715,7 @@ const registryRows = [...registryPackages.values()]
   .sort((left, right) => packageKey(left).localeCompare(packageKey(right)))
   .map((pkg) => {
     const checksum = cargoLockPackages.get(packageKey(pkg)).checksum;
-    return `| ${pkg.name.replaceAll("|", "\\|")} | ${pkg.version} | ${normalizeLicense(pkg.license ?? pkg.resolvedLicense, packageKey(pkg)).replaceAll("|", "\\|")} | \`${checksum}\` |`;
+    return `| ${pkg.name.replaceAll("|", "\\|")} | ${pkg.version} | ${shippedLicense(pkg).replaceAll("|", "\\|")} | \`${checksum}\` |`;
   });
 const trycuaRows = TRYCUA_COMPONENTS.map(
   ({ name, version }) => `| ${name} | ${version} | MIT |`,
@@ -681,6 +730,16 @@ const mplSourceRows = EXPECTED_MPL_COMPONENTS.map((component) => {
       `Cargo.lock has no checksum for MPL component ${component}`,
     );
   return `- [${component} source](https://crates.io/api/v1/crates/${encodeURIComponent(name)}/${encodeURIComponent(version)}/download) — crate SHA-256 \`${checksum}\`;`;
+});
+const lgplRows = EXPECTED_LGPL_COMPONENTS.map((component) => {
+  const separator = component.lastIndexOf("@");
+  const name = component.slice(0, separator);
+  const version = component.slice(separator + 1);
+  const checksum = cargoLockPackages.get(component)?.checksum;
+  if (!checksum)
+    throw new Error(`Cargo.lock has no checksum for LGPL component ${component}`);
+  const { declared, repository } = CLARIFIED_LICENSES[component];
+  return `\`${name}\` ${version} is declared ${declared} by the crate, but it compiles Rust bindings from the KDE Plasma Wayland protocol definitions it bundles. The one the driver uses, \`plasma_window_management\`, and 16 others are LGPL-2.1-or-later, so the records state \`${CLARIFIED_LICENSES[component].expression}\`. The LGPL-2.1 text is the crate's own \`plasma-wayland-protocols/COPYING.LIB\` (SHA-256 \`${LGPL_TEXT_SHA256}\`), reproduced in \`THIRD_PARTY_LICENSES.html\`. Source: [${component}](https://crates.io/api/v1/crates/${encodeURIComponent(name)}/${encodeURIComponent(version)}/download) (crate SHA-256 \`${checksum}\`), repository ${repository}.`;
 });
 const notices = `# Cua Driver ${RELEASE_VERSION} third-party notices
 
@@ -701,6 +760,10 @@ The shipped build graph contains exactly the following MPL-2.0 components. Their
 ${mplSourceRows.join("\n")}
 
 The complete MPL-2.0 text and package copyright notices appear in \`THIRD_PARTY_LICENSES.html\`. These files remain under their original licenses; OpenMausBot's and Cua's MIT licenses do not replace them.
+
+## LGPL-2.1-or-later protocol definitions
+
+${lgplRows.join("\n")}
 
 ## Scope and method
 
