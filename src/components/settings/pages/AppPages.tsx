@@ -47,7 +47,7 @@ export function AppPage() {
     {ctx.desktop && (
       <SettingsGroup label={t("settings.updates.title")} block="updates">
         <SettingsRows>
-          {window.ogb?.updater ? <><UpdatesRow title={appVersionLine} /><AutoUpdatesRow /></>
+          {window.ogb?.updater ? <><UpdatesRow title={appVersionLine} />{ctx.advanced && <AutoUpdatesRow />}</>
             // On the app's own page with no updater (a package or store build), the version is live and says why
             // there is no button; only another place's page names This computer.
             : ctx.home || ctx.client ? <SettingRow title={appVersionLine} subtitle={t("settings.updates.fromPackage")}>{null}</SettingRow>
