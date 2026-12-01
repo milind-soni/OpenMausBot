@@ -12,6 +12,8 @@ const MAX_EVENTS_PER_POST = 20;
 const MAX_TEXT = 2_000;
 const RETRY_MS = 1_000;
 const MAX_POLL_FAILURES = 5;
+/** Words for the agent wait while the person is mid-sentence, but no longer than this if no end of it is heard. */
+export const HOLD_WHILE_HEARD_MS = 8_000;
 
 /** The part of `@fishaudio/agent-client` 1.x `AgentSession` a call uses. */
 export interface FishAgentSession {
@@ -87,6 +89,9 @@ export class FishCall<S extends RelaySession = LiveFishSessionToken> {
   private speakingSince: number | null = null;
   private readonly waiting = new Map<string, (content: string | null) => void>();
   private utterances = 0;
+  /** Spoken words for the agent held while the person is talking, so it does not answer over them. */
+  private held: string[] = [];
+  private holdTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(transport: { session: S; relayToken: string; verbatim?: true }, hooks: FishCallHooks, starter: FishSessionStarter<S>) {
     this.transport = transport;
@@ -140,6 +145,9 @@ export class FishCall<S extends RelaySession = LiveFishSessionToken> {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    if (this.holdTimer) clearTimeout(this.holdTimer);
+    this.holdTimer = null;
+    this.held = [];
     for (const resolve of this.waiting.values()) resolve(null);
     this.waiting.clear();
     const session = this.session;
@@ -157,8 +165,10 @@ export class FishCall<S extends RelaySession = LiveFishSessionToken> {
     const verbatim = Boolean(this.transport.verbatim);
     if (!event.final) {
       if (verbatim && event.text.trim()) this.hooks.hearing?.(true);
+      if (!verbatim && event.text.trim()) this.holdTimer ??= setTimeout(() => this.releaseHeld(), HOLD_WHILE_HEARD_MS);
       return;
     }
+    if (!verbatim) this.releaseHeld();
     const startMs = this.segmentStarts.get(event.segmentId)!;
     this.segmentStarts.delete(event.segmentId);
     const text = event.text.trim().slice(0, MAX_TEXT);
@@ -265,7 +275,15 @@ export class FishCall<S extends RelaySession = LiveFishSessionToken> {
         continue;
       }
       // A status note is for the agent to know, not to read out.
-      this.session?.sendUserMessage(`${FISH_UPDATE_PREFIX} ${command.content}`, { audio: command.kind !== "thinking" });
+      if (command.kind === "thinking") this.session?.sendUserMessage(`${FISH_UPDATE_PREFIX} ${command.content}`, { audio: false });
+      else if (this.holdTimer) this.held.push(command.content);
+      else this.session?.sendUserMessage(`${FISH_UPDATE_PREFIX} ${command.content}`, { audio: true });
     }
+  }
+
+  private releaseHeld(): void {
+    if (this.holdTimer) clearTimeout(this.holdTimer);
+    this.holdTimer = null;
+    for (const content of this.held.splice(0)) this.session?.sendUserMessage(`${FISH_UPDATE_PREFIX} ${content}`, { audio: true });
   }
 }

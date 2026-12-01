@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveFishRelayCommand, LiveFishTransport } from "../../shared/wire";
-import { DELEGATE_ANSWER_MS, FishCall, FISH_DELEGATE_TOOL, type FishSessionOptions } from "./live-call-fish";
+import { DELEGATE_ANSWER_MS, FishCall, FISH_DELEGATE_TOOL, HOLD_WHILE_HEARD_MS, type FishSessionOptions } from "./live-call-fish";
 import { configureLiveMedia, hangUpLiveCall, liveMedia, onServerCall, resetLiveMedia, setLiveMuted, startLiveCall, takeLiveCallAction } from "./live-call-media";
 
 const transport: LiveFishTransport = {
@@ -100,6 +100,31 @@ describe("a Fish Audio call's relay", () => {
     await vi.waitFor(() => expect(session.sendUserMessage).toHaveBeenCalledTimes(2));
     expect(session.sendUserMessage).toHaveBeenNthCalledWith(1, "[OpenMausBot] The confirmation email arrived.", { audio: true });
     expect(session.sendUserMessage).toHaveBeenNthCalledWith(2, "[OpenMausBot] Looking at the calendar", { audio: false });
+  });
+
+  it("holds the bot's update while the person is mid-sentence, and gives it to the agent once they finish", async () => {
+    const { session, relay } = await joined();
+    session.on.onUserTranscript({ segmentId: "u1", text: "and one", final: false });
+    relay.answer([
+      { type: "append", kind: "commentary", content: "Here's an update: the build passed.", delegationId: null },
+      { type: "append", kind: "thinking", content: "Still working", delegationId: null },
+    ]);
+    await vi.waitFor(() => expect(session.sendUserMessage).toHaveBeenCalledTimes(1));
+    expect(session.sendUserMessage).toHaveBeenCalledWith("[OpenMausBot] Still working", { audio: false });
+    session.on.onUserTranscript({ segmentId: "u1", text: "and one more thing", final: true });
+    expect(session.sendUserMessage).toHaveBeenLastCalledWith("[OpenMausBot] Here's an update: the build passed.", { audio: true });
+    expect(session.sendUserMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives a held update to the agent after a while if the person's sentence never ends", async () => {
+    vi.useFakeTimers();
+    const { session, relay } = await joined();
+    session.on.onUserTranscript({ segmentId: "u1", text: "umm", final: false });
+    relay.answer([{ type: "append", kind: "commentary", content: "Done.", delegationId: null }]);
+    await vi.advanceTimersByTimeAsync(HOLD_WHILE_HEARD_MS - 100);
+    expect(session.sendUserMessage).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(session.sendUserMessage).toHaveBeenCalledWith("[OpenMausBot] Done.", { audio: true });
   });
 
   it("keeps the delegation id to the relay's alphabet and never forwards the agent's arguments", async () => {
