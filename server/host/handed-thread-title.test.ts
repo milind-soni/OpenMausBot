@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BotRecord, TaskRecord } from "../store.ts";
 import { createHandedThreadTitle } from "./handed-thread-title.ts";
-import { createAutomaticThreadTitles, TITLE_REPLY_WAIT_MS } from "./thread-titles.ts";
+import { createAutomaticThreadTitles, TITLE_REPLY_WAIT_MS, type ThreadTitleGate } from "./thread-titles.ts";
 
-function place() {
+function place(gate: ThreadTitleGate = { ok: true, instance: {} }) {
   const task = { title: "@Clive · work" } as TaskRecord;
   const generate = vi.fn<typeof import("../thread-title-generate.ts").generateThreadTitle>().mockResolvedValue("CSV export build");
   const titles = createAutomaticThreadTitles(generate);
@@ -17,7 +17,7 @@ function place() {
         return task;
       },
     },
-    gate: () => ({ ok: true, instance: {} }),
+    gate: () => gate,
     start: titles.start,
   });
   return { title, titles, generate, task };
@@ -84,54 +84,24 @@ describe("a thread a teammate opened", () => {
     }
   });
 
-  it("falls back to the first user line when no title model can run", () => {
-    const task = { title: "@Clive · work" } as TaskRecord;
-    const title = createHandedThreadTitle({
-      store: {
-        projectBotForTask: (id) => id === "dana" ? { id } as BotRecord : null,
-        taskByThread: (id) => id === "dana" ? task : undefined,
-        retitleTask: (_botId, _threadId, machineTitle, next) => {
-          if (task.title !== machineTitle) return null;
-          task.title = next;
-          return task;
-        },
-      },
-      gate: () => ({ ok: false, refusal: "No available model can generate a title for this thread." }),
-      start: () => undefined,
-    });
-    title("dana", "work-1", "Implement the CSV export for Q4", "@Clive · ");
-    expect(task.title).toBe("@Clive · Implement the CSV export for Q4");
+  it("uses the first line of the brief when no title model can run", () => {
+    const p = place({ ok: false, refusal: "No title model" });
+    p.title("dana", "work-1", "Export the Q4 report\nUse CSV.", "@Clive · ");
+    expect(p.task.title).toBe("@Clive · Export the Q4 report");
   });
 
-  it("leaves the default title when the brief is empty on fallback", () => {
-    const task = { title: "@Clive · work" } as TaskRecord;
-    const title = createHandedThreadTitle({
-      store: {
-        projectBotForTask: (id) => id === "dana" ? { id } as BotRecord : null,
-        taskByThread: (id) => id === "dana" ? task : undefined,
-        retitleTask: (_botId, _threadId, machineTitle, next) => {
-          if (task.title !== machineTitle) return null;
-          task.title = next;
-          return task;
-        },
-      },
-      gate: () => ({ ok: false, refusal: "No available model can generate a title for this thread." }),
-      start: () => undefined,
-    });
-    title("dana", "work-1", "   ", "@Clive · ");
-    expect(task.title).toBe("@Clive · work");
+  it("redacts a credential before shortening the fallback title", () => {
+    const p = place({ ok: false, refusal: "No title model" });
+    const key = "sk-proj-" + "ab23CD".repeat(10);
+    p.title("dana", "work-1", `Rotate ${key}`, "@Clive · ");
+    expect(p.task.title).toMatch(/^@Clive · Rotate «redacted/);
+    expect(p.task.title).not.toContain(key.slice(0, 20));
   });
 
-  it("keeps waiting for a generated title when a model is available", async () => {
-    const p = place();
-    p.title("dana", "work-1", "Implement the CSV export", "@Clive · ");
-    p.titles.turnStarted("work-1", "current");
-    // No reply yet: nothing is renamed immediately.
-    await Promise.resolve();
+  it("leaves the default title when the brief is blank", () => {
+    const p = place({ ok: false, refusal: "No title model" });
+    p.title("dana", "work-1", "   ", "@Clive · ");
     expect(p.task.title).toBe("@Clive · work");
-    p.titles.assistantReply("work-1", "current", "Added accounting CSV support.");
-    p.titles.turnEnded("work-1", "current", true);
-    await vi.waitFor(() => expect(p.task.title).toBe("@Clive · CSV export build"));
   });
 
   it("uses the sanitised brief once after the wait runs out and ignores a late reply", async () => {
