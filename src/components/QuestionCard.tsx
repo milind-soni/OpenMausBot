@@ -113,12 +113,15 @@ export function QuestionCard({
   const draft = drafts[currentIndex] ?? EMPTY;
   const oneTap = answersInOneTap(questions);
   const answered = questions.map((_, index) => answersOf(drafts[index] ?? EMPTY).length > 0);
-  const complete = questions.every((question, index) => question.optional || answered[index]);
+  // An elicitation form may ask only optional fields: there is still nothing to send until one is answered.
+  const complete = answered.some(Boolean) && questions.every((question, index) => question.optional || answered[index]);
   const sending = sent !== null && !failed;
   const multi = Boolean(current.multiSelect);
   const freeText = current.custom !== false;
   const single = questions.length === 1;
   const title = single && current.question.length <= TITLE_MAX ? current.question : single && current.header ? current.header : null;
+  // An MCP form card names the server that asks and why; a native question already says that in its question.
+  const subtitle = card.tool?.startsWith("mcp") === true && card.subtitle && card.subtitle !== questions[0]!.question && card.subtitle !== title ? card.subtitle : undefined;
   const update = (index: number, next: Partial<Draft>) =>
     setDrafts((previous) => ({ ...previous, [index]: { ...(previous[index] ?? EMPTY), ...next } }));
 
@@ -168,6 +171,7 @@ export function QuestionCard({
       onDismiss={card.questionRequest?.declinable && !sending ? () => dispatch({ type: "decideRequest", threadId, requestId: card.requestId!, behavior: "deny", onError: () => setFailed(true) }) : undefined}
       dismissLabel={card.questionRequest?.declinable ? t("question.decline") : undefined}
       title={title ?? (asker ? t("question.card.named", { name: asker.name }) : t("question.card.title"))}
+      subtitle={subtitle}
       meta={!single ? t("question.progress", { answered: answered.filter(Boolean).length, count: questions.length }) : undefined}
       footer={needsSubmit && current.options.length > 0 ? (
         <button type="button" onClick={() => send(drafts)} disabled={!complete || sending} {...askPrimary(asker?.color)}>

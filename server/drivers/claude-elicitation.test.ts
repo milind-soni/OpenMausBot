@@ -153,6 +153,44 @@ describe("claudeElicitations", () => {
     expect(events.at(-1)).toEqual(done("f3", "deny", "user"));
   });
 
+  it("opens a form whose fields are all optional, and sends the ones answered", async () => {
+    const { elicit, written, events } = harness();
+    elicit.frame(ask("f7", { requested_schema: { properties: { note: { type: "string" } } } }));
+    expect(written).toEqual([]);
+    const opened = events[0];
+    expect(opened).toMatchObject({ type: "request.opened", requestType: "question" });
+    expect(opened.questions).toEqual([{ question: "note", options: [], optional: true }]);
+    await expect(elicit.answer("elicitation:f7", "answer", formatQuestionAnswers(opened.questions, [["ship it"]]))).resolves.toBe("sent");
+    expect(written).toEqual([sent("f7", { action: "accept", content: { note: "ship it" } })]);
+  });
+
+  it("matches an enum answer after trimming and sends the schema's own value", async () => {
+    const { elicit, written, events } = harness();
+    elicit.frame(ask("f8", { requested_schema: { properties: { level: { type: "string", enum: [" low", "high "] } }, required: ["level"] } }));
+    const opened = events[0];
+    await expect(elicit.answer("elicitation:f8", "answer", formatQuestionAnswers(opened.questions, [["low"]]))).resolves.toBe("sent");
+    expect(written).toEqual([sent("f8", { action: "accept", content: { level: " low" } })]);
+  });
+
+  it("declines two fields whose question text cannot be told apart", () => {
+    const { elicit, written } = harness();
+    elicit.frame(ask("f9", { requested_schema: { properties: { a: { type: "string", description: "b: c" }, "a: b": { type: "string", description: "c" } } } }));
+    expect(written).toEqual([sent("f9", { action: "decline" })]);
+  });
+
+  it("declines an answered value outside the schema's bounds instead of sending it", async () => {
+    const { elicit, written, events } = harness();
+    elicit.frame(ask("f10", { requested_schema: { properties: { count: { type: "integer", minimum: 1 }, code: { type: "string", pattern: "^[A-Z]{2}$" } }, required: ["count", "code"] } }));
+    const opened = events[0];
+    await expect(elicit.answer("elicitation:f10", "answer", formatQuestionAnswers(opened.questions, [["0"], ["ab"]]))).resolves.toBe("declined");
+    expect(written).toEqual([sent("f10", { action: "decline" })]);
+    const ok = harness();
+    ok.elicit.frame(ask("f11", { requested_schema: { properties: { count: { type: "integer", minimum: 1 }, code: { type: "string", pattern: "^[A-Z]{2}$" } }, required: ["count", "code"] } }));
+    const openedOk = ok.events[0];
+    await expect(ok.elicit.answer("elicitation:f11", "answer", formatQuestionAnswers(openedOk.questions, [["2"], ["AB"]]))).resolves.toBe("sent");
+    expect(ok.written).toEqual([sent("f11", { action: "accept", content: { count: 2, code: "AB" } })]);
+  });
+
   it("treats closing the card as a refusal", async () => {
     const { elicit, written } = harness();
     elicit.frame(ask("f3b", { requested_schema: { properties: { note: { type: "string" } }, required: ["note"] } }));
