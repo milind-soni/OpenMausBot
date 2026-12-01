@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { tapHaptic } from "./haptics";
 
 export type CopyResult = "copied" | "empty" | "failed";
 export type CopyFeedback = "idle" | "copied" | "failed";
@@ -126,6 +127,7 @@ export function createCopyFeedback({
       }
       if (disposed || result === "empty") return result;
       clear();
+      if (result === "copied") tapHaptic();
       onChange(result === "copied" ? "copied" : "failed");
       timer = setTimer(() => {
         timer = undefined;

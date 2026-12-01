@@ -145,7 +145,9 @@ export function TurnPresence({
     return () => clearTimeout(timer);
   }, [visible, answering, mounted]);
 
-  const showWorking = presencePhase === "think";
+  // Until the effect below has run, a presence becoming visible enters as a fresh one would, whatever it last left.
+  const phaseNow = !mounted && visible ? (answering ? "answer" : "think") : presencePhase;
+  const showWorking = phaseNow === "think";
   const expandable = Boolean(card) && showWorking;
   useEffect(() => {
     if (!expandable) setOpen(false);
@@ -165,8 +167,10 @@ export function TurnPresence({
   }, [open]);
   const lead = label ?? t("chat.activity.working");
   const now = phrases && phrases.length > 0 ? phrases : null;
-  const { current, previous } = useRotatingPhrase(now ?? NOTHING, phase ?? now?.[0] ?? "", seed, mounted && showWorking && now !== null);
-  if (!mounted) return null;
+  // Shown in the commit that makes it visible, not a frame later: the rows above it take their places once.
+  const shown = mounted || visible;
+  const { current, previous } = useRotatingPhrase(now ?? NOTHING, phase ?? now?.[0] ?? "", seed, shown && showWorking && now !== null);
+  if (!shown) return null;
   const status = showWorking && simple ? (
     <span id={statusId} className="flex min-w-0 items-baseline gap-x-1.5 text-[14px] leading-[22px] text-ink-tertiary" data-turn-status>
       <span className="turn-phrase turn-phrase-quiet relative grid min-w-0" title={hover} data-turn-now={now ? "" : undefined}>
@@ -216,8 +220,8 @@ export function TurnPresence({
         title={simple && showWorking ? [lead, since !== null ? formatElapsed(Date.now() - since) : null, detail ?? (now ? current : null), size].filter(Boolean).join(" · ") : undefined}
         className={cn(
           simple ? "flex h-9 min-w-0 max-w-full items-center gap-2 ps-2" : "flex min-w-0 max-w-full items-center gap-2",
-          presencePhase === "think" && "turn-mascot-in",
-          presencePhase === "out" && "turn-mascot-out",
+          phaseNow === "think" && "turn-mascot-in",
+          phaseNow === "out" && "turn-mascot-out",
         )}
       >
         {avatar}

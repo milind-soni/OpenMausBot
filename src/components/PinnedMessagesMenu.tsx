@@ -8,6 +8,7 @@ import { citationPreviewText } from "@/lib/citations";
 import { isTypeaheadKey, typeaheadMatch, typeaheadText, type Typeahead } from "@/lib/menu-keys";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { useMenuMotion } from "./MenuMotion";
+import { returnMenuFocus, useMenuPress } from "./menu-press";
 import { MENU_LABEL, MENU_SHEET, SIMPLE_MENU_META, SIMPLE_MENU_ROW } from "./menu-recipe";
 import { nextMenuIndex } from "./SidebarPopoverMenu";
 
@@ -30,11 +31,12 @@ export function PinnedMessagesMenu({ pins, onJump, onUnpin, triggerClassName }: 
 }) {
   const [open, setOpen] = useState(false);
   const motion = useMenuMotion(open);
+  const press = useMenuPress(() => setOpen((shown) => !shown), { focusesMenu: true, open });
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const typed = useRef<Typeahead | null>(null);
-  const close = () => { setOpen(false); trigger.current?.focus(); };
+  const close = () => { setOpen(false); returnMenuFocus(trigger.current, press.last.current); };
   usePopoverDismiss(open, root, close);
   useEffect(() => {
     if (open) menu.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
@@ -80,7 +82,7 @@ export function PinnedMessagesMenu({ pins, onJump, onUnpin, triggerClassName }: 
       <button
         ref={trigger}
         type="button"
-        onClick={() => setOpen((shown) => !shown)}
+        {...press.triggerProps}
         aria-label={t("chat.pinnedMessages")}
         title={t("chat.pinnedMessages")}
         aria-haspopup="menu"
