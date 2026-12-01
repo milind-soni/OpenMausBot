@@ -103,6 +103,11 @@ the server in that same disposable home. Auto recovers the prior VM once capacit
 is free, preserves its file, and neither probes nor provisions a bot that never
 had a VM. The occupied-cap case remains unprovisioned.
 
+A stopped per-bot VM does not hold the cap against another bot. With the cap at
+one, a running VM, or a stopped one whose bot keeps its desktop running, still
+refuses the second bot. Once it is stopped and unheld, the second bot's turn
+removes it, keeps its durable folder, and creates its own.
+
 The pool regressions start two cold seats concurrently while one seat's
 inspection is blocked, then show a third turn waiting and reusing a released
 seat. They repeat with a full existing per-bot inventory: the per-bot cap

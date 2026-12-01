@@ -2,7 +2,7 @@ import { z, type ZodString } from "zod";
 import * as boat from "../boat.ts";
 import { boatHealth } from "../boat-health.ts";
 import type { ComputerControl } from "../computer-control.ts";
-import { isValidSshAlias, localVmMaxInstances, localVmMode, localVmResources, perBotLocalVmLimitProblem, type AppConfig } from "../config.ts";
+import { isValidSshAlias, localVmMaxInstances, localVmMode, localVmResources, type AppConfig } from "../config.ts";
 import {
   containerComputerAction,
   containerComputerExists,
@@ -63,7 +63,7 @@ export interface ComputerRouteDeps {
   localVmTargetForStatus(botId: string, threadId?: string): LocalVmTarget;
   localVmPayload(target: LocalVmTarget, auth: RequestAuth): Promise<unknown>;
   localVmInventoryPayload(): Promise<unknown>;
-  existingPerBotLocalVmCount(runtime: Runtime): Promise<number>;
+  perBotLocalVmRoomProblem(runtime: Runtime): Promise<string | null>;
   teamComputersPayload(): Promise<unknown>;
   teamComputerInUse(computer: TeamComputerRecord): boolean;
   managedBoatOwners(): boat.ManagedBoatOwner[];
@@ -93,7 +93,7 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
     store, cfg, sessions, teamComputers, computerControl, controlLeaseIdSchema, boatLifecycleBusyBots,
     computerProviderConfigTransitions, localVmActiveThreads, localVmLifecycleBusy, localVmSeen, localVmImageBusy,
     localVmProvisionBusy, localVmModeChangeBusy, localVmOwnerBusy, localVmIdleMs, localVmLeaseFor, localVmIdleFor,
-    localVmTargetForBot, localVmTargetForStatus, localVmPayload, localVmInventoryPayload, existingPerBotLocalVmCount,
+    localVmTargetForBot, localVmTargetForStatus, localVmPayload, localVmInventoryPayload, perBotLocalVmRoomProblem,
     teamComputersPayload, teamComputerInUse, managedBoatOwners, providerTransitionMessage, botHasActiveTurn,
     localVmLeaseKey, botComputerControlSnapshot, computerPreviewBot, computerPreviewSurface,
     claimTeamComputerLifecycle, claimBotComputerLifecycle, claimBoatInventoryRequest, claimManagedBoatMutation,
@@ -396,7 +396,7 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
           const before = await containerComputerStatus(undefined, undefined, target);
           if (!before.runtime) return json(res, 409, { error: before.problem ?? "No container runtime is installed" });
           if (!(await containerComputerExists(before.runtime, target))) {
-            const limit = perBotLocalVmLimitProblem(cfg, await existingPerBotLocalVmCount(before.runtime));
+            const limit = await perBotLocalVmRoomProblem(before.runtime);
             if (limit) return json(res, 409, { error: limit });
           }
         }

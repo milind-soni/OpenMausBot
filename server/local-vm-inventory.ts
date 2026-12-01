@@ -57,6 +57,36 @@ export async function discoverExistingPerBotLocalVms(
   return candidates.filter((_, index) => existing[index]);
 }
 
+export interface PerBotLocalVmReclaimDeps {
+  status(target: LocalVmTarget): Promise<Pick<ContainerComputerStatus, "container" | "managed" | "stopped_at">>;
+  held(target: LocalVmTarget): boolean;
+  remove(target: LocalVmTarget): Promise<boolean>;
+}
+
+/** Removal is destructive: only a stopped desktop with OpenMausBot's verified labels that no turn, lease or lifecycle
+ * action holds is ever reclaimed, and none is unless enough of them free the slot. Returns how many desktops remain. */
+export async function reclaimStoppedPerBotLocalVms(
+  existing: ExistingPerBotLocalVm[],
+  max: number,
+  deps: PerBotLocalVmReclaimDeps,
+): Promise<number> {
+  const needed = existing.length - max + 1;
+  if (needed <= 0) return existing.length;
+  const unheld = existing.filter(({ target }) => !deps.held(target));
+  const statuses = await Promise.all(unheld.map(({ target }) => deps.status(target).catch(() => null)));
+  const stoppedAt = (at: string | null | undefined) => (at && Date.parse(at)) || Number.POSITIVE_INFINITY;
+  const reclaimable = unheld
+    .map(({ target }, index) => ({ target, status: statuses[index] }))
+    .filter(({ status }) => status?.container === "stopped" && status.managed)
+    .sort((a, b) => stoppedAt(a.status?.stopped_at) - stoppedAt(b.status?.stopped_at));
+  if (reclaimable.length < needed) return existing.length;
+  let removed = 0;
+  for (const { target } of reclaimable.slice(0, needed)) {
+    if (await deps.remove(target).catch(() => false)) removed += 1;
+  }
+  return existing.length - removed;
+}
+
 export async function discoverExistingPoolLocalVms(
   seatCount: number,
   runtime: Runtime,

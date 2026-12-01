@@ -1275,7 +1275,7 @@ export function LocalComputerSection({ privateOnly = false }: { privateOnly?: bo
           <div className="mt-3 flex items-center justify-between gap-3">
             <div>
               <div className="text-[13px] text-ink">{t("vm.isolation.max")}</div>
-              <div className="text-[12px] text-ink-secondary">{t("vm.isolation.maxDetail")}</div>
+              <div className="text-[12px] text-ink-secondary">{t("vm.isolation.maxDetail")} {t("vm.isolation.maxReclaim")}</div>
             </div>
             <Select size="sm"
               aria-label={t("vm.isolation.maxAria")}

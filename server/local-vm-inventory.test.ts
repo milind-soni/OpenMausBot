@@ -4,12 +4,15 @@ import {
   discoverExistingPerBotLocalVms,
   discoverExistingPoolLocalVms,
   localVmInventoryEntry,
+  reclaimStoppedPerBotLocalVms,
   shouldArmLocalVmIdle,
+  type ExistingPerBotLocalVm,
 } from "./local-vm-inventory.ts";
 import {
   perBotLocalVmTarget,
   poolLocalVmTarget,
   type ContainerComputerStatus,
+  type LocalVmTarget,
 } from "./container-computer.ts";
 
 describe("Local VM inventory", () => {
@@ -91,5 +94,89 @@ describe("Local VM inventory", () => {
 
     expect(found).toEqual([]);
     expect(exists).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("reclaiming a per-bot desktop slot", () => {
+  type Desktop = Pick<ContainerComputerStatus, "container" | "managed" | "stopped_at">;
+  const vm = (id: string): ExistingPerBotLocalVm => ({ bot: { id, name: id }, target: perBotLocalVmTarget(id) });
+  const fixture = (desktops: Record<string, Desktop>, held: string[] = []) => {
+    const removed: string[] = [];
+    const byKey = new Map(Object.keys(desktops).map((id) => [perBotLocalVmTarget(id).key, id]));
+    const idOf = (target: LocalVmTarget) => byKey.get(target.key)!;
+    const deps = {
+      status: vi.fn(async (target: LocalVmTarget) => desktops[idOf(target)]),
+      held: (target: LocalVmTarget) => held.includes(idOf(target)),
+      remove: vi.fn(async (target: LocalVmTarget) => { removed.push(idOf(target)); return true; }),
+    };
+    return { existing: Object.keys(desktops).map(vm), deps, removed };
+  };
+  const stopped = (at: string): Desktop => ({ container: "stopped", managed: true, stopped_at: at });
+
+  it("removes nothing and reads no status while there is room", async () => {
+    const { existing, deps, removed } = fixture({ a: stopped("2026-12-01T06:00:00Z") });
+
+    expect(await reclaimStoppedPerBotLocalVms(existing, 2, deps)).toBe(1);
+    expect(deps.status).not.toHaveBeenCalled();
+    expect(removed).toEqual([]);
+  });
+
+  it("frees the slot of the desktop stopped longest ago", async () => {
+    const { existing, deps, removed } = fixture({
+      newer: stopped("2026-12-01T06:00:00Z"),
+      older: stopped("2026-12-01T05:00:00Z"),
+    });
+
+    expect(await reclaimStoppedPerBotLocalVms(existing, 2, deps)).toBe(1);
+    expect(removed).toEqual(["older"]);
+  });
+
+  it("never removes a running, unmanaged or held desktop", async () => {
+    const { existing, deps, removed } = fixture({
+      running: { container: "running", managed: true, stopped_at: null },
+      unmanaged: { container: "stopped", managed: false, stopped_at: "2026-12-01T01:00:00Z" },
+      held: stopped("2026-12-01T02:00:00Z"),
+    }, ["held"]);
+
+    expect(await reclaimStoppedPerBotLocalVms(existing, 3, deps)).toBe(3);
+    expect(removed).toEqual([]);
+    expect(deps.status).not.toHaveBeenCalledWith(perBotLocalVmTarget("held"));
+  });
+
+  it("removes none when too few are reclaimable to get under a lowered limit", async () => {
+    const { existing, deps, removed } = fixture({
+      a: stopped("2026-12-01T01:00:00Z"),
+      b: { container: "running", managed: true, stopped_at: null },
+      c: stopped("2026-12-01T02:00:00Z"),
+    });
+
+    expect(await reclaimStoppedPerBotLocalVms(existing, 1, deps)).toBe(3);
+    expect(removed).toEqual([]);
+  });
+
+  it("removes enough to get under a lowered limit", async () => {
+    const { existing, deps, removed } = fixture({
+      a: stopped("2026-12-01T03:00:00Z"),
+      b: stopped("2026-12-01T01:00:00Z"),
+      c: stopped("2026-12-01T02:00:00Z"),
+    });
+
+    expect(await reclaimStoppedPerBotLocalVms(existing, 2, deps)).toBe(1);
+    expect(removed).toEqual(["b", "c"]);
+  });
+
+  it("keeps counting a desktop that changed or failed before removal", async () => {
+    const { existing, deps } = fixture({ a: stopped("2026-12-01T01:00:00Z"), b: stopped("2026-12-01T02:00:00Z") });
+    deps.remove.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error("rm failed"));
+
+    expect(await reclaimStoppedPerBotLocalVms(existing, 1, deps)).toBe(2);
+  });
+
+  it("skips a desktop whose status cannot be read", async () => {
+    const { existing, deps, removed } = fixture({ a: stopped("2026-12-01T01:00:00Z") });
+    deps.status.mockRejectedValueOnce(new Error("inspect failed"));
+
+    expect(await reclaimStoppedPerBotLocalVms(existing, 1, deps)).toBe(1);
+    expect(removed).toEqual([]);
   });
 });
