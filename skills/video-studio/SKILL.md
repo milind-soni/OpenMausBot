@@ -147,3 +147,5 @@ Replace only the JSON in its `storyboard-data` block:
   `brew install ffmpeg` on a Mac, `winget install --id Gyan.FFmpeg -e` on Windows, `sudo apt-get install -y ffmpeg` on
   Debian or Ubuntu.
 - **Files.** Clips and stills are working files. Attach only what the person should see, and never overwrite a take.
+  Record the path each tool answers with, not the one you asked for: an image keeps its real type's extension, and a
+  name already taken gets `-2`.
