@@ -1,10 +1,11 @@
 import { Settings } from "lucide-react";
+import { useStoreDispatch } from "@/state/store-select";
 import { useEffect } from "react";
 
 import { sayFrameDrawn } from "@/lib/chrome-rail";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { useStore } from "@/state/store";
+
 import { ChromeRailToggle } from "./ChromeRailToggle";
 import { captionChrome, useDesktopCapabilities, windowFrameable, windowFramed } from "./DesktopCapabilities";
 import { FrameBarPinnedPages } from "./FrameBarPinnedPages";
@@ -24,7 +25,7 @@ export const FRAME_BAR_BUTTON = "flex size-[22px] shrink-0 items-center justify-
  * is the window's middle. */
 export function WindowFrameBar({ notifications = false, sidebarUpdate = false }: { notifications?: boolean; sidebarUpdate?: boolean }) {
   const { capabilities } = useDesktopCapabilities();
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const frameable = windowFrameable(capabilities), framed = windowFramed(capabilities);
   useEffect(() => { if (frameable) sayFrameDrawn(framed); }, [frameable, framed]);
   if (!framed) return null;

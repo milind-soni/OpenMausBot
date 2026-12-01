@@ -9,7 +9,7 @@ import {
   type Attachment,
   type PasteAttachment,
 } from "@/lib/composer-attachments";
-import { AttachmentPreviewDialog, previewImage, type PreviewImage } from "./AttachmentPreview";
+import { LazyAttachmentPreviewDialog, previewImage, type PreviewImage } from "./AttachmentPreview";
 import { CitationBadge } from "./CitationUI";
 import type { CitationAttachment } from "@/lib/citations";
 import { t } from "@/lib/i18n";
@@ -218,7 +218,7 @@ export function ComposerAttachments({
           )}
         </div>
       )}
-      {preview && <AttachmentPreviewDialog image={preview} onClose={() => setPreview(null)} />}
+      {preview && <LazyAttachmentPreviewDialog image={preview} onClose={() => setPreview(null)} />}
     </>
   );
 }

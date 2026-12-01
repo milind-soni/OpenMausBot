@@ -31,7 +31,7 @@ import { toolSchemaProfileFor } from "../tool-schema-profile.ts";
 import { classifyContinuable, writeTurnHandoff } from "../turn-continuation.ts";
 import { KEY_REJECTED_REASON, keyRejected, noteKeyAccepted, noteKeyRejected, rejectsKey } from "../key-rejections.ts";
 import { FETCH_LIMIT_MS, fetchPastLimit, prepareChatModel } from "./openai-chat-fetch.ts";
-import { announcesAction } from "./chat-announcement.ts"; import { shellOff } from "./shell-off.ts";
+import { announcesAction } from "./chat-announcement.ts"; import { shellOff } from "./shell-off.ts"; import { liveMaxTurnToolCalls } from "../config-switches-live.ts";
 export interface OpenAIChatMessage {
   role: "system" | "user" | "assistant" | "tool";
   content: string | ChatContentPart[] | null;
@@ -141,7 +141,6 @@ const completionUsage = (json: CompletionJson) => json.usage ?? json.x_groq?.usa
 const asError = (value: unknown): Error =>
   value instanceof Error ? value : new Error(String(value));
 
-const MAX_TURN_TOOL_CALLS = 200;
 const MAX_ANNOUNCEMENT_NUDGES = 3;
 
 const LOCAL_CORRECTIVE_ROUNDS = 2;
@@ -531,7 +530,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       const answer = new ContinuedReply((text) => { replies.push(text); emit({ ...base(turn.threadId, turnId), type: "item.completed", itemType: "assistant_text", text }); });
       let carried = "", carriedReasoning = "";
       const denials: string[] = [], failedCalls: string[] = [];
-      const seenCalls = new Set<string>();
+      const seenCalls = new Set<string>(), maxToolCalls = liveMaxTurnToolCalls(); // config.json maxTurnToolCalls, read once a turn
       let nudges = 0;
       let unread: string[] = [];
       const deliveredAsides: string[] = [];
@@ -736,7 +735,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
             if (seenCalls.has(call.id)) throw new ChatProtocolError("provider reused a tool-call ID; refusing to repeat an operation");
             seenCalls.add(call.id);
           }
-          if (seenCalls.size > MAX_TURN_TOOL_CALLS) throw new ChatProtocolError(`Stopped after ${MAX_TURN_TOOL_CALLS} tool calls without a final answer. The steps so far already ran, so ask only for what's left.`);
+          if (seenCalls.size > maxToolCalls) throw new ChatProtocolError(`Stopped after ${maxToolCalls} tool calls without a final answer. The steps so far already ran, so ask only for what's left.`);
           messages.push(assistantReply(model, completion, completion.text || null, replayableToolCalls(completion.toolCalls)));
           // A failure stays pending only until the bot runs tools again: one that went on to use more tools has read the error
           // and reacted (a wrong guess, a bad query, then the right call), so its turn is not failed for it, on any model. The

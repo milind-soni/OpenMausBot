@@ -201,6 +201,12 @@ export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, bes
     if (!place) throw new Error(t("native.places.noLongerHere"));
     return ask(place.id, stale => (place.account ? switchingTo(place, stale) : opening(place, stale)));
   });
+  // Back to this computer, from a saved server's sign-in page in this window (`guard`: the window's own page, whichever
+  // place it shows): one fixed place the page can't name, This computer as the rail lists it, else the Server menu's.
+  ipcMain.handle("workspaces:this-computer", guard(() => {
+    const computer = places().find(entry => entry.kind === "computer" && entry.opens && !entry.account && !entry.named) ?? null;
+    return ask(computer?.id ?? environments.LOCAL_ID, stale => (computer ? opening(computer, stale) : open(environments.LOCAL_ID, stale)));
+  }));
   // Remove from list, from a circle's menu (the page asked the person first): only a Cloud or a server saved by hand that
   // main listed as removable. A server is forgotten here; a Cloud is taken off the person's list at the Admin.
   listed("workspaces:remove", async (_event, id) => {

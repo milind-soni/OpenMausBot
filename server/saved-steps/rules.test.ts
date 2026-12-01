@@ -287,6 +287,12 @@ describe("buildRecipe", () => {
       expect(bare([shown([row(4, "AXSecureTextField", "Password")]), action("click", { element_token: "s1-e4" })])).toEqual({ ok: false, reason: "secret-field" });
     });
 
+    it("knows the Linux driver's hidden-text entry and its plain text entries by their AT-SPI roles", () => {
+      expect(typed(row(4, "password text", "Key", { value_read: true }))).toEqual({ ok: false, reason: "secret-field" });
+      expect(bare([shown([row(4, "password text", "Key")]), action("click", { element_token: "s1-e4" })])).toEqual({ ok: false, reason: "secret-field" });
+      expect(typed(row(4, "text", "Password", { value_read: true }))).toEqual({ ok: false, reason: "secret-field" });
+    });
+
     it.each(["Password", "Enter your password", "Passwort", "Mot de passe", "Contraseña", "Senha", "Hasło", "Пароль", "Şifre", "Mật khẩu", "पासवर्ड", "비밀번호",
       "パスワード", "密码", "密碼", "PIN", "Card number", "Verification code"])("never saves typing into a field labelled %s", (label) => {
       expect(typed(row(4, "AXTextField", label, { value_read: true }))).toEqual({ ok: false, reason: "secret-field" });
