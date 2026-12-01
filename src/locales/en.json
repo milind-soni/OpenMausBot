@@ -12645,5 +12645,19 @@
   "team.coordination.syncCreate": "Create sync group",
   "team.coordination.openTeamHub": "Open Everyone",
   "team.coordination.needTwoDepartments": "Create at least two departments to configure links or cross-department sync groups.",
-  "team.coordination.saved": "Coordination settings saved"
+  "team.coordination.saved": "Coordination settings saved",
+  "media.makingImage": "Making an image…",
+  "media.editingImage": "Changing the image…",
+  "media.makingClip": "Making a clip…",
+  "media.clipWait": "A clip can take a few minutes.",
+  "media.seconds": "{seconds} s",
+  "media.aboutCost": "about {cost}",
+  "media.imageFailed": "The image wasn't made.",
+  "media.clipFailed": "The clip wasn't made.",
+  "media.imageStalled": "The image wasn't finished.",
+  "media.clipStalled": "The clip wasn't finished.",
+  "media.workingFiles": "{count} working files",
+  "media.workingFiles.one": "{count} working file",
+  "media.workingFilesMaking": "Making working files… {made} of {count}",
+  "media.workingFilesLost": "{count} not made"
 }

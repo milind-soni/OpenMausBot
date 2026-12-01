@@ -12645,5 +12645,19 @@
   "team.coordination.syncCreate": "Criar grupo de sincronização",
   "team.coordination.openTeamHub": "Abrir Todos",
   "team.coordination.needTwoDepartments": "Crie pelo menos duas equipes para configurar ligações ou grupos de sincronização entre equipes.",
-  "team.coordination.saved": "Configurações de coordenação salvas"
+  "team.coordination.saved": "Configurações de coordenação salvas",
+  "media.makingImage": "Criando uma imagem…",
+  "media.editingImage": "Alterando a imagem…",
+  "media.makingClip": "Criando um clipe…",
+  "media.clipWait": "Um clipe pode levar alguns minutos.",
+  "media.seconds": "{seconds} s",
+  "media.aboutCost": "cerca de {cost}",
+  "media.imageFailed": "A imagem não foi criada.",
+  "media.clipFailed": "O clipe não foi criado.",
+  "media.imageStalled": "A imagem não foi concluída.",
+  "media.clipStalled": "O clipe não foi concluído.",
+  "media.workingFiles": "{count} arquivos de trabalho",
+  "media.workingFiles.one": "{count} arquivo de trabalho",
+  "media.workingFilesMaking": "Criando arquivos de trabalho… {made} de {count}",
+  "media.workingFilesLost": "{count} com falha"
 }
