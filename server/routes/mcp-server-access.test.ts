@@ -738,3 +738,38 @@ describe("batch 4: removal and Undo follow the server and the permissions as the
     expect((await undo(call, token)).status).toBe(410);
   });
 });
+
+describe("batch 1: what a move of a restricted server finds on the receiving side", () => {
+  it("takes a server sent with no bot chosen, selected-only and off with nobody holding it, and confirms it in the answer a move waits for", async () => {
+    const { add, cfg, store, bot, enable, mounted } = await setup();
+    const a = bot("Ada");
+    const added = await add("vinted", { access: { mode: "none" } });
+    expect(added.status).toBe(201);
+    expect(added.body.access).toBeTruthy();
+    expect((cfg.mcpServers as Record<string, object>).vinted).toMatchObject({ enabled: false, optIn: true });
+    expect((cfg.mcpServers as Record<string, object>).vinted).not.toHaveProperty("accessPending");
+    expect((await enable("vinted")).status).toBe(200);
+    expect(mounted(a)).toEqual([]);
+    expect(store.bot(a)!.mcpOptIns).toBeUndefined();
+  });
+
+  it("answers a repeat of the move on a server left unfinished with a refusal, and never switches it on through an edit", async () => {
+    const { add, bot, faults, call, cfg } = await setup();
+    const a = bot("Ada");
+    faults.persist.add(faults.persists + 2);
+    expect((await add("vinted", { access: { mode: "selected", bots: [a] } })).status).toBe(500);
+    faults.persist.clear();
+    const retried = await call("PUT", "/api/mcp/servers/vinted", { command: "npx", args: ["vinted-mcp"], enabled: true });
+    expect(retried).toMatchObject({ status: 409, body: { code: "access_pending" } });
+    expect((cfg.mcpServers as Record<string, { enabled: boolean }>).vinted!.enabled).toBe(false);
+  });
+
+  it("moves an ordinary server in exactly as before: shared, with no flag", async () => {
+    const { add, cfg, enable, bot, mounted } = await setup();
+    const a = bot("Ada");
+    expect((await add("notes")).status).toBe(201);
+    await enable("notes");
+    expect((cfg.mcpServers as Record<string, object>).notes).not.toHaveProperty("optIn");
+    expect(mounted(a)).toEqual(["notes"]);
+  });
+});

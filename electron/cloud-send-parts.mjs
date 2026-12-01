@@ -11,7 +11,7 @@ export const BOT_PARTS = Object.freeze({
   model: ["modelSelection"],
   access: ["approvalMode", "alwaysAllow"],
   voice: ["speakReplies", "replyStyle", "voice", "voiceNotes"],
-  tools: ["browser", "composio", "connectorTools", "connectorScopes", "outbound", "xResearch", "mcpServers", "toolScope"],
+  tools: ["browser", "composio", "connectorTools", "connectorScopes", "outbound", "xResearch", "mcpServers", "mcpOptIns", "toolScope"],
   memory: ["memoryEnabled", "memoryUpkeep", "memoryLearnAboutMe"],
   team: ["section"],
   habits: ["notifications", "parkDirectMessages", "helperModel", "cacheKeepWarm", "recordBrowserSteps"],
@@ -80,7 +80,7 @@ export function parseSendSummary(value) {
       ...(item.returning === true ? { returning: true } : {}),
     });
   }
-  return { v: 1, appVersion: typeof value.appVersion === "string" ? value.appVersion.slice(0, 40) : null, items, ...(value.chats === 1 ? { chats: true } : {}), ...(value.vault === 1 ? { vault: true } : {}) };
+  return { v: 1, appVersion: typeof value.appVersion === "string" ? value.appVersion.slice(0, 40) : null, items, ...(value.chats === 1 ? { chats: true } : {}), ...(value.vault === 1 ? { vault: true } : {}), ...(value.mcpAccess === 1 ? { mcpAccess: true } : {}) };
 }
 
 /**

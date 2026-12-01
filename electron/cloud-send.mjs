@@ -417,7 +417,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       const localItems = new Map(mine.items.map((item) => [item.key, item]));
       const cloudItems = new Map(theirs.items.map((item) => [item.key, item]));
       const ctx = { origin, session, result, cloudBots, localItems, cloudItems, planned: new Map(planned.rows.map((row) => [row.key, row])), bots: null, skillLists: new Map(),
-        sentKeys: new Set(), sentParts: {}, recorded: new Set(), move, ownMove: move && !team, summaryRoute, computer: computer?.label ?? null };
+        keepsSelection: theirs.mcpAccess === true, sentKeys: new Set(), sentParts: {}, recorded: new Set(), move, ownMove: move && !team, summaryRoute, computer: computer?.label ?? null };
       const order = { "library-skill": 0, "imported-skill": 0, bot: 1, skill: 2, setting: 3, login: 4, secret: 4, "1password": 5 };
       const automations = new Set(AUTOMATION_KINDS);
       const goRow = async (row) => {
@@ -744,9 +744,17 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     return taken ? `${bot.name} (${ctx.computer})`.slice(0, 80) : bot.name;
   }
 
+  /** A bot picked for selected-only servers goes only to a Cloud that keeps that choice: an older one would drop it and the bot would
+   * lose them. Asked before anything is sent for the bot. */
+  async function assertKeepsSelection(ctx, bot) {
+    if (!Array.isArray(bot.mcpOptIns) || !bot.mcpOptIns.length) return;
+    if (!ctx.keepsSelection) throw new CloudSendError("outdated", `My Cloud needs an update before it can keep which apps ${bot.name} was chosen for. Nothing was sent for this bot. It updates by itself.`);
+  }
+
   async function addBot(ctx, row) {
     const bot = (await localBots(ctx)).get(row.id);
     if (!bot) throw new CloudSendError("gone", "This bot is no longer on this computer.");
+    await assertKeepsSelection(ctx, bot);
     const model = record(bot.modelSelection) ? pick(bot.modelSelection, ["instanceId", "model", "effort", "variant"]) : null;
     // A bot that moves into a team gets a main chat of the team's own there; its chats with the person arrive as theirs.
     const base = { id: bot.id, ...(team ? {} : { threadId: bot.threadId }), name: await arrivingName(ctx, bot), useDefaults: false };
@@ -782,6 +790,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
   async function updateBot(ctx, row) {
     const bot = (await localBots(ctx)).get(row.id);
     if (!bot) throw new CloudSendError("gone", "This bot is no longer on this computer.");
+    if ((row.parts ?? []).includes("tools")) await assertKeepsSelection(ctx, bot);
     const parts = row.parts ?? [];
     const fields = parts.filter((part) => part !== PICTURE_PART && !MOVE_BOT_PARTS[part]);
     const refused = fields.length ? await patchBot(ctx, bot, fields) : {};

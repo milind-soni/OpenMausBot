@@ -12,8 +12,8 @@ export interface SendItem {
   /** Of a bot coming back to the side that lists it: the other side's is newer, and goes. */
   returning?: true;
 }
-/** `chats`: the server takes chats by row (server/cloud-send-chats.ts). `vault`: it takes saved Vault secrets by id. */
-export interface SendSummary { v: 1; appVersion: string | null; items: SendItem[]; chats?: true; vault?: true }
+/** `chats`: the server takes chats by row (server/cloud-send-chats.ts). `vault`: it takes saved Vault secrets by id. `mcpAccess`: it keeps a bot's grants for selected-only MCP servers. */
+export interface SendSummary { v: 1; appVersion: string | null; items: SendItem[]; chats?: true; vault?: true; mcpAccess?: true }
 
 export type RowState = "only-here" | "on-both" | "to-update" | "differs" | "removed" | "off";
 export interface PlanRow {

@@ -188,6 +188,7 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
       }
       const refusal = refused(name, server);
       if (refusal) return refusal;
+      if (server.enabled && found.existing.accessPending) return { status: 409, error: MCP_ACCESS_PENDING, code: "access_pending" };
       if (keys) deps.keys?.grant(name, keys);
       persistMcpServers({ ...found.current, [name]: server });
       appCatalog?.forgetServer(name);

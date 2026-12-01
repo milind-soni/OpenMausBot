@@ -100,7 +100,7 @@ const SKIP_WORDS: Record<string, string> = {
   picture_too_large: "a picture over 64 KB", picture_invalid: "a picture that couldn't be read", files_not_shared: "files attached to a routine",
   lead_not_in_group_chat: "a group chat goal whose lead isn't in the chat", skill_changed: "a skill that changed while it was being shared",
   skill_conflict: "a skill two bots have in different versions", bot_skill_limit: "skills past a bot's limit", team_skill_limit: "skills past the department's limit",
-  skill_off: "skills switched off on the bot",
+  skill_off: "skills switched off on the bot", selected_only_server: "an app chosen for specific bots",
 };
 /** The line a template gets when its bot or department has no words of its own; a card leaves it out. */
 const plainTagline = (scope: TemplateScope) => `A ${scope === "bot" ? "bot" : "department"} shared from ${productName()}.`;

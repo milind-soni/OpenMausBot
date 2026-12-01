@@ -83,7 +83,7 @@ test("a bot's fields reach My Cloud without Custom approval", () => {
     "nothing is kept of the switch that once sent by itself");
 });
 
-function fakeSides({ cloudItems = [], localItems = [], refuse = {} } = {}) {
+function fakeSides({ cloudItems = [], localItems = [], refuse = {}, localBot = {}, mcpAccess = false } = {}) {
   const calls = [];
   const bodies = {};
   const sent = [];
@@ -93,7 +93,7 @@ function fakeSides({ cloudItems = [], localItems = [], refuse = {} } = {}) {
       calls.push(`${method} ${route}`);
       bodies[`${method} ${route}`] = body;
       sent.push([`${method} ${route}`, body]);
-      if (route === "/api/cloud-send" || route === "/api/cloud-send?move=1") return reply(200, summary(cloudItems));
+      if (route === "/api/cloud-send" || route === "/api/cloud-send?move=1") return reply(200, { ...summary(cloudItems), ...(mcpAccess ? { mcpAccess: 1 } : {}) });
       const refused = refuse[`${method} ${route}`] ?? refuse[route];
       if (refused) return reply(refused.status, { error: refused.error });
       return reply(200, {});
@@ -109,14 +109,14 @@ function fakeSides({ cloudItems = [], localItems = [], refuse = {} } = {}) {
     deps: {
       local: async (route) => {
         if (route === "/api/cloud-send" || route === "/api/cloud-send?move=1") return localJson(summary(localItems));
-        if (route === "/api/bots?messages=0") return localJson({ bots: [{ id: "ember", threadId: "t-ember", name: "Ember", soul: "Be brief." }] });
+        if (route === "/api/bots?messages=0") return localJson({ bots: [{ id: "ember", threadId: "t-ember", name: "Ember", soul: "Be brief.", ...localBot }] });
         if (route === "/api/bots/ember/skills") return localJson({ skills: [] });
         if (route === "/api/bots/ember/memory") return localJson({ topics: [] });
         if (route.startsWith("/api/bots/ember/memory/file")) return localJson({ exists: false, text: "" });
         if (route === "/api/config") return localJson({ profile: { name: "Amit" } });
         return new Response("{}", { status: 404 });
       },
-      cloud: { origin: () => CLOUD, asleep: () => false, read: async () => localJson(summary(cloudItems)), open: async () => session },
+      cloud: { origin: () => CLOUD, asleep: () => false, read: async () => localJson({ ...summary(cloudItems), ...(mcpAccess ? { mcpAccess: 1 } : {}) }), open: async () => session },
       handoff: async () => ({}),
       store: { read: () => null, write() {} },
       setTimer: () => 0, clearTimer() {},
@@ -716,4 +716,27 @@ test("closing the move's done line closes the move's own send result with it, so
     assert.equal(after.move, undefined);
     assert.equal(after.last.seen, true, "the move's own result is not said again after the done line");
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a bot chosen for selected-only servers goes with that choice to a Cloud that keeps it, and to no other", async () => {
+  const grants = { mcpOptIns: ["vinted"] };
+  const keeps = fakeSides({ localItems: [bot("ember", { soul: "s" })], localBot: grants, mcpAccess: true });
+  const outcome = await createCloudSend(keeps.deps).send();
+  assert.deepEqual(outcome.result.failed, []);
+  const patched = keeps.sent.filter(([call]) => call === "PATCH /api/bots/ember").map(([, body]) => body);
+  assert.ok(patched.some((body) => JSON.stringify(body.mcpOptIns) === JSON.stringify(["vinted"])), "the choice reaches My Cloud");
+
+  const older = fakeSides({ localItems: [bot("ember", { soul: "s" })], localBot: grants });
+  const refused = await createCloudSend(older.deps).send();
+  assert.match(refused.result.failed[0].error, /needs an update before it can keep which apps/);
+  assert.equal(older.calls.includes("POST /api/bots"), false, "nothing is created for it");
+  assert.equal(older.calls.some((call) => call.startsWith("PATCH /api/bots/ember")), false);
+});
+
+test("a bot with no choice of selected-only servers is sent as before, to a Cloud of any age", async () => {
+  const older = fakeSides({ localItems: [bot("ember", { soul: "s" })] });
+  const outcome = await createCloudSend(older.deps).send();
+  assert.deepEqual(outcome.result.failed, []);
+  assert.ok(older.calls.includes("POST /api/bots"));
+  assert.ok(!older.sent.some(([, body]) => body && Object.hasOwn(body, "mcpOptIns")));
 });
