@@ -324,6 +324,31 @@ describe("topic files the bot keeps", () => {
       description: "Filled in later",
       aliases: ["old", "new"],
     });
+    const escaped = mergeTopicText(null, {
+      title: 'Windows: C:\\Users\\Asha',
+      description: 'Acme: "Bob\'s" notes',
+      aliases: ["paths"],
+      lines: ["- 2026-09-26 · Note"],
+    });
+    expect(escaped).toContain('title: "Windows: C:\\\\Users\\\\Asha"');
+    expect(escaped).toContain('description: "Acme: \\"Bob\'s\\" notes"');
+    expect(parseTopicHeader(escaped)).toEqual({
+      title: 'Windows: C:\\Users\\Asha',
+      description: 'Acme: "Bob\'s" notes',
+      aliases: ["paths"],
+    });
+    const emptyDesc = mergeTopicText('---\ntitle: Empty\ndescription: ""\n---\n\n- 2026-09-20 · One\n', {
+      title: "Ignored",
+      description: "Populated once",
+      aliases: [],
+      lines: ["- 2026-09-26 · Two"],
+    });
+    expect(emptyDesc.match(/^description:/gm)).toHaveLength(1);
+    expect(parseTopicHeader(emptyDesc)).toEqual({
+      title: "Empty",
+      description: "Populated once",
+      aliases: [],
+    });
   });
 });
 

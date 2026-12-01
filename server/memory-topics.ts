@@ -15,7 +15,16 @@ export interface TopicHeader {
 
 function unquote(value: string): string {
   const v = value.trim();
-  if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) return v.slice(1, -1).trim();
+  if (v.startsWith('"') && v.endsWith('"') && v.length >= 2) {
+    try {
+      const parsed = JSON.parse(v);
+      if (typeof parsed === "string") return parsed.trim();
+    } catch {
+      // Hand-written YAML frontmatter may contain unescaped backslashes or quotes.
+    }
+    return v.slice(1, -1).replace(/\\(["\\])/g, "$1").trim();
+  }
+  if (v.startsWith("'") && v.endsWith("'") && v.length >= 2) return v.slice(1, -1).replace(/''/g, "'").trim();
   return v;
 }
 
@@ -34,7 +43,9 @@ export function parseTopicHeader(text: string): TopicHeader {
     if (!field) continue;
     const [, key, value] = field;
     if (key === "title" || key === "description") {
-      if (value.trim()) header[key] = unquote(value).slice(0, 160);
+      const parsed = value.trim() ? unquote(value).slice(0, 160) : "";
+      if (parsed) header[key] = parsed;
+      else delete header[key];
       continue;
     }
     const items: string[] = [];
@@ -113,13 +124,11 @@ function aliasList(aliases: readonly string[]): string {
   return `[${aliases.join(", ")}]`;
 }
 
-const PLAIN_YAML_VALUE = /^[^\s:#[\]{},&*!|>'"%@`?-][^\n\r:#[\]{}]*[^\s:#[\]{}]$|^[^\s:#[\]{},&*!|>'"%@`?-]$/;
+const PLAIN_YAML_VALUE = /^[^\s:#[\]{},&*!|>'"%@`?\\-][^\n\r:#[\]{}\\]*[^\s:#[\]{}\\]$|^[^\s:#[\]{},&*!|>'"%@`?\\-]$/;
 function yamlScalar(value: string): string {
   const clean = value.replace(/[\r\n]+/g, " ").trim().slice(0, 160);
   if (PLAIN_YAML_VALUE.test(clean)) return clean;
-  if (!clean.includes('"')) return `"${clean}"`;
-  if (!clean.includes("'")) return `'${clean}'`;
-  return `"${clean.replace(/"/g, "'")}"`;
+  return JSON.stringify(clean);
 }
 
 export function mergeTopicText(existing: string | null, input: { title: string; description?: string; aliases: readonly string[]; lines: readonly string[] }): string {
@@ -148,10 +157,19 @@ export function mergeTopicText(existing: string | null, input: { title: string; 
     if (!added.length && !addTitle && !addDescription) text = existing;
     else {
       const body = block[1].split(/\r?\n/);
-      if (addTitle) body.unshift(`title: ${yamlScalar(title)}`);
-      if (addDescription && description) {
+      if (addTitle) {
         const titleAt = body.findIndex((line) => /^title\s*:/.test(line));
-        body.splice(titleAt >= 0 ? titleAt + 1 : body.length, 0, `description: ${yamlScalar(description)}`);
+        if (titleAt >= 0) body[titleAt] = `title: ${yamlScalar(title)}`;
+        else body.unshift(`title: ${yamlScalar(title)}`);
+      }
+      if (addDescription && description) {
+        const descAt = body.findIndex((line) => /^description\s*:/.test(line));
+        if (descAt >= 0) {
+          body[descAt] = `description: ${yamlScalar(description)}`;
+        } else {
+          const titleAt = body.findIndex((line) => /^title\s*:/.test(line));
+          body.splice(titleAt >= 0 ? titleAt + 1 : body.length, 0, `description: ${yamlScalar(description)}`);
+        }
       }
       if (added.length) {
         const merged = [...known, ...added].slice(0, 12);
