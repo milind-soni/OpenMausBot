@@ -101,3 +101,44 @@ the HTTP status and the model ID, and a failed job adds its own `error` line,
 cut to 300 characters.
 
 Image inputs are sent to OpenRouter as base64 data URLs.
+
+## Voiceover with `generate_speech`
+
+`generate_speech` turns text into an audio file in the bot's working folder. It
+speaks with the bot's own voice, or the installation's voice when the bot has
+none, on the voice provider set up for voice notes. A video's voiceover is one
+file per beat, so the bot can time each beat from that file's length. The file
+is a working file and is never attached; the bot shows it with `attach_file`.
+
+| Parameter | Meaning |
+| --- | --- |
+| `text` | The words to say, 1 to 5000 characters. |
+| `save_as` | A new `.mp3` or `.wav` path in the working folder. `audio/speech-<yyyymmdd-hhmmss>.mp3` when omitted. The file keeps the audio's real type, so `audio/b1.mp3` is saved as `audio/b1.wav` when the voice returns WAV. |
+
+The answer names the saved path and its length, for example
+`Saved audio/b1.mp3 (2.84 s), spoken with your ElevenLabs voice.`
+
+ElevenLabs, Fish Audio, Cartesia and Grok voices return MP3. The built-in Mac
+voices, OpenAI, Gemini, DeepSeek and Chatterbox return WAV. A voice that
+answers with any other type is refused, and nothing is saved.
+
+The length is read from the saved audio, never worked out from the text.
+OpenMausBot runs `ffprobe` when it is on `PATH`, with the demuxer named (`mp3`
+or `wav`), so ffprobe never picks a reader from the file's contents. Without
+ffprobe, OpenMausBot reads a WAV's `fmt` and `data` chunks, or counts an MP3's
+frames one by one. Frame counting keeps the encoder's start delay and end
+padding, which ffprobe trims, so it can read up to about 0.1 s longer. When
+neither way can read a length, the file is deleted and the call is refused.
+
+- **Shown with voice notes**: bots are shown `generate_speech` only when they
+  are shown `send_voice_note`, that is, when the bot has a ready voice and its
+  **Voice notes** switch is on. The server checks the same again on each call.
+- **Only for a person**: like images and clips, speech is made only in a turn
+  a person's own message started.
+- **20 files per turn**: files still being spoken count, so parallel calls
+  cannot pass it. A call the voice refused frees its place. It is not a
+  setting.
+- **Saving**: the same rules as clips. A path outside the bot's folders, or one
+  that is already there, is refused before anything is spoken.
+- **Cost**: the voice provider bills its own usage, such as ElevenLabs
+  characters. OpenMausBot keeps no daily cap for speech.
