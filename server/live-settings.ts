@@ -7,6 +7,7 @@ import { fishLiveEndpoint, usableFishAgent } from "./live-fish.ts";
 import { voiceCredential } from "./included-services.ts";
 import { elevenLabsLiveEndpoint, usableElevenLabsAgent } from "./live-elevenlabs.ts";
 import { geminiLiveEndpoint } from "./live-gemini.ts";
+import { voiceReady } from "./tts/index.ts";
 
 export const LIVE_IDLE_MINUTES_DEFAULT = 5;
 
@@ -66,13 +67,16 @@ export function saveLiveSettings(cfg: Pick<AppConfig, "live">, { provider, ...pa
   syncCredentialEnv({ live });
 }
 
-/** What a call start reads, once: its key, endpoint and provider all come from this one reading. */
-export function liveCallSettings(cfg: AppConfig, override?: WireBot["liveOverride"]) {
+/** What a call start reads, once: its key, endpoint and provider all come from this one reading. `verbatim`: a Gemini call
+ * that only hears, with the bot's own read-aloud voice ready to speak its replies. */
+export function liveCallSettings(cfg: AppConfig, bot?: Pick<WireBot, "liveOverride" | "voice">) {
+  const override = bot?.liveOverride;
   const effective = override ? { ...cfg, live: { ...cfg.live, provider: override.provider, useCodex: false } } : cfg;
   const agentId = override?.provider === "fish" ? override.fishAgentId : undefined;
   const endpoint = agentId ? { ...fishLiveEndpoint(agentId), fixedAgent: true as const } : liveCallEndpoint(effective);
   const setupProblem = agentId && !endpoint?.model ? "The bot's Fish Audio agent ID is invalid." : liveSetupProblem(effective);
-  return { key: liveCallKey(effective)?.key ?? "", endpoint, setupProblem, ...liveSettingsFor(effective) };
+  const verbatim = endpoint?.provider === "gemini" && effective.live?.freeTalk !== true && voiceReady(cfg, bot?.voice);
+  return { key: liveCallKey(effective)?.key ?? "", endpoint, setupProblem, verbatim, ...liveSettingsFor(effective) };
 }
 
 /** A caller without the admin scope learns which service calls use, not which Azure resource or custom endpoint. */
@@ -106,6 +110,7 @@ export function liveSettingsFor(cfg: AppConfig): LiveSettings {
     ...(cfg.live?.geminiVoice ? { geminiVoice: cfg.live.geminiVoice } : {}),
     ...(cfg.live?.geminiModel ? { geminiModel: cfg.live.geminiModel } : {}),
     readTypedReplies: cfg.live?.readTypedReplies ?? true,
+    ...(cfg.live?.freeTalk === true ? { freeTalk: true } : {}),
     idleMinutes: Number.isInteger(minutes) && minutes! >= 1 && minutes! <= 60 ? minutes! : LIVE_IDLE_MINUTES_DEFAULT,
     ...(cfg.live?.standby === true ? { standby: true } : {}),
     ...(cfg.live?.standby === true || cfg.live?.standbyIdleSeconds !== undefined ? {

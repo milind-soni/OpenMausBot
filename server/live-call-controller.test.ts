@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveCallState } from "../shared/wire.ts";
 import {
-  ATTACH_TIMEOUT_MS, CLOSE_TIMEOUT_MS, CONSENT_SETTLE_MS, DELEGATION_SETTLE_MS, FISH_ATTACH_TIMEOUT_MS, GOODBYE_MS, IDLE_CHECK_MS, PROGRESS_INTERVAL_MS,
+  ATTACH_TIMEOUT_MS, CLOSE_TIMEOUT_MS, CONSENT_SETTLE_MS, DELEGATION_SETTLE_MS, FISH_ATTACH_TIMEOUT_MS, GOODBYE_MS, IDLE_CHECK_MS, PROGRESS_INTERVAL_MS, UPDATE_QUIET_MS,
   LIVE_FISH_NEEDS_APP, LIVE_ELEVENLABS_NEEDS_APP, LIVE_GEMINI_NEEDS_APP, LiveCallBusyError, LiveCallController, LiveCallSignedOutError, type LiveActivity, type LiveCallDeps, type LiveSocket,
 } from "./live-call-controller.ts";
 import { rmSync } from "node:fs";
@@ -687,6 +687,98 @@ describe("LiveCallController lifecycle", () => {
       const { commands } = await t.relay().poll(0);
       expect(commands).toContainEqual({ type: "append", kind: "commentary", content: "You have two new emails.", delegationId: "fc_1" });
     });
+
+    describe("verbatim", () => {
+      const verbatim = async (overrides: Partial<LiveCallDeps> = {}) => {
+        const t = gemini(overrides);
+        t.settings.verbatim = true;
+        await t.controller.start({ auth: owner, ...BOT, client: "desktop", verbatim: true });
+        t.relay().receive([{ type: "connected" }]);
+        return t;
+      };
+      const said = async (t: Awaited<ReturnType<typeof verbatim>>, text: string, at: number, id: string) => {
+        t.relay().receive([{ type: "heard", text, startMs: at, endMs: at + 400 }, { type: "delegate", id, atMs: at + 450 }]);
+        await vi.advanceTimersByTimeAsync(DELEGATION_SETTLE_MS + 1);
+      };
+
+      it("is a hearing-only session only when the client asks and the settings allow it", async () => {
+        const asked = gemini();
+        asked.settings.verbatim = true;
+        await asked.controller.start({ auth: owner, ...BOT, client: "web", verbatim: true });
+        expect(asked.deps.createSession).toHaveBeenCalledWith(expect.objectContaining({ verbatim: true }));
+        const notAsked = gemini();
+        notAsked.settings.verbatim = true;
+        await notAsked.controller.start({ auth: owner, ...BOT, client: "web" });
+        expect(vi.mocked(notAsked.deps.createSession).mock.calls[0]![0]).not.toHaveProperty("verbatim");
+        const freeTalk = gemini();
+        freeTalk.settings.verbatim = false;
+        await freeTalk.controller.start({ auth: owner, ...BOT, client: "web", verbatim: true });
+        expect(vi.mocked(freeTalk.deps.createSession).mock.calls[0]![0]).not.toHaveProperty("verbatim");
+        const phone = gemini();
+        phone.settings.verbatim = true;
+        await phone.controller.start({ auth: owner, ...BOT, client: "ios", relays: ["gemini"], verbatim: true });
+        expect(vi.mocked(phone.deps.createSession).mock.calls[0]![0]).not.toHaveProperty("verbatim");
+      });
+
+      it("sends every utterance to the bot as said, and leaves the bot's reply to the client", async () => {
+        const t = await verbatim();
+        const callId = t.controller.current()!.callId;
+        await said(t, "what's on my calendar", 100, "v1");
+        expect(t.deps.send).toHaveBeenCalledWith({ auth: owner, botId: "bot1", threadId: "t1", text: "what's on my calendar", callId });
+        t.setActivity("working");
+        t.message({ id: "a1", kind: "activity", tool: { name: "calendar", spoken: "Reading your calendar" } });
+        t.message({ id: "b1", text: "Two meetings today.", requestMessageId: "m1" });
+        t.patch({ id: "b1", text: "Two meetings today.", requestMessageId: "m1", turnTerminal: true });
+        t.setActivity("idle");
+        await vi.advanceTimersByTimeAsync(31_000 + IDLE_CHECK_MS);
+        await said(t, "and tomorrow", 40_000, "v2");
+        expect(t.deps.send).toHaveBeenLastCalledWith(expect.objectContaining({ text: "and tomorrow" }));
+        t.patch({ id: "b2", text: "One meeting.", requestMessageId: "m2", turnTerminal: true });
+        await vi.advanceTimersByTimeAsync(0);
+        expect((await t.relay().poll(0)).commands).toEqual([]);
+        await t.controller.shutdown();
+        expect(t.logs.at(-1)).toContain("replies=2");
+      });
+
+      it("reads the bot's update itself, so the harness sends nothing for it", async () => {
+        const t = await verbatim();
+        await said(t, "ask Bo for the report", 100, "v1");
+        t.patch({ id: "b1", text: "I asked Bo.", requestMessageId: "m1", turnTerminal: true });
+        t.patch({ id: "b2", text: "Bo sent the report.", requestMessageId: "m1", turnTerminal: true });
+        await vi.advanceTimersByTimeAsync(UPDATE_QUIET_MS + 1);
+        expect((await t.relay().poll(0)).commands).toEqual([]);
+      });
+
+      it("says its own lines exactly as written, never as instructions to a model", async () => {
+        const t = await verbatim();
+        t.message({ id: "c1", kind: "options", card: { title: "Approval needed", subtitle: "rm -rf build", options: ["Allow", "Deny"], requestId: "r1", tool: "Bash" } });
+        await vi.advanceTimersByTimeAsync(0);
+        await said(t, "maybe", 1_000, "v1");
+        await said(t, "yes", 3_000, "v2");
+        expect(t.deps.respond).toHaveBeenCalledWith(expect.objectContaining({ requestId: "r1", behavior: "allow" }));
+        t.message({ id: "k1", kind: "connector", connector: { slug: "gmail", label: "Gmail", description: "Read mail", status: "required", resumeKey: "k1" } });
+        await vi.advanceTimersByTimeAsync(0);
+        const { commands } = await t.relay().poll(0);
+        expect(commands).toEqual([
+          { type: "append", kind: "speech", content: "I want to run a command. rm -rf build. May I? Please say yes or no.", delegationId: null },
+          { type: "append", kind: "speech", content: "Sorry, was that a yes or a no?", delegationId: "v1" },
+          { type: "append", kind: "speech", content: LIVE_COPY.granted, delegationId: "v2" },
+          { type: "append", kind: "speech", content: "Please connect Gmail in the chat, then I can go on.", delegationId: null },
+        ]);
+      });
+
+      it("says nothing for an utterance with no words, and a plain goodbye on hang-up", async () => {
+        const t = await verbatim();
+        t.relay().receive([{ type: "delegate", id: "v1", atMs: 500 }]);
+        await vi.advanceTimersByTimeAsync(DELEGATION_SETTLE_MS + 1);
+        expect(t.deps.send).not.toHaveBeenCalled();
+        expect((await t.relay().poll(0)).commands).toEqual([]);
+        await said(t, "hang up", 1_000, "v2");
+        expect((await t.relay().poll(0)).commands).toEqual([{ type: "append", kind: "speech", content: "Goodbye.", delegationId: "v2" }]);
+        await vi.advanceTimersByTimeAsync(GOODBYE_MS + 1);
+        expect(t.frames.at(-1)?.status).not.toBe("live");
+      });
+    });
   });
 
   describe("with ElevenLabs chosen", () => {
@@ -1172,6 +1264,68 @@ describe("LiveCallController relay", () => {
     expect(commentary[0]).toMatchObject({ delegation_id: "del_1", content: "You have two new emails. One is from Sam." });
     expect(t.socket().appends("thinking").some((e) => String(e.content).includes("Reading your inbox"))).toBe(true);
     expect(JSON.stringify(t.socket().sent)).not.toContain("Let me look.");
+  });
+
+  describe("an update the bot posts by itself", () => {
+    const updates = (t: ReturnType<typeof setup>) => t.socket().appends("commentary").filter((e) => String(e.content).startsWith("Here's an update:"));
+
+    it("is read once, with a short lead, when a resumed turn answers a request already answered", async () => {
+      const t = await live();
+      hear(t, "ask Bo for the report", 100);
+      await delegate(t, "del_1", 300);
+      t.message({ id: "s1", kind: "activity", tool: { name: "Sent to Bo" } });
+      t.patch({ id: "b1", text: "I asked Bo.", requestMessageId: "m1", turnTerminal: true });
+      await vi.advanceTimersByTimeAsync(UPDATE_QUIET_MS + 1);
+      t.message({ id: "s2", kind: "activity", tool: { name: "Bo replied", output: "The report is attached." } });
+      t.patch({ id: "b2", text: "Bo sent the report. It is in your files.", requestMessageId: "m1", turnTerminal: true });
+      t.patch({ id: "b2", text: "Bo sent the report. It is in your files.", requestMessageId: "m1", turnTerminal: true, turnSucceeded: true });
+      t.patch({ id: "b3", text: "Also, Bo says hi.", turnTerminal: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(updates(t)).toEqual([
+        expect.objectContaining({ delegation_id: null, content: "Here's an update: Bo sent the report. It is in your files." }),
+        expect.objectContaining({ delegation_id: null, content: "Here's an update: Also, Bo says hi." }),
+      ]);
+      expect(JSON.stringify(t.socket().sent)).not.toContain("Sent to Bo");
+      expect(JSON.stringify(t.socket().sent)).not.toContain("Bo replied");
+      await t.controller.shutdown();
+      expect(t.logs.at(-1)).toContain("updates=2");
+    });
+
+    it("waits until the person stops talking", async () => {
+      const t = await live();
+      hear(t, "and one more", 5_000, 5_100);
+      t.patch({ id: "b1", text: "The build passed.", turnTerminal: true });
+      await vi.advanceTimersByTimeAsync(UPDATE_QUIET_MS - 200);
+      hear(t, "thing", 6_000, 6_100);
+      await vi.advanceTimersByTimeAsync(UPDATE_QUIET_MS - 200);
+      expect(updates(t)).toEqual([]);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(updates(t)).toEqual([expect.objectContaining({ content: "Here's an update: The build passed." })]);
+    });
+
+    it("reads a check-back's answer, never one to a peer's line or someone else's", async () => {
+      const t = await live();
+      t.message({ id: "c1", role: "user", kind: "text", text: "Check back: did the deploy finish?", automated: true });
+      t.message({ id: "p1", role: "user", kind: "text", text: "Bo asks: status?", peerAsk: { botId: "bo", name: "Bo" }, automated: true });
+      t.message({ id: "o1", role: "user", kind: "text", text: "from Sam", sendId: "s1", sender: { name: "sam@example.test", id: "p_sam" } });
+      await vi.advanceTimersByTimeAsync(0);
+      t.patch({ id: "b1", text: "The deploy finished.", requestMessageId: "c1", turnTerminal: true });
+      t.patch({ id: "b2", text: "All green.", requestMessageId: "p1", turnTerminal: true });
+      t.patch({ id: "b3", text: "Hi Sam.", requestMessageId: "o1", turnTerminal: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(updates(t).map((e) => e.content)).toEqual(["Here's an update: The deploy finished."]);
+    });
+
+    it("keeps a later answer to a typed line off the call while typed replies are off", async () => {
+      const t = await live();
+      t.settings.readTypedReplies = false;
+      t.message({ id: "u1", role: "user", kind: "text", text: "ask Bo", sendId: "s1" });
+      await vi.advanceTimersByTimeAsync(0);
+      t.patch({ id: "b1", text: "Asked.", requestMessageId: "u1", turnTerminal: true });
+      t.patch({ id: "b2", text: "Bo answered.", requestMessageId: "u1", turnTerminal: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.socket().appends("commentary")).toEqual([]);
+    });
   });
 
   it("rate-limits progress to one every 4 s", async () => {
