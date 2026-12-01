@@ -172,6 +172,32 @@ describe("claudeElicitations", () => {
     expect(written).toEqual([sent("f8", { action: "accept", content: { level: " low" } })]);
   });
 
+  it("declines enum choices that trim to the same text, which the card cannot tell apart", () => {
+    const { elicit, written } = harness();
+    elicit.frame(ask("f12", { requested_schema: { properties: { level: { type: "string", enum: ["low", " low"] } }, required: ["level"] } }));
+    expect(written).toEqual([sent("f12", { action: "decline" })]);
+  });
+
+  it("counts code points for string length bounds", async () => {
+    const { elicit, written, events } = harness();
+    elicit.frame(ask("f13", { requested_schema: { properties: { mark: { type: "string", maxLength: 1 } }, required: ["mark"] } }));
+    const opened = events[0];
+    await expect(elicit.answer("elicitation:f13", "answer", formatQuestionAnswers(opened.questions, [["😀"]]))).resolves.toBe("sent");
+    expect(written).toEqual([sent("f13", { action: "accept", content: { mark: "😀" } })]);
+    const short = harness();
+    short.elicit.frame(ask("f14", { requested_schema: { properties: { mark: { type: "string", minLength: 2 } }, required: ["mark"] } }));
+    const openedShort = short.events[0];
+    await expect(short.elicit.answer("elicitation:f14", "answer", formatQuestionAnswers(openedShort.questions, [["😀"]]))).resolves.toBe("declined");
+  });
+
+  it("declines a pattern the card could not run in bounded time", () => {
+    for (const pattern of ["^(a+)+$", ".*a.*"]) {
+      const { elicit, written } = harness();
+      elicit.frame(ask("f15", { requested_schema: { properties: { code: { type: "string", pattern } }, required: ["code"] } }));
+      expect(written).toEqual([sent("f15", { action: "decline" })]);
+    }
+  });
+
   it("declines two fields whose question text cannot be told apart", () => {
     const { elicit, written } = harness();
     elicit.frame(ask("f9", { requested_schema: { properties: { a: { type: "string", description: "b: c" }, "a: b": { type: "string", description: "c" } } } }));

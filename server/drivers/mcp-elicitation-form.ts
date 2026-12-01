@@ -29,6 +29,13 @@ export interface ElicitationLimits {
   pattern?: string;
 }
 
+/** A pattern the card may run synchronously: flat atoms, at most one unbounded quantifier, no nesting or alternation. */
+function safePattern(pattern: string): boolean {
+  if (pattern.length > 200 || /[()|]/.test(pattern) || /\\[1-9]/.test(pattern)) return false;
+  const unbounded = pattern.match(/(?<!\\)[*+]|\{\d+,\}/g)?.length ?? 0;
+  return unbounded <= 1;
+}
+
 /** A constraint the schema states but a card cannot enforce is not guessed around: the form is declined. */
 function fieldLimits(field: Record<string, unknown>): ElicitationLimits | null {
   const limits: ElicitationLimits = {};
@@ -45,7 +52,7 @@ function fieldLimits(field: Record<string, unknown>): ElicitationLimits | null {
     limits[key] = raw;
   }
   if (field.pattern !== undefined) {
-    if (typeof field.pattern !== "string") return null;
+    if (typeof field.pattern !== "string" || !safePattern(field.pattern)) return null;
     try { new RegExp(field.pattern); } catch { return null; }
     limits.pattern = field.pattern;
   }
@@ -99,6 +106,8 @@ export function elicitationForm(schema: unknown): ElicitationField[] | null {
     } else if (field.type === "string" && Array.isArray(field.enum)) {
       const choices = field.enum.filter((value): value is string => typeof value === "string");
       if (!choices.length || choices.length !== field.enum.length) return null;
+      // The card hands back a trimmed label, so choices that trim to the same text cannot be told apart.
+      if (new Set(choices.map((choice) => choice.trim())).size !== choices.length) return null;
       fields.push({ name, kind: "string", choices, ...limitsOf, ask: options(choices) });
     } else if (field.type === "string") {
       fields.push({ name, kind: "string", ...limitsOf, ask: { ...base, options: [] } });
@@ -129,8 +138,10 @@ function withinLimits(field: ElicitationField, value: string | number | boolean)
   if (!limits) return true;
   if (typeof value === "number") return (limits.minimum === undefined || value >= limits.minimum) && (limits.maximum === undefined || value <= limits.maximum);
   if (typeof value !== "string") return true;
-  return (limits.minLength === undefined || value.length >= limits.minLength) &&
-    (limits.maxLength === undefined || value.length <= limits.maxLength) &&
+  // JSON Schema counts Unicode code points, not UTF-16 code units.
+  const length = [...value].length;
+  return (limits.minLength === undefined || length >= limits.minLength) &&
+    (limits.maxLength === undefined || length <= limits.maxLength) &&
     (limits.pattern === undefined || new RegExp(limits.pattern).test(value));
 }
 
