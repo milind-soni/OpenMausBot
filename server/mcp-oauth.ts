@@ -579,7 +579,9 @@ export class McpOAuthManager {
     if (previous) this.finish(previous, "cancelled", "Sign-in cancelled.");
     const meta = await discoverMcpAuth(url, wwwAuthenticate ?? await this.challenge(url));
     if (!meta) throw new McpOAuthError("not-oauth", "This server does not offer an OAuth sign-in. Add its token as a header instead.");
-    const registered = this.clients(name, url);
+    const configured = this.clients(name, url);
+    const registered = configured?.clientId ? { ...configured, clientId: configured.clientId } : undefined;
+    const scopes = configured?.scopes?.length ? configured.scopes : meta.scopes;
 
     /** An app with a configured return address always returns there: it is the one address the provider has registered,
      * and the only one a browser on another computer can reach. The public route completes it, so no listener runs. */
@@ -589,7 +591,6 @@ export class McpOAuthManager {
         ...(registered.clientSecret ? { secret: registered.clientSecret } : {}),
         method: tokenAuthMethod(meta, registered.clientSecret),
       };
-      const scopes = registered.scopes?.length ? registered.scopes : meta.scopes;
       return { ...this.open(name, url, starting, meta, registered.redirectUri, client, null, scopes).status };
     }
 
@@ -601,7 +602,7 @@ export class McpOAuthManager {
       } catch (error) {
         if (!(error instanceof RegistrationRefused)) throw error;
       }
-      if (client) return { ...this.open(name, url, starting, meta, redirectUri, client, null, meta.scopes).status };
+      if (client) return { ...this.open(name, url, starting, meta, redirectUri, client, null, scopes).status };
     }
 
     const listener = await this.listener(preferredPort(url), registered !== undefined);
@@ -610,7 +611,6 @@ export class McpOAuthManager {
       const client: ClientAuth = registered
         ? { id: registered.clientId, ...(registered.clientSecret ? { secret: registered.clientSecret } : {}), method: tokenAuthMethod(meta, registered.clientSecret) }
         : await this.register(meta, redirectUri);
-      const scopes = registered?.scopes?.length ? registered.scopes : meta.scopes;
       const flow = this.open(name, url, starting, meta, redirectUri, client, listener, scopes);
       listener.reserved -= 1;
       listener.flows.add(flow);

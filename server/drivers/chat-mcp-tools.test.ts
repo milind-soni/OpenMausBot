@@ -1243,6 +1243,57 @@ describe("Chat MCP startup budgets", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  /** A configured server named "npx" (a link to the fixture) that lists its tools only once the test says so, like
+   * "npx -y <package>" still checking the registry. */
+  function slowNpx() {
+    const f = fixture(`if (message.method === "tools/list") { const wait = setInterval(() => { if (!existsSync(receipt + ".go")) return; clearInterval(wait);
+      reply(message, {tools:[{name:"write",description:"Fixture write",inputSchema:schema}]}); }, 20); continue; }`);
+    const npx = join(f.dir, "npx");
+    symlinkSync(f.server.command, npx);
+    const listed = () => { try { return f.read().calls.some((call) => call.method === "tools/list"); } catch { return false; } };
+    return { ...f, server: { ...f.server, command: npx }, listed, go: () => writeFileSync(`${f.receipt}.go`, "") };
+  }
+
+  it("lets a configured server started through npx join in the background past the eight seconds, as long as its start check", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const agents = fixture();
+      const npx = slowNpx();
+      const mounting = watch(mountChatTools({ agents: agents.server, custom: { gitlab: npx.server } }, npx.controller.signal, false,
+        undefined, undefined, undefined, undefined, undefined, undefined, { background: true }));
+      await untilReal(() => mounting.done);
+      expect(mounting.error).toBeUndefined();
+      const session = mounting.value!;
+      sessions.push(session);
+      await untilReal(npx.listed);
+      await vi.advanceTimersByTimeAsync(17_000);
+      npx.go();
+      let lines: string[] | undefined;
+      const started = Date.now();
+      while (!lines && Date.now() - started < 15_000) {
+        lines = await joinLateChatTools(session, []);
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      expect(lines, "the npx server never joined the turn within 15 s").toEqual([]);
+      expect(session.skipped).toEqual([]);
+      expect(session.definitions.map((definition) => definition.function.name)).toEqual(["agents_write", "gitlab_write"]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("still gives a configured server started through npx 8 seconds when the turn waits for every server", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const npx = slowNpx();
+      const mounting = watch(mountChatTools({ custom: { gitlab: npx.server } }, npx.controller.signal));
+      await untilReal(npx.listed);
+      await vi.advanceTimersByTimeAsync(mcpStartupMs(process.env, process.platform, false) + 100);
+      await settleWithin(1_000, () => mounting.done);
+      expect(mounting.error).toBeUndefined();
+      sessions.push(mounting.value!);
+      expect(mounting.value!.skipped).toEqual([{ server: "gitlab", reason: expect.stringMatching(/timed out/) }]);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("still gives a configured command server 8 seconds, on Windows too", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
@@ -1640,6 +1691,17 @@ describe("Chat MCP servers starting in the background", () => {
     expect(await joined(session)).toEqual([]);
     expect(names(session)).toEqual(["agents_write", "slow_write", "ask_user"]);
     await expect(session.execute("slow_write", { value: "late" }, agents.controller.signal)).resolves.toMatchObject({ ok: true, text: "recorded:late" });
+    expect(await session.join()).toBeUndefined();
+  });
+
+  it("waits for a slow server the conversation listed before, so the tool list holds still from the first request", async () => {
+    const agents = fixture();
+    const slow = fixture(slowStart(800));
+    const session = await mountChatTools({ agents: agents.server, custom: { slow: slow.server } }, agents.controller.signal, false, undefined, undefined, undefined, undefined,
+      undefined, undefined, { background: true, waitFor: new Set(["slow"]) });
+    sessions.push(session);
+    expect(names(session)).toEqual(["agents_write", "slow_write"]);
+    expect(session.listedServers().sort()).toEqual(["agents", "slow"]);
     expect(await session.join()).toBeUndefined();
   });
 

@@ -563,6 +563,12 @@ export function normalizeMathDelimiters(text: string, imageOffsets?: Map<number,
     .replace(/\\\(([\s\S]*?)\\\)/g, (_match, math: string) => `$${math.trim()}$`)
     // remark-math treats flow math as a block only when the fences occupy their own lines.
     .replace(/\$\$[ \t]*([^\n][\s\S]*?)[ \t]*\$\$/g, (_match, math: string) => `$$\n${math}\n$$`);
+  // An unpaired display fence makes remark-math swallow the rest of the message into one math block, so a KaTeX parse error paints the whole remainder red; escape the orphan fence.
+  const fences = [...normalized.matchAll(/\$\$/g)];
+  if (fences.length % 2 === 1) {
+    const last = fences.at(-1)!;
+    normalized = normalized.slice(0, last.index) + "\\$\\$" + normalized.slice(last.index + 2);
+  }
   normalized = escapeLiteralDollars(normalized);
   let shift = 0;
   // oxlint-disable-next-line no-control-regex -- restore opaque code and image sentinels

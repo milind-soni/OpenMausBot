@@ -278,4 +278,17 @@ describe("a session's gate once its browser has ended", () => {
       await egress.close();
     }
   });
+
+  it("forgets cached port and pending notices when released with forget: true", async () => {
+    const egress = new BrowserEgress();
+    egress.configure({ host: "server", config: () => undefined });
+    try {
+      await egress.open("temp:ephemeral-1");
+      await egress.release("temp:ephemeral-1", { forget: true });
+      expect(egress.sessions()).toEqual([]);
+      expect(egress.takeNotice("temp:ephemeral-1")).toBeNull();
+    } finally {
+      await egress.close();
+    }
+  });
 });

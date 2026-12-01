@@ -20,7 +20,7 @@ export interface RemoteMcpListing extends McpResultBudgetListing {
   oauth?: McpOAuthClientListing;
 }
 export interface McpOAuthClientListing {
-  clientId: string;
+  clientId?: string;
   scopes: string[];
   clientSecretConfigured: boolean;
   redirectUri: string;
@@ -163,11 +163,11 @@ export function parseMcpArguments(value: string): string[] {
 export function parseMcpOAuthClient(
   input: { clientId: string; clientSecret: string; scopes: string; redirectUri: string; forgetSecret: boolean },
   saved?: { clientSecretConfigured: boolean; redirectUriDefault?: boolean },
-): { clientId: string; clientSecret?: string | true; scopes?: string[]; redirectUri?: string } | undefined {
+): { clientId?: string; clientSecret?: string | true; scopes?: string[]; redirectUri?: string } | undefined {
   const clientId = input.clientId.trim();
-  if (!clientId) return undefined;
-  const secret = input.clientSecret.trim();
   const scopes = input.scopes.split(/[\s,]+/).filter(Boolean);
+  if (!clientId) return scopes.length ? { scopes } : undefined;
+  const secret = input.clientSecret.trim();
   const redirectUri = input.redirectUri.trim();
   return {
     clientId,

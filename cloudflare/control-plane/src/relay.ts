@@ -4,7 +4,12 @@
 import { z } from "zod";
 
 import { errorResponse, HTTPError, json, readBoundedJSON } from "./http";
-import { installationKindSchema, recordInstallationKind, recordReportedAppVersion, requireInstallation } from "./installations";
+import {
+  checkInStatements,
+  installationKindSchema,
+  recordInstallationKind,
+  requireAuthenticatedInstallation,
+} from "./installations";
 
 const HOUR_MS = 60 * 60 * 1_000;
 export const RELAY_TOKEN_TTL_S = 12 * 60 * 60;
@@ -16,6 +21,7 @@ const KID = /^k[0-9]{1,3}$/;
 const VERSION = /^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6}$/;
 const UUIDISH = /^[0-9a-f-]{36}$/;
 const AMERICAS = new Set(["NA", "SA"]);
+const UTF8 = new TextEncoder();
 
 const requestSchema = z.strictObject({
   appVersion: z.string().regex(VERSION),
@@ -70,37 +76,81 @@ const listVar = (value: unknown): string[] =>
 
 let cachedKey: { secret: string; key: Promise<CryptoKey> } | null = null;
 
+interface CachedRelaySettings {
+  disabled: unknown;
+  secret: unknown;
+  kid: unknown;
+  nodes: unknown;
+  americasNodes: unknown;
+  rolloutPercent: unknown;
+  allowInstallations: unknown;
+  settings: RelaySettings | null;
+}
+
+let cachedSettings: CachedRelaySettings | null = null;
+
 /** Null while the relay is off: no signing secret, no nodes, or the kill switch. Never throws on a bad value. */
 export async function readRelaySettings(env: Env): Promise<RelaySettings | null> {
   const vars = env as unknown as Partial<Record<string, unknown>>;
-  if (vars.RELAY_DISABLED === "1") return null;
-  const secret = vars.RELAY_TOKEN_SIGNING_KEY;
-  const kid = typeof vars.RELAY_TOKEN_KID === "string" ? vars.RELAY_TOKEN_KID : "k1";
-  const nodes = listVar(vars.RELAY_NODES);
-  const seed = typeof secret === "string" ? fromB64u(secret.trim()) : null;
-  if (!seed || seed.length !== 32 || !KID.test(kid) || nodes.length === 0 || nodes.length > 4) return null;
-  if (!nodes.every((node) => RELAY_HOST.test(node))) return null;
-  const percent = Number(vars.RELAY_ROLLOUT_PERCENT ?? "0");
-  let cached = cachedKey;
-  if (!cached || cached.secret !== secret) {
-    cached = { secret: secret as string, key: importSigningSeed(seed) };
-    cachedKey = cached;
+  if (
+    cachedSettings
+    && cachedSettings.disabled === vars.RELAY_DISABLED
+    && cachedSettings.secret === vars.RELAY_TOKEN_SIGNING_KEY
+    && cachedSettings.kid === vars.RELAY_TOKEN_KID
+    && cachedSettings.nodes === vars.RELAY_NODES
+    && cachedSettings.americasNodes === vars.RELAY_NODES_AMERICAS
+    && cachedSettings.rolloutPercent === vars.RELAY_ROLLOUT_PERCENT
+    && cachedSettings.allowInstallations === vars.RELAY_ALLOW_INSTALLATIONS
+  ) {
+    return cachedSettings.settings;
   }
-  return {
-    kid,
-    signingKey: await cached.key,
-    nodes,
-    americasNodes: new Set(listVar(vars.RELAY_NODES_AMERICAS).filter((node) => nodes.includes(node))),
-    rolloutPercent: Number.isInteger(percent) && percent >= 0 && percent <= 100 ? percent : 0,
-    allowInstallations: new Set(listVar(vars.RELAY_ALLOW_INSTALLATIONS).filter((id) => UUIDISH.test(id))),
+
+  let settings: RelaySettings | null = null;
+  if (vars.RELAY_DISABLED !== "1") {
+    const secret = vars.RELAY_TOKEN_SIGNING_KEY;
+    const kid = typeof vars.RELAY_TOKEN_KID === "string" ? vars.RELAY_TOKEN_KID : "k1";
+    const nodes = listVar(vars.RELAY_NODES);
+    const seed = typeof secret === "string" ? fromB64u(secret.trim()) : null;
+    if (seed && seed.length === 32 && KID.test(kid) && nodes.length > 0 && nodes.length <= 4 && nodes.every((node) => RELAY_HOST.test(node))) {
+      const percent = Number(vars.RELAY_ROLLOUT_PERCENT ?? "0");
+      let cached = cachedKey;
+      if (!cached || cached.secret !== secret) {
+        cached = { secret: secret as string, key: importSigningSeed(seed) };
+        cachedKey = cached;
+      }
+      settings = {
+        kid,
+        signingKey: await cached.key,
+        nodes,
+        americasNodes: new Set(listVar(vars.RELAY_NODES_AMERICAS).filter((node) => nodes.includes(node))),
+        rolloutPercent: Number.isInteger(percent) && percent >= 0 && percent <= 100 ? percent : 0,
+        allowInstallations: new Set(listVar(vars.RELAY_ALLOW_INSTALLATIONS).filter((id) => UUIDISH.test(id))),
+      };
+    }
+  }
+
+  cachedSettings = {
+    disabled: vars.RELAY_DISABLED,
+    secret: vars.RELAY_TOKEN_SIGNING_KEY,
+    kid: vars.RELAY_TOKEN_KID,
+    nodes: vars.RELAY_NODES,
+    americasNodes: vars.RELAY_NODES_AMERICAS,
+    rolloutPercent: vars.RELAY_ROLLOUT_PERCENT,
+    allowInstallations: vars.RELAY_ALLOW_INSTALLATIONS,
+    settings,
   };
+  return settings;
 }
 
 /** Rendezvous order: highest `SHA256(hostId ‖ node)[0:8]` first, so each computer prefers one node and load splits
  * evenly. A node marked for the Americas goes first for a computer there. */
 export async function orderNodes(hostId: Uint8Array, settings: Pick<RelaySettings, "nodes" | "americasNodes">, continent: string | null): Promise<string[]> {
   const scored = await Promise.all(settings.nodes.map(async (node) => {
-    const digest = await sha256(new Uint8Array([...hostId, ...new TextEncoder().encode(node)]));
+    const encoded = UTF8.encode(node);
+    const input = new Uint8Array(hostId.length + encoded.length);
+    input.set(hostId);
+    input.set(encoded, hostId.length);
+    const digest = await sha256(input);
     return { node, score: new DataView(digest.buffer).getBigUint64(0) };
   }));
   const americas = continent !== null && AMERICAS.has(continent);
@@ -124,8 +174,8 @@ export async function mintRelayToken(
   signingKey: CryptoKey,
 ): Promise<string> {
   const payload = JSON.stringify({ v: 1, kid: claims.kid, hid: claims.hid, iid: claims.iid, iat: claims.iat, exp: claims.exp });
-  const body = b64u(new TextEncoder().encode(payload));
-  const signature = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, signingKey, new TextEncoder().encode(body)));
+  const body = b64u(UTF8.encode(payload));
+  const signature = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, signingKey, UTF8.encode(body)));
   return `${body}.${b64u(signature)}`;
 }
 
@@ -146,12 +196,13 @@ function limitStatement(env: Env, installationId: string, now: number) {
 interface RelayRow {
   relay_host_id: string | null;
   relay_blocked_at: number | null;
+  kind?: string | null;
 }
 
 /** Made once per installation; the unique index settles a race between two first requests. */
-async function hostIdFor(env: Env, installationId: string): Promise<{ hostId: string; blocked: boolean }> {
+async function hostIdFor(env: Env, installationId: string, existing?: RelayRow | null): Promise<{ hostId: string; blocked: boolean }> {
   const read = () => env.DB.prepare("SELECT relay_host_id, relay_blocked_at FROM installations WHERE id = ?").bind(installationId).first<RelayRow>();
-  let row = await read();
+  let row = existing !== undefined ? existing : await read();
   if (row && !row.relay_host_id) {
     await env.DB.prepare("UPDATE installations SET relay_host_id = ? WHERE id = ? AND relay_host_id IS NULL")
       .bind(b64u(crypto.getRandomValues(new Uint8Array(16))), installationId)
@@ -188,13 +239,16 @@ interface RelayUse {
   /** A token is minted for this request. */
   token: boolean;
   now: number;
+  /** Optional `UPDATE installations SET kind = ?` to fold into the same D1 batch when kind changed. */
+  kindStatement?: D1PreparedStatement | null;
 }
 
 /**
- * Records a request in `relay_adoption` and, once per installation per UTC day and kind, adds 1 to `relay_daily`: `seen`
- * (asked), `token` (got one), `e2e` (reported end-to-end phones), `new` (asked for the first time). Each count runs before
- * the row is written, in one batch, so it reads the row as the previous request left it. Without migration 0014 the
- * daily counts are skipped and only the adoption row is written, as before. False when neither could be written.
+ * Records a request in `relay_adoption` (including `legacy_clear_at` from migration 0015) and, once per installation
+ * per UTC day and kind, adds 1 to `relay_daily`: `seen` (asked), `token` (got one), `e2e` (reported end-to-end phones),
+ * `new` (asked for the first time). Each count runs before the row is written, in one batch, so it reads the row as
+ * the previous request left it. Gracefully falls back when migration 0015 or 0014 has not been applied yet. False when
+ * none of the schemas could be written (pre-0012).
  */
 async function recordUse(env: Env, use: RelayUse): Promise<boolean> {
   const day = new Date(use.now).toISOString().slice(0, 10);
@@ -206,7 +260,36 @@ async function recordUse(env: Env, use: RelayUse): Promise<boolean> {
        SELECT ?1, ?2, 1 WHERE NOT EXISTS (SELECT 1 FROM relay_adoption WHERE installation_id = ?3${since ? ` AND ${since} >= ?4` : ""})
        ON CONFLICT (day, kind) DO UPDATE SET installs = installs + 1`,
     ).bind(day, kind, use.installationId, ...(since ? [dayStart] : []));
-  const write = env.DB.prepare(
+  const dailyBumps = [
+    bump("new"),
+    bump("seen", "updated_at"),
+    ...(use.token ? [bump("token", "token_at")] : []),
+    ...(use.e2e > 0 ? [bump("e2e", "e2e_at")] : []),
+  ];
+  const tokenAt = use.token ? use.now : null;
+  const e2eAt = use.e2e > 0 ? use.now : null;
+  // Migration 0015+: `legacy_clear_at` is kept while `legacy_devices = 0` and cleared by any old phone,
+  // folded into the same batch so steady-state requests save an extra D1 round trip.
+  const writeWithLegacyClear = env.DB.prepare(
+    `INSERT INTO relay_adoption
+       (installation_id, app_version, e2e_devices, legacy_devices, continent, updated_at, first_seen_at, token_at, e2e_at, legacy_clear_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, CASE WHEN ?4 > 0 THEN NULL ELSE ?6 END)
+     ON CONFLICT(installation_id) DO UPDATE SET
+       app_version = excluded.app_version, e2e_devices = excluded.e2e_devices,
+       legacy_devices = excluded.legacy_devices, continent = excluded.continent, updated_at = excluded.updated_at,
+       first_seen_at = COALESCE(first_seen_at, excluded.first_seen_at),
+       token_at = COALESCE(excluded.token_at, token_at), e2e_at = COALESCE(excluded.e2e_at, e2e_at),
+       legacy_clear_at = CASE WHEN excluded.legacy_devices > 0 THEN NULL ELSE COALESCE(relay_adoption.legacy_clear_at, excluded.updated_at) END`,
+  ).bind(use.installationId, use.appVersion, use.e2e, use.legacy, use.continent, use.now, tokenAt, e2eAt);
+  const fullBatch = [
+    ...dailyBumps,
+    writeWithLegacyClear,
+    ...(use.kindStatement ? [use.kindStatement] : []),
+  ];
+  if (await env.DB.batch(fullBatch).then(() => true, () => false)) return true;
+
+  // Fallback for pre-0015 databases (has `relay_daily` from 0014, no `legacy_clear_at` yet).
+  const writeWithoutLegacyClear = env.DB.prepare(
     `INSERT INTO relay_adoption
        (installation_id, app_version, e2e_devices, legacy_devices, continent, updated_at, first_seen_at, token_at, e2e_at)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8)
@@ -215,16 +298,10 @@ async function recordUse(env: Env, use: RelayUse): Promise<boolean> {
        legacy_devices = excluded.legacy_devices, continent = excluded.continent, updated_at = excluded.updated_at,
        first_seen_at = COALESCE(first_seen_at, excluded.first_seen_at),
        token_at = COALESCE(excluded.token_at, token_at), e2e_at = COALESCE(excluded.e2e_at, e2e_at)`,
-  ).bind(use.installationId, use.appVersion, use.e2e, use.legacy, use.continent, use.now,
-    use.token ? use.now : null, use.e2e > 0 ? use.now : null);
-  const statements = [
-    bump("new"),
-    bump("seen", "updated_at"),
-    ...(use.token ? [bump("token", "token_at")] : []),
-    ...(use.e2e > 0 ? [bump("e2e", "e2e_at")] : []),
-    write,
-  ];
-  if (await env.DB.batch(statements).then(() => true, () => false)) return true;
+  ).bind(use.installationId, use.appVersion, use.e2e, use.legacy, use.continent, use.now, tokenAt, e2eAt);
+  if (await env.DB.batch([...dailyBumps, writeWithoutLegacyClear]).then(() => true, () => false)) return true;
+
+  // Fallback for pre-0014 databases (only `relay_adoption` from 0012).
   if (!dailyWarned) {
     dailyWarned = true;
     console.error(JSON.stringify({ message: "relay daily counts not written; apply migration 0014", errorCode: "relay_daily_schema" }));
@@ -236,16 +313,6 @@ async function recordUse(env: Env, use: RelayUse): Promise<boolean> {
        app_version = excluded.app_version, e2e_devices = excluded.e2e_devices,
        legacy_devices = excluded.legacy_devices, continent = excluded.continent, updated_at = excluded.updated_at`,
   ).bind(use.installationId, use.appVersion, use.e2e, use.legacy, use.continent, use.now).run().then(() => true, () => false);
-}
-
-/** Since when this installation has reported no old phone: kept while the count stays 0, cleared by any old phone.
- * The tunnel release waits on it (`tunnel-release.ts`). Skipped without migration 0015, and the release stays off. */
-async function recordLegacyClear(env: Env, use: Pick<RelayUse, "installationId" | "legacy" | "now">): Promise<void> {
-  await env.DB.prepare(
-    `UPDATE relay_adoption
-        SET legacy_clear_at = CASE WHEN ?2 > 0 THEN NULL ELSE COALESCE(legacy_clear_at, ?3) END
-      WHERE installation_id = ?1`,
-  ).bind(use.installationId, use.legacy, use.now).run().catch(() => undefined);
 }
 
 /** The relay gave the computer a token this recently: tokens are renewed hourly while the relay is in use, so two
@@ -299,28 +366,73 @@ export async function relayStanding(env: Env, installationId: string, now = Date
   return { serves: true, bucket, proven: (adoption?.token_at ?? 0) >= now - RELAY_FRESH_MS, asked: adoption !== null };
 }
 
+function rateLimited(): Response {
+  const response = errorResponse(429, "rate_limited");
+  response.headers.set("retry-after", "60");
+  return response;
+}
+
 export async function issueRelayToken(request: Request, env: Env): Promise<Response> {
-  const installation = await requireInstallation(request, env);
+  // Parse before D1 so valid requests can fold check-in, app_version, rate limit,
+  // and relay host lookup into one batch, while still returning 401 before 400.
   const parsed = requestSchema.safeParse(await readBoundedJSON(request).catch(() => null));
-  if (!parsed.success) throw new HTTPError(400, "invalid_request");
+  const installation = await requireAuthenticatedInstallation(request, env);
   const now = Date.now();
-  // The one request every relay-capable desktop makes each hour: it keeps the stored release current, so a desktop
-  // that updated itself is never judged by the version it registered with.
-  if (parsed.data.appVersion !== installation.app_version) {
-    await recordReportedAppVersion(env, installation.installation_id, parsed.data.appVersion).catch(() => undefined);
+  if (!parsed.success) {
+    await env.DB.batch(checkInStatements(env, installation, now));
+    throw new HTTPError(400, "invalid_request");
   }
-  if (parsed.data.kind) await recordInstallationKind(env, installation.installation_id, parsed.data.kind);
-  const [limited] = await env.DB.batch([limitStatement(env, installation.installation_id, now)]);
-  if (limited?.meta.changes === 0) {
-    const response = errorResponse(429, "rate_limited");
-    response.headers.set("retry-after", "60");
-    return response;
-  }
+
+  // The one request every relay-capable desktop makes each hour: keep the stored
+  // release current in the same check-in write so a self-updated desktop is never
+  // judged by the version it registered with.
+  const checkIn = checkInStatements(env, installation, now, parsed.data.appVersion);
+  const limit = limitStatement(env, installation.installation_id, now);
   const settings = await readRelaySettings(env);
-  if (!settings) return unavailable();
+  if (!settings) {
+    const results = await env.DB.batch([...checkIn, limit]);
+    if (parsed.data.kind) await recordInstallationKind(env, installation.installation_id, parsed.data.kind);
+    if (results[checkIn.length]?.meta.changes === 0) return rateLimited();
+    return unavailable();
+  }
+
+  let limited: D1Result | undefined;
+  let hostRow: RelayRow | null = null;
+  let hasKindColumn = true;
+  try {
+    const results = await env.DB.batch([
+      ...checkIn,
+      limit,
+      env.DB.prepare("SELECT relay_host_id, relay_blocked_at, kind FROM installations WHERE id = ?")
+        .bind(installation.installation_id),
+    ]);
+    limited = results[checkIn.length];
+    hostRow = (results[checkIn.length + 1]?.results[0] as RelayRow | undefined) ?? null;
+  } catch {
+    hasKindColumn = false;
+    try {
+      // Pre-0016 database: has `relay_host_id` / `relay_blocked_at` (0012), no `kind` yet.
+      const results = await env.DB.batch([
+        ...checkIn,
+        limit,
+        env.DB.prepare("SELECT relay_host_id, relay_blocked_at FROM installations WHERE id = ?")
+          .bind(installation.installation_id),
+      ]);
+      limited = results[checkIn.length];
+      hostRow = (results[checkIn.length + 1]?.results[0] as RelayRow | undefined) ?? null;
+    } catch {
+      // Pre-0012 database: keep check-in and rate limiting working, relay stays off.
+      const results = await env.DB.batch([...checkIn, limit]);
+      if (results[checkIn.length]?.meta.changes === 0) return rateLimited();
+      return relaySchemaMissing();
+    }
+  }
+
+  if (limited?.meta.changes === 0) return rateLimited();
+
   let host: { hostId: string; blocked: boolean };
   try {
-    host = await hostIdFor(env, installation.installation_id);
+    host = await hostIdFor(env, installation.installation_id, hostRow);
   } catch (error) {
     if (error instanceof HTTPError) throw error;
     return relaySchemaMissing();
@@ -331,6 +443,10 @@ export async function issueRelayToken(request: Request, env: Env): Promise<Respo
   const hostBytes = fromB64u(hostId) as Uint8Array;
   const included = !blocked && (settings.allowInstallations.has(installation.installation_id)
     || (await rolloutBucket(hostBytes)) < settings.rolloutPercent);
+  const kindStatement = parsed.data.kind && hasKindColumn && hostRow?.kind !== parsed.data.kind
+    ? env.DB.prepare("UPDATE installations SET kind = ? WHERE id = ? AND revoked_at IS NULL AND kind IS NOT ?")
+      .bind(parsed.data.kind, installation.installation_id, parsed.data.kind)
+    : null;
   // Counted for every relay-capable desktop, in the rollout or not: the tunnel path retires on these numbers.
   const counted = await recordUse(env, {
     installationId: installation.installation_id,
@@ -340,9 +456,9 @@ export async function issueRelayToken(request: Request, env: Env): Promise<Respo
     continent: region,
     token: included,
     now,
+    kindStatement,
   });
   if (!counted) return relaySchemaMissing();
-  await recordLegacyClear(env, { installationId: installation.installation_id, legacy: parsed.data.devices.legacy, now });
   if (!included) return unavailable();
   const iat = Math.floor(now / 1000);
   const token = await mintRelayToken({ kid: settings.kid, hid: hostId, iid: installation.installation_id, iat, exp: iat + RELAY_TOKEN_TTL_S }, settings.signingKey);
