@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 
+import { mcpServerOnForBot } from "../../shared/mcp-bot-access";
 import { api } from "@/state/store";
 
 export interface McpServerSummary {
@@ -64,9 +65,7 @@ export function mcpServersOfBot(all: McpServerSummary[], botId: string): McpServ
 }
 
 export function mcpServersForBot(all: McpServerSummary[], own: string[] | null | undefined, botId: string): McpServerSummary[] {
-  const enabled = mcpServersOfBot(all, botId).filter((server) => server.enabled);
-  if (own == null) return enabled;
-  return enabled.filter((server) => own.includes(server.name));
+  return mcpServersOfBot(all, botId).filter((server) => mcpServerOnForBot({ id: botId, mcpServers: own }, server));
 }
 
 /** The explicit list after flipping `name`. An absent list means every enabled server, so the first flip starts from those. */

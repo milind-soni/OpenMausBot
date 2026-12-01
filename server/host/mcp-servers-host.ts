@@ -17,6 +17,7 @@ import type { McpKeys } from "../vault/mcp-keys.ts";
 import { canUseMcpServer } from "../../shared/tool-scope.ts";
 import { brokeredServer, type BrokerPath } from "../bot-box/broker-probe.ts";
 import { createMcpUrlChecks, initializeAnswer, withoutRedirects } from "./mcp-url-checks.ts";
+import { mcpSelectionAllows } from "../../shared/mcp-bot-access.ts";
 
 type Bot = { id: string; name: string; mcpServers?: string[]; toolScope?: unknown; alwaysAllow?: string[] };
 /** A server left out of a bot's turns, with why; `key`: its Vault key is off, as against it not starting. */
@@ -100,7 +101,7 @@ function withRestarts(servers: Record<string, McpServerSpec>, restarts: Readonly
 }
 
 export function createMcpServersHost(deps: McpServersHostDeps) {
-  const configured = (bot: Bot): Record<string, McpServerSpec> => deps.policy(customMcpServers(deps.cfg(), bot.mcpServers, bot.id));
+  const configured = (bot: Bot): Record<string, McpServerSpec> => deps.policy(customMcpServers(deps.cfg(), bot));
   /** The bot's servers with their Vault keys read, and those whose key it can't have now, with why. */
   const keyed = (bot: Bot): { servers: Record<string, McpServerSpec>; off: McpServerOff[] } => {
     const servers: Record<string, McpServerSpec> = {}, off: McpServerOff[] = [];
@@ -201,7 +202,7 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
     prepare: async (bot: Bot): Promise<void> => {
       if (deps.keys) {
         for (const [name, raw] of Object.entries(deps.cfg().mcpServers ?? {})) {
-          const parsed = bot.mcpServers && !bot.mcpServers.includes(name) ? null : parseStoredMcpServer(name, raw);
+          const parsed = mcpSelectionAllows(bot, { name }) ? parseStoredMcpServer(name, raw) : null;
           if (parsed?.ok && parsed.server.enabled) await deps.keys.warm(name, parsed.server);
         }
       }

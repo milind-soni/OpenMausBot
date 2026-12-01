@@ -6,6 +6,7 @@ import { isRemoteMcpServer, mcpServerBody, mcpServerNotFound, mcpServerServes, p
 import type { McpProbeResult } from "../mcp-probe.ts";
 import { isVaultItemId } from "../vault/mcp-keys.ts";
 import { personKey } from "../person-key.ts";
+import { mcpServerOnForBot } from "../../shared/mcp-bot-access.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { toolBudgetOf } from "../tool-budgets.ts";
 import { isLoopbackHost, isProxied, provesSameOrigin, requestOrigin } from "../request-auth.ts";
@@ -21,7 +22,7 @@ function botMcpServers(listed: readonly ListedMcpServer[], bot: { id: string; mc
   return listed.filter((server) => mcpServerServes(server, bot.id)).map((server) => ({
     name: server.name,
     enabled: server.enabled,
-    on: server.enabled && (!bot.mcpServers || bot.mcpServers.includes(server.name)),
+    on: mcpServerOnForBot(bot, server),
     ...(server.offFor?.includes(bot.id) ? { offFor: true as const } : {}),
   }));
 }

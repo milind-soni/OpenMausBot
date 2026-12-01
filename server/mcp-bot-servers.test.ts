@@ -103,8 +103,8 @@ describe("existing installs", () => {
     expect(claimBotMcpServers(claimed!.next, data, () => true), "a second pass changes nothing").toBeNull();
 
     const cfg = { mcpServers: claimed!.next } as AppConfig;
-    expect(Object.keys(customMcpServers(cfg, undefined, "iris")).sort()).toEqual(["blender", "blender-own", "docs", "notes", "sketch-suite"]);
-    expect(Object.keys(customMcpServers(cfg, undefined, "paul")).sort(), "another bot never starts them").toEqual(["docs", "notes"]);
+    expect(Object.keys(customMcpServers(cfg, { id: "iris" })).sort()).toEqual(["blender", "blender-own", "docs", "notes", "sketch-suite"]);
+    expect(Object.keys(customMcpServers(cfg, { id: "paul" })).sort(), "another bot never starts them").toEqual(["docs", "notes"]);
     expect(Object.keys(customMcpServers(cfg)).sort(), "nor does a turn of no bot").toEqual(["docs", "notes"]);
   });
 

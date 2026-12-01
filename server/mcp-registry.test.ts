@@ -476,8 +476,8 @@ describe("a web connection that is one bot's own", () => {
   it("starts only for that bot", async () => {
     const { customMcpServers } = await import("./config.ts");
     const cfg = { mcpServers: { linear_ada: linear, shared: { type: "http", url: "https://b.example/mcp" } } } as never;
-    expect(Object.keys(customMcpServers(cfg, undefined, BOT))).toEqual(["linear_ada", "shared"]);
-    expect(Object.keys(customMcpServers(cfg, undefined, "someone-else"))).toEqual(["shared"]);
+    expect(Object.keys(customMcpServers(cfg, { id: BOT }))).toEqual(["linear_ada", "shared"]);
+    expect(Object.keys(customMcpServers(cfg, { id: "someone-else" }))).toEqual(["shared"]);
   });
 
   it("counts as that bot's own, not against every bot's 20", () => {

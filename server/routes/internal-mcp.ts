@@ -19,6 +19,7 @@ import { isRemoteMcpServer, parseMcpServerMutation, parseStoredMcpServer, type S
 import { serverLine, type ServerLineKey } from "../server-lines.ts";
 import type { BotRecord } from "../store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
+import { mcpSelectionAllows, usesFixedMcpList } from "../../shared/mcp-bot-access.ts";
 
 const PATH = "/api/internal/mcp-servers";
 const ACTIONS = ["list", "add", "update", "enable", "disable", "restart", "test", "sign_in", "sign_out", "remove"] as const;
@@ -207,7 +208,7 @@ function list(deps: Deps): Outcome {
     return [botListing(name, server, {
       owner,
       authState: isRemoteMcpServer(server) ? deps.authState(name, server.url) : "none",
-      forThisBot: (!deps.sender.mcpServers || deps.sender.mcpServers.includes(name)) && deps.canUse(name),
+      forThisBot: mcpSelectionAllows(deps.sender, { name }) && deps.canUse(name),
       managedBy: deps.managedBy(name, server),
     })];
   });
@@ -415,7 +416,7 @@ function propose(deps: Deps, action: McpCardAction, name: string, server: Stored
     return ask(deps, { action, name, targetHash: targetHash(server), subtitle: others.length
       ? serverLine(language, "server.mcp.card.usedBy", { names: others.join(", ") }) : serverLine(language, "server.mcp.card.usedByNone") });
   }
-  if (server.enabled && (!deps.sender.mcpServers || deps.sender.mcpServers.includes(name))) return { status: 200, text: `${name} is already on.` };
+  if (server.enabled && mcpSelectionAllows(deps.sender, { name })) return { status: 200, text: `${name} is already on.` };
   return ask(deps, { action, name, subtitle: turnOnText(deps, server), targetHash: targetHash(server) });
 }
 
@@ -484,7 +485,7 @@ function sameRun(a: StoredStdioMcpServer, b: StoredStdioMcpServer): boolean {
 }
 
 function joinBotList(deps: Deps, name: string): void {
-  if (deps.sender.mcpServers && !deps.sender.mcpServers.includes(name)) deps.addToBotList(name);
+  if (usesFixedMcpList(deps.sender) && !deps.sender.mcpServers.includes(name)) deps.addToBotList(name);
 }
 
 function selection(deps: Deps, name: string): string {

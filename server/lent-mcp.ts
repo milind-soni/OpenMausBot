@@ -19,6 +19,7 @@ import { isRemoteMcpServer, mcpServerServes, parseStoredMcpServer, type McpRunsO
 import { PASS } from "./routes/table.ts";
 import type { LentMcpServer, McpCaller, SharedComputers } from "./shared-computers.ts";
 import type { McpKeys } from "./vault/mcp-keys.ts";
+import { mcpSelectionAllows } from "../shared/mcp-bot-access.ts";
 
 export const LENT_MCP_PATH = "/api/internal/lent/mcp/";
 export const isLentMcpPath = (path: string): boolean => path.startsWith(LENT_MCP_PATH);
@@ -91,7 +92,7 @@ type Bot = { id: string; name?: string; color?: string; mcpServers?: string[]; t
  * tool selection. */
 export function elsewhereServers(cfg: Pick<AppConfig, "mcpServers">, bot: Bot): Array<[string, ElsewhereServer]> {
   return Object.entries(cfg.mcpServers ?? {}).flatMap(([name, raw]): Array<[string, ElsewhereServer]> => {
-    if (bot.mcpServers && !bot.mcpServers.includes(name)) return [];
+    if (!mcpSelectionAllows(bot, { name })) return [];
     const parsed = parseStoredMcpServer(name, raw);
     if (!parsed.ok || !parsed.server.enabled || !parsed.server.runsOn || !mcpServerServes(parsed.server, bot.id) || !canUseMcpServer(bot.toolScope, name)) return [];
     return [[name, parsed.server as ElsewhereServer]];

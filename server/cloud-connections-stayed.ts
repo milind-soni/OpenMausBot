@@ -8,6 +8,7 @@ import { writeFileAtomic } from "./atomic.ts";
 import { isMailConnector, launcherOf } from "./cloud-connections.ts";
 import { isRemoteMcpServer, parseStoredMcpServer, type McpRunsOn } from "./mcp-registry.ts";
 import { serverLine } from "./server-lines.ts";
+import { mcpSelectionAllows } from "../shared/mcp-bot-access.ts";
 
 export type StayedWhy = { kind: "mail" } | { kind: "program"; program: string } | { kind: "here" };
 
@@ -85,7 +86,7 @@ export function createStayedNotices(deps: StayedNoticesDeps) {
     try { writeFileAtomic(deps.file, JSON.stringify(all), { mode: 0o600 }); } catch (error) { console.warn("[connections] could not save what was said about what stayed:", error); }
   };
   const stayed = () => stayedConnectors(deps.servers(), deps.programs()).filter((connector) => (connector.why.kind !== "mail" || !deps.mailConnected?.()) && !deps.lent?.(connector.runsOn));
-  const serves = (bot: Bot, connector: StayedConnector) => (connector.bot ? connector.bot === bot.id : !bot.mcpServers || bot.mcpServers.includes(connector.name)) && canUseMcpServer(bot.toolScope, connector.name);
+  const serves = (bot: Bot, connector: StayedConnector) => (connector.bot ? connector.bot === bot.id : mcpSelectionAllows(bot, connector)) && canUseMcpServer(bot.toolScope, connector.name);
 
   return {
     /** The move ended: one bot says what stayed, in its own chat, and the person is told outside the chat too. */

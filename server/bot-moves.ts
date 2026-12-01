@@ -28,6 +28,7 @@ import type { RoutineManager } from "./routines.ts";
 import type { BotRecord, GroupRecord } from "./store.ts";
 import type { WaitManager } from "./waits.ts";
 import type { WebhookManager } from "./webhooks.ts";
+import { mcpSelectionAllows, usesFixedMcpList, type McpBotSelection } from "../shared/mcp-bot-access.ts";
 
 /** The "team" a bot moving from this computer to My Cloud goes to. */
 export const MY_CLOUD_TEAM = "my-cloud";
@@ -165,7 +166,7 @@ export function createBotMoves(deps: BotMovesDeps) {
     if (held?.state === "moved") {
       if (held.team.id !== team.id) return { refused: botMoveRefusal(bot)! };
       const { lapseAt: _lapse, ...kept } = held;
-      const next: Held = { ...kept, state: "moving", at: now(), back: true, had: held.had ?? { mcp: bot.mcpServers ? [...bot.mcpServers] : null } };
+      const next: Held = { ...kept, state: "moving", at: now(), back: true, had: held.had ?? { mcp: usesFixedMcpList(bot) ? [...bot.mcpServers] : null } };
       set(bot.id, next, { hidden: true });
       return { movedTo: next };
     }
@@ -183,14 +184,14 @@ export function createBotMoves(deps: BotMovesDeps) {
   function newCommandServers(bot: BotRecord, had: Held["had"]): string[] {
     if (!deps.mcp || !had) return [];
     const here = deps.mcp(bot.id);
-    const uses = (list: readonly string[] | null) => (list === null ? here.command : here.command.filter((name) => list.includes(name)));
-    const before = new Set(uses(had.mcp));
-    return uses(bot.mcpServers ?? null).filter((name) => !before.has(name));
+    const uses = (selection: McpBotSelection) => here.command.filter((name) => mcpSelectionAllows(selection, { name }));
+    const before = new Set(uses({ mcpServers: had.mcp }));
+    return uses(bot).filter((name) => !before.has(name));
   }
   const switchOffServers = (bot: BotRecord, off: readonly string[]) => {
     if (!off.length) return;
     const gone = new Set(off);
-    deps.store.patchBot(bot.id, { mcpServers: (bot.mcpServers ?? deps.mcp?.(bot.id).all ?? []).filter((name) => !gone.has(name)) });
+    deps.store.patchBot(bot.id, { mcpServers: (usesFixedMcpList(bot) ? bot.mcpServers : deps.mcp?.(bot.id).all ?? []).filter((name) => !gone.has(name)) });
   };
 
   /** What arriving does here, decided once and kept before any of it is done. */

@@ -10,6 +10,7 @@ import type { CloudOwner } from "./cloud-owner-lines.ts";
 import { customMcpServers, type AppConfig } from "./config.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { BotRecord } from "./store.ts";
+import { usesFixedMcpList } from "../shared/mcp-bot-access.ts";
 
 /** A routine, webhook or app event by its id and name. */
 export interface MovedAutomation { id: string; name: string }
@@ -72,7 +73,7 @@ export const thisComputerOwner = (name: string | undefined): CloudOwner => ({ pe
 
 /** The MCP servers this server would mount for the bot, and which of them run a command on this machine. */
 export function mcpServersHere(cfg: AppConfig, botId: string): { all: string[]; command: string[] } {
-  const servers = customMcpServers(cfg, undefined, botId);
+  const servers = customMcpServers(cfg, { id: botId });
   const all = Object.keys(servers);
   return { all, command: all.filter((name) => "command" in servers[name]!) };
 }
@@ -82,6 +83,6 @@ export function mcpServersHere(cfg: AppConfig, botId: string): { all: string[]; 
 export function staysOnCloud(bot: Pick<BotRecord, "mcpServers" | "connectorTools"> | null | undefined, held: {
   logins: number; secrets: number; onePassword: boolean; mcpServers: readonly string[];
 }): StaysOnCloud {
-  const mcp = bot?.mcpServers ?? held.mcpServers;
+  const mcp = bot && usesFixedMcpList(bot) ? bot.mcpServers : held.mcpServers;
   return { logins: held.logins, secrets: held.secrets, onePassword: held.onePassword, connections: [...new Set([...mcp, ...Object.keys(bot?.connectorTools ?? {})])].sort() };
 }
