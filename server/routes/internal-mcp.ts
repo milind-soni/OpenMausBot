@@ -27,6 +27,9 @@ type McpAction = (typeof ACTIONS)[number];
 const MAX_TOOL_NAMES = 100;
 
 const OWNER_ONLY = "MCP servers are managed by the owner.";
+/** The actions that start the server or send something to it. */
+const CONTACTS: readonly McpAction[] = ["test", "sign_in", "restart", "enable", "update"];
+const notPicked = (name: string) => `${name} is for selected bots only and you were not picked, so you cannot use or test it. The person can pick you in the server's Bots section.`;
 const ASK_ADMIN = "Ask a workspace admin to add it.";
 
 /** When a change reaches the bot's tools: a turn's servers are fixed when it starts, and the person's answer to a card
@@ -178,6 +181,9 @@ async function act(deps: Ctx, body: unknown, signal: AbortSignal): Promise<Outco
   const owner = mcpOwner(name, server, deps.sender.id, deps.personal());
   const may = botMayChange(owner, server);
   if (owner === "theirs" && !may.ok) return { status: 403, error: may.error };
+  // A selected-only server this bot was not picked for is not this bot's to contact or start, with or without a card: it can still
+  // switch it off, sign out of it or remove it where an administrator may. Turning it on changes the switch and nothing else.
+  if (CONTACTS.includes(action as McpAction) && !reachesServer(deps, name, server)) return { status: 403, error: notPicked(name) };
   if (action === "sign_in") return signIn(deps, name, server, owner);
   if (action === "test") return test(deps, name, server, signal);
 
@@ -197,6 +203,9 @@ async function act(deps: Ctx, body: unknown, signal: AbortSignal): Promise<Outco
   return remove(deps, name, server);
 }
 
+/** An ordinary server is the bot's to turn on and join its own list with; a selected-only one only if the bot was picked for it. */
+const reachesServer = (deps: Deps, name: string, server: StoredMcpServer): boolean => !(server.optIn && !server.bot) || mcpSelectionAllows(deps.sender, mcpSelectionFacts(name, server));
+
 function list(deps: Deps): Outcome {
   const personal = deps.personal();
   const rows = Object.entries(deps.cfg().mcpServers ?? {}).flatMap(([name, raw]) => {
@@ -205,6 +214,8 @@ function list(deps: Deps): Outcome {
     const owner = mcpOwner(name, parsed.server, deps.sender.id, personal);
     if (owner === "theirs") return [];
     const server = parsed.server;
+    // Where a selected-only server is and how it is reached stays with the bots picked for it.
+    if (!reachesServer(deps, name, server)) return [{ name, enabled: server.enabled, owner, forThisBot: false, selectedOnly: true }];
     return [botListing(name, server, {
       owner,
       authState: isRemoteMcpServer(server) ? deps.authState(name, server.url) : "none",
@@ -246,7 +257,7 @@ async function add(deps: Deps, name: string, fields: Record<string, unknown>, si
     const off = refused(on);
     return { status: off.status, error: `Saved ${name}, but it is still off: ${off.error}` };
   }
-  joinBotList(deps, name);
+  joinBotList(deps, name, server);
   const outcome = await probe(deps, name, server, signal);
   const others = sharedWith(deps.usedBy(name));
   deps.decide(`Added MCP server ${name} and turned it on`, deps.fullAccess() ? "full-access" : "level");
@@ -309,7 +320,7 @@ async function update(deps: Ctx, name: string, existing: StoredMcpServer, fields
 async function enable(deps: Ctx, name: string, server: StoredMcpServer, signal: AbortSignal): Promise<Outcome> {
   const on = deps.config.setEnabled(name, true);
   if ("error" in on) return refused(on);
-  joinBotList(deps, name);
+  joinBotList(deps, name, server);
   const outcome = await probe(deps, name, server, signal);
   const others = sharedWith(server.enabled ? [] : deps.usedBy(name));
   deps.decide(`Turned on MCP server ${name}`, "full-access");
@@ -484,7 +495,9 @@ function sameRun(a: StoredStdioMcpServer, b: StoredStdioMcpServer): boolean {
   return a.command === b.command && a.args.length === b.args.length && a.args.every((arg, i) => arg === b.args[i]) && env(a) === env(b);
 }
 
-function joinBotList(deps: Deps, name: string): void {
+/** A bot adds what it made or turned on to its own list; a selected-only server is never added by turning it on, only by choosing the bot in settings. */
+function joinBotList(deps: Deps, name: string, server: StoredMcpServer): void {
+  if (server.optIn && !server.bot) return;
   if (usesFixedMcpList(deps.sender) && !deps.sender.mcpServers.includes(name)) deps.addToBotList(name);
 }
 

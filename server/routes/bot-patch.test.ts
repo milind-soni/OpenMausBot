@@ -796,3 +796,53 @@ describe("PATCH /api/bots/:id selected-only servers", () => {
     expect((await chatter.patch(chatter.bot.id, { mcpOptIns: ["vinted"] }, { auth: member })).status).toBe(403);
   });
 });
+
+describe("PATCH /api/bots/:id picker actions, worked out against what is saved now", () => {
+  const servers = () => ({ notes: { command: "npx", enabled: true }, docs: { command: "npx", enabled: true }, vinted: { command: "npx", enabled: true, optIn: true }, mail: { command: "npx", enabled: false, optIn: true } });
+  const world = (extra: Partial<BotPatchRouteDeps> = {}) => fixture({ cfg: { mcpServers: servers() } as unknown as AppConfig, ...extra });
+
+  it("ticks a selected-only server as a grant and leaves the bot on every server, whatever page the tick came from", async () => {
+    const { store, bot, patch } = world();
+    expect((await patch(bot.id, { mcpSwitch: { name: "vinted", on: true } })).status).toBe(200);
+    expect(store.bot(bot.id)).toMatchObject({ mcpOptIns: ["vinted"] });
+    expect(store.bot(bot.id)!.mcpServers).toBeUndefined();
+    expect((await patch(bot.id, { mcpSwitch: { name: "vinted", on: true } })).status, "a retry or a stale page asking for the state it already has").toBe(200);
+    expect(store.bot(bot.id)).toMatchObject({ mcpOptIns: ["vinted"] });
+  });
+
+  it("does not hand a server it was just made selected-only to a bot that a stale page converted to a list", async () => {
+    const { store, bot, patch } = world();
+    expect((await patch(bot.id, { mcpSwitch: { name: "docs", on: false } })).status).toBe(200);
+    expect(store.bot(bot.id)!.mcpServers).toEqual(["notes"]);
+    expect(store.bot(bot.id)!.mcpServers).not.toContain("vinted");
+    expect((await patch(bot.id, { mcpSwitch: { name: "mail", on: true } })).status).toBe(200);
+    expect(store.bot(bot.id)!.mcpServers).toEqual(["notes", "mail"]);
+  });
+
+  it("keeps the grant of a switched-off selected-only server when unticking another one turns the bot into a list", async () => {
+    const { store, bot, patch } = world();
+    store.patchBot(bot.id, { mcpOptIns: ["mail"] });
+    expect((await patch(bot.id, { mcpSwitch: { name: "notes", on: false } })).status).toBe(200);
+    expect(store.bot(bot.id)).toMatchObject({ mcpServers: ["docs", "mail"] });
+    expect(store.bot(bot.id)!.mcpOptIns).toBeUndefined();
+  });
+
+  it("goes back to every enabled server keeping its selected-only ones, and refuses a body that mixes the two ways", async () => {
+    const { store, bot, patch } = world();
+    store.patchBot(bot.id, { mcpServers: ["notes", "vinted"] });
+    expect((await patch(bot.id, { mcpSwitch: { all: true } })).status).toBe(200);
+    expect(store.bot(bot.id)!.mcpServers).toBeUndefined();
+    expect(store.bot(bot.id)!.mcpOptIns).toEqual(["vinted"]);
+    expect((await patch(bot.id, { mcpSwitch: { all: true }, mcpServers: [] })).status).toBe(400);
+    expect((await patch(bot.id, { mcpSwitch: { name: "x" } })).status).toBe(400);
+  });
+
+  it("is an editor's to send and not a chatter's", async () => {
+    const member = { kind: "session", scopes: ["client"], session: { id: "s", email: "m@example.test" } } as unknown as RequestAuth;
+    const sessions = { isLive: () => true } as unknown as BotPatchRouteDeps["sessions"];
+    const editor = world({ levelOf: () => "edit", sessions });
+    expect((await editor.patch(editor.bot.id, { mcpSwitch: { name: "vinted", on: true } }, { auth: member })).status).toBe(200);
+    const chatter = world({ levelOf: () => "chat", sessions });
+    expect((await chatter.patch(chatter.bot.id, { mcpSwitch: { name: "vinted", on: true } }, { auth: member })).status).toBe(403);
+  });
+});

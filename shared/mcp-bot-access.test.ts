@@ -3,7 +3,7 @@ import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
-  applyMcpBotPatches, effectiveMcpNames, invertMcpAccessPlan, isEmptyMcpAccessPlan, mcpAccessSnapshot, mcpAccessState, mcpPickerToggle, mcpPickerUseAll,
+  applyMcpBotPatches, effectiveMcpNames, mcpPlanRefusal, invertMcpAccessPlan, isEmptyMcpAccessPlan, mcpAccessSnapshot, mcpAccessState, mcpPickerToggle, mcpPickerUseAll,
   mcpSelectionAllows, mcpSelectionWidens, mcpServerOnForBot, newBotsGetMcpServer, parseMcpAccessRequest, planMcpBotAccess, usesFixedMcpList,
   type McpAccessBot, type McpAccessPlan, type McpAccessRequest, type McpAccessServer, type McpBotSelection,
 } from "./mcp-bot-access.ts";
@@ -315,5 +315,55 @@ describe("saving a bot's own selection", () => {
   it("moves the selected-only names of a list into grants when the bot goes back to every server", () => {
     expect(mcpPickerUseAll({ mcpServers: ["notes", "vinted"] }, servers)).toEqual({ mcpServers: null, mcpOptIns: ["vinted"] });
     expect(mcpPickerUseAll({ mcpServers: ["notes"] }, servers)).toEqual({ mcpServers: null, mcpOptIns: null });
+  });
+});
+
+describe("batch 2: who may be affected, and what the bot picker keeps", () => {
+  const server: McpAccessServer = { name: "vinted", optIn: true };
+  const bots = (editable: Record<string, boolean> = {}, visible: Record<string, boolean> = {}): McpAccessBot[] => [
+    { id: "ada", name: "Ada", editable: editable.ada ?? true, ...(visible.ada === false ? { visible: false } : {}) },
+    { id: "ben", name: "Ben", editable: editable.ben ?? true, ...(visible.ben === false ? { visible: false } : {}), mcpServers: ["notes"] },
+    { id: "cy", name: "Cy", editable: editable.cy ?? true, ...(visible.cy === false ? { visible: false } : {}), mcpOptIns: ["vinted"] },
+  ];
+  const plan = (input: Partial<Parameters<typeof planMcpBotAccess>[0]> & { bots: McpAccessBot[] }) =>
+    planMcpBotAccess({ server, request: { mode: "all" }, limit: 50, scriptMustWait: false, ...input });
+
+  it("needs permission over a bot that only gains the server because the flag moved, with no write to its record", () => {
+    const result = plan({ bots: bots({ ada: false }) });
+    expect(result).toMatchObject({ ok: false, refusal: { kind: "not-editable", bots: ["ada"] } });
+    const allowed = plan({ bots: bots({ ada: true }) });
+    expect(allowed.ok && allowed.value.patches.map((patch) => patch.id)).not.toContain("ada");
+    expect(allowed.ok && allowed.value.gains).toContain("ada");
+  });
+
+  it("needs permission over a bot that only loses the server by the flag, too", () => {
+    const result = plan({ server: { name: "vinted" }, request: { mode: "none" }, bots: [{ id: "ada", name: "Ada", editable: false }] });
+    expect(result).toMatchObject({ ok: false, refusal: { kind: "not-editable", bots: ["ada"] } });
+  });
+
+  it("names no bot the caller cannot see, in the message or in the list of bots", () => {
+    const result = plan({ bots: bots({ ada: false, ben: false }, { ada: false }) });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).not.toContain("Ada");
+    expect(result.error).not.toContain("Ben");
+    expect(result.refusal).toMatchObject({ kind: "not-editable", bots: ["ben"] });
+    const seen = plan({ bots: bots({ ben: false }) });
+    expect(!seen.ok && seen.error).toContain("Ben");
+  });
+
+  it("re-checks a plan that was not made from a request, with the same rule", () => {
+    const inverse = invertMcpAccessPlan({ optIn: { from: false, to: true }, patches: [], gains: [], losses: ["ada"] });
+    expect(mcpPlanRefusal(inverse, bots({ ada: false }), false)).toMatchObject({ kind: "not-editable" });
+    expect(mcpPlanRefusal(inverse, bots(), true)).toMatchObject({ kind: "busy" });
+    expect(mcpPlanRefusal(inverse, bots(), false)).toBeNull();
+    expect(mcpPlanRefusal({ optIn: null, patches: [], gains: ["gone"], losses: [] }, bots(), false)).toMatchObject({ kind: "unknown-bots" });
+  });
+
+  it("keeps a grant for a switched-off selected-only server when an inheriting bot gets a fixed list", () => {
+    const servers = [{ name: "notes", enabled: true }, { name: "docs", enabled: true }, { name: "vinted", enabled: false, optIn: true }, { name: "mail", enabled: false, optIn: true }];
+    const bot = { id: "ps", mcpOptIns: ["vinted"] };
+    expect(mcpPickerToggle(bot, servers, "docs")).toEqual({ mcpServers: ["notes", "vinted"], mcpOptIns: null });
+    expect(mcpPickerToggle(bot, servers, "notes")).toEqual({ mcpServers: ["docs", "vinted"], mcpOptIns: null });
   });
 });

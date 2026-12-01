@@ -321,3 +321,23 @@ export function mcpPickerUseAll(bot: McpBotSelection, servers: readonly McpPicke
   const kept = usesFixedMcpList(bot) ? servers.filter((server) => server.optIn === true && !server.bot && bot.mcpServers.includes(server.name)).map((server) => server.name) : [];
   return { mcpServers: null, mcpOptIns: toList(kept) };
 }
+
+/** A tick on the bot's own page, as the wire carries it: a name and the state wanted, or "every enabled server". It names what the
+ * person did, not the lists they saw, so it is worked out again against what is saved now and a stale page cannot overwrite a newer one. */
+export type McpPickerAction = { name: string; on: boolean } | { all: true };
+
+export function parseMcpPickerAction(body: unknown): Parsed<McpPickerAction> {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: "mcpSwitch must be { name, on } or { all: true }." };
+  const { name, on, all } = body as { name?: unknown; on?: unknown; all?: unknown };
+  if (all === true && name === undefined && on === undefined) return { ok: true, value: { all: true } };
+  if (typeof name === "string" && name && typeof on === "boolean" && all === undefined) return { ok: true, value: { name, on } };
+  return { ok: false, error: "mcpSwitch must be { name, on } or { all: true }." };
+}
+
+/** What the picker action saves for this bot over the saved servers; nothing when the bot is already as asked. */
+export function mcpPickerApply(bot: McpBotSelection & { id: string }, servers: readonly McpPickerServer[], action: McpPickerAction): McpPickerPatch {
+  if ("all" in action) return usesFixedMcpList(bot) ? mcpPickerUseAll(bot, servers) : {};
+  const target = servers.find((server) => server.name === action.name);
+  if (!target || (target.bot && target.bot !== bot.id)) return {};
+  return mcpSelectionAllows(bot, target) === action.on ? {} : mcpPickerToggle(bot, servers, action.name);
+}

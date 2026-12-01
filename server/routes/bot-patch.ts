@@ -29,8 +29,8 @@ import type { ProviderRegistry } from "../harness/registry.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
 import { heldFrom } from "../host/room-reads.ts";
 import { unreadTargetTask } from "../task-record.ts";
-import { MAX_MCP_SERVERS, mcpServerNameError, storedMcpSelectionFacts } from "../mcp-registry.ts";
-import { mcpSelectionWidens } from "../../shared/mcp-bot-access.ts";
+import { MAX_MCP_SERVERS, mcpServerNameError, storedMcpPickerServers, storedMcpSelectionFacts } from "../mcp-registry.ts";
+import { mcpPickerApply, mcpSelectionWidens, parseMcpPickerAction } from "../../shared/mcp-bot-access.ts";
 import { mainThreadChoicePatch } from "../main-thread.ts";
 import type { MemoryUpkeep } from "../memory-upkeep.ts";
 import { phoneAppsFor } from "../phones/access.ts";
@@ -380,6 +380,16 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if (body.parkDirectMessages !== undefined) {
         if (typeof body.parkDirectMessages !== "boolean") return json(res, 400, { error: "parkDirectMessages must be true or false" });
         patch.parkDirectMessages = body.parkDirectMessages;
+      }
+      // The bot's own page names what was ticked; the lists it becomes are worked out here, from what is saved now.
+      if (body.mcpSwitch !== undefined) {
+        if (body.mcpServers !== undefined || body.mcpOptIns !== undefined) return json(res, 400, { error: "Send either mcpSwitch or the lists, not both." });
+        const action = parseMcpPickerAction(body.mcpSwitch);
+        if (!action.ok) return json(res, 400, { error: action.error });
+        if (!existingBot) return json(res, 404, userError("serverError.bot.missing"));
+        const picked = mcpPickerApply(existingBot, storedMcpPickerServers(cfg.mcpServers), action.value);
+        if (picked.mcpServers !== undefined) body.mcpServers = picked.mcpServers;
+        if (picked.mcpOptIns !== undefined) body.mcpOptIns = picked.mcpOptIns;
       }
       // Omitted keeps the selection; null restores all enabled servers; [] mounts none.
       let requestedMcpServers = existingBot?.mcpServers;

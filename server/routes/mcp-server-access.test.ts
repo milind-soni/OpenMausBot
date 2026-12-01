@@ -620,3 +620,59 @@ describe("batch 3: what is saved, what is believed, and how a half-finished choi
     expect(store.bot(a)!.mcpOptIns).toBeUndefined();
   });
 });
+
+describe("batch 2: a hosted caller sees and changes only what they may", () => {
+  async function hosted() {
+    const levels: Record<string, "none" | "view" | "chat" | "edit"> = {};
+    const made = await setup({ levels });
+    const mine = made.bot("Mine"), theirs = made.bot("Private"), shared = made.bot("Shared");
+    levels[theirs] = "none";
+    levels[shared] = "view";
+    await made.add("notes");
+    return { ...made, levels, mine, theirs, shared };
+  }
+
+  it("leaves a bot the caller cannot see out of the rows, the counts and the list summary", async () => {
+    const { read, call, mine, shared, theirs } = await hosted();
+    const view = (await read("notes")).body;
+    expect(view.bots.map((row: { id: string }) => row.id).sort()).toEqual([mine, shared].sort());
+    expect(view.state).toEqual({ kind: "all", bots: 2 });
+    expect(JSON.stringify(view)).not.toContain(theirs);
+    const listed = (await call("GET", "/api/mcp/servers")).body.servers.find((server: { name: string }) => server.name === "notes");
+    expect(listed.botAccess.state).toEqual({ kind: "all", bots: 2 });
+  });
+
+  it("refuses a change that would reach a bot the caller may only view, or cannot see, without naming the private one", async () => {
+    const { choose, cfg, store, mine, shared, theirs, trail } = await hosted();
+    trail.length = 0;
+    const viewOnly = await choose("notes", { mode: "selected", bots: [mine] });
+    expect(viewOnly.status).toBe(403);
+    expect(viewOnly.body.error).not.toContain("Private");
+    expect(viewOnly.body.error).not.toContain("Shared");
+    expect(viewOnly.body.bots).toEqual([shared]);
+    expect(JSON.stringify(viewOnly.body)).not.toContain(theirs);
+    expect(trail).toEqual([]);
+    expect((cfg.mcpServers as Record<string, object>).notes).not.toHaveProperty("optIn");
+    expect(store.bot(mine)!.mcpOptIns).toBeUndefined();
+  });
+
+  it("authorizes a bot that gains the server only through the flag, with no change to its own record", async () => {
+    const { choose, add, enable, store, cfg, levels, mine, shared, theirs } = await hosted();
+    levels[shared] = "edit";
+    levels[theirs] = "edit";
+    expect((await add("vinted", { access: { mode: "selected", bots: [mine] } })).status).toBe(201);
+    await enable("vinted");
+    levels[shared] = "view";
+    levels[theirs] = "edit";
+    const viewOnly = await choose("vinted", { mode: "all" });
+    expect(viewOnly.status).toBe(403);
+    expect((cfg.mcpServers as Record<string, object>).vinted).toMatchObject({ optIn: true });
+    expect(store.bot(shared)!.mcpOptIns).toBeUndefined();
+    levels[shared] = "edit";
+    levels[theirs] = "none";
+    const hiddenOne = await choose("vinted", { mode: "all" });
+    expect(hiddenOne.status).toBe(403);
+    expect(JSON.stringify(hiddenOne.body)).not.toContain(theirs);
+    expect((cfg.mcpServers as Record<string, object>).vinted).toMatchObject({ optIn: true });
+  });
+});

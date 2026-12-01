@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { RESERVED_MCP_NAMES, slugMcpName } from "../shared/mcp-name.ts";
-import type { McpServerSelectionFacts } from "../shared/mcp-bot-access.ts";
+import type { McpPickerServer, McpServerSelectionFacts } from "../shared/mcp-bot-access.ts";
 import type { McpServerSpec, RemoteMcpSpec, StdioMcpSpec } from "./contracts.ts";
 import { MCP_RESTART_ENV } from "./mcp-app-catalog.ts";
 import { trimmedHeaderValues, unsendableHeader } from "./bot-box/broker-headers.ts";
@@ -544,6 +544,14 @@ export function storedMcpSelectionFacts(raw: Record<string, unknown> | undefined
   return Object.entries(raw ?? {}).flatMap(([name, value]): McpServerSelectionFacts[] => {
     const parsed = parseStoredMcpServer(name, value);
     return parsed.ok ? [mcpSelectionFacts(name, parsed.server)] : [];
+  });
+}
+
+/** Every saved server as the bot's own picker needs it: switch, flag and owner. */
+export function storedMcpPickerServers(raw: Record<string, unknown> | undefined): McpPickerServer[] {
+  return Object.entries(raw ?? {}).flatMap(([name, value]): McpPickerServer[] => {
+    const parsed = parseStoredMcpServer(name, value);
+    return parsed.ok ? [{ ...mcpSelectionFacts(name, parsed.server), enabled: parsed.server.enabled }] : [];
   });
 }
 
