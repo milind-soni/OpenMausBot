@@ -5,9 +5,11 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "@/state/api";
 import type { DraftChoices, DraftView } from "../../shared/skill-burger/draft-view";
 import type { Workflow } from "../../shared/skill-burger/format";
+import type { FileTargetBindings } from "../../shared/skill-burger/file-target";
 import type { SavedWorkflow } from "../../shared/skill-burger/saved";
 
 export type { DraftChoices, DraftView, SavedWorkflow };
+export interface BurgerWorkflowSnapshot { workflow: Workflow; fileTargets?: FileTargetBindings }
 
 const CHANGED = "omb:skill-burgers-changed";
 /** A browser where someone switched the run list off starts each burger folded to its top bun. */
@@ -65,15 +67,15 @@ export function useSavedBurgers(): { skills: SavedWorkflow[] | null; error: bool
 }
 
 /** The saved workflow itself, read before a removal so its Undo can put it back. */
-export async function readBurgerWorkflow(skill: Pick<SavedWorkflow, "name">): Promise<unknown> {
-  const { workflow } = await api<{ workflow: unknown }>(path(skill.name));
-  return workflow;
+export async function readBurgerWorkflow(skill: Pick<SavedWorkflow, "name">): Promise<BurgerWorkflowSnapshot> {
+  const { workflow, fileTargets } = await api<BurgerWorkflowSnapshot>(path(skill.name));
+  return { workflow, ...(fileTargets ? { fileTargets } : {}) };
 }
 
 /** Puts a removed burger back where it was. */
-export async function restoreBurger(skill: Pick<SavedWorkflow, "name" | "botId">, workflow: unknown): Promise<SavedWorkflow> {
+export async function restoreBurger(skill: Pick<SavedWorkflow, "name" | "botId">, snapshot: BurgerWorkflowSnapshot): Promise<SavedWorkflow> {
   const { skill: restored } = await api<{ skill: SavedWorkflow }>("/api/skill-burgers", {
-    method: "POST", body: JSON.stringify({ name: skill.name, workflow, ...(skill.botId ? { botId: skill.botId } : {}) }),
+    method: "POST", body: JSON.stringify({ name: skill.name, ...snapshot, ...(skill.botId ? { botId: skill.botId } : {}) }),
   });
   changed();
   return restored;
@@ -140,9 +142,9 @@ export function rememberSavedRun(run: string, skill: SavedWorkflow | null): void
 }
 
 /** A Skill Burger as `botId` would run it by name. */
-export async function fetchRunnable(name: string, botId: string): Promise<{ workflow: Workflow } | null> {
+export async function fetchRunnable(name: string, botId: string): Promise<BurgerWorkflowSnapshot | null> {
   try {
-    return await api<{ workflow: Workflow }>(path(name, `runner=${encodeURIComponent(botId)}`));
+    return await api<BurgerWorkflowSnapshot>(path(name, `runner=${encodeURIComponent(botId)}`));
   } catch {
     return null;
   }
@@ -172,8 +174,8 @@ export async function undoBurgerEdit(input: { name: string; undo: string }): Pro
 }
 
 /** The burger `botId` runs by `name`, read again whenever a burger changes. */
-export function useRunnable(name: string | null, botId: string): { workflow: Workflow } | null {
-  const [found, setFound] = useState<{ key: string; value: { workflow: Workflow } | null } | null>(null);
+export function useRunnable(name: string | null, botId: string): BurgerWorkflowSnapshot | null {
+  const [found, setFound] = useState<{ key: string; value: BurgerWorkflowSnapshot | null } | null>(null);
   const key = name ? `${botId}:${name}` : "";
   useEffect(() => {
     if (!name) return;

@@ -4,6 +4,7 @@
 // so the step ids the person unticks are the ids that are saved. The person's choices (steps left out, inputs renamed
 // or given another value) are applied here too, the same way the save applies them.
 import { textLine, workflowSchema, type Workflow, type WorkflowStep } from "./format.ts";
+import { fileTargetParts, parseFileTargets, type FileTargetBindings } from "./file-target.ts";
 import { askOf, type BurgerLayer, type LayerKind, type RunMessage } from "./layers.ts";
 
 const ASKED_MAX = 1_200;
@@ -70,12 +71,12 @@ function refsIn(node: unknown, into = new Set<string>()): Set<string> {
 
 const needsOf = (step: WorkflowStep) => [...refsIn({ ...step, id: undefined })].filter((id) => id !== step.id);
 
-function detailOf(step: WorkflowStep): string | undefined {
+function detailOf(step: WorkflowStep, fileTargets: FileTargetBindings): string | undefined {
   switch (step.kind) {
     case "shell": return step.run.split("\n").find((line) => line.trim() && !/^cd\s/.test(line.trim()))?.trim().slice(0, 200);
     case "app": return step.tool;
     case "browser": return typeof step.url === "string" ? step.url : `{${"$arg" in step.url ? step.url.$arg : step.url.$step}}`;
-    case "file": return step.path;
+    case "file": return textLine(fileTargetParts(step, fileTargets));
     default: return undefined;
   }
 }
@@ -86,13 +87,13 @@ function filled(value: Parameters<typeof textLine>[0], args: Workflow["args"]): 
 }
 
 /** The card's view of `workflow`, drafted from `layers` (the run's finished layers, in order) of `messages`. */
-export function draftView(workflow: Workflow, layers: readonly BurgerLayer[], messages: readonly RunMessage[]): DraftView {
+export function draftView(workflow: Workflow, layers: readonly BurgerLayer[], messages: readonly RunMessage[], fileTargets: FileTargetBindings = {}): DraftView {
   const layerOf = (id: string) => layers[Number(/^s(\d+)/.exec(id)?.[1] ?? 0) - 1];
   const steps = workflow.steps.map((step): DraftStepView => {
     const layer = layerOf(step.id);
     const base: DraftStepView = {
       id: step.id, kind: step.kind, label: step.label, exact: step.kind !== "ai" && !(step.kind === "decide" && !step.rules?.length), needs: needsOf(step),
-      ...(step.kind === "app" ? { app: step.app } : {}), ...(detailOf(step) ? { detail: detailOf(step) } : {}),
+      ...(step.kind === "app" ? { app: step.app } : {}), ...(detailOf(step, fileTargets) ? { detail: detailOf(step, fileTargets) } : {}),
       ...(layer?.tries && !composedFor(step.id) ? { tries: layer.tries } : {}),
     };
     if (step.kind !== "delegate") return base;
@@ -144,7 +145,14 @@ function renameArgs(steps: WorkflowStep[], names: ReadonlyMap<string, string>): 
 
 /** `workflow` with the person's choices made, or what is wrong with them. */
 export function applyChoices(workflow: Workflow, choices: DraftChoices | undefined): Workflow | { error: string } {
-  if (!choices) return workflow;
+  const chosen = chooseWorkflow(workflow, choices);
+  return "error" in chosen ? chosen : chosen.workflow;
+}
+
+export function chooseWorkflow(workflow: Workflow, choices: DraftChoices | undefined, bindings: FileTargetBindings = {}): { workflow: Workflow; fileTargets: FileTargetBindings } | { error: string } {
+  const fileTargets = parseFileTargets(bindings, workflow);
+  if (!fileTargets) return { error: "The saved file inputs do not match this workflow. Save it again before changing it." };
+  if (!choices) return { workflow, fileTargets };
   const skip = new Set(choices.skip ?? []);
   let steps = workflow.steps.filter((step) => {
     const parent = composedFor(step.id);
@@ -166,15 +174,34 @@ export function applyChoices(workflow: Workflow, choices: DraftChoices | undefin
     names.set(name, to);
     taken.add(to);
   }
+  const fileInputs = new Set<string>();
+  const fileBindings = new Map<string, ReturnType<typeof fileTargetParts>>();
+  steps = steps.map((step) => {
+    if (step.kind !== "file") return step;
+    const parts = fileTargetParts(step, fileTargets);
+    if (typeof parts === "string") return step;
+    fileBindings.set(step.id, parts.map((part) => typeof part === "string" ? part : { $arg: names.get(part.$arg)! }));
+    const path = parts.map((part) => {
+      if (typeof part === "string") return part;
+      fileInputs.add(names.get(part.$arg)!);
+      return choices.inputs?.[part.$arg]?.value ?? String(workflow.args[part.$arg]!.default);
+    }).join("");
+    return { ...step, path };
+  });
   steps = renameArgs(steps, names);
   const args: Workflow["args"] = {};
-  const used = (name: string) => JSON.stringify(steps).includes(`"$arg":"${name}"`) || JSON.stringify(steps).includes(`{${name}}`) || steps.some((step) => step.kind === "shell" && new RegExp(`OMB_ARG_${name.toUpperCase()}(?![A-Z0-9_])`).test(step.run));
+  const used = (name: string) => fileInputs.has(name) || JSON.stringify(steps).includes(`"$arg":"${name}"`) || JSON.stringify(steps).includes(`{${name}}`) || steps.some((step) => step.kind === "shell" && new RegExp(`OMB_ARG_${name.toUpperCase()}(?![A-Z0-9_])`).test(step.run));
   for (const [name, arg] of Object.entries(workflow.args)) {
     const to = names.get(name)!;
     const choice = choices.inputs?.[name];
     if (!used(to)) continue;
     args[to] = { ...arg, ...(choice?.value !== undefined ? { default: choice.value } : {}) };
   }
+  for (const name of fileInputs) {
+    const value = args[name]!.default;
+    if (value === "") return { error: `The file input "${name}" needs a nonempty saved value.` };
+  }
+  if (steps.some((step) => step.kind === "file" && (!step.path || step.path.length > 1_000))) return { error: "A file target must be between 1 and 1000 characters." };
   const chosen = { ...workflow, args, steps };
   const renamed = [...names].filter(([from, to]) => from !== to);
   if (renamed.length) {
@@ -185,5 +212,5 @@ export function applyChoices(workflow: Workflow, choices: DraftChoices | undefin
       return { error: `Renaming input names (${inputs}) makes "${steps[Number(limit.path[1])]!.label}" exceed its ${limit.maximum}-character limit.` };
     }
   }
-  return chosen;
+  return { workflow: chosen, fileTargets: Object.fromEntries(fileBindings) as FileTargetBindings };
 }
