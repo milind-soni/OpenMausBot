@@ -2,8 +2,8 @@
 // `memoryConnectors`. File-only like mcpServers, and opt-in per bot: `bots` maps a bot id to its bank.
 //
 // A delivery is fire and forget: it never slows down or fails the memory write it reports, sends only the lines a bot or
-// the person added (already redacted by the journal), and never reads anything back. `hindsight` posts to `<url>/retain`
-// as `{ bank, content, metadata }`; `webhook` posts the same body to the url as it is.
+// the person added (already redacted by the journal), and never reads anything back. `hindsight` retains through
+// `/v1/default/banks/<bank>/memories`; `webhook` posts `{ bank, content, metadata }` to the url as it is.
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
@@ -53,23 +53,33 @@ export function memoryConnectorTargets(raw: unknown, botId: string): MemoryConne
     if (url.protocol !== "https:" && url.protocol !== "http:") continue;
     const token = typeof row.token === "string" && row.token ? row.token : undefined;
     if (token && !tokenAllowed(url)) continue;
-    const base = url.href.replace(/\/+$/, "");
-    targets.push({ kind, url: kind === "hindsight" ? `${base}/retain` : base, ...(token ? { token } : {}), bank: bank.trim() });
+    const bankName = bank.trim();
+    if (kind === "hindsight") {
+      url.pathname = `${url.pathname.replace(/\/+$/, "")}/v1/default/banks/${encodeURIComponent(bankName)}/memories`;
+    }
+    targets.push({ kind, url: url.href, ...(token ? { token } : {}), bank: bankName });
   }
   return targets;
 }
 
 /** What a journal entry leaves for a connector: its added lines, redacted where the entry was. */
 export function noteFromEntry(entry: { id: string; botId: string; path: string; at: number; diff: string }): MemoryConnectorNote {
-  const lines = entry.diff.split("\n").filter((line) => line.startsWith("+") && !line.startsWith("+++")).map((line) => line.slice(1));
-  const content = lines.join("\n").slice(0, MAX_CONTENT_CHARS);
+  const lines = entry.diff.split("\n");
+  // The file header is skipped by position: once it is past, a "+" line is content even when it starts with "++".
+  const header = (index: number, marker: string) => lines[index]?.startsWith(marker) === true;
+  const start = header(0, "--- ") ? (header(1, "+++ ") ? 2 : 1) : 0;
+  const added = lines.slice(start).filter((line) => line.startsWith("+")).map((line) => line.slice(1));
+  const content = added.join("\n").slice(0, MAX_CONTENT_CHARS);
   return { id: entry.id, botId: entry.botId, path: entry.path, at: entry.at, content };
 }
 
 /** Posts one note. Resolves to whether the service took it; never rejects. */
 export async function deliverMemoryNote(target: MemoryConnectorTarget, note: MemoryConnectorNote, request: typeof fetch = fetch): Promise<boolean> {
   if (!note.content) return false;
-  const body = { bank: target.bank, content: note.content, metadata: { botId: note.botId, path: note.path, id: note.id, at: note.at } };
+  const metadata = { botId: note.botId, path: note.path, id: note.id, at: note.at };
+  const body = target.kind === "hindsight"
+    ? { items: [{ content: note.content, metadata }] }
+    : { bank: target.bank, content: note.content, metadata };
   try {
     const response = await request(target.url, {
       method: "POST",

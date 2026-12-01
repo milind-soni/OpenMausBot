@@ -45,7 +45,14 @@ describe("memory connector targets", () => {
       { kind: "webhook", url: "ftp://x.example/", bots: { b1: "bank" } },
       "not an object",
     ];
-    expect(memoryConnectorTargets(raw, "b1")).toEqual([{ kind: "hindsight", url: "https://memory.example/retain", token: "t", bank: "bank-one" }]);
+    expect(memoryConnectorTargets(raw, "b1")).toEqual([{ kind: "hindsight", url: "https://memory.example/v1/default/banks/bank-one/memories", token: "t", bank: "bank-one" }]);
+  });
+
+  it("keeps a webhook's own path and builds the documented Hindsight retain call", () => {
+    expect(memoryConnectorTargets([{ kind: "webhook", url: "https://hooks.example/memory/", bots: { b1: "bank" } }], "b1"))
+      .toEqual([{ kind: "webhook", url: "https://hooks.example/memory/", bank: "bank" }]);
+    expect(memoryConnectorTargets([{ kind: "hindsight", url: "https://memory.example/base?key=v", bots: { b1: "team/bank" } }], "b1"))
+      .toEqual([{ kind: "hindsight", url: "https://memory.example/base/v1/default/banks/team%2Fbank/memories?key=v", bank: "team/bank" }]);
   });
 
   it("never sends a token over plain http to another machine", () => {
@@ -65,6 +72,20 @@ describe("delivering one note", () => {
     const refusing = await sink(503);
     await expect(deliverMemoryNote({ kind: "webhook", url: refusing, bank: "bank" }, note)).resolves.toBe(false);
     await expect(deliverMemoryNote({ kind: "webhook", url: "http://127.0.0.1:9/gone", bank: "bank" }, note)).resolves.toBe(false);
+  });
+
+  it("retains through the documented Hindsight call", async () => {
+    const url = await sink();
+    const target = memoryConnectorTargets([{ kind: "hindsight", url, bots: { b1: "bank one" } }], "b1")[0]!;
+    const note = { id: "e4", botId: "b1", path: "MEMORY.md", at: 8, content: "Tea is out" };
+    await expect(deliverMemoryNote(target, note)).resolves.toBe(true);
+    expect(received[0]!.path).toBe("/v1/default/banks/bank%20one/memories");
+    expect(received[0]!.body).toEqual({ items: [{ content: "Tea is out", metadata: { botId: "b1", path: "MEMORY.md", id: "e4", at: 8 } }] });
+  });
+
+  it("keeps an added line that starts with ++, which a file header never follows", () => {
+    const note = noteFromEntry({ id: "e5", botId: "b1", path: "MEMORY.md", at: 9, diff: "--- a/MEMORY.md\n+++ b/MEMORY.md\n@@ -1,1 +1,2 @@\n+keep\n+++i\n" });
+    expect(note.content).toBe("keep\n++i");
   });
 
   it("sends nothing for a change that only removed lines", async () => {
