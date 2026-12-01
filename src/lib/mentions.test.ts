@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mentionChoicesForQuery, mentionClassName, mentionQueryAt, mentionRanges, mentionRowDescription } from "./mentions";
+import { departmentChoices, mentionChoicesForQuery, mentionClassName, mentionQueryAt, mentionRanges, mentionRowDescription } from "./mentions";
 
 const peers = [{ name: "Atlas" }, { name: "New Bot" }, { name: "New Bot 2" }, { name: "調査担当" }, { name: "Hidden", hidden: true }];
 const matches = (text: string, everyone = false) => mentionRanges(text, peers, everyone).map(({ start, end }) => text.slice(start, end));
@@ -45,9 +45,23 @@ describe("mention display ranges", () => {
     expect(matches("**@Atlas** (@New Bot 2) 【@調査担当】")).toEqual(["@Atlas", "@New Bot 2", "@調査担当"]);
     expect(matches("user@Atlas /@Atlas")).toEqual([]);
   });
+  it("lists a room's departments only when it has more than one", () => {
+    const maya = { name: "Maya", section: "Research" };
+    const theo = { name: "Theo", section: "Research" };
+    const solo = { name: "Solo" };
+    expect(departmentChoices([maya, theo])).toEqual([]);
+    expect(departmentChoices([maya, theo, solo])).toEqual([
+      { id: "team:Research", name: "Research", team: { count: 2 } },
+      { id: "team:General", name: "General", team: { count: 1 } },
+    ]);
+  });
   it("only decorates everyone in channels and rejects longer words", () => {
     expect(matches("@everyone @Everyone! @everyone_else @everyone2", true)).toEqual(["@everyone", "@Everyone"]);
     expect(matches("@everyone")).toEqual([]);
+  });
+  it("decorates @all in channels like @everyone", () => {
+    expect(matches("@all @All! @allow @all_else", true)).toEqual(["@all", "@All"]);
+    expect(matches("@all")).toEqual([]);
   });
   it("rejects Unicode letters, numbers, combining marks and underscores after names", () => {
     expect(matches("@調査担当者 @everyone調査 @Atlasé @Atlas２ @Atlas𐐀 @Atlas𝟙 @Atlas\u0301 @Atlas_else", true)).toEqual([]);
@@ -106,6 +120,17 @@ describe("a teammate's tag in display ranges", () => {
     for (const list of [[{ name: "Bob" }, { name: "Bob", person: true as const }], [{ name: "Bob", person: true as const }, { name: "Bob" }]]) {
       expect(mentionRanges(text, list).map(({ person }) => person ?? false)).toEqual([true]);
     }
+  });
+  it("keeps a teammate's longer name whole when it starts with @all", () => {
+    const list = [...peers, { name: "All Hands", person: true as const }];
+    const tags = (text: string) => mentionRanges(text, list, true).map(({ start, end, person }) => [text.slice(start, end), person ?? false]);
+    expect(tags("@All Hands please")).toEqual([["@All Hands", true]]);
+    expect(tags("@all please")).toEqual([["@all", false]]);
+  });
+  it("keeps the viewer's own longer name whole when it starts with @all", () => {
+    const tags = (text: string) => mentionRanges(text, peers, true, { profileName: "All Hands" }).map(({ start, end, you }) => [text.slice(start, end), you ?? false]);
+    expect(tags("@All Hands please")).toEqual([["@All Hands", true]]);
+    expect(tags("@all please")).toEqual([["@all", false]]);
   });
   it("does not let a teammate's name take the viewer's own tag away", () => {
     expect(mentionRanges("@Sam", [{ name: "Sam", person: true }], false, { profileName: "Sam" })).toEqual([{ start: 0, end: 4, you: true }]);

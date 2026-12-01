@@ -35,12 +35,14 @@ function endsWithAnnouncingSentence(reply: string): boolean {
 
 export function announcesAction(text: string): boolean {
   const reply = text.trim().replace(/’/g, "'");
-  if (!reply || reply.length > 4_000 || reply.includes("?")) return false;
+  if (!reply || reply.length > 4_000) return false;
   if (/[？\p{Script=Han}]/u.test(reply)) {
     const prose = blankCode(text);
-    if (prose.replace(QUOTED_TEXT, "").includes("？") || CHINESE_WAIT.test(prose)) return false;
+    const unquoted = prose.replace(QUOTED_TEXT, "");
+    if (/[?？]/u.test(unquoted) || CHINESE_WAIT.test(unquoted)) return false;
     if (announcesChineseAction(prose)) return true;
   }
+  if (reply.includes("?")) return false;
   if (reply.length > 400) {
     const tail = reply.split(/\n\s*\n/).at(-1)!.trim();
     return tail.length <= 400 && /^(?:let me|i['\u2019]ll|i will|i(?:['\u2019]m| am) going to)\s+(?:now\s+)?(?:execute|send|type|press|launch|open|check|inspect|read|fetch|run|create|write|verify)\b/i.test(tail);

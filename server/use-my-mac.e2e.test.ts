@@ -188,7 +188,9 @@ async function boot() {
   // Off the internet: My Cloud's own fetches go nowhere, and its own way out resolves no name, so it reaches nothing.
   const offlinePrelude = `data:text/javascript,${encodeURIComponent([
     'import dns from "node:dns/promises"; import { syncBuiltinESMExports } from "node:module";',
-    'dns.lookup = async (host) => { throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: "ENOTFOUND" }); }; syncBuiltinESMExports();',
+    'const missing = async (host) => { throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: "ENOTFOUND" }); };',
+    // A Cloud home asks the name servers itself (browser/egress/names.ts), so its resolver answers "no such name" too.
+    'dns.lookup = missing; dns.Resolver = class { resolve4(host) { return missing(host); } resolve6(host) { return missing(host); } }; syncBuiltinESMExports();',
     'const real = globalThis.fetch; globalThis.fetch = async (url, init) => String(url).startsWith("http://127.0.0.1:") ? real(url, init) : new Response("offline fixture", { status: 503 });',
   ].join("\n"))}`;
   child = spawn(process.execPath, ["--import", offlinePrelude, join(SERVER_DIR, "index.ts")], {
