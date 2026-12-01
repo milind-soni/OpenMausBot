@@ -89,8 +89,9 @@ Report native app bugs or suggest improvements through
 
 ### Does today's phone app pair with it unchanged?
 
-The server side requires no phone changes. Tests in this repository use the
-reference phone client. What they show:
+No phone changes are known to be required, but the store app has not been
+verified with a relay-only QR. Tests in this repository use the reference phone
+client. What they show:
 
 - The desktop's default QR already leaves the relay as the phone's only
   encrypted route: it carries a hosted address and `e2e`, and the phone never
