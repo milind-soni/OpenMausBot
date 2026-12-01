@@ -208,6 +208,14 @@ describe("independent bot threads", () => {
     expect(open.bots[0]?.onlyPeopleAdded).toBeUndefined();
   });
 
+  it("a frame without newThreadModel clears it, so a blank chat is back on the bot's model", () => {
+    const picked = reducer(start(), { type: "botPatched", bot: { ...bot, newThreadModel: { instanceId: "claude", model: "opus" } } });
+    expect(picked.bots[0]?.newThreadModel).toEqual({ instanceId: "claude", model: "opus" });
+    expect(reducer(picked, { type: "botPatched", bot: { ...bot } }).bots[0]?.newThreadModel).toBeUndefined();
+    const full = { ...bot, threadId: "second", activeLeafId: null, tasks: bot.tasks!.slice(1), messages: [] };
+    expect(reducer(picked, { type: "botPatched", bot: full }).bots[0]?.newThreadModel).toBeUndefined();
+  });
+
   it("a frame without liveVoice clears the bot's own call voice", () => {
     const voiced = reducer(start(), { type: "botPatched", bot: { ...bot, liveVoice: "marin" } });
     expect(voiced.bots[0]?.liveVoice).toBe("marin");
@@ -3332,6 +3340,17 @@ describe("notifications feed", () => {
     expect(state.notifications.find((n) => n.id === "n2")?.read).toBe(false);
     state = reducer(state, { type: "notificationsMarkAllRead" });
     expect(state.notifications.every((n) => n.read)).toBe(true);
+  });
+
+  it("clears every entry, or only those older than a time", () => {
+    let state = reducer(initialState, {
+      type: "notificationsHydrated",
+      notifications: [entry("n1", 1), entry("n2", 2), entry("n3", 3)],
+    });
+    state = reducer(state, { type: "notificationsCleared", before: 2 });
+    expect(state.notifications.map((n) => n.id)).toEqual(["n3", "n2"]);
+    state = reducer(state, { type: "notificationsCleared" });
+    expect(state.notifications).toEqual([]);
   });
 
   it("marks the entries a conversation read elsewhere, and only those", () => {

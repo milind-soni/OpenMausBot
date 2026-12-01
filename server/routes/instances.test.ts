@@ -51,11 +51,16 @@ async function serve(extra: Partial<InstanceRouteDeps> = {}, auth: RequestAuth =
   const routes = [createInstanceRoutes(deps)];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
-    const handled = await dispatchRoutes(routes, {
-      req, res, url, path: url.pathname, method: req.method ?? "GET",
-      auth, json, readBody,
-    });
-    if (!handled) json(res, 404, { from: "inline routes" });
+    try {
+      const handled = await dispatchRoutes(routes, {
+        req, res, url, path: url.pathname, method: req.method ?? "GET",
+        auth, json, readBody,
+      });
+      if (!handled) json(res, 404, { from: "inline routes" });
+    } catch (error) {
+      const status = (error as { status?: unknown })?.status;
+      json(res, typeof status === "number" ? status : 500, { error: error instanceof Error ? error.message : String(error) });
+    }
   });
   servers.push(server);
   await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
@@ -166,6 +171,18 @@ describe("the engine list", () => {
     await call("GET", "/api/instances?fresh=1");
     expect(fake.probes).toHaveLength(2);
     expect(await probesAfterList()).toBe(2);
+  });
+
+  it("shows a member names, models and capabilities only, and never reads the engines afresh for one", async () => {
+    const member = { kind: "session", via: "cookie", scopes: ["client"], session: {} } as unknown as RequestAuth;
+    const describeInstances = async () => [{ instanceId: "a", driverKind: "fake", displayName: "Fake", models: { default: "m", options: [{ id: "m", label: "M" }] },
+      capabilities: { queueing: true }, cli: "/home/owner/bin/fake", cliCandidates: ["/home/owner/bin/fake"], url: "https://llm.internal.example",
+      claudeAccount: { configDir: "/home/owner/.claude" }, snapshot: { state: "available", authenticated: true, account: { email: "owner@example.test" } } }];
+    const { call, fake } = await serve({ describeInstances } as Partial<InstanceRouteDeps>, member);
+    const { instances } = await call("GET", "/api/instances?fresh=1");
+    expect(instances).toEqual([{ instanceId: "a", driverKind: "fake", displayName: "Fake", readOnly: true, models: { default: "m", options: [{ id: "m", label: "M" }] },
+      capabilities: { queueing: true }, snapshot: { state: "available", authenticated: true } }]);
+    expect(fake.probes).toHaveLength(0);
   });
 });
 
@@ -355,6 +372,151 @@ describe("a server's reply wait", () => {
     expect(persisted.at(-1)!.openaiCompat).toEqual({ driver: "openai-compat", config: { replyWaitMinutes: 30 } });
     expect(instanceConfigs(cfg as unknown as AppConfig).openaiCompat!.config).toMatchObject({ url: "http://127.0.0.1:11434/v1", replyWaitMinutes: 30 });
   });
+
+  it("saves custom request headers per OpenAI-compatible instance, preserves existing secret values, masks summaries, and enforces validation + owner/admin access", async () => {
+    const persisted: Array<Record<string, { driver: string; config?: Record<string, unknown> }>> = [];
+    const cfg = {
+      instances: {
+        a: { driver: "fake" },
+        "openai-compat-1": { driver: "openai-compat", config: { url: "https://gw.example/v1", key: "k" } },
+      },
+    };
+    const { call, base } = await serve({
+      cfg: cfg as unknown as AppConfig,
+      describeInstances: async () => [
+        { instanceId: "a", driverKind: "fake" },
+        { instanceId: "openai-compat-1", driverKind: "openai-compat" },
+      ],
+      persistProviderInstance: async (_id: string, instances: typeof persisted[number]) => {
+        persisted.push(structuredClone(instances));
+        (cfg as { instances: unknown }).instances = instances;
+      },
+    });
+    const saved = await call("PATCH", "/api/instances/openai-compat-1", {
+      customHeaders: {
+        enabled: true,
+        headers: [
+          { name: "X-Maus-Thread-ID", value: "{threadId}", required: true },
+          { name: "X-Gateway-Token", value: "gw-secret-value-123", secret: true },
+        ],
+      },
+    });
+    expect(persisted.at(-1)!["openai-compat-1"]!.config).toMatchObject({
+      customHeaders: {
+        enabled: true,
+        headers: [
+          { name: "X-Maus-Thread-ID", value: "{threadId}", required: true, secret: false },
+          { name: "X-Gateway-Token", value: "gw-secret-value-123", required: true, secret: true },
+        ],
+      },
+    });
+    const listText = JSON.stringify(saved);
+    expect(listText).not.toContain("gw-secret-value-123");
+    const updated = await call("PATCH", "/api/instances/openai-compat-1", {
+      customHeaders: {
+        enabled: true,
+        headers: [
+          { name: "X-Maus-Thread-ID", value: "{threadId}", required: true },
+          { name: "X-Gateway-Token", keepExisting: true, secret: true },
+        ],
+      },
+    });
+    expect(persisted.at(-1)!["openai-compat-1"]!.config).toMatchObject({
+      customHeaders: {
+        enabled: true,
+        headers: [
+          { name: "X-Maus-Thread-ID", value: "{threadId}", required: true, secret: false },
+          { name: "X-Gateway-Token", value: "gw-secret-value-123", required: true, secret: true },
+        ],
+      },
+    });
+    expect(JSON.stringify(updated)).not.toContain("gw-secret-value-123");
+
+    const status = async (id: string, body: unknown) => (await fetch(`${base}/api/instances/${id}`, {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    })).status;
+    expect(await status("a", { customHeaders: { enabled: true, headers: [{ name: "X-Ok", value: "1" }] } })).toBe(400);
+    expect(await status("openai-compat-1", { customHeaders: { enabled: true, headers: [{ name: "Authorization", value: "Bearer bad" }] } })).toBe(400);
+    expect(await status("openai-compat-1", { customHeaders: { enabled: true, headers: [{ name: "X-Bad", value: "line1\r\nline2" }] } })).toBe(400);
+    expect(await status("openai-compat-1", { customHeaders: { enabled: true, headers: [{ name: "X-Gateway-Token", value: "s3cr3t", secret: true }] } })).toBe(400);
+    expect(await status("openai-compat-1", { customHeaders: { enabled: true, headers: [{ name: "X-Api-Key", value: "short" }] } })).toBe(400);
+    expect(await status("openai-compat-1", { customHeaders: { enabled: true, headers: [{ name: "X-Client-Tag", value: "short", secret: false }] } })).toBe(200);
+
+    await call("PATCH", "/api/instances/openai-compat-1", {
+      customHeaders: { enabled: true, headers: [{ name: "X-Tenant-Pin", value: "pin-987654", secret: true }] },
+    });
+    expect(await status("openai-compat-1", {
+      customHeaders: { enabled: true, headers: [{ name: "X-Tenant-Pin", keepExisting: true, secret: false }] },
+    })).toBe(400);
+
+    await call("PATCH", "/api/instances/openai-compat-1", { customHeaders: null });
+    expect(persisted.at(-1)!["openai-compat-1"]!.config).toEqual({ url: "https://gw.example/v1", key: "k" });
+
+    (cfg.instances["openai-compat-1"] as { config: Record<string, unknown> }).config = {
+      url: "https://gw.example/v1", key: "k",
+      customHeaders: { enabled: true, headers: { "X-Gateway-Token": "gw-map-secret-999" } },
+    };
+    await call("PATCH", "/api/instances/openai-compat-1", {
+      customHeaders: { enabled: true, headers: [{ name: "X-Gateway-Token", keepExisting: true, secret: true }] },
+    });
+    expect(persisted.at(-1)!["openai-compat-1"]!.config).toMatchObject({
+      customHeaders: { enabled: true, headers: [{ name: "X-Gateway-Token", value: "gw-map-secret-999", required: true, secret: true }] },
+    });
+    (cfg.instances["openai-compat-1"] as { config: Record<string, unknown> }).config = {
+      url: "https://gw.example/v1", key: "k", customHeaders: { enabled: "bad", headers: 42 },
+    };
+    expect(await status("openai-compat-1", { customHeaders: { enabled: true, headers: [] } })).toBe(400);
+    await call("PATCH", "/api/instances/openai-compat-1", { customHeaders: null });
+
+    const nonOwner = await serve(
+      { cfg: cfg as unknown as AppConfig, persistProviderInstance: async () => {} },
+      { kind: "loopback", scopes: ["admin"], trust: "service" },
+    );
+    expect((await fetch(`${nonOwner.base}/api/instances/openai-compat-1`, {
+      method: "PATCH", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ customHeaders: { enabled: true, headers: [] } }),
+    })).status).toBe(403);
+
+    const inheritedCfg = {
+      openaiCompat: {
+        url: "https://gw.example/v1",
+        customHeaders: {
+          enabled: true,
+          headers: [{ name: "X-Workspace-Secret", value: "ws-secret-value-123", required: true, secret: true }],
+        },
+      },
+      instances: { openaiCompat: { driver: "openai-compat", config: {} } },
+    };
+    const inheritedPersisted: Array<Record<string, { driver: string; config?: Record<string, unknown> }>> = [];
+    const inheritedSrv = await serve({
+      cfg: inheritedCfg as unknown as AppConfig,
+      persistProviderInstance: async (_id: string, instances: typeof inheritedPersisted[number]) => {
+        inheritedPersisted.push(structuredClone(instances));
+        (inheritedCfg as { instances: unknown }).instances = instances;
+      },
+    });
+    await inheritedSrv.call("PATCH", "/api/instances/openaiCompat", { replyWaitMinutes: 15 });
+    expect(inheritedPersisted.at(-1)!.openaiCompat!.config).toEqual({ replyWaitMinutes: 15 });
+    await inheritedSrv.call("PATCH", "/api/instances/openaiCompat", {
+      customHeaders: {
+        enabled: true,
+        headers: [
+          { name: "X-Workspace-Secret", keepExisting: true, secret: true },
+          { name: "X-Maus-Thread-ID", value: "{threadId}" },
+        ],
+      },
+    });
+    expect(inheritedPersisted.at(-1)!.openaiCompat!.config).toMatchObject({
+      replyWaitMinutes: 15,
+      customHeaders: {
+        enabled: true,
+        headers: [
+          { name: "X-Workspace-Secret", value: "ws-secret-value-123", required: true, secret: true },
+          { name: "X-Maus-Thread-ID", value: "{threadId}", required: true, secret: false },
+        ],
+      },
+    });
+  });
 });
 
 describe("hiding a provider", () => {
@@ -410,5 +572,27 @@ describe("looking for Ollama", () => {
     expect((await fetch(`${shell.base}/api/instances/ollama?url=${encodeURIComponent("http://127.0.0.1:9")}`)).status).toBe(403);
     const hosted = await serve({ hostedModels: true });
     expect((await fetch(`${hosted.base}/api/instances/ollama`)).status).toBe(403);
+  });
+});
+
+describe("the body a route reads", () => {
+  const post = (base: string, path: string, size: number) =>
+    fetch(`${base}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ payload: "x".repeat(size) }),
+    });
+
+  it("is capped on the sign-in completion, CLI probe and Claude update routes", async () => {
+    const { base } = await serve();
+    for (const [path, size] of [
+      ["/api/instances/a/auth/complete", 9_000],
+      ["/api/cli-test", 5_000],
+      ["/api/instances/a/claude-update", 5_000],
+    ] as const) {
+      const response = await post(base, path, size);
+      expect(response.status, path).toBe(413);
+      expect(((await response.json()) as { error?: string }).error, path).toBe("body too large");
+    }
   });
 });

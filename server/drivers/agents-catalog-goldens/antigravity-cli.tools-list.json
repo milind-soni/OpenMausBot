@@ -190,10 +190,7 @@
           "thread_id": {
             "type": "string"
           }
-        },
-        "required": [
-          "thread_id"
-        ]
+        }
       }
     },
     {
@@ -208,6 +205,53 @@
         },
         "required": [
           "title"
+        ]
+      }
+    },
+    {
+      "name": "set_main_thread",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "thread_id": {
+            "type": "string"
+          },
+          "clear": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "name": "chat_folders",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "create",
+              "move"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "thread_id": {
+            "type": "string"
+          },
+          "folder": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
         ]
       }
     },
@@ -450,6 +494,12 @@
           "live": {
             "type": "boolean"
           },
+          "uses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "app_id": {
             "type": "string"
           }
@@ -474,6 +524,13 @@
           },
           "live": {
             "type": "boolean"
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "public",
+              "owner"
+            ]
           }
         },
         "required": [

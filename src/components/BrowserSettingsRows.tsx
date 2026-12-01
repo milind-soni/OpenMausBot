@@ -5,6 +5,7 @@ import { browserAvailable, browserUnavailableReason, builtInBrowserEnabled } fro
 import { t } from "@/lib/i18n";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { api, type ConfigStatus } from "@/state/store";
+import { Select } from "./Select";
 import { MoreText, SettingRow, Switch } from "./SettingsPrimitives";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
@@ -70,6 +71,42 @@ export function BuiltInBrowserRow() {
   );
 }
 
+const IDLE_TIMEOUT_PRESETS = [3, 5, 10, 15, 30, 60] as const;
+
+export function BrowserIdleTimeoutRow() {
+  const state = useStoreSelector((s) => ({ config: s.config }), sameFields);
+  const { saving, error, save } = useConfigSave();
+  if (!builtInBrowserEnabled(state.config)) return null;
+
+  // A Cloud home's small machine always closes unused browsers in the end, so it offers no Never.
+  const cloud = state.config?.cloudHome === true, fallback = cloud ? 3 : 10;
+  const saved = state.config?.browserEngine?.idleTimeoutMinutes;
+  const current = saved === undefined || (cloud && saved === 0) ? fallback : saved;
+  const options = current > 0 && !IDLE_TIMEOUT_PRESETS.includes(current as (typeof IDLE_TIMEOUT_PRESETS)[number])
+    ? [...IDLE_TIMEOUT_PRESETS, current].sort((a, b) => a - b)
+    : IDLE_TIMEOUT_PRESETS;
+
+  return (
+    <SettingRow
+      title={t("settings.browser.idleTimeout")}
+      subtitle={cloud ? undefined : t("settings.browser.idleTimeoutHint")}
+      message={error ? <p role="alert" className="text-danger">{error}</p> : null}
+    >
+      <Select
+        aria-label={t("settings.browser.idleTimeout")}
+        value={String(current)}
+        disabled={saving}
+        onChange={(event) => void save({ browserEngine: { idleTimeoutMinutes: Number(event.target.value) } })}
+      >
+        {options.map((minutes) => (
+          <option key={minutes} value={String(minutes)}>{t("settings.browser.idleMinutes", { minutes })}</option>
+        ))}
+        {!cloud && <option value="0">{t("settings.browser.idleNever")}</option>}
+      </Select>
+    </SettingRow>
+  );
+}
+
 /** Self-hosted servers only, for the owner: browserEngine.egress.localNetwork lets bots' browsers open this server's
  * own sites and its local network. OpenMausBot's own ports, cloud metadata and link-local addresses stay closed. */
 export function ServerSitesRow() {
@@ -118,7 +155,7 @@ export function BrowserProxyRow() {
           aria-label={t("settings.browser.proxy")}
           autoComplete="off"
           spellCheck={false}
-          placeholder="socks5://127.0.0.1:1080"
+          placeholder={saved ? t("settings.browser.proxySavedPlaceholder") : "socks5://127.0.0.1:1080"}
           value={endpoint}
           onChange={(event) => setEndpoint(event.target.value)}
           className="min-w-0 flex-1 rounded-lg border border-control bg-app px-3 py-2 text-[13px] text-ink sm:w-64 sm:flex-none"

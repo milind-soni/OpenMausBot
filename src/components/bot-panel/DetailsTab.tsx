@@ -14,12 +14,10 @@ import { TryAsking } from "./TryAsking";
 import { CardLabel, RowIcon, rowCls, RowText } from "./rows";
 import { useStoreSelector } from "@/state/store-select";
 import { newChatBot } from "@/state/new-chat";
-import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
-import { approvalModeFor, modelSwitchNeedsAsk } from "../../../shared/approval-mode";
 
 type Derived = ReturnType<typeof useBotSettingsDerived>;
 
-export const CONVERSATION_ITEMS = ["find", "start-fresh", "share-team", "share-person", "usage", "activity", "inspector"];
+export const CONVERSATION_ITEMS = ["find", "start-fresh", "set-main", "share-team", "share-person", "usage", "activity", "inspector"];
 
 /** A ⋯ menu item drawn as a panel row: the same label, icon, value and handler. */
 export function ItemRow({ item }: { item: SidebarMenuItem }) {
@@ -40,7 +38,7 @@ export function ItemRow({ item }: { item: SidebarMenuItem }) {
       </span>
       <span className={cn("min-w-0 truncate text-[14px] font-medium", !wrapsValue && "flex-1", item.active ? "text-accent-text" : "text-ink")}>{item.label}</span>
       {item.trailing && <span className={cn("flex items-center", wrapsValue ? "min-w-0 flex-1 justify-end text-right" : "shrink-0")}>{item.trailing}</span>}
-      {item.key !== "find" && item.key !== "start-fresh" && <ChevronRight size={15} aria-hidden="true" className="shrink-0 text-ink-tertiary rtl:-scale-x-100" />}
+      {!["find", "start-fresh", "set-main"].includes(item.key) && <ChevronRight size={15} aria-hidden="true" className="shrink-0 text-ink-tertiary rtl:-scale-x-100" />}
     </button>
   );
 }
@@ -55,14 +53,6 @@ export function DetailsTab({ bot, derived, onOpen }: {
   // set the blank chat's choices, which the first send applies to the conversation it makes.
   const newChat = useStoreSelector((state) => state.newChat);
   const thread = currentTaskBot(newChatBot(bot, newChat));
-  // Like the Model row, a Reasoning pick is also the bot's default, so new conversations start at it. A guest's pick
-  // stays in their own conversation, and so does one that would move the bot onto an engine its approval level must
-  // first drop to Ask for: the Model row asks about that, this row has nowhere to.
-  const ownerOrAdmin = useOwnerOrAdmin();
-  const instances = useStoreSelector((state) => state.instances);
-  const driverOf = (instanceId: string) => instances.find((instance) => instance.instanceId === instanceId)?.driverKind;
-  const reasoningSetsDefault = ownerOrAdmin === true
-    && !modelSwitchNeedsAsk(approvalModeFor(bot), driverOf(bot.modelSelection.instanceId), driverOf(thread.modelSelection.instanceId));
   const conversationItems = CONVERSATION_ITEMS.flatMap((key) => items.filter((item) => item.key === key));
 
   return (
@@ -82,7 +72,6 @@ export function DetailsTab({ bot, derived, onOpen }: {
         <EffortRow
           bot={thread}
           threadId={thread.threadId}
-          updateBotDefault={reasoningSetsDefault}
           compact
           className={cn(rowCls, "min-w-0 flex-1 rounded-[8px]")}
           label={<span className="flex shrink-0 items-center gap-2.5"><RowIcon icon={Sparkles} /><RowText title={t("model.simple.reasoning")} /></span>}

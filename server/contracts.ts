@@ -9,6 +9,7 @@ import type {
 import type { LocalModelFacts, OllamaProblem } from "../shared/local-model.ts";
 import type { ProviderIcon } from "../shared/provider-icon.ts";
 import type { ContextBreakdown } from "../shared/context-breakdown.ts";
+import type { SignInOutcome } from "../shared/sign-in-outcome.ts";
 
 export type { CloudBackend, EffortLevel, ModelSelection } from "../shared/wire.ts";
 export type {
@@ -127,7 +128,8 @@ export interface SendTurnInput {
   /** Drivers namespace process-level resources (broker socket, CLI session) by botId too: threadIds may coincide across bots. */
   botId?: string;
   text: string;
-  /** The recall block the harness put in front of `text`; it informs this turn only, so a replay can leave it out. */
+  /** The recall block the harness put in front of `text`, for this turn. A transcript engine replays it as sent, so each
+   * later request starts with this one and the provider's prompt cache keeps matching. */
   recalled?: string;
   /** Reasserted every turn so a resumed native session cannot keep a stale, more permissive mode. */
   approvalMode?: ApprovalMode;
@@ -534,6 +536,9 @@ export interface ProviderAuthenticationStatus extends Omit<ProviderAuthenticatio
   phase: "waiting" | "verifying" | "succeeded" | "failed" | "expired" | "cancelled";
   /** Safe, actionable copy; never unfiltered CLI output or credentials. */
   message?: string;
+  /** Why it ended, as a fixed code (shared/sign-in-outcome.ts), where the engine's sign-in knows; `interrupted` for a
+   * sign-in the server's stop or restart cut short. Absent on `waiting`, `verifying` and `succeeded`. */
+  reason?: SignInOutcome;
 }
 
 export interface ModelCatalog {
@@ -603,6 +608,8 @@ export interface TextGenerationUsage {
 
 export interface TextGenerationOptions {
   signal?: AbortSignal;
+  /** Optional conversation thread identifier for one-shot calls tied to a thread (e.g. compaction summaries). */
+  threadId?: string;
   onUsage?: (usage: TextGenerationUsage) => void;
   /** One of this instance's models instead of the driver's quick-call choice: the helper model setting, and the setup
    * card's quick model (side-jobs.ts). */
@@ -611,6 +618,10 @@ export interface TextGenerationOptions {
   checkModel?: (model: string) => void;
   /** How long the caller will wait; drivers with their own process timer use it instead of their default. */
   timeoutMs?: number;
+  /** Output token budget, including reasoning where the provider counts it. */
+  maxOutputTokens?: number;
+  /** Return final answer text only. Empty final content is allowed. */
+  finalTextOnly?: boolean;
   /** For a bot's own engine whose driver picks a small model of its own. */
   fallback?: SmallModelFallback;
 }

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { soulSystemPrompt } from "./bot-folder.ts";
 import { BUILT_IN_BROWSER_SYSTEM_PROMPT } from "./browser-engine.ts";
 import {
+  botPersona,
   longCommandsPrompt,
   buildSystemPrompt,
   CONVERSATIONAL_STYLE_PROMPT,
@@ -11,6 +12,7 @@ import {
   CLOUD_PUSH_CODE_WORK,
   CLOUD_REUSE_INSTALLS,
   cloudHomePrompt,
+  cloudComputersNowPart,
   userProfileSystemPrompt,
   computerPrompt,
   resolveComputerPromptKind,
@@ -165,14 +167,16 @@ describe("buildSystemPrompt", () => {
     expect(built.stable).toBe(`You are Kiwi. Set yourself up.${WEBHOOK_PROMPT}${REPLY_HABITS_PROMPT}`);
   });
 
-  it("keeps the phone part stable and where the person is volatile, so a turn from the phone keeps the cached prefix", () => {
-    const at = (place: string) => buildSystemPrompt("You are Kiwi.", "", [
-      { id: "device", label: "Phone", text: " The phone." },
+  it("keeps the phone part and where the person is volatile, so a turn from the phone keeps the cached prefix", () => {
+    const at = (device: string, place: string) => buildSystemPrompt("You are Kiwi.", "", [
+      { id: "device", label: "Phone", text: device },
       { id: "device-place", label: "Where the person is", text: place },
     ]);
-    expect(at(" On the phone.").stable).toBe(`You are Kiwi. The phone.${REPLY_HABITS_PROMPT}`);
-    expect(at(" At the computer.").stable).toBe(at(" On the phone.").stable);
-    expect(at(" On the phone.").volatile).toBe(" On the phone.");
+    // The phone part's text follows the turn's sender (may-use vs withheld), so it rides the volatile half with the place.
+    expect(at(" The phone.", " On the phone.").stable).toBe(`You are Kiwi.${REPLY_HABITS_PROMPT}`);
+    expect(at(" The phone.", " At the computer.").stable).toBe(at(" The phone.", " On the phone.").stable);
+    expect(at(" Not available here.", " On the phone.").stable).toBe(at(" The phone.", " On the phone.").stable);
+    expect(at(" The phone.", " On the phone.").volatile).toBe(" The phone. On the phone.");
   });
 
   it("has an empty volatile half when nothing mid-conversation is present", () => {
@@ -444,17 +448,31 @@ describe("cloudHomePrompt", () => {
   });
   it("names every computer's status with the tools on, and says nothing about them without", () => {
     const known = [{ name: "ASH-MBP", platform: "darwin" as const, online: true, lent: true, lastSeenAt: 1 }, { name: "OFFICE-PC", platform: "win32" as const, online: false, lent: true, lastSeenAt: Date.UTC(2026, 9, 1, 8, 0) }];
-    expect(cloudHomePrompt(true, [], known)).toContain("Their computers right now: ASH-MBP (Mac): online; OFFICE-PC (PC): offline since 2026-10-01 08:00 UTC.");
-    expect(cloudHomePrompt(false, [], known)).not.toContain("Their computers right now");
+    expect(cloudComputersNowPart(true, known).text).toBe(" Their computers right now: ASH-MBP (Mac): online; OFFICE-PC (PC): offline since 2026-10-01 08:00 UTC.");
+    expect(cloudComputersNowPart(false, known).text).toBe("");
+  });
+
+  it("keeps which computers are online out of the cached half, so a computer going to sleep never rewrites the conversation's cache", () => {
+    const online = [{ name: "ASH-MBP", platform: "darwin" as const, online: true, lent: true, lastSeenAt: 1, typing: true }];
+    const asleep = [{ ...online[0]!, online: false, typing: false, lastSeenAt: Date.UTC(2026, 10, 29, 9, 0) }];
+    const turn = (known: typeof online) => buildSystemPrompt("You are Kiwi.", "", [
+      { id: "cloud-home", label: "My Cloud", text: cloudHomePrompt(true, [], known, true) }, cloudComputersNowPart(true, known),
+    ]);
+    const before = turn(online), after = turn(asleep);
+    expect(after.stable).toBe(before.stable);
+    expect(before.stable).not.toContain("Their computers right now");
+    expect(before.volatile).toContain("ASH-MBP (Mac): online, they are typing on it now");
+    expect(after.volatile).toContain("ASH-MBP (Mac): offline since 2026-11-29 09:00 UTC");
+    expect(after.text).toContain("If they ask for something on their Mac (ASH-MBP)");
   });
 
   it("names the computer the person types on, so their \"my computer\" means that one", () => {
     const both = [{ name: "WIN-1", platform: "win32" as const, online: true, typing: true }, { name: "UBUNTU-1", platform: "linux" as const, online: true }];
-    const text = cloudHomePrompt(true, [], both);
+    const text = cloudComputersNowPart(true, both).text;
     expect(text).toContain("Their computers right now: WIN-1 (PC): online, they are typing on it now; UBUNTU-1 (computer): online.");
     expect(text).toContain("When they say \"my computer\" or \"this computer\", they mean WIN-1.");
-    expect(text).toContain("If they ask for something on their PC (WIN-1)");
-    expect(cloudHomePrompt(true, [], both.map(({ typing: _typing, ...computer }) => computer))).not.toContain("typing");
+    expect(cloudHomePrompt(true, [], both)).toContain("If they ask for something on their PC (WIN-1)");
+    expect(cloudComputersNowPart(true, both.map(({ typing: _typing, ...computer }) => computer)).text).not.toContain("typing");
   });
   it("says the bot runs in the cloud, offers what works there, and never asks for a place that cannot exist", () => {
     for (const tools of [true, false]) {
@@ -698,3 +716,13 @@ describe("a heavy bot", () => {
   });
 });
 
+describe("the MausBot app map", () => {
+  it("rides only the default bot's persona, in the stable half", () => {
+    const withMap = botPersona({ name: "Maus", defaultBot: {} });
+    expect(withMap).toContain("shared Skills library every bot can be assigned from");
+    expect(botPersona({ name: "Kiwi" })).not.toContain("Skills library");
+    const built = buildSystemPrompt(withMap, "", []);
+    expect(built.stable).toContain("Skills library");
+    expect(built.volatile).not.toContain("Skills library");
+  });
+});

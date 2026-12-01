@@ -584,6 +584,36 @@ describe("Store", () => {
     expect(reloaded.taskByThread(bot.id, picked.threadId)).toMatchObject({ modelSelection: opus, approvalMode: "full" });
   });
 
+  it("remembers an owner's thread pick for new threads in the same save, until the bot's model is picked or its engine goes", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    const first = store.activeTask(bot.id)!;
+    const follower = store.createTask(bot.id)!;
+    const opus = { instanceId: "claude", model: "claude-opus-5" };
+    const save = vi.spyOn(store as unknown as { saveBots(bots: BotRecord[]): void }, "saveBots");
+    store.switchTaskModel(bot.id, first.threadId, opus, false, false, {}, true);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(bot).toMatchObject({ modelSelection: selection(), newThreadModel: opus });
+    expect(follower.modelSelection).toBeUndefined();
+    expect(new Store(selection).bot(bot.id)?.newThreadModel).toEqual(opus);
+    store.switchTaskModel(bot.id, follower.threadId, { ...opus, model: "claude-haiku-4-5" }, false, false);
+    expect(bot.newThreadModel).toEqual(opus);
+    store.switchTaskModel(bot.id, follower.threadId, selection(), false, false, {}, true);
+    expect(bot.newThreadModel).toBeUndefined();
+    store.switchTaskModel(bot.id, first.threadId, opus, false, false, {}, true);
+    store.patchBot(bot.id, { modelSelection: { ...opus, model: "claude-haiku-4-5" } });
+    expect(bot.newThreadModel).toBeUndefined();
+    store.switchTaskModel(bot.id, first.threadId, opus, false, false, {}, true);
+    store.switchTaskModel(bot.id, first.threadId, opus, true, false, {}, true);
+    expect(store.bot(bot.id)).toMatchObject({ modelSelection: opus });
+    expect(store.bot(bot.id)?.newThreadModel).toBeUndefined();
+    store.switchTaskModel(bot.id, follower.threadId, { instanceId: "spare", model: "claude-opus-5" }, false, false, {}, true);
+    store.renameInstances(new Map([["spare", "spare-2"]]));
+    expect(store.bot(bot.id)?.newThreadModel).toEqual({ instanceId: "spare-2", model: "claude-opus-5" });
+    store.retireInstances(new Set(["spare-2"]), opus, { canWorkOnCloud: false, keepCloud: () => false });
+    expect(store.bot(bot.id)?.newThreadModel).toBeUndefined();
+  });
+
   it("createBot seeds a greeting without promising engine-specific tools", () => {
     const store = new Store(selection, undefined, undefined, "en");
     const bot = store.createBot();
@@ -724,6 +754,25 @@ describe("Store", () => {
     const whole = new Store(selection).messagesTail(bot.threadId, 100);
     expect(whole.messages).toHaveLength(10);
     expect(whole.hasMore).toBe(false);
+  });
+
+  it("newestMessageId answers from the cached thread, or with one indexed read when it is not cached", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({}, { seedMessages: false });
+    expect(store.newestMessageId(bot.threadId)).toBeUndefined();
+    store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "first" });
+    const last = store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "second" });
+    expect(store.newestMessageId(bot.threadId)).toBe(last.id);
+    flushLaterSaves();
+    const read = vi.spyOn(mdb, "readThread");
+    try {
+      const fresh = new Store(selection);
+      expect(fresh.newestMessageId(bot.threadId)).toBe(last.id);
+      expect(fresh.newestMessageId("no-such-thread")).toBeUndefined();
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it("caches a complete tail but never caches a zero-message page as an empty thread", () => {
@@ -2085,6 +2134,19 @@ describe("Store change stream", () => {
     expect(titled?.openedBy?.botId).toBe(sender.id);
     store.renameTask(recipient.id, row.threadId, "Export verification");
     expect(store.retitleTask(recipient.id, row.threadId, `@Scout ${brief}`, "Late title")).toBeNull();
+  });
+
+  it("a first line that is only OpenMausBot's note leaves the thread untitled for the next line", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({ name: "Scout" });
+    const retry = "[From OpenMausBot · retry · information only — requested by OpenMausBot, automatically. Continue the request above.]";
+    const row = store.createTask(bot.id)!;
+    expect(store.titleTaskFromFirstMessage(bot.id, retry, row.threadId)).toBeNull();
+    expect(store.titleTaskFromFirstMessage(bot.id, "Check the invoices", row.threadId)?.title).toBe("Check the invoices");
+    const group = store.createGroup("Ops", [bot.id])!;
+    const task = store.activeGroupTask(group.id)!;
+    expect(store.titleGroupTaskFromFirstMessage(group.id, retry, task.threadId)).toBeNull();
+    expect(store.titleGroupTaskFromFirstMessage(group.id, "Audit the payroll", task.threadId)?.title).toBe("Audit the payroll");
   });
 
   it("channel first-message titling reports the row it named, and a late retitle cannot undo a rename", () => {

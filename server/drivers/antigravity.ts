@@ -40,7 +40,7 @@ import {
   validateAntigravityRuntime,
   verifyAntigravityBrowserHelper,
 } from "./antigravity-acp.ts";
-import { antigravityHarnessLimit, antigravityLimitFacts, watchAntigravityPromptOutcome } from "./antigravity-turn-outcome.ts";
+import { antigravityHarnessFailure, antigravityLimitFacts, watchAntigravityPromptOutcome } from "./antigravity-turn-outcome.ts";
 import { splitAntigravityThinking } from "./antigravity-models.ts";
 import { AntigravityAuthController } from "./antigravity-auth.ts";
 import { AntigravityCliLogin, type LoginProcesses } from "./antigravity-native-login.ts";
@@ -199,6 +199,9 @@ const support: AcpSupport = {
   sessionModelEnv: "AGY_ACP_DEFAULT_MODEL",
   sessionScopedApproval: true,
   resumeMethod: "resume",
+  // session/resume in a live process keeps the MCP registrations it opened first, so a rotated
+  // app bearer is still sent (HTTP 401) alongside the new one until the process is replaced.
+  restartOnMcpChange: true,
   // The packaged runtime unpacks and loads a ~1 GB Python bundle before it answers initialize (STARTUP_TIMEOUT_MS).
   coldStartCost: "expensive",
   // The startup model read is a second runtime process and a thinking-level survey: a saved list stands in for it.
@@ -207,8 +210,9 @@ const support: AcpSupport = {
   stderrFailure: {
     line: ANTIGRAVITY_HARNESS_FAILURE_LOG,
     message: "Antigravity's local agent connection failed. Send the message again to continue in a fresh Antigravity process.",
-    // A run that failed on an exhausted quota is a usage limit, so the bot's fallback model can carry on.
-    failure: (line) => antigravityHarnessLimit(support.displayName, line),
+    // A run that failed on an exhausted quota is a usage limit, so the bot's fallback model can carry on; one that
+    // failed on an undecodable media part is not resumed.
+    failure: (line) => antigravityHarnessFailure(support.displayName, line),
   },
   clientFileSystem: true,
   // Only the native CLI takes them; agy_acp_server keeps its stdio proxies.

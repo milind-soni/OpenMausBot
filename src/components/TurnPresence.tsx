@@ -1,3 +1,4 @@
+import { useSharedClock } from "@/lib/shared-clock";
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -60,23 +61,13 @@ const Dot = () => <span aria-hidden="true" className="text-[12px] text-ink-terti
 
 /** "last output 2 min ago" counts on by itself; the other states change only with a new frame. */
 function QuietPart({ quiet }: { quiet: StepQuiet }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (quiet.kind !== "output") return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(timer);
-  }, [quiet]);
+  const now = useSharedClock(15_000, quiet.kind === "output");
   return <><Dot /><span data-turn-quiet="" className="text-[12px] text-ink-tertiary">{quietText(quiet, now)}</span></>;
 }
 
 /** "nothing new for 5 min" when the whole turn has gone silent, counted from the last frame this window saw. */
 function SilencePart({ threadId }: { threadId: string }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useSharedClock(15_000);
   const text = silenceText(silentSince(threadId), now);
   return text ? <><Dot /><span data-turn-silent="" className="text-[12px] text-ink-tertiary">{text}</span></> : null;
 }

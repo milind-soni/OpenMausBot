@@ -20,6 +20,7 @@ vi.mock("react", async (original) => ({
   useEffect: () => {},
 }));
 vi.mock("@/hooks/use-modal-dialog", () => ({ useModalDialog: fixture.modal }));
+vi.mock("@/lib/interface-mode", async (original) => ({ ...await original<typeof import("@/lib/interface-mode")>(), useAdvancedMode: () => true }));
 vi.mock("@/state/store", () => ({ useStore: () => ({ state: { bots: [{ id: "bot", name: "Pepper" }], config: { features: { skillsLibrary: true } } } }) }));
 vi.mock("./bot-settings/BotEditorContext", () => ({ useBotEditor: () => ({ request: fixture.request }) }));
 
@@ -125,16 +126,37 @@ describe("Skills library review and assignment controls", () => {
     expect(fixture.request).toHaveBeenCalledWith("/api/skills-library/order-audit", expect.objectContaining({ method: "PATCH", body: '{"enabled":true}' }));
   });
 
-  it("shows a skill from this computer with this bot's switch, and no way to delete the one copy every bot shares", async () => {
-    const imported = { name: "pdf", description: "Works with PDFs", enabled: true, source: "~/.claude/skills/pdf", warnings: [], origin: "imported" };
+  it("shows a skill from this computer with this bot's switch, and removes it from this bot after saying what stays", async () => {
+    const imported = { name: "pdf", description: "Works with PDFs", enabled: true, source: "~/.claude/skills/pdf", warnings: [], origin: "imported", sourceGone: false };
     fixture.values = [[imported], [], [], "", [], false, "", "", null, { current: false }, "", null, "", false, ""];
-    fixture.request.mockImplementation(async (_url, options) => options?.method ? {} : { text: source });
+    fixture.request.mockImplementation(async (url: string, options?: RequestInit) => options?.method ? {} : url.endsWith("/skills") ? { skills: [imported] } : { text: source });
     const tree = render(true);
-    expect(tree.find((node) => node.props["aria-label"] === "Remove pdf")).toBeUndefined();
     expect(tree.some((node) => node.props.children === "this computer")).toBe(true);
     named(tree, "Disable pdf").props.onClick!();
     await flush();
     expect(fixture.request).toHaveBeenCalledWith("/api/bots/bot/skills/pdf", expect.objectContaining({ method: "PATCH", body: '{"enabled":false}' }));
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("window", { confirm });
+    named(render(true), "Remove pdf").props.onClick!();
+    expect(confirm).toHaveBeenCalledWith("Remove “pdf” from this bot? OpenMausBot's imported copy stays for your other bots, and the files on your computer are not touched.");
+    expect(fixture.request).not.toHaveBeenCalledWith("/api/bots/bot/skills/pdf", { method: "DELETE" });
+    vi.stubGlobal("window", { confirm: vi.fn(() => true) });
+    named(render(true), "Remove pdf").props.onClick!();
+    await flush();
+    expect(fixture.request).toHaveBeenCalledWith("/api/bots/bot/skills/pdf", { method: "DELETE" });
+    vi.unstubAllGlobals();
+  });
+  it("clears a skill from this computer whose source folder is gone, for every bot", async () => {
+    const stale = { name: "pdf", description: "Works with PDFs", enabled: true, source: "~/.claude/skills/pdf", warnings: [], origin: "imported", sourceGone: true };
+    fixture.values = [[stale], [], [], "", [], false, "", "", null, { current: false }, "", null, "", false, ""];
+    fixture.request.mockImplementation(async (url: string, options?: RequestInit) => options?.method ? {} : url.endsWith("/skills") ? { skills: [stale] } : { text: source });
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("window", { confirm });
+    named(render(true), "Remove pdf").props.onClick!();
+    expect(confirm).toHaveBeenCalledWith("Remove “pdf” from OpenMausBot? Its source folder is gone, so OpenMausBot's imported copy is removed for every bot. No files on your computer are touched.");
+    await flush();
+    expect(fixture.request).toHaveBeenCalledWith("/api/bots/bot/skills/pdf?scope=all-bots", { method: "DELETE" });
+    vi.unstubAllGlobals();
   });
   it("puts one of the bot's own skills on all bots, and marks one already there with this bot's own switch", async () => {
     const own = { name: "invoice-check", description: "Checks invoices", enabled: true, source: "learned:conversation", warnings: [], canUseOnAllBots: true };

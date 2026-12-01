@@ -34,13 +34,13 @@ async function scratch(t) {
 /** A self-hosted server as this desktop's sign-in there sees it: `scopes`, whether nobody else signs in there (`own`, which
  * the server says only to its one owner, with what it takes from them), and whether it is a team's or a Cloud. Its public
  * description offers no lending, as before pairing. */
-function selfHosted({ scopes = ["admin", "client"], own = true, extra = {}, mcp = true, caller = false } = {}) {
+function selfHosted({ scopes = ["admin", "client"], own = true, lends = true, extra = {}, mcp = true, caller = false } = {}) {
   const json = (value, status = 200) => ({ ok: status < 400, status, headers: { get: () => null }, body: (async function* () { yield Buffer.from(JSON.stringify(value)); })() });
   const state = { environmentId: randomUUID(), sessionId: randomUUID(), scopes, own, extra, connects: [], disconnects: [], polls: 0 };
   state.fetch = async (url, init) => {
     const route = new URL(url).pathname;
     const owner = state.own && state.scopes.includes("admin");
-    if (route === "/api/auth/session") return json({ kind: "session", id: state.sessionId, scopes: state.scopes, ...(owner ? { own: true, lending: { sharedComputers: true, lendingDetails: true, fileEdits: true, ...(mcp ? { lentMcp: true } : {}), ...(mcp && caller ? { mcpCaller: true } : {}) } } : {}), ...state.extra });
+    if (route === "/api/auth/session") return json({ kind: "session", id: state.sessionId, scopes: state.scopes, ...(owner ? { own: true, ...(lends ? { lending: { sharedComputers: true, lendingDetails: true, fileEdits: true, ...(mcp ? { lentMcp: true } : {}), ...(mcp && caller ? { mcpCaller: true } : {}) } } : {}) } : {}), ...state.extra });
     if (route === "/.well-known/openmausbot/environment") return json({ environmentId: state.environmentId, capabilities: { remoteSessions: true } });
     const body = init?.body ? JSON.parse(init.body) : {};
     if (route === "/api/shared-computers/connect") { state.connects.push(body); return json({ ok: true }); }
@@ -96,6 +96,11 @@ test("ownRefusal asks the server itself: its own when it is, why not when it isn
   assert.equal(await narrow.sharing.ownRefusal(garage), "not-owner");
   const team = await desktop(t, selfHosted({ extra: { team: { id: "t", role: "admin" } } }));
   assert.equal(await team.sharing.ownRefusal(garage), "team");
+  const off = await desktop(t, selfHosted({ lends: false, extra: { lendingOff: true } }));
+  assert.equal(await off.sharing.ownRefusal(garage), "off", "its owner turned Computer sharing off there");
+  await assert.rejects(off.sharing.lendOwn(garage, { computer: true }), /turned off/);
+  const old = await desktop(t, selfHosted({ lends: false }));
+  assert.equal(await old.sharing.ownRefusal(garage), "old", "a server from before lending says neither");
 });
 
 test("once the person allows it, a server of their own gets the apps on the screen and its MCP servers, with the maintainer flag off; no folder or terminal unless chosen", async t => {
@@ -227,7 +232,7 @@ test("the menu-bar item keeps its Clouds' terminal switch only while a Cloud is 
 });
 
 /** main's channels and popup, with this desktop's lending and native dialogs stood in for. */
-function mainLending({ response = 1, own = true, flag = false, offer, refusal = "shared", screen = async () => ({ ready: true, lent: true, reason: null, fix: null }), now = () => 1_000 } = {}) {
+function mainLending({ response = 1, own = true, flag = false, offer, refusal = "shared", openSettings = () => {}, screen = async () => ({ ready: true, lent: true, reason: null, fix: null }), now = () => 1_000 } = {}) {
   const handlers = new Map(), calls = { lent: [], declined: [], saved: [], revoked: [], boxes: [] };
   const win = { isDestroyed: () => false, webContents: { getURL: () => `${GARAGE}/` } };
   const info = { sessionId: randomUUID(), environmentId: randomUUID() };
@@ -246,7 +251,7 @@ function mainLending({ response = 1, own = true, flag = false, offer, refusal = 
   const lending = installServerLending({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, guard: (_channel, handler) => handler, sharing: () => controller,
     dialogs: { chooseFolder: async () => null, confirmServerAccess: async () => true }, validate: async folders => folders ?? [], dialog, window: () => win,
     saved: id => { if (id !== garage.id) throw new Error("unknown"); return garage; }, candidate: env => !env.cloud && !env.team && !env.home, flag: async () => flag,
-    environments: () => [garage, { id: "acme", name: "Acme", origin: "https://omb-t-acme.fly.dev", team: { id: "t" } }], active: () => garage,
+    environments: () => [garage, { id: "acme", name: "Acme", origin: "https://omb-t-acme.fly.dev", team: { id: "t" } }], active: () => garage, openSettings,
     // This app's own page sends an empty event here; the server's own page sends { page: env }.
     local: event => !event?.page && !event?.other, page: event => event?.page ?? null, screen, allowScreen: async () => { calls.allowScreen = (calls.allowScreen ?? 0) + 1; }, now });
   return { handlers, calls, lending, win, info };
@@ -356,8 +361,22 @@ test("the switch: one tap on this app's own page lends and stops at once; a serv
   assert.deepEqual(notOwn.calls.lent, []);
 });
 
+test("Choose what it can use on a server's own page opens This computer's Settings for that server only, once it is lent", async () => {
+  const opened = [];
+  const page = mainLending({ response: 0, openSettings: id => opened.push(id) });
+  assert.equal(await page.handlers.get("lend:choose")({ page: garage }, "acme"), false, "nothing to choose before it is lent");
+  assert.deepEqual(opened, []);
+  await page.handlers.get("lend:set")({ page: garage }, null, true);
+  assert.equal(await page.handlers.get("lend:choose")({ page: garage }, "acme"), true);
+  assert.deepEqual(opened, ["garage"], "the page's own server, whatever id it sends");
+  await assert.rejects(page.handlers.get("lend:choose")({ page: null, other: true }, "garage"), /main desktop window/);
+  const notOwn = mainLending({ own: false, openSettings: id => opened.push(id) });
+  assert.equal(await notOwn.handlers.get("lend:choose")({ page: garage }, null), false);
+  assert.deepEqual(opened, ["garage"]);
+});
+
 test("a server that can't be lent to says why in one word; a Cloud or team never asks the server", async () => {
-  for (const refusal of ["shared", "not-owner", "old", "team", "cloud", "unreachable"]) {
+  for (const refusal of ["shared", "not-owner", "old", "off", "team", "cloud", "unreachable"]) {
     const { handlers } = mainLending({ own: false, refusal });
     assert.deepEqual(await handlers.get("lend:state")({}, "garage"), { name: "Garage", lendable: false, why: refusal });
   }

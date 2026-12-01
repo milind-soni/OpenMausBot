@@ -6,7 +6,7 @@ import { DATA_TOOLS } from "./data/tools.ts";
 import bridgedAgents from "./drivers/agents-catalog-goldens/bridged.tools-list.json" with { type: "json" };
 import fullAgents from "./drivers/agents-catalog-goldens/full.tools-list.json" with { type: "json" };
 import { createPageSchema, wideSchema } from "./testing/oversized-tool-schema.ts";
-import { fitToolListForBudget, fitToolSchema, schemaBytes, toolSchemaProfile, toolSchemaProfileFor, type ToolSchemaProfile } from "./tool-schema-profile.ts";
+import { fitToolListForBudget, fitToolSchema, itemsOf, schemaBytes, toolSchemaProfile, toolSchemaProfileFor, type ToolSchemaProfile } from "./tool-schema-profile.ts";
 
 type Json = Record<string, unknown>;
 const MOONSHOT = toolSchemaProfile("moonshot")!;
@@ -203,6 +203,119 @@ describe("fitting a tool list to Gemini's list budget", () => {
   });
 });
 
+describe("fitting one tool schema to Gemini's per-tool limit", () => {
+  const GEMINI = toolSchemaProfile("gemini")!;
+  const keys = () => ({ type: "array", items: { type: "integer" }, allOf: Array.from({ length: 200 }, () => ({ maxItems: 16 })) });
+
+  it("gives every array without items a string item type in a schema that already fits, and keeps declared items", () => {
+    const schema = { type: "object", $defs: { tags: { type: "array" } }, properties: {
+      attendees: { type: "array", description: "Email addresses" }, include: { type: ["array", "null"] },
+      ids: { type: "array", items: { type: "integer" } }, tags: { $ref: "#/$defs/tags" },
+      group: { type: "object", properties: { domains: { type: "array" } } },
+    } };
+    const original = structuredClone(schema);
+    const fit = fitToolSchema(schema, GEMINI);
+    expect(fit.outcome).toBe("kept");
+    if (fit.outcome !== "kept") return;
+    // Local refs are inlined for Gemini first, so the referenced array gets its items in place.
+    expect(fit.schema).toEqual({ type: "object", properties: {
+      attendees: { type: "array", description: "Email addresses", items: { type: "string" } },
+      include: { type: ["array", "null"], items: { type: "string" } },
+      ids: { type: "array", items: { type: "integer" } }, tags: { type: "array", items: { type: "string" } },
+      group: { type: "object", properties: { domains: { type: "array", items: { type: "string" } } } },
+    } });
+    expect(schema).toEqual(original);
+  });
+
+  it("returns a schema whose arrays all declare items as the same object", () => {
+    const schema = { type: "object", properties: { ids: { type: "array", items: { type: "integer" } }, name: { type: "string" } } };
+    const fit = fitToolSchema(schema, GEMINI);
+    expect(fit.outcome).toBe("kept");
+    if (fit.outcome === "kept") expect(fit.schema).toEqual(schema);
+  });
+
+  it("keeps an integer array's items when a nested field is collapsed", () => {
+    const schema = { type: "object", properties: { group: { type: "object", properties: { keys: keys() } } } };
+    expect(schemaBytes(schema)).toBeGreaterThan(GEMINI.maxSchemaBytes);
+    const fit = fitToolSchema(schema, GEMINI);
+    expect(fit.outcome).toBe("loosened");
+    if (fit.outcome !== "loosened") return;
+    expect(fit.bytes).toBeLessThanOrEqual(GEMINI.maxSchemaBytes);
+    expect((fit.schema.properties as Json).group).toEqual({ type: "object", properties: { keys: { type: "array", items: { type: "integer" } } } });
+  });
+
+  it("keeps an integer array's items and its required name when only the top-level fields remain", () => {
+    const schema = { type: "object", required: ["keys"], properties: { keys: keys() } };
+    expect(schemaBytes(schema)).toBeGreaterThan(GEMINI.maxSchemaBytes);
+    const fit = fitToolSchema(schema, GEMINI);
+    expect(fit.outcome).toBe("minimal");
+    if (fit.outcome !== "minimal") return;
+    expect(fit.bytes).toBeLessThanOrEqual(GEMINI.maxSchemaBytes);
+    expect(fit.schema).toEqual({
+      type: "object", properties: { keys: { type: "array", items: { type: "integer" } } }, required: ["keys"], additionalProperties: true,
+    });
+  });
+
+  it("keeps a known item type, and a string where an array has no single item schema", () => {
+    const schema = {
+      type: "object",
+      $defs: { node: { type: "array", items: { $ref: "#/$defs/node" } } },
+      properties: { group: { type: "object", properties: {
+        keys: keys(),
+        nullable: { type: ["array", "null"], items: { type: "integer", minimum: 0 } },
+        nested: { type: "array", items: { type: "array", items: { type: "boolean", description: "drop me" } } },
+        bare: { type: "array" },
+        rows: { type: "array", items: { type: "object", description: "row", properties: { a: { type: "string" } } } },
+        tuple: { type: "array", prefixItems: [{ type: "string" }, { type: "integer" }] },
+        flag: { type: "array", items: true },
+        tree: { $ref: "#/$defs/node" },
+      } } },
+    };
+    expect(schemaBytes(schema)).toBeGreaterThan(GEMINI.maxSchemaBytes);
+    const fit = fitToolSchema(schema, GEMINI);
+    expect(fit.outcome).toBe("loosened");
+    if (fit.outcome !== "loosened") return;
+    expect(fit.bytes).toBeLessThanOrEqual(GEMINI.maxSchemaBytes);
+    expect(fit.schema).toEqual({ type: "object", properties: { group: { type: "object", properties: {
+      keys: { type: "array", items: { type: "integer" } },
+      nullable: { type: ["array", "null"], items: { type: "integer" } },
+      nested: { type: "array", items: { type: "array", items: { type: "boolean" } } },
+      bare: { type: "array", items: { type: "string" } },
+      rows: { type: "array", items: { type: "object" } },
+      tuple: { type: "array", items: { type: "string" } },
+      flag: { type: "array", items: { type: "string" } },
+      tree: { type: "array", items: { type: "array", items: { type: "string" } } },
+    } } } });
+  });
+
+  it("falls back to a string item when shared anyOf refs fan out past the visit budget", () => {
+    const $defs: Json = { D7: { type: "integer" } };
+    for (let level = 6; level >= 0; level -= 1) {
+      $defs[`D${level}`] = { anyOf: Array.from({ length: 20 }, () => ({ $ref: `#/$defs/D${level + 1}` })) };
+    }
+    const schema: Json = { $defs, properties: { values: { type: "array", items: { $ref: "#/$defs/D0" } } } };
+    const values = (schema.properties as Json).values as Json;
+    const started = performance.now();
+    expect(itemsOf(values, schema)).toEqual({ type: "string" });
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  it("names items when a top-level value has no schema to copy", () => {
+    const schema = { type: "object", properties: { keys: keys(), note: null } };
+    expect(schemaBytes(schema)).toBeGreaterThan(GEMINI.maxSchemaBytes);
+    const fit = fitToolSchema(schema, GEMINI);
+    expect(fit.outcome).toBe("minimal");
+    if (fit.outcome !== "minimal") return;
+    expect(fit.bytes).toBeLessThanOrEqual(GEMINI.maxSchemaBytes);
+    expect(fit.schema).toEqual({
+      type: "object", additionalProperties: true, properties: {
+        keys: { type: "array", items: { type: "integer" } },
+        note: { type: ["string", "number", "integer", "boolean", "object", "array", "null"], items: { type: "string" } },
+      },
+    });
+  });
+});
+
 describe("OpenMausBot's own tools", () => {
   const catalogs: Array<[string, ReadonlyArray<{ name: string; inputSchema: unknown }>]> = [
     ["agents (full)", fullAgents.tools], ["agents (bridged)", bridgedAgents.tools], ["browser", BROWSER_TOOLS],
@@ -214,5 +327,57 @@ describe("OpenMausBot's own tools", () => {
     for (const profile of profiles) {
       for (const tool of tools) expect([tool.name, fitToolSchema(tool.inputSchema as Json, profile).outcome]).toEqual([tool.name, "kept"]);
     }
+  });
+});
+
+describe("cleaning a tool schema for Gemini's engines", () => {
+  const GEMINI = toolSchemaProfile("gemini")!;
+
+  it("strips an x-* extension so the engine keeps the tool", () => {
+    const schema = {
+      type: "object",
+      properties: {
+        deviceType: { type: "string", enum: ["MOBILE", "DESKTOP"], "x-google-enum-descriptions": ["A phone.", "A computer."] },
+      },
+    };
+    const fit = fitToolSchema(schema, GEMINI);
+    if (fit.outcome !== "kept") throw new Error(`expected kept, got ${fit.outcome}`);
+    expect(JSON.stringify(fit.schema)).not.toContain("x-google");
+    expect((fit.schema.properties as Json).deviceType).toEqual({ type: "string", enum: ["MOBILE", "DESKTOP"] });
+  });
+
+  it("inlines a local $ref and drops the definitions so the engine keeps the tool", () => {
+    const schema = {
+      type: "object",
+      $defs: { Target: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+      properties: { target: { $ref: "#/$defs/Target", description: "Where it goes." } },
+    };
+    const fit = fitToolSchema(schema, GEMINI);
+    if (fit.outcome !== "kept") throw new Error(`expected kept, got ${fit.outcome}`);
+    expect((fit.schema.properties as Json).target).toEqual({
+      type: "object", properties: { id: { type: "string" } }, required: ["id"], description: "Where it goes.",
+    });
+    expect(fit.schema.$defs).toBeUndefined();
+  });
+
+  it("keeps a schema that only x-* extensions push over the limit whole instead of trimming it", () => {
+    const long = Array.from({ length: 50 }, (_, index) => `Choice number ${index} spelled out at greater length`);
+    const schema = {
+      type: "object",
+      properties: {
+        mode: { type: "string", enum: ["one", "two"], "x-google-enum-descriptions": ["First mode.", "Second mode."] },
+        sizes: { type: "string", enum: Array.from({ length: 50 }, (_, index) => `size-${index}`), "x-google-enum-descriptions": long },
+      },
+    };
+    expect(schemaBytes(schema)).toBeGreaterThan(GEMINI.maxSchemaBytes);
+    const fit = fitToolSchema(schema, GEMINI);
+    if (fit.outcome !== "kept") throw new Error(`expected kept, got ${fit.outcome}`);
+    expect(fit.bytes).toBeLessThanOrEqual(GEMINI.maxSchemaBytes);
+    expect(JSON.stringify(fit.schema)).not.toContain("x-google");
+  });
+
+  it("leaves a schema without those keywords as it was", () => {
+    const schema = { type: "object", properties: { id: { type: "string", description: "The id." } }, required: ["id"] };
+    expect(fitToolSchema(schema, GEMINI)).toEqual({ outcome: "kept", schema, bytes: schemaBytes(schema) });
   });
 });

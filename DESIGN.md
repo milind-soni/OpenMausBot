@@ -48,7 +48,8 @@ where they belong instead of adding new places.
   header in both modes, because starting a thread is an everyday action people
   look for at the top. With Thread tabs on, the bot's threads take the pill's
   place in the header as tabs, with the plus at their end. With it off, Simple
-  mode's pill opens a bot's threads once it has two, and the plus sits at their end.
+  mode's pill opens a bot's threads in a menu under it once it has two, with
+  New thread as the menu's last row.
 - **No count badges and no "needs you" summaries** above the sidebar list or
   in the header. A status mark on the row it belongs to is fine.
 - **Settings for one bot live in its bot panel.** App-wide settings live in
@@ -61,6 +62,10 @@ where they belong instead of adding new places.
   Simple mode can turn off one feature at a time without switching to
   Advanced. A switch goes there only when its off state is clean: the feature
   is hidden whole, and nothing the person made is lost.
+  A second, by the owner's call: two looks a bot changes when the person asks
+  (`app_settings`), in either mode. How plan usage shows beside the model (bars,
+  the default, or one ring) has a row in Appearance in Advanced mode; the order of
+  the composer's end buttons has no row. Both default to what the app drew before.
 - **No new asks.** No new permission asks, approval cards, confirm dialogs,
   nags or waits that interrupt the person, and no default below Full access.
   A bot gets on with the work; a change that needs undoing gets **Undo**.
@@ -199,12 +204,18 @@ element's job and never a pixel value:
   thread's first line, its reply count, who replied and when; a row, a room
   thread opened from anywhere, and an Inbox line open their thread in a panel
   beside the chat (`ForkPanel`), never by moving the room's current thread,
-  which is everyone's. The feed's composer starts a new thread; the room's
+  which is everyone's. Returning from the sidebar reopens the thread that person
+  last viewed in the room on this device. Closing the panel leaves just the feed
+  on the next visit, as does a thread that was archived or deleted.
+  The feed's composer starts a new thread; the room's
   "+" in the sidebar brings the room up with the cursor in that composer. A row carries
   the sidebar thread row's menu behind a quiet More (hover, focus and touch),
   a pin mark when pinned, and its unread or waiting dot; the thread beside the
   feed has the same menu in its header, with its export. Archived threads come
-  back under "Show archived threads" at the top of the feed. The header is plain
+  back under "Show archived threads" at the top of the feed. A closed thread (its
+  work done; Close in the menu, or its bot closes it) folds with its closed
+  neighbours into one quiet "4 closed threads" row that opens in place, ten at a
+  time; one with news stays a row, and a new line opens it again. The header is plain
   words, so the feed is masked under it. Below 768px the room is today's single
   transcript.
 - **The sidebar stays open beside a side panel** while the chat keeps 440px:
