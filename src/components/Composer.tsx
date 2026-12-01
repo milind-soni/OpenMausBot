@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction 
 import { Mic, Square } from "lucide-react";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select"; import { useStoreRef } from "@/state/store-ref"; import { sameDrawnBots } from "@/lib/drawn-bots";
 import { visibleMessages, currentTaskBot, type Action, type Bot, type Group, type InstanceInfo, type Message } from "@/state/store";
-import { cn } from "@/lib/cn";
+import { cn } from "@/lib/cn"; import { useComposerFocusHandlers } from "@/lib/composer-focus"; import { tapHaptic } from "@/lib/haptics";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { useMenuMotion } from "./MenuMotion";
 import { ELEVATED_CARD, ELEVATED_COMPOSER, ELEVATED_FLOAT } from "./elevated";
@@ -239,7 +239,7 @@ export function Composer({
     branchLeafId: group ? undefined : bot?.activeLeafId ?? undefined, draftId, text, editText, stopDictation });
   const micShown = !locked && !busy && micReady;
   const [caret, setCaret] = useState(0);
-  const shellRef = useRef<HTMLDivElement>(null);
+  const shellRef = useRef<HTMLDivElement>(null); const composerFocus = useComposerFocusHandlers(threadId);
   const tall = useTallPill(shellRef, simpleDock);
   const multiline = simpleDock && (tall || text.includes("\n"));
   const [highlight, setHighlight] = useState(0);
@@ -786,7 +786,7 @@ export function Composer({
             data-composer-backdrop
             className={cn("pointer-events-none absolute -left-4 -right-4 bg-app", advanced ? "-bottom-3 top-1/2" : cn("top-0", simpleDock ? "-bottom-4" : "-bottom-3"))}
           />
-        <div ref={shellRef} data-tour="composer" data-look="composer" data-multiline={multiline ? "" : undefined} className={cn("@container/composer relative z-[1]", singleRow ? "flex items-end gap-2" : simpleDock ? cn(SIMPLE_COMPOSER, multiline ? "rounded-[18px]" : "rounded-[22px]") : cn("rounded-[18px] px-2 pb-2 pt-2.5", ELEVATED_COMPOSER))}>
+        <div ref={shellRef} data-tour="composer" data-look="composer" data-multiline={multiline ? "" : undefined} className={cn("@container/composer relative z-[1] transition-[border-radius,box-shadow,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none", singleRow ? "flex items-end gap-2" : simpleDock ? cn(SIMPLE_COMPOSER, multiline ? "rounded-[18px]" : "rounded-[22px]") : cn("rounded-[18px] px-2 pb-2 pt-2.5", ELEVATED_COMPOSER))}>
         {singleRow && !locked && (
           <div className="flex shrink-0 items-center">
             <PhonePlus
@@ -824,7 +824,7 @@ export function Composer({
           )}
           <MentionTextarea
           wrapperClassName={stacked ? "basis-full" : undefined} ghost={suggestion.text ? <SuggestedReplyGhost text={suggestion.text} onUse={suggestion.accept} /> : undefined}
-          inputRef={inputRef}
+          inputRef={inputRef} {...composerFocus}
           peers={[...(group ? [...(members ?? []), ...(group.dm ? [] : departmentChoices(members ?? []))] : bots.filter((member) => member.id !== bot?.id)), ...teammates.peers]}
           everyone={Boolean(group && !group.dm)}
           dir="auto"
@@ -943,11 +943,11 @@ export function Composer({
           <div data-composer-actions style={composerOrderStyle(composerLayout.order)} className={cn("flex items-center", simpleDock ? "gap-2" : "gap-1", stacked && "ms-auto")}>
           {(simpleDock ? stoppable : busy && mayStop) && !locked && (
           <button
-            onClick={interruptTurn} data-composer-end="stop"
+            onClick={() => { tapHaptic(); interruptTurn(); }} data-composer-end="stop"
             aria-label={t("chat.stopTurn")}
             data-composer-stop={simpleDock ? (stopInSlot ? "slot" : "beside") : undefined}
             className={cn(
-              "flex shrink-0 items-center justify-center rounded-full",
+              "flex shrink-0 items-center justify-center rounded-full animate-[slot-fade-in_140ms_cubic-bezier(0.22,1,0.36,1)] motion-reduce:animate-none",
               !simpleDock ? "size-8 text-ink-secondary hover:bg-raised hover:text-ink"
                 : stopInSlot ? cn("size-7", slot.button.className)
                 : SIMPLE_CONTROL,

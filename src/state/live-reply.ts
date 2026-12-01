@@ -8,6 +8,7 @@ import type { RuntimeEvent } from "../../shared/runtime-events";
 import { isClientCancellation } from "../../shared/client-cancel";
 import { redactSecretsInText } from "../../shared/redact";
 import { isPureLeakedSystemHarnessMessage } from "../../shared/system-message-guard";
+import { usePacedText } from "@/lib/stream-pacer";
 import type { Message } from "@/state/store";
 
 export interface LiveReplyItem {
@@ -212,7 +213,13 @@ export function useLiveRow(threadId: string, row: Message): Message {
   const subscribeLive = useCallback((listener: () => void) => subscribe(threadId, listener), [threadId]);
   const items = useSyncExternalStore(live ? subscribeLive : noSubscription, () => live ? liveReplies(threadId) : EMPTY, () => EMPTY);
   const item = live ? items.find((one) => `${LIVE_ID}${one.key}` === row.id) : undefined;
-  return (item && liveRowOf(item, () => row.from)) || row;
+  const resolved = (item && liveRowOf(item, () => row.from)) || row;
+  const rawText = resolved.kind === "text" ? (resolved.text ?? "") : "";
+  const paced = usePacedText(rawText, Boolean(item && !item.done && !item.savedAs));
+  return useMemo(
+    () => (resolved.kind === "text" && paced !== resolved.text ? { ...resolved, text: paced } : resolved),
+    [resolved, paced],
+  );
 }
 
 export function useHasLiveReply(threadId: string | null | undefined): boolean {

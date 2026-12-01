@@ -1,7 +1,8 @@
 // Security: Shiki's output is generator-escaped; nothing else reaches the DOM as HTML.
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { HighlighterCore } from "shiki/core";
-import { Check, Copy, Download, MoreHorizontal, WrapText, X } from "lucide-react";
+import { Download, MoreHorizontal, WrapText } from "lucide-react";
+import { CopyFeedbackIcon } from "./CopyFeedbackIcon";
 
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
@@ -186,9 +187,7 @@ export function CodePlate({ copied, onCopy, copyLabel, items }: {
       <button type="button" onClick={onCopy} className={PLATE_BUTTON}
         title={copied === "copied" ? t("code.copiedTitle") : copied === "failed" ? t("common.copyFailed") : copyLabel}
         aria-label={copied === "copied" ? t("code.copiedTitle") : copied === "failed" ? t("common.copyFailed") : copyLabel}>
-        {copied === "failed" ? <X size={16} className="text-danger" aria-hidden="true" />
-          : copied === "copied" ? <Check size={16} className="text-success" aria-hidden="true" />
-            : <Copy size={16} aria-hidden="true" />}
+        <CopyFeedbackIcon state={copied} size={16} />
       </button>
       {copied !== "idle" && <span role="status" className="sr-only">{copied === "failed" ? t("common.copyFailed") : t("code.copiedTitle")}</span>}
       <SidebarPopoverMenu items={items} ariaLabel={t("chat.more")} placement="above" align="end" triggerTitle={t("chat.more")}
@@ -313,9 +312,7 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
             title={copied === "copied" ? t("code.copiedTitle") : copied === "failed" ? t("common.copyFailed") : t("code.copyTitle")}
             aria-label={copied === "copied" ? t("code.copiedAria") : copied === "failed" ? t("common.copyFailed") : t("code.copyAria")}
           >
-            {copied === "failed" ? <X size={12} className="text-danger" aria-hidden="true" />
-              : copied === "copied" ? <Check size={12} className="text-success" aria-hidden="true" />
-                : <Copy size={12} aria-hidden="true" />}
+            <CopyFeedbackIcon state={copied} size={12} />
             <span aria-hidden="true" className="hidden max-sm:inline touch:inline">{t("code.copy")}</span>
             <span role="status" className={`max-sm:sr-only touch:sr-only ${copied === "failed" ? "text-danger font-medium" : copied === "copied" ? "text-success font-medium" : ""}`}>
               {copied === "failed" ? t("common.copyFailed") : copied === "copied" ? t("code.copied") : t("code.copy")}

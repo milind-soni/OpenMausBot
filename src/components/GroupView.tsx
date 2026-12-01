@@ -76,6 +76,7 @@ import { dayLabel, localDay } from "@/lib/transcript-derivations";
 import { roomThreadSpeakerId, roomThreadWorking } from "@/lib/room-threads";
 import { RoomQueueList } from "./RoomQueueList";
 import { JumpToLatestButton } from "./JumpToLatestButton";
+import { useTranscriptEnter } from "@/lib/transcript-enter";
 import { HandoffChip } from "./HandoffReply"; import { TeammateChip } from "./TeammateChip"; import { useTeammates } from "@/state/team-people";
 import { RoomWorkingFolder } from "./RoomWorkingFolder";
 import { RoomBulletin } from "./RoomBulletin";
@@ -434,6 +435,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
     pinOn: [group.busyBotId, group.working, composerDock.pad],
     hasMore: group.hasMore, rests: staysInView,
   });
+  useTranscriptEnter(transcriptRef, transcriptKey);
   const unreadDivider = useUnreadDivider({ threadId: group.threadId, messages: group.messages, following });
 
   useEffect(() => setFolderOpen(false), [group.id]);
@@ -601,9 +603,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
 
       <TranscriptAnnouncer threadKey={transcriptKey} snapshot={announcement} />
 
-      {showJumpToLatest && (
-        <JumpToLatestButton onClick={jumpToLatest} style={{ bottom: composerDock.height }} />
-      )}
+      <JumpToLatestButton open={showJumpToLatest} onClick={jumpToLatest} style={{ bottom: composerDock.height }} />
 
       <div ref={composerDockRef} className="absolute inset-x-0 bottom-0 z-[2] chat-column-dock">
       <RoomComposer

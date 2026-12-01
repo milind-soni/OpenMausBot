@@ -879,8 +879,14 @@ describe("following a reply and coming back to a conversation", () => {
     expect(scroller.calls.at(-1)).toEqual({ top: scroller.scrollHeight });
 
     noteLiveReplyEvent({ eventId: "d1", provider: "claudeAgent", threadId: "thread", createdAt: "", turnId: "t", type: "content.delta", streamKind: "assistant_text", delta: "Streaming words " } as RuntimeEvent);
+    const beforeGlide = scroller.scrollTop;
+    const callsBeforeGlide = scroller.calls.length;
     grow();
-    expect(scroller.calls.at(-1)).toEqual({ top: scroller.scrollHeight, behavior: "smooth" });
+    // Streaming growth glides via the rAF chase rather than jumping in one frame.
+    expect(scroller.calls.length).toBe(callsBeforeGlide);
+    expect(scroller.scrollTop).toBe(beforeGlide);
+    // Settling back to bottom keeps following; scrolling up immediately yields.
+    scroller.scrollTop = scroller.bottom;
 
     readUpTo(view, 100);
     const calls = scroller.calls.length;
