@@ -381,3 +381,19 @@ describe("a new conversation opens blank and is made by its first send", () => {
     expect(sends[0]).toMatchObject({ threadId: "made", text: "Hello" });
   });
 });
+
+describe("a blank chat's model", () => {
+  const blank = { session: 1, botId: "bot", held: [] };
+  const opus = { instanceId: "fake", model: "opus" };
+
+  it("is the model new threads start on: the bot's last thread pick, else the bot's own", () => {
+    expect(newChatBot(bot("a", ["a"]), blank).modelSelection).toEqual({ instanceId: "fake", model: "fixture" });
+    expect(newChatBot({ ...bot("a", ["a"]), newThreadModel: opus }, blank).modelSelection).toEqual(opus);
+  });
+
+  it("is the pick made in the blank chat once there is one", () => {
+    const haiku = { instanceId: "fake", model: "haiku" };
+    const held = [{ type: "setModel" as const, botId: "bot", threadId: DRAFT, selection: haiku }];
+    expect(newChatBot({ ...bot("a", ["a"]), newThreadModel: opus }, { ...blank, held }).modelSelection).toEqual(haiku);
+  });
+});
