@@ -1,9 +1,12 @@
 // Work an AI's usage limit stopped, set up to carry on once that limit resets when the person turned Continue by itself on:
 // a direct conversation continues itself, and a Chief's conversation is woken to pick up what a teammate's limit stopped.
-import { continueAfterLimitEnabled, type AppConfig } from "../config.ts";
+import type { AppConfig } from "../config.ts";
 import type { HandoffView } from "../coordinator.ts";
 import { continueAfterReset, type LimitResetRouteDeps } from "../routes/limit-resets.ts";
 import type { UsageLimitStop } from "../runtime/types.ts";
+
+/** Continue by itself, Settings → AI: off unless true. */
+export const continueAfterLimitEnabled = (cfg: Pick<AppConfig, "features">): boolean => cfg.features?.continueAfterLimit === true;
 
 /** The engine's own words about a refused turn: which limit (absent when it named none) and when it resets. */
 export interface LimitFlags { limit?: string; limitResetsAt?: number }

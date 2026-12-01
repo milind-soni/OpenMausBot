@@ -181,6 +181,15 @@ describe("custom Claude endpoint", () => {
       .toMatchObject({ ANTHROPIC_AUTH_TOKEN: "sk-fixture-secret" });
   });
 
+  it("forgets the gateway's reported context windows when the address changes", () => {
+    const { instanceId, instances } = newClaudeEndpoint(cfg(), BASE);
+    (instances[instanceId].config as Record<string, unknown>).endpointContextWindows = { "deepseek-chat": 128_000 };
+    const windows = (update: Parameters<typeof updateClaudeEndpoint>[2]) =>
+      (updateClaudeEndpoint({ instances }, instanceId, update).instances[instanceId].config as Record<string, unknown>).endpointContextWindows;
+    expect(windows({ baseUrl: BASE.baseUrl, displayName: "Renamed" })).toEqual({ "deepseek-chat": 128_000 });
+    expect(windows({ baseUrl: "https://api.example.test/anthropic", token: "sk-moved" })).toBeUndefined();
+  });
+
   it("rejects a non-endpoint Claude instance, an unknown id and an endpoint with no token", () => {
     const { instances } = newClaudeEndpoint(cfg(), BASE);
     expect(() => updateClaudeEndpoint({ instances }, "claude", { model: "deepseek-chat" })).toThrow(/not a custom endpoint/);

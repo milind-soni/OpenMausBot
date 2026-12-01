@@ -26,14 +26,12 @@ function setup(options: { on?: boolean; ready?: boolean; title?: string | null }
 }
 
 const view = (fields: Partial<HandoffView>) => ({ id: "n", rootId: "n", threadId: "chief-1", botId: "chief", ...fields }) as HandoffView;
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("a direct turn the usage limit stopped", () => {
   it("continues after the engine's reset only with the setting on, the routines up and the reset ahead", async () => {
     const on = setup();
     on.host.turnStopped("scout", "thread-1", { limit: "engine", limitResetsAt: NOW + HOUR });
     on.host.turnStopped("scout", "thread-1", { limitResetsAt: NOW + HOUR });
-    await settle();
     expect(on.submit).toHaveBeenCalledTimes(2);
     expect(on.submit).toHaveBeenCalledWith(expect.objectContaining({ botId: "scout", threadId: "thread-1",
       proposal: expect.objectContaining({ routine: expect.objectContaining({ schedule: { type: "limit_reset", engine: "claude", repeat: "once" } }) }) }));
@@ -48,7 +46,6 @@ describe("a direct turn the usage limit stopped", () => {
     ] as const) {
       const off = setup(options);
       off.host.turnStopped("scout", "thread-1", flags);
-      await settle();
       expect(off.submit, JSON.stringify({ options, flags })).not.toHaveBeenCalled();
     }
   });
@@ -68,7 +65,6 @@ describe("a hand-off the usage limit stopped", () => {
   it("wakes only the person's own conversation, on the teammate's engine, with the setting on and the reset ahead", async () => {
     const woken = setup();
     expect(woken.host.usageLimited(view({}), view({ botId: "builder", parentId: "n" }), { engine: "helper", resetsAt: NOW + HOUR })).toBe(true);
-    await settle();
     expect(woken.submit).toHaveBeenCalledWith(expect.objectContaining({ botId: "chief", threadId: "chief-1", proposal: expect.objectContaining({
       routine: expect.objectContaining({ name: "Pick up “Quarterly report”", schedule: { type: "limit_reset", engine: "helper", repeat: "once" } }) }) }));
     expect(JSON.stringify(woken.submit.mock.calls[0])).toContain("Builder stopped on Helper Claude's usage limit");
@@ -84,7 +80,6 @@ describe("a hand-off the usage limit stopped", () => {
     ] as const) {
       const quiet = setup(options);
       expect(quiet.host.usageLimited(node, builder, limit), JSON.stringify({ options, node, limit })).toBe(false);
-      await settle();
       expect(quiet.submit).not.toHaveBeenCalled();
     }
   });

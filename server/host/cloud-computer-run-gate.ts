@@ -20,12 +20,12 @@ const SLEEPING = new Set(["archived", "archiving"]);
 
 /** `wakeRetries`: how often the run was queued again because its computer did not wake (routine-wake-retry.ts); it counts
  * only while the run has not started since (`startedAt`, `retried`). */
-interface RunLike { routineId: string; botId: string; target: string; runOn?: string; wakeRetries?: number; startedAt?: number; retried?: string }
+export interface RunLike { routineId: string; botId: string; target: string; runOn?: string; computer?: string; wakeRetries?: number; startedAt?: number; retried?: string }
 interface Machine { id: string; state: string }
 
-export interface RunComputerGateDeps {
+export interface RunComputerGateDeps<R extends RunLike = RunLike> {
   /** The owner key of the cloud computer this run's turns use, or null when they use none. */
-  computerOf(run: RunLike): string | null;
+  computerOf(run: R): string | null;
   find(owner: string): Promise<Machine | null>;
   /** Wakes the owner's sleeping computer, never creates one; null when it did not wake in time. */
   wake(owner: string, budgetMs: number): Promise<Machine | null>;
@@ -62,7 +62,7 @@ const VERDICT_LINE: Record<RecoveryVerdict, string> = {
   "restart-limited": RUN_COMPUTER_LINES.restartLimited, shared: RUN_COMPUTER_LINES.shared,
 };
 
-export function createRunComputerGate(deps: RunComputerGateDeps) {
+export function createRunComputerGate<R extends RunLike = RunLike>(deps: RunComputerGateDeps<R>) {
   const now = deps.now ?? Date.now;
   /** Routines whose runs have used the cloud computer. */
   const usesComputer = new Set<string>(deps.remember?.load().slice(-MAX_ROUTINES) ?? []);
@@ -114,7 +114,7 @@ export function createRunComputerGate(deps: RunComputerGateDeps) {
 
   return {
     /** null: nothing to wait for. Otherwise resolves null once the computer answers, or with why the run cannot start. */
-    prepare(run: RunLike, signal?: AbortSignal): Promise<string | null> | null {
+    prepare(run: R, signal?: AbortSignal): Promise<string | null> | null {
       if (run.target !== "bot" || !usesComputer.has(run.routineId)) return null;
       const owner = deps.computerOf(run);
       if (!owner) return null;

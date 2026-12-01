@@ -28,7 +28,7 @@ export function createPhonePushRoutes(deps: PhonePushRouteDeps): RouteHandler {
     }
     if (method !== "PUT") return json(res, 405, { error: "Method not allowed" });
     if (!/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) return json(res, 415, { error: "JSON required" });
-    const parsed = registrationSchema.safeParse(await readBody(req, 16_384));
+    const parsed = registrationSchema.safeParse(await readBody(req, 32_768));
     if (!deps.live(auth)) return json(res, 401, { error: "Session expired" });
     if (!parsed.success) return json(res, 400, { error: "Invalid push registration" });
     try {

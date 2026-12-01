@@ -21,7 +21,7 @@ export const SESSION_TOOL_BUDGET_ENV = "OMB_SESSION_TOOL_BUDGET";
 /** The least set aside for a server whose list is not known yet. */
 export const UNKNOWN_LIST_RESERVE = 8_000;
 
-const RELAY = /(?:^|[\\/])(?:connector-proxy|mcp-gate|mcp-remote-proxy|local-computer-proxy)\.[jt]s$/;
+const RELAY = /(?:^|[\\/])(?:connector-proxy|mcp-gate|mcp-remote-proxy|local-computer-proxy|container-mcp|vps-container-mcp)\.[jt]s$/;
 /** The tool names the native CLI accepts, as `mcp_<server>_<tool>`. */
 const CLI_TOOL_NAME = /^[a-zA-Z0-9_-]{1,64}$/;
 
