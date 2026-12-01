@@ -33,7 +33,7 @@ export function desktopViewerUrl(target: string, threadId?: string): string {
   return `/desktop-viewer#${params}`;
 }
 
-interface Viewer { socket: Socket; close: () => void; owner?: string; botId?: string }
+interface Viewer { socket: Socket; close: () => void; target: string; owner?: string; botId?: string }
 
 export function createDesktopViewer(deps: {
   target: (id: string) => DesktopTarget | undefined;
@@ -82,7 +82,7 @@ export function createDesktopViewer(deps: {
     if (pending && stopped) { pending.socket.destroy(); return; }
     let upgrade: Viewer | undefined;
     if (pending) {
-      const viewer: Viewer = { socket: pending.socket, close: () => pending.socket.destroy() };
+      const viewer: Viewer = { socket: pending.socket, close: () => pending.socket.destroy(), target: target.key };
       if (auth.kind === "session") viewer.owner = auth.session.id;
       if (botId !== null) viewer.botId = botId;
       viewers.set(req, viewer);
@@ -187,6 +187,8 @@ export function createDesktopViewer(deps: {
     },
     /** Desktop viewers open on this bot's computer now. */
     viewing: (botId: string) => [...viewers.values()].filter((viewer) => viewer.botId === botId && !viewer.socket.destroyed).length,
+    /** Whether a desktop viewer is open on the desktop with this target key. */
+    watching: (key: string) => [...viewers.values()].some((viewer) => viewer.target === key && !viewer.socket.destroyed),
     closeAll: () => {
       stopped = true;
       if (ownGate) upgrades.close();

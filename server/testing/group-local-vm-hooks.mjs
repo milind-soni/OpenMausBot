@@ -125,6 +125,11 @@ registerHooks({
       return { ...result, source: `import { readFileSync as readVmIdle } from 'node:fs';\n` +
         String(result.source).replaceAll('checkedIdleMs(idleMs)', `(JSON.parse(readVmIdle(${JSON.stringify(state)}, 'utf8')).idleMs ?? checkedIdleMs(idleMs))`) };
     }
+    if (url.endsWith('/local-vm-inventory.ts')) {
+      return { ...result, source: `import { readFileSync as readVmQuiet } from 'node:fs';\n` +
+        String(result.source).replace('now - lastActivityAt >= LOCAL_VM_REPLACEABLE_AFTER_MS',
+          `now - lastActivityAt >= (JSON.parse(readVmQuiet(${JSON.stringify(state)}, 'utf8')).replaceableAfterMs ?? LOCAL_VM_REPLACEABLE_AFTER_MS)`) };
+    }
     if (url.endsWith('/local-vm-lease.ts')) {
       return { ...result, source: `import { readFileSync as readVmClock } from 'node:fs';\n` +
         String(result.source).replaceAll('Date.now()', `(Date.now() + (JSON.parse(readVmClock(${JSON.stringify(state)}, 'utf8')).clockOffset || 0))`) };

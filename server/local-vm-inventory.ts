@@ -57,29 +57,53 @@ export async function discoverExistingPerBotLocalVms(
   return candidates.filter((_, index) => existing[index]);
 }
 
-export interface PerBotLocalVmReclaimDeps {
-  status(target: LocalVmTarget): Promise<Pick<ContainerComputerStatus, "container" | "managed" | "stopped_at">>;
+/** A running desktop counts as idle only after this long without activity: an open Computer panel's preview counts as
+ * activity at least every 30 seconds. */
+export const LOCAL_VM_REPLACEABLE_AFTER_MS = 2 * 60_000;
+
+type ReplaceableStatus = Pick<ContainerComputerStatus, "container" | "managed">;
+
+/** Whether a desktop no one holds may be removed to free its slot: one with OpenMausBot's verified labels that is stopped,
+ * or running with no activity this server recorded for `LOCAL_VM_REPLACEABLE_AFTER_MS`. A running desktop with no
+ * recorded activity is not replaceable. */
+export function localVmReplaceable(status: ReplaceableStatus | null, lastActivityAt: number | null, now: number): boolean {
+  if (!status?.managed) return false;
+  if (status.container === "stopped") return true;
+  return status.container === "running" && lastActivityAt !== null && now - lastActivityAt >= LOCAL_VM_REPLACEABLE_AFTER_MS;
+}
+
+export interface PerBotLocalVmSlotDeps {
+  status(target: LocalVmTarget): Promise<ReplaceableStatus & Pick<ContainerComputerStatus, "stopped_at">>;
   held(target: LocalVmTarget): boolean;
+  /** When this server last saw activity on the desktop, in epoch milliseconds; null when it has none. */
+  lastActivity(target: LocalVmTarget): number | null;
   remove(target: LocalVmTarget): Promise<boolean>;
 }
 
-/** Removal is destructive and cannot be undone: only a stopped desktop with OpenMausBot's verified labels that no turn,
- * lease or lifecycle action holds is ever reclaimed, and only when removing one frees the slot. A limit lowered below the
- * desktops that exist stays the person's to resolve. Returns how many desktops remain. */
-export async function reclaimStoppedPerBotLocalVms(
+/** Removal is destructive and cannot be undone: only a replaceable desktop that no turn, lease, person or lifecycle action
+ * holds is ever removed, and only when removing one frees the slot. Stopped desktops go first, the one stopped longest
+ * ago first, then running ones, the one idle longest first. A limit lowered below the desktops that exist stays the
+ * person's to resolve. Returns how many desktops remain. */
+export async function freePerBotLocalVmSlot(
   existing: ExistingPerBotLocalVm[],
   max: number,
-  deps: PerBotLocalVmReclaimDeps,
+  deps: PerBotLocalVmSlotDeps,
+  now = Date.now(),
 ): Promise<number> {
   if (existing.length !== max) return existing.length;
   const unheld = existing.filter(({ target }) => !deps.held(target));
   const statuses = await Promise.all(unheld.map(({ target }) => deps.status(target).catch(() => null)));
   const stoppedAt = (at: string | null | undefined) => (at && Date.parse(at)) || Number.POSITIVE_INFINITY;
-  const reclaimable = unheld
-    .map(({ target }, index) => ({ target, status: statuses[index] }))
-    .filter(({ status }) => status?.container === "stopped" && status.managed)
-    .sort((a, b) => stoppedAt(a.status?.stopped_at) - stoppedAt(b.status?.stopped_at));
-  for (const { target } of reclaimable) {
+  const candidates = unheld
+    .map(({ target }, index) => ({ target, status: statuses[index], lastActivityAt: deps.lastActivity(target) }))
+    .filter(({ status, lastActivityAt }) => localVmReplaceable(status, lastActivityAt, now));
+  const order = ({ status, lastActivityAt }: (typeof candidates)[number]) =>
+    status?.container === "stopped" ? [0, stoppedAt(status.stopped_at)] : [1, lastActivityAt ?? 0];
+  candidates.sort((a, b) => {
+    const [groupA, atA] = order(a), [groupB, atB] = order(b);
+    return groupA - groupB || atA - atB;
+  });
+  for (const { target } of candidates) {
     if (await deps.remove(target).catch(() => false)) return existing.length - 1;
   }
   return existing.length;

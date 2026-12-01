@@ -5586,8 +5586,8 @@ const localVmUpdates = createLocalVmUpdater({
     : "none",
   log: (message) => console.warn(message),
 });
-const perBotLocalVmRoom = createPerBotLocalVmRoom({ cfg: () => cfg, bots: () => store.bots, lifecycleBusy: localVmLifecycleBusy, removed: (target) => localVmIdleFor(target).cancel(),
-  held: (target) => localVmImageBusy || localVmModeChangeBusy || localVmActiveThreads.has(target.key) || localVmLeaseFor(target).current(localVmOwnerBusy) !== null || sharedVm.heldOnTarget(target) || Boolean(target.botId && store.bot(target.botId)?.localVm?.keepDesktopRunning) });
+const perBotLocalVmRoom = createPerBotLocalVmRoom({ cfg: () => cfg, bots: () => store.bots, lifecycleBusy: localVmLifecycleBusy, removed: (target) => localVmIdleFor(target).cancel(), lastActivity: (target) => localVmIdles.get(target.key)?.lastActivity() ?? null,
+  held: (target) => localVmImageBusy || localVmModeChangeBusy || localVmActiveThreads.has(target.key) || localVmLeaseFor(target).current(localVmOwnerBusy) !== null || sharedVm.heldOnTarget(target) || desktopViewer.watching(target.key) || Boolean(target.botId && store.bot(target.botId)?.localVm?.keepDesktopRunning) });
 /** A turn that needs its desktop waits out the one-time update with one plain line, rather than fail or move elsewhere. */
 function waitForLocalVmUpdate(target: LocalVmTarget, threadId: string, isCurrent: () => boolean, from?: Message["from"]): Promise<void> {
   return localVmUpdates.waitFor(target, { isCurrent, cancelled: () => new DirectTurnSetupCancelled("turn stopped while its desktop was being updated"),

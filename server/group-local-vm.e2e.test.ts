@@ -231,7 +231,7 @@ describe("Local VM stop and resume", () => {
     await api("PATCH", "/api/config", { localVm: { mode: "shared", maxInstances: 2 } });
   });
 
-  it("gives a stopped per-bot VM's slot to another bot, never a running or kept one", async () => {
+  it("gives a stopped or idle per-bot VM's slot to another bot, never a recently used or kept one", async () => {
     vmState({ containers: [] });
     await api("PATCH", "/api/config", { localVm: { mode: "per-bot", maxInstances: 1 } });
     const bots: any[] = [];
@@ -291,6 +291,24 @@ describe("Local VM stop and resume", () => {
         { action: "remove", target: takerKey },
         { action: "run", target: held.target_key },
       ]);
+
+      vmState({ ...JSON.parse(readFileSync(stateFile, "utf8")), replaceableAfterMs: 200 });
+      await new Promise(r => setTimeout(r, 300));
+      await api("PATCH", `/api/bots/${holder.id}`, { localVm: { keepDesktopRunning: true } });
+      expect(await create(taker)).toMatchObject({ status: 409, body: { error: expect.stringContaining("limit is 1") } });
+      await api("PATCH", `/api/bots/${holder.id}`, { localVm: null });
+      expect((await api("GET", "/api/local-computer/instances")).instances).toMatchObject([{ name: "Slot holder", container: "running", inUse: false }]);
+      const idleRunning = JSON.parse(readFileSync(stateFile, "utf8")).actions.length;
+      rmSync(dumpFile, { force: true }); rmSync(finishFile, { force: true });
+      await api("POST", `/api/bots/${taker.id}/messages`, { text: "Use the computer." });
+      expect(JSON.stringify(computer(await dump()))).toContain(`openmausbot-computer-${takerKey.slice(4, 20)}`);
+      writeFileSync(finishFile, "finish");
+      await idle(taker.id);
+      expect(JSON.parse(readFileSync(stateFile, "utf8")).actions.slice(idleRunning)).toEqual([
+        { action: "remove", target: held.target_key },
+        { action: "run", target: takerKey },
+      ]);
+      expect(readFileSync(saved, "utf8")).toBe("stays with the holder");
     } finally {
       vmState({ ...JSON.parse(readFileSync(stateFile, "utf8")), holdRescue: false });
       await reclaim?.catch(() => {});
