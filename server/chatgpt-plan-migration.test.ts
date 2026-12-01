@@ -1,7 +1,8 @@
-import { readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { restoreChatGptPlanSignIn } from "./chatgpt-plan-migration.ts";
+import { chatgptPlanStillSignedIn, restoreChatGptPlanSignIn } from "./chatgpt-plan-migration.ts";
+import { chatgptAccountDirectory, chatgptAccountHome } from "./drivers/codex-account-home.ts";
 import { DATA_DIR, instanceConfigs, loadConfig, persistableInstanceConfigs, saveConfig, type AppConfig } from "./config.ts";
 import type { InstanceConfigMap } from "./contracts.ts";
 import { Store } from "./store.ts";
@@ -47,6 +48,40 @@ describe("a ChatGPT plan saved without its sign-in mode", () => {
     expect(boot(store).result).toEqual({ moved: 0, saved: false });
     expect(store.bot(chosen.id)?.modelSelection).toEqual(plan);
     expect(onDisk().defaultModelSelection).toEqual(onCodex);
+  });
+
+  it("keeps its bots when the row still holds its own sign-in, by browser or by device code", () => {
+    // Synthetic records only: the shape the browser sign-in saves, and the file Codex's device login writes.
+    const browser = () => {
+      mkdirSync(chatgptAccountDirectory("chatgpt"), { recursive: true });
+      writeFileSync(join(chatgptAccountDirectory("chatgpt"), "credentials.json"), JSON.stringify({ clientId: "oaiapp_fixture", subject: "fixture-subject", hostId: "fixture-host",
+        tokens: { access: "fixture-access", refresh: "fixture-refresh", id: "fixture-id", scopes: ["chatgpt.tokens.use.direct"], expiresAt: Date.now() + 3_600_000 } }));
+    };
+    const device = () => {
+      mkdirSync(chatgptAccountHome("chatgpt"), { recursive: true });
+      writeFileSync(join(chatgptAccountHome("chatgpt"), "auth.json"), "{}");
+    };
+    for (const signIn of [browser, device]) {
+      rmSync(DATA_DIR, { recursive: true, force: true });
+      savedFleet({ codex: { driver: "codex" }, chatgpt: stripped }, { defaultModelSelection: plan });
+      signIn();
+      expect(chatgptPlanStillSignedIn()).toBe(true);
+      const store = newStore();
+      const bot = store.createBot({ modelSelection: plan }, { seedMessages: false });
+      const { cfg, result } = boot(store);
+      expect(result).toEqual({ moved: 0, saved: true });
+      expect(store.bot(bot.id)?.modelSelection).toEqual(plan);
+      expect(cfg.defaultModelSelection).toEqual(plan);
+      expect(onDisk().instances?.chatgpt?.config).toEqual({ authMode: "chatgpt-plan" });
+    }
+  });
+
+  it("counts a signed-out registration or unreadable storage as no sign-in", () => {
+    mkdirSync(chatgptAccountDirectory("chatgpt"), { recursive: true });
+    writeFileSync(join(chatgptAccountDirectory("chatgpt"), "credentials.json"), JSON.stringify({ clientId: "oaiapp_fixture", subject: "fixture-subject", hostId: "fixture-host" }));
+    expect(chatgptPlanStillSignedIn()).toBe(false);
+    writeFileSync(join(chatgptAccountDirectory("chatgpt"), "credentials.json"), "not json");
+    expect(chatgptPlanStillSignedIn()).toBe(false);
   });
 
   it("lists a hidden first Codex account again once bots run on it", () => {

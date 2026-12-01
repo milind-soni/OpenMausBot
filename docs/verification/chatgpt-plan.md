@@ -40,7 +40,8 @@ Codex account (same login, home and usage). On the first start after the fix,
 the new-bot default and the Automatic recovery backup to `codex`, the login they
 really ran on, then writes the sign-in mode into the saved entry so the move never
 runs again. The ChatGPT plan row then waits for its own Continue with ChatGPT
-sign-in. An entry with its own `CODEX_HOME`, Company billing or a direct API is
+sign-in. A row that still holds its own sign-in from before (browser credentials,
+or a device login in its own home) keeps its bots, since it comes back signed in. An entry with its own `CODEX_HOME`, Company billing or a direct API is
 the person's own setup and is left alone. No token or login is copied between them.
 
 ## Hosted servers (Clouds, hosted workspaces)
