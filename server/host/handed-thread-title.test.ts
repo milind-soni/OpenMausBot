@@ -84,6 +84,56 @@ describe("a thread a teammate opened", () => {
     }
   });
 
+  it("falls back to the first user line when no title model can run", () => {
+    const task = { title: "@Clive · work" } as TaskRecord;
+    const title = createHandedThreadTitle({
+      store: {
+        projectBotForTask: (id) => id === "dana" ? { id } as BotRecord : null,
+        taskByThread: (id) => id === "dana" ? task : undefined,
+        retitleTask: (_botId, _threadId, machineTitle, next) => {
+          if (task.title !== machineTitle) return null;
+          task.title = next;
+          return task;
+        },
+      },
+      gate: () => ({ ok: false, refusal: "No available model can generate a title for this thread." }),
+      start: () => undefined,
+    });
+    title("dana", "work-1", "Implement the CSV export for Q4", "@Clive · ");
+    expect(task.title).toBe("@Clive · Implement the CSV export for Q4");
+  });
+
+  it("leaves the default title when the brief is empty on fallback", () => {
+    const task = { title: "@Clive · work" } as TaskRecord;
+    const title = createHandedThreadTitle({
+      store: {
+        projectBotForTask: (id) => id === "dana" ? { id } as BotRecord : null,
+        taskByThread: (id) => id === "dana" ? task : undefined,
+        retitleTask: (_botId, _threadId, machineTitle, next) => {
+          if (task.title !== machineTitle) return null;
+          task.title = next;
+          return task;
+        },
+      },
+      gate: () => ({ ok: false, refusal: "No available model can generate a title for this thread." }),
+      start: () => undefined,
+    });
+    title("dana", "work-1", "   ", "@Clive · ");
+    expect(task.title).toBe("@Clive · work");
+  });
+
+  it("keeps waiting for a generated title when a model is available", async () => {
+    const p = place();
+    p.title("dana", "work-1", "Implement the CSV export", "@Clive · ");
+    p.titles.turnStarted("work-1", "current");
+    // No reply yet: nothing is renamed immediately.
+    await Promise.resolve();
+    expect(p.task.title).toBe("@Clive · work");
+    p.titles.assistantReply("work-1", "current", "Added accounting CSV support.");
+    p.titles.turnEnded("work-1", "current", true);
+    await vi.waitFor(() => expect(p.task.title).toBe("@Clive · CSV export build"));
+  });
+
   it("uses the sanitised brief once after the wait runs out and ignores a late reply", async () => {
     vi.useFakeTimers();
     try {
