@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { NOT_A_REF_TEXT, SECRET_FILE_TTL_MS, SECRET_FOLDER, SECRET_REF_TTL_MS, SecretVault } from "./secret-vault.ts";
+import { HELD_SECRET_MASK } from "./redact.ts";
 
 const ATLAS = { botId: "atlas", threadId: "thread-1" };
 const MCP = (path: readonly string[]) => path.length === 2 && (path[0] === "env" || path[0] === "headers");
@@ -184,5 +185,56 @@ posix("secret files", () => {
     expect(lstatSync(base).isDirectory()).toBe(true);
     expect(existsSync(join(base, "thread-1"))).toBe(false);
     expect(readFileSync(join(keep, "important"), "utf8")).toBe("x");
+  });
+});
+
+describe("held-secret redaction when many secrets are live", () => {
+  it("still masks a secret that has not expired once the list is full", () => {
+    const vault = new SecretVault(clock);
+    const oldest = "FIRST-secret-value";
+    vault.saveRef(ATLAS, "card-0", "first", oldest);
+    for (let index = 1; index <= 200; index += 1) {
+      vault.saveRef(ATLAS, `card-${index}`, `later ${index}`, `VALUE-${index}-padding`);
+    }
+    expect(vault.scrub(`token ${oldest}`)).toBe(`token ${HELD_SECRET_MASK}`);
+  });
+
+  it("masks a longer secret whole when a shorter held one is part of it", () => {
+    const vault = new SecretVault(clock);
+    vault.saveRef(ATLAS, "card-1", "short", "SHORT-secret");
+    vault.saveRef(ATLAS, "card-2", "long", "SHORT-secret-and-more");
+    expect(vault.scrub("SHORT-secret-and-more")).toBe(HELD_SECRET_MASK);
+  });
+
+  it("masks two held secrets that overlap without one containing the other", () => {
+    const vault = new SecretVault(clock);
+    vault.saveRef(ATLAS, "card-1", "left", "ABCD");
+    vault.saveRef(ATLAS, "card-2", "right", "DEFG");
+    expect(vault.scrub("ABCDEFG")).toBe(HELD_SECRET_MASK);
+  });
+
+  it("keeps the text around a masked secret, and masks every copy of it", () => {
+    const vault = new SecretVault(clock);
+    vault.saveRef(ATLAS, "card-1", "key", "ABCD");
+    expect(vault.scrub("before ABCD middle ABCD after")).toBe(`before ${HELD_SECRET_MASK} middle ${HELD_SECRET_MASK} after`);
+  });
+
+  it("masks a value many cards saved, without leaking the text between its copies", () => {
+    const vault = new SecretVault(clock);
+    for (let index = 0; index < 201; index += 1) vault.saveRef(ATLAS, `card-${index}`, `copy ${index}`, "SAME-secret");
+    expect(vault.scrub("SAME-secret and SAME-secret")).toBe(`${HELD_SECRET_MASK} and ${HELD_SECRET_MASK}`);
+  });
+
+  // scrub() runs on every transcript line, event and log line once any secret is held, so its work has to stay inside
+  // the text it was handed. Two hundred distinct live secrets over a repetitive text built one span per match before a
+  // single mask came out, which is millions of spans on a few kilobytes. The bound is wide so a slow machine passes.
+  it("takes time in proportion to the text when many distinct secrets are live", () => {
+    const vault = new SecretVault(clock);
+    for (let length = 4; length <= 203; length += 1) vault.saveRef(ATLAS, `card-${length}`, `key ${length}`, "A".repeat(length));
+    const text = "A".repeat(20_000);
+    const at = performance.now();
+    const out = vault.scrub(text);
+    expect(performance.now() - at).toBeLessThan(1_500);
+    expect(out).toBe(HELD_SECRET_MASK);
   });
 });

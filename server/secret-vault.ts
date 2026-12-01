@@ -270,10 +270,34 @@ export class SecretVault {
   scrub(text: string): string {
     if (!text || this.held.length === 0) return text;
     const now = this.now();
-    let out = text;
-    for (const entry of this.held) {
-      if (entry.until <= now) continue;
-      for (const form of entry.forms) if (out.includes(form)) out = out.split(form).join(HELD_SECRET_MASK);
+    // A value saved on many cards is held once per card, so the same form arrives repeatedly: scanning it once
+    // covers every copy in the text and keeps the work proportional to the distinct values held.
+    const forms = new Set(this.held.filter((entry) => entry.until > now).flatMap((entry) => entry.forms));
+    if (!forms.size) return text;
+    // Every copy of every live form, matched against the original text: masking them one after another let a form
+    // that overlaps an earlier match consume part of it and leave the remainder in the clear. A flag per position
+    // records what the matches cover, so overlapping forms mask the whole stretch whatever their order, and the work
+    // stays inside the text's own length instead of holding one span per match.
+    const covered = new Uint8Array(text.length);
+    let masking = 0;
+    for (const form of forms) {
+      for (let at = text.indexOf(form); at >= 0; at = text.indexOf(form, at + 1)) {
+        for (let index = at; index < at + form.length; index += 1) {
+          if (covered[index] === 0) { covered[index] = 1; masking += 1; }
+        }
+        // Nothing is left to find once every position is covered, so a repetitive text stops early.
+        if (masking === text.length) break;
+      }
+      if (masking === text.length) break;
+    }
+    if (masking === 0) return text;
+    let out = "";
+    let cursor = 0;
+    while (cursor < text.length) {
+      const start = cursor;
+      const masked = covered[cursor] === 1;
+      while (cursor < text.length && (covered[cursor] === 1) === masked) cursor += 1;
+      out += masked ? HELD_SECRET_MASK : text.slice(start, cursor);
     }
     return out;
   }
@@ -282,7 +306,12 @@ export class SecretVault {
     const forms = secretForms(value).sort((a, b) => b.length - a.length);
     if (!forms.length) return;
     this.held.push({ forms, until });
-    if (this.held.length > HELD_LIMIT) this.held.shift();
+    // The cap bounds memory, but a secret that has not expired must stay masked: evicting the oldest regardless
+    // would unmask a live one, and that failure shows a secret rather than hiding it.
+    if (this.held.length > HELD_LIMIT) {
+      const now = this.now();
+      this.held = this.held.filter((entry) => entry.until > now);
+    }
   }
 }
 
