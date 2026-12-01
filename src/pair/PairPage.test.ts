@@ -6,7 +6,7 @@ const f = vi.hoisted(() => ({ effects: [] as EffectCallback[], pair: vi.fn() }))
 vi.mock("react", async original => ({ ...await original<typeof import("react")>(), useEffect: (effect: EffectCallback) => { f.effects.push(effect); } }));
 vi.mock("../lib/session", async original => ({ ...await original<typeof import("../lib/session")>(), pairWithCode: f.pair, readSessionState: vi.fn().mockResolvedValue({ kind: "unauthenticated", error: "" }) }));
 vi.mock("../components/DesktopWorkspaceSwitcher", () => ({ DesktopWorkspaceSwitcher: () => null }));
-import { backToComputer, codeProblem, codeReady, openInAppLink, PairPage, pairIntro, pairsAutomatically, pairTitle, phoneBrowser, TeamLeftPage, teamPage, unencryptedPublic } from "./PairPage";
+import { backToComputer, codeProblem, codeReady, noCodeHint, openInAppLink, PairPage, pairIntro, pairsAutomatically, pairTitle, phoneBrowser, TeamLeftPage, teamPage, unencryptedPublic } from "./PairPage";
 import en from "../locales/en.json";
 import type { EnvironmentDescriptor } from "../lib/session";
 
@@ -70,6 +70,21 @@ it("a team's Cloud is called by the team's name, a person's own Cloud My Cloud",
   expect(pairTitle(descriptor({ cloudHome: true }), "code")).toBe("My Cloud");
   expect(pairTitle(descriptor({}), "email")).toBe("Sign in to Acme Labs");
   expect(pairTitle(null, "code")).toBe("Connect to this MausBot");
+});
+
+it("without a code: the command where it works, the app's Settings where the app runs the server, never a command it refuses", () => {
+  const descriptor = (selfUpdate: "operator" | "desktop-managed", capabilities: Record<string, unknown> = {}) =>
+    ({ environmentId: "e", label: "MacBook", platform: "darwin", version: "1", capabilities: { remoteSessions: true as const, selfUpdate, ...capabilities } }) as EnvironmentDescriptor;
+  expect(noCodeHint(null, false), "before the server describes itself, as before").toBe("command");
+  expect(noCodeHint(descriptor("operator"), false)).toBe("command");
+  // `openmausbot pair` is refused on a server the desktop app runs (cli-pairing.ts desktopOwnedRefusal).
+  expect(noCodeHint(descriptor("desktop-managed"), false)).toBe("app");
+  expect(noCodeHint(descriptor("desktop-managed"), true), "the app's own window: its Settings is the page that won't open").toBe("reopen");
+  expect(noCodeHint(descriptor("operator", { cloudHome: true }), false)).toBeNull();
+  expect(noCodeHint(descriptor("operator", { cloudHome: true, cloudTeam: true }), false)).toBeNull();
+  expect(en["pair.noCode.app"]).toContain("Settings → Devices");
+  expect(en["pair.noCode.app"]).not.toContain("openmausbot pair");
+  expect(en["pair.noCode.reopen"]).toContain("{app}");
 });
 
 it("names a wrong kind of code instead of letting it be sent as a wrong one", () => {

@@ -15,6 +15,7 @@ import { EngineProgress, engineDaemonAlive, statusReadMs } from "./browser/live-
 import { activeTargetOf, keyEvent, LivePage, pressChord, pressedAtOnce, type OpenSelect } from "./browser/live-page.ts";
 import type { PersonReason } from "./browser/input-log.ts";
 import { BROWSER_HELD_ELSEWHERE } from "../shared/browser-held.ts";
+import { subscribeHeartbeat } from "./sse-fanout.ts";
 
 const execute = promisify(execFile);
 /** A frame of the largest page the view sizes (MAX_PAGE_PIXELS) is up to about 2.8 MB of base64 for a page of noise, and two
@@ -181,7 +182,7 @@ interface Viewer extends OpenOptions {
   socket?: WebSocket;
   closed: boolean;
   blocked: boolean;
-  heartbeat?: NodeJS.Timeout;
+  stopHeartbeat?: () => void;
   drainTimer?: NodeJS.Timeout;
   /** A frame upstream still waits on: acknowledged once the view has fewer than FRAME_WINDOW frames on their way. */
   frameSeq?: number;
@@ -359,7 +360,7 @@ export class BrowserLive {
     this.viewers.delete(viewer.id);
     this.requests.forget(viewer.id);
     if (viewer.requested) this.fit(viewer.session);
-    clearTimeout(viewer.heartbeat); clearTimeout(viewer.drainTimer);
+    viewer.stopHeartbeat?.(); viewer.stopHeartbeat = undefined; clearTimeout(viewer.drainTimer);
     viewer.socket?.close();
     viewer.hiddenFrame = undefined; viewer.pendingFrame = undefined; viewer.unacked.clear();
     this.unwatchDialogs(viewer);
@@ -786,13 +787,12 @@ export class BrowserLive {
         socket.addEventListener("open", () => { clearTimeout(timer); socket.removeEventListener("error", failed); socket.removeEventListener("close", failed); resolve(); }, { once: true });
       });
       if (!this.current(viewer)) { this.close(viewer); return; }
-      viewer.heartbeat = setInterval(() => {
+      viewer.stopHeartbeat = subscribeHeartbeat(HEARTBEAT_MS, () => {
         const oldest = viewer.unacked.values().next().value;
         if (!this.current(viewer) || (oldest !== undefined && Date.now() - oldest > 2 * HEARTBEAT_MS)) { this.close(viewer, true, true); return; }
         this.control(viewer.session);
         this.send(viewer, { type: "heartbeat" });
-      }, HEARTBEAT_MS);
-      viewer.heartbeat.unref();
+      });
     } catch (error) {
       console.warn("browser-live:", error);
       if (error instanceof BrowserUnresponsiveError) this.startEvents(viewer);

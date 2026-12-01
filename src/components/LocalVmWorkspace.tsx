@@ -284,10 +284,16 @@ function LocalVmPane({
   useEffect(() => {
     if (!botId) return;
     const controller = new AbortController();
-    const timer = window.setInterval(() => void refreshStatus(controller.signal), 30_000);
+    const poll = () => {
+      if (document.visibilityState === "hidden") return;
+      void refreshStatus(controller.signal);
+    };
+    const timer = window.setInterval(poll, 30_000);
+    document.addEventListener("visibilitychange", poll);
     return () => {
       controller.abort();
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", poll);
     };
   }, [botId, refreshStatus]);
 
