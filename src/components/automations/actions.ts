@@ -42,6 +42,17 @@ export function useAutomationActions() {
     dispatch({ type: "webhookPatched", webhook: response.webhook });
   };
 
+  const setResultsThread = (automation: Automation, resultsThreadId: string | null) => attempt(`destination:${automation.id}`, async () => {
+    const id = automation.id;
+    if (automation.kind === "webhook") {
+      const response = await api(`/api/webhooks/${id}`, { method: "PATCH", body: JSON.stringify({ preferredThreadId: resultsThreadId }) });
+      dispatch({ type: "webhookPatched", webhook: response.webhook });
+      return;
+    }
+    const response = await api(`/api/routines/${id}`, { method: "PATCH", body: JSON.stringify({ resultsThreadId }) });
+    dispatch({ type: "routinePatched", routine: response.routine });
+  });
+
   const toggle = (automation: Automation) => attempt(`toggle:${automation.id}`, () => setEnabled(automation, !automation.enabled));
 
   /** Forgets the last refusal and what it was about, so it no longer shows beside that automation. */
@@ -99,5 +110,5 @@ export function useAutomationActions() {
     if (response.run) dispatch({ type: "routineRunPatched", run: response.run });
   });
 
-  return { busy, error, errorFor, setError, clearError, copied, setEnabled, toggle, runNow, remove, removeConfirmed, copyAddress, openRun, cancelRun };
+  return { busy, error, errorFor, setError, clearError, copied, setEnabled, setResultsThread, toggle, runNow, remove, removeConfirmed, copyAddress, openRun, cancelRun };
 }

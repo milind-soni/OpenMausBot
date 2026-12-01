@@ -7,6 +7,7 @@ import { copyText } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { isRoutineProblemRun } from "@/lib/routines";
 import { loadWebhookCredentials, webhookCredentialStore } from "@/lib/webhook-credentials";
+import { ResultsDestination } from "../routines/ResultsDestination";
 import { AppEventsSection } from "./AppEventsSection";
 import { type AutomationActions, useAllAutomationActions } from "./app-actions";
 import { FixButton, StatusMark } from "./parts";
@@ -27,7 +28,7 @@ export function AutomationPanel({ automation, sentence, onClose, onEdit, onDelet
   actions?: AutomationActions;
 }) {
   useMinuteTick();
-  const state = useStoreSelector((s) => ({ bots: s.bots, config: s.config, webhookAttempts: s.webhookAttempts, webhookIngress: s.webhookIngress, webhooks: s.webhooks }), sameFields), dispatch = useStoreDispatch();
+  const state = useStoreSelector((s) => ({ bots: s.bots, routines: s.routines, config: s.config, webhookAttempts: s.webhookAttempts, webhookIngress: s.webhookIngress, webhooks: s.webhooks }), sameFields), dispatch = useStoreDispatch();
   const [unseenRunIds] = useState(() => new Set(automation.runs.filter((run) => isRoutineProblemRun(run) && !run.seenAt).map((run) => run.id)));
   const visibleRuns = automation.runs.filter((run, index) => index < RECENT || unseenRunIds.has(run.id) || (isRoutineProblemRun(run) && !run.seenAt));
   useEffect(() => {
@@ -36,6 +37,7 @@ export function AutomationPanel({ automation, sentence, onClose, onEdit, onDelet
   const ownActions = useAllAutomationActions();
   const actions = listActions ?? ownActions;
   const status = automationStatus(automation);
+  const routine = automation.kind === "schedule" ? state.routines?.find((candidate) => candidate.id === automation.id) : undefined;
   const webhook = automation.kind === "webhook" ? state.webhooks.find((candidate) => candidate.id === automation.id) : undefined;
   const credential = webhook ? loadWebhookCredentials(webhookCredentialStore())[webhook.id] : undefined;
   const receiving = state.webhookIngress?.available !== false;
@@ -73,6 +75,13 @@ export function AutomationPanel({ automation, sentence, onClose, onEdit, onDelet
           {reason && <span className="min-w-0 text-ink-secondary">{reason}</span>}
           <FixButton automation={automation} status={status} actions={actions} onEdit={onEdit} />
         </div>
+
+        {!state.config?.team && (routine?.target === "bot" || (!state.config?.cloudHome && ((webhook && !webhook.groupId) || automation.appTrigger))) && <fieldset disabled={Boolean(actions.busy)}>
+          <ResultsDestination bot={state.bots.find((bot) => bot.id === automation.botId)} event={automation.kind !== "schedule"}
+            lastReportedThreadId={routine?.lastReportedThreadId ?? webhook?.lastReportedThreadId ?? webhook?.resultsThreadId ?? automation.appTrigger?.lastReportedThreadId}
+            value={routine?.resultsThreadId ?? webhook?.preferredThreadId ?? automation.appTrigger?.preferredThreadId ?? null}
+            onChange={(threadId) => void actions.setResultsThread(automation, threadId ?? null)} />
+        </fieldset>}
 
         {webhook && (
           <section className="rounded-xl border border-hairline/45 bg-inset/50 p-3.5">

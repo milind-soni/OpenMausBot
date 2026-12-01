@@ -52,6 +52,9 @@ export function useAllAutomationActions() {
     runNow: (automation: Automation) => automation.kind === "app"
       ? attempt(`run:${automation.id}`, () => appTriggerApi.test(automation.id))
       : handOn(() => base.runNow(automation)),
+    setResultsThread: (automation: Automation, threadId: string | null) => automation.kind === "app"
+      ? attempt(`destination:${automation.id}`, () => appTriggerApi.update(automation.id, { preferredThreadId: threadId }))
+      : handOn(() => base.setResultsThread(automation, threadId)),
     copyAddress: (webhookId: string, replace?: boolean) => handOn(() => base.copyAddress(webhookId, replace)),
     cancelRun: (...args: Parameters<typeof base.cancelRun>) => handOn(() => base.cancelRun(...args)),
     remove: async (automation: Automation, question: string): Promise<boolean> => {

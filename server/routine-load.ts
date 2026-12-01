@@ -104,6 +104,7 @@ export function loadRoutine(routine: Routine, now: number): Routine | null {
     attachments: loadAttachments(routine.attachments),
     sourceThreadId: persistedSourceThreadId.parse(routine.sourceThreadId),
     resultsThreadId: persistedSourceThreadId.parse(routine.resultsThreadId),
+    lastReportedThreadId: persistedSourceThreadId.parse(routine.lastReportedThreadId),
     overlap: routine.overlap === "queue" ? "queue" : undefined,
     runOnStartup: routine.runOnStartup === true ? true : undefined,
     modelSelection: routine.target === "room-goal" ? undefined : loadModelSelection(routine.modelSelection),
