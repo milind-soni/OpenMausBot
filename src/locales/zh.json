@@ -590,6 +590,7 @@
   "modelgoOffer.line": "一把 API 密钥，畅用所有模型。",
   "modelgoOffer.sponsor": "赞助",
   "modelgoOffer.getKey": "获取 ModelGo 密钥",
+  "modelgoOffer.addKey": "添加密钥",
   "modelgoOffer.name": "ModelGo",
   "modelgoOffer.link": "获取密钥",
   "cloudIntro.badge.one": "免费 1 天",

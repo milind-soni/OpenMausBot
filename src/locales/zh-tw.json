@@ -11103,6 +11103,7 @@
   "modelgoOffer.line": "一把 API 金鑰，暢用所有模型。",
   "modelgoOffer.sponsor": "贊助",
   "modelgoOffer.getKey": "取得 ModelGo 金鑰",
+  "modelgoOffer.addKey": "新增金鑰",
   "modelgoOffer.name": "ModelGo",
   "modelgoOffer.link": "取得金鑰",
   "whatsNew.team.videoLabel": "MausBot 中團隊的群組對話：成員與機器人的訊息，以及各自的回覆。",
