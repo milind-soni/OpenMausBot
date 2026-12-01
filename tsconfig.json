@@ -19,6 +19,6 @@
       "@/*": ["./src/*"]
     }
   },
-  "include": ["src", "vite.config.ts"],
+  "include": ["src", "growth99/src", "vite.config.ts"],
   "exclude": ["src/locales/source-hashes.json"]
 }

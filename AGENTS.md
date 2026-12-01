@@ -27,3 +27,10 @@ name, a type, an extracted function, one shared helper. A rule ("never X",
 rule that guards correctness; fix the code.
 
 More specific `AGENTS.md` files override this note within their directories.
+
+## Growth99 fork
+
+This repository is Growth99's fork of upstream OpenMausBot. Read
+[`growth99/README.md`](growth99/README.md) before any change: Growth99 code lives
+in `growth99/`, upstream files get only `growth99:` hooks, and every touched
+upstream file is listed in [`growth99/CUSTOMIZATIONS.md`](growth99/CUSTOMIZATIONS.md).

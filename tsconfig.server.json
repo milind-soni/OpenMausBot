@@ -25,7 +25,8 @@
     "server",
     "companion",
     "enterprise",
-    "connector"
+    "connector",
+    "growth99/server"
   ],
   "exclude": [
     "server/drivers/pi-mcp-extension.ts"
