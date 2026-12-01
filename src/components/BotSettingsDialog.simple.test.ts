@@ -1286,18 +1286,28 @@ describe("the drill-in pages", () => {
     expect(switches(cannot.html)).toBe(0);
   });
 
-  it("lists the MCP servers under the apps with a switch each, that writes the explicit list like Access", () => {
+  it("lists MCP servers under Apps and changes the selected server only", async () => {
+    const savedBot = makeBot({ mcpServers: ["linear"] });
+    fixture.api = vi.fn(async (path) => path === "/api/bots/scout" ? { bot: savedBot } : { servers: [] });
     fixture.mcp.servers = [{ name: "dodopayments-remote", enabled: true }, { name: "linear", enabled: true }];
     const rendered = body("apps");
     expect(rendered.html).toContain("MCP servers");
     expect(find(rendered, "aria-label", "Scout can use dodopayments-remote").props.checked).toBe(true);
     click(find(rendered, "aria-label", "Scout can use dodopayments-remote"));
-    expect(patch).toHaveBeenLastCalledWith({ mcpServers: ["linear"] });
+    expect(fixture.api).toHaveBeenLastCalledWith("/api/bots/scout", {
+      method: "PATCH",
+      body: JSON.stringify({ mcpSwitch: { name: "dodopayments-remote", on: false } }),
+    });
 
-    const narrowed = body("apps", makeBot({ mcpServers: ["linear"] }));
+    await vi.waitFor(() => expect(fixture.dispatch).toHaveBeenCalledWith({ type: "botPatched", bot: savedBot }));
+    const narrowed = body("apps", savedBot);
     expect(find(narrowed, "aria-label", "Scout can use dodopayments-remote").props.checked).toBe(false);
     click(find(narrowed, "aria-label", "Scout can use dodopayments-remote"));
-    expect(patch).toHaveBeenLastCalledWith({ mcpServers: ["linear", "dodopayments-remote"] });
+    expect(fixture.api).toHaveBeenLastCalledWith("/api/bots/scout", {
+      method: "PATCH",
+      body: JSON.stringify({ mcpSwitch: { name: "dodopayments-remote", on: true } }),
+    });
+    await vi.waitFor(() => expect(fixture.dispatch).toHaveBeenCalledTimes(2));
   });
 
   it("shows a server that is off everywhere or for this bot as a disabled switch with why, and ignores it while busy", () => {
@@ -1311,7 +1321,7 @@ describe("the drill-in pages", () => {
     const busy = body("apps", makeBot({ busy: true }));
     expect(find(busy, "aria-label", "Scout can use linear").props.disabled).toBe(true);
     click(find(busy, "aria-label", "Scout can use linear"));
-    expect(patch).not.toHaveBeenCalled();
+    expect(fixture.api).not.toHaveBeenCalled();
   });
 
   it("draws no MCP card while loading or when the bot has no server, and says so when the list cannot load", () => {
