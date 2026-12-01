@@ -16,6 +16,15 @@ describe("topic navigation belongs to the viewer, not the shared room", () => {
     expect(reducer(ready, { type: "closeRoomTopics", groupId: "other" }).roomTopics).toBe(start.roomTopics);
     expect(reducer(ready, topic)).toMatchObject({ roomTopics: null, groups: [{ threadId: "shared" }] });
   });
+  it.each(["list", "composer"] as const)("keeps the %s and its conversation when the same room regains window focus", (focus) => {
+    const conversation = reducer(state, openFeedThread(room.id, "chosen"));
+    const showing = reducer(conversation, { ...list, focus });
+    const refocused = reducer(showing, { type: "select", id: room.id, keepPanel: true });
+    expect(refocused.roomTopics).toEqual({ groupId: room.id, focus });
+    expect(refocused.forkPanel?.threadId).toBe("chosen");
+    expect(refocused.groups[0]?.threadId).toBe("shared");
+    expect(reducer(showing, { type: "select", id: "another-room", keepPanel: true })).toMatchObject({ roomTopics: null, forkPanel: null });
+  });
   it("keeps a new-topic draft distinct from the list and clears either on navigation away", () => {
     const creating = reducer(state, { type: "select", id: room.id, roomTopics: "composer" });
     expect(creating.roomTopics).toEqual({ groupId: room.id, focus: "composer" });

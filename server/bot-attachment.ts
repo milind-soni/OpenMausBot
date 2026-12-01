@@ -165,14 +165,29 @@ export interface SavedBotAttachment {
   fresh?: boolean;
 }
 
-export async function saveBotAttachment(input: SaveBotAttachmentInput): Promise<SavedBotAttachment> {
+/** Opens a file only from the places a bot may send from: its roots (VM workspace first), its inbox, this conversation's attachments. */
+async function openBotFile(input: Omit<SaveBotAttachmentInput, "name" | "byContent">): Promise<OpenedMessageFile> {
   const requested = input.path.trim();
   if (!requested) throw statusError(400, "path is required");
   const guestHost = input.guest ? guestWorkspaceToHost(requested, input.guest.root, input.guest.host) : null;
   // A bot with a VM works in it: a relative path means its VM workspace first.
   const roots = input.guest ? [input.guest.host, ...input.roots] : input.roots;
   // A VM turn's tools never wrote to the host, so it gets roots only.
-  const file = await openSource(guestHost ?? requested, roots, input.guest ? undefined : input.savedThisTurn, guestHost ? undefined : input.inbox, guestHost ? undefined : input.attached);
+  return openSource(guestHost ?? requested, roots, input.guest ? undefined : input.savedThisTurn, guestHost ? undefined : input.inbox, guestHost ? undefined : input.attached);
+}
+
+/** A bot's own file read whole, by the same rule as attach_file, for a tool that sends it on (an email attachment). */
+export async function readBotFile(input: Omit<SaveBotAttachmentInput, "name" | "byContent">): Promise<{ name: string; mime: string; content: Buffer }> {
+  const file = await openBotFile(input);
+  try {
+    return { name: file.name, mime: mimeFor(file.name), content: await file.handle.readFile() };
+  } finally {
+    await file.handle.close().catch(() => undefined);
+  }
+}
+
+export async function saveBotAttachment(input: SaveBotAttachmentInput): Promise<SavedBotAttachment> {
+  const file = await openBotFile(input);
   try {
     const mime = mimeFor(file.name);
     const name = displayNameFor(input.name, file.name);

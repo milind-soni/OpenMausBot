@@ -40,4 +40,14 @@ describe("wait notice codes", () => {
     expect(chatNotice("chat.notice.waitBotGone", words.params)).toBe(notice.text);
     expect(waitNoticeText(wait({ kind: "file_missing", path: "/fixture/Report.txt" }), notice)).toBeUndefined();
   });
+
+  it("codes a fired wait whose follow-up never started as that, even when it waited on a bot", () => {
+    for (const condition of [{ kind: "bot_idle", botId: "peer", botName: "Scout", sawBusy: true }, { kind: "file_exists", path: "/fixture/Report.txt" }] as const) {
+      const record = { ...wait(condition), followUpTries: 5 };
+      const text = chatNotice("chat.notice.waitFollowUpLost", { label: record.label });
+      const words = waitNoticeText(record, { status: "stopped", text })!;
+      expect(words.key).toBe("chat.notice.waitFollowUpLost");
+      expect(chatNotice("chat.notice.waitFollowUpLost", words.params)).toBe(text);
+    }
+  });
 });

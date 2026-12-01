@@ -35,6 +35,7 @@ function TopicList({ group, bots, work, selected, onPick, onRemove }: TopicListP
   const dispatch = useStoreDispatch();
   const team = useStoreSelector((s) => Boolean(s.config?.team));
   const you = useStoreSelector((s) => s.config?.profile?.name?.trim()) || t("room.feed.you");
+  const yourPicture = useStoreSelector((s) => s.config?.profile?.avatarUrl) || undefined;
   const now = useRelativeNow();
   const [archived, setArchived] = useState(false);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
@@ -60,7 +61,7 @@ function TopicList({ group, bots, work, selected, onPick, onRemove }: TopicListP
         {items.map((item) => item.kind === "fold" ? <li key={item.key}>
           <button type="button" data-feed-fold={item.key} className="ui-button ui-button-sm ms-10" onClick={() => setUnfolded((prev) => new Set([...prev, ...unfoldStep(item)]))}>
             {item.threadIds.length === 1 ? t("room.feed.closedOne") : t("room.feed.closedMany", { count: item.threadIds.length })}</button>
-        </li> : <RoomFeedRow key={item.row.threadId} row={item.row} groupId={group.id} bots={bots} you={you} now={now} open={item.row.threadId === selected} onOpen={onPick} actions={actions} />)}
+        </li> : <RoomFeedRow key={item.row.threadId} row={item.row} groupId={group.id} bots={bots} you={you} yourPicture={yourPicture} now={now} open={item.row.threadId === selected} onOpen={onPick} actions={actions} />)}
       </ol>}
   </div>{hidden.dir && <JumpToLatestButton up={hidden.dir === "above"} label={t(hidden.dir === "above" ? "room.feed.unreadAbove" : "room.feed.unreadBelow")} onClick={hidden.jump} style={{ bottom: 12 }} />}</>;
 }

@@ -10,7 +10,7 @@ export function withRoomTopics(state: AppState, action: Action): AppState {
     return { ...state, roomTopics: { groupId: action.groupId, focus: action.focus } };
   }
   if (action.type === "select" && action.roomTopics) return { ...state, roomTopics: { groupId: action.id, focus: action.roomTopics } };
-  if (open && (state.selectedId !== open.groupId || state.activeView !== "chat" || action.type === "select" ||
+  if (open && (state.selectedId !== open.groupId || state.activeView !== "chat" || (action.type === "select" && !action.keepPanel) ||
     (action.type === "closeRoomTopics" && action.groupId === open.groupId) || (action.type === "openForkPanel" && !action.roomEntry))) {
     return { ...state, roomTopics: null };
   }

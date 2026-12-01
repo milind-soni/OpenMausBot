@@ -7,7 +7,9 @@ import type { Group, GroupTask } from "@/state/store";
 import type { FeedThread } from "./use-room-threads";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const fixture = vi.hoisted(() => ({ threads: [] as FeedThread[], state: { config: { team: false } } }));
+const fixture = vi.hoisted(() => ({ threads: [] as FeedThread[], state: { config: {
+  team: false, profile: { name: "Sam", avatarUrl: "/api/attachments/5f0c2b1e-8a43-4c1d-9e7a-2b6f1d3c4e5a.webp" },
+} } }));
 vi.mock("@/state/store-select", () => ({ useStoreDispatch: () => vi.fn(), useStoreSelector: (select: (s: typeof fixture.state) => unknown) => select(fixture.state) }));
 vi.mock("./use-room-threads", () => ({ useRoomThreads: () => ({ threads: fixture.threads, failed: false, retry: vi.fn() }) }));
 const { RoomTopicsDrawer } = await import("./RoomTopicsDrawer");
@@ -35,6 +37,17 @@ it("starts a short list just under the drawer header and shows each topic's work
   expect(rows[0]!.querySelector('[data-feed-work="needs"]')?.textContent).toBe("Needs Mira");
   expect(rows[1]!.querySelector("[data-feed-work]")).toBeNull();
   expect(document.activeElement?.id).toBe("room-topics-drawer");
+});
+
+it("shows the viewer's profile photo on their topic and reply, but not on someone else's topic", () => {
+  const mine = thread("mine"), other = thread("other");
+  mine.summary.first.speaker = { person: {} };
+  other.summary.replies = 1; other.summary.repliers = [{ person: {} }];
+  render([mine, other]);
+  const face = "[data-avatar-kind=person]";
+  expect(document.querySelector(`[data-feed-thread=mine] ${face}`)?.getAttribute("src")).toBe(fixture.state.config.profile.avatarUrl);
+  expect(document.querySelector(`[data-feed-thread=other] ${face}`)?.getAttribute("data-avatar")).toBe("initials");
+  expect(document.querySelector(`[data-feed-thread=other] [data-feed-repliers] ${face}`)?.getAttribute("src")).toBe(fixture.state.config.profile.avatarUrl);
 });
 
 it("keeps a topic closed by a bot folded until requested", () => {
