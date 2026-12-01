@@ -4493,5 +4493,6 @@
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "botIdentity.ai.keyNeeded": "Для зображень потрібен API-ключ для зображень. Підписки на ШІ, як-от Antigravity чи Gemini, тут їх не створюють.",
   "botIdentity.ai.getGeminiKey": "Отримати API-ключ Gemini",
-  "publishedApps.access.owner": "Лише ви"
+  "publishedApps.access.owner": "Лише ви",
+  "pair.backTo": "Повернутися: {place}"
 }

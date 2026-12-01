@@ -8348,5 +8348,6 @@
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "botIdentity.ai.keyNeeded": "画像の作成には画像用の API キーが必要です。Antigravity や Gemini などの AI サブスクリプションでは、ここで画像を作成できません。",
   "botIdentity.ai.getGeminiKey": "Gemini の API キーを取得",
-  "publishedApps.access.owner": "自分のみ"
+  "publishedApps.access.owner": "自分のみ",
+  "pair.backTo": "{place}に戻る"
 }

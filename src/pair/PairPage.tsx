@@ -82,6 +82,12 @@ export function pairTitle(environment: EnvironmentDescriptor | null, mode: "emai
   return t(mode === "email" ? "pair.signInTo" : "pair.connectTo", { name: environment?.label ?? t("pair.thisOpenMausBot", { app: productName() }) });
 }
 
+/** In the app, on a saved server's page (never this computer's own): the way back to This computer, else null. */
+export function backToComputer(ogb: Window["ogb"] = typeof window === "undefined" ? undefined : window.ogb): (() => Promise<unknown>) | null {
+  const back = ogb?.workspaces?.thisComputer;
+  return ogb?.app?.ownPage === false && typeof back === "function" ? back : null;
+}
+
 /** A team's page whose session ended because its person is no longer in the team: one sentence, nothing that can't work. */
 export function TeamLeftPage({ team }: { team: string | null }) {
   return <main data-team-left className="flex min-h-screen items-center justify-center bg-app px-6 text-ink">
@@ -134,6 +140,7 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
   const ownServer = !cloudHome && environment?.capabilities.cloudTeam !== true;
   const problem = codeProblem(code);
   const where = typeof location !== "undefined" && typeof location.protocol === "string" ? location : null;
+  const back = backToComputer();
 
   async function submitCode(e: React.FormEvent) {
     e.preventDefault();
@@ -299,6 +306,11 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
             ) : null}
           </form>
         )}
+        {back && !opening ? (
+          <button type="button" data-pair-this-computer onClick={() => void back().catch(() => {})} className="ui-button ui-button-md mt-5 w-full">
+            {t("pair.backTo", { place: t("place.local") })}
+          </button>
+        ) : null}
       </div>
     </main>
   );

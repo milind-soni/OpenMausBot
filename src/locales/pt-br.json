@@ -10426,6 +10426,7 @@
   "pair.myCloud": "My Cloud",
   "pair.signInTo": "Entrar em {name}",
   "pair.connectTo": "Conectar a {name}",
+  "pair.backTo": "Voltar para {place}",
   "shortcuts.toggle-sidebar": "Recolher ou expandir a barra lateral",
   "readyBots.bot.social.title": "Gerente de redes sociais",
   "readyBots.bot.social.description": "Planeja seus posts e os adiciona ao Postiz como rascunhos ou posts agendados para você revisar.",

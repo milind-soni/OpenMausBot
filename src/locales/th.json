@@ -10369,6 +10369,7 @@
   "pair.team.openHint": "ลงชื่อเข้าใช้ที่นั่นด้วยอีเมล แล้วกลับมาที่นี่โดยตรง",
   "pair.signInTo": "ลงชื่อเข้าใช้ {name}",
   "pair.connectTo": "เชื่อมต่อกับ {name}",
+  "pair.backTo": "กลับไปที่ {place}",
   "shortcuts.toggle-sidebar": "ย่อหรือขยายแถบด้านข้าง",
   "readyBots.bot.social.title": "ผู้จัดการโซเชียลมีเดีย",
   "readyBots.bot.social.description": "วางแผนโพสต์แล้วเพิ่มลง Postiz เป็นฉบับร่างหรือโพสต์ตามกำหนดเวลา เพื่อให้คุณตรวจสอบ",

@@ -10507,6 +10507,7 @@
   "pair.team.openHint": "You sign in there with your email, then come straight back here.",
   "pair.signInTo": "Sign in to {name}",
   "pair.connectTo": "Connect to {name}",
+  "pair.backTo": "Back to {place}",
   "shortcuts.toggle-sidebar": "Collapse or expand the sidebar",
   "readyBots.bot.social.title": "Social media manager",
   "readyBots.bot.social.description": "Plans your posts and adds them to Postiz as drafts or scheduled posts, ready for you to review.",
