@@ -24,15 +24,20 @@ export function optimisticUserMessage(
   };
 }
 
+/** The leaf the server holds once an optimistic send is rolled back: from the send's parent, follow the first real
+ * child that arrived after it, down to the end. Children can arrive before their parents (a late parent insertion
+ * re-parents its former children in place), so this walks the parent links rather than the array order. */
 export function leafAfterOptimisticRollback(messages: readonly Message[], optimistic: Message): string | null {
+  const later = messages.slice(messages.indexOf(optimistic) + 1)
+    .filter((message) => !(message.sendId && message.id === optimisticMessageId(message.sendId)));
   let leafId = optimistic.parentId ?? null;
-  for (let index = messages.indexOf(optimistic) + 1; index < messages.length; index++) {
-    const message = messages[index]!;
-    if ((message.parentId ?? null) !== leafId) continue;
-    if (message.sendId && message.id === optimisticMessageId(message.sendId)) continue;
-    leafId = message.id;
+  const seen = new Set<string | null>([leafId]);
+  for (;;) {
+    const child = later.find((message) => (message.parentId ?? null) === leafId);
+    if (!child || seen.has(child.id)) return leafId;
+    seen.add(child.id);
+    leafId = child.id;
   }
-  return leafId;
 }
 
 /** Whether the server's copy of a send is in these messages. */

@@ -1361,6 +1361,29 @@ describe("optimistic sent messages", () => {
     expect(openBot.activeLeafId).toBe(delivered.id);
   });
 
+  it("rolls a send back to the server's leaf when a late parent insertion lands after its children", () => {
+    const reply: Message = {
+      id: "live-reply", role: "bot", kind: "text", text: "Finished", at: 3, parentId: root.id,
+    };
+    const inserted: Message = {
+      id: "inserted", role: "bot", kind: "text", text: "Earlier step", at: 2, parentId: root.id,
+    };
+    const { threadId } = bot;
+    const sent = reducer(
+      { ...initialState, bots: [{ ...bot, busy: true, messages: [root] }], selectedId: bot.id },
+      { type: "send", botId: bot.id, threadId, sendId: "s", text: "Follow up" },
+    );
+    const replied = reducer(sent, { type: "messageAdded", threadId, message: reply });
+    const withInserted = reducer(replied, { type: "messageAdded", threadId, message: inserted });
+    const reparented = reducer(withInserted, {
+      type: "messagePatched", threadId, message: { ...reply, parentId: inserted.id },
+    });
+    expect(reparented.bots[0]?.messages.map((message) => message.id))
+      .toEqual([root.id, "optimistic-s", reply.id, inserted.id]);
+    const removed = reducer(reparented, { type: "optimisticMessageRemoved", threadId, sendId: "s" });
+    expect(removed.bots[0]?.activeLeafId).toBe(reply.id);
+  });
+
   describe("edits", () => {
     const question: Message = { id: "q1", role: "user", kind: "text", text: "first try", at: 2, parentId: root.id };
     const answer: Message = { id: "a1", role: "bot", kind: "text", text: "old answer", at: 3, parentId: question.id };
