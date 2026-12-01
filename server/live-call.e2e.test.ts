@@ -2,6 +2,7 @@
 import { randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,6 +30,8 @@ posixOnly("Live call e2e", () => {
   let base = "";
   let output = "";
   let live: FakeOpenAiLive;
+  let fish: Server;
+  const fishRequests: { path?: string; key?: string; agent?: string }[] = [];
   /** while missing, the `steer` engine holds its turn open after its tool result */
   let steerGate = "";
   /** the fake claude's one-shot replies, by a marker in the prompt */
@@ -76,6 +79,17 @@ posixOnly("Live call e2e", () => {
     chmodSync(FAKE_ACP, 0o755);
     chmodSync(FAKE_CODEX, 0o755);
     live = await startFakeOpenAiLive();
+    fish = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const json = Buffer.concat(chunks).toString();
+      fishRequests.push({ path: req.url, key: req.headers.authorization, agent: json ? JSON.parse(json).agent_id : undefined });
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ session_id: "fish-session", transport: "livekit", token: "fixture-token", livekit_url: "wss://fish.invalid" }));
+    });
+    await new Promise<void>((resolve) => fish.listen(0, "127.0.0.1", resolve));
+    const fishAddress = fish.address();
+    if (!fishAddress || typeof fishAddress === "string") throw new Error("Fish fixture did not open a TCP port");
     home = mkdtempSync(join(tmpdir(), "omb-live-call-"));
     mkdirSync(join(home, ".openmausbot"), { recursive: true });
     steerGate = join(home, "steer.gate");
@@ -123,6 +137,8 @@ posixOnly("Live call e2e", () => {
         OMB_WEBHOOK_PORT: String(port + 1),
         OMB_OPENAI_LIVE_URL: live.url,
         OMB_OPENAI_LIVE_KEY: LIVE_KEY,
+        OMB_FISH_LIVE_URL: `http://127.0.0.1:${fishAddress.port}`,
+        OMB_FISH_AUDIO_API_KEY: "fixture-fish-key",
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -144,8 +160,47 @@ posixOnly("Live call e2e", () => {
   afterAll(async () => {
     await waitForExit(child, { signal: "SIGTERM" });
     await live?.stop();
+    if (fish) await new Promise<void>((resolve) => fish.close(() => resolve()));
     if (home) await removeTempDir(home);
   });
+
+  it("uses the selected Fish agent on web and a different bot's GPT-Live preset on a native call", async () => {
+    const fishBot = await createBot();
+    const openAiBot = await createBot();
+    const patchBot = (botId: string, patch: unknown) => fetch(`${base}/api/bots/${botId}`, {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(patch),
+    });
+    const patchWorkspace = (provider: string) => fetch(`${base}/api/live/settings`, {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider }),
+    });
+    try {
+      expect((await patchBot(fishBot.id, { liveOverride: { provider: "fish", fishAgentId: "agent_selected", key: "untrusted" } })).status).toBe(400);
+      const saved = await patchBot(fishBot.id, { liveOverride: { provider: "fish", fishAgentId: "agent_selected" } });
+      expect(saved.status).toBe(200);
+      expect(await saved.json()).toMatchObject({ bot: { liveOverride: { provider: "fish", fishAgentId: "agent_selected" } } });
+      expect((await patchWorkspace("gemini")).status).toBe(200);
+      const denied = await post("/api/live/session", { botId: fishBot.id, client: "android", sdp: SDP });
+      expect(denied.status).toBe(400);
+      const started = await post("/api/live/session", { botId: fishBot.id, client: "web" });
+      expect(started).toMatchObject({ status: 201, body: { transport: { type: "fish" } } });
+      expect(fishRequests).toEqual([{ path: "/v1/agent/sessions", key: "Bearer fixture-fish-key", agent: "agent_selected" }]);
+      const { call: fishCall, transport } = started.body as { call: LiveCallState; transport: { relayToken: string; session: { session_id: string } } };
+      await post("/api/live/relay", { token: transport.relayToken, sessionId: transport.session.session_id, events: [{ type: "connected" }] });
+      expect((await post("/api/live/call/end", { callId: fishCall.callId })).status).toBe(200);
+
+      expect((await patchBot(openAiBot.id, { liveOverride: { provider: "openai" }, liveVoice: "cedar" })).status).toBe(200);
+      const { call, session } = await startCall(openAiBot.id, "android");
+      expect(session.body).toMatchObject({ session: { audio: { output: { voice: "cedar" } } } });
+      await live.waitForAttach(session.id);
+      expect((await post("/api/live/call/end", { callId: call.callId })).status).toBe(200);
+      expect((await patchBot(openAiBot.id, { liveOverride: null })).status).toBe(200);
+      expect((await post("/api/live/session", { botId: openAiBot.id, client: "android", sdp: SDP })).status).toBe(400);
+    } finally {
+      const { call } = await (await fetch(`${base}/api/live/call`)).json() as { call: LiveCallState | null };
+      if (call) await post("/api/live/call/end", { callId: call.callId });
+      await patchWorkspace("openai");
+    }
+  }, 40_000);
 
   it("runs a spoken request through the bot and speaks the answer", async () => {
     const bot = await createBot();
@@ -194,6 +249,65 @@ posixOnly("Live call e2e", () => {
       sse.close();
     }
   }, 40_000);
+
+  it("keeps the opted-in OpenAI session through standby while the bot replies", async () => {
+    rmSync(steerGate, { force: true });
+    const bot = await createBot("steer", "claude-fake");
+    const sse = await openSse(`${base}/api/events`);
+    let callId = "";
+    try {
+      const saved = await fetch(`${base}/api/live/settings`, {
+        method: "PATCH", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ standby: true, standbyIdleSeconds: 10 }),
+      });
+      expect(saved.status).toBe(200);
+      expect(await saved.json()).toMatchObject({ live: { standby: true, standbyIdleSeconds: 10 } });
+      expect(await (await fetch(`${base}/api/config`)).json()).toMatchObject({ live: { standby: true, standbyIdleSeconds: 10 } });
+
+      const before = live.sessions.length;
+      const { call, session } = await startCall(bot.id);
+      callId = call.callId;
+      expect(session.body.session).toMatchObject({ wake_policy: { type: "speech" }, idle_timeout_s: 10 });
+      expect(live.sessions).toHaveLength(before + 1);
+      await live.waitForAttach(session.id);
+      live.emit(session.id, { type: "session.input_transcript.delta", delta: "check the standby report", start_ms: 100, end_ms: 900 });
+      live.emit(session.id, { type: "session.delegation.created", offset_ms: 950, delegation: { id: "del_standby", target: "client", type: "delegation" } });
+      const asked = await sse.until((frame) => frame.kind === "message" && frame.threadId === bot.threadId && frame.message?.role === "user" && frame.message?.via === "call");
+      expect(asked.message.text).toBe("check the standby report");
+      await expect.poll(() => isBusy(bot.id), { timeout: 20_000 }).toBe(true);
+
+      live.emit(session.id, { type: "session.paused" });
+      expect(session.paused).toBe(true);
+      expect(session.closed).toBe(false);
+      expect(await (await fetch(`${base}/api/live/call`)).json()).toMatchObject({ call: { callId, status: "live" } });
+      expect(live.sessions).toHaveLength(before + 1);
+
+      writeFileSync(steerGate, "finish");
+      const spoken = await live.waitForCommand(session.id, (command) => command.type === "session.commentary.append" && command.delegation_id === "del_standby", 20_000);
+      expect(spoken.content).toContain("check the standby report");
+      expect(await (await fetch(`${base}/api/live/call`)).json()).toMatchObject({ call: { callId, status: "live" } });
+      expect(session.closed).toBe(false);
+      expect(live.sessions).toHaveLength(before + 1);
+
+      live.emit(session.id, { type: "session.resumed" });
+      expect(session.paused).toBe(false);
+      live.emit(session.id, { type: "session.input_transcript.delta", delta: "continue after standby", start_ms: 2_000, end_ms: 2_800 });
+      live.emit(session.id, { type: "session.delegation.created", offset_ms: 2_850, delegation: { id: "del_resumed", target: "client", type: "delegation" } });
+      await sse.until((frame) => frame.kind === "message" && frame.threadId === bot.threadId && frame.message?.role === "user" && frame.message?.text === "continue after standby");
+      await live.waitForCommand(session.id, (command) => command.type === "session.commentary.append" && command.delegation_id === "del_resumed", 20_000);
+      expect(await (await fetch(`${base}/api/live/call`)).json()).toMatchObject({ call: { callId, status: "live" } });
+      expect(live.sessions).toHaveLength(before + 1);
+    } finally {
+      writeFileSync(steerGate, "finish");
+      if (callId) await post("/api/live/call/end", { callId });
+      await post(`/api/bots/${bot.id}/interrupt`, {});
+      await expect.poll(() => isBusy(bot.id), { timeout: 20_000 }).toBe(false);
+      await fetch(`${base}/api/live/settings`, {
+        method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ standby: false }),
+      });
+      sse.close();
+    }
+  }, 60_000);
 
   it("answers 409 with the running call to a second client", async () => {
     const bot = await createBot();

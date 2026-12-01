@@ -6,6 +6,7 @@ import {
   replaceComposerSlashTrigger,
   skillSlashCommands,
   slashCommandMatches,
+  newThreadPrompt,
   threadCommandFromComposer,
   type ComposerSlashCommandId, builtInCommandText } from "./composer-commands";
 import { enabledSlashSkills } from "./use-slash-skills";
@@ -81,6 +82,13 @@ describe("composer slash commands", () => {
     expect(threadCommandFromComposer("/archive this")).toBeNull();
     expect(threadCommandFromComposer("please /delete")).toBeNull();
     expect(threadCommandFromComposer("/deleted")).toBeNull();
+    expect(threadCommandFromComposer("/new")).toBe("new");
+    expect(threadCommandFromComposer("/NEW  ")).toBe("new");
+    expect(threadCommandFromComposer("/new ship the notes")).toBe("new");
+    expect(newThreadPrompt("/new ship the notes")).toBe("ship the notes");
+    expect(newThreadPrompt("/new")).toBe("");
+    expect(threadCommandFromComposer("/newer")).toBeNull();
+    expect(threadCommandFromComposer("please /new")).toBeNull();
   });
 
   it("offers setup as a slash command id and keeps the typed token", () => {
@@ -134,6 +142,7 @@ describe("burst", () => {
     expect(builtInCommandText("setup")).toBe("/setup ");
     expect(builtInCommandText("archive")).toBe("/archive ");
     expect(builtInCommandText("delete")).toBe("/delete ");
+    expect(builtInCommandText("new")).toBe("/new ");
     expect(builtInCommandText("goal")).toBe("");
   });
 });

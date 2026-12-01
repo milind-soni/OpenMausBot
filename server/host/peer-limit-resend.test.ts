@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Message } from "../store.ts";
 import { nothingRan } from "../turn-outcome.ts";
-import { createPeerLimitResend, type PeerLimitResendDeps, type PeerTurnOpts } from "./peer-limit-resend.ts";
+import { createPeerLimitResend, withLimitNote, type PeerLimitResendDeps, type PeerTurnOpts } from "./peer-limit-resend.ts";
 
 type Outcome = { ok: boolean; text: string };
 type Opts = PeerTurnOpts<Outcome> & { origin?: { kind: string } };
@@ -127,6 +127,46 @@ describe("peer limit resend", () => {
       expect(resend.resend("t1")).toBe(false);
       expect(startTurn).not.toHaveBeenCalled();
     }
+  });
+
+  it("tells the asker plainly when the limit came after the turn had started: no resend, who takes the next work, send again what is left", () => {
+    const handOff: Opts = { coordination: { id: "child" } };
+    const started = fixture([ask, toolCall, failure]);
+    started.resend.track({ generation: "gen-1", botId: "helper", threadId: "t1", text: "x", opts: handOff, userMessage: ask });
+    const note = started.resend.ended(started.failed, "gen-1", false);
+    expect(note).toContain("hit its AI usage limit partway through this work");
+    expect(note).toContain("Its backup AI, codex (gpt), takes its next work.");
+    expect(note).toContain("send again only what is left");
+    expect(started.resend.hold("gen-1", { ok: false, text: "limit" })).toBe(false);
+    expect(started.resend.resend("t1")).toBe(false);
+    expect(started.startTurn).not.toHaveBeenCalled();
+
+    const none = fixture([ask, reply, failure], { takeover: () => ({ weighBackups: () => ({ backups: [], skipped: [] }), passedOver: () => {}, carriedOn: () => [] }) } as never);
+    none.resend.track({ generation: "gen-1", botId: "helper", threadId: "t1", text: "x", opts: handOff, userMessage: ask });
+    expect(none.resend.ended(none.failed, "gen-1", false)).toContain("It can take new work once its limit resets or a backup AI is set for it.");
+
+    // Its end came before the dispatch named the turn: the bind gives the same note.
+    const early = fixture([ask, toolCall, failure]);
+    early.resend.track({ generation: "gen-1", botId: "helper", threadId: "t1", text: "x", opts: handOff, userMessage: ask });
+    early.resend.endedUnbound(early.failed, false);
+    expect(early.resend.bound("t1", "turn-1", "gen-1")).toBe(note);
+
+    expect(withLimitNote({ ok: false, text: "Stopped: limit" }, note)).toEqual({ ok: false, text: `Stopped: limit\n\n${note}` });
+    const plain = { ok: false, text: "Stopped" };
+    expect(withLimitNote(plain, undefined)).toBe(plain);
+  });
+
+  it("adds no note when nothing ran (the resend covers it), for a sign-out or another failure, or for an untracked turn", () => {
+    const signedOut = { turnStops: { read: () => ({ error: "Not signed in" }), failureCause: () => "Not signed in" } } as never;
+    const otherFailure = { turnStops: { read: () => ({ error: "Something broke" }), failureCause: () => "Something broke" } } as never;
+    for (const [rows, overrides, stopReason] of [[[ask, failure], {}, "error"], [[ask, toolCall, failure], signedOut, "auth_required"], [[ask, toolCall, failure], otherFailure, "error"]] as const) {
+      const { resend, failed } = fixture([...rows], overrides, stopReason);
+      resend.track({ generation: "gen-1", botId: "helper", threadId: "t1", text: "x", opts: peerOpts, userMessage: ask });
+      expect(resend.ended(failed, "gen-1", false), stopReason).toBeUndefined();
+    }
+    const person = fixture([ask, toolCall, failure]);
+    person.resend.track({ generation: "gen-1", botId: "helper", threadId: "t1", text: "x", opts: {}, userMessage: { ...ask, peerAsk: undefined } as Message });
+    expect(person.resend.ended(person.failed, "gen-1", false)).toBeUndefined();
   });
 
   it("reports the held failure as before when no backup can take it or a newer turn took the thread", async () => {

@@ -74,6 +74,8 @@ export interface BurgerLayer {
   delegation?: Delegation;
   /** The bot's own review of what came back, closing a run that handed work out. */
   review?: true;
+  /** A desktop layer's tool rows, one per action, in order. */
+  rows?: string[];
 }
 
 const MULTI_EXECUTE = "COMPOSIO_MULTI_EXECUTE_TOOL";
@@ -280,7 +282,7 @@ function layersIn(message: RunMessage, live: ReadonlySet<string>): RawLayer[] {
       return [{ ...base, id: message.id, kind: "browser", where: desk, tool: `${server}.open_url`, words: host, read: false, replay: clipped ? "ai" : "exact", args: { url } }];
     }
     // Clicks, typing, keys, scrolls and drags on a desktop: done again by the AI, which looks at the screen first.
-    return [{ ...base, id: message.id, kind: "computer", where: desk, tool: `${server}.${bare}`, words: sentence(bare), read: false, replay: "ai", ...(input ? { args: input } : {}) }];
+    return [{ ...base, id: message.id, kind: "computer", where: desk, tool: `${server}.${bare}`, words: sentence(bare), read: false, replay: "ai", rows: [message.id], ...(input ? { args: input } : {}) }];
   }
   if (bare === "vm_exec") {
     // A command on the bot's own VM or VPS desktop.
@@ -350,12 +352,33 @@ function layersIn(message: RunMessage, live: ReadonlySet<string>): RawLayer[] {
   return [];
 }
 
+/** A desktop tool row of the run since the person's last ask: what the bot called on a computer, looks included. */
+export interface ComputerRow { id: string; tool: string; ok: boolean; input?: Record<string, unknown> }
+
+/** Every desktop tool call of the run since the person's last ask, in order, as the chat stored them. */
+export function computerRows(messages: readonly RunMessage[]): ComputerRow[] {
+  return messages.slice(askIndex(messages) + 1).flatMap((message) => {
+    const tool = message.tool;
+    if (message.kind !== "activity" || !tool?.name || STATUS_ROW.test(tool.name) || isServerRow(message) || isRunStep(tool.input)) return [];
+    const { server, bare } = splitName(tool.name);
+    if (!server || !COMPUTER_SERVERS[server]) return [];
+    const input = parse(tool.input);
+    return [{ id: message.id, tool: bare, ok: tool.ok !== false, ...(input ? { input } : {}) }];
+  });
+}
+
 function askIndex(messages: readonly RunMessage[]): number {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const m = messages[i]!;
     if (m.role === "user" && m.kind === "text" && m.text?.trim()) return i;
   }
   return -1;
+}
+
+/** The id of the person's last ask. */
+export function askIdOf(messages: readonly RunMessage[]): string | undefined {
+  const index = askIndex(messages);
+  return index < 0 ? undefined : messages[index]!.id;
 }
 
 /** The person's last ask, all of it. */
@@ -395,7 +418,7 @@ function joinDesktop(layers: BurgerLayer[]): BurgerLayer[] {
     if (layer.kind === "computer" && last?.kind === "computer" && last.where === layer.where && last.status !== "failed" && layer.status !== "failed") {
       const actions = [...(Array.isArray(last.args?.actions) ? last.args.actions as unknown[] : [{ tool: last.tool, ...last.args }]), { tool: layer.tool, ...layer.args }];
       const words = [...new Set([...last.words.split(", "), layer.words])].join(", ");
-      out[out.length - 1] = { ...last, id: layer.id, status: layer.status, words, args: { actions } };
+      out[out.length - 1] = { ...last, id: layer.id, status: layer.status, words, args: { actions }, rows: [...(last.rows ?? []), ...(layer.rows ?? [])] };
     } else out.push(layer);
   }
   return out;
@@ -488,10 +511,11 @@ function repliesIn(run: readonly RunMessage[]): Map<string, Omit<DelegateReply, 
   const out = new Map<string, Omit<DelegateReply, "round">>();
   for (const message of run) {
     const request = message.roomRequest;
-    if (message.kind !== "activity" || request?.phase !== "result" || !request.id) continue;
+    // A tagged teammate's answer is a text row in its own name (server/tagged-answer.ts); every other reply is an activity row.
+    if (request?.phase !== "result" || !request.id) continue;
     out.set(request.id, {
       name: message.from?.name ?? "", ...(message.from?.botId ? { botId: message.from.botId } : {}), requestId: request.id,
-      ok: message.tool?.ok !== false, text: message.tool?.output ?? message.tool?.name ?? "",
+      ok: message.tool?.ok !== false, text: message.tool?.output ?? message.tool?.name ?? message.text ?? "",
     });
   }
   return out;

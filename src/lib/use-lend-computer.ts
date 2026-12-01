@@ -20,6 +20,7 @@ export function lendLine(view: LendView, app = productName()): string {
       case "shared": return t("lend.why.shared", { name });
       case "not-owner": return t("lend.why.notOwner", { name });
       case "old": return t("lend.why.old", { name });
+      case "off": return t("lend.why.off", { name });
       case "settings": return t("lend.why.settings", { name });
       default: return t("lend.why.unreachable", { name });
     }

@@ -48,7 +48,8 @@ where they belong instead of adding new places.
   header in both modes, because starting a thread is an everyday action people
   look for at the top. With Thread tabs on, the bot's threads take the pill's
   place in the header as tabs, with the plus at their end. With it off, Simple
-  mode's pill opens a bot's threads once it has two, and the plus sits at their end.
+  mode's pill opens a bot's threads in a menu under it once it has two, with
+  New thread as the menu's last row.
 - **No count badges and no "needs you" summaries** above the sidebar list or
   in the header. A status mark on the row it belongs to is fine.
 - **Settings for one bot live in its bot panel.** App-wide settings live in
@@ -61,6 +62,10 @@ where they belong instead of adding new places.
   Simple mode can turn off one feature at a time without switching to
   Advanced. A switch goes there only when its off state is clean: the feature
   is hidden whole, and nothing the person made is lost.
+  A second, by the owner's call: two looks a bot changes when the person asks
+  (`app_settings`), in either mode. How plan usage shows beside the model (bars,
+  the default, or one ring) has a row in Appearance in Advanced mode; the order of
+  the composer's end buttons has no row. Both default to what the app drew before.
 - **No new asks.** No new permission asks, approval cards, confirm dialogs,
   nags or waits that interrupt the person, and no default below Full access.
   A bot gets on with the work; a change that needs undoing gets **Undo**.
