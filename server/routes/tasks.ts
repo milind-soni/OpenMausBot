@@ -193,16 +193,9 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (body.select !== undefined && typeof body.select !== "boolean") return json(res, 400, { error: "select must be a boolean" });
       const bot = store.bot(m[1]);
       if (!bot) return json(res, 404, { error: "no such bot" });
-      let cwd: string | undefined;
-      if (body.cwd !== undefined) {
-        // Choosing where its file tools run takes the same authority as editing the bot's folder.
-        if (!auth.scopes.includes("admin")) {
-          return json(res, 403, { error: "Choosing a working folder requires the admin scope" });
-        }
-        const checked = validateBotCwd(body.cwd);
-        if (!checked.ok) return json(res, 400, { error: checked.error });
-        if (!checked.cwd) return json(res, 400, { error: "Choose an existing working folder, or omit cwd to use the bot's default" });
-        cwd = checked.cwd;
+      // Choosing where its file tools run takes the same authority as editing the bot's folder.
+      if (body.cwd !== undefined && !auth.scopes.includes("admin")) {
+        return json(res, 403, { error: "Choosing a working folder requires the admin scope" });
       }
       if (body.approvalMode !== undefined && body.approvalMode !== "ask" && body.approvalMode !== "full") {
         return json(res, 400, { error: "new task approvalMode must be ask or full" });
@@ -222,6 +215,13 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
         const refusal = cloudThreadRefusal(auth, existing.threadId);
         if (refusal) return json(res, 403, { error: refusal });
         return json(res, 200, { bot: publicBot(bot), task: wireTask(existing, bot.modelSelection) } satisfies TaskResponse);
+      }
+      let cwd: string | undefined;
+      if (body.cwd !== undefined) {
+        const checked = validateBotCwd(body.cwd);
+        if (!checked.ok) return json(res, 400, { error: checked.error });
+        if (!checked.cwd) return json(res, 400, { error: "Choose an existing working folder, or omit cwd to use the bot's default" });
+        cwd = checked.cwd;
       }
       if (body.projectId !== undefined && (typeof body.projectId !== "string" || !store.project(bot.id, body.projectId))) {
         return json(res, 400, { error: "projectId must belong to this bot" });
