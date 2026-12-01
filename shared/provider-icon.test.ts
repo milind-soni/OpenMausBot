@@ -31,6 +31,6 @@ describe("a model catalog's provider id", () => {
   });
 
   it("finds none for a provider without a mark, an empty id or an inherited name", () => {
-    for (const id of ["zai", "", "   ", "toString", "__proto__", undefined]) expect(modelProviderPreset(id)).toBeNull();
+    for (const id of ["acme", "", "   ", "toString", "__proto__", undefined]) expect(modelProviderPreset(id)).toBeNull();
   });
 });

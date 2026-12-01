@@ -57,7 +57,7 @@ const gateway = {
   models: { default: "openai/gpt-5.6", options: [
     { id: "openai/gpt-5.6", label: "GPT-5.6", custom: true, provider: "openai" },
     { id: "google/gemini-3", label: "Gemini 3", custom: true, provider: "google" },
-    { id: "zai/glm-5", label: "GLM 5", custom: true, provider: "zai" },
+    { id: "acme/one", label: "Acme One", custom: true, provider: "acme" },
     { id: "plain", label: "Plain" },
   ] },
 } as InstanceInfo;
@@ -83,10 +83,10 @@ describe("BotModelBadge", () => {
   });
 
   it("keeps the connection's mark when the provider has no mark of its own, and still names it", () => {
-    const known = badge("openai/gpt-5.6"), unknown = badge("zai/glm-5"), connection = badge("plain");
+    const known = badge("openai/gpt-5.6"), unknown = badge("acme/one"), connection = badge("plain");
     expect(unknown).not.toContain(GEMINI_PATH);
     expect(unknown.replace(/title="[^"]*"|aria-label="[^"]*"/g, "")).toBe(connection.replace(/title="[^"]*"|aria-label="[^"]*"/g, ""));
-    expect(unknown).toContain('title="Model: GLM 5 (zai) · Connection: Work gateway"');
+    expect(unknown).toContain('title="Model: Acme One (acme) · Connection: Work gateway"');
     expect(connection).toContain('title="Model: Plain (Work gateway)"');
     expect(known).toContain('title="Model: GPT-5.6 (OpenAI) · Connection: Work gateway"');
   });
