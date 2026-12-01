@@ -4007,6 +4007,10 @@ button:disabled.bg-danger {
   [data-chathead-tabs]:has([data-panel-beside])::after { display: none; }
   :root[data-chat-tabs-frame="simple"] [data-sidebar] { border-image: linear-gradient(to bottom, transparent 60px, var(--color-edge) 60px) 1; }
   :root[data-chat-tabs-frame="advanced"] [data-sidebar] { border-image: linear-gradient(to bottom, transparent 54px, var(--color-edge) 54px) 1; }
+  /* Framed, the chat's rounded card is the sidebar's edge; a straight line beside its curve would be a second one. The
+     tabs frame keeps the line: it draws its own card's edge with it. */
+  :root:not([data-chat-tabs-frame]) [data-sidebar]:has(~ [data-window-card]) { border-right-width: 0; }
+  :root[data-chat-tabs-frame] [data-window-card] { border-bottom-left-radius: 0; }
   :root[data-skin="midnight"][data-chat-tabs-frame] { --color-frame: #0a0a0a; }
   :root[data-skin="midnight"][data-chat-tabs-frame] :is([data-sidebar], [data-places-rail], [data-chathead-tabs]) { --color-panel: #0a0a0a; }
   :root[data-chat-tabs-frame="simple"] [data-sidebar-top-row="simple"] { padding-top: 14px; }
