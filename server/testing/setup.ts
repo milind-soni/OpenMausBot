@@ -34,6 +34,8 @@ process.env.OMB_COMPANION_DIR = join(home, ".openmausbot-companion");
 
 // Product code follows navigator.language; pin it so English assertions do not depend on the host locale.
 Object.defineProperty(globalThis.navigator, "language", { value: "en", configurable: true });
+// Page tests drive the live feed through a fake EventSource; without this a direct page would open a real socket first.
+if ("window" in globalThis) Reflect.deleteProperty(globalThis, "WebSocket");
 
 // Windows will not remove a directory holding an open SQLite database: close it before the reset.
 const { closeMessageDb } = await import("../message-db.ts");

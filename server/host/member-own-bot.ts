@@ -6,7 +6,7 @@ import type { BotRecord, Store } from "../store.ts";
 export interface MemberOwnBotDeps {
   store(): Pick<Store, "bot" | "patchBot">;
   routines(): Pick<RoutineManager, "activeRunForBot" | "cancelRun"> | null;
-  activeGroupTurnForBot(botId: string): { group: { id: string }; threadId: string } | null;
+  groupTurnsForBot(botId: string): { group: { id: string }; threadId: string }[];
   cancelGroupTurnOperations(groupId: string, threadId: string): void;
   revokeInternalCapabilitiesForThread(threadId: string): void;
   interruptAllDirectThreads(botId: string): Promise<void>;
@@ -19,23 +19,23 @@ export interface MemberOwnBotDeps {
 
 export function createMemberOwnBot(deps: MemberOwnBotDeps) {
   return {
-    /** Stops every turn of a bot: its chats, its routine run and the room turn it is in. */
+    /** Stops every turn of a bot: its chats, its routine run and every room turn it is in. */
     async stopWork(botId: string, cause: string): Promise<void> {
       const bot = deps.store().bot(botId);
       if (!bot) return;
       const routines = deps.routines();
       const run = routines?.activeRunForBot(botId);
-      const groupTurn = deps.activeGroupTurnForBot(botId);
-      if (groupTurn) {
+      const groupTurns = deps.groupTurnsForBot(botId);
+      for (const groupTurn of groupTurns) {
         deps.cancelGroupTurnOperations(groupTurn.group.id, groupTurn.threadId);
         deps.revokeInternalCapabilitiesForThread(groupTurn.threadId);
       }
       await Promise.allSettled([
         deps.interruptAllDirectThreads(botId),
         run ? routines!.cancelRun(run.id, cause) : undefined,
-        groupTurn ? deps.interruptTurn(bot, groupTurn.threadId) : undefined,
+        ...groupTurns.map((groupTurn) => deps.interruptTurn(bot, groupTurn.threadId)),
       ]);
-      if (groupTurn) deps.closeOpenApprovals(groupTurn.threadId);
+      for (const groupTurn of groupTurns) deps.closeOpenApprovals(groupTurn.threadId);
     },
     /** Deletes a member's own MausBot, which stops being their default bot first; it is theirs again if that fails. */
     async remove(botId: string): Promise<boolean> {

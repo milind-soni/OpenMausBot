@@ -72,14 +72,19 @@ export function useServerUpdate() {
   useEffect(() => {
     if (!updating || !connected) return;
     let alive = true;
-    const ask = () => void readStatus().then((next) => {
-      if (alive && settled(next)) void load();
-    }).catch(() => {});
+    const ask = () => {
+      if (document.visibilityState === "hidden") return;
+      void readStatus().then((next) => {
+        if (alive && settled(next)) void load();
+      }).catch(() => {});
+    };
     ask();
     const timer = setInterval(ask, POLL_MS);
+    document.addEventListener("visibilitychange", ask);
     return () => {
       alive = false;
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", ask);
     };
   }, [updating, connected, readStatus, load]);
 

@@ -51,7 +51,7 @@ export type AnnouncementPeople = (typeof ANNOUNCEMENT_PEOPLE)[number];
 export const ANNOUNCEMENT_CONDITIONS = ["no_api_key", "one_bot_only", "no_routine"] as const;
 export type AnnouncementCondition = (typeof ANNOUNCEMENT_CONDITIONS)[number];
 /** The app's languages, as its language menu lists them (localeChoices). */
-export const ANNOUNCEMENT_LOCALES = ["en", "de", "es", "fr", "hi", "ja", "pt-br", "zh", "zh-tw", "uk", "vi", "tr", "pl", "ru", "it", "ko"] as const;
+export const ANNOUNCEMENT_LOCALES = ["en", "de", "es", "fr", "hi", "ja", "pt-br", "zh", "zh-tw", "uk", "vi", "tr", "pl", "ru", "it", "ko", "th"] as const;
 export const AUDIENCE_KEYS = ["minVersion", "maxVersion", "platforms", "surfaces", "plans", "people", "languages", "when"] as const;
 
 // Control characters, and the ones that reorder or hide text (bidi overrides and isolates, zero-width joiners).

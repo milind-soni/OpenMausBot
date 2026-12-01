@@ -1,15 +1,18 @@
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check, CircleAlert, ExternalLink, Eye, EyeOff, Loader2, TriangleAlert } from "lucide-react";
 import { useStore } from "@/state/store";
 import { installCommandFor } from "@/state/engine-install";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { imeComposing } from "@/lib/send-key";
 import type { KeyResult, KeyVia } from "@/lib/analytics-allowlist";
 import { keyRemoved, keySaved, keySaveFailure, savedKeyResult } from "@/lib/product-events";
 import { InstanceProviderMark } from "../ProviderIcons";
 import { FIELD_EDGE, SettingsLook, SettingsMark } from "../SettingsPrimitives";
 import { keyEntry, keyForInstance, looksLikeOtherKey, savedState, shownKeyEntry, type KeyEntry, type KeyId, type SavedState } from "./key-catalog";
 import { checkKey, cleanKey, looksLikeKey, saveKey } from "./key-save";
+import { boatSignInShown } from "@/lib/boat-sign-in";
+import { BoatSignIn } from "./BoatSignIn";
 
 export const KEY_FIELD = `h-8 w-full min-w-0 rounded-lg ${FIELD_EDGE} bg-app px-2 text-[13px] leading-5 text-ink placeholder:text-ink-tertiary focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-focus disabled:opacity-40`;
 export const KEY_ROW = "group flex scroll-mt-24 flex-col gap-2 px-4 py-3 transition-[background-color,box-shadow] duration-500 data-[key-highlight]:bg-accent/10 data-[key-highlight]:ring-1 data-[key-highlight]:ring-accent/40 motion-reduce:transition-none";
@@ -165,12 +168,15 @@ export function KeyRow({
   const editing = !saved.configured || replacing;
   const fieldShown = editing && (!saved.included || saved.configured || ownKey);
   const other = fieldShown && draft ? looksLikeOtherKey(row, draft) : null;
+  // The Boat row offers "Sign in with Boat" first, wherever the server and this page allow it; the key field stays beneath.
+  const boatSignIn = entry.id === "box" && !pointer ? boatSignInShown(state.config) : null;
 
   const status: KeyStatus = busy === "saving" ? { tone: "busy", text: t("keys.row.saving") }
     : busy === "removing" ? { tone: "busy", text: t("keys.row.removing") }
       : busy === "checking" ? { tone: "busy", text: t("common.checking") }
         : failure && (saved.configured || !fieldShown) ? { tone: "bad", text: t("keys.row.didntWork") }
           : saved.configured ? { tone: "ok", text: target.test || target.verifiedOnSave || works ? t("keys.connected") : t("common.saved") }
+            : boatSignIn?.state === "connected" ? { tone: "ok", text: t("keys.connected") }
             : saved.included ? { tone: "ok", text: t("keys.includedWithCloudPro") }
               : null;
 
@@ -306,6 +312,21 @@ export function KeyRow({
     focusAfter.current = "replace";
   };
 
+  const onKeyField = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent && imeComposing(event.nativeEvent)) {
+      event.stopPropagation();
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void save(draft);
+    } else if (event.key === "Escape" && replacing) {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelReplace();
+    }
+  };
+
   const input = (
     <input
       ref={inputRef}
@@ -322,16 +343,7 @@ export function KeyRow({
         setProblem(null);
         if (looksLikeKey(pasted) && !looksLikeOtherKey(row, pasted)) void save(pasted);
       }}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          void save(draft);
-        } else if (event.key === "Escape" && replacing) {
-          event.preventDefault();
-          event.stopPropagation();
-          cancelReplace();
-        }
-      }}
+      onKeyDown={onKeyField}
       disabled={busy === "saving"}
       placeholder={replacing ? t("keys.row.newKey") : t("keys.row.pasteKey")}
       aria-label={label}
@@ -377,16 +389,7 @@ export function KeyRow({
             setProblem(null);
             if (looksLikeKey(pasted) && !looksLikeOtherKey(row, pasted)) void save(pasted);
           }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              void save(draft);
-            } else if (event.key === "Escape" && replacing) {
-              event.preventDefault();
-              event.stopPropagation();
-              cancelReplace();
-            }
-          }}
+          onKeyDown={onKeyField}
           disabled={busy === "saving"}
           placeholder={replacing ? t("keys.row.newKey") : target.placeholderKey ? t(target.placeholderKey) : target.placeholder}
           aria-label={label}
@@ -437,6 +440,7 @@ export function KeyRow({
     >
       {bare ? status && <KeyStatusChip status={status} /> : <RowHeading entry={row} status={status} titleId={titleId} />}
       <div className={cn("flex flex-col gap-2", !bare && KEY_CONTENT)}>
+        {boatSignIn && <BoatSignIn status={boatSignIn} fieldShown={fieldShown && !replacing} onConnected={() => onSaved?.(true)} />}
         {fieldShown ? field : saved.configured ? masked : (
           <div>
             <button type="button" data-key-own className="ui-button" onClick={() => { setOwnKey(true); focusAfter.current = "input"; }}>{t("keys.row.useOwn")}</button>

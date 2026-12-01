@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
-import { MESSAGE_ROW, MessageActions } from "./MessageActions";
+import { MESSAGE_ROW, MessageActions, menuViewFloor } from "./MessageActions";
 
 let host: HTMLDivElement;
 let root: Root;
@@ -14,6 +14,9 @@ const tray = () => host.querySelector<HTMLElement>('[data-testid="message-action
 const shown = () => tray().dataset.shown === "true";
 const more = () => tray().querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
 const items = () => [...host.querySelectorAll<HTMLButtonElement>("[role=menuitem]")];
+
+const box = (top: number, height: number): DOMRect =>
+  ({ top, bottom: top + height, height, left: 8, right: 48, width: 40, x: 8, y: top, toJSON() { return {}; } }) as DOMRect;
 
 const pointer = (type: string, target: Element, pointerType: string) =>
   act(async () => {
@@ -162,5 +165,72 @@ describe("message actions row", () => {
     expect(shown()).toBe(true);
     await pointer("pointerleave", row(), "mouse");
     expect(shown()).toBe(true);
+  });
+
+  it("opens the menu above a composer dock the downward sheet would cover", async () => {
+    const frame = document.createElement("div");
+    frame.setAttribute("data-glass-frame", "");
+    const dock = document.createElement("div");
+    dock.className = "chat-column-dock";
+    host.replaceWith(frame);
+    frame.append(host, dock);
+    const restoreHeight = Object.getOwnPropertyDescriptor(window, "innerHeight");
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+    const rects = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this === dock) return box(640, 160);
+      if (this.getAttribute("role") === "menu") return box(632, 240);
+      if (this.getAttribute("aria-haspopup") === "menu") return box(600, 28);
+      return box(0, 0);
+    });
+    try {
+      await render();
+      await act(async () => more().click());
+      const sheet = host.querySelector("[role=menu]")!;
+      expect(sheet.className).toContain("bottom-full");
+      expect(sheet.className).not.toContain("top-full");
+    } finally {
+      rects.mockRestore();
+      if (restoreHeight) Object.defineProperty(window, "innerHeight", restoreHeight);
+      else delete (window as { innerHeight?: number }).innerHeight;
+      frame.replaceWith(host);
+    }
+  });
+});
+
+describe("menuViewFloor", () => {
+  it("falls back to the window when there is no composer dock", () => {
+    const node = document.createElement("div");
+    expect(menuViewFloor(node, 800)).toBe(792);
+    expect(menuViewFloor(null, 800)).toBe(792);
+  });
+
+  it("uses the closest chat column dock, not a dock in another frame", () => {
+    const frame = document.createElement("div");
+    frame.setAttribute("data-glass-frame", "");
+    const from = frame.appendChild(document.createElement("div"));
+    const dock = frame.appendChild(document.createElement("div"));
+    dock.className = "chat-column-dock";
+    const other = document.createElement("div");
+    other.setAttribute("data-glass-frame", "");
+    const otherDock = other.appendChild(document.createElement("div"));
+    otherDock.className = "chat-column-dock";
+    document.body.append(other, frame);
+    vi.spyOn(dock, "getBoundingClientRect").mockReturnValue(box(640, 160));
+    vi.spyOn(otherDock, "getBoundingClientRect").mockReturnValue(box(200, 80));
+    expect(menuViewFloor(from, 800)).toBe(632);
+    frame.remove();
+    other.remove();
+  });
+
+  it("ignores a dock with no height", () => {
+    const frame = document.createElement("div");
+    frame.setAttribute("data-glass-frame", "");
+    const from = frame.appendChild(document.createElement("div"));
+    const dock = frame.appendChild(document.createElement("div"));
+    dock.className = "chat-column-dock";
+    document.body.append(frame);
+    vi.spyOn(dock, "getBoundingClientRect").mockReturnValue(box(0, 0));
+    expect(menuViewFloor(from, 800)).toBe(792);
+    frame.remove();
   });
 });
