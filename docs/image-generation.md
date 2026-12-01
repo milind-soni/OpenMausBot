@@ -40,9 +40,10 @@ Bots are shown `generate_image` only while the base or the backup has what it
 needs, so a bot never spends a turn finding out it cannot make images.
 
 `edit_image` changes an image the bot already has, from a prompt. It takes two
-paths in the bot's working folder: the image (PNG, JPEG or WebP, up to 10 MB)
-and, optionally, a markup: a transparent PNG of the same size with marks drawn
-over the image (circles, arrows, scribbles) that point at where to change. It
+paths: the image (PNG, JPEG or WebP, up to 10 MB) and, optionally, a markup: a
+transparent PNG of the same size with marks drawn over the image (circles,
+arrows, scribbles) that point at where to change. Each path is in the bot's
+working folder or is an image attached in the same conversation. It
 calls `/v1/images/edits` and needs a GPT-Image-2.6 model (Sunburst or Flare) on
 OpenAI as the base or the backup. A markup that is not a transparent PNG, or not
 the image's size, is refused before any request. It counts toward the images per
@@ -56,6 +57,34 @@ refused before any request. A saved image counts toward the daily cap, not
 toward **Images per reply**: it is a working file, such as a storyboard still
 for [video generation](video-generation.md), that the bot shows with
 `attach_file` only when you should see it.
+
+## Reference images
+
+"Use this orb to make an image of orb gladiators in the colosseum" works when
+you attach the orb: `generate_image` takes `references`, one to four image paths
+that the new image is made from, such as a logo, a product shot or a character.
+Each path is in the bot's working folder or is an image attached in the same
+conversation, by you or by a bot, such as an image the bot made earlier.
+Attachments are read only, and a bot cannot read an attachment from another
+conversation. Each reference is a PNG, JPEG or WebP of up to 10 MB. A missing
+path, any other file type, or a fifth reference is refused before any request,
+and nothing counts toward the daily cap.
+
+Each provider gets the references in its own request shape:
+
+| Provider | Request with references |
+| --- | --- |
+| OpenAI | `api.openai.com/v1/images/edits`, each reference as an `image[]` part |
+| Grok (xAI) | `api.x.ai/v1/images/edits`, the references as `images` data URLs |
+| Gemini | `generativelanguage.googleapis.com/v1beta/models/<model>:generateContent`, each reference as an `inlineData` part, because Google's OpenAI-compatible route takes no input images |
+| OpenRouter | `openrouter.ai/api/v1/images`, the references as `input_references` data URLs |
+
+Higgsfield and Custom cannot take references. When the base is one of them,
+the backup makes the image if it can, and the bot is told why the base was
+skipped. When neither can, the bot is told which providers can. References are
+never dropped silently.
+
+## Providers
 
 | Provider | Key | Default model | Endpoint |
 | --- | --- | --- | --- |
