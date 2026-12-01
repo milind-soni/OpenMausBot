@@ -38,6 +38,35 @@ const depsIn = (cwd: string): RunDeps => ({
   events: { started() {}, ended() {} }, save() {},
 });
 
+it.skipIf(process.platform === "win32").each(["'", '"'])("normalizes a recorded task-workspace target before binding its %s-quoted copy", async (quote) => {
+  const root = mkdtempSync(join(tmpdir(), "burger-workspace-file-target-"));
+  roots.push(root);
+  const path = `${conversation}/README`;
+  const messages = recorded(path);
+  messages[0] = { id: "ask", role: "user", kind: "text", text: 'Write "./README" and copy it to the archive.' };
+  messages[2] = { id: "copy", role: "bot", kind: "activity", tool: { name: "Bash", ok: true, input: JSON.stringify({ command: `cp ${quote}${path}${quote} archive.txt` }) } };
+  const { workflow, fileTargets } = draftWorkflow(messages)!;
+  expect(await startRun({ name: "workspace-file", botId: "lead", threadId: "current", sha256: "test", workflow, fileTargets, args: { text: "selected README" } }, depsIn(root))).toMatchObject({ ok: true, status: "ok" });
+  expect(readFileSync(join(root, "selected README"), "utf8")).toBe(content);
+  expect(readFileSync(join(root, "archive.txt"), "utf8")).toBe(content);
+  expect(existsSync(join(root, "README"))).toBe(false);
+});
+
+it.each([
+  { command: `bash -c '${conversation}/README'`, normalized: "bash -c './README'" },
+  { command: `python -c 'print("${conversation}/README")'`, normalized: 'python -c \'print("./README")\'' },
+  { command: `cp '${conversation}/READ'ME archive.txt`, normalized: "cp './READ'ME archive.txt" },
+])("keeps a normalized task-workspace target literal for unsupported consumers ($normalized)", ({ command, normalized }) => {
+  const messages = recorded(`${conversation}/README`);
+  messages[0] = { id: "ask", role: "user", kind: "text", text: 'Write "./README" and run the command.' };
+  messages[2] = { id: "code", role: "bot", kind: "activity", tool: { name: "mcp__computer__exec", ok: true, input: JSON.stringify({ command }) } };
+  const { workflow, fileTargets } = draftWorkflow(messages)!;
+  expect(workflow.args).toEqual({});
+  expect(fileTargets).toEqual({});
+  expect(workflow.steps[0]).toMatchObject({ kind: "file", path: "./README" });
+  expect(workflow.steps[1]).toMatchObject({ kind: "shell", run: normalized });
+});
+
 it.skipIf(process.platform === "win32").each([
   { path: "a$b.txt", operand: "'a$b.txt'", named: "a$b.txt", prefix: "" },
   { path: "a`b.txt", operand: "'a`b.txt'", named: "a`b.txt", prefix: "" },

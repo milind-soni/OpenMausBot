@@ -151,8 +151,8 @@ class Drafter {
     this.ask = ask.toLowerCase();
     this.summary = summary;
     const typed = askValues(ask);
-    this.fileValues = typed.filter(({ value }) => layers.some((layer) => layer.kind === "file" && typeof layer.args?.path === "string" && fileTargetPattern(value).test(layer.args.path)));
-    const commands = layers.filter((layer) => layer.kind === "shell").map((layer) => String(layer.args?.command ?? ""));
+    this.fileValues = typed.filter(({ value }) => layers.some((layer) => layer.kind === "file" && typeof layer.args?.path === "string" && fileTargetPattern(value).test(layer.args.path.replace(CONVERSATION_FOLDER, "."))));
+    const commands = layers.filter((layer) => layer.kind === "shell").map((layer) => String(layer.args?.command ?? "").replace(CONVERSATION_FOLDER, "."));
     this.literalFiles = new Set(this.fileValues.filter(({ value }) => commands.some((command) => !SIMPLE_COPY.test(command) && /['"\\]/.test(command) && command.replace(/['"\\]/g, "").includes(value.replace(/['"\\]/g, "")))).map(({ value }) => value));
     this.typed = typed.filter(({ value }) => !this.literalFiles.has(value));
     this.options = options;
