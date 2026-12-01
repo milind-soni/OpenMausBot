@@ -5,7 +5,7 @@ import { Inbox } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { closeInbox, openInbox, useInboxPanel, useInboxSupport, useInboxView } from "@/state/inbox";
-import { useStore } from "@/state/store";
+import { useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
 import { activityUnread, forYouCount, inboxFixes } from "./inbox/inbox-view";
 import { inboxAttentionEntries, unreadConversations } from "./inbox/InboxActive";
@@ -19,12 +19,15 @@ export function SidebarInboxRow({ icons, large, running, onOpened }: {
 }) {
   const support = useInboxSupport();
   const view = useInboxView();
-  const { state } = useStore();
   const team = useTeamPeople();
   const { open } = useInboxPanel();
-  if (support === "no") return null;
   const count = forYouCount(view) + inboxFixes(team?.needsYou, view).length;
-  const activity = count === 0 && (activityUnread(view) || unreadConversations(inboxAttentionEntries(state, view), view) > 0);
+  const hasUnreadActivity = activityUnread(view);
+  const hasUnreadConversations = useStoreSelector((state) => (
+    support !== "no" && count === 0 && !hasUnreadActivity && unreadConversations(inboxAttentionEntries(state, view), view) > 0
+  ));
+  if (support === "no") return null;
+  const activity = count === 0 && (hasUnreadActivity || hasUnreadConversations);
   const shown = count > 9 ? "9+" : String(count);
   const label = count > 0 ? t("inbox.row.count", { count }) : activity ? t("inbox.row.activity") : t("inbox.panel.title");
   const toggle = () => {
