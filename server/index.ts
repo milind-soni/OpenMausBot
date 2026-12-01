@@ -13757,12 +13757,12 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         // A refusal is stored, an allowance is not: losing a refusal would let a ring re-form one call later.
         const preflight = askBudget(from, room);
         if (!preflight.allowed) {
-          if (!roomPostBudgets.has(room.id) && roomPostBudgets.size >= 1_000) roomPostBudgets.delete(roomPostBudgets.keys().next().value!); roomPostBudgets.set(room.id, preflight.budget);
+          roomPostBudgets.delete(room.id); if (roomPostBudgets.size >= 1_000) roomPostBudgets.delete(roomPostBudgets.keys().next().value!); roomPostBudgets.set(room.id, preflight.budget);
           return json(res, 429, { error: preflight.message });
         }
         const poster = from;
         const decision = askBudget(poster, room);
-        if (!roomPostBudgets.has(room.id) && roomPostBudgets.size >= 1_000) roomPostBudgets.delete(roomPostBudgets.keys().next().value!); roomPostBudgets.set(room.id, decision.budget);
+        roomPostBudgets.delete(room.id); if (roomPostBudgets.size >= 1_000) roomPostBudgets.delete(roomPostBudgets.keys().next().value!); roomPostBudgets.set(room.id, decision.budget);
         if (!decision.allowed) return json(res, 429, { error: decision.message });
         // Reading the mark keeps its window alive through a turn that only posts; an aged-out mark would hand the next hop to auto-approve.
         const unattended = isUnattended(poster.id, internalCapability.threadId);

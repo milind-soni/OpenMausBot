@@ -91,8 +91,8 @@ export async function withToolsListFallback(
         const pages = lastToolsLists.get(backend);
         if (pages === pagesAtStart || (pagesAtStart === undefined && !pages?.has(undefined))) {
           const current = pages ?? new Map<string | undefined, unknown>();
-          if (!current.has(request.cursor) && current.size >= MAX_TOOL_LIST_PAGES) current.delete(current.keys().next().value!);
-          current.set(request.cursor, result);
+          // Past the cap a later page goes unkept: a walk starts at the first page, so the head is what a fallback serves.
+          if (current.has(request.cursor) || current.size < MAX_TOOL_LIST_PAGES) current.set(request.cursor, result);
           rememberToolsList(backend, current);
         }
       }

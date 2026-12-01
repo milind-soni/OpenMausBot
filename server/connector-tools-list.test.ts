@@ -245,4 +245,16 @@ describe("bounded tools/list cache", () => {
     expect(newest.status).toBe(200);
     expect(await newest.json()).toEqual({ jsonrpc: "2.0", id: "retry-130", result: { tools: [{ name: "tool-130" }] } });
   });
+
+  it("keeps a long list's first pages past the page cap, so a fallback walk can still start", async () => {
+    const backend = "many-pages";
+    const page = (id: string, cursor?: string) => ({ jsonrpc: "2.0", id, method: "tools/list", params: cursor === undefined ? {} : { cursor } });
+    const reply = (id: string, name: string, nextCursor?: string) => Response.json({ jsonrpc: "2.0", id, result: { tools: [{ name }], nextCursor } });
+    const down = async () => new Response(null, { status: 503 });
+    await withToolsListFallback(backend, page("first"), async () => reply("first", "tool-0", "c1"));
+    for (let i = 1; i <= 20; i++) await withToolsListFallback(backend, page(`p${i}`, `c${i}`), async () => reply(`p${i}`, `tool-${i}`, `c${i + 1}`));
+    expect(await (await withToolsListFallback(backend, page("retry-first"), down)).json()).toMatchObject({ result: { tools: [{ name: "tool-0" }] } });
+    expect(await (await withToolsListFallback(backend, page("retry-15", "c15"), down)).json()).toMatchObject({ result: { tools: [{ name: "tool-15" }] } });
+    expect((await withToolsListFallback(backend, page("retry-16", "c16"), down)).status).toBe(503);
+  });
 });

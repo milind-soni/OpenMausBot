@@ -26,13 +26,14 @@ const STYLES = new Set<WidgetMoment["style"]>(["clock", "bareClock", "longDate",
 const MAX_PARAMS = 8;
 const MAX_DEPTH = 3;
 const MAX_STRING = 400;
-const WIDGET_FALLBACK_LIMIT = 1_500;
+/** The longest readable version of a widget (WIDGET_LIMITS.fallback). */
+export const WIDGET_FALLBACK_LIMIT = 1_500;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
-const widgetString = (node: WidgetNode, key: string): string | undefined => (typeof node[key] === "string" ? node[key] as string : undefined);
-const widgetNumber = (node: WidgetNode, key: string): number | undefined => (typeof node[key] === "number" ? node[key] as number : undefined);
+export const widgetString = (node: WidgetNode, key: string): string | undefined => (typeof node[key] === "string" ? node[key] as string : undefined);
+export const widgetNumber = (node: WidgetNode, key: string): number | undefined => (typeof node[key] === "number" ? node[key] as number : undefined);
 
-function buttonSpecOf(root: WidgetRoot, key: "confirm" | "cancel"): WidgetButtonSpec | undefined {
+export function buttonSpecOf(root: WidgetRoot, key: "confirm" | "cancel"): WidgetButtonSpec | undefined {
   const spec = root[key];
   return isRecord(spec) && typeof spec.label === "string" && isRecord(spec.action) ? spec as unknown as WidgetButtonSpec : undefined;
 }

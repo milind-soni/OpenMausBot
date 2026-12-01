@@ -3,8 +3,8 @@
 // Model input is normalised here once; every renderer reads canonical trees only.
 import type { JsonValue } from "./json.ts";
 import { childNodes, nodeTypeProblem } from "./widget-input.ts";
-import { dayList, readWidgetText, widgetToText } from "./widget-text.ts";
-export { dayList, widgetToText };
+import { buttonSpecOf, dayList, readWidgetText, WIDGET_FALLBACK_LIMIT, widgetNumber, widgetString, widgetToText } from "./widget-text.ts";
+export { dayList, widgetNumber, widgetString, widgetToText };
 import { buttonStyle } from "./widget-button-style.ts";
 
 export const WIDGET_VERSION = 1;
@@ -29,7 +29,7 @@ export const WIDGET_LIMITS = {
   label: 80,
   actionPayloadBytes: 2_000,
   fieldValue: 2_000,
-  fallback: 1_500,
+  fallback: WIDGET_FALLBACK_LIMIT,
 } as const;
 
 /** ChatKit's icon names, plus a few this app needs. Each platform maps them
@@ -653,13 +653,6 @@ export function parseWidgetInput(value: unknown): ParsedWidgetInput {
 }
 
 
-export const widgetString = (node: WidgetNode, key: string): string | undefined => (typeof node[key] === "string" ? node[key] as string : undefined);
-export const widgetNumber = (node: WidgetNode, key: string): number | undefined => (typeof node[key] === "number" ? node[key] as number : undefined);
-
-function buttonSpecOf(root: WidgetRoot, key: "confirm" | "cancel"): WidgetButtonSpec | undefined {
-  const spec = root[key];
-  return isRecord(spec) && typeof spec.label === "string" && isRecord(spec.action) ? spec as unknown as WidgetButtonSpec : undefined;
-}
 
 function walk(node: WidgetNode, visit: (node: WidgetNode, ancestors: WidgetNode[]) => void, ancestors: WidgetNode[] = []): void {
   visit(node, ancestors);
