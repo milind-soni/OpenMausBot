@@ -3796,6 +3796,11 @@ button:disabled.bg-danger {
   background: color-mix(in srgb, var(--mention-color) 22%, var(--color-inset));
   text-decoration-color: var(--color-ink);
 }
+/* The tone's quiet ink only just clears AA on the bare fill, so the reply quote
+   sits on the tone's darker quote surface instead of the light ink veil. */
+.user-bubble-colored [data-reply-quote] {
+  background-color: var(--bubble-quote);
+}
 .user-bubble-colored::selection,
 .user-bubble-colored *::selection {
   background-color: var(--bubble-selection, color-mix(in srgb, #000000 35%, var(--color-bubble-user)));
