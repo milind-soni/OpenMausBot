@@ -735,6 +735,7 @@
   "cloudBuy.signIn.invalidEmail": "Enter an email address like name@example.com.",
   "cloudBuy.signIn.rateLimited": "Too many codes were asked for just now. Wait a minute, then try again.",
   "cloudBuy.signIn.failed": "Couldn't reach MausBot Cloud. Check your connection and try again.",
+  "cloudBuy.signIn.verifyFailed": "Couldn’t complete sign-in. Continue in browser to finish signing in.",
   "cloudBuy.signIn.saved": "This computer has a saved MausBot Cloud sign-in that it can't read, so a new sign-in can't start.",
   "cloudBuy.signIn.reset": "Clear it and send the code",
   "cloudBuy.signIn.savedWait": "This computer couldn't open its saved MausBot Cloud sign-in yet. If your system asks you to unlock your keychain, unlock it. The app tries again by itself, and offers to clear it if it still can't.",
