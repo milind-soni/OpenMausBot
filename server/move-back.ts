@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { writeFileAtomic } from "./atomic.ts";
 import type { CloudOwner } from "./cloud-owner-lines.ts";
 import { customMcpServers, type AppConfig } from "./config.ts";
+import { storedMcpSelectionFacts } from "./mcp-registry.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { BotRecord } from "./store.ts";
 import { usesFixedMcpList } from "../shared/mcp-bot-access.ts";
@@ -72,17 +73,20 @@ export function desktopMainMover(auth: RequestAuth, place: { desktopManaged: boo
 export const thisComputerOwner = (name: string | undefined): CloudOwner => ({ person: "this-computer", name: name?.trim() || "User", here: true });
 
 /** The MCP servers this server would mount for the bot, and which of them run a command on this machine. */
-export function mcpServersHere(cfg: AppConfig, botId: string): { all: string[]; command: string[] } {
-  const servers = customMcpServers(cfg, { id: botId });
+export function mcpServersHere(cfg: AppConfig, botId: string): { all: string[]; command: string[]; optIn: string[] } {
+  const optIn = storedMcpSelectionFacts(cfg.mcpServers).filter((server) => server.optIn && !server.bot).map((server) => server.name);
+  const servers = customMcpServers(cfg, { id: botId, mcpOptIns: optIn });
   const all = Object.keys(servers);
-  return { all, command: all.filter((name) => "command" in servers[name]!) };
+  return { all, command: all.filter((name) => "command" in servers[name]!), optIn: all.filter((name) => optIn.includes(name)) };
 }
 
 /** What My Cloud keeps when this bot leaves it for a computer: the person's logins, secrets and 1Password, and the
  * connections the bot uses here, which a computer has only once the person connects them there. */
-export function staysOnCloud(bot: Pick<BotRecord, "mcpServers" | "connectorTools"> | null | undefined, held: {
+export function staysOnCloud(bot: Pick<BotRecord, "mcpServers" | "mcpOptIns" | "connectorTools"> | null | undefined, held: {
   logins: number; secrets: number; onePassword: boolean; mcpServers: readonly string[];
+  /** The selected-only ones among `mcpServers`. */
+  mcpOptIn?: readonly string[];
 }): StaysOnCloud {
-  const mcp = bot && usesFixedMcpList(bot) ? bot.mcpServers : held.mcpServers;
+  const mcp = bot && usesFixedMcpList(bot) ? bot.mcpServers : held.mcpServers.filter((name) => !held.mcpOptIn?.includes(name) || bot?.mcpOptIns?.includes(name));
   return { logins: held.logins, secrets: held.secrets, onePassword: held.onePassword, connections: [...new Set([...mcp, ...Object.keys(bot?.connectorTools ?? {})])].sort() };
 }

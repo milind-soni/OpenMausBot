@@ -1,0 +1,504 @@
+// Choosing which bots use one MCP server, over HTTP, against the real Store and the real MCP config writer. Fake bots and
+// fake servers only: nothing here reads or writes a person's own settings.
+import { rmSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { mcpServerOnForBot } from "../../shared/mcp-bot-access.ts";
+import { customMcpServers, DATA_DIR, type AppConfig } from "../config.ts";
+import type { ModelSelection } from "../contracts.ts";
+import { json, readBody } from "../harness/http.ts";
+import { createMcpBotAccess } from "../host/mcp-bot-access-host.ts";
+import { createMcpConfig } from "../host/mcp-config.ts";
+import type { TeamConnectionsHost } from "../host/team-connections-host.ts";
+import { elsewhereServers } from "../lent-mcp.ts";
+import { McpOAuthManager } from "../mcp-oauth.ts";
+import { listMcpServers, storedMcpSelectionFacts } from "../mcp-registry.ts";
+import type { RequestAuth } from "../request-auth.ts";
+import { requiredScope } from "../request-auth.ts";
+import { Store } from "../store.ts";
+import { createMcpServerAccessRoutes } from "./mcp-server-access.ts";
+import { createMcpServerRoutes } from "./mcp-servers.ts";
+import { dispatchRoutes } from "./table.ts";
+
+const sonnet: ModelSelection = { instanceId: "claude", model: "claude-sonnet-5" };
+let listener: Server | undefined;
+
+beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
+afterEach(async () => {
+  const active = listener;
+  listener = undefined;
+  if (active) await new Promise<void>((resolve, reject) => active.close((error) => (error ? reject(error) : resolve())));
+});
+
+interface Options {
+  desktopManaged?: boolean;
+  levels?: Record<string, "none" | "view" | "chat" | "edit">;
+  template?: { mcpServers?: string[] | null };
+  personal?: string[];
+  blocked?: string[];
+  sessionLive?: () => boolean;
+}
+
+async function setup(options: Options = {}) {
+  const store = new Store(() => sonnet);
+  const cfg: Pick<AppConfig, "mcpServers" | "postiz"> & { newBotDefaults?: undefined } = { mcpServers: {} };
+  let busy = false;
+  const faults = { persist: new Set<number>(), patch: new Set<number>(), persists: 0, patches: 0 };
+  const trail: string[] = [];
+  const persistMcpServers = (next: Record<string, unknown>) => {
+    faults.persists += 1;
+    if (faults.persist.has(faults.persists)) throw new Error("disk full");
+    const names = Object.entries(next).map(([name, raw]) => `${name}:${(raw as { enabled?: boolean }).enabled === false ? "off" : "on"}${(raw as { optIn?: true }).optIn ? ":optIn" : ""}`);
+    trail.push(`server ${names.join(",")}`);
+    cfg.mcpServers = next;
+  };
+  const mcpOAuth = new McpOAuthManager({ file: join(DATA_DIR, "mcp-access-oauth.json") });
+  const teamConnections = { personMcp: () => options.personal ?? [], people: {} as TeamConnectionsHost["people"] };
+  const mcpServerResponse = () => ({ servers: listMcpServers(cfg.mcpServers) });
+  const sessions = { isLive: options.sessionLive ?? (() => true) };
+  const mcpBusy = { get: () => busy, set: (value: boolean) => { busy = value; } };
+  const policyRefusal = (name: string) => (options.blocked?.includes(name) ? "Blocked by policy." : undefined);
+  const config = createMcpConfig({
+    cfg, sessions, mcpOAuth, teamConnections, cloudHome: null, fallbackPublicUrl: null, mcpConfigBusy: mcpBusy, mcpServerResponse,
+    mcpPolicyRefusal: policyRefusal, persistMcpServers, savedCustomDomain: () => null, changed: () => {},
+  });
+  const access = createMcpBotAccess({
+    servers: () => cfg.mcpServers, bots: () => store.bots,
+    patchBot: (id, patch) => {
+      faults.patches += 1;
+      if (faults.patch.has(faults.patches)) throw new Error("disk full");
+      if (!store.patchBot(id, patch)) throw new Error("that bot is gone");
+      trail.push(`bot ${store.bot(id)!.name}`);
+    },
+    persistServers: persistMcpServers, busy: mcpBusy, policyRefusal, personal: () => teamConnections.personMcp(),
+    template: () => options.template ?? {}, offFor: () => [], startsServers: () => true, changed: () => {}, now: () => Date.now(), newId: () => `undo-${trail.length}-${faults.persists}`,
+  });
+  const recorded: string[] = [];
+  const levelOf = (_auth: RequestAuth, botId: string) => options.levels?.[botId] ?? "edit";
+  const record = (_auth: RequestAuth, _req: unknown, changes: ReadonlyArray<{ name: string }>) => { recorded.push(...changes.map((change) => change.name)); };
+  const routes = [
+    createMcpServerAccessRoutes({ access, sessions, desktopManaged: options.desktopManaged ?? false, levelOf, record }),
+    createMcpServerRoutes({
+      cfg, bot: (id) => store.bot(id) ?? null, sessions, mcpOAuth, teamConnections, cloudHome: null, fallbackPublicUrl: null,
+      mcpServerResponse, savedCustomDomain: () => null, config,
+      access: { ...access, levelOf, desktopManaged: options.desktopManaged ?? false, record },
+    }),
+  ];
+  const active = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth: { kind: "loopback", scopes: ["admin", "client"] }, json, readBody });
+  });
+  listener = active;
+  await new Promise<void>((ready) => active.listen(0, "127.0.0.1", ready));
+  const base = `http://127.0.0.1:${(active.address() as AddressInfo).port}`;
+  const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
+    const response = await fetch(`${base}${path}`, { method, headers: { "content-type": "application/json", ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    return { status: response.status, body: await response.json().catch(() => null) as any };
+  };
+  const bot = (name: string, selection: { mcpServers?: string[]; mcpOptIns?: string[]; busy?: boolean } = {}) => {
+    const made = store.createBot({ name });
+    if (Object.keys(selection).length) store.patchBot(made.id, selection);
+    return made.id;
+  };
+  const add = (name: string, extra: Record<string, unknown> = {}) => call("POST", "/api/mcp/servers", { name, command: "npx", args: [`${name}-mcp`], ...extra });
+  const enable = (name: string) => call("PATCH", `/api/mcp/servers/${name}`, { enabled: true });
+  const read = (name: string) => call("GET", `/api/mcp/servers/${name}/bots`);
+  const choose = async (name: string, request: Record<string, unknown>, headers: Record<string, string> = {}) => {
+    const current = await read(name);
+    return call("POST", `/api/mcp/servers/${name}/bots`, { fingerprint: current.body.fingerprint, ...request }, headers);
+  };
+  const mounted = (id: string) => Object.keys(customMcpServers(cfg as AppConfig, store.bot(id)!)).sort();
+  const usable = (id: string, name: string) => mcpServerOnForBot(store.bot(id)!, { ...storedMcpSelectionFacts(cfg.mcpServers).find((facts) => facts.name === name)!, enabled: (cfg.mcpServers as Record<string, { enabled?: boolean }>)[name]!.enabled === true });
+  return { store, cfg, call, bot, add, enable, read, choose, mounted, usable, faults, trail, recorded };
+}
+
+describe("the Personal Shopper example, over the routes", () => {
+  it("gives the selected-only server to one bot, keeps everyone else out, and leaves ordinary servers alone", async () => {
+    const { store, cfg, add, enable, bot, choose, mounted, call, read } = await setup();
+    const shopper = bot("Personal Shopper"), seller = bot("Vinted Seller"), coder = bot("Coder", { mcpServers: ["github", "notes"] });
+    expect((await add("notes")).status).toBe(201);
+    await enable("notes");
+
+    const added = await add("vinted", { access: { mode: "selected", bots: [shopper] } });
+    expect(added.status, JSON.stringify(added.body)).toBe(201);
+    expect((cfg.mcpServers as Record<string, { optIn?: true; enabled: boolean }>).vinted).toMatchObject({ optIn: true, enabled: false });
+    expect(store.bot(shopper)).toMatchObject({ mcpOptIns: ["vinted"] });
+    expect(store.bot(shopper)!.mcpServers).toBeUndefined();
+    expect(store.bot(seller)!.mcpOptIns).toBeUndefined();
+    expect(store.bot(coder)!.mcpServers).toEqual(["github", "notes"]);
+    expect(await enable("vinted")).toMatchObject({ status: 200 });
+
+    expect(mounted(shopper)).toEqual(["notes", "vinted"]);
+    expect(mounted(seller), "an unselected current bot").toEqual(["notes"]);
+    expect(mounted(coder), "a bot with a fixed list").toEqual(["notes"]);
+    const fresh = bot("Fresh");
+    expect(mounted(fresh), "a bot created later, with no template list").toEqual(["notes"]);
+
+    await add("drive");
+    await enable("drive");
+    expect(mounted(shopper)).toEqual(["drive", "notes", "vinted"]);
+    expect(mounted(seller)).toEqual(["drive", "notes"]);
+    expect(mounted(fresh)).toEqual(["drive", "notes"]);
+    expect(mounted(coder), "its fixed list is unchanged").toEqual(["notes"]);
+
+    expect((await call("PATCH", "/api/mcp/servers/vinted", { enabled: false })).status).toBe(200);
+    expect([shopper, seller, coder, fresh].map(mounted).flat()).not.toContain("vinted");
+    await call("PATCH", "/api/mcp/servers/vinted", { enabled: true });
+    expect(mounted(shopper)).toContain("vinted");
+    expect([seller, coder, fresh].map(mounted).flat()).not.toContain("vinted");
+
+    const everyone = await choose("vinted", { mode: "all" });
+    expect(everyone.status, JSON.stringify(everyone.body)).toBe(200);
+    expect(store.bot(coder)!.mcpServers).toEqual(["github", "notes", "vinted"]);
+    expect(store.bot(shopper)!.mcpOptIns).toBeUndefined();
+    expect((await read("vinted")).body).toMatchObject({ optIn: false, state: { kind: "all" } });
+    expect([shopper, seller, coder, fresh].every((id) => mounted(id).includes("vinted"))).toBe(true);
+  });
+
+  it("restores a bot's selection when the server is switched off and on again", async () => {
+    const { add, enable, bot, call, mounted } = await setup();
+    const shopper = bot("Personal Shopper"), seller = bot("Vinted Seller");
+    await add("vinted", { access: { mode: "selected", bots: [shopper] } });
+    await enable("vinted");
+    await call("PATCH", "/api/mcp/servers/vinted", { enabled: false });
+    expect(mounted(shopper)).toEqual([]);
+    await call("PATCH", "/api/mcp/servers/vinted", { enabled: true });
+    expect([mounted(shopper), mounted(seller)]).toEqual([["vinted"], []]);
+  });
+});
+
+describe("adding a server with a selection", () => {
+  it("saves it selected-only and off in the first write, before any bot is touched", async () => {
+    const { add, bot, trail } = await setup();
+    const shopper = bot("Personal Shopper");
+    trail.length = 0;
+    await add("vinted", { access: { mode: "selected", bots: [shopper] } });
+    expect(trail).toEqual(["server vinted:off:optIn", "bot Personal Shopper"]);
+  });
+
+  it("clears a reused name from every fixed list, so no bot keeps the old access", async () => {
+    const { store, add, bot, mounted, enable } = await setup();
+    const old = bot("Old list", { mcpServers: ["vinted", "notes"] }), shopper = bot("Personal Shopper");
+    await add("vinted", { access: { mode: "selected", bots: [shopper] } });
+    await enable("vinted");
+    expect(store.bot(old)!.mcpServers).toEqual(["notes"]);
+    expect(mounted(old)).toEqual([]);
+    expect(mounted(shopper)).toEqual(["vinted"]);
+  });
+
+  it("refuses a selection it cannot save before adding anything", async () => {
+    const { cfg, add, bot } = await setup({ levels: {} });
+    const shopper = bot("Personal Shopper");
+    expect((await add("vinted", { access: { mode: "selected", bots: [] } })).status).toBe(400);
+    expect((await add("vinted", { access: { mode: "selected", bots: ["ghost"] } })).status).toBe(400);
+    expect((await add("vinted", { access: { mode: "none", bots: [shopper] } })).status).toBe(400);
+    expect(cfg.mcpServers).toEqual({});
+  });
+
+  it("adds a server with no selection as every server did before", async () => {
+    const { cfg, add } = await setup();
+    expect((await add("notes", { access: { mode: "all" } })).status).toBe(201);
+    expect((cfg.mcpServers as Record<string, object>).notes).not.toHaveProperty("optIn");
+  });
+
+  it("leaves a server off and selected-only when saving the bots fails, and says so", async () => {
+    const { cfg, add, bot, faults } = await setup();
+    const shopper = bot("Personal Shopper");
+    faults.patch.add(1);
+    const added = await add("vinted", { access: { mode: "selected", bots: [shopper] } });
+    expect(added.status).toBe(500);
+    expect(added.body).toMatchObject({ code: "partial", added: true, written: [], notWritten: ["bot:" + shopper] });
+    expect((cfg.mcpServers as Record<string, object>).vinted).toMatchObject({ enabled: false, optIn: true });
+  });
+});
+
+describe("reading and saving who can use a server", () => {
+  async function trio() {
+    const world = await setup();
+    const a = world.bot("Ada"), b = world.bot("Ben"), c = world.bot("Cy", { mcpServers: ["notes"] });
+    await world.add("notes", { env: { TOKEN: "secret-token-value" }, headers: undefined });
+    await world.enable("notes");
+    return { ...world, a, b, c };
+  }
+
+  it("describes each bot and never carries a command, address, header or environment value", async () => {
+    const { read } = await trio();
+    const view = await read("notes");
+    expect(view.status).toBe(200);
+    expect(view.body).toMatchObject({ enabled: true, optIn: false, newBots: true, state: { kind: "all", bots: 3 } });
+    const rows = view.body.bots.map((row: { name: string; inherits: boolean; status: string }) => [row.name, row.inherits, row.status]);
+    expect(rows.sort()).toEqual([["Ada", true, "on"], ["Ben", true, "on"], ["Cy", false, "on"]]);
+    const text = JSON.stringify(view.body);
+    for (const leaked of ["secret-token-value", "npx", "notes-mcp", "TOKEN", "args", "command"]) expect(text).not.toContain(leaked);
+  });
+
+  it("refuses a change made against a stale read and writes nothing", async () => {
+    const { call, read, store, a, b } = await trio();
+    const first = await read("notes");
+    store.patchBot(b, { mcpServers: [] });
+    const stale = await call("POST", "/api/mcp/servers/notes/bots", { mode: "selected", bots: [a], fingerprint: first.body.fingerprint });
+    expect(stale.status).toBe(409);
+    expect(stale.body).toMatchObject({ code: "stale", view: { state: { kind: "most" } } });
+    expect(store.bot(a)!.mcpOptIns).toBeUndefined();
+    expect((await read("notes")).body.optIn).toBe(false);
+  });
+
+  it("requires the fingerprint, and a bot list only with Selected bots", async () => {
+    const { call, a } = await trio();
+    expect((await call("POST", "/api/mcp/servers/notes/bots", { mode: "none" })).status).toBe(400);
+    expect((await call("POST", "/api/mcp/servers/notes/bots", { mode: "all", bots: [a], fingerprint: "x" })).status).toBe(400);
+    expect((await call("POST", "/api/mcp/servers/notes/bots", { mode: "selected", bots: [], fingerprint: "x" })).status).toBe(400);
+    expect((await call("POST", "/api/mcp/servers/missing/bots", { mode: "none", fingerprint: "x" })).status).toBe(404);
+  });
+
+  it("does not write when the request changes nothing, and does not when run twice", async () => {
+    const { choose, faults, a } = await trio();
+    const first = await choose("notes", { mode: "selected", bots: [a] });
+    expect(first.status).toBe(200);
+    const writes = faults.persists;
+    const again = await choose("notes", { mode: "selected", bots: [a] });
+    expect(again.status).toBe(200);
+    expect(again.body.written).toEqual([]);
+    expect(faults.persists).toBe(writes);
+  });
+
+  it("clears every list and grant for No bots, keeps the server on, and the row reads No bots", async () => {
+    const { choose, store, mounted, a, b, c } = await trio();
+    await choose("notes", { mode: "selected", bots: [a] });
+    const none = await choose("notes", { mode: "none" });
+    expect(none.body).toMatchObject({ enabled: true, optIn: true, state: { kind: "none" } });
+    expect(store.bot(a)!.mcpOptIns).toBeUndefined();
+    expect(store.bot(c)!.mcpServers).toEqual([]);
+    expect([a, b, c].map(mounted)).toEqual([[], [], []]);
+  });
+
+  it("refuses a server that belongs to a bot, a person or another computer, or that policy blocks", async () => {
+    const blocked: string[] = [];
+    const world = await setup({ personal: ["mine"], blocked });
+    world.bot("Ada");
+    for (const name of ["mine", "gated"]) await world.add(name);
+    blocked.push("gated");
+    for (const name of ["mine", "gated"]) {
+      const attempt = await world.call("POST", `/api/mcp/servers/${name}/bots`, { mode: "none", fingerprint: (await world.read(name)).body.fingerprint });
+      expect(attempt.status, name).toBe(409);
+    }
+  });
+
+  it("says why each bot cannot be used yet, without changing who is selected", async () => {
+    const { choose, read, call, a } = await trio();
+    await choose("notes", { mode: "selected", bots: [a] });
+    await call("PATCH", "/api/mcp/servers/notes", { enabled: false });
+    const off = (await read("notes")).body;
+    expect(off.bots.find((row: { id: string }) => row.id === a)).toMatchObject({ selected: true, status: "allowed", reason: "server-off" });
+    expect(off).toMatchObject({ enabled: false, state: { kind: "selected", selected: 1 } });
+  });
+
+  it("keeps the new-bot template's list in charge of new bots", async () => {
+    const { read } = await setup({ template: { mcpServers: ["notes"] } }).then(async (world) => { world.bot("Ada"); await world.add("notes"); return world; });
+    expect((await read("notes")).body).toMatchObject({ newBots: true, templateDecides: true });
+  });
+});
+
+describe("who may choose", () => {
+  it("refuses a paired device and an ended session, and writes nothing", async () => {
+    const world = await setup({ sessionLive: () => false });
+    const a = world.bot("Ada");
+    await world.add("notes");
+    const fingerprint = (await world.read("notes")).body.fingerprint;
+    const paired = await world.call("POST", "/api/mcp/servers/notes/bots", { mode: "none", fingerprint }, { "x-openmausbot-companion": "1" });
+    expect(paired.status).toBe(403);
+    expect(world.store.bot(a)!.mcpServers).toBeUndefined();
+    expect(requiredScope("POST", "/api/mcp/servers/notes/bots")).toBe("admin");
+    expect(requiredScope("GET", "/api/mcp/servers/notes/bots")).toBe("admin");
+    expect(requiredScope("POST", "/api/mcp/servers/notes/bots/undo")).toBe("admin");
+  });
+
+  it("writes nothing when one of the bots to change is not editable", async () => {
+    const levels: Options["levels"] = {};
+    const world = await setup({ levels });
+    const a = world.bot("Ada", { mcpServers: ["notes"] }), b = world.bot("Ben", { mcpServers: ["notes"] });
+    await world.add("notes");
+    levels[b] = "view";
+    const before = world.trail.length;
+    const refused = await world.choose("notes", { mode: "none" });
+    expect(refused.status).toBe(403);
+    expect(refused.body.bots).toEqual([b]);
+    expect(world.trail.length).toBe(before);
+    expect(world.store.bot(a)!.mcpServers).toEqual(["notes"]);
+  });
+
+  it("lets a local script narrow while a bot works but never widen", async () => {
+    const world = await setup();
+    const a = world.bot("Ada", { mcpServers: ["notes"] }), b = world.bot("Ben");
+    await world.add("notes", { access: { mode: "selected", bots: [a] } });
+    world.store.patchBot(b, { busy: true });
+    const widened = await world.choose("notes", { mode: "selected", bots: [a, b] });
+    expect(widened.status).toBe(409);
+    expect(world.store.bot(b)!.mcpOptIns).toBeUndefined();
+    const grant = await world.choose("notes", { mode: "all" });
+    expect(grant.status, "removing the flag widens every bot on every server").toBe(409);
+    const narrowed = await world.choose("notes", { mode: "none" });
+    expect(narrowed.status).toBe(200);
+    expect(world.store.bot(a)!.mcpServers).toEqual([]);
+  });
+
+  it("lets the desktop app, or a browser page the owner opened, widen while a bot works", async () => {
+    const world = await setup();
+    const a = world.bot("Ada", { busy: true });
+    await world.add("notes", { access: { mode: "none" } });
+    const widened = await world.choose("notes", { mode: "selected", bots: [a] }, { origin: "http://localhost:5199" });
+    expect(widened.status, JSON.stringify(widened.body)).toBe(200);
+    expect(world.store.bot(a)!.mcpOptIns).toEqual(["notes"]);
+    const managed = await setup({ desktopManaged: true });
+    const b = managed.bot("Ben", { busy: true });
+    await managed.add("notes", { access: { mode: "none" } });
+    expect((await managed.choose("notes", { mode: "selected", bots: [b] })).status).toBe(200);
+  });
+});
+
+describe("an interrupted save", () => {
+  async function moving() {
+    const world = await setup();
+    const a = world.bot("Ada"), b = world.bot("Ben", { mcpServers: ["notes"] }), c = world.bot("Cy");
+    await world.add("notes");
+    await world.enable("notes");
+    return { ...world, a, b, c };
+  }
+
+  it("keeps the old access when the first write, the switch Off, fails", async () => {
+    const { choose, faults, store, mounted, a, b } = await moving();
+    faults.persist.add(faults.persists + 1);
+    const failed = await choose("notes", { mode: "selected", bots: [a] });
+    expect(failed.status).toBe(500);
+    expect(failed.body).toMatchObject({ code: "partial", written: [] });
+    expect(store.bot(b)!.mcpServers).toEqual(["notes"]);
+    expect(mounted(a)).toEqual(["notes"]);
+  });
+
+  it("leaves the server Off for every bot after each write that can fail, and a fresh retry finishes", async () => {
+    for (const failAt of [1, 2, 3]) {
+      const { choose, faults, mounted, a, b, c, read, call, store } = await moving();
+      const base = { persist: faults.persists, patch: faults.patches };
+      if (failAt === 1) faults.patch.add(base.patch + 1);
+      else if (failAt === 2) faults.patch.add(base.patch + 2);
+      else faults.persist.add(base.persist + 2);
+      const failed = await choose("notes", { mode: "selected", bots: [a] });
+      expect(failed.status, `failure ${failAt}`).toBe(500);
+      expect(failed.body.view.enabled).toBe(false);
+      expect([a, b, c].map(mounted), `no bot mounts it after failure ${failAt}`).toEqual([[], [], []]);
+      faults.persist.clear();
+      faults.patch.clear();
+      const stale = await call("POST", "/api/mcp/servers/notes/bots", { mode: "selected", bots: [a], fingerprint: "from-before" });
+      expect(stale.status).toBe(409);
+      const retried = await choose("notes", { mode: "selected", bots: [a] });
+      expect(retried.status, JSON.stringify(retried.body)).toBe(200);
+      expect((await read("notes")).body).toMatchObject({ enabled: false, optIn: true, state: { kind: "selected", selected: 1 } });
+      expect(store.bot(b)!.mcpServers).toEqual([]);
+      await call("PATCH", "/api/mcp/servers/notes", { enabled: true });
+      expect([a, b, c].map(mounted), `chosen bots only, after switching it back on (${failAt})`).toEqual([["notes"], [], []]);
+    }
+  });
+
+  it("restores the original switch as the final write when everything was saved", async () => {
+    const { choose, trail, a } = await moving();
+    trail.length = 0;
+    const done = await choose("notes", { mode: "selected", bots: [a] });
+    expect(done.body.written.at(0)).toBe("server");
+    expect(done.body.written.at(-1)).toBe("server");
+    expect(trail.at(0)).toBe("server notes:off:optIn");
+    expect(trail.at(-1)).toBe("server notes:on:optIn");
+    expect(done.body.enabled).toBe(true);
+  });
+});
+
+describe("undo", () => {
+  it("puts back the legacy state: new bots inherit the server and a fixed list leaves it out", async () => {
+    const { choose, store, call, read, bot, add, enable } = await setup();
+    const a = bot("Ada"), b = bot("Ben", { mcpServers: ["other"] });
+    await add("notes");
+    await enable("notes");
+    const before = (await read("notes")).body;
+    const changed = await choose("notes", { mode: "selected", bots: [a] });
+    expect(changed.body.undo).toBeTruthy();
+    const undone = await call("POST", "/api/mcp/servers/notes/bots/undo", { token: changed.body.undo });
+    expect(undone.status, JSON.stringify(undone.body)).toBe(200);
+    expect(undone.body).toMatchObject({ optIn: false, enabled: true, state: before.state });
+    expect(store.bot(a)!.mcpOptIns).toBeUndefined();
+    expect(store.bot(b)!.mcpServers).toEqual(["other"]);
+    expect((await call("POST", "/api/mcp/servers/notes/bots/undo", { token: changed.body.undo })).status, "an undo works once").toBe(410);
+  });
+
+  it("leaves a newer state in place when anything changed since", async () => {
+    const { choose, store, call, bot, add, enable } = await setup();
+    const a = bot("Ada"), b = bot("Ben");
+    await add("notes");
+    await enable("notes");
+    const changed = await choose("notes", { mode: "selected", bots: [a] });
+    store.patchBot(b, { mcpOptIns: ["notes"] });
+    const undone = await call("POST", "/api/mcp/servers/notes/bots/undo", { token: changed.body.undo });
+    expect(undone.status).toBe(409);
+    expect(undone.body.code).toBe("stale");
+    expect(store.bot(a)!.mcpOptIns).toEqual(["notes"]);
+  });
+
+  it("applies the same authorization to the undo, and rejects an unknown token", async () => {
+    const levels: Options["levels"] = {};
+    const { choose, call, bot, add, enable } = await setup({ levels });
+    const a = bot("Ada", { mcpServers: ["notes"] });
+    await add("notes");
+    await enable("notes");
+    const changed = await choose("notes", { mode: "none" });
+    levels[a] = "view";
+    expect((await call("POST", "/api/mcp/servers/notes/bots/undo", { token: changed.body.undo })).status).toBe(403);
+    expect((await call("POST", "/api/mcp/servers/notes/bots/undo", { token: "nope" })).status).toBe(410);
+    expect((await call("POST", "/api/mcp/servers/notes/bots/undo", {})).status).toBe(400);
+  });
+});
+
+describe("editing and removing a server", () => {
+  it("keeps the selection when its address or keys change in Plugins, and takes no flag from the editor", async () => {
+    const { cfg, call, add, bot } = await setup();
+    const a = bot("Ada");
+    await add("hosted", { url: "https://example.test/mcp", command: undefined, args: undefined, access: { mode: "selected", bots: [a] } });
+    expect((cfg.mcpServers as Record<string, { optIn?: true }>).hosted).toMatchObject({ optIn: true });
+    const edited = await call("PUT", "/api/mcp/servers/hosted", { url: "https://other.example.test/mcp" });
+    expect(edited.status, JSON.stringify(edited.body)).toBe(200);
+    expect((cfg.mcpServers as Record<string, { optIn?: true; url?: string }>).hosted).toMatchObject({ optIn: true, url: "https://other.example.test/mcp" });
+    const sent = await call("PUT", "/api/mcp/servers/hosted", { url: "https://other.example.test/mcp", optIn: undefined });
+    expect(sent.status).toBe(200);
+    const apps = await call("PATCH", "/api/mcp/servers/hosted", { apps: false });
+    expect(apps.status).toBe(200);
+    expect((cfg.mcpServers as Record<string, { optIn?: true }>).hosted?.optIn).toBe(true);
+  });
+
+  it("clears the name from every grant when the server is removed", async () => {
+    const { store, call, add, bot } = await setup();
+    const a = bot("Ada"), b = bot("Ben", { mcpOptIns: ["notes", "keep"] });
+    await add("notes", { access: { mode: "selected", bots: [a] } });
+    expect(store.bot(b)!.mcpOptIns).toEqual(["keep"]);
+    store.patchBot(b, { mcpOptIns: ["notes", "keep"] });
+    expect((await call("DELETE", "/api/mcp/servers/notes")).status).toBe(200);
+    expect(store.bot(a)!.mcpOptIns).toBeUndefined();
+    expect(store.bot(b)!.mcpOptIns).toEqual(["keep"]);
+  });
+});
+
+describe("what else mounts a server agrees with the helper", () => {
+  it("gives customMcpServers and the servers on another computer the same answer for a selected-only server", async () => {
+    const world = await setup();
+    const a = world.bot("Ada"), b = world.bot("Ben");
+    await world.add("notes", { access: { mode: "selected", bots: [a] } });
+    await world.enable("notes");
+    (world.cfg.mcpServers as Record<string, Record<string, unknown>>).elsewhere = { command: "x", enabled: true, optIn: true, runsOn: { environmentId: "env-1", label: "A lab computer" } };
+    expect(world.mounted(a)).toEqual(["notes"]);
+    expect(world.mounted(b)).toEqual([]);
+    expect(elsewhereServers(world.cfg, world.store.bot(a)!).map(([name]) => name)).toEqual([]);
+    (world.cfg.mcpServers as Record<string, Record<string, unknown>>).elsewhere.optIn = true;
+    world.store.patchBot(a, { mcpOptIns: ["notes", "elsewhere"] });
+    expect(elsewhereServers(world.cfg, world.store.bot(a)!).map(([name]) => name)).toEqual(["elsewhere"]);
+    expect(elsewhereServers(world.cfg, world.store.bot(b)!).map(([name]) => name)).toEqual([]);
+  });
+});

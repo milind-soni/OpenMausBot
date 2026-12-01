@@ -100,7 +100,7 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
   const soulOpen = editingInstructions || Boolean(bot.soulDrift);
   const enabledApps = [
     ...apps.apps.filter((app) => app.scope !== null).map((app) => app.label),
-    ...(allServers ? mcpServersForBot(allServers, bot.mcpServers, bot.id).map((server) => server.name) : []),
+    ...(allServers ? mcpServersForBot(allServers, bot).map((server) => server.name) : []),
   ];
 
   return (

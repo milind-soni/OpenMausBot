@@ -27,7 +27,7 @@ import { helperStoredShape, ONE_OFF_MODEL_ID, type HelperConfig } from "./side-j
 import { loopGuardConfigSchema, type LoopGuardConfig } from "./host/loop-guard.ts";
 import { migrateLegacyFeatureFlags } from "./legacy-feature-flags.ts";
 import { settledFileCache, settledFileStamp } from "./settled-file.ts";
-import { isRemoteMcpServer, mcpServerServes, parseStoredMcpServer } from "./mcp-registry.ts"; import { mcpSelectionAllows, type McpBotSelection } from "../shared/mcp-bot-access.ts"; import { postizKeyHeaders } from "./postiz/connection.ts";
+import { isRemoteMcpServer, mcpSelectionFacts, mcpServerServes, parseStoredMcpServer } from "./mcp-registry.ts"; import { mcpSelectionAllows, type McpBotSelection } from "../shared/mcp-bot-access.ts"; import { postizKeyHeaders } from "./postiz/connection.ts";
 import { parseJson, schemaIssue, type JsonObject, type JsonValue } from "./schema.ts";
 import { deciderConfigSchema, type DeciderConfig } from "./decider/config.ts";
 import { applyOpenAiCompatHeaderDefaults, openAiCompatConfigHeadersSchema, type OpenAICompatCustomHeadersConfig } from "./drivers/openai-compat-headers.ts";
@@ -1183,7 +1183,7 @@ export function customMcpServers(cfg: AppConfig, bot?: McpBotSelection & { id?: 
       skipMcpEntry(name, `${parsed.error} Expected { "command": "npx", "args": [...], "env": { ... } } or { "type": "http", "url": "https://…", "headers": { ... } }`);
       continue;
     }
-    if (!parsed.server.enabled || parsed.server.runsOn || !mcpServerServes(parsed.server, bot?.id)) continue; // another computer's or bot's own
+    if (!parsed.server.enabled || parsed.server.runsOn || !mcpServerServes(parsed.server, bot?.id) || (bot && !mcpSelectionAllows(bot, mcpSelectionFacts(name, parsed.server)))) continue; // another computer's or bot's own, or selected-only and not picked
     out[name] = isRemoteMcpServer(parsed.server)
       ? { type: parsed.server.type, url: parsed.server.url, headers: { ...parsed.server.headers, ...postizKeyHeaders(cfg.postiz, name, parsed.server) } }
       : { command: parsed.server.command, args: parsed.server.args, env: parsed.server.env };

@@ -12,14 +12,14 @@ import { grantMover, grantServersMark, storedGrantSpec, type GrantServer } from 
 import { createMcpHealth, nameList, toolLabel, type McpHealthDeps } from "../mcp-health.ts";
 import { probeMcpServer } from "../mcp-probe.ts";
 import { startCheckTimeout } from "../mcp-start-time.ts";
-import { isRemoteMcpServer, parseStoredMcpServer, type StoredRemoteMcpServer, type StoredStdioMcpServer } from "../mcp-registry.ts";
+import { isRemoteMcpServer, mcpSelectionFacts, parseStoredMcpServer, type StoredRemoteMcpServer, type StoredStdioMcpServer } from "../mcp-registry.ts";
 import type { McpKeys } from "../vault/mcp-keys.ts";
 import { canUseMcpServer } from "../../shared/tool-scope.ts";
 import { brokeredServer, type BrokerPath } from "../bot-box/broker-probe.ts";
 import { createMcpUrlChecks, initializeAnswer, withoutRedirects } from "./mcp-url-checks.ts";
 import { mcpSelectionAllows } from "../../shared/mcp-bot-access.ts";
 
-type Bot = { id: string; name: string; mcpServers?: string[]; toolScope?: unknown; alwaysAllow?: string[] };
+type Bot = { id: string; name: string; mcpServers?: string[]; mcpOptIns?: string[]; toolScope?: unknown; alwaysAllow?: string[] };
 /** A server left out of a bot's turns, with why; `key`: its Vault key is off, as against it not starting. */
 export type McpServerOff = { name: string; error: string; key?: true };
 
@@ -203,7 +203,7 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
       if (deps.keys) {
         for (const [name, raw] of Object.entries(deps.cfg().mcpServers ?? {})) {
           const parsed = mcpSelectionAllows(bot, { name }) ? parseStoredMcpServer(name, raw) : null;
-          if (parsed?.ok && parsed.server.enabled) await deps.keys.warm(name, parsed.server);
+          if (parsed?.ok && parsed.server.enabled && mcpSelectionAllows(bot, mcpSelectionFacts(name, parsed.server))) await deps.keys.warm(name, parsed.server);
         }
       }
       await health.prepare(bot.id, started(bot));

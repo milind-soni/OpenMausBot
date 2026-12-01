@@ -8,12 +8,12 @@ import { VpsAliasField } from "./VpsAliasField";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { mcpServersForBot, mcpServersOfBot, mcpSwitch, useMcpServers } from "@/lib/mcp-servers";
+import { mcpServersForBot, mcpServersOfBot, mcpSwitch, mcpUseAll, useMcpServers } from "@/lib/mcp-servers";
 import { instanceSupportsLocalComputer, localComputerDisabledReason, localComputerSelectable } from "@/lib/local-computer";
 import { placeBlocked, placeFacts, placeHasIssue, placeViewFor, usePlaceSeat, type PlaceSeat } from "@/lib/place-view";
 import { shortPath } from "@/lib/short-path";
 import { isOwnThreadFolder } from "../../../shared/thread-folder";
-import { usesFixedMcpList } from "../../../shared/mcp-bot-access";
+import { usesFixedMcpList, type McpPickerPatch } from "../../../shared/mcp-bot-access";
 import { useDesktopCapabilities } from "../DesktopCapabilities";
 import { CloudBackendPicker } from "../CloudBackendPicker";
 import { placeManagedBy, worksOnChoices, WorksOnGrid, worksOnHintKey, worksOnSelected, type WorksOnMode } from "../WorksOnGrid";
@@ -134,16 +134,16 @@ export function WorkingFolder({ bot }: { bot: Bot }) {
  * Absent list = all enabled; the first flip writes an explicit list so servers added later never silently reach this
  * bot.
  */
-export function McpServersCard({ bot, patch }: { bot: Bot; patch: (patch: { mcpServers: string[] | null }) => void }) {
+export function McpServersCard({ bot, patch }: { bot: Bot; patch: (patch: McpPickerPatch) => void }) {
   const dispatch = useStoreDispatch();
   const { servers: all, error, refresh } = useMcpServers();
   const servers = all ? mcpServersOfBot(all, bot.id) : null;
-  const mounted = new Set((servers ? mcpServersForBot(servers, bot.mcpServers, bot.id) : []).map((server) => server.name));
+  const mounted = new Set((servers ? mcpServersForBot(servers, bot) : []).map((server) => server.name));
   const usesAll = !usesFixedMcpList(bot);
 
   const toggle = (name: string) => {
     if (!servers || error) return;
-    patch({ mcpServers: mcpSwitch(servers, bot.mcpServers, name) });
+    patch(mcpSwitch(servers, bot, name));
   };
   const openPlugins = () => {
     dispatch({ type: "toggleSettings", open: false });
@@ -196,7 +196,7 @@ export function McpServersCard({ bot, patch }: { bot: Bot; patch: (patch: { mcpS
           <Plus size={14} /> {t("botAccess.mcpAdd")}
         </button>
         {!usesAll && servers && servers.length > 0 && (
-          <button type="button" disabled={error} onClick={() => { if (!error) patch({ mcpServers: null }); }} className="rounded-lg px-2 py-2 text-[13px] text-ink-secondary hover:text-ink disabled:opacity-50">
+          <button type="button" disabled={error} onClick={() => { if (!error) patch(mcpUseAll(servers, bot)); }} className="rounded-lg px-2 py-2 text-[13px] text-ink-secondary hover:text-ink disabled:opacity-50">
             {t("botAccess.mcpUseAll")}
           </button>
         )}

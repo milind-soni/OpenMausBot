@@ -20,6 +20,8 @@ export interface StayedConnector {
   why: StayedWhy;
   /** The one bot it serves, when it is that bot's own. */
   bot?: string;
+  /** Selected-only: bots on "every server" need to be picked for it. */
+  optIn?: true;
 }
 
 /** The connectors on this Cloud that run on another computer, each with why. One switched off was not working anyway. */
@@ -31,7 +33,7 @@ export function stayedConnectors(servers: Record<string, unknown> | undefined, p
     const remote = isRemoteMcpServer(server);
     const program = remote ? "" : launcherOf(server.command);
     const why: StayedWhy = isMailConnector(server) ? { kind: "mail" } : !remote && !/[\\/]/u.test(server.command) && !programs.includes(program) ? { kind: "program", program } : { kind: "here" };
-    return [{ name, computer: server.runsOn!.label, runsOn: server.runsOn!, why, ...(server.bot ? { bot: server.bot } : {}) }];
+    return [{ name, computer: server.runsOn!.label, runsOn: server.runsOn!, why, ...(server.bot ? { bot: server.bot } : {}), ...(server.optIn ? { optIn: true as const } : {}) }];
   });
 }
 
@@ -50,7 +52,7 @@ export function stayedLine(language: string | undefined, stayed: StayedConnector
   return serverLine(language, "server.moves.connectorStayedHere", { name, computer });
 }
 
-type Bot = { id: string; name: string; threadId: string; chiefOfStaff?: unknown; mcpServers?: string[]; toolScope?: unknown };
+type Bot = { id: string; name: string; threadId: string; chiefOfStaff?: unknown; mcpServers?: string[]; mcpOptIns?: string[]; toolScope?: unknown };
 
 export interface StayedNoticesDeps {
   /** Who has been told what, by connector and bot. */

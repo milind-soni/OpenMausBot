@@ -54,7 +54,7 @@ export interface BotMovesDeps {
    * command MCP servers off. */
   computer?: boolean;
   /** The MCP servers this server mounts for the bot, and which run a command here (move-back.ts mcpServersHere). */
-  mcp?(botId: string): { all: string[]; command: string[] };
+  mcp?(botId: string): { all: string[]; command: string[]; /** The selected-only ones among `all`. */ optIn?: string[] };
   /** Where what each arrival did is kept (move-back.ts arrivalsFile). */
   arrivals?: Arrivals;
   /** What My Cloud keeps of the person's when this bot leaves it for a computer. */
@@ -76,7 +76,7 @@ type Held = BotMovedTo & {
   /** A first arrival, made here already held (arrivalMark): stopped, it is the line of where it lives. */
   arrival?: true;
   /** What this place had of it before it came back: the MCP servers it used here (null: every one). */
-  had?: { mcp: string[] | null };
+  had?: { mcp: string[] | null; optIns?: string[] | null };
   /** The archived switch the move sent while it came back, set once it arrived. */
   archived?: boolean;
 };
@@ -166,7 +166,7 @@ export function createBotMoves(deps: BotMovesDeps) {
     if (held?.state === "moved") {
       if (held.team.id !== team.id) return { refused: botMoveRefusal(bot)! };
       const { lapseAt: _lapse, ...kept } = held;
-      const next: Held = { ...kept, state: "moving", at: now(), back: true, had: held.had ?? { mcp: usesFixedMcpList(bot) ? [...bot.mcpServers] : null } };
+      const next: Held = { ...kept, state: "moving", at: now(), back: true, had: held.had ?? { mcp: usesFixedMcpList(bot) ? [...bot.mcpServers] : null, optIns: bot.mcpOptIns ? [...bot.mcpOptIns] : null } };
       set(bot.id, next, { hidden: true });
       return { movedTo: next };
     }
@@ -184,14 +184,16 @@ export function createBotMoves(deps: BotMovesDeps) {
   function newCommandServers(bot: BotRecord, had: Held["had"]): string[] {
     if (!deps.mcp || !had) return [];
     const here = deps.mcp(bot.id);
-    const uses = (selection: McpBotSelection) => here.command.filter((name) => mcpSelectionAllows(selection, { name }));
-    const before = new Set(uses({ mcpServers: had.mcp }));
+    const uses = (selection: McpBotSelection) => here.command.filter((name) => mcpSelectionAllows(selection, { name, optIn: here.optIn?.includes(name) === true }));
+    const before = new Set(uses({ mcpServers: had.mcp, mcpOptIns: had.optIns }));
     return uses(bot).filter((name) => !before.has(name));
   }
   const switchOffServers = (bot: BotRecord, off: readonly string[]) => {
     if (!off.length) return;
     const gone = new Set(off);
-    deps.store.patchBot(bot.id, { mcpServers: (usesFixedMcpList(bot) ? bot.mcpServers : deps.mcp?.(bot.id).all ?? []).filter((name) => !gone.has(name)) });
+    const here = deps.mcp?.(bot.id);
+    const kept = usesFixedMcpList(bot) ? bot.mcpServers : (here?.all ?? []).filter((name) => mcpSelectionAllows(bot, { name, optIn: here?.optIn?.includes(name) === true }));
+    deps.store.patchBot(bot.id, { mcpServers: kept.filter((name) => !gone.has(name)), ...(bot.mcpOptIns ? { mcpOptIns: undefined } : {}) });
   };
 
   /** What arriving does here, decided once and kept before any of it is done. */

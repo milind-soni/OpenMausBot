@@ -5,7 +5,7 @@
 import type { ConnectorToolGrant } from "../shared/wire.ts";
 import { toolkitName } from "./activity.ts";
 import type { McpAuthState } from "./mcp-oauth.ts";
-import { isRemoteMcpServer, parseStoredMcpServer } from "./mcp-registry.ts";
+import { isRemoteMcpServer, mcpSelectionFacts, parseStoredMcpServer } from "./mcp-registry.ts";
 import { signsInOnlyElsewhere, type McpServerApp } from "./mcp-server-app.ts";
 import { stayedConnectors, stayedWhyText } from "./cloud-connections-stayed.ts";
 import { mcpSelectionAllows } from "../shared/mcp-bot-access.ts";
@@ -24,7 +24,7 @@ export interface ConnectionPromptSources {
   programs?(): readonly string[];
 }
 
-export type ConnectionPromptBot = { mcpServers?: string[]; composio?: boolean; connectorTools?: Record<string, ConnectorToolGrant> };
+export type ConnectionPromptBot = { mcpServers?: string[]; mcpOptIns?: string[]; composio?: boolean; connectorTools?: Record<string, ConnectorToolGrant> };
 
 /** The connected app a server stands for, when this turn could use that app instead: the same rule the turn's MCP servers
  * are swapped by (team-connections-host.ts `mcpServerApps`). */
@@ -66,7 +66,7 @@ export function createConnectionPrompt(sources: ConnectionPromptSources, origin:
     for (const [name, raw] of Object.entries(sources.mcpServers() ?? {})) {
       if (!mcpSelectionAllows(bot, { name })) continue;
       const parsed = parseStoredMcpServer(name, raw);
-      if (!parsed.ok || !parsed.server.enabled) continue;
+      if (!parsed.ok || !parsed.server.enabled || !mcpSelectionAllows(bot, mcpSelectionFacts(name, parsed.server))) continue;
       const server = parsed.server;
       if (!server.runsOn && isRemoteMcpServer(server)) {
         const auth = sources.mcpAuth(name, server.url);

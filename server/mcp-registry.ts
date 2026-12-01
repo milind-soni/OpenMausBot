@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { RESERVED_MCP_NAMES, slugMcpName } from "../shared/mcp-name.ts";
+import type { McpServerSelectionFacts } from "../shared/mcp-bot-access.ts";
 import type { McpServerSpec, RemoteMcpSpec, StdioMcpSpec } from "./contracts.ts";
 import { MCP_RESTART_ENV } from "./mcp-app-catalog.ts";
 import { trimmedHeaderValues, unsendableHeader } from "./bot-box/broker-headers.ts";
@@ -29,6 +30,9 @@ export interface StoredStdioMcpServer extends StdioMcpSpec {
   bot?: string;
   /** "Show its apps in chat": stored only as `false`; on by default. */
   apps?: false;
+  /** Selected-only: bots on "every server" use it only when picked for it (shared/mcp-bot-access.ts). Set from the
+   * server's Bots section, never by a bot; stored only as `true`. */
+  optIn?: true;
 }
 /** An app pre-registered with the server's authorization server; its secret is a credential, never listed. Without a
  * client ID it holds only the scopes the sign-in asks for, and the app registers itself. */
@@ -65,6 +69,9 @@ export interface StoredRemoteMcpServer extends RemoteMcpSpec {
   bot?: string;
   /** "Show its apps in chat": stored only as `false`; on by default. */
   apps?: false;
+  /** Selected-only: bots on "every server" use it only when picked for it (shared/mcp-bot-access.ts). Set from the
+   * server's Bots section, never by a bot; stored only as `true`. */
+  optIn?: true;
 }
 export type StoredMcpServer = StoredStdioMcpServer | StoredRemoteMcpServer;
 
@@ -79,6 +86,7 @@ export interface StdioMcpServerListing {
   runsOn?: McpRunsOn;
   apps: boolean;
   bot?: string;
+  optIn?: true;
 }
 export interface RemoteMcpServerListing {
   name: string;
@@ -91,6 +99,7 @@ export interface RemoteMcpServerListing {
   oauth?: { clientId?: string; scopes: string[]; clientSecretConfigured: boolean; redirectUri?: string; redirectUriDefault?: boolean };
   runsOn?: McpRunsOn;
   bot?: string;
+  optIn?: true;
 }
 export type McpServerListing = StdioMcpServerListing | RemoteMcpServerListing;
 
@@ -239,6 +248,7 @@ const stdioEntrySchema = z.object({
   runsOn: runsOnSchema.optional(),
   apps: z.boolean().optional(),
   bot: z.string().regex(BOT_ID).optional(),
+  optIn: z.literal(true).optional(),
 }).strict();
 
 /** `runsOn: null` says it runs here after all; left out, an edit keeps the computer it runs on and the bot it is for. */
@@ -271,6 +281,7 @@ const remoteEntrySchema = z.object({
   runsOn: runsOnSchema.optional(),
   apps: z.boolean().optional(),
   bot: z.string().regex(BOT_ID).optional(),
+  optIn: z.literal(true).optional(),
 }).strict();
 
 const remoteMutationSchema = remoteEntrySchema.extend({
@@ -379,8 +390,14 @@ function parseStdio(raw: unknown, mutation: boolean, existing?: StoredMcpServer)
       ...runsOnFor(parsed.data.runsOn, mutation, existing),
       ...appsFor(parsed.data.apps, mutation, existing),
       ...botFor(parsed.data.bot, mutation, existing),
+      ...optInFor(parsed.data.optIn, mutation, existing),
     },
   };
+}
+
+/** Kept on an edit, so changing a server's address or keys never reopens it to bots it was closed to. */
+function optInFor(value: true | undefined, mutation: boolean, existing?: StoredMcpServer): { optIn?: true } {
+  return value ?? (mutation ? existing?.optIn : undefined) ? { optIn: true } : {};
 }
 
 function botFor(value: string | undefined, mutation: boolean, existing?: StoredMcpServer): { bot?: string } {
@@ -420,6 +437,7 @@ function parseRemote(raw: unknown, mutation: boolean, existing?: StoredMcpServer
       ...runsOnFor(parsed.data.runsOn, mutation, existing),
       ...appsFor(parsed.data.apps, mutation, existing),
       ...botFor(parsed.data.bot, mutation, existing),
+      ...optInFor(parsed.data.optIn, mutation, existing),
     },
   };
 }
@@ -506,6 +524,17 @@ export function addDisabledMcpServer(
   return { ok: true, name, server: parsed.server, next: { ...current, [name]: parsed.server } };
 }
 
+/** What a bot's own selection needs to know of each saved server: its name, whether it is selected-only, and whose it is. */
+export function storedMcpSelectionFacts(raw: Record<string, unknown> | undefined): McpServerSelectionFacts[] {
+  return Object.entries(raw ?? {}).flatMap(([name, value]): McpServerSelectionFacts[] => {
+    const parsed = parseStoredMcpServer(name, value);
+    return parsed.ok ? [mcpSelectionFacts(name, parsed.server)] : [];
+  });
+}
+
+export const mcpSelectionFacts = (name: string, server: Pick<StoredMcpServer, "optIn" | "bot">): McpServerSelectionFacts =>
+  ({ name, ...(server.optIn ? { optIn: true } : {}), ...(server.bot ? { bot: server.bot } : {}) });
+
 export function listMcpServers(raw: Record<string, unknown> | undefined): McpServerListing[] {
   return Object.entries(raw ?? {}).flatMap(([name, value]): McpServerListing[] => {
     const parsed = parseStoredMcpServer(name, value);
@@ -530,6 +559,7 @@ export function listMcpServers(raw: Record<string, unknown> | undefined): McpSer
         } : {}),
         ...(server.runsOn ? { runsOn: server.runsOn } : {}),
         ...(server.bot ? { bot: server.bot } : {}),
+        ...(server.optIn ? { optIn: true as const } : {}),
       }];
     }
     return [{
@@ -542,6 +572,7 @@ export function listMcpServers(raw: Record<string, unknown> | undefined): McpSer
       ...(server.runsOn ? { runsOn: server.runsOn } : {}),
       apps: server.apps !== false,
       ...(server.bot ? { bot: server.bot } : {}),
+      ...(server.optIn ? { optIn: true as const } : {}),
     }];
   });
 }

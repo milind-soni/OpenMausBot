@@ -15,7 +15,7 @@ import type { McpServerSpec } from "./contracts.ts";
 import { augmentedPath } from "./env-path.ts";
 import { deviceWord, type LentPlatform } from "./lent-computers.ts";
 import type { McpProbeResult } from "./mcp-probe.ts";
-import { isRemoteMcpServer, mcpServerServes, parseStoredMcpServer, type McpRunsOn, type StoredMcpServer } from "./mcp-registry.ts";
+import { isRemoteMcpServer, mcpSelectionFacts, mcpServerServes, parseStoredMcpServer, type McpRunsOn, type StoredMcpServer } from "./mcp-registry.ts";
 import { PASS } from "./routes/table.ts";
 import type { LentMcpServer, McpCaller, SharedComputers } from "./shared-computers.ts";
 import type { McpKeys } from "./vault/mcp-keys.ts";
@@ -86,7 +86,7 @@ export function lentDefinition(name: string, server: StoredMcpServer): LentMcpSe
 const definitionKey = (definition: LentMcpServer) => createHash("sha256").update(JSON.stringify(definition)).digest("hex");
 
 type ElsewhereServer = StoredMcpServer & { runsOn: McpRunsOn };
-type Bot = { id: string; name?: string; color?: string; mcpServers?: string[]; toolScope?: unknown };
+type Bot = { id: string; name?: string; color?: string; mcpServers?: string[]; mcpOptIns?: string[]; toolScope?: unknown };
 
 /** The saved servers that run on another computer and that this bot's turns use: on, for this bot, in its list and its
  * tool selection. */
@@ -94,7 +94,7 @@ export function elsewhereServers(cfg: Pick<AppConfig, "mcpServers">, bot: Bot): 
   return Object.entries(cfg.mcpServers ?? {}).flatMap(([name, raw]): Array<[string, ElsewhereServer]> => {
     if (!mcpSelectionAllows(bot, { name })) return [];
     const parsed = parseStoredMcpServer(name, raw);
-    if (!parsed.ok || !parsed.server.enabled || !parsed.server.runsOn || !mcpServerServes(parsed.server, bot.id) || !canUseMcpServer(bot.toolScope, name)) return [];
+    if (!parsed.ok || !parsed.server.enabled || !parsed.server.runsOn || !mcpServerServes(parsed.server, bot.id) || !mcpSelectionAllows(bot, mcpSelectionFacts(name, parsed.server)) || !canUseMcpServer(bot.toolScope, name)) return [];
     return [[name, parsed.server as ElsewhereServer]];
   });
 }

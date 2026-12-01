@@ -13,16 +13,20 @@ import { isLoopbackHost, isProxied, provesSameOrigin, requestOrigin } from "../r
 import { PASS, type RouteHandler } from "./table.ts";
 import type { json } from "../harness/http.ts";
 import { sessionMember } from "./team-phone.ts";
+import { parseMcpAccessRequest } from "../../shared/mcp-bot-access.ts";
+import type { McpBotAccess } from "../host/mcp-bot-access-host.ts";
+import { accessFailureBody, mcpAccessCaller, type McpServerAccessRouteDeps } from "./mcp-server-access.ts";
 
-type ListedMcpServer = { name: string; enabled: boolean; bot?: string; offFor?: readonly string[] };
+type ListedMcpServer = { name: string; enabled: boolean; bot?: string; optIn?: true; offFor?: readonly string[] };
 
 // Security: built field by field, never spread. The settings list carries commands, arguments and addresses that can
 // hold secrets, so it stays closed to phones and this is what they get instead.
-function botMcpServers(listed: readonly ListedMcpServer[], bot: { id: string; mcpServers?: readonly string[] | null }) {
+function botMcpServers(listed: readonly ListedMcpServer[], bot: { id: string; mcpServers?: readonly string[] | null; mcpOptIns?: readonly string[] | null }) {
   return listed.filter((server) => mcpServerServes(server, bot.id)).map((server) => ({
     name: server.name,
     enabled: server.enabled,
     on: mcpServerOnForBot(bot, server),
+    ...(server.optIn ? { optIn: true as const } : {}),
     ...(server.offFor?.includes(bot.id) ? { offFor: true as const } : {}),
   }));
 }
@@ -37,7 +41,7 @@ const vaultKeysOf = (body: unknown, ownsVault: boolean): string[] | undefined =>
 
 export interface McpServerRouteDeps extends Pick<McpConfigDeps, "cfg" | "sessions" | "mcpOAuth" | "teamConnections" | "cloudHome" | "fallbackPublicUrl" | "savedCustomDomain" | "appCatalog"> {
   config: McpConfig;
-  bot(id: string): { id: string; mcpServers?: readonly string[] | null } | null;
+  bot(id: string): { id: string; mcpServers?: readonly string[] | null; mcpOptIns?: readonly string[] | null } | null;
   /** Secrets as booleans, sign-in state attached. */
   mcpServerResponse(): { servers: readonly ListedMcpServer[] };
   /** Whose lent computers this request may test a server on; null: nobody's. */
@@ -47,6 +51,8 @@ export interface McpServerRouteDeps extends Pick<McpConfigDeps, "cfg" | "session
   /** Whoever may change servers here owns every Vault item (not a Team Cloud or a hosted workspace), so a server arriving
    * in a move may be given the items its `vault:<id>` keys name. */
   ownsVault?(): boolean;
+  /** Which bots a server is for: a server added with a selection is saved selected-only, and removing one clears its grants. */
+  access?: Pick<McpBotAccess, "check" | "apply" | "forget"> & Pick<McpServerAccessRouteDeps, "levelOf" | "desktopManaged" | "record">;
   /** Who added a server and what Test found, for the team's connections (server/host/connection-health-host.ts). */
   connectionHealth?: {
     added(kind: "mcp", name: string, email: string | null): void;
@@ -185,9 +191,21 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
       if (!parsed.ok) return json(res, 400, { error: parsed.error });
       const placed = deps.place ? await deps.place(parsed.server, auth) : { ok: true as const, server: parsed.server };
       if (!placed.ok) return json(res, 409, { error: placed.error });
-      const added = config.add(name, placed.server, vaultKeysOf(body, ownsVault()));
+      const chosen = body?.access === undefined || !deps.access ? null : parseMcpAccessRequest({ ...body.access, fingerprint: "-" });
+      if (chosen && !chosen.ok) return json(res, 400, { error: chosen.error });
+      const request = chosen?.ok && chosen.value.request.mode !== "all" ? chosen.value.request : null;
+      const caller = request && deps.access ? mcpAccessCaller(deps.access, auth, req) : null;
+      if (request && caller && deps.access) {
+        const checked = deps.access.check(name, request, caller);
+        if (!checked.ok) return json(res, checked.status, accessFailureBody(checked));
+      }
+      // Saved selected-only from the first write, and off like every new server, so no bot reaches it before it is chosen.
+      const added = config.add(name, request ? { ...placed.server, optIn: true } : placed.server, vaultKeysOf(body, ownsVault()));
       if (added.status < 300) deps.connectionHealth?.added("mcp", name, auth.kind === "session" ? auth.session.email ?? null : null);
-      return answer(res, json, added);
+      if (added.status >= 300 || !request || !caller || !deps.access) return answer(res, json, added);
+      const saved = deps.access.apply(name, request, null, caller);
+      if (!saved.ok) return json(res, saved.status, { ...accessFailureBody(saved), added: true });
+      return answer(res, json, "body" in added ? { ...added, body: { ...added.body, access: { written: saved.value.written, gains: saved.value.gains } } } : added);
     }
 
     // The {"mcpServers": {...}} block other agent tools write; imported servers stay disabled until enabled.
@@ -222,7 +240,10 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
       const name = mcpServerRoute[1]!;
       if (method === "DELETE") {
         const removed = config.remove(name);
-        if (removed.status < 300) deps.connectionHealth?.removed("mcp", name);
+        if (removed.status < 300) {
+          deps.connectionHealth?.removed("mcp", name);
+          try { deps.access?.forget(name); } catch (error) { console.warn(`mcp ${name}: could not clear its bot grants: ${error instanceof Error ? error.message : String(error)}`); }
+        }
         return answer(res, json, removed);
       }
       const body = await readBody(req);

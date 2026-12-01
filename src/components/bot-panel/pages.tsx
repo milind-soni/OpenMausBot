@@ -57,7 +57,7 @@ export function AppsPage({ bot, derived }: PageContext) {
   const { servers: allServers, error: mcpError } = useMcpServers();
   const { patch, canUseConnectedApps } = derived;
   const servers = allServers ? mcpServersOfBot(allServers, bot.id) : [];
-  const mounted = new Set(mcpServersForBot(servers, bot.mcpServers, bot.id).map((server) => server.name));
+  const mounted = new Set(mcpServersForBot(servers, bot).map((server) => server.name));
 
   const toggle = (app: BotApp) => {
     const next = appSwitchPatch(bot, apps.connectedSlugs, app.slug, app.scope === null);
@@ -65,7 +65,7 @@ export function AppsPage({ bot, derived }: PageContext) {
   };
   const toggleServer = (name: string) => {
     if (bot.busy || mcpError) return;
-    patch({ mcpServers: mcpSwitch(servers, bot.mcpServers, name) });
+    patch(mcpSwitch(servers, bot, name));
   };
   const note = !canUseConnectedApps
     ? t("botSettings.simple.appsCannot", { name: bot.name })

@@ -8,7 +8,7 @@ vi.mock("react", async (importOriginal) => ({
   useSyncExternalStore: (_subscribe: unknown, snapshot: () => unknown) => snapshot(),
 }));
 
-import { mcpServersForBot, mcpServersOfBot, mcpSwitch } from "./mcp-servers";
+import { mcpServersForBot, mcpServersOfBot, mcpSwitch, mcpUseAll } from "./mcp-servers";
 
 describe("mcpServersForBot", () => {
   const all = [
@@ -18,19 +18,19 @@ describe("mcpServersForBot", () => {
   ];
 
   it("gives a bot without a list every enabled server", () => {
-    expect(mcpServersForBot(all, undefined, "b1").map((s) => s.name)).toEqual(["notes", "linear"]);
-    expect(mcpServersForBot(all, null, "b1").map((s) => s.name)).toEqual(["notes", "linear"]);
+    expect(mcpServersForBot(all, { id: "b1" }).map((s) => s.name)).toEqual(["notes", "linear"]);
+    expect(mcpServersForBot(all, { id: "b1", mcpServers: null }).map((s) => s.name)).toEqual(["notes", "linear"]);
   });
 
   it("narrows to the bot's own names and never revives a disabled server", () => {
-    expect(mcpServersForBot(all, ["linear", "off", "gone"], "b1").map((s) => s.name)).toEqual(["linear"]);
-    expect(mcpServersForBot(all, [], "b1")).toEqual([]);
+    expect(mcpServersForBot(all, { id: "b1", mcpServers: ["linear", "off", "gone"] }).map((s) => s.name)).toEqual(["linear"]);
+    expect(mcpServersForBot(all, { id: "b1", mcpServers: [] })).toEqual([]);
   });
 
   it("never gives a bot another bot's own server", () => {
     const owned = [...all, { name: "blender", enabled: true, bot: "ingo" }];
-    expect(mcpServersForBot(owned, undefined, "ingo").map((s) => s.name)).toEqual(["notes", "linear", "blender"]);
-    expect(mcpServersForBot(owned, ["blender"], "pepe")).toEqual([]);
+    expect(mcpServersForBot(owned, { id: "ingo" }).map((s) => s.name)).toEqual(["notes", "linear", "blender"]);
+    expect(mcpServersForBot(owned, { id: "pepe", mcpServers: ["blender"] })).toEqual([]);
     expect(mcpServersOfBot(owned, "pepe").map((s) => s.name)).toEqual(["notes", "linear", "off"]);
   });
 });
@@ -101,12 +101,20 @@ describe("mcpSwitch", () => {
   ];
 
   it("starts from every enabled server when the bot has no list", () => {
-    expect(mcpSwitch(all, null, "notes")).toEqual(["linear"]);
-    expect(mcpSwitch(all, undefined, "linear")).toEqual(["notes"]);
+    expect(mcpSwitch(all, { id: "b1", mcpServers: null }, "notes")).toEqual({ mcpServers: ["linear"] });
+    expect(mcpSwitch(all, { id: "b1" }, "linear")).toEqual({ mcpServers: ["notes"] });
   });
 
   it("adds a name the explicit list leaves out and removes one it holds", () => {
-    expect(mcpSwitch(all, ["notes"], "linear")).toEqual(["notes", "linear"]);
-    expect(mcpSwitch(all, ["notes", "linear"], "notes")).toEqual(["linear"]);
+    expect(mcpSwitch(all, { id: "b1", mcpServers: ["notes"] }, "linear")).toEqual({ mcpServers: ["notes", "linear"] });
+    expect(mcpSwitch(all, { id: "b1", mcpServers: ["notes", "linear"] }, "notes")).toEqual({ mcpServers: ["linear"] });
+  });
+
+  it("keeps a bot on every server when a selected-only one is ticked", () => {
+    const withOptIn = [...all, { name: "vinted", enabled: true, optIn: true }];
+    expect(mcpServersForBot(withOptIn, { id: "b1" }).map((s) => s.name)).toEqual(["notes", "linear"]);
+    expect(mcpServersForBot(withOptIn, { id: "b1", mcpOptIns: ["vinted"] }).map((s) => s.name)).toEqual(["notes", "linear", "vinted"]);
+    expect(mcpSwitch(withOptIn, { id: "b1" }, "vinted")).toEqual({ mcpOptIns: ["vinted"] });
+    expect(mcpUseAll(withOptIn, { mcpServers: ["notes", "vinted"] })).toEqual({ mcpServers: null, mcpOptIns: ["vinted"] });
   });
 });

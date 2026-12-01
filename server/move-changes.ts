@@ -6,7 +6,7 @@ import { canUseMcpServer } from "../shared/tool-scope.ts";
 import { PERSONAL_SECRETS } from "../electron/personal-secrets.mjs";
 import { addressHere, runsHere } from "./cloud-connections.ts";
 import { isOllamaServer } from "./drivers/ollama.ts";
-import { isRemoteMcpServer, parseStoredMcpServer } from "./mcp-registry.ts";
+import { isRemoteMcpServer, mcpSelectionFacts, parseStoredMcpServer } from "./mcp-registry.ts";
 import { mentionedBots, sectionKey, type BotRecord } from "./store.ts";
 import { mcpSelectionAllows } from "../shared/mcp-bot-access.ts";
 
@@ -86,7 +86,7 @@ export function moveFacts(deps: MoveChangesDeps, ids: readonly string[]): MoveFa
     // Only a command server that needs this computer stays: one My Cloud can start itself moves and runs there.
     if (!parsed.ok || !parsed.server.enabled || parsed.server.runsOn || isRemoteMcpServer(parsed.server) || !runsHere(parsed.server)) continue;
     const server = parsed.server;
-    if (chosen.some((bot) => (server.bot ? server.bot === bot.id : mcpSelectionAllows(bot, { name })) && canUseMcpServer(bot.toolScope, name))) tools.add(name);
+    if (chosen.some((bot) => (server.bot ? server.bot === bot.id : mcpSelectionAllows(bot, mcpSelectionFacts(name, server))) && canUseMcpServer(bot.toolScope, name))) tools.add(name);
   }
   const skills: string[] = [];
   const hidden = new Set<string>();

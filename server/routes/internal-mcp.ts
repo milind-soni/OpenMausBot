@@ -15,7 +15,7 @@ import { nameList } from "../mcp-health.ts";
 import type { McpAuthState, McpOAuthManager } from "../mcp-oauth.ts";
 import type { McpProbeResult } from "../mcp-probe.ts";
 import { publicMcpUrl, type HostLookup } from "../mcp-public-url.ts";
-import { isRemoteMcpServer, parseMcpServerMutation, parseStoredMcpServer, type StoredMcpServer, type StoredRemoteMcpServer, type StoredStdioMcpServer } from "../mcp-registry.ts";
+import { isRemoteMcpServer, mcpSelectionFacts, parseMcpServerMutation, parseStoredMcpServer, type StoredMcpServer, type StoredRemoteMcpServer, type StoredStdioMcpServer } from "../mcp-registry.ts";
 import { serverLine, type ServerLineKey } from "../server-lines.ts";
 import type { BotRecord } from "../store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -44,7 +44,7 @@ type Applied = "full-access" | "level";
  * register this endpoint. */
 export interface InternalMcpDeps {
   readBody(): Promise<Record<string, unknown>>;
-  sender: { id: string; mcpServers?: string[] };
+  sender: { id: string; mcpServers?: string[]; mcpOptIns?: string[] };
   threadId: string;
   fullAccess(): boolean;
   /** Refuses every action, list included. */
@@ -208,7 +208,7 @@ function list(deps: Deps): Outcome {
     return [botListing(name, server, {
       owner,
       authState: isRemoteMcpServer(server) ? deps.authState(name, server.url) : "none",
-      forThisBot: mcpSelectionAllows(deps.sender, { name }) && deps.canUse(name),
+      forThisBot: mcpSelectionAllows(deps.sender, mcpSelectionFacts(name, server)) && deps.canUse(name),
       managedBy: deps.managedBy(name, server),
     })];
   });
@@ -251,7 +251,7 @@ async function add(deps: Deps, name: string, fields: Record<string, unknown>, si
   const others = sharedWith(deps.usedBy(name));
   deps.decide(`Added MCP server ${name} and turned it on`, deps.fullAccess() ? "full-access" : "level");
   say(deps, { action: "add", name }, ["server.mcp.added", { name }], ["server.mcp.on"], outcome.line, ...others.lines);
-  return { status: 201, text: `Added MCP server ${name} and turned it on. ${outcome.text}${selection(deps, name)}${where}${others.text} ${WHEN.live.arrive}` };
+  return { status: 201, text: `Added MCP server ${name} and turned it on. ${outcome.text}${selection(deps, name, server)}${where}${others.text} ${WHEN.live.arrive}` };
 }
 
 /** The update merged onto the saved entry, its secretRefs redeemed but not spent until `commit`. */
@@ -314,7 +314,7 @@ async function enable(deps: Ctx, name: string, server: StoredMcpServer, signal: 
   const others = sharedWith(server.enabled ? [] : deps.usedBy(name));
   deps.decide(`Turned on MCP server ${name}`, "full-access");
   say(deps, { action: "enable", name }, ["server.mcp.turnedOn", { name }], outcome.line, ...others.lines);
-  return { status: 200, text: `Turned on MCP server ${name}. ${outcome.text}${selection(deps, name)}${others.text} ${when(deps).arrive}` };
+  return { status: 200, text: `Turned on MCP server ${name}. ${outcome.text}${selection(deps, name, server)}${others.text} ${when(deps).arrive}` };
 }
 
 function disable(deps: Deps, name: string): Outcome {
@@ -416,7 +416,7 @@ function propose(deps: Deps, action: McpCardAction, name: string, server: Stored
     return ask(deps, { action, name, targetHash: targetHash(server), subtitle: others.length
       ? serverLine(language, "server.mcp.card.usedBy", { names: others.join(", ") }) : serverLine(language, "server.mcp.card.usedByNone") });
   }
-  if (server.enabled && mcpSelectionAllows(deps.sender, { name })) return { status: 200, text: `${name} is already on.` };
+  if (server.enabled && mcpSelectionAllows(deps.sender, mcpSelectionFacts(name, server))) return { status: 200, text: `${name} is already on.` };
   return ask(deps, { action, name, subtitle: turnOnText(deps, server), targetHash: targetHash(server) });
 }
 
@@ -488,7 +488,10 @@ function joinBotList(deps: Deps, name: string): void {
   if (usesFixedMcpList(deps.sender) && !deps.sender.mcpServers.includes(name)) deps.addToBotList(name);
 }
 
-function selection(deps: Deps, name: string): string {
+function selection(deps: Deps, name: string, server: StoredMcpServer): string {
+  if (!mcpSelectionAllows(deps.sender, mcpSelectionFacts(name, server))) {
+    return ` ${name} is for selected bots only and you were not picked. The person can pick you in the server's Bots section.`;
+  }
   return deps.canUse(name) ? "" : ` Your tool selection leaves ${name} out. The person can change that in your settings.`;
 }
 
