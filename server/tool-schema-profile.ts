@@ -243,7 +243,7 @@ const ITEM_TYPE_VISITS = 4_096;
 
 type TypeVisits = { left: number; spent: boolean };
 
-function includesArray(type: string | readonly unknown[]): boolean {
+function includesArray(type: unknown): boolean {
   return type === "array" || (Array.isArray(type) && type.includes("array"));
 }
 
@@ -271,6 +271,18 @@ function schemaItems(node: Json, root: Json, seen: Set<string>, hops: number): u
   if (!isObject(target)) return undefined;
   seen.add(ref);
   return schemaItems(target, root, seen, hops + 1);
+}
+
+/** Gemini rejects any array schema without `items`, which many connected tools leave out. */
+function withArrayItems(schema: Json): Json {
+  const copy = structuredClone(schema);
+  let changed = false;
+  walk(copy, 0, (node) => {
+    if ("items" in node || !includesArray(node.type)) return;
+    node.items = itemsOf(node, copy);
+    changed = true;
+  });
+  return changed ? copy : schema;
 }
 
 /** A subschema's type and nothing inside it, valid where Moonshot wants every subschema typed; a free-form object names
@@ -342,7 +354,7 @@ function geminiSafeSchema(schema: Json): Json {
 
 /** Least loss first, stopping at the first form that fits. */
 export function fitToolSchema(schema: Json, profile: ToolSchemaProfile): SchemaFit {
-  const typed = profile.id === "moonshot" ? withTypedMixedEnums(schema) : profile.id === "gemini" ? geminiSafeSchema(schema) : schema;
+  const typed = profile.id === "moonshot" ? withTypedMixedEnums(schema) : profile.id === "gemini" ? withArrayItems(geminiSafeSchema(schema)) : schema;
   const measured = profile.measureInlined ? inlineRefs(typed) : typed;
   const from = schemaBytes(measured ?? typed);
   if (measured && fits(measured, profile)) return { outcome: "kept", schema: typed, bytes: from };

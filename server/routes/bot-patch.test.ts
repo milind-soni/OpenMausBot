@@ -63,6 +63,7 @@ function fixture(extra: Partial<BotPatchRouteDeps> = {}) {
     levelOf: () => "chat",
     mainThreadTasks: (botId: string) => store.tasks(botId).filter((task) => !privateThreads.has(task.threadId)),
     activeGroupTurnForBot: () => null,
+    groupTurnsForBot: () => [],
     ...extra,
   } as unknown as BotPatchRouteDeps;
   const handler = createBotPatchRoutes(deps);
@@ -356,6 +357,21 @@ describe("PATCH /api/bots/:id localVm", () => {
     const refused = await patch(bot.id, { localVm: { keepDesktopRunning: "yes" } });
     expect(refused.status).toBe(400);
     expect(refused.body.error).toBe("localVm must be { keepDesktopRunning?: boolean }");
+  });
+});
+
+describe("PATCH /api/bots/:id voicePlaybackRate", () => {
+  it("saves a supported per-bot speed, rejects unsupported speeds, and clears back to workspace", async () => {
+    const { store, bot, patch } = fixture();
+    const saved = await patch(bot.id, { voicePlaybackRate: 1.5 });
+    expect(saved.status).toBe(200);
+    expect(saved.body.bot.voicePlaybackRate).toBe(1.5);
+    expect(store.bot(bot.id)?.voicePlaybackRate).toBe(1.5);
+
+    expect((await patch(bot.id, { voicePlaybackRate: 1.1 })).status).toBe(400);
+    expect(store.bot(bot.id)?.voicePlaybackRate).toBe(1.5);
+    expect((await patch(bot.id, { voicePlaybackRate: null })).status).toBe(200);
+    expect(store.bot(bot.id)?.voicePlaybackRate).toBeUndefined();
   });
 });
 

@@ -1,7 +1,8 @@
-import type { LiveKeySource, LiveProvider, LiveSettings } from "../shared/wire.ts";
+import type { LiveHistoryLimits, LiveKeySource, LiveProvider, LiveSettings, WireBot } from "../shared/wire.ts";
 import { saveConfig, syncCredentialEnv, type AppConfig } from "./config.ts";
 import { azureLiveEndpoint, customLiveEndpoint, LIVE_NEEDS_AZURE, LIVE_NEEDS_CUSTOM, LIVE_NEEDS_ELEVENLABS, LIVE_NEEDS_FISH, LIVE_NEEDS_GEMINI, LIVE_NEEDS_KEY, openAiLiveEndpoint, type LiveEndpoint } from "./live-call.ts";
-import { liveProvider, liveSavePatch, usableLiveKey, type LiveConfig as LiveConfigSection } from "./live-config.ts";
+import { LIVE_STANDBY_IDLE_SECONDS_MAX, LIVE_STANDBY_IDLE_SECONDS_MIN, liveProvider, liveSavePatch, usableLiveKey, type LiveConfig as LiveConfigSection } from "./live-config.ts";
+import { LIVE_STANDBY_IDLE_SECONDS_DEFAULT, resolveLiveHistoryLimits } from "../shared/live-call.ts";
 import { fishLiveEndpoint, usableFishAgent } from "./live-fish.ts";
 import { voiceCredential } from "./included-services.ts";
 import { elevenLabsLiveEndpoint, usableElevenLabsAgent } from "./live-elevenlabs.ts";
@@ -43,7 +44,7 @@ export function liveCallEndpoint(cfg: LiveConfig, env: NodeJS.ProcessEnv = proce
   if (cfg.live?.provider === "azure") return azureLiveEndpoint(cfg.live.azureEndpoint, cfg.live.azureDeployment);
   if (cfg.live?.provider === "custom") return customLiveEndpoint(cfg.live.customEndpoint, cfg.live.customModel);
   if (cfg.live?.provider === "fish") return fishLiveEndpoint(usableFishAgent(cfg.live, cfg.tts?.fishKey ?? ""), env);
-  if (cfg.live?.provider === "gemini") return geminiLiveEndpoint(env);
+  if (cfg.live?.provider === "gemini") return geminiLiveEndpoint(env, cfg.live.geminiModel);
   if (cfg.live?.provider === "elevenlabs") return elevenLabsLiveEndpoint(usableElevenLabsAgent(cfg.live, cfg.tts?.key ?? ""), env);
   return openAiLiveEndpoint(env);
 }
@@ -66,13 +67,27 @@ export function saveLiveSettings(cfg: Pick<AppConfig, "live">, { provider, ...pa
 }
 
 /** What a call start reads, once: its key, endpoint and provider all come from this one reading. */
-export function liveCallSettings(cfg: AppConfig) {
-  return { key: liveCallKey(cfg)?.key ?? "", endpoint: liveCallEndpoint(cfg), setupProblem: liveSetupProblem(cfg), ...liveSettingsFor(cfg) };
+export function liveCallSettings(cfg: AppConfig, override?: WireBot["liveOverride"]) {
+  const effective = override ? { ...cfg, live: { ...cfg.live, provider: override.provider, useCodex: false } } : cfg;
+  const agentId = override?.provider === "fish" ? override.fishAgentId : undefined;
+  const endpoint = agentId ? { ...fishLiveEndpoint(agentId), fixedAgent: true as const } : liveCallEndpoint(effective);
+  const setupProblem = agentId && !endpoint?.model ? "The bot's Fish Audio agent ID is invalid." : liveSetupProblem(effective);
+  return { key: liveCallKey(effective)?.key ?? "", endpoint, setupProblem, ...liveSettingsFor(effective) };
 }
 
 /** A caller without the admin scope learns which service calls use, not which Azure resource or custom endpoint. */
 export function liveSettingsForClient({ azureEndpoint: _endpoint, azureDeployment: _deployment, customEndpoint: _custom, customModel: _model, ...settings }: LiveSettings): LiveSettings {
   return settings;
+}
+
+function liveHistorySettings(live: AppConfig["live"], provider: LiveProvider | undefined): Partial<LiveHistoryLimits> {
+  if (!live) return {};
+  const resolved = resolveLiveHistoryLimits(live, provider);
+  const out: Partial<LiveHistoryLimits> = {};
+  if (typeof live.historyMessages === "number" && Number.isInteger(live.historyMessages)) out.historyMessages = resolved.historyMessages;
+  if (typeof live.historyMessageChars === "number" && Number.isInteger(live.historyMessageChars)) out.historyMessageChars = resolved.historyMessageChars;
+  if (typeof live.historyTotalChars === "number" && Number.isInteger(live.historyTotalChars)) out.historyTotalChars = resolved.historyTotalChars;
+  return out;
 }
 
 export function liveSettingsFor(cfg: AppConfig): LiveSettings {
@@ -89,7 +104,14 @@ export function liveSettingsFor(cfg: AppConfig): LiveSettings {
     ...(cfg.live?.customModel ? { customModel: cfg.live.customModel } : {}),
     voice: cfg.live?.voice ?? "",
     ...(cfg.live?.geminiVoice ? { geminiVoice: cfg.live.geminiVoice } : {}),
+    ...(cfg.live?.geminiModel ? { geminiModel: cfg.live.geminiModel } : {}),
     readTypedReplies: cfg.live?.readTypedReplies ?? true,
     idleMinutes: Number.isInteger(minutes) && minutes! >= 1 && minutes! <= 60 ? minutes! : LIVE_IDLE_MINUTES_DEFAULT,
+    ...(cfg.live?.standby === true ? { standby: true } : {}),
+    ...(cfg.live?.standby === true || cfg.live?.standbyIdleSeconds !== undefined ? {
+      standbyIdleSeconds: Number.isInteger(cfg.live.standbyIdleSeconds) && cfg.live.standbyIdleSeconds! >= LIVE_STANDBY_IDLE_SECONDS_MIN && cfg.live.standbyIdleSeconds! <= LIVE_STANDBY_IDLE_SECONDS_MAX
+        ? cfg.live.standbyIdleSeconds! : LIVE_STANDBY_IDLE_SECONDS_DEFAULT,
+    } : {}),
+    ...liveHistorySettings(cfg.live, provider),
   };
 }

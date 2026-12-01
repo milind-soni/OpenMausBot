@@ -13,6 +13,8 @@ export const SECRET_FILES = [
   "logins-key", "logins.json.enc", "member-secrets.json.enc",
   // Plaintext OAuth tokens for the MCP servers a person signed in to.
   "mcp-oauth.json",
+  // A "Sign in with Boat" connection, where the app is run from source.
+  "boat-sign-in.json",
 ] as const;
 
 type Loose = { name: string; path: string; mode: number };

@@ -229,6 +229,16 @@ describe("math rendering", () => {
     );
   });
 
+  it("escapes an unclosed display fence instead of swallowing the rest of the message as math", () => {
+    const text = "Let me compute:\n$$\n1 + 2\n\n# Step two\n- item\n\nAnd more text after.";
+    const normalized = normalizeMathDelimiters(text);
+    expect(normalized).toContain("\\$\\$");
+    expect(normalized).toContain("# Step two");
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text }));
+    expect(html).not.toContain("katex-error");
+    expect(html).toContain("Step two");
+  });
+
   it("keeps prices literal instead of rendering the text between them as math", () => {
     for (const [text, expected] of [
       ["**1. R$ 120:** o plano custa R$ 120 por mês.", 0],
