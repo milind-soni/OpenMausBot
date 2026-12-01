@@ -12088,7 +12088,7 @@ const taskRoutes = createTaskRoutes({
   cloudThreadRefusal,
   sharedWorkspaceFullAccessEnabled,
   supportsApprovalMode,
-  threadBusy, broadcast, notificationListed, newThreadLevel: (bot, selection) => ownThreads.levelFor(bot, selection),
+  threadBusy, broadcast, notificationListed, newThreadStart: ownThreads.startsOn,
   publicBot,
   wireBot,
   wireTask,

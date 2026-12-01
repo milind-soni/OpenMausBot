@@ -77,8 +77,8 @@ export interface TaskRouteDeps {
   rejectDeletedThreadSkillStages(cleanups: Array<{ botId: string; stagedId: string }>): void;
   /** A person opened this conversation (a Team Cloud's Needs you lines for them there are done). */
   threadRead?(auth: RequestAuth, threadId: string): void;
-  /** "ask" when a new thread of `bot` on `selection` must start at Ask: its engine does not carry the bot's level. */
-  newThreadLevel(bot: BotRecord, selection: ModelSelection): NewThreadLevel | undefined;
+  /** The model, and level where it is not the bot's, of a thread a person opens on `bot` (host/own-threads.ts). */
+  newThreadStart(bot: BotRecord): { modelSelection?: ModelSelection; approvalMode?: NewThreadLevel };
   /** A conversation's model changed (host/no-terminal.ts); `routinesFollow`: the bot's own model changed with it. */
   modelSwitched?(botId: string, threadId: string, before: ModelSelection, after: ModelSelection, routinesFollow: boolean): void;
 }
@@ -218,8 +218,8 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (body.projectId !== undefined && (typeof body.projectId !== "string" || !store.project(bot.id, body.projectId))) {
         return json(res, 400, { error: "projectId must belong to this bot" });
       }
-      const startsOn = bot.newThreadModel && checkedModelSelection(bot.newThreadModel).ok ? bot.newThreadModel : undefined;
-      const level = startsOn && deps.newThreadLevel(bot, startsOn) === "ask" ? "ask" : body.approvalMode;
+      const start = deps.newThreadStart(bot), startsOn = start.modelSelection && checkedModelSelection(start.modelSelection).ok ? start.modelSelection : undefined;
+      const level = startsOn && start.approvalMode === "ask" ? "ask" : body.approvalMode;
       // Who opened it decides who may answer its cards on a shared workspace, and on a team who sees it at all.
       const task = store.createTask(bot.id, typeof body.title === "string" ? body.title : undefined, body.select !== false, body.projectId, undefined, level, startsOn, cwd,
         auth.kind === "session" ? (created) => threadStarters.set(created.threadId, actorKey(auth)) : undefined);

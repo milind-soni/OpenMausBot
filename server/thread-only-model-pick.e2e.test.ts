@@ -7,7 +7,7 @@ const haiku = { instanceId: "claude", model: "claude-haiku-4-5" };
 let session: VerificationServer;
 
 beforeAll(async () => {
-  session = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, undefined, ["kimi"]);
+  session = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, undefined, ["codex"]);
 }, 60_000);
 afterAll(async () => { await session?.close(); });
 
@@ -80,6 +80,20 @@ it("changes the bot's model, and every thread that follows it, only from the bot
   await ok("PATCH", `/api/bots/${botId}`, { modelSelection: opus });
   expect((await profile(botId)).newThreadModel).toBeUndefined();
   expect(await thread(botId, await newThread(botId, "After settings"))).toMatchObject({ modelSelection: opus, followsBotModel: true });
+
+  await ok("PATCH", `/api/bots/${botId}/tasks/${pinned}`, { modelSelection: haiku });
+  await ok("PATCH", `/api/bots/${botId}/model`, sonnet);
+  expect(await profile(botId)).toMatchObject({ modelSelection: sonnet });
+  expect((await profile(botId)).newThreadModel).toBeUndefined();
+}, 60_000);
+
+it("starts a new thread on the bot's model while the last pick's engine cannot run", async () => {
+  const botId = await newBot("Gone engine");
+  const threadId = (await profile(botId)).threadId as string;
+  const gone = { instanceId: "no-such-engine", model: "old-model" };
+  await ok("PATCH", `/api/bots/${botId}/tasks/${threadId}`, { modelSelection: gone, resetApprovalToAsk: true });
+  expect((await profile(botId)).newThreadModel).toEqual(gone);
+  expect(await thread(botId, await newThread(botId, "Still works"))).toMatchObject({ modelSelection: sonnet, followsBotModel: true });
 }, 60_000);
 
 it("never lets a chat-only session move where new threads start", async () => {
@@ -99,10 +113,10 @@ it("starts a new thread on a picked engine its bot's level does not carry to at 
   const threadId = (await profile(botId)).threadId as string;
   await ok("PATCH", `/api/bots/${botId}`, { approvalMode: "edits" });
   expect((await profile(botId)).approvalMode).toBe("edits");
-  const kimi = { instanceId: "kimi", model: (await ok("GET", "/api/instances")).instances.find((entry: any) => entry.instanceId === "kimi").models.default };
-  await ok("PATCH", `/api/bots/${botId}/tasks/${threadId}`, { modelSelection: kimi, resetApprovalToAsk: true });
-  expect((await profile(botId)).newThreadModel).toEqual(kimi);
-  const started = await thread(botId, await newThread(botId, "On Kimi"));
-  expect(started).toMatchObject({ modelSelection: kimi, followsBotModel: false, approvalMode: "ask" });
+  const codex = { instanceId: "codex", model: (await ok("GET", "/api/instances")).instances.find((entry: any) => entry.instanceId === "codex").models.default };
+  await ok("PATCH", `/api/bots/${botId}/tasks/${threadId}`, { modelSelection: codex, resetApprovalToAsk: true });
+  expect((await profile(botId)).newThreadModel).toEqual(codex);
+  const started = await thread(botId, await newThread(botId, "On Codex"));
+  expect(started).toMatchObject({ modelSelection: codex, followsBotModel: false, approvalMode: "ask" });
   expect((await profile(botId)).approvalMode).toBe("edits");
 }, 60_000);
