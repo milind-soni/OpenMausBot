@@ -1,4 +1,5 @@
 import { cloneAttachments } from "./routine-attachments.ts";
+import { routineComputer } from "./routine-computer.ts";
 import type { Routine, RoutineManagerOptions, RoutineRun } from "./routines.ts";
 
 export type ResultsThreadAllocation = { botId: string; threadId: string };
@@ -23,7 +24,7 @@ export function resolveRoutineResultsThread(
 }
 
 export function routineRunDefinition(routine: Routine): Pick<RoutineRun,
-  "routineName" | "prompt" | "durationMinutes" | "timeoutMinutes" | "attachments" | "target" | "groupId" | "botId" | "runOn" | "access" | "deliver" | "sameConversation"> {
+  "routineName" | "prompt" | "durationMinutes" | "timeoutMinutes" | "attachments" | "target" | "groupId" | "botId" | "runOn" | "access" | "deliver" | "sameConversation" | "computer"> {
   return {
     routineName: routine.name,
     prompt: routine.prompt,
@@ -37,5 +38,6 @@ export function routineRunDefinition(routine: Routine): Pick<RoutineRun,
     access: routine.access,
     deliver: routine.deliver,
     sameConversation: routine.sameConversation ? true : undefined,
+    computer: routineComputer(routine.computer, routine),
   };
 }

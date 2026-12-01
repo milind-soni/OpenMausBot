@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as R
 import { createPortal } from "react-dom";
 
 import { cn } from "@/lib/cn";
+import { useComposerLayout } from "@/lib/composer-layout";
+import { useStoreDispatch } from "@/state/store-select";
 import { t } from "@/lib/i18n";
 import {
   limitLine, limitsCheckedAt, loadLimits, releaseLimit, reportsUsage, resetTime, usageBars, usageRows, usageTone, useEngineLimits, USAGE_BARS, windowLabel,
@@ -228,6 +230,8 @@ function UsageCard({ limit, anchor, onEnter, onLeave }: { limit: EngineLimit; an
  * same rows open at the top of the model menu for keyboard and touch. */
 export function UsageBars({ engine, compact = false, hover = true, className }: { engine: string | undefined; compact?: boolean; hover?: boolean; className?: string }) {
   const limit = useEngineUsage(engine);
+  // The person may ask a bot for one ring instead (src/lib/composer-layout.ts); a click on it opens Spending.
+  const ring = useComposerLayout().usage === "ring", dispatch = useStoreDispatch();
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const spot = useRef<HTMLSpanElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -246,8 +250,10 @@ export function UsageBars({ engine, compact = false, hover = true, className }: 
   return (
     // An empty title keeps the button's own tooltip from opening over the card.
     <span ref={spot} title="" data-usage-bars={tone} data-usage-warn={tone === "fine" ? undefined : ""} className={cn("flex shrink-0 items-center", className)}
-      onPointerEnter={enter} onPointerLeave={leave} onPointerDown={() => later(() => setAnchor(null), 0)}>
-      <UsageGlyph limit={limit} className={compact && tone === "fine" ? "@max-4xl/chathead:hidden" : undefined} />
+      onPointerEnter={enter} onPointerLeave={leave} onPointerDown={() => later(() => setAnchor(null), 0)}
+      onClick={ring ? (event) => { event.preventDefault(); event.stopPropagation(); dispatch({ type: "toggleAppSettings", open: true, section: "usage" }); } : undefined}>
+      {ring ? <UsageRing limit={limit} className={compact && tone === "fine" ? "@max-4xl/chathead:hidden" : undefined} />
+        : <UsageGlyph limit={limit} className={compact && tone === "fine" ? "@max-4xl/chathead:hidden" : undefined} />}
       <span className="sr-only">{limitLine(limit, Date.now(), ", ")}</span>
       {anchor && createPortal(<UsageCard limit={limit} anchor={anchor} onEnter={() => enter()} onLeave={leave} />, document.body)}
     </span>

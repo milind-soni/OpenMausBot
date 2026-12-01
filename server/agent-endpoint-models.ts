@@ -1,6 +1,7 @@
 import type { InstanceConfig } from "./contracts.ts";
 import { CLAUDE_MODEL_ID } from "./drivers/claude-model-extras.ts";
 import { STATIC_CODEX_MODELS } from "./drivers/codex-catalog.ts";
+import { advertisedContextWindow } from "./drivers/openai-compat.ts";
 import { currentEngineCatalog } from "./model-manifest/manifest.ts";
 import { isLoopback, providerModelsUrl } from "./provider-key-check.ts";
 
@@ -50,8 +51,15 @@ async function readCatalog(response: Response, limit: number): Promise<string | 
 /** Resolves the catalog for per-agent selection without storing a provider-wide model choice. */
 export async function discoverAgentEndpointModels(entry: InstanceConfig, fetchImpl: typeof fetch = fetch): Promise<void> {
   const codex = entry.driver === "codex";
-  const config = entry.config as { endpoint?: { url: string; models: string[] }; endpointModels?: string[] };
-  const setModels = (models: string[]) => { if (codex) config.endpoint!.models = models; else config.endpointModels = models; };
+  const config = entry.config as { endpoint?: { url: string; models: string[] }; endpointModels?: string[]; endpointContextWindows?: Record<string, number> };
+  const setModels = (models: string[], windows: Record<string, number> = {}) => {
+    if (codex) {
+      config.endpoint!.models = models;
+      return;
+    }
+    config.endpointModels = models;
+    if (Object.keys(windows).length) config.endpointContextWindows = windows; else delete config.endpointContextWindows;
+  };
   if (!isGatewayEndpoint(entry)) return setModels(officialModels(codex));
   const env = entry.environment ?? {};
   const token = codex ? env.OPENMAUSBOT_CODEX_API_KEY : env.ANTHROPIC_API_KEY;
@@ -91,12 +99,16 @@ export async function discoverAgentEndpointModels(entry: InstanceConfig, fetchIm
   const data = body && typeof body === "object" ? (body as { data?: unknown }).data : undefined;
   const pattern = codex ? /^[\w][\w./+-]*$/ : CLAUDE_MODEL_ID;
   const models = new Set<string>();
+  const windows: Record<string, number> = {};
   for (const item of Array.isArray(data) ? data : []) {
     if (models.size >= MAX_MODELS) break;
     const id = item && typeof item === "object" ? (item as { id?: unknown }).id : undefined;
     // Claude Code reads `--model default` as its own default model, not a gateway model id.
-    if (typeof id === "string" && id.length <= 160 && pattern.test(id) && (codex || id !== "default")) models.add(id);
+    if (typeof id !== "string" || id.length > 160 || !pattern.test(id) || (!codex && id === "default")) continue;
+    models.add(id);
+    const window = advertisedContextWindow(item as Record<string, unknown>);
+    if (window) windows[id] = window;
   }
   if (!models.size) throw failure(`The gateway returned no supported model IDs. Connect a provider account in the gateway and check its /models catalog.${TYPE_MODEL}`);
-  setModels([...models]);
+  setModels([...models], windows);
 }

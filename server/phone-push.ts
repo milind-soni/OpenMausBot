@@ -19,6 +19,7 @@ import {
   PUSH_BOT_CHANNELS_MAX,
   PUSH_ID,
   PUSH_KINDS,
+  PUSH_MUTED_BOTS_MAX,
   PUSH_NAME_MAX,
   PUSH_RELAY_ERRORS,
   PUSH_TITLE_MAX,
@@ -83,10 +84,11 @@ export function phonePushEnabled(cfg: { features?: { phonePush?: boolean } }, en
 
 const kindsSchema = z.array(z.enum(PUSH_KINDS)).max(PUSH_KINDS.length);
 const botChannelsSchema = z.array(z.string().regex(PUSH_ID)).max(PUSH_BOT_CHANNELS_MAX);
+const mutedBotsSchema = z.array(z.string().regex(PUSH_ID)).max(PUSH_MUTED_BOTS_MAX);
 
 export const registrationSchema = z.discriminatedUnion("platform", [
-  z.object({ platform: z.literal("apns"), token: z.string().trim().toLowerCase().regex(APNS_TOKEN), environment: z.enum(["production", "sandbox"]).default("production"), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional() }).strict(),
-  z.object({ platform: z.literal("fcm"), token: z.string().trim().regex(FCM_TOKEN), environment: z.literal("production").optional(), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional(), botChannels: botChannelsSchema.optional() }).strict(),
+  z.object({ platform: z.literal("apns"), token: z.string().trim().toLowerCase().regex(APNS_TOKEN), environment: z.enum(["production", "sandbox"]).default("production"), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional(), mutedBots: mutedBotsSchema.optional() }).strict(),
+  z.object({ platform: z.literal("fcm"), token: z.string().trim().regex(FCM_TOKEN), environment: z.literal("production").optional(), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional(), botChannels: botChannelsSchema.optional(), mutedBots: mutedBotsSchema.optional() }).strict(),
 ]);
 
 const storedDevice = z.object({
@@ -97,6 +99,7 @@ const storedDevice = z.object({
   pairing: z.string().regex(PAIRING_TAG).optional(),
   kinds: kindsSchema,
   botChannels: botChannelsSchema.optional(),
+  mutedBots: mutedBotsSchema.optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
 }).refine((device) => validPushToken(device.platform, device.token));
@@ -241,7 +244,7 @@ export class PhonePush {
   private publicDevice(key: string): PublicPushDevice | null {
     const device = this.devices.find((candidate) => candidate.key === key);
     if (!device) return null;
-    return { platform: device.platform, environment: device.environment, ...(device.pairing ? { pairing: device.pairing } : {}), kinds: [...device.kinds], ...(device.platform === "fcm" ? { botChannels: [...(device.botChannels ?? [])] } : {}), updatedAt: device.updatedAt };
+    return { platform: device.platform, environment: device.environment, ...(device.pairing ? { pairing: device.pairing } : {}), kinds: [...device.kinds], ...(device.platform === "fcm" ? { botChannels: [...(device.botChannels ?? [])] } : {}), mutedBots: [...(device.mutedBots ?? [])], updatedAt: device.updatedAt };
   }
 
   /** The device token a phone registered, for the Live Activity and ongoing-notification pushes that share its relay. */
@@ -315,11 +318,13 @@ export class PhonePush {
       ...(input.pairing ? { pairing: input.pairing } : {}),
       kinds: [...new Set(input.kinds ?? PUSH_KINDS)],
       ...(input.platform === "fcm" && input.botChannels?.length ? { botChannels: [...new Set(input.botChannels)] } : {}),
+      ...(input.mutedBots?.length ? { mutedBots: [...new Set(input.mutedBots)] } : {}),
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
     };
     this.devices = [...others, next];
     this.persist();
+    for (const [slot, job] of this.outbox) if (job.key === key && next.mutedBots?.includes(job.push.botId)) this.outbox.delete(slot);
     if (previous && previous.token !== next.token) this.dropFromRelay(previous);
     if (this.status() !== "on") return { ...this.answer(key), relay: "off" };
     const answer = await this.relay(PHONE_PUSH_RELAY_PATHS.register, this.registerBody(next));
@@ -370,7 +375,7 @@ export class PhonePush {
       const collapseId = phonePushCollapseId(push.threadId, frame.seq);
       const now = this.now();
       for (const device of this.devices) {
-        if (!device.kinds.includes(notification.kind) || (this.phonePausedUntil.get(device.key) ?? 0) > now || this.options.live(device.key) || !reaches(device.key)) continue;
+        if (!device.kinds.includes(notification.kind) || device.mutedBots?.includes(push.botId) || (this.phonePausedUntil.get(device.key) ?? 0) > now || this.options.live(device.key) || !reaches(device.key)) continue;
         const slot = `${device.key}|${push.kind}|${push.threadId}`;
         const waiting = this.outbox.get(slot);
         if (!waiting && now - (this.lastBySlot.get(slot) ?? -Infinity) < PUSH_COALESCE_MS) continue;
@@ -437,6 +442,8 @@ export class PhonePush {
   private async attempt(job: Job, now: number): Promise<PushOutcome> {
     const device = this.devices.find((candidate) => candidate.key === job.key);
     if (!device || !this.options.enabled()) return "gone";
+    // The person muted this bot on the phone while the push waited.
+    if (device.mutedBots?.includes(job.push.botId)) return "dropped";
     if (now - job.queuedAt > PUSH_MAX_AGE_MS) return "stale";
     // The phone connected while this waited: its stream delivers the frame itself.
     if (this.options.live(job.key)) return "live";
@@ -453,7 +460,13 @@ export class PhonePush {
     let answer = await this.relay(PHONE_PUSH_RELAY_PATHS.send, body);
     if (answer?.status === 404 && answer.code === PUSH_RELAY_ERRORS.unknownDevice) {
       const registered = await this.relay(PHONE_PUSH_RELAY_PATHS.register, this.registerBody(device));
-      if (registered && registered.status < 300) answer = await this.relay(PHONE_PUSH_RELAY_PATHS.send, body);
+      if (registered && registered.status < 300) {
+        // The phone may have gone, or muted this bot, while it registered again.
+        const current = this.devices.find((candidate) => candidate.key === job.key);
+        if (!current) return "gone";
+        if (current.mutedBots?.includes(job.push.botId)) return "dropped";
+        answer = await this.relay(PHONE_PUSH_RELAY_PATHS.send, body);
+      }
     }
     if (!answer) return "retry";
     if (answer.status < 300) {

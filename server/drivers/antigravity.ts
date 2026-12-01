@@ -199,6 +199,9 @@ const support: AcpSupport = {
   sessionModelEnv: "AGY_ACP_DEFAULT_MODEL",
   sessionScopedApproval: true,
   resumeMethod: "resume",
+  // session/resume in a live process keeps the MCP registrations it opened first, so a rotated
+  // app bearer is still sent (HTTP 401) alongside the new one until the process is replaced.
+  restartOnMcpChange: true,
   // The packaged runtime unpacks and loads a ~1 GB Python bundle before it answers initialize (STARTUP_TIMEOUT_MS).
   coldStartCost: "expensive",
   // The startup model read is a second runtime process and a thinking-level survey: a saved list stands in for it.

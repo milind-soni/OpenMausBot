@@ -99,5 +99,5 @@ export function useComposerDictation({ draftId, text, onText }: {
       setRecording(true);
     }
   };
-  return { recording, ready, speechError, toggle, stop };
+  return { recording, ready, speechError, dismissSpeechError: () => setSpeechError(null), toggle, stop };
 }
