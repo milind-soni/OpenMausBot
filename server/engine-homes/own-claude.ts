@@ -127,6 +127,8 @@ export function withOwnSignIns(instance: ProviderInstance, input: OwnSignInsInpu
   };
   const adapter = instance.adapter;
   const snapshot = instance.snapshot.bind(instance);
+  // Security: a call made outside any conversation runs in the server's HOME, for no one person: never on a subscription.
+  const nobodys = async (): Promise<never> => { throw new Error(`${name} runs on each person's own Claude subscription here, which serves only their own chats.`); };
   const dispose = instance.dispose.bind(instance);
   return Object.assign(instance, {
     // The server's HOME holds nobody's sign-in of it: its status is never "signed out" for everyone, nor anyone's address.
@@ -136,6 +138,8 @@ export function withOwnSignIns(instance: ProviderInstance, input: OwnSignInsInpu
       const { account: _account, authenticated, ...rest } = read;
       return authenticated === true ? { ...rest, authenticated } : rest;
     },
+    ...(instance.generateText ? { generateText: nobodys } : {}),
+    ...(instance.reviewPermission ? { reviewPermission: nobodys } : {}),
     adapter: {
       ...adapter,
       sendTurn: async (turn: Parameters<typeof adapter.sendTurn>[0]) => {

@@ -11,6 +11,8 @@ import { personKey } from "../person-key.ts";
 import { audienceHome, audienceHomes, engineHomesRoot, homedSpawn, type SharedFile } from "./layout.ts";
 
 const MARKER = ".own-sign-ins.json";
+/** Beside the team's file, under a name no engine reads: a sign-in nobody could be shown to own is kept, never served. */
+export const HELD_SUFFIX = ".held";
 
 const fileStats = (path: string): Stats | null => {
   try { const stats = statSync(path); return stats.isFile() ? stats : null; } catch { return null; }
@@ -117,7 +119,7 @@ export function teamSignInPending(input: Pick<TeamSignInMove, "dataDir" | "serve
 /** Once per sign-in file: the team's sign-in of a personal plan, from before it was each person's own, becomes the
  * claimant's own. The newest whole copy wins (an engine outside a box refreshed its copy, not the team's file); it is
  * written into the claimant's home and every other copy, the team's file too, is removed. With no claimant the newest
- * copy stays in the team's place, which nothing serves now, and every other copy is removed: nobody runs on it. */
+ * copy is kept beside the team's file under a name no engine reads, and every copy is removed: nobody runs on it. */
 export function moveTeamSignIn(input: TeamSignInMove): TeamSignInMoved {
   const marker = join(engineHomesRoot(input.dataDir), MARKER);
   const done = readMarker(marker);
@@ -137,7 +139,7 @@ export function moveTeamSignIn(input: TeamSignInMove): TeamSignInMoved {
       return whole(bytes) ? [{ path, stats, bytes }] : [];
     }).sort((a, b) => b.stats.mtimeMs - a.stats.mtimeMs);
     const newest = found[0];
-    const keep = newest ? (claimantHome ? named(claimantHome)[index]!.target : file.source) : null;
+    const keep = newest ? (claimantHome ? named(claimantHome)[index]!.target : `${file.source}${HELD_SUFFIX}`) : null;
     if (newest && keep && newest.path !== keep) placeCopy(keep, newest.bytes, newest.stats);
     for (const path of [file.source, ...copies]) {
       if (path !== keep && existsSync(path)) rmSync(path, { force: true });
@@ -148,7 +150,7 @@ export function moveTeamSignIn(input: TeamSignInMove): TeamSignInMoved {
     result = claimantHome ? "moved" : "held";
     input.log(claimantHome
       ? `own sign-ins: ${input.name}'s subscription sign-in was the team's; it is now the own sign-in of the admin who signed it in, and other members' chats on it ask them to sign in with their own account or use an API key`
-      : `own sign-ins: ${input.name}'s subscription sign-in was the team's and nothing shows who signed it in; it now serves nobody (kept at ${file.source}), and each person signs in with their own account`);
+      : `own sign-ins: ${input.name}'s subscription sign-in was the team's and nothing shows who signed it in; it now serves nobody (kept at ${file.source}${HELD_SUFFIX}), and each person signs in with their own account`);
   }
   return result;
 }

@@ -14,7 +14,7 @@ import { startFailureText } from "../start-failure-text.ts";
 import { EngineHomes } from "./engine-homes.ts";
 import { ENGINE_FOLDERS, audienceHome } from "./layout.ts";
 import { claudeSubscriptionAccount, ownClaudeAccount, withOwnSignIns } from "./own-claude.ts";
-import { moveTeamSignIn, signedInBy } from "./own-sign-ins.ts";
+import { HELD_SUFFIX, moveTeamSignIn, signedInBy } from "./own-sign-ins.ts";
 
 const ADA = "ada@example.com";
 const ada = personKey({ id: "", email: ADA }), bob = personKey({ id: "", email: "bob@example.com" });
@@ -37,6 +37,7 @@ function fakeClaude(instanceId = "claude") {
   const instance = {
     instanceId, driverKind: "claudeAgent", displayName: "Claude", enabled: true, authenticationMethod: "paste-code",
     snapshot: async () => ({ state: "available", authenticated: false, account: { email: ADA } }),
+    generateText: async () => "a title", reviewPermission: async () => "allow",
     dispose: async () => {},
     adapter: {
       sendTurn: async (turn: { threadId: string }) => { sent.push(turn.threadId); return { turnId: "x" }; },
@@ -133,6 +134,9 @@ describe("a Claude subscription sign-in on a Team Cloud is each person's own", (
     homes.start(setup());
     const wrapped = wrap(fakeClaude().instance, homes);
     expect(await wrapped.snapshot()).toEqual({ state: "available" });
+    // Nor runs a call made for no one person (a title, a review) on anyone's subscription.
+    await expect(wrapped.generateText!("title this")).rejects.toThrow(/each person's own Claude subscription/);
+    await expect((wrapped.reviewPermission as (prompt: string) => Promise<string>)("review")).rejects.toThrow(/each person's own Claude subscription/);
   });
 
   it("leaves a Claude account on an API key, an endpoint or Bedrock the team's", async () => {
@@ -235,7 +239,8 @@ describe("a team's subscription sign-in from before", () => {
     put(team, credentials("team-old"), 120_000);
     put(own(bob), credentials("team-refreshed"), 30_000);
     expect(moveTeamSignIn({ dataDir, serverHome: home, env: { HOME: home }, claimant: null, name: "Claude", log: (line) => lines.push(line) })).toBe("held");
-    expect(token(team)).toBe("team-refreshed");
+    expect(existsSync(team)).toBe(false);
+    expect(token(`${team}${HELD_SUFFIX}`)).toBe("team-refreshed");
     expect(existsSync(own(bob))).toBe(false);
     expect(lines).toHaveLength(1);
     expect(moveTeamSignIn({ dataDir, serverHome: home, env: { HOME: home }, claimant: ADA, name: "Claude", log: (line) => lines.push(line) })).toBe("done");

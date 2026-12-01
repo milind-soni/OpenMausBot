@@ -47,16 +47,15 @@ export async function ownSignInRoute(ctx: RouteContext, deps: OwnSignInRouteDeps
   if (!account || ctx.auth.kind !== "session") return kind === "own-auth" ? json(res, 404, { error: "unknown instance" }) : PASS;
   const session = ctx.auth.session, owner = session.id;
   const login = account.login(personKey(session));
+  if (method !== (action === "status" ? "GET" : "POST")) return PASS;
   res.setHeader("cache-control", "no-store");
-  if (action === "status") {
-    if (method !== "GET") return PASS;
-    const state = await auth.providerAuthSessions.status(login.instanceId, owner, url.searchParams.get("flowId") ?? "");
-    if (state.phase !== "waiting") auth.forgetSnapshots();
-    return json(res, 200, { auth: state });
-  }
-  if (method !== "POST") return PASS;
-  if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return json(res, 415, { error: "content-type must be application/json" });
+  if (method === "POST" && !String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return json(res, 415, { error: "content-type must be application/json" });
   try {
+    if (action === "status") {
+      const state = await auth.providerAuthSessions.status(login.instanceId, owner, url.searchParams.get("flowId") ?? "");
+      if (state.phase !== "waiting") auth.forgetSnapshots();
+      return json(res, 200, { auth: state });
+    }
     if (action === "start") {
       const refused = deps!.policy({ instanceId, driverKind: "claudeAgent" });
       if (refused) return json(res, 403, { error: refused });
