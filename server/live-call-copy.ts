@@ -1,6 +1,8 @@
-// What a verbatim Live call says in the bot's read-aloud voice, exactly as written. LIVE_COPY's lines are instructions to a
-// voice model ("Ask the user…"), which read aloud as they stand would be wrong. English only, like LIVE_COPY.
-import { spokenApprovalPrompt } from "../shared/live-approval.ts";
+// What a Live call says of its own. LIVE_COPY's lines are instructions to a voice model ("Ask the user…"); a verbatim call's
+// read-aloud voice says VERBATIM_COPY exactly as written instead. English only, like LIVE_COPY.
+import {
+  LIVE_COPY, spokenApprovalPrompt, spokenConnectorPrompt, spokenQuestionPrompt, spokenReviewPrompt, spokenSecretPrompt, spokenSignInPrompt, type LiveCardKind,
+} from "../shared/live-approval.ts";
 import type { OptionCardData } from "../shared/wire.ts";
 
 function brief(text: string, limit: number): string {
@@ -26,3 +28,18 @@ export const VERBATIM_COPY = {
 
 /** Said before an update the bot posts on its own during a call: a teammate's result, a check-back, a routine's post. */
 export const UPDATE_LEAD = "Here's an update:";
+
+/** What a call says about a card: to the voice model ("voice"), to Codex's voice, or read aloud as written ("verbatim"). */
+export function cardPrompt(card: OptionCardData, kind: LiveCardKind, to: "voice" | "codex" | "verbatim"): string {
+  if (kind === "review") return to === "verbatim" ? VERBATIM_COPY.review(card) : spokenReviewPrompt(card);
+  if (kind === "question") return to === "verbatim" ? VERBATIM_COPY.question(card) : spokenQuestionPrompt(card);
+  return to === "codex" ? "The bot needs approval. Review the request in the chat."
+    : to === "verbatim" ? VERBATIM_COPY.permission(card) : LIVE_COPY.permissionRequest(spokenApprovalPrompt(card));
+}
+
+/** What a call says about an app to connect, a site to sign in to, or a credential to enter, which is never asked for aloud. */
+export function setupPrompt(waiting: { connector?: string; signIn?: string; secret?: string }, verbatim: boolean): string {
+  if (waiting.connector !== undefined) return verbatim ? VERBATIM_COPY.connector(waiting.connector) : spokenConnectorPrompt(waiting.connector);
+  if (waiting.signIn !== undefined) return verbatim ? VERBATIM_COPY.signIn(waiting.signIn) : spokenSignInPrompt(waiting.signIn);
+  return verbatim ? VERBATIM_COPY.secret(waiting.secret ?? "") : spokenSecretPrompt(waiting.secret ?? "");
+}

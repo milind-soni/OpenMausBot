@@ -1,14 +1,13 @@
 // Nothing said on the call is logged; the summary line has counters only.
 import { randomUUID } from "node:crypto";
 import { spokenConsent } from "../shared/call-consent.ts";
-import {
-  LIVE_COPY, liveCardKind, liveStepLabel, spokenApprovalPrompt, spokenConnectorPrompt, spokenQuestionPrompt, spokenReviewPrompt, spokenSecretPrompt, spokenSignInPrompt,
-} from "../shared/live-approval.ts";
+import { LIVE_COPY, liveCardKind, liveStepLabel } from "../shared/live-approval.ts";
 import { botCallVoice, clampAppend, commentaryChunks, geminiLiveVoice, LiveTranscript, SpokenLines } from "../shared/live-call.ts";
 import { signInWaits } from "../shared/sign-in-request.ts";
 import type { LiveCallRecord, LiveCallState, LiveClient, LiveCodexProgressFrame, LiveElevenLabsTransport, LiveEndReason, LiveFishTransport, LiveGeminiTransport, LiveProvider } from "../shared/wire.ts";
 import { FISH_AGENT_VOICE } from "./live-fish.ts";
-import { UPDATE_LEAD, VERBATIM_COPY } from "./live-call-copy.ts";
+import { cardPrompt, setupPrompt, UPDATE_LEAD, VERBATIM_COPY } from "./live-call-copy.ts";
+import { automatedHere, closeOrphanSession, rememberLine } from "./live-call-parts.ts";
 import { LIVE_NEEDS_KEY, liveAuthHeaders, liveCallSummaryLine, liveProviderName, LiveSessionError, liveVoice, spokenHangUp, type LiveEndpoint } from "./live-call.ts";
 import { LIVE_CODEX_REFUSAL, LIVE_CUSTOM_REFUSAL } from "./live-access.ts";
 import { scrubHeldSecrets } from "./redact.ts";
@@ -187,13 +186,6 @@ const CLOSE_REASONS: Record<string, LiveEndReason> = {
   connection_lost: "connection-lost",
 };
 
-const MAX_REMEMBERED_LINES = 500;
-
-function remember(lines: Set<string>, id: string): void {
-  lines.add(id);
-  if (lines.size > MAX_REMEMBERED_LINES) lines.delete(lines.values().next().value!);
-}
-
 export class LiveCallController {
   private readonly deps: LiveCallDeps;
   private call: Call | null = null;
@@ -262,7 +254,7 @@ export class LiveCallController {
     const socket = "socket" in session ? session.socket : undefined;
     if (this.call !== call) {
       if (socket) socket.close();
-      else this.closeOrphan(session.sessionId, key, endpoint);
+      else closeOrphanSession(this.deps, session.sessionId, key, endpoint, ATTACH_TIMEOUT_MS);
       throw new LiveSessionError("The call was cancelled.", 503);
     }
     try {
@@ -283,7 +275,7 @@ export class LiveCallController {
       this.finish(call, "error", "The call could not start.");
       if (!sidebandOpened) {
         if (socket) socket.close();
-        else this.closeOrphan(session.sessionId, key, endpoint);
+        else closeOrphanSession(this.deps, session.sessionId, key, endpoint, ATTACH_TIMEOUT_MS);
       }
       throw error;
     }
@@ -411,28 +403,6 @@ export class LiveCallController {
     }
   }
 
-  private closeOrphan(sessionId: string, key: string, endpoint: LiveEndpoint): void {
-    let socket: LiveSocket;
-    try {
-      socket = this.deps.openSocket(this.deps.attachUrl(sessionId, endpoint), key, endpoint);
-    } catch {
-      return;
-    }
-    const done = () => {
-      clearTimeout(timer);
-      socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
-      try { socket.close(1000, "call cancelled"); } catch {}
-    };
-    const timer = setTimeout(done, ATTACH_TIMEOUT_MS);
-    timer.unref?.();
-    socket.onopen = () => {
-      try { socket.send(JSON.stringify({ type: "session.close", event_id: "omb_cancelled" })); } catch {}
-      done();
-    };
-    socket.onerror = done;
-    socket.onclose = () => clearTimeout(timer);
-  }
-
   private hangUp(call: Call, reason: LiveEndReason): Promise<void> {
     if (call.state.status === "ended") return Promise.resolve();
     call.pendingEnd ??= reason;
@@ -464,21 +434,9 @@ export class LiveCallController {
     }
     this.emit(call);
     this.writeRecord(call, reason);
-    this.deps.log(liveCallSummaryLine({
-      botId: call.state.botId,
-      voice: call.state.voice,
-      client: call.state.client,
-      seconds: call.stats.seconds ?? (this.now() - call.state.startedAt) / 1000,
-      delegations: call.stats.delegations,
-      sentToBot: call.stats.sentToBot,
-      answers: call.stats.answers,
-      approvals: call.stats.approvals,
-      notHeard: call.stats.notHeard,
-      replies: call.stats.replies,
-      updates: call.stats.updates,
-      end: reason,
-      errors: call.stats.errors,
-    }));
+    const { seconds, ...counts } = call.stats;
+    this.deps.log(liveCallSummaryLine({ botId: call.state.botId, voice: call.state.voice, client: call.state.client, ...counts,
+      seconds: seconds ?? (this.now() - call.state.startedAt) / 1000, end: reason }));
     if (this.call === call) this.call = null;
     for (const resolve of call.closeWaiters.splice(0)) resolve();
   }
@@ -731,9 +689,9 @@ export class LiveCallController {
         call.pendingCall.add(message.id);
       } else if (this.typedByCaller(call, message)) {
         call.typedTexts.set(message.id, message.text ?? "");
-        remember(call.typedLines, message.id);
-      } else if (!this.automatedHere(message)) {
-        remember(call.othersLines, message.id);
+        rememberLine(call.typedLines, message.id);
+      } else if (!automatedHere(message)) {
+        rememberLine(call.othersLines, message.id);
       }
       return;
     }
@@ -761,11 +719,6 @@ export class LiveCallController {
       return;
     }
     if (message.kind === "text" && message.turnTerminal && !call.spokenAnswers.has(message.id)) this.onAnswer(call, message);
-  }
-
-  /** A check-back, routine or the app itself started a turn here: its answer is the bot's own update. */
-  private automatedHere(message: Message): boolean {
-    return Boolean(message.automated) && !message.peerAsk && !message.aside && !message.relayed && message.via !== "api";
   }
 
   private typedByCaller(call: Call, message: Message): boolean {
@@ -880,19 +833,10 @@ export class LiveCallController {
       return;
     }
     call.announced.add(card.requestId);
-    if (kind === "review") {
-      this.append(call, "instructions", call.verbatim ? VERBATIM_COPY.review(card) : spokenReviewPrompt(card));
-    } else if (kind === "approval") {
-      call.approval = { requestId: card.requestId, messageId: message.id, submitted: false };
-      call.transcript.consumeAll();
-      const prompt = call.endpoint.provider === "codex" ? "The bot needs approval. Review the request in the chat."
-        : call.verbatim ? VERBATIM_COPY.permission(card) : LIVE_COPY.permissionRequest(spokenApprovalPrompt(card));
-      this.append(call, "instructions", prompt);
-    } else {
-      call.question = { requestId: card.requestId, messageId: message.id, submitted: false };
-      call.transcript.consumeAll();
-      this.append(call, "instructions", call.verbatim ? VERBATIM_COPY.question(card) : spokenQuestionPrompt(card));
-    }
+    if (kind === "approval") call.approval = { requestId: card.requestId, messageId: message.id, submitted: false };
+    if (kind === "question") call.question = { requestId: card.requestId, messageId: message.id, submitted: false };
+    if (kind !== "review") call.transcript.consumeAll();
+    this.append(call, "instructions", cardPrompt(card, kind, call.verbatim ? "verbatim" : call.endpoint.provider === "codex" ? "codex" : "voice"));
   }
 
   /** A credential must never be spoken into the call. */
@@ -906,10 +850,7 @@ export class LiveCallController {
     const key = `${message.kind}:${message.id}`;
     if (!waiting || call.announced.has(key)) return;
     call.announced.add(key);
-    const words = call.verbatim
-      ? connector ? VERBATIM_COPY.connector(connector.label) : signIn ? VERBATIM_COPY.signIn(signIn.site) : VERBATIM_COPY.secret(secret?.label ?? "")
-      : connector ? spokenConnectorPrompt(connector.label) : signIn ? spokenSignInPrompt(signIn.site) : spokenSecretPrompt(secret?.label ?? "");
-    this.append(call, "instructions", words);
+    this.append(call, "instructions", setupPrompt({ connector: connector?.label, signIn: signIn?.site, secret: secret?.label }, call.verbatim));
   }
 
   private onCardSettled(call: Call, requestId: string): void {
