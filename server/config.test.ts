@@ -1059,6 +1059,12 @@ describe("default fleet", () => {
     expect(instanceConfigs({ instances: { chatgpt: { driver: "codex" } } }).chatgpt).toMatchObject({
       displayName: "ChatGPT plan", config: { authMode: "chatgpt-plan" },
     });
+    expect(instanceConfigs({ instances: { chatgpt: { driver: "codex", config: { managed: { url: "https://billing.example.com" } } } } }).chatgpt?.config).toEqual({
+      managed: { url: "https://billing.example.com" },
+    });
+    expect(instanceConfigs({ instances: { chatgpt: { driver: "codex", config: { endpoint: { url: "https://api.example.com" } } } } }).chatgpt?.config).toEqual({
+      endpoint: { url: "https://api.example.com" },
+    });
     expect(instanceConfigs({ instances: { chatgpt: { driver: "fake" } } }).chatgpt).toEqual({ driver: "fake", environment: {} });
   });
 
