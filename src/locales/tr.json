@@ -1119,6 +1119,8 @@
   "settings.updates.latest": "Bildiğimiz en son sürümü kullanıyorsunuz.",
   "settings.updates.restart": "Yeniden başlat ve yükle",
   "settings.updates.check": "Güncellemeleri kontrol et",
+  "settings.updates.automatic": "Güncellemeleri otomatik yükle",
+  "settings.updates.automaticShort": "Kapalıyken, Güncellemeleri kontrol et'i seçene kadar hiçbir şey indirilmez veya yüklenmez.",
   "settings.diagnostics.title": "Tanılama",
   "settings.diagnostics.subtitle": "Sürümler, hangi ayarların açık ya da kapalı olduğu ve gizli bilgileri çıkarılmış uygulama günlüklerinin sonu. Paylaşmadan önce dosyayı inceleyin.",
   "settings.diagnostics.aria": "Tanılamayı bir metin dosyasına aktar",

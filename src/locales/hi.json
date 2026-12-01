@@ -639,6 +639,8 @@
   "settings.updates.latest": "आपके पास हमें ज्ञात सबसे नया संस्करण है।",
   "settings.updates.restart": "पुनः आरंभ कर इंस्टॉल करें",
   "settings.updates.check": "अपडेट जाँचें",
+  "settings.updates.automatic": "अपडेट अपने-आप इंस्टॉल करें",
+  "settings.updates.automaticShort": "बंद होने पर, जब तक आप अपडेट जाँचें नहीं चुनते, कुछ भी डाउनलोड या इंस्टॉल नहीं होता।",
   "settings.diagnostics.title": "डायग्नोस्टिक्स",
   "settings.diagnostics.subtitle": "संस्करण, कौन-सी सेटिंग चालू या बंद है, और ऐप लॉग का आखिरी हिस्सा, गोपनीय जानकारी हटाकर। साझा करने से पहले फ़ाइल देख लें।",
   "settings.diagnostics.aria": "डायग्नोस्टिक्स को टेक्स्ट फ़ाइल में निर्यात करें",

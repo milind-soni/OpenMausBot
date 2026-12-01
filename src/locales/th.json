@@ -2150,6 +2150,8 @@
   "settings.updates.latest": "คุณใช้เวอร์ชันล่าสุดที่ระบบทราบแล้ว",
   "settings.updates.restart": "รีสตาร์ตและติดตั้ง",
   "settings.updates.check": "ตรวจหาอัปเดต",
+  "settings.updates.automatic": "ติดตั้งอัปเดตโดยอัตโนมัติ",
+  "settings.updates.automaticShort": "เมื่อปิด จะไม่มีการดาวน์โหลดหรือติดตั้งใดๆ จนกว่าคุณจะเลือก ตรวจหาอัปเดต",
   "settings.diagnostics.title": "การวินิจฉัย",
   "settings.diagnostics.subtitle": "เวอร์ชัน สถานะการตั้งค่า และส่วนท้ายของบันทึกแอปที่นำข้อมูลลับออกแล้ว ตรวจสอบไฟล์ก่อนแชร์",
   "settings.diagnostics.aria": "ส่งออกข้อมูลการวินิจฉัยเป็นไฟล์ข้อความ",

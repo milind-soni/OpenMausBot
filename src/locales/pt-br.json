@@ -1996,6 +1996,8 @@
   "settings.updates.latest": "Você está na versão mais recente que conhecemos.",
   "settings.updates.restart": "Reiniciar e instalar",
   "settings.updates.check": "Verificar atualizações",
+  "settings.updates.automatic": "Instalar atualizações automaticamente",
+  "settings.updates.automaticShort": "Desativado, nada é baixado ou instalado até você escolher Verificar atualizações.",
   "settings.diagnostics.title": "Diagnóstico",
   "settings.diagnostics.subtitle": "Versões, configurações ligadas ou desligadas e o trecho final dos logs do app, com credenciais removidas. Revise o arquivo antes de compartilhar.",
   "settings.diagnostics.aria": "Exportar o diagnóstico para um arquivo de texto",

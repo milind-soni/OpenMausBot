@@ -2148,6 +2148,8 @@
   "settings.updates.latest": "你已是我们已知的最新版本。",
   "settings.updates.restart": "重启并安装",
   "settings.updates.check": "检查更新",
+  "settings.updates.automatic": "自动安装更新",
+  "settings.updates.automaticShort": "关闭后，在你选择“检查更新”之前，不会下载或安装任何内容。",
   "settings.diagnostics.title": "诊断信息",
   "settings.diagnostics.subtitle": "版本、哪些设置已开启或关闭，以及去除机密信息后的应用日志结尾。分享前请先查看该文件。",
   "settings.diagnostics.aria": "将诊断信息导出为文本文件",
