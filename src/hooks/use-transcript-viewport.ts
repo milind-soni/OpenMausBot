@@ -14,6 +14,7 @@ import {
 import { BOTTOM_FOLLOW_THRESHOLD, followBottomGrowth, useBottomFollowResize } from "@/lib/bottom-follow";
 import { afterPaint } from "@/lib/after-paint";
 import { useFocusMessage } from "@/lib/focus-message";
+import { settleNearScreen } from "@/lib/on-screen";
 import {
   TRANSCRIPT_WINDOW_MAX,
   TRANSCRIPT_WINDOW_SIZE,
@@ -384,6 +385,9 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     if (!aside || !list) return;
     if (aside.key !== transcriptKey || restoreSelection(list, aside.selection) !== "waiting") setAside.current = null;
   });
+  // Last of the layout effects, with the scroll position final: code blocks with a colouring ready learn they are on
+  // screen before this paint (lib/on-screen), so a chat opened again shows its code coloured in its first frame.
+  useLayoutEffect(() => settleNearScreen());
   useEffect(() => {
     const pressed = () => {
       setAside.current = null;

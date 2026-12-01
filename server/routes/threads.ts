@@ -8,7 +8,7 @@ import { closeUnfinishedCodeFence } from "../../shared/markdown-code-fence.ts";
 import { KEPT_ORIGINALS_DIR, keptOriginal } from "../attachment-originals.ts";
 import {
   ATTACHMENTS_DIR, attachmentStorageUsage, clearAttachments, deleteAttachment, extensionForMime, FILE_MAX_BYTES, IMAGE_MAX_BYTES,
-  parseAudioRange, readAttachment, saveFile, saveImageUpload, validateAttachmentUploadId, type SavedAttachment,
+  parseAudioRange, readAttachmentAsync, saveFile, saveImageUpload, validateAttachmentUploadId, type SavedAttachment,
 } from "../attachments.ts";
 import { saveXmindUpload, XMIND_MIME } from "../xmind.ts";
 import { deliveredCopy } from "../bot-attachment.ts";
@@ -509,7 +509,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       return json(res, 200, { ok: true });
     }
     if (m && method === "GET") {
-      const attachment = readAttachment(m[1]!);
+      const attachment = await readAttachmentAsync(m[1]!);
       if (!attachment) return json(res, 404, { error: "no such attachment" });
       const size = attachment.bytes.byteLength;
       // Visibility is decided per request, so the browser must never reuse one member's copy for another identity.

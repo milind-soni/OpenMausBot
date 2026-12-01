@@ -12,6 +12,7 @@ import { askingWhom, ownerChanged, ownerOf, pictureOf, refreshNeedsYou, useTeamP
 import type { NeedsYouItem } from "../../shared/today";
 import { useInboxSupport } from "@/state/inbox";
 import { useHeldMenuMotion } from "./MenuMotion";
+import { useMenuPress } from "./menu-press";
 import { MENU_HEADING, MENU_SHEET } from "./menu-recipe";
 
 export type OwnerPickerTarget = { botId: string; current: string | null; x: number; y: number };
@@ -154,6 +155,7 @@ export function NeedsYouButton({ compact = false }: { compact?: boolean }) {
   const team = useTeamPeople();
   const support = useInboxSupport();
   const [open, setOpen] = useState(false);
+  const press = useMenuPress(() => setOpen((value) => !value));
   useEffect(() => {
     if (!open) return;
     const onDown = (event: MouseEvent) => { if (!(event.target instanceof Element) || !event.target.closest("[data-needs-you]")) setOpen(false); };
@@ -165,7 +167,7 @@ export function NeedsYouButton({ compact = false }: { compact?: boolean }) {
   const label = t("needsYou.count", { count: items.length });
   return (
     <div data-needs-you className={cn("relative", compact ? "px-1" : "px-2 pb-1")}>
-      <button type="button" aria-expanded={open} aria-haspopup="menu" aria-label={label} title={label} onClick={() => setOpen((value) => !value)}
+      <button type="button" aria-expanded={open} aria-haspopup="menu" aria-label={label} title={label} {...press.triggerProps}
         className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] font-medium text-warning hover:bg-raised/60">
         <Bell size={15} aria-hidden="true" className="shrink-0" />
         {!compact && <span className="min-w-0 flex-1 truncate">{t("needsYou.title")}</span>}

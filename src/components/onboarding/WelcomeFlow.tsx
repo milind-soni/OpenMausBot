@@ -7,7 +7,7 @@ import { clearWelcomeDraft, readWelcomeDraft, saveWelcomeDraft } from "@/lib/wel
 import { api, useStore } from "@/state/store";
 import { ChiefIntro } from "./ChiefIntro";
 import { MeetScreen } from "./MeetScreen";
-import { localDesktopPage } from "./WelcomeGate";
+import { localDesktopPage } from "./welcome-viewer";
 
 const LEAVE_MS = 100;
 const FADE_MS = 150;

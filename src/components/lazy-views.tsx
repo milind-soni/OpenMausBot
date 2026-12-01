@@ -13,3 +13,9 @@ export const NoEngines = lazyScreen("NoEngines", async () => (await import("./No
 export const MemberApps = lazyScreen("MemberApps", async () => (await import("./MemberApps")).MemberApps);
 export const SkillBurgerSlot = lazyScreen("SkillBurgerSlot", async () => (await import("./skill-burger/SkillBurgerSlot")).SkillBurgerSlot);
 export const SiteFrame = lazyScreen("SiteFrame", async () => (await import("./published-apps/SiteFrame")).SiteFrame);
+// Drawn only once someone opens them: a call with a room, a sidebar search, a new room, About and Sign out.
+export const GroupCall = lazyScreen("GroupCall", async () => (await import("./GroupCallBody")).default);
+export const SearchResults = lazyScreen("SearchResults", async () => (await import("./SearchResults")).SearchResults);
+export const NewRoomPanel = lazyScreen("NewRoomPanel", async () => (await import("./SidebarNewRoomPanel")).NewRoomPanel);
+export const AboutDialog = lazyScreen("AboutDialog", async () => (await import("./AboutDialog")).AboutDialog);
+export const SignOutConfirm = lazyScreen("SignOutConfirm", async () => (await import("./settings/SignOutConfirm")).SignOutConfirm);

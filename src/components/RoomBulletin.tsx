@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useStoreDispatch } from "@/state/store-select";
 import { Pin } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { useStore, type Group } from "@/state/store";
+import { type Group } from "@/state/store";
 
 export function useBulletinEditor(group: Group) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(group.bulletin);
   const settled = useRef(false);

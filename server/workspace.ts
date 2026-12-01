@@ -254,6 +254,7 @@ export function syncMemoryIndex(botId: string): void {
     }
   }
   for (const gone of indexed.keys()) removeMemoryFile(botId, gone);
+  if (!memoryIndexDates.has(botId) && memoryIndexDates.size >= 512) memoryIndexDates.delete(memoryIndexDates.keys().next().value!);
   memoryIndexDates.set(botId, today);
 }
 
