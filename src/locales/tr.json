@@ -5612,6 +5612,7 @@
   "settings.advancedMode.tooltip": "Kenar çubuğunda daha fazla araç ve burada tüm ayarlar.",
   "settings.ai.backupModel": "Yedek model",
   "settings.ai.images": "Görseller",
+  "settings.ai.videos": "Video oluşturma",
   "settings.ai.keysLine": "Yapay zekâ sağlayıcıları ve diğer hizmetler için anahtarlar.",
   "settings.ai.providers": "Sağlayıcılar",
   "settings.ai.routing": "Yönlendirme ve çıkarma",

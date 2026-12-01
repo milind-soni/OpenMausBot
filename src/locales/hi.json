@@ -3306,6 +3306,7 @@
   "settings.advancedMode.tooltip": "साइडबार में और टूल, और यहाँ हर सेटिंग।",
   "settings.ai.backupModel": "बैकअप मॉडल",
   "settings.ai.images": "इमेज",
+  "settings.ai.videos": "वीडियो जनरेशन",
   "settings.ai.keysLine": "AI प्रदाताओं और दूसरी सेवाओं की कुंजियाँ।",
   "settings.ai.providers": "प्रोवाइडर",
   "settings.ai.routing": "रूटिंग और निकालना",

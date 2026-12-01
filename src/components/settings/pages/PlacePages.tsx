@@ -21,6 +21,7 @@ import { DisplayNameSetting } from "../../DisplayNameSetting";
 import { DefaultBotSidebarRow } from "../../DefaultBotControls";
 import { EnginesSettings } from "../../EnginesSettings";
 import { ImageGenerationSettings } from "../../ImageGenerationSettings";
+import { VideoGenerationSettings } from "../../VideoGenerationSettings";
 import { LicenceCard } from "../../LicenceCard";
 import { LocalComputerSection } from "../../LocalComputerSection";
 import { McpCallTimeoutSettings } from "../../McpCallTimeoutSettings";
@@ -151,6 +152,7 @@ export function AiPage() {
       <AdvancedSection anchor="backup-model"><SettingsGroup label={t("settings.ai.backupModel")} block="backup-model"><AutomaticRecoverySettings /></SettingsGroup><SettingsGroup label={t("settings.continueAfterLimit.group")} block="continue-after-limit"><ContinueAfterLimitSetting /></SettingsGroup></AdvancedSection>
       <AdvancedSection anchor="routing"><DecisionModelSettings /></AdvancedSection>
       <AdvancedSection anchor="images"><ImageGenerationSettings /></AdvancedSection>
+      <AdvancedSection anchor="videos"><VideoGenerationSettings /></AdvancedSection>
     </AdminOnly>
   </>;
 }

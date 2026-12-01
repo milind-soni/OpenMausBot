@@ -11214,6 +11214,7 @@
   "settings.advancedMode.tooltip": "Più strumenti nella barra laterale e tutte le impostazioni qui.",
   "settings.ai.backupModel": "Modello di riserva",
   "settings.ai.images": "Immagini",
+  "settings.ai.videos": "Generazione video",
   "settings.ai.keysLine": "Chiavi per i fornitori di IA e altri servizi.",
   "settings.ai.providers": "Provider",
   "settings.ai.routing": "Instradamento ed estrazione",

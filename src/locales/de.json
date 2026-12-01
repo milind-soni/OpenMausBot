@@ -3746,6 +3746,7 @@
   "settings.advancedMode.tooltip": "Mehr Werkzeuge in der Seitenleiste und jede Einstellung hier.",
   "settings.ai.backupModel": "Ersatzmodell",
   "settings.ai.images": "Bilder",
+  "settings.ai.videos": "Videoerstellung",
   "settings.ai.keysLine": "Schlüssel für KI-Anbieter und andere Dienste.",
   "settings.ai.providers": "Anbieter",
   "settings.ai.routing": "Weiterleitung und Auslesen",

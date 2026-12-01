@@ -6871,6 +6871,7 @@
   "settings.advancedMode.tooltip": "Больше инструментов на боковой панели и все настройки здесь.",
   "settings.ai.backupModel": "Запасная модель",
   "settings.ai.images": "Изображения",
+  "settings.ai.videos": "Генерация видео",
   "settings.ai.keysLine": "Ключи для поставщиков ИИ и других сервисов.",
   "settings.ai.providers": "Провайдеры",
   "settings.ai.routing": "Маршрутизация и извлечение",

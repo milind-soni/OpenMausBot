@@ -6120,6 +6120,7 @@
   "settings.advancedMode.tooltip": "Más herramientas en la barra lateral y todos los ajustes aquí.",
   "settings.ai.backupModel": "Modelo de reserva",
   "settings.ai.images": "Imágenes",
+  "settings.ai.videos": "Generación de video",
   "settings.ai.keysLine": "Claves para proveedores de IA y otros servicios.",
   "settings.ai.providers": "Proveedores",
   "settings.ai.routing": "Enrutamiento y extracción",

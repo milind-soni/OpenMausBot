@@ -11141,6 +11141,7 @@
   "settings.advancedMode.tooltip": "侧边栏中有更多工具，这里显示所有设置。",
   "settings.ai.backupModel": "备用模型",
   "settings.ai.images": "图片",
+  "settings.ai.videos": "视频生成",
   "settings.ai.keysLine": "AI 提供商和其他服务的密钥。",
   "settings.ai.providers": "提供方",
   "settings.ai.routing": "分配和提取",

@@ -3455,6 +3455,7 @@
   "settings.advancedMode.tooltip": "Plus d'outils dans la barre latérale et tous les réglages ici.",
   "settings.ai.backupModel": "Modèle de secours",
   "settings.ai.images": "Images",
+  "settings.ai.videos": "Génération de vidéos",
   "settings.ai.keysLine": "Clés pour les fournisseurs d'IA et d'autres services.",
   "settings.ai.providers": "Fournisseurs",
   "settings.ai.routing": "Routage et extraction",

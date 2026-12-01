@@ -11188,6 +11188,7 @@
   "settings.advancedMode.tooltip": "มีเครื่องมือเพิ่มในแถบด้านข้างและการตั้งค่าทั้งหมดที่นี่",
   "settings.ai.backupModel": "โมเดลสำรอง",
   "settings.ai.images": "รูปภาพ",
+  "settings.ai.videos": "การสร้างวิดีโอ",
   "settings.ai.keysLine": "คีย์สำหรับผู้ให้บริการ AI และบริการอื่น ๆ",
   "settings.ai.providers": "ผู้ให้บริการ",
   "settings.ai.routing": "การกำหนดเส้นทางและการดึงข้อมูล",

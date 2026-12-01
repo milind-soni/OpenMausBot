@@ -9978,6 +9978,7 @@
   "settings.advancedMode.tooltip": "側邊欄有更多工具，這裡會顯示所有設定。",
   "settings.ai.backupModel": "備用模型",
   "settings.ai.images": "圖片",
+  "settings.ai.videos": "影片生成",
   "settings.ai.keysLine": "AI 供應商和其他服務的金鑰。",
   "settings.ai.providers": "供應商",
   "settings.ai.routing": "分派和擷取",

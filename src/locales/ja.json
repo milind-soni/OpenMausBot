@@ -7718,6 +7718,7 @@
   "settings.advancedMode.tooltip": "サイドバーのツールが増え、ここにすべての設定が表示されます。",
   "settings.ai.backupModel": "予備のモデル",
   "settings.ai.images": "画像",
+  "settings.ai.videos": "動画生成",
   "settings.ai.keysLine": "AI プロバイダーやその他のサービスのキー。",
   "settings.ai.providers": "プロバイダー",
   "settings.ai.routing": "振り分けと抽出",

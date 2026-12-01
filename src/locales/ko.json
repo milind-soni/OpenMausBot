@@ -7392,6 +7392,7 @@
   "settings.advancedMode.tooltip": "사이드바에 더 많은 도구와 여기에 모든 설정이 표시돼요.",
   "settings.ai.backupModel": "예비 모델",
   "settings.ai.images": "이미지",
+  "settings.ai.videos": "동영상 생성",
   "settings.ai.keysLine": "AI 제공업체와 기타 서비스용 키.",
   "settings.ai.providers": "제공자",
   "settings.ai.routing": "라우팅 및 추출",

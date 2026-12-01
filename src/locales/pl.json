@@ -6810,6 +6810,7 @@
   "settings.advancedMode.tooltip": "Więcej narzędzi na pasku bocznym i wszystkie ustawienia tutaj.",
   "settings.ai.backupModel": "Model zapasowy",
   "settings.ai.images": "Obrazy",
+  "settings.ai.videos": "Generowanie wideo",
   "settings.ai.keysLine": "Klucze do dostawców AI i innych usług.",
   "settings.ai.providers": "Dostawcy",
   "settings.ai.routing": "Kierowanie i wyodrębnianie",
