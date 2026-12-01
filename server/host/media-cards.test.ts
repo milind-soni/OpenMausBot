@@ -1,4 +1,10 @@
-import { expect, it } from "vitest";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { IncomingMessage, ServerResponse } from "node:http";
+import { Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it, vi } from "vitest";
+import { createImageToolRoutes } from "../routes/image-tools.ts";
 import type { Message } from "../store.ts";
 import { createMediaCards } from "./media-cards.ts";
 import { landTurnFiles } from "./turn-attachments.ts";
@@ -82,4 +88,33 @@ it("counts the images a turn's cards show, and ends a card once", () => {
   expect(t.path.map((message) => message.media?.status)).toEqual(["done", "failed", "done"]);
   expect(t.path[1]!.attachments).toBeUndefined();
   expect(t.cards.shownImages("thread", "turn-1")).toBe(1);
+});
+
+it("shows an image made from a reference attached in the chat once, on the generate_image call's card", async () => {
+  const t = thread();
+  const dir = mkdtempSync(join(tmpdir(), "omb-media-cards-"));
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+  const orb = join(dir, "orb.png");
+  writeFileSync(orb, png);
+  const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ data: [{ b64_json: png.toString("base64") }] })));
+  const routes = createImageToolRoutes({
+    config: () => ({ imageGen: { key: "openai-secret", primary: { provider: "openai" as const } } }), dataDir: dir, fetchImpl,
+    liveTurn: () => turn.turnId, key: (threadId, turnId) => `${threadId}:${turnId}`, images: t.cards.shownImages, card: t.cards.open,
+    keep: (image) => ({ path: "/store/gladiators.png", mime: image.mime }),
+    conversationImage: (threadId, file) => (threadId === turn.threadId && file === orb ? orb : null),
+  });
+  let status = 0;
+  await routes.internal({
+    method: "POST", path: "/api/internal/images/generate", res: new ServerResponse(new IncomingMessage(new Socket())), json: (_res, sent) => { status = sent; },
+    readBody: async () => ({ prompt: "orb gladiators in the colosseum", references: [orb] }), folders: async () => ({ roots: [], vmWorkspace: null }),
+    threadId: turn.threadId, requireActive: () => {}, personTurn: true,
+  });
+  expect(status).toBe(201);
+  expect(fetchImpl.mock.calls[0]?.[0]).toBe("https://api.openai.com/v1/images/edits");
+
+  t.store.appendMessage("thread", { role: "bot", kind: "text", text: "Here are your gladiators.", turnId: "turn-1" });
+  landTurnFiles(t.store, turn, [], () => { throw new Error("nothing was parked, so no line is written"); });
+  expect(t.path.filter((message) => message.attachments?.length).map((message) => [message.media?.status, message.attachments])).toEqual([
+    ["done", [{ kind: "image", path: "/store/gladiators.png", mime: "image/png" }]],
+  ]);
 });
