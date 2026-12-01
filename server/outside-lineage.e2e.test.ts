@@ -30,7 +30,11 @@ async function until<V>(what: string, fn: () => Promise<V> | V, ms = hostTimeout
   }
 }
 const said = (marker: string, where: "prompt" | "systemPrompt" = "prompt") => { const turn = read(); return turn && JSON.stringify(turn[where] ?? "").includes(marker) ? turn : null; };
-const turnWith = (marker: string, where: "prompt" | "systemPrompt" = "prompt") => until(`a turn with ${marker}`, () => said(marker, where));
+// A timeout names the turn the dump last held, so a turn that came in over this one can be told from one that never started.
+const turnWith = (marker: string, where: "prompt" | "systemPrompt" = "prompt") => until(`a turn with ${marker}`, () => said(marker, where)).catch((error: Error) => {
+  const last = read();
+  throw new Error(`${error.message}; the dump last held ${last ? `pid ${last.pid}: ...${JSON.stringify(last.prompt ?? "").slice(-300)}` : "nothing"}`);
+});
 const confined = (turn: { argv: string[] }) => turn.argv.includes("--restricted");
 const skillNamed = (name: string) => ({ name, description: "Write the digest.", source: "local:test", enabled: true, text: `---\nname: ${name}\ndescription: Write the digest.\n---\n\nWrite the digest.\n` });
 const atFull = (turn: { argv: string[] }) => turn.argv[turn.argv.indexOf("--permission-mode") + 1] === "bypassPermissions";
@@ -313,6 +317,10 @@ describe("a Team Cloud", () => {
     const named = await internal(chief.id, thread, "/api/internal/coordinate-bots", { botIds: [mate.id], message: "line-as-answer", answers: handed.body.receipts[0].requestId });
     expect(named.body.receipts[0].outcome).toBe("failed");
     expect(JSON.stringify(await linesOf(work))).not.toContain("line-as-answer");
+    // This hand-off answers back: once Fold mate stops, the report on it starts Fold chief's next turn a hand-off tick
+    // later, past finish's idle check on a slow runner, and that turn's dump would replace the next test's.
+    writeFileSync(release, "");
+    await turnWith(`report on assignment ${handed.body.receipts[0].requestId}`);
     await finish(chief.id, mate.id);
   }, hostTimeout(120_000));
 
@@ -600,6 +608,7 @@ describe("a personal Cloud someone else has used", () => {
     expect(JSON.stringify((await cloud("GET", `/api/threads/${work}/messages`)).body.messages)).not.toContain("line-for-owner-work");
 
     writeFileSync(release, "");
+    await turnWith(`report on assignment ${handed.body.receipts[0].requestId}`);
     await sleep(2_000);
     rmSync(release, { force: true });
     rmSync(dump, { force: true });

@@ -7073,6 +7073,19 @@
   "sidebar.menu.signedInTo": "Вход выполнен на {place}",
   "settings.plan.openCloud": "Открыть {place}",
   "native.menu.settings": "Настройки…",
+  "native.menu.openSettingsFile": "Открыть файл настроек",
+  "native.menu.reloadSettings": "Перезагрузить настройки",
+  "native.dialog.settingsFile.notHere": "Файла настроек этого места нет на этом компьютере",
+  "native.dialog.settingsFile.notHereDetail": "Откройте Настройки, чтобы изменить настройки Cloud или другого сервера.",
+  "native.dialog.settingsFile.missing": "Файла настроек пока нет",
+  "native.dialog.settingsFile.missingDetail": "На этом компьютере пока нет config.json. Он появится, когда вы что-нибудь измените в Настройках.",
+  "native.dialog.settingsReload.done": "Настройки перезагружены",
+  "native.dialog.settingsReload.applied": "Сейчас используется: {sections}",
+  "native.dialog.settingsReload.restart": "Закройте и снова откройте приложение, чтобы применить: {sections}",
+  "native.dialog.settingsReload.unchanged": "В файле настроек ничего не изменилось.",
+  "native.dialog.settingsReload.failed": "Настройки не перезагружены",
+  "native.dialog.settingsReload.keptLast": "Используются последние работавшие настройки. Исправьте файл и снова выберите «Перезагрузить настройки».",
+  "native.dialog.settingsReload.notRunning": "Сервер этого компьютера не отвечает. Попробуйте ещё раз чуть позже.",
   "settings.search.advancedNote": "Показано из поиска. Это настройка расширенного режима.",
   "settings.search.turnOnAdvanced": "Включить расширенный режим",
   "native.dialog.share.detail": "Разрешите ботам этого сервера пользоваться выбранными папками и возможностями, пока работает это приложение для компьютера. Ничего не передаётся, пока вы это не включите. Изменить это можно позже в Настройки → Это приложение → Ваши компьютеры.",
@@ -7564,5 +7577,6 @@
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "botIdentity.ai.keyNeeded": "Для картинок нужен API-ключ для изображений. Подписки на ИИ, например Antigravity или Gemini, здесь их не создают.",
   "botIdentity.ai.getGeminiKey": "Получить API-ключ Gemini",
-  "publishedApps.access.owner": "Только вы"
+  "publishedApps.access.owner": "Только вы",
+  "pair.backTo": "Вернуться: {place}"
 }

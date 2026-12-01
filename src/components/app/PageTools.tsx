@@ -1,8 +1,9 @@
 // A bot's page in the chat, artifact-style: its version stepper, Point, Share, Open in new tab and Full screen.
+import { useStoreDispatch } from "@/state/store-select";
 import { createContext, useCallback, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Copy, Crosshair, Download, Globe, Loader2, Lock, Maximize2, Pin, PinOff, Share2, Trash2, X } from "lucide-react";
-import { useStore } from "@/state/store";
+
 import { openExternalLink } from "@/lib/app-links";
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
@@ -294,7 +295,7 @@ export function PageToolbar({ version, point, share, save, ready, fullScreen, ro
 /** Under the toolbar: the public link with Copy, Update link and Unpublish once shared, or why sharing failed; the Point
  * hint. */
 export function PageNotes({ version, point, share, save, room, className }: Pick<PageToolsProps, "version" | "point" | "share" | "save" | "room"> & { className?: string }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const { state: copied, copy } = useCopyFeedback(share.url ?? "");
   const state = share.share, owner = share.visibility === "owner";
   const rows: ReactNode[] = [];

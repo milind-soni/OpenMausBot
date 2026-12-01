@@ -25,11 +25,11 @@ export type LocalComputerConnection = {
   scope: "local-computer";
 };
 
-/** `journal`: the bridge records each computer call for saved steps. */
+/** `journal`: the bridge records each computer call for saved steps (true), for the Skill Burger only ("desk"), or not. */
 export function gatedLocalComputer(
   connection: LocalComputerConnection,
   control: { url: string; token: string },
-  journal = false,
+  journal: boolean | "desk" = false,
 ): LocalComputerConnection {
   return {
     ...connection,
@@ -44,7 +44,7 @@ export function gatedLocalComputer(
       OMB_CUA_PLATFORM: connection.platform,
       OMB_CONTROL_URL: control.url,
       OMB_CONTROL_TOKEN: control.token,
-      OMB_COMPUTER_JOURNAL: journal ? "1" : "0",
+      OMB_COMPUTER_JOURNAL: journal === "desk" ? "desk" : journal ? "1" : "0",
     },
   };
 }

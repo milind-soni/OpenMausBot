@@ -23,6 +23,7 @@ import { closeMessageDb,
   latestSaidByBot,
   markNotificationLogRead,
   prepared,
+  readMessage,
   readMessageText,
   recentMessages,
   recentNotificationLog,
@@ -703,5 +704,55 @@ describe("notification_log", () => {
     expect(rows.map((r) => r.id)).not.toContain("n2");
     expect(rows[0]?.id).toBe("n502");
     expect(rows.map((r) => r.id)).toContain("n3");
+  });
+});
+
+describe("SQLite cache and prepared statement reuse", () => {
+  beforeEach(() => {
+    closeMessageDb();
+    rmSync(DATA_DIR, { recursive: true, force: true });
+    mkdirSync(DATA_DIR, { recursive: true });
+  });
+
+  it("applies the 16 MiB page cache PRAGMA and reuses cached statements until closed", () => {
+    const row = prepared("PRAGMA cache_size").get() as { cache_size: number };
+    expect(row.cache_size).toBe(-16384);
+    const first = prepared("SELECT 1 AS n");
+    expect(prepared("SELECT 1 AS n")).toBe(first);
+    closeMessageDb();
+    expect(prepared("SELECT 1 AS n") === first).toBe(false);
+  });
+
+  it("reads and writes through its cached statements again after the database is closed and reopened", () => {
+    insertMessage("t-cache", msg("m1", "before close"));
+    expect(readMessage("t-cache", "m1")?.text).toBe("before close");
+    const cached = prepared("SELECT json FROM messages WHERE thread_id = ? AND id = ?");
+    closeMessageDb();
+    // The closed database's statement is finalized with it, and none of the cached functions reach for it.
+    expect(() => cached.get("t-cache", "m1")).toThrow();
+    expect(readMessage("t-cache", "m1")?.text).toBe("before close");
+    insertMessage("t-cache", msg("m2", "after reopen"));
+    updateMessage("t-cache", msg("m2", "after reopen, edited"));
+    expect(readMessage("t-cache", "m2")?.text).toBe("after reopen, edited");
+    expect(prepared("SELECT json FROM messages WHERE thread_id = ? AND id = ?") === cached).toBe(false);
+  });
+
+  // Windows will not delete a file SQLite holds open.
+  it.skipIf(process.platform === "win32")("prepares afresh on the new database when db() opens again because its file went", () => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      insertMessage("t-moved", msg("m1", "on the old file"));
+      const cached = prepared("SELECT json FROM messages WHERE thread_id = ? AND id = ?");
+      expect(readMessage("t-moved", "m1")).not.toBeNull();
+      for (const suffix of ["", "-wal", "-shm"]) rmSync(join(DATA_DIR, `messages.db${suffix}`), { force: true });
+      clock.mockReturnValue(now + 1_000);
+      expect(readMessage("t-moved", "m1")).toBeNull();
+      expect(prepared("SELECT json FROM messages WHERE thread_id = ? AND id = ?") === cached).toBe(false);
+      insertMessage("t-moved", msg("m2", "on the new file"));
+      expect(readMessage("t-moved", "m2")?.text).toBe("on the new file");
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

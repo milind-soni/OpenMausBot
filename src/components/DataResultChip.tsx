@@ -1,19 +1,20 @@
 import { useId, useState } from "react";
 import { ArrowUpRight, ChartNoAxesCombined, ChevronRight, Table2 } from "lucide-react";
-import { useStore, type Message } from "@/state/store";
+import type { Message } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
 import { InlineDataChart } from "./data/InlineDataChart";
 
 export function DataResultChip({ message }: { message: Message }) {
-  const { state, dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const [expanded, setExpanded] = useState(false);
   const queryId = useId();
   const result = message.dataResult;
+  const companion = window.ogb?.remoteClient?.active === true;
+  const available = useStoreSelector((state) => !companion && Boolean(result) && state.bots.some((bot) => bot.id === result!.botId));
   if (!result) return null;
   const chart = result.kind === "chart";
   const Icon = chart ? ChartNoAxesCombined : Table2;
-  const companion = window.ogb?.remoteClient?.active === true;
-  const available = !companion && state.bots.some((bot) => bot.id === result.botId);
   return (
     <div data-data-result={result.cardId} className="w-full max-w-[min(var(--chat-prose-max),var(--chat-card-pct))] overflow-hidden rounded-xl border border-hairline/40 bg-panel text-sm">
       <div className="flex items-center gap-3 px-3 py-2">
