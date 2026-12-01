@@ -8,6 +8,7 @@ import { ensureScrcpyServer } from "../phone-screen/scrcpy-server-file.ts";
 import { KEYCODES } from "../phone-screen/scrcpy-wire.ts";
 import { runAdb } from "../phone-screen/session.ts";
 import { isSameOrigin, type RequestAuth } from "../request-auth.ts";
+import { subscribeHeartbeat } from "../sse-fanout.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import type { Upgrades } from "./upgrades.ts";
 
@@ -142,8 +143,7 @@ export function createPhoneScreenRoutes(deps: PhoneScreenRouteDeps): {
         close(STREAM_CLOSE.gone, NO_LONGER_AVAILABLE);
         return false;
       };
-      const recheck = setInterval(stillAllowed, RECHECK_MS);
-      recheck.unref();
+      const stopRecheck = subscribeHeartbeat(RECHECK_MS, () => { stillAllowed(); });
       ws.on("message", (data, isBinary) => {
         const message = clientMessage(data, isBinary);
         if (!message || ws.readyState !== WebSocket.OPEN || !stillAllowed()) return;
@@ -155,16 +155,15 @@ export function createPhoneScreenRoutes(deps: PhoneScreenRouteDeps): {
         hub.input(serial, viewer, input);
       });
       let answered = true;
-      const ping = setInterval(() => {
+      const stopPing = subscribeHeartbeat(PING_MS, () => {
         if (!answered) return ws.terminate();
         answered = false;
         ws.ping();
-      }, PING_MS);
-      ping.unref();
+      });
       ws.on("pong", () => { answered = true; });
       ws.once("close", () => {
-        clearInterval(recheck);
-        clearInterval(ping);
+        stopRecheck();
+        stopPing();
         leave();
         streams.delete(ws);
         if (streams.size === 0) deps.hold.watched(false);
