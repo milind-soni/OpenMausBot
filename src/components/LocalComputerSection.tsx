@@ -15,6 +15,7 @@ import {
 import { SettingsSkeletonRows } from "./settings/SettingsStates";
 import { Card, CommandLine, LearnMore, SETTINGS_INLINE_INPUT, Segmented, StatusDot } from "./SettingsPrimitives";
 import { MacLocalControl } from "./MacLocalControl";
+import { SharedDesktopWatchLink } from "./SharedDesktopWatchLink";
 import { Select } from "./Select";
 import { cn } from "@/lib/cn";
 import { localizeComputerProblem } from "@/lib/computer-messages";
@@ -1249,14 +1250,7 @@ export function LocalComputerSection({ privateOnly = false }: { privateOnly?: bo
             {t("vm.main.recheck")}
           </button>
           {ready && !perBot && (
-            <a
-              href={status?.viewer_url ?? c?.view}
-              target="_blank"
-              rel="noreferrer"
-              className="settings-quiet cursor-pointer"
-            >
-              {t("vm.main.watch")}
-            </a>
+            <SharedDesktopWatchLink href={status?.viewer_url ?? c?.view} />
           )}
         </div>
         {error && <div role="alert" className="mt-2 text-[12px] leading-4 text-danger">{error}</div>}

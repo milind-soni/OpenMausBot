@@ -208,3 +208,15 @@ export function readyLocalVmViewerUrl(raw: JsonValue): string | null {
   if (!value || !sanitizeLocalVmWorkspaceStatus(raw).ready) return null;
   return value.viewer_url ?? null;
 }
+
+export const LOCAL_VM_WATCHING_EVERY_MS = 30_000;
+
+/** Returns the stop. A hidden page skips its beats: nobody watches a minimized window. */
+export function keepLocalVmWatched(report: () => Promise<unknown>, shown: () => boolean): () => void {
+  const beat = () => {
+    if (shown()) void report().catch(() => {});
+  };
+  beat();
+  const timer = setInterval(beat, LOCAL_VM_WATCHING_EVERY_MS);
+  return () => clearInterval(timer);
+}

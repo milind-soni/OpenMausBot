@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { localVmWatchingRequest } from "./computer-requests";
 import {
   initialLocalVmWorkspaceSlots,
+  keepLocalVmWatched,
+  LOCAL_VM_WATCHING_EVERY_MS,
   nativeViewOverlayIntersects,
   readyLocalVmViewerUrl,
   reconcileLocalVmWorkspaceSlots,
@@ -208,5 +211,41 @@ describe("Local VM workspace status", () => {
 
   it("returns a ready URL only for the immediate native-view handoff", () => {
     expect(readyLocalVmViewerUrl(ready)).toBe(ready.viewer_url);
+  });
+});
+
+describe("Local VM workspace watching", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("reports on open and every 30 s until stopped, well inside the two minutes before a desktop is replaceable", () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const report = vi.fn(async () => undefined);
+    const stop = keepLocalVmWatched(report, () => true);
+    expect(report).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(LOCAL_VM_WATCHING_EVERY_MS * 3);
+    expect(report).toHaveBeenCalledTimes(4);
+    expect(LOCAL_VM_WATCHING_EVERY_MS * 2).toBeLessThan(2 * 60_000);
+    stop();
+    vi.advanceTimersByTime(LOCAL_VM_WATCHING_EVERY_MS * 3);
+    expect(report).toHaveBeenCalledTimes(4);
+  });
+
+  it("skips beats while the page is hidden and survives a failed report", () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    let shown = false;
+    const report = vi.fn(async () => { throw new Error("offline"); });
+    const stop = keepLocalVmWatched(report, () => shown);
+    vi.advanceTimersByTime(LOCAL_VM_WATCHING_EVERY_MS * 2);
+    expect(report).not.toHaveBeenCalled();
+    shown = true;
+    vi.advanceTimersByTime(LOCAL_VM_WATCHING_EVERY_MS);
+    expect(report).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it("posts JSON to the bot's watching route, or the shared desktop's without a bot", () => {
+    expect(localVmWatchingRequest("vm-a")).toEqual(["/api/bots/vm-a/local-computer/watching",
+      { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }]);
+    expect(localVmWatchingRequest()[0]).toBe("/api/local-computer/watching");
   });
 });
