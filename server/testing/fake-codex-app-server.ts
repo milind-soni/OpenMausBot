@@ -19,6 +19,7 @@
 //   FAKE_CODEX_ASYNC_QUESTIONS  async-question mode: JSON replacing the message's `questions`
 //   FAKE_CODEX_ASYNC_QUESTION_GATE  async-question mode: the turn keeps running until this file exists (default 300 ms)
 //   FAKE_CODEX_DUMP  path for {pid, argv, env, calls, decision}
+//   FAKE_CODEX_IMAGE_COUNT  how many imageGeneration items FAKE_CODEX_MODE=image sends in one turn (1 when unset)
 //   FAKE_CODEX_ACTION_LOG  early-tool-timeout/error: append an action before turn/start times out or fails
 //   FAKE_CODEX_ECHO_INPUT  "1": echo turn/start's input back as a userMessage item, as codex-cli 0.164.0 does
 //   FAKE_CODEX_COMMAND  the happy turn's one call, this command (default: "ls -la" and a web search);
@@ -483,10 +484,10 @@ const finishTurn = () => {
     notify("item/agentMessage/delta", { itemId: "m1", delta: "done from " });
     notify("item/agentMessage/delta", { itemId: "m1", delta: "fake codex" });
   }
-  if (mode === "image") {
+  for (let index = 0; mode === "image" && index < Number(process.env.FAKE_CODEX_IMAGE_COUNT ?? "1"); index++) {
     notify("item/completed", {
       item: {
-        id: "img1",
+        id: `img${index + 1}`,
         type: "imageGeneration",
         status: "completed",
         result: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",

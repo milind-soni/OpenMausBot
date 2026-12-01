@@ -6,7 +6,7 @@
 // when the video went to a bucket instead. No image block or resource link is sent; those shapes are read too, in case a
 // later version sends them, but only on an update that names one of these tools.
 import { closeSync, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
-import { extname, isAbsolute, relative, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { IMAGE_MAX_BYTES } from "../../attachments.ts";
@@ -31,8 +31,8 @@ function realRoot(path: string): string | null {
 }
 
 /**
- * The file at `path` as base64, only when it is a regular JPEG, PNG or WebP file of at most IMAGE_MAX_BYTES inside one of
- * `roots` once every link is resolved, and not itself a link. Anything else reads nothing: a path in a tool's output is the engine's word,
+ * The file at `path` as base64, only when it is a regular JPEG, PNG or WebP file of at most IMAGE_MAX_BYTES in an `images`
+ * folder inside one of `roots` once every link is resolved, and not itself a link. Anything else reads nothing: a path in a tool's output is the engine's word,
  * not a permission.
  */
 export function readEngineImage(path: string, roots: readonly string[]): string | null {
@@ -44,7 +44,7 @@ export function readEngineImage(path: string, roots: readonly string[]): string 
   } catch {
     return null;
   }
-  if (!roots.map(realRoot).some((root) => root !== null && inside(root, real))) return null;
+  if (basename(dirname(real)) !== "images" || !roots.map(realRoot).some((root) => root !== null && inside(root, real))) return null;
   let fd: number | null = null;
   try {
     fd = openSync(real, "r");
@@ -88,8 +88,8 @@ function contentImages(content: unknown, roots: readonly string[]): string[] {
   return images;
 }
 
-/** The images a finished Grok media tool call made, as base64, read only from Grok's sessions folder and the turn's
- * working folder; nothing for any other tool or for a video. */
+/** The images a finished Grok media tool call made, as base64, read only from an `images` folder under `roots` (Grok's
+ * sessions folder); nothing for any other tool or for a video. */
 export function grokToolImages(update: Update, roots: readonly string[]): string[] {
   const raw = update.rawOutput as { type?: unknown; path?: unknown } | null | undefined;
   if (!raw || typeof raw.type !== "string" || !IMAGE_OUTPUTS.has(raw.type)) return [];

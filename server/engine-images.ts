@@ -9,7 +9,7 @@ import { engineImageTool, type EngineImageFacts, type EngineImageTool } from "..
 import { decodeCodexSelection, OFFICIAL_CODEX_PROVIDER } from "./drivers/codex-catalog.ts";
 import type { ImageDailyCap } from "./image-daily-cap.ts";
 
-const BILLED_TO: Record<EngineImageTool["engine"], string> = { codex: "the person's ChatGPT plan", grok: "the person's SuperGrok plan" };
+const PAID_BY: Record<EngineImageTool["engine"], string> = { codex: "it is counted against the person's ChatGPT plan", grok: "it works only if the person's Grok account has SuperGrok" };
 
 /** The engine's own picture tool for this bot's turns, or null: the sign-in has none, the model runs on another provider,
  * the tool selection leaves it out, or the person turned pictures off for this bot. */
@@ -34,12 +34,12 @@ export function engineImagesPrompt({ appTools, engine }: { appTools: boolean; en
   const video = engine.engine === "grok"
     ? " A video you make is saved in your engine's own folder: copy it into your working folder and send it with attach_file."
     : "";
-  return ` To make a picture, use your own ${names} tool: it is counted against ${BILLED_TO[engine.engine]}, needs no image key, and the picture is attached to your reply. Never ask the person for an image key. The tool is off in turns no person started.${video}`;
+  return ` To make a picture, use your own ${names} tool: ${PAID_BY[engine.engine]}, it needs no image key, and the picture is attached to your reply. Never ask the person for an image key. The tool is off in turns no person started.${video}`;
 }
 
 export const ENGINE_IMAGE_DROPPED = {
   notPerson: "image not attached: images are made only for a person's own message",
-  perReply: (limit: number) => `image not attached: this reply already has ${limit} images, the most allowed per reply`,
+  perReply: (limit: number) => `image not attached: this reply already has ${limit} ${limit === 1 ? "image" : "images"}, the most allowed per reply`,
   daily: (cap: number) => `image not attached: bots made ${cap} images today, the most allowed in one day`,
 } as const;
 

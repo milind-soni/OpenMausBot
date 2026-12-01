@@ -44,7 +44,7 @@ export function codexDisabledNativeSkillArgs(botId: string | undefined, env: Rec
   return ["-c", `skills.config=[${tables}]`];
 }
 
-/** Codex's own `image_gen` tool (feature `image_generation`, stable and on by default in codex-cli 0.146.0–0.167.0). */
+/** Codex's own `image_gen` tool (feature `image_generation`, stable and on by default in codex-cli 0.146.0 and 0.167.0). */
 export const CODEX_IMAGE_TOOL_OFF = ["-c", "features.image_generation=false"] as const;
 
 /** Guest or link confinement, the engine's own picture tool and per-bot native skill disables for one Codex turn. */

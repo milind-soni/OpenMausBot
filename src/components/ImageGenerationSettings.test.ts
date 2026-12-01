@@ -217,7 +217,7 @@ describe("Image generation settings", () => {
       await mount(NONE);
       expect(lines()).toEqual([
         "Bots on Codex can make images with Codex's own image tool, counted against your ChatGPT plan. Free plans can't.",
-        "Bots on Grok can make images with Grok's own image tool, counted against your SuperGrok plan.",
+        "Bots on Grok can make images with Grok's own image tool if the account has SuperGrok.",
         "Bots on ChatGPT plan and Claude need a provider set up here: those sign-ins can't make images in this app.",
       ]);
     });

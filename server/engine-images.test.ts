@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { engineImageTool, signInWithoutPictures, type EngineImageFacts } from "../shared/engine-images.ts";
 import { botEngineImageTool, createEngineImages, ENGINE_IMAGE_DROPPED, EngineImageRefused, engineImagesPrompt } from "./engine-images.ts";
 import { createImageDailyCap } from "./image-daily-cap.ts";
+import { applyOneShotEnv } from "./drivers/acp/background-text.ts";
 import { GROK_MEDIA_TOOLS_OFF, GROK_SUPPORT } from "./drivers/acp/grok.ts";
 import { CODEX_IMAGE_TOOL_OFF, codexTurnConfigArgs } from "./drivers/codex-guest.ts";
 import { chatgptPlanCodexArgs } from "./drivers/codex-plan-token.ts";
@@ -71,7 +72,7 @@ describe("what the bot is told", () => {
   it("no picture provider, Grok: use image_gen or image_edit, and attach a video with attach_file", () => {
     const text = engineImagesPrompt({ appTools: false, engine: grok });
     expect(text).toContain("use your own image_gen or image_edit tool");
-    expect(text).toContain("SuperGrok plan");
+    expect(text).toContain("only if the person's Grok account has SuperGrok");
     expect(text).toContain("attach_file");
   });
 
@@ -149,5 +150,11 @@ describe("how the engines turn their own tool off", () => {
     const person: Record<string, string | undefined> = { GROK_HOME: scratch() };
     GROK_SUPPORT.applyTurnEnv!(person, { fullAuto: false, cwd: "/tmp", threadId: "t", mcpServers: [] });
     expect(person.GROK_IMAGE_GEN).toBeUndefined();
+  });
+
+  it("an engine's background one-shot (titles, memory, suggested replies) always starts with them off", () => {
+    const env: Record<string, string | undefined> = { GROK_HOME: scratch() };
+    applyOneShotEnv({ applyTurnEnv: GROK_SUPPORT.applyTurnEnv }, env, {}, { default: "", options: [] }, { fullAuto: false, cwd: "/tmp", threadId: "t", mcpServers: [] });
+    expect(env).toMatchObject(GROK_MEDIA_TOOLS_OFF);
   });
 });

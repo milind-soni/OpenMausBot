@@ -28207,7 +28207,7 @@
     },
     "pt-br": {
       "imageGen.engine.codex": "6c46eec2badaccc361d33c47e7bf439f3f18fc7446f376dc9c8dce41ee3a665e",
-      "imageGen.engine.grok": "151b70ea837db55324bf0a742f1753da00d8606166f65e98f74143087ad55cac",
+      "imageGen.engine.grok": "d0dd532ae856d55a1a1fbccdfd38c9bc016656bc6ef26e5e320f79a2c29ac37e",
       "imageGen.engine.none": "13a5a73cbf1f8bb569955569e34d605c0a32ace4f8449632929d721fbe1a1e8a",
       "botIdentity.ai.providerNeeded": "e2daf1369fd56124eb1749d812d9a131c08df1d088f8af5359de5e1fe4fc3cac",
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",

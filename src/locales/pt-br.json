@@ -12580,7 +12580,7 @@
   "boatSignIn.usesSignIn": "Os desktops na nuvem usam este login: ele foi definido depois da chave de API do Boat abaixo.",
   "boatSignIn.usesKey": "Os desktops na nuvem usam a chave de API do Boat abaixo: ela foi salva depois deste login.",
   "imageGen.engine.codex": "Bots em {names} podem criar imagens com a ferramenta de imagens do próprio Codex, contando no seu plano do ChatGPT. Planos Free não podem.",
-  "imageGen.engine.grok": "Bots em {names} podem criar imagens com a ferramenta de imagens do próprio Grok, contando no seu plano SuperGrok.",
+  "imageGen.engine.grok": "Bots em {names} podem criar imagens com a ferramenta de imagens do próprio Grok se a conta tiver SuperGrok.",
   "imageGen.engine.none": "Bots em {names} precisam de um provedor configurado aqui: essas contas não conseguem criar imagens neste app.",
   "botIdentity.ai.providerNeeded": "Avatares precisam de um provedor de imagens: uma chave de API de imagens ou uma conta da Higgsfield conectada. Assinaturas de IA não criam avatares."
 }

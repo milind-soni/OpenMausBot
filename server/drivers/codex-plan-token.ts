@@ -30,7 +30,7 @@ export function chatgptPlanCodexArgs(renewing = false): string[] {
     "-c", "model_providers.openai_chatgpt_plan.supports_websockets=false",
     "-c", 'cli_auth_credentials_store="ephemeral"',
     "-c", "features.tool_search=false",
-    // codex-cli 0.146.0–0.167.0 offers image_gen only to Codex's own login, and OpenAI's terms for this sign-in leave
+    // codex-cli 0.146.0 and 0.167.0 offer image_gen only to Codex's own login, and OpenAI's terms for this sign-in leave
     // image generation out: off here whatever a later Codex decides.
     "-c", "features.image_generation=false",
     "-c", "shell_environment_policy.ignore_default_excludes=false",

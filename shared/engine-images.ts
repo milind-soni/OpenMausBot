@@ -23,7 +23,7 @@ export interface EngineImageTool {
 }
 
 /**
- * Codex's `image_gen.imagegen` tool, from codex-cli 0.146.0 to 0.167.0 (`codex-rs/core/src/tools/spec_plan.rs`
+ * Codex's `image_gen.imagegen` tool, in codex-cli 0.146.0 and 0.167.0 (`codex-rs/core/src/tools/spec_plan.rs`
  * `image_generation_available`): offered only on the `openai` provider with Codex's own ChatGPT login (not a Free plan,
  * not an API key, not a custom provider). The in-app ChatGPT plan sign-in runs Codex on a custom provider, which that
  * check refuses, and OpenAI's terms for that sign-in leave image generation out.

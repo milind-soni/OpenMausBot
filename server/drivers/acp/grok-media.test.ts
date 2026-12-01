@@ -30,7 +30,7 @@ function machine() {
   const grokHome = join(root, "grok"), cwd = join(root, "work"), session = join(grokHome, "sessions", "-work", "s-1");
   mkdirSync(join(session, "images"), { recursive: true }); mkdirSync(join(session, "videos"), { recursive: true }); mkdirSync(cwd, { recursive: true });
   const saved = (folder: string, name: string, bytes: Buffer = JPEG) => { const path = join(folder, name); writeFileSync(path, bytes); return path; };
-  return { root, grokHome, cwd, session, saved, roots: [join(grokHome, "sessions"), cwd] };
+  return { root, grokHome, cwd, session, saved, roots: [join(grokHome, "sessions")] };
 }
 
 /** Grok's completed update for a media tool: the prose as one text block, the typed result as rawOutput. */
@@ -51,9 +51,11 @@ describe("the image a Grok media tool made", () => {
     expect(grokToolImages(mediaUpdate("ImageEdit", made), roots)).toEqual([JPEG.toString("base64")]);
   });
 
-  it("is read from the turn's working folder too, where the bot may have copied it", () => {
-    const { cwd, saved, roots } = machine();
-    expect(grokToolImages(mediaUpdate("ImageGen", saved(cwd, "hero.png", Buffer.from(PNG, "base64"))), roots)).toEqual([PNG]);
+  it("is never read from the turn's working folder, or from a folder of Grok's other than images", () => {
+    const { cwd, session, saved, roots } = machine();
+    expect(grokToolImages(mediaUpdate("ImageGen", saved(cwd, "hero.png", Buffer.from(PNG, "base64"))), roots)).toEqual([]);
+    expect(grokToolImages(mediaUpdate("ImageGen", saved(session, "prompt.jpg")), roots)).toEqual([]);
+    expect(grokToolImages(mediaUpdate("ImageGen", saved(join(session, "videos"), "still.png", Buffer.from(PNG, "base64"))), roots)).toEqual([]);
   });
 
   it("is never read outside those folders, through a link, as another type, empty or too large", () => {
