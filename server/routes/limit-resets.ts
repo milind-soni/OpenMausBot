@@ -49,6 +49,12 @@ export function pickUpInstructions(title: string, who: string, engine: string): 
 /** Waits for another engine's limit than the conversation's own, with its own words: a requester waiting on its teammate. */
 export interface ResetWait { engine: string; who: string }
 
+const AUTOMATIC = "Auto-continue “", PICK_UP = "Pick up “";
+
+/** One Continue by itself set up, not the person: the person's Stop in its conversation ends it. */
+export const setUpAutomatically = (routine: Pick<Routine, "name" | "schedule">): boolean => routine.schedule.type === "limit_reset" &&
+  routine.schedule.repeat === "once" && (routine.name.startsWith(AUTOMATIC) || routine.name.startsWith(PICK_UP));
+
 const text = (value: unknown, max: number) => typeof value === "string" && value.trim() && value.length <= max ? value.trim() : null;
 // Ids are taken exactly as sent: the visibility checks before this route (a team phone, the relay) look at the raw id,
 // so a padded id that only matched after trimming would reach a conversation those checks never saw.
@@ -59,8 +65,9 @@ export type ContinueAfterReset =
   | { ok: false; status: number; error: string };
 
 /** Sets up the one-time automation that continues a conversation once its engine's limit resets, or with `wait` once a
- * teammate's engine's does; 200 with the one already waiting on that engine when there is one. */
-export async function continueAfterReset(deps: LimitResetRouteDeps, botId: string, threadId: string, auth?: RequestAuth, wait?: ResetWait): Promise<ContinueAfterReset> {
+ * teammate's engine's does; 200 with the one already waiting on that engine when there is one. `automatic`: the setting,
+ * not the person, set it up. */
+export async function continueAfterReset(deps: LimitResetRouteDeps, botId: string, threadId: string, auth?: RequestAuth, wait?: ResetWait, automatic = false): Promise<ContinueAfterReset> {
   const title = deps.threadTitle(botId, threadId);
   if (title === null) return { ok: false, status: 404, error: "no such conversation" };
   const engine = wait?.engine ?? deps.threadEngine(botId, threadId);
@@ -70,8 +77,8 @@ export async function continueAfterReset(deps: LimitResetRouteDeps, botId: strin
   const short = title.length > MAX_TITLE ? `${title.slice(0, MAX_TITLE - 1).trimEnd()}…` : title;
   const schedule: Omit<LimitResetSchedule, "at"> = { type: "limit_reset", engine, repeat: "once" };
   const routine = wait
-    ? { name: `Pick up “${short}”`.slice(0, 80), instructions: pickUpInstructions(short, wait.who, deps.engineName(engine)) }
-    : { name: `Continue “${short}”`.slice(0, 80), instructions: continueInstructions(short, deps.engineName(engine)) };
+    ? { name: `${PICK_UP}${short}”`.slice(0, 80), instructions: pickUpInstructions(short, wait.who, deps.engineName(engine)) }
+    : { name: `${automatic ? AUTOMATIC : "Continue “"}${short}”`.slice(0, 80), instructions: continueInstructions(short, deps.engineName(engine)) };
   try {
     const submitted = await deps.requests.submit({ botId, threadId, proposal: { action: "create", routine: { ...routine, schedule } } });
     const routineId = submitted.result?.resultId;

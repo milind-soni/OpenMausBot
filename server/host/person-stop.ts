@@ -21,6 +21,8 @@ export interface PersonStopDeps {
   markStopped(threadId: string, by?: ResolvedSender): void;
   /** Ends a goal running in this one-on-one chat, so the interrupted turn is its last. */
   stopGoal(threadId: string): void;
+  /** Ends what Continue by itself set up to carry this thread's work on after a usage limit. */
+  stopContinuations?(threadId: string): void;
   /** A turn runs, or teammates are at work, for this thread. */
   working(botId: string, threadId: string): boolean;
   /** The bot waits for the person's answer here: a parked question or an open card. */
@@ -60,6 +62,8 @@ export function createPersonStop(deps: PersonStopDeps) {
       deps.stopGoal(threadId);
       await deps.interruptDirectThread(botId, threadId);
     }
+    // After the run's own stop, so a running continuation ends as the person's stop, not as a deleted automation.
+    deps.stopContinuations?.(threadId);
     free();
   }
 

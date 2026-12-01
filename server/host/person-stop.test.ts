@@ -4,7 +4,7 @@ import type { Message } from "../store.ts";
 import { createPersonStop, type PersonStopDeps, type TypedStop } from "./person-stop.ts";
 
 function world(over: { working?: string[]; asking?: boolean; threads?: string[] } = {}) {
-  const rows: Partial<Message>[] = [], stopped: string[] = [];
+  const rows: Partial<Message>[] = [], stopped: string[] = [], continuations: string[] = [];
   const stop = createPersonStop({
     store: {
       appendMessage: (_threadId: string, row: Partial<Message>) => { rows.push(row); return row as Message; },
@@ -12,11 +12,11 @@ function world(over: { working?: string[]; asking?: boolean; threads?: string[] 
       tasks: () => (over.threads ?? ["t", "other"]).map((threadId) => ({ threadId })),
     } as unknown as PersonStopDeps["store"],
     routines: () => null, handoffs: () => ({ stoppedByPerson: () => {} }) as never, interruptDirectThread: async (_botId, threadId) => { stopped.push(threadId); }, stopping: () => () => {},
-    clearUnattended: () => {}, markStopped: () => {}, stopGoal: () => {},
+    clearUnattended: () => {}, markStopped: () => {}, stopGoal: () => {}, stopContinuations: (threadId) => { continuations.push(threadId); },
     working: (_botId, threadId) => (over.working ?? []).includes(threadId), asking: () => over.asking === true, language: () => undefined,
   });
   const send = (text: string, input: Partial<TypedStop> = {}) => stop.stopOnTypedCommand({ botId: "b", threadId: "t", text, trigger: { kind: "user" } as TypedStop["trigger"], personPresent: true, fromApp: false, busy: false, row: {}, ...input });
-  return { send, rows, stopped };
+  return { send, rows, stopped, continuations, stop };
 }
 
 describe("a typed stop", () => {
@@ -89,5 +89,14 @@ describe("a typed stop", () => {
     await quiet("stop", { trigger: { kind: "routine" } as TypedStop["trigger"] });
     const spoken = world({ working: ["t"] });
     expect(await spoken.send("stop", { row: { via: "call" } })).toBeNull();
+  });
+});
+
+describe("the Stop button", () => {
+  it("also ends what Continue by itself set up to carry that thread on after a usage limit", async () => {
+    const w = world({ working: ["t"] });
+    await w.stop.stopThreadForPerson("b", "t");
+    expect(w.stopped).toEqual(["t"]);
+    expect(w.continuations).toEqual(["t"]);
   });
 });

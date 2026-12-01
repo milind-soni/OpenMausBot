@@ -17,10 +17,10 @@ const jsonLines = (path: string): any[] => existsSync(path)
   ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 
 /** A Chief on Claude hands work to a specialist on a second Claude sign-in ("helper") whose limit is reached. */
-async function withLimitedHandoff(setup: { continueAfterLimit: boolean; chief: unknown[]; sameSubscriptionBackup?: boolean }, check: (fixture: {
+async function withLimitedHandoff(setup: { continueAfterLimit: boolean; chief: unknown[]; sameSubscriptionBackup?: boolean; second?: boolean }, check: (fixture: {
   api: (method: string, path: string, body?: unknown) => Promise<any>;
   control: (...args: string[]) => Promise<any>;
-  dataDir: string; chief: any; specialist: any; limit: () => number; lift: () => void; turns: () => any[];
+  dataDir: string; chief: any; specialist: any; second?: any; limit: () => number; lift: () => void; turns: () => any[];
 }) => Promise<void>) {
   const fixture = await launchVerificationServer({}, undefined, undefined, undefined, undefined, { scripted: true });
   const { dataDir, url, logPath } = fixture.info;
@@ -69,14 +69,17 @@ async function withLimitedHandoff(setup: { continueAfterLimit: boolean; chief: u
     await api("PATCH", `/api/bots/${chief.id}`, { chiefOfStaff: true, managedSections: ["Engineering"], acknowledgePeerScope: true });
     const own = (await api("GET", "/api/bots")).bots.find((entry: any) => entry.id === specialist.id).modelSelection;
     await api("PATCH", `/api/bots/${specialist.id}/tasks/${specialist.activeTaskId}`, { modelSelection: { ...own, instanceId: "helper" }, updateBotDefault: true });
+    const second = setup.second ? (await control("new-bot", "--name", "Second specialist", "--section", "Engineering")).bot : undefined;
+    if (second) await api("PATCH", `/api/bots/${second.id}/tasks/${second.activeTaskId}`, { modelSelection: { ...own, instanceId: "helper" }, updateBotDefault: true });
     // A backup on another sign-in of the same plan may never take over: the refusal comes back from the dispatch itself.
     if (setup.sameSubscriptionBackup) await api("PATCH", `/api/bots/${specialist.id}`, { fallback: [{ instanceId: "helperWork", model: own.model }] });
     writeFileSync(planPath, JSON.stringify({
       [chief.id]: { turns: [
-        { steps: [{ arguments: { bot_ids: [specialist.id], request_key: "limit-check", message: BRIEF } }], reply: "Assigned the check" },
+        { steps: [{ arguments: { bot_ids: second ? [specialist.id, second.id] : [specialist.id], request_key: "limit-check", message: BRIEF } }], reply: "Assigned the check" },
         ...setup.chief,
       ] },
       [specialist.id]: { turns: [{ reply: "never reached: the limit refuses the turn first" }] },
+      ...(second ? { [second.id]: { turns: [{ reply: "never reached: the limit refuses the turn first" }] } } : {}),
     }));
     // The window starts when the test arms it, right before its request, so the fixture's own setup never uses it up.
     const limit = () => {
@@ -84,7 +87,7 @@ async function withLimitedHandoff(setup: { continueAfterLimit: boolean; chief: u
       writeFileSync(limitedFile, JSON.stringify({ status: "rejected", rateLimitType: "five_hour", resetsAt }));
       return resetsAt;
     };
-    await check({ api, control, dataDir, chief, specialist, limit, lift: () => rmSync(limitedFile, { force: true }), turns: () => jsonLines(`${planPath}.evidence.jsonl`) });
+    await check({ api, control, dataDir, chief, specialist, second, limit, lift: () => rmSync(limitedFile, { force: true }), turns: () => jsonLines(`${planPath}.evidence.jsonl`) });
   } finally {
     await waitForExit(server, { signal: "SIGTERM" });
     await fixture.close();
@@ -142,5 +145,35 @@ it("a teammate whose backup is another sign-in of the same plan is refused at di
     await expect.poll(() => chiefSaid(api, chief, "Chief heard about the limit"), { timeout: 30_000 }).toBe(true);
     expect((await api("GET", "/api/routines")).routines.map((routine: any) => routine.schedule))
       .toEqual([expect.objectContaining({ type: "limit_reset", engine: "helper", repeat: "once" })]);
+  });
+}, 180_000);
+
+it("the person's Stop of the Chief's conversation ends the wake Continue by itself set up there", async () => {
+  await withLimitedHandoff({ continueAfterLimit: true, chief: [
+    { gateFile: "/nonexistent/never-opens", reply: "never sent: the person stops this turn" },
+  ] }, async ({ api, control, dataDir, chief, specialist, limit }) => {
+    limit();
+    await control("send", "--bot", chief.id, "--task", chief.activeTaskId, "--text", "Ask Engineering to check the fixture report.");
+    await failedHandoff(dataDir, specialist.id);
+    const wakes = async () => ((await api("GET", "/api/routines")).routines as any[]).filter((routine) => routine.sourceThreadId === chief.activeTaskId).map((routine) => routine.name);
+    await expect.poll(wakes, { timeout: 30_000 }).toEqual(["Pick up “Ask Engineering to check the fixture report.”"]);
+    await expect.poll(async () => (await api("GET", "/api/bots")).bots.find((bot: any) => bot.id === chief.id).tasks
+      .find((task: any) => task.threadId === chief.activeTaskId).busy, { timeout: 30_000 }).toBe(true);
+    await api("POST", `/api/bots/${chief.id}/interrupt`, { threadId: chief.activeTaskId });
+    await expect.poll(wakes, { timeout: 10_000 }).toEqual([]);
+  });
+}, 180_000);
+
+it("two teammates on the same AI stopped by its limit together wake the Chief once", async () => {
+  await withLimitedHandoff({ continueAfterLimit: true, second: true, chief: [
+    { expectContextIncludes: [LIMIT_LINE, "@Limit specialist (resets", "@Second specialist (resets"], reply: "Chief heard about both" },
+  ] }, async ({ api, control, dataDir, chief, specialist, second, limit }) => {
+    limit();
+    await control("send", "--bot", chief.id, "--task", chief.activeTaskId, "--text", "Ask Engineering to check the fixture report.");
+    await failedHandoff(dataDir, specialist.id);
+    await failedHandoff(dataDir, second.id);
+    await expect.poll(() => chiefSaid(api, chief, "Chief heard about both"), { timeout: 30_000 }).toBe(true);
+    expect((await api("GET", "/api/routines")).routines.map((routine: any) => [routine.name, routine.schedule.engine]))
+      .toEqual([["Pick up “Ask Engineering to check the fixture report.”", "helper"]]);
   });
 }, 180_000);
