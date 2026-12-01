@@ -3,49 +3,48 @@
 // edits, imports and exports them.
 import { z } from "zod";
 
-import { SKIN_IDS } from "./app-settings.ts";
+import { SKIN_IDS } from "./app-settings-ids.ts";
+import {
+  LOADS_BY_NAME,
+  LOOK_HISTORY_LIMIT,
+  SAFE_LOOK_PARAM,
+  THEME_ASSET_NAME,
+  THEME_ASSET_PREFIX,
+  THEME_COLOR_ROLES,
+  THEME_EXPORT_VERSION,
+  THEME_ID,
+  THEME_LIMITS,
+  THEME_ROLE_HELP,
+  themeUrlAllowed,
+  urlTargets,
+} from "./theme-tokens.ts";
 
-/** Where a theme's files are served, same origin, behind the server's sign-in: `<prefix><themeId>/<file>`. */
-export const THEME_ASSET_PREFIX = "/api/theme-assets/";
-/** Opening the app with this in its address starts it without the custom theme. */
-export const SAFE_LOOK_PARAM = "safe-look";
-
-export const THEME_LIMITS = {
-  cssChars: 100_000,
-  assetBytes: 10 * 1024 * 1024,
-  themeBytes: 40 * 1024 * 1024,
-  assetsPerTheme: 40,
-  themesPerPerson: 50,
-} as const;
-
-export const THEME_ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
-export const THEME_ASSET_NAME = /^[a-z0-9][a-z0-9_-]{0,79}\.(png|jpe?g|webp|gif|avif|svg|woff2?|ttf|otf)$/;
-const ASSET_URL = /^\/api\/theme-assets\/[a-z0-9][a-z0-9-]{0,47}\/[a-z0-9][a-z0-9_-]{0,79}\.[a-z0-9]{2,5}$/;
-
-export const THEME_ASSET_TYPES: Readonly<Record<string, string>> = {
-  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", avif: "image/avif",
-  svg: "image/svg+xml", woff: "font/woff", woff2: "font/woff2", ttf: "font/ttf", otf: "font/otf",
-};
-
-/** The app's colour tokens a theme may set, as `--color-<role>`. */
-export const THEME_COLOR_ROLES = [
-  "app", "panel", "frame", "raised", "raised-hover", "card", "inset", "control", "composer", "composer-ring",
-  "menu", "menu-hover", "menu-active", "hairline", "edge", "scrollbar",
-  "ink", "ink-secondary", "ink-tertiary", "accent", "accent-border", "accent-text", "accent-ink", "focus",
-  "bubble-user", "bubble-user-ink", "success", "success-ink", "danger", "danger-ink", "warning",
-] as const;
-export type ThemeColorRole = (typeof THEME_COLOR_ROLES)[number];
-
-export const THEME_ROLE_HELP: Readonly<Record<ThemeColorRole, string>> = {
-  app: "the window's ground behind the chat", panel: "the sidebar", frame: "the top bar and the rail around the app",
-  raised: "content surfaces", "raised-hover": "a hovered row or button", card: "cards and the bot's bubble", inset: "sunken fields",
-  control: "a control on a card", composer: "the message box", "composer-ring": "the message box's outline", menu: "menus and popovers",
-  "menu-hover": "a hovered menu row", "menu-active": "a chosen menu row", hairline: "borders", edge: "the line where two panes meet",
-  scrollbar: "scrollbar thumbs", ink: "main text", "ink-secondary": "quieter text", "ink-tertiary": "the quietest text: hints and times",
-  accent: "buttons and highlights", "accent-border": "the accent's edge", "accent-text": "links and accent text", "accent-ink": "text on the accent",
-  focus: "the keyboard focus ring", "bubble-user": "your own messages", "bubble-user-ink": "text in your own messages",
-  success: "done and OK", "success-ink": "text on success", danger: "errors and delete", "danger-ink": "text on danger", warning: "warnings",
-};
+export {
+  LOOK_CHANGE_KINDS,
+  LOOK_HISTORY_LIMIT,
+  parseThemeFile,
+  SAFE_LOOK_PARAM,
+  THEME_ASSET_NAME,
+  THEME_ASSET_PREFIX,
+  THEME_ASSET_TYPES,
+  THEME_COLOR_ROLES,
+  THEME_EXPORT_VERSION,
+  THEME_ID,
+  THEME_LIMITS,
+  THEME_ROLE_HELP,
+  themeAssetType,
+  themeAssetUrl,
+  themeUrlAllowed,
+  themeValueLoads,
+  type ActiveTheme,
+  type LookChange,
+  type ThemeColorRole,
+  type ThemeFile,
+  type ThemeHistoryItem,
+  type ThemeList,
+  type ThemeSummary,
+  type ThemeVariant,
+} from "./theme-tokens.ts";
 
 const hex = z.string().trim().regex(/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i, "a hex colour such as #1a2b3c");
 /** Security: a colour lands in a custom property the app's own rules read, so it may never name a file. */
@@ -72,42 +71,7 @@ export const themeFileSchema = z.object({
   font: z.string().trim().max(300).regex(/^[\w\s"',.-]*$/, "a font-family list such as \"Inter Variable\", serif").optional(),
   css: z.string().max(THEME_LIMITS.cssChars).optional(),
 }).strict();
-export type ThemeFile = z.infer<typeof themeFileSchema>;
 
-export interface ThemeSummary {
-  id: string;
-  name: string;
-  hasCss: boolean;
-  assets: string[];
-}
-/** GET /api/themes: this person's saved themes and the one their windows wear. */
-export interface ThemeList {
-  active: string | null;
-  themes: ThemeSummary[];
-}
-/** GET /api/themes/active. */
-export interface ActiveTheme {
-  id: string | null;
-  theme: ThemeFile | null;
-}
-/** How many of a person's look changes are kept to go back to. */
-export const LOOK_HISTORY_LIMIT = 30;
-/** What one look change did: a theme made, edited or deleted while worn, a theme or built-in skin worn, back to the
- * default look, or earlier changes gone back on. */
-export const LOOK_CHANGE_KINDS = ["made", "edited", "deleted", "wore", "skin", "default", "undid"] as const;
-export interface LookChange {
-  kind: (typeof LOOK_CHANGE_KINDS)[number];
-  /** The theme's name, or the built-in skin's id. */
-  name?: string;
-  /** undid: how many changes it went back on. */
-  count?: number;
-}
-/** GET /api/themes/history, newest first; POST it `{ index }` to go back to how things looked right after that change. */
-export interface ThemeHistoryItem extends LookChange {
-  index: number;
-  at: string;
-}
-export const THEME_EXPORT_VERSION = 1;
 /** One file: the theme with its files inlined as data: addresses. */
 export const themeExportSchema = z.object({
   mausbotTheme: z.literal(THEME_EXPORT_VERSION),
@@ -116,54 +80,6 @@ export const themeExportSchema = z.object({
   assets: z.record(z.string().regex(THEME_ASSET_NAME), z.string().max(Math.ceil(THEME_LIMITS.assetBytes * 1.4)).regex(/^data:[\w/+.-]+;base64,[A-Za-z0-9+/=]+$/)).optional(),
 }).strict();
 export type ThemeExport = z.infer<typeof themeExportSchema>;
-
-export const themeAssetUrl = (themeId: string, name: string) => `${THEME_ASSET_PREFIX}${themeId}/${name}`;
-export const themeAssetType = (name: string): string | undefined => THEME_ASSET_TYPES[name.slice(name.lastIndexOf(".") + 1).toLowerCase()];
-
-/** A url() target a theme may load: an inline data: address, a fragment, or one of the theme files on this server. */
-export function themeUrlAllowed(target: string): boolean {
-  return /^data:/i.test(target) || target.startsWith("#") || (ASSET_URL.test(target) && !target.includes(".."));
-}
-
-/** Every url() argument in `text`, or null when one cannot be read cleanly. */
-function urlTargets(text: string): string[] | null {
-  const lower = text.toLowerCase();
-  const found: string[] = [];
-  for (let at = lower.indexOf("url("); at !== -1; at = lower.indexOf("url(", at + 4)) {
-    let index = at + 4;
-    while (/\s/.test(text[index] ?? "")) index++;
-    const quote = text[index];
-    let target: string;
-    if (quote === '"' || quote === "'") {
-      const close = text.indexOf(quote, index + 1);
-      if (close === -1) return null;
-      target = text.slice(index + 1, close);
-      index = close + 1;
-      while (/\s/.test(text[index] ?? "")) index++;
-      if (text[index] !== ")") return null;
-    } else {
-      const close = text.indexOf(")", index);
-      if (close === -1) return null;
-      target = text.slice(index, close).trim();
-      if (/[\s"'(]/.test(target)) return null;
-    }
-    found.push(target.trim());
-  }
-  return found;
-}
-
-const LOADS_BY_NAME = /image-set\(|\bimage\(|\bsrc\(/i;
-
-/**
- * Security: whether one parsed declaration value could load a file from anywhere but this server's theme files. The
- * window drops such declarations. A value that still holds a backslash is refused whole: an escape can spell `url` or
- * `var` where a check of the text would not see it.
- */
-export function themeValueLoads(value: string): boolean {
-  if (value.includes("\\") || LOADS_BY_NAME.test(value)) return true;
-  const targets = urlTargets(value);
-  return targets === null || targets.some((target) => !themeUrlAllowed(target));
-}
 
 /** The text with comments and quoted strings blanked, so a check of the code ignores what they say. */
 function codeOnly(css: string): string {

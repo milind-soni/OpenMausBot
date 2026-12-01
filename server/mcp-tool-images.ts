@@ -1,3 +1,5 @@
+import { providerMcpTool } from "./provider-tool-allow.ts";
+
 export interface McpImageContent {
   data: string;
   mimeType: string;
@@ -34,4 +36,26 @@ export function extractMcpImages(value: unknown): McpImageContent[] {
       ? (value as { content: unknown[] }).content
       : null;
   return arr ? arr.map(asImageBlock).filter((v): v is McpImageContent => v !== null) : [];
+}
+
+const OWN_SCREEN_SERVERS: ReadonlySet<string> = new Set(["computer", "browser", "agents"]);
+
+/** The servers among a turn's mounts that OpenMausBot gave its own computer and browser tools. */
+export function ownScreenMounts(mounted: Iterable<string>): Set<string> {
+  return new Set([...mounted].filter((name) => OWN_SCREEN_SERVERS.has(name)));
+}
+
+/**
+ * OpenMausBot's own computer and browser tools, mounted by OpenMausBot for this turn (`own`). The bot reads their
+ * screenshots; the chat gets none of them (the bot sends one with attach_file when asked). A same-named server from
+ * the engine's own config or the project folder keeps its images.
+ */
+export function isOwnScreenTool(server: unknown, tool: unknown, own: ReadonlySet<string>): boolean {
+  return typeof server === "string" && own.has(server) && (server !== "agents" || tool === "shared_computer");
+}
+
+/** The same check for a namespaced tool name, `mcp__<server>__<tool>`. */
+export function isOwnScreenToolName(name: unknown, own: ReadonlySet<string>): boolean {
+  const parsed = typeof name === "string" ? providerMcpTool(name) : null;
+  return !!parsed && isOwnScreenTool(parsed.server, parsed.tool, own);
 }

@@ -23,6 +23,7 @@ stops the fixture servers and removes their temporary data directory.
 | Long draft | Paste 12 lines, choose Display in chat box, scroll inside the textarea and edit at the end | Mirror and textarea widths, wrapped heights and scroll offsets agree; 12 mentions retained |
 | Direct chat | Switch to Direct chat; select Juniper by mouse and send | User bubble highlights the mention and the task settles |
 | Direct chat scope | Enter `@everyone @Atlas @Juniper` in Atlas's direct chat | Only Juniper is highlighted |
+| Tagged teammate answers | In Atlas's direct chat, ask `@Juniper …` with a live engine; Atlas consults Juniper | Juniper's answer appears under Juniper's name and avatar, not as a folded teammate row; Atlas does not repeat it (`server/direct-coordination.e2e.test.ts`, `src/components/ChatView.team.test.ts`) |
 | Responsive draft | Resize from desktop to 390px with the multiple-mention draft | Input grows to three lines; mirror and textarea both measure 80px |
 | Skins | Switch Dark → Light → Dark | Names remain legible in the composer and sent bubbles |
 | Bot identity colors | Compare Juniper (red) and Atlas (blue) with their avatars | Each mention uses its bot's MAUS_COLORS value; everyone remains neutral |

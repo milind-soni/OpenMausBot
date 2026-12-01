@@ -1,3 +1,4 @@
+import { createAdaptiveScheduler } from "@/lib/adaptive-poll";
 import { boatCapableEngine } from "@/lib/remote-desktop";
 import { useEffect, useRef, useState } from "react";
 import { CalendarClock, CalendarDays, Globe, ImageOff, Loader2, Monitor, Plus, X } from "lucide-react";
@@ -75,7 +76,8 @@ export function RemoteDesktopPanel({ bot }: { bot: Bot }) {
   const [viewerOpen, setViewerOpen] = useState(false);
   const pageVisible = usePageVisible();
   const previewBusy = useRef(bot.busy);
-  useEffect(() => { previewBusy.current = bot.busy; }, [bot.busy]);
+  const previewReschedule = useRef<(() => void) | null>(null);
+  useEffect(() => { previewBusy.current = bot.busy; previewReschedule.current?.(); }, [bot.busy]);
   const [creatingRoutine, setCreatingRoutine] = useState(false);
   // The host runs this bot on its Local VM: preview, control and viewer all go to that desktop, not the cloud computer.
   const localVm = bot.computer === "vm";
@@ -130,9 +132,13 @@ export function RemoteDesktopPanel({ bot }: { bot: Bot }) {
     let lastAttemptAt = -Infinity;
     let retryDelay: number | null = null;
     let contentionSince: number | null = null;
+    const nextWait = () => lastAttemptAt + (retryDelay ?? (previewBusy.current ? 4000 : 30_000)) - Date.now();
+    const scheduler = createAdaptiveScheduler(nextWait, () => void shoot());
+    const schedule = () => { if (!controller.signal.aborted && !requestRunning) scheduler.schedule(); };
+    previewReschedule.current = schedule;
     const shoot = async () => {
       if (requestRunning || controller.signal.aborted) return;
-      if (Date.now() - lastAttemptAt < (retryDelay ?? (previewBusy.current ? 4000 : 30_000))) return;
+      if (nextWait() > 0) { schedule(); return; }
       requestRunning = true;
       retryDelay = null;
       try {
@@ -166,13 +172,14 @@ export function RemoteDesktopPanel({ bot }: { bot: Bot }) {
         if (!controller.signal.aborted && retryDelay === null) setPreviewPending(false);
         requestRunning = false;
         lastAttemptAt = Date.now();
+        schedule();
       }
     };
     void shoot();
-    const timer = window.setInterval(shoot, 1000);
     return () => {
+      if (previewReschedule.current === schedule) previewReschedule.current = null;
       controller.abort();
-      window.clearInterval(timer);
+      scheduler.cancel();
     };
   }, [bot.id, localVm, pageVisible, viewerOpen, pending, view]);
 

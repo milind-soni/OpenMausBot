@@ -122,9 +122,9 @@ export function attentionJump(dispatch: Dispatch<Action>, entry: AttentionThread
 
 export function attentionUnpinAction(entry: AttentionThread):
   | { type: "updateTask"; botId: string; threadId: string; patch: { pinned: boolean } }
-  | { type: "pinGroupTask"; groupId: string; threadId: string; pinned: boolean; title: string } {
+  | { type: "pinGroupTask"; groupId: string; threadId: string; pinned: boolean } {
   if (entry.kind === "bot") return { type: "updateTask", botId: entry.botId, threadId: entry.task.threadId, patch: { pinned: false } };
-  return { type: "pinGroupTask", groupId: entry.groupId, threadId: entry.task.threadId, pinned: false, title: entry.task.title };
+  return { type: "pinGroupTask", groupId: entry.groupId, threadId: entry.task.threadId, pinned: false };
 }
 
 /** aria-label replaces the button's contents, so the count must be in the name or a screen reader never hears it. */
