@@ -19,7 +19,7 @@ export const VIDEO_TOOL_DEFINITIONS = [
   {
     name: "generate_video",
     description:
-      "Make one short video clip from a text description, on the person's own video key: each clip costs real money and takes one to several minutes. The clip is saved as a working file in your working folder and is not shown to the person: call attach_file with its path when they should see it. Pass quote true first to learn the price without making anything. Never call it again for a clip that failed or timed out without asking the person, since it may already be paid for.",
+      "Make one short video clip from a text description, on the person's own video key: each clip costs real money and takes one to several minutes. The clip is saved in your working folder and the person sees it in the chat when it is made; with save_as it is a working file, shown only as a small mark. Pass quote true first to learn the price without making anything. Never call it again for a clip that failed or timed out without asking the person, since it may already be paid for.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

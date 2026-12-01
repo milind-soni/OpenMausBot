@@ -4,25 +4,39 @@ import { extname } from "node:path";
 import { z } from "zod";
 
 import { IMAGE_MAX_PER_TURN_DEFAULT, IMAGE_PROVIDERS } from "../../shared/image-generation.ts";
+import type { MediaCardAsk } from "../../shared/media-card.ts";
 import { IMAGE_MAX_REFERENCES, IMAGE_PROMPT_MAX_CHARS } from "../drivers/agents-image-tools.ts";
 import {
-  generateImage, imageGenerationReady, imageProviderName, imageSlots, markupProblem,
+  generateImage, imageGenerationReady, imageProviderName, imageSlots, markupProblem, pngInfo,
   type GeneratedImage, type ImageCredentials, type ImageInput,
 } from "../image-generation.ts";
 import { IMAGE_MAX_BYTES } from "../attachments.ts";
 import { placeFile, saveTarget } from "../bot-file-save.ts";
 import { botFileSource, PageBundleError, type BotFolders } from "../pages/bundle.ts";
 import { createImageDailyCap, type ImageDailyCap } from "../image-daily-cap.ts";
+import type { MediaCards, MediaCardSpeaker, OpenMediaCard } from "../host/media-cards.ts";
 import type { json } from "../harness/http.ts";
 import { PASS } from "./table.ts";
 
 export const IMAGE_MESSAGES = {
   notSetUp: "Image generation isn't set up on this computer. Ask the person to choose an image provider in Settings → AI → Images (shown in Advanced mode).",
-  noTurn: "This turn has not started yet or already ended, so the image could not be attached.",
+  noTurn: "This turn has not started yet or already ended, so the image could not be shown.",
   notSaved: "The image could not be saved on this computer. Try again shortly.",
   notPerson: "Images are made only for a person's own message in a chat. This turn was started another way (a routine, a webhook, an app, a guest or a room goal's coordinator), so no image was made. Tell the person they can ask for the image in a chat.",
   dailyCap: (cap: number) => `Bots on this computer have made ${cap} images today, the most allowed in one day, so no image was made. Tell the person it starts again after midnight.`,
 } as const;
+
+/** What a card says to the person when its image was not made. */
+const IMAGE_FAILURES = {
+  turnEnded: "The reply ended before the image was ready.",
+  stopped: "It was stopped before the image was ready.",
+  unsaved: "The image could not be saved on this computer.",
+} as const;
+
+/** A tool's error as a card shows it: on one line, cut where a card runs out of room. */
+export function cardReason(error: string): string {
+  return error.replace(/\s+/g, " ").trim().slice(0, 240);
+}
 
 const saveAs = z.string().trim().min(1).max(1000).optional();
 const requestSchema = z.object({
@@ -72,8 +86,11 @@ export async function readEditImage(file: string, folders: BotFolders, attached?
 
 export interface ImageTurn {
   key: string;
-  parked: () => number;
-  attach: (image: GeneratedImage) => boolean;
+  /** Images the turn already shows. */
+  shown: () => number;
+  card: (ask: MediaCardAsk) => OpenMediaCard;
+  /** Keeps a made image where the chat can draw it; null when the turn ended while it was being made. */
+  keep: (image: GeneratedImage) => { path: string; mime: string } | null;
 }
 
 export interface ImageToolDeps {
@@ -106,7 +123,7 @@ export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, ed
   if (!turn) return { status: 409, body: { error: IMAGE_MESSAGES.noTurn } };
   const limit = deps.cfg.imageGen?.maxPerTurn ?? IMAGE_MAX_PER_TURN_DEFAULT;
   // A saved image is a working file, not part of the reply: only the day's cap counts it.
-  if (!saveAs && turn.parked() + (deps.inFlight.get(turn.key) ?? 0) >= limit) {
+  if (!saveAs && turn.shown() + (deps.inFlight.get(turn.key) ?? 0) >= limit) {
     return { status: 429, body: { error: `This turn already has ${limit} images, the most the person allows per reply. Send what you have.` } };
   }
 
@@ -135,20 +152,32 @@ export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, ed
   if (!deps.daily.reserve()) return { status: 429, body: { error: IMAGE_MESSAGES.dailyCap(deps.daily.cap) } };
   let made = false;
   if (!target) deps.inFlight.set(turn.key, (deps.inFlight.get(turn.key) ?? 0) + 1);
+  const card = turn.card({ tool: edit ? "edit_image" : "generate_image", prompt, ...(aspect && { aspect }), ...(saveAs && { savedAs: saveAs }) });
   try {
     const image = await generateImage(deps.cfg, { prompt, aspect, ...(format && { gif: { frames, frameDurationMs } }), ...(edit && { edit }), references }, { slot, fetchImpl: deps.fetchImpl, signal: deps.signal });
     made = true;
-    if (!target && !turn.attach({ bytes: image.bytes, mime: image.mime })) return { status: 409, body: { error: IMAGE_MESSAGES.noTurn } };
+    const file = turn.keep({ bytes: image.bytes, mime: image.mime });
+    if (!target && !file) {
+      card.failed(IMAGE_FAILURES.turnEnded);
+      return { status: 409, body: { error: IMAGE_MESSAGES.noTurn } };
+    }
+    const size = pngInfo(image.bytes);
+    const details = { model: image.model, ...(size && { width: size.width, height: size.height }) };
+    const stored = file ? { kind: "image" as const, ...file } : undefined;
     const backup = image.usedFallback ? `, the person's backup image provider${image.baseError ? `, because the base failed: ${image.baseError}` : ""}` : "";
     const by = `${imageProviderName(image.provider)} (${image.model})${backup}`;
     if (target) {
       const saved = await placeFile(target, SAVED_IMAGE_EXTENSIONS[image.mime], image.bytes);
-      return { status: 201, body: { text: `Saved ${saved}, made by ${by}. It is a working file and is not attached: show it with attach_file when the person should see it.` } };
+      card.done({ ...details, savedAs: saved }, stored);
+      return { status: 201, body: { text: `Saved ${saved}, made by ${by}. It is a working file: the person sees a small picture of it in the chat. Show it at full size with attach_file when it is the result they asked for.` } };
     }
-    return { status: 201, body: { text: `Image made by ${by}. It will be attached to this turn's reply when the turn ends.` } };
+    card.done(details, stored);
+    return { status: 201, body: { text: `Image made by ${by}. The person sees it in the chat now, so do not attach, link or describe it again.` } };
   } catch (error) {
     const status = (error as { status?: unknown } | null)?.status;
-    if (typeof status !== "number" || !(error instanceof Error)) return { status: 500, body: { error: IMAGE_MESSAGES.notSaved } };
+    const known = typeof status === "number" && error instanceof Error;
+    card.failed(deps.signal?.aborted ? IMAGE_FAILURES.stopped : known ? cardReason(error.message) : IMAGE_FAILURES.unsaved);
+    if (!known) return { status: 500, body: { error: IMAGE_MESSAGES.notSaved } };
     return { status, body: { error: error.message } };
   } finally {
     deps.daily.settle(made);
@@ -169,28 +198,31 @@ export interface ImageRouteContext {
   requireActive: () => void;
   personTurn: boolean;
   folders: BotFolders;
+  /** In a room, the bot whose turn this is: its lines carry it. */
+  speaker?: MediaCardSpeaker;
 }
 
 export interface ImageTurnStore {
   liveTurn: (threadId: string) => string | undefined;
   key: (threadId: string, turnId: string) => string;
-  images: (key: string) => number;
-  park: (key: string, image: GeneratedImage) => void;
+  /** Images the turn already has: the ones its cards show and the ones parked for its reply. */
+  images: (threadId: string, turnId: string) => number;
+  card: MediaCards["open"];
+  keep: (image: GeneratedImage) => { path: string; mime: string };
 }
 
-export function imageTurn(store: ImageTurnStore, threadId: string, requireActive: () => void): ImageTurn | null {
+export function imageTurn(store: ImageTurnStore, threadId: string, requireActive: () => void, from?: MediaCardSpeaker): ImageTurn | null {
   requireActive();
   const turnId = store.liveTurn(threadId);
   if (!turnId) return null;
   const key = store.key(threadId, turnId);
   return {
     key,
-    parked: () => store.images(key),
-    attach: (image) => {
+    shown: () => store.images(threadId, turnId),
+    card: (ask) => store.card({ threadId, turnId, from }, ask),
+    keep: (image) => {
       requireActive();
-      if (store.liveTurn(threadId) !== turnId) return false;
-      store.park(key, image);
-      return true;
+      return store.liveTurn(threadId) === turnId ? store.keep(image) : null;
     },
   };
 }
@@ -206,7 +238,7 @@ export function createImageToolRoutes(deps: ImageTurnStore & {
     async internal(ctx: ImageRouteContext): Promise<typeof PASS | void> {
       const editing = ctx.path === "/api/internal/images/edit";
       if (ctx.method !== "POST" || (!editing && ctx.path !== "/api/internal/images/generate")) return PASS;
-      const turn = imageTurn(deps, ctx.threadId, ctx.requireActive);
+      const turn = imageTurn(deps, ctx.threadId, ctx.requireActive, ctx.speaker);
       const attached: AttachedImage = (file) => deps.conversationImage(ctx.threadId, file);
       const call = new AbortController();
       ctx.res.once("close", () => { if (!ctx.res.writableEnded) call.abort(); });

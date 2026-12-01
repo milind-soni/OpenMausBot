@@ -1443,7 +1443,7 @@
     },
     {
       "name": "edit_image",
-      "description": "Change an image from an instruction, optionally guided by a markup PNG. Attached to your reply at turn end unless you pass save_as. Needs GPT-Image-2.6 on OpenAI.",
+      "description": "Change an image from an instruction, optionally guided by a markup PNG. The person sees the result in the chat once made. Needs GPT-Image-2.6 on OpenAI.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1462,7 +1462,7 @@
           },
           "save_as": {
             "type": "string",
-            "description": "A new path in your working folder (.png, .jpg, .webp): the image is saved there as a working file, not attached, with its real type."
+            "description": "A new path in your working folder (.png, .jpg, .webp): saved there with its real type as a working file, shown small in the chat."
           }
         },
         "required": [
@@ -1473,7 +1473,7 @@
     },
     {
       "name": "generate_image",
-      "description": "Create one image from a description and optional reference images. It is attached to your reply at turn end unless you pass save_as; do not describe or link it again. Prompt in English, concrete and visual.",
+      "description": "Create one image from a description and optional reference images. The person sees it in the chat once made; do not attach, describe or link it again. Prompt in English, concrete and visual.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1531,7 +1531,7 @@
           },
           "save_as": {
             "type": "string",
-            "description": "A new path in your working folder (.png, .jpg, .webp): the image is saved there as a working file, not attached, with its real type."
+            "description": "A new path in your working folder (.png, .jpg, .webp): saved there with its real type as a working file, shown small in the chat."
           }
         },
         "required": [
@@ -1541,7 +1541,7 @@
     },
     {
       "name": "generate_video",
-      "description": "Make one short video clip from a text description, on the person's own video key: each clip costs real money and takes one to several minutes. The clip is saved as a working file in your working folder and is not shown to the person: call attach_file with its path when they should see it. Pass quote true first to learn the price without making anything. Never call it again for a clip that failed or timed out without asking the person, since it may already be paid for.",
+      "description": "Make one short video clip from a text description, on the person's own video key: each clip costs real money and takes one to several minutes. The clip is saved in your working folder and the person sees it in the chat when it is made; with save_as it is a working file, shown only as a small mark. Pass quote true first to learn the price without making anything. Never call it again for a clip that failed or timed out without asking the person, since it may already be paid for.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,

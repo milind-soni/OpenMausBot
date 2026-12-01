@@ -4,10 +4,12 @@ import type { ServerResponse } from "node:http";
 import { join } from "node:path";
 import { z } from "zod";
 
+import type { MediaCardAsk, MediaCardFile } from "../../shared/media-card.ts";
 import { VIDEO_DAILY_USD_DEFAULT, VIDEO_MAX_PER_TURN_DEFAULT } from "../../shared/video-generation.ts";
 import { placeFile, saveTarget } from "../bot-file-save.ts";
 import { VIDEO_PROMPT_MAX_CHARS, VIDEO_REFERENCES_MAX } from "../drivers/agents-video-tools.ts";
 import type { json } from "../harness/http.ts";
+import type { MediaCards, MediaCardSpeaker, OpenMediaCard } from "../host/media-cards.ts";
 import type { ImageInput } from "../image-generation.ts";
 import type { BotFolders } from "../pages/bundle.ts";
 import { createVideoDailyCap, type VideoDailyCap } from "../video-daily-cap.ts";
@@ -15,7 +17,7 @@ import {
   makeVideo, planVideo, usdText, videoProvider, videoSettingsText,
   type VideoClock, type VideoCredentials, type VideoProviders,
 } from "../video-generation.ts";
-import { readEditImage, type AttachedImage } from "./image-tools.ts";
+import { cardReason, readEditImage, type AttachedImage } from "./image-tools.ts";
 import { PASS } from "./table.ts";
 
 export const VIDEO_MESSAGES = {
@@ -56,6 +58,9 @@ export interface VideoToolDeps {
   folders: BotFolders;
   /** An image attached in this conversation, readable as a frame or reference although it sits outside the folders. */
   attached?: AttachedImage;
+  card: (ask: MediaCardAsk) => OpenMediaCard;
+  /** Copies a clip the bot saved to where the chat can play it, as attach_file would; null when it cannot be copied. */
+  show: (saved: string) => Promise<MediaCardFile | null>;
   /** Where a clip is downloaded before it is moved into the bot's folder. */
   tempDir: string;
   signal: AbortSignal;
@@ -118,6 +123,7 @@ export async function generateVideoForTurn(raw: unknown, deps: VideoToolDeps): P
     const temp = join(deps.tempDir, `${randomUUID()}.part`);
     // Until the provider's own charge is known, the clip counts as its estimate: only a refusal before any job frees it.
     let spent = settings.usd;
+    const card = deps.card({ tool: "generate_video", prompt: ask.prompt, aspect: settings.aspect, seconds: settings.seconds, ...(ask.save_as && { savedAs: ask.save_as }) });
     try {
       sent = true;
       const outcome = await makeVideo(entry, key, {
@@ -128,16 +134,30 @@ export async function generateVideoForTurn(raw: unknown, deps: VideoToolDeps): P
       if (outcome.kind === "refused") {
         sent = false;
         spent = 0;
+        card.failed(cardReason(outcome.error));
         return refuse(outcome.status, outcome.error);
       }
+      if (outcome.kind !== "made") card.failed(cardReason(outcome.error));
       if (outcome.kind === "may-bill") return refuse(504, outcome.error);
       spent = outcome.usd ?? settings.usd;
       if (outcome.kind === "failed") return refuse(502, outcome.error);
       const cost = outcome.usd === null ? `about ${usdText(settings.usd)}` : usdText(outcome.usd);
       const saved = await placeFile(target, VIDEO_EXTENSIONS[outcome.mime], temp).catch(() => null);
-      if (saved === null) return refuse(500, `${entry.name} made the clip for ${cost}, but it could not be saved in your working folder. Do not make it again without asking the person.`);
-      return { status: 201, body: { text: `Saved ${saved} (${videoSettingsText(settings)}), made by ${settings.model} on ${entry.name} for ${cost}. Show it with attach_file when the person should see it.` } };
+      if (saved === null) {
+        card.failed(`The clip was made for ${cost}, but it could not be saved.`);
+        return refuse(500, `${entry.name} made the clip for ${cost}, but it could not be saved in your working folder. Do not make it again without asking the person.`);
+      }
+      const made = { model: settings.model, seconds: settings.seconds, resolution: settings.resolution, usd: spent, ...(outcome.usd === null && { usdEstimated: true as const }) };
+      const by = `Saved ${saved} (${videoSettingsText(settings)}), made by ${settings.model} on ${entry.name} for ${cost}.`;
+      if (ask.save_as) {
+        card.done({ ...made, savedAs: saved });
+        return { status: 201, body: { text: `${by} It is a working file: the person sees only a small mark for it in the chat. Show it with attach_file when it is the result they asked for.` } };
+      }
+      const file = await deps.show(saved).catch(() => null);
+      card.done(made, file ?? undefined);
+      return { status: 201, body: { text: `${by} ${file ? "The person sees the clip in the chat now, so do not attach it again." : "Show it with attach_file when the person should see it."}` } };
     } finally {
+      card.failed("The clip was not made.");
       deps.daily.settle(settings.usd, spent);
       await rm(temp, { force: true });
     }
@@ -156,9 +176,11 @@ export interface VideoRouteContext {
   requireActive: () => void;
   personTurn: boolean;
   folders: BotFolders;
+  speaker?: MediaCardSpeaker;
+  show: VideoToolDeps["show"];
 }
 
-export function createVideoToolRoutes(deps: { config: () => VideoCredentials; providers: VideoProviders; dataDir: string; conversationImage: (threadId: string, file: string) => string | null; liveTurn: (threadId: string) => string | undefined; clock?: VideoClock }) {
+export function createVideoToolRoutes(deps: { config: () => VideoCredentials; providers: VideoProviders; dataDir: string; conversationImage: (threadId: string, file: string) => string | null; liveTurn: (threadId: string) => string | undefined; card: MediaCards["open"]; clock?: VideoClock }) {
   const clips = new Map<string, { turn: string; count: number }>();
   const daily = createVideoDailyCap(deps.dataDir);
   return {
@@ -167,8 +189,10 @@ export function createVideoToolRoutes(deps: { config: () => VideoCredentials; pr
       ctx.requireActive();
       const call = new AbortController();
       ctx.res.once("close", () => { if (!ctx.res.writableEnded) call.abort(); });
+      const turn = deps.liveTurn(ctx.threadId) ?? null;
       const outcome = await generateVideoForTurn(await ctx.readBody(), {
-        cfg: deps.config(), providers: deps.providers, personTurn: ctx.personTurn, turn: deps.liveTurn(ctx.threadId) ?? null, clips, threadId: ctx.threadId,
+        cfg: deps.config(), providers: deps.providers, personTurn: ctx.personTurn, turn, clips, threadId: ctx.threadId,
+        card: (ask) => deps.card({ threadId: ctx.threadId, turnId: turn!, from: ctx.speaker }, ask), show: ctx.show,
         daily, folders: ctx.folders, attached: (file) => deps.conversationImage(ctx.threadId, file), tempDir: join(deps.dataDir, "video-tmp"), signal: call.signal, clock: deps.clock,
       });
       ctx.json(ctx.res, outcome.status, outcome.body);

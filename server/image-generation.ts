@@ -49,7 +49,7 @@ export interface ImageRequest {
 
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
-function pngInfo(bytes: Buffer): { width: number; height: number; alpha: boolean } | null {
+export function pngInfo(bytes: Buffer): { width: number; height: number; alpha: boolean } | null {
   if (bytes.length < 26 || !bytes.subarray(0, 8).equals(PNG_SIGNATURE)) return null;
   return {
     width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20),

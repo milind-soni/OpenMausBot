@@ -21,6 +21,7 @@ const messagesSchema = z.object({
     role: z.string(),
     text: z.string().optional(),
     attachments: z.array(z.object({ kind: z.string(), path: z.string(), mime: z.string() })).optional(),
+    media: z.object({ status: z.string(), tool: z.string(), model: z.string().optional() }).optional(),
   })),
 });
 
@@ -85,7 +86,7 @@ async function withImageFixture(test: (f: ImageFixture) => Promise<void>) {
 
 const listedTools = (turn: z.infer<typeof evidenceSchema>) => turn.evidence[0]?.result?.tools?.map((tool) => tool.name) ?? [];
 
-it("falls back from a keyless base to the backup and attaches the image to the settling reply", async () => withImageFixture(async (f) => {
+it("falls back from a keyless base to the backup and shows the image once, on the call's card", async () => withImageFixture(async (f) => {
   await f.configure({ imageGen: { primary: { provider: "openai" }, fallback: { provider: "custom", model: "fixture-image" }, customUrl: f.images.url } });
   const bot = await f.newBot("Image bot");
   f.savePlan({
@@ -109,7 +110,10 @@ it("falls back from a keyless base to the backup and attaches the image to the s
   const withImage = (await f.messages(bot.activeTaskId)).filter((m) => (m.attachments ?? []).some((a) => a.kind === "image"));
   expect(withImage).toHaveLength(1);
   expect(withImage[0]!.role).toBe("bot");
-  expect(withImage[0]!.text).toBe("Here is your owl.");
+  expect(withImage[0]!.text).toBe("");
+  expect(withImage[0]!.media).toMatchObject({ status: "done", tool: "generate_image", model: "fixture-image" });
+  const lines = await f.messages(bot.activeTaskId);
+  expect(lines.findIndex((m) => m.media)).toBeLessThan(lines.findIndex((m) => m.text === "Here is your owl."));
   const image = withImage[0]!.attachments!.find((a) => a.kind === "image")!;
   expect(image.mime).toBe("image/png");
   const files = f.savedImages();
@@ -135,7 +139,7 @@ async function newRoom(f: ImageFixture, name: string, lead: { id: string }, help
   })).group;
 }
 
-it("makes an image for a person's line in a room and attaches it to the member's reply", async () => withImageFixture(async (f) => {
+it("makes an image for a person's line in a room and shows it there once, under the member's name", async () => withImageFixture(async (f) => {
   await f.configure({ imageGen: { primary: { provider: "custom", model: "fixture-image" }, customUrl: f.images.url } });
   const lead = await f.newBot("Room painter");
   const helper = await f.newBot("Room helper");

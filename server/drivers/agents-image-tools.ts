@@ -13,13 +13,13 @@ export async function callImageTool(name: string, args: Json, context: ToolCallC
   return ok ? { text: String(body.text ?? "") } : { text: String(body.error ?? "The image was not generated. Try again shortly."), isError: true };
 }
 
-const SAVE_AS = { type: "string", minLength: 1, maxLength: 1000, description: "A new path in your working folder (.png, .jpg, .webp): the image is saved there as a working file, not attached, with its real type." } as const;
+const SAVE_AS = { type: "string", minLength: 1, maxLength: 1000, description: "A new path in your working folder (.png, .jpg, .webp): saved there with its real type as a working file, shown small in the chat." } as const;
 
 export const IMAGE_TOOL_DEFINITIONS = [
   {
     name: "edit_image",
     description:
-      "Change an image from an instruction, optionally guided by a markup PNG. Attached to your reply at turn end unless you pass save_as. Needs GPT-Image-2.6 on OpenAI.",
+      "Change an image from an instruction, optionally guided by a markup PNG. The person sees the result in the chat once made. Needs GPT-Image-2.6 on OpenAI.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -35,7 +35,7 @@ export const IMAGE_TOOL_DEFINITIONS = [
   {
     name: "generate_image",
     description:
-      "Create one image from a description and optional reference images. It is attached to your reply at turn end unless you pass save_as; do not describe or link it again. Prompt in English, concrete and visual.",
+      "Create one image from a description and optional reference images. The person sees it in the chat once made; do not attach, describe or link it again. Prompt in English, concrete and visual.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

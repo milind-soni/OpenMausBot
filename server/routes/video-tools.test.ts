@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { recordMediaCards } from "../testing/media-card-recorder.ts";
 import { FAKE_CLIP, startFakeOpenRouterVideo, type FakeOpenRouterVideo } from "../testing/fake-openrouter-video.ts";
 import { createVideoDailyCap, VIDEO_DAY_FILE } from "../video-daily-cap.ts";
 import { createVideoProviders, VIDEO_DEADLINE_MS, type VideoCredentials } from "../video-generation.ts";
@@ -27,11 +28,14 @@ async function setup(options: { cfg?: VideoCredentials; personTurn?: boolean } =
   const slept: number[] = [];
   let time = 0;
   const stop = new AbortController();
+  const media = recordMediaCards();
   const deps: VideoToolDeps = {
     cfg: options.cfg ?? { openrouter: { key: KEY } },
     providers: createVideoProviders(fake.fetch),
     personTurn: options.personTurn ?? true,
     turn: "turn-1",
+    card: (ask) => media.open({ threadId: "thread", turnId: "turn-1" }, ask),
+    show: async (saved) => ({ kind: "file" as const, path: `/store/${saved}`, mime: "video/mp4", name: saved.split("/").at(-1)!, source: join(folder, saved) }),
     clips: new Map(),
     threadId: "thread",
     daily: createVideoDailyCap(dataDir),
@@ -45,7 +49,7 @@ async function setup(options: { cfg?: VideoCredentials; personTurn?: boolean } =
   const sent = (method: string, path: RegExp) => fake.requests.filter((request) => request.method === method && path.test(request.path));
   const submits = () => sent("POST", /\/videos$/);
   const spentToday = () => existsSync(join(dataDir, VIDEO_DAY_FILE)) ? (JSON.parse(readFileSync(join(dataDir, VIDEO_DAY_FILE), "utf8")) as { usd: number }).usd : 0;
-  return { fake, folder, dataDir, deps, make, submits, sent, slept, stop, spentToday };
+  return { fake, folder, dataDir, deps, make, cards: media.cards, files: media.files, submits, sent, slept, stop, spentToday };
 }
 
 const text = (outcome: { body: { text: string } | { error: string } }) => "text" in outcome.body ? outcome.body.text : outcome.body.error;
@@ -54,7 +58,11 @@ describe("generate_video for a turn", () => {
   it("saves the clip in the working folder, says what it cost, and sends the key to openrouter.ai only", async () => {
     const t = await setup();
     const outcome = await t.make();
-    expect(outcome).toEqual({ status: 201, body: { text: "Saved videos/clip-20261201-193005.mp4 (5 s, 720p, 16:9, with audio), made by google/gemini-omni-1.2-flash on OpenRouter for $0.33. Show it with attach_file when the person should see it." } });
+    expect(outcome).toEqual({ status: 201, body: { text: "Saved videos/clip-20261201-193005.mp4 (5 s, 720p, 16:9, with audio), made by google/gemini-omni-1.2-flash on OpenRouter for $0.33. The person sees the clip in the chat now, so do not attach it again." } });
+    expect(t.cards()).toEqual([{
+      tool: "generate_video", prompt: "an owl lands on a brass compass", aspect: "16:9", status: "done", model: "google/gemini-omni-1.2-flash", seconds: 5, resolution: "720p", usd: 0.33,
+    }]);
+    expect(t.files()).toEqual([{ kind: "file", path: "/store/videos/clip-20261201-193005.mp4", mime: "video/mp4", name: "clip-20261201-193005.mp4", source: join(t.folder, "videos/clip-20261201-193005.mp4") }]);
     expect(readFileSync(join(t.folder, "videos/clip-20261201-193005.mp4"))).toEqual(FAKE_CLIP);
     expect(t.submits().map((request) => request.body)).toEqual([{ model: "google/gemini-omni-1.2-flash", prompt: "an owl lands on a brass compass", duration: 5, resolution: "720p", aspect_ratio: "16:9" }]);
     expect(t.fake.requests.filter((request) => request.keyed).map((request) => request.host)).toEqual(["openrouter.ai", "openrouter.ai", "openrouter.ai"]);
@@ -67,6 +75,7 @@ describe("generate_video for a turn", () => {
     const t = await setup({ personTurn: false });
     expect(await t.make()).toEqual({ status: 403, body: { error: VIDEO_MESSAGES.notPerson } });
     expect(t.fake.requests).toEqual([]);
+    expect(t.cards()).toEqual([]);
   });
 
   it("points the person to Settings when no key is saved, and when the thread has no live turn says so", async () => {
@@ -223,6 +232,7 @@ describe("generate_video for a turn", () => {
     expect(text(outcome).length).toBeLessThan(420);
     expect(t.submits()).toHaveLength(1);
     expect(readdirSync(t.folder)).toEqual([]);
+    expect(t.cards()).toEqual([expect.objectContaining({ status: "failed", savedAs: "a.mp4", reason: expect.stringMatching(/^The clip failed: moderation blocked \[key\] x+/) })]);
   });
 
   it("polls every 10 s for the first minute and every 20 s after, waits as a 429 asks, and rides out a 5xx", async () => {
@@ -268,7 +278,7 @@ describe("the generate_video route", () => {
   async function served() {
     const t = await setup();
     const live = new Map([["thread", "turn-1"]]);
-    const routes = createVideoToolRoutes({ config: () => t.deps.cfg, providers: t.deps.providers, dataDir: t.dataDir, conversationImage: () => null, liveTurn: (threadId) => live.get(threadId), clock: t.deps.clock });
+    const routes = createVideoToolRoutes({ config: () => t.deps.cfg, providers: t.deps.providers, dataDir: t.dataDir, conversationImage: () => null, liveTurn: (threadId) => live.get(threadId), card: (_turn, ask) => t.deps.card(ask), clock: t.deps.clock });
     const passed: unknown[] = [];
     const server = createServer((req: IncomingMessage, res: ServerResponse) => {
       let body = "";
@@ -277,7 +287,7 @@ describe("the generate_video route", () => {
         void routes.internal({
           method: req.method ?? "", path: req.url ?? "", res,
           json: (out, status, sent) => { out.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(sent)); },
-          readBody: async () => JSON.parse(body) as unknown, folders: t.deps.folders, threadId: "thread", requireActive: () => {}, personTurn: true,
+          readBody: async () => JSON.parse(body) as unknown, folders: t.deps.folders, threadId: "thread", requireActive: () => {}, personTurn: true, show: t.deps.show,
         }).then((out) => { if (out === PASS) { passed.push(req.url); res.writeHead(404).end(); } });
       });
     });
@@ -294,6 +304,8 @@ describe("the generate_video route", () => {
     expect(response.status).toBe(201);
     expect(await response.json()).toEqual({ text: expect.stringContaining("Saved owl.mp4 (5 s, 720p, 16:9, with audio)") });
     expect(readFileSync(join(r.folder, "owl.mp4"))).toEqual(FAKE_CLIP);
+    expect(r.cards()).toEqual([expect.objectContaining({ status: "done", savedAs: "owl.mp4", seconds: 5 })]);
+    expect(r.files()).toEqual([undefined]);
     expect((await fetch(`${r.base}/api/internal/images/generate`, { method: "POST", body: "{}" })).status).toBe(404);
     expect(r.passed).toEqual(["/api/internal/images/generate"]);
   });
