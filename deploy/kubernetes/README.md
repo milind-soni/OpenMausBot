@@ -55,9 +55,26 @@ helm install my-omb ./deploy/kubernetes \
 | `ingress.className` | `""` | Ingress class name (required when enabled) |
 | `ingress.tls.secretName` | `""` | TLS secret name (required when ingress.enabled is true) |
 | `ingress.annotations` | `{}` | Additional Ingress annotations |
+| `computerProvider.enabled` | `false` | Enable the Kubernetes computer provider. When true, the harness gets RBAC permissions and environment variables for managing ComputerClass and Computer resources |
+| `computerProvider.className` | `""` | Name of the ComputerClass to use (required when enabled) |
 | `caddy.image.repository` | `caddy` | Caddy image repository |
 | `caddy.image.tag` | `2.10.2` | Caddy image tag |
 | `caddy.image.pullPolicy` | `IfNotPresent` | Caddy image pull policy |
+
+## Kubernetes computer provider
+
+When `computerProvider.enabled` is `true`, the chart injects:
+
+- A namespaced `ServiceAccount`, `Role`, and `RoleBinding` with scoped
+  permissions for `mausbot.io` resources only.
+- Environment variables `OMB_COMPUTER_PROVIDER=kubernetes`,
+  `OMB_COMPUTER_NAMESPACE=<release namespace>`, and
+  `OMB_COMPUTER_CLASS=<className>`.
+- `serviceAccountName` on the Deployment and
+  `automountServiceAccountToken: true`.
+
+See [docs/kubernetes-computers.md](../../docs/kubernetes-computers.md) for
+prerequisites, a ComputerClass example, and operational guidance.
 
 ## Image pinning
 

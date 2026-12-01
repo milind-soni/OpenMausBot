@@ -285,6 +285,132 @@ if (typeof noTLS === "object" && noTLS.status) {
   assert(false, "expected failure for ingress without tls.secretName");
 }
 
+console.log("--- helm lint (computer provider enabled) ---");
+const lintProvider = helm([
+  "lint", chartDir,
+  "--set", "publicURL=https://maus.example.com",
+  "--set", "computerProvider.enabled=true",
+  "--set", "computerProvider.className=linux-desktop-standard",
+]);
+if (typeof lintProvider === "string") {
+  assert(lintProvider.includes("1 chart(s) linted"), "helm lint passes with computerProvider enabled");
+} else {
+  assert(false, `helm lint (computerProvider) failed: ${lintProvider.stderr}`);
+}
+
+console.log("--- negative: computerProvider enabled without className ---");
+const noClassName = helm([
+  "template", "test-omb", chartDir,
+  "--set", "publicURL=https://maus.example.com",
+  "--set", "computerProvider.enabled=true",
+]);
+if (typeof noClassName === "object" && noClassName.status) {
+  assert(noClassName.stderr.includes("computerProvider.className is required"), "fails when computerProvider.className missing");
+} else {
+  assert(false, "expected failure for computerProvider without className");
+}
+
+console.log("--- baseline: computerProvider disabled (default) ---");
+const baselineOut = helm(["template", "test-omb", chartDir, "--set", "publicURL=https://maus.example.com"]);
+assert(typeof baselineOut === "string", "helm template (baseline) produces output");
+if (typeof baselineOut !== "string") process.exit(1);
+
+const baselineDocs = parseManifests(baselineOut);
+const baselineKinds = baselineDocs.map((d) => d.kind);
+assert(!baselineKinds.includes("ServiceAccount"), "no ServiceAccount in baseline");
+assert(!baselineKinds.includes("Role"), "no Role in baseline");
+assert(!baselineKinds.includes("RoleBinding"), "no RoleBinding in baseline");
+
+const baselineDeploy = baselineDocs.find((d) => d.kind === "Deployment");
+assert(baselineDeploy, "Deployment found in baseline");
+const baselinePodSpec = baselineDeploy.spec.template.spec;
+assert(!baselinePodSpec.serviceAccountName, "no serviceAccountName in baseline");
+assert(baselinePodSpec.automountServiceAccountToken === false, "automountServiceAccountToken = false in baseline");
+
+const baselineHarness = baselinePodSpec.containers.find((c) => c.name === "harness");
+const baselineEnv = Object.fromEntries((baselineHarness.env || []).map((e) => [e.name, e.value]));
+assert(!("OMB_COMPUTER_PROVIDER" in baselineEnv), "no OMB_COMPUTER_PROVIDER in baseline");
+assert(!("OMB_COMPUTER_NAMESPACE" in baselineEnv), "no OMB_COMPUTER_NAMESPACE in baseline");
+assert(!("OMB_COMPUTER_CLASS" in baselineEnv), "no OMB_COMPUTER_CLASS in baseline");
+
+console.log("--- enabled render: computerProvider enabled ---");
+const enabledOut = helm([
+  "template", "test-omb", chartDir,
+  "--namespace", "default",
+  "--set", "publicURL=https://maus.example.com",
+  "--set", "computerProvider.enabled=true",
+  "--set", "computerProvider.className=linux-desktop-standard",
+]);
+assert(typeof enabledOut === "string", "helm template (enabled) produces output");
+if (typeof enabledOut !== "string") process.exit(1);
+
+const enabledDocs = parseManifests(enabledOut);
+const enabledKinds = enabledDocs.map((d) => d.kind);
+assert(enabledKinds.includes("ServiceAccount"), "ServiceAccount exists when enabled");
+assert(enabledKinds.includes("Role"), "Role exists when enabled");
+assert(enabledKinds.includes("RoleBinding"), "RoleBinding exists when enabled");
+
+const sa = enabledDocs.find((d) => d.kind === "ServiceAccount");
+assert(sa, "ServiceAccount found");
+assert(sa.metadata.name.endsWith("-computer-provider"), "ServiceAccount name suffix");
+
+const role = enabledDocs.find((d) => d.kind === "Role");
+assert(role, "Role found");
+assert(role.metadata.name.endsWith("-computer-provider"), "Role name suffix");
+
+const roleRules = role.rules;
+assert(roleRules.length === 2, "Role has exactly 2 rule entries");
+
+const computerClassesRule = roleRules.find((r) => r.resources?.includes("computerclasses"));
+assert(computerClassesRule, "Role has rule for computerclasses");
+assert(computerClassesRule.apiGroups.includes("mausbot.io"), "computerclasses apiGroup = mausbot.io");
+assert(computerClassesRule.verbs.length === 3, "computerclasses has 3 verbs");
+assert(computerClassesRule.verbs.includes("get"), "computerclasses verb: get");
+assert(computerClassesRule.verbs.includes("list"), "computerclasses verb: list");
+assert(computerClassesRule.verbs.includes("watch"), "computerclasses verb: watch");
+assert(!computerClassesRule.verbs.includes("create"), "computerclasses no create");
+assert(!computerClassesRule.verbs.includes("update"), "computerclasses no update");
+assert(!computerClassesRule.verbs.includes("patch"), "computerclasses no patch");
+assert(!computerClassesRule.verbs.includes("delete"), "computerclasses no delete");
+
+const computersRule = roleRules.find((r) => r.resources?.includes("computers"));
+assert(computersRule, "Role has rule for computers");
+assert(computersRule.apiGroups.includes("mausbot.io"), "computers apiGroup = mausbot.io");
+assert(computersRule.verbs.length === 7, "computers has 7 verbs");
+assert(computersRule.verbs.includes("get"), "computers verb: get");
+assert(computersRule.verbs.includes("list"), "computers verb: list");
+assert(computersRule.verbs.includes("watch"), "computers verb: watch");
+assert(computersRule.verbs.includes("create"), "computers verb: create");
+assert(computersRule.verbs.includes("update"), "computers verb: update");
+assert(computersRule.verbs.includes("patch"), "computers verb: patch");
+assert(computersRule.verbs.includes("delete"), "computers verb: delete");
+
+// Forbidden: no computers/status, no Pods, no Secrets, no pods/exec, no ClusterRole/ClusterRoleBinding
+assert(!roleRules.some((r) => r.resources?.includes("computers/status")), "no computers/status in Role");
+assert(!roleRules.some((r) => r.resources?.includes("pods")), "no pods in Role");
+assert(!roleRules.some((r) => r.resources?.includes("secrets")), "no secrets in Role");
+assert(!roleRules.some((r) => r.resources?.includes("pods/exec")), "no pods/exec in Role");
+assert(!roleRules.some((r) => r.apiGroups?.includes("")), "no core apiGroup in Role");
+
+const rb = enabledDocs.find((d) => d.kind === "RoleBinding");
+assert(rb, "RoleBinding found");
+assert(rb.roleRef.kind === "Role", "RoleBinding references a Role (not ClusterRole)");
+assert(rb.roleRef.name.endsWith("-computer-provider"), "RoleBinding roleRef name suffix");
+assert(rb.subjects[0].kind === "ServiceAccount", "RoleBinding subject is ServiceAccount");
+assert(rb.subjects[0].name.endsWith("-computer-provider"), "RoleBinding subject name suffix");
+
+const enabledDeploy = enabledDocs.find((d) => d.kind === "Deployment");
+assert(enabledDeploy, "Deployment found when enabled");
+const enabledPodSpec = enabledDeploy.spec.template.spec;
+assert(enabledPodSpec.serviceAccountName?.endsWith("-computer-provider"), "serviceAccountName set when enabled");
+assert(enabledPodSpec.automountServiceAccountToken === true, "automountServiceAccountToken = true when enabled");
+
+const enabledHarness = enabledPodSpec.containers.find((c) => c.name === "harness");
+const enabledEnv = Object.fromEntries((enabledHarness.env || []).map((e) => [e.name, e.value]));
+assert(enabledEnv.OMB_COMPUTER_PROVIDER === "kubernetes", "OMB_COMPUTER_PROVIDER = kubernetes");
+assert(enabledEnv.OMB_COMPUTER_NAMESPACE === "default", "OMB_COMPUTER_NAMESPACE = default (test release namespace)");
+assert(enabledEnv.OMB_COMPUTER_CLASS === "linux-desktop-standard", "OMB_COMPUTER_CLASS set from className");
+
 console.log("");
 console.log(`=== Results: ${passed} passed, ${failed} failed ===`);
 if (failed > 0) process.exit(1);

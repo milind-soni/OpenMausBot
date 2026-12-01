@@ -1,0 +1,37 @@
+{{- if .Values.computerProvider.enabled }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "openmausbot.fullname" . }}-computer-provider
+  labels:
+    {{- include "openmausbot.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "openmausbot.fullname" . }}-computer-provider
+  labels:
+    {{- include "openmausbot.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["mausbot.io"]
+    resources: ["computerclasses"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["mausbot.io"]
+    resources: ["computers"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "openmausbot.fullname" . }}-computer-provider
+  labels:
+    {{- include "openmausbot.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "openmausbot.fullname" . }}-computer-provider
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "openmausbot.fullname" . }}-computer-provider
+    namespace: {{ .Release.Namespace }}
+{{- end }}
