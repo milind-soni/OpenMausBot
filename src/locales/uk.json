@@ -4515,5 +4515,9 @@
   "settings.teammateSkills.ask": "Спершу запитати",
   "settings.teammateSkills.no": "Ні",
   "settings.teammateSkills.error": "Не вдалося зберегти налаштування. Спробуйте ще раз.",
-  "pair.backTo": "Повернутися: {place}"
+  "pair.backTo": "Повернутися: {place}",
+  "settings.continueAfterLimit.group": "Коли досягнуто ліміт використання",
+  "settings.continueAfterLimit.title": "Продовжувати автоматично після скидання ліміту",
+  "settings.continueAfterLimit.desc": "Якщо хід зупинився на ліміті використання і ШІ повідомив, коли ліміт скинеться, після скидання він продовжиться з того місця, де зупинився, без натискання кнопки. Після скидання ліміту знову витрачається ваш тариф.",
+  "settings.continueAfterLimit.error": "Не вдалося зберегти це налаштування. Спробуйте ще раз."
 }
