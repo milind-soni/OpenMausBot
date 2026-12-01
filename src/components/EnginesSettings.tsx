@@ -392,7 +392,7 @@ function AntigravityAddAccount({ source }: { source: InstanceInfo }) {
 function OwnSignIn({ instance, note = false }: { instance: InstanceInfo; note?: boolean }) {
   const signedIn = instance.snapshot.state === "available" && instance.snapshot.authenticated === true;
   return <div data-own-sign-in={instance.instanceId} className="mt-3 space-y-2">
-    <p className="text-[12px] leading-relaxed text-ink-secondary">{t("engines.ownSignIn.note")}</p>
+    <p className="text-[12px] text-ink-secondary">{t("engines.ownSignIn.note")}</p>
     {signedIn && <>
       <p className="flex items-center gap-1.5 text-[12px] text-success"><Check size={13} />{t("engines.ownSignIn.signedIn")}</p>
       <EngineAccountAction instance={instance} action="signOut" />
