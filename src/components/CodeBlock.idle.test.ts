@@ -20,17 +20,17 @@ class FarObserver {
   observe(target: Element) { this.watched.add(target); }
   unobserve(target: Element) { this.watched.delete(target); }
 }
-const idle: (() => void)[] = [];
+const idle: ((deadline?: { timeRemaining: () => number }) => void)[] = [];
 const { CodeBlock } = await import("./CodeBlock");
 
 let host: HTMLDivElement;
 let root: Root;
 const settle = async () => { for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve(); }); };
-const runIdle = async () => { const next = idle.shift(); expect(next, "an idle period was asked for").toBeDefined(); await act(async () => { next!(); }); await settle(); };
+const runIdle = async (left = 50) => { const next = idle.shift(); expect(next, "an idle period was asked for").toBeDefined(); await act(async () => { next!({ timeRemaining: () => left }); }); await settle(); };
 
 beforeEach(() => {
   vi.stubGlobal("IntersectionObserver", FarObserver);
-  vi.stubGlobal("requestIdleCallback", (callback: () => void) => { idle.push(callback); return idle.length; });
+  vi.stubGlobal("requestIdleCallback", (callback: (deadline?: { timeRemaining: () => number }) => void) => { idle.push(callback); return idle.length; });
   shiki.codeToHtml.mockClear();
   host = document.createElement("div");
   document.body.append(host);
@@ -62,6 +62,16 @@ describe("colouring far blocks while idle", () => {
     await settle();
     expect(first.querySelector(".shiki")?.textContent).toBe("first = 1");
     expect(shiki.codeToHtml).toHaveBeenCalledTimes(2);
+  });
+
+  it("waits for a long idle period rather than tokenizing in a short one", async () => {
+    act(() => root.render(createElement(CodeBlock, { code: "later = 1", lang: "python" })));
+    await settle();
+    await runIdle(4);
+    expect(shiki.codeToHtml).not.toHaveBeenCalled();
+    expect(idle, "asked again").toHaveLength(1);
+    await runIdle(40);
+    expect(shiki.codeToHtml).toHaveBeenCalledTimes(1);
   });
 
   it("drops the job of a block that unmounts before its turn", async () => {

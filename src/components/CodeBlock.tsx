@@ -172,13 +172,20 @@ function nextIdleColouring() {
     idleColouringRuns = false;
     return;
   }
-  const run = () => {
+  const run = (deadline?: IdleDeadline) => {
+    // Only a long idle period: a job is a tokenizing pass (and, the first time, a grammar) that must not hold up a
+    // switch's answer or a frame. A short one waits for the next.
+    if (deadline && deadline.timeRemaining() < IDLE_COLOURING_MIN_MS) {
+      requestIdleCallback(run);
+      return;
+    }
     if (highlightCache.has(job.key)) return nextIdleColouring();
     highlightFence(job.code, job.lang).then((out) => rememberHighlight(job.key, out)).catch(() => {}).finally(nextIdleColouring);
   };
-  if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: 2_000 });
+  if (typeof requestIdleCallback === "function") requestIdleCallback(run);
   else setTimeout(run, 50);
 }
+const IDLE_COLOURING_MIN_MS = 10;
 /**
  * Colours a block that is not near the screen while the page is idle, into the cache only: the first scroll that brings
  * it near then swaps in markup already made, and the highlighter and its grammar load before anyone scrolls, not during
