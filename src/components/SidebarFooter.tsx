@@ -2,7 +2,6 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { useRef } from "react";
 
 import { cn } from "@/lib/cn";
-import { railShown, usePlaces } from "@/lib/places";
 import { t } from "@/lib/i18n";
 import type { SidebarDensity } from "@/lib/sidebar-preferences";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -16,7 +15,6 @@ import { SidebarBottomButtons, SidebarFooterNav, useAutomationsNeedYou } from ".
 import { phoneSettingsAction, SidebarPhoneButton } from "./SidebarPhoneButton";
 import { StorageNotice } from "./StorageNotice";
 import { SidebarProfileMenu, useSimpleAccount, type ArchivedBots } from "./SidebarProfileMenu";
-import { SidebarShortcuts } from "./SidebarShortcuts";
 import { UpdateIndicator } from "./UpdateIndicator";
 
 export function useSimplePlace(): WorkspacePlace {
@@ -36,8 +34,6 @@ function SimpleSidebarFooter({ owner, archived }: { owner: string | null; archiv
   const place = useSimplePlace();
   const account = useSimpleAccount(place, owner, archived);
   const move = useAccountMoveLine(cloudHome);
-  // Beside the window's rail its foot holds Plan & billing, Announcements and Help; without one they crowd this row.
-  const crowded = !railShown(usePlaces());
   const footer = useRef<HTMLDivElement>(null);
   // The move's words open the account menu just below them, where the move's row is.
   const openAccount = () => footer.current?.querySelector("[data-sidebar-account]")?.closest("button")?.click();
@@ -50,8 +46,7 @@ function SimpleSidebarFooter({ owner, archived }: { owner: string | null; archiv
       <AccountMoveStatus kind={move.kind} place={move.place} retry={move.retry} onOpen={openAccount} className="ps-1" />
       <div className="flex items-center gap-2 not-first:mt-2">
         <SidebarProfileMenu simple={account} />
-        <SidebarConnectApps short={crowded} />
-        <SidebarShortcuts look="simple" />
+        <SidebarConnectApps />
         <UpdateIndicator />
       </div>
     </div>
@@ -100,7 +95,6 @@ export function SidebarFooter({ density, simple = false, owner = null, archived,
         <>
           <SidebarPhoneButton density={density} onOpen={() => dispatch(phoneSettingsAction())} />
           <div className="flex flex-col items-center justify-center gap-1">
-            <SidebarShortcuts look="advanced" vertical />
             <UpdateIndicator />
             <SidebarProfileMenu iconOnly />
           </div>
@@ -114,7 +108,6 @@ export function SidebarFooter({ density, simple = false, owner = null, archived,
             <div className="min-w-0 flex-1">
               <SidebarProfileMenu />
             </div>
-            <SidebarShortcuts look="advanced" />
             <SidebarBottomButtons />
           </div>
         </>

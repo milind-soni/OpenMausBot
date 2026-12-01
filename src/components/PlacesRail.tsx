@@ -24,7 +24,7 @@ import { AccountsSheet, switchNote } from "./AccountMenu";
 import { useDesktopCapabilities, windowFramed } from "./DesktopCapabilities";
 import { MENU_ROW, MENU_SHEET } from "./menu-recipe";
 import { PlaceAddSheet } from "./PlaceAddSheet";
-import { RailFoot } from "./SidebarShortcuts";
+import { RailFoot } from "./RailFoot";
 import { SwatchRadios } from "./SwatchRadios";
 
 /** Tiles before ⋯ opens the searchable list of every place. */

@@ -8,7 +8,7 @@ import type { RailState } from "../electron/cloud-rail.mjs";
 import { PlacesRail } from "@/components/PlacesRail";
 import { SidebarFooter } from "@/components/SidebarFooter";
 import { SimpleRailFooter } from "@/components/SidebarSimpleRail";
-import { UsageDial } from "@/components/SidebarShortcuts";
+import { UsageDial } from "@/components/RailFoot";
 import { loadLocale } from "@/lib/i18n";
 import { applySkinChoice, SKIN_IDS, type SkinId } from "@/lib/skins";
 import { initialState, StoreContext, type AppState } from "@/state/store";

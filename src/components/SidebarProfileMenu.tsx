@@ -504,7 +504,7 @@ export function profileMenuItems({
   signOut?: (() => void) | null;
   /** a Cloud's page in the desktop window: Sign out happens on This computer, and this row goes there */
   signOutElsewhere?: { place: string; open: () => void } | null;
-  /** Plan & billing, Announcements and Help are the sidebar's own buttons (SidebarShortcuts), so the menu leaves them out */
+  /** Plan & billing, Announcements and Help are at the window rail's foot (RailFoot), so the menu leaves them out */
   sidebarShortcuts?: boolean;
 }): SidebarMenuItem[] {
   const raised: SidebarMenuItem | null = update && updateTop ? {
@@ -640,7 +640,6 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
   const update = useUpdateEntry(cloudHome);
   const here = pageIsThisComputer();
   const openComputer = window.ogb?.rail?.openComputer;
-  const sidebarShortcuts = !circle;
   const [signingOut, setSigningOut] = useState<"desktop" | "browser" | null>(null);
   const session = useSessionState();
   const triggerRef = useRef<HTMLSpanElement>(null);
@@ -651,6 +650,9 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
   const name = profileLabel(profile);
   const remote = window.ogb?.remoteClient?.active === true;
   const besideRail = railShown(usePlaces());
+  // The window rail's foot holds Plan & billing, Announcements and Help; without a rail (a browser, or one the person hid),
+  // and on a phone's avatar, they stay in this menu.
+  const sidebarShortcuts = besideRail && !circle;
   const filesReady = useCloudFilesReady();
   const desktop = Boolean(window.ogb);
   const openSettings = (section: AppSettingsSection) => dispatch({ type: "toggleAppSettings", open: true, section });
@@ -700,7 +702,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
       ? { place: t("rail.thisComputer"), open: () => void openComputer("account").catch(() => {}) } : null,
     sidebarShortcuts,
   });
-  // The sidebar's Announcements button wears its own dot.
+  // The rail's Announcements button wears its own dot.
   const newsDot = news.unread && !sidebarShortcuts;
   const noteworthy = update && updateNoteworthy(update.phase, update.pending) && !updateHasButton(update.phase);
   const needsYou = account?.automationsNeedYou === true;

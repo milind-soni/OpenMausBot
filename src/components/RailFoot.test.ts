@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { UsageDial } from "./SidebarShortcuts";
+import { UsageDial } from "./RailFoot";
 
 const arc = (html: string) => /stroke-dasharray="([\d.]+) ([\d.]+)"/.exec(html);
 

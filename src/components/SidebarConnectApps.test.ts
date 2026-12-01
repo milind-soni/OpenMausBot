@@ -43,8 +43,6 @@ describe("the Connect apps faces", () => {
     const faces = /data-app-faces="" class="([^"]*)"/.exec(html)![1]!.split(" ");
     expect(faces, "the logos give way: they wrap onto a line one logo high hides").toEqual(expect.arrayContaining(["min-w-0", "flex-wrap", "h-[22px]", "overflow-hidden"]));
     expect(faces).not.toContain("shrink-0");
-    const short = renderToStaticMarkup(createElement(SidebarConnectApps, { short: true }));
-    expect(short, "beside the sidebar's own buttons: Apps on the pill, the full words its name").toMatch(/aria-label="Connect apps"[^>]*>(<[^>]*>)*Apps</);
     expect(html, "an empty first item, so even the first logo can wrap away whole").toMatch(/data-app-faces="" class="[^"]*"><span data-app-faces-start="" class="-me-1 h-\[18px\] w-0"><\/span><span data-app-face=/);
   });
 
