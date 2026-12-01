@@ -285,7 +285,7 @@ function LocalVmPane({
 
   useEffect(() => {
     if (!botId || !nativeState.open) return;
-    return keepLocalVmWatched(() => serverFetch(...localVmWatchingRequest(botId)), () => document.visibilityState !== "hidden");
+    return keepLocalVmWatched(() => serverFetch(...localVmWatchingRequest(botId)), document);
   }, [botId, nativeState.open]);
 
   useEffect(() => {

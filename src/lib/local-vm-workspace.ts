@@ -211,12 +211,19 @@ export function readyLocalVmViewerUrl(raw: JsonValue): string | null {
 
 export const LOCAL_VM_WATCHING_EVERY_MS = 30_000;
 
-/** Returns the stop. A hidden page skips its beats: nobody watches a minimized window. */
-export function keepLocalVmWatched(report: () => Promise<unknown>, shown: () => boolean): () => void {
+type WatchedPage = Pick<Document, "visibilityState" | "addEventListener" | "removeEventListener">;
+
+/** Returns the stop. A hidden page skips its beats, since nobody watches a minimized window, and beats again the moment
+ * it is shown. */
+export function keepLocalVmWatched(report: () => Promise<unknown>, page: WatchedPage): () => void {
   const beat = () => {
-    if (shown()) void report().catch(() => {});
+    if (page.visibilityState !== "hidden") void report().catch(() => {});
   };
   beat();
   const timer = setInterval(beat, LOCAL_VM_WATCHING_EVERY_MS);
-  return () => clearInterval(timer);
+  page.addEventListener("visibilitychange", beat);
+  return () => {
+    clearInterval(timer);
+    page.removeEventListener("visibilitychange", beat);
+  };
 }

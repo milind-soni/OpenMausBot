@@ -22,6 +22,8 @@ const rect = (left: number, top: number, width: number, height: number) => ({
   bottom: top + height,
 });
 
+const page = (visibilityState: DocumentVisibilityState) => Object.assign(new EventTarget(), { visibilityState });
+
 const bots = [
   { id: "vm-a", computer: "vm" as const },
   { id: "vm-b", computer: "vm" as const },
@@ -220,7 +222,7 @@ describe("Local VM workspace watching", () => {
   it("reports on open and every 30 s until stopped, well inside the two minutes before a desktop is replaceable", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const report = vi.fn(async () => undefined);
-    const stop = keepLocalVmWatched(report, () => true);
+    const stop = keepLocalVmWatched(report, page("visible"));
     expect(report).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(LOCAL_VM_WATCHING_EVERY_MS * 3);
     expect(report).toHaveBeenCalledTimes(4);
@@ -232,15 +234,30 @@ describe("Local VM workspace watching", () => {
 
   it("skips beats while the page is hidden and survives a failed report", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    let shown = false;
+    const hidden = page("hidden");
     const report = vi.fn(async () => { throw new Error("offline"); });
-    const stop = keepLocalVmWatched(report, () => shown);
+    const stop = keepLocalVmWatched(report, hidden);
     vi.advanceTimersByTime(LOCAL_VM_WATCHING_EVERY_MS * 2);
     expect(report).not.toHaveBeenCalled();
-    shown = true;
+    hidden.visibilityState = "visible";
     vi.advanceTimersByTime(LOCAL_VM_WATCHING_EVERY_MS);
     expect(report).toHaveBeenCalledTimes(1);
     stop();
+  });
+
+  it("beats the moment a hidden page is shown, not at the next interval", () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const shown = page("hidden");
+    const report = vi.fn(async () => undefined);
+    const stop = keepLocalVmWatched(report, shown);
+    vi.advanceTimersByTime(LOCAL_VM_WATCHING_EVERY_MS * 5);
+    expect(report).not.toHaveBeenCalled();
+    shown.visibilityState = "visible";
+    shown.dispatchEvent(new Event("visibilitychange"));
+    expect(report).toHaveBeenCalledTimes(1);
+    stop();
+    shown.dispatchEvent(new Event("visibilitychange"));
+    expect(report).toHaveBeenCalledTimes(1);
   });
 
   it("posts JSON to the bot's watching route, or the shared desktop's without a bot", () => {
