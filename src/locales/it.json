@@ -10379,6 +10379,8 @@
   "native.lendTray.myCloud": "La mia nuvola",
   "native.lendTray.whySignIn": "l'app è entrata. Aprire da questa applicazione per accedere di nuovo.",
   "native.lendTray.whyMoved": "il suo indirizzo è cambiato. Aprire da questa app per ricominciare i prestiti.",
+  "native.lendTray.whyShared": "altre persone ora vi accedono, quindi non usa più questo computer come solo tuo.",
+  "native.lendTray.whyNotOwner": "questa app non vi accede più come proprietario. Aprilo da questa app e accedi come proprietario.",
   "native.lendTray.whyAccount": "Ora hai un account diverso. Accedi con quello da cui l'hai prestato per mantenere i prestiti.",
   "native.lendTray.whyNoServer": "questa applicazione non ha ancora luogo salvato per esso. Aprire My Cloud da questa applicazione una volta.",
   "native.lendTray.whyUnreachable": "questa applicazione non può raggiungerlo. Controllare la connessione internet e aggiornare OpenMausBot se non è aggiornato.",
