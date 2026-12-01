@@ -122,6 +122,35 @@ describe("what a Chief of Staff reads about its team", () => {
     expect((body.bots as { id: string }[]).map((entry) => entry.id)).toEqual(["chief", "editor"]);
   });
 
+  it("withholds the name, title and model of a bot some of the Chief's people can't see", async () => {
+    const chief = bot("chief", { chiefOfStaff: true, section: "Work", managedSections: ["Editing"], visibility: { people: ["ada@example.test", "bo@example.test"] } });
+    const { get } = await serve(chief, async () => TEAMS, {
+      teams: ["", "Work", "Editing"],
+      bots: [chief,
+        bot("narrow", { section: "Editing", title: "Secret desk", visibility: { people: ["ada@example.test"] } }),
+        bot("wide", { section: "Editing", title: "Front desk" }),
+        bot("admins", { section: "Work", title: "Payroll", visibility: "admins" })],
+    });
+    const { body } = await get("/api/internal/team-setup-catalog");
+    expect(body.bots).toEqual([
+      expect.objectContaining({ id: "chief", name: "chief" }),
+      { id: "narrow", section: "Editing", chiefOfStaff: false, restricted: true },
+      expect.objectContaining({ id: "wide", name: "wide", title: "Front desk", modelSelection: { instanceId: "claude", model: "sonnet" } }),
+      { id: "admins", section: "Work", chiefOfStaff: false, restricted: true },
+    ]);
+    expect(JSON.stringify(body.bots)).not.toMatch(/Secret desk|Payroll/);
+  });
+
+  it("withholds nothing from a Chief only admins can see, since they see every bot", async () => {
+    const chief = bot("chief", { chiefOfStaff: true, section: "Work", visibility: "admins" });
+    const { get } = await serve(chief, async () => TEAMS, {
+      teams: ["", "Work"], bots: [chief, bot("ada", { section: "Work", title: "Desk", visibility: { people: ["ada@example.test"] } })],
+    });
+    expect((await get("/api/internal/team-setup-catalog")).body.bots).toEqual([
+      expect.objectContaining({ id: "chief" }), expect.objectContaining({ id: "ada", name: "ada", title: "Desk" }),
+    ]);
+  });
+
   it("leaves every other route to the next handler", async () => {
     const { get } = await serve(bot("chief", { chiefOfStaff: true }), async () => TEAMS);
     expect(await get("/api/internal/team-setup-requests")).toEqual({ status: 404, body: { from: "next routes" } });

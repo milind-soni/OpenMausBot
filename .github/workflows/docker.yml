@@ -227,11 +227,11 @@ jobs:
           echo "$procs"
           uids() { awk -v pat="$1" 'NR > 1 && index($0, pat) { print $2 }' <<<"$procs" | sort -u | tr '\n' ' '; }
           test "$(uids dist-server/cloud-home-start.js)" = "0 "
-          test "$(uids dist-server/index.js)" = "$maus "
+          test "$(uids dist-server/desktop-entry.mjs)" = "$maus "   # the server, through its compile-cache bootstrap
           test "$(uids 'caddy run')" = "$maus "
           # No secret in the server's starting environment, read as any maus process (an
           # engine's shell) can read it: root in the container lacks CAP_SYS_PTRACE for that.
-          spid=$(docker exec home sh -c 'for p in /proc/[0-9]*; do case "$(tr "\0" " " < "$p/cmdline" 2>/dev/null)" in *"dist-server/in""dex.js"*) echo "${p#/proc/}";; esac; done')
+          spid=$(docker exec home sh -c 'for p in /proc/[0-9]*; do case "$(tr "\0" " " < "$p/cmdline" 2>/dev/null)" in *"dist-server/desktop-en""try.mjs"*) echo "${p#/proc/}";; esac; done')
           test -n "$spid"
           docker exec -u maus home grep -qaF OMB_CLOUD_ROLE=home "/proc/$spid/environ"         # the probe reads it
           # Out of memory, the kernel takes the engines first and the server and the edge (the health check) last.
@@ -402,7 +402,7 @@ jobs:
           test "$(docker exec tunnel stat -c %u "/proc/$cpid")" = "$(docker exec tunnel id -u omb-tunnel)"
           if docker exec -u maus tunnel cat "/proc/$cpid/environ" >/dev/null 2>&1; then echo "maus can read the tunnel's token"; exit 1; fi
           if docker exec tunnel sh -c "tr '\\0' ' ' < /proc/$cpid/cmdline" | grep -qF "$token"; then echo "the token is in cloudflared's command line"; exit 1; fi
-          for p in $(docker exec tunnel sh -c 'for p in /proc/[0-9]*; do case "$(tr "\0" " " < "$p/cmdline" 2>/dev/null)" in *"dist-server/in""dex.js"*|*"caddy r""un"*) echo "${p#/proc/}";; esac; done'); do
+          for p in $(docker exec tunnel sh -c 'for p in /proc/[0-9]*; do case "$(tr "\0" " " < "$p/cmdline" 2>/dev/null)" in *"dist-server/desktop-en""try.mjs"*|*"caddy r""un"*) echo "${p#/proc/}";; esac; done'); do
             if docker exec -u maus tunnel grep -qaF "$token" "/proc/$p/environ"; then echo "the token is in a maus process's environment"; exit 1; fi
           done
           if docker logs tunnel 2>&1 | grep -qF "$token"; then echo "the token reached the log"; exit 1; fi
