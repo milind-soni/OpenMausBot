@@ -7,7 +7,7 @@ import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-se
 import { Select } from "./Select";
 import { SettingRow } from "./SettingsPrimitives";
 
-type Mode = NonNullable<NonNullable<ConfigStatus["features"]>["teammateSkills"]>;
+type Mode = NonNullable<ConfigStatus["teammateSkills"]>;
 
 const MODES = [
   { value: "apply", label: "settings.teammateSkills.yes" },
@@ -22,7 +22,7 @@ export function TeammateSkillsSettings() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const inFlight = useRef(false);
-  const current = state.config?.features?.teammateSkills;
+  const current = state.config?.teammateSkills;
   // An older server says nothing about it; a member never sees it.
   if (!current || admin === false) return null;
   const save = async (teammateSkills: Mode) => {

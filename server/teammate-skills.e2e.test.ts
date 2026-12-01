@@ -78,7 +78,7 @@ it("turns named skills on and off across a Chief's teammates with one call, and 
 
     // The server's teammateSkills, changed with no restart: "ask" always waits on the card, "off" refuses.
     const research = [{ tool: "skill_manage", arguments: { action: "teammates", changes: [{ bot_id: ada.id, skill_name: "research", on: true }] } }];
-    expect((await api("PUT", "/api/config", { teammateSkills: "ask" })).features.teammateSkills).toBe("ask");
+    expect((await api("PUT", "/api/config", { teammateSkills: "ask" })).teammateSkills).toBe("ask");
     const [asked] = await run(chief, "Turn on Ada's research skill.", [{ ...research[0], expectError: false }], "needs-user");
     expect(asked).toContain("confirmation card");
     expect(await enabled(ada, "research")).toBe(false);
@@ -86,11 +86,11 @@ it("turns named skills on and off across a Chief's teammates with one call, and 
     expect(card).toMatchObject({ options: ["Apply", "Deny"], skillRequest: { teammates: [{ botId: ada.id, name: "research", action: "enable" }] } });
     await api("POST", `/api/threads/${chief.activeTaskId}/respond`, { requestId: card.requestId, behavior: "allow", reviewedSha256: card.skillRequest.sha256 });
     expect(await enabled(ada, "research")).toBe(true);
-    expect((await api("PUT", "/api/config", { teammateSkills: "off" })).features.teammateSkills).toBe("off");
+    expect((await api("PUT", "/api/config", { teammateSkills: "off" })).teammateSkills).toBe("off");
     const [off] = await run(chief, "Turn off Ada's research skill.", [{ ...research[0], arguments: { ...research[0]!.arguments, changes: [{ bot_id: ada.id, skill_name: "research", on: false }] }, expectError: true }]);
     expect(off).toContain("Changing other bots' skills is turned off on this server");
     expect(await enabled(ada, "research")).toBe(true);
-    expect((await api("PUT", "/api/config", { teammateSkills: null })).features.teammateSkills).toBe("apply");
+    expect((await api("PUT", "/api/config", { teammateSkills: null })).teammateSkills).toBe("apply");
     expect(JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8"))).not.toHaveProperty("teammateSkills");
   } finally {
     await waitForExit(fixture.child, { signal: "SIGTERM" });

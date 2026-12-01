@@ -9,7 +9,7 @@ import { setLocale } from "@/lib/i18n";
 const fixture = vi.hoisted(() => ({
   advanced: true,
   admin: true as boolean | null,
-  config: { rooms: { turnTimeoutMinutes: 5 }, features: { skillAuthoring: true, teammateSkills: "apply" } } as Record<string, unknown>,
+  config: { rooms: { turnTimeoutMinutes: 5 }, features: { skillAuthoring: true }, teammateSkills: "apply" } as Record<string, unknown>,
   api: vi.fn(),
   dispatch: vi.fn(),
 }));
@@ -51,7 +51,7 @@ beforeEach(() => {
   setLocale("en");
   fixture.advanced = true;
   fixture.admin = true;
-  fixture.config = { rooms: { turnTimeoutMinutes: 5 }, features: { skillAuthoring: true, teammateSkills: "apply" } };
+  fixture.config = { rooms: { turnTimeoutMinutes: 5 }, features: { skillAuthoring: true }, teammateSkills: "apply" };
   fixture.api.mockReset();
   fixture.dispatch.mockReset();
   host = document.createElement("div");
@@ -85,7 +85,7 @@ it("is hidden from someone who is not the owner or an admin, and from an older s
 });
 
 it("saves the choice to config.json through PUT /api/config", async () => {
-  const saved = { ...fixture.config, features: { skillAuthoring: true, teammateSkills: "ask" } };
+  const saved = { ...fixture.config, features: { skillAuthoring: true }, teammateSkills: "ask" };
   fixture.api.mockResolvedValue(saved);
   await mount();
   await act(async () => {
