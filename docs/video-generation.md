@@ -4,9 +4,14 @@ Bots can make short video clips in a chat: ask "make a clip of…" and the bot
 calls its `generate_video` tool, on any engine. Each clip is paid from your own
 OpenRouter credit and takes one to several minutes.
 
-A clip is a working file. It is saved in the bot's working folder and is not
-shown in the chat until the bot calls `attach_file` with its path, so a bot
-can make several shots, edit them together and attach only the result.
+A card appears in the reply while the clip is being made, with its length,
+its shape, the time so far and the start of the prompt. When the clip is ready
+the same card plays it and names the model, the size, the length and what it
+cost. The clip is also saved in the bot's working folder.
+
+With `save_as` a clip is a working file: the chat shows only a small mark for
+it, so a bot can make several shots, edit them together and show only the
+result with `attach_file`.
 
 ## Setup
 

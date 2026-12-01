@@ -2,7 +2,10 @@
 
 Bots can create images in a chat: ask "make an image of…" and the bot calls
 its `generate_image` tool, on any engine. Bot avatars use the same providers.
-The image is attached to the bot's reply when its turn ends, like a voice note.
+A card appears in the reply the moment the bot starts: it says what is being
+made and shows the start of the prompt. When the image is ready the same card
+shows it, with the model, the size and a Download button; a click opens it in
+the viewer. If the provider fails or refuses, the card says why in a line.
 
 ## Setup
 
@@ -50,13 +53,14 @@ the image's size, is refused before any request. It counts toward the images per
 reply and the daily cap like `generate_image`.
 
 With `save_as`, `generate_image` and `edit_image` save the image at that path
-in the bot's working folder instead of attaching it, and answer with the saved
-path. The file keeps the image's real type, so `owl.jpg` becomes `owl.png` when
+in the bot's working folder and answer with the saved path. The chat shows a
+saved image as a small picture, in one row with the others of its run, instead
+of a full card. The file keeps the image's real type, so `owl.jpg` becomes `owl.png` when
 a PNG came back. A path outside the bot's folders, or one that is already there, is
 refused before any request. A saved image counts toward the daily cap, not
 toward **Images per reply**: it is a working file, such as a storyboard still
-for [video generation](video-generation.md), that the bot shows with
-`attach_file` only when you should see it.
+for [video generation](video-generation.md), that the bot shows at full size
+with `attach_file` only when it is the result you asked for.
 
 ## Reference images
 
