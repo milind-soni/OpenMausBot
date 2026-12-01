@@ -16,7 +16,7 @@ describe("screen words", () => {
     ["vi", ["Gửi", "Xóa", "Xoá", "Mua ngay", "Thanh toán", "Đặt hàng", "Đăng", "Xác nhận", "Không lưu"]],
     ["hi", ["भेजें", "हटाएँ", "हटाएं", "खरीदें", "भुगतान करें", "ऑर्डर करें", "प्रकाशित करें", "सबमिट करें", "सहेजें नहीं"]],
     ["id", ["Kirim", "Kirimkan", "Mengirimkan", "Hapus", "Beli sekarang", "Belilah sekarang", "Belikan", "Bayar", "Bayarkan", "Selesaikan pembayaran", "Konfirmasikan",
-      "Buat pesanan", "Publikasikan", "Transfer", "Jangan simpan"]],
+      "Buat pesanan", "Pesan", "Publikasikan", "Transfer", "Tarik saldo", "Pindahkan ke sampah", "Kosongkan sampah", "Jangan simpan"]],
     ["ko", ["보내기", "전송", "삭제", "구매하기", "결제", "주문하기", "게시", "제출", "송금", "이체", "발행", "휴지통 비우기", "저장 안 함"]],
     ["ja", ["送信", "削除", "購入する", "支払う", "注文を確定する", "投稿", "振込", "保存しない", "ゴミ箱を空にする"]],
     ["zh", ["发送", "删除", "立即购买", "支付", "提交订单", "发布", "转账", "不存储", "清倒废纸篓"]],
@@ -29,7 +29,8 @@ describe("screen words", () => {
     for (const label of ["Inbox", "Sent", "Sender", "Deleted Items", "Drafts", "Open", "Save", "Cancel", "OK", "Settings", "PayPal", "Gesendet", "Speichern",
       "Envoyés", "Enregistrer", "Enviados", "Guardar", "Inviati", "Salva", "Wysłane", "Отправленные", "Сохранить", "Надіслані", "Gönderilenler", "Kaydet",
       "Lưu", "Đăng nhập", "सहेजें", "保存", "受信", "收件箱", "收件匣", "받은 편지함", "보낸 편지함", "저장", "취소", "확인", "열기", "설정",
-      "Terkirim", "Dihapus", "Kotak masuk", "Simpan", "Batal", "Pengaturan", "Draf", "Belinda", "", undefined]) {
+      "Terkirim", "Dihapus", "Kotak masuk", "Simpan", "Batal", "Pengaturan", "Draf", "Belinda", "Pesan baru", "Pesan masuk", "Sampah",
+      "Tarik untuk menyegarkan", "", undefined]) {
       expect(namesFinalAction(label), String(label)).toBe(false);
     }
   });
