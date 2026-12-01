@@ -1,0 +1,62 @@
+// Work an AI's usage limit stopped, set up to carry on once that limit resets when the person turned Continue by itself on:
+// a direct conversation continues itself, and a Chief's conversation is woken to pick up what a teammate's limit stopped.
+import { continueAfterLimitEnabled, type AppConfig } from "../config.ts";
+import type { HandoffView } from "../coordinator.ts";
+import { continueAfterReset, type LimitResetRouteDeps } from "../routes/limit-resets.ts";
+import type { UsageLimitStop } from "../runtime/types.ts";
+
+/** The engine's own words about a refused turn: which limit (absent when it named none) and when it resets. */
+export interface LimitFlags { limit?: string; limitResetsAt?: number }
+
+export interface ContinueAfterLimitDeps {
+  cfg: () => Pick<AppConfig, "features">;
+  /** Undefined until the routines are up: a turn that settles before then sets nothing up for a reset. */
+  limits: () => LimitResetRouteDeps | undefined;
+  botOfThread: (threadId: string) => string | undefined;
+  botName: (botId: string) => string | undefined;
+  /** The engine instance a conversation's turns run on now. */
+  engineOf: (botId: string, threadId: string) => string | undefined;
+  now?: () => number;
+  warn?: (line: string, error: unknown) => void;
+}
+
+/** When the engine's own limit resets: a model's own limit or its credits reset on their own clock, which no automation
+ * waits for. */
+const engineReset = (flags: LimitFlags | undefined) => (flags?.limit ?? "engine") === "engine" ? flags?.limitResetsAt : undefined;
+
+export function createContinueAfterLimit(deps: ContinueAfterLimitDeps) {
+  const now = deps.now ?? Date.now;
+  const warn = deps.warn ?? ((line, error) => console.warn(line, error));
+  const ready = () => {
+    const limits = deps.limits();
+    return limits && continueAfterLimitEnabled(deps.cfg()) ? limits : undefined;
+  };
+  return {
+    /** A direct turn of `botId` failed: with the setting on and the engine's reset ahead, the conversation continues after it. */
+    turnStopped(botId: string, threadId: string, flags: LimitFlags | undefined): void {
+      const limits = ready(), resetsAt = engineReset(flags);
+      if (!limits || !resetsAt || resetsAt <= now()) return;
+      void continueAfterReset(limits, botId, threadId).catch((error) => warn("continue after limit:", error));
+    },
+
+    /** What a hand-off's failure carries when its AI's usage limit refused the turn. */
+    usageLimitStop(threadId: string, flags: LimitFlags | undefined): { usageLimit?: UsageLimitStop } {
+      if (flags?.limit === undefined && flags?.limitResetsAt === undefined) return {};
+      const botId = deps.botOfThread(threadId), engine = botId ? deps.engineOf(botId, threadId) : undefined, resetsAt = engineReset(flags);
+      return { usageLimit: { ...(resetsAt ? { resetsAt } : {}), ...(engine ? { engine } : {}) } };
+    },
+
+    /** `node` resumes after `child`'s AI usage limit stopped what it handed out: whether `node`'s conversation is woken once
+     * that limit resets. Only the person's own conversation is: a teammate's work thread, woken after its own assignment
+     * settled, would report to nobody. */
+    usageLimited(node: HandoffView, child: HandoffView, limit: UsageLimitStop): boolean {
+      const limits = ready();
+      if (node.parentId || !limits || !limit.engine || !limit.resetsAt || limit.resetsAt <= now()) return false;
+      if (limits.threadTitle(node.botId, node.threadId) === null) return false;
+      const who = deps.botName(child.botId) ?? "a teammate";
+      void continueAfterReset(limits, node.botId, node.threadId, undefined, { engine: limit.engine, who })
+        .catch((error) => warn("pick up after a teammate's limit:", error));
+      return true;
+    },
+  };
+}

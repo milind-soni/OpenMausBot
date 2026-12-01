@@ -195,7 +195,7 @@ const featureConfigSchema = z.object({
   /** Computer sharing. Off unless true, set by hand: there is no Settings toggle. */
   sharedComputers: z.boolean().optional(),
   claudeUserMcp: z.boolean().optional(), // Claude bots also load this machine's Claude Code MCP servers. Off unless true: tools cost tokens.
-  continueAfterLimit: z.boolean().optional(), // A conversation whose turn stopped on a usage limit continues by itself once the limit resets. Off unless true.
+  continueAfterLimit: z.boolean().optional(), // A conversation whose turn, or whose teammate's hand-off, stopped on a usage limit continues by itself once that limit resets. Off unless true.
   claudeUserSkills: z.boolean().optional(), // Claude bots also load the skills in ~/.claude/skills, in place. Off unless true.
   /** Retired: generated thread titles are always on. Still accepted so older config files load. */
   llmThreadTitles: z.boolean().optional(),
