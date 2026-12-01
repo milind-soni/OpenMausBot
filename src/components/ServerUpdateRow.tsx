@@ -1,3 +1,4 @@
+import { useSharedClock } from "@/lib/shared-clock";
 import { useCallback, useEffect, useState } from "react";
 
 import { unlessRefused } from "@/lib/admin-scope";
@@ -62,12 +63,10 @@ export function useServerUpdate() {
 
   const updating = pressed || !settled(status);
   const [waitingSince, setWaitingSince] = useState<number | null>(null);
-  const [now, setNow] = useState(() => Date.now());
+  const now = useSharedClock(30_000, updating);
   useEffect(() => {
     if (!updating) return void setWaitingSince(null);
     setWaitingSince((since) => since ?? Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
   }, [updating]);
   useEffect(() => {
     if (!updating || !connected) return;
