@@ -118,7 +118,7 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
     return backups.find(candidate => {
       const target = registry.get(candidate.instanceId);
       return target?.enabled && (candidate.instanceId !== from.instanceId || candidate.model !== from.model)
-        && (candidate.instanceId === from.instanceId ? scope !== "engine" : !instance || limitBackupAllowed(instance, target, deps.providerConfigs()[candidate.instanceId]));
+        && (candidate.instanceId === from.instanceId ? scope !== "engine" : !instance || limitBackupAllowed(instance, target, deps.providerConfigs()[candidate.instanceId], deps.providerConfigs()[from.instanceId]));
     });
   }
 

@@ -196,6 +196,7 @@ describe("backupNote", () => {
     expect(backupNote(main, main)).toBe("Same account as the main AI: it shares the usage limit.");
     expect(backupNote(main, engine("claude", "claudeAgent"))).toBeUndefined();
     expect(backupNote(main, engine("codex-key", "codex", { access: "api" }))).toBeUndefined();
+    expect(backupNote(engine("claude-key", "claudeAgent", { access: "api" }), engine("claude-plan", "claudeAgent"))).toBeUndefined();
     expect(backupNote(engine("ollama", "openaiChat"), engine("ollama-2", "openaiChat"))).toBeUndefined();
     expect(backupNote(undefined, engine("codex-sub1", "codex"))).toBeUndefined();
   });

@@ -17,11 +17,12 @@ type Engine = { instanceId: string; driverKind: string };
 
 /** Whether `to` may take over a turn `from`'s usage limit refused. Never the same engine, and never another sign-in to
  * the same subscription engine: rotating accounts to get past a provider's usage limit breaks its terms and can get the
- * accounts closed. Another engine, or a pay-per-use key on the same one, is fine. */
-export function limitBackupAllowed(from: Engine, to: Engine, toConfig?: Pick<InstanceConfig, "environment" | "access">): boolean {
+ * accounts closed. Another engine, or a pay-per-use key on either side of the same one, is fine. */
+export function limitBackupAllowed(from: Engine, to: Engine, toConfig?: Pick<InstanceConfig, "environment" | "access">,
+  fromConfig?: Pick<InstanceConfig, "environment" | "access">): boolean {
   if (to.instanceId === from.instanceId) return false;
   if (!otherSignInOfSameSubscription(from, to)) return true;
-  return billsEachUse(toConfig);
+  return billsEachUse(toConfig) || billsEachUse(fromConfig);
 }
 
 /** An engine instance that bills each use (a pay-per-use key, as its access or in its environment) instead of drawing on
