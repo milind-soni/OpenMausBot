@@ -5,6 +5,10 @@ import { offeredEffortLevels, type ModelSelection } from "../shared/wire.ts";
 type Engine = { driverKind: string; capabilities: ProviderAdapter["capabilities"] };
 type Backup = ModelSelection;
 
+export function backupIdentity({ instanceId, model }: Pick<ModelSelection, "instanceId" | "model">): string {
+  return `${instanceId}\0${model}`;
+}
+
 /** The backups a bot's turn tries, in order, when its AI provably never started it: the bot's own list, which needs no
  * switch, or else the installation's one backup while Automatic recovery is on. */
 export function startupBackups(bot: { fallback?: Backup[] }, recovery?: { enabled: boolean; backup?: Backup }): Backup[] {
