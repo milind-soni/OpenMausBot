@@ -383,6 +383,15 @@ describe("SavedSteps.requestSettled", () => {
     expect(patches).toEqual([]);
   });
 
+  it("a Skill Burger's replay call leaves the request saveable, uncounted", async () => {
+    await sentThrough();
+    steps.gateChecked({ botId: "b1", threadId: "t1", generation: "g1", kind: "computer", replay: true });
+    steps.gateChecked({ botId: "b1", threadId: "t1", generation: "g1", kind: "computer", localVmTarget: { kind: "vm" }, replay: true });
+    record(textEditJournal().calls);
+    steps.requestSettled(settled());
+    expect(saved()?.steps).toHaveLength(2);
+  });
+
   it("a browser call leaves the request saveable", async () => {
     await sentThrough();
     steps.gateChecked({ botId: "b1", threadId: "t1", generation: "g1", kind: "browser" });
