@@ -4077,5 +4077,6 @@
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "botIdentity.ai.keyNeeded": "तस्वीरें बनाने के लिए इमेज API कुंजी चाहिए। Antigravity या Gemini जैसी AI सदस्यताएँ यहाँ तस्वीरें नहीं बना सकतीं।",
   "botIdentity.ai.getGeminiKey": "Gemini API कुंजी पाएँ",
-  "publishedApps.access.owner": "केवल आप"
+  "publishedApps.access.owner": "केवल आप",
+  "pair.backTo": "{place} पर वापस जाएँ"
 }

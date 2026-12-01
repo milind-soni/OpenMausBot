@@ -4225,5 +4225,6 @@
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "botIdentity.ai.keyNeeded": "Les images demandent une clé API d'images. Les abonnements IA comme Antigravity ou Gemini ne peuvent pas en créer ici.",
   "botIdentity.ai.getGeminiKey": "Obtenir une clé API Gemini",
-  "publishedApps.access.owner": "Vous seul"
+  "publishedApps.access.owner": "Vous seul",
+  "pair.backTo": "Retour à {place}"
 }

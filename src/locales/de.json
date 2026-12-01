@@ -4631,5 +4631,6 @@
   "automations.pauseAll": "Alle pausieren",
   "automations.resumeAll": "Alle fortsetzen",
   "automations.pausedAll.one": "1 Automatisierung pausiert.",
-  "automations.pausedAll.other": "{count} Automatisierungen pausiert."
+  "automations.pausedAll.other": "{count} Automatisierungen pausiert.",
+  "pair.backTo": "Zurück zu {place}"
 }

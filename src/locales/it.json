@@ -10387,6 +10387,7 @@
   "pair.team.openHint": "Se firmi con la tua email, torna subito qui.",
   "pair.signInTo": "Iscriviti a {name}",
   "pair.connectTo": "Collegare {name}",
+  "pair.backTo": "Torna a {place}",
   "shortcuts.toggle-sidebar": "Collapse o espandere la barra laterale",
   "readyBots.bot.social.title": "Gestore social media",
   "readyBots.bot.social.description": "Pianifica i tuoi messaggi e li aggiunge a Postiz come bozze o post programmati, pronti per voi a rivedere.",

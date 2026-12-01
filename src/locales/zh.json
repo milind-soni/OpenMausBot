@@ -10315,6 +10315,7 @@
   "pair.team.openHint": "你在那里用邮箱登录，然后直接回到这里。",
   "pair.signInTo": "登录 {name}",
   "pair.connectTo": "连接到 {name}",
+  "pair.backTo": "返回{place}",
   "shortcuts.toggle-sidebar": "折叠或展开侧边栏",
   "readyBots.bot.social.title": "社交媒体管理",
   "readyBots.bot.social.description": "规划你的帖子，并以草稿或定时帖的形式加入 Postiz，等你审阅。",

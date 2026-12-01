@@ -9197,6 +9197,7 @@
   "pair.myCloud": "我的 Cloud",
   "pair.signInTo": "登入 {name}",
   "pair.connectTo": "連線至 {name}",
+  "pair.backTo": "返回{place}",
   "shortcuts.toggle-sidebar": "收合或展開側邊欄",
   "readyBots.bot.social.title": "社群媒體經理",
   "readyBots.bot.social.description": "規劃你的貼文，並以草稿或排程貼文加入 Postiz，等你檢閱。",
