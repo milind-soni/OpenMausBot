@@ -8425,8 +8425,7 @@ async function beginTurn(
           store.activePath(threadId).findLast(m => m.role === "user" && m.kind === "text")?.id === recoveryUserMessageId) {
         // No await between releasing the failed attempt and admitting its replacement: a newer send or Stop must never lose to a stale retry.
         store.setTaskActivity(bot.id, threadId, "idle");
-        directTurnBots.delete(threadId);
-        let firstRefusal: string | undefined;
+        directTurnBots.delete(threadId); let firstRefusal: string | undefined;
         for (const [nextIndex, backup] of candidates) {
           const checked = checkedTaskModelSwitch(current, backup, false, false, true);
           const target = checked.ok ? registry.get(checked.selection.instanceId) : null;
@@ -8454,9 +8453,7 @@ async function beginTurn(
             directFollowupSettlers.delete(dispatchClaimId);
             return;
           } catch (failure) {
-            message += ` Backup could not start: ${failure instanceof Error ? failure.message : String(failure)}`;
-            firstRefusal = undefined;
-            break;
+            message += ` Backup could not start: ${failure instanceof Error ? failure.message : String(failure)}`; firstRefusal = undefined; break;
           }
         }
         if (firstRefusal) message = `Automatic recovery unavailable: ${firstRefusal} Original error: ${message}`;
