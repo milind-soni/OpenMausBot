@@ -74,6 +74,16 @@ describe("the recalled block", () => {
     expect(block).toMatchObject({ notes: 1, conversations: 1 });
   });
 
+  it("drops a quoted message's hidden citation payload but keeps its readable quote", () => {
+    const payload = "QUJDREVGR0g";
+    const cited = `<!--omb-citation-v1:${payload}-->\n> Quoted message:\n> the answer`;
+    const block = renderRecall([{ source: "conversation", label: "chat", snippet: cited }])!;
+    expect(block.text).not.toContain("omb-citation-v1");
+    expect(block.text).not.toContain(payload);
+    expect(block.text).toContain("Quoted message");
+    expect(block.text).toContain("the answer");
+  });
+
   it("drops passages past the cap and renders nothing when none fit", () => {
     const long = { source: "memory" as const, label: "memory/x.md", snippet: "y".repeat(500) };
     const block = renderRecall([long, long, long], RECALL_OPEN.length + 700)!;

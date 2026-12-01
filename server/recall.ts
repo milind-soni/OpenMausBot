@@ -1,4 +1,5 @@
 // Recall rides in front of the turn's message, never the system prompt; fence markers are neutralised so a note cannot close the block.
+import { withoutCitationMarkers } from "../src/lib/citations.ts";
 import { recallMessages, recallTerms, type MemoryHit, type RecallHit } from "./message-db.ts";
 import { parseTopicHeader, readTopicHead, topicBody, topicWords } from "./memory-topics.ts";
 import { listMemoryTopics, memoryDate, readMemoryTopic, searchMemoryFiles, workspaceDir } from "./workspace.ts";
@@ -82,7 +83,7 @@ function day(at?: number): string {
 }
 
 function clean(snippet: string): string {
-  return snippet
+  return withoutCitationMarkers(snippet)
     .split(RECALL_CLOSE).join("")
     .split("[end of recalled passages").join("")
     .split("Recalled for this message").join("Recalled")
