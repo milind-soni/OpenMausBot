@@ -3,7 +3,6 @@ import { activeLocale, t } from "@/lib/i18n";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { Square } from "lucide-react";
 import {
-  useStore,
   formatTime,
   openRoomThread,
   openThread,
@@ -11,7 +10,7 @@ import {
   type Group,
   type Message,
 } from "@/state/store";
-import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { sameFields, sameItems, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useStoreRef } from "@/state/store-ref"; import { localSystemVoiceActive } from "@/lib/local-voice";
 import { RoomTextMessage } from "./RoomTextMessage";
 import { BotAvatar } from "./Avatar";
@@ -327,7 +326,15 @@ export const Transcript = memo(function Transcript({
 });
 
 export function GroupView({ group, inForkPanel = false, bare = false }: { group: Group; inForkPanel?: boolean; /** Beside the room's feed: no header or bulletin of its own. */ bare?: boolean }) {
-  const { state, dispatch } = useStore();
+  const { hasForkPanel, error, notice, config } = useStoreSelector(
+    (state) => ({ hasForkPanel: Boolean(state.forkPanel), error: state.error, notice: state.notice, config: state.config }),
+    sameFields,
+  );
+  const members = useStoreSelector(
+    (state) => group.memberIds.map((id) => state.bots.find((b) => b.id === id)).filter((b): b is Bot => Boolean(b)),
+    sameItems,
+  );
+  const dispatch = useStoreDispatch();
   const remoteClient = window.ogb?.remoteClient?.active === true;
   const composerDockRef = useRef<HTMLDivElement>(null);
   const composerDock = useComposerDockPad(composerDockRef);
@@ -348,12 +355,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
   const closeMembers = useCallback(() => setMembersOpen(false), []);
   useEffect(() => setFindOpen(false), [group.threadId]);
   useChatFindRequests(group.threadId, findOpen, setFindOpen);
-  useChatFindShortcut(inForkPanel, Boolean(state.forkPanel), setFindOpen);
-
-  const members = useMemo(
-    () => group.memberIds.map((id) => state.bots.find((b) => b.id === id)).filter((b): b is Bot => Boolean(b)),
-    [group.memberIds, state.bots],
-  );
+  useChatFindShortcut(inForkPanel, hasForkPanel, setFindOpen);
   const speaker = members.find((b) => b.id === group.busyBotId);
   const threadWorking = roomThreadWorking(group, group.threadId);
   const threadSpeakerId = roomThreadSpeakerId(group, group.threadId);
@@ -464,11 +466,11 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
       />}
 
       {findOpen && <ChatFindBar threadId={group.threadId} inForkPanel={inForkPanel} onClose={() => setFindOpen(false)} />}
-      <ChatErrorBanner message={state.error} onDismiss={() => dispatch({ type: "error", message: null })} />
-      <ChatNotice notice={state.notice} />
+      <ChatErrorBanner message={error} onDismiss={() => dispatch({ type: "error", message: null })} />
+      <ChatNotice notice={notice} />
       <RoomContextWarnings group={group} members={members} />{!remoteClient && !bare && !simpleHeader && <RoomChiefAbsent group={group} />}
 
-      {!bare && !group.dm && !remoteClient && state.config && group.defaultResponder.kind === "auto" && !jevRoomRoutingOn(state.config) && (
+      {!bare && !group.dm && !remoteClient && config && group.defaultResponder.kind === "auto" && !jevRoomRoutingOn(config) && (
         <div className="w-full px-5">
           <p data-testid="room-jev-off" className="mb-1 px-2 text-[12px] text-ink-secondary">
             {t("room.responder.jevOffHint", { name: defaultResponderName(group, members) ?? t("room.responder.leadFallback") })}{" "}
@@ -529,7 +531,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
               </div>
               <div className="text-[17px] font-semibold text-ink">{group.name}</div>
               <div className="max-w-[380px] text-[14px] text-ink-secondary">
-                {groupResponseHint(group, members, { jevOn: jevRoomRoutingOn(state.config) })}
+                {groupResponseHint(group, members, { jevOn: jevRoomRoutingOn(config) })}
               </div>
             </div>
           )}

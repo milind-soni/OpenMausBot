@@ -148,8 +148,16 @@ export function ServerPairingCard({ initialSession = null, initialPairingCodes =
 
   useEffect(() => {
     if (!offer) return;
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(timer);
+    const tick = () => {
+      if (document.visibilityState === "hidden") return;
+      setNow(Date.now());
+    };
+    const timer = setInterval(tick, 15_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, [offer]);
 
   const pairLabel = t(forComputer ? "devices.computers.pairButton" : "phone.pair.button");
