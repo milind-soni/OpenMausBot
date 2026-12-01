@@ -1385,7 +1385,10 @@ grant desktop control.
 
 Managed VPS desktops stop after 480 idle minutes by default. Set
 `vpsIdle.timeoutMinutes` in `config.json` to a whole number from 5 to 1440.
-Private desktops have their own `localVm.idleTimeoutMinutes` setting.
+Private desktops have their own `localVm.idleTimeoutMinutes` setting. With
+`localVm.mode: "per-bot"`, a bot's own `localVm.keepDesktopRunning: true`
+keeps its desktop up through idle; it still counts toward `localVm.maxInstances`
+and the setting is cleared when the bot is deleted.
 
 An open Local VM viewer keeps that VM's idle timer active. Remote VPS viewers
 share a tunnel; it closes 30 seconds after the last viewer leaves, allowing
@@ -1486,8 +1489,9 @@ chosen backup that can carry on, the bot waits for the reset and the
 notification says so ("…no backup you chose can take over"); no other AI is
 picked for it. Nobody is asked.
 
-- **Which AI.** For one model's own limit, the same AI's default model first;
-  then the backups chosen for the bot or in Automatic recovery, in that order.
+- **Which AI.** The backups chosen for the bot or in Automatic recovery, in
+  that order; for one model's own limit or its credits, the same AI's default
+  model after them.
   Only an AI that can run a turn now (installed, signed in,
   allowed by your organisation, not limited itself) with the tools and the
   working folder the current one has, and one the conversation's approval level

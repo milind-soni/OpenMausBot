@@ -1,7 +1,7 @@
 {
   "$schema": "./releases.schema.json",
   "version": 1,
-  "updatedAt": "2026-11-29T07:02:12Z",
+  "updatedAt": "2026-11-30T16:45:15Z",
   "releases": [
     {
       "version": "0.1.187",
@@ -509,8 +509,7 @@
             "**Linux:** the Open/Quit tray icon shows, as on Windows. rpm updates install through dnf so their dependencies resolve.",
             "**Spelling:** text fields' right-click menu has a Check Spelling option.",
             "**Obsidian:** a link to an Obsidian note in chat opens the note.",
-            "**iPhone:** Safari's browser bar follows your skin.",
-            "**Boat:** when the browser can't open the Boat offer, its address is shown to copy."
+            "**iPhone:** Safari's browser bar follows your skin."
           ]
         },
         {

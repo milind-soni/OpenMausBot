@@ -57,22 +57,23 @@ const FACES = 3;
 const LONG_CHARS = 280;
 const LONG_LINES = 4;
 
-interface Who { key: string; name: string; bot?: Bot; personId?: string }
+interface Who { key: string; name: string; bot?: Bot; personId?: string; picture?: string }
 
-function who(speaker: RoomThreadSpeaker, bots: readonly Bot[], you: string): Who {
+function who(speaker: RoomThreadSpeaker, bots: readonly Bot[], you: string, yourPicture?: string): Who {
   if ("botId" in speaker) {
     const bot = bots.find((candidate) => candidate.id === speaker.botId);
     return { key: `bot:${speaker.botId}`, name: bot?.name ?? t("room.aBot"), bot };
   }
-  const name = speaker.person.name?.trim() || you;
-  return { key: `person:${speaker.person.id ?? name}`, name, personId: speaker.person.id };
+  const { id } = speaker.person, named = speaker.person.name?.trim();
+  const name = named || you;
+  return { key: `person:${id ?? name}`, name, personId: id, picture: id || named ? undefined : yourPicture };
 }
 
 function Face({ who: speaker, size }: { who: Who; size: number }) {
   if (speaker.key.startsWith("bot:")) {
     return <BotAvatar bot={speaker.bot ?? { name: speaker.name, color: "blue" }} state="happy" size={size} motion="none" motionKey={0} animated={false} />;
   }
-  return <PersonFace person={{ email: speaker.personId ?? speaker.name, name: speaker.name, role: "member" }} size={size} />;
+  return <PersonFace person={{ email: speaker.personId ?? speaker.name, name: speaker.name, role: "member", pictureUrl: speaker.picture }} size={size} />;
 }
 
 function Name({ who: speaker }: { who: Who }) {
@@ -92,19 +93,21 @@ function previewText(row: FeedRowData, bot: boolean): string {
 
 /** One thread in a room's feed: its first line and who said it, then how many replies it has, who wrote them and when
  * the last came. The whole row opens the thread beside the feed. */
-export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, now, open, onOpen, actions }: {
+export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, yourPicture, now, open, onOpen, actions }: {
   row: FeedRowData;
   /** The room, which the menu's thread link names. */
   groupId: string;
   bots: readonly Bot[];
   /** What a person whose lines carry no name is called: the profile's name. */
   you: string;
+  /** The profile's photo, drawn for the same person. */
+  yourPicture?: string;
   now: number;
   open: boolean;
   onOpen: (threadId: string) => void;
   actions?: FeedRowActions;
 }) {
-  const speaker = who(row.speaker, bots, you);
+  const speaker = who(row.speaker, bots, you, yourPicture);
   const [menu, setMenu] = useState<ThreadMenuAt | null>(null);
   const [renaming, setRenaming] = useState(false);
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -119,8 +122,8 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
   const long = text.length > LONG_CHARS || text.split("\n").length > LONG_LINES;
   const repliers = useMemo(() => {
     const seen = new Set<string>();
-    return row.repliers.map((one) => who(one, bots, you)).filter((one) => !seen.has(one.key) && Boolean(seen.add(one.key))).slice(0, FACES);
-  }, [row.repliers, bots, you]);
+    return row.repliers.map((one) => who(one, bots, you, yourPicture)).filter((one) => !seen.has(one.key) && Boolean(seen.add(one.key))).slice(0, FACES);
+  }, [row.repliers, bots, you, yourPicture]);
   const workingBot = row.workingBotId ? bots.find((bot) => bot.id === row.workingBotId) : undefined;
   const replies = row.replies === 1 ? t("room.feed.replyOne") : t("room.feed.replyMany", { count: row.replies });
   const markLabel = row.mark === "waiting" ? t("sidebar.preview.waiting") : row.mark === "unread" ? t("task.unread") : null;

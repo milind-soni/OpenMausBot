@@ -33,7 +33,7 @@ export function ComposerSendButton({ compact, waits, label, title, look, disable
   const alternate = menu?.choices[1] !== "restart" ? menu?.choices[1] : undefined;
   const button = (
     <button
-      onClick={(event) => onSend(event.metaKey || event.ctrlKey)}
+      onClick={(event) => onSend(event.metaKey || event.ctrlKey)} data-composer-send=""
       disabled={disabled}
       aria-label={label}
       title={menu && alternate ? t("composer.followUp.buttonTitle", { title, key: menu.alternateKey, alternate: t(`composer.followUp.${alternate}`) }) : title}

@@ -384,7 +384,7 @@ describe("start_thread on yourself", () => {
       await expect.poll(async () => (await botState(pm.id))?.busy, { timeout: 15_000 }).toBe(false);
 
       const fresh = await api("POST", `/api/bots/${pm.id}/tasks`, { title: "From scratch" });
-      expect(fresh.body.task).toMatchObject({ modelSelection: sonnet, approvalMode: "edits" });
+      expect(fresh.body.task).toMatchObject({ modelSelection: opus, followsBotModel: false, approvalMode: "edits" });
       const retired = { instanceId: "retired", model: "old-model" };
       expect((await api("PATCH", `/api/bots/${pm.id}/tasks/${fresh.body.task.threadId}`,
         { modelSelection: retired, resetApprovalToAsk: true })).status).toBe(200);

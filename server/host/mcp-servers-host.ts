@@ -4,7 +4,6 @@ import { join } from "node:path";
 
 import { writeFileAtomic } from "../atomic.ts";
 import type { AppConfig } from "../config.ts";
-import { launcherOf } from "../cloud-connections.ts";
 import { customMcpServers } from "../config.ts";
 import type { McpServerSpec, StdioMcpSpec } from "../contracts.ts";
 import { addBotMcpServer, claimBotMcpServers, keepForBot, withoutBotMcpServers, type BotKept, type BotMcpServerAdd } from "../mcp-bot-servers.ts";
@@ -12,6 +11,7 @@ import { MCP_RESTART_ENV } from "../mcp-app-catalog.ts";
 import { grantMover, grantServersMark, storedGrantSpec, type GrantServer } from "../mcp-grant-spec.ts";
 import { createMcpHealth, nameList, toolLabel, type McpHealthDeps } from "../mcp-health.ts";
 import { probeMcpServer } from "../mcp-probe.ts";
+import { startCheckTimeout } from "../mcp-start-time.ts";
 import { isRemoteMcpServer, parseStoredMcpServer, type StoredRemoteMcpServer, type StoredStdioMcpServer } from "../mcp-registry.ts";
 import type { McpKeys } from "../vault/mcp-keys.ts";
 import { canUseMcpServer } from "../../shared/tool-scope.ts";
@@ -51,11 +51,6 @@ export interface McpServersHostDeps {
 }
 
 const CLAIMED_FILE = (dataDir: string) => join(dataDir, "mcp-bot-servers.json");
-
-/** A package runner fetches its program the first time it starts, and later starts are quick: its check waits for that. */
-const PACKAGE_RUNNERS: ReadonlySet<string> = new Set(["uvx", "npx", "bunx", "pipx", "pnpm", "uv"]);
-const PACKAGE_START_MS = 120_000;
-export const startCheckTimeout = (command: string): number | undefined => (PACKAGE_RUNNERS.has(launcherOf(command)) ? PACKAGE_START_MS : undefined);
 
 /** What the person hears once when servers in one bot's folder became that bot's own. */
 export function claimedNotice(botName: string, names: readonly string[]): string {

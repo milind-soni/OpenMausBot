@@ -5,6 +5,7 @@ import { t } from "@/lib/i18n";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 const INPUT_CLASS = "w-full min-w-0 rounded-lg border border-hairline/40 bg-inset px-3 py-2 text-[13px] text-ink placeholder:text-ink-secondary focus:outline-none disabled:opacity-50";
+const GEMINI_KEY_URL = "https://aistudio.google.com/apikey";
 const PROVIDER_LABEL = { openai: "OpenAI", xai: "Grok (xAI)", gemini: "Gemini", openrouter: "OpenRouter", higgsfield: "Higgsfield", custom: "Custom" } as const;
 
 export function AvatarImageGenerator({
@@ -25,6 +26,7 @@ export function AvatarImageGenerator({
   const ready = imageGen?.ready ?? imageGen?.configured === true;
   const primary = imageGen?.primary ?? (imageGen?.provider ? { provider: imageGen.provider, configured: imageGen.configured } : null);
   const inUse = primary?.configured ? primary.provider : imageGen?.fallback?.configured ? imageGen.fallback.provider : null;
+  const usable = ready ? inUse : null;
 
   return (
     <div className="mt-5 border-t border-hairline/40 pt-4">
@@ -32,7 +34,7 @@ export function AvatarImageGenerator({
         <Sparkles size={14} className="text-accent" /> {t("botIdentity.ai.generateWith")}
       </div>
       <p className="mt-1.5 text-[11px] leading-relaxed text-ink-secondary">
-        {ready && inUse ? t("botIdentity.ai.usingProvider", { provider: PROVIDER_LABEL[inUse] }) : t("botIdentity.ai.noProvider")}{" "}
+        {usable ? t("botIdentity.ai.usingProvider", { provider: PROVIDER_LABEL[usable] }) : t("botIdentity.ai.noProvider")}{" "}
         <button
           type="button"
           onClick={() => dispatch({ type: "toggleAppSettings", open: true, section: "imageGeneration" })}
@@ -41,6 +43,14 @@ export function AvatarImageGenerator({
           {t("botIdentity.ai.openImageSettings")}
         </button>
       </p>
+      {!usable && (
+        <p className="mt-1 text-[11px] leading-relaxed text-ink-secondary">
+          {t("botIdentity.ai.keyNeeded")}{" "}
+          <a href={GEMINI_KEY_URL} target="_blank" rel="noreferrer" className="text-accent-text hover:underline focus-visible:underline">
+            {t("botIdentity.ai.getGeminiKey")}
+          </a>
+        </p>
+      )}
 
       <textarea
         value={direction}

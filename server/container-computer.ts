@@ -88,13 +88,12 @@ export interface LocalVmTarget {
   workspaceDir: string;
   viewerPort: number | null;
   label: string;
+  /** The bot this per-bot desktop belongs to; absent for shared and pool targets. */ botId?: string;
 }
 
 export const SHARED_LOCAL_VM_TARGET: LocalVmTarget = {
-  key: "shared",
-  containerName: CONTAINER,
-  workspaceDir: VM_WORKSPACE_DIR,
-  viewerPort: HOST_VIEWER_PORT,
+  key: "shared", containerName: CONTAINER,
+  workspaceDir: VM_WORKSPACE_DIR, viewerPort: HOST_VIEWER_PORT,
   label: "shared",
 };
 
@@ -108,6 +107,7 @@ export function perBotLocalVmTarget(botId: string): LocalVmTarget {
     workspaceDir: join(DATA_DIR, "vm-homes", short),
     viewerPort: null,
     label: digest,
+    botId,
   };
 }
 
@@ -780,9 +780,9 @@ export function containerRunArgs(
     // Apple container already places each Linux container in a lightweight VM.
     common.push(...resourceArgs(desktop.resources, { swap: false }), ...desktopCapArgs(runtime), "--shm-size", "512m");
   } else {
+    if (runtime === "docker" && desktop.platform === "linux") common.push("--add-host", "host.docker.internal:host-gateway");
     common.push(
-      "--hostname",
-      target.containerName,
+      "--hostname", target.containerName,
       ...resourceArgs(desktop.resources, { swap: true }),
       "--pids-limit", String(PIDS_LIMIT),
       // Pinned: a daemon with host-mode IPC/cgroup defaults would create a container the hardening check then rejects.

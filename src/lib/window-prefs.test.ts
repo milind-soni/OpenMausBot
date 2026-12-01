@@ -24,6 +24,17 @@ describe("window preferences", () => {
     expect(await windowPrefValues()).toMatchObject({ "general.sendKey": "mod-enter", "general.notificationSounds": false, "appearance.pinnedCircles": true });
   });
 
+  it("reports threads as Simple shows them: off until the person turns them on, though Advanced's unset default is on", async () => {
+    values.set("omb-advanced-mode", "1");
+    expect((await windowPrefValues())["appearance.showThreads"]).toBe(true);
+    values.set("omb-advanced-mode", "0");
+    expect((await windowPrefValues())["appearance.showThreads"]).toBe(false);
+    applyWindowPref({ kind: "window-pref", id: "appearance.showThreads", value: true });
+    expect([values.get("omb-show-threads"), (await windowPrefValues())["appearance.showThreads"]]).toEqual(["1", true]);
+    applyWindowPref({ kind: "window-pref", id: "appearance.showThreads", value: false });
+    expect([values.get("omb-show-threads"), (await windowPrefValues())["appearance.showThreads"]]).toEqual(["0", false]);
+  });
+
   it("reports the window's values once after a burst of setters", async () => {
     vi.useFakeTimers();
     const fetched = vi.fn(async () => new Response("{}"));

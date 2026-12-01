@@ -189,6 +189,23 @@ describe("a Chief of Staff changing its teammates' skills", () => {
     expect(t.turns).toEqual([]);
   });
 
+  it("waits on the card, even at Full access, when a teammate is seen by fewer people than the Chief", () => {
+    const t = setup();
+    t.bots.coder!.visibility = { people: ["ada@example.test"] };
+    expect(t.host.stage(t.bots.chief!, "t1", both, "full-access")).toMatchObject({ status: 201, body: { state: "pending" } });
+    expect(t.turns).toEqual([]);
+    expect(t.card()).toMatchObject({ options: ["Apply", "Deny"] });
+    expect(t.approve()).toEqual({ claimed: true, outcome: "allowed-once" });
+    expect([t.enabled("writer/research"), t.enabled("coder/lint")]).toEqual([true, false]);
+  });
+
+  it("applies at Full access when every teammate is seen by everyone who sees the Chief", () => {
+    const t = setup();
+    t.bots.chief!.visibility = { people: ["ada@example.test"] };
+    t.bots.coder!.visibility = { people: ["ada@example.test", "bo@example.test"] };
+    expect(t.host.stage(t.bots.chief!, "t1", both, "full-access")).toMatchObject({ status: 201, body: { state: "applied" } });
+  });
+
   it("changes nothing on Deny", () => {
     const t = setup();
     t.host.stage(t.bots.chief!, "t1", both, null);

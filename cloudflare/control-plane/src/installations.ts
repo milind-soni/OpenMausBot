@@ -5,6 +5,8 @@ import type { ControlPlaneAuth } from "./auth";
 import { accountSession } from "./auth";
 import { HTTPError, json, readBoundedJSON } from "./http";
 
+const UTF8 = new TextEncoder();
+
 interface InstallationRow {
   id: string;
   client_instance_id: string;
@@ -20,7 +22,7 @@ interface OwnedInstallationRow extends InstallationRow {
   revoked_at: number | null;
 }
 
-interface InstallationCredentialRow {
+export interface InstallationCredentialRow {
   installation_id: string;
   lookup_id: string;
   secret_hash: string;
@@ -105,7 +107,7 @@ function fromHex(value: string): Uint8Array | null {
 }
 
 export async function sha256(value: string): Promise<string> {
-  return hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
+  return hex(await crypto.subtle.digest("SHA-256", UTF8.encode(value)));
 }
 
 async function newCredential(createdAt: number) {
@@ -343,9 +345,49 @@ async function authenticateInstallation(request: Request, env: Env): Promise<Ins
 
   const expected = fromHex(row.secret_hash);
   if (!expected) return null;
-  const actual = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(bearer)));
+  const actual = new Uint8Array(await crypto.subtle.digest("SHA-256", UTF8.encode(bearer)));
   if (!timingSafeEqual(actual, expected)) return null;
   return row;
+}
+
+/** Authenticates the installation without writing the check-in yet, so callers
+ * that need extra statements in the check-in batch can compose them in one round trip. */
+export async function requireAuthenticatedInstallation(
+  request: Request,
+  env: Env,
+): Promise<InstallationCredentialRow> {
+  const installation = await authenticateInstallation(request, env);
+  if (!installation) throw new HTTPError(401, "unauthorized");
+  return installation;
+}
+
+/** The credential + installation check-in writes, optionally updating `app_version`
+ * in the same row write when the caller reports a newer release. */
+export function checkInStatements(
+  env: Env,
+  installation: InstallationCredentialRow,
+  now: number,
+  reportedAppVersion?: string,
+): D1PreparedStatement[] {
+  const updateInstallation = reportedAppVersion !== undefined && reportedAppVersion !== installation.app_version
+    ? env.DB.prepare(
+      `UPDATE installations
+          SET last_seen_at = ?, app_version = ?
+        WHERE id = ? AND revoked_at IS NULL`,
+    ).bind(now, reportedAppVersion, installation.installation_id)
+    : env.DB.prepare(
+      `UPDATE installations
+          SET last_seen_at = ?
+        WHERE id = ? AND revoked_at IS NULL`,
+    ).bind(now, installation.installation_id);
+  return [
+    env.DB.prepare(
+      `UPDATE installation_credentials
+          SET last_used_at = ?
+        WHERE lookup_id = ? AND revoked_at IS NULL`,
+    ).bind(now, installation.lookup_id),
+    updateInstallation,
+  ];
 }
 
 export async function requireInstallation(
@@ -362,22 +404,10 @@ export async function requireInstallationAndRead<T>(
   env: Env,
   read: ((installationId: string) => D1PreparedStatement) | null,
 ): Promise<{ installation: InstallationCredentialRow; row: T | null }> {
-  const installation = await authenticateInstallation(request, env);
-  if (!installation) throw new HTTPError(401, "unauthorized");
+  const installation = await requireAuthenticatedInstallation(request, env);
 
   const now = Date.now();
-  const statements = [
-    env.DB.prepare(
-      `UPDATE installation_credentials
-          SET last_used_at = ?
-        WHERE lookup_id = ? AND revoked_at IS NULL`,
-    ).bind(now, installation.lookup_id),
-    env.DB.prepare(
-      `UPDATE installations
-          SET last_seen_at = ?
-        WHERE id = ? AND revoked_at IS NULL`,
-    ).bind(now, installation.installation_id),
-  ];
+  const statements = checkInStatements(env, installation, now);
   // After the writes: a batch is one transaction, so a failed read rolls the
   // check-in back with it.
   if (read) statements.push(read(installation.installation_id));

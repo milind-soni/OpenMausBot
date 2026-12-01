@@ -186,7 +186,12 @@ export class BrowserEgress {
   sessions(): string[] { return [...this.gates.keys()]; }
 
   /** Closes `session`'s listener: its browser has ended, so nothing connects through it until the next open. */
-  async release(session: string): Promise<void> {
+  async release(session: string, options?: { forget?: boolean }): Promise<void> {
+    if (options?.forget) {
+      this.ports.delete(session);
+      this.blocked.delete(session);
+      this.toldAway.delete(session);
+    }
     const gate = this.gates.get(session);
     if (!gate) return;
     this.gates.delete(session);
