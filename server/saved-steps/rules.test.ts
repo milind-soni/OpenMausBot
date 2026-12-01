@@ -37,6 +37,15 @@ describe("buildRecipe", () => {
     expect(JSON.stringify(out.recipe)).not.toMatch(/s1-e2|4242|"window_id"/);
   });
 
+  it("saves a run whose actions name the tree revision they were planned from, without that revision", () => {
+    const base = textEditJournal();
+    const journal = { ...base, calls: base.calls.map((call) => call.tool === "click" || call.tool === "set_value"
+      ? { ...call, arguments: { ...call.arguments, ui_tree_revision: 3 } } : call) };
+    const out = build(journal); if (!out.ok) throw new Error(out.reason);
+    const plain = build(); if (!plain.ok) throw new Error(plain.reason);
+    expect(out.recipe).toEqual(plain.recipe);
+  });
+
   it.each<[string, () => unknown]>([
     ["moment-words", () => build(textEditJournal(), "type hello world here")],
     ["incomplete-journal", () => build(textEditJournal({ complete: false }))],

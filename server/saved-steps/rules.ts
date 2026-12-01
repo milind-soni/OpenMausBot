@@ -23,7 +23,8 @@ export type Refusal =
   | "typing-appends" | "toggle-element" | "key-without-window" | "partial-tree" | "final-action" | "secret-field" | "unreadable-field";
 
 const MAX_STEPS = 40;
-const ADDRESSING = new Set(["element_token", "element_index", "pid", "window_id", "session"]);
+/** Where and against which read a call acted; a repeat looks its target up fresh. `ui_tree_revision` (cua-driver 0.61) names the read. */
+const ADDRESSING = new Set(["element_token", "element_index", "pid", "window_id", "session", "ui_tree_revision"]);
 const PIXEL_TOOLS = new Set(["drag", "move_cursor", "zoom"]);
 export const ELEMENT_TOOLS: ReadonlySet<ActionTool> = new Set<ActionTool>(["click", "double_click", "right_click", "type_text", "set_value", "scroll"]);
 export const KEY_TOOLS: ReadonlySet<ActionTool> = new Set<ActionTool>(["press_key", "hotkey"]);
