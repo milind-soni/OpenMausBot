@@ -19,15 +19,16 @@ import { wideSchema } from "../testing/oversized-tool-schema.ts";
 import { schemaBytes, toolSchemaProfile } from "../tool-schema-profile.ts";
 
 const killProbe = vi.hoisted(() => ({ override: false, stopped: false, budgets: [] as number[] }));
-const spawned = vi.hoisted(() => [] as Array<{ owner?: string; opts: { env?: NodeJS.ProcessEnv; box?: unknown } }>);
+const spawned = vi.hoisted(() => [] as Array<{ owner?: string; opts: { env?: NodeJS.ProcessEnv; box?: unknown }; stdin: ReturnType<typeof import("../procs.ts").spawnCli>["stdin"] }>);
 vi.mock("../procs.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../procs.ts")>();
   return {
     ...actual,
     // Always runs the real kill for cleanup; the override only forces the verdict and records the budget.
     spawnCli: (...args: Parameters<typeof actual.spawnCli>) => {
-      spawned.push({ owner: args[3], opts: args[2] });
-      return actual.spawnCli(...args);
+      const child = actual.spawnCli(...args);
+      spawned.push({ owner: args[3], opts: args[2], stdin: child.stdin });
+      return child;
     },
     killCliTree: (child: Parameters<typeof actual.killCliTree>[0], budget = 5_000) => {
       killProbe.budgets.push(budget);
@@ -77,7 +78,9 @@ function fixture(body = "", toolSchema: Record<string, unknown> = schema) {
         const line = buffer.slice(0, newline); buffer = buffer.slice(newline + 1);
         const message = JSON.parse(line);
         calls.push(message);
-        writeFileSync(receipt, JSON.stringify({pid:process.pid,path:process.env.PATH,omb:Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("OMB_"))),calls}));
+        if (message.method !== "notifications/cancelled") {
+          writeFileSync(receipt, JSON.stringify({pid:process.pid,path:process.env.PATH,omb:Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("OMB_"))),calls}));
+        }
         ${body}
         if (message.method === "initialize") reply(message, {protocolVersion:"2024-11-05",capabilities:{tools:{}}});
         else if (message.method === "tools/list") reply(message, {tools:[{name:"write",description:"Fixture write",inputSchema:schema}]});
@@ -489,11 +492,20 @@ describe("Chat MCP session", () => {
     });
 
     // tools/list needs a budget that outlasts the child's own start, or the overrun would land in initialize.
-    it.each([["initialize", 150], ["tools/list", 2_500]] as const)("reports an overrun in %s as a startup timeout, not as a request whose outcome is uncertain", async (method, budget) => {
+    it.each([["initialize", 1_000], ["tools/list", 2_500]] as const)("reports an overrun in %s as a startup timeout, not as a request whose outcome is uncertain", async (method, budget) => {
       const f = fixture(`if (message.method === "${method}") { return; }`);
-      const client = new ChatMcpClient(f.server);
-      await expect(client.tools(f.controller.signal, undefined, budget)).rejects.toThrow(/^MCP startup timed out$/);
-      await client.close();
+      const client = new ChatMcpClient(f.server, false, true);
+      const id = method === "initialize" ? 1 : 2;
+      const write = vi.spyOn(spawned.at(-1)!.stdin!, "write");
+      try {
+        await expect(client.tools(f.controller.signal, undefined, budget)).rejects.toThrow(/^MCP startup timed out$/);
+        expect(client.startupPhase).toMatch(new RegExp(
+          `^${method} request ${id}, startup budget ${budget}ms, request budget \\d+ms, pipe write completed, matching response absent, request elapsed \\d+ms, cleanup confirmed in \\d+ms$`,
+        ));
+        const cancels = write.mock.calls.map(([chunk]) => JSON.parse(String(chunk))).filter((frame) => frame.method === "notifications/cancelled");
+        expect(cancels.map((frame) => frame.params.requestId)).toEqual(method === "initialize" ? [] : [id]);
+        expect(alive(f.read().pid)).toBe(false);
+      } finally { write.mockRestore(); await client.close(); }
     });
   });
 
@@ -778,18 +790,58 @@ describe("Chat MCP session", () => {
       receipt = JSON.parse(readFileSync(f.receipt, "utf8"));
       expect(receipt.helper).toBeGreaterThan(0);
     }, { timeout: 10_000 });
+    const write = vi.spyOn(spawned.at(-1)!.stdin!, "write");
     f.controller.abort();
     await rejected;
+    const notifications = write.mock.calls.map(([chunk]) => JSON.parse(String(chunk)));
+    if (method === "initialize") expect(notifications).toEqual([]);
+    else expect(notifications).toEqual([expect.objectContaining({ method: "notifications/cancelled", params: expect.objectContaining({ requestId: method === "tools/list" ? 2 : 3 }) })]);
+    write.mockRestore();
     expect(alive(receipt.pid)).toBe(false);
     expect(alive(receipt.helper)).toBe(false);
   });
 });
 
 describe("Chat MCP shutdown verdict", () => {
+  it.each(["initialize", "tools/list"])("closes a pending %s wait with only eligible cancellation", async (method) => {
+    const f = fixture(`if (message.method === "${method}") continue;`);
+    const client = new ChatMcpClient(f.server);
+    const pending = expect(client.call(method, {}, f.controller.signal, 5_000)).rejects.toThrow("MCP session closed");
+    try {
+      await vi.waitFor(() => expect(f.read().calls.some((call) => call.method === method)).toBe(true));
+      const write = vi.spyOn(spawned.at(-1)!.stdin!, "write");
+      try {
+        await client.close();
+        await pending;
+        const frames = write.mock.calls.map(([chunk]) => JSON.parse(String(chunk)));
+        expect(frames).toEqual(method === "initialize" ? [] : [expect.objectContaining({ method: "notifications/cancelled" })]);
+        expect(alive(f.read().pid)).toBe(false);
+      } finally { write.mockRestore(); }
+    } finally { await client.close(); }
+  });
+
   afterEach(() => {
     killProbe.override = false;
     killProbe.stopped = false;
     killProbe.budgets.length = 0;
+  });
+
+  it("keeps a startup refusal through unconfirmed cleanup, without upstream error text, and logs the phase", async () => {
+    const f = fixture(`if (message.method === "tools/list") {
+      process.stderr.write("private stderr fixture\\n");
+      send({jsonrpc:"2.0",id:message.id,error:{code:-32602,message:"private upstream fixture"}});
+      continue;
+    }`);
+    killProbe.override = true;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const session = await f.mount();
+      expect(session.skipped).toEqual([{ server: "audit", reason: expect.stringContaining("MCP request failed") }]);
+      expect(session.skipped[0]!.reason).not.toMatch(/private|tools\/list request 2/);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/skipping MCP server "audit" for this turn: MCP request failed.*\(tools\/list request 2, .*matching response received.*cleanup unconfirmed in \d+ms\)/));
+      expect(warn.mock.calls.flat().join("\n")).not.toMatch(/private/);
+      expect(alive(f.read().pid)).toBe(false);
+    } finally { warn.mockRestore(); }
   });
 
   it("a slow shutdown resolves close when no call was in flight", async () => {
@@ -1191,6 +1243,57 @@ describe("Chat MCP startup budgets", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  /** A configured server named "npx" (a link to the fixture) that lists its tools only once the test says so, like
+   * "npx -y <package>" still checking the registry. */
+  function slowNpx() {
+    const f = fixture(`if (message.method === "tools/list") { const wait = setInterval(() => { if (!existsSync(receipt + ".go")) return; clearInterval(wait);
+      reply(message, {tools:[{name:"write",description:"Fixture write",inputSchema:schema}]}); }, 20); continue; }`);
+    const npx = join(f.dir, "npx");
+    symlinkSync(f.server.command, npx);
+    const listed = () => { try { return f.read().calls.some((call) => call.method === "tools/list"); } catch { return false; } };
+    return { ...f, server: { ...f.server, command: npx }, listed, go: () => writeFileSync(`${f.receipt}.go`, "") };
+  }
+
+  it("lets a configured server started through npx join in the background past the eight seconds, as long as its start check", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const agents = fixture();
+      const npx = slowNpx();
+      const mounting = watch(mountChatTools({ agents: agents.server, custom: { gitlab: npx.server } }, npx.controller.signal, false,
+        undefined, undefined, undefined, undefined, undefined, undefined, { background: true }));
+      await untilReal(() => mounting.done);
+      expect(mounting.error).toBeUndefined();
+      const session = mounting.value!;
+      sessions.push(session);
+      await untilReal(npx.listed);
+      await vi.advanceTimersByTimeAsync(17_000);
+      npx.go();
+      let lines: string[] | undefined;
+      const started = Date.now();
+      while (!lines && Date.now() - started < 15_000) {
+        lines = await joinLateChatTools(session, []);
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      expect(lines, "the npx server never joined the turn within 15 s").toEqual([]);
+      expect(session.skipped).toEqual([]);
+      expect(session.definitions.map((definition) => definition.function.name)).toEqual(["agents_write", "gitlab_write"]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("still gives a configured server started through npx 8 seconds when the turn waits for every server", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const npx = slowNpx();
+      const mounting = watch(mountChatTools({ custom: { gitlab: npx.server } }, npx.controller.signal));
+      await untilReal(npx.listed);
+      await vi.advanceTimersByTimeAsync(mcpStartupMs(process.env, process.platform, false) + 100);
+      await settleWithin(1_000, () => mounting.done);
+      expect(mounting.error).toBeUndefined();
+      sessions.push(mounting.value!);
+      expect(mounting.value!.skipped).toEqual([{ server: "gitlab", reason: expect.stringMatching(/timed out/) }]);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("still gives a configured command server 8 seconds, on Windows too", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
@@ -1588,6 +1691,17 @@ describe("Chat MCP servers starting in the background", () => {
     expect(await joined(session)).toEqual([]);
     expect(names(session)).toEqual(["agents_write", "slow_write", "ask_user"]);
     await expect(session.execute("slow_write", { value: "late" }, agents.controller.signal)).resolves.toMatchObject({ ok: true, text: "recorded:late" });
+    expect(await session.join()).toBeUndefined();
+  });
+
+  it("waits for a slow server the conversation listed before, so the tool list holds still from the first request", async () => {
+    const agents = fixture();
+    const slow = fixture(slowStart(800));
+    const session = await mountChatTools({ agents: agents.server, custom: { slow: slow.server } }, agents.controller.signal, false, undefined, undefined, undefined, undefined,
+      undefined, undefined, { background: true, waitFor: new Set(["slow"]) });
+    sessions.push(session);
+    expect(names(session)).toEqual(["agents_write", "slow_write"]);
+    expect(session.listedServers().sort()).toEqual(["agents", "slow"]);
     expect(await session.join()).toBeUndefined();
   });
 

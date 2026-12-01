@@ -6,6 +6,8 @@ import {
   claudeEndpointSchema,
   claudeEndpointUpdateSchema,
   claudeEndpointInfo,
+  claudeEndpointKeepWarmOptIn,
+  cacheKeepWarmUnavailableReason,
   isClaudeEndpoint,
   newClaudeEndpoint,
   updateClaudeEndpoint,
@@ -99,6 +101,7 @@ describe("custom Claude endpoint", () => {
     expect(info).toEqual({
       baseUrl: BASE.baseUrl.replace(/\/$/u, ""),
       models: ["deepseek-chat"],
+      cacheKeepWarm: false,
       tokenSaved: true,
       opusModel: "", sonnetModel: "", haikuModel: "", smallFastModel: "",
     });
@@ -130,6 +133,31 @@ describe("custom Claude endpoint", () => {
     expect(updated.instances.claude).toEqual(instances.claude);
   });
 
+  it("opts a verified one-hour-cache endpoint into keep-warm, on by explicit choice only", () => {
+    const off = newClaudeEndpoint(cfg(), BASE);
+    expect(claudeEndpointKeepWarmOptIn(off.instances[off.instanceId])).toBe(false);
+    const on = newClaudeEndpoint(cfg(), { ...BASE, cacheKeepWarm: true });
+    expect(claudeEndpointKeepWarmOptIn(on.instances[on.instanceId])).toBe(true);
+    expect(claudeEndpointInfo(on.instances[on.instanceId]).cacheKeepWarm).toBe(true);
+    // An update can turn it on and back off; other account entries never opt in.
+    const edited = updateClaudeEndpoint({ instances: off.instances }, off.instanceId, { cacheKeepWarm: true });
+    expect(claudeEndpointKeepWarmOptIn(edited.instances[off.instanceId])).toBe(true);
+    const reverted = updateClaudeEndpoint({ instances: edited.instances }, off.instanceId, { cacheKeepWarm: false });
+    expect(claudeEndpointKeepWarmOptIn(reverted.instances[off.instanceId])).toBe(false);
+    expect((reverted.instances[off.instanceId].config as Record<string, unknown>)).not.toHaveProperty("cacheKeepWarm");
+    expect(claudeEndpointKeepWarmOptIn(reverted.instances.claude)).toBe(false);
+    expect(claudeEndpointKeepWarmOptIn(undefined)).toBe(false);
+
+    const refusal = "keep-warm runs only on a Claude subscription sign-in or an endpoint opted in with a verified one-hour cache";
+    const opted = on.instances[on.instanceId];
+    const plain = off.instances[off.instanceId];
+    expect(cacheKeepWarmUnavailableReason("subscription", plain)).toBeNull();
+    expect(cacheKeepWarmUnavailableReason("subscription", undefined)).toBeNull();
+    expect(cacheKeepWarmUnavailableReason("api", opted)).toBeNull();
+    expect(cacheKeepWarmUnavailableReason("api", plain)).toBe(refusal);
+    expect(cacheKeepWarmUnavailableReason(undefined, undefined)).toBe(refusal);
+  });
+
   it("keeps a discovered catalog when only a model mapping changes", () => {
     const { instanceId, instances } = newClaudeEndpoint(cfg(), { ...BASE, model: undefined });
     (instances[instanceId].config as { endpointModels: string[] }).endpointModels = ["model-a", "model-b"];
@@ -151,6 +179,15 @@ describe("custom Claude endpoint", () => {
     // The saved address, however written, still needs no token.
     expect(updateClaudeEndpoint({ instances }, instanceId, { baseUrl: BASE.baseUrl }).instances[instanceId].environment)
       .toMatchObject({ ANTHROPIC_AUTH_TOKEN: "sk-fixture-secret" });
+  });
+
+  it("forgets the gateway's reported context windows when the address changes", () => {
+    const { instanceId, instances } = newClaudeEndpoint(cfg(), BASE);
+    (instances[instanceId].config as Record<string, unknown>).endpointContextWindows = { "deepseek-chat": 128_000 };
+    const windows = (update: Parameters<typeof updateClaudeEndpoint>[2]) =>
+      (updateClaudeEndpoint({ instances }, instanceId, update).instances[instanceId].config as Record<string, unknown>).endpointContextWindows;
+    expect(windows({ baseUrl: BASE.baseUrl, displayName: "Renamed" })).toEqual({ "deepseek-chat": 128_000 });
+    expect(windows({ baseUrl: "https://api.example.test/anthropic", token: "sk-moved" })).toBeUndefined();
   });
 
   it("rejects a non-endpoint Claude instance, an unknown id and an endpoint with no token", () => {

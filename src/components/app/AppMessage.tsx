@@ -191,8 +191,10 @@ function AppRow({ botId, botName, threadId, message, payload, pool, room }: {
   }, [arrived, message.id, rev]);
 
   const current = slot.live ? loaded?.doc : undefined;
+  const pointReady = arrived && current?.rev === rev;
   const point = usePagePoint({
     frame: () => (fullScreen ? wide.current : frame.current)?.iframe, view: fullScreen ? "full" : "inline", frameKey: loaded?.key,
+    ready: pointReady,
     // In the pane the message box stays usable, so the page stays open while the person writes about what they picked.
     threadId, appId: message.id, rev, title: payload.title, picked: () => { if (!pane) setFullScreen(false); },
   });
@@ -212,7 +214,7 @@ function AppRow({ botId, botName, threadId, message, payload, pool, room }: {
   const save = usePageSave(threadId, message.id, payload.title);
   const pin = usePagePin({ botId, threadId, messageId: message.id }, payload.title);
   const saveApp = useSaveAsApp({ botId, threadId, messageId: message.id }, room || !page || !payload.doc);
-  const tools = { version, point, share, save, room, pin, saveApp, ready: Boolean(current), fullScreen: { open: fullScreen, pane: Boolean(pane), toggle: () => { point.stop(); setFullScreen((open) => !open); } } };
+  const tools = { version, point, share, save, room, pin, saveApp, ready: pointReady, fullScreen: { open: fullScreen, pane: Boolean(pane), toggle: () => { point.stop(); setFullScreen((open) => !open); } } };
 
   const reloadNow = () => {
     setProblem(null);
@@ -290,8 +292,8 @@ function AppRow({ botId, botName, threadId, message, payload, pool, room }: {
     message.text ? <div dir="auto" className={cn("line-clamp-6 whitespace-pre-wrap text-[13px] leading-[18px] text-ink-secondary", compact ? "px-4 pt-3" : bordered ? "px-4 pb-3" : "pb-2")}>{message.text}</div> : null
   ) : (
     <div data-app-box className={cn("relative w-full", compact && "overflow-hidden", bordered && !compact && "border-t border-ink/[0.08]", point.pointing && "ring-2 ring-inset ring-accent/60")}
-      // The whole card opens the page, so the keyboard must not reach what the preview shows underneath it.
-      inert={(compact && Boolean(current) && !point.pointing) || undefined}
+      // The keyboard must not reach a preview that is covered: by the settling cover, or in a room by the card's opener.
+      inert={(compact && Boolean(current) && (Boolean(room) || undecided) && !point.pointing) || undefined}
       style={{ height: boxHeight }}>
       {titled && <div data-page-title title={payload.title} className={CARD_TITLE}><bdi dir="auto">{payload.title}</bdi></div>}
       {current ? (
@@ -358,8 +360,9 @@ function AppRow({ botId, botName, threadId, message, payload, pool, room }: {
               onInfo={() => setInfoOpen((open) => !open)}
               onReload={docKey ? reloadNow : undefined}
               reloading={fetching && Boolean(current)}
+              {...(pane && current && !point.pointing ? { open: { pressed: fullScreen, onClick: tools.fullScreen.toggle } } : {})}
             />
-            {current && !point.pointing && (
+            {room && current && !point.pointing && (
               <button type="button" data-page-open onClick={tools.fullScreen.toggle} aria-pressed={fullScreen}
                 aria-label={t(fullScreen ? "chat.preview.closePage" : "chat.preview.openPage")}
                 className="absolute inset-0 cursor-pointer rounded-2xl transition-colors duration-[120ms] hover:bg-ink/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus motion-reduce:transition-none" />
@@ -392,7 +395,7 @@ function AppRow({ botId, botName, threadId, message, payload, pool, room }: {
       )}
       {!room && canWrite && (
         <PageCitationButton
-          selection={selection && { text: selection.text, point: { left: selection.left, top: selection.bottom + 8 } }}
+          selection={!point.pointing && selection ? { text: selection.text, point: { left: selection.left, top: selection.bottom + 8 } } : null}
           source={{ ownerType: "bot", ownerId: botId, threadId, messageId: message.id }}
           onAdd={(citation) => appendDraftAttachments(`bot:${botId}:${threadId}`, [citation])}
           onDismiss={() => setSelection(null)}
