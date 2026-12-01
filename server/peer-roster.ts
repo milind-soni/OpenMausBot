@@ -1,5 +1,5 @@
 import { botOwner } from "../shared/bot-owner.ts";
-import { sameAudience } from "./bot-visibility.ts"; import type { DefaultBotFields } from "../shared/default-bot.ts";
+import { audienceWithin, sameAudience } from "./bot-visibility.ts"; import type { DefaultBotFields } from "../shared/default-bot.ts";
 import type { BotActivity } from "./store.ts";
 
 export interface RosterMember extends Pick<DefaultBotFields, "defaultBot"> {
@@ -86,6 +86,14 @@ export function canManageSetup(from: RosterMember, target: RosterMember): boolea
   if (canManage(from, target)) return true;
   return from.chiefOfStaff === true && from.id !== target.id && !target.hidden && !target.defaultBot &&
     !ownedChief(from) && !ownedChief(target) && hasTeamAuthority(from, target.section);
+}
+
+/** Security invariant: a setup change `from` makes to `target` applies without the person's card only when everyone who
+ * can see `from` can also see `target`; otherwise a person using a Chief could get a bot they cannot see changed unseen. */
+export function setupChangeCovered(from: Pick<RosterMember, "id" | "visibility"> | null | undefined,
+  target: Pick<RosterMember, "id" | "visibility"> | null | undefined): boolean {
+  if (!from || !target) return false;
+  return from.id === target.id || audienceWithin(from.visibility, target.visibility);
 }
 
 /** Why `from` may not manage `target` when the department rule alone decided; otherwise null. */

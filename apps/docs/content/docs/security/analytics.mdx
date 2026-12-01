@@ -12,6 +12,8 @@ sent.
 
 - `posthog-js` loads only while the switch is on. With the switch off, the library is never downloaded and nothing is
   sent.
+- A development build of the desktop app, and the app under its own automated tests, send nothing, from the app or from
+  any page its window shows.
 - Autocapture, pageviews, surveys and feature flags are off. Events come only from the calls listed on this page, and
   switching analytics back on sends no event of its own.
 - Every event carries `app_version` (for example `0.1.112`), `surface`: `local` for the desktop app's own window,
@@ -19,13 +21,17 @@ sent.
   `desktop` for a page the desktop app shows, `browser` for a page a browser shows.
 - PostHog adds its standard device facts to every event: operating system, browser and its version, device type,
   screen and window size, language and time zone. Like any server, PostHog sees the IP address a request comes from.
-- Events are tied to a random id that PostHog keeps in the page's storage. Nothing ties them to you: the app never sends
-  your email or your name with them.
+- Events are tied to a random id. A page in a browser, and a server's page the desktop app shows, keep one that PostHog
+  makes in that page's storage. The desktop app makes one for the install and keeps it in its own settings file: the
+  app's own events and this computer's page send under it, and no server's page is ever told it. It is made from nothing
+  of your computer or of you. Nothing ties any of these ids to you: the app never sends your email or your name with
+  them.
 
 ## Turning it off
 
 **Settings → General → Usage analytics.** When it is off, nothing loads and nothing is sent: no events, no daily
-snapshot, none of the snapshot's requests, and none of the desktop app's launch events.
+snapshot, none of the snapshot's requests, and none of the desktop app's own events. Turning it off in the desktop app
+also deletes the install's id; turning it on again makes a new one.
 
 The desktop app keeps the switch for this computer's page itself, so it holds whichever port the app serves that page on
 (it moves to another when its usual one is taken). It is read before anything loads, and before any email is tied to
@@ -132,7 +138,7 @@ use their own Boat key, and how many bots run on cloud computers, without sendin
 | --- | --- | --- |
 | `app_first_open` | The first time this app page starts with analytics on | `platform`: `desktop`, `browser` |
 | `app_opened` | Each time this app page starts with analytics on | `platform`: `desktop`, `browser` |
-| `app_active` | Once a day you use the app: when this app page starts, comes into view or is focused, or when a check every ten minutes finds a new day while the page is in view and focused. At most once per day by your computer's date for each app page, and never while the page is hidden | `platform`: `desktop`, `browser`; `mode`: `simple`, `advanced`, the look this app page is in when it counts the day |
+| `app_active` | Once a day you use the app: when this app page starts, comes into view or is focused, or when a check every ten minutes finds a new day while the page is in view and focused. At most once per day by your computer's date for each app page, and never while the page is hidden. The desktop app itself sends it too, at most once per day for the install and only while one of its windows is in view (never from a start at login out of sight, or while it waits in the tray), under the same id as this computer's page, so the install counts once | `platform`: `desktop`, `browser`; `mode`: `simple`, `advanced`, the look this app page is in when it counts the day. From the desktop app itself: `platform`: `desktop`, `surface`: `main`, `app_version` and the operating system, nothing else |
 | `onboarding_step` | A first-run screen is shown | `step`: `meet`, `chief`; `replay`: true/false |
 | `connect_ai` | Connecting an AI takes a step in a first-run flow: the first screen, its Connect an AI dialog, the one MausBot's chat opens, the one on the clean workspace's line, or a new Cloud's welcome. Never from Settings | `step`: `opened` (the flow asked for an AI, or found one already working), `dialog_opened` (the Connect an AI dialog opened), `chosen` (you picked an AI: its button, its setup or its row), `sign_in_started` (a sign-in to it began), `test_started`, `test_ok`, `test_failed` (the tiny test message through it), `later` (Set up later on the first screen, Skip on a Cloud's welcome); `place`: `meet`, `chat`, `home_line`, `cloud_welcome`; `engine`: engine, when one is named; `ai_ready`: true/false, with `opened`; `reason`: why the test failed, a test failure word, with `test_failed`, and with `opened` when the AI found had failed its last test; `seconds`: how long the test took, with `test_ok` and `test_failed` |
 | `app_load` | This app page has its server, its data and its settings, or still waits for one of them half a minute after it started, or shows its error screen. Once per page start | `stage`: `ready`, `slow`, `error`; `seconds`: since the page started, with `ready`; `onboarded`: true/false, the first-run tour was finished, with `ready`; `waiting`: `server`, `data`, `settings`, with `slow` |
@@ -169,8 +175,7 @@ use their own Boat key, and how many bots run on cloud computers, without sendin
 | `cloud_welcome_step` | A step of a new Cloud's welcome is shown | `step`: `bring`, `engine`, `files`, `done` |
 | `cloud_welcome_ended` | A new Cloud's welcome ends | `reason`: `done`, `skipped`; `at`: the step it ended on |
 | `product_hunt_card` | You act on the Product Hunt card | `action`: `upvote`, `not_now`, `close` |
-| `boat_offer` | Boat's credit offer: its one-time card is shown or you act on it, or you act on it on the Boat card in Settings → API keys | `action`: `shown` (the card only), `get_boat`, `claim` (the drafted email to Boat opened), `not_now`, `close`; `place`: `card`, `settings` |
-| `modelgo_offer` | ModelGo, a sponsor: its What's new slide (`whats-new-2026-11b` only) or its first-run option is shown, or you act on the slide, the first-run option or the ModelGo row in Settings → API keys | `action`: `shown` (the slide and the first-run option), `get_key` (ModelGo's site opened), `add_key` (Settings: a key was saved there; first run: you opened the ModelGo row to add one; the slide: Add key opened Settings), `not_now`, `close` (the slide only: What's new closed while it was on screen); `place`: `popup` (the What's new slide, `whats-new-2026-11b` only), `onboarding`, `settings`; `campaign`: the What's new campaign, on the slide's events only |
+| `modelgo_offer` | ModelGo, a sponsor: its corner card (once per person, campaign `2026-12`), its What's new slide (`whats-new-2026-11b` only) or its first-run option is shown, or you act on the card, the slide, the first-run option or the ModelGo row in Settings → API keys | `action`: `shown` (the card, the slide and the first-run option), `get_key` (ModelGo's site opened), `add_key` (Settings: a key was saved there; first run: you opened the ModelGo row to add one; the card and the slide: Add key opened Settings at ModelGo's key), `not_now`, `close` (the card's X or Escape; the slide: What's new closed while it was on screen); `place`: `popup` (the corner card, or the What's new slide in `whats-new-2026-11b`), `onboarding`, `settings`; `campaign`: `2026-12` on the card's events, the What's new campaign on the slide's, none elsewhere |
 | `announcement` | A card from the project's public announcements file (sponsor offers, product news, tips; [Announcements](https://github.com/milind-soni/OpenMausBot/blob/main/docs/announcements.md)) is shown, or you act on it | `id`: the card's own id from that file, the same for everyone who sees the card; `kind`: `sponsor`, `product`, `tip`; `action`: `shown`, `primary` (its main button), `secondary` (its second button), `close` (Not now, the X or Escape) |
 | `simple_mode_prompt` | The Simple mode popup, shown once in each browser after an update when nothing else is on screen, is shown, its Simple mode switch is flipped, or it is closed (Done, the X, Escape or a click outside) | `action`: `shown`, `toggled`, `closed`; `mode`: `simple`, `advanced`, the mode it was shown or closed in, or the one a flip turned on |
 | `new_look_notice` | The notice that Simple is now the only look, shown once in each browser that was on Advanced mode, when nothing else is on screen, is shown or closed (Done, the X, Escape or a click outside) | `action`: `shown`, `closed` |
@@ -192,8 +197,9 @@ count.
 - It follows the same switch. With the switch off, it sends nothing. While no choice has been made, it sends on the
   computer's first launch, and on a later launch only when the launch before ran a version whose page keeps a switch
   turned off in the page's own storage (0.1.113 or later), so that switch holds here too.
-- Each launch makes a random id that is kept nowhere and used for nothing else: it ties one launch's stages together,
-  never two launches, never a page's events, never you. PostHog keeps no person for it.
+- Every stage is sent under the install's id (see What it is) and marked `telemetry`: `launch`, so a launch is never
+  counted as someone using the app. `launch_id`, a random id made for the launch and kept nowhere, ties one launch's
+  stages together. PostHog keeps no person for either.
 - Only the packaged app sends, never a development build.
 
 | Stage | When | Properties besides `stage` |
@@ -207,4 +213,5 @@ count.
 | `page_crashed` | The window's page crashed | `reason`: `crashed`, `oom`, `killed`, `abnormal-exit`, `launch-failed`, `integrity-failure` |
 
 Every stage also carries `ms` (milliseconds since the app started), `first_launch` (true/false), `updated` (true/false,
-the first launch of a new version), `app_version`, `platform`: `desktop`, `surface`: `main`, and the operating system.
+the first launch of a new version), `telemetry`: `launch`, `launch_id`, `app_version`, `platform`: `desktop`,
+`surface`: `main`, and the operating system.

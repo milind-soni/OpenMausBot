@@ -487,10 +487,7 @@ export function GroupTaskPicker({ group }: { group: Group }) {
       onSwitch={(threadId) => dispatch({ type: "switchGroupTask", groupId: group.id, threadId })}
       onRename={(threadId, title) => dispatch({ type: "renameGroupTask", groupId: group.id, threadId, title })}
       onDelete={(threadId) => dispatch({ type: "deleteGroupTask", groupId: group.id, threadId })}
-      onPin={(threadId, pinned) => {
-        const title = group.tasks?.find((task) => task.threadId === threadId)?.title ?? "";
-        dispatch({ type: "pinGroupTask", groupId: group.id, threadId, pinned, title });
-      }}
+      onPin={(threadId, pinned) => dispatch({ type: "pinGroupTask", groupId: group.id, threadId, pinned })}
     />
   );
 }

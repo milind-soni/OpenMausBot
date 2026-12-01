@@ -303,6 +303,18 @@ describe("a url server's sign-in app", () => {
     expect(JSON.stringify(listings)).not.toContain("app-secret-value");
   });
 
+  it("stores scopes typed without a client id, and refuses a secret or return address without one", () => {
+    expect(parseStoredMcpServer("docs", { url, oauth: { scopes: ["api://mcp/read"] } })).toEqual({
+      ok: true,
+      server: { type: "http", url, headers: {}, oauth: { scopes: ["api://mcp/read"] }, enabled: true },
+    });
+    expect(listMcpServers({ docs: { type: "http", url, headers: {}, enabled: true, oauth: { scopes: ["api://mcp/read"] } } })[0]).toMatchObject({
+      oauth: { scopes: ["api://mcp/read"], clientSecretConfigured: false },
+    });
+    expect(parseStoredMcpServer("docs", { url, oauth: { clientSecret: "s", scopes: ["a"] } })).toMatchObject({ ok: false });
+    expect(parseStoredMcpServer("docs", { url, oauth: { redirectUri: "https://docs.example/mcp-oauth/callback", scopes: ["a"] } })).toMatchObject({ ok: false });
+  });
+
   it("keeps a configured redirect uri for an app registered on an https address, and refuses other addresses", () => {
     expect(parseStoredMcpServer("docs", { url, oauth: { clientId: "corp-app", redirectUri: " https://docs.example/mcp-oauth/callback " } })).toEqual({
       ok: true,
@@ -326,6 +338,14 @@ describe("a url server's sign-in app", () => {
     expect(parseMcpServerMutation("docs", { url, oauth: { clientId: "other-app" } }, configured)).toEqual({
       ok: true,
       server: { type: "http", url, headers: {}, oauth: { clientId: "other-app" }, enabled: true },
+    });
+  });
+
+  it("returns a cleared redirect uri to the default loopback address", () => {
+    const configured = { ...saved, oauth: { clientId: "corp-app", redirectUri: "https://maus.example/mcp-oauth/callback" } };
+    expect(parseMcpServerMutation("docs", { url, oauth: { clientId: "corp-app", redirectUri: "" } }, configured)).toEqual({
+      ok: true,
+      server: { type: "http", url, headers: {}, oauth: { clientId: "corp-app" }, enabled: true },
     });
   });
 

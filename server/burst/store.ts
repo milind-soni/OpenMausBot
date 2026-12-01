@@ -76,7 +76,13 @@ export function openBurstStore(dataDir: string) {
     chmodSync(file, 0o600);
   }
   const db = new DatabaseSync(file);
-  db.exec("PRAGMA journal_mode = WAL");
+  if (file !== ":memory:") {
+    db.exec("PRAGMA busy_timeout = 5000");
+    db.exec("PRAGMA journal_mode = WAL");
+    db.exec("PRAGMA synchronous = NORMAL");
+    db.exec("PRAGMA journal_size_limit = 67108864");
+    db.exec("PRAGMA temp_store = MEMORY");
+  }
   db.exec(SCHEMA);
   const rows = {
     insertBurst: db.prepare("INSERT INTO bursts (id, json, phase, created_at) VALUES (?, ?, ?, ?)"),

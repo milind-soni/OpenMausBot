@@ -146,7 +146,17 @@ describe("DecisionModelSettings", () => {
   it("lists only the jobs that work: no coming-soon rows", () => {
     const view = render();
     for (const label of ["Browser clicks", "Tool selection", "Where work runs", "Coming soon"]) expect(view.html).not.toContain(label);
-    expect(view.switches).toHaveLength(2);
+    expect(view.switches).toHaveLength(3);
+  });
+
+  it("offers the per-message reasoning effort job, off until switched on, and saves only that job", async () => {
+    const view = render();
+    const effort = view.switches.find((node) => node.props["data-testid"] === "decider-job-turnEffort")!;
+    expect(effort.props.checked).toBe(false);
+    fixture.api.mockResolvedValue(fixture.config);
+    (effort.props.onClick as () => void)();
+    await flush();
+    expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ decider: { jobs: { turnEffort: true } } }) });
   });
 
   it("every button shows a pointer cursor", () => {

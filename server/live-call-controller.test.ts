@@ -39,6 +39,7 @@ class FakeSocket implements LiveSocket {
 const owner: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
 const BOT = { botId: "bot1", botName: "Ada", threadId: "t1" };
 const ENDPOINT: LiveEndpoint = { provider: "openai", apiBase: "https://api.openai.com/v1", model: "gpt-live-1" };
+const CODEX_ENDPOINT: LiveEndpoint = { provider: "codex", apiBase: "", model: "" };
 
 function setup(overrides: Partial<LiveCallDeps> = {}) {
   const listeners = new Set<(change: StoreChange) => void>();
@@ -97,6 +98,46 @@ describe("LiveCallController lifecycle", () => {
     t.socket().open();
     expect(t.controller.current()?.status).toBe("live");
     expect(t.frames.map((f) => f?.status)).toEqual(["connecting", "live"]);
+  });
+
+  it("uses Codex without an API key and refuses a phone before starting the session", async () => {
+    const socket = new FakeSocket("", "");
+    const codexProgress = vi.fn();
+    socket.open();
+    const t = setup({
+      settings: () => ({ provider: "codex", key: "", endpoint: CODEX_ENDPOINT, voice: "marin", readTypedReplies: true, idleMinutes: 5 }),
+      codexRefusal: (_auth, client) => client === "desktop" ? null : "Desktop only.",
+      createSession: vi.fn(async () => ({ sessionId: "codex-session", sdp: "answer-sdp", socket })),
+      openSocket: vi.fn(),
+      codexProgress,
+    });
+    await expect(t.controller.start({ auth: owner, ...BOT, client: "ios", sdp: "offer-sdp" })).rejects.toMatchObject({ status: 403 });
+    expect(t.deps.createSession).not.toHaveBeenCalled();
+    const result = await t.controller.start({ auth: owner, ...BOT, client: "desktop", sdp: "offer-sdp" });
+    expect(result.call.status).toBe("live");
+    expect(t.frames.map((frame) => frame?.status)).toEqual(["connecting", "live"]);
+    expect(t.deps.openSocket).not.toHaveBeenCalled();
+    expect(t.deps.createSession).toHaveBeenCalledWith({ key: "", endpoint: CODEX_ENDPOINT, sdp: "offer-sdp", botId: "bot1", threadId: "t1", voice: "juniper" });
+    socket.receive({ type: "session.input_transcript.delta", delta: "Calculate 17 times 23", start_ms: 10, end_ms: 20 });
+    socket.receive({ type: "session.delegation.created", delegation: { target: "client", id: "codex-1" }, offset_ms: 20 });
+    await vi.advanceTimersByTimeAsync(DELEGATION_SETTLE_MS);
+    expect(t.deps.send).toHaveBeenCalledWith(expect.objectContaining({ botId: BOT.botId, threadId: BOT.threadId, text: "Calculate 17 times 23" }));
+    t.message({ id: "progress", kind: "activity", tool: { name: "Bash", spoken: "Checked the numbers" } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(codexProgress).toHaveBeenNthCalledWith(1, { kind: "live.codex.progress", callId: result.call.callId, text: `For progress questions only. ${LIVE_COPY.working}` });
+    expect(codexProgress).toHaveBeenNthCalledWith(2, { kind: "live.codex.progress", callId: result.call.callId, text: `For progress questions only. ${LIVE_COPY.progress("Checked the numbers")}` });
+    expect(socket.appends("thinking")).toEqual([]);
+    t.message({ id: "approval", kind: "options", card: { title: "Approval needed", subtitle: "echo hello", options: ["Allow", "Deny"], requestId: "r1", tool: "Bash" } });
+    await vi.advanceTimersByTimeAsync(0);
+    socket.receive({ type: "session.input_transcript.delta", delta: "yes", start_ms: 2000, end_ms: 2100 });
+    socket.receive({ type: "session.delegation.created", delegation: { target: "client", id: "codex-2" }, offset_ms: 2100 });
+    await vi.advanceTimersByTimeAsync(CONSENT_SETTLE_MS + DELEGATION_SETTLE_MS);
+    expect(t.deps.respond).not.toHaveBeenCalled();
+    expect(t.deps.send).toHaveBeenCalledTimes(1);
+    await t.controller.shutdown();
+    expect(socket.sent.at(-1)).toMatchObject({ type: "session.close" });
+    expect(socket.readyState).toBe(3);
+    expect(t.controller.current()).toBeNull();
   });
 
   it("speaks in the called bot's own Live voice; a bot without one keeps the app's", async () => {
@@ -491,6 +532,18 @@ describe("LiveCallController lifecycle", () => {
     expect(t.frames.at(-1)).toMatchObject({ status: "ended", endReason: "idle" });
   });
 
+  it("keeps a standby call live while paused, then applies the app idle hang-up", async () => {
+    const t = setup();
+    t.settings.idleMinutes = 1;
+    const { call } = await t.start();
+    t.socket().receive({ type: "session.paused" });
+    expect(t.controller.current()).toMatchObject({ callId: call.callId, status: "live" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.socket().sent.at(-1)).toMatchObject({ type: "session.close" });
+    t.socket().receive({ type: "session.closed", reason: "close_requested" });
+    expect(t.frames.at(-1)).toMatchObject({ callId: call.callId, status: "ended", endReason: "idle" });
+  });
+
   it("does not hang up while the bot works, but does while an approval waits", async () => {
     const t = setup();
     await t.start();
@@ -715,11 +768,12 @@ describe("LiveCallController lifecycle", () => {
     });
   });
 
-  describe("a start cancelled while OpenAI creates the session", () => {
-    function pendingSession() {
-      let resolve!: (value: { sessionId: string; sdp: string }) => void;
-      const createSession = vi.fn(() => new Promise<{ sessionId: string; sdp: string }>((done) => { resolve = done; }));
-      return { createSession, answer: () => resolve({ sessionId: "sess_9", sdp: "answer-sdp" }) };
+  describe("a start cancelled while the provider creates the session", () => {
+    function pendingSession(socket?: LiveSocket) {
+      type Session = { sessionId: string; sdp: string; socket?: LiveSocket };
+      let resolve!: (value: Session) => void;
+      const createSession = vi.fn(() => new Promise<Session>((done) => { resolve = done; }));
+      return { createSession, answer: () => resolve({ sessionId: "sess_9", sdp: "answer-sdp", socket }) };
     }
 
     it("closes the session it created through the sideband", async () => {
@@ -749,6 +803,23 @@ describe("LiveCallController lifecycle", () => {
       await vi.advanceTimersByTimeAsync(ATTACH_TIMEOUT_MS + 1);
       expect(t.socket().readyState).toBe(3);
       expect(t.socket().sent).toEqual([]);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("closes an already-open Codex socket returned after shutdown", async () => {
+      const socket = new FakeSocket("", "");
+      socket.open();
+      const pending = pendingSession(socket);
+      const t = setup({ createSession: pending.createSession, codexRefusal: () => null, openSocket: vi.fn() });
+      t.settings.provider = "codex";
+      t.settings.endpoint = CODEX_ENDPOINT;
+      t.settings.key = "";
+      const starting = t.controller.start({ auth: owner, ...BOT, client: "desktop", sdp: "offer-sdp" });
+      await t.controller.shutdown();
+      pending.answer();
+      await expect(starting).rejects.toMatchObject({ status: 503 });
+      expect(socket.readyState).toBe(3);
+      expect(t.deps.openSocket).not.toHaveBeenCalled();
       expect(vi.getTimerCount()).toBe(0);
     });
   });
