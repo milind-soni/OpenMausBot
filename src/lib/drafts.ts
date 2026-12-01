@@ -425,8 +425,9 @@ function subscribeToSendRequests(id: string, listener: () => void): () => void {
   };
 }
 
-/** Sends the draft when the Cite card asks, from an effect: it runs after the render that holds what the card added. */
-export function useSendOnRequest(id: string, send: () => void): void {
+/** Sends the draft when the Cite card asks, from an effect: it runs after the render that holds what the card added.
+ *  A request made while the composer can't send (an upload still running) waits until `ready`. */
+export function useSendOnRequest(id: string, send: () => void, ready: boolean): void {
   const subscribe = useCallback(
     (listener: () => void) => subscribeToSendRequests(id, listener),
     [id],
@@ -434,8 +435,8 @@ export function useSendOnRequest(id: string, send: () => void): void {
   const snapshot = useCallback(() => sendRequests.has(id), [id]);
   const requested = useSyncExternalStore(subscribe, snapshot, () => false);
   useEffect(() => {
-    if (requested && takeDraftSendRequest(id)) send();
-  }, [requested, id]);
+    if (requested && ready && takeDraftSendRequest(id)) send();
+  }, [requested, ready, id]);
 }
 
 function subscribeToDraftRestores(id: string, listener: DraftRestoreListener): () => void {
