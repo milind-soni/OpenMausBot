@@ -125,8 +125,8 @@ function verifyCompliance(licenses, label) {
   const html = readFileSync(path.join(licenses, "THIRD_PARTY_LICENSES.html"), "utf8");
   const sbom = JSON.parse(readFileSync(path.join(licenses, "SBOM.cdx.json"), "utf8"));
   const components = sbom.components ?? [];
-  if (components.length !== 392) {
-    fail(`${label} SBOM must contain 381 registry packages, 10 Cua packages, and Inter`);
+  if (components.length !== 400) {
+    fail(`${label} SBOM must contain 388 registry packages, 11 Cua packages, and Inter`);
   }
   const componentRefs = new Set();
   for (const component of components) {
@@ -140,22 +140,23 @@ function verifyCompliance(licenses, label) {
   const registry = components.filter((component) => component.group === "crates.io");
   const trycua = components.filter((component) => component.group === "trycua");
   const fonts = components.filter((component) => component.group === "rsms");
-  if (registry.length !== 381 || trycua.length !== 10 || fonts.length !== 1) {
+  if (registry.length !== 388 || trycua.length !== 11 || fonts.length !== 1) {
     fail(`${label} SBOM component groups do not match the reviewed runtime graph`);
   }
   const trycuaNames = trycua.map((component) => component.name).sort();
   if (
     JSON.stringify(trycuaNames) !==
     JSON.stringify([
+      "cua-agent-setup",
       "cua-cursor-motion",
       "cua-driver",
       "cua-driver-contract",
       "cua-driver-core",
       "cua-driver-sdk",
+      "cua-home",
       "cua-telemetry",
       "cursor-overlay",
       "cursor-theme-cli",
-      "pip-preview",
       "platform-linux",
     ])
   ) {
@@ -184,8 +185,8 @@ function verifyCompliance(licenses, label) {
   const attributed = new Set(
     [...html.matchAll(/<tr data-package-id="([^"]+)">/g)].map((match) => match[1]),
   );
-  if (attributed.size !== 381) {
-    fail(`${label} license report does not cover the reviewed 381 registry packages`);
+  if (attributed.size !== 388) {
+    fail(`${label} license report does not cover the reviewed 388 registry packages`);
   }
   for (const packageId of attributed) {
     if (!registryIds.has(packageId)) {

@@ -47,17 +47,20 @@ const INTER_COMMIT = "66647c0bbbe41a850d79d9c76fb13add3378940f";
 const REGISTRY_SOURCE_PREFIX =
   "registry+https://github.com/rust-lang/crates.io-index";
 
-const EXPECTED_DRIVER_REGISTRY_COUNT = 376;
+const EXPECTED_DRIVER_REGISTRY_COUNT = 383;
 const EXPECTED_CURSOR_THEME_REGISTRY_COUNT = 239;
-const EXPECTED_REGISTRY_UNION_COUNT = 381;
-// cua-telemetry lives in the separate libs/cua workspace and carries that
-// workspace's version; every other Cua package is versioned with the driver.
-const TELEMETRY_VERSION = "0.12.1";
+const EXPECTED_REGISTRY_UNION_COUNT = 388;
+// cua-agent-setup, cua-home and cua-telemetry live in the separate libs/cua
+// workspace and carry that workspace's version; every other Cua package is
+// versioned with the driver.
+const CUA_WORKSPACE_VERSION = "0.31.1";
+const CUA_WORKSPACE_PACKAGES = Object.freeze(["cua-agent-setup", "cua-home", "cua-telemetry"]);
 const EXPECTED_DRIVER_LOCAL = Object.freeze([
+  `cua-agent-setup@${CUA_WORKSPACE_VERSION}`,
   `cua-driver@${RELEASE_VERSION}`,
-  `cua-telemetry@${TELEMETRY_VERSION}`,
+  `cua-home@${CUA_WORKSPACE_VERSION}`,
+  `cua-telemetry@${CUA_WORKSPACE_VERSION}`,
   `cursor-overlay@${RELEASE_VERSION}`,
-  `pip-preview@${RELEASE_VERSION}`,
   `platform-linux@${RELEASE_VERSION}`,
 ]);
 const EXPECTED_CURSOR_THEME_LOCAL = Object.freeze([
@@ -91,7 +94,6 @@ const TRYCUA_COMPONENTS = Object.freeze(
     "cua-driver-sdk",
     "cursor-overlay",
     "cursor-theme-cli",
-    "pip-preview",
     "platform-linux",
   ]
     .map((name) =>
@@ -102,14 +104,16 @@ const TRYCUA_COMPONENTS = Object.freeze(
       }),
     )
     .concat(
-      Object.freeze({
-        name: "cua-telemetry",
-        version: TELEMETRY_VERSION,
-        url: `https://github.com/trycua/cua/tree/${SOURCE_COMMIT}/libs/cua/crates/cua-telemetry`,
-      }),
+      CUA_WORKSPACE_PACKAGES.map((name) =>
+        Object.freeze({
+          name,
+          version: CUA_WORKSPACE_VERSION,
+          url: `https://github.com/trycua/cua/tree/${SOURCE_COMMIT}/libs/cua/crates/${name}`,
+        }),
+      ),
     ),
 );
-const TRYCUA_COUNT_WORD = "ten";
+const TRYCUA_COUNT_WORD = "eleven";
 
 function sha256(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
