@@ -273,6 +273,13 @@ element's job and never a pixel value:
   steps, over the header's 60px (a mask on the scroller, so any skin's ground
   shows through). A solid band cut messages off at the header; the floating
   controls already carry their own lift. Advanced keeps its band.
+- **The composer is cut into the transcript.** Plain canvas starts at the
+  composer's middle, so a message scrolling under it runs on into the corners
+  around the composer's top half and meets its curve; the composer's lower half
+  and the strip under it sit on solid canvas, and nothing shows below it.
+  Starting that canvas at the composer's top edge cut messages off in a
+  straight line and squared off its corners. Simple's phone row, whose + stands
+  apart from the pill, keeps canvas from its top edge.
 - **Borders are 1px `hairline`.** Panes meet on a 0.5px `edge`. An element in
   the page gets a border or a tint, not both, and no shadow. Floating surfaces
   take their surface class, which already balances all three. One exception:

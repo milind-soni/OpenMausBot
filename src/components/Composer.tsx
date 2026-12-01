@@ -779,8 +779,8 @@ export function Composer({
           onEdit={locked ? undefined : editQueued}
         /><TeamAudienceLabel bot={bot} group={group} />
         <div className="relative">
-          {/* Plain canvas under the composer: from its middle, so the transcript runs into the corners of its top half
-              and never shows under it. The phone's row starts it at the top, as its + stands apart from the pill. */}
+          {/* Plain canvas from the composer's middle down, so the transcript wraps the corners of its top half. Simple's
+              phone row starts it at the top: its + stands apart from the pill, and the transcript would show between. */}
           <div
             aria-hidden
             data-composer-backdrop
