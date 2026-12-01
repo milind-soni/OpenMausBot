@@ -151,15 +151,16 @@ describe("the Simple header", () => {
       const simple = renderToStaticMarkup(createElement(ChatView, { bot: busyElsewhere }));
       const identity = simple.slice(simple.indexOf("data-chathead-identity"), simple.indexOf("data-chathead-controls"));
       const pill = identity.match(/<button[^>]*data-chathead-pill="true"[^>]*>([\s\S]*?)<\/button>/)!;
-      const threads = identity.match(/<button[^>]*data-chathead-threads="true"[^>]*>([\s\S]*?)<\/button>/)!;
+      const threads = identity.slice(identity.indexOf("data-chathead-threads"));
       const shell = identity.match(/<div[^>]*data-chathead-switch="closed"[^>]*>/)!;
       expect(pill[1]).toContain(">Pepper</span>");
       expect(pill[1]).toContain('data-chathead-elsewhere="true"');
       expect(shell[0].match(/class="([^"]*)"/)![1]!.split(" ")).toEqual(expect.arrayContaining(["rounded-full", "bg-composer", "ring-[0.5px]", "shadow-(--shadow-float)", "p-[5.5px]"]));
-      // A bot with two threads names the one on screen beside it, which opens the others.
-      expect(threads[0]).toContain('aria-expanded="false"');
-      expect(threads[1]).toContain("data-chathead-conversation");
-      expect(identity.replace(pill[0], "").replace(threads[0], "").replace(/<span role="status"[^>]*>[^<]*<\/span>/, "")).not.toMatch(/<(button|a|span)[\s>]/);
+      // A bot with two threads names the one on screen beside it, which opens the others in a menu.
+      expect(threads).toContain("data-chathead-conversation");
+      const switcher = fixture.menus.find((menu) => menu.ariaLabel === "Pepper threads")!;
+      expect(switcher.items.map((item) => item.key)).toEqual(busyElsewhere.tasks!.map((task) => `thread:${task.threadId}`).concat("new-thread"));
+      expect(identity.replace(pill[0], "")).not.toMatch(/<(button|a)[\s>]/);
       for (const gone of ["data-chathead-role", "data-background-activity", "data-chathead-back", 'data-testid="chat-more"']) {
         expect(simple, gone).not.toContain(gone);
       }
