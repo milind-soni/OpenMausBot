@@ -1,10 +1,10 @@
 // Recall rides in front of the turn's message, never the system prompt; fence markers are neutralised so a note cannot close the block.
+import { withoutCitationMarkers } from "../src/lib/citations.ts";
 import { recallMessages, recallTerms, type MemoryHit, type RecallHit } from "./message-db.ts";
 import { parseTopicHeader, readTopicHead, topicBody, topicWords } from "./memory-topics.ts";
 import { listMemoryTopics, memoryDate, readMemoryTopic, searchMemoryFiles, workspaceDir } from "./workspace.ts";
 import { withoutExpired, withoutSuperseded } from "./memory-entries.ts";
 import { hasCjk } from "./cjk-search.ts";
-import { withoutCitationMarkers } from "../src/lib/citations.ts";
 import { join } from "node:path";
 
 type RecallOwner = { id: string; threadId: string; tasks?: readonly { threadId: string }[] };
