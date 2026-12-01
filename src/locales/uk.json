@@ -4493,5 +4493,11 @@
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "botIdentity.ai.keyNeeded": "Для зображень потрібен API-ключ для зображень. Підписки на ШІ, як-от Antigravity чи Gemini, тут їх не створюють.",
   "botIdentity.ai.getGeminiKey": "Отримати API-ключ Gemini",
-  "publishedApps.access.owner": "Лише ви"
+  "publishedApps.access.owner": "Лише ви",
+  "settings.teammateSkills.title": "Провідний бот може змінювати навички колег",
+  "settings.teammateSkills.line": "Коли провідний бот (керівник штабу) вмикає чи вимикає навички колег. «Спершу запитати» щоразу показує вам картку.",
+  "settings.teammateSkills.yes": "Так",
+  "settings.teammateSkills.ask": "Спершу запитати",
+  "settings.teammateSkills.no": "Ні",
+  "settings.teammateSkills.error": "Не вдалося зберегти налаштування. Спробуйте ще раз."
 }

@@ -4631,5 +4631,11 @@
   "automations.pauseAll": "Alle pausieren",
   "automations.resumeAll": "Alle fortsetzen",
   "automations.pausedAll.one": "1 Automatisierung pausiert.",
-  "automations.pausedAll.other": "{count} Automatisierungen pausiert."
+  "automations.pausedAll.other": "{count} Automatisierungen pausiert.",
+  "settings.teammateSkills.title": "Lead-Bot darf Skills der Teamkollegen ändern",
+  "settings.teammateSkills.line": "Wenn der Lead-Bot (Stabschef) Skills seiner Teamkollegen ein- oder ausschaltet. Erst fragen zeigt dir jedes Mal eine Karte.",
+  "settings.teammateSkills.yes": "Ja",
+  "settings.teammateSkills.ask": "Erst fragen",
+  "settings.teammateSkills.no": "Nein",
+  "settings.teammateSkills.error": "Die Einstellung konnte nicht gespeichert werden. Bitte versuche es erneut."
 }

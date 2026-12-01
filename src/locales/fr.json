@@ -4225,5 +4225,11 @@
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "botIdentity.ai.keyNeeded": "Les images demandent une clé API d'images. Les abonnements IA comme Antigravity ou Gemini ne peuvent pas en créer ici.",
   "botIdentity.ai.getGeminiKey": "Obtenir une clé API Gemini",
-  "publishedApps.access.owner": "Vous seul"
+  "publishedApps.access.owner": "Vous seul",
+  "settings.teammateSkills.title": "Le bot référent peut modifier les compétences de ses coéquipiers",
+  "settings.teammateSkills.line": "Quand le bot référent (chef de cabinet) active ou désactive les compétences de ses coéquipiers. Me demander d'abord vous montre une carte à chaque fois.",
+  "settings.teammateSkills.yes": "Oui",
+  "settings.teammateSkills.ask": "Me demander d'abord",
+  "settings.teammateSkills.no": "Non",
+  "settings.teammateSkills.error": "Impossible d'enregistrer ce réglage. Réessayez."
 }
