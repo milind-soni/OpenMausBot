@@ -18,7 +18,7 @@ import type { ServerResponse } from "node:http";
 import { intoPlace, isPlaceId, outOfPlace, ownId, PLACE_FILE_PREFIX, PLACE_KEY } from "../../shared/place-ids.ts";
 import { fromOwnPage } from "../request-auth.ts";
 import { userError, type UserErrorKey } from "../user-errors.ts";
-import { PASS, type RouteContext, type RouteHandler } from "../routes/table.ts";
+import { PASS, type RouteContext, type RouteHandler } from "../routes/pass.ts";
 
 /** The live stream of the one bot open in place: `?bot=<cloud:id>`, and `since` (or Last-Event-ID) to resume. */
 export const PLACE_EVENTS_PATH = `/api/places/${PLACE_KEY}/events`;
