@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { api, useStore, type InstanceInfo } from "@/state/store";
+import { api, type InstanceInfo } from "@/state/store";
+import { useStoreActions } from "@/state/store-select";
 import { t } from "@/lib/i18n";
 import { keySaved } from "@/lib/product-events";
 import { GLM_ENDPOINTS } from "../../shared/glm-provider";
@@ -25,7 +26,7 @@ const INPUT = cn(KEY_FIELD, "font-sans");
 
 /** Adds one OpenAI-compatible server from a preset panel (LM Studio, Google AI Studio); add resolves true once it is saved. */
 export function useAddServer() {
-  const { dispatch, refreshInstances } = useStore();
+  const { dispatch, refreshInstances } = useStoreActions();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const add = (body: { displayName: string; url: string; key: string; catalog?: string }, onAdded?: (id: string) => void): Promise<boolean> => {
