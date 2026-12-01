@@ -38,13 +38,20 @@ describe("gemini auth detection", () => {
 });
 
 describe("the auth method a Gemini session sends", () => {
+  afterEach(() => {
+    rmSync(geminiDir, { recursive: true, force: true });
+  });
+
   it("is a key method only when that key is set", () => {
     expect(geminiAuthMethod(METHODS, { GEMINI_API_KEY: "AIza..." })).toBe("gemini-api-key");
     expect(geminiAuthMethod(METHODS, { GOOGLE_API_KEY: "AIza..." })).toBe("vertex-ai");
-    expect(geminiAuthMethod(METHODS, { GEMINI_API_KEY: " " })).toBe("oauth-personal");
+    expect(geminiAuthMethod(METHODS, { GEMINI_API_KEY: " " })).toBeNull();
   });
 
-  it("is otherwise the CLI's own Google sign-in, or none when the CLI does not offer it", () => {
+  it("is the CLI's own Google sign-in only when the CLI stored one, so a turn never starts a browser sign-in", () => {
+    expect(geminiAuthMethod(METHODS, {})).toBeNull();
+    mkdirSync(geminiDir, { recursive: true });
+    writeFileSync(credsPath, "{}");
     expect(geminiAuthMethod(METHODS, {})).toBe("oauth-personal");
     expect(geminiAuthMethod([{ id: "gemini-api-key" }], {})).toBeNull();
     expect(geminiAuthMethod([], { GEMINI_API_KEY: "AIza..." })).toBeNull();

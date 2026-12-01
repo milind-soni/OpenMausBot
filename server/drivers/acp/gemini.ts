@@ -14,14 +14,17 @@ const nonBlank = (value: string | undefined): boolean => Boolean(value?.trim());
 /** Signed in by a key the instance names, or by the Google sign-in Gemini CLI stored itself. Security: the CLI's
  * sign-in file is only looked for, never opened: its tokens are the CLI's alone. */
 export function geminiIsAuthenticated(env: Record<string, string | undefined>): boolean {
-  return nonBlank(env.GEMINI_API_KEY) || nonBlank(env.GOOGLE_API_KEY) || existsSync(join(userHome(env), ".gemini", "oauth_creds.json"));
+  return nonBlank(env.GEMINI_API_KEY) || nonBlank(env.GOOGLE_API_KEY) || geminiStoredSignIn(env);
 }
 
-/** The ACP auth method a session sends: a key method only when its key is set, else the CLI's own Google sign-in. */
+const geminiStoredSignIn = (env: Record<string, string | undefined>): boolean => existsSync(join(userHome(env), ".gemini", "oauth_creds.json"));
+
+/** The ACP auth method a session sends: a key method only when its key is set, else the Google sign-in the CLI stored
+ * itself, and none at all when there is neither, so a turn never starts the CLI's browser sign-in. */
 export function geminiAuthMethod(methods: Array<{ id?: string }>, env: Record<string, string | undefined>): string | null {
   const ids = methods.map((method) => method.id).filter((id): id is string => typeof id === "string");
-  const wanted = nonBlank(env.GEMINI_API_KEY) ? "gemini-api-key" : nonBlank(env.GOOGLE_API_KEY) ? "vertex-ai" : "oauth-personal";
-  return ids.includes(wanted) ? wanted : null;
+  const wanted = nonBlank(env.GEMINI_API_KEY) ? "gemini-api-key" : nonBlank(env.GOOGLE_API_KEY) ? "vertex-ai" : geminiStoredSignIn(env) ? "oauth-personal" : null;
+  return wanted !== null && ids.includes(wanted) ? wanted : null;
 }
 
 /** `--approval-mode auto_edit` approves edits, `--yolo` everything; Gemini has no automatic reviewer, so Auto stays Ask. */

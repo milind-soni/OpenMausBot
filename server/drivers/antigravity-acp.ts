@@ -24,8 +24,8 @@
 // while a Windows unpack is still growing.
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
-import { lstat, mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { constants, existsSync, statSync } from "node:fs";
+import { access, lstat, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
@@ -334,7 +334,7 @@ export async function antigravityProfileAuthenticated(profile: AntigravityProfil
   try {
     const info = await stat(profile.tokenPath);
     if (!info.isFile() || info.size <= 0 || info.size > 1024 * 1024) return false;
-    await readFile(profile.tokenPath, { encoding: "utf8" });
+    await access(profile.tokenPath, constants.R_OK);
     const refused = refusedTokens.get(profile.tokenPath);
     if (refused === tokenStamp(info)) return false;
     if (refused !== undefined) refusedTokens.delete(profile.tokenPath);
