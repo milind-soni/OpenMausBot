@@ -73,9 +73,10 @@ export function ThreadSwitcherPill({ bot, tabs, head, label, panelOpen, onToggle
   const canWrite = bot.yourAccess !== "view";
   const { pointer, onPointerDown } = usePointerUse();
 
-  const items: SidebarMenuItem[] = tabs.map((tab) => {
+  const tasks = new Map(bot.tasks?.map((task) => [task.threadId, task]));
+  const itemFor = (tab: ThreadTab): SidebarMenuItem => {
     const selected = tab.threadId === active;
-    const task = tab.draft ? undefined : bot.tasks?.find((each) => each.threadId === tab.threadId);
+    const task = tab.draft ? undefined : tasks.get(tab.threadId);
     const at = task ? threadRecency(task) : 0;
     return {
       key: `thread:${tab.threadId}`,
@@ -87,7 +88,20 @@ export function ThreadSwitcherPill({ bot, tabs, head, label, panelOpen, onToggle
       trailing: selected && (tab.working || tab.pinned) ? <ThreadMark tab={tab} /> : undefined,
       onSelect: () => { if (!selected) dispatch({ type: "switchTask", botId: bot.id, threadId: tab.threadId }); },
     };
-  });
+  };
+  const folders = new Map(bot.projects?.map((folder) => [folder.id, { name: folder.name, items: [] as SidebarMenuItem[] }]));
+  const unfiled: SidebarMenuItem[] = [];
+  for (const tab of tabs) {
+    const folder = folders.get(tasks.get(tab.threadId)?.projectId ?? "");
+    (folder?.items ?? unfiled).push(itemFor(tab));
+  }
+  const items: SidebarMenuItem[] = [];
+  const groups = [...folders.values(), { name: t("folder.none"), items: unfiled }];
+  for (const group of groups) {
+    if (!group.items.length) continue;
+    if (folders.size) group.items[0]!.heading = group.name;
+    items.push(...group.items);
+  }
   if (canWrite) {
     items.push({ key: "new-thread", separatorBefore: true, label: t("task.newShort"), icon: <SquarePen size={16} />,
       trailing: <ShortcutHint id="new-thread" />, onSelect: () => dispatch({ type: "newTask", botId: bot.id }) });
