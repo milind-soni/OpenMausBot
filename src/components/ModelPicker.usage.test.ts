@@ -271,6 +271,7 @@ describe("the model menu's usage rings", () => {
     expect(shownRows(menu)).toEqual([]);
     expect(menu.querySelector("[data-usage-unavailable-reason]")?.textContent).toContain("OpenAI doesn't provide remaining usage");
     expect(menu.querySelector("[data-usage-unavailable-reason]")?.textContent).not.toContain("%");
+    expect(menu.querySelector<HTMLAnchorElement>("[data-usage-external]")?.href).toBe("https://chatgpt.com/#settings/Usage");
   });
 
   it("keeps the usage section when the bot's own direct ChatGPT plan is the only account", async () => {

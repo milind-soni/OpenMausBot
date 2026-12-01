@@ -86,13 +86,22 @@ export const PRODUCT_FLEET_ADDITIONS = {
   ...CUSTOM_ONLY,
 } as const;
 
+const fieldsOf = (config: unknown): Record<string, unknown> =>
+  typeof config === "object" && config !== null && !Array.isArray(config) ? config as Record<string, unknown> : {};
+
+/** A saved `chatgpt` entry that a settings save wrote without the plan sign-in mode, so it has been running on the first
+ * Codex account's own login. One with its own Codex home, Company billing or a direct API is the person's own setup. */
+export function chatgptPlanLostSignIn(saved: InstanceConfig | undefined): boolean {
+  const fields = fieldsOf(saved?.config);
+  return saved?.driver === DEFAULT_FLEET.chatgpt.driver && fields.authMode === undefined && !fields.managed && !fields.endpoint && !saved.environment?.CODEX_HOME;
+}
+
 /** A saved ChatGPT plan keeps the person's name, environment and config, but regains the built-in plan sign-in mode and Codex CLI path it predates. */
 export function withChatGptPlanDefaults(saved: InstanceConfig | undefined, codex: InstanceConfig | undefined): InstanceConfig | undefined {
   const defaults = DEFAULT_FLEET.chatgpt;
   if (saved?.driver !== defaults.driver) return saved;
-  const savedConfig = typeof saved.config === "object" && saved.config !== null && !Array.isArray(saved.config) ? saved.config : {};
-  const fields = savedConfig as Record<string, unknown>;
-  const config: Record<string, unknown> = fields.managed || fields.endpoint ? { ...fields } : { ...(defaults.config as Record<string, unknown> | undefined), ...fields };
+  const fields = fieldsOf(saved.config);
+  const config: Record<string, unknown> = chatgptPlanLostSignIn(saved) || fields.authMode ? { ...fieldsOf(defaults.config), ...fields } : { ...fields };
   const cli = (codex?.config as { cli?: unknown } | undefined)?.cli;
   return { ...defaults, ...saved, config: config.cli || typeof cli !== "string" || !cli ? config : { ...config, cli } };
 }

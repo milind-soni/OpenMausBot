@@ -124,6 +124,8 @@ export function UsageRing({ limit, className }: { limit: EngineLimit; className?
   );
 }
 
+/** ChatGPT keeps the plan's usage across every app signed in with it on its own Usage page. */
+const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";
 type UnavailableUsage = EngineLimit & { usageUnavailable: true };
 const isUnavailableUsage = (limit: EngineLimit): limit is UnavailableUsage => "usageUnavailable" in limit && limit.usageUnavailable === true;
 
@@ -155,7 +157,12 @@ export function UsageRows({ limit }: { limit: EngineLimit }) {
         {checkedAt > 0 && <span data-usage-checked className="shrink-0 text-[12px] leading-4 text-ink-tertiary">{t("limits.checked", { when: threadUpdatedLabel(checkedAt, now) })}</span>}
       </div>
       {unavailable ? (
-        <p data-usage-unavailable-reason className="text-[12px] leading-4 text-ink-tertiary">{t("limits.chatGptPlanUnavailable")}</p>
+        <p data-usage-unavailable-reason className="text-[12px] leading-4 text-ink-tertiary">
+          {t("limits.chatGptPlanUnavailable")}{" "}
+          <a href={CHATGPT_USAGE_URL} target="_blank" rel="noreferrer" data-usage-external className="font-medium text-ink underline underline-offset-2 hover:text-ink-secondary">
+            {t("limits.chatGptPlanUsageLink")}
+          </a>
+        </p>
       ) : (
         <>
           {usageRows(limit).map((row) => (
