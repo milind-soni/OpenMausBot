@@ -1,104 +1,34 @@
-import { useEffect, useRef, useState } from "react";
-import { reducedMotion } from "@/components/MenuMotion";
-
-/** Time constant for draining a bursty stream delta smoothly across animation frames. */
+/** A single delta that adds more than this many characters is a burst worth spreading over frames; anything smaller is
+ * drawn as it arrives, with no frame of its own. */
+export const PACE_BURST_CHARS = 96;
+/** A burst's backlog closes with this time constant, but never slower than MIN_CHARS_PER_SEC. */
 const CATCHUP_MS = 110;
 const MIN_CHARS_PER_SEC = 140;
-/**
- * Small token-by-token deltas (<= 36 chars) already arrive at a smooth cadence; pass them through
- * synchronously so steady streaming adds zero latency or extra renders, and engage multi-frame
- * pacing only when a provider flushes a large burst at once.
- */
-export const PACE_BURST_THRESHOLD = 36;
+/** A frame this long after the last one means the page was in the background: what is waiting shows at once. */
+export const PACE_STALE_FRAME_MS = 250;
 
-/**
- * Advances `shown` toward `target.length` for one frame (`dtMs`), snapping forward to the next
- * whitespace boundary when one sits close by so partial words do not flicker mid-stream.
- */
-export function nextPacedLength(shown: number, target: string, dtMs: number): number {
-  const goal = target.length;
-  if (shown >= goal) return goal;
-  const gap = goal - shown;
-  const dt = Math.min(Math.max(dtMs, 4), 64);
-  const step = Math.max(Math.ceil((gap * dt) / CATCHUP_MS), Math.ceil((MIN_CHARS_PER_SEC * dt) / 1000));
-  let next = Math.min(goal, shown + step);
-  if (next < goal) {
-    const lookahead = Math.min(goal, next + 12);
-    for (let i = next; i < lookahead; i++) {
-      const ch = target.charCodeAt(i);
-      if (ch === 32 || ch === 10 || ch === 9) {
-        next = i + 1;
-        break;
-      }
-    }
-  }
-  return next;
+const SPACE = /[ \n]/;
+/** Characters that belong to the one before them, so a cut must never fall just before one. */
+const JOINS_PREVIOUS = /^(?:\p{M}|\u200d)/u;
+
+/** Where the words that streamed so far may be cut: just after their last space or line break (all of it once done). */
+export function wordBoundary(text: string, done: boolean): number {
+  return done ? text.length : Math.max(text.lastIndexOf(" "), text.lastIndexOf("\n")) + 1;
 }
 
-/**
- * Smooths bursty streaming text deltas across requestAnimationFrame ticks while keeping small
- * steady deltas, initial mount, stream completion, hidden tabs, and reduced motion instantaneous.
- */
-export function usePacedText(target: string, active: boolean): string {
-  const [, setTick] = useState(0);
-  const shownRef = useRef(target.length);
-  const targetRef = useRef(target);
-  const rafRef = useRef(0);
-  const lastAtRef = useRef(0);
-
-  targetRef.current = target;
-
-  const canPace =
-    active &&
-    typeof requestAnimationFrame === "function" &&
-    !reducedMotion() &&
-    (typeof document === "undefined" || !document.hidden);
-
-  const backlog = target.length - shownRef.current;
-  const pacingNow = canPace && (rafRef.current !== 0 ? backlog > 0 : backlog > PACE_BURST_THRESHOLD);
-  if (!pacingNow) {
-    shownRef.current = target.length;
-  } else if (shownRef.current > target.length) {
-    shownRef.current = target.length;
+/** The first cut at or after `from` that falls just after a space and before a new character, else `goal`. */
+function cutFrom(text: string, from: number, goal: number): number {
+  for (let at = Math.max(1, from); at < goal; at++) {
+    if (SPACE.test(text[at - 1]!) && !JOINS_PREVIOUS.test(text.slice(at, at + 1))) return at;
   }
+  return goal;
+}
 
-  useEffect(() => {
-    if (!pacingNow) {
-      if (rafRef.current) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = 0;
-      }
-      return;
-    }
-
-    if (rafRef.current) return;
-    lastAtRef.current = performance.now();
-
-    const tick = (now: number) => {
-      rafRef.current = 0;
-      const latest = targetRef.current;
-      const dt = now - lastAtRef.current;
-      lastAtRef.current = now;
-      const next = nextPacedLength(shownRef.current, latest, dt);
-      shownRef.current = next;
-      setTick((value) => value + 1);
-      if (next < latest.length) {
-        rafRef.current = requestAnimationFrame(tick);
-      }
-    };
-
-    rafRef.current = requestAnimationFrame(tick);
-  }, [pacingNow, target.length]);
-
-  useEffect(
-    () => () => {
-      if (rafRef.current) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = 0;
-      }
-    },
-    [],
-  );
-
-  return shownRef.current >= target.length ? target : target.slice(0, shownRef.current);
+/** How much of `text` to show after a frame of `dtMs`, moving from `shown` toward `goal` (a cut `wordBoundary` gave).
+ * It only ever stops just after a space, so a word, a link or an emoji is never split; with no space ahead it shows all. */
+export function nextPacedLength(shown: number, text: string, goal: number, dtMs: number): number {
+  if (shown >= goal) return goal;
+  const dt = Math.min(Math.max(dtMs, 4), 64);
+  const step = Math.max(Math.ceil(((goal - shown) * dt) / CATCHUP_MS), Math.ceil((MIN_CHARS_PER_SEC * dt) / 1000));
+  return shown + step >= goal ? goal : cutFrom(text, shown + step, goal);
 }

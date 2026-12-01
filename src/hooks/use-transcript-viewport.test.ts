@@ -879,14 +879,24 @@ describe("following a reply and coming back to a conversation", () => {
     expect(scroller.calls.at(-1)).toEqual({ top: scroller.scrollHeight });
 
     noteLiveReplyEvent({ eventId: "d1", provider: "claudeAgent", threadId: "thread", createdAt: "", turnId: "t", type: "content.delta", streamKind: "assistant_text", delta: "Streaming words " } as RuntimeEvent);
-    const beforeGlide = scroller.scrollTop;
-    const callsBeforeGlide = scroller.calls.length;
+    const from = scroller.scrollTop;
     grow();
-    // Streaming growth glides via the rAF chase rather than jumping in one frame.
-    expect(scroller.calls.length).toBe(callsBeforeGlide);
-    expect(scroller.scrollTop).toBe(beforeGlide);
-    // Settling back to bottom keeps following; scrolling up immediately yields.
-    scroller.scrollTop = scroller.bottom;
+    expect(scroller.scrollTop, "the glide starts on the next frame").toBe(from);
+    const seen: number[] = [];
+    const start = performance.now();
+    for (let frame = 1; frame <= 60 && frames.length; frame++) {
+      const queued = frames;
+      frames = [];
+      for (const run of queued) run(start + frame * 16);
+      seen.push(scroller.scrollTop);
+      view.current.scrollHandlers.onScroll();
+    }
+    for (const run of frames.splice(0)) run(start + 61 * 16);
+    expect(frames, "the glide stops once it arrives").toEqual([]);
+    expect(seen.indexOf(scroller.bottom), "it took several frames").toBeGreaterThan(3);
+    expect(seen, "only ever down").toEqual([...seen].sort((a, b) => a - b));
+    expect(scroller.scrollTop).toBe(scroller.bottom);
+    expect(view.current.following, "its own scroll events do not let go of the end").toBe(true);
 
     readUpTo(view, 100);
     const calls = scroller.calls.length;

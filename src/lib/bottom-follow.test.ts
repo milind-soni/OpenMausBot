@@ -1,33 +1,61 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { followBottomGrowth, haltBottomChase } from "./bottom-follow";
 
-function installRafHarness() {
-  let now = 1_000;
-  let nextId = 1;
-  const pending = new Map<number, FrameRequestCallback>();
+let now = 1_000;
+let pending = new Map<number, FrameRequestCallback>();
+let nextId = 1;
+
+beforeEach(() => {
+  now = 1_000;
+  pending = new Map();
+  nextId = 1;
   vi.spyOn(performance, "now").mockImplementation(() => now);
-  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-    const id = nextId++;
-    pending.set(id, cb);
-    return id;
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    pending.set(nextId, callback);
+    return nextId++;
   });
-  vi.stubGlobal("cancelAnimationFrame", (id: number) => {
-    pending.delete(id);
-  });
-  const step = (dtMs = 16) => {
-    now += dtMs;
-    const batch = Array.from(pending.entries());
-    pending.clear();
-    for (const [, cb] of batch) cb(now);
-  };
-  return { step, count: () => pending.size };
-}
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => void pending.delete(id));
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+function frame(ms: number) {
+  now += ms;
+  const batch = [...pending.values()];
+  pending.clear();
+  for (const callback of batch) callback(now);
+}
+
+/** A scroller that snaps every scrollTop write the way a browser does, and clamps it to its end. */
+function scrollerWith(snap: (top: number) => number, { scrollHeight = 1_100, clientHeight = 500, scrollTop = 500 } = {}) {
+  let top = scrollTop;
+  const scroller = {
+    scrollHeight,
+    clientHeight,
+    calls: [] as ScrollToOptions[],
+    get scrollTop() {
+      return top;
+    },
+    set scrollTop(value: number) {
+      top = Math.max(0, Math.min(snap(value), scroller.scrollHeight - scroller.clientHeight));
+    },
+    scrollTo(options: ScrollToOptions = {}) {
+      scroller.calls.push(options);
+      if (typeof options.top === "number") scroller.scrollTop = options.top;
+    },
+  };
+  return scroller;
+}
+
+const SNAPS = {
+  "whole pixels": Math.round,
+  "half pixels": (value: number) => Math.round(value * 2) / 2,
+  "whole pixels, rounded down": Math.floor,
+};
 
 describe("followBottomGrowth", () => {
   it("scrolls resized content to its new bottom while following", () => {
@@ -41,7 +69,7 @@ describe("followBottomGrowth", () => {
     expect(calls).toEqual([{ top: 1_240 }]);
   });
 
-  it("falls back to smooth scrollTo when layout metrics are absent", () => {
+  it("falls back to a smooth scroll where the scroller has no layout to read", () => {
     const calls: ScrollToOptions[] = [];
     const scroller = {
       scrollHeight: 1_240,
@@ -50,60 +78,6 @@ describe("followBottomGrowth", () => {
 
     expect(followBottomGrowth(scroller, true, true)).toBe(true);
     expect(calls).toEqual([{ top: 1_240, behavior: "smooth" }]);
-  });
-
-  it("glides smoothly via rAF chase while streaming and settles at bottom", () => {
-    const raf = installRafHarness();
-    const scroller = {
-      scrollHeight: 1_100,
-      clientHeight: 500,
-      scrollTop: 500,
-      scrollTo: ({ top }: ScrollToOptions = {}) => {
-        if (typeof top === "number") scroller.scrollTop = Math.min(top, scroller.scrollHeight - scroller.clientHeight);
-      },
-    };
-
-    expect(followBottomGrowth(scroller, true, true)).toBe(true);
-    raf.step(16);
-    expect(scroller.scrollTop).toBeGreaterThan(500);
-    expect(scroller.scrollTop).toBeLessThan(600);
-
-    // Additional growth during the chase is picked up seamlessly without restarting.
-    scroller.scrollHeight = 1_140;
-    expect(followBottomGrowth(scroller, true, true)).toBe(true);
-    for (let i = 0; i < 40 && raf.count() > 0; i++) raf.step(16);
-    expect(scroller.scrollTop).toBe(640);
-    expect(raf.count()).toBe(0);
-  });
-
-  it("yields immediately when halted or when the reader scrolls up", () => {
-    const raf = installRafHarness();
-    const scroller = {
-      scrollHeight: 1_100,
-      clientHeight: 500,
-      scrollTop: 500,
-      scrollTo: () => {},
-    };
-
-    followBottomGrowth(scroller, true, true);
-    raf.step(16);
-    const afterFirst = scroller.scrollTop;
-    expect(afterFirst).toBeGreaterThan(500);
-
-    // Simulate user pulling upward.
-    scroller.scrollTop = afterFirst - 20;
-    raf.step(16);
-    expect(scroller.scrollTop).toBe(afterFirst - 20);
-    expect(raf.count()).toBe(0);
-
-    // Explicit halt stops a fresh chase immediately.
-    followBottomGrowth(scroller, true, true);
-    expect(raf.count()).toBe(1);
-    haltBottomChase(scroller);
-    expect(raf.count()).toBe(0);
-    const haltedAt = scroller.scrollTop;
-    raf.step(16);
-    expect(scroller.scrollTop).toBe(haltedAt);
   });
 
   it("preserves scrollback when bottom-follow is detached", () => {
@@ -115,5 +89,117 @@ describe("followBottomGrowth", () => {
 
     expect(followBottomGrowth(scroller, false)).toBe(false);
     expect(calls).toEqual([]);
+  });
+
+  for (const [name, snap] of Object.entries(SNAPS)) {
+    for (const [hz, ms] of [[60, 1000 / 60], [120, 1000 / 120]] as const) {
+      for (const dpr of [1, 2]) {
+        it(`glides all the way to the end on a scroller that snaps to ${name}, at ${hz} Hz and ${dpr}x, then stops asking for frames`, () => {
+          vi.stubGlobal("window", { devicePixelRatio: dpr });
+          const scroller = scrollerWith(snap);
+          scroller.scrollHeight += 37;
+          followBottomGrowth(scroller, true, true);
+          const tops: number[] = [];
+          for (let i = 0; i < 400 && pending.size; i++) {
+            frame(ms);
+            tops.push(scroller.scrollTop);
+          }
+          expect(pending.size, "no frame left asked for").toBe(0);
+          expect(scroller.scrollTop).toBe(637);
+          expect(tops.length, "a glide, not a jump").toBeGreaterThan(hz === 60 ? 8 : 16);
+          expect(tops.length, "and not a long one").toBeLessThan(hz === 60 ? 40 : 80);
+          expect(tops, "only ever down").toEqual([...tops].sort((a, b) => a - b));
+        });
+      }
+    }
+  }
+
+  it("takes growth during a glide into the same glide", () => {
+    const scroller = scrollerWith(Math.round);
+    scroller.scrollHeight += 40;
+    followBottomGrowth(scroller, true, true);
+    frame(16);
+    expect(scroller.scrollTop).toBeGreaterThan(500);
+    scroller.scrollHeight += 40;
+    followBottomGrowth(scroller, true, true);
+    expect(pending.size, "one glide").toBe(1);
+    for (let i = 0; i < 400 && pending.size; i++) frame(16);
+    expect(pending.size).toBe(0);
+    expect(scroller.scrollTop).toBe(680);
+  });
+
+  it("ends after the stream ends even when it grew every frame", () => {
+    const scroller = scrollerWith((value) => Math.round(value * 2) / 2);
+    for (let i = 0; i < 200; i++) {
+      scroller.scrollHeight += 6;
+      followBottomGrowth(scroller, true, true);
+      frame(1000 / 60);
+    }
+    for (let i = 0; i < 200 && pending.size; i++) frame(1000 / 60);
+    expect(pending.size).toBe(0);
+    expect(scroller.scrollTop).toBe(scroller.scrollHeight - scroller.clientHeight);
+  });
+
+  it("lands at once on a jump bigger than most of the view, with no glide", () => {
+    const scroller = scrollerWith(Math.round);
+    scroller.scrollHeight += 2_000;
+    followBottomGrowth(scroller, true, true);
+    expect(scroller.calls).toEqual([{ top: 3_100 }]);
+    expect(scroller.scrollTop).toBe(2_600);
+    expect(pending.size).toBe(0);
+  });
+
+  it("lands at once when a jump arrives during a glide", () => {
+    const scroller = scrollerWith(Math.round);
+    scroller.scrollHeight += 40;
+    followBottomGrowth(scroller, true, true);
+    frame(16);
+    scroller.scrollHeight += 2_000;
+    followBottomGrowth(scroller, true, true);
+    expect(pending.size).toBe(0);
+    expect(scroller.scrollTop).toBe(scroller.scrollHeight - scroller.clientHeight);
+  });
+
+  it("ends on the frame a write does not move the scroller, at the end", () => {
+    const scroller = scrollerWith(() => 500);
+    scroller.scrollHeight += 40;
+    followBottomGrowth(scroller, true, true);
+    frame(16);
+    expect(pending.size).toBe(0);
+    expect(scroller.calls).toEqual([{ top: 1_140 }]);
+  });
+
+  for (const [who, move] of [["the reader scrolls up", -20], ["something else scrolls it down", 15]] as const) {
+    it(`lets go at once when ${who}, and never writes again`, () => {
+      const scroller = scrollerWith(Math.round, { scrollHeight: 1_200 });
+      scroller.scrollHeight += 40;
+      followBottomGrowth(scroller, true, true);
+      frame(16);
+      const theirs = scroller.scrollTop + move;
+      scroller.scrollTop = theirs;
+      frame(16);
+      expect(scroller.scrollTop).toBe(theirs);
+      expect(pending.size).toBe(0);
+      expect(scroller.calls).toEqual([]);
+    });
+  }
+
+  it("stops a glide when halted, and when growth arrives while not following", () => {
+    const scroller = scrollerWith(Math.round);
+    scroller.scrollHeight += 40;
+    followBottomGrowth(scroller, true, true);
+    haltBottomChase(scroller);
+    expect(pending.size).toBe(0);
+    followBottomGrowth(scroller, true, true);
+    expect(followBottomGrowth(scroller, false, true)).toBe(false);
+    expect(pending.size).toBe(0);
+    expect(scroller.scrollTop).toBe(500);
+  });
+
+  it("asks for nothing when already at the end", () => {
+    const scroller = scrollerWith(Math.round, { scrollHeight: 1_000 });
+    followBottomGrowth(scroller, true, true);
+    expect(pending.size).toBe(0);
+    expect(scroller.calls).toEqual([]);
   });
 });

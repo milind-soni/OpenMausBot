@@ -131,7 +131,7 @@ import { otherSpeaker } from "@/lib/own-profile"; import { useSharedRun } from "
 import { latestFailure, latestReply, type TranscriptSnapshot } from "@/lib/transcript-announcer";
 import { pendingApprovals } from "./PendingApproval";
 import { TranscriptAnnouncer } from "./TranscriptAnnouncer";
-import { JumpToLatestButton } from "./JumpToLatestButton"; import { useTranscriptEnter } from "@/lib/transcript-enter";
+import { JumpToLatestButton } from "./JumpToLatestButton";
 import { BOT_BUBBLE_FINISH, isBotTextRow, joinedCorners, needsStamp, quietRow, simpleRowLayout, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_BUBBLE_TEXT, SIMPLE_STACKED, SIMPLE_USER_BUBBLE, type BubbleJoin } from "./chat-bubble";
 import { ThreadGoals } from "./ThreadGoals";
 const USER_COLLAPSE_CHARS = 600;
@@ -780,7 +780,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
     hasMore: bot.hasMore, rests: staysInView,
   });
 
-  useTranscriptEnter(transcriptRef, transcriptKey); const lastBotTextId = useMemo(
+  const lastBotTextId = useMemo(
     () => regenerateTarget(messages, bot.id),
     [messages, bot.id],
   ); const unreadDivider = useUnreadDivider({ threadId: bot.threadId, messages: chatMessages, following });
@@ -1146,7 +1146,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
 
       <div ref={composerDockRef} className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] chat-column-dock">
       {skillBurger && <SkillBurgerSlot botId={bot.id} threadId={bot.threadId} busy={Boolean(bot.busy)} canWrite={mayWrite} messages={messages} liveTools={liveTools} transcriptKey={transcriptKey} />}
-      <div className="relative"><JumpToLatestButton open={showJumpToLatest} onClick={jumpToLatest} className="pointer-events-auto bottom-2" /></div>
+      {showJumpToLatest && <div className="relative"><JumpToLatestButton onClick={jumpToLatest} className="pointer-events-auto bottom-2" /></div>}
       <BotExchangeLine />
       <LiveCallBar bot={bot} />
       {canWrite === false ? (

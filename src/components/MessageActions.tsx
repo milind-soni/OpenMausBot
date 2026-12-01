@@ -327,7 +327,7 @@ export function CopyButton({ text, className }: { text: string; className?: stri
         className,
       )}
     >
-      <CopyFeedbackIcon state={state} size={ACTION_ICON.size} />
+      <CopyFeedbackIcon state={state} {...ACTION_ICON} />
     </button>
   );
 }

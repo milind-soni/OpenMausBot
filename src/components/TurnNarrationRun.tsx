@@ -1,11 +1,9 @@
 // Providers such as Grok narrate before tools.
 import { memo, useEffect, useState, type ReactNode } from "react";
 import { Check, ChevronRight } from "lucide-react";
-import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { Message } from "@/state/store";
 import { sameItems } from "@/state/store-select";
-import { useMenuMotion } from "./MenuMotion";
 
 type Props = {
   label: string;
@@ -22,7 +20,6 @@ export const TurnNarrationRun = memo(function TurnNarrationRun({ label, title, f
   useEffect(() => {
     if (forceOpen) setOpen(true);
   }, [forceOpen]);
-  const panel = useMenuMotion(open);
 
   return (
     <div className="flex flex-col gap-2">
@@ -36,26 +33,10 @@ export const TurnNarrationRun = memo(function TurnNarrationRun({ label, title, f
         >
           <Check size={13} className="text-success" />
           <span>{label}</span>
-          <ChevronRight
-            size={13}
-            className={cn(
-              "transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
-              open && "rotate-90",
-            )}
-          />
+          <ChevronRight size={13} className={open ? "chevron-turn rotate-90" : "chevron-turn"} />
         </button>
       </div>
-      {panel.shown && (
-        <div
-          data-open={panel.closing ? "false" : "true"}
-          {...panel.exitProps}
-          className="narration-accordion"
-        >
-          <div className="flex flex-col gap-2">
-            {steps ? steps.map(step) : children}
-          </div>
-        </div>
-      )}
+      {open && (steps ? steps.map(step) : children)}
     </div>
   );
 }, sameProps);

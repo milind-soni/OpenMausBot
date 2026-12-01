@@ -34,24 +34,18 @@ export function ComposerSendButton({ compact, waits, label, title, look, disable
   const alternate = menu?.choices[1] !== "restart" ? menu?.choices[1] : undefined;
   const button = (
     <button
-      onClick={(event) => {
-        tapHaptic();
-        onSend(event.metaKey || event.ctrlKey);
-      }}
-      data-composer-send=""
+      onClick={(event) => { tapHaptic(); onSend(event.metaKey || event.ctrlKey); }} data-composer-send=""
       disabled={disabled}
       aria-label={label}
       title={menu && alternate ? t("composer.followUp.buttonTitle", { title, key: menu.alternateKey, alternate: t(`composer.followUp.${alternate}`) }) : title}
       style={waits ? undefined : look.style}
       className={cn(
-        "flex shrink-0 items-center justify-center rounded-full animate-[slot-fade-in_140ms_cubic-bezier(0.22,1,0.36,1)] transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:animate-none motion-reduce:transition-none disabled:cursor-default",
-        compact ? "size-7" : "size-8",
+        "flex shrink-0 items-center justify-center rounded-full disabled:cursor-default",
+        compact ? "size-7 animate-[slot-fade-in_120ms_ease-out]" : "size-8",
         waits ? "bg-raised text-ink-secondary hover:bg-raised-hover" : look.className,
       )}
     >
-      {waits
-        ? <Clock key="wait" size={compact ? 14 : 15} className="animate-icon-morph" />
-        : <ArrowUp key="send" size={16} strokeWidth={1.75} absoluteStrokeWidth className="animate-icon-morph" />}
+      {waits ? <Clock size={compact ? 14 : 15} /> : <ArrowUp size={16} strokeWidth={1.75} absoluteStrokeWidth />}
     </button>
   );
   if (!menu) return button;

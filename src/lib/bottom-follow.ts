@@ -8,85 +8,92 @@ interface BottomFollowScroller {
   clientHeight?: number;
   scrollTo(options?: ScrollToOptions): void;
 }
+type ChaseScroller = BottomFollowScroller & { scrollTop: number; clientHeight: number };
 
-interface ChaseState {
+interface Chase {
   raf: number;
+  /** Where the chase has got to, unrounded: a scroller that snaps scrollTop to device pixels would stall a chase that read it back. */
+  pos: number;
+  /** scrollTop as last read after the chase's own write; anything else moving it ends the chase. */
+  seen: number;
   lastTime: number;
-  lastTop: number;
+  frames: number;
 }
 
-const chases = new WeakMap<BottomFollowScroller, ChaseState>();
-const CHASE_LAMBDA = 16;
-const CHASE_SNAP_PX = 0.75;
+const chases = new WeakMap<BottomFollowScroller, Chase>();
+/** Per second: about 23% of the gap closes in a 16 ms frame. */
+const CHASE_RATE = 16;
+/** A chase that has not arrived after this many frames (two seconds at 60 Hz) lands at once. */
+const MAX_CHASE_FRAMES = 120;
+/** Growth past this share of the view lands at once instead of a long glide. */
+const SNAP_SHARE = 0.75;
 
-/** Cancels any active damped follow scroll on `scroller` immediately (e.g. when the reader takes over). */
+const devicePixel = () => 1 / (typeof window !== "undefined" && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1);
+const bottomOf = (scroller: ChaseScroller) => Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+
+/** Ends `scroller`'s glide toward the bottom at once, where it is (the reader took over, or the view jumped). */
 export function haltBottomChase(scroller: BottomFollowScroller | null | undefined): void {
-  if (!scroller) return;
-  const active = chases.get(scroller);
+  const active = scroller && chases.get(scroller);
   if (!active) return;
   cancelAnimationFrame(active.raf);
   chases.delete(scroller);
 }
 
-function canChase(scroller: BottomFollowScroller): scroller is BottomFollowScroller & { scrollTop: number; clientHeight: number } {
-  return (
-    typeof requestAnimationFrame === "function" &&
-    typeof scroller.scrollTop === "number" &&
-    typeof scroller.clientHeight === "number" &&
-    scroller.clientHeight > 0
-  );
+function canChase(scroller: BottomFollowScroller): scroller is ChaseScroller {
+  return typeof requestAnimationFrame === "function" && typeof scroller.scrollTop === "number" && typeof scroller.clientHeight === "number" && scroller.clientHeight > 0;
 }
 
+function land(scroller: BottomFollowScroller): void {
+  haltBottomChase(scroller);
+  scroller.scrollTo({ top: scroller.scrollHeight });
+}
+
+function step(scroller: ChaseScroller, chase: Chase, now: number): void {
+  const top = scroller.scrollTop;
+  if (Math.abs(top - chase.seen) > 1) {
+    chases.delete(scroller);
+    return;
+  }
+  const target = bottomOf(scroller);
+  const remaining = target - chase.pos;
+  const pixel = devicePixel();
+  if (remaining <= pixel / 2 || chase.frames >= MAX_CHASE_FRAMES || remaining > scroller.clientHeight * SNAP_SHARE) return land(scroller);
+  const dt = Math.min(Math.max(now - chase.lastTime, 4), 64) / 1000;
+  chase.lastTime = now;
+  chase.frames += 1;
+  chase.pos = Math.min(target, chase.pos + Math.max(remaining * (1 - Math.exp(-CHASE_RATE * dt)), pixel));
+  scroller.scrollTop = chase.pos;
+  const after = scroller.scrollTop;
+  if (after === top || chase.pos >= target) return land(scroller);
+  chase.seen = after;
+  chase.raf = requestAnimationFrame((time) => step(scroller, chase, time));
+}
+
+/** Keeps a following transcript at its end as it grows: at once, or, with `smooth` (a reply streaming in), by a glide
+ * that closes most of the gap each frame and stops when it arrives, when the scroller stops moving, or when anything
+ * else moves it. Returns whether it followed. */
 export function followBottomGrowth(scroller: BottomFollowScroller, following: boolean, smooth = false): boolean {
   if (!following) {
     haltBottomChase(scroller);
     return false;
   }
   if (!smooth) {
-    haltBottomChase(scroller);
-    scroller.scrollTo({ top: scroller.scrollHeight });
+    land(scroller);
     return true;
   }
   if (!canChase(scroller)) {
     scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
     return true;
   }
-  const target = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-  const gap = target - scroller.scrollTop;
-  if (gap <= CHASE_SNAP_PX || gap > scroller.clientHeight * 1.5) {
-    haltBottomChase(scroller);
-    scroller.scrollTo({ top: scroller.scrollHeight });
+  const gap = bottomOf(scroller) - (chases.get(scroller)?.pos ?? scroller.scrollTop);
+  if (gap > scroller.clientHeight * SNAP_SHARE) {
+    land(scroller);
     return true;
   }
-  if (chases.has(scroller)) return true;
-
-  const state: ChaseState = { raf: 0, lastTime: performance.now(), lastTop: scroller.scrollTop };
-  const step = (now: number) => {
-    // If the reader scrolled upward since our last frame, yield control immediately.
-    if (scroller.scrollTop < state.lastTop - 2) {
-      chases.delete(scroller);
-      return;
-    }
-    const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-    const remaining = maxTop - scroller.scrollTop;
-    if (remaining <= CHASE_SNAP_PX) {
-      scroller.scrollTop = maxTop;
-      chases.delete(scroller);
-      return;
-    }
-    const dt = Math.min(Math.max((now - state.lastTime) / 1000, 0.004), 0.064);
-    state.lastTime = now;
-    const nextTop = scroller.scrollTop + remaining * (1 - Math.exp(-CHASE_LAMBDA * dt));
-    scroller.scrollTop = maxTop - nextTop <= CHASE_SNAP_PX ? maxTop : nextTop;
-    state.lastTop = scroller.scrollTop;
-    if (maxTop - scroller.scrollTop <= CHASE_SNAP_PX) {
-      chases.delete(scroller);
-      return;
-    }
-    state.raf = requestAnimationFrame(step);
-  };
-  chases.set(scroller, state);
-  state.raf = requestAnimationFrame(step);
+  if (gap <= devicePixel() / 2 || chases.has(scroller)) return true;
+  const chase: Chase = { raf: 0, pos: scroller.scrollTop, seen: scroller.scrollTop, lastTime: performance.now(), frames: 0 };
+  chases.set(scroller, chase);
+  chase.raf = requestAnimationFrame((time) => step(scroller, chase, time));
   return true;
 }
 
