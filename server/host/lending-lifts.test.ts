@@ -14,7 +14,7 @@ const OWNER = "p_owner";
 
 type Line = { id: string; role: string; kind?: string; card?: any; tool?: { name: string }; text?: string; at?: number; checkBack?: { id: string; dueAt: number; status: string; note: string; startedAt?: number } };
 
-function world({ room = false, busy = false, owners = true, stopped = false, at = 0 } = {}) {
+function world({ room = false, busy = false, owners = true, stopped = false, at = 0, offPath = [] as string[] } = {}) {
   const lines: Line[] = [{ id: "u1", role: "user", kind: "text" }];
   const state = { token: "t1", changed: ["MEMORY.md"], accepted: [] as string[] };
   const continued: unknown[] = [];
@@ -24,7 +24,7 @@ function world({ room = false, busy = false, owners = true, stopped = false, at 
   const deps: LendingLiftDeps = {
     store: {
       messagesFor: () => lines,
-      activePath: () => lines,
+      activePath: () => lines.filter((line) => !offPath.includes(line.id)),
       appendMessage: (_: string, message: any) => { const line = { id: `m${lines.length}`, ...message }; lines.push(line); return line; },
       patchMessage: (_: string, id: string, patch: any) => { const line = lines.find((candidate) => candidate.id === id)!; Object.assign(line, patch); return line; },
       bot: () => ({ id: "b1", name: "Postmeister", color: "red", threadId: "t1" }),
@@ -449,8 +449,17 @@ describe("the card for a check-back's wake (server/host/lending-lifts.ts)", () =
     const requestId = cardOf(lines).requestId;
     lines.push({ id: "u2", role: "user", kind: "text" });
     answer(requestId, "allow");
-    expect(lifts.checkBackAllowed("t1", "cb1")).toBe(true);
+    expect(lifts.checkBackAllowed("t1", "cb1")).toBe(false);
     expect(continued).toHaveLength(0);
+  });
+  it("its Allow stops counting once someone writes after the card, on any branch", () => {
+    const { lines, lifts, answer, continued } = world({ offPath: ["u2"] });
+    lifts.raise(wake);
+    answer(cardOf(lines).requestId, "allow");
+    expect(continued).toHaveLength(1);
+    expect(lifts.checkBackAllowed("t1", "cb1")).toBe(true);
+    lines.push({ id: "u2", role: "user", kind: "text" });
+    expect(lifts.checkBackAllowed("t1", "cb1")).toBe(false);
   });
   it("doesn't carry on by itself when another check-back started after the card", () => {
     const { lines, lifts, answer, continued } = world();
@@ -461,7 +470,19 @@ describe("the card for a check-back's wake (server/host/lending-lifts.ts)", () =
     lines[1]!.checkBack!.status = "started";
     lines[1]!.checkBack!.startedAt = 20;
     answer(card.card.requestId, "allow");
-    expect(lifts.checkBackAllowed("t1", "cb1")).toBe(true);
+    expect(lifts.checkBackAllowed("t1", "cb1")).toBe(false);
+    expect(continued).toHaveLength(0);
+  });
+  it("doesn't carry on by itself when another check-back on another branch started after the card", () => {
+    const { lines, lifts, answer, continued } = world({ offPath: ["cb2-line"] });
+    lines.push({ id: "cb2-line", role: "bot", kind: "activity", checkBack: { id: "cb2", dueAt: 1, status: "pending", note: "n" } } as Line);
+    lifts.raise(wake);
+    const card = lines.at(-1)!;
+    card.at = 10;
+    lines[1]!.checkBack!.status = "started";
+    lines[1]!.checkBack!.startedAt = 20;
+    answer(card.card.requestId, "allow");
+    expect(lifts.checkBackAllowed("t1", "cb1")).toBe(false);
     expect(continued).toHaveLength(0);
   });
   it("still carries on when another check-back only started before the card", () => {

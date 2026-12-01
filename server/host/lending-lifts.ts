@@ -106,16 +106,19 @@ export function createLendingLifts(deps: LendingLiftDeps) {
     return whole.length <= SHOWN_CHARS ? whole : `${whole.slice(0, SHOWN_CHARS)}…\n${serverLine(language, "server.lendingLift.more")}`;
   }
 
+  /** A check-back's card answers no line, so any line written after the card, on any branch, takes over from its Allow,
+   * and so does another check-back that started since: its work is not this one's. */
+  function checkBackOvertaken(threadId: string, lift: Lift): boolean {
+    const lines = store.messagesFor(threadId);
+    const shown = lines.findLastIndex((line) => line.card?.lendingLift?.requestMessageId === lift.requestMessageId), shownAt = lines[shown]?.at ?? 0;
+    return lines.slice(shown + 1).some(userText) || lines.some((line) => line.checkBack && line.checkBack.id !== lift.checkBack?.id && (line.checkBack.startedAt ?? -1) >= shownAt);
+  }
+
   function carryOn(botId: string, threadId: string, lift: Lift, since: number): void {
     if (!store.taskByThread(botId, threadId) || deps.stopped(threadId)) return;
     const { requestMessageId, checkBack } = lift;
-    // Someone wrote since: they lead now. A check-back's card answers no line, so any line after the card counts,
-    // and so does another check-back that started since: its work is not this one's to carry on.
-    const path = store.activePath(threadId);
-    if (checkBack) {
-      const shown = path.findLastIndex((line) => line.card?.lendingLift?.requestMessageId === requestMessageId), shownAt = path[shown]?.at ?? 0;
-      if (path.slice(shown + 1).some(userText) || path.some((line) => line.checkBack && line.checkBack.id !== checkBack.id && (line.checkBack.startedAt ?? -1) >= shownAt)) return;
-    } else if (path.findLast(userText)?.id !== requestMessageId) return;
+    // Someone wrote since: they lead now.
+    if (checkBack ? checkBackOvertaken(threadId, lift) : store.activePath(threadId).findLast(userText)?.id !== requestMessageId) return;
     if (deps.threadBusy(botId, threadId) || deps.queued(botId, threadId)) {
       if (now() - since >= CARRY_ON_MS) return;
       (setTimer(() => carryOn(botId, threadId, lift, since), CARRY_ON_EVERY_MS) as { unref?: () => void }).unref?.();
@@ -182,9 +185,10 @@ export function createLendingLifts(deps: LendingLiftDeps) {
       return index < 0 || typeof at !== "number" ? null : { index, at };
     },
 
-    /** The owner allowed this one check-back's wake on its card. */
+    /** The owner allowed this one check-back's wake on its card, and nothing took over from that Allow since. */
     checkBackAllowed(threadId: string, checkBackId: string): boolean {
-      return store.messagesFor(threadId).some((line) => line.card?.lendingLift?.checkBack?.id === checkBackId && allowedByOwner(line.card));
+      const card = store.messagesFor(threadId).findLast((line) => line.card?.lendingLift?.checkBack?.id === checkBackId)?.card;
+      return Boolean(card?.lendingLift && allowedByOwner(card) && !checkBackOvertaken(threadId, card.lendingLift));
     },
 
     /** The person's answer; null when the request is not one of these cards. */
