@@ -48,6 +48,43 @@ export function deliverLiveCodexProgress(clients: Iterable<LiveProgressClient>, 
   }
 }
 
+type HeartbeatBucket = {
+  timer: ReturnType<typeof setInterval>;
+  ticks: Set<() => void>;
+};
+
+const heartbeatBuckets = new Map<number, HeartbeatBucket>();
+
+/** Shares one unref'd interval across all subscribers using the same cadence, starting lazily and clearing once empty. */
+export function subscribeHeartbeat(everyMs: number, tick: () => void): () => void {
+  let bucket = heartbeatBuckets.get(everyMs);
+  if (!bucket) {
+    const ticks = new Set<() => void>();
+    const timer = setInterval(() => {
+      for (const run of Array.from(ticks)) {
+        if (!ticks.has(run)) continue;
+        try {
+          run();
+        } catch {}
+      }
+    }, everyMs);
+    timer.unref?.();
+    bucket = { timer, ticks };
+    heartbeatBuckets.set(everyMs, bucket);
+  }
+  bucket.ticks.add(tick);
+  let active = true;
+  return () => {
+    if (!active) return;
+    active = false;
+    bucket.ticks.delete(tick);
+    if (bucket.ticks.size === 0) {
+      clearInterval(bucket.timer);
+      if (heartbeatBuckets.get(everyMs) === bucket) heartbeatBuckets.delete(everyMs);
+    }
+  };
+}
+
 export interface SseHeartbeatStream {
   write(chunk: string): boolean;
   end(): void;
@@ -61,21 +98,22 @@ const SSE_HEARTBEAT_FRAME = `: keepalive\n\ndata: ${JSON.stringify({ kind: "ping
 /** Heartbeats `res` while `live()` holds. The returned close stops the heartbeat and runs `onClose` once, before the response ends; it runs by itself when the stream ends, errors or stops being live. */
 export function openSseHeartbeat(res: SseHeartbeatStream, options: { everyMs: number; live: () => boolean; onClose: () => void }): () => void {
   let open = true;
+  let stopHeartbeat: (() => void) | undefined;
   const close = () => {
     if (!open) return;
     open = false;
-    clearInterval(timer);
+    stopHeartbeat?.();
     options.onClose();
     if (!res.writableEnded && !res.destroyed) res.end();
   };
-  const timer = setInterval(() => {
+  stopHeartbeat = subscribeHeartbeat(options.everyMs, () => {
     if (res.writableEnded || res.destroyed || !options.live()) return close();
     try {
       res.write(SSE_HEARTBEAT_FRAME);
     } catch {
       close();
     }
-  }, options.everyMs);
+  });
   // Node reports a failed write, such as one after end, as an asynchronous 'error' event on the response; unhandled, it exits the process.
   res.on("error", close);
   return close;

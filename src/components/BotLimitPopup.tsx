@@ -7,6 +7,7 @@ import { cloudPlanLabel } from "@/lib/cloud-plan";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { useStore } from "@/state/store";
+import { sameFields, useStoreSelector } from "@/state/store-select";
 import { MausAvatar } from "./Avatar";
 import { AwakeBotsPicker } from "./AwakeBotsPicker";
 import { useCloudPlanSnapshot } from "./CloudTrialNotice";
@@ -20,8 +21,8 @@ const BODY = "bot-limit-body";
 const LAYER = "z-[80]";
 
 export function BotLimitPopup() {
-  const { state } = useStore();
-  const turns = state.config?.planTurns, loaded = Boolean(state.config), seen = useRef<number | undefined | null>(null);
+  const { turns, loaded } = useStoreSelector((state) => ({ turns: state.config?.planTurns, loaded: Boolean(state.config) }), sameFields);
+  const seen = useRef<number | undefined | null>(null);
   useEffect(() => {
     if (!loaded) return;
     const next = planRefusal(seen.current, turns);

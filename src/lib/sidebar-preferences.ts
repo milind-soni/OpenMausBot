@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from "react";
-import { z } from "zod";
 
 /** The sidebar as it is, or "icons": the column of avatars the person dragged its edge down to. */
 export type SidebarDensity = "comfortable" | "icons";
@@ -380,14 +379,14 @@ export function useUniversalPins(): boolean {
 }
 
 
-const stringListSchema = z.array(z.string().min(1).max(240));
-
 function parseStringList(raw: string | null): string[] {
   if (!raw) return [];
   try {
     const parsed: unknown = JSON.parse(raw);
-    const result = stringListSchema.safeParse(parsed);
-    return result.success ? [...new Set(result.data)].slice(0, 100) : [];
+    if (!Array.isArray(parsed) || !parsed.every((item): item is string => typeof item === "string" && item.length >= 1 && item.length <= 240)) {
+      return [];
+    }
+    return [...new Set(parsed)].slice(0, 100);
   } catch {
     return [];
   }
