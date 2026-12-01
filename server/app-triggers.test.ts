@@ -73,6 +73,20 @@ async function gmailTrigger(triggers: AppTriggerManager, filter = { from: "acme.
 }
 
 describe("AppTriggerManager", () => {
+  it("runs an app event in isolation and sends its report to the chosen available conversation", async () => {
+    const options = { canChooseEventThread: (botId: string, id: string) => botId === "bot-1" && id === "orders" };
+    const triggers = manager(options);
+    const saved = await gmailTrigger(triggers);
+    await expect(triggers.update(saved.id, { preferredThreadId: "missing" })).rejects.toThrow("available conversation");
+    await triggers.update(saved.id, { preferredThreadId: "orders" });
+    const restarted = manager(options);
+    await restarted.runNow(saved.id);
+    await drain(restarted);
+    expect(runsOf(saved.id)[0]?.resultsThreadId).toBe("orders");
+    await triggers.update(saved.id, { preferredThreadId: null });
+    expect(triggers.snapshot().triggers[0]?.preferredThreadId).toBeUndefined();
+  });
+
   it("rejects a concurrent duplicate before one event can queue two runs", async () => {
     const client = brokerClient(() => ({ url: broker.url, token: owner.token }));
     const type = await client.triggerType("GMAIL_NEW_GMAIL_MESSAGE");

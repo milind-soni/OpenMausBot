@@ -37,6 +37,7 @@ export interface WebhookTrigger {
    * Absent means the default (3). */
   maxPendingRuns?: number;
   /** Each run continues this webhook's previous run conversation instead of starting a new one. */
+  preferredThreadId?: string;
   sameConversation?: boolean;
 }
 
