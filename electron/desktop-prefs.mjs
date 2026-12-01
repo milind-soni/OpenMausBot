@@ -14,7 +14,8 @@ export { DESKTOP_PORTS } from "./desktop-ports.mjs";
 /** The only notices a page may record, so no page can write anything else into the file. "boat-credit-2026-11" is
  * retired: this app shows no such card, but a Cloud on an older version still asks, and a desktop that closed the card
  * goes on answering that it was seen. */
-export const DESKTOP_NOTICES = Object.freeze(["whats-new-2026-11", "boat-credit-2026-11", "grok-move-2026-11", "modelgo-offer-2026-11", "teams-2026-11b", "whats-new-2026-11b", "whats-new-2026-11c"]);
+export const DESKTOP_NOTICES = Object.freeze(["whats-new-2026-11", "boat-credit-2026-11", "grok-move-2026-11", "modelgo-offer-2026-11", "teams-2026-11b", "whats-new-2026-11b", "whats-new-2026-11c",
+  "modelgo-offer-2026-12"]);
 const WHATS_NEW = DESKTOP_NOTICES[0];
 /** A card from the project's announcements file someone closed (src/lib/announcements.ts), and the last day a sponsor's
  * card was shown: kept beside the fixed notices, the newest few only. */
