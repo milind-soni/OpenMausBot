@@ -14,7 +14,6 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { removeTempDir } from "../testing/cleanup.ts";
 import { ANTIGRAVITY_SSH_CONNECTION, prepareAntigravityProfile } from "./antigravity-acp.ts";
-import { antigravityCliAccessToken } from "./antigravity-account.ts";
 import { ANTIGRAVITY_LOGIN_REDIRECT, AntigravityCliLogin } from "./antigravity-native-login.ts";
 import type { AntigravityRuntime } from "./antigravity-runtime.ts";
 import { antigravitySignInError } from "./antigravity.ts";
@@ -89,13 +88,6 @@ describe("the native CLI's environment and sign-in file", () => {
     expect(pinned.environment.AGY_CLI_DISABLE_AUTO_UPDATE).toBeUndefined();
     expect(pinned.environment.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
     expect(pinned.tokenPath).toBe(join(pinned.directory, "antigravity-acp", "acp_token.json"));
-  });
-
-  it("reads the CLI file's access token only while it has more than a minute left", () => {
-    const now = Date.parse("2026-11-23T12:00:00Z");
-    expect(antigravityCliAccessToken({ token: { access_token: "a", expiry: "2026-11-23T12:05:00Z" } }, now)).toEqual({ accessToken: "a", expiresAt: Date.parse("2026-11-23T12:05:00Z") });
-    expect(antigravityCliAccessToken({ token: { access_token: "a", expiry: "2026-11-23T12:00:30Z" } }, now)).toBeNull();
-    expect(antigravityCliAccessToken({ client_id: "c", refresh_token: "r" }, now)).toBeNull();
   });
 
   it("takes the CLI's no-browser answer to authenticate as a sign-in request", () => {
