@@ -2,7 +2,7 @@
  * drawn as it arrives, with no frame of its own. */
 export const PACE_BURST_CHARS = 96;
 /** A burst's backlog closes with this time constant, but never slower than MIN_CHARS_PER_SEC. */
-const CATCHUP_MS = 110;
+const CATCHUP_MS = 90;
 const MIN_CHARS_PER_SEC = 140;
 /** A frame this long after the last one means the page was in the background: what is waiting shows at once. */
 export const PACE_STALE_FRAME_MS = 250;

@@ -21,8 +21,8 @@ interface Chase {
 }
 
 const chases = new WeakMap<BottomFollowScroller, Chase>();
-/** Per second: about 23% of the gap closes in a 16 ms frame. */
-const CHASE_RATE = 16;
+/** Per second: about a third of the gap closes in a 16 ms frame. */
+const CHASE_RATE = 24;
 /** A chase that has not arrived after this many frames (two seconds at 60 Hz) lands at once. */
 const MAX_CHASE_FRAMES = 120;
 /** Growth past this share of the view lands at once instead of a long glide. */
