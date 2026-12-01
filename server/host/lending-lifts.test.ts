@@ -12,7 +12,7 @@ import { createPersonWaits } from "./person-waits.ts";
 
 const OWNER = "p_owner";
 
-type Line = { id: string; role: string; kind?: string; card?: any; tool?: { name: string }; text?: string };
+type Line = { id: string; role: string; kind?: string; card?: any; tool?: { name: string }; text?: string; at?: number; checkBack?: { id: string; dueAt: number; status: string; note: string; startedAt?: number } };
 
 function world({ room = false, busy = false, owners = true, stopped = false, at = 0 } = {}) {
   const lines: Line[] = [{ id: "u1", role: "user", kind: "text" }];
@@ -451,5 +451,26 @@ describe("the card for a check-back's wake (server/host/lending-lifts.ts)", () =
     answer(requestId, "allow");
     expect(lifts.checkBackAllowed("t1", "cb1")).toBe(true);
     expect(continued).toHaveLength(0);
+  });
+  it("doesn't carry on by itself when another check-back started after the card", () => {
+    const { lines, lifts, answer, continued } = world();
+    lines.push({ id: "cb2-line", role: "bot", kind: "activity", checkBack: { id: "cb2", dueAt: 1, status: "pending", note: "n" } } as Line);
+    lifts.raise(wake);
+    const card = lines.at(-1)!;
+    card.at = 10;
+    lines[1]!.checkBack!.status = "started";
+    lines[1]!.checkBack!.startedAt = 20;
+    answer(card.card.requestId, "allow");
+    expect(lifts.checkBackAllowed("t1", "cb1")).toBe(true);
+    expect(continued).toHaveLength(0);
+  });
+  it("still carries on when another check-back only started before the card", () => {
+    const { lines, lifts, answer, continued } = world();
+    lines.push({ id: "cb2-line", role: "bot", kind: "activity", checkBack: { id: "cb2", dueAt: 1, status: "started", note: "n", startedAt: 5 } } as Line);
+    lifts.raise(wake);
+    const card = lines.at(-1)!;
+    card.at = 10;
+    answer(card.card.requestId, "allow");
+    expect(continued).toHaveLength(1);
   });
 });

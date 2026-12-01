@@ -109,10 +109,13 @@ export function createLendingLifts(deps: LendingLiftDeps) {
   function carryOn(botId: string, threadId: string, lift: Lift, since: number): void {
     if (!store.taskByThread(botId, threadId) || deps.stopped(threadId)) return;
     const { requestMessageId, checkBack } = lift;
-    // Someone wrote since: they lead now. A check-back's card answers no line, so any line after the card counts.
+    // Someone wrote since: they lead now. A check-back's card answers no line, so any line after the card counts,
+    // and so does another check-back that started since: its work is not this one's to carry on.
     const path = store.activePath(threadId);
-    if (checkBack ? path.slice(path.findLastIndex((line) => line.card?.lendingLift?.requestMessageId === requestMessageId) + 1).some(userText)
-      : path.findLast(userText)?.id !== requestMessageId) return;
+    if (checkBack) {
+      const shown = path.findLastIndex((line) => line.card?.lendingLift?.requestMessageId === requestMessageId), shownAt = path[shown]?.at ?? 0;
+      if (path.slice(shown + 1).some(userText) || path.some((line) => line.checkBack && line.checkBack.id !== checkBack.id && (line.checkBack.startedAt ?? -1) >= shownAt)) return;
+    } else if (path.findLast(userText)?.id !== requestMessageId) return;
     if (deps.threadBusy(botId, threadId) || deps.queued(botId, threadId)) {
       if (now() - since >= CARRY_ON_MS) return;
       (setTimer(() => carryOn(botId, threadId, lift, since), CARRY_ON_EVERY_MS) as { unref?: () => void }).unref?.();

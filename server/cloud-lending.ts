@@ -15,6 +15,13 @@ type Line = { id: string; role: string; peerAsk?: unknown; sender?: { id?: strin
 
 export type CheckBackWake = { id: string; ownerLine: string };
 
+/** The check-back a request works for: a wake's own (`null`: a wake with none of its own, which never takes an earlier
+ * one's), else the one `kept` from the same request it continues. */
+export function requestCheckBack(own: CheckBackWake | null | undefined, kept: CheckBackWake | undefined): { checkBack?: CheckBackWake } {
+  const checkBack = own === undefined ? kept : own;
+  return checkBack ? { checkBack } : {};
+}
+
 export interface CloudLendingTurn {
   request: { messageId?: string; generations: ReadonlySet<string>; stopped?: boolean; automation?: RoutineRunTrigger; origin?: WorkOrigin;
     /** A check-back's wake, set by a turn that answered `ownerLine` and could use the lent computer then (host/check-backs.ts). */
