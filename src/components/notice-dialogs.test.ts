@@ -89,3 +89,18 @@ it("the calendar's Quick create (a dialog with only a label) counts too", () => 
   quick.remove();
   expect(otherDialogOpen()).toBe(false);
 });
+
+it("reacts to dialogs opening and closing via MutationObserver without polling timers", async () => {
+  vi.useFakeTimers();
+  const seen: boolean[] = [];
+  const Probe = () => { seen.push(useOtherDialogOpen(true)); return null; };
+  await mount(createElement(Probe));
+  expect(seen.at(-1)).toBe(false);
+  const other = document.body.appendChild(document.createElement("div"));
+  other.setAttribute("role", "dialog");
+  await act(async () => { await Promise.resolve(); });
+  expect(seen.at(-1)).toBe(true);
+  other.remove();
+  await act(async () => { await Promise.resolve(); });
+  expect(seen.at(-1)).toBe(false);
+});

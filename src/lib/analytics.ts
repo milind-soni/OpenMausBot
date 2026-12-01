@@ -10,6 +10,8 @@ const TOKEN = "phc_m2hP39w8y2gLPvHgDvSXAu6xcZ3agjf4ruL56rGcMZEe";
 const OPT_OUT_KEY = "omb-analytics-opt-out";
 // The desktop app's own page is served on whichever of its ports was free, and each port has its own storage.
 const desktopSwitch = () => globalThis.window?.ogb?.desktopAnalytics;
+/** A page the desktop app shows: the app's bridge says so, in its own window and on a server's page alike. */
+const desktopPage = () => Boolean(globalThis.window?.ogb);
 
 let client: PostHog | undefined;
 let loading: Promise<void> | undefined;
@@ -37,7 +39,8 @@ export function optAction(enabled: boolean, running: boolean): OptAction {
 
 export function setAnalyticsEnabled(enabled: boolean) {
   choice = enabled;
-  void desktopSwitch()?.set?.(enabled).catch(() => {});
+  // The desktop app deletes its analytics id with the switch off and makes a new one once it is on again.
+  void desktopSwitch()?.set?.(enabled).then(() => { if (enabled && client) useDesktopId(client); }, () => {});
   try {
     localStorage.setItem(OPT_OUT_KEY, enabled ? "0" : "1");
   } catch {
@@ -99,7 +102,10 @@ function start(posthog: PostHog) {
     save_referrer: false,
     save_campaign_params: false,
     disable_capture_url_hashes: true,
-    before_send: withoutLocation,
+    before_send: beforeSend,
+    // posthog-js 1.415 sends nothing from a browser whose user agent has a crawler's mark, "bot/" among them, and the
+    // desktop app's user agent names the app: every event from every page the app showed was dropped unsent.
+    opt_out_useragent_filter: desktopPage(),
     // Security: posthog-js 1.415 posts /flags on load and every 5 minutes, even after opt_out_capturing(), with the stored
     // person properties (the first page's URL and referrer), and before_send never sees it. The app reads no flags.
     advanced_disable_flags: true,
@@ -109,6 +115,7 @@ function start(posthog: PostHog) {
   for (const key of ["$initial_person_info", "$initial_referrer_info", "$initial_campaign_params"]) posthog.unregister(key);
   // opt_out_capturing() persists in PostHog's own storage, so a later opt-in would boot opted out.
   if (posthog.has_opted_out_capturing()) posthog.opt_in_capturing({ captureEventName: false });
+  useDesktopId(posthog);
   client = posthog;
   const platform = pagePlatform();
   posthog.register({ app_version: appVersion(), surface: analyticsSurface(), platform });
@@ -121,8 +128,18 @@ function start(posthog: PostHog) {
   for (const call of pending.splice(0)) call(posthog);
 }
 
+/**
+ * This computer's own page in the desktop app sends under the app's analytics id, not one kept in the page's storage:
+ * the app serves that page on whichever of its ports is free, each with its own storage, and the app's own events
+ * (electron/desktop-active.mjs) are the same install's. A server's page is given no id and keeps its own.
+ */
+function useDesktopId(posthog: PostHog) {
+  const id = desktopSwitch()?.id?.();
+  if (id && posthog.get_distinct_id() !== id) posthog.register({ distinct_id: id, $device_id: id });
+}
+
 function pagePlatform() {
-  return navigator.userAgent.includes("Electron") ? "desktop" : "browser";
+  return desktopPage() ? "desktop" : "browser";
 }
 
 const ACTIVE_DAY_KEY = "omb-analytics-active-day";
@@ -185,6 +202,12 @@ export function withoutLocation(event: CaptureResult | null): CaptureResult | nu
   if (!event) return event;
   for (const part of [event.properties, event.$set, event.$set_once, event.properties?.$set, event.properties?.$set_once]) dropLocation(part);
   return event;
+}
+
+/** `$browser_type` is posthog-js's own guess from the user agent, sent only with its filter off: "bot" for the app. */
+function beforeSend(event: CaptureResult | null): CaptureResult | null {
+  if (event?.properties) delete event.properties.$browser_type;
+  return withoutLocation(event);
 }
 
 export function analyticsSurface(): "local" | "server" {

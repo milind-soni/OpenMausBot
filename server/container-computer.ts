@@ -34,6 +34,7 @@ import {
 } from "./container-isolation.ts";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { runtimeHealthy } from "./container-runtime-probe.ts";
+import { canProbeLocalVmDesktop } from "./local-vm-availability.ts";
 
 // Its own group: a timeout also ends the docker CLI plugins and credential helpers it started.
 const run = execFileInGroupAsync;
@@ -87,13 +88,12 @@ export interface LocalVmTarget {
   workspaceDir: string;
   viewerPort: number | null;
   label: string;
+  /** The bot this per-bot desktop belongs to; absent for shared and pool targets. */ botId?: string;
 }
 
 export const SHARED_LOCAL_VM_TARGET: LocalVmTarget = {
-  key: "shared",
-  containerName: CONTAINER,
-  workspaceDir: VM_WORKSPACE_DIR,
-  viewerPort: HOST_VIEWER_PORT,
+  key: "shared", containerName: CONTAINER,
+  workspaceDir: VM_WORKSPACE_DIR, viewerPort: HOST_VIEWER_PORT,
   label: "shared",
 };
 
@@ -107,6 +107,7 @@ export function perBotLocalVmTarget(botId: string): LocalVmTarget {
     workspaceDir: join(DATA_DIR, "vm-homes", short),
     viewerPort: null,
     label: digest,
+    botId,
   };
 }
 
@@ -585,14 +586,7 @@ export async function containerComputerStatus(
   } catch {
   }
 
-  const canProbe = options.probeDesktop !== false &&
-    status.container === "running" &&
-    status.imageMatches &&
-    status.managed &&
-    status.network === "loopback" &&
-    status.security === "hardened" &&
-    status.persistence === "durable";
-  if (canProbe) {
+  if (options.probeDesktop !== false && canProbeLocalVmDesktop(status)) {
     try {
       const expected = `cua-driver ${CUA_DRIVER_VERSION}`;
       const version = await runner(status.runtime, cuaExecArgs(["--version"], { container: target.containerName }), 8000);
@@ -786,9 +780,9 @@ export function containerRunArgs(
     // Apple container already places each Linux container in a lightweight VM.
     common.push(...resourceArgs(desktop.resources, { swap: false }), ...desktopCapArgs(runtime), "--shm-size", "512m");
   } else {
+    if (runtime === "docker" && desktop.platform === "linux") common.push("--add-host", "host.docker.internal:host-gateway");
     common.push(
-      "--hostname",
-      target.containerName,
+      "--hostname", target.containerName,
       ...resourceArgs(desktop.resources, { swap: true }),
       "--pids-limit", String(PIDS_LIMIT),
       // Pinned: a daemon with host-mode IPC/cgroup defaults would create a container the hardening check then rejects.

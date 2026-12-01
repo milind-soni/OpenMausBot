@@ -38,4 +38,14 @@ it("applies the size for the session when storage is blocked", () => {
   expect(readChatTextSize()).toBe("medium");
   applyChatTextSize("large");
   expect(document.documentElement.dataset.chatTextSize).toBe("large");
+  expect(readChatTextSize()).toBe("large");
+  applyChatTextSize("medium");
+  expect(readChatTextSize()).toBe("medium");
+});
+
+it("keeps the applied choice when an existing preference cannot be overwritten", () => {
+  localStorage.setItem("omb-chat-text-size", "medium");
+  vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+  applyChatTextSize("small");
+  expect(readChatTextSize()).toBe("small");
 });

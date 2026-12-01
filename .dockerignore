@@ -1,17 +1,58 @@
+# Dependencies and build outputs
 node_modules
 **/node_modules
 dist
 dist-server
 dist-electron
+dist-native
+dist-companion
+dist-updater
 release
+coverage
+test-results
+tmp
+.omb-scratch
+
+# VCS, editor, agent, and local secrets
 .git
 .github
 .claude
-*.dmg
-*.zip
-*.log
-electron/resources/cloudflared*
-.omb-scratch
+.agents
+.gemini
+.omx
+.t3
+.codex-*
 .env
 **/.env
 **/.env.*
+*.dmg
+*.zip
+*.log
+
+# Workspaces, platforms, and docs not used by the server/cloud-home Docker build
+# (keep workspace manifests needed by `pnpm install --frozen-lockfile`)
+apps/docs/**
+!apps/docs/package.json
+cloudflare/**
+!cloudflare/control-plane/package.json
+# electron/ and companion/ stay: the server and the web app import many of their modules.
+electron/resources/cloudflared*
+ios
+android
+relay
+docs
+evals
+third_party
+integrations
+
+# Test files, dev previews, and translation hash metadata (~11 MB, build-irrelevant)
+**/*.test.ts
+**/*.test.tsx
+**/*.test.mjs
+**/*.node-test.mjs
+src/locales/source-hashes.json
+*-preview.html
+chief-*.html
+src/*-preview.tsx
+src/chief-*.tsx
+scripts/testing/*-preview.tsx

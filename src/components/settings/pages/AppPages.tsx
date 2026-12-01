@@ -6,7 +6,7 @@ import { t } from "@/lib/i18n";
 import { useStoreDispatch } from "@/state/store-select";
 import { AboutDialog } from "../../AboutDialog";
 import { AnalyticsRow } from "../../AnalyticsRow";
-import { ChatTextSizeRow, ChatWidthRow, FontRow, SidebarToolsLayoutRow } from "../../AppearanceSelectRows";
+import { ChatTextSizeRow, ChatWidthRow, FontRow, SidebarToolsLayoutRow, UsageIndicatorRow } from "../../AppearanceSelectRows";
 import {
   ColorUserBubblesRow, FollowUpRow, LanguageRow, PinnedCirclesRow, ReplayTourRow, SendKeyRow, ShowThreadsRow,
   ToolCallsRow, UniversalPinsRow, UpdatesRow,
@@ -177,6 +177,7 @@ export function AppearancePage() {
         {ctx.advanced && <ChatWidthRow />}
         {ctx.advanced && <FontRow />}
         <ChatTextSizeRow />
+        {ctx.advanced && <UsageIndicatorRow />}
       </SettingsRows>
     </SettingsGroup>
     {/* The window's layout controls are Advanced. */}

@@ -3,8 +3,10 @@ export type ChatTextSizeId = (typeof CHAT_TEXT_SIZE_IDS)[number];
 
 const DEFAULT_CHAT_TEXT_SIZE: ChatTextSizeId = "medium";
 const CHAT_TEXT_SIZE_KEY = "omb-chat-text-size";
+let sessionSize: ChatTextSizeId | undefined;
 
 export function readChatTextSize(): ChatTextSizeId {
+  if (sessionSize) return sessionSize;
   try {
     const stored = localStorage.getItem(CHAT_TEXT_SIZE_KEY);
     return CHAT_TEXT_SIZE_IDS.find((size) => size === stored) ?? DEFAULT_CHAT_TEXT_SIZE;
@@ -18,7 +20,8 @@ export function applyChatTextSize(size: ChatTextSizeId): void {
   else document.documentElement.dataset.chatTextSize = size;
   try {
     localStorage.setItem(CHAT_TEXT_SIZE_KEY, size);
+    sessionSize = undefined;
   } catch {
-    // The choice still applies for this session when storage is blocked.
+    sessionSize = size;
   }
 }
