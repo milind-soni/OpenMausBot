@@ -98,6 +98,16 @@ describe(`POST ${COMPUTER_JOURNAL_PATH}`, () => {
     expect(recorded).toEqual([]);
   });
 
+  it("keeps saved steps' replies while they are off, even with the Skill Burger listening", async () => {
+    const { recorded, send, desk } = await fixture(HOST, false, true);
+    expect(await send(ENTRY)).toEqual({ status: 200, body: { ok: true, recorded: false } });
+    expect(await send({ tool: "../x", arguments: {}, result: { isError: false } })).toEqual({ status: 200, body: { ok: true, recorded: false } });
+    expect(recorded).toEqual([]);
+    desk.gateChecked(HOST);
+    desk.settled("t1", "ask", new Set(["g1"]));
+    expect(desk.snapshot("t1")).toMatchObject({ calls: [{ tool: "click" }] });
+  });
+
   it("passes other paths and methods", async () => {
     const { recorded, send } = await fixture();
     expect(await send(ENTRY, "POST", "/api/internal/computer/other")).toEqual({ status: 404, body: { from: "no route" } });

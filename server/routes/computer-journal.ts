@@ -27,11 +27,12 @@ export function createComputerJournalRoutes(deps: {
     const scope = deskOnly ? null : hostScope(deps.capability);
     const place = deps.desk?.driverPlace(deps.capability, url.searchParams.get("place")) ?? null;
     if (!scope && !place) return json(res, 403, { error: "only a host computer turn journals" });
-    if (!place && !deps.enabled()) return json(res, 200, { ok: true, recorded: false });
+    const savedSteps = scope !== null && deps.enabled();
+    if (!place && !savedSteps) return json(res, 200, { ok: true, recorded: false });
     const entry = parseJournalEntry(await deps.readBody());
-    if (!entry) return json(res, 400, { error: "malformed journal entry" });
+    if (!entry) return savedSteps ? json(res, 400, { error: "malformed journal entry" }) : json(res, 200, { ok: true, recorded: false });
     if (place) deps.desk!.record(deps.capability, entry, place);
-    if (!scope || !deps.enabled()) return json(res, 200, { ok: true, ...(place ? {} : { recorded: false }) });
+    if (!savedSteps) return json(res, 200, { ok: true, recorded: false });
     deps.record(scope, entry);
     return json(res, 200, { ok: true });
   };
