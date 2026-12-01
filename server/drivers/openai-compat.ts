@@ -390,7 +390,10 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
         const freeTools = await freeTier() ? freeToolModels(rows) : [];
         const ordered = freeToolsFirst(options, freeTools);
         if (config.model && !ordered.some((model) => model.id === config.model)) {
-          ordered.unshift({ id: config.model, label: config.model, custom: true });
+          // A single-model llama.cpp server answers any model name with the one model it serves.
+          const only = rows.length === 1 && rows[0].owned_by === "llamacpp" ? options.find((option) => option.id === rows[0].id) : undefined;
+          const contextWindow = only?.contextWindow;
+          ordered.unshift({ id: config.model, label: config.model, ...(contextWindow ? { contextWindow } : {}), custom: true });
         }
         catalog = { default: config.model ?? freeDefault(freeTools) ?? ordered[0].id, options: ordered };
       } catch {}
