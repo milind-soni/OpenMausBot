@@ -31,7 +31,7 @@ import {
   restoredRequestText,
   useComposerDraft,
   useComposerChannelMode,
-  useDraftAttachmentPending,
+  useDraftAttachmentPending, useSendOnRequest,
   useFailedComposerSends,
   type ComposerSendSnapshot,
   type FailedComposerSend,
@@ -640,6 +640,7 @@ export function Composer({
     setChannelMode("chat");
   };
 
+  useSendOnRequest(draftId, send);
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const pastedFiles = clipboardFilesToAttach(e.clipboardData); if (placed && (pastedFiles.length || clipboardHasImages(e.clipboardData))) { e.preventDefault(); filesThere(); return; }
     if (pastedFiles.length > 0) {
