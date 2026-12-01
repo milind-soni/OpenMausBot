@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import {
-  invertMcpAccessPlan, isEmptyMcpAccessPlan, mcpAccessSnapshot, mcpAccessState, mcpSelectionAllows, newBotsGetMcpServer, planMcpBotAccess, usesFixedMcpList,
+  invertMcpAccessPlan, isEmptyMcpAccessPlan, mcpAccessSnapshot, mcpAccessState, mcpPlanRefusal, mcpSelectionAllows, newBotsGetMcpServer, planMcpBotAccess, usesFixedMcpList,
   type McpAccessBot, type McpAccessLock, type McpAccessPlan, type McpAccessRefusal, type McpAccessRequest, type McpAccessState, type McpBotSelection,
 } from "../../shared/mcp-bot-access.ts";
 import { canUseMcpServer } from "../../shared/tool-scope.ts";
@@ -21,7 +21,7 @@ export interface AccessBot extends McpBotSelection {
 export interface McpBotAccessDeps {
   servers(): Record<string, unknown> | undefined;
   bots(): readonly AccessBot[];
-  /** Saves the bot's own selection. Throws when the save fails; a bot that is gone is a failure too. */
+  /** Saves the bot's own selection, and returns only once it is on disk. Throws when the save fails, leaving the bot as it was; a bot that is gone is a failure too. */
   patchBot(id: string, patch: { mcpServers?: string[]; mcpOptIns?: string[] | undefined }): void;
   /** Saves the whole server list. Throws when the save fails. */
   persistServers(next: Record<string, unknown>): void;
@@ -46,6 +46,8 @@ export interface McpBotAccessDeps {
 export interface McpAccessCaller {
   /** Whether this caller may change the bot's record. */
   editable(botId: string): boolean;
+  /** Whether this caller may know the bot exists. Absent: every bot. */
+  visible?(botId: string): boolean;
   /** A local script outside the desktop app: it may not widen while a bot is working. */
   scriptMustWait: boolean;
   /** Told what changed on each bot, for the activity log. */
@@ -68,10 +70,12 @@ export interface McpAccessRow {
   editable: boolean;
 }
 
-/** Built field by field: names, switches and counts, never a command, address, header or environment value. */
+/** Built field by field: names, switches and counts, never a command, address, header or environment value. Only the bots the caller may see. */
 export interface McpAccessView {
   enabled: boolean;
   optIn: boolean;
+  /** A selection was started and not finished: the server stays off until it is saved again. */
+  pending: boolean;
   locked?: McpAccessLock;
   newBots: boolean;
   /** The new-bot template names a list, so it decides for new bots whatever the server says. */
@@ -95,7 +99,8 @@ export type McpAccessFailure = {
   ok: false;
   status: number;
   error: string;
-  code?: "stale" | "partial" | "busy_config" | "not_found" | "refused";
+  /** `not_saved`: the first write did not happen, so nothing changed. `partial`: it stopped part way, and the server is off. */
+  code?: "stale" | "partial" | "not_saved" | "busy_config" | "not_found" | "refused" | "pending";
   refusal?: McpAccessRefusal;
   written?: string[];
   notWritten?: string[];
@@ -103,12 +108,19 @@ export type McpAccessFailure = {
 };
 export type McpAccessResult<T> = { ok: true; value: T } | McpAccessFailure;
 
+/** Grants that could not be cleared when a server was removed: the removal does not go ahead. */
+export type McpAccessForgotten = { ok: true } | { ok: false; error: string };
+
 const UNDO_KEPT = 20;
+/** Undo tokens live in this process only: a restart, a removal of the server or an edit of it ends them. */
 const UNDO_MS = 30 * 60_000;
 
-type Snapshot = { name: string; plan: McpAccessPlan; after: string; at: number };
+type Snapshot = { name: string; plan: McpAccessPlan; after: string; identity: string; at: number };
 
 const STATUS_OF_REFUSAL: Record<McpAccessRefusal["kind"], number> = { locked: 409, "unknown-bots": 400, "not-editable": 403, limit: 400, busy: 409, invariant: 500 };
+
+const sorted = (value: unknown): unknown => Array.isArray(value) ? value.map(sorted)
+  : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, item]) => [key, sorted(item)])) : value;
 
 export function createMcpBotAccess(deps: McpBotAccessDeps) {
   const undos = new Map<string, Snapshot>();
@@ -116,6 +128,14 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
   const hash = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 32);
   const lockOf = (name: string, server: StoredMcpServer): McpAccessLock | undefined =>
     server.bot ? "owned" : deps.personal().includes(name) ? "person" : server.runsOn ? "elsewhere" : deps.policyRefusal(name, server) ? "policy" : undefined;
+
+  /** What makes this the same server: everything stored but the switch, the flag and the pending mark. */
+  const identityOf = (server: StoredMcpServer) => {
+    const { enabled: _on, optIn: _flag, accessPending: _pending, ...rest } = server;
+    return hash(JSON.stringify(sorted(rest)));
+  };
+
+  const seen = (caller: McpAccessCaller, id: string) => caller.visible?.(id) !== false;
 
   function entry(name: string): McpAccessResult<StoredMcpServer> {
     const raw = deps.servers() ?? {};
@@ -125,15 +145,17 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
   }
 
   const accessBots = (caller: McpAccessCaller): McpAccessBot[] =>
-    deps.bots().map((bot) => ({ id: bot.id, name: bot.name, editable: caller.editable(bot.id), ...(bot.hidden ? { hidden: true } : {}),
+    deps.bots().map((bot) => ({ id: bot.id, name: bot.name, editable: caller.editable(bot.id), ...(seen(caller, bot.id) ? {} : { visible: false }), ...(bot.hidden ? { hidden: true } : {}),
       ...(bot.mcpServers ? { mcpServers: [...bot.mcpServers] } : {}), ...(bot.mcpOptIns ? { mcpOptIns: [...bot.mcpOptIns] } : {}) }));
 
+  /** Covers every bot, the caller's or not: it is a hash, and a change anywhere has to make an older read stale. */
   const fingerprintOf = (server: StoredMcpServer) =>
-    hash(mcpAccessSnapshot({ enabled: server.enabled, ...(server.optIn ? { optIn: true } : {}) }, deps.bots().map((bot) => ({ id: bot.id, mcpServers: bot.mcpServers, mcpOptIns: bot.mcpOptIns }))));
+    hash(mcpAccessSnapshot({ enabled: server.enabled, ...(server.optIn ? { optIn: true } : {}), ...(server.accessPending ? { accessPending: true } : {}) },
+      deps.bots().map((bot) => ({ id: bot.id, mcpServers: bot.mcpServers, mcpOptIns: bot.mcpOptIns }))));
 
   function viewOf(name: string, server: StoredMcpServer, caller: McpAccessCaller): McpAccessView {
     const facts = mcpSelectionFacts(name, server);
-    const bots = deps.bots();
+    const bots = deps.bots().filter((bot) => seen(caller, bot.id));
     const template = deps.template();
     const off = new Set(deps.offFor(name));
     const rows = bots.map((bot): McpAccessRow => {
@@ -148,7 +170,7 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
     });
     const lock = lockOf(name, server);
     return {
-      enabled: server.enabled, optIn: server.optIn === true, ...(lock ? { locked: lock } : {}),
+      enabled: server.enabled, optIn: server.optIn === true, pending: server.accessPending === true, ...(lock ? { locked: lock } : {}),
       newBots: newBotsGetMcpServer(template, facts), templateDecides: usesFixedMcpList(template),
       state: mcpAccessState(facts, bots.map((bot) => ({ id: bot.id, mcpServers: bot.mcpServers, mcpOptIns: bot.mcpOptIns }))),
       bots: rows, fingerprint: fingerprintOf(server),
@@ -157,55 +179,66 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
 
   const refused = (refusal: McpAccessRefusal, error: string): McpAccessFailure => ({ ok: false, status: STATUS_OF_REFUSAL[refusal.kind], error, code: "refused", refusal });
 
-  function planFor(name: string, server: StoredMcpServer, request: McpAccessRequest, caller: McpAccessCaller): McpAccessResult<McpAccessPlan> {
+  const planInput = (name: string, server: StoredMcpServer, request: McpAccessRequest, caller: McpAccessCaller) => {
     const lock = lockOf(name, server);
-    const planned = planMcpBotAccess({
-      server: { name, ...(server.optIn ? { optIn: true } : {}), ...(lock ? { locked: lock } : {}) },
+    return {
+      server: { name, ...(server.optIn ? { optIn: true as const } : {}), ...(lock ? { locked: lock } : {}) },
       bots: accessBots(caller), request, limit: MAX_MCP_SERVERS, scriptMustWait: caller.scriptMustWait && deps.bots().some((bot) => bot.busy),
-    });
+    };
+  };
+
+  function planFor(name: string, server: StoredMcpServer, request: McpAccessRequest, caller: McpAccessCaller): McpAccessResult<McpAccessPlan> {
+    const planned = planMcpBotAccess(planInput(name, server, request, caller));
     return planned.ok ? { ok: true, value: planned.value } : refused(planned.refusal, planned.error);
   }
 
-  /** The same authorization an apply gets, for a plan that was not made from a request (an undo). */
-  function allowed(plan: McpAccessPlan, caller: McpAccessCaller): McpAccessFailure | null {
-    const names = new Map(deps.bots().map((bot) => [bot.id, bot.name]));
-    const missing = [...new Set(plan.patches.map((patch) => patch.id))].filter((id) => !names.has(id));
-    if (missing.length) return refused({ kind: "unknown-bots", bots: missing, message: "A bot this change touched no longer exists." }, "A bot this change touched no longer exists.");
-    const blocked = [...new Set(plan.patches.map((patch) => patch.id))].filter((id) => !caller.editable(id));
-    if (blocked.length) {
-      const message = `You cannot change ${blocked.map((id) => names.get(id)).join(", ")}, so nothing was saved.`;
-      return refused({ kind: "not-editable", bots: blocked, message }, message);
+  /** The same checks a plan made from a request gets, for a plan that was not (an undo): the server is still one that bots can be chosen for, and the caller may change each bot it touches. */
+  function allowed(name: string, server: StoredMcpServer, plan: McpAccessPlan, caller: McpAccessCaller): McpAccessFailure | null {
+    const lock = lockOf(name, server);
+    if (lock) {
+      const message = "This server can no longer be given to bots from its row, so nothing was undone.";
+      return refused({ kind: "locked", lock, message }, message);
     }
-    if (plan.gains.length && caller.scriptMustWait && deps.bots().some((bot) => bot.busy)) {
-      const message = "A bot is working right now, so this change has to come from the desktop app or a paired device. Try again once every bot is idle.";
-      return refused({ kind: "busy", message }, message);
-    }
-    return null;
+    const denied = mcpPlanRefusal(plan, accessBots(caller), caller.scriptMustWait && deps.bots().some((bot) => bot.busy));
+    return denied ? refused(denied, denied.message) : null;
   }
 
-  const serverWith = (server: StoredMcpServer, enabled: boolean, optIn: boolean): StoredMcpServer => {
-    const { optIn: _old, ...rest } = server;
-    return { ...rest, enabled, ...(optIn ? { optIn: true as const } : {}) } as StoredMcpServer;
+  const serverWith = (server: StoredMcpServer, next: { enabled: boolean; optIn: boolean; pending: boolean }): StoredMcpServer => {
+    const { optIn: _flag, accessPending: _pending, ...rest } = server;
+    return { ...rest, enabled: next.enabled, ...(next.optIn ? { optIn: true as const } : {}), ...(next.pending ? { accessPending: true as const } : {}) } as StoredMcpServer;
   };
 
-  /** Saves a plan in the order that keeps the server closed until every bot is where it should be: the switch goes Off with
-   * the flag, each bot is saved, and the switch is restored last. A failure leaves it Off and says what was and was not saved. */
+  /** A bot's id in what a failure reports, kept to the bots the caller may see. */
+  const stepName = (caller: McpAccessCaller, id: string) => (seen(caller, id) ? `bot:${id}` : "bot:other");
+
+  /** Saves a plan so that the server stays closed until every bot is where it should be. The first write turns it Off and marks the selection
+   * as unfinished (both durable before any bot is touched), each bot is saved, and the last write restores the switch and clears the mark.
+   * A failure leaves the server Off and marked, and says from what was read back what is and is not saved. */
   function commit(name: string, server: StoredMcpServer, plan: McpAccessPlan, caller: McpAccessCaller, undoable: boolean): McpAccessResult<McpAccessApplied> {
     const written: string[] = [];
     const byBot = new Map<string, McpAccessPlan["patches"]>();
     for (const patch of plan.patches) byBot.set(patch.id, [...byBot.get(patch.id) ?? [], patch]);
-    const steps = [...(server.enabled || plan.optIn ? ["server"] : []), ...[...byBot.keys()].map((id) => `bot:${id}`), ...(server.enabled ? ["server"] : [])];
+    const resumed = server.accessPending === true;
+    const steps = [...(resumed ? [] : ["server"]), ...[...byBot.keys()].map((id) => stepName(caller, id)), "server"];
     const changes: Array<{ id: string; name: string; before: McpBotSelection; after: McpBotSelection }> = [];
     const nextOptIn = plan.optIn ? plan.optIn.to : server.optIn === true;
-    const save = (enabled: boolean) => deps.persistServers({ ...deps.servers(), [name]: serverWith(server, enabled, nextOptIn) });
+    const restoreTo = resumed ? false : server.enabled;
+    const save = (state: { enabled: boolean; pending: boolean }) => deps.persistServers({ ...deps.servers(), [name]: serverWith(server, { ...state, optIn: nextOptIn }) });
     const failed = (error: unknown): McpAccessFailure => {
       deps.changed(name);
       const found = entry(name);
-      return { ok: false, status: 500, code: "partial", error: `Saving stopped part way (${error instanceof Error ? error.message : String(error)}). ${name} is off until the selection is finished.`,
-        written, notWritten: steps.slice(written.length), ...(found.ok ? { view: viewOf(name, found.value, caller) } : {}) };
+      const cause = error instanceof Error ? error.message : String(error);
+      const view = found.ok ? viewOf(name, found.value, caller) : undefined;
+      if (written.length === 0) {
+        const now = found.ok ? (found.value.enabled ? "on" : "off") : "unknown";
+        return { ok: false, status: 500, code: "not_saved", error: `Nothing was saved (${cause}). ${name} is still ${now}, as before.`, written, notWritten: steps, ...(view ? { view } : {}) };
+      }
+      const now = found.ok ? (found.value.enabled ? "on" : "off") : "unknown";
+      return { ok: false, status: 500, code: "partial", error: `Saving stopped part way (${cause}). ${name} is ${now}${found.ok && found.value.accessPending ? ", and cannot be turned on until the selection is saved again" : ""}.`,
+        written, notWritten: steps.slice(written.length), ...(view ? { view } : {}) };
     };
     try {
-      if (server.enabled || plan.optIn) { save(false); written.push("server"); }
+      if (!resumed) { save({ enabled: false, pending: true }); written.push("server"); }
       for (const [id, patches] of byBot) {
         const bot = deps.bots().find((candidate) => candidate.id === id);
         if (!bot) throw new Error("a bot was removed while saving");
@@ -216,10 +249,11 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
           else set.mcpOptIns = patch.to ?? undefined;
         }
         deps.patchBot(id, set);
-        written.push(`bot:${id}`);
+        written.push(stepName(caller, id));
         changes.push({ id, name: bot.name, before, after: { mcpServers: set.mcpServers ?? bot.mcpServers, mcpOptIns: "mcpOptIns" in set ? set.mcpOptIns : bot.mcpOptIns } });
       }
-      if (server.enabled) { save(true); written.push("server"); }
+      save({ enabled: restoreTo, pending: false });
+      written.push("server");
     } catch (error) {
       if (changes.length) caller.record?.(changes);
       return failed(error);
@@ -232,10 +266,10 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
     let undo: string | undefined;
     if (undoable) {
       undo = deps.newId();
-      undos.set(undo, { name, plan, after: view.fingerprint, at: deps.now() });
+      undos.set(undo, { name, plan, after: fingerprintOf(after.value), identity: identityOf(after.value), at: deps.now() });
       for (const key of [...undos.keys()].slice(0, Math.max(0, undos.size - UNDO_KEPT))) undos.delete(key);
     }
-    return { ok: true, value: { view, written, gains: plan.gains, losses: plan.losses, ...(undo ? { undo } : {}) } };
+    return { ok: true, value: { view, written, gains: plan.gains.filter((id) => seen(caller, id)), losses: plan.losses.filter((id) => seen(caller, id)), ...(undo ? { undo } : {}) } };
   }
 
   /** Every write of the server list takes the same flag, so two editors never interleave. */
@@ -255,21 +289,20 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
       return found.ok ? { ok: true, value: viewOf(name, found.value, caller) } : found;
     },
 
-    /** What the server list shows beside a row: who has it, from stored state alone. The rows of bots are read on demand. */
-    summary(name: string): Pick<McpAccessView, "state" | "newBots" | "templateDecides" | "locked"> | null {
+    /** What the server list shows beside a row: who has it, counted over the bots the caller may see. */
+    summary(name: string, caller: Pick<McpAccessCaller, "visible"> = {}): Pick<McpAccessView, "state" | "newBots" | "templateDecides" | "locked" | "pending"> | null {
       const found = entry(name);
       if (!found.ok) return null;
-      const { state, newBots, templateDecides, locked } = viewOf(name, found.value, { editable: () => false, scriptMustWait: false });
-      return { state, newBots, templateDecides, ...(locked ? { locked } : {}) };
+      const { state, newBots, templateDecides, locked, pending } = viewOf(name, found.value, { editable: () => false, scriptMustWait: false, ...caller });
+      return { state, newBots, templateDecides, pending, ...(locked ? { locked } : {}) };
     },
 
-    /** Whether the request could be saved now, for a server that is about to be added under this name. */
-    check(name: string, request: McpAccessRequest, caller: McpAccessCaller): McpAccessResult<McpAccessPlan> {
-      const planned = planMcpBotAccess({ server: { name }, bots: accessBots(caller), request, limit: MAX_MCP_SERVERS, scriptMustWait: caller.scriptMustWait && deps.bots().some((bot) => bot.busy) });
-      return planned.ok ? { ok: true, value: planned.value } : refused(planned.refusal, planned.error);
+    /** Whether the request could be saved now, for the server that is about to be added under this name: `server` is the entry as it would be saved, after placement. */
+    check(name: string, server: StoredMcpServer, request: McpAccessRequest, caller: McpAccessCaller): McpAccessResult<McpAccessPlan> {
+      return planFor(name, server, request, caller);
     },
 
-    /** Saves the request against what was read: `fingerprint` must still describe the saved state. */
+    /** Saves the request against what was read: `fingerprint` must still describe the saved state. `null`: the server was just added for this and has no earlier state to be stale against. */
     apply(name: string, request: McpAccessRequest, fingerprint: string | null, caller: McpAccessCaller): McpAccessResult<McpAccessApplied> {
       return held(() => {
         const found = entry(name);
@@ -279,38 +312,45 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
         }
         const planned = planFor(name, found.value, request, caller);
         if (!planned.ok) return planned;
-        if (isEmptyMcpAccessPlan(planned.value)) return { ok: true, value: { view: viewOf(name, found.value, caller), written: [], gains: [], losses: [] } };
+        if (isEmptyMcpAccessPlan(planned.value) && !found.value.accessPending) return { ok: true, value: { view: viewOf(name, found.value, caller), written: [], gains: [], losses: [] } };
         return commit(name, found.value, planned.value, caller, fingerprint !== null);
       });
     },
 
-    /** Puts back what an earlier change found, while nothing has changed since. */
+    /** Puts back what an earlier change found, while nothing has changed since: the same server, the same bots, and what a save needs. */
     undo(name: string, token: string, caller: McpAccessCaller): McpAccessResult<McpAccessApplied> {
       return held(() => {
         const snapshot = undos.get(token);
         if (!snapshot || snapshot.name !== name || deps.now() - snapshot.at > UNDO_MS) return { ok: false, status: 410, error: "This can no longer be undone." };
         const found = entry(name);
-        if (!found.ok) return found;
-        if (fingerprintOf(found.value) !== snapshot.after) {
+        if (!found.ok) { undos.delete(token); return { ok: false, status: 410, error: "This can no longer be undone." }; }
+        if (identityOf(found.value) !== snapshot.identity || fingerprintOf(found.value) !== snapshot.after) {
           undos.delete(token);
-          return { ok: false, status: 409, code: "stale", error: "These bots changed after that, so it was not undone.", view: viewOf(name, found.value, caller) };
+          return { ok: false, status: 409, code: "stale", error: "This server or its bots changed after that, so it was not undone.", view: viewOf(name, found.value, caller) };
         }
         const plan = invertMcpAccessPlan(snapshot.plan);
-        const blocked = allowed(plan, caller);
+        const blocked = allowed(name, found.value, plan, caller);
         if (blocked) return blocked;
         undos.delete(token);
         return commit(name, found.value, plan, caller, false);
       });
     },
 
-    /** A server was removed: no bot keeps a grant for the name. A fixed list keeps it, as it always has. */
-    forget(name: string): void {
+    /** A server is about to be removed: no bot keeps a grant for the name, and no undo of it survives. A fixed list keeps the name, as it always has.
+     * If a grant cannot be cleared the removal must not go ahead, or the grant would come back if the name were used again. */
+    forget(name: string): McpAccessForgotten {
+      for (const [token, snapshot] of undos) if (snapshot.name === name) undos.delete(token);
+      const failed: string[] = [];
       for (const bot of deps.bots()) {
         if (!bot.mcpOptIns?.includes(name)) continue;
         const rest = bot.mcpOptIns.filter((item) => item !== name);
-        deps.patchBot(bot.id, { mcpOptIns: rest.length ? rest : undefined });
+        try {
+          deps.patchBot(bot.id, { mcpOptIns: rest.length ? rest : undefined });
+        } catch {
+          failed.push(bot.id);
+        }
       }
-      for (const [token, snapshot] of undos) if (snapshot.name === name) undos.delete(token);
+      return failed.length ? { ok: false, error: `${name} was not removed: the bots it was chosen for could not all be updated, and removing it now would leave them chosen if the name were used again. Try again.` } : { ok: true };
     },
   };
 }

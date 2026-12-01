@@ -28,6 +28,8 @@ export interface McpConfigDeps {
   appCatalog?: Pick<ChatAppsMcp, "probeOptions" | "serverChanged" | "forgetServer"> & Partial<Pick<ChatAppsMcp, "hasApps">>;
   /** A Team Cloud: each member's own key and sign-in for a removed server go with it. */
   forgetPeople?(name: string): void;
+  /** Before a server is removed: no bot keeps a grant for the name. A refusal stops the removal, so a grant that could not be cleared never meets a server of the same name added later. */
+  forgetAccess?(name: string): { ok: true } | { ok: false; error: string };
   /** Whether each command server starts for each bot: checked again when one is added, changed, turned on or restarted. */
   health?: { changed(name: string): void };
   /** A server was added or removed on purpose: a Cloud home's routines wait while every connection is gone. */
@@ -97,6 +99,7 @@ const personalHeaderValueRefusal = (personal: string[], name: string, server: St
 
 const MAX_CONCURRENT_MCP_PROBES = 2;
 export const MCP_CONFIG_BUSY = "MCP servers are already being updated.";
+export const MCP_ACCESS_PENDING = "Choosing which bots use this server was not finished, so it stays off. Open its Bots section and save the selection again first.";
 
 export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpConfig {
   const { cfg, mcpOAuth, mcpConfigBusy, mcpServerResponse, mcpPolicyRefusal, persistMcpServers, appCatalog, forgetPeople, health } = deps;
@@ -204,6 +207,7 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
       const found = stored(name);
       if (!found.existing) return found.result!;
       if (enabled) {
+        if (found.existing.accessPending) return { status: 409, error: MCP_ACCESS_PENDING, code: "access_pending" };
         const refusal = mcpPolicyRefusal(name, found.existing);
         if (refusal) return { status: 403, error: refusal, code: "managed_policy" };
       }
@@ -229,6 +233,8 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
     remove: (name) => write(() => {
       const current = cfg.mcpServers ?? {};
       if (!Object.hasOwn(current, name)) return { status: 404, error: mcpServerNotFound(name) };
+      const cleared = deps.forgetAccess?.(name);
+      if (cleared && !cleared.ok) return { status: 500, error: cleared.error, code: "access_cleanup" };
       const next = { ...current };
       delete next[name];
       persistMcpServers(next);

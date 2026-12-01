@@ -23,9 +23,12 @@ const JSON_ONLY = "content-type must be application/json";
 const SESSION_ENDED = "unauthorized: this session has expired or was revoked";
 
 /** The caller as the access host sees it. Shared with the Add route, which saves a selection after the entry. */
+export const mcpAccessVisible = (deps: Pick<McpServerAccessRouteDeps, "levelOf">, auth: RequestAuth) => (botId: string): boolean => deps.levelOf(auth, botId) !== "none";
+
 export function mcpAccessCaller(deps: Pick<McpServerAccessRouteDeps, "levelOf" | "desktopManaged" | "record">, auth: RequestAuth, req: IncomingMessage): McpAccessCaller {
   return {
     editable: (botId) => deps.levelOf(auth, botId) === "edit",
+    visible: mcpAccessVisible(deps, auth),
     scriptMustWait: auth.kind === "loopback" && !deps.desktopManaged && !hasBrowserOrigin(req.headers.origin),
     record: (changes) => deps.record?.(auth, req, changes),
   };

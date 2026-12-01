@@ -251,6 +251,8 @@ function taskCountsAsBotUnread(task: { unread?: boolean; routineRunId?: string; 
   return Boolean(task.unread) && !task.routineRunId && task.archivedAt === undefined;
 }
 
+const MCP_SELECTION_KEYS = ["mcpServers", "mcpOptIns"] as const;
+
 export class Store {
   bots: BotRecord[] = []; /** Bots that live in another of the person's places (server/bot-link/), by their address here: found by id, never listed, counted, saved, moved or backed up. */ standIns = new Map<string, BotRecord>();
   groups: GroupRecord[] = []; /** Told before a delete of these conversations is tried; "thread.deleted" follows only for those that went. Must not throw. */ threadsGoing: (threadIds: readonly string[]) => void = () => {};
@@ -1470,6 +1472,12 @@ export class Store {
       patch = { ...patch };
       delete patch.toolScope;
     }
+    // A bot's MCP selection is saved before it is believed, whichever way it moves: a retry then compares with what is on disk.
+    const selection = Object.fromEntries(MCP_SELECTION_KEYS.filter((key) => Object.hasOwn(patch, key)).map((key) => [key, patch[key]])) as Partial<BotRecord>;
+    if (Object.keys(selection).length) {
+      patch = { ...patch };
+      for (const key of MCP_SELECTION_KEYS) delete patch[key];
+    }
     const toAsk = patch.modelSelection ? (bot.tasks ?? []).filter((task) => task.modelSelection === undefined &&
       this.switchNeedsAsk(id, task.threadId, bot.modelSelection, patch.modelSelection!)) : [];
     // Revocations take effect in memory even when the disk write fails.
@@ -1484,10 +1492,12 @@ export class Store {
       if (target) { target.unread = Boolean(patch.unread); if (target.snoozedUntil === 0 && target.unread) target.snoozedUntil = undefined; }
     }
     if (bot.tasks?.length) bot.unread = bot.tasks.some(taskCountsAsBotUnread);
-    if (wideningToolScope) {
+    if (wideningToolScope || Object.keys(selection).length) {
       // New authority goes live only after its durable save succeeds.
-      this.saveBots(this.bots.map((candidate) => candidate === bot ? { ...bot, toolScope: nextToolScope } : candidate));
-      bot.toolScope = nextToolScope;
+      const durable: Partial<BotRecord> = { ...selection, ...(wideningToolScope ? { toolScope: nextToolScope } : {}) };
+      this.saveBots(this.bots.map((candidate) => candidate === bot ? { ...bot, ...durable } : candidate));
+      Object.assign(bot, durable);
+      for (const key of MCP_SELECTION_KEYS) if (Object.hasOwn(durable, key) && durable[key] === undefined) delete bot[key];
     } else this.saveBotThread(id, undefined, "now");
     this.emit({ type: "bot", botId: id });
     return bot;

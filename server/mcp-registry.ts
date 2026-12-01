@@ -33,6 +33,9 @@ export interface StoredStdioMcpServer extends StdioMcpSpec {
   /** Selected-only: bots on "every server" use it only when picked for it (shared/mcp-bot-access.ts). Set from the
    * server's Bots section, never by a bot; stored only as `true`. */
   optIn?: true;
+  /** A selection of bots for this server was started and not finished: it stays off, and cannot be turned on, until the
+   * selection is saved again (server/host/mcp-bot-access-host.ts). Stored only as `true`. */
+  accessPending?: true;
 }
 /** An app pre-registered with the server's authorization server; its secret is a credential, never listed. Without a
  * client ID it holds only the scopes the sign-in asks for, and the app registers itself. */
@@ -72,6 +75,8 @@ export interface StoredRemoteMcpServer extends RemoteMcpSpec {
   /** Selected-only: bots on "every server" use it only when picked for it (shared/mcp-bot-access.ts). Set from the
    * server's Bots section, never by a bot; stored only as `true`. */
   optIn?: true;
+  /** See `StoredStdioMcpServer.accessPending`. */
+  accessPending?: true;
 }
 export type StoredMcpServer = StoredStdioMcpServer | StoredRemoteMcpServer;
 
@@ -87,6 +92,7 @@ export interface StdioMcpServerListing {
   apps: boolean;
   bot?: string;
   optIn?: true;
+  accessPending?: true;
 }
 export interface RemoteMcpServerListing {
   name: string;
@@ -100,6 +106,7 @@ export interface RemoteMcpServerListing {
   runsOn?: McpRunsOn;
   bot?: string;
   optIn?: true;
+  accessPending?: true;
 }
 export type McpServerListing = StdioMcpServerListing | RemoteMcpServerListing;
 
@@ -249,6 +256,7 @@ const stdioEntrySchema = z.object({
   apps: z.boolean().optional(),
   bot: z.string().regex(BOT_ID).optional(),
   optIn: z.literal(true).optional(),
+  accessPending: z.literal(true).optional(),
 }).strict();
 
 /** `runsOn: null` says it runs here after all; left out, an edit keeps the computer it runs on and the bot it is for. */
@@ -282,6 +290,7 @@ const remoteEntrySchema = z.object({
   apps: z.boolean().optional(),
   bot: z.string().regex(BOT_ID).optional(),
   optIn: z.literal(true).optional(),
+  accessPending: z.literal(true).optional(),
 }).strict();
 
 const remoteMutationSchema = remoteEntrySchema.extend({
@@ -391,6 +400,7 @@ function parseStdio(raw: unknown, mutation: boolean, existing?: StoredMcpServer)
       ...appsFor(parsed.data.apps, mutation, existing),
       ...botFor(parsed.data.bot, mutation, existing),
       ...optInFor(parsed.data.optIn, mutation, existing),
+      ...pendingFor(parsed.data.accessPending, mutation, existing),
     },
   };
 }
@@ -398,6 +408,10 @@ function parseStdio(raw: unknown, mutation: boolean, existing?: StoredMcpServer)
 /** Kept on an edit, so changing a server's address or keys never reopens it to bots it was closed to. */
 function optInFor(value: true | undefined, mutation: boolean, existing?: StoredMcpServer): { optIn?: true } {
   return value ?? (mutation ? existing?.optIn : undefined) ? { optIn: true } : {};
+}
+
+function pendingFor(value: true | undefined, mutation: boolean, existing?: StoredMcpServer): { accessPending?: true } {
+  return value ?? (mutation ? existing?.accessPending : undefined) ? { accessPending: true } : {};
 }
 
 function botFor(value: string | undefined, mutation: boolean, existing?: StoredMcpServer): { bot?: string } {
@@ -438,6 +452,7 @@ function parseRemote(raw: unknown, mutation: boolean, existing?: StoredMcpServer
       ...appsFor(parsed.data.apps, mutation, existing),
       ...botFor(parsed.data.bot, mutation, existing),
       ...optInFor(parsed.data.optIn, mutation, existing),
+      ...pendingFor(parsed.data.accessPending, mutation, existing),
     },
   };
 }
@@ -560,6 +575,7 @@ export function listMcpServers(raw: Record<string, unknown> | undefined): McpSer
         ...(server.runsOn ? { runsOn: server.runsOn } : {}),
         ...(server.bot ? { bot: server.bot } : {}),
         ...(server.optIn ? { optIn: true as const } : {}),
+        ...(server.accessPending ? { accessPending: true as const } : {}),
       }];
     }
     return [{
@@ -573,6 +589,7 @@ export function listMcpServers(raw: Record<string, unknown> | undefined): McpSer
       apps: server.apps !== false,
       ...(server.bot ? { bot: server.bot } : {}),
       ...(server.optIn ? { optIn: true as const } : {}),
+      ...(server.accessPending ? { accessPending: true as const } : {}),
     }];
   });
 }

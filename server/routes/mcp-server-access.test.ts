@@ -15,7 +15,7 @@ import { createMcpConfig } from "../host/mcp-config.ts";
 import type { TeamConnectionsHost } from "../host/team-connections-host.ts";
 import { elsewhereServers } from "../lent-mcp.ts";
 import { McpOAuthManager } from "../mcp-oauth.ts";
-import { listMcpServers, storedMcpSelectionFacts } from "../mcp-registry.ts";
+import { listMcpServers, storedMcpSelectionFacts, type StoredMcpServer } from "../mcp-registry.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { requiredScope } from "../request-auth.ts";
 import { Store } from "../store.ts";
@@ -40,6 +40,9 @@ interface Options {
   personal?: string[];
   blocked?: string[];
   sessionLive?: () => boolean;
+  /** Who is asking: a loopback script by default. */
+  auth?: RequestAuth;
+  place?: (server: StoredMcpServer) => Promise<{ ok: true; server: StoredMcpServer } | { ok: false; error: string }>;
 }
 
 async function setup(options: Options = {}) {
@@ -51,7 +54,7 @@ async function setup(options: Options = {}) {
   const persistMcpServers = (next: Record<string, unknown>) => {
     faults.persists += 1;
     if (faults.persist.has(faults.persists)) throw new Error("disk full");
-    const names = Object.entries(next).map(([name, raw]) => `${name}:${(raw as { enabled?: boolean }).enabled === false ? "off" : "on"}${(raw as { optIn?: true }).optIn ? ":optIn" : ""}`);
+    const names = Object.entries(next).map(([name, raw]) => `${name}:${(raw as { enabled?: boolean }).enabled === false ? "off" : "on"}${(raw as { optIn?: true }).optIn ? ":optIn" : ""}${(raw as { accessPending?: true }).accessPending ? ":pending" : ""}`);
     trail.push(`server ${names.join(",")}`);
     cfg.mcpServers = next;
   };
@@ -63,7 +66,7 @@ async function setup(options: Options = {}) {
   const policyRefusal = (name: string) => (options.blocked?.includes(name) ? "Blocked by policy." : undefined);
   const config = createMcpConfig({
     cfg, sessions, mcpOAuth, teamConnections, cloudHome: null, fallbackPublicUrl: null, mcpConfigBusy: mcpBusy, mcpServerResponse,
-    mcpPolicyRefusal: policyRefusal, persistMcpServers, savedCustomDomain: () => null, changed: () => {},
+    mcpPolicyRefusal: policyRefusal, persistMcpServers, savedCustomDomain: () => null, changed: () => {}, forgetAccess: (name) => access.forget(name),
   });
   const access = createMcpBotAccess({
     servers: () => cfg.mcpServers, bots: () => store.bots,
@@ -83,13 +86,13 @@ async function setup(options: Options = {}) {
     createMcpServerAccessRoutes({ access, sessions, desktopManaged: options.desktopManaged ?? false, levelOf, record }),
     createMcpServerRoutes({
       cfg, bot: (id) => store.bot(id) ?? null, sessions, mcpOAuth, teamConnections, cloudHome: null, fallbackPublicUrl: null,
-      mcpServerResponse, savedCustomDomain: () => null, config,
+      mcpServerResponse, savedCustomDomain: () => null, config, ...(options.place ? { place: options.place } : {}),
       access: { ...access, levelOf, desktopManaged: options.desktopManaged ?? false, record },
     }),
   ];
   const active = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
-    await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth: { kind: "loopback", scopes: ["admin", "client"] }, json, readBody });
+    await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth: options.auth ?? { kind: "loopback", scopes: ["admin", "client"] }, json, readBody });
   });
   listener = active;
   await new Promise<void>((ready) => active.listen(0, "127.0.0.1", ready));
@@ -176,7 +179,7 @@ describe("adding a server with a selection", () => {
     const shopper = bot("Personal Shopper");
     trail.length = 0;
     await add("vinted", { access: { mode: "selected", bots: [shopper] } });
-    expect(trail).toEqual(["server vinted:off:optIn", "bot Personal Shopper"]);
+    expect(trail).toEqual(["server vinted:off:optIn:pending", "bot Personal Shopper", "server vinted:off:optIn"]);
   });
 
   it("clears a reused name from every fixed list, so no bot keeps the old access", async () => {
@@ -210,8 +213,8 @@ describe("adding a server with a selection", () => {
     faults.patch.add(1);
     const added = await add("vinted", { access: { mode: "selected", bots: [shopper] } });
     expect(added.status).toBe(500);
-    expect(added.body).toMatchObject({ code: "partial", added: true, written: [], notWritten: ["bot:" + shopper] });
-    expect((cfg.mcpServers as Record<string, object>).vinted).toMatchObject({ enabled: false, optIn: true });
+    expect(added.body).toMatchObject({ code: "not_saved", added: true, name: "vinted", written: [], notWritten: ["bot:" + shopper, "server"] });
+    expect((cfg.mcpServers as Record<string, object>).vinted).toMatchObject({ enabled: false, optIn: true, accessPending: true });
   });
 });
 
@@ -373,7 +376,7 @@ describe("an interrupted save", () => {
     faults.persist.add(faults.persists + 1);
     const failed = await choose("notes", { mode: "selected", bots: [a] });
     expect(failed.status).toBe(500);
-    expect(failed.body).toMatchObject({ code: "partial", written: [] });
+    expect(failed.body).toMatchObject({ code: "not_saved", written: [] });
     expect(store.bot(b)!.mcpServers).toEqual(["notes"]);
     expect(mounted(a)).toEqual(["notes"]);
   });
@@ -408,7 +411,7 @@ describe("an interrupted save", () => {
     const done = await choose("notes", { mode: "selected", bots: [a] });
     expect(done.body.written.at(0)).toBe("server");
     expect(done.body.written.at(-1)).toBe("server");
-    expect(trail.at(0)).toBe("server notes:off:optIn");
+    expect(trail.at(0)).toBe("server notes:off:optIn:pending");
     expect(trail.at(-1)).toBe("server notes:on:optIn");
     expect(done.body.enabled).toBe(true);
   });
@@ -500,5 +503,120 @@ describe("what else mounts a server agrees with the helper", () => {
     world.store.patchBot(a, { mcpOptIns: ["notes", "elsewhere"] });
     expect(elsewhereServers(world.cfg, world.store.bot(a)!).map(([name]) => name)).toEqual(["elsewhere"]);
     expect(elsewhereServers(world.cfg, world.store.bot(b)!).map(([name]) => name)).toEqual([]);
+  });
+});
+
+describe("batch 3: what is saved, what is believed, and how a half-finished choice is recovered", () => {
+  async function world(options: Options = {}) {
+    const made = await setup(options);
+    const a = made.bot("Ada"), b = made.bot("Ben", { mcpServers: ["notes"] }), c = made.bot("Cy");
+    await made.add("notes");
+    await made.enable("notes");
+    return { ...made, a, b, c };
+  }
+
+  it("refuses to switch the server back on while a choice is unfinished, and saving the choice again clears that", async () => {
+    const { choose, faults, call, read, a, cfg } = await world();
+    faults.patch.add(faults.patches + 1);
+    expect((await choose("notes", { mode: "selected", bots: [a] })).status).toBe(500);
+    expect((cfg.mcpServers as Record<string, object>).notes).toMatchObject({ enabled: false, accessPending: true });
+    const early = await call("PATCH", "/api/mcp/servers/notes", { enabled: true });
+    expect(early).toMatchObject({ status: 409, body: { code: "access_pending" } });
+    expect((await read("notes")).body).toMatchObject({ enabled: false, pending: true });
+    faults.patch.clear();
+    expect((await choose("notes", { mode: "selected", bots: [a] })).status).toBe(200);
+    expect((cfg.mcpServers as Record<string, object>).notes).not.toHaveProperty("accessPending");
+    expect((await call("PATCH", "/api/mcp/servers/notes", { enabled: true })).status).toBe(200);
+  });
+
+  it("cannot be set or cleared by editing the server in Plugins, and survives an edit", async () => {
+    const { choose, faults, call, a, cfg } = await world();
+    faults.patch.add(faults.patches + 1);
+    await choose("notes", { mode: "selected", bots: [a] });
+    const edited = await call("PUT", "/api/mcp/servers/notes", { command: "npx", args: ["notes-mcp", "--again"], optIn: undefined, accessPending: undefined });
+    expect(edited.status).toBe(200);
+    expect((cfg.mcpServers as Record<string, object>).notes).toMatchObject({ accessPending: true, optIn: true });
+    const plain = await world();
+    await plain.call("PUT", "/api/mcp/servers/notes", { command: "npx", args: ["notes-mcp"], optIn: true, accessPending: true });
+    expect((plain.cfg.mcpServers as Record<string, object>).notes).not.toHaveProperty("accessPending");
+    expect((plain.cfg.mcpServers as Record<string, object>).notes).not.toHaveProperty("optIn");
+  });
+
+  it("says the save never began, with the switch as read back, when the first write fails", async () => {
+    const { choose, faults, a } = await world();
+    faults.persist.add(faults.persists + 1);
+    const failed = await choose("notes", { mode: "selected", bots: [a] });
+    expect(failed.body).toMatchObject({ code: "not_saved", written: [], view: { enabled: true, pending: false } });
+    expect(failed.body.error).toMatch(/nothing was saved/i);
+    expect(failed.body.error).toMatch(/still on/i);
+  });
+
+  it("says where a half-finished save stands, from what is saved", async () => {
+    const { choose, faults, a } = await world();
+    faults.patch.add(faults.patches + 2);
+    const failed = await choose("notes", { mode: "selected", bots: [a] });
+    expect(failed.body).toMatchObject({ code: "partial", view: { enabled: false, pending: true } });
+    expect(failed.body.error).toMatch(/notes is off, and cannot be turned on/);
+    expect(failed.body.written[0]).toBe("server");
+  });
+
+  it("checks the placed server before writing anything, so a restricted add whose placement makes it ineligible leaves no row", async () => {
+    const placed = { ok: true as const, server: undefined as unknown as StoredMcpServer };
+    const { add, bot, cfg, trail, store } = await setup({
+      place: async (server) => ({ ok: true, server: { ...server, runsOn: { environmentId: "laptop", label: "Laptop" } } as StoredMcpServer }),
+    });
+    void placed;
+    const a = bot("Ada");
+    trail.length = 0;
+    const refused = await add("vinted", { access: { mode: "selected", bots: [a] } });
+    expect(refused.status).toBe(409);
+    expect(cfg.mcpServers).toEqual({});
+    expect(trail).toEqual([]);
+    expect(store.bot(a)!.mcpOptIns).toBeUndefined();
+  });
+
+  it("rechecks the session after the placement was awaited, before the row is written", async () => {
+    let live = true;
+    const { add, bot, cfg, trail } = await setup({
+      sessionLive: () => live, auth: { kind: "session", session: { id: "s1", email: "admin@example.test" }, scopes: ["admin"] } as unknown as RequestAuth,
+      place: async (server) => { live = false; return { ok: true, server }; },
+    });
+    const a = bot("Ada");
+    trail.length = 0;
+    const refused = await add("vinted", { access: { mode: "selected", bots: [a] } });
+    expect(refused.status).toBe(401);
+    expect(cfg.mcpServers).toEqual({});
+    expect(trail).toEqual([]);
+  });
+
+  it("when the row was saved and a later write fails, answers with the existing off server to recover on, and never turns it on", async () => {
+    const { add, bot, faults, cfg, read, call } = await setup();
+    const a = bot("Ada");
+    faults.persist.add(faults.persists + 2);
+    const failed = await add("vinted", { access: { mode: "selected", bots: [a] } });
+    expect(failed.status).toBe(500);
+    expect(failed.body).toMatchObject({ added: true, name: "vinted", view: { enabled: false, pending: true, optIn: true } });
+    expect(cfg.mcpServers).toHaveProperty("vinted");
+    expect((cfg.mcpServers as Record<string, { enabled: boolean }>).vinted!.enabled).toBe(false);
+    faults.persist.clear();
+    expect((await call("PATCH", "/api/mcp/servers/vinted", { enabled: true })).status).toBe(409);
+    const recovered = await call("POST", "/api/mcp/servers/vinted/bots", { mode: "selected", bots: [a], fingerprint: (await read("vinted")).body.fingerprint });
+    expect(recovered.status).toBe(200);
+    expect((cfg.mcpServers as Record<string, object>).vinted).not.toHaveProperty("accessPending");
+  });
+
+  it("does not remove a server whose grants could not be cleared, and clears them before the name can be used again", async () => {
+    const { choose, faults, call, bot, add, store, cfg } = await setup();
+    const a = bot("Ada");
+    await add("notes");
+    await choose("notes", { mode: "selected", bots: [a] });
+    faults.patch.add(faults.patches + 1);
+    const refused = await call("DELETE", "/api/mcp/servers/notes");
+    expect(refused.status).toBe(500);
+    expect(cfg.mcpServers).toHaveProperty("notes");
+    expect(store.bot(a)!.mcpOptIns).toEqual(["notes"]);
+    faults.patch.clear();
+    expect((await call("DELETE", "/api/mcp/servers/notes")).status).toBe(200);
+    expect(store.bot(a)!.mcpOptIns).toBeUndefined();
   });
 });
