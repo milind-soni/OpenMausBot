@@ -2423,6 +2423,7 @@
   "sidebar.bot.chiefNeedsEngine": "Scegli prima Claude o un fornitore di modelli ACP",
   "sidebar.bot.chiefAdminOnly": "Solo un amministratore di questa installazione può scegliere l'assistente principale.",
   "sidebar.bot.chiefOfStaff": "Assistente principale",
+  "sidebar.bot.modelBadge": "Modello: {model} ({engine})",
   "sidebar.bot.moveToSection": "Sposta nel reparto",
   "owner.you": "{name} (tu)",
   "lookedAfter.owner": "Proprietario",

@@ -26,13 +26,12 @@ function providerName(provider: string): string {
   return preset ? PROVIDER_ICON_LABELS[preset] : provider;
 }
 
+/** The model and its connection; a model the list names a vendor for shows that vendor and the connection apart. */
 export function botModelDescription(model: BotModel): string {
-  return [
-    model.provider
-      ? t("sidebar.bot.modelWithProvider", { model: model.label, provider: providerName(model.provider) })
-      : t("sidebar.bot.model", { model: model.label }),
-    t("sidebar.bot.connection", { connection: engineDisplayName(model.instance) }),
-  ].join(" · ");
+  const connection = engineDisplayName(model.instance);
+  return model.provider
+    ? t("sidebar.bot.modelWithProvider", { model: model.label, provider: providerName(model.provider), connection })
+    : t("sidebar.bot.modelBadge", { model: model.label, engine: connection });
 }
 
 export function botModelMark(model: BotModel): Pick<InstanceInfo, "driverKind" | "icon"> {

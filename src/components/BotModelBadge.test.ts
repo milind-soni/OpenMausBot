@@ -69,8 +69,8 @@ describe("BotModelBadge", () => {
   it("draws the connection's mark and names the model and its connection apart", () => {
     const markup = renderToStaticMarkup(createElement(BotModelBadge, { bot: bot("claude", "opus"), instances: [claude], avatarSize: 44 }));
     expect(markup).toContain('data-testid="model-badge"');
-    expect(markup).toContain('aria-label="Model: Opus 4.1 · Connection: Claude"');
-    expect(markup).toContain('title="Model: Opus 4.1 · Connection: Claude"');
+    expect(markup).toContain('aria-label="Model: Opus 4.1 (Claude)"');
+    expect(markup).toContain('title="Model: Opus 4.1 (Claude)"');
     expect(markup).toContain("<svg");
   });
 
@@ -87,7 +87,7 @@ describe("BotModelBadge", () => {
     expect(unknown).not.toContain(GEMINI_PATH);
     expect(unknown.replace(/title="[^"]*"|aria-label="[^"]*"/g, "")).toBe(connection.replace(/title="[^"]*"|aria-label="[^"]*"/g, ""));
     expect(unknown).toContain('title="Model: GLM 5 (zai) · Connection: Work gateway"');
-    expect(connection).toContain('title="Model: Plain · Connection: Work gateway"');
+    expect(connection).toContain('title="Model: Plain (Work gateway)"');
     expect(known).toContain('title="Model: GPT-5.6 (OpenAI) · Connection: Work gateway"');
   });
 
@@ -125,7 +125,7 @@ describe("sidebar bot row", () => {
     "shows the model once in a %s row", (density, placement) => {
       const found = badges(render(bot("claude", "opus"), density));
       expect(found).toHaveLength(1);
-      expect(found[0]).toContain('aria-label="Model: Opus 4.1 · Connection: Claude"');
+      expect(found[0]).toContain('aria-label="Model: Opus 4.1 (Claude)"');
       expect(found[0]).toContain(placement);
     });
 
@@ -134,7 +134,7 @@ describe("sidebar bot row", () => {
     fixture.advanced = false;
     const found = badges(render(bot("claude", "opus"), density));
     expect(found).toHaveLength(1);
-    expect(found[0]).toContain('aria-label="Model: Opus 4.1 · Connection: Claude"');
+    expect(found[0]).toContain('aria-label="Model: Opus 4.1 (Claude)"');
   });
 
   it("shows no badge while the bot's engine is missing", () => {
