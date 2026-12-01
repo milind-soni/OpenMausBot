@@ -1,7 +1,7 @@
 // GET  /api/connectors/composio-users             who holds connected apps in the person's own Composio project
 // POST /api/connectors/composio-users { userId }  use that user's connected apps on this computer
 import type { AppConfig } from "../config.ts";
-import type { UsersState } from "../composio-users.ts";
+import { COMPOSIO_USER_ID, type UsersState } from "../composio-users.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export interface ComposioUserRouteDeps {
@@ -15,8 +15,6 @@ export interface ComposioUserRouteDeps {
   switched(): void;
 }
 
-const USER_ID = /^[\x21-\x7e]{1,200}$/u;
-
 const listing = (user: UsersState["others"][number]) => ({ userId: user.userId, apps: [...user.apps], accounts: user.accounts, overCap: [...user.overCap] });
 
 /** Security: Composio's account records carry tokens; only ids, toolkit slugs and counts leave the server. */
@@ -27,6 +25,7 @@ function publicState(state: UsersState) {
     others: state.others.map(listing),
     ...(state.previous ? { previous: state.previous } : {}),
     truncated: state.truncated,
+    unattributed: state.unattributed,
     ...(state.unaligned?.length ? { unaligned: [...state.unaligned] } : {}),
   };
 }
@@ -46,7 +45,7 @@ export function createComposioUserRoutes(deps: ComposioUserRouteDeps): RouteHand
       if (method === "GET") return json(res, 200, publicState(await deps.state(cfg)));
       const body = await readBody(req) as { userId?: unknown } | null;
       const userId = typeof body?.userId === "string" ? body.userId.trim() : "";
-      if (!USER_ID.test(userId)) return json(res, 400, { error: "Choose one of the listed Composio users" });
+      if (!COMPOSIO_USER_ID.test(userId)) return json(res, 400, { error: "Choose one of the listed Composio users" });
       const state = await deps.switchUser(cfg, userId);
       deps.switched();
       return json(res, 200, publicState(state));

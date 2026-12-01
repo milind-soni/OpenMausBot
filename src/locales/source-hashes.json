@@ -40803,7 +40803,9 @@
       "keys.composio.users.openApps": "4d95ac69d87a388e1780013bcd35ebb1c8952295ee69558ada798f808993eb9e",
       "keys.composio.users.overCap": "b501dc3c58b9ce87946a1e74d04284c4531b092049f14875e87eaba86521d52e",
       "keys.composio.users.unaligned": "cf58d2159d271243211f91c40632137ba73d226964a487804bc7265c7244e50a",
-      "keys.composio.users.truncated": "1902d1d5417c1725b915c59ac6f0906f8465f75bbd1e04676372ceef5fe5bb79"
+      "keys.composio.users.truncated": "1902d1d5417c1725b915c59ac6f0906f8465f75bbd1e04676372ceef5fe5bb79",
+      "keys.composio.users.connectHint": "04d634066e9124883e1d7b87e7207c0b21acb55228aaebd7ac42025ef668dc65",
+      "keys.composio.users.unattributed": "5299065edf2d38366fefa3cc22c83ebcfaef07dc3c9dcb3e6f978d9a290dcef4"
     },
     "zh": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",

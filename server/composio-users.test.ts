@@ -31,6 +31,7 @@ let api: Server;
 let accounts: FakeAccount[] = [];
 let authConfigs: Array<Record<string, unknown>> = [];
 let pageSize = 50;
+let refuseLimits = false;
 const accountQueries: URLSearchParams[] = [];
 const sessions = new Map<string, Record<string, unknown>>();
 const sessionPosts: Array<Record<string, unknown>> = [];
@@ -89,6 +90,7 @@ beforeAll(async () => {
       return json(200, {});
     }
     if (req.method === "POST" && path === "/tool_router/session") {
+      if (refuseLimits && (body.toolkits || body.connected_accounts)) return json(400, { error: { message: "unknown field" } });
       const id = `trs_${sessions.size + 1}`;
       sessions.set(id, body);
       sessionPosts.push(body);
@@ -135,6 +137,7 @@ beforeEach(() => {
   accounts = [];
   authConfigs = [];
   pageSize = 50;
+  refuseLimits = false;
   for (const list of [accountQueries, sessionPosts, deletes, configPatches, links]) list.length = 0;
   sessions.clear();
 });
@@ -322,7 +325,7 @@ describe("removing an app that belongs to the person's own Composio user", () =>
     expect(await composio.removeAccount(cfg, "gmail", home.id)).toEqual({ removed: 1, kept: true });
     expect(deletes).toEqual([]);
     const status = await composio.connectionStatus(cfg, ["gmail"]);
-    expect(status.gmail!.accounts.map((item) => item.id)).toEqual([work.id]);
+    expect(status.gmail!.accounts?.map((item) => item.id)).toEqual([work.id]);
     expect(sessionPosts.at(-1)).toMatchObject({ connected_accounts: { gmail: [work.id] } });
   });
 
@@ -334,11 +337,29 @@ describe("removing an app that belongs to the person's own Composio user", () =>
     expect(deletes).toEqual([slack.id]);
   });
 
-  it("never replaces a dead account of the person's own user when a link reuses its name", async () => {
+  it("never deletes a dead account of the person's own user when a new link reuses its name", async () => {
     accounts = [account("default", "gmail", { alias: "work", status: "EXPIRED" } as Partial<FakeAccount>)];
     const cfg = await installed("default");
-    await expect(composio.authorizeService(cfg, "gmail", "work")).rejects.toThrow(/already has a gmail account named "work"/u);
+    await composio.authorizeService(cfg, "gmail", "work");
     expect(deletes).toEqual([]);
+    expect(links.at(-1)!.body).toEqual({ toolkit: "gmail", alias: expect.stringMatching(/^work-[0-9a-f]{5}$/u) });
+  });
+
+  it("does not let a bot remove the person's own accounts, while this app's own users keep that", async () => {
+    await installed("default");
+    await installed("openmausbot_mine");
+    expect(sessionPosts.map((post) => [post.user_id, (post.manage_connections as { enable_connection_removal: boolean }).enable_connection_removal]))
+      .toEqual([["default", false], ["openmausbot_mine", true]]);
+  });
+
+  it("keeps using the app, and says so, when Composio refuses a Session that leaves it out", async () => {
+    accounts = [account("default", "gmail"), account("default", "slack")];
+    const cfg = await installed("default");
+    refuseLimits = true;
+    await expect(composio.removeService(cfg, "slack")).rejects.toThrow(/would not leave slack out of this computer's Session, so it is still in use here/u);
+    expect(deletes).toEqual([]);
+    const inventory = await composio.connectedServicesInventory(cfg);
+    expect(Object.keys(inventory.services).sort()).toEqual(["gmail", "slack"]);
   });
 });
 
@@ -374,6 +395,16 @@ describe("limits", () => {
     expect(accountQueries).toHaveLength(DISCOVERY_PAGES);
     expect(discovery.truncated).toBe(true);
     expect((await userForSavedKey(KEY, undefined)).current).toBeUndefined();
+  });
+
+  it("offers no user Composio did not name, or whose id it could not name back, and says some went unlisted", async () => {
+    accounts = [account(undefined, "gmail"), account("a,b", "slack"), account("default", "notion")];
+    const discovery = await discoverUsers(KEY);
+    expect(discovery.users.map((user) => user.userId)).toEqual(["default"]);
+    expect(discovery.unattributed).toBe(2);
+    expect((await userForSavedKey(KEY, undefined)).current).toBeUndefined();
+    const cfg = await installed("openmausbot_this");
+    expect((await routes(cfg).call("GET")).body).toMatchObject({ unattributed: true, others: [{ userId: "default" }] });
   });
 
   it("never sends an account's credentials to the client", async () => {

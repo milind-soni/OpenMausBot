@@ -808,8 +808,15 @@ async function stopUsing(cfg: AppConfig, apiKey: string, userId: string, toolkit
   const gone = [...new Set([...ids, ...(all ? accounts.flatMap((account) => account.id ? [account.id] : []) : [])])].filter((id) => !excluded.has(id));
   if (!gone.length) return { removed: 0 };
   const keep = accounts.filter((account) => account.id && !gone.includes(account.id) && !excluded.has(account.id) && /^active$/i.test(account.status ?? ""));
-  excludeAccounts(apiKey, userId, toolkit, gone, keep.map((account) => account.id!));
+  const undo = excludeAccounts(apiKey, userId, toolkit, gone, keep.map((account) => account.id!));
   connectionsChanged(cfg);
+  try {
+    await ensureProjectSession(cfg);
+  } catch (error) {
+    undo();
+    connectionsChanged(cfg);
+    throw new Error(`Composio would not leave ${toolkit} out of this computer's Session, so it is still in use here. Composio said: ${error instanceof Error ? error.message : String(error)}`);
+  }
   return { removed: gone.length, kept: true as const };
 }
 
@@ -895,7 +902,8 @@ export async function authorizeService(cfg: AppConfig, slug: string, requestedAl
   );
   const plan = planAccountLink(toolkit, serviceAccounts, alias, MULTI_ACCOUNT_CONFIG.max_accounts_per_toolkit, () => `omb-retry-${randomUUID()}`);
   if (!plan.ok) throw inputError(plan.error, plan.status);
-  if (plan.replace.length && foreignUser(userId)) throw inputError(`Your Composio account already has a ${toolkit} account named "${plan.alias}". Choose another name.`, 409);
+  // A dead account of the person's own Composio user is theirs to delete: it keeps its name, and the new one takes another.
+  if (plan.replace.length && foreignUser(userId)) Object.assign(plan, { replace: [], alias: `${plan.alias!.slice(0, 58)}-${randomUUID().slice(0, 5)}` });
   for (const id of plan.replace) await deleteConnectedAccount(apiKey, id);
   await raiseAccountCap(apiKey, session);
   const linkRequest: AccountLinkRequest = plan.alias ? { toolkit, alias: plan.alias } : { toolkit };

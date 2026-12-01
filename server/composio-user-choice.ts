@@ -70,13 +70,16 @@ export function excludedAccounts(apiKey: string, userId: string | undefined): Re
   return new Set(Object.values(byToolkit).flatMap((exclusion) => exclusion.accounts));
 }
 
-/** Takes `ids` of one toolkit out of what this computer uses; `keep` are its other accounts it goes on using. */
-export function excludeAccounts(apiKey: string, userId: string, toolkit: string, ids: readonly string[], keep: readonly string[]): void {
+/** Takes `ids` of one toolkit out of what this computer uses; `keep` are its other accounts it goes on using. Returns
+ * what puts the exclusions back as they were. */
+export function excludeAccounts(apiKey: string, userId: string, toolkit: string, ids: readonly string[], keep: readonly string[]): () => void {
   const current = read(apiKey);
+  const undo = () => write(apiKey, { ...read(apiKey), excluded: current.excluded });
   const known = current.excluded[userId]?.[toolkit]?.accounts ?? [];
   const accounts = [...new Set([...known, ...ids])].sort();
   const exclusion: Exclusion = { accounts, keep: [...new Set(keep)].filter((id) => !accounts.includes(id)).sort() };
   write(apiKey, { ...current, excluded: { ...current.excluded, [userId]: { ...current.excluded[userId], [toolkit]: exclusion } } });
+  return undo;
 }
 
 /** Connecting a toolkit again here brings its accounts back. */

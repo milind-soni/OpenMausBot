@@ -12,6 +12,7 @@ export interface ComposioUsersAnswer {
   others?: UserApps[];
   previous?: string;
   truncated?: boolean;
+  unattributed?: boolean;
   unaligned?: string[];
 }
 
@@ -58,9 +59,22 @@ export function ComposioUsers() {
     }
   };
 
+  const openApps = (
+    <button type="button" className="settings-quiet cursor-pointer" onClick={() => dispatch({ type: "togglePlugins", open: true, surface: "apps" })}>
+      {t("keys.composio.users.openApps")}
+    </button>
+  );
+  if (config.mode === "unavailable") {
+    return (
+      <div data-composio-users-connect className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] leading-4">
+        <p className="min-w-0 flex-1 text-ink-secondary">{t("keys.composio.users.connectHint")}</p>
+        {openApps}
+      </div>
+    );
+  }
   if (!answer?.available || !answer.current) return null;
   const { current } = answer;
-  const nothing = current.apps.length === 0 && others.length === 0 && !answer.truncated;
+  const nothing = current.apps.length === 0 && others.length === 0 && !answer.truncated && !answer.unattributed;
 
   return (
     <div data-composio-users className="flex flex-col gap-2 text-[12px] leading-4">
@@ -102,14 +116,13 @@ export function ComposioUsers() {
       {nothing && (
         <div data-composio-users-none className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <p className="min-w-0 flex-1 text-ink-secondary">{t("keys.composio.users.none")}</p>
-          <button type="button" className="settings-quiet cursor-pointer" onClick={() => dispatch({ type: "togglePlugins", open: true, surface: "apps" })}>
-            {t("keys.composio.users.openApps")}
-          </button>
+          {openApps}
         </div>
       )}
       {current.overCap.length > 0 && <p data-composio-users-cap className="text-warning">{t("keys.composio.users.overCap", { apps: appList(current.overCap) })}</p>}
       {answer.unaligned?.length ? <p className="text-warning">{t("keys.composio.users.unaligned", { apps: appList(answer.unaligned) })}</p> : null}
       {answer.truncated && <p className="text-ink-tertiary">{t("keys.composio.users.truncated")}</p>}
+      {answer.unattributed && <p className="text-ink-tertiary">{t("keys.composio.users.unattributed")}</p>}
       {problem && <p role="alert" className="text-danger">{problem}</p>}
     </div>
   );

@@ -4281,6 +4281,8 @@
   "keys.composio.users.overCap": "{apps}: more than 10 accounts each. Only 10 per app can be used here.",
   "keys.composio.users.unaligned": "{apps} use your own sign-in setup in Composio, which {app} could not turn on. Connect them again here to use them.",
   "keys.composio.users.truncated": "Your Composio project has more connections than were read, so some may be missing here.",
+  "keys.composio.users.connectHint": "Already connected your apps in Composio's own app? Sign in with Composio Connect under Apps to use them.",
+  "keys.composio.users.unattributed": "Composio did not say whose some connections are, so they can't be offered here.",
   "keys.opencode.label": "OpenCode API key",
   "keys.opencode.placeholder": "Paste an OpenCode API key",
   "keys.opencode.desc": "Optional. Existing OpenCode Zen, Go, and other provider connections are detected automatically.",

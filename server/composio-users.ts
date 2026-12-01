@@ -52,6 +52,8 @@ export interface Discovery {
 }
 
 const ACTIVE = /^active$/i;
+/** Ids this computer can name back to Composio: printable, and no comma, which would widen a `user_ids` filter. */
+export const COMPOSIO_USER_ID = /^[\x21-\x2b\x2d-\x7e]{1,200}$/u;
 
 function byPreference(a: ComposioUserApps, b: ComposioUserApps): number {
   if ((a.userId === "default") !== (b.userId === "default")) return a.userId === "default" ? -1 : 1;
@@ -66,7 +68,7 @@ export async function discoverUsers(apiKey: string): Promise<Discovery> {
   for (const account of accounts) {
     if (!ACTIVE.test(account.status ?? "") || !account.toolkit?.slug) continue;
     const userId = account.user_id?.trim();
-    if (!userId) { unattributed += 1; continue; }
+    if (!userId || !COMPOSIO_USER_ID.test(userId)) { unattributed += 1; continue; }
     if (memberUser(userId)) continue;
     active.set(userId, [...active.get(userId) ?? [], account]);
   }
@@ -160,6 +162,8 @@ export interface UsersState {
   truncated: boolean;
   /** Apps whose auth config could not be named for this computer at the last switch. */
   unaligned?: string[];
+  /** Composio named no user for some active connections, so they can't be offered. */
+  unattributed: boolean;
 }
 
 function stateOf(discovery: Discovery, cfg: AppConfig, apiKey: string, unaligned?: string[]): UsersState {
@@ -175,6 +179,7 @@ function stateOf(discovery: Discovery, cfg: AppConfig, apiKey: string, unaligned
     ...(previous && previous !== userId ? { previous } : {}),
     truncated: discovery.truncated || discovery.users.length > LISTED_USERS + (mine ? 1 : 0),
     ...(unaligned?.length ? { unaligned } : {}),
+    unattributed: discovery.unattributed > 0,
   };
 }
 

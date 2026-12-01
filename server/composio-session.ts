@@ -18,7 +18,7 @@ import {
   type ConnectedAccountResponse,
   type AuthConfigMap,
 } from "./composio-project.ts";
-import { rememberSessionLimits, sessionLimits, sessionLimitsCurrent } from "./composio-user-choice.ts";
+import { foreignUser, rememberSessionLimits, sessionLimits, sessionLimitsCurrent } from "./composio-user-choice.ts";
 
 const sessionResponseSchema = z.object({
   session_id: z.string().min(1),
@@ -143,7 +143,8 @@ async function createProjectSession(apiKey: string, userId: string, authConfigs:
   const post = (configs: AuthConfigMap) => {
     const sessionRequest: SessionCreateRequest = {
       user_id: userId,
-      manage_connections: { enable: true, enable_wait_for_connections: true, enable_connection_removal: true },
+      // Security: a bot never deletes an account of the person's own Composio user, which this app did not make.
+      manage_connections: { enable: true, enable_wait_for_connections: true, enable_connection_removal: !foreignUser(userId) },
       multi_account: MULTI_ACCOUNT_CONFIG,
       ...limits,
     };

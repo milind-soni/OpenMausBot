@@ -86,6 +86,20 @@ describe("the Composio users row under the key", () => {
     expect(fx.dispatch).toHaveBeenCalledWith({ type: "togglePlugins", open: true, surface: "apps" });
   });
 
+  it("points to Composio Connect where no key is saved yet, without asking the server", async () => {
+    fx.config = { composio: { configured: false, mode: "unavailable" } };
+    await render();
+    expect(fx.api).not.toHaveBeenCalled();
+    expect(host.querySelector("[data-composio-users-connect]")!.textContent).toContain("Sign in with Composio Connect under Apps");
+  });
+
+  it("does not call a project empty when Composio left some connections unnamed", async () => {
+    fx.api.mockResolvedValueOnce({ available: true, current: ownUser, others: [], truncated: false, unattributed: true });
+    await render();
+    expect(host.querySelector("[data-composio-users-none]")).toBeNull();
+    expect(text()).toContain("Composio did not say whose some connections are");
+  });
+
   it("says when an app has more accounts than can be used", async () => {
     fx.api.mockResolvedValueOnce({ available: true, current: { userId: "default", apps: ["gmail"], accounts: 12, overCap: ["gmail"], foreign: true }, others: [], truncated: false });
     await render();
