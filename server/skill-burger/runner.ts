@@ -183,7 +183,7 @@ function parsed(output: unknown): unknown {
 }
 
 /** Waits for `run` up to `ms`, aborting what it was given when the time is up. */
-async function timed(ms: number, outer: AbortSignal | undefined, run: (signal: AbortSignal) => Promise<ExecResult>): Promise<ExecResult | "timeout"> {
+async function timed<T>(ms: number, outer: AbortSignal | undefined, run: (signal: AbortSignal) => Promise<T>): Promise<T | "timeout"> {
   const controller = new AbortController();
   const stop = () => controller.abort();
   outer?.addEventListener("abort", stop, { once: true });
@@ -304,20 +304,29 @@ export async function runFrom(state: Omit<RunState, "waiting" | "createdAt"> & {
       // from its first action. What is left goes to the bot instead, and its resume goes on with the next step.
       deps.events.started(id, name, step);
       const fill = (text: ComputerStep["actions"][number]["text"]) => asText(resolve(text, args, results));
-      const signal = deps.signal ?? new AbortController().signal;
+      let finished = 0;
+      let open = true;
       const action = {
-        started: (at: number, line: string) => deps.events.action?.(id, name, step, at, { line }),
-        ended: (at: number, ok: boolean, output: string) => deps.events.action?.(id, name, step, at, { ok, output: clip(redactSecretsInText(output), ERROR_MAX) }),
+        started: (at: number, line: string) => { if (open) deps.events.action?.(id, name, step, at, { line }); },
+        ended: (at: number, ok: boolean, output: string) => {
+          if (!open) return;
+          if (ok) finished = at + 1;
+          deps.events.action?.(id, name, step, at, { ok, output: clip(redactSecretsInText(output), ERROR_MAX) });
+        },
       };
-      const outcome: ComputerOutcome = deps.exec.computer
-        ? await deps.exec.computer({ step, fill, action, signal }).catch((error: unknown): ComputerOutcome => ({ ok: false, done: 0, reason: error instanceof Error ? error.message : String(error) }))
+      const limit = step.timeoutMs ?? STEP_TIMEOUT_MS;
+      const computer = deps.exec.computer;
+      const ran: ComputerOutcome | "timeout" = computer
+        ? await timed(limit, deps.signal, (signal) => computer({ step, fill, action, signal })).catch((error: unknown): ComputerOutcome => ({ ok: false, done: 0, reason: error instanceof Error ? error.message : String(error) }))
         : { ok: false, done: 0, reason: "this run can't reach a computer" };
+      open = false;
+      const outcome: ComputerOutcome = ran === "timeout" ? { ok: false, done: finished, reason: `it took longer than ${Math.round(limit / 1000)} s` } : ran;
       if (deps.signal?.aborted) return envelope({ status: "cancelled" });
       if (outcome.ok) {
         end(step, { state: "done", output: outcome.output });
         continue;
       }
-      action.ended(outcome.done, false, outcome.reason);
+      deps.events.action?.(id, name, step, outcome.done, { ok: false, output: clip(redactSecretsInText(outcome.reason), ERROR_MAX) });
       return hand(step, "ai_step", undefined, { prompt: handedComputerPrompt(step, outcome, fill) });
     }
     if (step.kind === "delegate") {

@@ -127,7 +127,8 @@ export async function runComputerStep(step: ComputerStep, deps: ComputerStepDeps
   const stop = (done: number, reason: string): ComputerOutcome => ({ ok: false, done, reason });
   if (!reach) return stop(0, `this turn has no computer to repeat it on; it was recorded on ${PLACE_WORDS[step.on]}`);
   if (reach.place !== step.on) return stop(0, `it was recorded on ${PLACE_WORDS[step.on]}, and this turn is on ${PLACE_WORDS[reach.place]}`);
-  if (!reach.allowed(stepTools(step))) return stop(0, "the person approves each computer action in this conversation, so it isn't repeated without them");
+  const asks = "the person approves each computer action in this conversation, so it isn't repeated without them";
+  if (!reach.allowed(stepTools(step))) return stop(0, asks);
   let session: DeskSession;
   try {
     session = await reach.open(signal);
@@ -137,18 +138,19 @@ export async function runComputerStep(step: ComputerStep, deps: ComputerStepDeps
   const cursorWas = step.on === "cloud" ? null : await cursorShown(session, signal);
   try {
     if (cursorWas === false) await session.call(CURSOR_SET, { enabled: true }, signal);
-    let screenChecked = false;
+    let screen: { width: number; height: number } | null | undefined;
     for (const [index, action] of step.actions.entries()) {
       if (signal.aborted) return stop(index, "the run was stopped");
+      // The person can switch approvals mid-run: each action goes ahead only under full access.
+      if (!reach.allowed(stepTools(step))) return stop(index, asks);
       const text = action.text === undefined ? undefined : deps.fill(action.text);
       let target: Target;
       if (step.on === "cloud") {
-        if (action.point && !screenChecked) {
-          const screen = await cloudScreen(session, signal);
+        if (action.point) {
+          screen ??= await cloudScreen(session, signal);
           if (!screen || screen.width !== action.screen?.width || screen.height !== action.screen.height) {
             return stop(index, screen ? `the cloud screen is ${screen.width}×${screen.height} now, not ${action.screen?.width}×${action.screen?.height} as recorded` : "the cloud screen's size could not be read");
           }
-          screenChecked = true;
         }
         const tool = CLOUD_TOOL[action.tool];
         target = tool ? { ok: true, tool, args: cloudArgs(action, text) } : { ok: false, reason: `the cloud computer has no ${action.tool}` };

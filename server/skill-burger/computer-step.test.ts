@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { workflowSchema, type ComputerAction, type Workflow } from "../../shared/skill-burger/format.ts";
 import type { CallOutcome } from "../saved-steps/resolve.ts";
@@ -162,6 +162,23 @@ describe("a computer step replayed on the live screen", () => {
     const other = cloudSession("1920 1080");
     expect(await run(actions, reach(other.session, "cloud"), "cloud").outcome).toMatchObject({ ok: false, done: 0 });
     expect(other.calls.map((call) => call.tool)).toEqual(["get_screen_size"]);
+    const later = cloudSession("1280 800");
+    const mixed: ComputerAction[] = [actions[0]!, { tool: "click", point: { x: 10, y: 10 }, screen: { width: 1920, height: 1080 } }];
+    expect(await run(mixed, reach(later.session, "cloud"), "cloud").outcome).toMatchObject({ ok: false, done: 1, reason: expect.stringContaining("not 1920×1080") });
+    expect(later.calls.filter((call) => call.tool === "click")).toHaveLength(1);
+  });
+
+  it("stops before the next action once the person stops allowing full access", async () => {
+    const driver = fakeDriver();
+    let full = true;
+    const desk = { ...reach(driver.session), allowed: () => full };
+    const rows: string[] = [];
+    const outcome = await runComputerStep(step([BODY, SAVE]), {
+      reach: desk, fill: () => "Hello team", signal: new AbortController().signal, patience: patience(),
+      action: { started: (index) => rows.push(`start ${index}`), ended: (index) => { rows.push(`end ${index}`); full = false; } },
+    });
+    expect(outcome).toMatchObject({ ok: false, done: 1, reason: expect.stringMatching(/approves each computer action/) });
+    expect(acted(driver.calls).map((call) => call.tool)).toEqual(["type_text"]);
   });
 });
 
@@ -208,6 +225,28 @@ describe("a computer step in a run", () => {
     const resumed = await resumeRun(saved.at(-1)!, "clicked Save myself", deps);
     expect(resumed).toMatchObject({ ok: true, status: "ok" });
     expect(acted(driver.calls)).toHaveLength(1);
+  });
+
+  it("hands the rest to the bot when the step runs past its time limit", async () => {
+    vi.useFakeTimers();
+    try {
+      const driver = fakeDriver();
+      const stuck: DeskSession = { ...driver.session, async call(tool, args, signal) {
+        if (tool !== "click") return driver.session.call(tool, args, signal);
+        return new Promise((done) => signal.addEventListener("abort", () => done({ ok: false, error: "aborted" }), { once: true }));
+      } };
+      const { deps, events } = harness(async (input) => runComputerStep(input.step, { ...input, reach: reach(stuck), patience: patience() }));
+      const slow: Workflow = { ...workflow, steps: [{ ...step([BODY, SAVE]), timeoutMs: 5_000 }, workflow.steps[1]!] };
+      const pending = startRun({ name: "w", botId: "b", threadId: "t", sha256: "x", workflow: slow }, deps);
+      await vi.advanceTimersByTimeAsync(5_001);
+      const envelope = await pending;
+      expect(envelope).toMatchObject({ status: "needs_input", requiresInput: { type: "ai_step", step: "s1" } });
+      expect(envelope.requiresInput!.prompt).toContain("Actions 1–1 of 2 ran");
+      expect(envelope.requiresInput!.prompt).toContain("took longer than 5 s");
+      expect(events).toContain("s1#1 failed: it took longer than 5 s");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("still runs an older burger whose desktop step is the AI's", async () => {
