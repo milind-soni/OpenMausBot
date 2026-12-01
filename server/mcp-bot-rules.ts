@@ -90,7 +90,7 @@ export function mergeBotUpdate(existing: StoredMcpServer, patch: Record<string, 
       // `list` shows the default redirect URI when none is saved; sent back unchanged it stays unsaved, so it follows the address.
       const sentRedirect = typeof sent?.redirectUri === "string" && (saved?.redirectUri !== undefined || sent.redirectUri !== mcpOAuthRedirectUri(existing.url)) ? sent.redirectUri : undefined;
       const redirectUri = sentRedirect ?? saved?.redirectUri;
-      body.oauth = { clientId, ...(scopes ? { scopes } : {}), ...(clientSecret !== undefined ? { clientSecret } : {}), ...(redirectUri ? { redirectUri } : {}) };
+      body.oauth = { clientId, ...(scopes ? { scopes } : {}), ...(clientSecret !== undefined ? { clientSecret } : {}), ...(redirectUri !== undefined ? { redirectUri } : {}) };
     }
     // A remote server's sign-in tokens belong to its address, so a new address starts signed out.
     if (moved) dropped.push("sign-in");
