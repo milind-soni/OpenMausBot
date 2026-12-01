@@ -850,7 +850,7 @@ export async function containerComputerAction(
   runner: CommandRunner = sh,
   platform: NodeJS.Platform = process.platform,
   target: LocalVmTarget = SHARED_LOCAL_VM_TARGET,
-  resources: DesktopResources = DEFAULT_DESKTOP_RESOURCES,
+  resources: DesktopResources = DEFAULT_DESKTOP_RESOURCES, proceed: () => boolean = () => true,
 ): Promise<ContainerComputerStatus> {
   if (runner === sh && platform === process.platform) screenshotStatusCache.delete(target.key);
   const before = await containerComputerStatus(runner, platform, target);
@@ -896,6 +896,7 @@ export async function containerComputerAction(
         : action === "remove"
           ? ["rm", runtime === "container" ? "--force" : "-f", target.containerName]
           : [action, target.containerName];
+    if (!proceed()) throw Object.assign(new Error(`The Local VM ${action} was called off`), { status: 409 });
     await runner(runtime, args, 2 * 60_000);
   }
   return containerComputerStatus(runner, platform, target);

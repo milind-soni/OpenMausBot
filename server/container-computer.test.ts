@@ -1197,6 +1197,27 @@ describe("containerComputerAction", () => {
     expect(fake.calls).toContain(`docker rm -f ${CONTAINER}`);
   });
 
+  it("runs no command once its caller calls the action off after the status read", async () => {
+    const fake = runner({
+      "/usr/bin/which docker": "docker\n",
+      "/usr/bin/which podman": new Error("missing"),
+      "docker info --format {{.ServerVersion}}": "29\n",
+      [`docker image inspect ${IMAGE}`]: preparedImageInspect(),
+      [`docker inspect ${CONTAINER}`]: readyInspect({
+        Config: {
+          Image: IMAGE,
+          Labels: { [MANAGED_LABEL]: "1", [DRIVER_LABEL]: "0.12.4", [BASE_IMAGE_LABEL]: "old", [IMAGE_LAYER_LABEL]: "old", [WORKSPACE_LABEL]: "1" },
+          Env: [],
+        },
+      }),
+      [`docker rm -f ${CONTAINER}`]: "",
+    });
+
+    await expect(containerComputerAction("remove", fake.run, "linux", undefined, undefined, () => false)).rejects.toThrow(/called off/);
+    expect(fake.calls).toContain(`docker inspect ${CONTAINER}`);
+    expect(fake.calls).not.toContain(`docker rm -f ${CONTAINER}`);
+  });
+
   it("fails closed instead of giving Apple container an invalid dynamic-port spec", async () => {
     const target = perBotLocalVmTarget("bot-a");
     const fake = runner({

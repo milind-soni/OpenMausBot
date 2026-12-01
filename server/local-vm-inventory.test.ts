@@ -143,26 +143,16 @@ describe("reclaiming a per-bot desktop slot", () => {
     expect(deps.status).not.toHaveBeenCalledWith(perBotLocalVmTarget("held"));
   });
 
-  it("removes none when too few are reclaimable to get under a lowered limit", async () => {
-    const { existing, deps, removed } = fixture({
-      a: stopped("2026-12-01T01:00:00Z"),
-      b: { container: "running", managed: true, stopped_at: null },
-      c: stopped("2026-12-01T02:00:00Z"),
-    });
-
-    expect(await reclaimStoppedPerBotLocalVms(existing, 1, deps)).toBe(3);
-    expect(removed).toEqual([]);
-  });
-
-  it("removes enough to get under a lowered limit", async () => {
+  it("removes none when the limit was lowered below the desktops that exist", async () => {
     const { existing, deps, removed } = fixture({
       a: stopped("2026-12-01T03:00:00Z"),
       b: stopped("2026-12-01T01:00:00Z"),
       c: stopped("2026-12-01T02:00:00Z"),
     });
 
-    expect(await reclaimStoppedPerBotLocalVms(existing, 2, deps)).toBe(1);
-    expect(removed).toEqual(["b", "c"]);
+    expect(await reclaimStoppedPerBotLocalVms(existing, 2, deps)).toBe(3);
+    expect(deps.status).not.toHaveBeenCalled();
+    expect(removed).toEqual([]);
   });
 
   const attempted = (deps: ReturnType<typeof fixture>["deps"]) => deps.remove.mock.calls.map(([target]) => target.key);
@@ -179,15 +169,14 @@ describe("reclaiming a per-bot desktop slot", () => {
     }
   });
 
-  it("stops removing once the remaining desktops cannot free the slot", async () => {
+  it("keeps the slot taken when no stopped desktop could be removed", async () => {
     const { existing, deps, removed } = fixture({
       a: stopped("2026-12-01T01:00:00Z"),
       b: { container: "running", managed: true, stopped_at: null },
-      c: stopped("2026-12-01T02:00:00Z"),
     });
     deps.remove.mockResolvedValueOnce(false);
 
-    expect(await reclaimStoppedPerBotLocalVms(existing, 2, deps)).toBe(3);
+    expect(await reclaimStoppedPerBotLocalVms(existing, 2, deps)).toBe(2);
     expect(attempted(deps)).toEqual([perBotLocalVmTarget("a").key]);
     expect(removed).toEqual([]);
   });

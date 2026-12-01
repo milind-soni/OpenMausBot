@@ -23,8 +23,9 @@ export function createPerBotLocalVmRoom(deps: PerBotLocalVmRoomDeps) {
       const before = await containerComputerStatus(undefined, undefined, target, { probeDesktop: false });
       if (before.container !== "stopped" || !before.managed) return false;
       await keepFirefoxProfileBeforeRemove(target, before, () => containerComputerAction("stop", undefined, undefined, target));
-      if (deps.held(target) || !isCurrent()) return false;
-      await containerComputerAction("remove", undefined, undefined, target);
+      const unheld = () => !deps.held(target) && isCurrent();
+      if (!unheld()) return false;
+      await containerComputerAction("remove", undefined, undefined, target, undefined, unheld);
     } finally {
       deps.lifecycleBusy.delete(target.key);
     }

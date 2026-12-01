@@ -63,15 +63,15 @@ export interface PerBotLocalVmReclaimDeps {
   remove(target: LocalVmTarget): Promise<boolean>;
 }
 
-/** Removal is destructive: only a stopped desktop with OpenMausBot's verified labels that no turn, lease or lifecycle
- * action holds is ever reclaimed, and none is unless enough of them free the slot. Returns how many desktops remain. */
+/** Removal is destructive and cannot be undone: only a stopped desktop with OpenMausBot's verified labels that no turn,
+ * lease or lifecycle action holds is ever reclaimed, and only when removing one frees the slot. A limit lowered below the
+ * desktops that exist stays the person's to resolve. Returns how many desktops remain. */
 export async function reclaimStoppedPerBotLocalVms(
   existing: ExistingPerBotLocalVm[],
   max: number,
   deps: PerBotLocalVmReclaimDeps,
 ): Promise<number> {
-  const needed = existing.length - max + 1;
-  if (needed <= 0) return existing.length;
+  if (existing.length !== max) return existing.length;
   const unheld = existing.filter(({ target }) => !deps.held(target));
   const statuses = await Promise.all(unheld.map(({ target }) => deps.status(target).catch(() => null)));
   const stoppedAt = (at: string | null | undefined) => (at && Date.parse(at)) || Number.POSITIVE_INFINITY;
@@ -79,13 +79,10 @@ export async function reclaimStoppedPerBotLocalVms(
     .map(({ target }, index) => ({ target, status: statuses[index] }))
     .filter(({ status }) => status?.container === "stopped" && status.managed)
     .sort((a, b) => stoppedAt(a.status?.stopped_at) - stoppedAt(b.status?.stopped_at));
-  if (reclaimable.length < needed) return existing.length;
-  let removed = 0;
-  for (const [index, { target }] of reclaimable.entries()) {
-    if (removed === needed || removed + reclaimable.length - index < needed) break;
-    if (await deps.remove(target).catch(() => false)) removed += 1;
+  for (const { target } of reclaimable) {
+    if (await deps.remove(target).catch(() => false)) return existing.length - 1;
   }
-  return existing.length - removed;
+  return existing.length;
 }
 
 export async function discoverExistingPoolLocalVms(
