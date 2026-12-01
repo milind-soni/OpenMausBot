@@ -6,6 +6,7 @@ import {
   ADVANCED_PAGES, LEGACY_SETTINGS, SETTINGS_INDEX, SETTINGS_PAGES, fullContext, needsAdvanced, resolveSettingsTarget, searchSettings, visiblePages,
   type SettingsContext,
 } from "./settings-index";
+import { SETTINGS_PAGE_IDS } from "./settings-pages";
 
 beforeEach(() => setLocale("en"));
 
@@ -259,4 +260,8 @@ describe("search", () => {
       expect(SETTINGS_PAGES.some((page) => page.id === entry.page), entry.id).toBe(true);
     }
   });
+});
+
+it("the boot-light page list names every Settings page and no other", () => {
+  expect([...SETTINGS_PAGE_IDS].sort()).toEqual(SETTINGS_PAGES.map((page) => page.id).sort());
 });

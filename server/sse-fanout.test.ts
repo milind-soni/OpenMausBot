@@ -4,7 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { deliverLiveCodexProgress, deliverSseFrame, openSseHeartbeat, SSE_MAX_BUFFERED_BYTES, type SseFanoutClient } from "./sse-fanout.ts";
+import { deliverLiveCodexProgress, deliverSseFrame, openSseHeartbeat, SSE_MAX_BUFFERED_BYTES, subscribeHeartbeat, type SseFanoutClient } from "./sse-fanout.ts";
 
 type TestClient = SseFanoutClient & { drains: (() => void)[] };
 
@@ -210,5 +210,47 @@ describe("openSseHeartbeat", () => {
     expect(stream.res.writableFinished).toBe(false);
     expect(stream.writesAfterEnd).toEqual([]);
     expect(stream.errors).toEqual([]);
+  });
+});
+
+describe("subscribeHeartbeat", () => {
+  it("coalesces subscribers sharing the same cadence onto one interval, isolates throws, and clears when empty", () => {
+    vi.useFakeTimers();
+    const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+    const clearIntervalSpy = vi.spyOn(globalThis, "clearInterval");
+    try {
+      const a = vi.fn();
+      const b = vi.fn();
+      const bad = vi.fn(() => { throw new Error("boom"); });
+
+      const stopA = subscribeHeartbeat(15_000, a);
+      const stopBad = subscribeHeartbeat(15_000, bad);
+      const stopB = subscribeHeartbeat(15_000, b);
+      expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(15_000);
+      expect(a).toHaveBeenCalledTimes(1);
+      expect(bad).toHaveBeenCalledTimes(1);
+      expect(b).toHaveBeenCalledTimes(1);
+
+      stopBad();
+      stopA();
+      expect(clearIntervalSpy).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(15_000);
+      expect(a).toHaveBeenCalledTimes(1);
+      expect(b).toHaveBeenCalledTimes(2);
+
+      stopB();
+      stopB(); // idempotent
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(60_000);
+      expect(b).toHaveBeenCalledTimes(2);
+    } finally {
+      setIntervalSpy.mockRestore();
+      clearIntervalSpy.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });
