@@ -2127,7 +2127,6 @@
   "sidebar.bot.chiefNeedsEngine": "請先選擇 Claude 或 ACP 模型供應商",
   "sidebar.bot.chiefAdminOnly": "只有這個安裝的管理員可以選擇幕僚長。",
   "sidebar.bot.chiefOfStaff": "幕僚長",
-  "sidebar.bot.modelBadge": "模型：{model}（{engine}）",
   "sidebar.bot.moveToSection": "移至部門",
   "owner.you": "{name}（你）",
   "lookedAfter.owner": "擁有者",

@@ -1823,7 +1823,6 @@
   "sidebar.bot.removeChief": "Снять шефа",
   "sidebar.bot.chiefNeedsEngine": "Сначала выберите Claude или провайдера модели ACP",
   "sidebar.bot.chiefOfStaff": "Шеф",
-  "sidebar.bot.modelBadge": "Модель: {model} ({engine})",
   "sidebar.bot.moveToSection": "Переместить в отдел",
   "owner.you": "{name} (вы)",
   "lookedAfter.owner": "Владелец",

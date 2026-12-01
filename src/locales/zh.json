@@ -2413,7 +2413,6 @@
   "sidebar.bot.chiefNeedsEngine": "请先选择 Claude 或某个 ACP 模型提供方",
   "sidebar.bot.chiefAdminOnly": "只有此安装的管理员才能选择参谋长。",
   "sidebar.bot.chiefOfStaff": "总协调机器人",
-  "sidebar.bot.modelBadge": "模型：{model}（{engine}）",
   "sidebar.bot.moveToSection": "移至部门",
   "owner.you": "{name}（你）",
   "lookedAfter.owner": "所有者",
