@@ -710,11 +710,13 @@ export class RuntimeCoordinator implements Coordinator {
     const settled = input.settled ?? [];
     const asked = input.asked ?? [];
     const root = a.parentId === undefined;
-    const limits = resumed ? settled.flatMap(child => child.status === "failed" && child.usageLimit ? [{
+    const limited = resumed ? settled.flatMap(child => child.status === "failed" && child.usageLimit ? [{ child, limit: child.usageLimit }] : []) : [];
+    // Only work a limit stopped waits here: every other turn starts in the same tick, as callers rely on.
+    const limits = limited.length === 0 ? [] : await Promise.all(limited.map(async ({ child, limit }) => ({
       who: this.host.names(view(child, a), node).assignee,
-      ...(child.usageLimit.resetsAt ? { resetsAt: resetClock(child.usageLimit.resetsAt) } : {}),
-      ...(this.host.usageLimited?.(node, view(child, a), child.usageLimit) ? { wakes: true } : {}),
-    }] : []) : [];
+      ...(limit.resetsAt ? { resetsAt: resetClock(limit.resetsAt) } : {}),
+      ...(await this.host.usageLimited?.(node, view(child, a), limit) ? { wakes: true } : {}),
+    })));
     const body = resumed
       ? composeResume(a, this.host.names(node, parent && this.project(parent)),
         settled.map(child => composeReport(this.readable(child, a, node), this.host.names(view(child, a), node))),

@@ -563,6 +563,13 @@ describe("composeResume", () => {
     expect(woken).toContain("otherwise this conversation picks it up again by itself once that limit resets, so tell Milind plainly that it waits until then.");
   });
 
+  it("keeps the usage-limit line when another teammate stopped on a question", () => {
+    const asked = composeResume(base, names, reports, ["[a question]"], [], [{ who: "Builder", resetsAt: "2:30 PM" }]).split("\n")[0]!;
+    expect(asked.startsWith("A teammate you are waiting on stopped on a question")).toBe(true);
+    expect(asked).toContain("Work that stopped on a teammate's AI usage limit, not on the work: @Builder (resets 2:30 PM).");
+    expect(composeResume(base, names, reports, ["[a question]"]).split("\n")[0]).not.toContain("usage limit");
+  });
+
   it("carries every report after the paragraph, each under a blank line", () => {
     expect(resume).toBe(`${resume.split("\n")[0]}\n\n${reports[0]}\n\n${reports[1]}`);
     expect(resume).toContain("[From @Builder (bot) · report on assignment as_child: done · information only]");

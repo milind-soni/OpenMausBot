@@ -153,10 +153,10 @@ it("with no other AI to carry on, the stopped turn's Continue sets up a run that
 
 it("with Continue by itself on, the stopped turn sets up its own run and finishes once the limit resets", async () => {
   await withLimitFixture({ codex: false, features: { continueAfterLimit: true } }, async ({ api, control, limit, lift, claudePrompts, evidence }) => {
-    const resetsAt = Math.floor(Date.now() / 1000) + 10;
-    limit(resetsAt);
     const { bot } = await control("new-bot", "--name", "Scout");
     const threadId = bot.activeTaskId;
+    // The window starts once the conversation is ready, so the fixture's own setup never uses it up.
+    limit(Math.floor(Date.now() / 1000) + 15);
     await control("send", "--bot", bot.id, "--task", threadId, "--text", "Write the quarterly report");
     expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("failed");
     await expect.poll(async () => (await api("GET", "/api/routines")).routines.filter((routine: any) => routine.sourceThreadId === threadId).length, { timeout: 10_000 }).toBe(1);
@@ -169,6 +169,20 @@ it("with Continue by itself on, the stopped turn sets up its own run and finishe
     await expect.poll(async () => (await api("GET", "/api/routines")).runs.find((run: any) => run.routineId === routine.id)?.status, { timeout: 40_000 }).toBe("completed");
     expect(claudePrompts()).toHaveLength(2);
     evidence.push({ routine });
+  });
+}, 120_000);
+
+it("with Continue by itself on and a backup that may not take over (another sign-in of the same Claude), the refused turn still sets up its run", async () => {
+  await withLimitFixture({ recovery: { enabled: true, backup: { instanceId: "claudeWork", model: "claude-sonnet-5" } }, secondClaude: true, codex: false,
+    features: { continueAfterLimit: true } }, async ({ api, control, limit }) => {
+    const { bot } = await control("new-bot", "--name", "One account");
+    const threadId = bot.activeTaskId;
+    limit(Math.floor(Date.now() / 1000) + 600);
+    await control("send", "--bot", bot.id, "--task", threadId, "--text", "Summarize the inbox");
+    expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("failed");
+    expect(recoveryLines(await messagesOf(api, threadId))).toEqual([]);
+    await expect.poll(async () => (await api("GET", "/api/routines")).routines.filter((routine: any) => routine.sourceThreadId === threadId)
+      .map((routine: any) => routine.schedule), { timeout: 10_000 }).toEqual([expect.objectContaining({ type: "limit_reset", engine: "claude", repeat: "once" })]);
   });
 }, 120_000);
 

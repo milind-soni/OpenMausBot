@@ -39,27 +39,34 @@ export function createContinueAfterLimit(deps: ContinueAfterLimitDeps) {
     turnStopped(botId: string, threadId: string, flags: LimitFlags | undefined): void {
       const limits = ready(), resetsAt = engineReset(flags);
       if (!limits || !resetsAt || resetsAt <= now()) return;
-      void continueAfterReset(limits, botId, threadId).catch((error) => warn("continue after limit:", error));
+      void continueAfterReset(limits, botId, threadId).then((made) => { if (!made.ok) warn("continue after limit:", made.error); },
+        (error) => warn("continue after limit:", error));
     },
 
-    /** What a hand-off's failure carries when its AI's usage limit refused the turn. */
-    usageLimitStop(threadId: string, flags: LimitFlags | undefined): { usageLimit?: UsageLimitStop } {
+    /** What a hand-off's failure carries when its AI's usage limit refused the turn; `refusedOn`, the engine that refused it,
+     * when the caller knows it. */
+    usageLimitStop(threadId: string, flags: LimitFlags | undefined, refusedOn?: string): { usageLimit?: UsageLimitStop } {
       if (flags?.limit === undefined && flags?.limitResetsAt === undefined) return {};
-      const botId = deps.botOfThread(threadId), engine = botId ? deps.engineOf(botId, threadId) : undefined, resetsAt = engineReset(flags);
+      const botId = deps.botOfThread(threadId), engine = refusedOn ?? (botId ? deps.engineOf(botId, threadId) : undefined), resetsAt = engineReset(flags);
       return { usageLimit: { ...(resetsAt ? { resetsAt } : {}), ...(engine ? { engine } : {}) } };
     },
 
     /** `node` resumes after `child`'s AI usage limit stopped what it handed out: whether `node`'s conversation is woken once
-     * that limit resets. Only the person's own conversation is: a teammate's work thread, woken after its own assignment
-     * settled, would report to nobody. */
-    usageLimited(node: HandoffView, child: HandoffView, limit: UsageLimitStop): boolean {
+     * that limit resets, true only once that automation is set up. Only the person's own conversation is: a teammate's
+     * work thread, woken after its own assignment settled, would report to nobody. */
+    async usageLimited(node: HandoffView, child: HandoffView, limit: UsageLimitStop): Promise<boolean> {
       const limits = ready();
       if (node.parentId || !limits || !limit.engine || !limit.resetsAt || limit.resetsAt <= now()) return false;
       if (limits.threadTitle(node.botId, node.threadId) === null) return false;
       const who = deps.botName(child.botId) ?? "a teammate";
-      void continueAfterReset(limits, node.botId, node.threadId, undefined, { engine: limit.engine, who })
-        .catch((error) => warn("pick up after a teammate's limit:", error));
-      return true;
+      try {
+        const made = await continueAfterReset(limits, node.botId, node.threadId, undefined, { engine: limit.engine, who });
+        if (!made.ok) warn("pick up after a teammate's limit:", made.error);
+        return made.ok;
+      } catch (error) {
+        warn("pick up after a teammate's limit:", error);
+        return false;
+      }
     },
   };
 }

@@ -7511,7 +7511,7 @@
   "botIdentity.ai.getGeminiKey": "Uzyskaj klucz API Gemini",
   "publishedApps.access.owner": "Tylko ty",
   "settings.continueAfterLimit.group": "Gdy zostanie osiągnięty limit użycia",
-  "settings.continueAfterLimit.title": "Kontynuuj samodzielnie po zresetowaniu limitu",
+  "settings.continueAfterLimit.title": "Kontynuuj automatycznie po zresetowaniu limitu",
   "settings.continueAfterLimit.desc": "Gdy tura zatrzyma się na limicie użycia, a AI poda, kiedy limit się zresetuje, po resecie wznawia się od miejsca, w którym stanęła, bez naciskania przycisku. Po zresetowaniu limitu ponownie zużywa Twój plan.",
   "settings.continueAfterLimit.error": "Nie udało się zapisać tego ustawienia. Spróbuj ponownie."
 }

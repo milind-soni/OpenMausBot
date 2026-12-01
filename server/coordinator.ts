@@ -162,8 +162,8 @@ export interface CoordinatorHost {
   /** Handed-off work has waited a day on the person; it closes at `closesAt` if nobody answers. Called once for each wait. */
   remind?(node: HandoffView, closesAt: number): void;
   /** `node` resumes after `child`, handed off by it, was refused by its AI's usage limit: whether `node`'s conversation is
-   * woken by itself once that limit resets. */
-  usageLimited?(node: HandoffView, child: HandoffView, limit: UsageLimitStop): boolean;
+   * woken by itself once that limit resets, settled once that is set up or not. */
+  usageLimited?(node: HandoffView, child: HandoffView, limit: UsageLimitStop): Promise<boolean>;
   /** The level the target thread will really run with, so the envelope states the truth, and, when that came down a Chief's
    * chain, the Chief conversation's level. A Chief's level flows into a room with the hand-off, never onto the shared thread,
    * so it resolves from `source`, the requester's node, whose parents lead up the chain. */
