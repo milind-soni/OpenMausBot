@@ -18,6 +18,8 @@ const EXAMPLE_MAX = 2_000;
 const CONTEXT_MAX = 1_500;
 const SEARCH_BUDGET = 5_000;
 const MASKED = /••••••|«redacted \d+ chars»/;
+/** A desktop step whose typed text could have gone into a secret field: saved without any of its calls. */
+const HIDDEN = Symbol("hidden");
 /** A conversation's own folder (task-workspaces/<bot>/<thread>): next time the run is in another conversation's folder. */
 const CONVERSATION_FOLDER = /(?:[A-Za-z]:)?(?:[\\/][^\s"'`\\/;|&<>()]+)*[\\/]task-workspaces[\\/][0-9a-f-]{36}[\\/][0-9a-f-]{36}/g;
 /** A temporary folder that run made for itself (mktemp): gone next time. */
@@ -298,14 +300,16 @@ class Drafter {
     };
   }
 
-  /** A desktop layer as the actions the server recorded for each of its rows, or null when any of them can't repeat. */
-  private computer(id: string, layer: BurgerLayer): WorkflowStep | null {
+  /** A desktop layer as the actions the server recorded for each of its rows, null when any of them can't repeat, or
+   * HIDDEN when text typed where the focus can't be named is neither in the ask nor from an earlier step. */
+  private computer(id: string, layer: BurgerLayer): WorkflowStep | null | typeof HIDDEN {
     const desk = this.options.desk;
     if (!desk || !layer.rows?.length || layer.rows.length > COMPUTER_MAX_ACTIONS) return null;
     const recorded = layer.rows.map((row) => desk.actions.get(row));
     if (recorded.some((action) => !action)) return null;
+    if (recorded.some((action) => action!.focusUnknown && action!.text !== undefined && !this.pipe(action!.text) && !this.inAsk(action!.text))) return HIDDEN;
     const actions = recorded.map((action): ComputerAction => {
-      const { text, ...rest } = action!;
+      const { text, focusUnknown: _unknown, ...rest } = action!;
       if (text === undefined) return rest;
       return { ...rest, text: this.pipe(text) ?? (this.inAsk(text) ? this.askArg(text, undefined) : text) };
     });
@@ -343,11 +347,16 @@ class Drafter {
     const raw = layer.args === undefined ? "" : JSON.stringify(layer.args);
     const command = layer.kind === "shell" ? String(layer.args?.command ?? "") : "";
     const heredoc = command ? HEREDOC.exec(command) : null;
-    const touchedSecret = Boolean(layer.rows?.some((row) => this.options.desk?.secret?.has(row)));
+    const final = layer.kind === "computer" && Boolean(layer.rows?.some((row) => this.options.desk?.final?.has(row)));
     // A recorded desktop step is built from what the computer saw, not the chat's masked rows; the saved step is scrubbed
     // again as a whole below.
-    const desktop = layer.kind === "computer" && !touchedSecret ? this.computer(id, layer) : null;
-    if (touchedSecret || (!desktop && raw && !layer.review && (MASKED.test(raw) || redactSecretsInText(raw) !== raw))) {
+    const built = layer.kind === "computer" && !final && !layer.rows?.some((row) => this.options.desk?.secret?.has(row)) ? this.computer(id, layer) : null;
+    const touchedSecret = built === HIDDEN || Boolean(layer.rows?.some((row) => this.options.desk?.secret?.has(row)));
+    const desktop = built === HIDDEN ? null : built;
+    if (final) {
+      // Security invariant: a send, delete or pay is never repeated without the person; none of its calls are kept.
+      this.steps.push({ id, kind: "ai", deterministic: false, label, prompt: `Do this step yourself: ${label}. It ends in an action that can't be undone, so it isn't repeated on its own; look at the screen first.` });
+    } else if (touchedSecret || (!desktop && raw && !layer.review && (MASKED.test(raw) || redactSecretsInText(raw) !== raw))) {
       // A secret was part of the call: the step is saved without it, for the AI to do again with the person's own key.
       this.steps.push({ id, kind: "ai", deterministic: false, label, prompt: `Do this step again: ${label}. It used a secret, so it isn't saved here.` });
     } else if (layer.kind === "delegate" && layer.delegation) {

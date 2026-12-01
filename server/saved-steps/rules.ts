@@ -62,6 +62,8 @@ const ACTIVATING: ReadonlySet<ActionTool> = new Set<ActionTool>(["click", "doubl
 // AT-SPI (Cua Driver on Linux) names a hidden-text entry "password text" and a plain one "text" or "entry".
 const SECURE_ROLE = /secure|password/i;
 const TEXT_INPUT_ROLE = /text ?field|text ?area|combo ?box|search ?field|^text$|^entry$|password ?text/i;
+/** A field that takes typed text and doesn't hide it. */
+export const plainTextInput = (role: string): boolean => TEXT_INPUT_ROLE.test(role) && !SECURE_ROLE.test(role);
 const MENU_ROLE = /pop ?up|menu ?button/i;
 const RETURN_KEYS = new Set(["return", "enter", "kp_enter", "keypad_enter", "numpad_enter"]);
 const DELETE_KEYS = new Set(["delete", "backspace", "forwarddelete", "forward_delete", "del"]);

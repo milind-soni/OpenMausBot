@@ -2,7 +2,8 @@
 // are matched to those calls one by one, in order, by tool, outcome and every argument the row still shows; anything less
 // than an exact match, or a request whose calls weren't all seen, leaves the run's desktop steps to the AI. Security
 // invariant: no action is kept that touched a field holding a secret, typed into one, or typed text the secret scrub
-// would change; element values are never read, and only what the action itself sent is kept.
+// would change; text typed where the focus can't be named is kept only as an input; element values are never read, and
+// only what the action itself sent is kept. A final, can't-undo action leaves its step to the bot.
 import { redactSecretsInText } from "../../shared/redact.ts";
 import type { DeskRecording, RecordedAction } from "../../shared/skill-burger/computer.ts";
 import type { ComputerPlace } from "../../shared/skill-burger/format.ts";
@@ -10,7 +11,7 @@ import { askIdOf, computerRows, type ComputerRow, type RunMessage } from "../../
 import { elementPath, type SlimStructured, type WireElement } from "../saved-steps/driver-wire.ts";
 import { matchElement } from "../saved-steps/resolve.ts";
 import { previewIsPartial } from "../tool-summary.ts";
-import { flipsToggle, OBSERVATION_TOOLS, unsafeStep, type ActionTool } from "../saved-steps/rules.ts";
+import { flipsToggle, OBSERVATION_TOOLS, plainTextInput, unsafeStep, type ActionTool } from "../saved-steps/rules.ts";
 import type { DeskSnapshot } from "./desk.ts";
 
 type Call = DeskSnapshot["calls"][number];
@@ -57,7 +58,10 @@ export function rowAgrees(row: ComputerRow, call: Pick<Call, "tool" | "arguments
 
 /** A row that touched a secret: its step is saved without any of its calls. */
 const SECRET = Symbol("secret");
-type Read = RecordedAction | null | typeof SECRET;
+/** A row that pressed a final action: its step is the bot's, under the person's approvals. */
+const FINAL = Symbol("final");
+type Read = RecordedAction | null | typeof SECRET | typeof FINAL;
+const LINE_BREAK = /[\t\n\r]/;
 
 /** The text an action types, null when it can't be kept, or SECRET when the secret scrub would change it. */
 function cleanText(value: unknown): string | null | typeof SECRET {
@@ -82,11 +86,16 @@ function cloudAction(call: Call): Read {
     case "scroll":
       return at.point && call.screen && typeof args.direction === "string" ? { tool: "scroll", ...at, ...screen, direction: args.direction as "up", ...(num(args.amount) ? { amount: num(args.amount)! } : {}) } : null;
     case "type_text": {
+      // The cloud computer types into whatever has the focus, and nothing it answers names that field.
       const text = cleanText(args.text);
-      return typeof text === "string" ? { tool: "type_text", text } : text;
+      return typeof text === "string" ? { tool: "type_text", text, focusUnknown: true } : text;
     }
-    case "key_press":
-      return typeof args.key === "string" && args.key ? { tool: "press_key", key: args.key } : null;
+    case "key_press": {
+      if (typeof args.key !== "string" || !args.key) return null;
+      const keys = args.key.split("+");
+      if (unsafeStep({ tool: "press_key", args: { key: keys.at(-1), modifiers: keys.slice(0, -1) } }) === "final-action") return FINAL;
+      return { tool: "press_key", key: args.key };
+    }
     default:
       return null;
   }
@@ -98,6 +107,8 @@ class DriverReader {
   private readonly windows = new Map<number, KnownWindow>();
   private readonly trees = new Map<number, Snapshot>();
   private readonly secretWindows = new Set<number>();
+  /** The window whose plain text field the last action, an element click, focused; null when the focus can't be named. */
+  private typingInto: number | null = null;
 
   look(call: Call): void {
     const data: SlimStructured = call.result.structured ?? {};
@@ -148,6 +159,17 @@ class DriverReader {
   }
 
   action(call: Call): Read {
+    const focused = this.typingInto;
+    this.typingInto = null;
+    return this.read(call, focused);
+  }
+
+  /** A call that failed may still have moved the focus. */
+  failed(): void {
+    this.typingInto = null;
+  }
+
+  private read(call: Call, focused: number | null): Read {
     const { tool, arguments: args } = call;
     const kept = KEPT[tool];
     if (!kept) return null;
@@ -178,9 +200,10 @@ class DriverReader {
     const point = num(args.x) !== undefined && num(args.y) !== undefined ? { x: num(args.x)!, y: num(args.y)! } : undefined;
     if ((args.x !== undefined || args.y !== undefined) && !point) return null;
     if (point && (element || !recordedWindow?.width)) return null;
+    const unsafe = unsafeStep({ tool: tool as ActionTool, args, window: recordedWindow, element });
+    if (unsafe === "final-action") return FINAL;
     if (element) {
-      const secret = unsafeStep({ tool: tool as ActionTool, args, window: recordedWindow, element }) === "secret-field";
-      if (secret) {
+      if (unsafe === "secret-field") {
         if (windowId !== undefined) this.secretWindows.add(windowId);
         return SECRET;
       }
@@ -194,12 +217,16 @@ class DriverReader {
         const modifiers = args.modifier === undefined ? undefined : strings(args.modifier);
         if ((args.modifier !== undefined && !modifiers) || (button && !["right", "middle"].includes(button))) return null;
         const count = num(args.count);
+        if (tool !== "right_click" && element && plainTextInput(element.role) && windowId !== undefined && !modifiers) this.typingInto = windowId;
         return { tool, ...base, ...(button ? { button: button as "right" } : {}), ...(count && count > 1 && count <= 3 ? { count } : {}), ...(modifiers ? { modifiers } : {}) };
       }
       case "type_text": case "set_value": {
         const text = cleanText(tool === "set_value" ? args.value : args.text);
         if (typeof text !== "string" || (tool === "set_value" && !element)) return text === SECRET ? SECRET : null;
-        return { tool, ...base, text };
+        if (element) return { tool, ...base, text };
+        const known = !point && focused !== null && focused === windowId;
+        if (known && !LINE_BREAK.test(text)) this.typingInto = focused;
+        return { tool, ...base, text, ...(known ? {} : { focusUnknown: true as const }) };
       }
       case "press_key": {
         const modifiers = args.modifiers === undefined ? undefined : strings(args.modifiers);
@@ -244,6 +271,7 @@ export function deskRecording(messages: readonly RunMessage[], snapshot: DeskSna
   if (rows.length !== snapshot.calls.length || rows.some((row, index) => !rowAgrees(row, snapshot.calls[index]!))) return null;
   const actions = new Map<string, RecordedAction | null>();
   const secret = new Set<string>();
+  const final = new Set<string>();
   const reader = new DriverReader();
   snapshot.calls.forEach((call, index) => {
     if (LOOKS.has(call.tool) || call.tool.startsWith("list_") || call.tool.startsWith("get_")) {
@@ -252,9 +280,11 @@ export function deskRecording(messages: readonly RunMessage[], snapshot: DeskSna
     }
     if (on !== "cloud" && call.tool === "launch_app" && !call.result.isError) reader.look(call);
     const refused = call.result.isError || call.result.rpcError || call.result.structured?.refusal;
+    if (refused) reader.failed();
     const action = refused ? null : on === "cloud" ? cloudAction(call) : reader.action(call);
     if (action === SECRET) secret.add(rows[index]!.id);
-    actions.set(rows[index]!.id, action === SECRET ? null : action);
+    if (action === FINAL) final.add(rows[index]!.id);
+    actions.set(rows[index]!.id, action === SECRET || action === FINAL ? null : action);
   });
-  return { on, actions, ...(secret.size ? { secret } : {}) };
+  return { on, actions, ...(secret.size ? { secret } : {}), ...(final.size ? { final } : {}) };
 }

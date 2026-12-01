@@ -77,8 +77,10 @@ export function computerLabel(actions: readonly ComputerAction[], on: ComputerPl
   return clip(label, LABEL_MAX);
 }
 
-/** An action as the server recorded it, before the draft turns the typed text into an input. */
-export type RecordedAction = Omit<ComputerAction, "text"> & { text?: string };
+/** An action as the server recorded it, before the draft turns the typed text into an input. Security invariant:
+ * `focusUnknown` text went wherever the focus was, which may have been a secret field, so it is kept only as an input
+ * (text from the ask or an earlier step), never as written. */
+export type RecordedAction = Omit<ComputerAction, "text"> & { text?: string; focusUnknown?: true };
 
 /** A run's desktop actions as the server recorded them: each desktop tool row's action, or null where that row can't be
  * repeated as recorded (a look at the screen has no action and isn't listed). */
@@ -87,6 +89,8 @@ export interface DeskRecording {
   actions: ReadonlyMap<string, RecordedAction | null>;
   /** Rows that touched a field holding a secret, typed into one, or typed a secret: their step keeps none of its calls. */
   secret?: ReadonlySet<string>;
+  /** Rows that pressed a final, can't-undo action (send, delete, pay): their step is the bot's, under the person's approvals. */
+  final?: ReadonlySet<string>;
 }
 
 /** The `where` a step on `on` keeps: the person's own computer, or a computer the bot drives. */

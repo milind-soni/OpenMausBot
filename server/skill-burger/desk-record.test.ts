@@ -114,6 +114,57 @@ describe("desktop actions recorded from what the computer saw", () => {
     expect(computerStep(refused.messages, refused.snapshot).kind).toBe("ai");
   });
 
+  describe("text typed where the focus can't be named is kept only as an input", () => {
+    const hidden = (step: WorkflowStep) => {
+      expect(step).toMatchObject({ kind: "ai", prompt: expect.stringContaining("It used a secret, so it isn't saved here.") });
+      expect(JSON.stringify(step)).not.toContain("hunter2");
+    };
+    const SHEET: typeof LOOKS = [
+      LOOKS[0]!,
+      ["list_windows", { pid: 42 }, { windows: [
+        { window_id: 7, pid: 42, title: "Untitled", app_name: "TextEdit", bounds: { x: 0, y: 0, width: 800, height: 600 } },
+        { window_id: 8, pid: 42, title: "Sign in", app_name: "TextEdit", bounds: { x: 0, y: 0, width: 400, height: 200 } },
+      ] }],
+      LOOKS[2]!,
+    ];
+
+    it("keeps text typed right after a click on a plain text field in the same window", () => {
+      const { messages, snapshot } = run([["click", { ...WIN, element_token: "s1:3" }], ["type_text", { ...WIN, text: "alice" }]]);
+      const step = computerStep(messages, snapshot);
+      expect(step).toMatchObject({ kind: "computer", actions: [{ tool: "click", element: { label: "To" } }, { tool: "type_text", text: "alice" }] });
+    });
+
+    it("saves none of the calls when the text follows a Tab, a pixel click, nothing, or a click in another window", () => {
+      hidden(computerStep(...Object.values(run([["click", { ...WIN, element_token: "s1:3" }], ["type_text", { ...WIN, text: "alice" }], ["press_key", { ...WIN, key: "tab" }], ["type_text", { ...WIN, text: "hunter2" }]])) as [RunMessage[], DeskSnapshot]));
+      hidden(computerStep(...Object.values(run([["click", { ...WIN, x: 100, y: 50 }], ["type_text", { ...WIN, text: "hunter2" }]])) as [RunMessage[], DeskSnapshot]));
+      hidden(computerStep(...Object.values(run([["type_text", { ...WIN, text: "hunter2" }]])) as [RunMessage[], DeskSnapshot]));
+      hidden(computerStep(...Object.values(run([["click", { ...WIN, element_token: "s1:3" }], ["type_text", { pid: 42, window_id: 8, text: "hunter2" }]], { looks: SHEET })) as [RunMessage[], DeskSnapshot]));
+      hidden(computerStep(...Object.values(run([["click", { ...WIN, element_token: "s1:2" }], ["type_text", { ...WIN, text: "hunter2" }]])) as [RunMessage[], DeskSnapshot]));
+      const cloud = run([["click", { x: 640, y: 400 }], ["type_text", { text: "hunter2" }]], { place: "cloud", looks: [["screenshot", {}, {}]] });
+      cloud.snapshot.calls = cloud.snapshot.calls.map((call) => ({ ...call, screen: { width: 1280, height: 800 } }));
+      hidden(computerStep(cloud.messages, cloud.snapshot));
+    });
+
+    it("keeps such text as the ask's input when the ask holds it", () => {
+      const { messages, snapshot } = run([["press_key", { ...WIN, key: "tab" }], ["type_text", { ...WIN, text: "Hello team" }]]);
+      expect(computerStep(messages, snapshot)).toMatchObject({ kind: "computer", actions: [{ tool: "press_key" }, { tool: "type_text", text: { $arg: "text" } }] });
+    });
+  });
+
+  it("leaves a step that sends, deletes or pays to the bot, with none of its calls", () => {
+    const send = { element_index: 6, element_token: "s1:6", role: "AXButton", label: "Send", parent_index: 0, depth: 1 };
+    const looks: typeof LOOKS = [...LOOKS.slice(0, 2), ["get_window_state", WIN, { ...TREE, elements: [...TREE.elements!, send] }]];
+    for (const action of [["click", { ...WIN, element_token: "s1:6" }], ["hotkey", { ...WIN, keys: ["cmd", "return"] }], ["press_key", { ...WIN, key: "delete", modifiers: ["cmd"] }]] as Array<[string, Record<string, unknown>]>) {
+      const { messages, snapshot } = run([["click", { ...WIN, element_token: "s1:2" }], action], { looks });
+      const step = computerStep(messages, snapshot);
+      expect(step, action[0]).toMatchObject({ kind: "ai", prompt: expect.stringContaining("can't be undone") });
+      expect(JSON.stringify(step)).not.toContain("Last time");
+    }
+    const cloud = run([["click", { x: 640, y: 400 }], ["key_press", { key: "ctrl+return" }]], { place: "cloud", looks: [["screenshot", {}, {}]] });
+    cloud.snapshot.calls = cloud.snapshot.calls.map((call) => ({ ...call, screen: { width: 1280, height: 800 } }));
+    expect(computerStep(cloud.messages, cloud.snapshot)).toMatchObject({ kind: "ai", prompt: expect.stringContaining("can't be undone") });
+  });
+
   it("names the place from the computer, not the tool's server: own computer, Local VM, cloud", () => {
     const own = run([["click", { ...WIN, element_token: "s1:2" }]]);
     expect(computerStep(own.messages, own.snapshot)).toMatchObject({ kind: "computer", on: "yourComputer", where: "yourComputer" });
