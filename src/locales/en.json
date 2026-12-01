@@ -530,6 +530,7 @@
   "server.lendingLift.memory": "Its notes changed in work you didn't write:",
   "server.lendingLift.botOpened": "A bot opened this conversation with work for this bot. Allow lets only this message of yours use your {device}.",
   "server.lendingLift.outside": "A webhook or a routine you didn't write posted in this conversation. Allow lets only this message of yours use your {device}.",
+  "server.lendingLift.checkBack": "A check-back you set earlier woke up here. Allow lets only this check-back use your {device}.",
   "server.lendingLift.more": "More in this bot's settings, under Memory.",
   "server.lendingLift.allow": "Allow",
   "server.lendingLift.notNow": "Not now",

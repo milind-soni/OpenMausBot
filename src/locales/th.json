@@ -524,6 +524,7 @@
   "server.lendingLift.memory": "บันทึกเปลี่ยนไปจากงานที่คุณไม่ได้เขียน:\n",
   "server.lendingLift.botOpened": "บอทเปิดบทสนทนานี้พร้อมงานสำหรับบอทตัวนี้ หากอนุญาต จะใช้ {device} ของคุณได้เฉพาะข้อความนี้เท่านั้น",
   "server.lendingLift.outside": "มี webhook หรือ routine ที่คุณไม่ได้เขียนโพสต์ในบทสนทนานี้ หากอนุญาต จะใช้ {device} ของคุณได้เฉพาะข้อความนี้เท่านั้น",
+  "server.lendingLift.checkBack": "การกลับมาตรวจที่คุณตั้งไว้ก่อนหน้านี้เริ่มทำงานที่นี่แล้ว อนุญาตจะให้เฉพาะการกลับมาตรวจครั้งนี้ใช้ {device} ของคุณ",
   "server.lendingLift.more": "ดูเพิ่มเติมได้ในการตั้งค่าของบอทนี้ ใต้หัวข้อความจำ",
   "server.lendingLift.allow": "อนุญาต",
   "server.lendingLift.notNow": "ไว้ก่อน",

@@ -550,6 +550,7 @@
   "server.lendingLift.memory": "Le sue note sono cambiate nel lavoro che non hai scritto:",
   "server.lendingLift.botOpened": "Un robot ha aperto questa conversazione con il lavoro per questo bot. Consentire permette solo questo messaggio del vostro utilizzare il vostro {device}.",
   "server.lendingLift.outside": "Un webhook o una routine che non hai scritto pubblicato in questa conversazione. Consentire permette solo questo messaggio del vostro utilizzare il vostro {device}.",
+  "server.lendingLift.checkBack": "Un promemoria di controllo che hai impostato prima si è attivato qui. Consenti permette solo a questo promemoria di usare il tuo {device}.",
   "server.lendingLift.more": "Più nelle impostazioni di questo bot, sotto memoria.",
   "server.lendingLift.allow": "Consentire",
   "server.lendingLift.notNow": "Non ora.",
