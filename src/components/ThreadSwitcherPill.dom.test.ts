@@ -63,7 +63,7 @@ describe("the pill's thread switcher", () => {
     expect(rows()[2]!.textContent).toMatch(/ago|yesterday|\//);
   });
 
-  it("labels folders in project order and keeps unfiled and orphaned threads reachable", () => {
+  it("names a folder only beside its threads; threads outside a folder lead with no heading", () => {
     const bot = pepper([
       task("sales", "Weekly sales", 5, { projectId: "work" }),
       task("launch", "Launch plan", 1, { pinned: true, projectId: "work" }),
@@ -74,10 +74,20 @@ describe("the pill's thread switcher", () => {
     render(bot);
     act(() => trigger().click());
     expect(rows().map((row) => [row.previousElementSibling?.textContent, row.title])).toEqual([
-      ["Travel", "Berlin trip"], ["Work", "Launch plan"], [undefined, "Weekly sales"], ["No folder", "Shopping"],
+      [undefined, "Shopping"], ["Travel", "Berlin trip"], ["Work", "Launch plan"], [undefined, "Weekly sales"],
     ]);
-    act(() => rows()[3]!.click());
+    expect(document.body.textContent).not.toContain("No folder");
+    act(() => rows()[0]!.click());
     expect(sent()).toEqual([{ type: "switchTask", botId: "pepper", threadId: "loose" }]);
+  });
+
+  it("keeps the plain list, with no heading, when no thread here is in a folder", () => {
+    const bot = pepper(THREADS, "launch");
+    bot.projects = [{ id: "travel", name: "Travel" }];
+    render(bot);
+    act(() => trigger().click());
+    expect(rows().map((row) => row.title)).toEqual(["Launch plan", "Weekly sales", "Berlin trip"]);
+    expect(rows().map((row) => row.previousElementSibling?.textContent)).toEqual([undefined, undefined, undefined]);
   });
 
   it("switches to a picked thread and closes; the open one only closes", () => {

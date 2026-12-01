@@ -115,12 +115,13 @@ export function ThreadSwitcherPill({ bot, tabs, head, label, panelOpen, onToggle
     const folder = folders.get(tasks.get(tab.threadId)?.projectId ?? "");
     (folder?.items ?? unfiled).push(itemFor(tab));
   }
-  const items: SidebarMenuItem[] = [];
-  const groups = [...folders.values(), { name: t("folder.none"), items: unfiled }];
-  for (const group of groups) {
-    if (!group.items.length) continue;
-    if (folders.size) group.items[0]!.heading = group.name;
-    items.push(...group.items);
+  // Threads outside any folder lead with no heading; a folder is named only once a thread here is in it, so a bot
+  // without folders keeps its plain list.
+  const items: SidebarMenuItem[] = [...unfiled];
+  for (const folder of folders.values()) {
+    if (!folder.items.length) continue;
+    folder.items[0]!.heading = folder.name;
+    items.push(...folder.items);
   }
   if (canWrite) {
     items.push({ key: "new-thread", separatorBefore: true, label: t("task.newShort"), icon: <SquarePen size={16} />,
