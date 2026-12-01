@@ -231,6 +231,10 @@ element's job and never a pixel value:
 - **The chat header's model pill folds to its AI's mark** while a side panel
   narrows the chat, in a round button the size of the header's others; its
   label still names the model.
+- **The chat header stays one row at every width.** The bot's pill keeps clear
+  of the controls beside it and gives way first: the thread's name shortens,
+  then steps out of the pill, then the bot's name shortens. The controls never
+  wrap under it and never shrink below their tap size.
 - **Group with space before you group with lines.** Add a divider only between
   groups that space alone can't separate. Never a divider under a heading.
 - **No cards inside cards.** If a card needs sections, use spacing and a group

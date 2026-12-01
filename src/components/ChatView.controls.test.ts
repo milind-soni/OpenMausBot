@@ -292,12 +292,12 @@ describe("header name", () => {
     expect(watch(working("mcp__browser__browser_snapshot", true, "cloud", true))).toBe("");
   });
 
-  it("centres the bot in the header's middle column, with the controls in the last", () => {
+  it("centres the bot in the header's middle column, which gives way before the controls on either side", () => {
     const markup = renderToStaticMarkup(createElement(ChatView, { bot }));
     const row = markup.match(/data-chathead-row="true" class="([^"]*)"/)?.[1] ?? "";
-    expect(row).toContain("@min-[30rem]/chathead:grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(max-content,1fr)]");
-    expect(markup).toMatch(/data-chathead-identity="true" class="[^"]*@min-\[30rem\]\/chathead:col-start-2[^"]*justify-self-center/);
-    expect(markup).toMatch(/data-chathead-controls="true" class="[^"]*@min-\[30rem\]\/chathead:col-start-3/);
+    expect(row.split(" ")).toEqual(expect.arrayContaining(["grid", "grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)]", "gap-x-6"]));
+    expect(markup).toMatch(/data-chathead-identity="true" class="[^"]*min-w-0[^"]*col-start-2 justify-center-safe/);
+    expect(markup).toMatch(/data-chathead-controls="true" class="[^"]*shrink-0[^"]*col-start-3 justify-self-end/);
   });
 });
 
@@ -638,15 +638,18 @@ describe("thread control placement", () => {
     expect(markup).not.toMatch(/class="[^"]*chat-text[^"\n]*bg-bubble-user/);
   });
 
-  it("wraps the header into a name line and a chip line when the column is narrow", () => {
-    const markup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, busy: false } }));
-    expect(markup).toContain("@container/chathead");
-    const row = /data-chathead-row="[^"]*" class="([^"]*)"/.exec(markup)!;
-    expect(row[1].split(" ")).toContain("@max-[30rem]/chathead:flex-wrap");
-    const identity = /data-chathead-identity="[^"]*" class="([^"]*)"/.exec(markup)!;
-    expect(identity[1].split(" ")).toEqual(expect.arrayContaining(["min-w-0", "@max-[30rem]/chathead:basis-full"]));
-    const controls = /data-chathead-controls="[^"]*" class="([^"]*)"/.exec(markup)!;
-    expect(controls[1].split(" ")).toEqual(expect.arrayContaining(["shrink-0", "@max-[30rem]/chathead:ml-auto", "@max-[30rem]/chathead:flex-wrap"]));
+  it("keeps the header on one row however narrow the column: the name gives way, the controls never wrap under it", () => {
+    for (const advanced of [true, false]) {
+      fixture.advanced = advanced;
+      const markup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, busy: false } }));
+      const row = /data-chathead-row="[^"]*" class="([^"]*)"/.exec(markup)!;
+      const identity = /data-chathead-identity="[^"]*" class="([^"]*)"/.exec(markup)!;
+      const controls = /data-chathead-controls="[^"]*" class="([^"]*)"/.exec(markup)!;
+      for (const classes of [row[1], identity[1], controls[1]]) expect(classes).not.toMatch(/wrap|basis-full/);
+      expect(identity[1].split(" ")).toContain("min-w-0");
+      expect(controls[1].split(" ")).toContain("shrink-0");
+    }
+    fixture.advanced = true;
   });
 
   it("keeps the Chief of Staff badge on one line instead of stacking a word per line", () => {
