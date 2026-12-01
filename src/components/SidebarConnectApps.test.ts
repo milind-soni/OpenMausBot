@@ -36,7 +36,8 @@ describe("the Connect apps faces", () => {
 
   it("never cuts its label short: in a tight row, as beside the update button, whole logos drop instead", () => {
     const html = renderToStaticMarkup(createElement(SidebarConnectApps));
-    const label = /<span data-apps-label="" class="([^"]*)">Connect apps<\/span>/.exec(html)?.[1]?.split(" ");
+    expect(html, "the full words stay the button's name").toContain('aria-label="Connect apps"');
+    const label = /<span aria-hidden="true" data-apps-label="" class="([^"]*)">Apps<\/span>/.exec(html)?.[1]?.split(" ");
     expect(label).toEqual(expect.arrayContaining(["shrink-0", "whitespace-nowrap"]));
     expect(label).not.toContain("truncate");
     expect(label).not.toContain("min-w-0");

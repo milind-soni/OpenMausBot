@@ -15,6 +15,7 @@ import { SidebarBottomButtons, SidebarFooterNav, useAutomationsNeedYou } from ".
 import { phoneSettingsAction, SidebarPhoneButton } from "./SidebarPhoneButton";
 import { StorageNotice } from "./StorageNotice";
 import { SidebarProfileMenu, useSimpleAccount, type ArchivedBots } from "./SidebarProfileMenu";
+import { SidebarShortcuts } from "./SidebarShortcuts";
 import { UpdateIndicator } from "./UpdateIndicator";
 
 export function useSimplePlace(): WorkspacePlace {
@@ -47,6 +48,7 @@ function SimpleSidebarFooter({ owner, archived }: { owner: string | null; archiv
       <div className="flex items-center gap-2 not-first:mt-2">
         <SidebarProfileMenu simple={account} />
         <SidebarConnectApps />
+        <SidebarShortcuts look="simple" />
         <UpdateIndicator />
       </div>
     </div>
@@ -95,6 +97,7 @@ export function SidebarFooter({ density, simple = false, owner = null, archived,
         <>
           <SidebarPhoneButton density={density} onOpen={() => dispatch(phoneSettingsAction())} />
           <div className="flex flex-col items-center justify-center gap-1">
+            <SidebarShortcuts look="advanced" vertical />
             <UpdateIndicator />
             <SidebarProfileMenu iconOnly />
           </div>
@@ -108,6 +111,7 @@ export function SidebarFooter({ density, simple = false, owner = null, archived,
             <div className="min-w-0 flex-1">
               <SidebarProfileMenu />
             </div>
+            <SidebarShortcuts look="advanced" />
             <SidebarBottomButtons />
           </div>
         </>
