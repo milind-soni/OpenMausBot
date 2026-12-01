@@ -736,6 +736,8 @@
   "settings.updates.latest": "У вас найновіша відома нам версія.",
   "settings.updates.restart": "Перезапустити й встановити",
   "settings.updates.check": "Перевірити оновлення",
+  "settings.updates.automatic": "Встановлювати оновлення автоматично",
+  "settings.updates.automaticShort": "Якщо вимкнено, нічого не завантажується й не встановлюється, доки ви не виберете «Перевірити оновлення».",
   "settings.diagnostics.title": "Діагностика",
   "settings.diagnostics.subtitle": "Версії, які налаштування увімкнено чи вимкнено, і кінець логів застосунку без секретів. Перегляньте файл перед поширенням.",
   "settings.diagnostics.aria": "Експортувати діагностику в текстовий файл",

@@ -2158,6 +2158,8 @@
   "settings.updates.latest": "Hai già l'ultima versione che conosciamo.",
   "settings.updates.restart": "Riavvia e installa",
   "settings.updates.check": "Cerca aggiornamenti",
+  "settings.updates.automatic": "Installa gli aggiornamenti automaticamente",
+  "settings.updates.automaticShort": "Se disattivato, non viene scaricato né installato nulla finché non scegli Cerca aggiornamenti.",
   "settings.diagnostics.title": "Diagnostica",
   "settings.diagnostics.subtitle": "Versioni, quali impostazioni sono attive o spente, e la parte finale dei log dell'app senza segreti. Controlla il file prima di condividerlo.",
   "settings.diagnostics.aria": "Esporta la diagnostica in un file di testo",

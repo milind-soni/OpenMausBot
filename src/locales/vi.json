@@ -1119,6 +1119,8 @@
   "settings.updates.latest": "Bạn đang dùng phiên bản mới nhất hiện có.",
   "settings.updates.restart": "Khởi động lại và cài đặt",
   "settings.updates.check": "Kiểm tra bản cập nhật",
+  "settings.updates.automatic": "Tự động cài đặt bản cập nhật",
+  "settings.updates.automaticShort": "Khi tắt, không có gì được tải xuống hay cài đặt cho đến khi bạn chọn Kiểm tra bản cập nhật.",
   "settings.diagnostics.title": "Chẩn đoán",
   "settings.diagnostics.subtitle": "Các phiên bản, cài đặt nào đang bật hay tắt, và phần cuối nhật ký của ứng dụng đã được ẩn thông tin bí mật. Hãy xem lại tệp trước khi chia sẻ.",
   "settings.diagnostics.aria": "Xuất chẩn đoán ra tệp văn bản",

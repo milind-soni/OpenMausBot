@@ -497,6 +497,8 @@ const bridge = {
     check: () => ipcRenderer.invoke("update:check"),
     install: () => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("update:install") : Promise.reject(new Error("Choose Restart to update.")),
+    setAutomatic: (on) => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("update:set-automatic", on === true) : Promise.reject(new Error("Use the switch to change automatic updates.")),
     seen: () => ipcRenderer.invoke("update:seen"),
     onState: (cb) => {
       ipcRenderer

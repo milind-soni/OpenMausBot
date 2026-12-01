@@ -1594,6 +1594,8 @@
   "settings.updates.latest": "Używasz najnowszej znanej nam wersji.",
   "settings.updates.restart": "Uruchom ponownie i zainstaluj",
   "settings.updates.check": "Sprawdź aktualizacje",
+  "settings.updates.automatic": "Instaluj aktualizacje automatycznie",
+  "settings.updates.automaticShort": "Po wyłączeniu nic nie jest pobierane ani instalowane, dopóki nie wybierzesz Sprawdź aktualizacje.",
   "settings.diagnostics.title": "Diagnostyka",
   "settings.diagnostics.subtitle": "Wersje, informacje o włączonych i wyłączonych ustawieniach oraz końcówka dzienników aplikacji z usuniętymi tajnymi danymi. Przejrzyj plik przed udostępnieniem.",
   "settings.diagnostics.aria": "Eksportuj diagnostykę do pliku tekstowego",

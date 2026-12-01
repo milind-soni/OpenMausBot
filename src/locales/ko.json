@@ -1667,6 +1667,8 @@
   "settings.updates.latest": "알려진 최신 버전을 쓰고 있어요.",
   "settings.updates.restart": "다시 시작하고 설치",
   "settings.updates.check": "업데이트 확인",
+  "settings.updates.automatic": "업데이트 자동 설치",
+  "settings.updates.automaticShort": "끄면 업데이트 확인을 선택할 때까지 아무것도 다운로드하거나 설치하지 않습니다.",
   "settings.diagnostics.title": "진단",
   "settings.diagnostics.subtitle": "버전, 각 설정의 켜짐/꺼짐 상태, 비밀 정보를 지운 앱 로그의 마지막 부분이에요. 공유하기 전에 파일을 확인하세요.",
   "settings.diagnostics.aria": "진단 정보를 텍스트 파일로 내보내기",
