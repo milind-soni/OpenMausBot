@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { augmentedPath } from "../env-path.ts";
 import { MESSAGE_FILE_MAX_BYTES } from "../message-file.ts";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { ChatMcpClient, ChatToolSessionError, SAVED_RESULTS_FOLDER, SAVED_RESULTS_KEPT, agentsStartupMs, chatMcpEnvironment, chatToolNotices, directServers, joinLateChatTools, mcpStartupMs, mountChatTools, trimmedToolsNotice, type ChatToolDefinition, type ChatToolSession } from "./chat-mcp-tools.ts";
+import { ChatMcpClient, ChatToolSessionError, SAVED_RESULTS_FOLDER, SAVED_RESULTS_KEPT, agentsStartupMs, chatMcpEnvironment, chatToolNotices, directServers, joinLateChatTools, mcpStartupMs, mountChatTools, refitChatTools, trimmedToolsNotice, type ChatToolDefinition, type ChatToolSession } from "./chat-mcp-tools.ts";
 import { EXECUTOR_LIKE_TOOLS } from "../testing/executor-like-tools.ts";
 import type { ToolScope } from "../../shared/tool-scope.ts";
 import type { SendTurnInput } from "../contracts.ts";
@@ -42,6 +42,10 @@ const dirs: string[] = [];
 const sessions: ChatToolSession[] = [];
 const controllers: AbortController[] = [];
 const schema = { type: "object", properties: { value: { type: "string" } }, required: ["value"], additionalProperties: false };
+const twoToolBody = `if (message.method === "tools/list") { reply(message, { tools: [
+  { name: "a", description: "A", inputSchema: ${JSON.stringify(schema)} },
+  { name: "b", description: "B", inputSchema: ${JSON.stringify(schema)} },
+] }); continue; }`;
 
 describe("configured MCP environment", () => {
   it("keeps an npm cache that works and preserves an explicit override", () => {
@@ -639,6 +643,33 @@ describe("Chat MCP session", () => {
     expect(alive(empty.read().pid)).toBe(false);
     expect((await empty.mount(false)).definitions).toEqual([]);
     expect((await fixture().mount(true, true, { allow: ["mcp:computer:screenshot"] })).definitions).toEqual([]);
+  });
+
+  it("fails setup when the model's tool limit leaves the Local VM no tools, and mounts when its first tool fits", async () => {
+    const agents = fixture(twoToolBody), vm = fixture();
+    const mount = (toolLimit: number) => mountChatTools({ agents: agents.server, localComputer: vm.server } as SendTurnInput["integrations"],
+      agents.controller.signal, true, undefined, undefined, undefined, undefined, undefined, toolLimit);
+    // One tool is the runtime's own; the agents server's two take the room before the Local VM's share.
+    await expect(mount(3)).rejects.toThrow("The model's 3-tool limit leaves no tools for the Local VM");
+    expect(alive(vm.read().pid)).toBe(false);
+    expect(alive(agents.read().pid)).toBe(false);
+    const session = await mount(4);
+    sessions.push(session);
+    expect(session.definitions.map((definition) => definition.function.name).sort()).toEqual(["agents_a", "agents_b", "computer_write"]);
+  });
+
+  it("fails the same way when the limit leaves the agents server no tools, or a refit would", async () => {
+    const agents = fixture(twoToolBody);
+    await expect(mountChatTools({ agents: agents.server } as SendTurnInput["integrations"], agents.controller.signal, true, undefined, undefined, undefined, undefined, undefined, 1))
+      .rejects.toThrow("The model's 1-tool limit leaves no tools for the agents server");
+    expect(alive(agents.read().pid)).toBe(false);
+
+    const refitAgents = fixture(twoToolBody), refitVm = fixture();
+    const session = await mountChatTools({ agents: refitAgents.server, localComputer: refitVm.server } as SendTurnInput["integrations"],
+      refitAgents.controller.signal, true, undefined, undefined, undefined, undefined, undefined, 10);
+    sessions.push(session);
+    await expect(refitChatTools(session, new Error("Invalid value for 'tools': maximum number of items is 2."), "refit-required-servers", []))
+      .rejects.toThrow("The model's 2-tool limit leaves no tools for the Local VM");
   });
 
   it("advertises only name, description and parameters, never outputSchema or other MCP tool fields", async () => {
