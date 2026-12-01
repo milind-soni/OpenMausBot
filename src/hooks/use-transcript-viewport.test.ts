@@ -751,6 +751,45 @@ describe("a long conversation read from its end to its start and back", () => {
     expect(view.current.hiddenCount).toBeLessThan(afterReport);
   });
 
+  it("keeps the live tail mounted on a small upward scroll and follows a scrollbar return", () => {
+    heightOf = (row) => {
+      const index = Number(row.id.slice(1));
+      return index < 360 ? ROW : index < 580 ? 3 : 2;
+    };
+    const initial = rows(480);
+    initial[360] = { id: "m360", role: "user" };
+    const view = mount({ messages: initial });
+    const messages = [...initial, ...rows(120, 480)];
+    view.rerender({ messages });
+    expect(view.current.windowedMessages).toEqual(messages.slice(360));
+    expect(view.current.windowedMessages).toHaveLength(TRANSCRIPT_WINDOW_MAX);
+    expect(view.current.following).toBe(true);
+    expect(view.current.laterCount).toBe(0);
+    expect(scroller.scrollTop).toBe(300);
+
+    view.act(() => view.current.scrollHandlers.onWheel({ deltaY: -50 } as never));
+    view.act(() => {
+      scroller.scrollTop -= 50;
+      view.current.scrollHandlers.onScroll();
+    });
+    expect(view.current.following).toBe(false);
+    expect(view.current.windowedMessages.at(-1)?.id).toBe("m599");
+    expect(view.current.laterCount).toBe(0);
+    expect(scroller.scrollTop).toBe(250);
+
+    view.act(() => {
+      scroller.scrollTop = scroller.bottom;
+      view.current.scrollHandlers.onScroll();
+    });
+    expect(view.current.following).toBe(true);
+    expect(view.current.laterCount).toBe(0);
+    expect(view.current.windowedMessages.at(-1)?.id).toBe("m599");
+
+    view.rerender({ messages: [...messages, ...rows(1, 600)] });
+    expect(view.current.windowedMessages.at(-1)?.id).toBe("m600");
+    expect(scroller.scrollTop).toBe(scroller.bottom);
+  });
+
   it("never lets go of a row on screen when rows that draw nothing make the whole window shorter than the view", () => {
     // Turns of a question, 110 folded tool steps and a short answer; the newest answer is five views tall.
     heightOf = (row) => {
