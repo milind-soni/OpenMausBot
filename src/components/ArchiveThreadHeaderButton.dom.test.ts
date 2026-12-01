@@ -12,14 +12,15 @@ import { ArchiveThreadHeaderButton, headerArchivableThread } from "./ArchiveThre
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const task = (threadId: string, extra: Partial<Task> = {}): Task => ({ threadId, title: threadId, createdAt: 1, ...extra });
-const kiwi = (threadId: string, tasks: Task[] = [task("main"), task("side")]) =>
-  ({ id: "kiwi", threadId, mainThreadId: "main", tasks }) as Pick<Bot, "id" | "threadId" | "mainThreadId" | "tasks">;
+type HeaderBot = Pick<Bot, "id" | "threadId" | "mainThreadId" | "tasks" | "busy">;
+const kiwi = (threadId: string, tasks: Task[] = [task("main"), task("side")], extra: Partial<HeaderBot> = {}): HeaderBot =>
+  ({ id: "kiwi", threadId, mainThreadId: "main", tasks, ...extra });
 
 let root: Root | null = null;
 beforeEach(() => { dispatch.mockClear(); vi.spyOn(Date, "now").mockReturnValue(1234); });
 afterEach(() => { act(() => root?.unmount()); root = null; document.body.innerHTML = ""; vi.restoreAllMocks(); });
 
-const draw = (bot: ReturnType<typeof kiwi>) => {
+const draw = (bot: HeaderBot) => {
   root ??= createRoot(document.body.appendChild(document.createElement("div")));
   act(() => root!.render(createElement(ArchiveThreadHeaderButton, { bot })));
 };
@@ -31,6 +32,12 @@ describe("Simple header Archive button", () => {
     expect(headerArchivableThread(kiwi("main"))).toBeUndefined();
     expect(headerArchivableThread(kiwi("side", [task("main"), task("side", { archivedAt: 5 })]))).toBeUndefined();
     draw(kiwi("main"));
+    expect(button()).toBeNull();
+  });
+
+  it("is not offered when the bot has no known main thread to go back to", () => {
+    expect(headerArchivableThread(kiwi("side", undefined, { mainThreadId: undefined }))).toBeUndefined();
+    draw(kiwi("side", undefined, { mainThreadId: undefined }));
     expect(button()).toBeNull();
   });
 
@@ -56,6 +63,11 @@ describe("Simple header Archive button", () => {
 
   it("can't archive a thread while the bot is working in it", () => {
     draw(kiwi("side", [task("main"), task("side", { busy: true })]));
+    expect(button()?.disabled).toBe(true);
+  });
+
+  it("can't archive the open thread while the bot is busy there, even when the thread has no busy mark of its own", () => {
+    draw(kiwi("side", undefined, { busy: true }));
     expect(button()?.disabled).toBe(true);
   });
 });
