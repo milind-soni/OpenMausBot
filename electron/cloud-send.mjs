@@ -55,7 +55,7 @@ export { unanswered };
 export function namedRefusal(answer) {
   if (answer.status !== 401 && answer.status !== 403) return null;
   const key = answer.body?.errorKey, message = sentence(answer.body?.error);
-  if (typeof key !== "string" || !key.startsWith("serverError.") || !message) return null;
+  if (typeof key !== "string" || !key.startsWith("serverError.") || key.startsWith("serverError.auth.") || !message) return null; // a sign-in gate refusal keeps the plain advice
   const params = record(answer.body.errorParams) ? Object.fromEntries(Object.entries(answer.body.errorParams).filter(([, value]) => typeof value === "string" || typeof value === "number")) : {};
   return { message, errorKey: key, errorParams: params };
 }
