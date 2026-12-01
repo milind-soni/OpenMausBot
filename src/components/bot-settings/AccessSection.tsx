@@ -176,6 +176,7 @@ export function McpServersCard({ bot, patch }: { bot: Bot; patch: (patch: McpPic
             <div key={server.name} className="flex items-center justify-between gap-3 px-3 py-2">
               <div className="min-w-0 flex-1">
                 <div className="truncate font-mono text-[13px] text-ink">{server.name}</div>
+                {server.optIn && <div data-mcp-selected-only className="text-[12px] text-ink-secondary">{t("botAccess.mcpSelectedOnly")}</div>}
                 {!server.enabled && <div className="text-[12px] text-ink-secondary">{t("botAccess.mcpDisabled")}</div>}
                 {server.enabled && server.offFor?.includes(bot.id) && <div className="text-[12px] text-ink-secondary">{t("mcp.offFor", { bots: bot.name })}</div>}
               </div>
@@ -197,7 +198,7 @@ export function McpServersCard({ bot, patch }: { bot: Bot; patch: (patch: McpPic
         </button>
         {!usesAll && servers && servers.length > 0 && (
           <button type="button" disabled={error} onClick={() => { if (!error) patch(mcpUseAll(servers, bot)); }} className="rounded-lg px-2 py-2 text-[13px] text-ink-secondary hover:text-ink disabled:opacity-50">
-            {t("botAccess.mcpUseAll")}
+            {t(servers.some((server) => server.optIn) ? "botAccess.mcpUseAllSelected" : "botAccess.mcpUseAll")}
           </button>
         )}
       </div>

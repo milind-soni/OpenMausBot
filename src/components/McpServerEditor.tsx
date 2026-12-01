@@ -6,7 +6,9 @@ import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { readMcpPaste, type McpPasteError } from "@/lib/mcp-paste";
+import { requestOf, type McpAccessChoice, type McpAccessRequestBody } from "@/lib/mcp-server-access";
 
+import { McpBotChoice, type McpChoiceBot } from "./McpBotChoice";
 import { McpResultBudgetField, withResultBudget, type McpMessage } from "./McpResultBudgetField";
 import { McpSecretRows } from "./McpSecretRows";
 import { Select } from "./Select";
@@ -17,6 +19,8 @@ export interface McpServerSubmission {
   body: Record<string, unknown>;
   /** On a Team Cloud, "Only for me": the key kept as this person's own. */
   ownKey?: string;
+  /** Which bots may use it, when not every bot: saved with the entry, so it is never on for anyone it was not chosen for. */
+  access?: Exclude<McpAccessRequestBody, { mode: "all" }>;
 }
 
 const FIELD = "mt-1.5 w-full rounded-lg border border-hairline/60 bg-raised px-3 py-2.5 text-[13px] text-ink outline-none focus:border-accent";
@@ -29,11 +33,13 @@ function where(draft: McpDraft): string {
 
 /** Add: one box for a link, a setup command or a config block, and the form only for what it couldn't fill. Edit: the
  * form, or with `fixKeys` only the header values, typed again. */
-export function McpServerEditor({ server, fixKeys = false, taken, team, busy, onCancel, onSubmit }: {
+export function McpServerEditor({ server, fixKeys = false, taken, team, bots = [], busy, onCancel, onSubmit }: {
   server?: McpServerListing;
   fixKeys?: boolean;
   taken: readonly string[];
   team: boolean;
+  /** The bots Add can choose among. */
+  bots?: readonly McpChoiceBot[];
   busy: boolean;
   onCancel: () => void;
   onSubmit: (items: McpServerSubmission[]) => void;
@@ -45,6 +51,7 @@ export function McpServerEditor({ server, fixKeys = false, taken, team, busy, on
   const keysOnly = fixKeys && server !== undefined && isRemoteMcpListing(server);
   const [details, setDetails] = useState(!adding && !keysOnly);
   const [onlyMe, setOnlyMe] = useState(false);
+  const [access, setAccess] = useState<McpAccessChoice>({ mode: "all", selected: new Set() });
   const [error, setError] = useState<McpMessage | null>(null);
   const draft = drafts.length === 1 ? drafts[0]! : null;
   const setDraft = (update: (current: McpDraft) => McpDraft) => setDrafts((current) => current.length === 1 ? [update(current[0]!)] : current);
@@ -68,8 +75,10 @@ export function McpServerEditor({ server, fixKeys = false, taken, team, busy, on
       const prepared = withResultBudget(each.resultBudget, () => draftBody(each, server));
       if (!prepared.ok) { setError(prepared.error); return; }
       const ownKey = canKeepOwn && onlyMe ? soleKey(each) : null;
-      items.push({ name: each.name.trim(), body: prepared.body, ...(ownKey ? { ownKey } : {}) });
+      const chosen = requestOf(access);
+      items.push({ name: each.name.trim(), body: prepared.body, ...(ownKey ? { ownKey } : {}), ...(adding && chosen.mode !== "all" ? { access: chosen } : {}) });
     }
+    if (adding && access.mode === "selected" && access.selected.size === 0) { setError({ key: "mcpAccess.selectOne" }); return; }
     setError(null);
     onSubmit(items);
   };
@@ -236,6 +245,13 @@ export function McpServerEditor({ server, fixKeys = false, taken, team, busy, on
               <input type="checkbox" checked={onlyMe} onChange={(event) => setOnlyMe(event.target.checked)} /> {t("mcp.team.onlyMe")}
             </label>
           )}
+        </div>
+      )}
+      {adding && drafts.length > 0 && bots.length > 0 && (
+        <div data-mcp-add-access className="mt-4">
+          <div className="text-[12px] font-medium text-ink">{t("mcpAccess.add.title")}</div>
+          <div className="mt-2"><McpBotChoice name="mcp-add-access" bots={bots} choice={access} onChange={setAccess} disabled={busy} /></div>
+          {access.mode !== "all" && <p className="mt-2 text-[11px] text-ink-secondary">{t("mcpAccess.add.note")}</p>}
         </div>
       )}
       {error && <p role="alert" className="mt-3 text-[12px] text-danger">{t(error.key, error.params)}</p>}

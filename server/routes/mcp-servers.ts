@@ -52,7 +52,7 @@ export interface McpServerRouteDeps extends Pick<McpConfigDeps, "cfg" | "session
    * in a move may be given the items its `vault:<id>` keys name. */
   ownsVault?(): boolean;
   /** Which bots a server is for: a server added with a selection is saved selected-only, and removing one clears its grants. */
-  access?: Pick<McpBotAccess, "check" | "apply" | "forget"> & Pick<McpServerAccessRouteDeps, "levelOf" | "desktopManaged" | "record">;
+  access?: Pick<McpBotAccess, "check" | "apply" | "forget" | "summary"> & Pick<McpServerAccessRouteDeps, "levelOf" | "desktopManaged" | "record">;
   /** Who added a server and what Test found, for the team's connections (server/host/connection-health-host.ts). */
   connectionHealth?: {
     added(kind: "mcp", name: string, email: string | null): void;
@@ -71,8 +71,9 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
       ...body,
       servers: servers.map((server: { name?: unknown }) => {
         const known = typeof server?.name === "string" ? hasApps?.(server.name) : undefined;
+        const botAccess = typeof server?.name === "string" ? deps.access?.summary(server.name) : null;
         return { ...server, scope: typeof server.name === "string" && personal.includes(server.name) ? "person" : "team",
-          ...(known === undefined ? {} : { hasApps: known }) };
+          ...(known === undefined ? {} : { hasApps: known }), ...(botAccess ? { botAccess } : {}) };
       }),
     };
   };

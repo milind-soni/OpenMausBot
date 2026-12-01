@@ -114,7 +114,7 @@ describe("Your MCP servers inside the Apps pop-up", () => {
     const html = render(true);
     expect(html).toContain(`data-hosted-server="${app.id}"`);
     expect(html).toContain(`Disconnect ${app.label}`);
-    expect(html).toContain("Bot access");
+    expect(html).toContain('data-mcp-access="business"');
   });
 
   it.each(HOSTED_MCP_APPS)("does not brand an unrelated endpoint just because its name is $id", (app) => {

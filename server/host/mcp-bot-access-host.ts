@@ -255,6 +255,14 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
       return found.ok ? { ok: true, value: viewOf(name, found.value, caller) } : found;
     },
 
+    /** What the server list shows beside a row: who has it, from stored state alone. The rows of bots are read on demand. */
+    summary(name: string): Pick<McpAccessView, "state" | "newBots" | "templateDecides" | "locked"> | null {
+      const found = entry(name);
+      if (!found.ok) return null;
+      const { state, newBots, templateDecides, locked } = viewOf(name, found.value, { editable: () => false, scriptMustWait: false });
+      return { state, newBots, templateDecides, ...(locked ? { locked } : {}) };
+    },
+
     /** Whether the request could be saved now, for a server that is about to be added under this name. */
     check(name: string, request: McpAccessRequest, caller: McpAccessCaller): McpAccessResult<McpAccessPlan> {
       const planned = planMcpBotAccess({ server: { name }, bots: accessBots(caller), request, limit: MAX_MCP_SERVERS, scriptMustWait: caller.scriptMustWait && deps.bots().some((bot) => bot.busy) });
