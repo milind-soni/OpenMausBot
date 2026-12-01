@@ -91,6 +91,15 @@ describe("the pill's thread switcher", () => {
     expect(sent()).toEqual([]);
   });
 
+  it("steps from the pill into a menu the mouse opened, at the open thread", () => {
+    render(pepper(THREADS, "sales"));
+    act(() => trigger().focus());
+    act(() => { trigger().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })); });
+    expect(document.activeElement).toBe(trigger());
+    press("ArrowDown");
+    expect(document.activeElement).toBe(rows()[1]);
+  });
+
   it("starts a new thread from the menu's last row, which a view-only person does not get", () => {
     render(pepper(THREADS, "launch"));
     act(() => trigger().click());

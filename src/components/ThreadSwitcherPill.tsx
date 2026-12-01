@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Check, ChevronDown, Pin, SquarePen } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -41,14 +41,20 @@ function ThreadMark({ tab }: { tab: ThreadTab }) {
   return null;
 }
 
-/** The open thread's row, checked and scrolled into view; a keyboard opening lands on it rather than the first row. */
-function landOnOpenThread(pill: HTMLElement | null) {
+/** The open thread's row in the pill's open menu. */
+function openThreadRow(pill: HTMLElement | null) {
   const id = pill?.querySelector("[aria-controls]")?.getAttribute("aria-controls");
   const menu = id ? document.getElementById(id) : null;
   const row = menu?.querySelector<HTMLElement>('[aria-checked="true"]');
-  if (!menu || !row) return;
-  row.scrollIntoView?.({ block: "nearest" });
-  if (menu.contains(document.activeElement)) row.focus({ preventScroll: true });
+  return menu && row ? { menu, row } : null;
+}
+
+/** Kept in view on opening; a keyboard opening lands on it rather than the menu's first row. */
+function landOnOpenThread(pill: HTMLElement | null) {
+  const open = openThreadRow(pill);
+  if (!open) return;
+  open.row.scrollIntoView?.({ block: "nearest" });
+  if (open.menu.contains(document.activeElement)) open.row.focus({ preventScroll: true });
 }
 
 /**
@@ -91,9 +97,17 @@ export function ThreadSwitcherPill({ bot, tabs, head, label, panelOpen, onToggle
     setOpen(next);
     if (next) requestAnimationFrame(() => landOnOpenThread(pill.current));
   };
+  // A menu opened with the mouse leaves focus on the pill: an arrow then steps into it, at the open thread.
+  const intoMenu = (event: ReactKeyboardEvent) => {
+    if (!open || (event.key !== "ArrowDown" && event.key !== "ArrowUp") || !(event.target as HTMLElement).hasAttribute("aria-controls")) return;
+    const row = openThreadRow(pill.current)?.row;
+    if (!row) return;
+    event.preventDefault();
+    row.focus();
+  };
 
   return (
-    <div ref={pill} data-chathead-switch={open ? "open" : "closed"} data-pointer-used={pointer ? "" : undefined} onPointerDown={onPointerDown}
+    <div ref={pill} data-chathead-switch={open ? "open" : "closed"} data-pointer-used={pointer ? "" : undefined} onPointerDown={onPointerDown} onKeyDown={intoMenu}
       className={cn("group/pill flex h-[39px] min-w-0 max-w-full items-center rounded-full p-[5.5px] text-ink", ELEVATED_FLOAT, open ? ELEVATED_OPEN : ELEVATED_TINT)}>
       <button type="button" data-chathead-pill data-tour="bot-pill" onClick={onToggle} title={t("chat.openBotPanel")} aria-label={label}
         aria-expanded={panelOpen} aria-controls={panelOpen ? BOT_PANEL_ID : undefined} className={cn(PART, "shrink")}>
