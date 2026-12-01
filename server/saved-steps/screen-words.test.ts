@@ -30,7 +30,7 @@ describe("screen words", () => {
       "Envoyés", "Enregistrer", "Enviados", "Guardar", "Inviati", "Salva", "Wysłane", "Отправленные", "Сохранить", "Надіслані", "Gönderilenler", "Kaydet",
       "Lưu", "Đăng nhập", "सहेजें", "保存", "受信", "收件箱", "收件匣", "받은 편지함", "보낸 편지함", "저장", "취소", "확인", "열기", "설정",
       "Terkirim", "Dihapus", "Kotak masuk", "Simpan", "Batal", "Pengaturan", "Draf", "Belinda", "Pesan baru", "Pesan masuk", "Sampah",
-      "Tarik untuk menyegarkan", "", undefined]) {
+      "Tarik untuk memperbarui", "", undefined]) {
       expect(namesFinalAction(label), String(label)).toBe(false);
     }
   });
