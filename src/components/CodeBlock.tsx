@@ -203,11 +203,15 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
   const frame = useRef<HTMLDivElement>(null);
   // A long chat can hold dozens of blocks: coloured ones are thousands of spans to style and lay out on every switch,
   // so a block is coloured only once it comes near the screen.
-  const near = useNearScreen(frame);
   const highlightable = !open && code.length <= HIGHLIGHT_MAX_CHARS;
-  const [html, setHtml] = useState<string | null>(() => highlightable && near ? highlightCache.get(highlightKey(lang, code)) ?? null : null);
+  const key = useMemo(() => highlightable ? highlightKey(lang, code) : null, [highlightable, lang, code]);
+  // A colouring already made (a chat opened again) is drawn in the frame the block first appears in, read here in render.
+  const cached = key === null ? undefined : highlightCache.get(key);
+  const near = useNearScreen(frame, cached !== undefined);
+  const [html, setHtml] = useState<string | null>(null);
+  const shown = !highlightable || !near ? null : cached ?? html;
   // React compares dangerouslySetInnerHTML by identity: a fresh object each render rebuilds the highlighted DOM.
-  const markup = useMemo(() => (html ? { __html: html } : null), [html]);
+  const markup = useMemo(() => (shown ? { __html: shown } : null), [shown]);
   const { state: copied, copy } = useCopyFeedback(code);
   const [wrapLines, setWrapLines] = useState(initialWrap);
   useEffect(() => {
@@ -215,11 +219,11 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
   }, [initialWrap]);
 
   useEffect(() => {
-    if (!highlightable) return setHtml(null);
+    if (key === null) return setHtml(null);
     if (!near) return;
-    const key = highlightKey(lang, code);
-    const cached = highlightCache.get(key);
-    if (cached) return setHtml(cached);
+    // Held in state too, so a colouring the cache later lets go of stays drawn.
+    const ready = highlightCache.get(key);
+    if (ready) return setHtml(ready);
     let alive = true;
     highlightFence(code, lang || "text")
       .then((out) => {
@@ -232,7 +236,7 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
     return () => {
       alive = false;
     };
-  }, [code, lang, highlightable, near]);
+  }, [code, lang, key, near]);
 
   const download = () => {
     const filename = getSnippetFileName(lang);
