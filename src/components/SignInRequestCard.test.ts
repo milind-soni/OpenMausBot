@@ -89,7 +89,7 @@ describe("SignInRequestCard while it waits", () => {
   it("stays pinned in view while it waits, like the password and connect cards", () => {
     const classes = pendingCardClasses(view());
     expect(classes).toContain("sticky");
-    expect(classes).toContain("z-10");
+    expect(classes).toContain("z-20");
     expect(classes).toContain("bg-composer");
   });
 
