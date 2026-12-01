@@ -384,7 +384,11 @@ export class RemoteMcpClient {
               if (!settled) {
                 settled = true;
                 try {
-                  resolveEndpoint(new URL(event.data, this.target.url).toString());
+                  const endpoint = new URL(event.data, this.target.url);
+                  // Security: every POST to it carries this server's configured headers, so an endpoint on another origin
+                  // would hand them to whoever the server names - a loopback port, a private address, another host.
+                  if (endpoint.origin !== new URL(this.target.url).origin) throw new Error("another origin");
+                  resolveEndpoint(endpoint.toString());
                   signal.removeEventListener("abort", abortOpening);
                 } catch {
                   rejectEndpoint(new McpHttpError("protocol", "invalid endpoint event"));

@@ -285,6 +285,25 @@ describe("a bot's conversations in its panel", () => {
     expect(host.querySelector('[role="list"][aria-label="No folder"] [data-conversation="who"]')).not.toBeNull();
   });
 
+  it("keeps previews for a folder larger than the shared cache without refetching", async () => {
+    const many = Array.from({ length: 205 }, (_, i) => task(`bulk-${i}`, `Conversation ${i}`, i, { projectId: "finance" }));
+    fixture.api.mockImplementation((path: string) => {
+      const id = decodeURIComponent(path.split("/")[3]!);
+      return Promise.resolve({ messages: [reply(id, `Preview ${id}`)], activeLeafId: null });
+    });
+    const bot = research({ projects, tasks: many });
+    render(bot);
+    filterFolder("finance");
+    await settle();
+    expect(listed()).toHaveLength(205);
+    expect(row("bulk-0").textContent).toContain("Preview bulk-0");
+    const requests = fixture.api.mock.calls.length;
+    render(bot);
+    await settle();
+    expect(fixture.api).toHaveBeenCalledTimes(requests);
+    expect(row("bulk-204").textContent).toContain("Preview bulk-204");
+  });
+
   it("browses a single folder and limits title and preview search to it", async () => {
     render(folderBot());
     filterFolder("finance");

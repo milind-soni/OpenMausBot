@@ -1,4 +1,4 @@
-// Bundles each harness-server entry point into a self-contained ESM file: the
+// Bundles the harness-server entry points into ESM under dist-server: the
 // packaged app ships no node_modules. Entry points keep their exact relative
 // paths under dist-server, where the server locates each proxy by path.
 import { build } from "esbuild";
@@ -9,6 +9,11 @@ import { serverLocalePlugin } from "./server-locale-plugin.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const server = join(root, "server");
+const outdir = join(root, "dist-server");
+
+// Clear stale bundles and hashed chunks from earlier builds so Docker and
+// desktop packages only ship the current entry points and chunks.
+rmSync(outdir, { recursive: true, force: true });
 
 // yaml's Node export is CommonJS with dynamic requires that cannot run once
 // inlined into ESM; its browser export is the same parser without them.
@@ -28,7 +33,15 @@ const NODE_REQUIRE = {
   js: 'import { createRequire as __ombCreateRequire } from "node:module";\nconst require = __ombCreateRequire(import.meta.url);',
 };
 
-// Every file run as its own process.
+// Function names stay in stack traces. Node prints a whole source line with an uncaught error, so no line may be long.
+const MINIFY_OPTIONS = {
+  minifyWhitespace: true,
+  minifySyntax: true,
+  lineLimit: 500,
+};
+
+// Co-located entry points under dist-server that share ESM chunks and defer
+// dynamic imports (vega/vega-lite, imapflow/nodemailer, undici) until needed.
 const ENTRY_POINTS = [
   "index.ts",
   "message-search.worker.ts",
@@ -39,14 +52,11 @@ const ENTRY_POINTS = [
   "workspace-backup.worker.ts",
   // the stall watch's thread (perf/stall-watch.ts)
   "stall-watch.worker.ts",
-  // the OMB Cloud Pro home image's entry point
-  "cloud-home-start.ts",
   // a Cloud server's backup runs it in the home before it packs the volume (cloud-backup-stage.ts)
   "cloud-backup-db-snapshot.ts",
   // the container image's entry point
   "server-launcher.ts",
-  // Imported directly by the packaged smoke probes. An explicit root sibling,
-  // because tsc may emit its own copy under dist-server/server/.
+  // Imported directly by the packaged smoke probes.
   "proxy-paths.ts",
   "local-computer.ts",
   "local-computer-proxy.ts",
@@ -63,27 +73,51 @@ const ENTRY_POINTS = [
   "drivers/dweb-proxy.ts",
   "drivers/phone-proxy.ts",
   "drivers/chatgpt-plan-token-command.ts",
-  // the bot box (server/bot-box): the in-box bridge, the probe the self-check runs inside a box, and the check by hand
+  // the bot box self-check run by hand or installer
+  "bot-box/box-check.ts",
+];
+
+// Single-file standalone entry points: copied to remote hosts (meetbot),
+// executed inside isolated sandboxes (box-bridge/box-probe), or run as root
+// with file-level trust checks (cloud-home-start).
+const STANDALONE_ENTRIES = [
+  // the OMB Cloud Pro home image's entry point
+  "cloud-home-start.ts",
+  // the bot box (server/bot-box): the in-box bridge and the probe run inside a box
   "bot-box/box-bridge.ts",
   "bot-box/box-probe.ts",
-  "bot-box/box-check.ts",
   // the meeting bot, copied to a cloud computer and run there with its own Node
   "meetings/meetbot.ts",
 ];
 
+// Keep chunks at the root of dist-server so every import.meta.url lookup
+// inside shared modules resolves at the same directory depth as dist-server/index.js.
 await build({
   entryPoints: ENTRY_POINTS.map((entry) => join(server, entry)),
+  bundle: true,
+  splitting: true,
+  chunkNames: "[name]-[hash]",
+  platform: "node",
+  target: "node20",
+  format: "esm",
+  outbase: server,
+  outdir,
+  ...MINIFY_OPTIONS,
+  allowOverwrite: true,
+  logLevel: "info",
+  plugins: [yamlEsmPlugin, serverLocalePlugin],
+  banner: NODE_REQUIRE,
+});
+
+await build({
+  entryPoints: STANDALONE_ENTRIES.map((entry) => join(server, entry)),
   bundle: true,
   platform: "node",
   target: "node20",
   format: "esm",
   outbase: server,
-  outdir: join(root, "dist-server"),
-  // Function names stay in stack traces. Node prints a whole source line with an uncaught error, so no line may be long.
-  minifyWhitespace: true,
-  minifySyntax: true,
-  lineLimit: 500,
-  // Written after tsc, replacing its output for these entry points.
+  outdir,
+  ...MINIFY_OPTIONS,
   allowOverwrite: true,
   logLevel: "info",
   plugins: [yamlEsmPlugin, serverLocalePlugin],
@@ -98,7 +132,8 @@ await build({
   platform: "node",
   target: "node20",
   format: "esm",
-  outfile: join(root, "dist-server", "mcp-server.js"),
+  outfile: join(outdir, "mcp-server.js"),
+  ...MINIFY_OPTIONS,
   allowOverwrite: true,
   logLevel: "info",
   plugins: [serverLocalePlugin],
@@ -112,7 +147,8 @@ await build({
   platform: "node",
   target: "node20",
   format: "esm",
-  outfile: join(root, "dist-server", "tunnel-guardian.js"),
+  outfile: join(outdir, "tunnel-guardian.js"),
+  ...MINIFY_OPTIONS,
   allowOverwrite: true,
   logLevel: "info",
 });
@@ -125,7 +161,8 @@ await build({
   platform: "node",
   target: "node20",
   format: "esm",
-  outfile: join(root, "dist-server", "prepare-cloudflared.js"),
+  outfile: join(outdir, "prepare-cloudflared.js"),
+  ...MINIFY_OPTIONS,
   allowOverwrite: true,
   logLevel: "info",
 });
@@ -140,33 +177,34 @@ if (existsSync(join(root, "enterprise", "server", "index.ts"))) {
     platform: "node",
     target: "node20",
     format: "esm",
-    outfile: join(root, "dist-server", "enterprise", "server", "index.js"),
+    outfile: join(outdir, "enterprise", "server", "index.js"),
+    ...MINIFY_OPTIONS,
     allowOverwrite: true,
     logLevel: "info",
     plugins: [serverLocalePlugin],
   });
-  copyFileSync(join(root, "enterprise", "LICENSE"), join(root, "dist-server", "enterprise", "LICENSE"));
+  copyFileSync(join(root, "enterprise", "LICENSE"), join(outdir, "enterprise", "LICENSE"));
 }
 
 // The packaged desktop and the container launcher run this bootstrap to turn on Node's compile cache.
 // Copied, not bundled: esbuild would inline index.js into it.
-copyFileSync(join(root, "scripts", "desktop-server-entry.mjs"), join(root, "dist-server", "desktop-entry.mjs"));
+copyFileSync(join(root, "scripts", "desktop-server-entry.mjs"), join(outdir, "desktop-entry.mjs"));
 
 // The model catalog snapshot (server/model-catalog/catalog.ts) is read from
 // disk, not inlined: 1.5 MB of JSON has no place in index.js. The bundle looks
 // for it under model-catalog/ beside itself. Its MIT notice is inside the file.
-const catalogSnapshot = join(root, "dist-server", "model-catalog", "models-dev.snapshot.json");
+const catalogSnapshot = join(outdir, "model-catalog", "models-dev.snapshot.json");
 mkdirSync(dirname(catalogSnapshot), { recursive: true });
 copyFileSync(join(server, "model-catalog", "models-dev.snapshot.json"), catalogSnapshot);
 
 // The starter apps' pages (server/local-apps/starters.ts), read from local-apps/starters/ beside the bundle.
-cpSync(join(server, "local-apps", "starters"), join(root, "dist-server", "local-apps", "starters"), { recursive: true });
+cpSync(join(server, "local-apps", "starters"), join(outdir, "local-apps", "starters"), { recursive: true });
 
 // Pi loads this through its own jiti and supplies TypeBox. Inline our local
 // policy module so the extension also works without the source checkout;
 // keep the Pi-owned dependency external and retain the .ts loading contract.
 const piMcpExtSrc = join(server, "drivers", "pi-mcp-extension.ts");
-const piMcpExtDest = join(root, "dist-server", "drivers", "pi-mcp-extension.ts");
+const piMcpExtDest = join(outdir, "drivers", "pi-mcp-extension.ts");
 mkdirSync(dirname(piMcpExtDest), { recursive: true });
 await build({ entryPoints: [piMcpExtSrc], outfile: piMcpExtDest, bundle: true,
   platform: "node", target: "node24", format: "esm", external: ["typebox"], });
@@ -176,8 +214,4 @@ await build({ entryPoints: [piMcpExtSrc], outfile: piMcpExtDest, bundle: true,
 // The version rides along: an image ships dist-server without the root
 // package.json, and the server reports this one (server/environment.ts).
 const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-writeFileSync(join(root, "dist-server", "package.json"), `${JSON.stringify({ type: "module", version })}\n`);
-
-// tsc copies the language packs server/server-lines.ts imports (13 MB) beside its own output. The bundles above carry
-// the server's keys, so nothing reads the copies.
-rmSync(join(root, "dist-server", "src", "locales"), { recursive: true, force: true });
+writeFileSync(join(outdir, "package.json"), `${JSON.stringify({ type: "module", version })}\n`);
