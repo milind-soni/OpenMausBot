@@ -8,10 +8,12 @@ import {
   containerComputerExists,
   containerComputerScreenshot,
   containerComputerStatus,
+} from "../local-vm-provider.ts";
+import {
   SHARED_LOCAL_VM_TARGET,
   setupCommands,
   type LocalVmTarget,
-  type Runtime,
+  type ComputerRuntime,
 } from "../container-computer.ts";
 import { viewerTargetId } from "../../shared/desktop-viewer.ts";
 import { localVmViewerStatus } from "../desktop-viewer-targets.ts";
@@ -63,7 +65,7 @@ export interface ComputerRouteDeps {
   localVmTargetForStatus(botId: string, threadId?: string): LocalVmTarget;
   localVmPayload(target: LocalVmTarget, auth: RequestAuth): Promise<unknown>;
   localVmInventoryPayload(): Promise<unknown>;
-  existingPerBotLocalVmCount(runtime: Runtime): Promise<number>;
+  existingPerBotLocalVmCount(runtime: ComputerRuntime): Promise<number>;
   teamComputersPayload(): Promise<unknown>;
   teamComputerInUse(computer: TeamComputerRecord): boolean;
   managedBoatOwners(): boat.ManagedBoatOwner[];
@@ -456,7 +458,8 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
       }
       const target = localVmTargetForStatus(bot.id, threadId);
       const status = await containerComputerStatus(undefined, undefined, target);
-      if (!status.ready || !status.managed || status.container !== "running" || status.network !== "loopback"
+      const networkOk = status.runtime === "kubernetes" ? status.network === "cluster" : status.network === "loopback";
+      if (!status.ready || !status.managed || status.container !== "running" || !networkOk
         || !status.viewer_url) {
         return json(res, 409, { error: status.problem ?? "The Local VM is not ready" });
       }

@@ -4,8 +4,10 @@ const DESKTOP_WAIT_MS = 90_000;
 const DESKTOP_POLL_MS = 2_000;
 
 export function canProbeLocalVmDesktop(status: ContainerComputerStatus): boolean {
+  // Kubernetes uses cluster networking; Docker/Podman require loopback.
+  const networkOk = status.runtime === "kubernetes" ? status.network === "cluster" : status.network === "loopback";
   return status.container === "running" && status.imageMatches && status.managed &&
-    status.network === "loopback" && status.security === "hardened" && status.persistence === "durable";
+    networkOk && status.security === "hardened" && status.persistence === "durable";
 }
 
 export async function waitForLocalVmDesktop(

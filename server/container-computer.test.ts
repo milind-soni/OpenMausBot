@@ -21,6 +21,7 @@ import {
   VM_WORKSPACE_GUEST,
   WORKSPACE_LABEL,
   containerComputerAction,
+  containerComputerExists,
   containerComputerFrame,
   containerComputerMcp,
   containerComputerScreenshot,
@@ -1547,5 +1548,28 @@ describe("Local VM resume safety", () => {
     expect((await containerComputerStatus(fake.run, "linux")).resumable).toBe(false);
     await expect(containerComputerAction("start", fake.run, "linux")).rejects.toThrow();
     expect(fake.calls).not.toContain(`docker start ${CONTAINER}`);
+  });
+});
+
+describe("no Kubernetes delegation in container-computer", () => {
+  it("does not import kubernetes-computer", () => {
+    // The module must not contain a dynamic import of kubernetes-computer
+    const source = require("node:fs").readFileSync(
+      require.resolve("./container-computer.ts"),
+      "utf8",
+    );
+    expect(source).not.toContain("kubernetes-computer");
+  });
+
+  it("containerComputerExists does not delegate to kubernetes", async () => {
+    const fake = runner({
+      "/usr/bin/which docker": "docker\n",
+      "/usr/bin/which podman": new Error("missing"),
+      "docker info --format {{.ServerVersion}}": "29\n",
+      [`docker inspect ${CONTAINER}`]: JSON.stringify([{ State: { Running: true } }]),
+    });
+    const exists = await containerComputerExists("docker", SHARED_LOCAL_VM_TARGET, fake.run);
+    expect(exists).toBe(true);
+    expect(fake.calls).toContain(`docker inspect ${CONTAINER}`);
   });
 });
