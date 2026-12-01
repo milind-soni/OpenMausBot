@@ -17,7 +17,7 @@ export function LiveProviderSettings({ locked = false, onSaving }: { locked?: bo
   const live: LiveSettings = state.config?.live ?? { configured: false, voice: "", readTypedReplies: true, idleMinutes: 5 };
   const provider: LiveProvider = live.provider ?? "openai";
   const desktop = desktopCapabilitiesNow();
-  const offerCodex = desktop.host.platform === "darwin" && desktop.dictation.reasonCode !== "remote-server" && !state.config?.cloudHome;
+  const offerCodex = (desktop.host.platform === "darwin" || desktop.host.platform === "win32") && desktop.dictation.reasonCode !== "remote-server" && !state.config?.cloudHome;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

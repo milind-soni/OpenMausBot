@@ -53,9 +53,9 @@ start answer 409 `needsKey`; after the OpenAI key is saved through
 `PUT /api/config`, a phone's call starts with that key; a separate Live key
 then wins; neither key appears in the config or the log.
 
-## Codex sign-in on macOS
+## Codex sign-in on macOS and Windows
 
-The local macOS desktop app offers **Codex (ChatGPT sign-in)** in its existing
+The local desktop app on macOS and Windows offers **Codex (ChatGPT sign-in)** in its existing
 **Service** picker. The server accepts this service from the authenticated
 desktop only. The saved setting leaves the previous service and its key in the
 existing configuration fields so an earlier release can read them.
@@ -74,6 +74,15 @@ shutdown or cancellation. Progress reaches the current Codex peer through
 its WebRTC commentary channel, which accepts quiet context. Replies still
 use the Codex speech RPC. These checks use a disposable home and synthetic
 SDP.
+
+The call's audio is the page's own WebRTC, the same as an OpenAI call's; the
+CLI only negotiates the SDP over its app-server. `localLiveCodex` accepts
+`darwin` and `win32` and never the in-app ChatGPT plan sign-in
+(`authMode: "chatgpt-plan"`), whose terms do not cover audio. Whether a
+Windows build of Codex CLI answers `thread/realtime/start` has not been
+checked on Windows; if it does not, the start answers 502 with
+"Codex could not start Live calls. Update Codex CLI and check its ChatGPT
+sign-in." and no call opens.
 
 ## Azure OpenAI as the Live provider
 
