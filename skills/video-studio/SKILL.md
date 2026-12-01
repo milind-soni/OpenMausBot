@@ -41,9 +41,9 @@ read project.json.
 3. **Hooks.** Write three angles with three hooks each, numbered, in your message. Mark the one you would pick.
 4. **Script.** Beats: hook, problem, demo, proof, call to action. About 70 words for 30 s. Show a table of each beat's
    seconds, line and shot idea, and ask them to approve or edit it.
-5. **Cast.** Make two to four creator stills holding or using the product with `generate_image` and `save_as`
-   (`refs/creator-1.png`). Write one detailed description of the creator and repeat it word for word in every later
-   prompt. `save_as` keeps an image out of the chat, so `attach_file` each still, then ask which one with a widget. The
+5. **Cast.** Make two to four creator stills holding or using the product with `generate_image`, `save_as`
+   (`refs/creator-1.png`) and the product shot in `references`. Write one detailed description of the creator and
+   repeat it word for word in every later prompt; once a creator is picked, pass that still in `references` too. `save_as` keeps an image out of the chat, so `attach_file` each still, then ask which one with a widget. The
    pick goes in `references.creator`.
 6. **Storyboard and quote.** Give every shot a first frame. Make it with `generate_image` and `save_as` for a
    generated shot, or grab it from a screen recording:
