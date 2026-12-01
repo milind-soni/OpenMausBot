@@ -1,5 +1,3 @@
-// The browser a Teach me recording watches: the one the person's own pane shows, reached through its daemon's DevTools
-// relay. The host passes in the pieces index.ts owns; this module only turns a bot and conversation into that address.
 import type { Audience } from "../audience.ts";
 import { browserStreamPort } from "../browser-live.ts";
 import { localDevToolsUrl } from "../browser-dialogs.ts";

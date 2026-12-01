@@ -159,10 +159,10 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
   const decisionsFor = createDecisionCache();
   /** A stopped demonstration whose save failed stays here until its save is retried or the person discards it. */
   const stoppedTraces = new Map<string, RecordedTrace>();
+  const STOPPED_TRACES_MAX = 8;
   const holdStopped = (key: string, trace: RecordedTrace) => {
     stoppedTraces.delete(key);
     stoppedTraces.set(key, trace);
-    if (stoppedTraces.size > 8) stoppedTraces.delete(stoppedTraces.keys().next().value!);
   };
   const admin = (auth: RequestAuth) => auth.scopes.includes("admin");
   const level = (auth: RequestAuth, botId: string) => (admin(auth) ? "edit" : deps.levelOf?.(auth, botId) ?? "none");
@@ -247,6 +247,7 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       if (!mayAdd(auth, botId)) return json(res, 403, { error: CANT_ADD });
       // A trace Stop could not save stays here for its retry: a new demonstration would replace it with nothing saved.
       if (stoppedTraces.has(`${botId}\n${threadId}`)) return json(res, 409, { error: "Save or discard the last demonstration before recording a new one." });
+      if (stoppedTraces.size >= STOPPED_TRACES_MAX) return json(res, 409, { error: "Save or discard the demonstrations that could not be saved before recording a new one." });
       if (!deps.recording || !deps.recordings) return json(res, 503, { error: "Recording is not available here." });
       if (deps.live && !deps.live(auth)) return json(res, 401, { error: "Sign in again before recording." });
       const opened = await deps.recording.open(auth, botId, threadId);

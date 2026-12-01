@@ -183,3 +183,20 @@ it.each(["session", "visibility", "chat"])("does not start recording when %s acc
     .toBe(changed === "session" ? 401 : changed === "visibility" ? 404 : 403);
   expect(starts).toBe(0);
 });
+
+it("keeps every demonstration whose save failed instead of dropping the oldest", async () => {
+  let stops = 0;
+  const recordings: SkillBurgerRecordings = {
+    start: async () => ({ startedAt: 1 }),
+    stop: async () => { stops += 1; return { version: 1, startedAt: 1, events: [] }; },
+    cancel: async () => true, cancelSession: async () => 0,
+  };
+  const threads = Array.from({ length: 9 }, (_, index) => `held-${index}`);
+  const { api, bot } = await serve({ recordings, owns: (botId, threadId) => botId === bot && (threadId === "fresh" || threads.includes(threadId)), sees: () => true });
+  for (const threadId of threads) expect((await api("/api/skill-burgers/record/stop", send("POST", { botId: bot, threadId }))).status).toBe(422);
+  expect(stops).toBe(9);
+  // The first one is still held for its retry, and a new demonstration waits until one is saved or discarded.
+  expect((await api("/api/skill-burgers/record/stop", send("POST", { botId: bot, threadId: threads[0]! }))).status).toBe(422);
+  expect(stops).toBe(9);
+  expect((await api("/api/skill-burgers/record/start", send("POST", { botId: bot, threadId: "fresh" }))).status).toBe(409);
+});

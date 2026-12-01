@@ -1,6 +1,3 @@
-// A person's live demonstration, attached to the browser their pane shows. The recorder watches the browser over its
-// own DevTools connection, the same separate client the dialog watch uses, so it never widens what the bot's driver may
-// send. Every page target gets its own recorder; the traces are merged on stop and normalized by the caller.
 import { BrowserRecorder, type RecorderSession } from "./browser-recorder.ts";
 import type { Params } from "../browser/cdp/connection.ts";
 import { connectCdp, type Cdp, type CdpEvent, type CdpListeners } from "../browser-sites.ts";
