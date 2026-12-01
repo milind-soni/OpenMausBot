@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { draftWorkflow } from "../../shared/skill-burger/draft.ts";
 import { renderWorkflowSkillMd, workflowSchema, type WorkflowStep } from "../../shared/skill-burger/format.ts";
 import type { RunMessage } from "../../shared/skill-burger/layers.ts";
-import type { SlimStructured } from "../saved-steps/driver-wire.ts";
+import { slimResponse, type SlimStructured } from "../saved-steps/driver-wire.ts";
 import { toolDetailPreview } from "../tool-summary.ts";
 import { deskRecording } from "./desk-record.ts";
 import type { DeskCall, DeskSnapshot } from "./desk.ts";
@@ -138,6 +138,38 @@ describe("desktop actions recorded from what the computer saw", () => {
     const looks = LOOKS.map(([tool, args, data]): typeof LOOKS[number] => (tool === "list_windows" ? [tool, args, { windows: [{ window_id: 7, pid: 42, title: "Untitled" }] }] : [tool, args, data]));
     const pixel = run([["click", { ...WIN, x: 100, y: 50 }]], { looks });
     expect(computerStep(pixel.messages, pixel.snapshot).kind).toBe("ai");
+  });
+
+  it("records a Linux desktop as the driver answers it: markdown tree, flat elements, the process's name, foreground retries", () => {
+    // Shapes as Cua Driver 0.41.3 on X11 answered them.
+    const tree = slimResponse({ id: 1, result: { content: [], structuredContent: {
+      pid: 871, window_id: 8388611, app_name: "Proofapp.py", window_title: "Burger Proof", snapshot_id: "s00000007", tree_format: "markdown",
+      elements_complete: true, element_count: 2, returned_element_count: 2, total_element_count: 2,
+      tree_markdown: "- frame = \"Burger Proof\"\n      - [1] push button \"Save\" [actions=[click]]\n      - [5] text \"Name\" [actions=[activate]]\n      - label = \"Name\"\n",
+    } } }).structured!;
+    const win = { pid: 871, window_id: 8388611 };
+    const looks: typeof LOOKS = [
+      ["list_windows", { pid: 871 }, { windows: [{ window_id: 8388611, pid: 871, title: "Burger Proof", app_name: "Proofapp.py", bounds: { x: 61, y: 80, width: 480, height: 360 } }] }],
+      ["list_apps", {}, { apps: [{ pid: 871, name: "python3" }] }],
+      ["get_window_state", win, tree],
+    ];
+    const background = { ...win, element_token: "s00000007:5" };
+    const { messages, snapshot } = run([
+      ["click", background], ["click", { ...background, delivery_mode: "foreground" }],
+      ["type_text", { ...background, text: "Ada Lovelace" }],
+      ["click", { ...win, x: 240, y: 300 }], ["click", { delivery_mode: "foreground", ...win, x: 240, y: 300 }],
+    ], { looks });
+    const refusedAt = new Set([3, 6]);
+    snapshot.calls = snapshot.calls.map((call, index) => (refusedAt.has(index) ? { ...call, result: { isError: true } } : call));
+    messages.forEach((message) => { if (message.tool && refusedAt.has(Number(message.id.slice(1)) - 1)) message.tool.ok = false; });
+    const step = computerStep(messages, snapshot);
+    const app = { name: "python3" };
+    const window = { title: "Burger Proof", width: 480, height: 360 };
+    expect(step).toMatchObject({ kind: "computer", actions: [
+      { tool: "click", app, window, element: { role: "text", label: "Name", path: [] }, foreground: true },
+      { tool: "type_text", app, window, element: { role: "text", label: "Name", path: [] }, text: "Ada Lovelace" },
+      { tool: "click", app, window, point: { x: 240, y: 300 }, foreground: true },
+    ] });
   });
 
   it("leaves an action it can't repeat as recorded to the AI: a toggle, an unknown argument, a desktop-wide point", () => {

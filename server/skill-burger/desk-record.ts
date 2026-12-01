@@ -94,14 +94,14 @@ function cloudAction(call: Call): Read {
 
 /** Turns one driver's calls into actions, keeping what its looks at the screen showed. */
 class DriverReader {
-  private readonly apps = new Map<number, { bundleId?: string; name?: string }>();
+  private readonly apps = new Map<number, { bundleId?: string; name?: string; listed?: boolean }>();
   private readonly windows = new Map<number, KnownWindow>();
   private readonly trees = new Map<number, Snapshot>();
   private readonly secretWindows = new Set<number>();
 
   look(call: Call): void {
     const data: SlimStructured = call.result.structured ?? {};
-    for (const app of data.apps ?? []) if (app.running !== false) this.learnApp(app.pid, { bundleId: app.bundle_id, name: app.name });
+    for (const app of data.apps ?? []) if (app.running !== false) this.learnApp(app.pid, { bundleId: app.bundle_id, name: app.name }, true);
     for (const window of data.windows ?? []) this.learnWindow(window.window_id, { title: window.title, pid: window.pid, ...(window.bounds ? { width: window.bounds.width, height: window.bounds.height } : {}) }, window.app_name);
     if (call.tool === "launch_app") this.learnApp(data.pid, { bundleId: data.bundle_id ?? (typeof call.arguments.bundle_id === "string" ? call.arguments.bundle_id : undefined), name: data.name ?? (typeof call.arguments.name === "string" ? call.arguments.name : undefined) });
     if (call.tool !== "get_window_state") return;
@@ -111,10 +111,13 @@ class DriverReader {
     this.trees.set(data.window_id, { pid: data.pid, windowId: data.window_id, appName: data.app_name, windowTitle: data.window_title, elements: data.elements ?? [], complete: data.elements_complete === true });
   }
 
-  private learnApp(pid: number | undefined, app: { bundleId?: string; name?: string }): void {
+  /** A repeat finds the app by its `list_apps` name, so that name wins: on Linux a window's app_name is its class
+   * ("Proofapp.py") while list_apps names the process ("python3"). */
+  private learnApp(pid: number | undefined, app: { bundleId?: string; name?: string }, listed = false): void {
     if (pid === undefined || (!app.bundleId && !app.name)) return;
     const known = this.apps.get(pid);
-    this.apps.set(pid, { bundleId: known?.bundleId ?? app.bundleId, name: known?.name ?? app.name });
+    if (known?.listed && !listed) return;
+    this.apps.set(pid, listed ? { bundleId: app.bundleId ?? known?.bundleId, name: app.name ?? known?.name, listed } : { bundleId: known?.bundleId ?? app.bundleId, name: known?.name ?? app.name });
   }
 
   private learnWindow(id: number, window: KnownWindow, appName?: string): void {

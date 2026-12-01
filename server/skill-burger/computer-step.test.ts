@@ -108,6 +108,8 @@ describe("a computer step replayed on the live screen", () => {
     const same = fakeDriver();
     expect(await run([PIXEL], reach(same.session)).outcome).toMatchObject({ ok: true });
     expect(acted(same.calls)).toEqual([{ tool: "click", args: { x: 100, y: 50, pid: 99, window_id: 70 } }]);
+    const clicked = same.calls.findIndex((call) => call.tool === "click");
+    expect(same.calls[clicked - 1]).toEqual({ tool: "get_window_state", args: { pid: 99, window_id: 70, include_accessibility_tree: false } });
     const resized = fakeDriver({ width: 1024 });
     const result = await run([PIXEL], reach(resized.session)).outcome;
     expect(result).toMatchObject({ ok: false, done: 0 });

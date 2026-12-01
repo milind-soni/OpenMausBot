@@ -108,6 +108,9 @@ async function driverTarget(action: ComputerAction, text: string | undefined, ca
     if (size.width !== want.width || size.height !== want.height) {
       return { ok: false, reason: `"${want.title}" is ${size.width}×${size.height} now, not ${want.width}×${want.height} as recorded, so the recorded point would land elsewhere` };
     }
+    // Cua Driver 0.37–0.41 place a window's x,y only on a screenshot of it read in the same session.
+    const frame = await caller.call("get_window_state", { pid, window_id: windowId, include_accessibility_tree: false }, signal);
+    if (!frame.ok) return { ok: false, reason: frame.error };
   }
   return { ok: true, tool: action.tool, args: found.args };
 }
