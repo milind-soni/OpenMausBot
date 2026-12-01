@@ -1,6 +1,6 @@
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { MAUS_COLORS } from "@/lib/mascot";
+import { MAUS_COLOR_LABEL, MAUS_COLORS, type MausColor } from "@/lib/mascot";
 import type { Bot } from "@/state/store";
 import { ROLE_BADGE_STYLES, type RoleBadgeStyle } from "../../../shared/wire";
 import { RoleBadge, roleBadgeHex } from "../BotRole";
@@ -35,13 +35,12 @@ export function RoleBadgeControls({ bot, onPatch, pills }: {
   return (
     <div className="flex flex-col gap-2">
       {pills !== false && (
-        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t("botSettings.roleBadge.title")}>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label={t("botSettings.roleBadge.title")}>
           {ROLE_BADGE_STYLES.map((option) => (
             <button
               key={option}
               type="button"
-              role="radio"
-              aria-checked={style === option}
+              aria-pressed={style === option}
               data-role-badge-pill={option}
               onClick={() => onPatch({ roleBadgeStyle: option === "text" ? null : option })}
               className={cn(
@@ -61,7 +60,8 @@ export function RoleBadgeControls({ bot, onPatch, pills }: {
               key={name}
               type="button"
               data-role-badge-color={name}
-              aria-label={name}
+              aria-label={t(MAUS_COLOR_LABEL[name as MausColor])}
+              title={t(MAUS_COLOR_LABEL[name as MausColor])}
               aria-pressed={hex === value.toLowerCase()}
               onClick={() => onPatch({ roleBadgeColor: value.toLowerCase() })}
               className={cn("size-5 rounded-full", hex === value.toLowerCase() && "ring-2 ring-ink/80 ring-offset-2 ring-offset-card")}

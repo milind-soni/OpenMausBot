@@ -5,10 +5,23 @@ import type { Bot } from "@/state/store";
 import { MAUS_COLORS } from "@/lib/mascot";
 import type { RoleBadgeStyle } from "../../shared/wire";
 
-/** Black or white, whichever reads better on `hex`. */
-function inkOn(hex: string): string {
-  const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255);
-  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! > 0.6 ? "#111111" : "#ffffff";
+/** WCAG relative luminance of a `#rrggbb` colour. */
+function luminance(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((at) => {
+    const channel = parseInt(hex.slice(at, at + 2), 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+}
+
+function contrast(a: string, b: string): number {
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (light! + 0.05) / (dark! + 0.05);
+}
+
+/** The text colour for a filled badge: dark or white, whichever has the higher contrast on `hex`. */
+export function inkOn(hex: string): string {
+  return contrast(hex, "#111111") >= contrast(hex, "#ffffff") ? "#111111" : "#ffffff";
 }
 
 /** The colour a bot's badge wears: its own pick, else its avatar's. */
