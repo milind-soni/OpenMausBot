@@ -10,6 +10,7 @@ import {
   type GeneratedImage, type ImageCredentials, type ImageInput,
 } from "../image-generation.ts";
 import { IMAGE_MAX_BYTES } from "../attachments.ts";
+import { placeFile, saveTarget } from "../bot-file-save.ts";
 import { botFileSource, PageBundleError, type BotFolders } from "../pages/bundle.ts";
 import { createImageDailyCap, type ImageDailyCap } from "../image-daily-cap.ts";
 import type { json } from "../harness/http.ts";
@@ -30,6 +31,7 @@ const requestSchema = z.object({
   format: z.literal("gif").optional(),
   frames: z.number().int().min(2).max(16).optional(),
   frameDurationMs: z.number().int().min(20).max(2000).optional(),
+  save_as: z.string().trim().min(1).max(1000).optional(),
 });
 
 const editSchema = z.object({
@@ -38,10 +40,11 @@ const editSchema = z.object({
   markup: z.string().trim().min(1).max(1000).optional(),
 });
 
+const SAVED_IMAGE_EXTENSIONS: Record<GeneratedImage["mime"], string> = { "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif" };
 const EDIT_IMAGE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
 
 /** A PNG, JPEG or WebP in the bot's own folders, or a sentence saying what is wrong with the path. */
-async function readEditImage(file: string, folders: BotFolders): Promise<ImageInput | string> {
+export async function readEditImage(file: string, folders: BotFolders): Promise<ImageInput | string> {
   let target: string;
   try {
     target = await botFileSource(file, folders);
@@ -70,6 +73,8 @@ export interface ImageToolDeps {
   personTurn: boolean;
   daily: ImageDailyCap;
   fetchImpl?: typeof fetch;
+  /** Where `save_as` may write. */
+  folders: BotFolders;
   turn: ImageTurn | null;
   /** Images still being made, per turn key: they count toward the limit before they are attached. */
   inFlight: Map<string, number>;
@@ -81,14 +86,15 @@ type Outcome = { status: number; body: { text: string } | { error: string } };
 export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, edit?: { image: ImageInput; markup?: ImageInput }): Promise<Outcome> {
   const parsed = requestSchema.safeParse(raw);
   if (!parsed.success) {
-    return { status: 400, body: { error: `generate_image takes a prompt (1 to ${IMAGE_PROMPT_MAX_CHARS} characters), an optional aspect (1:1, 16:9 or 9:16) and an optional provider.` } };
+    return { status: 400, body: { error: `generate_image takes a prompt (1 to ${IMAGE_PROMPT_MAX_CHARS} characters), an optional aspect (1:1, 16:9 or 9:16), an optional provider and an optional save_as path.` } };
   }
-  const { prompt, aspect, provider, format, frames, frameDurationMs } = parsed.data;
+  const { prompt, aspect, provider, format, frames, frameDurationMs, save_as: saveAs } = parsed.data;
   if (!deps.personTurn) return { status: 403, body: { error: IMAGE_MESSAGES.notPerson } };
   const { turn } = deps;
   if (!turn) return { status: 409, body: { error: IMAGE_MESSAGES.noTurn } };
   const limit = deps.cfg.imageGen?.maxPerTurn ?? IMAGE_MAX_PER_TURN_DEFAULT;
-  if (turn.parked() + (deps.inFlight.get(turn.key) ?? 0) >= limit) {
+  // A saved image is a working file, not part of the reply: only the day's cap counts it.
+  if (!saveAs && turn.parked() + (deps.inFlight.get(turn.key) ?? 0) >= limit) {
     return { status: 429, body: { error: `This turn already has ${limit} images, the most the person allows per reply. Send what you have.` } };
   }
 
@@ -106,15 +112,21 @@ export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, ed
     return { status: 409, body: { error: IMAGE_MESSAGES.notSetUp } };
   }
 
+  const target = saveAs ? await saveTarget(saveAs, deps.folders, [...Object.values(SAVED_IMAGE_EXTENSIONS), ".jpeg"]) : null;
+  if (typeof target === "string") return { status: 400, body: { error: target } };
   if (!deps.daily.reserve()) return { status: 429, body: { error: IMAGE_MESSAGES.dailyCap(deps.daily.cap) } };
   let made = false;
-  deps.inFlight.set(turn.key, (deps.inFlight.get(turn.key) ?? 0) + 1);
+  if (!target) deps.inFlight.set(turn.key, (deps.inFlight.get(turn.key) ?? 0) + 1);
   try {
     const image = await generateImage(deps.cfg, { prompt, aspect, ...(format && { gif: { frames, frameDurationMs } }), ...(edit && { edit }) }, { slot, fetchImpl: deps.fetchImpl, signal: deps.signal });
     made = true;
-    if (!turn.attach({ bytes: image.bytes, mime: image.mime })) return { status: 409, body: { error: IMAGE_MESSAGES.noTurn } };
+    if (!target && !turn.attach({ bytes: image.bytes, mime: image.mime })) return { status: 409, body: { error: IMAGE_MESSAGES.noTurn } };
     const backup = image.usedFallback ? `, the person's backup image provider${image.baseError ? `, because the base failed: ${image.baseError}` : ""}` : "";
     const by = `${imageProviderName(image.provider)} (${image.model})${backup}`;
+    if (target) {
+      const saved = await placeFile(target, SAVED_IMAGE_EXTENSIONS[image.mime], image.bytes);
+      return { status: 201, body: { text: `Saved ${saved}, made by ${by}. It is a working file and is not attached: show it with attach_file when the person should see it.` } };
+    }
     return { status: 201, body: { text: `Image made by ${by}. It will be attached to this turn's reply when the turn ends.` } };
   } catch (error) {
     const status = (error as { status?: unknown } | null)?.status;
@@ -122,8 +134,10 @@ export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, ed
     return { status, body: { error: error.message } };
   } finally {
     deps.daily.settle(made);
-    const left = (deps.inFlight.get(turn.key) ?? 1) - 1;
-    if (left > 0) deps.inFlight.set(turn.key, left); else deps.inFlight.delete(turn.key);
+    if (!target) {
+      const left = (deps.inFlight.get(turn.key) ?? 1) - 1;
+      if (left > 0) deps.inFlight.set(turn.key, left); else deps.inFlight.delete(turn.key);
+    }
   }
 }
 
@@ -184,7 +198,7 @@ export function createImageToolRoutes(deps: ImageTurnStore & { config: () => Ima
         if (problem) return ctx.json(ctx.res, 400, { error: problem });
         edit = { image: image as ImageInput, ...(markup && { markup: markup as ImageInput }) };
       }
-      const outcome = await generateImageForTurn(editing ? { prompt: (body as { prompt: string }).prompt } : body, { cfg: deps.config(), personTurn: ctx.personTurn, daily, fetchImpl: deps.fetchImpl, turn, inFlight, signal: call.signal }, edit);
+      const outcome = await generateImageForTurn(editing ? { prompt: (body as { prompt: string }).prompt } : body, { cfg: deps.config(), personTurn: ctx.personTurn, daily, fetchImpl: deps.fetchImpl, folders: ctx.folders, turn, inFlight, signal: call.signal }, edit);
       ctx.json(ctx.res, outcome.status, outcome.body);
     },
   };

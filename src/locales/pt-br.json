@@ -10960,6 +10960,7 @@
   "botIdentity.ai.getGeminiKey": "Obter uma chave de API do Gemini",
   "imageGen.key.xai": "Chave de API do Grok (xAI)",
   "imageGen.key.openrouter": "Chave de API do OpenRouter",
+  "activity.tool.team.generateVideo": "Gerar vídeo",
   "connectedWorkspaces.localTitle": "Ambientes neste computador",
   "connectedWorkspaces.missing": "ausente",
   "connectedWorkspaces.current": "Atual",

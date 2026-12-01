@@ -1,0 +1,175 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, rm } from "node:fs/promises";
+import type { ServerResponse } from "node:http";
+import { join } from "node:path";
+import { z } from "zod";
+
+import { VIDEO_DAILY_USD_DEFAULT, VIDEO_MAX_PER_TURN_DEFAULT } from "../../shared/video-generation.ts";
+import { placeFile, saveTarget } from "../bot-file-save.ts";
+import { VIDEO_PROMPT_MAX_CHARS, VIDEO_REFERENCES_MAX } from "../drivers/agents-video-tools.ts";
+import type { json } from "../harness/http.ts";
+import type { ImageInput } from "../image-generation.ts";
+import type { BotFolders } from "../pages/bundle.ts";
+import { createVideoDailyCap, type VideoDailyCap } from "../video-daily-cap.ts";
+import {
+  makeVideo, planVideo, usdText, videoProvider, videoSettingsText,
+  type VideoClock, type VideoCredentials, type VideoProviders,
+} from "../video-generation.ts";
+import { readEditImage } from "./image-tools.ts";
+import { PASS } from "./table.ts";
+
+export const VIDEO_MESSAGES = {
+  notSetUp: "Video generation isn't set up on this computer. Ask the person to add an OpenRouter key in Settings → AI → Video generation (shown in Advanced mode).",
+  noTurn: "This turn has not started yet or already ended, so no clip was made.",
+  notPerson: "Clips are made only for a person's own message in a chat. This turn was started another way (a routine, a webhook, an app, a guest or a room goal's coordinator), so no clip was made and nothing was spent. Tell the person they can ask for the clip in a chat.",
+  noCatalog: (provider: string) => `${provider}'s list of video models could not be loaded, so the clip's price is unknown and nothing was made. Try again shortly.`,
+  dailyCap: (spent: number, cap: number, clip: number) => `Bots on this computer have spent ${usdText(spent)} on clips today and the person allows ${usdText(cap)} a day, so this ${usdText(clip)} clip was not made. Tell the person it starts again after midnight, or that they can raise it in Settings → AI → Video generation.`,
+} as const;
+
+const VIDEO_EXTENSIONS = { "video/mp4": ".mp4", "video/webm": ".webm" } as const;
+const path = z.string().trim().min(1).max(1000);
+const requestSchema = z.object({
+  prompt: z.string().trim().min(1).max(VIDEO_PROMPT_MAX_CHARS),
+  seconds: z.number().int().min(1).max(30).optional(),
+  aspect: z.enum(["9:16", "16:9", "1:1"]).optional(),
+  resolution: z.enum(["480p", "720p", "1080p"]).optional(),
+  audio: z.boolean().optional(),
+  first_frame: path.optional(),
+  last_frame: path.optional(),
+  references: z.array(path).max(VIDEO_REFERENCES_MAX).optional(),
+  save_as: path.optional(),
+  model: z.string().trim().min(1).max(200).optional(),
+  quote: z.boolean().optional(),
+});
+
+export interface VideoToolDeps {
+  cfg: VideoCredentials;
+  providers: VideoProviders;
+  /** As ImageToolDeps.personTurn: a person's own line started this turn's work. */
+  personTurn: boolean;
+  /** The live turn's id; null when the thread has none. */
+  turn: string | null;
+  /** Clips started in each thread's current turn, ones still being made included. */
+  clips: Map<string, { turn: string; count: number }>;
+  threadId: string;
+  daily: VideoDailyCap;
+  folders: BotFolders;
+  /** Where a clip is downloaded before it is moved into the bot's folder. */
+  tempDir: string;
+  signal: AbortSignal;
+  clock?: VideoClock;
+  now?: () => Date;
+}
+
+type Outcome = { status: number; body: { text: string } | { error: string } };
+const refuse = (status: number, error: string): Outcome => ({ status, body: { error } });
+
+function defaultName(at: Date): string {
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `videos/clip-${at.getFullYear()}${two(at.getMonth() + 1)}${two(at.getDate())}-${two(at.getHours())}${two(at.getMinutes())}${two(at.getSeconds())}.mp4`;
+}
+
+export async function generateVideoForTurn(raw: unknown, deps: VideoToolDeps): Promise<Outcome> {
+  const parsed = requestSchema.safeParse(raw);
+  if (!parsed.success) {
+    return refuse(400, `generate_video takes a prompt (1 to ${VIDEO_PROMPT_MAX_CHARS} characters) and, optionally, seconds (1 to 30), aspect (9:16, 16:9 or 1:1), resolution (480p, 720p or 1080p), audio, first_frame, last_frame, up to ${VIDEO_REFERENCES_MAX} references, save_as, model and quote.`);
+  }
+  const ask = parsed.data;
+  if (!deps.personTurn) return refuse(403, VIDEO_MESSAGES.notPerson);
+  const entry = deps.providers[videoProvider(deps.cfg)];
+  const key = entry.key(deps.cfg);
+  if (!key) return refuse(409, VIDEO_MESSAGES.notSetUp);
+  if (!deps.turn) return refuse(409, VIDEO_MESSAGES.noTurn);
+
+  const catalog = await entry.catalog();
+  if (!catalog) return refuse(502, VIDEO_MESSAGES.noCatalog(entry.name));
+  const modelId = ask.model ?? (deps.cfg.videoGen?.model?.trim() || entry.defaultModel);
+  const model = catalog.find((each) => each.id === modelId);
+  if (!model) return refuse(400, `${entry.name} has no video model ${modelId.slice(0, 200)}. ${ask.model ? "Leave model out to use the person's own choice." : "Ask the person to pick another in Settings → AI → Video generation."}`);
+  const frameAsks = ([["first_frame", ask.first_frame], ["last_frame", ask.last_frame]] as const).flatMap(([type, file]) => file ? [{ type, file }] : []);
+  const settings = planVideo(model, { seconds: ask.seconds, aspect: ask.aspect, resolution: ask.resolution, audio: ask.audio, frames: frameAsks.map((frame) => frame.type), references: ask.references?.length ?? 0 });
+  if (typeof settings === "string") return refuse(400, settings);
+  const described = `${settings.model}, ${videoSettingsText(settings)}`;
+  if (ask.quote) return { status: 200, body: { text: `This clip would cost about ${usdText(settings.usd)} (${described}). Nothing was made.` } };
+
+  const limit = deps.cfg.videoGen?.maxPerTurn ?? VIDEO_MAX_PER_TURN_DEFAULT;
+  const counted = deps.clips.get(deps.threadId);
+  const turnClips = counted?.turn === deps.turn ? counted : { turn: deps.turn, count: 0 };
+  if (turnClips.count >= limit) return refuse(429, `This turn already has ${limit} clips, the most the person allows per reply. Work with what you have.`);
+  // Counted before the first await, so parallel calls cannot pass the limit; a clip that never started frees its place.
+  turnClips.count += 1;
+  deps.clips.set(deps.threadId, turnClips);
+  let sent = false;
+  try {
+    const images: ImageInput[] = [];
+    for (const file of [...frameAsks.map((frame) => frame.file), ...ask.references ?? []]) {
+      const image = await readEditImage(file, deps.folders);
+      if (typeof image === "string") return refuse(400, image);
+      images.push(image);
+    }
+    const target = await saveTarget(ask.save_as ?? defaultName((deps.now ?? (() => new Date()))()), deps.folders, Object.values(VIDEO_EXTENSIONS));
+    if (typeof target === "string") return refuse(400, target);
+
+    const capUsd = deps.cfg.videoGen?.dailyUsd ?? VIDEO_DAILY_USD_DEFAULT;
+    if (!deps.daily.reserve(settings.usd, capUsd)) return refuse(429, VIDEO_MESSAGES.dailyCap(deps.daily.spentToday(), capUsd, settings.usd));
+    await mkdir(deps.tempDir, { recursive: true, mode: 0o700 });
+    const temp = join(deps.tempDir, `${randomUUID()}.part`);
+    // Until the provider's own charge is known, the clip counts as its estimate: only a refusal before any job frees it.
+    let spent = settings.usd;
+    try {
+      sent = true;
+      const outcome = await makeVideo(entry, key, {
+        settings, prompt: ask.prompt,
+        frames: frameAsks.map((frame, index) => ({ type: frame.type, image: images[index]! })),
+        references: images.slice(frameAsks.length),
+      }, temp, deps.signal, deps.clock);
+      if (outcome.kind === "refused") {
+        sent = false;
+        spent = 0;
+        return refuse(outcome.status, outcome.error);
+      }
+      if (outcome.kind === "may-bill") return refuse(504, outcome.error);
+      spent = outcome.usd ?? settings.usd;
+      if (outcome.kind === "failed") return refuse(502, outcome.error);
+      const cost = outcome.usd === null ? `about ${usdText(settings.usd)}` : usdText(outcome.usd);
+      const saved = await placeFile(target, VIDEO_EXTENSIONS[outcome.mime], temp).catch(() => null);
+      if (saved === null) return refuse(500, `${entry.name} made the clip for ${cost}, but it could not be saved in your working folder. Do not make it again without asking the person.`);
+      return { status: 201, body: { text: `Saved ${saved} (${videoSettingsText(settings)}), made by ${settings.model} on ${entry.name} for ${cost}. Show it with attach_file when the person should see it.` } };
+    } finally {
+      deps.daily.settle(settings.usd, spent);
+      await rm(temp, { force: true });
+    }
+  } finally {
+    if (!sent) turnClips.count -= 1;
+  }
+}
+
+export interface VideoRouteContext {
+  method: string;
+  path: string;
+  res: ServerResponse;
+  json: typeof json;
+  readBody: () => Promise<unknown>;
+  threadId: string;
+  requireActive: () => void;
+  personTurn: boolean;
+  folders: BotFolders;
+}
+
+export function createVideoToolRoutes(deps: { config: () => VideoCredentials; providers: VideoProviders; dataDir: string; liveTurn: (threadId: string) => string | undefined; clock?: VideoClock }) {
+  const clips = new Map<string, { turn: string; count: number }>();
+  const daily = createVideoDailyCap(deps.dataDir);
+  return {
+    async internal(ctx: VideoRouteContext): Promise<typeof PASS | void> {
+      if (ctx.method !== "POST" || ctx.path !== "/api/internal/videos/generate") return PASS;
+      ctx.requireActive();
+      const call = new AbortController();
+      ctx.res.once("close", () => { if (!ctx.res.writableEnded) call.abort(); });
+      const outcome = await generateVideoForTurn(await ctx.readBody(), {
+        cfg: deps.config(), providers: deps.providers, personTurn: ctx.personTurn, turn: deps.liveTurn(ctx.threadId) ?? null, clips, threadId: ctx.threadId,
+        daily, folders: ctx.folders, tempDir: join(deps.dataDir, "video-tmp"), signal: call.signal, clock: deps.clock,
+      });
+      ctx.json(ctx.res, outcome.status, outcome.body);
+    },
+  };
+}

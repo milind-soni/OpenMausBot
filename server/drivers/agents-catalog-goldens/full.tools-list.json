@@ -1469,7 +1469,7 @@
     },
     {
       "name": "generate_image",
-      "description": "Create one image from a text description with the person's image provider; it is attached to your reply when the turn ends, so do not describe or link it again. Write the prompt in English, concrete and visual. Name a provider only when the person asked for that one.",
+      "description": "Create one image from a text description with the person's image provider; it is attached to your reply when the turn ends, so do not describe or link it again. With save_as it is saved as a working file, not attached. Write the prompt in English, concrete and visual. Name a provider only when the person asked for that one.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1517,6 +1517,82 @@
               "custom"
             ],
             "description": "Only when the person named one; it must be their base or backup."
+          },
+          "save_as": {
+            "type": "string",
+            "description": "New path in your working folder (.png, .jpg, .webp); the file keeps the image's real type."
+          }
+        },
+        "required": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "name": "generate_video",
+      "description": "Make one short video clip from a text description, on the person's own video key: each clip costs real money and takes one to several minutes. The clip is saved as a working file in your working folder and is not shown to the person: call attach_file with its path when they should see it. Pass quote true first to learn the price without making anything. Never call it again for a clip that failed or timed out without asking the person, since it may already be paid for.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "What happens in the clip, in English: subject, action, camera, setting, light, and any speech or sound."
+          },
+          "seconds": {
+            "type": "integer",
+            "maximum": 30,
+            "description": "Length; the model's nearest supported length at or above it is used."
+          },
+          "aspect": {
+            "type": "string",
+            "enum": [
+              "9:16",
+              "16:9",
+              "1:1"
+            ],
+            "description": "Shape; 16:9 when omitted."
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "480p",
+              "720p",
+              "1080p"
+            ],
+            "description": "720p when omitted; the model's nearest when it lacks it."
+          },
+          "audio": {
+            "type": "boolean",
+            "description": "Whether the clip has sound; the model's default when omitted."
+          },
+          "first_frame": {
+            "type": "string",
+            "description": "Path of a PNG, JPEG or WebP in your working folder the clip starts from."
+          },
+          "last_frame": {
+            "type": "string",
+            "description": "Path of an image the clip ends on."
+          },
+          "references": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "string"
+            },
+            "description": "Image paths that fix the look or a character across clips."
+          },
+          "save_as": {
+            "type": "string",
+            "description": "Where to save, a new .mp4 path in your working folder; videos/clip-<date>-<time>.mp4 when omitted."
+          },
+          "model": {
+            "type": "string",
+            "description": "Only when the person named a model."
+          },
+          "quote": {
+            "type": "boolean",
+            "description": "true answers the price and the settings it would use; nothing is made or spent."
           }
         },
         "required": [

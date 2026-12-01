@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -21,7 +21,7 @@ function okFetch(): typeof fetch {
 
 const scratch = () => mkdtempSync(join(tmpdir(), "omb-image-tools-"));
 
-function deps(overrides: { cfg?: Parameters<typeof generateImageForTurn>[1]["cfg"]; fetchImpl?: typeof fetch; parked?: number; live?: boolean; noTurn?: boolean; personTurn?: boolean; dailyCap?: number; dataDir?: string } = {}) {
+function deps(overrides: { folder?: string; cfg?: Parameters<typeof generateImageForTurn>[1]["cfg"]; fetchImpl?: typeof fetch; parked?: number; live?: boolean; noTurn?: boolean; personTurn?: boolean; dailyCap?: number; dataDir?: string } = {}) {
   const attached: GeneratedImage[] = [];
   const live = overrides.live ?? true;
   return {
@@ -32,6 +32,7 @@ function deps(overrides: { cfg?: Parameters<typeof generateImageForTurn>[1]["cfg
       daily: createImageDailyCap(overrides.dataDir ?? scratch(), { cap: overrides.dailyCap }),
       fetchImpl: overrides.fetchImpl ?? okFetch(),
       inFlight: new Map<string, number>(),
+      folders: async () => ({ roots: overrides.folder ? [overrides.folder] : [], vmWorkspace: null }),
       turn: overrides.noTurn ? null : {
         key: "thread:turn",
         parked: () => (overrides.parked ?? 0) + attached.length,
@@ -155,6 +156,27 @@ describe("generate_image for a turn", () => {
     const restarted = deps({ dataDir, dailyCap: 2, fetchImpl, cfg: { ...CFG, imageGen: { ...CFG.imageGen, maxPerTurn: 9 } } });
     expect((await generateImageForTurn({ prompt: "fox" }, restarted.deps)).status).toBe(201);
     expect(await generateImageForTurn({ prompt: "cat" }, restarted.deps)).toEqual({ status: 429, body: { error: IMAGE_MESSAGES.dailyCap(2) } });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves the image at save_as in the working folder with its real type, attaches nothing and skips the per-reply limit", async () => {
+    const folder = scratch();
+    const { deps: d, attached } = deps({ folder, parked: 4 });
+    const result = await generateImageForTurn({ prompt: "an owl", save_as: "videos/cast/owl.jpg" }, d);
+    expect(result).toEqual({ status: 201, body: { text: expect.stringContaining("Saved videos/cast/owl.png, made by OpenAI (gpt-image-2)") } });
+    expect(readFileSync(join(folder, "videos/cast/owl.png"))).toEqual(PNG);
+    expect(attached).toEqual([]);
+  });
+
+  it("refuses a save_as outside the working folder or over an existing file before calling a provider, and still counts a saved image for the day", async () => {
+    const folder = scratch();
+    const fetchImpl = okFetch();
+    const { deps: d } = deps({ folder, fetchImpl, dailyCap: 1 });
+    expect((await generateImageForTurn({ prompt: "an owl", save_as: "../owl.png" }, d)).status).toBe(400);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect((await generateImageForTurn({ prompt: "an owl", save_as: "owl.png" }, d)).status).toBe(201);
+    expect(await generateImageForTurn({ prompt: "an owl", save_as: "owl.png" }, d)).toEqual({ status: 400, body: { error: "owl.png already exists, choose another name." } });
+    expect((await generateImageForTurn({ prompt: "an owl", save_as: "owl-two.png" }, d)).status).toBe(429);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 

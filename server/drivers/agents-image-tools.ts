@@ -31,7 +31,7 @@ export const IMAGE_TOOL_DEFINITIONS = [
   {
     name: "generate_image",
     description:
-      "Create one image from a text description with the person's image provider; it is attached to your reply when the turn ends, so do not describe or link it again. Write the prompt in English, concrete and visual. Name a provider only when the person asked for that one.",
+      "Create one image from a text description with the person's image provider; it is attached to your reply when the turn ends, so do not describe or link it again. With save_as it is saved as a working file, not attached. Write the prompt in English, concrete and visual. Name a provider only when the person asked for that one.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -42,6 +42,7 @@ export const IMAGE_TOOL_DEFINITIONS = [
         frames: { type: "integer", minimum: 2, maximum: 16, description: "GIF frame count; 9 when omitted." },
         frameDurationMs: { type: "integer", minimum: 20, maximum: 2000, description: "GIF milliseconds per frame; 200 when omitted." },
         provider: { type: "string", enum: ["openai", "xai", "gemini", "openrouter", "higgsfield", "custom"], description: "Only when the person named one; it must be their base or backup." },
+        save_as: { type: "string", minLength: 1, maxLength: 1000, description: "New path in your working folder (.png, .jpg, .webp); the file keeps the image's real type." },
       },
       required: ["prompt"],
     },
