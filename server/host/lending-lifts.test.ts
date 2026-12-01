@@ -412,3 +412,44 @@ describe("Allow on the card, in a conversation whose waiting state follows its o
     expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
   });
 });
+
+describe("the card for a check-back's wake (server/host/lending-lifts.ts)", () => {
+  const wake = { botId: "b1", threadId: "t1", requestMessageId: "check-back:cb1", memoryChanged: false, outside: false, checkBack: { id: "cb1", ownerLine: "u1" } };
+  it("says a check-back woke up and records which one it lets through", () => {
+    const { lines, lifts } = world();
+    expect(lifts.raise(wake)).toBe("open");
+    const card = cardOf(lines);
+    expect(card.title).toBe("Let Postmeister use your Mac for this?");
+    expect(card.subtitle).toBe("A check-back you set earlier woke up here. Allow lets only this check-back use your Mac.");
+    expect(card.lendingLift).toEqual({ requestMessageId: "check-back:cb1", checkBack: { id: "cb1", ownerLine: "u1" } });
+    expect(lifts.checkBackAllowed("t1", "cb1")).toBe(false);
+  });
+  it("the owner's Allow lets that one check-back through and carries it on; nobody else's does", () => {
+    const { lines, lifts, answer, continued } = world();
+    lifts.raise(wake);
+    expect(answer(cardOf(lines).requestId, "allow", "p_guest")!.status).toBe(403);
+    expect(lifts.checkBackAllowed("t1", "cb1")).toBe(false);
+    expect(answer(cardOf(lines).requestId, "allow")!.body.outcome).toBe("allowed-once");
+    expect(lifts.checkBackAllowed("t1", "cb1")).toBe(true);
+    expect(lifts.checkBackAllowed("t1", "cb2")).toBe(false);
+    expect(continued).toHaveLength(1);
+    expect((continued[0] as unknown[])[2]).toEqual({ threadId: "t1", cardContinuation: true, checkBack: { id: "cb1", ownerLine: "u1" } });
+  });
+  it("Not now keeps it shut and asks nothing again for that check-back", () => {
+    const { lines, lifts, answer, continued } = world();
+    lifts.raise(wake);
+    answer(cardOf(lines).requestId, "deny");
+    expect(lifts.checkBackAllowed("t1", "cb1")).toBe(false);
+    expect(lifts.raise(wake)).toBe("declined");
+    expect(continued).toHaveLength(0);
+  });
+  it("doesn't carry on by itself when someone wrote after the card", () => {
+    const { lines, lifts, answer, continued } = world();
+    lifts.raise(wake);
+    const requestId = cardOf(lines).requestId;
+    lines.push({ id: "u2", role: "user", kind: "text" });
+    answer(requestId, "allow");
+    expect(lifts.checkBackAllowed("t1", "cb1")).toBe(true);
+    expect(continued).toHaveLength(0);
+  });
+});

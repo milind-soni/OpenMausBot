@@ -547,6 +547,7 @@
   "server.lendingLift.memory": "它的笔记在不是你写的那些工作里发生了变化：",
   "server.lendingLift.botOpened": "有机器人打开这个对话并带来了给这个机器人的工作。允许后，只有你这条消息可以使用你的{device}。",
   "server.lendingLift.outside": "有不是你写的 webhook 或例行任务在这个对话里发了内容。允许后，只有你这条消息可以使用你的{device}。",
+  "server.lendingLift.checkBack": "你之前设置的回头检查在这里启动了。“允许”只让这次回头检查使用你的 {device}。",
   "server.lendingLift.more": "更多内容在这个机器人的设置里的“记忆”中。",
   "server.lendingLift.allow": "允许",
   "server.lendingLift.notNow": "以后再说",

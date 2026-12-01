@@ -465,6 +465,7 @@
   "server.lendingLift.memory": "它的筆記在不是你寫的工作中被變更了：",
   "server.lendingLift.botOpened": "有一個機器人開啟了這個對話，並交給這個機器人一項工作。「允許」只會讓你的這則訊息使用你的{device}。",
   "server.lendingLift.outside": "一個不是你寫的 Webhook 或例行工作在這個對話中發布了內容。「允許」只會讓你的這則訊息使用你的{device}。",
+  "server.lendingLift.checkBack": "你先前設定的回頭檢查在這裡啟動了。「允許」只讓這次回頭檢查使用你的 {device}。",
   "server.lendingLift.more": "更多內容請見這個機器人設定中的「記憶」。",
   "server.lendingLift.allow": "允許",
   "server.lendingLift.notNow": "現在不要",

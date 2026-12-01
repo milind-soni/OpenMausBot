@@ -538,6 +538,7 @@
   "server.lendingLift.memory": "As notas dele mudaram durante tarefas que não partiram de você:",
   "server.lendingLift.botOpened": "Outro bot abriu esta conversa para passar uma tarefa a este bot. “Permitir” autoriza o uso do seu {device} só para atender a esta mensagem sua.",
   "server.lendingLift.outside": "Um webhook ou uma rotina que você não criou publicou uma mensagem nesta conversa. “Permitir” autoriza o uso do seu {device} só para atender a esta mensagem sua.",
+  "server.lendingLift.checkBack": "Um retorno que você agendou antes acordou aqui. Permitir deixa só este retorno usar seu {device}.",
   "server.lendingLift.more": "Mais detalhes nas configurações deste bot, em Memória.",
   "server.lendingLift.allow": "Permitir",
   "server.lendingLift.notNow": "Agora não",
