@@ -1,0 +1,20 @@
+{
+  "name": "@openmausbot/computer-controller",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Kubernetes controller for ComputerClass and Computer custom resources (mausbot.io/v1alpha1)",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "check": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@kubernetes/client-node": "2.0.2"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "vitest": "^4.1.11",
+    "@types/node": "^26.2.0"
+  }
+}

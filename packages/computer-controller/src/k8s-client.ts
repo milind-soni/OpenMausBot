@@ -1,0 +1,218 @@
+import * as k8s from '@kubernetes/client-node';
+import {
+  type K8sClient,
+  type OwnerRefSpec,
+  type PodSpec,
+  type PvcSpec,
+  type ServiceSpec,
+} from './reconciler.js';
+
+export class LiveK8sClient implements K8sClient {
+  private core: k8s.CoreV1Api;
+  private customObjects: k8s.CustomObjectsApi;
+
+  constructor(kc: k8s.KubeConfig, _namespace: string) {
+    this.core = kc.makeApiClient(k8s.CoreV1Api);
+    this.customObjects = kc.makeApiClient(k8s.CustomObjectsApi);
+  }
+
+  async createPvc(spec: PvcSpec): Promise<void> {
+    const pvc = new k8s.V1PersistentVolumeClaim();
+    pvc.apiVersion = 'v1';
+    pvc.kind = 'PersistentVolumeClaim';
+    pvc.metadata = {
+      name: spec.name,
+      namespace: spec.namespace,
+      labels: spec.labels,
+      ownerReferences: [toOwnerRef(spec.ownerRef)],
+    };
+    pvc.spec = {
+      accessModes: ['ReadWriteOnce'],
+      resources: {
+        requests: { storage: spec.size },
+      },
+      storageClassName: spec.storageClassName,
+    };
+    await this.core.createNamespacedPersistentVolumeClaim({
+      namespace: spec.namespace,
+      body: pvc,
+    });
+  }
+
+  async createService(spec: ServiceSpec): Promise<void> {
+    const svc = new k8s.V1Service();
+    svc.apiVersion = 'v1';
+    svc.kind = 'Service';
+    svc.metadata = {
+      name: spec.name,
+      namespace: spec.namespace,
+      labels: spec.labels,
+      ownerReferences: [toOwnerRef(spec.ownerRef)],
+    };
+    svc.spec = {
+      type: 'ClusterIP',
+      selector: spec.selector,
+      ports: [
+        {
+          name: 'http',
+          port: 8787,
+          targetPort: 8787 as unknown as k8s.IntOrString,
+          protocol: 'TCP',
+        },
+      ],
+    };
+    await this.core.createNamespacedService({
+      namespace: spec.namespace,
+      body: svc,
+    });
+  }
+
+  async createPod(spec: PodSpec): Promise<void> {
+    const pod = new k8s.V1Pod();
+    pod.apiVersion = 'v1';
+    pod.kind = 'Pod';
+    pod.metadata = {
+      name: spec.name,
+      namespace: spec.namespace,
+      labels: spec.labels,
+      ownerReferences: [toOwnerRef(spec.ownerRef)],
+    };
+    pod.spec = {
+      restartPolicy: 'Always',
+      automountServiceAccountToken: false,
+      containers: [
+        {
+          name: 'desktop',
+          image: spec.image,
+          ports: [{ containerPort: 8787, name: 'http', protocol: 'TCP' }],
+          resources: spec.resources,
+          env: [
+            { name: 'OMB_COMPUTER_GATEWAY_TOKEN_SHA256', value: spec.gatewayTokenHash },
+          ],
+          volumeMounts: [{ name: 'workspace', mountPath: '/home/cua/workspace' }],
+        },
+      ],
+      volumes: [
+        {
+          name: 'workspace',
+          persistentVolumeClaim: { claimName: spec.claimName },
+        },
+      ],
+    };
+    if (spec.runtimeClassName) {
+      pod.spec.runtimeClassName = spec.runtimeClassName;
+    }
+    await this.core.createNamespacedPod({
+      namespace: spec.namespace,
+      body: pod,
+    });
+  }
+
+  async deletePod(name: string, namespace: string): Promise<void> {
+    await this.core.deleteNamespacedPod({ name, namespace });
+  }
+
+  async deleteService(name: string, namespace: string): Promise<void> {
+    await this.core.deleteNamespacedService({ name, namespace });
+  }
+
+  async deletePvc(name: string, namespace: string): Promise<void> {
+    await this.core.deleteNamespacedPersistentVolumeClaim({ name, namespace });
+  }
+
+  async patchPvcOwnerRef(name: string, namespace: string, ownerRef: OwnerRefSpec): Promise<void> {
+    const resp = await this.core.readNamespacedPersistentVolumeClaim({ name, namespace });
+    const current = resp.metadata?.ownerReferences ?? [];
+    const ours = toOwnerRef(ownerRef);
+    const alreadyPresent = current.some(
+      (or: k8s.V1OwnerReference) => or.uid === ours.uid,
+    );
+    if (alreadyPresent) return;
+    const merged = [...current, ours];
+    await this.core.patchNamespacedPersistentVolumeClaim({
+      name,
+      namespace,
+      body: { metadata: { ownerReferences: merged } },
+    });
+  }
+
+  async removePvcOwnerRef(name: string, namespace: string, ownerRef: OwnerRefSpec): Promise<void> {
+    const resp = await this.core.readNamespacedPersistentVolumeClaim({ name, namespace });
+    const current = resp.metadata?.ownerReferences ?? [];
+    const filtered = current.filter(
+      (or: k8s.V1OwnerReference) => or.uid !== ownerRef.uid,
+    );
+    if (filtered.length === current.length) return;
+    await this.core.patchNamespacedPersistentVolumeClaim({
+      name,
+      namespace,
+      body: { metadata: { ownerReferences: filtered } },
+    });
+  }
+
+  async patchComputerStatus(name: string, namespace: string, status: unknown): Promise<void> {
+    await this.customObjects.patchNamespacedCustomObjectStatus({
+      group: 'mausbot.io',
+      version: 'v1alpha1',
+      namespace,
+      plural: 'computers',
+      name,
+      body: { status },
+    });
+  }
+
+  async addFinalizer(name: string, namespace: string, finalizer: string): Promise<void> {
+    const resp = await this.customObjects.getNamespacedCustomObject({
+      group: 'mausbot.io',
+      version: 'v1alpha1',
+      namespace,
+      plural: 'computers',
+      name,
+    });
+    const obj = resp as { metadata?: { finalizers?: string[] } };
+    const current = obj.metadata?.finalizers ?? [];
+    if (current.includes(finalizer)) return;
+    const merged = [...current, finalizer];
+    await this.customObjects.patchNamespacedCustomObject({
+      group: 'mausbot.io',
+      version: 'v1alpha1',
+      namespace,
+      plural: 'computers',
+      name,
+      body: { metadata: { finalizers: merged } },
+    });
+  }
+
+  async removeFinalizer(name: string, namespace: string, finalizer: string): Promise<void> {
+    const resp = await this.customObjects.getNamespacedCustomObject({
+      group: 'mausbot.io',
+      version: 'v1alpha1',
+      namespace,
+      plural: 'computers',
+      name,
+    });
+    const obj = resp as { metadata?: { finalizers?: string[] } };
+    const current = obj.metadata?.finalizers ?? [];
+    const filtered = current.filter((f: string) => f !== finalizer);
+    if (filtered.length === current.length) return;
+    await this.customObjects.patchNamespacedCustomObject({
+      group: 'mausbot.io',
+      version: 'v1alpha1',
+      namespace,
+      plural: 'computers',
+      name,
+      body: { metadata: { finalizers: filtered } },
+    });
+  }
+}
+
+function toOwnerRef(or: OwnerRefSpec): k8s.V1OwnerReference {
+  const ref = new k8s.V1OwnerReference();
+  ref.apiVersion = or.apiVersion;
+  ref.kind = or.kind;
+  ref.name = or.name;
+  ref.uid = or.uid;
+  ref.controller = or.controller;
+  ref.blockOwnerDeletion = or.blockOwnerDeletion;
+  return ref;
+}
