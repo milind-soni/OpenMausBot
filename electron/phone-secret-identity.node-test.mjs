@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 
 import {
   PHONE_SECRET_CREDENTIAL_KEY,
@@ -160,4 +161,14 @@ test("does not cache a failed save for an exact encrypted retry", async () => {
   assert.equal(calls, 1);
   assert.deepEqual(await save(request), phoneSecretSaveResult("operation_1", true));
   assert.equal(calls, 2);
+});
+
+// Electron hands a utility process's queued messages only to its first listener (place-proxy.ts, at module load), so the
+// key posted at spawn never reaches the server's own listener; it must be posted again once the server reports ready.
+test("the app hands its server the phone key again when the server reports ready", () => {
+  const main = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
+  const start = main.indexOf("async function startServerOn(");
+  const ready = main.indexOf('if (identity.outcome === "ready" && serverSupervisor.isCurrent(proc)) {', start);
+  assert.ok(start >= 0 && ready > start, "startServerOn checks the server's ready identity");
+  assert.match(main.slice(ready, main.indexOf("return { proc };", ready)), /syncPhoneSecretKey\(proc\)/);
 });
