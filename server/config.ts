@@ -369,9 +369,7 @@ const appConfigSchema = z.object({
   browserProfiles: browserProfilesSchema.optional(),
   instances: instanceConfigMapSchema.optional(),
   /** Loose on purpose: one bad server entry is skipped later, never fails the whole file. */
-  mcpServers: z.record(z.string(), z.unknown()).optional(),
-  /** One-way memory connectors, file-only like mcpServers: `{ kind: "hindsight" | "webhook", url, token?, bots: { <botId>: <bank> } }`. */
-  memoryConnectors: z.array(z.unknown()).optional(),
+  mcpServers: z.record(z.string(), z.unknown()).optional(), memoryConnectors: z.array(z.unknown()).optional(), // one-way sinks, file-only like mcpServers; see memory-connectors.ts
 });
 const storedAppConfigSchema = appConfigSchema.extend(helperStoredShape).extend({
   vpsServers: storedVpsServersSchema,
@@ -404,9 +402,7 @@ export interface AppConfig extends HelperConfig, Pick<z.output<typeof appConfigS
     publicUrl?: string;
     phone?: "ios" | "android";
   };
-  mcpServers?: Record<string, unknown>;
-  /** The person's own memory sinks, each opted in per bot by id; see memory-connectors.ts. */
-  memoryConnectors?: unknown[];
+  mcpServers?: Record<string, unknown>; memoryConnectors?: unknown[]; // one-way sinks, opted in per bot; see memory-connectors.ts
   language?: string; computerName?: string;
   xai?: { key?: string; url?: string };
   mistral?: { key?: string };
