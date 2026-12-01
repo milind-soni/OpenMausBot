@@ -58,3 +58,11 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "openmausbot.hostFromPublicURL" -}}
 {{- .Values.publicURL | trimPrefix "https://" | trimSuffix "/" -}}
 {{- end -}}
+
+{{- define "openmausbot.validateComputerProvider" -}}
+{{- if .Values.computerProvider.enabled -}}
+{{- if not .Values.computerProvider.className -}}
+{{- fail "computerProvider.className is required when computerProvider.enabled is true" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}

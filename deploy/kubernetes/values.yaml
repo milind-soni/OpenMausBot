@@ -44,6 +44,14 @@ ingress:
     secretName: ""
   annotations: {}
 
+computerProvider:
+  # -- Enable the Kubernetes computer provider. When true, the harness gets
+  # RBAC permissions to manage ComputerClass and Computer resources, and
+  # environment variables are injected to configure the provider.
+  enabled: false
+  # -- Name of the ComputerClass to use (required when enabled).
+  className: ""
+
 caddy:
   image:
     repository: caddy

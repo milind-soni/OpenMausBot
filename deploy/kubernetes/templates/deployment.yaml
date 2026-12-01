@@ -1,4 +1,5 @@
 {{- include "openmausbot.validateValues" . }}
+{{- include "openmausbot.validateComputerProvider" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -17,7 +18,12 @@ spec:
       labels:
         {{- include "openmausbot.selectorLabels" . | nindent 8 }}
     spec:
+      {{- if .Values.computerProvider.enabled }}
+      serviceAccountName: {{ include "openmausbot.fullname" . }}-computer-provider
+      automountServiceAccountToken: true
+      {{- else }}
       automountServiceAccountToken: false
+      {{- end }}
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -51,6 +57,14 @@ spec:
               value: {{ include "openmausbot.hostFromPublicURL" . | quote }}
             - name: OMB_TURNS_MAX_RUNNING
               value: {{ .Values.turnsMaxRunning | int | quote }}
+            {{- if .Values.computerProvider.enabled }}
+            - name: OMB_COMPUTER_PROVIDER
+              value: "kubernetes"
+            - name: OMB_COMPUTER_NAMESPACE
+              value: {{ .Release.Namespace | quote }}
+            - name: OMB_COMPUTER_CLASS
+              value: {{ .Values.computerProvider.className | quote }}
+            {{- end }}
           ports:
             - containerPort: 8799
               name: harness
