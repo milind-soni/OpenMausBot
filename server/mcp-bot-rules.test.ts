@@ -172,6 +172,16 @@ describe("botListing", () => {
     expect(parseMcpServerMutation("x", body, existing).ok).toBe(true);
   });
 
+  it("keeps a saved redirect URI and takes a new one through an update, never storing the derived default", () => {
+    const registered = remote({ oauth: { clientId: "entra-app", redirectUri: "http://127.0.0.1:3000/cb" } });
+    expect(mergeBotUpdate(registered, { oauth: { clientId: "other-app" } }).body.oauth).toEqual({ clientId: "other-app", redirectUri: "http://127.0.0.1:3000/cb" });
+    expect(mergeBotUpdate(registered, { oauth: { clientId: "entra-app", redirectUri: "http://127.0.0.1:4000/cb" } }).body.oauth).toEqual({ clientId: "entra-app", redirectUri: "http://127.0.0.1:4000/cb" });
+    const derived = remote({ oauth: { clientId: "entra-app" } });
+    const listing = botListing("entra", derived, extra);
+    const { body } = mergeBotUpdate(derived, { oauth: { ...(listing.oauth as Record<string, unknown>), clientId: "other-app" } });
+    expect(body.oauth).toEqual({ clientId: "other-app" });
+  });
+
   it("leaves out a default redirect URI derived from a URL with hidden parts", () => {
     for (const url of ["https://mcp.example.com/mcp?token=0", "https://user:pw@mcp.example.com/mcp"]) {
       const listing = botListing("entra", remote({ url, oauth: { clientId: "entra-app" } }), extra);
