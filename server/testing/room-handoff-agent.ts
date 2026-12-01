@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { CONTINUATION_HEADER, USER_MESSAGE_HEADER } from "../turn-context.ts";
 import { waitForExit } from "./cleanup.ts";
 
 type AgentsIntegration = { command: string; args: string[]; env: Record<string, string> };
@@ -20,15 +21,19 @@ const readAtLaunch = (path: string) => {
   return launchFiles.get(path)!;
 };
 
-const REPLAYED_HISTORY_END = "[Now reply to the user's latest message:]";
+export function afterReplayHistory(text: string): string | undefined {
+  const user = text.lastIndexOf(USER_MESSAGE_HEADER);
+  const continuation = text.lastIndexOf(CONTINUATION_HEADER);
+  if (continuation > user) return text.slice(continuation + CONTINUATION_HEADER.length);
+  return user < 0 ? undefined : text.slice(user + USER_MESSAGE_HEADER.length);
+}
 
 /** A turn's own text: replayed history and recalled passages can quote other conversations. */
 export function ownTurnText(prompt: unknown): string {
   const content = (prompt as any)?.message?.content;
   const text = typeof content === "string" ? content
     : Array.isArray(content) ? content.map((block: any) => typeof block === "string" ? block : block?.text ?? "").join("\n") : "";
-  const replayed = text.lastIndexOf(REPLAYED_HISTORY_END);
-  return (replayed < 0 ? text : text.slice(replayed + REPLAYED_HISTORY_END.length))
+  return (afterReplayHistory(text) ?? text)
     .replace(/Recalled for this message[\s\S]*?\[end of recalled passages[^\]]*\]/g, "");
 }
 
