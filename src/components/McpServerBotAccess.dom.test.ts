@@ -20,7 +20,7 @@ const row = (id: string, extra: Partial<McpAccessRow> = {}): McpAccessRow => ({
   id, name: id.toUpperCase(), hidden: false, busy: false, inherits: true, selected: false, status: "not-selected", editable: true, ...extra,
 });
 const view = (extra: Partial<McpAccessView> = {}): McpAccessView => ({
-  enabled: true, optIn: true, newBots: false, templateDecides: false, state: { kind: "selected", bots: 3, selected: 1 }, fingerprint: "f1",
+  enabled: true, optIn: true, pending: false, newBots: false, templateDecides: false, state: { kind: "selected", bots: 3, selected: 1 }, fingerprint: "f1",
   bots: [row("ada", { selected: true, status: "on" }), row("ben"), row("cy")], ...extra,
 });
 
@@ -33,7 +33,7 @@ const click = async (label: string) => { await act(async () => button(label)!.cl
 const mode = async (label: string) => { await act(async () => ([...host.querySelectorAll("label")].find((element) => element.textContent?.startsWith(label))!.querySelector("input") as HTMLInputElement).click()); await settle(); };
 const tick = async (selector: string) => { await act(async () => host.querySelector<HTMLInputElement>(selector)!.click()); await settle(); };
 const mount = async (props: Record<string, unknown> = {}) => {
-  await act(async () => root.render(createElement(McpServerBotAccess, { server: "vinted", enabled: true, summary: { state: { kind: "selected", bots: 3, selected: 1 }, newBots: false, templateDecides: false }, ...props })));
+  await act(async () => root.render(createElement(McpServerBotAccess, { server: "vinted", enabled: true, summary: { state: { kind: "selected", bots: 3, selected: 1 }, newBots: false, templateDecides: false, pending: false }, ...props })));
   await settle();
 };
 const summary = () => host.querySelector("[data-mcp-access-summary]")!.textContent;
@@ -61,13 +61,13 @@ describe("the Bots section of a server", () => {
       [{ kind: "none", bots: 7 }, "No bots · new bots don't get it"],
     ];
     for (const [state, text] of states) {
-      await mount({ summary: { state, newBots: state.kind === "all" || state.kind === "most", templateDecides: false }, enabled: true });
+      await mount({ summary: { state, newBots: state.kind === "all" || state.kind === "most", templateDecides: false, pending: false }, enabled: true });
       expect(summary(), state.kind).toContain(text.split(" · ")[0]!);
       expect(summary(), state.kind).toContain(text.split(" · ").at(-1)!);
     }
     await mount({ enabled: false });
     expect(summary()).toBe("Off. When on: Selected bots · 1 of 3 · new bots don't get it");
-    await mount({ summary: { state: { kind: "all", bots: 2 }, newBots: true, templateDecides: true } });
+    await mount({ summary: { state: { kind: "all", bots: 2 }, newBots: true, templateDecides: true, pending: false } });
     expect(summary()).toContain("new bots follow the new-bot template");
   });
 
@@ -80,11 +80,11 @@ describe("the Bots section of a server", () => {
   });
 
   it("shows why a row cannot be edited, instead of a way to edit it", async () => {
-    await mount({ summary: { state: { kind: "all", bots: 1 }, newBots: true, templateDecides: false, locked: "owned" } });
+    await mount({ summary: { state: { kind: "all", bots: 1 }, newBots: true, templateDecides: false, pending: false, locked: "owned" } });
     expect(host.querySelector("[data-mcp-access-locked]")!.textContent).toContain("belongs to one bot");
     expect(button("Change")).toBeUndefined();
     for (const lock of ["person", "elsewhere", "policy"] as const) {
-      await mount({ summary: { state: { kind: "all", bots: 1 }, newBots: true, templateDecides: false, locked: lock } });
+      await mount({ summary: { state: { kind: "all", bots: 1 }, newBots: true, templateDecides: false, pending: false, locked: lock } });
       expect(host.querySelector("[data-mcp-access-locked]")).not.toBeNull();
     }
   });
@@ -176,5 +176,108 @@ describe("the Bots section of a server", () => {
     for (const id of ["ada", "ben", "cy"]) if (host.querySelector<HTMLInputElement>(`[data-mcp-bot-row="${id}"] input`)!.checked) await tick(`[data-mcp-bot-row="${id}"] input`);
     expect(host.textContent).toContain("Tick at least one bot, or choose No bots.");
     expect(button("Review this change")!.disabled).toBe(true);
+  });
+});
+
+describe("batch 5: the editor as a person uses it", () => {
+  const legacy = () => view({ optIn: false, state: { kind: "most", bots: 3, selected: 2, withoutIt: ["ben"] },
+    bots: [row("ada", { selected: true, status: "on" }), row("ben", { inherits: false }), row("cy", { selected: true, status: "on" })] });
+
+  it("shows a legacy server's partial state as it is, and lets All bots be reviewed with the bots that would gain it", async () => {
+    reads = [legacy()];
+    await mount({ summary: { state: { kind: "most", bots: 3, selected: 2, withoutIt: ["ben"] }, newBots: true, templateDecides: false, pending: false } });
+    await click("Change");
+    expect([...host.querySelectorAll<HTMLInputElement>('input[type="radio"]')].some((radio) => radio.checked), "no radio claims a state that is not true").toBe(false);
+    expect(host.querySelector("[data-mcp-current]")!.textContent).toContain("BEN");
+    expect(button("Review this change")!.disabled).toBe(true);
+    await mode("All bots");
+    expect(button("Review this change")!.disabled).toBe(false);
+    await click("Review this change");
+    expect(host.querySelector("[data-mcp-access-review]")!.textContent).toContain("Gets access: BEN");
+    await click("Save");
+    expect(posts()).toEqual([["/api/mcp/servers/vinted/bots", { mode: "all", fingerprint: "f1" }]]);
+  });
+
+  it("still opens, with the draft from the same read, when the list was refreshed while the read was in flight", async () => {
+    let resolve!: (value: McpAccessView) => void;
+    fixture.api.mockImplementation((_path: string, init?: RequestInit) => (init?.method ? Promise.reject(new Error("unexpected")) : new Promise<McpAccessView>((done) => { resolve = done; })));
+    await mount();
+    await act(async () => button("Change")!.click());
+    await mount({ summary: { state: { kind: "selected", bots: 3, selected: 2 }, newBots: false, templateDecides: false, pending: false } });
+    await act(async () => resolve(view({ fingerprint: "f7" })));
+    await settle();
+    expect(host.querySelector("[data-mcp-access-sheet]"), "the sheet is not lost").not.toBeNull();
+    await mode("No bots");
+    expect(button("Review this change")!.disabled).toBe(false);
+  });
+
+  it("keeps Change to press again when the read that a refresh outdated then fails", async () => {
+    let fail!: (error: Error) => void;
+    fixture.api.mockImplementation(() => new Promise<McpAccessView>((_done, reject) => { fail = reject; }));
+    await mount();
+    await act(async () => button("Change")!.click());
+    await mount({ summary: { state: { kind: "selected", bots: 3, selected: 2 }, newBots: false, templateDecides: false, pending: false } });
+    await act(async () => fail(new Error("offline")));
+    await settle();
+    expect(button("Change"), "the way back in is still there").toBeDefined();
+    expect(button("Change")!.disabled).toBe(false);
+  });
+
+  it("explains a blocked choice beside the disabled Review button, naming only bots the server listed", async () => {
+    reads = [view({ bots: [row("ada", { selected: true, status: "on" }), row("ben", { editable: false }), row("cy")] })];
+    await mount();
+    await click("Change");
+    await mode("All bots");
+    const review = button("Review this change")!;
+    expect(review.disabled).toBe(true);
+    const why = host.querySelector("[data-mcp-access-why]")!;
+    expect(why.textContent).toBe("You can't change BEN, so nothing can be saved.");
+    expect(review.getAttribute("aria-describedby")).toBe(why.id);
+    await mode("No bots");
+    expect(host.querySelector("[data-mcp-access-why]"), "nothing to explain once the choice is allowed").toBeNull();
+    expect(button("Review this change")!.disabled).toBe(false);
+  });
+
+  it("moves keyboard focus into the editor, onto the changes when they are reviewed, and back to Change when it closes", async () => {
+    await mount();
+    await click("Change");
+    const sheet = host.querySelector("[data-mcp-access-sheet]")!;
+    expect(sheet.contains(document.activeElement), "focus went into the editor").toBe(true);
+    await mode("No bots");
+    await click("Review this change");
+    expect(document.activeElement).toBe(host.querySelector("[data-mcp-access-review]"));
+    await click("Cancel");
+    expect(host.querySelector("[data-mcp-access-sheet]")).toBeNull();
+    expect(document.activeElement).toBe(button("Change"));
+  });
+
+  it("closes the editor with Escape and gives focus back", async () => {
+    await mount();
+    await click("Change");
+    await act(async () => { host.querySelector("[data-mcp-access-sheet]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(host.querySelector("[data-mcp-access-sheet]")).toBeNull();
+    expect(document.activeElement).toBe(button("Change"));
+  });
+
+  it("opens straight away for a server that was added with its choice of bots unfinished, and says it is off", async () => {
+    reads = [view({ enabled: false, pending: true })];
+    await mount({ enabled: false, autoOpen: true, summary: { state: { kind: "selected", bots: 3, selected: 1 }, newBots: false, templateDecides: false, pending: true } });
+    expect(host.querySelector("[data-mcp-access-sheet]")).not.toBeNull();
+    expect(host.querySelector("[data-mcp-access-pending]")!.textContent).toContain("stays off");
+  });
+
+  it("says from what was read back whether nothing was saved, and how the switch stands", async () => {
+    for (const [enabled, word] of [[true, "on"], [false, "off"]] as const) {
+      fixture.api.mockImplementation(async (_path: string, init?: RequestInit) => {
+        if (!init?.method) return reads[0];
+        throw new FakeApiError("Nothing was saved (disk full).", 500, { code: "not_saved", view: view({ enabled }) });
+      });
+      await mount();
+      await click("Change");
+      await mode("No bots");
+      await click("Review this change");
+      await click("Save");
+      expect(host.textContent).toContain(`Nothing was saved. This server is still ${word}.`);
+    }
   });
 });

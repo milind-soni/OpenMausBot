@@ -18,8 +18,10 @@ export interface McpChoiceBot extends Pick<McpAccessRow, "id" | "name"> {
 
 /** All bots, Selected bots or No bots, and with Selected a searchable list of bots to tick. Shared by the row's sheet
  * and the Add server sheet; it only edits the choice, whoever owns saving it. */
-export function McpBotChoice({ bots, choice, onChange, disabled = false, name }: {
+export function McpBotChoice({ bots, choice, onChange, disabled = false, name, leftOut = [] }: {
   bots: readonly McpChoiceBot[];
+  /** With `current`: the bots whose fixed list leaves this server out. */
+  leftOut?: readonly string[];
   choice: McpAccessChoice;
   onChange: (choice: McpAccessChoice) => void;
   disabled?: boolean;
@@ -49,6 +51,7 @@ export function McpBotChoice({ bots, choice, onChange, disabled = false, name }:
           </label>
         ))}
       </div>
+      {choice.mode === "current" && leftOut.length > 0 && <p data-mcp-current role="note" className="mt-2 text-[12px] text-ink-secondary">{t("mcpAccess.current", { bots: leftOut.join(", ") })}</p>}
       {choice.mode === "selected" && (
         <div className="mt-3">
           <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("mcpAccess.search")} aria-label={t("mcpAccess.search")}

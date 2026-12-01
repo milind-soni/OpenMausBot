@@ -76,7 +76,7 @@ export function McpServerEditor({ server, fixKeys = false, taken, team, bots = [
       if (!prepared.ok) { setError(prepared.error); return; }
       const ownKey = canKeepOwn && onlyMe ? soleKey(each) : null;
       const chosen = requestOf(access);
-      items.push({ name: each.name.trim(), body: prepared.body, ...(ownKey ? { ownKey } : {}), ...(adding && chosen.mode !== "all" ? { access: chosen } : {}) });
+      items.push({ name: each.name.trim(), body: prepared.body, ...(ownKey ? { ownKey } : {}), ...(adding && chosen && chosen.mode !== "all" ? { access: chosen } : {}) });
     }
     if (adding && access.mode === "selected" && access.selected.size === 0) { setError({ key: "mcpAccess.selectOne" }); return; }
     setError(null);

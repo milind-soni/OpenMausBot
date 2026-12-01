@@ -276,7 +276,7 @@ const restricted = (extra = {}) => ({
 
 test("sends a server chosen for specific bots with no bot chosen, and switches it on only after that is confirmed", async () => {
   const local = computer(restricted());
-  const target = cloud({ mcpAccess: true, reply: (method, route, body) => (method === "POST" && route === "/api/mcp/servers" ? { status: 201, body: { access: { written: ["server"], gains: [] } } } : undefined) });
+  const target = cloud({ mcpAccess: true, reply: (method, route) => (method === "POST" && route === "/api/mcp/servers" ? { status: 201, body: { access: { written: ["server"], gains: [] } } } : undefined) });
   const result = await sendConnections(await collectConnections(local), target, { local });
   assert.deepEqual(writes(target), ["POST /api/mcp/servers", "PATCH /api/mcp/servers/vinted"]);
   assert.deepEqual(target.calls.find(([method]) => method === "POST")[2].access, { mode: "none" });

@@ -35,7 +35,9 @@ export type McpServerListing = (StdioMcpListing | RemoteMcpListing) & {
   /** Its key was deleted from the Vault. */
   keyOff?: boolean;
   /** Who has it, as the Bots section's summary line says it; the bots themselves are read when the section opens. */
-  botAccess?: Pick<import("@/lib/mcp-server-access").McpAccessView, "state" | "newBots" | "templateDecides" | "locked">;
+  botAccess?: Pick<import("@/lib/mcp-server-access").McpAccessView, "state" | "newBots" | "templateDecides" | "locked" | "pending">;
+  /** Choosing its bots was not finished: it stays off and cannot be switched on until that is saved. */
+  accessPending?: true;
 };
 
 export function isRemoteMcpListing(server: McpServerListing): server is RemoteMcpListing {

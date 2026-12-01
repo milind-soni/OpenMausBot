@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 
-import { mcpPickerToggle, mcpPickerUseAll, mcpServerOnForBot, type McpBotSelection, type McpPickerPatch } from "../../shared/mcp-bot-access";
+import { mcpServerOnForBot, type McpBotSelection } from "../../shared/mcp-bot-access";
 import { api } from "@/state/store";
 
 export interface McpServerSummary {
@@ -69,9 +69,3 @@ export function mcpServersOfBot(all: McpServerSummary[], botId: string): McpServ
 export function mcpServersForBot(all: McpServerSummary[], bot: McpBotSelection & { id: string }): McpServerSummary[] {
   return mcpServersOfBot(all, bot.id).filter((server) => mcpServerOnForBot(bot, server));
 }
-
-/** What ticking or unticking `name` saves for this bot (shared/mcp-bot-access.ts says when it keeps the bot on every server). */
-export const mcpSwitch = (servers: McpServerSummary[], bot: McpBotSelection & { id: string }, name: string): McpPickerPatch => mcpPickerToggle(bot, servers, name);
-
-/** What "every enabled server" saves: the selected-only servers a list named stay with the bot. */
-export const mcpUseAll = (servers: McpServerSummary[], bot: McpBotSelection): McpPickerPatch => mcpPickerUseAll(bot, servers);

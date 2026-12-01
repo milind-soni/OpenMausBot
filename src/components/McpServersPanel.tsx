@@ -139,6 +139,8 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
   const [cardFailure, setCardFailure] = useState<{ id: HostedMcpAppId; message: string } | null>(null);
   const [keys, setKeys] = useState<Partial<Record<HostedMcpAppId, string>>>({});
   const [loadError, setLoadError] = useState<string | null>(null);
+  /** A server that was added but whose choice of bots did not finish: its Bots section opens for the person to finish it. */
+  const [finishing, setFinishing] = useState<string | null>(null);
   const loadGeneration = useRef(0);
   const mounted = useRef(true);
   const hostedOf = (server: McpServerListing) => isRemoteMcpListing(server) ? hostedMcpApp(server) : undefined;
@@ -258,7 +260,17 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
         added.push(item.name);
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      const body = (cause as { body?: { added?: unknown; name?: unknown } }).body;
+      if (body?.added === true && typeof body.name === "string") {
+        // The row was saved, off, and only its bots are unfinished: reload what is saved and go to that server. Nothing is tested or switched on.
+        const name = body.name;
+        try { latest = listed((await api("/api/mcp/servers")).servers); } catch { /* the next refresh shows it */ }
+        closeEditor();
+        setFinishing(name);
+        setNotice({ key: "mcpAccess.add.recover", params: { name } });
+      } else {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
     }
     setBusy(null);
     if (added.length) closeEditor();
@@ -587,7 +599,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
         <summary className="cursor-pointer">{t("hostedMcp.access")}</summary>
         <p className="mt-2 leading-relaxed">{t(app.notice)}</p>
         {server
-          ? <McpServerBotAccess server={server.name} disabled={pending} summary={server.botAccess} enabled={server.enabled} onChanged={() => void api("/api/mcp/servers").then((result) => { if (mounted.current) listed(result.servers); }).catch(() => {})} />
+          ? <McpServerBotAccess server={server.name} disabled={pending} summary={server.botAccess} enabled={server.enabled} autoOpen={finishing === server.name} onChanged={() => void api("/api/mcp/servers").then((result) => { if (mounted.current) listed(result.servers); }).catch(() => {})} />
           : <p className="mt-2 leading-relaxed">{t("hostedMcp.accessConnectFirst")}</p>}
       </details>
       </div>
@@ -751,7 +763,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
                           {busy === `signout:${server.name}` ? <Loader2 size={14} className="animate-spin" /> : <LogOut size={14} />} {hosted ? t("hostedMcp.disconnect", { service: hosted.label }) : t("mcp.auth.signOut")}
                         </button>
                       ) : null}
-                      <button type="button" disabled={busy !== null || signingIn !== null} onClick={() => void test(server)} className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-[12px] text-ink-secondary hover:bg-raised hover:text-ink disabled:opacity-40">
+                      <button type="button" disabled={busy !== null || signingIn !== null || server.accessPending === true} onClick={() => void test(server)} className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-[12px] text-ink-secondary hover:bg-raised hover:text-ink disabled:opacity-40">
                         {busy === `test:${server.name}` ? <Loader2 size={14} className="animate-spin" /> : <FlaskConical size={14} />} {t("mcp.test")}
                       </button>
                       <button type="button" disabled={busy !== null || signingIn !== null} onClick={() => openEditor(server.name)} className="rounded-lg p-2 text-ink-secondary hover:bg-raised hover:text-ink disabled:opacity-40" aria-label={t("mcp.editAria", { name: server.name })}><Pencil size={14} /></button>
@@ -760,7 +772,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
                         {busy === `toggle:${server.name}` && <Loader2 size={13} className="mr-1.5 animate-spin text-ink-secondary" />}
                         <Switch
                           checked={server.enabled}
-                          disabled={busy !== null || signingIn !== null}
+                          disabled={busy !== null || signingIn !== null || server.accessPending === true}
                           onClick={() => void toggle(server)}
                           aria-label={t("mcp.toggleAria", {
                             name: server.name,
@@ -774,7 +786,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
                   {hosted && <div className="mt-3 text-[12px] leading-relaxed text-ink-secondary">
                     <p>{t(hosted.notice)}</p>
                   </div>}
-                  <McpServerBotAccess server={server.name} disabled={busy !== null || signingIn !== null} summary={server.botAccess} enabled={server.enabled} onChanged={() => void api("/api/mcp/servers").then((result) => { if (mounted.current) listed(result.servers); }).catch(() => {})} />
+                  <McpServerBotAccess server={server.name} disabled={busy !== null || signingIn !== null} summary={server.botAccess} enabled={server.enabled} autoOpen={finishing === server.name} onChanged={() => void api("/api/mcp/servers").then((result) => { if (mounted.current) listed(result.servers); }).catch(() => {})} />
                   <McpAppsSwitch<McpServerListing> server={server} disabled={busy !== null || signingIn !== null} onSaved={(next) => { loadGeneration.current += 1; listed(next); }} />{renderSignIn(server)}
                   {connecting === server.name && !server.enabled && !result && (
                     <div role="status" data-mcp-testing className="mt-3 flex items-center gap-2 rounded-lg bg-raised px-3 py-2 text-[12px] text-ink-secondary">

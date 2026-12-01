@@ -638,4 +638,34 @@ describe("A saved server's switch", () => {
       now.mockRestore();
     }
   });
+
+  it("goes to the unfinished choice of bots on a server that was saved before saving its bots failed, without testing or switching it on", async () => {
+    fixture.bots = [{ id: "ps", name: "Personal Shopper" }];
+    const base = fixture.api.getMockImplementation()!;
+    fixture.api.mockImplementation(async (path: string, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "POST" && path === "/api/mcp/servers") {
+        fixture.servers = [...fixture.servers, { name: "vinted", type: "http", url: "https://mcp.vinted.example/mcp", headerKeys: [], enabled: false, optIn: true, accessPending: true,
+          botAccess: { state: { kind: "none", bots: 1 }, newBots: false, templateDecides: false, pending: true } }];
+        throw Object.assign(new Error("Nothing was saved (disk full)."), { body: { added: true, name: "vinted", code: "not_saved", view: { enabled: false, pending: true } } });
+      }
+      if ((init?.method ?? "GET") === "GET" && path === "/api/mcp/servers/vinted/bots") {
+        return { enabled: false, optIn: true, pending: true, newBots: false, templateDecides: false, state: { kind: "none", bots: 1 }, fingerprint: "f1",
+          bots: [{ id: "ps", name: "Personal Shopper", hidden: false, busy: false, inherits: true, selected: false, status: "not-selected", editable: true }] };
+      }
+      return base(path, init);
+    });
+    await click("Add server");
+    await type("textarea[aria-label='Server link or setup command']", "https://mcp.vinted.example/mcp");
+    await act(async () => ([...host.querySelectorAll("[data-mcp-add-access] label")].find((element) => element.textContent?.startsWith("Selected bots"))!.querySelector("input") as HTMLInputElement).click());
+    await settle();
+    await act(async () => host.querySelector<HTMLInputElement>('[data-mcp-bot-row="ps"] input')!.click());
+    await click("Add");
+    expect(host.querySelector("[data-mcp-editor]"), "the editor closes: the server exists").toBeNull();
+    expect(host.textContent).toContain("vinted was added and is off, but choosing its bots did not finish");
+    expect(host.querySelector('[data-mcp-access="vinted"] [data-mcp-access-sheet]'), "its Bots section is open to finish").not.toBeNull();
+    expect(calls("POST", "/api/mcp/servers/vinted/test"), "never tested").toEqual([]);
+    expect(calls("PATCH", "/api/mcp/servers/vinted"), "never switched on").toEqual([]);
+    expect(host.querySelector('[role="switch"][aria-label="Turn vinted on"]')!.hasAttribute("disabled")).toBe(true);
+    expect(host.querySelector("[data-mcp-access-pending]")).not.toBeNull();
+  });
 });

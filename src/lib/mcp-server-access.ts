@@ -20,6 +20,8 @@ export interface McpAccessRow {
 export interface McpAccessView {
   enabled: boolean;
   optIn: boolean;
+  /** A choice of bots for this server was started and not finished: it stays off until the choice is saved again. */
+  pending: boolean;
   locked?: McpAccessLock;
   newBots: boolean;
   templateDecides: boolean;
@@ -28,21 +30,24 @@ export interface McpAccessView {
   fingerprint: string;
 }
 
+/** `current`: what is saved is none of the three, because some bots have a fixed list that leaves this server out. Nothing to save until another is chosen. */
+export type McpAccessChoiceMode = McpAccessMode | "current";
+
 /** What the person is choosing in the sheet. */
 export interface McpAccessChoice {
-  mode: McpAccessMode;
+  mode: McpAccessChoiceMode;
   selected: ReadonlySet<string>;
 }
 
 export type McpAccessRequestBody = { mode: "all" } | { mode: "none" } | { mode: "selected"; bots: string[] };
 
-export const requestOf = (choice: McpAccessChoice): McpAccessRequestBody =>
-  choice.mode === "selected" ? { mode: "selected", bots: [...choice.selected] } : { mode: choice.mode };
+export const requestOf = (choice: McpAccessChoice): McpAccessRequestBody | null =>
+  choice.mode === "current" ? null : choice.mode === "selected" ? { mode: "selected", bots: [...choice.selected] } : { mode: choice.mode };
 
 /** The choice that matches what is saved now. */
 export function choiceOf(view: Pick<McpAccessView, "optIn" | "bots" | "state">): McpAccessChoice {
   const selected = new Set(view.bots.filter((bot) => bot.selected).map((bot) => bot.id));
-  if (!view.optIn) return { mode: "all", selected };
+  if (!view.optIn) return view.bots.some((bot) => !bot.selected) ? { mode: "current", selected } : { mode: "all", selected };
   return { mode: selected.size ? "selected" : "none", selected };
 }
 
@@ -58,12 +63,15 @@ export interface McpAccessDiff {
 /** Who gains and who loses access under `choice`, from the rows as read. Rows are what the bots can use by their own
  * selection; a bot with a fixed list that the server will add the name to is counted by that selection too. */
 export function diffOf(view: Pick<McpAccessView, "bots">, choice: McpAccessChoice): McpAccessDiff {
-  const wants = (row: McpAccessRow) => choice.mode === "all" || (choice.mode === "selected" && choice.selected.has(row.id));
+  const wants = (row: McpAccessRow) => choice.mode === "all" || (choice.mode === "selected" && choice.selected.has(row.id)) || (choice.mode === "current" && row.selected);
   const gains = view.bots.filter((row) => !row.selected && wants(row));
   const losses = view.bots.filter((row) => row.selected && !wants(row));
   const changed = [...gains, ...losses];
   return { gains, losses, blocked: changed.filter((row) => !row.editable), busy: changed.filter((row) => row.busy) };
 }
+
+/** The bots a legacy server leaves out: a fixed list without it, so the server is on for some bots and not others. */
+export const leftOutOf = (view: Pick<McpAccessView, "optIn" | "bots">): McpAccessRow[] => (view.optIn ? [] : view.bots.filter((bot) => !bot.selected));
 
 export const sameChoice = (view: Pick<McpAccessView, "optIn" | "bots" | "state">, choice: McpAccessChoice): boolean => {
   const now = choiceOf(view);
