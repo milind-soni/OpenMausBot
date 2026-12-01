@@ -178,11 +178,15 @@ export function botListing(
     ...(server.runsOn ? { runsOn: server.runsOn.label } : {}),
   };
   if (isRemoteMcpServer(server)) {
-    const scopes = server.oauth?.scopes?.length ? server.oauth.scopes : "the server's advertised scopes";
-    const oauth = server.oauth?.clientId ? {
-      oauth: { clientId: server.oauth.clientId, scopes, redirectUri: server.oauth.redirectUri ?? mcpOAuthRedirectUri(server.url) },
+    const url = botAddress(server.url);
+    const saved = server.oauth;
+    // The default redirect port is derived from the full URL, so it is shown only when nothing in the URL is hidden.
+    const redirectUri = saved?.redirectUri ?? (url === server.url ? mcpOAuthRedirectUri(server.url) : undefined);
+    const oauth = saved?.clientId ? {
+      oauth: { clientId: saved.clientId, ...(saved.scopes?.length ? { scopes: saved.scopes } : {}), ...(redirectUri ? { redirectUri } : {}) },
+      ...(saved.scopes?.length ? {} : { oauthScopes: "none saved: sign-in asks for the server's advertised scopes" }),
     } : {};
-    return { ...common, transport: server.type ?? "http", url: botAddress(server.url), headerKeys: Object.keys(server.headers ?? {}), ...oauth };
+    return { ...common, transport: server.type ?? "http", url, headerKeys: Object.keys(server.headers ?? {}), ...oauth };
   }
   return {
     ...common,

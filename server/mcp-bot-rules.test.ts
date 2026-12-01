@@ -160,8 +160,25 @@ describe("botListing", () => {
   it("says sign-in uses the server's advertised scopes when none are saved", () => {
     for (const scopes of [undefined, []]) {
       const listing = botListing("entra", remote({ oauth: { clientId: "entra-app", scopes } }), extra);
-      expect(listing.oauth).toMatchObject({ scopes: "the server's advertised scopes" });
+      expect(listing.oauth).not.toHaveProperty("scopes");
+      expect(listing.oauthScopes).toBe("none saved: sign-in asks for the server's advertised scopes");
     }
+  });
+
+  it("lists an oauth object the update schema accepts", () => {
+    const existing = remote({ oauth: { clientId: "entra-app" } });
+    const listing = botListing("entra", existing, extra);
+    const { body } = mergeBotUpdate(existing, { oauth: listing.oauth as Record<string, unknown> });
+    expect(parseMcpServerMutation("x", body, existing).ok).toBe(true);
+  });
+
+  it("leaves out a default redirect URI derived from a URL with hidden parts", () => {
+    for (const url of ["https://mcp.example.com/mcp?token=0", "https://user:pw@mcp.example.com/mcp"]) {
+      const listing = botListing("entra", remote({ url, oauth: { clientId: "entra-app" } }), extra);
+      expect(listing.oauth).toEqual({ clientId: "entra-app" });
+    }
+    const saved = botListing("entra", remote({ url: "https://mcp.example.com/mcp?token=0", oauth: { clientId: "entra-app", redirectUri: "http://127.0.0.1:3000/cb" } }), extra);
+    expect(saved.oauth).toEqual({ clientId: "entra-app", redirectUri: "http://127.0.0.1:3000/cb" });
   });
 
   it("strips the url query and redacts --api-key values in args", () => {
