@@ -8881,6 +8881,7 @@
   "routines.server.nothingNew": "Niente di nuovo dall'ultimo assegno",
   "routines.server.nothingNewBrief": "Controllato {checked}: niente di nuovo richiedeva l'AI, quindi non è partita nessuna esecuzione. Quello che vale la pena sapere va nel tuo Riepilogo.",
   "routines.server.nothingNewChecked": "Controllato {checked}: niente di nuovo richiedeva l'AI, quindi non è partita nessuna esecuzione.",
+  "routines.server.nothingNewHeld": "Controllato {checked} mentre un'altra esecuzione di questa automazione era ancora in corso: le novità aspettano che finisca.",
   "routines.server.part.checkedCalendar": "il tuo calendario",
   "routines.server.part.checkedMail": "la tua posta",
   "routines.server.part.checkedRuns": "i risultati delle tue altre automazioni",

@@ -8940,6 +8940,7 @@
   "routines.server.nothingNew": "Nada novo desde a última verificação",
   "routines.server.nothingNewBrief": "Verifiquei {checked}: nada novo precisava da IA, então nenhuma execução começou. O que vale saber vai para o seu Resumo.",
   "routines.server.nothingNewChecked": "Verifiquei {checked}: nada novo precisava da IA, então nenhuma execução começou.",
+  "routines.server.nothingNewHeld": "Verifiquei {checked} enquanto outra execução desta automação ainda estava em andamento: o que for novo espera ela terminar.",
   "routines.server.part.checkedCalendar": "sua agenda",
   "routines.server.part.checkedMail": "seus e-mails",
   "routines.server.part.checkedRuns": "os resultados das suas outras automações",

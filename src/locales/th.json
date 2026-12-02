@@ -8857,6 +8857,7 @@
   "routines.server.nothingNew": "ไม่มีอะไรใหม่ตั้งแต่ตรวจสอบครั้งล่าสุด",
   "routines.server.nothingNewBrief": "ตรวจสอบ{checked}แล้ว: ไม่มีอะไรใหม่ที่ต้องใช้ AI จึงไม่ได้เริ่มรอบการทำงาน สิ่งที่ควรรู้จะอยู่ในสรุปประจำวันของคุณ",
   "routines.server.nothingNewChecked": "ตรวจสอบ{checked}แล้ว: ไม่มีอะไรใหม่ที่ต้องใช้ AI จึงไม่ได้เริ่มรอบการทำงาน",
+  "routines.server.nothingNewHeld": "ตรวจสอบ{checked}แล้วขณะที่รอบอื่นของงานอัตโนมัตินี้ยังทำงานอยู่: สิ่งใหม่จะรอจนกว่ารอบนั้นจะเสร็จ",
   "routines.server.part.checkedCalendar": "ปฏิทินของคุณ",
   "routines.server.part.checkedMail": "อีเมลของคุณ",
   "routines.server.part.checkedRuns": "ผลลัพธ์ของระบบอัตโนมัติอื่นของคุณ",

@@ -7834,6 +7834,7 @@
   "routines.server.nothingNew": "自上次檢查以來沒有新內容",
   "routines.server.nothingNewBrief": "已檢查{checked}：沒有需要 AI 處理的新內容，所以沒有開始執行。值得知道的內容會放進你的簡報。",
   "routines.server.nothingNewChecked": "已檢查{checked}：沒有需要 AI 處理的新內容，所以沒有開始執行。",
+  "routines.server.nothingNewHeld": "已檢查{checked}，但這個自動化的另一次執行仍在進行：新內容會等它結束後再處理。",
   "routines.server.part.checkedCalendar": "你的行事曆",
   "routines.server.part.checkedMail": "你的郵件",
   "routines.server.part.checkedRuns": "你其他自動化的結果",

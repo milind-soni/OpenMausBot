@@ -8822,6 +8822,7 @@
   "routines.server.nothingNew": "自上次检查以来没有新内容",
   "routines.server.nothingNewBrief": "已检查{checked}：没有需要 AI 处理的新内容，所以没有开始运行。值得知道的内容会放进你的简报。",
   "routines.server.nothingNewChecked": "已检查{checked}：没有需要 AI 处理的新内容，所以没有开始运行。",
+  "routines.server.nothingNewHeld": "已检查{checked}，但这个自动化的另一次运行仍在进行：新内容会等它结束后再处理。",
   "routines.server.part.checkedCalendar": "你的日历",
   "routines.server.part.checkedMail": "你的邮件",
   "routines.server.part.checkedRuns": "你其他自动化的结果",

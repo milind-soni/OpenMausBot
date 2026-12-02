@@ -411,6 +411,22 @@ describe("routines with checks", () => {
     expect(h.manager.listRuns().find((run) => run.id === nothing.id)).toMatchObject({ output: "Nothing new since the last check", outputCode: "routines.server.nothingNew" });
   });
 
+  it("a Run now during another run of the routine says its finds wait, not that nothing needed the AI", async () => {
+    const h = harness();
+    const routine = h.watch();
+    h.answers.push({ run: { prompt: "batch", key: "batch-1" } });
+    await past(h, CHECK_BOOT_HOLD_MS + 15 * MINUTE);
+    h.answers.push({ read: ["mail"] });
+    const manual = h.manager.runNow(routine.id)!;
+    await h.settle();
+    expect(h.asked.at(-1)).toEqual({ name: "Keep an eye on my day", manual: true, hold: "running" });
+    expect(h.manager.listRuns().find((run) => run.id === manual.id)).toMatchObject({
+      status: "completed",
+      output: "Checked your mail while another run of this automation was still going: anything new waits until it ends.",
+      outputCode: "routines.server.nothingNewHeld",
+    });
+  });
+
   it("Run now checks first: nothing new completes quietly, found items fill the run", async () => {
     const h = harness();
     const routine = h.watch();

@@ -9,6 +9,7 @@ export const ROUTINE_LINE = {
   "routines.server.nothingNew": "Nothing new since the last check",
   "routines.server.nothingNewBrief": "Checked {checked}: nothing new needed the AI, so no run started. Anything worth knowing goes to your brief.",
   "routines.server.nothingNewChecked": "Checked {checked}: nothing new needed the AI, so no run started.",
+  "routines.server.nothingNewHeld": "Checked {checked} while another run of this automation was still going: anything new waits until it ends.",
   "routines.server.part.checkedCalendar": "your calendar",
   "routines.server.part.checkedMail": "your mail",
   "routines.server.part.checkedRuns": "your other automations' results",
@@ -135,11 +136,12 @@ const CHECKED_PART: Record<string, RoutineLineKey> = {
 };
 
 /** The line a Run now with nothing for the AI completes with: the sources its checks read, and for a brief watch where its
- * findings went, so a quiet run does not read as one that never started. */
-export function nothingNewLine(routine: { deliver?: string }, read: readonly string[] = []): { output: string; outputCode: RoutineLineKey; outputParams?: ServerTextParams } {
+ * findings went, so a quiet run does not read as one that never started. `held`: another run of the routine was active,
+ * so what the checks read waits for it instead of being judged now. */
+export function nothingNewLine(routine: { deliver?: string }, read: readonly string[] = [], held = false): { output: string; outputCode: RoutineLineKey; outputParams?: ServerTextParams } {
   const checked = CHECKED_PART[["calendar", "mail", "runs"].filter((check) => read.includes(check)).join(",")];
   if (!checked) return { output: routineLine("routines.server.nothingNew"), outputCode: "routines.server.nothingNew" };
-  const key = routine.deliver === "brief" ? "routines.server.nothingNewBrief" : "routines.server.nothingNewChecked";
+  const key = held ? "routines.server.nothingNewHeld" : routine.deliver === "brief" ? "routines.server.nothingNewBrief" : "routines.server.nothingNewChecked";
   return { output: routineLine(key, { checked }), outputCode: key, outputParams: { checked } };
 }
 
