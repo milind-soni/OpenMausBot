@@ -12,9 +12,10 @@ const SAVED: DepartmentPerson[] = [
 const ticked = (people: readonly DepartmentPerson[]) => new Map(people.map((person) => [personKey(person), { role: person.role ?? "", lead: person.lead === true }]));
 
 describe("a department's people dialog", () => {
-  it("lists the Organization's members by their full names, then the saved people who are not members", () => {
-    expect(departmentPeopleRows(MEMBERS, SAVED)).toEqual([
+  it("lists who is in the department, then the Organization's other members by their full names, then the saved people who are not members", () => {
+    expect(departmentPeopleRows([{ email: "ada@example.com", name: "Ada Obi" }, ...MEMBERS], SAVED)).toEqual([
       { id: "maya@example.com", name: "Maya Chen", email: "maya@example.com", outside: false },
+      { id: "ada@example.com", name: "Ada Obi", email: "ada@example.com", outside: false },
       { id: "leo@example.com", name: "Leo Okafor", email: "leo@example.com", outside: false },
       { id: "person:priya-agency", name: "Priya (agency)", outside: true },
       { id: "sam@elsewhere.example", name: "Sam Rivera", email: "sam@elsewhere.example", outside: true },

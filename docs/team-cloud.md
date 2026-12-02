@@ -34,6 +34,16 @@ keeps people apart on it. The bot box ([bot-box.md](bot-box.md)) is what makes t
   (`server/workspace-backup-team-private.ts`): no private conversation, none of its work folders or files only it used, no
   routine that lives in one nor any run that names one, no member's memory layer, no member's own MausBot, their inbox
   or anything under `people/`. Restoring such an export gives a team back everything but those.
+- **A department's people.** *Manage people* on a department's menu ticks members of the Organization into it, each
+  with an optional role and a star for a Lead (`members` in `section-contexts.json`). The list is the access itself
+  (`server/department-access.ts`), read at each check and written onto no bot: a ticked member sees and chats with every
+  bot of the department, one added later included, and the department's own group; a Lead can also edit those bots, and
+  change the department's people and brief without being an Admin, and nothing wider. Unticking someone takes it away
+  at once. A person's own MausBot is never covered, a bot open to everyone stays as open as it was, and a bot's own
+  sharing still counts: a person gets the higher of the two. People are matched by address, as sharing is, and a saved
+  person who is not a member of the Organization gets nothing. Bots still reach each other only with the same audience,
+  and that audience counts the department's people, so nobody reads through a bot they see the words of one they cannot.
+  Such a bot's copy says `departmentShared`, which lists it under *Team*.
 - **The order of bots.** Each User's list of bots is in their own order (`bot-orders.json`): their reorder (`PUT
   /api/bots/order`, any level, Can view included) changes only their list and reaches only their streams. Whoever has
   never ordered theirs sees the team's order, which an Owner's or Admin's reorder sets: an admin's order is the team's,

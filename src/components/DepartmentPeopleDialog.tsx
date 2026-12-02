@@ -4,7 +4,7 @@
 // before who are not members of the Organization stay on the list until someone unticks them and saves.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, Loader2, Star, Users, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Loader2, Star, Users, X } from "lucide-react";
 
 import type { DepartmentPerson } from "../../shared/departments";
 import { cn } from "@/lib/cn";
@@ -171,8 +171,8 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
                 );
               })}
             </div>
-            {more.above && <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-6 bg-gradient-to-b from-panel to-transparent" />}
-            {more.below && <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-panel to-transparent" />}
+            {more.above && <div aria-hidden="true" data-people-more="above" className="pointer-events-none absolute inset-x-0 top-0 flex h-9 items-start justify-center bg-gradient-to-b from-panel via-panel/80 to-transparent pt-0.5 text-ink-secondary"><ChevronUp size={16} /></div>}
+            {more.below && <div aria-hidden="true" data-people-more="below" className="pointer-events-none absolute inset-x-0 bottom-0 flex h-9 items-end justify-center bg-gradient-to-t from-panel via-panel/80 to-transparent pb-0.5 text-ink-secondary"><ChevronDown size={16} /></div>}
           </div>
         )}
 

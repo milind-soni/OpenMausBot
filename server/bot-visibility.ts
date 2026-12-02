@@ -195,6 +195,8 @@ export interface DepartmentRule {
   level(bot: VisibilityBot, email: string | undefined): BotAccessLevel;
   /** Whether this address is on the department's list. */
   member(email: string | undefined, section: string | undefined): boolean;
+  /** Whether the bot's department gives it to anyone but whoever looks after it. */
+  shares(bot: VisibilityBot): boolean;
 }
 
 export type ThreadOwner = { bot: string; group?: undefined } | { group: string; bot?: undefined };
@@ -243,6 +245,12 @@ export class VisibleSet {
     const bot = this.audiences ? this.bots.get(id) : undefined;
     if (!bot) return "chat";
     return higherLevel(memberLevel(bot, this.viewer.email), this.department?.level(bot, this.viewer.email) ?? "none");
+  }
+
+  /** The bot's department has people who see it: its shared chats are read by them. */
+  departmentShared(id: string): boolean {
+    const bot = this.bots.get(id);
+    return Boolean(bot && this.department?.shares(bot));
   }
 
   bot(id: string): boolean {
@@ -452,7 +460,7 @@ function withLevel<T extends object>(bot: T, visible: VisibleSet): T {
   if (typeof record.id !== "string") return bot;
   const yourAccess = visible.level(record.id);
   const { access: _access, ...rest } = record;
-  const audience = isRestricted(record.visibility) ? { onlyPeopleAdded: true as const } : {};
+  const audience = { ...(isRestricted(record.visibility) ? { onlyPeopleAdded: true as const } : {}), ...(visible.departmentShared(record.id) ? { departmentShared: true as const } : {}) };
   return (yourAccess === "edit" ? { ...rest, access: accessOf(record), yourAccess, ...audience } : { ...rest, yourAccess, ...audience }) as T;
 }
 

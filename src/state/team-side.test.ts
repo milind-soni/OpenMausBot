@@ -130,6 +130,7 @@ describe("what each side of the sidebar lists", () => {
     expect(sharedWithOthers({ ...owner, access: { everyone: "none", people: { "ada@acme.test": "edit" } } }), "the owner's own entry is nobody else").toBe(false);
     expect(sharedWithOthers({ ...owner, access: { everyone: "none", people: { "ben@acme.test": "view" } } })).toBe(true);
     expect(sharedWithOthers({ ...owner, access: { everyone: "chat", people: {} } })).toBe(true);
+    expect(sharedWithOthers({ ...owner, access: { everyone: "none", people: {} }, departmentShared: true }), "its department's people read it").toBe(true);
     expect(sharedWithOthers({ ...owner, visibility: "admins" }), "set up before levels, admins only").toBe(false);
     expect(sharedWithOthers({ ...owner, visibility: { people: ["ada@acme.test"] } })).toBe(false);
     expect(sharedWithOthers({ ...owner }), "set up before levels, everyone").toBe(true);

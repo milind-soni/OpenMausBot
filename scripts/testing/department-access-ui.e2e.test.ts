@@ -108,13 +108,13 @@ const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group
     const onboarding = { completedAt: new Date().toISOString(), version: WELCOME_VERSION, hintsSeen: [...TOUR_STEPS.map((step) => step.id), ...SPOTLIGHTS, "cloud-welcome-done", "cloud-setup-hidden"] };
     expect((await team.as(olive, "PATCH", "/api/config", { onboarding, language: "en" })).status).toBe(200);
     for (const token of [olive, mira, leo]) await team.as(token, "PUT", "/api/me/welcome", { welcomed: true });
-    const bot = async (name: string) => {
-      const made = await team.as(olive, "POST", "/api/bots", { name });
+    const bot = async (name: string, open = false) => {
+      const made = await team.as(olive, "POST", "/api/bots", { name, ...(open ? { visibility: "everyone" } : {}) });
       expect(made.status, JSON.stringify(made.body)).toBe(201);
       return made.body.bot as Bot;
     };
     for (const name of ["Closer", "Prospector"]) sales.push(await bot(name));
-    const support = [await bot("Helper"), await bot("Triage")];
+    const support = [await bot("Helper", true), await bot("Triage", true)];
     for (const [name, bots] of [["Sales", sales], ["Support", support]] as const) {
       const made = await team.as(olive, "POST", "/api/sidebar-sections", { name, botIds: bots.map((one) => one.id) });
       expect(made.status, JSON.stringify(made.body)).toBe(200);
@@ -131,7 +131,7 @@ const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group
     expect((await team.as(olive, "PUT", "/api/sidebar-sections/members?section=Sales", people(MIRA))).status).toBe(200);
     expect(await salesSeenBy(mira)).toEqual(["Closer:chat", "Prospector:chat"]);
     expect(await salesSeenBy(leo)).toEqual([]);
-    expect((await botsOf(mira)).some((bot) => bot.name === "Helper"), "another department's bots stay hidden").toBe(false);
+    expect((await botsOf(olive)).filter((bot) => (bot as { departmentShared?: boolean }).departmentShared).map((bot) => bot.name).sort(), "which puts them on Olive's Team side").toEqual(["Closer", "Prospector"]);
 
     // A bot that joins the department later needs no second step.
     const made = await team.as(olive, "POST", "/api/bots", { name: "Quoter" });
@@ -177,9 +177,11 @@ const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group
     await app.until(`!document.querySelector('[data-default-group="Sales"]') && [...document.querySelectorAll('[data-sidebar-group-row]')].some((row) => !row.dataset.sidebarGroupRow.startsWith('default-group:'))`);
     await app.evaluate(`document.querySelector('[data-default-group="team"] [data-sidebar-group-row]').click(); true`);
     await app.until(`!document.querySelector('[data-default-group="team"]')`);
-    // Back on a bot, so neither group's row is drawn selected.
-    await app.evaluate(`[...document.querySelectorAll('[data-section="Support"]')][0].scrollIntoView(); true`);
-    const groups = (await team.as(olive, "GET", "/api/groups")).body.groups as Array<{ id: string; name: string; defaultKind?: string }>;
+    // Back on the bot that was open, so the two pictures differ only by what opening a group changed.
+    await app.evaluate(`document.querySelector('[data-sidebar-bot-row="${sales[2]!.id}"]').click(); true`);
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    await app.evaluate(`document.querySelector('[data-default-group], [data-section="Sales"]').scrollIntoView({ block: 'center' }); true`);
+    const groups = (await team.as(olive, "GET", "/api/bots?messages=0")).body.groups as Array<{ id: string; name: string; defaultKind?: string }>;
     const salesGroup = groups.find((group) => group.defaultKind === "department")!, everyone = groups.find((group) => group.defaultKind === "team")!;
     expect([salesGroup.name, everyone.name]).toEqual(["Sales", "Everyone"]);
     expect(await app.evaluate<string[]>(ROWS), "nothing moved").toEqual(before);
@@ -205,8 +207,12 @@ const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group
     expect(dialog).not.toMatch(/Add person|Also grant|Email \\(optional\\)/);
     expect(await app.evaluate<string[]>(`[...document.querySelectorAll('[data-person-row] [role="checkbox"][aria-checked="true"]')].map((box) => box.closest('[data-person-row]').dataset.personRow)`)).toEqual([MIRA.email]);
     expect(await app.evaluate<boolean>(`(() => { const list = document.querySelector('[data-people-list]'); return list.scrollHeight > list.clientHeight; })()`), "more people than fit").toBe(true);
-    await app.evaluate(`document.querySelector('[data-person-row="${LEO.email}"] [role="checkbox"]').click(); true`);
+    for (const email of [LEO.email, "anneliese.vandenberg@acme.test"]) await app.evaluate(`document.querySelector('[data-person-row="${email}"] [role="checkbox"]').click(); true`);
     await app.until(`document.querySelector('[data-person-row="${LEO.email}"] input')`);
+    expect(await app.evaluate<string[]>(`[...document.querySelectorAll('[data-person-row]')].slice(0, 2).map((row) => row.dataset.personRow)`), "who is in the department comes first").toEqual([MIRA.email, "anneliese.vandenberg@acme.test"]);
+    expect(await app.evaluate<string | null>(`document.querySelector('[data-people-more]')?.dataset.peopleMore ?? null`), "and the list says there is more below").toBe("below");
+    await app.evaluate(`(() => { const role = document.querySelector('[data-person-row="${MIRA.email}"] input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      set.call(role, 'Head of Sales'); role.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
     await app.pictures("03-people-dialog");
     await app.evaluate(`[...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent.trim() === "Save").click(); true`);
     await app.until(`!document.querySelector('[data-people-list]')`);

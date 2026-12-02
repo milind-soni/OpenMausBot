@@ -21,24 +21,26 @@ const addressOf = (email: string | undefined): string => email?.trim().toLowerCa
 /** What a saved person's row goes by: their address, else the id they were saved with. */
 export const personKey = (person: Pick<DepartmentPerson, "id" | "email">): string => addressOf(person.email) || person.id;
 
-/** The Organization's members first, as the server lists them, then the people saved here who are not among them. */
+/** The people already in the department first, then the Organization's other members as the server lists them, then
+ * the people saved here who are not members. The order holds while the dialog is open, so a tick never moves a row. */
 export function departmentPeopleRows(members: readonly OrganizationMember[], saved: readonly DepartmentPerson[]): PersonRow[] {
-  const rows: PersonRow[] = [];
+  const inside: PersonRow[] = [], others: PersonRow[] = [], outside: PersonRow[] = [];
   const taken = new Set<string>();
   for (const member of members) {
     const email = addressOf(member.email);
     if (!email || taken.has(email)) continue;
     taken.add(email);
-    rows.push({ id: email, name: member.name?.trim() || saved.find((person) => addressOf(person.email) === email)?.name || email, email, outside: false });
+    const before = saved.find((person) => addressOf(person.email) === email);
+    (before ? inside : others).push({ id: email, name: member.name?.trim() || before?.name || email, email, outside: false });
   }
   for (const person of saved) {
     const id = personKey(person);
     if (taken.has(id)) continue;
     taken.add(id);
     const email = addressOf(person.email);
-    rows.push({ id, name: person.name, ...(email ? { email } : {}), outside: true });
+    outside.push({ id, name: person.name, ...(email ? { email } : {}), outside: true });
   }
-  return rows;
+  return [...inside, ...others, ...outside];
 }
 
 /** What is saved: every ticked row, a person saved before keeping the id (and, outside the Organization, the name) they had. */

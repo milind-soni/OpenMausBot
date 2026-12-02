@@ -8,6 +8,7 @@
 // compares is audienceOf here (the bot's own sharing widened by its department's people), so a department person never
 // reads, through a bot they see, the words of a bot they cannot.
 import { higherLevel, type BotAccessLevel } from "../shared/bot-access.ts";
+import { botOwner, type OwnedBot } from "../shared/bot-owner.ts";
 import type { DepartmentPerson } from "../shared/departments.ts";
 import type { BotVisibility } from "../shared/wire.ts";
 import { storedVisibility } from "./bot-visibility.ts";
@@ -27,20 +28,26 @@ type Roster = Map<string, Map<string, "chat" | "edit">>;
 /** Null anywhere but a Team Cloud, where no list gives access. The server sets it once as it starts (index.ts); this
  * file reads no data itself, so everything that compares audiences can import it. */
 let source: DepartmentAccessSource | null = null;
+/** The roster built from one reading of the saved people; a save hands back a new reading, and so a new roster. */
+let built: { people: Record<string, readonly DepartmentPerson[]>; roster: Roster } | null = null;
 
+/** Also called when the Organization's members change, so the roster is built again with who is a member now. */
 export function configureDepartmentAccess(next: DepartmentAccessSource | null): void {
   source = next;
+  built = null;
 }
 
 const address = (email: string | undefined | null): string => email?.trim().toLowerCase() ?? "";
 const sectionOf = (section: string | undefined | null): string => section?.trim() || "";
 
-/** Each department's organization members and what its list gives them. Who is a member is asked every time, so
- * someone who leaves the organization loses this with everything else. */
+/** Each department's organization members and what its list gives them. */
 function roster(): Roster {
   const out: Roster = new Map();
   if (!source) return out;
-  for (const [section, people] of Object.entries(source.people())) {
+  const saved = source.people();
+  if (built?.people === saved) return built.roster;
+  built = { people: saved, roster: out };
+  for (const [section, people] of Object.entries(saved)) {
     const levels = new Map<string, "chat" | "edit">();
     for (const person of people) {
       const email = address(person.email);
@@ -73,6 +80,15 @@ export function inDepartment(email: string | undefined | null, section: string |
   const name = sectionOf(section);
   const who = address(email);
   return Boolean(name && who && roster().get(name)?.has(who));
+}
+
+/** Whether the bot's department gives it to anyone but whoever looks after it: its shared chats then have readers. */
+export function departmentShares(bot: DepartmentBot & OwnedBot): boolean {
+  const section = covered(bot);
+  const people = section ? roster().get(section) : undefined;
+  if (!people?.size) return false;
+  const owner = botOwner(bot);
+  return [...people.keys()].some((email) => email !== owner);
 }
 
 /** Who sees the bot: its own sharing, and for a bot not open to everyone its department's people as well. */

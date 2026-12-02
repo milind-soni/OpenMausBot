@@ -2,9 +2,9 @@ import { rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { requiredScope, type RequestAuth } from "./request-auth.ts";
-import { sameAudience, VisibleSet, type DepartmentRule, type VisibilityBot, type VisibilityGroup, type Viewer } from "./bot-visibility.ts";
+import { memberBot, sameAudience, VisibleSet, type DepartmentRule, type VisibilityBot, type VisibilityGroup, type Viewer } from "./bot-visibility.ts";
 import { DATA_DIR } from "./config.ts";
-import { audienceOf, configureDepartmentAccess, departmentLevel, inDepartment, leadsDepartment, mayManageDepartment } from "./department-access.ts";
+import { audienceOf, configureDepartmentAccess, departmentLevel, departmentShares, inDepartment, leadsDepartment, mayManageDepartment } from "./department-access.ts";
 import { peerAllowed } from "./peer-roster.ts";
 import { relayedSendRefusal } from "./host/bot-access-gate.ts";
 import { callRoute } from "./routes/call-route.ts";
@@ -14,7 +14,7 @@ import { departmentPeopleNow, ensureSections, readDepartmentMembers, readSection
 
 const MAYA = "maya@example.com", LEO = "leo@example.com", OUTSIDER = "sam@elsewhere.example";
 const ORGANIZATION = new Set([MAYA, LEO, "admin@example.com"]);
-const RULE: DepartmentRule = { audience: audienceOf, level: departmentLevel, member: inDepartment };
+const RULE: DepartmentRule = { audience: audienceOf, level: departmentLevel, member: inDepartment, shares: departmentShares };
 /** A Team Cloud: every conversation here is the team's. */
 const TEAM = { of: () => "team" as const, person: null };
 
@@ -125,6 +125,18 @@ describe("a department's people list gives access to its bots", () => {
     expect(seen(bots, MAYA, groups).group("other")).toBe(false);
     expect(seen(bots, MAYA, groups).group("support")).toBe(false);
     expect(seen(bots, LEO, groups).group("sales")).toBe(false);
+  });
+
+  it("says on a bot's copy that its department shares it, so it is listed with the team's", () => {
+    const closer = bot("closer", { createdBy: MAYA } as Partial<VisibilityBot>);
+    writeDepartmentMembers("Sales", [{ name: "Maya Chen", email: MAYA }]);
+    expect(departmentShares(closer), "nobody but whoever looks after it").toBe(false);
+    writeDepartmentMembers("Sales", [{ name: "Maya Chen", email: MAYA }, { name: "Leo", email: LEO }]);
+    expect(departmentShares(closer)).toBe(true);
+    const admin = new VisibleSet([closer], [], { kind: "all", email: "admin@example.com" }, undefined, TEAM, RULE);
+    expect(memberBot({ id: "closer", threadId: "t-closer", visibility: "admins" }, admin)).toMatchObject({ yourAccess: "edit", departmentShared: true, onlyPeopleAdded: true });
+    expect(memberBot({ id: "closer", threadId: "t-closer", visibility: "admins" }, seen([closer], LEO))).toMatchObject({ yourAccess: "chat", departmentShared: true });
+    expect(departmentShares(bot("helper", { section: "Support" }))).toBe(false);
   });
 
   it("keeps the wall between bots at who really sees them", () => {
