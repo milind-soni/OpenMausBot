@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -258,6 +258,58 @@ describe("recordMcpAppCall", () => {
     expect(row("m2")).toMatchObject({ kind: "app", app: { blocked: "unavailable" } });
     expect(saveAudio).toHaveBeenCalledTimes(1);
   }, 30_000);
+
+  // A voice-note style tool: text plus a resource_link; the bytes stay on the server for its view to read.
+  const AUDIO_URI = "fake-app://audio/board.mp3";
+  const LINK = { type: "resource_link", uri: AUDIO_URI, name: "Voice note", mimeType: "audio/mpeg" };
+  const linked = (env: Record<string, string> = {}) => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-fake-app-log-"));
+    cleanup.push(() => removeTempDir(dir));
+    const log = join(dir, "frames.jsonl");
+    const audioEnv = { FAKE_APP_AUDIO: MP3.toString("base64"), FAKE_APP_LOG: log, ...env };
+    const reads = () => { try { return readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((frame) => frame.method === "resources/read" && frame.params?.uri === AUDIO_URI).length; } catch { return 0; } };
+    return { audioEnv, reads };
+  };
+
+  it("reads a linked MP3 once and keeps it playable when the app row cannot load", async () => {
+    const { audioEnv, reads } = linked();
+    const { record, rows } = setup({ servers: { board: { ...board({ FAKE_APP_MIME: "text/html", ...audioEnv }), enabled: true } } });
+    expect(await record(withAudio(LINK), ROOM)).toEqual({ ok: true, messageId: "m1" });
+    const message = rows(ROOM)[0]!;
+    expect(message).toMatchObject({ kind: "text", text: "Fake App · Show board\nBoard with 3 cards", attachments: [{ kind: "audio", mime: "audio/mpeg" }] });
+    expect(message).not.toHaveProperty("app");
+    expect(readAttachment(basename(message.attachments![0]!.path))).toEqual({ bytes: MP3, mime: "audio/mpeg" });
+    expect(saveAudio).toHaveBeenCalledExactlyOnceWith(MP3, "audio/mpeg");
+    expect(reads()).toBe(1);
+  }, 30_000);
+
+  it("never reads a linked MP3 while the app works, so the player is the only audio", async () => {
+    const { audioEnv, reads } = linked();
+    const { record, row } = setup({ servers: { board: { ...board(audioEnv), enabled: true } } });
+    expect(await record(withAudio(LINK))).toEqual({ ok: true, messageId: "m1" });
+    expect(row("m1")).toMatchObject({ kind: "app", app: { source: "mcp" } });
+    expect(row("m1").app.blocked).toBeUndefined();
+    expect(row("m1").attachments).toBeUndefined();
+    expect(saveAudio).not.toHaveBeenCalled();
+    expect(reads()).toBe(0);
+  }, 30_000);
+
+  it("keeps the blocked app row for a linked error result, a non-MP3 link or resource, or bytes that are not MP3", async () => {
+    for (const [env, link, isError] of [
+      [{}, LINK, true],
+      [{}, { ...LINK, mimeType: "audio/wav" }, false],
+      [{}, { ...LINK, uri: "fake-app://audio/missing.mp3" }, false],
+      [{ FAKE_APP_AUDIO_MIME: "audio/wav" }, LINK, false],
+      [{ FAKE_APP_AUDIO: Buffer.from("not an MP3").toString("base64") }, LINK, false],
+    ] as Array<[Record<string, string>, Record<string, unknown>, boolean]>) {
+      const { audioEnv } = linked(env);
+      const { record, row } = setup({ servers: { board: { ...board({ FAKE_APP_MIME: "text/html", ...audioEnv }), enabled: true } } });
+      expect(await record(withAudio(link, isError))).toEqual({ ok: true, messageId: "m1" });
+      expect(row("m1")).toMatchObject({ kind: "app", app: { blocked: "unavailable" } });
+      expect(row("m1").attachments).toBeUndefined();
+    }
+    expect(saveAudio).not.toHaveBeenCalled();
+  }, 60_000);
 });
 
 describe("access", () => {
