@@ -48,15 +48,7 @@ export function cloudOfferFor(facts: CloudOfferFacts): boolean | null {
   if (facts.sold === null || facts.organization === null) return null;
   const audience = whatsNewAudience(facts.account);
   if (audience === null) return null;
-  if (ownServer(facts.account)) return false;
   return audience === "none" && buyOfferAllowed(cloudPlanView(facts.account));
-}
-
-/** A server or computer of the person's own on their account (a server plan's own server): the Admin calls that plan
- * "free", so the list of their Clouds is the one sign of it the desktop has. An account with a server plan and no server
- * signed in yet can't be told apart. */
-function ownServer(account: CloudAccountState | null): boolean {
-  return (account?.clouds ?? []).some(cloud => cloud.runsOn === "server" || cloud.managed === false);
 }
 
 /** Signed in to an account that had a plan of its own before (a Cloud of its own on its list, ended, or a plan last

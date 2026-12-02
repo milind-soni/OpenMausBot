@@ -2229,10 +2229,9 @@ describe("the MausBot Cloud popup, once after the update", () => {
     expect(html, "no button marked to take focus").not.toContain("data-primary");
   });
 
-  it("a server of their own on the account (a server plan the Admin calls free): never", async () => {
+  it("a self-hosted server of their own connected to the account, and no Cloud plan: shown on this computer's page", async () => {
     account = { ...free, clouds: [{ id: "srv_1", name: "Home server", color: null, role: "owner", tier: null, runsOn: "server", status: "ready", origin: null, teamId: null, primary: false, managed: false }] };
-    expect(await relaunch().then(quiet)).not.toContain(TITLE);
-    expect(storage.get(CLOUD_OFFER_NOTICE)).toBeUndefined();
+    expect(await relaunch().then(quiet)).toContain(TITLE);
   });
 
   it("never on a branded build, a desktop that doesn't sell Cloud, or with promotional messages off", async () => {

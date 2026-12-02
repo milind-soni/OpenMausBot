@@ -45,10 +45,9 @@ describe("who is offered MausBot Cloud", () => {
     expect(cloudOfferFor(facts({ promotions: false }))).toBe(false);
   });
 
-  it("never an account with a server or computer of its own on it: a server plan, which the Admin calls free", () => {
+  it("an account with a self-hosted server of its own connected, and no Cloud plan: offered too", () => {
     const server = { id: "s1", name: "Home server", color: null, role: "owner" as const, tier: null, runsOn: "server" as const, status: "ready" as const, origin: null, teamId: null, primary: false, managed: false };
-    expect(cloudOfferFor(facts({ account: { ...free, clouds: [server] } }))).toBe(false);
-    expect(cloudOfferFor(facts({ account: { ...free, clouds: [{ ...server, status: "ended" as const }] } })), "ended too: it was theirs").toBe(false);
+    expect(cloudOfferFor(facts({ account: { ...free, clouds: [server] } }))).toBe(true);
   });
 
   it("a plan that can't be checked now is no offer (asked again on a later launch); a sign-in or answer not in yet is a wait", () => {
