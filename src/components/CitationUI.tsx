@@ -28,7 +28,7 @@ function focusComposer(): void {
   requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-tour="composer"] textarea')?.focus());
 }
 
-const CITATION_POPOVER = "popover-surface fixed z-50 rounded-xl border border-hairline/50 bg-menu p-3 text-start text-ink shadow-2xl shadow-black/50";
+const CITATION_POPOVER = "popover-surface fixed z-[60] rounded-xl border border-hairline/50 bg-menu p-3 text-start text-ink shadow-2xl shadow-black/50";
 const CITATION_NOTE = "text-[12px] leading-4";
 const CITATION_BUTTON = "ui-button touch:min-h-10";
 
@@ -239,7 +239,7 @@ function CiteButton({ buttonRef, point, tooLong, shortcut, onCite, onDismiss }: 
       onKeyDown={(event) => {
         if (event.key === "Escape") { event.preventDefault(); onDismiss(); }
       }}
-      className="fixed z-50 flex items-center gap-1.5 rounded-full border border-hairline/50 bg-panel px-3 py-1.5 text-[12px] font-medium text-ink shadow-lg disabled:text-danger"
+      className="fixed z-[60] flex items-center gap-1.5 rounded-full border border-hairline/50 bg-panel px-3 py-1.5 text-[12px] font-medium text-ink shadow-lg disabled:text-danger"
       style={point}
     >
       <Quote size={13} aria-hidden="true" /> {t(tooLong ? "chat.citation.shorten" : "chat.citation.cite")}

@@ -192,6 +192,19 @@ test("after the page moves on, a hidden rail waits a few seconds for the new pag
   assert.deepEqual([w.rail.shown(), w.page.told.at(-1)], [false, 0], "until that one offers its button");
 });
 
+test("a rail's page that loads after the page beside said its skin still wears it", () => {
+  const w = world();
+  w.rail.attach(w.win);
+  w.rail.refresh();
+  const skins = () => w.made[0].webContents.sent.filter(([channel]) => channel === "rail:skin").map(([, value]) => value);
+  w.made[0].webContents.emit("did-finish-load");
+  assert.deepEqual(skins(), [], "nothing said yet: the rail keeps its own skin");
+  w.rail.wearSkin("graphite");
+  assert.deepEqual(skins(), ["graphite"], "told at once");
+  w.made[0].webContents.emit("did-finish-load");
+  assert.deepEqual(skins(), ["graphite", "graphite"], "and again when its page loads again");
+});
+
 test("the traffic lights sit in the frame's top bar beside a page that draws it, and go back where an older release left room for them", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const w = world();

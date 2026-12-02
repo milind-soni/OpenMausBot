@@ -5,9 +5,10 @@ import { cn } from "@/lib/cn";
 import { hiddenFromSidebar } from "@/lib/default-bot";
 import { t } from "@/lib/i18n";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { openBot, useStore, type AppState, type Bot, type Group } from "@/state/store";
+import { openBot, type AppState, type Bot, type Group } from "@/state/store";
 import { listedSide, setTeamSide, showTeamSide, sideOfThread, teamSide, teamSideView, useTeamSide, type TeamSide } from "@/state/team-side";
-import { useStoreSelector } from "@/state/store-select";
+import { useStoreRef } from "@/state/store-ref";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { markTeamPrivateChatsLineSaid, sharedChatAudience } from "./TeamPrivateChatsLine";
 
 const SIDES = [{ side: "me", label: "teamSide.me", Icon: Lock }, { side: "team", label: "teamSide.team", Icon: Users }] as const;
@@ -25,9 +26,9 @@ export function useTeamSideLists(state: Pick<AppState, "bots" | "groups" | "conf
   const { team, side } = useTeamSide();
   noteStart(state, team);
   const onTeam = state.config?.team ? team : null;
-  const last = useRef<{ inputs: readonly unknown[]; view: ReturnType<typeof teamSideView<Bot, Group>> } | null>(null);
+  const last = useRef<{ inputs: readonly unknown[]; view: ReturnType<typeof teamSideView<Bot, Group>> & { side: TeamSide } } | null>(null);
   const inputs = [state.bots, state.groups, onTeam, side] as const;
-  if (!last.current || inputs.some((input, index) => input !== last.current!.inputs[index])) last.current = { inputs, view: teamSideView(state.bots, state.groups, onTeam, side) };
+  if (!last.current || inputs.some((input, index) => input !== last.current!.inputs[index])) last.current = { inputs, view: { ...teamSideView(state.bots, state.groups, onTeam, side), side } };
   return last.current.view;
 }
 
@@ -63,14 +64,20 @@ function FirstLine({ teamId }: { teamId: string }) {
  * conversation (a phone's bot list), so choosing a side changes the list and opens nothing.
  */
 export function TeamSideSwitch({ compact, listOnly = false }: { compact: boolean; listOnly?: boolean }) {
-  const { state, dispatch } = useStore();
+  const slice = useStoreSelector(
+    (state) => ({ bots: state.bots, groups: state.groups, config: state.config, revealThread: state.revealThread }),
+    sameFields,
+  );
+  const store = useStoreRef();
+  const dispatch = useStoreDispatch();
   const showThreads = useShowThreads();
   const { team, side } = useTeamSide();
-  const view = useTeamSideLists(state);
+  const view = useTeamSideLists(slice);
   if (!team || !view.switchable) return null;
   const choose = (next: TeamSide) => {
     if (next === side) return;
     setTeamSide(next, team);
+    const state = store.state();
     if (listOnly || state.activeView !== "chat") return;
     const there = teamSideView(state.bots, state.groups, team, next);
     if (there.groups.some((group) => group.id === state.selectedId)) return;
@@ -123,11 +130,17 @@ export function forgetShownConversations(): void {
  * never kept: the page goes back to the side they chose, to their own conversation with this bot when it is listed there.
  */
 export function TeamAudienceLabel({ bot, group }: { bot?: Bot; group?: Group }) {
-  const { state, dispatch } = useStore();
+  const { teamName, revealThread } = useStoreSelector(
+    (state) => ({ teamName: state.config?.team?.name, revealThread: state.revealThread }),
+    sameFields,
+  );
+  const store = useStoreRef();
+  const latest = useRef(store);
+  latest.current = store;
+  const dispatch = useStoreDispatch();
   const showThreads = useShowThreads();
   const { team } = useTeamSide();
-  noteStart(state, team);
-  const teamName = state.config?.team?.name;
+  noteStart({ revealThread }, team);
   const readers: TeamSide | null = !team || !teamName ? null : group ? "team" : bot ? sideOfThread(bot, bot.threadId) : null;
   const side: TeamSide | null = readers && bot && !group ? listedSide(bot, bot.threadId) : readers;
   const shown = group?.threadId ?? bot?.threadId;
@@ -135,6 +148,7 @@ export function TeamAudienceLabel({ bot, group }: { bot?: Bot; group?: Group }) 
   useEffect(() => {
     const chat = group?.id ?? bot?.id;
     if (!team || !person || !side || !shown || !chat) return;
+    const state = latest.current.state();
     const justMade = known.size > 0 && !known.has(shown);
     known = new Set([...state.bots.flatMap((each) => (each.tasks ?? []).map((task) => task.threadId)), ...state.groups.map((each) => each.threadId)]);
     if (state.activeView !== "chat" || state.selectedId !== chat) return;

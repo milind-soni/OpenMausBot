@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, AtSign, Bell, CheckCircle2, CircleHelp, HandHelping, Info, KeyRound, LogIn, Newspaper, Pin, RotateCcw, Trash2, Wallet, X, type LucideIcon } from "lucide-react";
-import { api, useStore, openThread, type Action } from "@/state/store";
+import { api, openThread, type Action } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { setNotificationTrayPinned } from "@/lib/notification-preferences";
@@ -69,8 +71,12 @@ export function filterNotifications<T extends { botId: string }>(entries: T[], b
 
 /** `bar` is the top bar's button class, which also selects the top-bar layout. */
 export function NotificationBell({ bar }: { bar?: string }) {
-  const { state, dispatch } = useStore();
-  const unread = state.notifications.reduce((count, n) => count + (n.read ? 0 : 1), 0);
+  const state = useStoreSelector((s) => ({
+    notificationsOpen: s.notificationsOpen,
+    unread: s.notifications.reduce((count, n) => count + (n.read ? 0 : 1), 0),
+  }), sameFields);
+  const dispatch = useStoreDispatch();
+  const unread = state.unread;
   return (
     <button
       type="button"
@@ -93,8 +99,8 @@ export function NotificationBell({ bar }: { bar?: string }) {
 
 /** The bell on the window's right edge, for windows without the top bar (a browser, or the frame turned off). */
 export function NotificationRail() {
-  const { state } = useStore();
-  if (state.notificationsOpen) return null;
+  const notificationsOpen = useStoreSelector((s) => s.notificationsOpen);
+  if (notificationsOpen) return null;
   return (
     <aside aria-label={t("notifications.title")} className="absolute right-0 top-1/2 z-20 -translate-y-1/2 rounded-l-lg border border-r-0 border-hairline/40 bg-panel p-1 shadow-sm">
       <NotificationBell />
@@ -119,7 +125,14 @@ export async function postNotificationRead(path: string, dispatch: (action: Acti
 }
 
 export function NotificationsPanel() {
-  const { state, dispatch } = useStore();
+  const state = useStoreSelector((s) => ({
+    notifications: s.notifications,
+    notificationsPinned: s.notificationsPinned,
+    bots: s.bots,
+    groups: s.groups,
+  }), sameFields);
+  const store = useStoreRef();
+  const dispatch = useStoreDispatch();
   const [toast, setToast] = useUndoToast();
   const pendingClear = useRef<number | null>(null);
   const commitClear = useCallback(() => {
@@ -155,7 +168,7 @@ export function NotificationsPanel() {
       dispatch({ type: "notificationRead", id: entry.id });
       void postNotificationRead(`/api/notifications/${entry.id}/read`, dispatch);
     }
-    openThread(dispatch, { botId: entry.botId, threadId: entry.threadId }, state, showThreads);
+    openThread(dispatch, { botId: entry.botId, threadId: entry.threadId }, store.state(), showThreads);
     if (!state.notificationsPinned) dispatch({ type: "toggleNotifications", open: false });
   };
 

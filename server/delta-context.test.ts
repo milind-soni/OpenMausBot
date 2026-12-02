@@ -5,6 +5,7 @@ import {
   Handoffs,
   UNSEEN_MAX_BYTES,
   UNSEEN_MAX_MESSAGES,
+  contextText,
   handedStateUsable,
   isContextMessage,
   recordHanded,
@@ -22,6 +23,13 @@ const msg = (id: string, text = `text ${id}`, extra: Partial<ContextMessage> = {
   ({ id, role: "assistant", text, ...extra });
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `m${i}`);
 const unseenIds = (order: string[], state: HandedState) => unseenMessages(order.map((id) => msg(id)), order, state).map((m) => m.id);
+const CITED = `<!--omb-citation-v1:${"A".repeat(64)}-->\n> Quoted message:\n> the answer`;
+
+describe("contextText", () => {
+  it("keeps a quoted message's hidden citation payload out of what a provider reads", () => {
+    expect(contextText({ text: CITED })).toBe("> Quoted message:\n> the answer");
+  });
+});
 
 describe("recordHanded", () => {
   it("folds a contiguous received run into `through` and keeps the rest as ids", () => {
