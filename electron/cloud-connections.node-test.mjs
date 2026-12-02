@@ -26,7 +26,7 @@ function computer({ connections, answers = {}, release = () => ({ released: true
 }
 
 /** My Cloud's own routes over the owner session, each call recorded; `reply` answers anything not set up here. */
-function cloud({ connections = [], engines = [], commands = ["npx", "node"], reply = () => ({ status: 200, body: {} }), readyAfter = 0, vaultKeys = false, mcpAccess = false } = {}) {
+function cloud({ connections = [], engines = [], commands = ["npx", "node"], reply = () => ({ status: 200, body: {} }), readyAfter = 0, vaultKeys = false, mcpAccess = false, mcpAccessReplace = false } = {}) {
   const calls = [];
   let reads = 0;
   return {
@@ -35,7 +35,7 @@ function cloud({ connections = [], engines = [], commands = ["npx", "node"], rep
       calls.push([method, route, body]);
       if (method === "GET" && route === "/api/cloud-connections") {
         reads++;
-        return { ok: true, status: 200, body: { computer: { environmentId: "env-cloud", label: "omb-u-1" }, connections, engines: reads > readyAfter ? engines : [], commands, ...(vaultKeys ? { vaultKeys } : {}), ...(mcpAccess ? { mcpAccess } : {}) } };
+        return { ok: true, status: 200, body: { computer: { environmentId: "env-cloud", label: "omb-u-1" }, connections, engines: reads > readyAfter ? engines : [], commands, ...(vaultKeys ? { vaultKeys } : {}), ...(mcpAccess ? { mcpAccess } : {}), ...(mcpAccessReplace ? { mcpAccessReplace } : {}) } };
       }
       const answer = reply(method, route, body) ?? { status: 200, body: {} };
       return { ok: answer.status >= 200 && answer.status < 300, ...answer };
@@ -302,6 +302,21 @@ test("refuses one that My Cloud already has open to every bot, without touching 
   assert.deepEqual(writes(open), []);
   assert.match(result.failed[0].message, /every bot there can use it/);
   assert.equal(result.failed[0].final, true);
+});
+
+test("replaces a selected-only server only when My Cloud can enforce the same selection", async () => {
+  const local = computer(restricted());
+  const collected = await collectConnections(local);
+  const connects = { mcpAccess: true, connections: collected.connections };
+  const older = cloud(connects);
+  const refused = await sendConnections(collected, older, { local });
+  assert.deepEqual(writes(older), []);
+  assert.match(refused.failed[0].message, /needs an update/);
+  const guarded = cloud({ ...connects, mcpAccessReplace: true });
+  const saved = await sendConnections(collected, guarded, { local });
+  assert.deepEqual(saved.failed, []);
+  assert.deepEqual(writes(guarded), ["PUT /api/mcp/servers/vinted"]);
+  assert.equal(guarded.calls.find(([method]) => method === "PUT")[2].requireSelectedOnly, true);
 });
 
 test("leaves the server off and says so when My Cloud saved it without confirming the choice of bots", async () => {

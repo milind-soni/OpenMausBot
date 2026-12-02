@@ -266,6 +266,19 @@ describe("batch 5: the editor as a person uses it", () => {
     expect(host.querySelector("[data-mcp-access-pending]")!.textContent).toContain("stays off");
   });
 
+  it("lets a pending save finish with the same selection", async () => {
+    reads = [view({ enabled: false, pending: true })];
+    fixture.api.mockImplementation(async (_path: string, init?: RequestInit) =>
+      init?.method === "POST" ? view({ enabled: false }) : reads[0]);
+    await mount({ enabled: false, autoOpen: true });
+    expect(button("Review this change")!.disabled).toBe(false);
+    expect(host.querySelector("[data-mcp-access-why]")).toBeNull();
+    await click("Review this change");
+    await click("Save");
+    expect(posts()).toEqual([["/api/mcp/servers/vinted/bots", { mode: "selected", bots: ["ada"], fingerprint: "f1" }]]);
+    expect(host.querySelector("[data-mcp-access-pending]")).toBeNull();
+  });
+
   it("says from what was read back whether nothing was saved, and how the switch stands", async () => {
     for (const [enabled, word] of [[true, "on"], [false, "off"]] as const) {
       fixture.api.mockImplementation(async (_path: string, init?: RequestInit) => {

@@ -214,7 +214,7 @@ import { RETRY_MAX_ATTEMPTS } from "./drivers/retry.ts";
 import { chosenBackups, recoveryCapabilityError, startupBackups } from "./automatic-recovery.ts"; import { outOfProcesses } from "./process-shortage.ts";
 import { createQuotaSwitchHost } from "./host/quota-switch.ts"; import { createSignInResumeHost, signInWait } from "./host/sign-in-resume.ts"; import { ownRequest, quotaSwitchEnabled } from "./quota-switch.ts"; import { createPeerLimitResend, withLimitNote } from "./host/peer-limit-resend.ts"; import { createRoomLimitTakeover } from "./host/room-limit-takeover.ts";
 import { decodeGeneratedImage } from "./generated-image.ts";
-import { createMcpServersHost } from "./host/mcp-servers-host.ts"; import { createMcpBotAccess } from "./host/mcp-bot-access-host.ts"; import { createMcpServerAccessRoutes } from "./routes/mcp-server-access.ts"; import { createMcpKeys } from "./vault/mcp-keys.ts"; import { createLimitTakeover, signedOutStop } from "./host/limit-takeover.ts";
+import { createMcpServersHost } from "./host/mcp-servers-host.ts"; import { createMcpBotAccess, persistMcpServerList } from "./host/mcp-bot-access-host.ts"; import { createMcpServerAccessRoutes } from "./routes/mcp-server-access.ts"; import { createMcpKeys } from "./vault/mcp-keys.ts"; import { createLimitTakeover, signedOutStop } from "./host/limit-takeover.ts";
 import {
   isRemoteMcpServer, mcpServerProblemFor,
   parseStoredMcpServer, storedMcpSelectionFacts,
@@ -11639,8 +11639,7 @@ function teamAdminHost() {
 }
 
 function persistMcpServers(next: Record<string, unknown>): void {
-  saveConfig({ mcpServers: next });
-  cfg.mcpServers = next;
+  persistMcpServerList(cfg, next, saveConfig, mcpBotAccess.forget);
 }
 
 async function describeInstances() {

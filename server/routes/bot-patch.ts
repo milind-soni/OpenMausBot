@@ -432,9 +432,12 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       }
       // Grants only mean something while the bot has no list of its own.
       if (Array.isArray(requestedMcpServers) || requestedMcpOptIns?.length === 0) requestedMcpOptIns = undefined;
-      if (body.mcpOptIns !== undefined || (body.mcpServers !== undefined && existingBot?.mcpOptIns)) patch.mcpOptIns = requestedMcpOptIns;
-      const widensMcpSelection = (current: BotRecord | null | undefined) => Boolean(current) && (body.mcpServers !== undefined || body.mcpOptIns !== undefined) &&
-        mcpSelectionWidens(current!, { mcpServers: requestedMcpServers, mcpOptIns: requestedMcpOptIns }, storedMcpSelectionFacts(cfg.mcpServers));
+      if (body.mcpOptIns !== undefined || Array.isArray(patch.mcpServers)) patch.mcpOptIns = requestedMcpOptIns;
+      const widensMcpSelection = (current: BotRecord | null | undefined) => current && (body.mcpServers !== undefined || body.mcpOptIns !== undefined) &&
+        mcpSelectionWidens(current, {
+          mcpServers: Object.hasOwn(patch, "mcpServers") ? requestedMcpServers : current.mcpServers,
+          mcpOptIns: Object.hasOwn(patch, "mcpOptIns") ? requestedMcpOptIns : current.mcpOptIns,
+        }, storedMcpSelectionFacts(cfg.mcpServers));
       if (body.memoryUpkeep !== undefined) {
         if (typeof body.memoryUpkeep !== "boolean") return json(res, 400, { error: "memoryUpkeep must be true or false" });
         patch.memoryUpkeep = body.memoryUpkeep;
@@ -781,6 +784,11 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if (body.mcpServers !== undefined || body.mcpOptIns !== undefined) {
         if (auth.kind === "session" && !sessions.isLive(auth.session.id)) {
           return json(res, 401, { error: "unauthorized: this session has expired or was revoked" });
+        }
+        const effectiveMcpServers = Object.hasOwn(patch, "mcpServers") ? patch.mcpServers : freshBrowserBot?.mcpServers;
+        if (Object.hasOwn(patch, "mcpOptIns") && Array.isArray(effectiveMcpServers)) {
+          requestedMcpOptIns = undefined;
+          patch.mcpOptIns = undefined;
         }
         if (widensMcpSelection(freshBrowserBot) &&
             auth.kind === "loopback" && !DESKTOP_MANAGED && !browserOrigin && store.bots.some((candidate) => candidate.busy)) {

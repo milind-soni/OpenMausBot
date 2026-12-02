@@ -69,12 +69,13 @@ export function modelForCloud(selection) {
 
 /** A bot's fields for some parts, as My Cloud's PATCH takes them: never Custom approval, which only this computer's own
  * window can grant. */
-export function botPatch(bot, parts) {
+export function botPatch(bot, parts, keepsSelection = false) {
   const body = {};
   for (const part of parts) {
     const names = BOT_PARTS[part];
     if (names) Object.assign(body, pick(bot, names));
   }
+  if (keepsSelection && parts.includes("tools") && !body.mcpOptIns?.length) body.mcpOptIns = null;
   if (body.approvalMode === "custom") delete body.approvalMode;
   if (record(body.modelSelection)) body.modelSelection = modelForCloud(body.modelSelection);
   if (parts.includes("model") && record(body.modelSelection)) body.requireAvailableModel = true;

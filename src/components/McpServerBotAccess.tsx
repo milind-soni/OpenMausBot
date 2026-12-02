@@ -138,7 +138,7 @@ export function McpServerBotAccess({ server, summary, enabled = true, disabled =
   };
 
   const diff = choice && view ? diffOf(view, choice) : null;
-  const unchanged = choice && view ? sameChoice(view, choice) : true;
+  const unchanged = choice && view ? !view.pending && sameChoice(view, choice) : true;
   const needsBots = choice?.mode === "selected" && choice.selected.size === 0;
   const why = choice && view && diff ? (diff.blocked.length > 0 ? t("mcpAccess.review.blocked", { bots: names(diff.blocked) }) : !needsBots && unchanged ? t("mcpAccess.review.nothing") : null) : null;
   const pending = (view?.pending ?? summary?.pending) === true;

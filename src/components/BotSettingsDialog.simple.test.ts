@@ -10,6 +10,7 @@ import { EVERYDAY_BODY_IDS } from "../../shared/bot-body";
 import type { ManagedSkill } from "./bot-settings/SkillsSection";
 import type { McpServerSummary } from "@/lib/mcp-servers";
 import type { BotApps } from "./bot-settings/useBotApps";
+import { McpServersCard } from "./bot-settings/AccessSection";
 
 // Hook-by-call-order harness: component state survives between renders, effects never run, and handlers are read off
 // the element tree.
@@ -1308,6 +1309,16 @@ describe("the drill-in pages", () => {
       body: JSON.stringify({ mcpSwitch: { name: "dodopayments-remote", on: true } }),
     });
     await vi.waitFor(() => expect(fixture.dispatch).toHaveBeenCalledTimes(2));
+  });
+
+  it("keeps a selected-only server choice local to the new-bot draft", () => {
+    const patchDraft = vi.fn();
+    fixture.api = vi.fn();
+    fixture.mcp.servers = [{ name: "notes", enabled: true }, { name: "search", enabled: true, optIn: true }];
+    const rendered = capture(() => McpServersCard({ bot: makeBot(), patchDraft }));
+    click(find(rendered, "aria-label", "Let this bot use search"));
+    expect(patchDraft).toHaveBeenCalledExactlyOnceWith({ mcpServers: ["notes", "search"] });
+    expect(fixture.api).not.toHaveBeenCalled();
   });
 
   it("shows a server that is off everywhere or for this bot as a disabled switch with why, and ignores it while busy", () => {

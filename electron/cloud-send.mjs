@@ -694,10 +694,10 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
 
   async function patchBot(ctx, bot, parts) {
     const refused = {};
-    const whole = await ctx.session.call("PATCH", `/api/bots/${bot.id}`, botPatch(bot, parts));
+    const whole = await ctx.session.call("PATCH", `/api/bots/${bot.id}`, botPatch(bot, parts, ctx.keepsSelection));
     if (whole.ok) return refused;
     for (const part of parts) {
-      const body = botPatch(bot, [part]);
+      const body = botPatch(bot, [part], ctx.keepsSelection);
       if (!Object.keys(body).length) continue;
       const one = await ctx.session.call("PATCH", `/api/bots/${bot.id}`, body);
       if (!one.ok) refused[part] = refusal(one, "My Cloud refused this setting.");

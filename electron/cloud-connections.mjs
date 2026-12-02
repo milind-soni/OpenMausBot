@@ -58,7 +58,8 @@ export function parseConnections(value) {
       ...(typeof item.installationId === "string" && INSTALLATION.test(item.installationId) ? { installationId: item.installationId } : {}),
     }));
   return { computer: { environmentId, label: label.trim().slice(0, 120) }, connections, engines: strings(value.engines, ENGINE, 200), commands: strings(value.commands, LAUNCHER, 40),
-    ...(value.managedApps === false ? { managedApps: false } : {}), ...(value.vaultKeys === true ? { vaultKeys: true } : {}), ...(value.mcpAccess === true ? { mcpAccess: true } : {}) };
+    ...(value.managedApps === false ? { managedApps: false } : {}), ...(value.vaultKeys === true ? { vaultKeys: true } : {}),
+    ...(value.mcpAccess === true ? { mcpAccess: true } : {}), ...(value.mcpAccessReplace === true ? { mcpAccessReplace: true } : {}) };
 }
 
 /** This computer's connections, by name only, and the computer they are on. */
@@ -203,12 +204,13 @@ export async function sendConnections(collected, target, { local, release = true
       const restricted = server.optIn === true && !server.bot;
       if (restricted && !cloud.mcpAccess) throw new ConnectionMoveError("outdated", `My Cloud needs an update before it can take ${item.label}, which only some of your bots use. Nothing was sent for it. It updates by itself.`);
       if (restricted && there && there.selectedOnly !== true) throw new ConnectionMoveError("refused", `${item.label} is already on My Cloud and every bot there can use it. Nothing was sent for it. Choose its bots in My Cloud first, then try again.`, true);
+      if (restricted && there && !cloud.mcpAccessReplace) throw new ConnectionMoveError("outdated", `My Cloud needs an update before it can replace ${item.label} without changing who can use it. Nothing was sent for it.`);
       const missing = item.launcher && !cloud.commands.includes(item.launcher) ? item.launcher : null;
       const runsOn = record(marked) ? marked : item.runsHere || missing ? collected.computer : null;
       const keysField = Array.isArray(keys) && keys.length ? { vaultKeys: keys } : {};
       let saved;
       if (there) {
-        saved = await target.call("PUT", `/api/mcp/servers/${name}`, { ...definition, enabled: enabled === true, runsOn, ...keysField });
+        saved = await target.call("PUT", `/api/mcp/servers/${name}`, { ...definition, enabled: enabled === true, runsOn, ...keysField, ...(restricted ? { requireSelectedOnly: true } : {}) });
       } else {
         // Restricted: saved selected-only with no bot chosen, and left off until that is durable; the bots that may use it get their own grant when they move.
         saved = await target.call("POST", "/api/mcp/servers", { name, ...definition, ...(runsOn ? { runsOn } : {}), ...(restricted ? { access: { mode: "none" } } : {}), ...keysField });

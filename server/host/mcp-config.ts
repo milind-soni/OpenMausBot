@@ -28,7 +28,7 @@ export interface McpConfigDeps {
   appCatalog?: Pick<ChatAppsMcp, "probeOptions" | "serverChanged" | "forgetServer"> & Partial<Pick<ChatAppsMcp, "hasApps">>;
   /** A Team Cloud: each member's own key and sign-in for a removed server go with it. */
   forgetPeople?(name: string): void;
-  /** Before a server is removed: no bot keeps a grant for the name. A refusal stops the removal, so a grant that could not be cleared never meets a server of the same name added later. */
+  /** Clear grants after removing a server. Any leftover grants are cleared before its name can be reused. */
   forgetAccess?(name: string): { ok: true } | { ok: false; error: string };
   /** Whether each command server starts for each bot: checked again when one is added, changed, turned on or restarted. */
   health?: { changed(name: string): void };
@@ -50,7 +50,7 @@ export type McpConfigResult = { status: number; body: Record<string, unknown> } 
 export interface McpConfig {
   /** `keys`: the Vault items this server may read its `vault:<id>` keys from, when a move carries it (else a redeemed ref grants them). */
   add(name: string, server: StoredMcpServer, keys?: readonly string[]): McpConfigResult;
-  replace(name: string, server: StoredMcpServer, keys?: readonly string[]): McpConfigResult;
+  replace(name: string, server: StoredMcpServer, keys?: readonly string[], requireSelectedOnly?: boolean): McpConfigResult;
   /** Several servers at once, all or none; they arrive disabled. `read` runs with the flag held, so another writer is
    * refused for the whole request, its body included. */
   addMany(read: () => Promise<{ servers: Record<string, StoredMcpServer> } | McpConfigRefusal>): Promise<McpConfigResult>;
@@ -178,9 +178,12 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
       deps.connectionsChanged?.("added");
       return announced({ status: 201, body: { ...mcpServerResponse(), added: names } });
     }),
-    replace: (name, server, keys) => write(() => {
+    replace: (name, server, keys, requireSelectedOnly) => write(() => {
       const found = stored(name);
       if (!found.existing) return found.result!;
+      if (requireSelectedOnly && (found.existing.optIn !== true || found.existing.bot || server.optIn !== true || server.bot)) {
+        return { status: 409, error: "This server's bot selection changed. Choose its bots before replacing the server.", code: "mcp_access_changed" };
+      }
       if (server.bot !== found.existing.bot) {
         const { [name]: _replaced, ...others } = found.current;
         const limit = mcpServerLimitError(others, [server]);
@@ -234,11 +237,11 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
     remove: (name) => write(() => {
       const current = cfg.mcpServers ?? {};
       if (!Object.hasOwn(current, name)) return { status: 404, error: mcpServerNotFound(name) };
-      const cleared = deps.forgetAccess?.(name);
-      if (cleared && !cleared.ok) return { status: 500, error: cleared.error, code: "access_cleanup" };
       const next = { ...current };
       delete next[name];
       persistMcpServers(next);
+      const cleared = deps.forgetAccess?.(name);
+      if (cleared && !cleared.ok) console.warn(cleared.error);
       deps.keys?.forgetServer(name);
       mcpOAuth.forget(name);
       forgetPeople?.(name);

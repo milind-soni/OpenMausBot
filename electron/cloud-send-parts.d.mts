@@ -56,7 +56,7 @@ export declare const itemKey: Readonly<{
   setting(name: string): string;
   moved(kind: MoveKind, id: string): string;
 }>;
-export declare function botPatch(bot: Record<string, unknown>, parts: readonly string[]): Record<string, unknown>;
+export declare function botPatch(bot: Record<string, unknown>, parts: readonly string[], keepsSelection?: boolean): Record<string, unknown>;
 export declare function modelForCloud(selection: unknown): Record<string, unknown> | null;
 export declare function parseSendSummary(value: unknown): SendSummary | null;
 export declare function planSend(input: { local: SendSummary | null; cloud: SendSummary | null; sent?: SentRecord; off?: Record<string, OffReason>; force?: string[] }): SendPlan;

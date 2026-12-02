@@ -108,8 +108,24 @@ export type McpAccessFailure = {
 };
 export type McpAccessResult<T> = { ok: true; value: T } | McpAccessFailure;
 
-/** Grants that could not be cleared when a server was removed: the removal does not go ahead. */
+/** Grants that could not be cleared for an absent server. */
 export type McpAccessForgotten = { ok: true } | { ok: false; error: string };
+
+export function persistMcpServerList(
+  config: { mcpServers?: Record<string, unknown> },
+  next: Record<string, unknown>,
+  save: (patch: { mcpServers: Record<string, unknown> }) => void,
+  forget: (name: string) => McpAccessForgotten,
+): void {
+  // An interrupted removal can leave grants for an absent server. They must never attach to its replacement.
+  for (const name of Object.keys(next)) {
+    if (Object.hasOwn(config.mcpServers ?? {}, name)) continue;
+    const cleared = forget(name);
+    if (!cleared.ok) throw new Error(cleared.error);
+  }
+  save({ mcpServers: next });
+  config.mcpServers = next;
+}
 
 const UNDO_KEPT = 20;
 /** Undo tokens live in this process only: a restart, a removal of the server or an edit of it ends them. */
@@ -150,7 +166,7 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
 
   /** Covers every bot, the caller's or not: it is a hash, and a change anywhere has to make an older read stale. */
   const fingerprintOf = (server: StoredMcpServer) =>
-    hash(mcpAccessSnapshot({ enabled: server.enabled, ...(server.optIn ? { optIn: true } : {}), ...(server.accessPending ? { accessPending: true } : {}) },
+    hash(identityOf(server) + mcpAccessSnapshot({ enabled: server.enabled, ...(server.optIn ? { optIn: true } : {}), ...(server.accessPending ? { accessPending: true } : {}) },
       deps.bots().map((bot) => ({ id: bot.id, mcpServers: bot.mcpServers, mcpOptIns: bot.mcpOptIns }))));
 
   function viewOf(name: string, server: StoredMcpServer, caller: McpAccessCaller): McpAccessView {
@@ -308,7 +324,7 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
         const found = entry(name);
         if (!found.ok) return found;
         if (fingerprint !== null && fingerprint !== fingerprintOf(found.value)) {
-          return { ok: false, status: 409, code: "stale", error: "These bots changed since you opened this. Nothing was saved; review the current selection.", view: viewOf(name, found.value, caller) };
+          return { ok: false, status: 409, code: "stale", error: "This server or its bots changed since you opened this. Review the current selection and try again.", view: viewOf(name, found.value, caller) };
         }
         const planned = planFor(name, found.value, request, caller);
         if (!planned.ok) return planned;
@@ -336,8 +352,7 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
       });
     },
 
-    /** A server is about to be removed: no bot keeps a grant for the name, and no undo of it survives. A fixed list keeps the name, as it always has.
-     * If a grant cannot be cleared the removal must not go ahead, or the grant would come back if the name were used again. */
+    /** Invalidate Undo and clear grants for an absent server. A fixed list keeps the name, as it always has. */
     forget(name: string): McpAccessForgotten {
       for (const [token, snapshot] of undos) if (snapshot.name === name) undos.delete(token);
       const failed: string[] = [];
@@ -350,7 +365,7 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
           failed.push(bot.id);
         }
       }
-      return failed.length ? { ok: false, error: `${name} was not removed: the bots it was chosen for could not all be updated, and removing it now would leave them chosen if the name were used again. Try again.` } : { ok: true };
+      return failed.length ? { ok: false, error: `Some bot grants for ${name} could not be cleared. The name cannot be reused until they are cleared.` } : { ok: true };
     },
   };
 }

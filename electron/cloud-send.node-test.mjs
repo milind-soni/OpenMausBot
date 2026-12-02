@@ -740,3 +740,9 @@ test("a bot with no choice of selected-only servers is sent as before, to a Clou
   assert.ok(older.calls.includes("POST /api/bots"));
   assert.ok(!older.sent.some(([, body]) => body && Object.hasOwn(body, "mcpOptIns")));
 });
+
+test("a tools update clears old grants on a Cloud that supports bot selection", () => {
+  assert.deepEqual(botPatch({}, ["tools"], true), { mcpOptIns: null });
+  assert.deepEqual(botPatch({ mcpOptIns: ["notes"] }, ["tools"], true), { mcpOptIns: ["notes"] });
+  assert.deepEqual(botPatch({}, ["tools"], false), {});
+});

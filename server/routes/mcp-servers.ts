@@ -214,7 +214,7 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
         const view = saved.view ?? (() => { const read = deps.access!.read(name, caller); return read.ok ? read.value : undefined; })();
         return json(res, saved.status, { ...accessFailureBody(saved), ...(view ? { view } : {}), added: true, name });
       }
-      return answer(res, json, "body" in added ? { ...added, body: { ...added.body, access: { written: saved.value.written, gains: saved.value.gains } } } : added);
+      return answer(res, json, { status: 201, body: { ...mcpServerResponse(), access: { written: saved.value.written, gains: saved.value.gains } } });
     }
 
     // The {"mcpServers": {...}} block other agent tools write; imported servers stay disabled until enabled.
@@ -264,10 +264,11 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
         }
         return answer(res, json, key === "enabled" ? config.setEnabled(name, body.enabled) : config.setApps(name, body.apps));
       }
-      const { vaultKeys: _keys, optIn: _flag, accessPending: _pending, ...fields } = (body ?? {}) as Record<string, unknown>;
+      const { vaultKeys: _keys, optIn: _flag, accessPending: _pending, requireSelectedOnly, ...fields } = (body ?? {}) as Record<string, unknown>;
+      if (requireSelectedOnly !== undefined && requireSelectedOnly !== true) return json(res, 400, { error: "requireSelectedOnly must be true." });
       const parsed = parseMcpServerMutation(name, fields, existing.server);
       if (!parsed.ok) return json(res, 400, { error: parsed.error });
-      return answer(res, json, config.replace(name, parsed.server, vaultKeysOf(body, ownsVault())));
+      return answer(res, json, config.replace(name, parsed.server, vaultKeysOf(body, ownsVault()), requireSelectedOnly));
     }
     return PASS;
   };

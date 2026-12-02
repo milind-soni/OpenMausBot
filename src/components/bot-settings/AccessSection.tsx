@@ -14,7 +14,7 @@ import { instanceSupportsLocalComputer, localComputerDisabledReason, localComput
 import { placeBlocked, placeFacts, placeHasIssue, placeViewFor, usePlaceSeat, type PlaceSeat } from "@/lib/place-view";
 import { shortPath } from "@/lib/short-path";
 import { isOwnThreadFolder } from "../../../shared/thread-folder";
-import { usesFixedMcpList } from "../../../shared/mcp-bot-access";
+import { usesFixedMcpList, type McpPickerAction } from "../../../shared/mcp-bot-access";
 import { useDesktopCapabilities } from "../DesktopCapabilities";
 import { CloudBackendPicker } from "../CloudBackendPicker";
 import { placeManagedBy, worksOnChoices, WorksOnGrid, worksOnHintKey, worksOnSelected, type WorksOnMode } from "../WorksOnGrid";
@@ -131,11 +131,10 @@ export function WorkingFolder({ bot }: { bot: Bot }) {
   );
 }
 
-/**
- * Absent list = all enabled; the first flip writes an explicit list so servers added later never silently reach this
- * bot.
- */
-export function McpServersCard({ bot }: { bot: Bot }) {
+export function McpServersCard({ bot, patchDraft }: {
+  bot: Bot;
+  patchDraft?: (patch: { mcpServers: string[] | null }) => void;
+}) {
   const dispatch = useStoreDispatch();
   const { servers: all, error, refresh } = useMcpServers();
   const servers = all ? mcpServersOfBot(all, bot.id) : null;
@@ -143,9 +142,20 @@ export function McpServersCard({ bot }: { bot: Bot }) {
   const usesAll = !usesFixedMcpList(bot);
 
   const switching = useMcpSwitch(bot.id);
-  const toggle = (name: string) => {
+  const send = (action: McpPickerAction) => {
     if (!servers || error) return;
-    void switching.send({ name, on: !mounted.has(name) });
+    if (!patchDraft) {
+      void switching.send(action);
+      return;
+    }
+    if ("all" in action) {
+      patchDraft({ mcpServers: null });
+      return;
+    }
+    const list = bot.mcpServers ?? [...mounted];
+    patchDraft({
+      mcpServers: action.on ? [...new Set([...list, action.name])] : list.filter((name) => name !== action.name),
+    });
   };
   const openPlugins = () => {
     dispatch({ type: "toggleSettings", open: false });
@@ -186,7 +196,7 @@ export function McpServersCard({ bot }: { bot: Bot }) {
                 checked={mounted.has(server.name)}
                 disabled={!server.enabled || error || switching.busy}
                 aria-label={t("botAccess.mcpAllow", { name: server.name })}
-                onClick={() => toggle(server.name)}
+                onClick={() => send({ name: server.name, on: !mounted.has(server.name) })}
                 className="disabled:cursor-not-allowed"
               />
             </div>
@@ -200,8 +210,8 @@ export function McpServersCard({ bot }: { bot: Bot }) {
           <Plus size={14} /> {t("botAccess.mcpAdd")}
         </button>
         {!usesAll && servers && servers.length > 0 && (
-          <button type="button" disabled={error} onClick={() => { if (!error) void switching.send({ all: true }); }} className="rounded-lg px-2 py-2 text-[13px] text-ink-secondary hover:text-ink disabled:opacity-50">
-            {t(servers.some((server) => server.optIn) ? "botAccess.mcpUseAllSelected" : "botAccess.mcpUseAll")}
+          <button type="button" disabled={error || switching.busy} onClick={() => send({ all: true })} className="rounded-lg px-2 py-2 text-[13px] text-ink-secondary hover:text-ink disabled:opacity-50">
+            {t(!patchDraft && servers.some((server) => server.optIn) ? "botAccess.mcpUseAllSelected" : "botAccess.mcpUseAll")}
           </button>
         )}
       </div>
@@ -752,7 +762,7 @@ export function AccessSection({
       </div>}
 
       {shows("phone") && <PhoneAppsCard bot={bot} patch={patch} />}
-      {shows("mcp") && <McpServersCard bot={bot} />}
+      {shows("mcp") && <McpServersCard bot={bot} patchDraft={draft ? patch : undefined} />}
       {!draft && shows("tools") && <ToolGroupsCard bot={bot} patch={patch} />}
       {shows("tools") && <ToolSelectionCard key={bot.id} bot={bot} engineKind={derived.engine?.driverKind} />}
 
