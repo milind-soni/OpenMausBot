@@ -26,9 +26,6 @@ export const VERBATIM_COPY = {
   signIn: (site: string) => `Please sign in to ${brief(site || "a website", 80)} yourself on screen, then press Done in the chat. Don't say a password or code aloud.`,
 };
 
-/** Said before an update the bot posts on its own during a call: a teammate's result, a check-back, a routine's post. */
-export const UPDATE_LEAD = "Here's an update:";
-
 /** What a call says about a card: to the voice model ("voice"), to Codex's voice, or read aloud as written ("verbatim"). */
 export function cardPrompt(card: OptionCardData, kind: LiveCardKind, to: "voice" | "codex" | "verbatim"): string {
   if (kind === "review") return to === "verbatim" ? VERBATIM_COPY.review(card) : spokenReviewPrompt(card);

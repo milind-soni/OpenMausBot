@@ -225,7 +225,7 @@ describe("live call summary line", () => {
       notHeard: 1, replies: 2, end: "close_requested", errors: ["rate_limit", "bad code; rm -rf /", 7],
       said: "this must never be logged",
     });
-    expect(line).toBe("[live] call ended bot=bot-1 voice=sol client=ios seconds=84 delegations=3 sentToBot=2 answers=0 approvals=1 notHeard=1 replies=2 updates=0 end=close_requested errors=rate_limit,badcoderm-rf");
+    expect(line).toBe("[live] call ended bot=bot-1 voice=sol client=ios seconds=84 delegations=3 sentToBot=2 answers=0 approvals=1 notHeard=1 replies=2 end=close_requested errors=rate_limit,badcoderm-rf");
     expect(line).not.toContain("never be logged");
     expect(liveCallSummaryLine({ seconds: -5, delegations: "x" })).toContain("seconds=0 delegations=0");
     expect(liveCallSummaryLine({ client: "desk top!" })).toContain(" client=desktop ");

@@ -106,13 +106,13 @@ describe("a Fish Audio call's relay", () => {
     const { session, relay } = await joined();
     session.on.onUserTranscript({ segmentId: "u1", text: "and one", final: false });
     relay.answer([
-      { type: "append", kind: "commentary", content: "Here's an update: the build passed.", delegationId: null },
+      { type: "append", kind: "commentary", content: "Bo sent the report.", delegationId: null },
       { type: "append", kind: "thinking", content: "Still working", delegationId: null },
     ]);
     await vi.waitFor(() => expect(session.sendUserMessage).toHaveBeenCalledTimes(1));
     expect(session.sendUserMessage).toHaveBeenCalledWith("[OpenMausBot] Still working", { audio: false });
     session.on.onUserTranscript({ segmentId: "u1", text: "and one more thing", final: true });
-    expect(session.sendUserMessage).toHaveBeenLastCalledWith("[OpenMausBot] Here's an update: the build passed.", { audio: true });
+    expect(session.sendUserMessage).toHaveBeenLastCalledWith("[OpenMausBot] Bo sent the report.", { audio: true });
     expect(session.sendUserMessage).toHaveBeenCalledTimes(2);
   });
 

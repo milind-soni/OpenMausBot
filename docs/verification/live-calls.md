@@ -262,12 +262,11 @@ that message. A reply that has said all it has so far releases the queue
 the bot works, and speech during that silence is not a barge-in. On these
 calls every bot reply in the chat is read, whoever it answers.
 
-On every call, a turn's last line nobody on the call asked for (a turn the
-coordinator resumes after teammates reply, a check-back, a routine) is read
-once with "Here's an update:" after `UPDATE_QUIET_MS` without speech; answers
-to peer bots, other people, workers and the API are not. On relayed calls the
+The bot's own updates on a call (main's `Started` / `returned` model in the
+controller) go out as commentary outside any delegation; on relayed calls the
 client holds such words while the person is mid-sentence
-(`HOLD_WHILE_HEARD_MS` at most).
+(`HOLD_WHILE_HEARD_MS` at most). On a verbatim call the controller sends none:
+the read-aloud queue says them like any other reply.
 
 ```sh
 pnpm exec vitest run server/live-call-controller.test.ts server/live-gemini.test.ts server/live-session-wiring.test.ts server/live-settings.test.ts server/live-fish.test.ts server/routes/live.test.ts

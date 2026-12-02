@@ -6,8 +6,8 @@ import { botCallVoice, clampAppend, commentaryChunks, geminiLiveVoice, LiveTrans
 import { signInWaits } from "../shared/sign-in-request.ts";
 import type { LiveCallRecord, LiveCallState, LiveClient, LiveCodexProgressFrame, LiveElevenLabsTransport, LiveEndReason, LiveFishTransport, LiveGeminiTransport, LiveProvider } from "../shared/wire.ts";
 import { FISH_AGENT_VOICE } from "./live-fish.ts";
-import { cardPrompt, setupPrompt, UPDATE_LEAD, VERBATIM_COPY } from "./live-call-copy.ts";
-import { automatedHere, closeOrphanSession, rememberLine } from "./live-call-parts.ts";
+import { cardPrompt, setupPrompt, VERBATIM_COPY } from "./live-call-copy.ts";
+import { closeOrphanSession } from "./live-call-parts.ts";
 import { LIVE_NEEDS_KEY, liveAuthHeaders, liveCallSummaryLine, liveProviderName, LiveSessionError, liveVoice, spokenHangUp, type LiveEndpoint } from "./live-call.ts";
 import { LIVE_CODEX_REFUSAL, LIVE_CUSTOM_REFUSAL } from "./live-access.ts";
 import { scrubHeldSecrets } from "./redact.ts";
@@ -25,8 +25,6 @@ export const IDLE_CHECK_MS = 15_000;
 export const STATUS_INTERVAL_MS = 30_000;
 /** Time for the voice to say goodbye before a call the person asked to end is closed. */
 export const GOODBYE_MS = 4_000;
-/** An update the bot posts by itself waits until the person has said nothing for this long. */
-export const UPDATE_QUIET_MS = 1_500;
 const SOCKET_OPEN = 1;
 const MAX_ERRORS = 5;
 const MAX_REVOKED_DEVICES = 200;
@@ -116,6 +114,10 @@ export const openLiveSocket: LiveCallDeps["openSocket"] = (url, key, endpoint) =
 
 type AppendKind = "instructions" | "thinking" | "commentary";
 type Timer = ReturnType<typeof setTimeout>;
+type Started = "call" | "typed" | "returned" | "other";
+
+/** A line that hands this conversation's own work back to it: a teammate's answer passed back from their inbox, or a wait's follow-up. */
+const handsBack = (line: Message): boolean => Boolean((line.peerAsk && line.relay && line.relay.kind !== "told") || (line.automated && line.waitId));
 
 interface OpenCard {
   requestId: string;
@@ -138,7 +140,6 @@ interface Call {
   /** The call only hears: every utterance goes to the bot, its replies are spoken by the client, and the harness's own
    * words go out as `speech`, exactly as written. */
   verbatim: boolean;
-  lastHeardAt: number;
   transcript: LiveTranscript;
   spoken: SpokenLines;
   heardThroughMs: number;
@@ -161,13 +162,13 @@ interface Call {
   claimNextTerminal: boolean;
   queuedIds: Set<string>;
   typedTexts: Map<string, string>;
-  /** Lines the caller typed during the call, kept after their first answer: a later answer to one is an update. */
-  typedLines: Set<string>;
-  /** Lines someone or something else put in the call's chat: peer bots, other people, workers, the API. */
-  othersLines: Set<string>;
   batches: Map<string, string[]>;
   drainBatch: string[] | null;
   spokenAnswers: Set<string>;
+  /** What each row a reply may answer was, among those seen on this call. */
+  started: Map<string, Started>;
+  /** A teammate's result came back, or a check-back's turn started: the bot's next reply nobody else asked for is its update. */
+  returned: boolean;
   pendingEnd: LiveEndReason | null;
   /** The person asked to hang up; the voice is saying goodbye before the call closes. */
   goodbye: boolean;
@@ -176,7 +177,7 @@ interface Call {
   idleTimer: ReturnType<typeof setInterval> | null;
   unsubscribe: (() => void) | null;
   closeWaiters: Array<() => void>;
-  stats: { delegations: number; sentToBot: number; answers: number; approvals: number; notHeard: number; replies: number; updates: number; seconds: number | null; errors: string[] };
+  stats: { delegations: number; sentToBot: number; answers: number; approvals: number; notHeard: number; replies: number; seconds: number | null; errors: string[] };
 }
 
 const CLOSE_REASONS: Record<string, LiveEndReason> = {
@@ -328,7 +329,6 @@ export class LiveCallController {
       socket: null,
       attached: false,
       verbatim,
-      lastHeardAt: 0,
       transcript: new LiveTranscript(),
       spoken: new SpokenLines(scrubHeldSecrets),
       heardThroughMs: 0,
@@ -351,11 +351,11 @@ export class LiveCallController {
       claimNextTerminal: false,
       queuedIds: new Set(),
       typedTexts: new Map(),
-      typedLines: new Set(),
-      othersLines: new Set(),
       batches: new Map(),
       drainBatch: null,
       spokenAnswers: new Set(),
+      started: new Map(),
+      returned: false,
       pendingEnd: null,
       goodbye: false,
       timers: new Set(),
@@ -363,7 +363,7 @@ export class LiveCallController {
       idleTimer: null,
       unsubscribe: null,
       closeWaiters: [],
-      stats: { delegations: 0, sentToBot: 0, answers: 0, approvals: 0, notHeard: 0, replies: 0, updates: 0, seconds: null, errors: [] },
+      stats: { delegations: 0, sentToBot: 0, answers: 0, approvals: 0, notHeard: 0, replies: 0, seconds: null, errors: [] },
     };
   }
 
@@ -500,7 +500,6 @@ export class LiveCallController {
       case "session.input_transcript.delta":
         call.transcript.addInput(String(event.delta ?? ""), Number(event.start_ms), Number(event.end_ms));
         call.heardThroughMs = Math.max(call.heardThroughMs, Number(event.end_ms) || 0);
-        call.lastHeardAt = this.now();
         this.touch(call);
         if (call.endpoint.provider !== "codex" && call.approval && !call.approval.submitted) this.scheduleConsentCheck(call);
         return;
@@ -684,17 +683,16 @@ export class LiveCallController {
     if (type === "message") this.trackDrain(call, message);
     if (message.role === "user") {
       if (type !== "message" || message.kind !== "text") return;
-      if (message.via === "call") {
+      const started: Started = message.via === "call" ? "call" : this.typedByCaller(call, message) ? "typed" : handsBack(message) ? "returned" : "other";
+      if (started === "call") {
         if (message.queueId) call.queuedIds.delete(message.queueId);
         call.pendingCall.add(message.id);
-      } else if (this.typedByCaller(call, message)) {
-        call.typedTexts.set(message.id, message.text ?? "");
-        rememberLine(call.typedLines, message.id);
-      } else if (!automatedHere(message)) {
-        rememberLine(call.othersLines, message.id);
-      }
+      } else if (started === "typed") call.typedTexts.set(message.id, message.text ?? "");
+      this.noteStarted(call, message.id, started);
       return;
     }
+    if (message.kind === "burst") this.noteStarted(call, message.id, "returned");
+    if (type === "message" ? message.roomRequest?.phase === "result" : message.checkBack?.status === "started") call.returned = true;
     if (call.goodbye) return;
     if (message.kind === "options") {
       this.onCard(call, message);
@@ -726,6 +724,19 @@ export class LiveCallController {
     return message.sender?.id === call.personKey;
   }
 
+  private noteStarted(call: Call, id: string, started: Started): void {
+    call.started.set(id, started);
+    if (call.started.size > 200) call.started.delete(call.started.keys().next().value!);
+  }
+
+  /** The bot's own reply to work this conversation handed out or set up, which no one on this call is waiting on. */
+  private isUpdate(call: Call, message: Message): boolean {
+    const request = message.requestMessageId;
+    if (message.from || message.automation || message.webhookPost || (request !== undefined && call.typedTexts.has(request))) return false;
+    const started = request === undefined ? undefined : call.started.get(request);
+    return started === "returned" || (call.returned && started !== "other");
+  }
+
   private trackDrain(call: Call, message: Message): void {
     if (message.role !== "user" || message.kind !== "text" || !message.queueId) {
       call.drainBatch = null;
@@ -741,7 +752,9 @@ export class LiveCallController {
     const request = message.requestMessageId;
     const batch = request === undefined ? [] : call.batches.get(request) ?? [request];
     const forCall = batch.some((id) => call.pendingCall.has(id)) || call.claimNextTerminal || (request === undefined && call.pendingCall.size > 0);
-    const typed = !forCall && request !== undefined ? call.typedTexts.get(request) : undefined;
+    const update = !forCall && this.isUpdate(call, message);
+    const typed = !forCall && !update && request !== undefined ? call.typedTexts.get(request) : undefined;
+    const startedBy = request === undefined ? undefined : call.started.get(request);
     const settle = () => {
       for (const id of batch) {
         call.pendingCall.delete(id);
@@ -749,6 +762,7 @@ export class LiveCallController {
         call.batches.delete(id);
       }
     };
+    if (update && startedBy !== "returned") call.returned = false;
     if (call.verbatim) {
       // The client reads every reply in the call's chat aloud as it streams.
       call.spokenAnswers.add(message.id);
@@ -760,17 +774,8 @@ export class LiveCallController {
       }
       return;
     }
-    if (!forCall && typed === undefined) {
-      // An answer to someone else's line (a peer bot, another person, a worker, the API) is theirs, never read out.
-      if (request !== undefined && call.othersLines.has(request)) return;
-      if (request !== undefined && call.typedLines.has(request) && !this.deps.settings().readTypedReplies) {
-        call.spokenAnswers.add(message.id);
-        return;
-      }
-      this.onUpdate(call, message);
-      return;
-    }
-    if (!forCall && !this.deps.settings().readTypedReplies) {
+    if (!forCall && !update && typed === undefined) return;
+    if (!forCall && (typed !== undefined || startedBy === "typed") && !this.deps.settings().readTypedReplies) {
       // Off means nothing about a typed exchange reaches OpenAI, not even as context.
       settle();
       call.spokenAnswers.add(message.id);
@@ -790,28 +795,6 @@ export class LiveCallController {
     call.stats.replies += 1;
     const delegationId = forCall ? call.activeDelegation : null;
     for (const chunk of chunks) this.append(call, "commentary", chunk, delegationId);
-  }
-
-  /** A reply nobody on the call asked for: a turn resumed by teammates' results, a check-back, a routine's post. */
-  private onUpdate(call: Call, message: Message): void {
-    const utterances = this.deps.speakable(message.text ?? "");
-    const chunks = utterances.length ? commentaryChunks([UPDATE_LEAD, ...utterances]) : [];
-    if (!chunks.length) return;
-    call.spokenAnswers.add(message.id);
-    call.stats.updates += 1;
-    this.whenQuiet(call, () => {
-      for (const chunk of chunks) this.append(call, "commentary", chunk, null);
-    });
-  }
-
-  /** Runs `speak` once the person has paused, so nothing is said over them. */
-  private whenQuiet(call: Call, speak: () => void): void {
-    const wait = call.lastHeardAt + UPDATE_QUIET_MS - this.now();
-    if (wait > 0) {
-      this.later(call, () => this.whenQuiet(call, speak), wait);
-      return;
-    }
-    if (call.state.status === "live" && !call.goodbye) speak();
   }
 
   private saveFailed(call: Call, error: string): string {

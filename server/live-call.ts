@@ -394,7 +394,6 @@ export function liveCallSummaryLine(body: Record<string, unknown>): string {
     `approvals=${count(body.approvals)}`,
     `notHeard=${count(body.notHeard)}`,
     `replies=${count(body.replies)}`,
-    `updates=${count(body.updates)}`,
     `end=${code(body.end) || "unknown"}`,
     `errors=${errors.length ? errors.join(",") : "none"}`,
   ].join(" ");

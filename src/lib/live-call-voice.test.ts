@@ -80,12 +80,12 @@ describe("a verbatim call's voice", () => {
     const voice = new CallVoice(sink);
     voice.start(target);
     voice.hearingChanged(true);
-    voice.say("Here's an update: the build passed.");
+    voice.say("Bo sent the report.");
     await settle();
     expect(streams).toEqual([]);
     voice.hearingChanged(false);
     expect(streams).toHaveLength(1);
-    expect(streams[0]!.pushes).toEqual(["Here's an update: the build passed."]);
+    expect(streams[0]!.pushes).toEqual(["Bo sent the report."]);
     expect(streams[0]!.opts).toMatchObject({ botId: "bot", voiceId: "Samantha", playbackRate: 1.25 });
   });
 

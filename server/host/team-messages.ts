@@ -12,6 +12,7 @@ import { z } from "zod";
 import { nameFromEmail, ownerEmail } from "../../shared/bot-owner.ts";
 import type { Notification } from "../../shared/notification.ts";
 import { mentionablePeople, teammateMentions } from "../../shared/person-mention.ts";
+import { mentionedDepartmentNames } from "../../shared/department-mention.ts";
 import type { InboxView } from "../../shared/inbox.ts";
 import { countsForYou } from "../../shared/inbox-reason.ts";
 import type { NeedsYouItem } from "../../shared/today.ts";
@@ -65,6 +66,8 @@ export interface TeamMessagesDeps {
   sees(person: { email: string; role: TeamRole }): { bot(botId: string): boolean; thread(threadId: string): boolean };
   /** Security invariant: a confined conversation's words reach nobody's inbox by naming them. */
   confined?(threadId: string): boolean;
+  /** People assigned to each named department, so @Department mentions reach that department's people too. */
+  departmentMembers?: () => Record<string, ReadonlyArray<{ email?: string }>>;
   notify(notification: Notification): void;
   /** The inbox of a place that is no team's. */
   place?: PlaceInbox | null;
@@ -244,18 +247,42 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
   function personWrote(threadId: string, line: Message) {
     const writer = byKey(line.sender?.id);
     if (writer) { inbox.seen(writer.key, threadId); inbox.wrote(writer.key, threadId); }
+    if (deps.confined?.(threadId)) return;
     const at = owner(threadId);
     if (!at || !line.text) return;
     const writerName = writer?.name ?? line.sender?.name ?? "Someone";
-    for (const hit of teammateMentions(line.text, mentionable(), botNames())) {
+    const notified = new Set<string>(writer ? [writer.key] : []);
+    const deptMap = deps.departmentMembers?.();
+    const bots = botNames();
+    const competing = deptMap ? [...bots, ...Object.keys(deptMap)] : bots;
+    for (const hit of teammateMentions(line.text, mentionable(), competing)) {
       const to = byKey(hit.key);
-      if (!to || to.key === writer?.key) continue;
+      if (!to || notified.has(to.key)) continue;
+      notified.add(to.key);
       const shown = deps.sees(to).thread(threadId);
       inbox.deliver(to.key, {
         kind: "message", reason: "mentioned", from: writer ? { name: writer.name, email: writer.email } : { name: writerName },
         ...(writer ? { to: "person" as const, asker: writer.key } : {}), origin: originOf(at, threadId, line.id), text: hit.excerpt,
         title: shown ? `${writerName} mentioned you in ${at.group?.name ?? at.bot.name}` : `Message from ${writerName}`, notify: "mention", representable: Boolean(writer),
       });
+    }
+    if (deptMap) {
+      const people = current();
+      const excerpt = oneLine(line.text, 280);
+      for (const dept of mentionedDepartmentNames(line.text, Object.keys(deptMap), bots)) {
+        for (const member of deptMap[dept] ?? []) {
+          const email = member.email?.trim().toLowerCase();
+          if (!email) continue;
+          const to = people.find((one) => !one.left && one.email.toLowerCase() === email);
+          if (!to || notified.has(to.key) || !deps.sees(to).thread(threadId)) continue;
+          notified.add(to.key);
+          inbox.deliver(to.key, {
+            kind: "message", reason: "mentioned", from: writer ? { name: writer.name, email: writer.email } : { name: writerName },
+            ...(writer ? { to: "person" as const, asker: writer.key } : {}), origin: originOf(at, threadId, line.id), text: excerpt,
+            title: `${writerName} mentioned @${dept} in ${at.group?.name ?? at.bot.name}`, notify: "mention", representable: Boolean(writer),
+          });
+        }
+      }
     }
   }
 
@@ -329,6 +356,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
   }
 
   return {
+    mentionablePeople: mentionable,
     /** The internal call behind message_person, inside index.ts's /api/internal/ block: the bot and the conversation are
      * the capability's, never a body field. */
     async internal(ctx: MessagePersonContext): Promise<typeof PASS | void> {
