@@ -18,13 +18,14 @@ export function codexHome(env: Record<string, string | undefined>): string | nul
 /**
  * Security: the server's own reads of Codex (this account read, the model catalog) run outside the bot box with the
  * server's HOME, where a bot can write ~/.codex/config.toml. A provider there with an `auth.command` is run by
- * `codex app-server` when it lists models (seen with codex-cli 0.160.1), so where the box is on, or required, these reads
+ * `codex app-server` when it lists models (seen with codex-cli 0.160.1), so on a self-hosted server whose box is on, or
+ * required, these reads
  * name OpenAI's provider (the account and catalog they are about) and a planted one is never active. Elsewhere nothing
  * boxed writes that HOME, and they read as before. server/drivers/planted-home-config.test.ts.
  */
 export const CODEX_OFFICIAL_READ_ARGS: readonly string[] = ["app-server", "-c", 'model_provider="openai"'];
 
-export function codexReadArgs(boxOn = botBox.enabled() || botBox.refusing()): string[] {
+export function codexReadArgs(boxOn = botBox.hardensServerReads()): string[] {
   return boxOn ? [...CODEX_OFFICIAL_READ_ARGS] : ["app-server"];
 }
 
