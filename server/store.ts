@@ -946,10 +946,7 @@ export class Store {
   createGroupTask(groupId: string, title?: string, activate = true, creationKey?: string): GroupTaskRecord | null {
     const group = this.group(groupId);
     if (!group || group.dm) return null;
-    const task: GroupTaskRecord = {
-      ...newTaskIdentity(creationKey),
-      title: title?.trim().slice(0, 80) || UNTITLED_TASK,
-    };
+    const task: GroupTaskRecord = newTaskIdentity(title?.trim().slice(0, 80) || UNTITLED_TASK, creationKey);
     this.commitGroupChange(group, "the new thread", () => {
       group.tasks = [task, ...(group.tasks ?? [])];
       if (activate) mirrorActiveGroupTask(group, task);

@@ -2,7 +2,8 @@ import { useContext, useEffect, useId, useState } from "react";
 import { SETTINGS_INPUT, SettingRow, SettingsEmptyRow, SettingsField, SettingsGroup, SettingsLook, SettingsRows } from "./SettingsPrimitives";
 import { SettingsDialog } from "./settings/SettingsDialog";
 import { Globe, Plus, Trash2 } from "lucide-react";
-import { api, ApiError, useStore, type Bot, type BotAnnouncement, type BrowserProfile, type ConfigStatus } from "@/state/store";
+import { api, ApiError, type Bot, type BotAnnouncement, type BrowserProfile, type ConfigStatus } from "@/state/store";
+import { sameFields, useStoreActions, useStoreSelector } from "@/state/store-select";
 import { browserProfileDeletionBlockReason, browserProfilesMutation, newBrowserProfileId } from "@/lib/browser-profiles";
 import { isOwnerOrAdmin } from "@/lib/session";
 import { readSharedSessionState } from "@/lib/shared-session";
@@ -18,7 +19,8 @@ export function BrowserProfilesManager({ bot, onProfileChanged, disabled = false
   onProfileChanged?: () => void;
   disabled?: boolean;
 }) {
-  const { state, dispatch, flushBotPatches } = useStore();
+  const state = useStoreSelector((s) => ({ config: s.config, bots: s.bots }), sameFields);
+  const { dispatch, flushBotPatches } = useStoreActions();
   const settingsLook = useContext(SettingsLook);
   const profiles = state.config?.browserProfiles ?? [];
   const myChrome = state.config?.browserEngine?.myChrome === true;
