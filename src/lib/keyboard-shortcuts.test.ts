@@ -13,6 +13,12 @@ import {
   shortcutDescription,
 } from "./keyboard-shortcuts";
 import { setLocale } from "./i18n";
+
+class Target extends EventTarget {
+  constructor(readonly selector: string | null = null, readonly isContentEditable = false) { super(); }
+  closest(selectors: string) { return this.selector && selectors.split(", ").includes(this.selector) ? this : null; }
+}
+
 import { en } from "@/locales";
 
 afterEach(() => setLocale("en"));
@@ -133,10 +139,6 @@ describe("keyboard-shortcuts", () => {
 });
 
 describe("keyboard shortcut opening guard", () => {
-  class Target extends EventTarget {
-    constructor(readonly selector: string | null = null, readonly isContentEditable = false) { super(); }
-    closest(selectors: string) { return this.selector && selectors.split(", ").includes(this.selector) ? this : null; }
-  }
   const event = (key: string, overrides: Partial<KeyboardEvent> = {}) => ({
     key, target: new Target(), defaultPrevented: false, isComposing: false,
     metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...overrides,
@@ -231,6 +233,9 @@ describe("botCycleStep", () => {
 });
 
 describe("isFocusComposerShortcut", () => {
+  beforeEach(() => vi.stubGlobal("HTMLElement", Target));
+  afterEach(() => vi.unstubAllGlobals());
+
   const key = (init: Partial<KeyboardEvent>) => ({
     key: "l", target: new Target(), metaKey: false, ctrlKey: false, shiftKey: false, altKey: false,
     defaultPrevented: false, isComposing: false, ...init,
