@@ -2,7 +2,7 @@
 
 Bots can make short video clips in a chat: ask "make a clip of…" and the bot
 calls its `generate_video` tool, on any engine. Each clip is paid from your own
-account with the provider that makes it (OpenRouter, Gemini or xAI) and takes
+account with the provider that makes it (OpenRouter, Gemini, xAI or ModelGo) and takes
 one to several minutes.
 
 A card appears in the reply while the clip is being made, with its length,
@@ -18,8 +18,9 @@ result with `attach_file`.
 
 Open **Settings → AI → Video generation** (shown in Advanced mode). Choose:
 
-- **Provider**: OpenRouter, Gemini or Grok (xAI). Until you choose one, it is
-  the first you have connected, in that order. Your own choice always wins.
+- **Provider**: OpenRouter, Gemini, Grok (xAI) or ModelGo. Until you choose
+  one, it is the first you have connected, in that order. Your own choice
+  always wins.
 - **Model**: the provider's video models, each with what one second costs at
   720p. The default is the provider's first model in the table below.
   - OpenRouter: its live video catalog (`/api/v1/videos/models`, fetched
@@ -30,6 +31,10 @@ Open **Settings → AI → Video generation** (shown in Advanced mode). Choose:
   - Gemini and xAI have no catalog to fetch, so their models, lengths, shapes
     and prices are a fixed list taken from their documentation (see
     [Gemini and xAI](#gemini-and-xai)).
+  - ModelGo: the video models your ModelGo key may call that ModelGo's public
+    catalog offers on an API clips are made with here, priced from that
+    catalog (see [ModelGo](#modelgo)). A model the catalog does not price by
+    the second is left out.
 - **Clips per reply**: the most clips a bot may make in one turn (1–30,
   default 12). Clips still being made count, so parallel calls cannot pass it.
 - **Daily spend cap**: the most dollars bots may spend on clips in one day on
@@ -40,10 +45,11 @@ Open **Settings → AI → Video generation** (shown in Advanced mode). Choose:
   with an API key under **API keys**; there is no key field here. A provider
   with no connection shows a **Connect** button that opens its row there.
 - **Test** (once the provider is connected): checks the key with the provider
-  and that the chosen model is in its list. It makes no clip.
+  and that the chosen model is in its list, and for ModelGo that the model is
+  offered on its task or unified video API. It makes no clip.
 
 Bots are shown `generate_video` only while the provider has a key: with none
-chosen, as soon as OpenRouter, Gemini or xAI is connected. It has no per-bot
+chosen, as soon as OpenRouter, Gemini, xAI or ModelGo is connected. It has no per-bot
 switch: every bot on the installation can use it, within the limits below.
 
 ## What a bot can ask for
@@ -69,10 +75,11 @@ google/gemini-omni-1.2-flash on OpenRouter for $0.33.`
 
 The price is worked out from the model's `pricing_skus` before anything is
 sent, and that estimate is held against the daily cap while the clip is made.
-When the job finishes, OpenRouter's own `usage.cost` replaces the estimate.
-Gemini and xAI do not report a clip's cost, so their clips stay counted at the
-estimate and the answer says "about". A job that fails keeps its estimate
-counted, because the provider can still charge for one.
+When the job finishes, OpenRouter's own `usage.cost`, or a ModelGo task's
+settled `billing.amount` in USD, replaces the estimate. Gemini and xAI do not
+report a clip's cost, so their clips stay counted at the estimate and the
+answer says "about". A job that fails keeps its estimate counted, because the
+provider can still charge for one, unless ModelGo says it was `not_charged`.
 
 - Per-second prices use the SKU for the chosen size and sound, then the
   unsuffixed one. A missing without-audio SKU is priced as with audio, never as
@@ -107,6 +114,11 @@ counted, because the provider can still charge for one.
     without the key, and only to `googleapis.com` or `googleusercontent.com`.
   - xAI: the key goes to `api.x.ai` only. The finished clip's address is
     fetched without the key, and only when it is on `x.ai` or a subdomain.
+  - ModelGo: the key goes to `api.modelgo.ai` only; its public catalog is
+    read without it. The finished clip's link needs no key and is itself the
+    credential, so it is fetched without the key, only over https on
+    `api.modelgo.ai`, never across a redirect, and never shown in an answer, a
+    card or a log.
 - **Saving**: a path must be inside the bot's own folders (or its Local VM's
   workspace), checked by the real path so a link cannot lead outside. Missing
   folders are made. A file that is already there is never replaced: the call is
@@ -119,10 +131,11 @@ A clip is limited to 250 MB. The provider is polled every 10 seconds for the
 first minute and every 20 seconds after, waiting as long as an HTTP 429 asks.
 Provider error bodies are never shown or stored: an error names the provider,
 the HTTP status and the model ID, and a failed job adds its own `error` line,
-cut to 300 characters.
+cut to 300 characters. ModelGo's documented refusals are read field by field
+instead (see [ModelGo](#modelgo)).
 
-Image inputs are sent to OpenRouter and xAI as base64 data URLs, and to Gemini
-as inline base64 parts.
+Image inputs are sent to OpenRouter, xAI and ModelGo as base64 data URLs, and
+to Gemini as inline base64 parts.
 
 ## Gemini and xAI
 
@@ -154,6 +167,91 @@ and each model's page under
 - **xAI** starts a job at `api.x.ai/v1/videos/generations` and is polled at
   `api.x.ai/v1/videos/<id>`. With reference images or a last frame, a clip is
   at most 720p, so a larger one is refused before it is sent.
+
+## ModelGo
+
+A ModelGo API key, saved under **API keys** for ModelGo's chat models, also
+makes clips. Which API a clip is ordered on depends on the model: ModelGo's
+public catalog lists the protocols each model is offered on (see
+[ModelGo prices](#modelgo-prices) for that catalog).
+
+- **Models**: the key's `GET https://api.modelgo.ai/v1/models` rows whose
+  `output_modalities` include `video`, kept an hour, less the ones the catalog
+  offers on neither API below (`wan3.0-video` and `wan3.0-video-prime` are on
+  DashScope's own API only). The default is `veo-3.1-lite` when the key lists
+  it, else the first priced model.
+- **Content generation task API** (`content_generation`, every video model the
+  catalog listed on 2026-12-02;
+  [docs](https://modelgo.ai/docs/models/video/ark)):
+  `POST /v1/content_generation/tasks` with `model`, a `content` array (the
+  prompt as text, each image as an `image_url` data URI with the role
+  `first_frame`, `last_frame` or `reference_image`), `resolution`, `ratio`,
+  `duration`, and `generate_audio` only when the bot asked. The task id is
+  read from `id`, else `task_id`.
+  - ModelGo checks only the request's structure here, not each field against
+    the model: a field the model does not take may be ignored while the task
+    still starts, and a value out of range is refused by the model's vendor.
+    A clip can come back another length than asked; the answer then says the
+    length it has.
+  - This API documents no `Idempotency-Key`, so a create that times out or
+    answers 5xx is reported as a job that may have started, its estimate
+    stays counted, and it is never sent again.
+- **Unified video API** (`modelgo_videos`, which fronts the task API;
+  [docs](https://modelgo.ai/docs/models/video/unified)): used for a model the
+  catalog lists on it, which no model was on 2026-12-02.
+  `POST /v1/modelgo/videos` with `model`, `prompt`, `duration`, `resolution`,
+  `aspect_ratio`, `generate_audio` (only when asked), `frame_images` and
+  `input_references`, and a fresh `Idempotency-Key`. ModelGo checks every
+  field against the model before anything is held. When the create times
+  out or answers 5xx, it is never sent again: one
+  `GET /v1/modelgo/videos?idempotency_key=<key>` follows the task it made, so
+  it is charged once; `task_not_found` means nothing started and nothing is
+  counted; any other answer is reported as a job that may have started.
+- **Following the task**: either task is polled at `GET /v1/videos/<id>`
+  until it is `completed` or `failed`, and the clip is downloaded from
+  `outputs[0].url`, else `metadata.url`. A settled task's `billing.amount` in
+  USD replaces the estimate.
+- **Refusals**: OpenMausBot turns the refusals ModelGo documents into a
+  sentence: a model not offered on the API asked, each refused field with the
+  values it takes, and an empty balance or a missing first top-up. Nothing is
+  charged for any of them.
+- **Lengths, shapes and frames**: ModelGo's API lists none of them. Only
+  `veo-3.1-lite`'s lengths (4, 6 or 8 s) are known, from its catalog
+  description; for other models the asked length is sent as is.
+
+### ModelGo prices
+
+ModelGo's API lists no price. The page
+[modelgo.ai/models](https://modelgo.ai/models) reads one, with each model's
+protocols, from `https://modelgo-web-api.modelgo.ai/api/v1/catalog/models`,
+which OpenMausBot fetches page by page without the key and keeps for an hour.
+It is not part of ModelGo's documented API, so it can change without notice;
+every field is checked, and a model it does not price is not used.
+
+Each model lists `price_tiers` such as `720P · With audio` at $0.0508 a
+second. A clip is priced from the tiers that fit its size, its sound (either,
+when the model chooses), and whether a frame image is sent (`Image to video`)
+or not (`Text to video`); when several fit, the dearest is used. A charge per
+input image is not added. A tier priced per million tokens (Seedance) or one
+whose label is not understood prices nothing, so that model is refused.
+
+| Model | A second at 720p (or nearest) |
+| --- | --- |
+| `veo-3.1-lite` | $0.0508 with audio, $0.0305 without |
+| `minimax-h3` | $0.0758 at 768p |
+| `wan2.7-t2v`, `wan2.7-i2v` | $0.0909 |
+| `heygen-video-1` | $0.0365 at 768p |
+| `doubao-seedance-*` | per token: refused |
+| `wan3.0-video` | not on an API clips are made with here: left out |
+
+### Not verified without a live key
+
+- **Test** asks `GET /v1/models/<model>/endpoints` (or
+  `/v1/models/endpoints?model=` for an ID with a slash), whose answer is not
+  documented, and looks for `content_generation` or `modelgo_videos` in it.
+- That the ids in `GET /v1/models` match the catalog's `model_id`, that the
+  catalog's prices are what ModelGo bills, which fields each model takes on
+  the task API, and the sizes ModelGo takes for `2K` tiers.
 
 ## Voiceover with `generate_speech`
 

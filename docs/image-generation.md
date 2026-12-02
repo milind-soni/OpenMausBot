@@ -14,13 +14,15 @@ link from the avatar editor opens it in Simple mode too). Choose:
 
 - **Base provider**: used first for every image. Until you choose one, it is
   the first provider you have connected, in this order: OpenAI, Gemini,
-  OpenRouter, Grok (xAI). Your own choice always wins.
+  OpenRouter, Grok (xAI), ModelGo. Your own choice always wins.
 - **Backup provider** (optional): used only when the base could not start.
 - **Model** for each: a list with the recommended models first. For
   OpenRouter, the rest of the list is its live image catalog
   (`/api/v1/models?output_modalities=image`, fetched without a key and kept
   for an hour). When the catalog cannot be loaded, the page says so and shows
-  only the recommended ones. **Other** opens a field to type any model ID.
+  only the recommended ones. For ModelGo, the list is the image models your
+  ModelGo key may call (`GET /v1/models`). **Other** opens a field to type any
+  model ID.
   Custom has no list, so its model is always typed.
 - **Images per reply**: the most images a bot may create in one turn (1–10,
   default 4). Images still being made count, so parallel calls cannot pass it.
@@ -41,13 +43,15 @@ link from the avatar editor opens it in Simple mode too). Choose:
   refused.
 - **Test** (once the provider is connected): checks the key with the provider and makes
   no image. For OpenRouter it also checks that the chosen model exists, and
-  says when the account has no credit, since image models are paid. For the
-  other providers the model is only checked when the first image is made.
+  says when the account has no credit, since image models are paid. For
+  ModelGo it checks that the key lists the chosen model and that ModelGo
+  offers it on its OpenAI Images, Gemini or unified image API. For the other providers the model is
+  only checked when the first image is made.
 
 Bots are shown `generate_image` only while the base or the backup has what it
 needs, so a bot never spends a turn finding out it cannot make images. With no
-base chosen, that is as soon as OpenAI, Gemini, OpenRouter or Grok (xAI) is
-connected.
+base chosen, that is as soon as OpenAI, Gemini, OpenRouter, Grok (xAI) or
+ModelGo is connected.
 
 `edit_image` changes an image the bot already has, from a prompt. It takes two
 paths: the image (PNG, JPEG or WebP, up to 10 MB) and, optionally, a markup: a
@@ -89,6 +93,7 @@ Each provider gets the references in its own request shape:
 | Grok (xAI) | `api.x.ai/v1/images/edits`, the references as `images` data URLs |
 | Gemini | `generativelanguage.googleapis.com/v1beta/models/<model>:generateContent`, each reference as an `inlineData` part, because Google's OpenAI-compatible route takes no input images |
 | OpenRouter | `openrouter.ai/api/v1/images`, the references as `input_references` data URLs |
+| ModelGo | on its OpenAI Images API, `api.modelgo.ai/v1/images/edits`, each reference as an `image[]` part; on its Gemini API, `api.modelgo.ai/v1beta/models/<model>:generateContent`, each reference as an `inlineData` part; on its unified image API, `api.modelgo.ai/v1/modelgo/images`, the references as `input_references` data URIs. ModelGo takes a request of up to 10 MiB, references included, so larger references are refused before anything is sent |
 
 Higgsfield and Custom cannot take references. When the base is one of them,
 the backup makes the image if it can, and the bot is told why the base was
@@ -103,6 +108,7 @@ never dropped silently.
 | Grok (xAI) | your Grok (xAI) connection (`xai.key`) | `grok-imagine-image-2.0` | `api.x.ai/v1/images/generations` |
 | Gemini | your Gemini key (Google AI Studio): the one saved for voices (`tts.geminiKey`), else the one saved for images | `gemini-2.5-flash-image` | `generativelanguage.googleapis.com/v1beta/openai/images/generations` |
 | OpenRouter | your OpenRouter connection (`openrouter.key`) | `google/gemini-2.5-flash-image` | `openrouter.ai/api/v1/images` |
+| ModelGo | your ModelGo connection (`modelgo.key`, `OMB_MODELGO_API_KEY`) | `gpt-image-2` | `api.modelgo.ai/v1/images/generations`, `/v1beta/models/<model>:generateContent` or `/v1/modelgo/images` (see [ModelGo](#modelgo)) |
 | Custom | optional, in this section | none: enter one | `<base URL>/images/generations` |
 
 A key saved for images alone still wins: an OpenAI image key
@@ -125,7 +131,10 @@ same rule the text backups follow:
 
 - the base has no key (or no URL and model, for Custom);
 - the connection was refused or the host was not found;
-- the base answered HTTP 401, 402, 403 or 429.
+- the base answered HTTP 401, 402, 403 or 429;
+- ModelGo refused the request with a refusal it documents as coming before
+  any work: a model not offered on the API asked, or a field the model does
+  not take.
 
 A timeout or an HTTP 5xx stays on the base, because the image may already have
 been made and billed. A refused request (HTTP 400, including a moderation
@@ -164,4 +173,58 @@ redirects, and asynchronous job responses are not supported.
 
 Each decoded image is limited to 10 MiB, the response to 15 MiB, and
 generation to two minutes. Provider error bodies are never shown or stored:
-an error names only the provider, the HTTP status and the model ID.
+an error names only the provider, the HTTP status and the model ID. ModelGo's
+documented refusals are the exception, read field by field: see
+[ModelGo](#modelgo).
+
+## ModelGo
+
+A ModelGo API key, saved under **API keys** for ModelGo's chat models, also
+makes images. The API an image is made on depends on the model: ModelGo's
+public catalog (`modelgo-web-api.modelgo.ai/api/v1/catalog/models`, read
+without the key and kept an hour; see
+[video generation](video-generation.md#modelgo-prices)) lists the protocols each
+model is offered on. The key goes to `api.modelgo.ai` only, never across a
+redirect.
+
+- **OpenAI Images API** (`openai_images`: the GPT image, MiniMax and Seedream
+  models on 2026-12-02;
+  [docs](https://modelgo.ai/docs/models/images/generations)): OpenAI's own
+  request, `POST https://api.modelgo.ai/v1/images/generations` with `model`,
+  `prompt`, `size`, `quality`, `n: 1` and `response_format: "b64_json"`,
+  without WebP, which ModelGo refuses, and without `input_fidelity`. Reference
+  images go to `/v1/images/edits` as multipart `image[]` parts when the
+  catalog lists `openai_images_edits` for the model; the Seedream models have
+  no edits, so references are refused for them with a sentence.
+- **Unified image API** (`modelgo_images`;
+  [docs](https://modelgo.ai/docs/models/images/unified)): used for a model the
+  catalog lists on it, which no model was on 2026-12-02.
+  `POST /v1/modelgo/images` with `model`, `prompt`, `size`, `n: 1`,
+  `response_format: "b64_json"` and the references as `input_references`
+  data URIs. ModelGo checks every field against the model before anything is
+  reserved.
+- **Gemini API** (`gemini_generate_content_managed`: `gemini-3.1-flash-image`
+  (Nano Banana 2), `gemini-3-pro-image` and `gemini-3.1-flash-lite-image`;
+  [docs](https://modelgo.ai/docs/models/images/gemini-image)): Gemini's own
+  `generateContent`, the request OpenMausBot sends Google for Gemini images
+  with references, on `POST https://api.modelgo.ai/v1beta/models/<model>:generateContent`
+  with the key as a bearer token: the prompt and each reference as an
+  `inlineData` part, the aspect ratio, and no `imageSize` (each model takes
+  other sizes; 1K is the default) or `candidateCount` (one image a request).
+  The image comes back inline in `candidates[].content.parts[].inlineData`.
+- A model on none of these APIs is left out of the list and refused. While the catalog cannot be read, the
+  OpenAI Images API is tried, which refuses a model it does not take before
+  charging.
+
+The answer carries the image inline, so no download link is ever handled.
+OpenMausBot turns ModelGo's documented refusals into a sentence: a model not
+offered on the API asked (`model_protocol_not_offered`), each refused field
+with the values it takes, and an empty balance or a missing first top-up.
+Images have no dollar cap, as for the other providers; ModelGo bills the
+model's own image price.
+
+Not verified without a live key: **Test** asks
+`GET /v1/models/<model>/endpoints`, whose answer is not documented, and looks
+for `openai_images`, `gemini_generate_content_managed` or `modelgo_images` in
+it; and which fields each model
+takes on the OpenAI Images API, where ModelGo may ignore one it does not.
