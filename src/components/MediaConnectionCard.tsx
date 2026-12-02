@@ -2,20 +2,21 @@ import { useState } from "react";
 
 import { t } from "@/lib/i18n";
 import type { MediaConnection } from "../../shared/media-connections";
+import { MODELGO_URL } from "../../shared/modelgo";
 import type { KeyId } from "./keys/key-catalog";
 import { KEYS_ANCHOR_FOR_FOCUS, requestKeyFocus } from "./keys/key-focus";
 import { useSettingsShell } from "./settings/settings-shell";
 import { SettingsGroup, SettingsRows, StatusDot } from "./SettingsPrimitives";
 
-export const CONNECTION_NAME: Record<MediaConnection, string> = { openai: "OpenAI", gemini: "Gemini", openrouter: "OpenRouter", xai: "Grok (xAI)" };
+export const CONNECTION_NAME: Record<MediaConnection, string> = { openai: "OpenAI", gemini: "Gemini", openrouter: "OpenRouter", xai: "Grok (xAI)", modelgo: "ModelGo" };
 /** The API keys row each connection's key is saved in, and the AI page anchor that shows it: the AI providers' rows are
  * listed only at "ai-keys"; a row further down is reached without the jump to that block's top. */
 const KEY_ROW: Record<MediaConnection, { row: KeyId; anchor: string }> = {
   openai: { row: "openai", anchor: "ai-keys" }, gemini: { row: "geminiTts", anchor: KEYS_ANCHOR_FOR_FOCUS },
-  openrouter: { row: "openrouter", anchor: "ai-keys" }, xai: { row: "xai", anchor: "ai-keys" },
+  openrouter: { row: "openrouter", anchor: "ai-keys" }, xai: { row: "xai", anchor: "ai-keys" }, modelgo: { row: "modelgo", anchor: "ai-keys" },
 };
 const KEY_URL: Record<MediaConnection, string> = {
-  openai: "https://platform.openai.com/api-keys", gemini: "https://aistudio.google.com/apikey", openrouter: "https://openrouter.ai/keys", xai: "https://console.x.ai",
+  openai: "https://platform.openai.com/api-keys", gemini: "https://aistudio.google.com/apikey", openrouter: "https://openrouter.ai/keys", xai: "https://console.x.ai", modelgo: MODELGO_URL,
 };
 
 export type MediaTestVerdict = { ok: boolean; text: string };

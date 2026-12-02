@@ -8,8 +8,8 @@ import * as tts from "./tts/index.ts";
 afterEach(() => vi.unstubAllGlobals());
 
 it("reads each connection's key from where it is saved, the Gemini key from voices before images", () => {
-  const cfg = { openai: { key: " sk " }, openrouter: { key: "or" }, xai: { key: "x" }, tts: { geminiKey: "voice" }, imageGen: { geminiKey: "image" } };
-  expect((["openai", "gemini", "openrouter", "xai"] as const).map((connection) => connectionKey(cfg, connection))).toEqual(["sk", "voice", "or", "x"]);
+  const cfg = { openai: { key: " sk " }, openrouter: { key: "or" }, xai: { key: "x" }, modelgo: { key: "mg" }, tts: { geminiKey: "voice" }, imageGen: { geminiKey: "image" } };
+  expect((["openai", "gemini", "openrouter", "xai", "modelgo"] as const).map((connection) => connectionKey(cfg, connection))).toEqual(["sk", "voice", "or", "x", "mg"]);
   expect(connectionKey({ tts: { geminiKey: " " }, imageGen: { geminiKey: "image" } }, "gemini")).toBe("image");
   expect(connectionKey({}, "openai")).toBe("");
 });
@@ -20,7 +20,7 @@ it("uses a feature's own key before its connection's, and says which connections
   expect(mediaKey(cfg, source)).toBe("own-secret");
   expect(mediaKey({ ...cfg, own: " " }, source)).toBe("connection-secret");
   expect(mediaKey(cfg, {})).toBe("");
-  expect(connectionStatus(cfg)).toEqual({ openai: true, gemini: false, openrouter: false, xai: false });
+  expect(connectionStatus(cfg)).toEqual({ openai: true, gemini: false, openrouter: false, xai: false, modelgo: false });
 });
 
 it("speaks with Gemini on the key saved for images when none is saved for voices, and on the voice key when both are", async () => {

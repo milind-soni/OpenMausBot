@@ -52,7 +52,7 @@ const sentPatches = () => fixture.api.mock.calls
   .map(([path, init]) => [path, JSON.parse(String((init as RequestInit).body))]);
 const options = (label: string) => [...container.querySelectorAll<HTMLOptionElement>(`select[aria-label="${label}"] option`)]
   .map((option) => [option.parentElement instanceof HTMLOptGroupElement ? option.parentElement.label : "", option.value]);
-const OPENROUTER_CONNECTED = { openai: false, gemini: false, openrouter: true, xai: false };
+const OPENROUTER_CONNECTED = { openai: false, gemini: false, openrouter: true, xai: false, modelgo: false };
 const LIVE = {
   source: "openrouter",
   models: [
@@ -89,7 +89,7 @@ describe("Image generation settings", () => {
 
   it("names the backup when only the backup can run, and says which connection each chosen provider uses", async () => {
     const view = await mount({
-      configured: false, ready: true, xaiConfigured: true, connections: { openai: false, gemini: false, openrouter: false, xai: true },
+      configured: false, ready: true, xaiConfigured: true, connections: { openai: false, gemini: false, openrouter: false, xai: true, modelgo: false },
       primary: { provider: "gemini", model: "gemini-2.5-flash-image", configured: false },
       fallback: { provider: "xai", model: "grok-imagine-image-2.0", configured: true },
     });
@@ -102,7 +102,7 @@ describe("Image generation settings", () => {
 
   it("says when a separate key saved for images is in use, and removes only that key", async () => {
     const view = await mount({
-      configured: true, ready: true, openaiConfigured: true, connections: { openai: true, gemini: false, openrouter: false, xai: false },
+      configured: true, ready: true, openaiConfigured: true, connections: { openai: true, gemini: false, openrouter: false, xai: false, modelgo: false },
       primary: { provider: "openai", model: "gpt-image-2", configured: true }, fallback: null,
     });
     expect(view.textContent).toContain("Uses a separate OpenAI key saved for images");
@@ -121,7 +121,7 @@ describe("Image generation settings", () => {
   it("offers every provider but the base as the backup, and None", async () => {
     const view = await mount({ configured: true, ready: true, primary: { provider: "openai", model: "gpt-image-2", configured: true }, fallback: null });
     const options = [...view.querySelectorAll<HTMLOptionElement>('select[aria-label="Backup provider"] option')].map((option) => option.value);
-    expect(options).toEqual(["", "xai", "gemini", "openrouter", "higgsfield", "custom"]);
+    expect(options).toEqual(["", "xai", "gemini", "openrouter", "modelgo", "higgsfield", "custom"]);
   });
 
   it("shows a Higgsfield card with its connection and no key field, and opens Plugins", async () => {
@@ -217,6 +217,27 @@ describe("Image generation settings", () => {
     fixture.config = { imageGen: { ...tested, primary: { ...tested.primary, model: "acme/painter-9" } } } as ConfigStatus;
     await act(async () => { root!.render(createElement(ImageGenerationSettings)); });
     expect(view.textContent).not.toContain("OpenRouter has no model acme/nope-9.");
+  });
+
+  it("lists the image models the ModelGo key may call, connects ModelGo from its key row, and says when a model is not on an API it can use", async () => {
+    fixture.api.mockImplementation(async (path: string) => {
+      if (path === "/api/images/test") return { ok: false, reason: "protocol_missing", model: "gpt-image-2" };
+      return path === "/api/images/modelgo-models" ? { source: "modelgo", models: [{ id: "gpt-image-2", name: "gpt-image-2", group: "recommended" }, { id: "minimax-h3-image", name: "minimax-h3-image", group: "more" }] } : {};
+    });
+    const view = await mount({ configured: true, ready: true, connections: { ...OPENROUTER_CONNECTED, modelgo: true }, primary: { provider: "modelgo", model: "gpt-image-2", configured: true }, fallback: null });
+    expect(options("Base provider model")).toEqual([["Recommended", "gpt-image-2"], ["More models", "minimax-h3-image"], ["", "\u0000other"]]);
+    expect(view.querySelector('[data-media-connection="modelgo"]')?.textContent).toContain("Uses your ModelGo connection");
+    await act(async () => { [...view.querySelectorAll("button")].find((item) => item.textContent === "Test")!.click(); });
+    expect(view.textContent).toContain("ModelGo has gpt-image-2, but not on an API MausBot can make images with (it needs ModelGo's OpenAI Images or Gemini API). Pick another model.");
+
+    await act(async () => { root?.unmount(); });
+    container.remove();
+    await mount({ configured: false, ready: false, connections: OPENROUTER_CONNECTED, primary: { provider: "modelgo", model: "gpt-image-2", configured: false }, fallback: null });
+    expect(container.querySelector('a[href^="https://modelgo.ai/"]')?.textContent).toBe("Get a key");
+    await act(async () => { [...container.querySelectorAll("button")].find((button) => button.textContent === "Connect ModelGo")!.click(); });
+    expect(fixture.go).toHaveBeenCalledWith("ai", "ai-keys");
+    await act(async () => { root!.render(createElement(KeyFocusProbe)); });
+    expect(asked).toMatchObject({ row: "modelgo" });
   });
 
   it("offers no Test before the provider is connected", async () => {

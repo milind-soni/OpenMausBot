@@ -12657,5 +12657,8 @@
   "media.slot.needsConnection": "Needs a connection: connect it below.",
   "videoGen.test.modelMissing": "{provider} has no model {model}. Pick one from the list.",
   "keys.label.gemini": "Gemini API key",
-  "keys.purpose.gemini": "Gemini voices, images and video clips"
+  "keys.purpose.gemini": "Gemini voices, images and video clips",
+  "imageGen.test.okModelgo": "Works: the key is accepted and ModelGo offers the chosen model for images. No image was made.",
+  "imageGen.test.protocolMissing": "ModelGo has {model}, but not on an API {app} can make images with (it needs ModelGo's OpenAI Images or Gemini API). Pick another model.",
+  "media.model.builtinNote": "{provider}'s model catalog could not be loaded, so this is the built-in list."
 }

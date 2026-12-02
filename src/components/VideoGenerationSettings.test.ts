@@ -35,7 +35,7 @@ async function mount(videoGen: NonNullable<ConfigStatus["videoGen"]>, answers: R
   await act(async () => { root!.render(createElement(VideoGenerationSettings)); });
 }
 
-const CONNECTED = { openai: false, gemini: false, openrouter: true, xai: true };
+const CONNECTED = { openai: false, gemini: false, openrouter: true, xai: true, modelgo: false };
 const READY = { provider: "openrouter" as const, model: "google/gemini-omni-1.2-flash", ready: true, maxPerTurn: 12, dailyUsd: 20, connections: CONNECTED };
 const select = (label: string) => container.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
 const sentPatches = () => fixture.api.mock.calls

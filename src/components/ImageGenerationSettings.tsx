@@ -20,16 +20,24 @@ const SEPARATE_KEYS = {
 
 type Slot = "primary" | "fallback";
 type ModelChoice = { id: string; name: string; group: "recommended" | "more" };
-type OpenRouterImageModels = { source: "openrouter" | "builtin"; models: ModelChoice[] };
+type LiveImageModels = { source: "openrouter" | "modelgo" | "builtin"; models: ModelChoice[] };
+/** The providers whose models Settings reads from them: OpenRouter's image catalog, and the models a ModelGo key may call. */
+const LIVE_LISTS = { openrouter: "/api/images/openrouter-models", modelgo: "/api/images/modelgo-models" } as const;
+type LiveProvider = keyof typeof LIVE_LISTS;
+type LiveLists = Partial<Record<LiveProvider, LiveImageModels>>;
+const liveProvider = (provider: ImageProvider | null): provider is LiveProvider => provider === "openrouter" || provider === "modelgo";
 const OTHER_MODEL = "\u0000other";
 
 /** A fixed sentence per verdict: the vendor's own body never reaches the page. */
 function imageTestText(provider: ImageProvider, result: ImageProviderTest): { ok: boolean; text: string } {
   if (result.ok) {
     if (result.freeTier) return { ok: false, text: t("imageGen.test.noCredit") };
-    return { ok: true, text: t(provider === "openrouter" ? "imageGen.test.okOpenrouter" : "imageGen.test.ok") };
+    return { ok: true, text: t(provider === "openrouter" ? "imageGen.test.okOpenrouter" : provider === "modelgo" ? "imageGen.test.okModelgo" : "imageGen.test.ok") };
   }
-  if (result.reason === "model_missing") return { ok: false, text: t("imageGen.test.modelMissing", { model: result.model }) };
+  if (result.reason === "model_missing") {
+    return { ok: false, text: provider === "openrouter" ? t("imageGen.test.modelMissing", { model: result.model }) : t("videoGen.test.modelMissing", { provider: PROVIDER_LABEL[provider], model: result.model }) };
+  }
+  if (result.reason === "protocol_missing") return { ok: false, text: t("imageGen.test.protocolMissing", { model: result.model, app: productName() }) };
   if (result.reason === "rejected") return { ok: false, text: t("imageGen.test.rejected") };
   if (result.reason === "unreachable") return { ok: false, text: t("imageGen.test.unreachable") };
   if (result.reason === "no_key") return { ok: false, text: t("imageGen.key.missing") };
@@ -48,19 +56,22 @@ export function ImageGenerationSettings() {
   const fallback = status?.fallback ?? null;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [openrouterModels, setOpenrouterModels] = useState<OpenRouterImageModels | null>(null);
+  const [liveModels, setLiveModels] = useState<LiveLists>({});
   const [more, setMore] = useState(false);
-  const usesOpenrouter = primary.provider === "openrouter" || fallback?.provider === "openrouter";
+  const unread = [primary.provider, fallback?.provider ?? null].filter(liveProvider).filter((provider) => !liveModels[provider]).sort().join(" ");
 
   useEffect(() => {
-    if (!usesOpenrouter || openrouterModels) return;
+    if (!unread) return;
     let cancelled = false;
-    api<OpenRouterImageModels>("/api/images/openrouter-models").then(
-      (list) => { if (!cancelled) setOpenrouterModels(Array.isArray(list?.models) ? list : { source: "builtin", models: [] }); },
-      () => { if (!cancelled) setOpenrouterModels({ source: "builtin", models: [] }); },
-    );
+    for (const provider of unread.split(" ") as LiveProvider[]) {
+      const keep = (list: LiveImageModels) => { if (!cancelled) setLiveModels((lists) => ({ ...lists, [provider]: list })); };
+      api<LiveImageModels>(LIVE_LISTS[provider]).then(
+        (list) => keep(Array.isArray(list?.models) ? list : { source: "builtin", models: [] }),
+        () => keep({ source: "builtin", models: [] }),
+      );
+    }
     return () => { cancelled = true; };
-  }, [usesOpenrouter, openrouterModels]);
+  }, [unread]);
 
   const save = async (patch: object) => {
     setSaving(true);
@@ -100,11 +111,11 @@ export function ImageGenerationSettings() {
         {more && <p data-image-gen-more="" className="px-4 text-[12px] leading-4 text-ink-secondary">{t("imageGen.intro")}</p>}
         <SettingsRows selectWidth={200}>
           <SlotRow
-            slot="primary" provider={primary.provider} model={primary.model} configured={primary.configured} openrouterModels={openrouterModels}
+            slot="primary" provider={primary.provider} model={primary.model} configured={primary.configured} liveModels={liveModels}
             disabled={saving || !state.config} onProvider={chooseProvider} onModel={(model) => void save({ imageGen: { primary: { provider: primary.provider, model } } })}
           />
           <SlotRow
-            slot="fallback" provider={fallback?.provider ?? null} model={fallback?.model ?? ""} configured={fallback?.configured === true} exclude={primary.provider} openrouterModels={openrouterModels}
+            slot="fallback" provider={fallback?.provider ?? null} model={fallback?.model ?? ""} configured={fallback?.configured === true} exclude={primary.provider} liveModels={liveModels}
             disabled={saving || !state.config} onProvider={chooseProvider} onModel={(model) => fallback && void save({ imageGen: { fallback: { provider: fallback.provider, model } } })}
           />
           <SettingRow title={t("imageGen.maxPerTurn.label")} subtitle={t("imageGen.maxPerTurn.help")} message={error ? <span role="alert" className="text-danger">{error}</span> : undefined}>
@@ -142,13 +153,13 @@ export function ImageGenerationSettings() {
   );
 }
 
-function SlotRow({ slot, provider, model, configured, exclude, openrouterModels, disabled, onProvider, onModel }: {
+function SlotRow({ slot, provider, model, configured, exclude, liveModels, disabled, onProvider, onModel }: {
   slot: Slot;
   provider: ImageProvider | null;
   model: string;
   configured: boolean;
   exclude?: ImageProvider;
-  openrouterModels: OpenRouterImageModels | null;
+  liveModels: LiveLists;
   disabled: boolean;
   onProvider: (slot: Slot, value: string) => void;
   onModel: (model: string) => void;
@@ -171,22 +182,23 @@ function SlotRow({ slot, provider, model, configured, exclude, openrouterModels,
           {IMAGE_PROVIDERS.filter((option) => option !== exclude).map((option) => <option key={option} value={option}>{PROVIDER_LABEL[option]}</option>)}
         </Select>
       </SettingRow>
-      {provider && <ModelRow slot={slot} slotLabel={label} provider={provider} model={model} openrouterModels={openrouterModels} disabled={disabled} onModel={onModel} />}
+      {provider && <ModelRow slot={slot} slotLabel={label} provider={provider} model={model} list={liveProvider(provider) ? liveModels[provider] : undefined} disabled={disabled} onModel={onModel} />}
     </>
   );
 }
 
-function ModelRow({ slot, slotLabel, provider, model, openrouterModels, disabled, onModel }: {
+function ModelRow({ slot, slotLabel, provider, model, list, disabled, onModel }: {
   slot: Slot;
   slotLabel: string;
   provider: ImageProvider;
   model: string;
-  openrouterModels: OpenRouterImageModels | null;
+  /** The provider's own list, once read; absent for a provider with a fixed one. */
+  list?: LiveImageModels;
   disabled: boolean;
   onModel: (model: string) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
-  const live = provider === "openrouter" && openrouterModels?.source === "openrouter" ? openrouterModels.models : null;
+  const live = list && list.source !== "builtin" ? list.models : null;
   const choices: ModelChoice[] = live ?? IMAGE_MODEL_CHOICES[provider].map((choice) => ({ ...choice, group: "recommended" }));
   const typing = draft !== null || choices.length === 0;
   const commit = () => {
@@ -202,7 +214,7 @@ function ModelRow({ slot, slotLabel, provider, model, openrouterModels, disabled
   return (
     <SettingRow
       title={t("decider.model.label")}
-      subtitle={provider === "openrouter" && openrouterModels?.source === "builtin" ? t("decider.model.builtinNote") : undefined}
+      subtitle={list?.source === "builtin" ? t("media.model.builtinNote", { provider: PROVIDER_LABEL[provider] }) : undefined}
     >
       <div className="flex flex-wrap items-center justify-end gap-2">
         {choices.length > 0 && (
@@ -281,8 +293,8 @@ function ConnectionCard({ provider, status }: { provider: ConnectionProvider; st
       dispatch({ type: "configStatus", config: next });
     },
   };
-  // OpenRouter's verdict also covers the models it checked; once they change it no longer applies. Others check only the key.
-  const scope = provider === "openrouter" ? [status?.primary, status?.fallback].filter((slot) => slot?.provider === provider).map((slot) => slot?.model).join(" ") : "";
+  // OpenRouter's and ModelGo's verdicts also cover the models they checked; once those change it no longer applies. Others check only the key.
+  const scope = provider === "openrouter" || provider === "modelgo" ? [status?.primary, status?.fallback].filter((slot) => slot?.provider === provider).map((slot) => slot?.model).join(" ") : "";
   return (
     <MediaConnectionCard
       connection={provider} block={`images-${provider}`} connected={status?.connections?.[provider] === true} scope={scope}

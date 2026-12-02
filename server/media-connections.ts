@@ -7,6 +7,7 @@ export interface ConnectionCredentials {
   openai?: Keyed;
   openrouter?: Keyed;
   xai?: Keyed;
+  modelgo?: Keyed;
   tts?: { geminiKey?: string };
   imageGen?: { geminiKey?: string };
 }
@@ -18,6 +19,7 @@ const SAVED: Record<MediaConnection, (cfg: ConnectionCredentials) => ReadonlyArr
   gemini: (cfg) => [cfg.tts?.geminiKey, cfg.imageGen?.geminiKey],
   openrouter: (cfg) => [cfg.openrouter?.key],
   xai: (cfg) => [cfg.xai?.key],
+  modelgo: (cfg) => [cfg.modelgo?.key],
 };
 
 export function connectionKey(cfg: ConnectionCredentials, connection: MediaConnection): string {

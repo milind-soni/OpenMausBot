@@ -44,7 +44,7 @@ const imageKeysOnly = z.object({ key: z.string().optional(), geminiKey: z.string
 /** Every key `imageProviderKey` reads (importing it here would loop back through config.ts). */
 function storedImageKeys(disk: Record<string, unknown>): string[] {
   const image = imageKeysOnly.parse(disk.imageGen ?? {});
-  const connections = ["xai", "openrouter", "openai"].map((section) => keyed.parse(disk[section] ?? {}).key);
+  const connections = ["xai", "openrouter", "openai", "modelgo"].map((section) => keyed.parse(disk[section] ?? {}).key);
   const speech = z.object({ geminiKey: z.string().optional() }).catch({}).parse(disk.tts ?? {}).geminiKey;
   return [image.key, image.geminiKey, image.customApiKey, speech, ...connections]
     .map((key) => key?.trim() ?? "").filter(Boolean);

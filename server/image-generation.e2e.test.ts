@@ -187,7 +187,7 @@ it("reads a picture attached in the chat as a reference, refuses an upload from 
 
   const errors = f.turnOf(bot.id).evidence.filter((entry) => entry.step).map((entry) => entry.response?.result.content[0]?.text);
   expect(errors).toEqual([
-    "Custom cannot make an image from reference images; OpenAI, xAI, Gemini, and OpenRouter can",
+    "Custom cannot make an image from reference images; OpenAI, xAI, Gemini, OpenRouter, and ModelGo can",
     "Only files in your working folder, or images attached in this conversation, can be read.",
   ]);
   expect(f.images.requests).toEqual([]);
