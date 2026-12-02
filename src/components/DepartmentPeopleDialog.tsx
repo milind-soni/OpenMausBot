@@ -1,15 +1,15 @@
 // A department's people: one list of the Organization's members, each ticked in or out, with a star for a Lead and a
 // short role on a ticked row. On a Team Cloud the list is the access itself (server/department-access.ts): whoever is
-// ticked sees and chats with the department's bots, and a Lead edits them and looks after this list. People saved here
-// before who are not members of the Organization stay on the list until someone unticks them and saves.
+// ticked sees and chats with the department's bots, and a Lead edits them and looks after this list. Admins and Leads
+// can also pre-assign a teammate by email before they sign in; access activates automatically once they join.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronDown, ChevronUp, Loader2, Star, Users, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Loader2, MailPlus, Star, Users, X } from "lucide-react";
 
 import type { DepartmentPerson } from "../../shared/departments";
 import { cn } from "@/lib/cn";
 import { saveDepartmentMembers } from "@/lib/department-api";
-import { departmentPeopleRows, departmentPeopleToSave, personKey, type OrganizationMember, type PersonRow } from "@/lib/department-people";
+import { departmentPeopleRows, departmentPeopleToSave, personKey, preassignDepartmentPerson, type OrganizationMember, type PersonRow } from "@/lib/department-people";
 import { t } from "@/lib/i18n";
 import { imeComposing } from "@/lib/send-key";
 import { api } from "@/state/store";
@@ -21,7 +21,10 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
   const team = Boolean(state.config?.team);
   const [saved] = useState<DepartmentPerson[]>(() => state.departmentMeta.members[section] ?? []);
   const [members, setMembers] = useState<OrganizationMember[]>([]);
+  const [added, setAdded] = useState<PersonRow[]>([]);
   const [picked, setPicked] = useState(() => new Map(saved.map((person) => [personKey(person), { role: person.role ?? "", lead: person.lead === true }])));
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteError, setInviteError] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [more, setMore] = useState({ above: false, below: false });
@@ -44,7 +47,12 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
     return () => { alive = false; };
   }, [team]);
 
-  const rows = useMemo(() => departmentPeopleRows(members, saved), [members, saved]);
+  const rows = useMemo(() => {
+    const base = departmentPeopleRows(members, saved);
+    if (added.length === 0) return base;
+    const seen = new Set(base.map((row) => row.id));
+    return [...base, ...added.filter((row) => !seen.has(row.id))];
+  }, [members, saved, added]);
 
   const measure = () => {
     const box = list.current;
@@ -68,6 +76,23 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
     if (!now) return previous;
     return new Map(previous).set(id, { ...now, ...patch });
   });
+
+  const addByEmail = () => {
+    setInviteError("");
+    const result = preassignDepartmentPerson({ email: inviteEmail }, rows);
+    if (!result.ok) {
+      setInviteError(t("team.people.invalidEmail"));
+      return;
+    }
+    if (!result.existingId) {
+      setAdded((previous) => [...previous, result.row]);
+    }
+    setPicked((previous) => {
+      if (previous.has(result.row.id)) return previous;
+      return new Map(previous).set(result.row.id, { role: "", lead: false });
+    });
+    setInviteEmail("");
+  };
 
   const save = async () => {
     if (saving) return;
@@ -116,17 +141,60 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
           {t(team ? "team.people.intro" : "team.people.introLocal", { name: section })}
         </p>
 
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            addByEmail();
+          }}
+          className="mb-3"
+        >
+          <div className="flex items-center gap-1.5">
+            <label className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border border-hairline/50 bg-inset/60 px-2.5 focus-within:border-accent/60">
+              <MailPlus size={14} aria-hidden="true" className="shrink-0 text-ink-tertiary" />
+              <input
+                type="email"
+                value={inviteEmail}
+                disabled={saving}
+                data-preassign-email
+                aria-label={t("team.people.addEmailLabel")}
+                placeholder={t("team.people.addEmailPlaceholder")}
+                onChange={(event) => {
+                  setInviteEmail(event.target.value);
+                  if (inviteError) setInviteError("");
+                }}
+                className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-tertiary"
+              />
+            </label>
+            <button
+              type="submit"
+              disabled={saving || !inviteEmail.trim()}
+              data-preassign-submit
+              className="h-9 shrink-0 rounded-lg border border-hairline/60 bg-raised px-3 text-[12px] font-medium text-ink transition-colors hover:bg-raised/80 disabled:opacity-40"
+            >
+              {t("team.people.addEmailAction")}
+            </button>
+          </div>
+          {inviteError ? (
+            <p role="alert" className="mt-1 text-[12px] text-danger">{inviteError}</p>
+          ) : (
+            <p className="mt-1 text-[11px] text-ink-secondary">
+              {t(team ? "team.people.addEmailHint" : "team.people.addEmailHintLocal", { name: section })}
+            </p>
+          )}
+        </form>
+
         {rows.length === 0 ? (
           <div className="rounded-xl border border-dashed border-hairline/50 px-3 py-6 text-center text-[13px] text-ink-secondary">
             {t("team.people.empty")}
           </div>
         ) : (
           <div className="relative min-h-0 overflow-hidden rounded-xl border border-hairline/50 bg-inset/60">
-            <div ref={list} onScroll={measure} data-people-list="" className="max-h-[min(52vh,420px)] overflow-y-scroll overscroll-contain p-1.5">
+            <div ref={list} onScroll={measure} data-people-list="" className="max-h-[min(46vh,360px)] overflow-y-scroll overscroll-contain p-1.5">
               {rows.map((row) => {
                 const choice = picked.get(row.id);
+                const pendingSignIn = team && row.outside && Boolean(row.email);
                 return (
-                  <div key={row.id} data-person-row={row.id} className={cn("flex items-center gap-1 rounded-lg pr-1", choice ? "bg-accent/10" : "hover:bg-raised/70")}>
+                  <div key={row.id} data-person-row={row.id} data-person-pending={pendingSignIn ? "true" : undefined} className={cn("flex items-center gap-1 rounded-lg pr-1", choice ? "bg-accent/10" : "hover:bg-raised/70")}>
                     <button
                       type="button"
                       role="checkbox"
@@ -139,9 +207,20 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
                         {choice && <Check size={11} aria-hidden="true" />}
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block break-words text-[14px] font-medium leading-5 text-ink">{row.name}</span>
+                        <span className="flex items-center gap-1.5">
+                          <span className="min-w-0 break-words text-[14px] font-medium leading-5 text-ink">{row.name}</span>
+                          {pendingSignIn && (
+                            <span className="shrink-0 rounded-full bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning">
+                              {t("team.people.pendingBadge")}
+                            </span>
+                          )}
+                        </span>
                         <span className="block truncate text-[12px] leading-4 text-ink-secondary">
-                          {row.outside ? t("team.people.outside") : row.email}
+                          {pendingSignIn
+                            ? row.email
+                            : row.outside
+                              ? t("team.people.outside")
+                              : row.email}
                         </span>
                       </span>
                     </button>

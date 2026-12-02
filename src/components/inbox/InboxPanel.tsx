@@ -12,12 +12,14 @@ import { sameJson } from "@/state/same-json";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useActiveLocale } from "@/lib/use-active-locale";
 import { useTeamPeople } from "@/state/team-people";
+import { buildMyWorkQueue, workQueueDepartments } from "@/lib/team-work-queue";
 import { InboxActive, inboxAttentionEntries, inboxOpenThread, readNewsThreads } from "./InboxActive";
 import { attentionUnpinAction, botFaces } from "../SidebarBotActivity";
 import { InboxReading } from "./InboxReading";
 import { InboxGroups } from "./InboxGroups";
 import { FINISHED_LIMIT, FinishedThreads, finishedThreads } from "./FinishedThreads";
 import { PinnedThreads, pinnedThreadRows } from "./PinnedThreads";
+import { MyWorkList } from "./MyWorkList";
 import { matchesSearch, nextAfter } from "./inbox-answer";
 import { forYouCount, groupRows, inboxFixes, listedRows, rowsIn, type QuickAction } from "./inbox-view";
 import { InboxRowItem } from "./InboxRow";
@@ -41,6 +43,8 @@ export const InboxPanel = memo(function InboxPanel() {
   const [query, setQuery] = useState("");
   const [showDone, setShowDone] = useState(false);
   const [filter, setFilter] = useState<ThreadFilter>({});
+  const [queueTab, setQueueTab] = useState<"all" | "my-work">("all");
+  const [myWorkDept, setMyWorkDept] = useState("all");
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
     event.preventDefault();
@@ -101,6 +105,24 @@ export const InboxPanel = memo(function InboxPanel() {
     };
   }, sameJson);
   const team = useTeamPeople();
+  const viewer = useMemo(() => team?.people.find((person) => person.you) ?? null, [team]);
+  const myWorkAll = useStoreSelector(
+    (state) => buildMyWorkQueue({ bots: state.bots, groups: state.groups, pendingQueued: state.pendingQueued, viewer }),
+    sameJson,
+  );
+  const myWork = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return myWorkAll;
+    return myWorkAll.filter((item) =>
+      item.title.toLowerCase().includes(needle)
+      || item.ownerLabel.toLowerCase().includes(needle)
+      || (item.department?.toLowerCase().includes(needle) ?? false)
+      || (item.preview?.toLowerCase().includes(needle) ?? false),
+    );
+  }, [myWorkAll, query]);
+  const myWorkDepartments = useMemo(() => workQueueDepartments(myWorkAll), [myWorkAll]);
+  const activeMyWorkDept = myWorkDept === "all" || myWorkDepartments.includes(myWorkDept) ? myWorkDept : "all";
+  const showMyWorkTabs = Boolean(team) || myWorkAll.length > 0;
   const fixes = inboxFixes(team?.needsYou, view).length;
   const count = forYouCount(view) + fixes;
   const openThread = useStoreSelector((state) => inboxOpenThread(state), sameJson);
@@ -128,9 +150,64 @@ export const InboxPanel = memo(function InboxPanel() {
           <X size={16} aria-hidden="true" />
         </button>
       </div>
+      {!reading && showMyWorkTabs && (
+        <div role="tablist" aria-label={t("inbox.myWork.views")} className="mx-[13px] mb-1.5 flex shrink-0 rounded-lg border border-hairline/40 bg-inset/60 p-0.5">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={queueTab === "all"}
+            data-inbox-view-tab="all"
+            onClick={() => setQueueTab("all")}
+            className={cn(
+              "flex-1 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors",
+              queueTab === "all" ? "bg-panel text-ink shadow-xs" : "text-ink-secondary hover:text-ink",
+            )}
+          >
+            {t("inbox.myWork.allTab")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={queueTab === "my-work"}
+            data-inbox-view-tab="my-work"
+            onClick={() => setQueueTab("my-work")}
+            className={cn(
+              "flex flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors",
+              queueTab === "my-work" ? "bg-panel text-ink shadow-xs" : "text-ink-secondary hover:text-ink",
+            )}
+          >
+            <span>{t("inbox.myWork.tab")}</span>
+            {myWorkAll.length > 0 && (
+              <span data-inbox-my-work-count className="rounded-full bg-accent/15 px-1.5 py-0.25 text-[10px] font-semibold tabular-nums text-accent">
+                {myWorkAll.length}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {reading && view ? (
           <InboxReading view={view} row={reading} now={now} position={at >= 0 ? { index: at, count: rows.length } : null} onStep={step} />
+        ) : queueTab === "my-work" && showMyWorkTabs ? (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {myWorkAll.length > 0 && (
+              <label className="mx-[13px] my-2 flex h-8 items-center gap-2 rounded-lg bg-ink/[0.045] px-2.5 ring-[0.5px] ring-ink/[0.12] focus-within:ring-ink/30">
+                <Search size={14} aria-hidden="true" className="shrink-0 text-ink-tertiary" />
+                <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("inbox.search")} aria-label={t("inbox.search")}
+                  className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-tertiary [&::-webkit-search-cancel-button]:hidden" />
+              </label>
+            )}
+            <MyWorkList
+              items={myWork}
+              faces={faces}
+              now={now}
+              current={openThread}
+              departments={myWorkDepartments}
+              departmentFilter={activeMyWorkDept}
+              onDepartmentChange={setMyWorkDept}
+              onOpen={jump}
+            />
+          </div>
         ) : (
           <>
             <div className="min-h-0 flex-1 overflow-y-auto">
