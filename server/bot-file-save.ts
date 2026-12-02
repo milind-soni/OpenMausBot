@@ -64,6 +64,8 @@ export async function saveTarget(requested: string, folders: BotFolders, extensi
 /** Puts `source` (bytes, or a file to copy) at the target with `extension` and answers the path the bot can use. Never
  * replaces a file: a name taken since the target was checked gets "-2", "-3", so a paid result is not thrown away. */
 export async function placeFile(target: SaveTarget, extension: string, source: Buffer | string): Promise<string> {
+  // Security: a clip can take minutes, and the bot may have swapped its folder for a link since it was checked.
+  if (await realpath(target.dir).catch(() => null) !== target.dir) throw new Error(OUTSIDE);
   for (let attempt = 1; attempt <= MAX_NUMBERED; attempt += 1) {
     const name = `${target.stem}${attempt > 1 ? `-${attempt}` : ""}${extension}`;
     const path = join(target.dir, name);
@@ -74,6 +76,12 @@ export async function placeFile(target: SaveTarget, extension: string, source: B
       throw error;
     });
     if (!file) continue;
+    // The file opened must be in the folder checked: nothing is written through a folder swapped in the meantime.
+    if (dirname(await realpath(path).catch(() => "")) !== target.dir) {
+      await file.close().catch(() => undefined);
+      await rm(path, { force: true });
+      throw new Error(OUTSIDE);
+    }
     try {
       await file.writeFile(typeof source === "string" ? createReadStream(source) : source);
       await file.close();

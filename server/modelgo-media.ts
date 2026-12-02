@@ -200,7 +200,7 @@ export function modelgoRefusal(status: number, body: string, model: string, kind
   const error = errorBodySchema.safeParse(answer).data?.error;
   const problems = (error?.details ?? error?.metadata?.admission_problems ?? []).flatMap((raw) => problemSchema.safeParse(raw).data ?? []);
   if (!problems.length) return undefined;
-  const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+  const oneLine = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 200);
   const said = problems.slice(0, 6).map(({ param, code, reason, allowed }) => allowed?.length
     ? `${oneLine(param)} must be one of ${allowed.map((value) => oneLine(String(value))).join(", ")}`
     : `${oneLine(param)}: ${oneLine(reason ?? code)}`);

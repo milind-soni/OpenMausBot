@@ -289,7 +289,8 @@ async function sendOrder(name: string, model: string, signal: AbortSignal, send:
     return unknown(signal.aborted ? "was not heard from before the call was stopped" : "did not answer");
   }
   if (!response) return { kind: "refused", status: 500, error: "The clip was not sent.", elsewhere: true };
-  if (response.status >= 400 && response.status < 500) {
+  // A timeout (408) or conflict (409) does not say the job was not made, so it is read like a 5xx.
+  if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 409) {
     const body = await response.text().catch(() => "");
     const explained = explain?.(response.status, body);
     await response.body?.cancel().catch(() => undefined);
@@ -656,8 +657,9 @@ function modelgoVideo(fetchImpl: typeof fetch): VideoProviderEntry {
         const found = await keyed(`${MODELGO_API}/modelgo/videos?idempotency_key=${idempotencyKey}`, key, signal);
         if (!found) return sent;
         if (found.ok) return task(await found.json().catch(() => null)) ?? sent;
-        const text = await found.text().catch(() => "");
-        return found.status === 404 && text.includes("task_not_found") ? notSent(`ModelGo did not start the clip (model ${model}).`) : sent;
+        // No task yet is not proof of none: a slow create can still make one, so the clip stays counted and no other model is asked.
+        await found.body?.cancel().catch(() => undefined);
+        return sent;
       } catch {
         return sent;
       }

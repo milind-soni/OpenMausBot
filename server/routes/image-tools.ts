@@ -1,6 +1,6 @@
-import { readFile, stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
-import { extname } from "node:path";
+import { dirname, extname } from "node:path";
 import { z } from "zod";
 
 import { IMAGE_DEFAULT_MODELS, IMAGE_MAX_PER_TURN_DEFAULT, IMAGE_PROVIDERS } from "../../shared/image-generation.ts";
@@ -13,7 +13,7 @@ import {
 import { ROUTE_TRIES, type MediaRouter } from "../media-router.ts";
 import { IMAGE_MAX_BYTES } from "../attachments.ts";
 import { placeFile, saveTarget } from "../bot-file-save.ts";
-import { botFileSource, PageBundleError, type BotFolders } from "../pages/bundle.ts";
+import { botFileSource, canonicalRoots, containedBy, PageBundleError, readContained, type BotFolders } from "../pages/bundle.ts";
 import { createImageDailyCap, type ImageDailyCap } from "../image-daily-cap.ts";
 import type { MediaCards, MediaCardSpeaker, OpenMediaCard } from "../host/media-cards.ts";
 import type { json } from "../harness/http.ts";
@@ -67,22 +67,29 @@ export type AttachedImage = (file: string) => string | null;
 /** A PNG, JPEG or WebP in the bot's own folders, or one attached in this conversation when `attached` is given, or a
  * sentence saying what is wrong with the path. */
 export async function readEditImage(file: string, folders: BotFolders, attached?: AttachedImage): Promise<ImageInput | string> {
-  let target: string;
+  let target: string, root: string | undefined;
   try {
     target = await botFileSource(file, folders);
+    const { roots, vmWorkspace } = await folders();
+    root = (await canonicalRoots(vmWorkspace ? [vmWorkspace, ...roots] : roots)).find((each) => containedBy(each, target));
   } catch (error) {
     if (!(error instanceof PageBundleError)) throw error;
     if (error.status !== 403) return `Nothing was found at ${file.slice(0, 200)}.`;
     const sent = attached?.(file);
     if (!sent) return attached ? "Only files in your working folder, or images attached in this conversation, can be read." : "Only files in your working folder can be read. Save it there first.";
-    target = sent;
+    target = await realpath(sent).catch(() => sent);
+    root = dirname(target);
   }
   const mime = EDIT_IMAGE_TYPES[extname(target).toLowerCase()];
   if (!mime) return `${file.slice(0, 200)} is not a PNG, JPEG or WebP image.`;
   const info = await stat(target);
   if (!info.isFile()) return "An image must be a file, not a folder.";
-  if (info.size > IMAGE_MAX_BYTES) return `${file.slice(0, 200)} is over ${IMAGE_MAX_BYTES / 1024 / 1024} MB. Make it smaller first.`;
-  return { bytes: await readFile(target), mime };
+  const tooBig = `${file.slice(0, 200)} is over ${IMAGE_MAX_BYTES / 1024 / 1024} MB. Make it smaller first.`;
+  if (info.size > IMAGE_MAX_BYTES) return tooBig;
+  // Security: read only the file opened inside its folder, so a link swapped in after the check cannot hand over another.
+  const bytes = root ? await readContained(target, root) : null;
+  if (!bytes) return `${file.slice(0, 200)} moved while it was being read. Try again.`;
+  return bytes.length > IMAGE_MAX_BYTES ? tooBig : { bytes, mime };
 }
 
 export interface ImageTurn {

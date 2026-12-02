@@ -98,8 +98,9 @@ provider can still charge for one, unless ModelGo says it was `not_charged`.
   or a room goal's coordinator is refused, so nothing spends the key
   unattended.
 - **Never sent twice**: OpenMausBot does not retry. A request the provider turns
-  down with an HTTP 4xx is not billed, and frees its place in the reply and its
-  hold on the daily cap. An HTTP 5xx, no answer, a timeout after 14 minutes or
+  down with an HTTP 4xx (other than 408 or 409) is not billed, and frees its
+  place in the reply and its hold on the daily cap. An HTTP 5xx, 408 or 409, no
+  answer, a timeout after 14 minutes or
   a stopped tool call can leave a paid job running: the bot is told so, the
   estimate stays counted, and the bot is told not to make the clip again
   without asking you.
@@ -205,8 +206,9 @@ public catalog lists the protocols each model is offered on (see
   field against the model before anything is held. When the create times
   out or answers 5xx, it is never sent again: one
   `GET /v1/modelgo/videos?idempotency_key=<key>` follows the task it made, so
-  it is charged once; `task_not_found` means nothing started and nothing is
-  counted; any other answer is reported as a job that may have started.
+  it is charged once; any other answer, `task_not_found` included (a slow
+  create can still make the task), is reported as a job that may have
+  started, stays counted, and is never tried on another model.
 - **Following the task**: either task is polled at `GET /v1/videos/<id>`
   until it is `completed` or `failed`, and the clip is downloaded from
   `outputs[0].url`, else `metadata.url`. A settled task's `billing.amount` in

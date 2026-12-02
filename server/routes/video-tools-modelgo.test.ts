@@ -186,12 +186,12 @@ describe("generate_video on a ModelGo key, on the unified video API for a model 
     expect(t.spentToday()).toBeCloseTo(0.3048);
   });
 
-  it("says nothing was started when the lookup finds no task, and never sends the clip again", async () => {
+  it("keeps the clip counted when the lookup finds no task yet, and never sends it again or to another model", async () => {
     const t = setup(UNIFIED);
     t.fake.script.create = { status: 502 };
-    expect(await t.make()).toEqual(refusedWith(400, { error: "No clip was made and nothing was charged: ModelGo did not start the clip (model unified-video-1)." }));
+    expect(await t.make()).toEqual(refusedWith(504, { error: "ModelGo answered HTTP 502 when the clip was sent (model unified-video-1), so a job may have started" }));
     expect(t.posts()).toHaveLength(1);
-    expect(t.spentToday()).toBe(0);
+    expect(t.spentToday()).toBeGreaterThan(0);
   });
 
   it("names each field the unified API refused with the values it takes", async () => {

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -62,4 +62,13 @@ it("never replaces a file that appeared after the check: the result takes the ne
   expect(readFileSync(join(root, "clip.mp4"), "utf8")).toBe("someone else's");
   expect(readFileSync(join(root, "clip-3.mp4"), "utf8")).toBe("new clip");
   expect(existsSync(join(root, "nowhere"))).toBe(false);
+});
+
+it("writes nothing when the checked folder was swapped for a link out of the bot's folders while the file was made", async () => {
+  const root = scratch(), outside = scratch();
+  const target = await saveTarget("shots/clip.mp4", folders(root), MP4);
+  renameSync(join(root, "shots"), join(root, "shots-old"));
+  symlinkSync(outside, join(root, "shots"), "junction");
+  await expect(placeFile(target as Exclude<typeof target, string>, ".mp4", Buffer.from("clip"))).rejects.toThrow(/only be saved in your working folder/);
+  expect(readdirSync(outside)).toEqual([]);
 });
