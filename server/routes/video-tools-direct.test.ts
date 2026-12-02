@@ -176,15 +176,15 @@ describe("generate_video on an xAI key", () => {
     expect(t.spentToday()).toBeCloseTo(0.48);
   });
 
-  it("sends frames and reference images as data URLs, on the model the person chose", async () => {
+  it("sends frames and reference images as data URLs, on the model the person chose, whatever model the call names", async () => {
     const t = setup({ ...XAI, videoGen: { provider: "xai", model: "grok-imagine-video-1.5-lite" } });
     writeFileSync(join(t.folder, "owl.png"), PNG);
     expect(text(await t.make({ first_frame: "owl.png", references: ["owl.png"] }))).toContain("made by grok-imagine-video-1.5-lite on xAI for about $0.10");
     expect(text(await t.make({ last_frame: "owl.png" }))).toContain("grok-imagine-video-1.5-lite does not take a last frame");
-    expect((await t.make({ model: "grok-imagine-video-1.5", first_frame: "owl.png", last_frame: "owl.png", save_as: "b.mp4" })).status).toBe(201);
+    expect((await t.make({ model: "grok-imagine-video-1.5", first_frame: "owl.png", save_as: "b.mp4" })).status).toBe(201);
     expect(t.posts().map((post) => post.body)).toEqual([
       expect.objectContaining({ model: "grok-imagine-video-1.5-lite", image: { url: DATA_URL }, reference_images: [{ url: DATA_URL }] }),
-      expect.objectContaining({ model: "grok-imagine-video-1.5", image: { url: DATA_URL }, last_frame: { url: DATA_URL } }),
+      expect.objectContaining({ model: "grok-imagine-video-1.5-lite", image: { url: DATA_URL } }),
     ]);
   });
 
