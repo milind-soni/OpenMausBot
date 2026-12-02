@@ -55,4 +55,16 @@ describe("@department people notifications", () => {
     expect(f.notified).toEqual([]);
     expect(f.lines(f.inboxOf(BEN).threadId)).toEqual([]);
   });
+
+  it("lets multi-word department names beat a shorter teammate first-name tag", () => {
+    const f = fixture({
+      departmentMembers: {
+        "Ben Operations": [{ email: ADA.email }],
+      },
+    });
+    // Cleo tags @Ben Operations in a thread Ben cannot see; Ben must not receive a direct-mention excerpt.
+    f.said("cleo-private", "@Ben Operations please check this private draft", CLEO);
+    expect(f.notified).toEqual([]);
+    expect(f.lines(f.inboxOf(BEN).threadId)).toEqual([]);
+  });
 });

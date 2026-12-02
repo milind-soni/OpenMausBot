@@ -252,7 +252,10 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     if (!at || !line.text) return;
     const writerName = writer?.name ?? line.sender?.name ?? "Someone";
     const notified = new Set<string>(writer ? [writer.key] : []);
-    for (const hit of teammateMentions(line.text, mentionable(), botNames())) {
+    const deptMap = deps.departmentMembers?.();
+    const bots = botNames();
+    const competing = deptMap ? [...bots, ...Object.keys(deptMap)] : bots;
+    for (const hit of teammateMentions(line.text, mentionable(), competing)) {
       const to = byKey(hit.key);
       if (!to || notified.has(to.key)) continue;
       notified.add(to.key);
@@ -263,11 +266,10 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
         title: shown ? `${writerName} mentioned you in ${at.group?.name ?? at.bot.name}` : `Message from ${writerName}`, notify: "mention", representable: Boolean(writer),
       });
     }
-    const deptMap = deps.departmentMembers?.();
     if (deptMap) {
       const people = current();
       const excerpt = oneLine(line.text, 280);
-      for (const dept of mentionedDepartmentNames(line.text, Object.keys(deptMap), botNames())) {
+      for (const dept of mentionedDepartmentNames(line.text, Object.keys(deptMap), bots)) {
         for (const member of deptMap[dept] ?? []) {
           const email = member.email?.trim().toLowerCase();
           if (!email) continue;

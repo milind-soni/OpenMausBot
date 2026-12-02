@@ -254,7 +254,8 @@ function DraftSection({ active, draft, defaultsMode, owner }: { active: Section;
   const { state } = useStore();
   const team = useTeamPeople();
   const derived = useBotSettingsDerived(bot);
-  const inheritedSoulRef = useRef<string | null>(null);
+  const initialOrgSoulRef = useRef<string>(bot.soul ?? "");
+  const inheritedSoulRef = useRef<string | null>(bot.soul?.trim() ? (bot.soul ?? "") : null);
   if (active === "Identity") return <div className="space-y-4">
     <StartingRole draft={draft} defaultsMode={defaultsMode} />
     <IdentitySection bot={bot} patch={derived.patch} activeState={derived.activeState} mascotMotion={null}
@@ -265,8 +266,8 @@ function DraftSection({ active, draft, defaultsMode, owner }: { active: Section;
         const deptDefaults = !defaultsMode && nextSection ? state.departmentMeta.defaults?.[nextSection] : undefined;
         const currentSoul = bot.soul ?? "";
         const canReplaceSoul = !currentSoul.trim() || (inheritedSoulRef.current !== null && currentSoul === inheritedSoulRef.current);
-        const nextSoul = canReplaceSoul ? (deptDefaults?.soul ?? "") : undefined;
-        if (canReplaceSoul) inheritedSoulRef.current = deptDefaults?.soul ?? null;
+        const nextSoul = canReplaceSoul ? (deptDefaults?.soul ?? initialOrgSoulRef.current) : undefined;
+        if (canReplaceSoul) inheritedSoulRef.current = nextSoul?.trim() ? nextSoul : null;
         draft.patch({
           section: nextSection,
           ...(deptDefaults?.approvalMode ? { approvalMode: deptDefaults.approvalMode } : {}),
