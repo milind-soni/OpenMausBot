@@ -82,8 +82,8 @@ A failed decision falls back as described in "It fails open".
     id) to `{base URL}/systemone` and reads `answers` by question id.
   - **OpenAI Decisions** posts `model`, `input` (the state as text) and an
     ordered `questions` list (`predicate`, `choice` with `choices`, `score`
-    with `levels`) to `{base URL}/decisions`, with `stream: false`, and reads
-    `answers` by position.
+    with `levels`) to `{base URL}/decisions`, with no `stream` field (OpenAI
+    refuses one), and reads `answers` by position.
   - **OpenAI-compatible chat** posts a chat completion to
     `{base URL}/chat/completions` with `temperature: 0` and a strict JSON
     schema (`response_format` `json_schema`), the same request an OpenRouter
