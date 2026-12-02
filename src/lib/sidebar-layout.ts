@@ -237,18 +237,26 @@ export function sidebarBotRows<T extends UnreadListBot>(saved: { pinnedBots: T[]
   };
 }
 
+type ActivityTask = { threadId?: string; routineRunId?: string; archivedAt?: number; lastThreadOrderAt?: number; updatedAt?: number; createdAt?: number };
 type ActivityEntry = {
-  tasks?: ReadonlyArray<{ routineRunId?: string; archivedAt?: number; lastThreadOrderAt?: number; updatedAt?: number; createdAt?: number }> | null;
+  tasks?: ReadonlyArray<ActivityTask> | null;
+  /** The open conversation, whose messages `messages` holds. */
+  threadId?: string;
   messages?: ReadonlyArray<{ at: number }>;
   lastAt?: number;
 };
 
+const countsAsActivity = (task: ActivityTask) => !task.routineRunId && task.archivedAt === undefined;
+
 /** When a bot or room last had activity a person would look for: its newest listed conversation, its newest message, or
- * (a row of the other place) when its conversations last moved. Routine runs and archived threads do not count. */
+ * (a row of the other place) when its conversations last moved. Routine runs and archived threads do not count, nor do
+ * the messages of one that is open. */
 export function sidebarActivityAt(entry: ActivityEntry): number {
-  let latest = Math.max(entry.messages?.at(-1)?.at ?? 0, entry.lastAt ?? 0);
+  const open = entry.threadId === undefined ? undefined : entry.tasks?.find((task) => task.threadId === entry.threadId);
+  const messageAt = open && !countsAsActivity(open) ? 0 : entry.messages?.at(-1)?.at ?? 0;
+  let latest = Math.max(messageAt, entry.lastAt ?? 0);
   for (const task of entry.tasks ?? []) {
-    if (task.routineRunId || task.archivedAt !== undefined) continue;
+    if (!countsAsActivity(task)) continue;
     latest = Math.max(latest, task.lastThreadOrderAt ?? task.updatedAt ?? task.createdAt ?? 0);
   }
   return Number.isFinite(latest) ? latest : 0;

@@ -12,7 +12,7 @@ import {
   userSectionId,
 } from "./sidebar-layout";
 
-type Row = { id: string; section?: string; tasks?: Array<{ lastThreadOrderAt?: number; updatedAt?: number; createdAt?: number; routineRunId?: string; archivedAt?: number }>; messages?: Array<{ at: number }>; lastAt?: number };
+type Row = { id: string; section?: string; tasks?: Array<{ threadId?: string; lastThreadOrderAt?: number; updatedAt?: number; createdAt?: number; routineRunId?: string; archivedAt?: number }>; messages?: Array<{ at: number }>; lastAt?: number };
 const row = (id: string, at: number, extra: Partial<Row> = {}): Row => ({ id, tasks: [{ createdAt: 1, lastThreadOrderAt: at }], ...extra });
 const ids = (rows: readonly { id: string }[]) => rows.map((entry) => entry.id);
 
@@ -26,6 +26,12 @@ describe("sidebarActivityAt", () => {
 
   it("leaves out routine runs and archived conversations", () => {
     expect(sidebarActivityAt({ tasks: [{ lastThreadOrderAt: 5 }, { lastThreadOrderAt: 50, routineRunId: "r" }, { lastThreadOrderAt: 40, archivedAt: 0 }] })).toBe(5);
+  });
+
+  it("leaves out the messages of an open routine run", () => {
+    const tasks = [{ threadId: "chat", lastThreadOrderAt: 5 }, { threadId: "run", lastThreadOrderAt: 6, routineRunId: "r" }];
+    expect(sidebarActivityAt({ threadId: "run", tasks, messages: [{ at: 60 }] })).toBe(5);
+    expect(sidebarActivityAt({ threadId: "chat", tasks, messages: [{ at: 60 }] })).toBe(60);
   });
 });
 
