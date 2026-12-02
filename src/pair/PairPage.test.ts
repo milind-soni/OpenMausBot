@@ -6,7 +6,7 @@ const f = vi.hoisted(() => ({ effects: [] as EffectCallback[], pair: vi.fn() }))
 vi.mock("react", async original => ({ ...await original<typeof import("react")>(), useEffect: (effect: EffectCallback) => { f.effects.push(effect); } }));
 vi.mock("../lib/session", async original => ({ ...await original<typeof import("../lib/session")>(), pairWithCode: f.pair, readSessionState: vi.fn().mockResolvedValue({ kind: "unauthenticated", error: "" }) }));
 vi.mock("../components/DesktopWorkspaceSwitcher", () => ({ DesktopWorkspaceSwitcher: () => null }));
-import { codeProblem, codeReady, noCodeHint, openInAppLink, PairPage, pairIntro, pairsAutomatically, pairTitle, phoneBrowser, TeamLeftPage, teamPage, unencryptedPublic } from "./PairPage";
+import { backToComputer, codeProblem, codeReady, noCodeHint, openInAppLink, PairPage, pairIntro, pairsAutomatically, pairTitle, phoneBrowser, TeamLeftPage, teamPage, unencryptedPublic } from "./PairPage";
 import en from "../locales/en.json";
 import type { EnvironmentDescriptor } from "../lib/session";
 
@@ -154,4 +154,20 @@ it("Chrome on Windows sees the pairing form without the phone app's line", () =>
   expect(html).toContain(">Connect</button>");
   expect(html).not.toContain(en["pair.onPhone"]);
   expect(html).not.toContain("openmausbot://pair");
+});
+
+it("in the app, a saved server's sign-in page has a way back to This computer that goes there on click; this computer's own page and a browser don't", async () => {
+  const thisComputer = vi.fn().mockResolvedValue(undefined);
+  expect(backToComputer({ app: { version: "1", ownPage: false }, workspaces: { thisComputer } } as unknown as Window["ogb"])).toBe(thisComputer);
+  expect(backToComputer({ app: { version: "1", ownPage: true }, workspaces: { thisComputer } } as unknown as Window["ogb"])).toBeNull();
+  expect(backToComputer({ app: { version: "1", ownPage: false }, workspaces: {} } as unknown as Window["ogb"]), "an older app").toBeNull();
+  expect(backToComputer(undefined), "a browser").toBeNull();
+  vi.stubGlobal("window", { ogb: { app: { version: "1", ownPage: false }, workspaces: { thisComputer } } });
+  const html = render(null);
+  expect(html).toContain(">Back to This computer</button>");
+  expect(html).toContain("data-pair-this-computer");
+  vi.stubGlobal("window", { ogb: { app: { version: "1", ownPage: true }, workspaces: { thisComputer } } });
+  expect(render(null)).not.toContain("Back to This computer");
+  vi.stubGlobal("window", {});
+  expect(render(null)).not.toContain("Back to This computer");
 });

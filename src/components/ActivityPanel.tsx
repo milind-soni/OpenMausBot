@@ -1,7 +1,8 @@
 import { routineLineText } from "@/lib/activity-text";
+import { useStoreDispatch } from "@/state/store-select";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ListChecks, RefreshCw, X } from "lucide-react";
-import { useStore, type Bot } from "@/state/store";
+import { type Bot } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { useCaptionChrome } from "@/components/DesktopCapabilities";
 import {
@@ -28,7 +29,7 @@ const TONE_CLASS: Record<ChipTone, string> = {
 };
 
 export function ActivityPanel({ bot }: { bot: Bot }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const { dragProps } = useCaptionChrome();
   const [rows, setRows] = useState<ActivityRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
