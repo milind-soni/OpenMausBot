@@ -316,9 +316,6 @@ describe("Fish Audio listener", () => {
     expect(wakeRequest).not.toHaveBeenCalled();
   });
 
-
-
-
   it("re-acquires the wake lock when the page returns while still listening", async () => {
     let grant!: (value: ReturnType<typeof stream>) => void;
     getUserMedia.mockImplementationOnce(() => new Promise((resolve) => { grant = resolve; }));
