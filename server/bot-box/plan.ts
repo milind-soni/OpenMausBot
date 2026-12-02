@@ -7,7 +7,8 @@
 //   - its HOME read-write (the engine's own login and settings live there), with the server's data folder replaced by an
 //     empty private folder, so messages.db, config.json, logins, other bots' folders and the server's sockets are not there;
 //     on a Team Cloud that HOME is the audience's engine home instead (server/engine-homes), with only the team's engine
-//     sign-ins bound into it, so no other audience's transcripts are there; in the server's HOME every engine sign-in but
+//     sign-ins bound into it (and an engine's own sign-in folder at its place in the server's HOME, which the home links
+//     to), so no other audience's transcripts are there; in the server's HOME every engine sign-in but
 //     the one of the engine account the process runs is masked, as are the folders only the server reads (sign-in-masks.ts);
 //   - put back inside that empty folder: this turn's working folder, the bot's own folder (workspaces/<bot>) and what the
 //     caller names (the turn's permission socket, a read-only file the command line points at); and, read-only, the
@@ -78,10 +79,14 @@ export interface BoxRequest {
   /** One process serves every conversation of the bot (a shared OpenCode process): all of the bot's conversation folders
    * are read-write and all of their uploads read-only, in place of only the starting conversation's. */
   botThreads?: boolean;
-  /** A Team Cloud audience's engine home, bound read-write in place of the server's HOME, none of which the box then has. */
+  /** A Team Cloud audience's engine home, bound read-write in place of the server's HOME, none of which the box then has
+   * but the team's sign-in folders (`signInFolders`). */
   home?: string;
   /** Files bound read-write over their names in `home`: the team's engine sign-ins. */
   shared?: ReadonlyArray<{ source: string; target: string }>;
+  /** The team's sign-in folders that `home` links to (engine-homes/sign-ins.ts), each bound read-write at its own path so
+   * the link reaches it and an engine can rename a refresh into it. */
+  signInFolders?: ReadonlyArray<{ source: string; target: string }>;
   /** The command, its arguments and its environment are a server someone configured (an MCP server a bot may have
    * added), not ones OpenMausBot built. Security: none of them puts anything of the data folder in the box but the
    * bot's own folders, so an environment value naming a folder there is not made writable. */
@@ -317,6 +322,9 @@ export function planBox(setup: BoxSetup, request: BoxRequest, signIns?: SignInMa
   if (ownHome) {
     for (const file of request.shared ?? []) {
       if (under(resolve(file.target), ownHome)) mounts.push({ kind: "bind", source: resolve(file.source), target: resolve(file.target), optional: true });
+    }
+    for (const folder of request.signInFolders ?? []) {
+      if (under(resolve(folder.target), ownHome)) mounts.push({ kind: "bind", source: resolve(folder.source), target: resolve(folder.source), optional: true });
     }
   }
   // After every read-write line, so none of them can make an engine another conversation also runs writable.

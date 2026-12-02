@@ -6511,5 +6511,6 @@
   "botIdentity.ai.keyNeeded": "Cần khóa API hình ảnh để tạo ảnh. Các gói đăng ký AI như Antigravity hoặc Gemini không tạo được ảnh ở đây.",
   "botIdentity.ai.getGeminiKey": "Lấy khóa API Gemini",
   "publishedApps.access.owner": "Chỉ bạn",
-  "pair.backTo": "Quay lại {place}"
+  "pair.backTo": "Quay lại {place}",
+  "chat.notice.kimiSignInExpired": "Phiên đăng nhập Kimi đã hết hạn. Hãy đăng nhập lại trong Cài đặt → AI."
 }

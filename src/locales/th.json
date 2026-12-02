@@ -10307,6 +10307,7 @@
   "serverError.approval.provider": "ใช้ผู้ให้บริการของบอทในเธรดนี้ก่อนใช้ระดับการอนุมัติของบอท",
   "serverError.engineCheck.timeout": "{name} ไม่ตอบสนองภายใน {seconds} วินาที",
   "chat.notice.acpEmpty": "{provider} ทำงานเสร็จโดยไม่ตอบกลับ",
+  "chat.notice.kimiSignInExpired": "การลงชื่อเข้าใช้ Kimi หมดอายุแล้ว ลงชื่อเข้าใช้อีกครั้งใน การตั้งค่า → AI",
   "chat.notice.acpEndedAfterTools": "{provider} คิดต่อจากการเรียกใช้เครื่องมือครั้งสุดท้าย แล้วจบรอบการทำงานโดยไม่มีคำตอบสุดท้าย ขอให้ทำต่อหรือสรุปสิ่งที่ทำ",
   "chat.notice.acpToolCallFragment": "คำตอบของ {provider} จบลงด้วยการเรียกเครื่องมือที่ไม่ได้รัน จึงทำรอบการทำงานไม่เสร็จ",
   "chat.notice.acpNoReason": "{provider} หยุดโดยไม่บอกเหตุผล",
