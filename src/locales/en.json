@@ -11290,6 +11290,7 @@
   "botSandbox.reason.notPrepared": "This server's host isn't prepared for it.",
   "botSandbox.reason.noBwrap": "This server's image has no bubblewrap.",
   "botSandbox.reason.notLinux": "This server doesn't run on Linux.",
+  "botSandbox.reason.podman": "Under Podman it is not switched on by itself: its self-check and settings are proven under Docker only. To try it, add OMB_BOT_BOX=1 to the server's server.env and restart the server; this row then shows its self-check.",
   "botSandbox.reason.startFailed": "It could not start when the server started; the server's log says why. Restart the server once that is fixed.",
   "botSandbox.reason.selfCheckFailed": "Its self-check failed: {failed}. Restart the server once that is fixed. On the server, run: docker compose exec omb node dist-server/bot-box/box-check.js --public=none",
   "botSandbox.checksWarned": "Its self-check warned about: {warned}. Bots are still kept from the server's settings and keys.",

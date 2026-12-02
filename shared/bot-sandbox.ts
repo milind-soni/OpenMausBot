@@ -11,8 +11,9 @@ export type BotSandboxState = "on" | "off" | "refusing";
 /** Why it is not on: `switched-off` (OMB_BOT_BOX=0, which the installer's --no-sandbox sets), `not-linux`, `no-bwrap`
  * (the image has no bubblewrap), `userns-refused` (the host or the container's settings do not let it make its
  * namespaces: the host was not prepared), `start-failed` (it was found but could not open its gates),
- * `self-check-failed` (it started, and its own self-check failed a check that must pass). */
-export type BotSandboxReason = "switched-off" | "not-linux" | "no-bwrap" | "userns-refused" | "not-cloud" | "start-failed" | "self-check-failed";
+ * `self-check-failed` (it started, and its own self-check failed a check that must pass), `podman` (the server image
+ * under Podman, where it is not tried unless OMB_BOT_BOX says so). */
+export type BotSandboxReason = "switched-off" | "not-linux" | "no-bwrap" | "userns-refused" | "not-cloud" | "start-failed" | "self-check-failed" | "podman";
 
 export interface BotSandboxStatus {
   state: BotSandboxState;
@@ -22,6 +23,8 @@ export interface BotSandboxStatus {
   /** The sandbox's own self-check, a few seconds after start: null until it ran. `failed` holds every check that did not
    * pass; `warned` is the part of it that only warns (BOX_WARN_ONLY_CHECKS). */
   checks: { passed: number; total: number; failed: string[]; warned?: string[] } | null;
+  /** The server runs under Podman: Settings names no Docker command there. */
+  podman?: boolean;
 }
 
 /**

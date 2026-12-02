@@ -23,9 +23,11 @@ export function botSandboxLines(status: BotSandboxStatus, domain: string): { val
     : status.reason === "no-bwrap" ? t("botSandbox.reason.noBwrap")
       : status.reason === "not-linux" ? t("botSandbox.reason.notLinux")
         : status.reason === "start-failed" ? t("botSandbox.reason.startFailed")
+          : status.reason === "podman" ? t("botSandbox.reason.podman")
           : status.reason === "self-check-failed" ? t("botSandbox.reason.selfCheckFailed", { failed: (must.length ? must : ["no-answer"]).join(", ") })
             : t("botSandbox.reason.notPrepared");
-  const command = status.reason === "userns-refused" || status.reason === "switched-off" ? sandboxInstallCommand(domain) : undefined;
+  // The installer's command is Docker's; under Podman the reason says what to do instead.
+  const command = !status.podman && (status.reason === "userns-refused" || status.reason === "switched-off") ? sandboxInstallCommand(domain) : undefined;
   if (status.state === "refusing") return { value: t("botSandbox.refusing"), detail: `${t("botSandbox.refusingDetail")} ${why}`, tone: "danger", command };
   return { value: t("botSandbox.off"), detail: `${t("botSandbox.offDetail")} ${why}`, tone: status.reason === "switched-off" ? "quiet" : "danger", command };
 }

@@ -11224,6 +11224,7 @@
   "botSandbox.reason.notPrepared": "O host deste servidor não está preparado para ela.",
   "botSandbox.reason.noBwrap": "A imagem deste servidor não tem o bubblewrap.",
   "botSandbox.reason.notLinux": "Este servidor não roda em Linux.",
+  "botSandbox.reason.podman": "No Podman ela não é ligada sozinha: a autoverificação e as configurações dela só foram comprovadas no Docker. Para testar, adicione OMB_BOT_BOX=1 ao server.env do servidor e reinicie o servidor; esta linha então mostra a autoverificação.",
   "botSandbox.reason.startFailed": "Ela não conseguiu iniciar quando o servidor iniciou; o log do servidor diz por quê. Reinicie o servidor depois de corrigir isso.",
   "botSandbox.reason.selfCheckFailed": "A autoverificação dela falhou: {failed}. Reinicie o servidor depois de corrigir isso. No servidor, execute: docker compose exec omb node dist-server/bot-box/box-check.js --public=none",
   "botSandbox.checksWarned": "A autoverificação dela alertou sobre: {warned}. Os bots continuam longe das configurações e das chaves do servidor.",

@@ -13,7 +13,7 @@ export type BoxKind = "bwrap" | "gvisor" | "user" | "off";
 export interface BoxDetection {
   box: BoxKind;
   /** Why the box is off, as a fixed code; never free text from a tool. */
-  reason: "switched-off" | "not-linux" | "no-bwrap" | "userns-refused" | "not-cloud" | "start-failed" | null;
+  reason: "switched-off" | "not-linux" | "no-bwrap" | "userns-refused" | "not-cloud" | "start-failed" | "podman" | null;
   /** The found tools, when the box is on. */
   tools: { bwrap: string; socat: string | null } | null;
 }
@@ -39,6 +39,13 @@ export const SERVER_IMAGE_ENV = "OMB_SERVER_IMAGE";
  * branch before the rename said OMB_IMAGE=server, which still counts when it is exactly that. */
 export function serverImage(env: Record<string, string | undefined>): boolean {
   return env[SERVER_IMAGE_ENV] === "1" || env.OMB_IMAGE === "server";
+}
+
+/** A container Podman runs: Podman says `container=podman` in every container, and the Podman installer's unit sets
+ * OMB_PODMAN_SERVICE (deploy/podman/install.sh). The server image does not try the box there by itself: its self-check
+ * and its profiles are proven under Docker's settings only. OMB_BOT_BOX=1 or `required` still turn it on. */
+export function podmanContainer(env: Record<string, string | undefined>): boolean {
+  return env.container === "podman" || Boolean(env.OMB_PODMAN_SERVICE);
 }
 
 /** `OMB_BOT_BOX`: unset (Cloud homes on, the server image tries, others off), 0/off, 1/on/bwrap, required. */
@@ -77,6 +84,7 @@ export function detectBox(input: DetectInput): BoxDetection {
   const wanted = boxWanted(input.env);
   if (wanted === "off") return { box: "off", reason: "switched-off", tools: null };
   if (wanted === "default" && !cloudRole(input.env) && !serverImage(input.env)) return { box: "off", reason: "not-cloud", tools: null };
+  if (wanted === "default" && !cloudRole(input.env) && podmanContainer(input.env)) return { box: "off", reason: "podman", tools: null };
   if ((input.platform ?? process.platform) !== "linux") return { box: "off", reason: "not-linux", tools: null };
   const which = input.which ?? ((name) => whichOnPath(name, input.env));
   const bwrap = which("bwrap");

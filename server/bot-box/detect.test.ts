@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { boxWanted, cloudRole, detectBox, serverImage } from "./detect.ts";
+import { boxWanted, cloudRole, detectBox, podmanContainer, serverImage } from "./detect.ts";
 
 const tools = (found: Record<string, string>) => (name: string) => found[name] ?? null;
 
@@ -41,6 +41,18 @@ describe("deciding whether turns are boxed", () => {
     let looked = false;
     expect(detectBox({ env: {}, platform: "linux", probe: () => true, which: () => { looked = true; return "/usr/bin/bwrap"; } })).toEqual({ box: "off", reason: "not-cloud", tools: null });
     expect(looked).toBe(false);
+  });
+
+  it("does not try the box by itself in the server image under Podman; OMB_BOT_BOX=1 or required still do", () => {
+    const working = { platform: "linux" as const, probe: () => true, which: tools({ bwrap: "/usr/bin/bwrap", socat: "/usr/bin/socat" }) };
+    expect(podmanContainer({ container: "podman" })).toBe(true);
+    expect(podmanContainer({ OMB_PODMAN_SERVICE: "/home/maus/openmausbot" })).toBe(true);
+    expect(podmanContainer({ container: "docker" })).toBe(false);
+    expect(detectBox({ env: { OMB_SERVER_IMAGE: "1", container: "podman" }, ...working })).toEqual({ box: "off", reason: "podman", tools: null });
+    expect(detectBox({ env: { OMB_SERVER_IMAGE: "1", OMB_PODMAN_SERVICE: "/srv/omb" }, ...working })).toEqual({ box: "off", reason: "podman", tools: null });
+    expect(detectBox({ env: { OMB_SERVER_IMAGE: "1", container: "podman", OMB_BOT_BOX: "1" }, ...working }).box).toBe("bwrap");
+    expect(detectBox({ env: { OMB_SERVER_IMAGE: "1", container: "podman", OMB_BOT_BOX: "required" }, ...working }).box).toBe("bwrap");
+    expect(detectBox({ env: { OMB_CLOUD_ROLE: "home", container: "podman" }, ...working }).box).toBe("bwrap");
   });
 
   it("never runs unboxed turns by surprise: no bwrap, a refusing kernel or another platform report off with the reason", () => {

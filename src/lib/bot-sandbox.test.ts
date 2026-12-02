@@ -23,6 +23,13 @@ describe("the bots' sandbox row", () => {
     expect(warned.detail).toMatch(/Self-check: 31 of 32 passed\. Its self-check warned about: nested-userns-blocked\. Bots are still kept from the server's settings and keys\.$/);
   });
 
+  it("under Podman names no Docker command, and says how to try the sandbox there", () => {
+    const podman = botSandboxLines({ state: "off", reason: "podman", required: false, checks: null, podman: true }, "maus.example.com");
+    expect(podman.command).toBeUndefined();
+    expect(podman.detail).toBe("Bots run beside the server, as its own user, able to read its settings and keys. Under Podman it is not switched on by itself: its self-check and settings are proven under Docker only. To try it, add OMB_BOT_BOX=1 to the server's server.env and restart the server; this row then shows its self-check.");
+    expect(botSandboxLines({ state: "off", reason: "userns-refused", required: false, checks: null, podman: true }, "maus.example.com").command).toBeUndefined();
+  });
+
   it("says off with why, and the command that turns it on where running the installer again does", () => {
     const old = botSandboxLines({ state: "off", reason: "userns-refused", required: false, checks: null }, "maus.example.com");
     expect(old).toEqual({
