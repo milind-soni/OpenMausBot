@@ -24,7 +24,7 @@ const tasks: Record<string, TaskRecord[]> = {
 async function listThreads(from: BotRecord) {
   const route = createInternalThreadRoutes({
     store: { bot: (id: string) => [lead, ops].find((bot) => bot.id === id), bots: [lead, ops], tasks: (id: string) => tasks[id] ?? [] } as never,
-    coordinator: { awaitingAnswer: () => false, activeDirect: () => false,
+    coordinator: { awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {},
       threadActivity: () => ({ awaitingAnswer: new Set(), activeDirect: new Set(["t-ops-new"]), queued: new Map([["t-ops-new", new Map([[ops.id, handoff]])]]) }) },
     from, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
     threadBusy: (_bot, threadId) => threadId === "t-ops-busy", queuedThreadPosition: () => null,
@@ -62,7 +62,7 @@ describe("list_threads past the first 100", () => {
     const many = Array.from({ length: 130 }, (_, index) => ({ ...task(`t-${index}`, `Event ${index}`), createdAt: index }));
     const route = createInternalThreadRoutes({
       store: { bot: () => undefined, bots: [lead], tasks: (id: string) => id === lead.id ? many : [] } as never,
-      coordinator: { awaitingAnswer: () => false, activeDirect: () => false,
+      coordinator: { awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {},
         threadActivity: () => ({ awaitingAnswer: new Set(), activeDirect: new Set(), queued: new Map() }) },
       from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
       threadBusy: (_botId, threadId) => busy(threadId), queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => ({}),
@@ -96,26 +96,32 @@ describe("list_threads past the first 100", () => {
   });
 });
 
+/** A real coordinator on an in-memory runtime store, and that store to seed assignments into. */
+function memoryCoordinator(): { coordinator: RuntimeCoordinator; runtime: runtimeStores.RuntimeStore } {
+  const stores: runtimeStores.RuntimeStore[] = [];
+  const open = runtimeStores.openRuntimeStore;
+  const factory = vi.spyOn(runtimeStores, "openRuntimeStore").mockImplementation((path) => {
+    const store = open(path);
+    stores.push(store);
+    return store;
+  });
+  const host: CoordinatorHost = {
+    validate: () => undefined, busy: () => false, run: async () => ({ ok: true, text: "" }),
+    report: () => {}, changed: () => {}, names: () => ({ requester: "Lead", assignee: "Lead" }),
+    park: () => {}, levelOf: () => ({ level: "ask" }), chiefOf: () => false,
+  };
+  const coordinator = new RuntimeCoordinator({ dataDir: ":memory:", host });
+  factory.mockRestore();
+  coordinator.active();
+  const runtime = stores[0];
+  if (!runtime) throw new Error("runtime store was not opened");
+  return { coordinator, runtime };
+}
+
 describe("list_threads with the real runtime store", () => {
   it("reads the live assignments once for a full page without changing their states or queue details", async () => {
-    const stores: runtimeStores.RuntimeStore[] = [];
-    const open = runtimeStores.openRuntimeStore;
-    const factory = vi.spyOn(runtimeStores, "openRuntimeStore").mockImplementation((path) => {
-      const store = open(path);
-      stores.push(store);
-      return store;
-    });
-    const host: CoordinatorHost = {
-      validate: () => undefined, busy: () => false, run: async () => ({ ok: true, text: "" }),
-      report: () => {}, changed: () => {}, names: () => ({ requester: "Lead", assignee: "Lead" }),
-      park: () => {}, levelOf: () => ({ level: "ask" }), chiefOf: () => false,
-    };
-    const coordinator = new RuntimeCoordinator({ dataDir: ":memory:", host });
-    factory.mockRestore();
+    const { coordinator, runtime } = memoryCoordinator();
     try {
-      coordinator.active();
-      const runtime = stores[0];
-      if (!runtime) throw new Error("runtime store was not opened");
       const insert = (id: string, threadId: string, patch: Partial<Assignment> = {}) => {
         const row: Assignment = {
           id, rootId: id, depth: 0, origin: { kind: "person", source: "chat" }, requester: { kind: "person" },
@@ -368,24 +374,8 @@ describe("chat_folders on the sender's own folders and threads", () => {
 
 describe("close_thread on a thread where a question waits", () => {
   it("ends a teammate's question parked there and closes it; a turn parked on teammates still refuses", async () => {
-    const stores: runtimeStores.RuntimeStore[] = [];
-    const open = runtimeStores.openRuntimeStore;
-    const factory = vi.spyOn(runtimeStores, "openRuntimeStore").mockImplementation((path) => {
-      const store = open(path);
-      stores.push(store);
-      return store;
-    });
-    const host: CoordinatorHost = {
-      validate: () => undefined, busy: () => false, run: async () => ({ ok: true, text: "" }),
-      report: () => {}, changed: () => {}, names: () => ({ requester: "Lead", assignee: "Ops" }),
-      park: () => {}, levelOf: () => ({ level: "ask" }), chiefOf: () => false,
-    };
-    const coordinator = new RuntimeCoordinator({ dataDir: ":memory:", host });
-    factory.mockRestore();
+    const { coordinator, runtime } = memoryCoordinator();
     try {
-      coordinator.active();
-      const runtime = stores[0];
-      if (!runtime) throw new Error("runtime store was not opened");
       const insert = (id: string, botId: string, threadId: string, patch: Partial<Assignment> = {}) => runtime.insert({
         id, rootId: "root", depth: 0, origin: { kind: "person", source: "chat" }, requester: { kind: "person" },
         assignee: { botId, destination: { kind: "standing_thread", threadId } },

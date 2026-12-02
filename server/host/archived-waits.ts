@@ -10,7 +10,7 @@ type Threads = {
 
 export function archivedThread(store: Threads, threadId: string): boolean {
   const bot = store.botByThread(threadId);
-  return Boolean(bot) && store.taskByThread(bot!.id, threadId)?.archivedAt !== undefined;
+  return bot ? store.taskByThread(bot.id, threadId)?.archivedAt !== undefined : false;
 }
 
 /** A thread just archived (or every archived one, at start) lets go of the questions parked in it. */
