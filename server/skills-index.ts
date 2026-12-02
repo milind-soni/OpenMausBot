@@ -3,7 +3,7 @@
 import { join } from "node:path";
 
 import { libraryDescriptionsAt, librarySkillFilePath } from "./skill-library.ts";
-import { INDEX_MAX_BYTES, INDEX_MAX_SKILLS, readManifest, resolveBotSkills, skillTarget, syncSkillLinks, type SkillListing } from "./skills.ts";
+import { INDEX_MAX_BYTES, INDEX_MAX_SKILLS, listSkills, readManifest, readSkillFile, resolveBotSkills, skillTarget, syncSkillLinks, type SkillListing } from "./skills.ts";
 import { workspaceDir } from "./workspace.ts";
 
 const MAX_LOGGED_INDEX_OMISSIONS = 512, loggedIndexOmissions = new Map<string, string>();
@@ -65,4 +65,9 @@ export function skillsSystemPrompt(botId: string, assignedLibrary?: readonly str
     loggedIndexOmissions.delete(botId);
   }
   return block(learned, imported, omitted.length);
+}
+
+/** The whole SKILL.md of each learned skill the bot has on. */
+export function learnedSkillTexts(botId: string): string[] {
+  return listSkills(botId).filter((skill) => skill.enabled && isLearnedSkill(skill)).flatMap((skill) => readSkillFile(botId, skill.name) ?? []);
 }
