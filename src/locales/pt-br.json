@@ -12666,7 +12666,6 @@
   "inbox.myWork.tab": "Meu trabalho",
   "inbox.myWork.departments": "Filtrar meu trabalho por departamento",
   "inbox.myWork.empty": "Tudo em dia",
-  "inbox.myWork.emptyHint": "Conversas atribuídas a você, aguardando sua resposta ou mencionando você entre departamentos aparecerão aqui.",
   "inbox.myWork.reason.approval": "Aguardando você",
   "inbox.myWork.reason.assigned": "Atribuído a você",
   "inbox.myWork.reason.mention": "Mencionado",

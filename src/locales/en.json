@@ -12666,7 +12666,6 @@
   "inbox.myWork.tab": "My work",
   "inbox.myWork.departments": "Filter my work by department",
   "inbox.myWork.empty": "All caught up",
-  "inbox.myWork.emptyHint": "Threads assigned to you, waiting on your answer, or mentioning you across departments will show up here.",
   "inbox.myWork.reason.approval": "Needs your answer",
   "inbox.myWork.reason.assigned": "Assigned to you",
   "inbox.myWork.reason.mention": "Mentioned",
