@@ -1121,28 +1121,27 @@ it("does not hand the model a queued follow-up that a restart recovered with an 
   expect(f.prompt(next)).not.toContain("RECOVERED_FOLLOWUP");
 }), hostTimeout(90_000));
 
-it("gives a delegated return the fresh session and replay it always had when the bot's soul changed while teammates worked", () => fixture(async (f) => {
+it("resumes a delegated return with the updated soul when teammates finish", () => fixture(async (f) => {
   await warmUp(f);
   f.plan[f.lead.id] = { reply: "SOUL_CHANGE_RESULT", gateFile: f.gate("lead") };
   f.plan[f.chief.id] = { turns: [{}, f.delegate("build", [f.lead], "Build the export"), { reply: "Reviewed in German" }, { reply: "Still German" }] };
   await f.send("Please have Engineering build the export.");
   await leadRunning(f);
   await expect.poll(async () => (await f.messages()).some((m: any) => m.role === "bot" && m.text === "Assigned"), { timeout: 15_000 }).toBe(true);
+  const original = f.nativeSession();
   await f.api(`/api/bots/${f.chief.id}`, { soul: "NEW_SOUL_MARK Always answer in German." }, "PATCH");
   f.open(f.gate("lead"));
   await f.wait();
 
   const returned = f.turns().at(-1);
-  expect(f.launches().at(-1).resume).toBeNull();
-  const replacement = f.nativeSession();
+  expect(f.launches().at(-1).resume).toBe(original);
   expect(returned.system).toContain("NEW_SOUL_MARK");
-  expect(f.prompt(returned)).toContain("received an update outside your provider session");
-  expect(f.prompt(returned)).toContain("ORCHID_7Q");
+  expect(f.prompt(returned)).not.toContain("ORCHID_7Q");
   expect(count(f.prompt(returned), "SOUL_CHANGE_RESULT")).toBe(1);
 
   await f.send("And now?");
   await f.wait();
-  expect(f.nativeSession()).toBe(replacement);
+  expect(f.nativeSession()).toBe(original);
   expect(count(f.prompt(f.turns().at(-1)), "SOUL_CHANGE_RESULT")).toBe(0);
 }), hostTimeout(90_000));
 
@@ -1260,7 +1259,7 @@ const holdingGit = (dataDir: string, hold: string, held: string) => {
 };
 
 // POSIX only: the holding `git` is a node shebang script, and on Windows git is git.exe and a shebang file is not executable.
-it.skipIf(process.platform === "win32")("gives a delegated return today's fresh session and replay when the soul changes while that turn is being set up", () => fixture(async (f) => {
+it.skipIf(process.platform === "win32")("resumes with the updated soul when it changes during delegated turn setup", () => fixture(async (f) => {
   const project = join(f.dataDir, "project");
   mkdirSync(project);
   await f.api(`/api/bots/${f.chief.id}`, { cwd: project }, "PATCH");
@@ -1273,6 +1272,8 @@ it.skipIf(process.platform === "win32")("gives a delegated return today's fresh 
   await f.send("Please have Engineering build the export.");
   await leadRunning(f);
   await expect.poll(async () => (await f.messages()).some((m: any) => m.role === "bot" && m.text === "Assigned"), { timeout: 15_000 }).toBe(true);
+  const original = f.nativeSession();
+  const previous = Object.values(f.handed())[0] as any;
   writeFileSync(hold, "hold");
   f.open(f.gate("lead"));
   await expect.poll(() => existsSync(held), { timeout: 20_000 }).toBe(true);
@@ -1282,12 +1283,11 @@ it.skipIf(process.platform === "win32")("gives a delegated return today's fresh 
 
   const returned = f.turns().at(-1);
   expect(returned.system).toContain("SETUP_SOUL_MARK");
-  expect(f.launches().at(-1).resume).toBeNull();
-  expect(f.prompt(returned)).toContain("received an update outside your provider session");
+  expect(f.launches().at(-1).resume).toBe(original);
   expect(count(f.prompt(returned), "SETUP_SOUL_RESULT")).toBe(1);
   const record = Object.values(f.handed())[0] as any;
   expect(record.session).toBe(Object.values(f.task().resumeCursors)[0]);
-  expect(record.omitted).toBeUndefined();
+  expect(record.omitted).toBe(previous.omitted);
   expect(record.through).toBeTruthy();
 
   f.plan[f.chief.id] = { reply: "Nothing new" };

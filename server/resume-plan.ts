@@ -5,6 +5,7 @@ export interface ResumePlanInput {
   task: { resumeCursors: Record<string, unknown>; lastInstanceId?: string; handedMessages?: Record<string, HandedState>; rewound?: boolean; appliedCompactionId?: string };
   instanceId: string;
   strictResume: boolean;
+  refreshesPrompt: boolean;
   compacted: number;
   recordId: string | undefined;
   folderChanged: boolean;
@@ -28,7 +29,7 @@ export function resumePlan(input: ResumePlanInput) {
   /** A Codex thread keeps the last effort it was sent and no turn can clear it, so one holding a level is rebuilt, not resumed. */
   const stale = (config: string): boolean => {
     const effortHeld = !input.effort && typeof handed?.effort === "string";
-    return Boolean(handed && (!unseen || effortHeld || (externalUpdate && handed.config !== config)));
+    return Boolean(handed && (!unseen || effortHeld || (externalUpdate && !input.refreshesPrompt && handed.config !== config)));
   };
   return {
     contextReset, rewound, fresh, cursor, handed, unseen, externalUpdate, stale,

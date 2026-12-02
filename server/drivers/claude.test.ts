@@ -2346,6 +2346,32 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       resetPathCacheForTests();
     }
   });
+  it("rebuilds an unknown recorded prompt when the CLI changes after resume planning", async () => {
+    const newer = join(scratch, "resume-newer"), older = join(scratch, "resume-older");
+    for (const [dir, version] of [[newer, "2.1.321"], [older, "2.1.197"]]) {
+      mkdirSync(dir);
+      const script = `#!/usr/bin/env node\nprocess.env.FAKE_CLAUDE_VERSION = ${JSON.stringify(version)};\nimport(${JSON.stringify(new URL("../testing/fake-claude-cli.ts", import.meta.url).href)});\n`;
+      writeFileSync(join(dir, "claude.js"), script);
+      if (process.platform === "win32") writeFileSync(join(dir, "claude.CMD"), `@echo off\r\n"${process.execPath.replaceAll("%", "%%")}" "%~dp0\\claude.js" %*\r\n`);
+      else writeFileSync(join(dir, "claude"), script, { mode: 0o755 });
+    }
+    writeFileSync(join(scratch, "previous-session.txt"), "old system prompt");
+    try {
+      resetPathCacheForTests();
+      registerPathDir(newer);
+      await create(undefined, { FAKE_CLAUDE_PROMPT_STATE: scratch, FAKE_CLAUDE_TOOL_CALLS: "[]" }, { cli: "claude" });
+      await instance.snapshot();
+      expect(instance.adapter.capabilities.strictResume).toBe(true);
+      registerPathDir(older);
+      expect(instance.adapter.capabilities.strictResume).toBe(false);
+      const sent = await instance.adapter.sendTurn({ threadId: "t-switch-resume", text: "continue", system: "new system prompt", resumeCursor: "previous-session", resumeRefreshesPrompt: true, recoveryText: "earlier conversation and continue" });
+      expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === sent.turnId)).toMatchObject({ ok: true });
+      expect(recorder.events.filter((e) => e.type === "item.completed" && e.turnId === sent.turnId && e.itemType === "assistant_text")).toMatchObject([{ text: "new system prompt" }]);
+      expect(recorder.events.find((e) => e.type === "session.started" && e.turnId === sent.turnId)).toMatchObject({ rebuilt: true });
+    } finally {
+      resetPathCacheForTests();
+    }
+  });
   it.skipIf(process.platform === "win32")("passes none of the old copy's flags when the newly found copy's version check fails, and checks it again next turn", async () => {
     const dump = join(scratch, "path-swap-fail.json"), failedOnce = join(scratch, "older-version-failed"), calls = join(scratch, "older-calls.log");
     const newer = join(scratch, "newer-f"), older = join(scratch, "older-f");
