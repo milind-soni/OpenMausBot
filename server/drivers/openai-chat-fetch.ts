@@ -5,8 +5,10 @@ import type { Agent } from "undici";
 export const FETCH_LIMIT_MS = 300_000;
 let unlimitedAgent: Agent | undefined;
 
+import { undiciModule } from "../undici-module.ts";
+
 export async function fetchPastLimit(url: string, init: RequestInit): Promise<Response> {
-  const { Agent: UndiciAgent, fetch: fetchWithoutLimits } = (await import("undici")).default;
+  const { Agent: UndiciAgent, fetch: fetchWithoutLimits } = await undiciModule();
   unlimitedAgent ??= new UndiciAgent({ headersTimeout: 0, bodyTimeout: 0 });
   return fetchWithoutLimits(url, { ...init, dispatcher: unlimitedAgent } as Parameters<typeof fetchWithoutLimits>[1]) as unknown as Promise<Response>;
 }

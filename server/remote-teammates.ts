@@ -7,6 +7,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import { dirname, join } from "node:path";
 import type { Agent } from "undici";
+import { undiciModule } from "./undici-module.ts";
 import { z } from "zod";
 
 import { addressClass, type AddressClass } from "../electron/egress-addresses.mjs";
@@ -63,7 +64,7 @@ export function serverOnlyLookup(resolve: LookupFunction = dnsLookup as LookupFu
 const teammateAgents = new Map<boolean, Agent>();
 /** fetch whose every connection goes through {@link serverOnlyLookup}. */
 async function teammateFetch(url: string, init: RequestInit): Promise<Response> {
-  const { Agent: UndiciAgent, fetch: undiciFetch } = (await import("undici")).default;
+  const { Agent: UndiciAgent, fetch: undiciFetch } = await undiciModule();
   const plain = new URL(url).protocol === "http:";
   let agent = teammateAgents.get(plain);
   if (!agent) {
