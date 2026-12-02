@@ -198,6 +198,8 @@ export interface GroupTask {
   lastReadMessageId?: string;
   origin?: import("../../shared/wire").ForkOrigin;
   title: string;
+  /** "manual" once a person named the thread; the server's own titles are "automatic". */
+  titleMode?: "automatic" | "manual";
   createdAt: number;
   pinnedCwd?: string | null;
   pinnedMessageId?: string;
@@ -1689,7 +1691,7 @@ function reduceApp(state: AppState, action: Action): AppState {
         ),
       }));
     case "renameGroupTask":
-      return patchGroupTask(state, action.groupId, action.threadId, { title: action.title });
+      return patchGroupTask(state, action.groupId, action.threadId, { title: action.title, titleMode: "manual" });
     case "pinGroupTask":
       return patchGroupTask(state, action.groupId, action.threadId, { pinned: action.pinned ? true : undefined });
     case "archiveGroupTask":

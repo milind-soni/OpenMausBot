@@ -34,6 +34,8 @@ export interface FeedRowData {
   working: boolean;
   /** Its thread's title, which the row's menu renames; none for a line still on its way. */
   title?: string;
+  /** A person named the thread, so the row shows that title above its first line. */
+  named?: boolean;
   pinned?: boolean;
   archived?: boolean;
   /** Its work was marked finished; a new line opens it again. */
@@ -119,6 +121,9 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
     deletable: actions?.deletable !== false });
   const fromBot = "botId" in row.speaker;
   const text = useMemo(() => previewText(row, fromBot), [row, fromBot]);
+  // A name equal to the first line would only repeat it.
+  const given = row.named && row.title ? localizedTaskTitle(row.title) : undefined;
+  const heading = given && given.trim() !== text.trim() ? given : undefined;
   const long = text.length > LONG_CHARS || text.split("\n").length > LONG_LINES;
   const repliers = useMemo(() => {
     const seen = new Set<string>();
@@ -129,7 +134,7 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
   const markLabel = row.mark === "waiting" ? t("sidebar.preview.waiting") : row.mark === "unread" ? t("task.unread") : null;
   // A work status stands where "Closed" would; a bot working on it now is already said by the line under it.
   const work = row.work && !row.archived && !(row.work.kind === "working" && row.working) ? row.work : null;
-  const label = [speaker.name, text || t("room.feed.attachment"), row.replies > 0 ? replies : t("room.feed.noReplies"), work ? work.label : row.closedBy ? t("task.closed") : null, markLabel].filter(Boolean).join(", ");
+  const label = [heading, speaker.name, text || t("room.feed.attachment"), row.replies > 0 ? replies : t("room.feed.noReplies"), work ? work.label : row.closedBy ? t("task.closed") : null, markLabel].filter(Boolean).join(", ");
   const quiet = row.archived || Boolean(row.closedBy);
   const openMenuAt = (x: number, y: number) => setMenu(threadMenuAt(x, y));
   const rename = (title: string | null) => {
@@ -161,14 +166,15 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
           {markLabel && <span aria-hidden="true" data-feed-mark={row.mark} title={markLabel}
             className={cn("size-2 shrink-0 self-center rounded-full", row.mark === "waiting" ? "bg-warning" : "bg-accent")} />}
         </div>
-        {renaming && titled !== undefined ? <ThreadRenameField title={titled} onDone={rename} className="mt-1 w-full" /> : (
+        {renaming && titled !== undefined ? <ThreadRenameField title={titled} onDone={rename} className="mt-1 w-full" /> : (<>
+          {heading && <div dir="auto" data-feed-title="" className="mt-0.5 truncate text-[15px] font-semibold leading-[22px] text-ink">{heading}</div>}
           <div dir="auto" className={cn("chat-text mt-0.5 max-h-[110px] overflow-hidden text-[15px] leading-[22px] text-ink [overflow-wrap:anywhere]",
             long && "[mask-image:linear-gradient(to_bottom,black_60%,transparent)]", !text && "text-ink-secondary", quiet && "text-ink-secondary")}>
             {!text ? t("room.feed.attachment")
               : fromBot ? <ChatMarkdown text={text} mentionPeers={bots} everyone />
                 : <div className="whitespace-pre-wrap"><ThreadRefText text={text} peers={bots} everyone /></div>}
           </div>
-        )}
+        </>)}
         <div className="mt-1.5 flex min-w-0 items-center gap-2 text-[12px] leading-4">
           {row.working ? (
             <span className="flex min-w-0 items-center gap-1.5 text-ink-secondary">
