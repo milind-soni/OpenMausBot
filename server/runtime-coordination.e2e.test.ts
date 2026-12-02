@@ -260,7 +260,10 @@ it("S2b resumes the Chief once with a parked question, keeps one question chip a
   ] });
   await f.say(f.clive.id, check, "S2B-CHECK: how is Mira's tagging going?");
   await expect.poll(() => f.turn("C1")?.evidence?.length ?? 0, { timeout: 30_000 }).toBeGreaterThanOrEqual(4);
-  const [listed, closed] = f.turn("C1").evidence.slice(-2).map((entry: any) => entry.response.result.content[0].text as string);
+  const [listedResult, closeResult] = f.turn("C1").evidence.slice(-2).map((entry: any) => entry.response.result);
+  const listed = listedResult.content[0].text as string;
+  const closed = closeResult.content[0].text as string;
+  expect(closeResult.isError).toBeFalsy();
   expect(listed).toMatch(new RegExp(`\\(on @Mira, waiting on the person\\) \\[thread id: ${work}\\]`));
   expect(closed).not.toContain("waiting on the person's answer");
   await expect.poll(() => f.children()[0]?.status, { timeout: 15_000 }).toBe("cancelled");

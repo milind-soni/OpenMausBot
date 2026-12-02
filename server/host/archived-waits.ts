@@ -6,11 +6,16 @@ export const WAIT_THREAD_ENDED_REASON = "The thread it waited in was archived or
 type Threads = {
   botByThread(threadId: string): { id: string } | null;
   taskByThread(botId: string, threadId: string): { archivedAt?: number } | null | undefined;
+  groupByThread(threadId: string): { id: string } | undefined;
+  groupTaskByThread(groupId: string, threadId: string): { archivedAt?: number } | undefined;
 };
 
+/** A bot's thread or a room's thread that is archived. */
 export function archivedThread(store: Threads, threadId: string): boolean {
   const bot = store.botByThread(threadId);
-  return bot ? store.taskByThread(bot.id, threadId)?.archivedAt !== undefined : false;
+  if (bot) return store.taskByThread(bot.id, threadId)?.archivedAt !== undefined;
+  const room = store.groupByThread(threadId);
+  return room ? store.groupTaskByThread(room.id, threadId)?.archivedAt !== undefined : false;
 }
 
 /** A thread just archived (or every archived one, at start) lets go of the questions parked in it. */

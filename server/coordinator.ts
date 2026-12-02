@@ -233,7 +233,8 @@ export interface Coordinator {
   sharedRequest(node: HandoffView): { id: string; botIds: string[] };
   cancelRoom(groupId: string, threadId?: string, reason?: string, status?: "failed" | "cancelled"): void;
   cancelDirect(threadId: string, reason?: string): void;
-  activeDirect(threadId: string): boolean;
+  /** besidesQuestions: leave out work parked on a question or a card for the person. */
+  activeDirect(threadId: string, besidesQuestions?: boolean): boolean;
   assignerOf(threadId: string): HandoffView | undefined;
   outstandingDirect(threadId: string): HandoffView[];
   /** Direct conversations whose turn waits on teammates: an open handoff it made that owes a reply, or a root parked to resume with no question for the person. */

@@ -409,6 +409,13 @@ describe("close_thread on a thread where a question waits", () => {
       owned[lead.id]!.push(task("t-lead-other", "Waits on teammates"));
       expect(await close("t-lead-other")).toMatchObject({ status: 409 });
       expect(runtime.get("resting")).toMatchObject({ status: "needs_input" });
+
+      insert("asked-2", ops.id, "t-ops-both", { id: "asked-2", rootId: "root-2", parentId: undefined, question: "which branch?" });
+      insert("queued", ops.id, "t-ops-both", { id: "queued", rootId: "queued", status: "queued" });
+      owned[ops.id]!.push(task("t-ops-both", "Question and more work", { botId: lead.id, name: lead.name, at: 6 }));
+      expect(await close("t-ops-both")).toMatchObject({ status: 409 });
+      expect(runtime.get("asked-2")).toMatchObject({ status: "needs_input" });
+      expect(closed).toEqual(["t-ops-asked"]);
     } finally {
       coordinator.close();
     }

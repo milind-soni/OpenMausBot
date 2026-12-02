@@ -9380,7 +9380,7 @@ function reconcileParkedRoots(): void {
   for (const node of coordinator.active()) if (!reconcileParkedNode(node) && node.status === "waiting" && node.cards?.length && !anyCardLive(store, node.threadId, node.cards)) coordinator.releaseParked(node.id, WAIT_CARD_CLOSED_REASON);
   releaseArchivedWaits(store, coordinator);
 }
-store.onChange((change) => { if (change.type === "bot" && change.threadId) releaseArchivedWaits(store, coordinator, change.threadId); });
+store.onChange((change) => { if (change.type === "group") releaseArchivedWaits(store, coordinator); else if (change.type === "bot" && change.threadId) releaseArchivedWaits(store, coordinator, change.threadId); });
 const MAX_GROUP_HOPS = 3;
 
 type GroupMemberTurnOutcome = GoalStepOutcome;
