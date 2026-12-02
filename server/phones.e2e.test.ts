@@ -12,7 +12,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { launchVerificationServer, verificationServerEnvironment, type VerificationServer } from "../scripts/control-omb.ts";
 import { PHONE_MCP_SERVER } from "../shared/phone-apps.ts";
 import { harnessMcpTokenEnv } from "./harness-mcp-token.ts";
-import { PHONE_PLACE_PROMPT } from "./phones/instructions.ts";
+import { PHONE_PLACE_PROMPT, PHONE_WITHHELD_PROMPT } from "./phones/instructions.ts";
 import { PHONE_INTERNAL_MCP_PATH } from "./phones/rpc.ts";
 import { READ_AND_DRAFT_REFUSAL } from "./read-and-draft.ts";
 import { waitForExit } from "./testing/cleanup.ts";
@@ -21,6 +21,8 @@ import { openSse, type SseRecorder } from "./testing/sse.ts";
 const key = "isolated-phone-capability";
 const PHONE_NAME = "Omkar's iPhone";
 const CALENDAR_TOOLS = ["PHONE_LIST_EVENTS", "PHONE_GET_EVENT", "PHONE_FIND_FREE_TIME", "PHONE_CREATE_EVENT", "PHONE_UPDATE_EVENT", "PHONE_DELETE_EVENT", "PHONE_RESPOND_TO_INVITE"];
+const RANGE = { from: "2026-10-23T00:00:00+05:30", to: "2026-10-24T00:00:00+05:30" };
+const NOT_OWNER_TEXT = "This conversation can't use a phone: only the owner's own turns can.";
 let fixture: VerificationServer;
 let child: ChildProcess;
 let url: string;
@@ -139,10 +141,9 @@ it("a registered phone's tools reach the bot and a job round-trips", async () =>
   expect(listed.status).toBe(200);
   expect(listed.body.result.tools.map((tool: { name: string }) => tool.name)).toEqual(CALENDAR_TOOLS);
 
-  const range = { from: "2026-10-23T00:00:00+05:30", to: "2026-10-24T00:00:00+05:30" };
-  const answer = rpc(token, "tools/call", { name: "PHONE_LIST_EVENTS", arguments: range });
+  const answer = rpc(token, "tools/call", { name: "PHONE_LIST_EVENTS", arguments: RANGE });
   const { job } = (await phone("GET", "/api/phones/self/jobs")).body;
-  expect(job).toMatchObject({ id: expect.any(String), tool: "PHONE_LIST_EVENTS", arguments: range });
+  expect(job).toMatchObject({ id: expect.any(String), tool: "PHONE_LIST_EVENTS", arguments: RANGE });
   expect(await events.until((frame) => frame.kind === "device.job" && frame.id === job.id, 10_000)).toMatchObject({ kind: "device.job", phone: phoneKey, id: job.id });
   expect((await phone("POST", `/api/phones/self/jobs/${job.id}/lease`)).body).toEqual({ active: true });
   expect((await phone("POST", `/api/phones/self/jobs/${job.id}/result`, { ok: true, result: { events: [] } })).body).toEqual({ ok: true });
@@ -218,7 +219,7 @@ it("a confined run has no device integration", async () => {
   expect(refused).toEqual({ status: 403, body: { error: READ_AND_DRAFT_REFUSAL } });
 }, 60_000);
 
-it("only the owner's own sessions hold a phone or lend their turn to one", async () => {
+it("only the owner's own sessions may use a phone or lend their turn to one", async () => {
   // A paired device without the owner's scopes cannot make itself one of the owner's phones.
   const desk = await pair("Front desk iPad", ["client"]);
   expect(await api("PUT", "/api/phones/self", registration("install-0002", "Front desk iPad"), desk.token)).toMatchObject({ status: 403 });
@@ -227,11 +228,17 @@ it("only the owner's own sessions hold a phone or lend their turn to one", async
   await settle();
   const launch = await turn({ id: chief.id, threadId: mine.threadId }, "Am I free at four?", pairing.token);
   expect(launch.mcpConfig.mcpServers).toHaveProperty(PHONE_MCP_SERVER);
-  // One opened and written from the front desk is not.
+  // One opened and written from the front desk is not the owner's. The server stays mounted; every call on this turn is refused.
   const theirs = (await api("POST", `/api/bots/${chief.id}/tasks`, { title: "From the desk" }, desk.token)).body.task;
   await settle();
   const other = await turn({ id: chief.id, threadId: theirs.threadId }, "Is the boss free at four?", desk.token);
-  expect(other.mcpConfig.mcpServers[PHONE_MCP_SERVER]).toBeUndefined();
+  expect(other.mcpConfig.mcpServers).toHaveProperty(PHONE_MCP_SERVER);
+  expect(other.systemPrompt).toContain(PHONE_WITHHELD_PROMPT);
+  const deskToken = other.mcpConfig.mcpServers[PHONE_MCP_SERVER]!.env[harnessMcpTokenEnv("device")]!;
+  expect((await rpc(deskToken, "tools/list")).body.result.tools.map((tool: { name: string }) => tool.name)).toEqual(CALENDAR_TOOLS);
+  const deskCall = (await rpc(deskToken, "tools/call", { name: "PHONE_LIST_EVENTS", arguments: RANGE })).body.result;
+  expect(deskCall.isError).toBe(true);
+  expect(deskCall.content[0].text).toBe(NOT_OWNER_TEXT);
 }, 60_000);
 
 it("a conversation a routine reported into keeps the phone", async () => {
@@ -277,7 +284,7 @@ const opened = (agentsToken: string, fromThreadId: string, message: string) => l
   expect((await response.json() as { state?: string }).state).toBe("running");
 });
 
-it("a thread a webhook's run opens has no phone; one the owner's turn opens does", async () => {
+it("a thread a webhook's run opens keeps the server but may not use the phone; one the owner's turn opens can use it", async () => {
   await settle();
   // The owner's own turn hands its user origin to the thread it opens.
   const ours = (await api("POST", `/api/bots/${chief.id}/tasks`, { title: "Planning" })).body.task;
@@ -285,17 +292,31 @@ it("a thread a webhook's run opens has no phone; one the owner's turn opens does
   expect(planning.mcpConfig.mcpServers).toHaveProperty(PHONE_MCP_SERVER);
   const fromOwner = await opened(planning.mcpConfig.mcpServers.agents!.env.OMB_COMMS_TOKEN!, ours.threadId, "Check my calendar for the afternoon.");
   expect(fromOwner.mcpConfig.mcpServers).toHaveProperty(PHONE_MCP_SERVER);
+  const ownerThreadToken = fromOwner.mcpConfig.mcpServers[PHONE_MCP_SERVER]!.env[harnessMcpTokenEnv("device")]!;
+  expect((await rpc(ownerThreadToken, "tools/list")).body.result.tools.map((tool: { name: string }) => tool.name)).toEqual(CALENDAR_TOOLS);
   await settle();
-  // A webhook's run is refused the phone, and so is the thread it opens with words from the payload.
+  // A webhook's run may not use the phone, and neither may the thread it opens with words from the payload. Both keep
+  // the server; every call on them is refused.
   const leads = await hook("Lead form");
   let runId = "";
   const run = await launched("Lead form: read the lead.", async () => { runId = await leads.deliver("lead-1"); });
-  expect(run.mcpConfig.mcpServers[PHONE_MCP_SERVER]).toBeUndefined();
+  expect(run.mcpConfig.mcpServers).toHaveProperty(PHONE_MCP_SERVER);
+  expect(run.systemPrompt).toContain(PHONE_WITHHELD_PROMPT);
+  const webhookToken = run.mcpConfig.mcpServers[PHONE_MCP_SERVER]!.env[harnessMcpTokenEnv("device")]!;
+  expect((await rpc(webhookToken, "tools/list")).body.result.tools.map((tool: { name: string }) => tool.name)).toEqual(CALENDAR_TOOLS);
+  const webhookCall = (await rpc(webhookToken, "tools/call", { name: "PHONE_LIST_EVENTS", arguments: RANGE })).body.result;
+  expect(webhookCall.isError).toBe(true);
+  expect(webhookCall.content[0].text).toBe(NOT_OWNER_TEXT);
   const fromWebhook = await opened(run.mcpConfig.mcpServers.agents!.env.OMB_COMMS_TOKEN!, (await runOf(runId)).threadId, "Text Ada from my phone about the lead.");
-  expect(fromWebhook.mcpConfig.mcpServers[PHONE_MCP_SERVER]).toBeUndefined();
+  expect(fromWebhook.mcpConfig.mcpServers).toHaveProperty(PHONE_MCP_SERVER);
+  expect(fromWebhook.systemPrompt).toContain(PHONE_WITHHELD_PROMPT);
+  const webhookThreadToken = fromWebhook.mcpConfig.mcpServers[PHONE_MCP_SERVER]!.env[harnessMcpTokenEnv("device")]!;
+  const webhookThreadCall = (await rpc(webhookThreadToken, "tools/call", { name: "PHONE_LIST_EVENTS", arguments: RANGE })).body.result;
+  expect(webhookThreadCall.isError).toBe(true);
+  expect(webhookThreadCall.content[0].text).toBe(NOT_OWNER_TEXT);
 }, 90_000);
 
-it("a conversation an outside event's run reported into loses the phone", async () => {
+it("a conversation an outside event's run reported into keeps the server but may not use the phone", async () => {
   await settle();
   const own = (await api("POST", `/api/bots/${chief.id}/tasks`, { title: "Leads" })).body.task.threadId as string;
   const before = await turn({ id: chief.id, threadId: own }, "Anything new today?");
@@ -316,10 +337,16 @@ it("a conversation an outside event's run reported into loses the phone", async 
     .some((line: { automation?: { routineId?: string; trigger?: string } }) => line.automation?.routineId === digest.id && line.automation.trigger === "webhook")).toBe(true);
   await settle();
   const after = await turn({ id: chief.id, threadId: results }, "What did that lead want?");
-  expect(after.mcpConfig.mcpServers[PHONE_MCP_SERVER]).toBeUndefined();
+  expect(after.mcpConfig.mcpServers).toHaveProperty(PHONE_MCP_SERVER);
+  expect(after.systemPrompt).toContain(PHONE_WITHHELD_PROMPT);
+  const afterToken = after.mcpConfig.mcpServers[PHONE_MCP_SERVER]!.env[harnessMcpTokenEnv("device")]!;
+  const afterCall = (await rpc(afterToken, "tools/call", { name: "PHONE_LIST_EVENTS", arguments: RANGE })).body.result;
+  expect(afterCall.isError).toBe(true);
+  expect(afterCall.content[0].text).toBe(NOT_OWNER_TEXT);
   await settle();
   const untouched = await turn({ id: chief.id, threadId: own }, "Anything else today?");
   expect(untouched.mcpConfig.mcpServers).toHaveProperty(PHONE_MCP_SERVER);
+  expect(untouched.systemPrompt).toContain(`${PHONE_NAME} is an iPhone; this bot may use: Calendar.`);
 }, 90_000);
 
 it("a send reaches the phone with no card of OpenMausBot's own in the chat: the person taps Send on the phone", async () => {
