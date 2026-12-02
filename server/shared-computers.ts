@@ -329,8 +329,12 @@ export class SharedComputers {
     if (!lending.length || lending.some(record => online.has(record.id))) return null;
     return { away: deviceWord(lending[0]!.platform) };
   }
-  /** The newest computer lending its Chrome, and whether it is online now; null when none lends it. */
-  chromeLender(principal: string): { name: string; device: "PC" | "Mac" | "computer"; online: boolean } | null {
+  /** The computer lending its Chrome, preferring the online one lent by `sending` (the session typing now), else the newest; null when none lends it. */
+  chromeLender(principal: string, sending?: string): { name: string; device: "PC" | "Mac" | "computer"; online: boolean } | null {
+    if (sending !== undefined) {
+      const typing = [...this.computers.values()].find(entry => entry.owner.person === principal && entry.owner.session === sending && entry.registration.chrome === true && this.online(entry));
+      if (typing) return { name: typing.registration.name, device: deviceWord(typing.registration.platform), online: true };
+    }
     const record = (this.lent?.list(principal) ?? []).find(candidate => candidate.chrome === true && candidate.stoppedAt === null);
     if (!record) return null;
     return { name: record.name, device: deviceWord(record.platform), online: this.list(principal).some(registration => registration.id === record.id) };
@@ -339,7 +343,7 @@ export class SharedComputers {
   linkable(id: string, session: string, secret: string): LinkedComputer {
     const entry = this.authorize(id, session, secret);
     entry.seen = Date.now();
-    return { key: SharedComputers.key(session, id), person: entry.owner.person, internet: entry.registration.internet === true, chrome: entry.registration.chrome === true, seenAs: null,
+    return { key: SharedComputers.key(session, id), person: entry.owner.person, computerId: id, session, internet: entry.registration.internet === true, chrome: entry.registration.chrome === true, seenAs: null,
       live: () => this.sessionLive(session), used: () => this.lent?.used(entry.owner.person, id) };
   }
   status(principal: string | null): SharedComputerStatus[] {
