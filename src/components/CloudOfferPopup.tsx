@@ -14,8 +14,9 @@ const POINTS: readonly LocaleKey[] = ["cloudOffer.alwaysOn", "cloudOffer.phone",
 /** Once per desktop (AppNotices, src/lib/cloud-offer-popup.ts): what MausBot Cloud gives, its price lines when the Admin's
  * offer was read, and one way in. Get MausBot Cloud, Not now, × and Escape end it for good. */
 export function CloudOfferPopup({ view, onBuy, onDismiss }: { view: CloudOfferView; onBuy: () => void; onDismiss: () => void }) {
+  // Focus goes to the dialog itself, never its buy button, so a key meant for the composer can't open checkout.
   useEffect(() => {
-    document.querySelector<HTMLElement>(`${CLOUD_OFFER_POPUP} [data-primary]`)?.focus();
+    document.querySelector<HTMLElement>(CLOUD_OFFER_POPUP)?.focus();
   }, []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -39,8 +40,8 @@ export function CloudOfferPopup({ view, onBuy, onDismiss }: { view: CloudOfferVi
 
   return (
     <div className="ui-scrim fixed inset-0 z-50 flex items-center justify-center p-4 motion-reduce:animate-none">
-      <div role="dialog" aria-modal="true" aria-labelledby={TITLE} data-cloud-offer-popup=""
-        className="ui-modal animate-pop-in relative flex w-[min(380px,calc(100vw-32px))] flex-col items-center border-0 px-6 pb-3 pt-8 text-center text-ink motion-reduce:animate-none">
+      <div role="dialog" aria-modal="true" aria-labelledby={TITLE} data-cloud-offer-popup="" tabIndex={-1}
+        className="ui-modal animate-pop-in relative outline-none flex w-[min(380px,calc(100vw-32px))] flex-col items-center border-0 px-6 pb-3 pt-8 text-center text-ink motion-reduce:animate-none">
         <div aria-hidden="true"><MausAvatar color="chrome" size={52} state="idle" animated={false} /></div>
         <h2 id={TITLE} className="mt-5 text-[19px] font-semibold leading-6 tracking-[-0.012em]">{t("cloudOffer.title")}</h2>
         <ul className="mt-3 flex flex-col gap-1.5 self-stretch text-start text-[14px] leading-5 text-ink-secondary">
@@ -52,7 +53,7 @@ export function CloudOfferPopup({ view, onBuy, onDismiss }: { view: CloudOfferVi
           {view.price && <p>{view.price}</p>}
           {view.credit && <p className={cn(view.price && "mt-0.5")}>{t("cloudOffer.credit")}</p>}
         </div>}
-        <button type="button" data-primary="" onClick={onBuy} className={cn(PRIMARY_BUTTON, "mt-5 w-full")}>{t("cloudOffer.buy")}</button>
+        <button type="button" onClick={onBuy} className={cn(PRIMARY_BUTTON, "mt-5 w-full")}>{t("cloudOffer.buy")}</button>
         <div className="mt-1"><NotNowButton onClick={onDismiss} /></div>
         <button type="button" onClick={onDismiss} aria-label={t("common.close")} className="ui-icon-button absolute end-3 top-3"><X size={16} /></button>
       </div>

@@ -2088,6 +2088,8 @@ describe("the MausBot Cloud popup, once after the update", () => {
     storage.delete(CLOUD_OFFER_NOTICE);
     expect(await relaunch().then(quiet), "a later launch: the desktop's record holds it").not.toContain(TITLE);
   };
+  /** A desktop that never showed it. */
+  const forget = () => { storage.delete(CLOUD_OFFER_NOTICE); desk = desktopMachine(); f.state.config.onboarding.hintsSeen = hints().filter(id => id !== CLOUD_OFFER_NOTICE); };
   beforeEach(() => {
     storage.delete(CLOUD_OFFER_NOTICE); offer = LIVE_OFFER;
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
@@ -2102,7 +2104,14 @@ describe("the MausBot Cloud popup, once after the update", () => {
     expect(events()).toEqual([{ action: "shown", campaign: "cloud-offer-2026-12" }]);
     expect(await settle(), "stays up, counted once").toContain(TITLE);
     expect(events()).toHaveLength(1);
-    expect(storage.get(CLOUD_OFFER_NOTICE), "showing it alone counts nothing seen").toBeUndefined();
+    expect(storage.get(CLOUD_OFFER_NOTICE), "shown is seen, everywhere").toBe("1"); expect(hints()).toContain(CLOUD_OFFER_NOTICE); expect(desk.saved?.seen).toContain(CLOUD_OFFER_NOTICE);
+  });
+
+  it("quitting with it open never brings it back: a later launch has ModelGo, not the popup again", async () => {
+    storage.delete(MODELGO_CARD_NOTICE);
+    expect(await showsAfterQuiet(launch())).toContain(TITLE);
+    expect(await relaunch().then(quiet), "the app quit with it open, then opened again").not.toContain(TITLE);
+    expect(render()).toContain("ModelGo is now in MausBot");
   });
 
   it("Get MausBot Cloud opens the app's own Cloud purchase, tagged as this popup, and it never shows again", async () => {
@@ -2126,6 +2135,7 @@ describe("the MausBot Cloud popup, once after the update", () => {
   it("signed in with no plan: shown; with a plan of their own (store-billed ones included), a trial, or in a team: never", async () => {
     account = free;
     expect(await showsAfterQuiet(launch())).toContain(TITLE);
+    forget();
     for (const [label, next] of [["a plan", paid()], ["a store-billed plan, the same active plan here", paid({ entitlement: { plan: "pro", tier: "starter", status: "active", expiresAt: null, version: 3 } })],
       ["a trial", paid({ trial: trial("active") })], ["a team's member", { ...free, teams: [{ id: "t", name: "Acme", role: "member" as const, machine: null }] }],
       ["invited into a team", { ...free, landing: { teamId: "t" } }]] as const) {
@@ -2150,7 +2160,7 @@ describe("the MausBot Cloud popup, once after the update", () => {
     const shown = await showsAfterQuiet(launch());
     expect(shown).toContain(TITLE); expect(shown).not.toContain("Plans from"); expect(shown).not.toContain(CREDIT); expect(shown).not.toContain("$");
     offer = { ...LIVE_OFFER, plans: [{ tier: "starter", amount: 1900 }] };
-    storage.delete(CLOUD_OFFER_NOTICE); desk = desktopMachine();
+    forget();
     const plain = await relaunch().then(quiet);
     expect(plain, "the Admin's own price").toContain("Plans from $19 a month"); expect(plain, "no credit on that plan").not.toContain(CREDIT);
   });
@@ -2178,8 +2188,50 @@ describe("the MausBot Cloud popup, once after the update", () => {
     f.state.bots = structuredClone(FIRST_REPLY);
     expect(await settle(), "the bot done: it waits a few seconds of quiet first").not.toContain(TITLE);
     expect(await quiet()).toContain(TITLE);
-    f.state.liveCall = { status: "active" };
+    forget(); f.state.liveCall = { status: "active" };
     expect(await relaunch().then(quiet), "a live call").not.toContain(TITLE);
+    expect(storage.get(CLOUD_OFFER_NOTICE)).toBeUndefined();
+  });
+
+  it("after anything that made it wait (a bot working, Settings), the few quiet seconds start over", async () => {
+    expect(await launch()).not.toContain(TITLE);
+    expect(await quiet(), "quiet: it would show now").toContain(TITLE);
+    forget(); session.clear(); f.values = [];
+    expect(await launch()).not.toContain(TITLE);
+    vi.advanceTimersByTime(4_000);
+    f.state.appSettingsOpen = true;
+    expect(await settle(), "Settings open").not.toContain(TITLE);
+    f.state.appSettingsOpen = false;
+    expect(await settle(), "Settings closed: not at once").not.toContain(TITLE);
+    vi.advanceTimersByTime(3_000);
+    expect(await settle(), "3 s later").not.toContain(TITLE);
+    expect(await quiet()).toContain(TITLE);
+  });
+
+  it("never over a card asking the person something, nor while a bot waits on them", async () => {
+    const card = { checkVisibility: () => true, closest: () => null };
+    const page = document as unknown as { querySelectorAll: (selector: string) => unknown[] };
+    page.querySelectorAll = selector => (selector.includes("[data-ask-card]") ? [card] : []);
+    expect(await relaunch().then(quiet), "an approval card on screen").not.toContain(TITLE);
+    page.querySelectorAll = () => [];
+    f.state.bots = [{ activity: "waiting-on-you", tasks: [{ threadId: "first", usage: { turns: 1 } }] }];
+    expect(await relaunch().then(quiet), "a bot waiting on them").not.toContain(TITLE);
+    f.state.bots = [{ tasks: [{ threadId: "first", activity: "waiting-on-you", usage: { turns: 1 } }] }];
+    expect(await relaunch().then(quiet), "a thread waiting on them").not.toContain(TITLE);
+    f.state.bots = structuredClone(FIRST_REPLY);
+    expect(storage.get(CLOUD_OFFER_NOTICE)).toBeUndefined();
+    expect(await relaunch().then(quiet)).toContain(TITLE);
+  });
+
+  it("focus starts on the dialog itself, never on Get MausBot Cloud", async () => {
+    const html = await showsAfterQuiet(launch());
+    expect(html).toMatch(/data-cloud-offer-popup="" tabindex="-1"/);
+    expect(html, "no button marked to take focus").not.toContain("data-primary");
+  });
+
+  it("a server of their own on the account (a server plan the Admin calls free): never", async () => {
+    account = { ...free, clouds: [{ id: "srv_1", name: "Home server", color: null, role: "owner", tier: null, runsOn: "server", status: "ready", origin: null, teamId: null, primary: false, managed: false }] };
+    expect(await relaunch().then(quiet)).not.toContain(TITLE);
     expect(storage.get(CLOUD_OFFER_NOTICE)).toBeUndefined();
   });
 

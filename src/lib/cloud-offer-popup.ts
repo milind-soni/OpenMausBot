@@ -48,23 +48,40 @@ export function cloudOfferFor(facts: CloudOfferFacts): boolean | null {
   if (facts.sold === null || facts.organization === null) return null;
   const audience = whatsNewAudience(facts.account);
   if (audience === null) return null;
+  if (ownServer(facts.account)) return false;
   return audience === "none" && buyOfferAllowed(cloudPlanView(facts.account));
+}
+
+/** A server or computer of the person's own on their account (a server plan's own server): the Admin calls that plan
+ * "free", so the list of their Clouds is the one sign of it the desktop has. An account with a server plan and no server
+ * signed in yet can't be told apart. */
+function ownServer(account: CloudAccountState | null): boolean {
+  return (account?.clouds ?? []).some(cloud => cloud.runsOn === "server" || cloud.managed === false);
+}
+
+/** Signed in to an account that had a plan of its own before (a Cloud of its own on its list, ended, or a plan last
+ * verified): a first-month-only credit isn't theirs to promise. Signed out, nothing is known against it. */
+function hadPlan(account: CloudAccountState | null | undefined): boolean {
+  if (!account || account.status === "signed-out") return false;
+  return Boolean(account.lastPlan) || (account.clouds ?? []).some(cloud => cloud.teamId === null);
 }
 
 export interface CloudOfferView {
   /** "Plans from $15 a month", from the cheapest plan sold to one person; null without an offer. */
   price: string | null;
-  /** The first month comes with Claude credit: that cheapest plan includes some, or the trial does. */
+  /** The first month comes with Claude credit: that cheapest plan includes some (a first-month-only credit not for an
+   * account that had a plan before), or the trial does. */
   credit: boolean;
 }
 
 /** The popup's price lines, only from the offer the Admin gives: no offer, no price. */
-export function cloudOfferView(offer: CloudOffer | null | undefined): CloudOfferView {
+export function cloudOfferView(offer: CloudOffer | null | undefined, account: CloudAccountState | null = null): CloudOfferView {
   const plans = (offer?.plans ?? []).filter(plan => !CLOUD_TEAM_TIERS.includes(plan.tier));
   if (!offer || plans.length === 0) return { price: null, credit: false };
   const cheapest = plans.reduce((low, plan) => (plan.amount < low.amount ? plan : low));
   return {
     price: t("cloudOffer.price", { price: usd(cheapest.amount / 100) }),
-    credit: (cheapest.allowances?.claudeCreditUsdPerMonth ?? 0) > 0 || (Boolean(cheapest.trialDays) && (offer.creditUsd ?? 0) > 0),
+    credit: ((cheapest.allowances?.claudeCreditUsdPerMonth ?? 0) > 0 && !(cheapest.allowances?.claudeCreditFirstMonthOnly && hadPlan(account)))
+      || (Boolean(cheapest.trialDays) && (offer.creditUsd ?? 0) > 0),
   };
 }

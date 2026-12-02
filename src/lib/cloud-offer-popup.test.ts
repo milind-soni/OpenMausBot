@@ -45,6 +45,12 @@ describe("who is offered MausBot Cloud", () => {
     expect(cloudOfferFor(facts({ promotions: false }))).toBe(false);
   });
 
+  it("never an account with a server or computer of its own on it: a server plan, which the Admin calls free", () => {
+    const server = { id: "s1", name: "Home server", color: null, role: "owner" as const, tier: null, runsOn: "server" as const, status: "ready" as const, origin: null, teamId: null, primary: false, managed: false };
+    expect(cloudOfferFor(facts({ account: { ...free, clouds: [server] } }))).toBe(false);
+    expect(cloudOfferFor(facts({ account: { ...free, clouds: [{ ...server, status: "ended" as const }] } })), "ended too: it was theirs").toBe(false);
+  });
+
   it("a plan that can't be checked now is no offer (asked again on a later launch); a sign-in or answer not in yet is a wait", () => {
     for (const account of [{ status: "unavailable" }, { status: "reauth-required" }, { status: "signed-out", message: "restore-removed" }] as CloudAccountState[])
       expect(cloudOfferFor(facts({ account })), JSON.stringify(account)).toBe(false);
@@ -68,6 +74,17 @@ describe("its price lines, only from the Admin's offer", () => {
     expect(cloudOfferView(offer([plan("starter", 1500, undefined, { trialDays: 7 })], { creditUsd: 5 })), "a trial's credit").toEqual({ price: "Plans from $15 a month", credit: true });
   });
 
+  it("a first-month-only credit isn't promised to a signed-in account that had a plan before; signed out or never paid, it is", () => {
+    const sold = offer([plan("starter", 1500, 3)]);
+    const ended = { id: "c1", name: "My Cloud", color: null, role: "owner" as const, tier: "pro", runsOn: "cloud" as const, status: "ended" as const, origin: null, teamId: null, primary: true, managed: true };
+    expect(cloudOfferView(sold, signedOut).credit).toBe(true);
+    expect(cloudOfferView(sold, free).credit, "never paid").toBe(true);
+    expect(cloudOfferView(sold, { ...free, clouds: [ended] }).credit, "a Cloud of theirs that ended").toBe(false);
+    expect(cloudOfferView(sold, { ...free, lastPlan: { tier: "pro", active: false } }).credit, "a plan last verified").toBe(false);
+    const monthly = offer([{ ...plan("starter", 1500, 3), allowances: { ...plan("starter", 1500, 3).allowances!, claudeCreditFirstMonthOnly: undefined } }]);
+    expect(cloudOfferView(monthly, { ...free, clouds: [ended] }).credit, "every month: theirs too").toBe(true);
+  });
+
   it("no offer (unreadable, offline) or nothing sold to one person: no price line and no credit line", () => {
     expect(cloudOfferView(null)).toEqual({ price: null, credit: false });
     expect(cloudOfferView(undefined)).toEqual({ price: null, credit: false });
@@ -88,4 +105,14 @@ it("counts shown, clicked and dismissed under its campaign, and nothing else", (
     ["cloud_offer_popup", { action: "clicked", campaign: "cloud-offer-2026-12" }],
     ["cloud_offer_popup", { action: "dismissed", campaign: "cloud-offer-2026-12" }],
   ]);
+});
+
+it("speaks in each pack's own register: du in German, 你 in Traditional Chinese, 해요 in Korean, lower-case ty forms in Polish", async () => {
+  const { readFileSync } = await import("node:fs");
+  const pack = (code: string) => Object.entries(JSON.parse(readFileSync(`src/locales/${code}.json`, "utf8")) as Record<string, string>)
+    .filter(([key]) => key.startsWith("cloudOffer.")).map(([, text]) => text);
+  for (const text of pack("de")) expect(text, text).not.toMatch(/\b(Sie|Ihr|Ihre|Ihnen|Lassen)\b/);
+  for (const text of pack("zh-tw")) expect(text, text).not.toContain("您");
+  for (const text of pack("ko")) expect(text, text).not.toMatch(/니다$/);
+  for (const text of pack("pl")) expect(text.replace(/^\S+/, ""), text).not.toMatch(/(Twoje|Twoich|Ciebie|Ci)(?![\p{L}])/u);
 });
