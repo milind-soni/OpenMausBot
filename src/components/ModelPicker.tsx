@@ -24,7 +24,7 @@ import { cn } from "@/lib/cn";
 import { useMenuMotion } from "./MenuMotion";
 import { returnMenuFocus, useMenuPress } from "./menu-press";
 import { SimpleModelMenu, type SimpleThinking } from "./SimpleModelMenu";
-import { apiKeysLabel, ClaudeAccountSelect, engineStatus, FollowBotModelRow, ModelEngineRail, ModelRow, ModelSearch } from "./ModelPickerFull";
+import { apiKeysLabel, ClaudeAccountSelect, engineStatus, FollowBotModelRow, ModelEngineRail, ModelProviderHideButton, ModelRow, ModelSearch } from "./ModelPickerFull";
 import { MENU_LABEL, MENU_LINE, MENU_ROW, MENU_SEPARATOR, MENU_TRAILING } from "./menu-recipe";
 import { modelMenuKey, modelMenuPointerMove } from "./model-menu-keys";
 import { lockedWhileBusy, offersReasoning, useRefocusAfterPick, variantChoices, variantLabel } from "./model-picker-reasoning";
@@ -209,7 +209,9 @@ export function ModelPicker({
   label?: ReactNode;
   size?: "sm" | "md"; quiet?: boolean; /** The header's pill folds to its mark while a side panel narrows the chat. */ folded?: boolean;
 }) {
-  const { dispatch: storeDispatch, refreshInstances, refreshModels: refreshInstanceModels } = useStoreActions(), state = useStoreSelector((s) => ({ instances: s.instances, modelVariantSessions: s.modelVariantSessions, profile: s.bots.find((candidate) => candidate.id === shown.id) }), sameFields);
+  const { dispatch: storeDispatch, refreshInstances, refreshModels: refreshInstanceModels } = useStoreActions(), state = useStoreSelector((s) => ({
+    instances: s.instances, bots: s.bots, modelVariantSessions: s.modelVariantSessions, profile: s.bots.find((candidate) => candidate.id === shown.id),
+  }), sameFields);
   const [open, setOpen] = useState(false);
   const { bot, dispatch } = useAiSwitch({ bot: shown, threadId, contained, dispatch: storeDispatch, setOpen: (next) => (next ? openMenu() : setOpen(false)) });
   const locked = lockedWhileBusy(state, bot, contained, threadId);
@@ -227,6 +229,7 @@ export function ModelPicker({
   const [pendingSwitch, setPendingSwitch] = useState<{ botId: string; threadId: string;
     selection: ModelSelection; updateBotDefault: boolean; name: string } | null>(null);
   const [placement, setPlacement] = useState<PickerPlacement | null>(null);
+  const [hideError, setHideError] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -396,9 +399,22 @@ export function ModelPicker({
     if (isClaudeAccount(instance)) lastClaudeIdRef.current = instance.instanceId;
     if (signInFamily(instance) === "openai") lastOpenaiIdRef.current = instance.instanceId;
     setRailId(instance.instanceId);
+    setHideError(null);
     const official = instance.models.options.filter((option) => !option.custom);
     setPane(official.length === 0 && !instance.snapshot.chatgptPlan && !isGlmInstance(instance) ? "custom" : "main");
     resetList();
+  };
+
+  const providerUsedBy = (instanceId: string) => state.bots.filter((candidate) => candidate.modelSelection.instanceId === instanceId
+    || candidate.fallback?.some((backup) => backup.instanceId === instanceId)).length;
+
+  const afterProviderHidden = (instances: InstanceInfo[]) => {
+    const listed = configuredModelInstances(instances, selection.instanceId);
+    const viewingId = railId ?? railInstance?.instanceId;
+    if (viewingId && listed.some((instance) => instance.instanceId === viewingId)) return;
+    const next = listed.find((instance) => instance.instanceId === selection.instanceId) ?? listed[0];
+    if (next) selectRail(next);
+    else setRailId(null);
   };
 
   const openMenu = () => {
@@ -675,6 +691,14 @@ export function ModelPicker({
                 <div className="flex items-center justify-between gap-3">
                   <div className="truncate text-[14px] font-semibold leading-5 text-ink">{signInFamily(railInstance) ? SIGN_IN_FAMILY_LABEL[signInFamily(railInstance)!] : engineDisplayName(railInstance)}</div>
                   <div className="flex shrink-0 items-center gap-1">
+                    {!remote && ownerOrAdmin === true && !railInstance.readOnly && (
+                      <ModelProviderHideButton
+                        instance={railInstance}
+                        usedBy={providerUsedBy(railInstance.instanceId)}
+                        onHidden={afterProviderHidden}
+                        onError={setHideError}
+                      />
+                    )}
                     <button
                       type="button"
                       data-model-refresh
@@ -704,6 +728,7 @@ export function ModelPicker({
                     </span>
                   </div>
                 </div>
+                {hideError && <p role="alert" className="mt-1 text-[12px] leading-4 text-danger">{hideError}</p>}
                 {isClaudeAccount(railInstance) && claudeAccounts.length > 1 && (
                   <ClaudeAccountSelect accounts={claudeAccounts} selectedId={railInstance.instanceId} onSelect={selectRail} />
                 )}

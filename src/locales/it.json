@@ -3491,6 +3491,7 @@
   "model.reasoningNextTurn": "Il livello di motivazione si applica dal messaggio successivo",
   "model.choose": "Scegli modello",
   "model.customSwitchOnHost": "Questo thread utilizza l'approvazione personalizzata. Accendere il suo modello nell'app sul computer host, in modo da lasciare Custom può essere confermato lì.",
+  "model.hideProviderHint": "Escludi questo provider da ogni elenco di modelli. La sua app e il suo accesso restano come sono, e puoi mostrarlo di nuovo in Impostazioni → IA → Altri provider.",
   "model.providerSwitch.title": "Cambiare modello con i permessi Chiedi?",
   "model.providerSwitch.threadBody": "Passa questa conversazione a {model} e reimposta i permessi su Chiedi. Le approvazioni degli strumenti già date vengono cancellate. Il predefinito del bot e le altre conversazioni restano invariati. Poi puoi rivedere l'accesso per il nuovo fornitore.",
   "model.providerSwitch.botBody": "Passa il modello del bot a {model}, con i permessi Chiedi e le approvazioni degli strumenti già date cancellate per questa conversazione e per il bot. Passa anche ogni conversazione che usa il modello del bot, di nuovo su Chiedi dove lo richiede il nuovo fornitore. Le conversazioni con un modello proprio restano come sono. Poi puoi rivedere l'accesso per il nuovo fornitore.",

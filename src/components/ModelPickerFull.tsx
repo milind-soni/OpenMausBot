@@ -1,5 +1,7 @@
-import { Check, KeyRound, Plus, Search } from "lucide-react";
-import type { InstanceInfo } from "@/state/store";
+import { useState } from "react";
+import { Check, KeyRound, Loader2, Plus, Search } from "lucide-react";
+import { api, type InstanceInfo } from "@/state/store";
+import { useShowInstances } from "@/state/use-show-instances";
 import { engineDisplayName, isClaudeAccount, SIGN_IN_FAMILY_LABEL, signInFamily, splitEngineRail, type SignInFamily } from "@/lib/engine-rail";
 import { modelOptionLabel } from "@/lib/model-label";
 import { cn } from "@/lib/cn";
@@ -194,6 +196,42 @@ export function ModelEngineRail({ instances, selectedInstance, claudeInstance, o
       {local.length > 0 && <div className={cn(RAIL_LABEL, "pt-2")}>{t("model.rail.local")}</div>}
       {local.map(railButton)}
     </div>
+  );
+}
+
+export function ModelProviderHideButton({ instance, usedBy, onHidden, onError }: {
+  instance: InstanceInfo;
+  usedBy: number;
+  onHidden: (instances: InstanceInfo[]) => void;
+  onError: (message: string | null) => void;
+}) {
+  const showInstances = useShowInstances();
+  const [busy, setBusy] = useState(false);
+  const hide = () => {
+    if (busy || usedBy > 0) return;
+    setBusy(true);
+    onError(null);
+    void api(`/api/instances/${encodeURIComponent(instance.instanceId)}`, { method: "PATCH", body: JSON.stringify({ hidden: true }) })
+      .then(async (answer) => {
+        await showInstances(answer).catch(() => {});
+        const instances = (answer as { instances?: InstanceInfo[] }).instances;
+        if (Array.isArray(instances)) onHidden(instances);
+      })
+      .catch((cause) => onError(cause instanceof Error ? cause.message : String(cause)))
+      .finally(() => setBusy(false));
+  };
+  const blocked = usedBy > 0;
+  return (
+    <button
+      type="button"
+      data-hide-provider={instance.instanceId}
+      onClick={hide}
+      disabled={busy || blocked}
+      title={blocked ? t("accounts.inUse", { count: String(usedBy) }) : t("model.hideProviderHint")}
+      className="shrink-0 rounded-md px-2 text-[12px] leading-4 text-ink-tertiary hover:bg-ink/[0.06] hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      {busy ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : t("engines.hide")}
+    </button>
   );
 }
 
