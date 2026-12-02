@@ -9,6 +9,7 @@ import { SAY_LONG_WAIT, waitedLong, waitedWords, waitNow } from "./long-waits.ts
 import type { ServerResponse } from "node:http";
 import { z } from "zod";
 
+import { atLeast, type BotAccessLevel } from "../../shared/bot-access.ts";
 import { nameFromEmail, ownerEmail } from "../../shared/bot-owner.ts";
 import type { Notification } from "../../shared/notification.ts";
 import { mentionablePeople, teammateMentions } from "../../shared/person-mention.ts";
@@ -55,7 +56,7 @@ type Where = { bot: BotRecord; group?: GroupRecord };
 export interface TeamMessagesDeps {
   team: CloudTeam | null;
   dataDir: string;
-  store: Pick<Store, "bot" | "bots" | "botByThread" | "groupByThread" | "taskByThread" | "tasks" | "createTask" | "appendMessage" | "patchTask" | "patchGroup"
+  store: Pick<Store, "bot" | "bots" | "botByThread" | "groupByThread" | "groupTaskByThread" | "taskByThread" | "tasks" | "createTask" | "appendMessage" | "patchTask" | "patchGroup"
     | "patchMessage" | "messagesFor" | "activePath" | "onChange">;
   people: Pick<TeamPeople, "everyone"> | null;
   /** The name a member chose on this team, by their person key; their address or nothing when they chose none. */
@@ -63,7 +64,7 @@ export interface TeamMessagesDeps {
   audienceOf(threadId: string): Audience;
   starters: { get(threadId: string): string | undefined; set(threadId: string, person: string): void };
   /** What one person may see, as their own session would. */
-  sees(person: { email: string; role: TeamRole }): { bot(botId: string): boolean; thread(threadId: string): boolean };
+  sees(person: { email: string; role: TeamRole }): { bot(botId: string): boolean; thread(threadId: string): boolean; level?(botId: string): BotAccessLevel };
   /** Security invariant: a confined conversation's words reach nobody's inbox by naming them. */
   confined?(threadId: string): boolean;
   /** People assigned to each named department, so @Department mentions reach that department's people too. */
@@ -108,11 +109,20 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
   const current = () => everyone().filter((one) => !one.left).sort((a, b) => a.name.localeCompare(b.name));
   const byKey = (key: string | null | undefined) => (key ? current().find((one) => one.key === key) : undefined);
 
+  /** Whether one person may write in a room thread: they see it, and may chat with every bot of the room they see. */
+  function postsIn(person: Person, threadId: string): boolean {
+    const view = deps.sees(person);
+    const group = store.groupByThread(threadId);
+    if (!group || !view.thread(threadId)) return false;
+    return group.memberIds.every((id) => { const level = view.level?.(id) ?? "chat"; return level === "none" || atLeast(level, "chat"); });
+  }
+
   const { representative, ...wiring } = deps.inbox;
   const inbox = createPersonInbox({
     notes: (botId) => loadMemory(botId)?.text ?? "", ...wiring, ...(deps.confined ? { confined: deps.confined } : {}), team, dataDir: deps.dataDir, store, starters: deps.starters, audienceOf: deps.audienceOf, personKeyOf: keyOf,
     send: deps.notify, now, person: (key) => byKey(key),
     sees: (key, threadId) => { const one = byKey(key); return one ? deps.sees(one).thread(threadId) : false; },
+    posts: (key, threadId) => { const one = byKey(key); return one ? postsIn(one, threadId) : false; },
     ...(representative ? { representative: createRepresentative({ now, timeZone: () => currentTimeZone(), ...representative }) } : {}),
   });
 
