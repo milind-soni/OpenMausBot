@@ -69,23 +69,24 @@ function DepartmentTemplate({ card }: { card: TemplateCard }) {
     <div className="rounded-xl border border-hairline/40 px-3 py-2.5">
       <TemplateCardBody card={shown} />
     </div>
-    {publicStep ? <>
-      {shown.status !== "published" && <p data-template-public-step className="mt-2 text-[12px] text-ink-secondary">{t("template.publicNote")}</p>}
-      <TemplateButtons actions={actions} primary={t("template.publishToCommunity")}
-        view={{ label: t("template.viewPullRequest"), url: shown.prUrl ?? shown.link }}
-        extra={shown.status === "draft" && <button type="button" onClick={() => setPublishing(false)} disabled={busy !== null} className={chip}>{t("common.cancel")}</button>} />
-    </> : shown.status !== "gone" && <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-      {team && <button type="button" data-template-team onClick={() => void actions.addToTeam(team)} disabled={busy !== null} className={ASK_PRIMARY_BUTTON}>
+    {shown.status !== "gone" && !(publishing && shown.status === "draft") && <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+      {team && <button type="button" data-template-team onClick={() => void actions.addToTeam(team)} disabled={busy !== null} className={publicStep ? chip : ASK_PRIMARY_BUTTON}>
         {busy === "team" ? <Loader2 size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <Library size={14} aria-hidden="true" />}{t("template.addToTeam", { team })}
       </button>}
-      <button type="button" data-template-save onClick={() => void actions.save()} disabled={busy !== null} className={team ? chip : ASK_PRIMARY_BUTTON}>
+      <button type="button" data-template-save onClick={() => void actions.save()} disabled={busy !== null} className={team || publicStep ? chip : ASK_PRIMARY_BUTTON}>
         {busy === "save" ? <Loader2 size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <FolderDown size={14} aria-hidden="true" />}{t("template.saveFolder")}
       </button>
       {repoOffered && <button type="button" data-template-repo onClick={() => setRepo(true)} disabled={busy !== null} className={chip}>{t("template.publishToRepo")}</button>}
       {shown.fallback
         ? <button type="button" data-template-upload onClick={() => void openExternalLink(COMMUNITY_UPLOAD_URL).catch(() => {})} className={chip}><Github size={14} aria-hidden="true" />{t("template.uploadOnGithub")}</button>
-        : <button type="button" data-template-publish-step onClick={() => setPublishing(true)} disabled={busy !== null} className={chip}><Globe size={14} aria-hidden="true" />{t("template.publishToCommunityAsk")}</button>}
+        : !publicStep && <button type="button" data-template-publish-step onClick={() => setPublishing(true)} disabled={busy !== null} className={chip}><Globe size={14} aria-hidden="true" />{t("template.publishToCommunityAsk")}</button>}
     </div>}
+    {publicStep && <>
+      {shown.status !== "published" && <p data-template-public-step className="mt-2 text-[12px] text-ink-secondary">{t("template.publicNote")}</p>}
+      <TemplateButtons actions={actions} primary={t("template.publishToCommunity")}
+        view={{ label: t("template.viewPullRequest"), url: shown.prUrl ?? shown.link }}
+        extra={shown.status === "draft" && <button type="button" onClick={() => setPublishing(false)} disabled={busy !== null} className={chip}>{t("common.cancel")}</button>} />
+    </>}
     <TemplateNotes actions={actions} />
     {repo && <TemplateRepoPublishDialog card={shown} onClose={() => setRepo(false)} />}
   </>;

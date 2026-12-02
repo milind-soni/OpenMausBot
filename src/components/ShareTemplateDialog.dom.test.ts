@@ -89,6 +89,17 @@ describe("a department's Save as template", () => {
     await press("Publish to community…");
     await press("Publish to community");
     expect(fixture.published).toHaveBeenCalledOnce();
+    expect(buttons(), "once published, the private choices are still there").toEqual(expect.arrayContaining(["Add to Acme's templates", "Save folder…", "Copy link"]));
+    expect(buttons()).not.toContain("Cancel");
+  });
+
+  it("keeps the private choices beside Try again when publishing fails", async () => {
+    fixture.published.mockRejectedValue(new Error("GitHub said no"));
+    await open();
+    await press("Publish to community…");
+    await press("Publish to community");
+    expect(buttons()).toEqual(expect.arrayContaining(["Add to Acme's templates", "Save folder…", "Try again"]));
+    expect(dialog().querySelector("[data-template-team]")!.className, "Try again is the one primary").not.toContain("ui-button-primary");
   });
 
   it("leads with Save folder where there are no team templates to add to", async () => {
