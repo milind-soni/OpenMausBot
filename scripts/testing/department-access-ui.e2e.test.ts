@@ -34,6 +34,8 @@ let fx: CloudSendFixture, team: CloudTeamFixture;
 let tools: { binary: string; chrome: string | null };
 let olive = "", mira = "", leo = "";
 const sales: Bot[] = [];
+/** Olive's own bot, shared with nobody and in no department. */
+let scratch: Bot;
 
 const botsOf = async (token: string) => ((await team.as(token, "GET", "/api/bots")).body.bots as Bot[]);
 const salesSeenBy = async (token: string) => (await botsOf(token)).filter((bot) => sales.some((one) => one.id === bot.id)).map((bot) => `${bot.name}:${bot.yourAccess}`).sort();
@@ -115,7 +117,8 @@ const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group
     };
     for (const name of ["Closer", "Prospector"]) sales.push(await bot(name));
     const support = [await bot("Helper", true), await bot("Triage", true)];
-    for (const [name, bots] of [["Sales", sales], ["Support", support]] as const) {
+    scratch = await bot("Scratch");
+    for (const [name, bots] of [["Sales", sales], ["Support", support], ["Legal", []]] as const) {
       const made = await team.as(olive, "POST", "/api/sidebar-sections", { name, botIds: bots.map((one) => one.id) });
       expect(made.status, JSON.stringify(made.body)).toBe(200);
     }
@@ -164,7 +167,7 @@ const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group
     await app.ready();
     await app.until(`document.querySelector('[data-default-group="Sales"] [data-sidebar-group-row]') && document.querySelector('[data-default-group="team"] [data-sidebar-group-row]')`);
     expect(await app.evaluate<number>(`document.querySelectorAll('[data-section-people]').length`), "no people pill on a department's line").toBe(0);
-    const sidebar = () => app!.evaluate<string>(`(document.querySelector('[data-default-group="Support"]')?.closest('aside, nav') ?? document.body).innerText`);
+    const sidebar = () => app!.evaluate<string>(`(document.querySelector('[data-team-side-option]')?.closest('aside, nav') ?? document.body).innerText`);
     expect(await sidebar()).not.toMatch(/\bDefault\b|\d+ bots|\d+ people/);
     const before = await app.evaluate<string[]>(ROWS);
     const look = (selector: string) => app!.evaluate<{ text: string; height: number; icon: string }>(`(() => { const row = document.querySelector(${JSON.stringify(selector)}); const box = row.getBoundingClientRect();
@@ -218,6 +221,16 @@ const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group
     await app.evaluate(`[...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent.trim() === "Save").click(); true`);
     await app.until(`!document.querySelector('[data-people-list]')`);
     expect(await salesSeenBy(leo)).toEqual(["Closer:chat", "Prospector:chat", "Quoter:chat"]);
+
+    // "Just me" lists what is hers alone: no people row, no group chats, no empty department, no bots to manage.
+    expect(await app.evaluate<boolean>(`Boolean(document.querySelector('[data-section="Legal"]'))`), "an empty department is on the Team side").toBe(true);
+    await app.evaluate(`document.querySelector('[data-team-side-option="me"]').click(); true`);
+    await app.until(`document.querySelector('[data-sidebar-bot-row="${scratch.id}"]') && !document.querySelector('[data-sidebar-group-row]')`);
+    expect(await app.evaluate<number>(`document.querySelectorAll('[data-default-group], [data-section="Legal"]').length`)).toBe(0);
+    expect(await sidebar()).not.toMatch(/Everyone|Add bots|Manage bots|Anneliese/);
+    await app.browser("screenshot", join(SHOTS, "04-sidebar-just-me-1440-midnight.png"));
+    await app.evaluate(`document.querySelector('[data-team-side-option="team"]').click(); true`);
+    await app.until(`document.querySelector('[data-sidebar-group-row]')`);
   }, hostTimeout(300_000));
 
   it("gives the department's people its group, follows the list live in a member's app, and lets a Lead manage people there", async () => {
@@ -226,7 +239,7 @@ const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group
     // The department's group, which Olive opened: its people see it and write in it, nobody else learns it exists.
     expect((await team.as(leo, "POST", "/api/groups/default", { kind: "department", section: "Sales" })).status).toBe(404);
     const opened = await team.as(mira, "POST", "/api/groups/default", { kind: "department", section: "Sales" });
-    expect(opened.status, JSON.stringify(opened.body)).toBe(200);
+    expect([200, 201], JSON.stringify(opened.body)).toContain(opened.status);
     const room = opened.body.group as { id: string; threadId: string };
     const said = await team.as(mira, "POST", `/api/groups/${room.id}/messages`, { text: "Morning, Sales.", threadId: room.threadId });
     expect(said.status, JSON.stringify(said.body)).toBeLessThan(300);
@@ -244,12 +257,15 @@ const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group
     expect((await team.as(olive, "PUT", members, people(LEO))).status).toBe(200);
     await hers.until(`!document.querySelector('${closer}') && !document.querySelector('[data-sidebar-group-row="${room.id}"]')`);
     expect((await team.as(olive, "PUT", members, people({ ...MIRA, lead: true }, LEO))).status).toBe(200);
-    await hers.until(`document.querySelector('${closer}') && document.querySelector('[data-sidebar-group-row="${room.id}"]')`);
+    // With nothing of the team's left to show, the app had moved her to "Just me"; the bots are back there too.
+    await hers.until(`document.querySelector('${closer}')`);
+    await hers.until(`(document.querySelector('[data-team-side-option="team"]')?.click(), document.querySelector('${closer}') && document.querySelector('[data-sidebar-group-row="${room.id}"]'))`);
     expect(await hers.evaluate<boolean>("window.__stayed === true"), "the page was never loaded again").toBe(true);
 
     // She is a Lead, not an Admin: Manage people is on her department's menu, and what she saves is kept.
     await hers.evaluate(`document.querySelector('[data-section="Sales"] button[aria-haspopup]').click(); true`);
     await hers.until(`document.querySelector('[data-team-people]')`);
+    expect(await hers.evaluate<string[]>(`["bots", "people", "rename", "delete", "settings"].filter((item) => document.querySelector('[data-team-' + item + ']'))`), "what a Lead looks after, and nothing an admin alone may do").toEqual(["bots", "people"]);
     await hers.evaluate(`document.querySelector('[data-team-people]').click(); true`);
     await hers.until(`document.querySelectorAll('[role="dialog"] [data-person-row]').length >= 12`);
     await hers.evaluate(`document.querySelector('[data-person-row="chidi.anagonye@acme.test"] [role="checkbox"]').click(); true`);
@@ -257,6 +273,16 @@ const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group
     await hers.until(`!document.querySelector('[data-people-list]')`);
     const saved = (await team.as(olive, "GET", "/api/sidebar-sections/meta")).body.members.Sales as Array<{ email: string; lead?: boolean }>;
     expect(saved.map((person) => `${person.email}${person.lead ? "*" : ""}`).sort()).toEqual(["chidi.anagonye@acme.test", LEO.email, `${MIRA.email}*`].sort());
+    // A Lead moves a bot she can edit out of her department; once it is out she cannot edit it, so she cannot take it back.
+    const quoter = sales[2]!.id, move = (token: string, body: unknown) => team.as(token, "PUT", "/api/sidebar-sections/bots?section=Sales", body);
+    expect((await move(leo, { addBotIds: [], removeBotIds: [quoter] })).status, "a member who is no Lead").toBe(404);
+    expect((await move(mira, { addBotIds: [], removeBotIds: [quoter] })).status).toBe(200);
+    expect(await salesSeenBy(mira)).toEqual(["Closer:edit", "Prospector:edit"]);
+    expect((await move(mira, { addBotIds: [quoter], removeBotIds: [] })).status).toBeGreaterThanOrEqual(403);
+    expect((await team.as(mira, "PUT", "/api/sidebar-sections?section=Sales", { addBotIds: [quoter], removeBotIds: [] })).status, "the admin's route stays the admin's").toBe(403);
+    expect((await team.as(olive, "PUT", "/api/sidebar-sections?section=Sales", { addBotIds: [quoter], removeBotIds: [] })).status).toBe(200);
+    expect(await salesSeenBy(mira)).toEqual(["Closer:edit", "Prospector:edit", "Quoter:edit"]);
+
     // Support has no Lead in her: its menu offers her no people.
     await hers.evaluate(`document.querySelector('[data-section="Support"] button[aria-haspopup]').click(); true`);
     await hers.until(`document.querySelector('[role="menu"]')`);

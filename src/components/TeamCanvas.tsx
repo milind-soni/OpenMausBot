@@ -108,7 +108,7 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
   onMemory?: (key: string, label: string) => void;
   onEditTeam: (section: string, rename?: boolean) => void;
   onPeople?: (section: string) => void;
-  /** Whether the viewer is a Lead of this department: a Lead manages its people and its brief, and nothing else here. */
+  /** Whether the viewer is a Lead of this department: a Lead manages its people, bots and brief, and nothing else here. */
   leads?: (section: string) => boolean;
   onDeleteTeam: (section: string) => void;
   isEmpty: (section: string) => boolean;
@@ -478,7 +478,7 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
                 menu?.querySelector("summary")?.focus();
                 menu?.removeAttribute("open");
               }}>
-                {canManage && <button className={menuButton} onClick={() => onEditTeam(section.key)} aria-label={t("team.moveTo", { name: section.name })}><Users size={14} />{t("team.moveTo", { name: section.name })}</button>}
+                <button className={menuButton} onClick={() => onEditTeam(section.key)} aria-label={t("team.moveTo", { name: section.name })}><Users size={14} />{t("team.moveTo", { name: section.name })}</button>
                 {section.key && onPeople && <button className={menuButton} onClick={() => onPeople(section.key)} aria-label={t("team.people.menu")}><UserPlus size={14} />{t("team.people.menu")}</button>}
                 <button className={menuButton} onClick={() => onInstructions(section.key, section.name)} aria-label={t("team.instructionsEdit", { name: section.name })}><BookOpen size={14} />{t("team.instructions")}</button>
                 {canManage && onMemory && <button className={menuButton} onClick={() => onMemory(section.key, section.name)} aria-label={t("team.memoryFor", { name: section.name })}><Brain size={14} />{t("team.memory")}</button>}

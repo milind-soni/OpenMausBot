@@ -17,9 +17,9 @@ import { useShowThreads } from "@/lib/thread-preferences";
 import { useCaptionChrome } from "@/components/DesktopCapabilities";
 import { placeOffered } from "@/lib/place";
 import { TeamCanvas } from "./TeamCanvas";
-import { leadsDepartment } from "@/lib/department-people";
+import { useDepartmentManageCheck } from "@/lib/use-department-lead";
+import { onTeamMap } from "@/state/team-side";
 import { DepartmentPeopleDialog } from "./DepartmentPeopleDialog";
-import { useViewerEmail } from "@/lib/default-bot";
 import { InterDepartmentDialog } from "./InterDepartmentDialog";
 import { TeamDialog } from "./TeamDialog";
 import { TeamMemoryDialog } from "./TeamMemoryDialog";
@@ -275,7 +275,7 @@ export function TeamMapPage() {
   const { state, dispatch } = useStore();
   const { dragProps } = useCaptionChrome();
   const remoteClient = window.ogb?.remoteClient?.active === true;
-  const admin = useOwnerOrAdmin(), viewerEmail = useViewerEmail();
+  const admin = useOwnerOrAdmin(), canManageSection = useDepartmentManageCheck();
   const [snapshot, setSnapshot] = useState<TeamMapSnapshot>(EMPTY_TEAM_MAP_SNAPSHOT);
   const [error, setError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
@@ -294,7 +294,9 @@ export function TeamMapPage() {
   const pendingMoveRef = useRef(pendingMove);
   pendingMoveRef.current = pendingMove;
   useEffect(() => () => pendingMoveRef.current?.resolve(false), []);
-  const bots = useMemo(() => state.bots.filter((bot) => !bot.hidden && !isPlaceId(bot.id)), [state.bots]);
+  // On a Team Cloud the map is the team's: a bot nobody else can use (a person's own, one not shared yet) stays under "Just me".
+  const teamCloud = Boolean(state.config?.team);
+  const bots = useMemo(() => state.bots.filter((bot) => !bot.hidden && !isPlaceId(bot.id) && onTeamMap(bot, teamCloud)), [state.bots, teamCloud]);
   const sections = useMemo(() => {
     const names = [...new Set([...(state.sections ?? []), ...state.groups.flatMap((group) => group.section ? [group.section] : [])])];
     const order = (key: string) => key === "" ? -1 : names.includes(key) ? names.indexOf(key) : names.length;
@@ -413,7 +415,7 @@ export function TeamMapPage() {
         onMemory={(section, label) => setMemoryEditor({ section, label })}
         onEditTeam={(section, rename) => setTeamEditor({ section, rename })}
         onPeople={(section) => setPeopleEditor(section)}
-        leads={remoteClient ? undefined : (section) => leadsDepartment(state.departmentMeta.members[section], viewerEmail)}
+        leads={remoteClient ? undefined : canManageSection}
         onDeleteTeam={setDeletingTeam}
         isEmpty={(key) => ![...state.bots, ...state.groups].some((record) => record.section?.trim() === key)} />
       {bots.length > 0 && <MapComposer bots={bots} teams={composerTeams} onTagged={setTaggedBotIds} onSent={acknowledgeSent} />}

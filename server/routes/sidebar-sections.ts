@@ -56,6 +56,8 @@ export interface SidebarSectionRouteDeps {
   /** Whether this session may change the department's people: the owner, an admin, or a Lead of that department
    * (department-access.ts). The route is client-scoped, so this is its gate. */
   mayManage(auth: RequestAuth, section: string): boolean;
+  /** Whether this session may change the bot's setup: the owner and admins every bot, anyone else by its level. */
+  mayEditBot(auth: RequestAuth, botId: string): boolean;
   /** A department's people list changed: who sees its bots follows at once (department-access.ts). */
   peopleChanged?(section: string): void;
   /** Keeps existing default groups synced after department changes; one is made only when somebody opens it. */
@@ -142,12 +144,18 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
       if (nextName) deps.syncDefaultGroups?.(nextName);
       return json(res, 200, { sections: store.sections });
     }
-    if (method === "PUT" && path === "/api/sidebar-sections") {
+    // A department's bots. `/api/sidebar-sections` is admin-scoped; `/bots` is the same change for a Lead, who is a
+    // client session: their own department only, and only bots they can edit, in or out.
+    const leadMove = path === "/api/sidebar-sections/bots";
+    if (method === "PUT" && (path === "/api/sidebar-sections" || leadMove)) {
       const section = url.searchParams.get("section")?.trim();
-      if (!section || !store.sections.includes(section)) return json(res, 404, userError("serverError.department.notFound"));
+      if (!section || !store.sections.includes(section) || (leadMove && !deps.mayManage(auth, section))) return json(res, 404, userError("serverError.department.notFound"));
       const ids = z.array(z.string().regex(/^[\w-]+$/)).max(MAX_WORKSPACE_BOTS);
       const parsed = z.object({ addBotIds: ids, removeBotIds: ids }).strict().safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "Provide addBotIds and removeBotIds" });
+      if (leadMove && [...parsed.data.addBotIds, ...parsed.data.removeBotIds].some((id) => !deps.mayEditBot(auth, id))) {
+        return json(res, 403, { error: "Only people who can edit a bot can move it into or out of this department." });
+      }
       for (const [botIds, destination] of [[parsed.data.addBotIds, section], [parsed.data.removeBotIds, undefined]] as const) {
         for (const id of botIds) {
           const bot = store.bot(id);
@@ -159,7 +167,8 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
           : result.reason === "membership-changed" ? userError("serverError.department.membershipChanged")
           : { error: "One or more bots are unavailable" });
       deps.syncDefaultGroups?.(section);
-      return json(res, 200, { sections: store.sections, bots: result.bots.map(wireBot) });
+      const visible = deps.visibleFor(auth);
+      return json(res, 200, { sections: visible.everything || !visible.member ? store.sections : visible.sections(store.sections), bots: result.bots.map(wireBot) });
     }
     if (method === "POST" && path === "/api/sidebar-sections") {
       const parsed = createSidebarSectionSchema.safeParse(await readBody(req));

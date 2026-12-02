@@ -152,14 +152,16 @@ describe("a department's people list gives access to its bots", () => {
 
 describe("who may change a department's people and brief", () => {
   const broadcasts: string[] = [];
+  const editable = new Set<string>(), moves: Array<[string, string[], string[]]> = [];
   const deps = (): SidebarSectionRouteDeps => ({
-    store: { sections: ["Sales", "Support"] } as SidebarSectionRouteDeps["store"],
+    store: { sections: ["Sales", "Support"], bot: () => undefined, updateTeamMembers: (section: string, add: string[], remove: string[]) => { moves.push([section, add, remove]); return { ok: true, bots: [] }; } } as unknown as SidebarSectionRouteDeps["store"],
     teamComputers: {} as SidebarSectionRouteDeps["teamComputers"],
     maxBots: 100,
     assertTeamComputerChangeIdle: () => {},
     wireBot: (record) => record as never,
     visibleFor: () => ({ everything: false, member: true, sections: () => ["Sales"] }),
     mayManage: mayManageDepartment,
+    mayEditBot: (auth, botId) => auth.kind === "loopback" || auth.scopes.includes("admin") || editable.has(botId),
     peopleChanged: (section) => { broadcasts.push(section); },
   });
   const put = (auth: RequestAuth, section: string, people: unknown[]) =>
@@ -167,6 +169,8 @@ describe("who may change a department's people and brief", () => {
 
   beforeEach(() => {
     broadcasts.length = 0;
+    moves.length = 0;
+    editable.clear();
     writeDepartmentMembers("Sales", [{ name: "Maya Chen", email: MAYA, lead: true }, { name: "Leo", email: LEO }]);
     writeDepartmentMembers("Support", [{ name: "Leo", email: LEO }]);
   });
@@ -214,6 +218,23 @@ describe("who may change a department's people and brief", () => {
     expect(readDepartmentMembers("Sales")[2]).toMatchObject({ email: OUTSIDER, role: "Contractor" });
     expect(inDepartment(OUTSIDER, "Sales")).toBe(false);
     expect(inDepartment(LEO, "Sales")).toBe(true);
+  });
+
+  it("lets a Lead move bots they can edit into and out of their own department, and nothing else", async () => {
+    const move = (auth: RequestAuth, section: string, addBotIds: string[], removeBotIds: string[] = [], path = "/api/sidebar-sections/bots") =>
+      callRoute(createSidebarSectionRoutes(deps()), { method: "PUT", path: `${path}?section=${section}`, auth, body: { addBotIds, removeBotIds } });
+    editable.add("closer").add("quoter");
+    expect(requiredScope("PUT", "/api/sidebar-sections/bots")).toBe("client");
+    const moved = await move(session(MAYA), "Sales", ["quoter"], ["closer"]);
+    expect(moved.status).toBe(200);
+    expect(moved.body.sections, "only the departments she sees").toEqual(["Sales"]);
+    expect(moves).toEqual([["Sales", ["quoter"], ["closer"]]]);
+    expect((await move(session(MAYA), "Sales", ["helper"])).status, "a bot she cannot edit").toBe(403);
+    expect((await move(session(MAYA), "Sales", [], ["helper"])).status).toBe(403);
+    expect((await move(session(MAYA), "Support", ["quoter"])).status, "another department").toBe(404);
+    expect((await move(session(LEO), "Sales", ["quoter"])).status, "a member who is no Lead").toBe(404);
+    expect(moves).toHaveLength(1);
+    expect((await move(session(LEO, ["admin", "client"]), "Support", ["helper"], [], "/api/sidebar-sections")).status, "an admin, as before").toBe(200);
   });
 
   it("ignores what an older app still sends", async () => {
