@@ -47,7 +47,7 @@ function sideJobs(instances: SideJobInstance[]) {
 
 function deps(writerBot: string, jobs: ReturnType<typeof sideJobs>, over: Partial<SideQuestionDeps> = {}): SideQuestionDeps {
   return {
-    ownerName: () => "Atlas", sees: () => true, mayChat: () => true, actor: () => "loopback", messages: () => rows,
+    ownerName: () => "Atlas", sees: () => true, mayChat: () => true, actor: () => "loopback", messages: () => rows, refusal: () => null,
     writer: () => jobs.text("side-question", writerBot), conversations: createSideConversations(), ...over,
   };
 }
@@ -176,6 +176,15 @@ describe("POST /api/side-question", () => {
     await route(context);
     expect(sent).toMatchObject({ status: 404, body: { errorKey: "serverError.sideQuestion.ended" } });
     expect(claude.calls).toHaveLength(1);
+  });
+
+  it("answers nothing for a bot a chat turn could not run on (held, paused, past a cap)", async () => {
+    const claude = engine("claude", "claudeAgent");
+    const route = createSideQuestionRoutes(deps("claude", sideJobs([claude.instance]), { refusal: () => "Atlas is paused." }));
+    const { context, sent } = request(ask("Quick one"));
+    await route(context);
+    expect(sent).toMatchObject({ status: 409, body: { error: "Atlas is paused." } });
+    expect(claude.calls).toHaveLength(0);
   });
 
   it("stops the call when the person goes away", async () => {

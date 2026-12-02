@@ -23,6 +23,8 @@ export interface SideQuestionDeps {
   messages(threadId: string): readonly SideContextRow[];
   /** A tool-free one-off call on this conversation's own engine, or null when it has none. */
   writer(botId: string, threadId: string): { generateText(prompt: string, options?: { signal?: AbortSignal; timeoutMs?: number; maxOutputTokens?: number }): Promise<string> } | null;
+  /** Why this bot may not answer now, the same as for a chat turn: held or paused, past a spending cap, a model the workspace does not allow. */
+  refusal(botId: string, threadId: string): string | null;
   conversations: SideConversations;
 }
 
@@ -63,6 +65,8 @@ export function createSideQuestionRoutes(deps: SideQuestionDeps): RouteHandler {
     if (side && sideConversationFull(side)) return json(res, 409, userError("serverError.sideQuestion.full"));
     const context = sideContext(deps.messages(threadId), side?.anchorId);
     if (!context) return json(res, side ? 404 : 409, userError(side ? "serverError.sideQuestion.ended" : "serverError.sideQuestion.noText"));
+    const refused = deps.refusal(botId, threadId);
+    if (refused) return json(res, 409, { error: refused });
     const writer = deps.writer(botId, threadId);
     if (!writer) return json(res, 409, userError("serverError.sideQuestion.unavailable"));
     const stop = new AbortController();
