@@ -56,7 +56,8 @@ export function stripControlPlaneEnv(env: Record<string, string | undefined>): v
 }
 
 export function stripWorkspaceCredentialEnv(env: Record<string, string | undefined>): void {
-  for (const key of WORKSPACE_CREDENTIAL_ENV) delete env[key];
+  const names = new Set<string>(WORKSPACE_CREDENTIAL_ENV);
+  for (const key of Object.keys(env)) if (names.has(key.toUpperCase())) delete env[key];
   stripControlPlaneEnv(env);
 }
 
