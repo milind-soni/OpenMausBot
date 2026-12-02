@@ -10326,6 +10326,7 @@
   "chat.notice.unknownTeammateWorking": "Parou aqui — um colega continua trabalhando; abra para parar esse trabalho também",
   "model.agentDefault": "Padrão do agente",
   "chat.notice.approve": "Aprovar: {what}",
+  "chat.notice.eventsRefused": "{name} recusa novos eventos até você responder: {question}",
   "native.decider.accountRequired": "Adicione o ID da conta da Cloudflare junto com o token.",
   "native.decider.jevRejected": "O Jev recusou esta chave. Confira em typesafe.ai e cole novamente.",
   "native.decider.workersRejected": "A Cloudflare recusou este token. Confira se ele tem permissão para Workers AI e pertence à conta com este ID.",

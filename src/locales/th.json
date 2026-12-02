@@ -10266,6 +10266,7 @@
   "chat.notice.unknownTeammateWorking": "หยุดที่นี่แล้ว — เพื่อนร่วมทีมยังทำงานอยู่ เปิดเพื่อหยุดด้วย",
   "model.agentDefault": "ค่าเริ่มต้นของเอเจนต์",
   "chat.notice.approve": "อนุมัติ: {what}",
+  "chat.notice.eventsRefused": "{name} ปฏิเสธเหตุการณ์ใหม่จนกว่าคุณจะตอบ: {question}",
   "native.decider.accountRequired": "เพิ่ม ID บัญชี Cloudflare พร้อม token",
   "native.decider.jevRejected": "Jev ปฏิเสธคีย์นี้ ตรวจสอบที่ typesafe.ai แล้ววางอีกครั้ง",
   "native.decider.workersRejected": "Cloudflare ปฏิเสธ token นี้ ตรวจสอบว่ามีสิทธิ์ Workers AI และเป็นของ ID บัญชีนี้",

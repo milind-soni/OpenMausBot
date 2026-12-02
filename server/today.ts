@@ -41,6 +41,7 @@ interface RunRecord {
   finishedAt?: number;
   error?: string;
   report?: RoutineRunReport;
+  webhookId?: string;
 }
 
 export interface TodaySources {
@@ -51,6 +52,8 @@ export interface TodaySources {
   /** Work parked on a question for the person (a NEEDS INPUT line rather than a card); one its requester decides
    * (`decide`) waits on no person. */
   parked: ReadonlyArray<{ id: string; botId: string; threadId: string; question?: string; decide?: unknown; createdAt: number }>;
+  /** Webhook deliveries; one refused because its automation has too many unfinished runs tells the person why. */
+  webhooks?: { listAttempts(): ReadonlyArray<{ webhookId: string; receivedAt: number; statusCode: number; reason?: string }> } | null;
 }
 
 /** Place failures a person fixes by changing a setting or plan; the rest pass or retry by themselves. */
@@ -267,6 +270,7 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
 
   const items = new Map<string, NeedsYouItem>();
   const askedIn = new Map<string, string>();
+  const requestIn = new Map<string, string>();
   const connectionApps = new Map<string, string>();
   const keep = (key: string, item: NeedsYouItem) => {
     const previous = items.get(key);
@@ -286,7 +290,7 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
       if (!(approval || isPersistentQuestionCard(card)) || (viewer.asks && !viewer.asks(botId, row.threadId))) continue;
       const earlier = card.requestId ? askedIn.get(card.requestId) : undefined;
       if (earlier && earlier !== `question:${row.threadId}`) items.delete(earlier);
-      if (card.requestId) askedIn.set(card.requestId, `question:${row.threadId}`);
+      if (card.requestId) { askedIn.set(card.requestId, `question:${row.threadId}`); requestIn.set(row.threadId, card.requestId); }
       keep(`question:${row.threadId}`, { kind: "question", id: row.id, at: row.at, botId, threadId: row.threadId, ...(approval ? approvalText(card) : { text: questionText(card) }) });
       continue;
     }
@@ -338,6 +342,18 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
   for (const work of sources.parked) {
     if (!work.question || work.decide || items.has(`question:${work.threadId}`) || !seen(work.threadId) || (viewer.asks && !viewer.asks(work.botId, work.threadId))) continue;
     keep(`question:${work.threadId}`, { kind: "question", id: work.id, at: work.createdAt, botId: work.botId, threadId: work.threadId, text: plainTitle(work.question) });
+  }
+
+  // A run waiting on a card still counts toward its webhook's unfinished runs, so new events are refused until it is answered.
+  const refused = (sources.webhooks?.listAttempts() ?? []).filter((attempt) => attempt.statusCode === 429 && /unfinished/.test(attempt.reason ?? ""));
+  for (const run of refused.length ? sources.routines?.listRuns() ?? [] : []) {
+    if (run.status !== "waiting" || !run.webhookId || !run.threadId) continue;
+    const since = run.startedAt ?? run.scheduledFor;
+    if (!refused.some((attempt) => attempt.webhookId === run.webhookId && attempt.receivedAt >= since)) continue;
+    const request = requestIn.get(run.threadId);
+    const key = (request && askedIn.get(request)) ?? `question:${run.threadId}`;
+    const item = items.get(key);
+    if (item?.kind === "question") items.set(key, { ...item, ...noticeLine("chat.notice.eventsRefused", { name: run.routineName, question: item.text }) });
   }
 
   return [...items.values()].sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || b.at - a.at);

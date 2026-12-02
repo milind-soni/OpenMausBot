@@ -10291,6 +10291,7 @@
   "chat.notice.unknownTeammateWorking": "bloccato qui — Un compagno di squadra sta ancora lavorando; aperto per fermarlo troppo",
   "model.agentDefault": "Predefinito dell'agente",
   "chat.notice.approve": "Approvo: {what}",
+  "chat.notice.eventsRefused": "{name} rifiuta nuovi eventi finché non rispondi: {question}",
   "native.decider.accountRequired": "Aggiungi il tuo ID account Cloudflare con il token.",
   "native.decider.jevRejected": "Jev ha respinto questa chiave. Controllalo a typesafe.ai e incollalo di nuovo.",
   "native.decider.workersRejected": "Cloudflare ha respinto questo token. Controllare che ha il permesso di Workers AI e appartiene a questo ID account.",
