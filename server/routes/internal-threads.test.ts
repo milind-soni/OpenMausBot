@@ -365,3 +365,62 @@ describe("chat_folders on the sender's own folders and threads", () => {
     expect(patched).toEqual([]);
   });
 });
+
+describe("close_thread on a thread where a question waits", () => {
+  it("ends a teammate's question parked there and closes it; a turn parked on teammates still refuses", async () => {
+    const stores: runtimeStores.RuntimeStore[] = [];
+    const open = runtimeStores.openRuntimeStore;
+    const factory = vi.spyOn(runtimeStores, "openRuntimeStore").mockImplementation((path) => {
+      const store = open(path);
+      stores.push(store);
+      return store;
+    });
+    const host: CoordinatorHost = {
+      validate: () => undefined, busy: () => false, run: async () => ({ ok: true, text: "" }),
+      report: () => {}, changed: () => {}, names: () => ({ requester: "Lead", assignee: "Ops" }),
+      park: () => {}, levelOf: () => ({ level: "ask" }), chiefOf: () => false,
+    };
+    const coordinator = new RuntimeCoordinator({ dataDir: ":memory:", host });
+    factory.mockRestore();
+    try {
+      coordinator.active();
+      const runtime = stores[0];
+      if (!runtime) throw new Error("runtime store was not opened");
+      const insert = (id: string, botId: string, threadId: string, patch: Partial<Assignment> = {}) => runtime.insert({
+        id, rootId: "root", depth: 0, origin: { kind: "person", source: "chat" }, requester: { kind: "person" },
+        assignee: { botId, destination: { kind: "standing_thread", threadId } },
+        mode: "work", reply: "resume", brief: "", status: "needs_input", level: "ask", levelSource: "own",
+        executions: 1, restarts: 0, createdAt: 10, lastActivityAt: 10, result: "", rework: false, version: 1, ...patch,
+      }, { kind: "enqueued", at: 10 });
+      insert("root", lead.id, "t-lead-job");
+      insert("asked", ops.id, "t-ops-asked", { parentId: "root", depth: 1, requester: { kind: "bot_turn", botId: lead.id, threadId: "t-lead-job" }, question: "which repository?" });
+      const owned: Record<string, TaskRecord[]> = { [lead.id]: [task("t-lead-job", "Release")], [ops.id]: [task("t-ops-asked", "Tag the release", { botId: lead.id, name: lead.name, at: 5 })] };
+      const closed: string[] = [];
+      const route = createInternalThreadRoutes({
+        store: { bot: (id: string) => [lead, ops].find((bot) => bot.id === id), bots: [lead, ops], tasks: (id: string) => owned[id] ?? [],
+          taskByThread: (botId: string, threadId: string) => owned[botId]?.find((one) => one.threadId === threadId) ?? null,
+          appendMessage: () => {}, patchTask: () => {}, setTaskClosedBy: (_botId: string, threadId: string) => { closed.push(threadId); } } as never,
+        coordinator, from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
+        threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => ({}),
+      });
+      const close = async (threadId: string) => {
+        let reply: { status: number; body: Record<string, unknown> } | undefined;
+        await route({ res: {}, url: new URL(`http://x/api/internal/threads/${threadId}/close`), path: `/api/internal/threads/${threadId}/close`, method: "POST",
+          json: (_res: unknown, status: number, body: never) => { reply = { status, body }; } } as never);
+        return reply!;
+      };
+
+      expect(coordinator.awaitingAnswer("t-ops-asked")).toBe(true);
+      expect(await close("t-ops-asked")).toMatchObject({ status: 200, body: { closed: true, threadId: "t-ops-asked" } });
+      expect(closed).toEqual(["t-ops-asked"]);
+      expect(runtime.get("asked")).toMatchObject({ status: "cancelled", outcome: "stopped" });
+      expect(coordinator.awaitingAnswer("t-ops-asked")).toBe(false);
+      insert("resting", lead.id, "t-lead-other", { rootId: "resting", id: "resting" });
+      owned[lead.id]!.push(task("t-lead-other", "Waits on teammates"));
+      expect(await close("t-lead-other")).toMatchObject({ status: 409 });
+      expect(runtime.get("resting")).toMatchObject({ status: "needs_input" });
+    } finally {
+      coordinator.close();
+    }
+  });
+});

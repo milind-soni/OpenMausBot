@@ -446,6 +446,13 @@ export class RuntimeCoordinator implements Coordinator {
     if (this.store.get(id)?.status === "needs_input") this.stopFor(reason, () => this.runtime.cancel(id, reason, "stopped"));
   }
 
+  releaseParkedIn(threadId: string, reason: string): void {
+    this.ready();
+    for (const n of this.store.all({ nonTerminal: true, assigneeThreadId: threadId })) {
+      if (n.status === "needs_input" && (n.question !== undefined || (n.cards?.length ?? 0) > 0)) this.releaseParked(n.id, reason);
+    }
+  }
+
   parkedFor(botId: string): HandoffView[] {
     this.ready();
     return this.live().filter(n => n.status === "needs_input" && n.assignee.botId === botId).map(n => this.project(n));
