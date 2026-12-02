@@ -711,29 +711,17 @@ describe("the Details tab", () => {
       expect(capture(() => EffortRow(row.props as Parameters<typeof EffortRow>[0])).html).toMatch(/<option value="max" selected="">/);
     });
 
-    it("sets an owner's reasoning level on the open conversation and as the bot's default, as the Model row does", () => {
-      fixture.ownerOrAdmin = true;
-      expect(pickHigh(thread())).toEqual({
-        type: "setModel", botId: "scout", threadId: "thread-scout", updateBotDefault: true, selection: { ...opus, effort: "high" },
-      });
-      const haiku = { instanceId: "claude", model: "claude-haiku-4-5" };
-      expect(pickHigh(thread({ ...haiku, effort: "low" }))).toEqual({
-        type: "setModel", botId: "scout", threadId: "thread-scout", updateBotDefault: true, selection: { ...haiku, effort: "high" },
-      });
-    });
-
-    it("keeps an owner's pick in a conversation on another engine to that conversation when the bot's approval level would first drop to Ask", () => {
+    it("keeps a reasoning pick in a conversation on another engine to that conversation, whatever the bot's approval level", () => {
       fixture.ownerOrAdmin = true;
       fixture.storeState = { ...fixture.storeState, instances: [engine(), engine({ instanceId: "codex", driverKind: "codex" })] };
       const codex = { instanceId: "codex", model: "gpt-5.6" };
       const onCodex = (approvalMode: Bot["approvalMode"]) => ({ ...thread({ ...codex, effort: "low" }), approvalMode });
-      expect(pickHigh(onCodex("edits"))).toEqual({ type: "setModel", botId: "scout", threadId: "thread-scout", selection: { ...codex, effort: "high" } });
-      expect(pickHigh(onCodex("full"))).toEqual({
-        type: "setModel", botId: "scout", threadId: "thread-scout", updateBotDefault: true, selection: { ...codex, effort: "high" },
-      });
+      for (const mode of ["edits", "full"] as const) {
+        expect(pickHigh(onCodex(mode))).toEqual({ type: "setModel", botId: "scout", threadId: "thread-scout", selection: { ...codex, effort: "high" } });
+      }
     });
 
-    it.each([false, null] as const)("sets a guest's reasoning level on the open conversation only, whatever its model (owner: %s)", (ownerOrAdmin) => {
+    it.each([true, false, null] as const)("sets the reasoning level on the open conversation only, whatever its model (owner: %s)", (ownerOrAdmin) => {
       fixture.ownerOrAdmin = ownerOrAdmin;
       expect(pickHigh(thread())).toEqual({ type: "setModel", botId: "scout", threadId: "thread-scout", selection: { ...opus, effort: "high" } });
       const haiku = { instanceId: "claude", model: "claude-haiku-4-5" };
@@ -751,8 +739,7 @@ describe("the Details tab", () => {
         fixture.ownerOrAdmin = ownerOrAdmin;
         blank();
         const haiku = { instanceId: "claude", model: "claude-haiku-4-5", effort: "max" as const };
-        expect(pickHigh(thread(haiku))).toEqual({ type: "setModel", botId: "scout", threadId: "new-chat-scout",
-          ...(ownerOrAdmin ? { updateBotDefault: true } : {}), selection: { ...opus, effort: "high" } });
+        expect(pickHigh(thread(haiku))).toEqual({ type: "setModel", botId: "scout", threadId: "new-chat-scout", selection: { ...opus, effort: "high" } });
       });
 
       it("shows the blank chat's choices in both rows, and a held level as picked", () => {
@@ -775,10 +762,6 @@ describe("the Details tab", () => {
         const variants = capture(() => EffortRow(row.props as Parameters<typeof EffortRow>[0])).nodes[0]!;
         expect(variants.props.threadId).toBe("new-chat-scout");
         expect((variants.props.bot as Bot).modelSelection).toEqual({ ...opus, effort: "low" });
-        expect(variants.props.updateBotDefault).toBe(false);
-        fixture.ownerOrAdmin = true;
-        const owned = ofType(botTab(thread({ ...opus, variant: "deep" })), EffortRow)!;
-        expect(capture(() => EffortRow(owned.props as Parameters<typeof EffortRow>[0])).nodes[0]!.props.updateBotDefault).toBe(true);
       });
 
       it("leaves another bot's blank chat alone", () => {
@@ -1423,6 +1406,32 @@ describe("the drill-in pages", () => {
     expect(row(body("skills"), "skill:summarise").props.disabled).toBe(true);
     fixture.skills.skills = [];
     expect(body("skills").html).toContain("No skills yet.");
+  });
+
+  it("passes the desktop picker's skill files to the bot import route and keeps cancellation a no-op", async () => {
+    const action = "choose-skill-folder";
+    expect(has(body("skills"), "data-panel-link", action)).toBe(false);
+    const files = [{ path: "SKILL.md", base64: "YQ==", executable: false }];
+    const pickSkillFolder = vi.fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ files, skipped: [{ path: ".git/", reason: "hidden" }], skippedCount: 1 });
+    (window as unknown as { ogb: unknown }).ogb = { pickSkillFolder, remoteClient: { active: true } };
+    expect(has(body("skills"), "data-panel-link", action)).toBe(false);
+    (window as unknown as { ogb: unknown }).ogb = { pickSkillFolder };
+    fixture.api = vi.fn(async () => ({ imported: [{ name: "pdf-forms", files: 1, scripts: 0, skipped: [], skippedCount: 0 }] }));
+
+    click(find(body("skills"), "data-panel-link", action));
+    expect(find(body("skills"), "data-panel-link", action).props.disabled).toBe(true);
+    await Promise.resolve();
+    expect(fixture.api).not.toHaveBeenCalled();
+    click(find(body("skills"), "data-panel-link", action));
+    await Promise.resolve();
+    expect(fixture.api).toHaveBeenCalledExactlyOnceWith("/api/bots/scout/skills?from=folder", {
+      method: "POST", redirect: "error", body: JSON.stringify({ files }),
+    });
+    await Promise.resolve();
+    expect(fixture.skills.refresh).toHaveBeenCalledOnce();
+    expect(body("skills").html).toContain("Left out: .git/ (hidden).");
   });
 
   it("offers the organization's skills on the skills page, and says on Bot settings where an installed bot came from", async () => {

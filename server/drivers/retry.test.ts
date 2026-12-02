@@ -3,6 +3,30 @@ import { describe, expect, it } from "vitest";
 import { BACKOFF_BASE_MS, RETRY_MAX_ATTEMPTS, classifyError, computeBackoff, mayResendTurn } from "./retry.ts";
 
 describe("classifyError", () => {
+  it.each([
+    ["HTTP 429: retry after 400 seconds", "rate_limited"],
+    ["xAI HTTP 503: request 401 could not be completed", "server_error"],
+    ["API Error: 503: exceeded 422 concurrent connections", "server_error"],
+    ["(status 503 Service Unavailable): request 404 failed", "server_error"],
+    ["(status 503 Service Unavailable: request 401 failed)", "server_error"],
+  ])("does not read body numbers as terminal statuses: %s", (text, reason) => {
+    for (const error of [new Error(text), { text }, { exitCode: 1, stderr: text }]) {
+      expect(classifyError(error)).toEqual({ transient: true, reason });
+    }
+  });
+
+  it.each([
+    ["HTTP 503: invalid API key for account 400", "auth"],
+    ["HTTP 429: weekly limit reached; retry after 400 seconds", "quota"],
+    ["HTTP 503: upstream returned HTTP 401", "auth"],
+    ["(status 503 Service Unavailable: upstream returned HTTP 401)", "auth"],
+    ["API Error: 503: interrupted", "interrupted"],
+    ["unexpected status 401", "auth"],
+    ["400 invalid request body", "invalid_request"],
+  ])("keeps explicit terminal failures terminal: %s", (text, reason) => {
+    expect(classifyError({ text })).toEqual({ transient: false, reason });
+  });
+
   it("does not retry a provider safety block even inside a 503 or rate-limit error", () => {
     for (const text of ["HTTP 503: blocked by our safety systems", "429: safety monitoring paused this task"]) {
       expect(classifyError({ text })).toEqual({ transient: false, reason: "provider_safety" });

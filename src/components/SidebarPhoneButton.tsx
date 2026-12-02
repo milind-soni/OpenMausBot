@@ -136,11 +136,16 @@ export function useSidebarPhoneStatus(): SidebarPhoneStatus {
       }
     };
 
+    const pollIfVisible = () => {
+      if (document.visibilityState !== "hidden") void refresh();
+    };
     void refresh();
-    const timer = window.setInterval(() => void refresh(), SIDEBAR_PHONE_POLL_MS);
+    const timer = window.setInterval(pollIfVisible, SIDEBAR_PHONE_POLL_MS);
+    document.addEventListener("visibilitychange", pollIfVisible);
     return () => {
       disposed = true;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", pollIfVisible);
     };
   }, []);
 

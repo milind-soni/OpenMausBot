@@ -1,18 +1,20 @@
 import { useEffect, useState } from "react";
 import { GitBranch, Wrench } from "lucide-react";
-import { api, useStore, formatTime } from "@/state/store";
+import { api, formatTime } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
+import { useStoreSelector } from "@/state/store-select";
 import { BotAvatar } from "./Avatar";
 import { cn } from "@/lib/cn";
-import type { SearchHit } from "@/lib/search-hit";
+import { MIN_QUERY, type SearchHit } from "@/lib/search-hit";
 import { landOnSearchHit } from "@/lib/focus-message";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { t } from "@/lib/i18n";
 
-export const MIN_QUERY = 2;
 const DEBOUNCE_MS = 250;
 
 export function SearchResults({ query, onLanded }: { query: string; onLanded: () => void }) {
-  const { state, dispatch } = useStore();
+  const bots = useStoreSelector((state) => state.bots);
+  const store = useStoreRef();
   const showThreads = useShowThreads();
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -42,10 +44,10 @@ export function SearchResults({ query, onLanded }: { query: string; onLanded: ()
 
   const land = async (hit: SearchHit) => {
     try {
-      await landOnSearchHit(hit, state, dispatch, showThreads);
+      await landOnSearchHit(hit, store.state(), store.dispatch, showThreads);
       onLanded();
     } catch (e) {
-      dispatch({ type: "error", message: e instanceof Error ? e.message : String(e) });
+      store.dispatch({ type: "error", message: e instanceof Error ? e.message : String(e) });
     }
   };
 
@@ -57,7 +59,7 @@ export function SearchResults({ query, onLanded }: { query: string; onLanded: ()
       {error && <div className="px-3 py-2 text-[13px] text-danger">{t("search.failed", { error })}</div>}
       {hits && hits.length === 0 && !error && <div className="px-3 py-3 text-[13px] text-ink-secondary">{t("search.noMatch", { query: q })}</div>}
       {hits?.map((hit) => {
-        const bot = hit.botId ? state.bots.find((b) => b.id === hit.botId) : undefined;
+        const bot = hit.botId ? bots.find((b) => b.id === hit.botId) : undefined;
         const before = hit.snippet.slice(0, hit.matchStart);
         const match = hit.snippet.slice(hit.matchStart, hit.matchStart + hit.matchLength);
         const after = hit.snippet.slice(hit.matchStart + hit.matchLength);

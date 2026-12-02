@@ -266,27 +266,24 @@ describe("control-omb ui drives the real renderer", () => {
     const originalLabel = options.find((option: any) => option.id === originalModel).label;
     // A model the installed CLI is too old for is listed but cannot be picked.
     const nextModel = options.find((option: any) => option.id !== originalModel && !option.needsCliUpdate);
-    // The picker sets the bot's model, which every chat of it uses.
+    // The picker sets this chat's model only; the bot's own model stays for its other chats.
     const threadModel = async () => (await savedBot()).tasks.find((task: any) => task.threadId === originalBot.threadId).modelSelection.model;
     await ui("click", info.ui, "--name", originalLabel);
-    await expect.poll(async () => (await ui("snapshot", info.ui)).snapshot, { timeout: 10_000 }).toContain("Pepper's model, used in all its chats");
+    await expect.poll(async () => (await ui("snapshot", info.ui)).snapshot, { timeout: 10_000 }).toContain("Pepper's model");
     mkdirSync(evidenceDir, { recursive: true });
     await ui("screenshot", info.ui, "--out", join(evidenceDir, "model-picker.png"));
     await ui("click", info.ui, "--name", nextModel.label);
-    await expect.poll(async () => (await savedBot()).modelSelection.model, { timeout: 10_000 }).toBe(nextModel.id);
-    expect(await threadModel()).toBe(nextModel.id);
+    await expect.poll(threadModel, { timeout: 10_000 }).toBe(nextModel.id);
+    expect((await savedBot()).modelSelection.model).toBe(originalModel);
     // A model with reasoning levels keeps the menu open after the pick, so its level can be set next.
     expect(await ui("eval", info.ui, "--js", "String(Boolean(document.querySelector('[data-model-picker-content]')))"))
       .toMatchObject({ result: "true" });
-    const modelSnapshot = await ui("snapshot", info.ui, "--interactive");
-    const [originalRow] = refsNamed(modelSnapshot, originalLabel, "button");
-    expect(originalRow).toBeDefined();
-    await ui("click", info.ui, "--ref", originalRow);
-    await expect.poll(async () => (await savedBot()).modelSelection.model, { timeout: 10_000 }).toBe(originalModel);
-    expect(await threadModel()).toBe(originalModel);
+    const followBot = "(() => { const row = document.querySelector('[data-follow-bot-model]'); row?.click(); return String(Boolean(row)); })()";
+    expect(await ui("eval", info.ui, "--js", followBot)).toMatchObject({ result: "true" });
+    await expect.poll(threadModel, { timeout: 10_000 }).toBe(originalModel);
+    expect((await savedBot()).modelSelection.model).toBe(originalModel);
+    expect((await savedBot()).newThreadModel).toBeUndefined();
     expect((await savedBot()).approvalMode).toBe(originalBot.approvalMode);
-    // The menu is still open after that pick; close it before using the composer.
-    await ui("press", info.ui, "--keys", "Escape");
     await expect.poll(async () => (await ui("eval", info.ui, "--js", "String(Boolean(document.querySelector('[data-model-picker-content]')))")).result,
       { timeout: 10_000 }).toBe("false");
 

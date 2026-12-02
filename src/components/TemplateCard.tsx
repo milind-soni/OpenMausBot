@@ -15,8 +15,8 @@ import { addToTeamTemplates, askBot, countsLine, creditShown, deleteTemplate, do
 import { profileForSession, readSessionState, type SessionState } from "@/lib/session";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
-import { useStore, type Message } from "@/state/store";
-import { useStoreSelector } from "@/state/store-select";
+import { type Message } from "@/state/store";
+import { useStoreSelector, useStoreDispatch } from "@/state/store-select";
 import { ASK_CHIP, ASK_CHIP_IDLE, ASK_PRIMARY_BUTTON } from "./AskCard";
 import { BotAvatar } from "./Avatar";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
@@ -246,7 +246,7 @@ export function useRepoPublishOffered(): boolean {
 
 /** The template card a bot posts in its chat. `botId` and `threadId` are this chat's, for Update; a group chat leaves them out. */
 export function TemplateChatCard({ message, botId, threadId }: { message: Message; botId?: string; threadId?: string }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const actions = useTemplateActions(message.template!);
   const [details, setDetails] = useState(false);
   const [repo, setRepo] = useState(false);
@@ -391,7 +391,7 @@ const repoField = "h-8 w-full min-w-0 rounded-lg border border-hairline bg-inset
 const repoSpinner = <Loader2 size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />;
 
 export function TemplateRepoPublishDialog({ card, onClose }: { card: Pick<TemplateCard, "id" | "name">; onClose: () => void }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const [connection, setConnection] = useState<Connection>({ state: "checking" });
   const [repo, setRepo] = useState("");
   const [folder, setFolder] = useState("");

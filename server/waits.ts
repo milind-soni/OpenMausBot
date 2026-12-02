@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { WAIT_HOURS, type WaitKind } from "../shared/waits.ts";
 import { writeFileAtomic } from "./atomic.ts";
+import { chatNotice } from "./chat-notices.ts";
 import { DATA_DIR } from "./config.ts";
 import { startDueTimer, type DueTimer } from "./due-timer.ts";
 import {
@@ -23,6 +24,9 @@ import {
 
 export const WAIT_LIMITS = { perBot: 10, total: 50, perAssignment: 1 } as const;
 export const WAIT_TICK_MS = 5_000, URL_CHECK_MS = 60_000, URL_BACKOFF_MAX_MS = 15 * 60_000;
+/** A follow-up that cannot start is tried again on this cadence, this many times, and then the person is told it never
+ * ran: a refused enqueue is a pause, a usage cap or a closed run, none of which asking the condition again would fix. */
+export const FOLLOW_UP_RETRY_MS = 60_000, FOLLOW_UP_TRIES = 5;
 /** A sleeping Cloud wakes this often while a wait is open, to check it; checks pause in between. */
 export const WAIT_WAKE_MS = 30 * 60_000;
 export const NO_PROCESS_LIST = "This computer can't list its programs, so a program wait can't work here. Wait for a file or a page instead.";
@@ -52,6 +56,9 @@ export interface WaitRecord {
   createdAt: number; expiresAt: number; nextCheckAt: number; errors: number; cardMessageId?: string;
   /** Decided and saved first; posted once its chat is free. */
   ending?: WaitNotice;
+  /** A fired wait whose follow-up could not start: when the next attempt is due, and how many have failed. Kept with the
+   * decided result, so the retry never asks the condition again. */
+  followUpRetryAt?: number; followUpTries?: number;
 }
 export interface NewWait {
   botId: string; threadId: string; label: string; condition: NewWaitCondition; followUp?: string; hours?: number; assignmentId?: string;
@@ -75,6 +82,8 @@ export interface WaitManagerOptions {
   followUp(wait: WaitRecord & { followUp: string }): void;
   showCard(wait: WaitRecord & { followUp: string }): string | undefined;
   settleCard(wait: WaitRecord, how: "fired" | "expired" | "cancelled"): void;
+  /** The wait left the list: it was posted, cancelled, or its bot went. Whatever it held may go on. */
+  ended?(wait: WaitRecord): void;
 }
 
 const stampSchema = z.object({ size: z.number(), mtimeMs: z.number() });
@@ -101,6 +110,8 @@ const recordSchema = z.object({
   errors: z.number(),
   cardMessageId: z.string().optional(),
   ending: z.object({ status: z.enum(["fired", "expired", "stopped"]), text: z.string() }).optional(),
+  followUpRetryAt: z.number().optional(),
+  followUpTries: z.number().optional(),
 });
 const fileSchema = z.object({ version: z.literal(1), waits: z.array(z.unknown()) });
 
@@ -223,7 +234,20 @@ export class WaitManager {
     };
     this.commit(() => this.waits.push(wait));
     if (wait.followUp) {
-      const cardMessageId = this.options.showCard(wait as WaitRecord & { followUp: string });
+      let cardMessageId: string | undefined;
+      try {
+        cardMessageId = this.options.showCard(wait as WaitRecord & { followUp: string });
+      } catch (error) {
+        // The card is how the person cancels this wait, so a call whose card cannot be written must leave nothing
+        // behind: the tool call fails and the model asks again, instead of a wait nobody can see. When that cleanup
+        // also fails, the caller still needs the reason the card could not be written.
+        try {
+          this.commit(() => { this.waits = this.waits.filter((w) => w !== wait); });
+        } catch (cleanupError) {
+          console.error(`wait ${wait.id}: could not take the wait back out`, cleanupError);
+        }
+        throw error;
+      }
       if (cardMessageId) {
         try { this.commit(() => { wait.cardMessageId = cardMessageId; }); } catch (error) { console.error(`wait ${wait.id}: could not store the card id`, error); }
       }
@@ -282,6 +306,7 @@ export class WaitManager {
     if (!wait) return null;
     this.commit(() => { this.waits = this.waits.filter((w) => w !== wait); });
     if (wait.cardMessageId) this.safely(() => this.options.settleCard(wait, "cancelled"));
+    this.ended(wait);
     return cloneWait(wait);
   }
 
@@ -296,10 +321,11 @@ export class WaitManager {
   }
 
   removeForBot(botId: string): number {
-    const removed = this.waits.filter((w) => w.botId === botId).length;
-    if (!removed) return 0;
+    const gone = this.waits.filter((w) => w.botId === botId);
+    if (!gone.length) return 0;
     this.commit(() => { this.waits = this.waits.filter((w) => w.botId !== botId); });
-    return removed;
+    for (const wait of gone) this.ended(wait);
+    return gone.length;
   }
 
   noteBotBusy(botId: string): void {
@@ -318,7 +344,7 @@ export class WaitManager {
     if (this.timer) return;
     this.timer = startDueTimer({
       run: () => this.tick(),
-      next: () => this.waits.reduce<number | null>((at, w) => Math.min(at ?? Infinity, w.ending ? this.now() : Math.min(w.nextCheckAt, w.expiresAt)), null),
+      next: () => this.waits.reduce<number | null>((at, w) => Math.min(at ?? Infinity, w.ending ? (w.followUpRetryAt ?? this.now()) : Math.min(w.nextCheckAt, w.expiresAt)), null),
       now: this.now,
       retryMs: WAIT_TICK_MS,
       onError: (error) => console.error("wait tick failed", error),
@@ -389,13 +415,21 @@ export class WaitManager {
 
       for (const wait of this.waits.slice()) {
         if (!wait.ending) continue;
+        // A fired wait whose follow-up could not start is parked until its next attempt. The result is already decided,
+        // so the condition is not asked again: a file that went away in between cannot lose the work.
+        if (wait.followUpRetryAt !== undefined && now < wait.followUpRetryAt) continue;
         let posted = false;
         try { posted = this.options.post(wait, wait.ending); } catch (error) { console.error(`wait ${wait.id}: could not post`, error); }
         if (!posted) continue;
         const status = wait.ending.status;
+        if (status === "fired" && wait.followUp) {
+          const outcome = this.startFollowUp(wait, now);
+          if (outcome === "retry") continue;
+          if (outcome === "gaveup") { this.followUpLost(wait); continue; }
+        }
         this.commit(() => { this.waits = this.waits.filter((w) => w !== wait); });
-        if (status === "fired" && wait.followUp) this.safely(() => this.options.followUp(wait as WaitRecord & { followUp: string }));
         if (wait.cardMessageId) this.safely(() => this.options.settleCard(wait, status === "fired" ? "fired" : "expired"));
+        this.ended(wait);
       }
     } finally {
       this.ticking = false;
@@ -448,6 +482,40 @@ export class WaitManager {
 
   private safely(run: () => void): void {
     try { run(); } catch (error) { console.error("wait: callback failed", error); }
+  }
+
+  /** Starts a fired wait's follow-up. A refused enqueue is not the end of the work: the wait stays with its decided
+   * result and the next attempt is scheduled, so the retry does not depend on the condition still holding. */
+  private startFollowUp(wait: WaitRecord, now: number): "started" | "retry" | "gaveup" {
+    try {
+      this.options.followUp(wait as WaitRecord & { followUp: string });
+      return "started";
+    } catch (error) {
+      console.error(`wait ${wait.id}: could not start the follow-up`, error);
+      wait.followUpTries = (wait.followUpTries ?? 0) + 1;
+      if (wait.followUpTries >= FOLLOW_UP_TRIES) return "gaveup";
+      wait.followUpRetryAt = now + FOLLOW_UP_RETRY_MS;
+      try { this.commit(() => {}); } catch (saveError) { console.error(`wait ${wait.id}: could not store its retry`, saveError); }
+      return "retry";
+    }
+  }
+
+  /** The follow-up never started: say so once, in a notice of its own, then let the wait go. The "fired" notice already
+   * went out under that status, and the host posts one notice per wait id and status, so this one needs another. */
+  private followUpLost(wait: WaitRecord): void {
+    try {
+      this.options.post(wait, { status: "stopped", text: chatNotice("chat.notice.waitFollowUpLost", { label: wait.label }) });
+    } catch (error) {
+      console.error(`wait ${wait.id}: could not post`, error);
+    }
+    this.commit(() => { this.waits = this.waits.filter((w) => w !== wait); });
+    if (wait.cardMessageId) this.safely(() => this.options.settleCard(wait, "expired"));
+    this.ended(wait);
+  }
+
+  private ended(wait: WaitRecord): void {
+    const ended = this.options.ended;
+    if (ended) this.safely(() => ended(cloneWait(wait)));
   }
 
   private commit(mutate: () => void): void {

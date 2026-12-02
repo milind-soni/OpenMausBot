@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
+import { useStoreDispatch } from "@/state/store-select";
 import { Cloud, Crown } from "lucide-react";
 import type { CloudAccountState } from "../../electron/cloud-account.mjs";
-import { useStore } from "@/state/store";
+
 import { buyOfferAllowed, cloudPlanLine, cloudPlanView, moneyBackLine, offerTrialDays, usd, type CloudPlanView } from "@/lib/cloud-plan";
 import { useCloudOffer } from "@/lib/use-cloud-offer";
 import { t } from "@/lib/i18n";
@@ -27,7 +28,7 @@ export function useCloudPlan(): { view: CloudPlanView; account: CloudAccountStat
 }
 
 export function ProSettingsCard() {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const plan = useCloudPlan();
   const offering = plan !== null && buyOfferAllowed(plan.view);
   const offer = useCloudOffer(offering, plan?.account?.offer);
@@ -69,7 +70,7 @@ export function ProSettingsCard() {
 }
 
 export function CloudPlanRow({ place, usage = null, upgrade }: { place: "account" | "plan"; usage?: CloudUsage | null; upgrade?: UpgradeUi }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const plan = useCloudPlan();
   const offering = plan !== null && buyOfferAllowed(plan.view);
   const offer = useCloudOffer(offering, plan?.account?.offer);
@@ -112,6 +113,6 @@ export function CloudPlanFootnote() {
 
 /** Plan & billing's own row for the plans on offer. */
 export function ProCompareRow() {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   return <SettingsLinkRow title={t("pro.seePlans")} onClick={() => dispatch({ type: "openCloudAdd", source: "app_settings" })} data={{ "data-plan-compare": "" }} />;
 }

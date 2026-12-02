@@ -1,6 +1,7 @@
 import { memo, useState, type ReactNode } from "react";
+import { useStoreDispatch } from "@/state/store-select";
 import { ChevronDown, Monitor, Send, ShieldCheck, TriangleAlert } from "lucide-react";
-import { useStore, type Bot, type Message } from "@/state/store";
+import { type Bot, type Message } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { t, tFromServer } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
@@ -262,7 +263,7 @@ export function PendingApprovalActions({
   /** Marks each answer for the surface that shows it, as data-<tag>-action. */
   tag?: string;
 }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const ownerOrAdmin = useOwnerOrAdmin();
   const isRoutineRequest = isRoutineApproval(pending);
   const isSkillRequest = isSkillApproval(pending);

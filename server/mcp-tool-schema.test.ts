@@ -205,6 +205,14 @@ describe("a tool list under a provider's schema profile", () => {
     expect(fitToolListResult(result, undefined)).toBe(result);
   });
 
+  it("adds items to a connected tool's array field in Gemini's tools/list", () => {
+    const tool = { name: "create_event", inputSchema: { type: "object", properties: { attendees: { type: "array" }, title: { type: "string" } } } };
+    const [fitted] = fitToolList([tool], toolSchemaProfile("gemini")!) as Array<{ inputSchema: Record<string, any> }>;
+    expect(fitted!.inputSchema.properties.attendees).toEqual({ type: "array", items: { type: "string" } });
+    expect(fitted!.inputSchema.properties.title).toEqual({ type: "string" });
+    expect(tool.inputSchema.properties.attendees).not.toHaveProperty("items");
+  });
+
   it("keeps a tool within the limit as the same object, shortens one over it with a note, and leaves out one that cannot fit", () => {
     const lines: string[] = [];
     const tools = [small, { name: "create_page", description: "Create a page.", inputSchema: createPageSchema() },

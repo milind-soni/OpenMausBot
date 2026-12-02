@@ -136,6 +136,27 @@ describe("ModelGo provider", () => {
     expect(await instance.snapshot()).toMatchObject({ state: "unavailable", reason: expect.stringContaining("listed no models") });
   });
 
+  it("asks for the models again on the next status read when the first list failed, as on a slow Windows start", async () => {
+    let down = true;
+    const listed = models;
+    server.removeAllListeners("request");
+    server.on("request", (req, res) => {
+      requests.push({ path: req.url ?? "" });
+      if (down) { req.socket.destroy(); return; }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(listed));
+    });
+    const instance = await create({ url: base });
+    expect(await instance.snapshot()).toMatchObject({ state: "unavailable" });
+    expect(instance.models.options).toEqual([]);
+    down = false;
+    expect(await instance.snapshot()).toMatchObject({ state: "available", authenticated: true });
+    expect(instance.models.options).toEqual([{ id: "fixture-tool-model", label: "fixture-tool-model" }]);
+    const asked = requests.length;
+    await instance.snapshot();
+    expect(requests).toHaveLength(asked);
+  });
+
   it("streams over /chat/completions with the key, tools, reasoning and the usage frame that has no choices", async () => {
     reply = (_body, res) => stream(res, [
       { choices: [{ delta: { reasoning_content: "Thinking." } }] },

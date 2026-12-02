@@ -10,6 +10,7 @@ import { DEFAULT_WINDOW_MINUTES } from "../cache-keepwarm.ts";
 import { botsTowardLimit } from "../../shared/bot-limit.ts";
 import { parseSocks5Proxy } from "../browser/egress/policy.ts";
 import { CONFIG_PATCH_FIELDS as F, MAX_THREAD_EVENT_LOG_BYTES, MIN_THREAD_EVENT_LOG_BYTES } from "../config.ts";
+import { DEFAULT_MAX_TURN_TOOL_CALLS, MAX_MAX_TURN_TOOL_CALLS, maxTurnToolCalls, MIN_MAX_TURN_TOOL_CALLS, TEAMMATE_SKILLS_MODES, teammateSkillsMode } from "../config-switches.ts";
 import { display, withoutKeys, type RegistryDeps, type SettingEntry, type Where, type WritableSpec } from "./registry.ts";
 
 /** Security: what a bot or card reads of a section never carries a key, token, secret or password field. */
@@ -100,6 +101,22 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
       current: () => cfg().cacheKeepWarm ?? { enabled: false }, patch: (cacheKeepWarm) => ({ cacheKeepWarm }),
       says: ({ enabled, windowMinutes }) => (enabled ? `Keep prompt caches warm for ${windowMinutes ?? DEFAULT_WINDOW_MINUTES} minutes after each turn (spends tokens)` : "Stop keeping prompt caches warm"),
     }),
+    section({
+      id: "bots.teammateSkills", label: "Lead bot can change teammates' skills",
+      help: "Whether a lead bot (Chief of Staff) may turn its teammates' skills on or off: apply (as the bot's approval level allows, the default), ask (always ask the person first on a card, at every approval level) or off (never).",
+      where: "teammate-skills", synonyms: ["lead bot", "chief", "chief of staff", "teammates' skills", "teammate skills", "approve skill changes", "other bots' skills"],
+      value: z.enum(TEAMMATE_SKILLS_MODES), allowed: "apply, ask or off",
+      current: () => teammateSkillsMode(cfg().teammateSkills), patch: (teammateSkills) => ({ teammateSkills }),
+      says: (mode) => (mode === "apply" ? "Let a lead bot change its teammates' skills as its approval level allows" : mode === "ask" ? "Ask you on a card before a lead bot changes its teammates' skills" : "Stop lead bots changing their teammates' skills"),
+    }),
+    section({
+      id: "bots.maxTurnToolCalls", label: "Tool calls per turn",
+      help: `Most tool calls a bot may make in one turn on OpenAI-compatible engines (API keys and endpoints such as xAI, Mistral, Groq or a custom endpoint); a turn that reaches it stops and says so. Default ${DEFAULT_MAX_TURN_TOOL_CALLS}. It has no row in Settings; config.json holds it as maxTurnToolCalls.`,
+      where: "limits", synonyms: ["tool calls", "tool call limit", "tool cap", "steps per turn", "max tool calls"],
+      value: z.number().int().min(MIN_MAX_TURN_TOOL_CALLS).max(MAX_MAX_TURN_TOOL_CALLS).nullable(), allowed: `${MIN_MAX_TURN_TOOL_CALLS} to ${MAX_MAX_TURN_TOOL_CALLS}, or null for the default (${DEFAULT_MAX_TURN_TOOL_CALLS})`,
+      current: () => (cfg().maxTurnToolCalls === undefined ? null : maxTurnToolCalls(cfg().maxTurnToolCalls)), read: () => String(maxTurnToolCalls(cfg().maxTurnToolCalls)), patch: (limit) => ({ maxTurnToolCalls: limit }),
+      says: (limit) => `Let a bot on an OpenAI-compatible engine make up to ${limit ?? DEFAULT_MAX_TURN_TOOL_CALLS} tool calls in one turn`,
+    }),
     feature("bots.skillAuthoring", "Bots write their own skills", "Bots may draft skills for your review.", "early", ["skills", "write skills", "early", "experimental"], "skillAuthoring", true,
       "Let bots draft skills for your review", "Stop bots drafting skills"),
     section({
@@ -142,6 +159,12 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
       id: "desktops.browserEngine", label: "Browser engine", help: "What runs bots' browsers: agent-browser (the default) or MausBot's own Chrome driver (early).", where: "browser",
       synonyms: ["browser engine", "chrome", "new browser", "agent-browser"], value: z.enum(["agent-browser", "chrome"]), allowed: "agent-browser or chrome",
       current: () => cfg().browserEngine?.engine ?? "agent-browser", patch: (engine) => ({ browserEngine: { engine } }),
+    }),
+    section({
+      id: "desktops.browserIdleTimeout", label: "Close unused browsers after", help: "Minutes before an unused built-in browser closes; 0 keeps browsers open (a Cloud home keeps its own default).", where: "browser",
+      synonyms: ["idle timeout", "keep signed in", "browser idle", "never close", "cookies", "login"], value: z.number().int().min(0).max(60).nullable(), allowed: "0 (never), 1 to 60 minutes, or null to restore default",
+      current: () => cfg().browserEngine?.idleTimeoutMinutes ?? null, patch: (idleTimeoutMinutes) => ({ browserEngine: { idleTimeoutMinutes } }),
+      says: (minutes) => (minutes === null ? "Restore the default unused browser close timeout" : minutes === 0 ? "Keep unused built-in browsers open" : `Close unused built-in browsers after ${minutes} minute${minutes === 1 ? "" : "s"}`),
     }),
     feature("desktops.savedSteps", "Saved steps", "Bots may repeat saved browser steps without AI.", "saved-steps", ["saved steps", "repeat", "without ai"], "savedSteps", true,
       "Let bots repeat saved steps without AI", "Turn off saved steps"),

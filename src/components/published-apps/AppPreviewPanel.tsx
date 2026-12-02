@@ -7,7 +7,7 @@ import { closeAppPreview, useAppPreview } from "@/lib/app-preview";
 import { t } from "@/lib/i18n";
 import { useStore } from "@/state/store";
 import { PANEL_MIN_WIDTH, useComputerPanelResize } from "../computer-panel-resize";
-import { SiteFrame } from "./SiteFrame";
+import { SiteFrame } from "../lazy-views";
 
 /** The published app a card's Preview or a link in a message opened, beside the conversation where the Computer panel
  * sits. One panel has that side at a time: it gives way when another one opens. */

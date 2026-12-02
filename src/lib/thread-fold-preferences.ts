@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 
+import { useThreadsChosenOn } from "./thread-preferences";
+
 /** The bots whose threads the person unfolded under their sidebar row, on this device. Folded is the default. */
 export const UNFOLDED_THREADS_KEY = "omb-unfolded-threads";
 const LIMIT = 200;
@@ -53,12 +55,14 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+/** Every bot row's threads are unfolded while the person has threads in the sidebar turned on. */
 export function useThreadsUnfolded(botId: string): boolean {
+  const listed = useThreadsChosenOn();
   const [unfolded, setUnfolded] = useState(() => unfoldedThreadBots().has(botId));
   useEffect(() => {
     const read = () => setUnfolded(unfoldedThreadBots().has(botId));
     read();
     return subscribe(read);
   }, [botId]);
-  return unfolded;
+  return listed || unfolded;
 }

@@ -6,7 +6,7 @@ import type { CloudUsage, CloudUsageMeter } from "../../electron/cloud-home.mjs"
 import { cloudPlanChanged, useCloudPlanSnapshot } from "./CloudTrialNotice";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Card, SettingsLook, SIMPLE_CARD } from "./SettingsPrimitives";
-import { localDesktopPage } from "./onboarding/WelcomeGate";
+import { localDesktopPage } from "./onboarding/welcome-viewer";
 import { cloudPlanLabel } from "@/lib/cloud-plan";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -16,7 +16,7 @@ import {
   upgradeConfirmBody, upgradeLabel, upgradePath, usageCardView, type MeterBand,
 } from "@/lib/usage-meter";
 import type { LocaleKey } from "@/locales";
-import { useStore } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 const TEAM_TIERS: readonly string[] = ["team", "business"];
 export type UpgradeSource = "app_usage" | "app_settings" | "app_room";
@@ -27,10 +27,10 @@ export function usageBridge(cloudHome: boolean): CloudPlanBridge | undefined {
 }
 
 export function useCloudUsage(): { usage: CloudUsage | null; bridge: CloudPlanBridge | undefined; teamHome: boolean } {
-  const { state } = useStore();
-  const bridge = usageBridge(state.config?.cloudHome === true);
+  const { cloudHome, teamHome } = useStoreSelector((state) => ({ cloudHome: state.config?.cloudHome === true, teamHome: Boolean(state.config?.cloudHome && state.config?.team) }), sameFields);
+  const bridge = usageBridge(cloudHome);
   const plan: CloudPlanSnapshot | null = useCloudPlanSnapshot(bridge);
-  return { usage: plan?.status === "paid" ? plan.usage ?? null : null, bridge, teamHome: Boolean(state.config?.cloudHome && state.config?.team) };
+  return { usage: plan?.status === "paid" ? plan.usage ?? null : null, bridge, teamHome };
 }
 
 export function MeterBar({ meter, label, compact = false }: { meter: CloudUsageMeter; label: string; compact?: boolean }) {
@@ -178,7 +178,7 @@ export function CloudUsageCardView({ usage, meters, band, upgrade, onHide, onSee
 }
 
 export function CloudUsageCard() {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const advanced = useAdvancedMode();
   const { usage, bridge, teamHome } = useCloudUsage();
   const [dismissed, setDismissed] = useState(readUsageCardDismissed);
