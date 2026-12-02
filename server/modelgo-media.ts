@@ -3,13 +3,13 @@ import { z } from "zod";
 import { plainRefusal } from "./drivers/modelgo.ts";
 import type { VideoModel } from "./video-generation.ts";
 
+export const MODELGO_API = "https://api.modelgo.ai/v1";
 /** Security: a ModelGo key goes to this host only. */
-export const MODELGO_HOST = "api.modelgo.ai";
-export const MODELGO_API = `https://${MODELGO_HOST}/v1`;
+export const MODELGO_HOST = new URL(MODELGO_API).host;
 /** The catalog https://modelgo.ai/models reads, read 2026-12-02. It is not in ModelGo's API docs and is the only place a price, and
  * the APIs a model is offered on, are listed, so it is read without the key, checked field by field, and a model it does not
  * price is never used. */
-const CATALOG_URL = "https://modelgo-web-api.modelgo.ai/api/v1/catalog/models";
+export const MODELGO_CATALOG_URL = "https://modelgo-web-api.modelgo.ai/api/v1/catalog/models";
 const CATALOG_PAGES_MAX = 10;
 const CATALOG_TTL_MS = 60 * 60_000;
 const CATALOG_FAILED_TTL_MS = 60_000;
@@ -129,7 +129,7 @@ async function readCatalog(fetchImpl: typeof fetch): Promise<Map<string, Modelgo
   let cursor: string | undefined;
   try {
     for (let page = 0; page < CATALOG_PAGES_MAX; page += 1) {
-      const url = new URL(CATALOG_URL);
+      const url = new URL(MODELGO_CATALOG_URL);
       url.searchParams.set("page_size", "50");
       if (cursor) url.searchParams.set("cursor", cursor);
       const response = await fetchImpl(url.href, { headers: { accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS) });

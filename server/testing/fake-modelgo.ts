@@ -1,3 +1,5 @@
+import { MODELGO_API, MODELGO_CATALOG_URL, MODELGO_HOST } from "../modelgo-media.ts";
+
 /** ModelGo's image and video APIs and the public catalog, as their docs and the catalog read on 2026-12-02 describe them,
  * answered in process: no request leaves the test. */
 export type FakeModelgoStep =
@@ -32,7 +34,7 @@ export interface FakeModelgo {
 }
 
 export const MODELGO_TASK = "gw_b82e2f02-730b-4c62-a31d-f3955e84d0ad";
-export const MODELGO_CLIP_URL = `https://api.modelgo.ai/v1/videos/${MODELGO_TASK}/content`;
+export const MODELGO_CLIP_URL = `${MODELGO_API}/videos/${MODELGO_TASK}/content`;
 export const FAKE_MODELGO_CLIP = Buffer.from("fake modelgo mp4 bytes");
 const PNG_1X1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
@@ -108,14 +110,14 @@ export function fakeModelgo(): FakeModelgo {
     requests.push({ method, host: url.host, path: `${url.pathname}${url.search}`, keyed, ...(idempotencyKey ? { idempotencyKey } : {}), ...(body ? { body } : {}), ...(form ? { form } : {}) });
     if (url.protocol !== "https:") throw new TypeError("fetch failed");
 
-    if (url.host === "modelgo-web-api.modelgo.ai" && url.pathname === "/api/v1/catalog/models") {
+    if (`${url.origin}${url.pathname}` === MODELGO_CATALOG_URL) {
       if (script.catalogStatus !== 200) return json(script.catalogStatus, {});
       const from = Number(url.searchParams.get("cursor") ?? 0);
       const items = MODELGO_CATALOG_ROWS.slice(from, from + CATALOG_PAGE);
       const more = from + CATALOG_PAGE < MODELGO_CATALOG_ROWS.length;
       return json(200, { code: 0, msg: "ok", data: { items, has_more: more, next_cursor: more ? String(from + CATALOG_PAGE) : "" } });
     }
-    if (url.host !== "api.modelgo.ai") throw new TypeError("fetch failed");
+    if (url.host !== MODELGO_HOST) throw new TypeError("fetch failed");
     if (url.pathname === `/v1/videos/${MODELGO_TASK}/content`) {
       return new Response(script.contentStatus === 200 ? new Uint8Array(FAKE_MODELGO_CLIP) : "", { status: script.contentStatus, headers: { "content-type": "video/mp4" } });
     }
