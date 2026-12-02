@@ -133,7 +133,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
   const destination = (run: RoutineRun): { bot: BotRecord; threadId: string } | null => {
     const bot = run.resultsThreadId && run.resultsThreadId !== run.threadId ? store.bot(run.botId) : undefined;
     const task = bot && !bot.hidden ? store.taskByThread(bot.id, run.resultsThreadId!) : undefined;
-    return bot && task && !task.routineRunId ? { bot, threadId: task.threadId } : null;
+    return bot && task && !task.routineRunId && !task.archivedAt && !task.closedBy ? { bot, threadId: task.threadId } : null;
   };
 
   const lineOf = (run: RoutineRun, extra: Pick<AutomationLine, "needsYou" | "failed" | "partial" | "recovered" | "copyOf">): AutomationLine => ({

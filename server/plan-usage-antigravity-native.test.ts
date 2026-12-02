@@ -92,6 +92,13 @@ describe("an Antigravity account's limits when it runs the native CLI", () => {
     expect(antigravityNativePlanUsage).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps an account whose stored sign-in has no live token, with an error, instead of dropping it", async () => {
+    vi.mocked(antigravityNativePlanUsage).mockResolvedValueOnce("stale");
+    const report = await loadPlanUsage({ accounts: accountOf("antigravity"), now: NOW });
+    expect(report.providers).toEqual([expect.objectContaining({ id: "antigravity", ok: false, error: "Sign in again in Antigravity" })]);
+    expect(antigravityNativePlanUsage).toHaveBeenCalledTimes(1);
+  });
+
   it("skips reading Antigravity's stored login and quota endpoints when config sets usageMeter to false", async () => {
     const load = (config: Record<string, unknown>) => loadPlanUsage({
       accounts: planAccountsFromInstances({ antigravity: { driver: "antigravityAgent", environment: { HOME: "/Users/person" }, config } }),

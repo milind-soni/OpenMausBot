@@ -524,6 +524,17 @@ test("the window draws its own frame until the person turns it off, and the choi
   assert.equal(createDesktopPrefs({ read: () => ({ windowFrame: "no" }), write: () => {} }).windowFrame(), true);
 });
 
+test("updates install automatically until the person turns it off, and the choice survives a restart", () => {
+  let saved = null, writes = 0;
+  const prefs = createDesktopPrefs({ read: () => saved, write: value => { saved = structuredClone(value); writes++; } });
+  assert.equal(prefs.autoUpdates(), true);
+  prefs.setAutoUpdates(true);
+  assert.equal(writes, 0, "turning on what is on writes nothing");
+  prefs.setAutoUpdates(false);
+  assert.equal(createDesktopPrefs({ read: () => saved, write: () => {} }).autoUpdates(), false);
+  assert.equal(createDesktopPrefs({ read: () => ({ autoUpdates: "no" }), write: () => {} }).autoUpdates(), true, "only false turns it off");
+});
+
 test("Settings reads and changes the window's frame on any page of the window; on Windows the change waits for a restart", async () => {
   const prefs = createDesktopPrefs({ read: () => null, write: () => {} });
   const handlers = new Map();

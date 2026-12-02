@@ -16,7 +16,7 @@ import type { PlanExtra, PlanFetch, PlanModelUsage, PlanWindow, PlanWindows } fr
 import { antigravityTokenPath } from "./antigravity-acp.ts";
 import { refreshAntigravityAccess } from "./antigravity-account.ts";
 import { antigravityQuotaFamily } from "./antigravity-turn-outcome.ts";
-import { readNativeAccessToken } from "./antigravity-native-sign-in.ts";
+import { hasNativeSignIn, readNativeAccessToken } from "./antigravity-native-sign-in.ts";
 
 /** Whether Antigravity accounts are asked for their limits at all. Off, they have no row in the usage report. */
 export const ANTIGRAVITY_USAGE_LIMITS = true;
@@ -360,18 +360,20 @@ export async function antigravityPlanUsage(
 }
 
 /** A native-CLI instance's limits for the usage report, read with the access token of the sign-in that CLI keeps for
- * `environment`; null for no row, as for the pinned runtime, and also while no stored token is live. */
+ * `environment`. "stale" when a sign-in is stored but its access token is not live; null for no row, as for the pinned
+ * runtime, or when no sign-in is stored. */
 export async function antigravityNativePlanUsage(
   instanceId: string,
   environment: Record<string, string | undefined>,
   deps: AntigravityUsageDeps,
   readAccessToken: (instanceId: string, env: NodeJS.ProcessEnv, now: number) => Promise<string | null> = readNativeAccessToken,
   enabled = ANTIGRAVITY_USAGE_LIMITS,
-): Promise<PlanWindows | null> {
+  hasSignIn: (instanceId: string) => Promise<boolean> = hasNativeSignIn,
+): Promise<PlanWindows | "stale" | null> {
   if (!enabled) return null;
   try {
     const accessToken = await readAccessToken(instanceId, { ...process.env, ...environment }, (deps.now ?? Date.now)());
-    if (!accessToken) return null;
+    if (!accessToken) return (await hasSignIn(instanceId)) ? "stale" : null;
     const windows = await antigravityQuotaWindows(accessToken, undefined, deps, AbortSignal.timeout(deps.timeoutMs ?? READ_DEADLINE_MS));
     return windows.length ? antigravityPlanWindows(windows) : null;
   } catch {
