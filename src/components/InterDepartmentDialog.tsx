@@ -40,7 +40,7 @@ export function InterDepartmentDialog({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialog.current?.querySelector<HTMLElement>("button, input")?.focus();
+    dialog.current?.querySelector<HTMLElement>("[role=switch], input")?.focus();
     return () => { if (opener?.isConnected) opener.focus(); };
   }, []);
 

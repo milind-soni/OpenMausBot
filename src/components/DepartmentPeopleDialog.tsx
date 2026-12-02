@@ -43,7 +43,7 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
 
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialog.current?.querySelector<HTMLElement>("input, button")?.focus();
+    dialog.current?.querySelector<HTMLElement>("input")?.focus();
     return () => { if (opener?.isConnected) opener.focus(); };
   }, []);
 
@@ -307,9 +307,9 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
                   onChange={(e) => setAccessLevel(e.target.value as GrantedLevel)}
                   className="shrink-0"
                 >
-                  <option value="view">View</option>
-                  <option value="chat">Chat</option>
-                  <option value="edit">Edit</option>
+                  <option value="view">{t("team.people.levelView")}</option>
+                  <option value="chat">{t("team.people.levelChat")}</option>
+                  <option value="edit">{t("team.people.levelEdit")}</option>
                 </Select>
               )}
             </label>
