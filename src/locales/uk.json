@@ -4436,5 +4436,10 @@
   "server.github.card.description": "Підключіть GitHub, щоб {bot} міг надсилати роботу у ваші репозиторії.",
   "server.github.card.connectInApps": "Підключіть GitHub через цю картку в застосунку на комп'ютері або в розділі «Застосунки».",
   "githubSignIn.title": "Вхід у GitHub",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "sidebar.archivedThreads.title": "Архівовані чати",
+  "sidebar.archivedThreads.subtitle": "Завершені чати стоять у своєму розділі. Згорнутий список показує лише чати, які ще відкриті.",
+  "sidebar.archivedThreads.collapsed": "Згорнуто",
+  "sidebar.archivedThreads.expanded": "Розгорнуто",
+  "sidebar.archivedThreads.chooseAria": "Вибрати, як починаються архівовані чати"
 }

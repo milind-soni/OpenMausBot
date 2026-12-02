@@ -4567,5 +4567,10 @@
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "approval.status.teammateSkills": "Team-Skills geändert",
   "approval.applied.skill.teammates": "{name} hat Skills im Team geändert: {title}",
-  "skills.request.reviewTeammates": "Prüfe jede Änderung, bevor du sie anwendest"
+  "skills.request.reviewTeammates": "Prüfe jede Änderung, bevor du sie anwendest",
+  "sidebar.archivedThreads.title": "Archivierte Chats",
+  "sidebar.archivedThreads.subtitle": "Erledigte Chats stehen in einem eigenen Abschnitt. Eingeklappt zeigt die Liste nur noch offene Chats.",
+  "sidebar.archivedThreads.collapsed": "Eingeklappt",
+  "sidebar.archivedThreads.expanded": "Ausgeklappt",
+  "sidebar.archivedThreads.chooseAria": "Wählen, wie archivierte Chats starten"
 }

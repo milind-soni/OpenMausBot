@@ -4019,5 +4019,10 @@
   "server.github.card.description": "GitHub कनेक्ट करें ताकि {bot} अपना काम आपकी रिपॉज़िटरी में पुश कर सके।",
   "server.github.card.connectInApps": "अपने कंप्यूटर के ऐप में इस कार्ड से, या Apps में, GitHub कनेक्ट करें।",
   "githubSignIn.title": "GitHub साइन-इन",
-  "githubSignIn.tokenPlaceholder": "github_pat_…"
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "sidebar.archivedThreads.title": "संग्रहीत बातचीत",
+  "sidebar.archivedThreads.subtitle": "पूरी हुई बातचीत अपने खंड में रहती हैं। समेटा होने पर सूची में सिर्फ खुली बातचीत दिखती है।",
+  "sidebar.archivedThreads.collapsed": "समेटा",
+  "sidebar.archivedThreads.expanded": "खोला",
+  "sidebar.archivedThreads.chooseAria": "चुनें कि संग्रहीत बातचीत कैसे शुरू हों"
 }
