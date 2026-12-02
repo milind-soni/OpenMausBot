@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { DepartmentPerson } from "../../shared/departments";
-import { departmentPeopleRows, departmentPeopleToSave, leadsDepartment, personKey } from "./department-people";
+import { departmentPeopleRows, departmentPeopleToSave, departmentsForEmail, leadsDepartment, nameFromEmail, personKey, preassignDepartmentPerson } from "./department-people";
 
 const MEMBERS = [{ email: "Maya@Example.com", name: "Maya Chen" }, { email: "leo@example.com", name: "Leo Okafor" }];
 const SAVED: DepartmentPerson[] = [
@@ -49,5 +49,41 @@ describe("a department's people dialog", () => {
     expect(leadsDepartment(SAVED, "sam@elsewhere.example")).toBe(false);
     expect(leadsDepartment(SAVED, null)).toBe(false);
     expect(leadsDepartment(undefined, "maya@example.com")).toBe(false);
+  });
+
+  it("pre-assigns a teammate by email and formats a readable fallback name", () => {
+    expect(nameFromEmail("alex.rivera@example.com")).toBe("Alex Rivera");
+    expect(preassignDepartmentPerson({ email: "not-an-email" }, [])).toEqual({ ok: false, reason: "invalidEmail" });
+    const added = preassignDepartmentPerson({ email: "  Alex.Rivera@Example.com " }, []);
+    expect(added).toEqual({
+      ok: true,
+      row: {
+        id: "alex.rivera@example.com",
+        name: "Alex Rivera",
+        email: "alex.rivera@example.com",
+        outside: true,
+      },
+    });
+    expect(preassignDepartmentPerson({ email: "MAYA@example.com" }, departmentPeopleRows(MEMBERS, SAVED))).toEqual({
+      ok: true,
+      existingId: "maya@example.com",
+      row: {
+        id: "maya@example.com",
+        name: "Maya Chen",
+        email: "maya@example.com",
+        outside: false,
+      },
+    });
+  });
+
+  it("lists every department an email is assigned to", () => {
+    expect(departmentsForEmail({
+      members: {
+        Sales: [{ id: "maya@example.com", name: "Maya", email: "maya@example.com" }],
+        Support: [{ id: "leo@example.com", name: "Leo", email: "leo@example.com" }],
+        Design: [{ id: "maya@example.com", name: "Maya", email: "MAYA@Example.com" }],
+      },
+    }, "maya@example.com")).toEqual(["Sales", "Design"]);
+    expect(departmentsForEmail(undefined, "maya@example.com")).toEqual([]);
   });
 });
