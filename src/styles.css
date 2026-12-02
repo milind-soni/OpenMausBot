@@ -2628,6 +2628,12 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
   from { opacity: 0; }
 }
 .turn-phrase-in { animation: turn-phrase-in 0.32s ease-out both; }
+@keyframes icon-morph-in {
+  from { opacity: 0; transform: scale(0.84); }
+  to { opacity: 1; transform: none; }
+}
+.animate-icon-morph { animation: icon-morph-in 140ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.chevron-turn { transition: rotate 150ms cubic-bezier(0.22, 1, 0.36, 1), transform 150ms cubic-bezier(0.22, 1, 0.36, 1); }
 .turn-now-toggle {
   display: flex;
   min-width: 0;
@@ -2671,7 +2677,8 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
   .animate-caret, .animate-msg-in, .animate-pop-in, .animate-pop-out, .animate-menu-in { animation: none; }
   .animate-status-pulse { animation: none; opacity: 0.6; }
   .thinking-sheen { display: none; }
-  .turn-phrase-in { animation: none; }
+  .turn-phrase-in, .animate-icon-morph { animation: none; }
+  .chevron-turn { transition: none; }
   .turn-mascot-in, .turn-mascot-out, .turn-answer { animation: none; }
   .reply-bubble-in { animation: none; }
   .animate-rise, .animate-spot-in { animation: none; }
@@ -2693,6 +2700,9 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
 :root[data-reduced-motion="true"] .step-open,
 :root[data-reduced-motion="true"] .check-in,
 :root[data-reduced-motion="true"] .progress-fill,
+:root[data-reduced-motion="true"] .turn-phrase-in,
+:root[data-reduced-motion="true"] .animate-icon-morph,
+:root[data-reduced-motion="true"] .chevron-turn,
 :root[data-reduced-motion="true"] .welcome-screen * {
   animation: none !important;
   transition: none !important;

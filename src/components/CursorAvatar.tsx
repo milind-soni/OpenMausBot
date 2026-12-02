@@ -17,7 +17,7 @@ import {
 } from "./cursor-face-data"
 import {
   BLEND_OMEGA, COMPACT_MASCOT_PX, FRAME_SLACK_MS, GLYPH_EASE_MS, HOVER_BLINK_MS, MOTION, PoseBlend, REST_POSE, VIEW_SPAN, blinkOpenness, bodyPose,
-  bodyTransform, faceTravelUnits, frameFloorMs, loopSeed, morphUnitsPerMs, nextFrameAt, nextMascotFrame, poseTransform, restPose, type BodyMotion,
+  bodyTransform, faceTravelUnits, frameFloorMs, loopSeed, morphUnitsPerMs, nextFrameAt, nextMascotFrame, poseTransform, restPose, specularTransform, type BodyMotion,
 } from "./mascot-motion"
 import { mascotClock, put, usePrefersReducedMotion, type MascotTicket } from "./mascot-clock"
 
@@ -504,7 +504,7 @@ export interface CursorAvatarProps {
   state?: CursorState
   expression?: number
   size?: number | string
-  gaze?: { x?: number; y?: number }
+  gaze?: { x?: number; y?: number }; glance?: { x?: number; y?: number }
   turn?: number
   lookAround?: number
   flip?: boolean
@@ -555,7 +555,7 @@ export const CursorAvatar = React.forwardRef<CursorAvatarHandle, CursorAvatarPro
       state = 'idle',
       expression,
       size = 160,
-      gaze,
+      gaze, glance,
       turn = 0,
       lookAround = 0.5,
       flip = false,
@@ -585,7 +585,7 @@ export const CursorAvatar = React.forwardRef<CursorAvatarHandle, CursorAvatarPro
     const eye0 = useRef<SVGPathElement | null>(null)
     const eye1 = useRef<SVGPathElement | null>(null)
     const mouth = useRef<SVGPathElement | null>(null)
-    const faceShift = useRef<SVGGElement | null>(null)
+    const faceShift = useRef<SVGGElement | null>(null), gradRef = useRef<SVGLinearGradientElement | null>(null)
     const bodyGroup = useRef<SVGGElement | null>(null)
     const bodyContent = useRef<SVGGElement | null>(null)
     const trailLayer = useRef<SVGGElement | null>(null)
@@ -599,23 +599,8 @@ export const CursorAvatar = React.forwardRef<CursorAvatarHandle, CursorAvatarPro
     const paint = `url(#${uid}-grad)`
     const sizePx = typeof size === 'number' ? size : 160
     const props = {
-      state,
-      expression,
-      gaze,
-      turn,
-      flip,
-      spring,
-      eyeScale,
-      resting,
-      reduced,
-      lookAround,
-      motionStrength,
-      effects,
-      glyphs,
-      autoBlink,
-      paint,
-      sizePx,
-      compact: sizePx <= COMPACT_MASCOT_PX,
+      state, expression, gaze, glance, turn, flip, spring, eyeScale, resting, reduced, lookAround,
+      motionStrength, effects, glyphs, autoBlink, paint, sizePx, compact: sizePx <= COMPACT_MASCOT_PX,
     }
 
     const engine = useRef({
@@ -712,10 +697,14 @@ export const CursorAvatar = React.forwardRef<CursorAvatarHandle, CursorAvatarPro
       return () => clearTimeout(timer)
     }, [state, autoExpression, expression, resting, reduced])
 
+    useEffect(() => { engine.current.faceStale = true; wake() }, [state, expression, gaze?.x, gaze?.y, turn, eyeScale, lookAround, resting, reduced, motionStrength, effects, glyphs, paint, showMouth, size, autoBlink])
     useEffect(() => {
-      engine.current.faceStale = true
-      wake()
-    }, [state, expression, gaze?.x, gaze?.y, turn, eyeScale, lookAround, resting, reduced, motionStrength, effects, glyphs, paint, showMouth, size, autoBlink])
+      const e = engine.current
+      if (e.hovered) return
+      const nx = !reduced && glance ? clamp(glance.x ?? 0, -1, 1) : 0, ny = !reduced && glance ? clamp(glance.y ?? 0, -1, 1) : 0
+      if (nx === e.lookTarget[0] && ny === e.lookTarget[1]) return
+      e.lookTarget = [nx, ny]; wake()
+    }, [glance?.x, glance?.y, reduced])
 
     useEffect(() => {
       const el = svg.current
@@ -730,8 +719,9 @@ export const CursorAvatar = React.forwardRef<CursorAvatarHandle, CursorAvatarPro
         doc.removeEventListener('pointermove', follow)
         doc.documentElement.removeEventListener('pointerleave', stop)
         const e = engine.current
+        const g = e.props.glance
         e.hovered = false
-        e.lookTarget = [0, 0]
+        e.lookTarget = !e.props.reduced && g ? [clamp(g.x ?? 0, -1, 1), clamp(g.y ?? 0, -1, 1)] : [0, 0]
         wake()
       }
       const follow = (event: PointerEvent) => {
@@ -859,6 +849,7 @@ export const CursorAvatar = React.forwardRef<CursorAvatarHandle, CursorAvatarPro
           const fy = e.look[1] * GAZE_TRAVEL.y
           put(faceShift.current, 'transform', Math.abs(fx) < 0.005 && Math.abs(fy) < 0.005 ? null : `translate(${fx.toFixed(2)} ${fy.toFixed(2)})`)
         }
+        if (gradRef.current) put(gradRef.current, 'gradientTransform', specularTransform(e.look[0], e.look[1], pose.fx))
       }
 
       const drawEffects = (e: typeof engine.current, now: number, showEffects: boolean, showGlyphs: boolean) => {
@@ -1007,7 +998,7 @@ export const CursorAvatar = React.forwardRef<CursorAvatarHandle, CursorAvatarPro
         aria-hidden={label ? undefined : true}
       >
         <defs>
-          <linearGradient id={`${uid}-grad`} x1="1" y1="0" x2="0" y2="1">
+          <linearGradient ref={gradRef} id={`${uid}-grad`} x1="1" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={gradient[0]} />
             <stop offset="55%" stopColor={gradient[1]} />
             <stop offset="100%" stopColor={gradient[2]} />

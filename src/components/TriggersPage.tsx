@@ -234,9 +234,16 @@ function RoutineWakeBar() {
     if (!bridge) return;
     let cancelled = false;
     const load = () => bridge.wakeState().then((next) => { if (!cancelled) setState(next); }).catch(() => {});
-    void load();
-    const timer = window.setInterval(load, 30_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    const tick = () => { if (typeof document === "undefined" || document.visibilityState !== "hidden") void load(); };
+    tick();
+    const timer = window.setInterval(tick, 30_000);
+    const onVisibility = () => { if (document.visibilityState === "visible") void load(); };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [bridge]);
   if (!bridge || !state) return null;
   return (

@@ -1,5 +1,6 @@
-import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
-import { useStore, type Message } from "@/state/store";
+import { useCallback, useContext, useEffect, useId, useRef, useState } from "react";
+import type { Message } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import type { AppDocument, AppPayload } from "../../../shared/app";
@@ -57,16 +58,20 @@ function isAppPayload(value: unknown): value is AppPayload {
 }
 
 function useAutoMount(botId: string, threadId: string | undefined, messageId: string): boolean {
-  const { state } = useStore();
-  const bot = state?.bots?.find((candidate) => candidate.id === botId);
-  const messages = bot && (!threadId || bot.threadId === threadId) ? bot.messages : undefined;
-  const newest = useMemo(() => {
-    if (!messages) return null;
-    const ids = messages.filter((message) => message.kind === "app").map((message) => message.id);
-    return new Set(ids.slice(-APP_POOL_LIMITS.autoMountNewest));
-  }, [messages]);
-  // a row the store does not hold (a test page, a row just arrived) is new
-  return !newest || newest.has(messageId) || !messages?.some((message) => message.id === messageId);
+  return useStoreSelector((state) => {
+    const bot = state?.bots?.find((candidate) => candidate.id === botId);
+    const messages = bot && (!threadId || bot.threadId === threadId) ? bot.messages : undefined;
+    if (!messages) return true;
+    const appIds: string[] = [];
+    let found = false;
+    for (const message of messages) {
+      if (message.id === messageId) found = true;
+      if (message.kind === "app") appIds.push(message.id);
+    }
+    // a row the store does not hold (a test page, a row just arrived) is new
+    if (!found) return true;
+    return appIds.slice(-APP_POOL_LIMITS.autoMountNewest).includes(messageId);
+  });
 }
 
 export function AppMessage({ botId, botName, threadId, message, pool, room }: {
@@ -100,7 +105,7 @@ function AppRow({ botId, botName, threadId, message, payload, pool, room }: {
   pool?: AppPool;
   room?: boolean;
 }) {
-  const { dispatch, state: store } = useStore();
+  const dispatch = useStoreDispatch();
   const uid = useId();
   const page = payload.source === "html";
   const version = usePageVersion(payload);
@@ -118,7 +123,7 @@ function AppRow({ botId, botName, threadId, message, payload, pool, room }: {
   // Text the person selected in the page, to cite in the composer as chat text is; never in a room.
   const [selection, setSelection] = useState<AppSelection | null>(null);
   const [heading, setHeading] = useState<{ key: string; opens: boolean | null } | null>(null);
-  const yourAccess = store?.bots?.find((candidate) => candidate.id === botId)?.yourAccess;
+  const yourAccess = useStoreSelector((state) => state?.bots?.find((candidate) => candidate.id === botId)?.yourAccess);
   const canWrite = useCanWriteIn(threadId, yourAccess) !== false;
   const frame = useRef<AppFrameHandle | null>(null);
   const wide = useRef<AppFrameHandle | null>(null);

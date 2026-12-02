@@ -279,6 +279,22 @@ export async function otherBindings(env: Env, installationId: string, triggerId:
   return row?.n ?? 0;
 }
 
+const OTHER_BOUND_CHUNK = 90;
+
+/** Batched form of otherBindings(..., false) for listTriggers, avoiding one D1 round-trip per unbound remote instance. */
+async function otherBoundTriggerIds(env: Env, installationId: string, triggerIds: readonly string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (let offset = 0; offset < triggerIds.length; offset += OTHER_BOUND_CHUNK) {
+    const chunk = triggerIds.slice(offset, offset + OTHER_BOUND_CHUNK);
+    const placeholders = chunk.map(() => "?").join(", ");
+    const { results } = await env.DB.prepare(
+      `SELECT DISTINCT composio_trigger_id FROM trigger_bindings WHERE installation_id != ? AND composio_trigger_id IN (${placeholders})`,
+    ).bind(installationId, ...chunk).all<{ composio_trigger_id: string }>();
+    for (const row of results) found.add(row.composio_trigger_id);
+  }
+  return found;
+}
+
 /** Composio returns the existing instance (and re-enables it) for a config it already has, so several local triggers
  *  can share one binding. A config change is a new create followed by deleting the old instance once no local
  *  trigger uses it: moving a shared binding in place would cut off the other triggers. */
@@ -365,7 +381,7 @@ export async function deleteTrigger(triggerId: string, installation: EventInstal
  *  whose `remote.state` is "missing" is created again, an `unbound` instance (one no installation binds) is deleted,
  *  and an `enabled` that differs from `remote.state` is patched. */
 export async function listTriggers(installation: EventInstallation, env: Env, now = Date.now()) {
-  const [bindings, drops, usage] = await Promise.all([
+  const [bindings, drops, usage, remoteResult] = await Promise.all([
     env.DB.prepare(
       "SELECT composio_trigger_id, toolkit, trigger_slug, connected_account_id, created_at, disabled_at FROM trigger_bindings WHERE installation_id = ? ORDER BY created_at, composio_trigger_id",
     ).bind(installation.id).all<BindingRow>(),
@@ -378,24 +394,30 @@ export async function listTriggers(installation: EventInstallation, env: Env, no
          (SELECT COUNT(*) FROM events WHERE installation_id = ?1 AND acked_at IS NULL) AS queued_events,
          COALESCE((SELECT SUM(bytes) FROM events WHERE installation_id = ?1 AND acked_at IS NULL), 0) AS queued_bytes`,
     ).bind(installation.id, utcDay(now)).first<{ events_today: number; queued_events: number; queued_bytes: number }>(),
+    listRemoteInstances(env, actingUser(installation)).then(
+      (instances) => ({ remote: instances as RemoteInstance[] | null, remoteError: undefined as string | undefined }),
+      (error: unknown) => ({ remote: null as RemoteInstance[] | null, remoteError: error instanceof Error ? error.message : String(error) }),
+    ),
   ]);
-  let remote: RemoteInstance[] | null = null;
-  let remoteError: string | undefined;
-  try {
-    remote = await listRemoteInstances(env, actingUser(installation));
-  } catch (error) {
-    remoteError = error instanceof Error ? error.message : String(error);
-  }
+  const { remote, remoteError } = remoteResult;
   const remoteById = new Map((remote ?? []).map((instance) => [instance.id, instance]));
   const bound = new Set(bindings.results.map((row) => row.composio_trigger_id));
-  for (const instance of remote ?? []) {
-    if (!bound.has(instance.id) && (await otherBindings(env, installation.id, instance.id, false)) > 0) bound.add(instance.id);
+  const candidateUnbound = (remote ?? []).map((instance) => instance.id).filter((id) => !bound.has(id));
+  if (candidateUnbound.length > 0) {
+    for (const id of await otherBoundTriggerIds(env, installation.id, candidateUnbound)) bound.add(id);
+  }
+  const dropsByTrigger = new Map<string, Record<string, { count: number; lastAt: number }>>();
+  for (const drop of drops.results) {
+    let entry = dropsByTrigger.get(drop.composio_trigger_id);
+    if (!entry) {
+      entry = {};
+      dropsByTrigger.set(drop.composio_trigger_id, entry);
+    }
+    entry[drop.reason] = { count: drop.dropped, lastAt: drop.last_dropped_at };
   }
   const triggers = bindings.results.map((row) => {
     const instance = remoteById.get(row.composio_trigger_id);
-    const dropped = Object.fromEntries(drops.results
-      .filter((drop) => drop.composio_trigger_id === row.composio_trigger_id)
-      .map((drop) => [drop.reason, { count: drop.dropped, lastAt: drop.last_dropped_at }]));
+    const dropped = dropsByTrigger.get(row.composio_trigger_id) ?? {};
     return {
       triggerId: row.composio_trigger_id,
       slug: row.trigger_slug,
