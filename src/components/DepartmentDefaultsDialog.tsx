@@ -13,7 +13,7 @@ const MODEL_SEP = "::";
 export function DepartmentDefaultsDialog({ section, onClose }: { section: string; onClose: () => void }) {
   const dispatch = useStoreDispatch();
   const state = useStoreSelector(
-    (s) => ({ departmentMeta: s.departmentMeta, instances: s.instances, mcpServers: s.mcpServers }),
+    (s) => ({ departmentMeta: s.departmentMeta, instances: s.instances }),
     sameFields,
   );
   const existing = state.departmentMeta.defaults?.[section];
@@ -22,7 +22,6 @@ export function DepartmentDefaultsDialog({ section, onClose }: { section: string
     existing?.modelSelection ? `${existing.modelSelection.instanceId}${MODEL_SEP}${existing.modelSelection.model}` : "",
   );
   const [soul, setSoul] = useState(existing?.soul ?? "");
-  const [mcpServers, setMcpServers] = useState<string[]>(existing?.mcpServers ?? []);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const firstRef = useRef<HTMLSelectElement>(null);
@@ -46,18 +45,12 @@ export function DepartmentDefaultsDialog({ section, onClose }: { section: string
       for (const model of instance.models?.options ?? []) {
         list.push({
           value: `${instance.instanceId}${MODEL_SEP}${model.id}`,
-          label: `${instance.name || instance.instanceId} · ${model.label || model.id}`,
+          label: `${instance.displayName || instance.instanceId} · ${model.label || model.id}`,
         });
       }
     }
     return list;
   }, [state.instances]);
-
-  const availableMcp = useMemo(() => Object.keys(state.mcpServers ?? {}).sort(), [state.mcpServers]);
-
-  const toggleMcp = (name: string) => {
-    setMcpServers((prev) => (prev.includes(name) ? prev.filter((item) => item !== name) : [...prev, name]));
-  };
 
   const handleSave = async () => {
     setSaving(true);
@@ -71,7 +64,7 @@ export function DepartmentDefaultsDialog({ section, onClose }: { section: string
       } = {
         approvalMode: approvalMode || null,
         modelSelection: null,
-        mcpServers: mcpServers.length > 0 ? mcpServers : null,
+        mcpServers: existing?.mcpServers?.length ? existing.mcpServers : null,
         soul: soul.trim() ? soul.trim() : null,
       };
       if (modelValue) {
@@ -156,22 +149,6 @@ export function DepartmentDefaultsDialog({ section, onClose }: { section: string
             </label>
           )}
 
-          {availableMcp.length > 0 && (
-            <div>
-              <span className="block text-[13px] text-ink-secondary">{t("team.defaults.mcpLabel")}</span>
-              <div className="mt-1.5 flex flex-wrap gap-2">
-                {availableMcp.map((name) => {
-                  const checked = mcpServers.includes(name);
-                  return (
-                    <label key={name} className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-hairline px-2.5 py-1.5 text-[12px] text-ink hover:bg-raised/60">
-                      <input type="checkbox" checked={checked} onChange={() => toggleMcp(name)} />
-                      <span>{name}</span>
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
-          )}
 
           <label className="block text-[13px] text-ink-secondary">
             {t("team.defaults.soulLabel")}
@@ -180,7 +157,7 @@ export function DepartmentDefaultsDialog({ section, onClose }: { section: string
               value={soul}
               onChange={(event) => setSoul(event.target.value)}
               placeholder={t("team.defaults.soulPlaceholder")}
-              className="mt-1.5 w-full rounded-xl border border-hairline bg-canvas px-3 py-2 text-[13px] text-ink placeholder:text-ink-secondary/60 focus:border-accent focus:outline-none"
+              className="mt-1.5 w-full rounded-xl border border-hairline bg-canvas px-3 py-2 text-[13px] text-ink placeholder:text-ink-tertiary focus:border-accent focus:outline-none"
             />
           </label>
         </div>
@@ -197,7 +174,7 @@ export function DepartmentDefaultsDialog({ section, onClose }: { section: string
           <button
             type="button"
             data-department-defaults-save=""
-            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-[13px] font-medium text-accent-fg hover:bg-accent/90 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-[13px] font-medium text-white hover:bg-accent/90 disabled:opacity-50"
             onClick={() => void handleSave()}
             disabled={saving}
           >

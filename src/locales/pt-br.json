@@ -12645,10 +12645,9 @@
   "team.defaults.approvalAsk": "Perguntar antes de agir",
   "team.defaults.approvalAuto": "Agir por conta própria (Auto)",
   "team.defaults.modelLabel": "Modelo de IA padrão",
-  "team.defaults.mcpLabel": "Ferramentas MCP padrão",
   "team.defaults.soulLabel": "Instruções padrão",
   "team.defaults.soulPlaceholder": "Instruções opcionais pré-preenchidas para novos bots neste departamento…",
-  "team.defaults.inherit": "Usar padrão da equipe",
+  "team.defaults.inherit": "Usar o padrão da equipe",
   "team.defaults.appliedHint": "Novos bots em {department} começam com os padrões do departamento.",
   "team.defaults.saveFailed": "Não foi possível salvar os padrões do departamento."
 }

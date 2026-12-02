@@ -12645,10 +12645,9 @@
   "team.defaults.approvalAsk": "Ask before acting",
   "team.defaults.approvalAuto": "Act on its own (Auto)",
   "team.defaults.modelLabel": "Default AI model",
-  "team.defaults.mcpLabel": "Default MCP tools",
   "team.defaults.soulLabel": "Default instructions",
   "team.defaults.soulPlaceholder": "Optional instructions pre-filled for new bots in this department…",
-  "team.defaults.inherit": "Use team default",
+  "team.defaults.inherit": "Use the department default",
   "team.defaults.appliedHint": "New bots in {department} start with its department defaults.",
   "team.defaults.saveFailed": "Could not save department defaults."
 }

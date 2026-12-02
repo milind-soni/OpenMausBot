@@ -42,7 +42,7 @@ export function departmentChoices(members: readonly { name: string; section?: st
 /** Additional named departments from a Team Cloud people roster, for @Department autocomplete and highlight. */
 export function teamDepartmentChoices(
   bots: readonly { name: string; hidden?: boolean }[],
-  deptMembers?: Readonly<Record<string, ReadonlyArray<{ email: string }>>>,
+  deptMembers?: Readonly<Record<string, ReadonlyArray<unknown>>>,
   existing: readonly { name: string }[] = [],
 ): Array<{ id: string; name: string; team: { count: number } }> {
   if (!deptMembers) return [];

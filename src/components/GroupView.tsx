@@ -1,10 +1,10 @@
 import { groupDisplayName } from "@/lib/group-name";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { activeLocale, t } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
+import { useActiveLocale } from "@/lib/use-active-locale";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { Square } from "lucide-react";
 import {
-  useStore,
   formatTime,
   openRoomThread,
   openThread,
@@ -12,7 +12,7 @@ import {
   type Group,
   type Message,
 } from "@/state/store";
-import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { sameFields, sameItems, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useStoreRef } from "@/state/store-ref"; import { localSystemVoiceActive } from "@/lib/local-voice";
 import { RoomTextMessage } from "./RoomTextMessage";
 import { BotAvatar } from "./Avatar";
@@ -328,7 +328,16 @@ export const Transcript = memo(function Transcript({
 });
 
 export function GroupView({ group, inForkPanel = false, bare = false }: { group: Group; inForkPanel?: boolean; /** Beside the room's feed: no header or bulletin of its own. */ bare?: boolean }) {
-  const { state, dispatch } = useStore();
+  const state = useStoreSelector(
+    (s) => ({ hasForkPanel: Boolean(s.forkPanel), error: s.error, notice: s.notice, config: s.config }),
+    sameFields,
+  );
+  const locale = useActiveLocale();
+  const members = useStoreSelector(
+    (state) => group.memberIds.map((id) => state.bots.find((b) => b.id === id)).filter((b): b is Bot => Boolean(b)),
+    sameItems,
+  );
+  const dispatch = useStoreDispatch();
   const remoteClient = window.ogb?.remoteClient?.active === true;
   const composerDockRef = useRef<HTMLDivElement>(null);
   const composerDock = useComposerDockPad(composerDockRef);
@@ -349,12 +358,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
   const closeMembers = useCallback(() => setMembersOpen(false), []);
   useEffect(() => setFindOpen(false), [group.threadId]);
   useChatFindRequests(group.threadId, findOpen, setFindOpen);
-  useChatFindShortcut(inForkPanel, Boolean(state.forkPanel), setFindOpen);
-
-  const members = useMemo(
-    () => group.memberIds.map((id) => state.bots.find((b) => b.id === id)).filter((b): b is Bot => Boolean(b)),
-    [group.memberIds, state.bots],
-  );
+  useChatFindShortcut(inForkPanel, state.hasForkPanel, setFindOpen);
   const speaker = members.find((b) => b.id === group.busyBotId);
   const threadWorking = roomThreadWorking(group, group.threadId);
   const threadSpeakerId = roomThreadSpeakerId(group, group.threadId);
@@ -545,7 +549,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
           <Transcript
             group={group}
             members={members}
-            locale={activeLocale()} localVoice={localSystemVoiceActive()}
+            locale={locale} localVoice={localSystemVoiceActive()}
             messages={windowedMessages}
             transcript={group.messages}
             pinnedSignInIds={pinnedSignInIds}
