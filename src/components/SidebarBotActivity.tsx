@@ -62,17 +62,20 @@ export function threadsWaitingOnPerson(bot: Bot, queued: Record<string, unknown[
   return orderedThreadList(sidebarBotActivityTasks(bot, queued).filter((task) => task.activity === "waiting-on-you" || task.unread));
 }
 
+/** A room thread is working while a member answers in it, and waits on the person while that member does. */
+export function roomThreadActivity(group: Group, task: Pick<Task, "threadId" | "activity">, bots: readonly Bot[]): Pick<Task, "busy" | "activity"> {
+  const speakerId = roomThreadSpeakerId(group, task.threadId);
+  const waiting = Boolean(speakerId) && bots.find((bot) => bot.id === speakerId)?.activity === "waiting-on-you";
+  return { busy: roomThreadWorking(group, task.threadId), activity: waiting || task.activity === "waiting-on-you" ? "waiting-on-you" : undefined };
+}
+
 /** Must derive each thread's state exactly as GroupThreadList's sidebar rows do. */
 export function sidebarGroupActivityTasks(group: Group, bots: Bot[], queued: Record<string, unknown[]>): Array<Task & { queued: boolean }> {
   if (group.dm) return [];
-  const tasks = (group.tasks ?? [{ threadId: group.threadId, title: group.name, createdAt: group.createdAt }]).map((task) => {
-    const speakerId = roomThreadSpeakerId(group, task.threadId);
-    const waiting = Boolean(speakerId) && bots.find((bot) => bot.id === speakerId)?.activity === "waiting-on-you";
-    return {
-      ...task, busy: roomThreadWorking(group, task.threadId), unread: task.unread ?? (task.threadId === group.threadId && Boolean(group.unread)),
-      activity: waiting || task.activity === "waiting-on-you" ? "waiting-on-you" as const : undefined, closedBy: threadRowCloser(task),
-    };
-  });
+  const tasks = (group.tasks ?? [{ threadId: group.threadId, title: group.name, createdAt: group.createdAt }]).map((task) => ({
+    ...task, ...roomThreadActivity(group, task, bots), unread: task.unread ?? (task.threadId === group.threadId && Boolean(group.unread)),
+    closedBy: threadRowCloser(task),
+  }));
   return tasks.map((task) => ({ ...task, queued: Boolean(queued[task.threadId]?.length) }))
     .filter((task) => task.activity === "waiting-on-you" || task.busy || task.queued || task.unread);
 }
