@@ -30,6 +30,7 @@ export const USER_ERROR = {
   "serverError.sideQuestion.ended": "This side conversation has ended. Close it and ask again.",
   "serverError.sideQuestion.full": "This side conversation is full. Turn it into a fork to keep going.",
   "serverError.emailDraft.notHere": "That draft is not in this conversation.",
+  "serverError.draftBlock.notHere": "That draft is not in this conversation.",
   "serverError.emailDraft.alreadySent": "This email was already sent.",
   "serverError.emailDraft.busy": "This draft is still being saved.",
   "serverError.emailDraft.appsOff": "Connected apps are off for this bot.",
