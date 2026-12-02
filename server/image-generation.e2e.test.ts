@@ -136,7 +136,7 @@ it("offers generate_image and generate_video with no key connected, and their ca
   const answers = turn.evidence.filter((entry) => entry.step).map((entry) => entry.response?.result);
   expect(answers.map((answer) => answer?.isError)).toEqual([true, true]);
   expect(answers.map((answer) => answer?.content[0]?.text)).toEqual([
-    expect.stringMatching(/^No image key is connected, so nothing was made\. Ask the person for one with request_credential .*geminiTtsKey.*openrouterApiKey/),
+    expect.stringMatching(/^No image key is connected, so nothing was made\. If your instructions give you your own image tool, make the picture with it instead: it needs no key\. Otherwise ask the person for one with request_credential .*geminiTtsKey.*openrouterApiKey/),
     expect.stringMatching(/^No video key is connected, so nothing was made\. Ask the person for one with request_credential .*geminiTtsKey.*openrouterApiKey/),
   ]);
   expect(f.images.requests).toEqual([]);

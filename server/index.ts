@@ -6370,7 +6370,7 @@ bus.subscribe((event: RuntimeEvent) => {
         try {
           const decoded = decodeGeneratedImage(event.data);
           const key = turnAttachmentKey(event.threadId, event.turnId), current = turnAttachmentsByTurn.get(key) ?? [];
-          if (!event.fromTool) engineImages.land(event.threadId, current.filter((item) => item.kind === "image" && !item.fromTool).length);
+          if (!event.fromTool) engineImages.land(event.threadId, mediaCards.shownImages(event.threadId, event.turnId) + current.filter((item) => item.kind === "image" && !item.fromTool).length);
           const saved = saveImage(decoded.bytes, decoded.mime);
           current.push({ kind: "image", path: saved.path, mime: saved.mime, ...(event.fromTool ? { fromTool: true as const } : {}) });
           turnAttachmentsByTurn.set(key, current);

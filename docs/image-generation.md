@@ -143,9 +143,11 @@ custom provider, which Codex refuses the tool, and OpenAI's terms for that
 sign-in leave image generation out; OpenMausBot turns the feature off there
 too. OpenMausBot never calls an image endpoint with a subscription's token.
 
-When the bot has no `generate_image` (no provider here) but its engine has its
+When no picture provider or key is set up here but the bot's engine has its
 own tool, the bot is told to use that tool, that it is counted against the
-plan, and never to ask for an image key. When it has both, it uses
+plan, and never to ask for an image key. `generate_image` is still offered;
+called with no key, it tells the bot to use its own image tool when it has
+one, and only otherwise to ask for a key on the secure card. When it has both, it uses
 `generate_image`, the person's explicit choice, and the engine's tool only when
 the person asks for it.
 
