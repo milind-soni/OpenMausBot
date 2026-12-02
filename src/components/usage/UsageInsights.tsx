@@ -346,7 +346,7 @@ export function Overview({ data, metric }: { data: UsageInsights; metric: Insigh
                   <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: provider.color }} />
                   <span className="min-w-0 flex-1 truncate text-ink">{provider.label}</span>
                   {planOnly && (
-                    <span className="shrink-0 rounded-md bg-ink/[0.06] px-1.5 py-0.5 text-[11px] font-medium leading-4 text-ink-secondary">
+                    <span className="ui-chip shrink-0 bg-ink/[0.06] text-ink-secondary">
                       {t("insights.onPlan")}
                     </span>
                   )}
