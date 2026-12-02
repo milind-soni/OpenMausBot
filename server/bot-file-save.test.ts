@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 import { placeFile, saveTarget } from "./bot-file-save.ts";
 import { SECRET_FOLDER } from "./secret-folder.ts";
 
-const scratch = () => realpathSync(mkdtempSync(join(tmpdir(), "omb-file-save-")));
+const scratch = () => realpathSync.native(mkdtempSync(join(tmpdir(), "omb-file-save-")));
 const MP4 = [".mp4", ".webm"];
 const folders = (root: string, vmWorkspace: string | null = null) => async () => ({ roots: [root], vmWorkspace });
 

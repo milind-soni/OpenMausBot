@@ -1,7 +1,7 @@
 // Security: where a bot's tool may write a file it made. Only inside the bot's own folders (or its Local VM's workspace), by
 // the real path of the folder written to, so a link on the way cannot lead outside; and never over a file that is there.
-import { constants } from "node:fs";
-import { copyFile, lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { lstat, mkdir, open, realpath, rm } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 
 import { guestWorkspaceToHost } from "./bot-attachment.ts";
@@ -67,11 +67,19 @@ export async function placeFile(target: SaveTarget, extension: string, source: B
   for (let attempt = 1; attempt <= MAX_NUMBERED; attempt += 1) {
     const name = `${target.stem}${attempt > 1 ? `-${attempt}` : ""}${extension}`;
     const path = join(target.dir, name);
+    // Security: "wx" refuses any name that is there, a dangling link included; on Windows CopyFile with
+    // COPYFILE_EXCL writes through such a link.
+    const file = await open(path, "wx").catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "EEXIST") return null;
+      throw error;
+    });
+    if (!file) continue;
     try {
-      await (typeof source === "string" ? copyFile(source, path, constants.COPYFILE_EXCL) : writeFile(path, source, { flag: "wx" }));
+      await file.writeFile(typeof source === "string" ? createReadStream(source) : source);
+      await file.close();
       return `${target.shownDir}${name}`;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
+      await file.close().catch(() => undefined);
       await rm(path, { force: true });
       throw error;
     }
