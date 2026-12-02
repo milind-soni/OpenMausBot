@@ -722,6 +722,22 @@ describe("plan usage fetcher", () => {
       .toEqual(["first-fixture", null, "work-fixture"]);
   });
 
+  it("does not read the Claude Code subscription for an API-key Claude instance", async () => {
+    const accounts = planAccountsFromInstances({
+      claude: { driver: "claudeAgent" },
+      claudeApi: { driver: "claudeAgent", displayName: "Claude (API key)", config: { requireApiKey: true } },
+    });
+    expect(accounts).toEqual([
+      { id: "claude", name: "Claude", driver: "claude", environment: {} },
+      { id: "claudeApi", name: "Claude (API key)", driver: "claude", environment: {}, noUsage: true },
+    ]);
+    const read = vi.fn((_account: PlanAccount) => ({ token: SECRET, accountId: null, expired: false }));
+    const fetchImpl = vi.fn<PlanFetch>(async () => jsonResponse({ five_hour: { utilization: 100, resets_at: "2026-10-19T15:40:00Z" }, seven_day: { utilization: 100, resets_at: "2026-10-25T11:00:00Z" } }));
+    const report = await fetchPlanUsage(accounts, { fetch: fetchImpl, now: () => NOW, credentials: { read } });
+    expect(read.mock.calls.map(([account]) => account.id)).toEqual(["claude"]);
+    expect(report.providers.map((row) => row.id)).toEqual(["claude"]);
+  });
+
   it("reads every Claude instance's login with no setting, and none whose config sets usageMeter to false", async () => {
     const accounts = planAccountsFromInstances({
       claude: { driver: "claudeAgent" },

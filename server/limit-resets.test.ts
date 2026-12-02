@@ -42,6 +42,21 @@ describe("a Claude account's usage", () => {
     expect(instance.report().engines.map((limit) => [limit.engine, limit.usedPercent])).toEqual([["claude", 38], ["codex", 20]]);
   });
 
+  it("does not hold a Claude API-key instance on the Claude Code subscription window", () => {
+    const accounts = planAccountsFromInstances({
+      claude: { driver: "claudeAgent" },
+      claudeApi: { driver: "claudeAgent", displayName: "Claude (API key)", config: { requireApiKey: true } },
+    });
+    const instance = new LimitResetClock({ accounts: () => accounts, now: () => NOW });
+    const full = parseClaudeUsage({
+      five_hour: { utilization: 100, resets_at: iso(NOW + 2 * HOUR) },
+      seven_day: { utilization: 40, resets_at: iso(NOW + 50 * HOUR) },
+    });
+    instance.noteUsage(report(claude([100, NOW + 2 * HOUR], [40, NOW + 50 * HOUR]), row("claudeApi", "claude", full)));
+    expect(instance.blockedUntil("claude")).toBe(NOW + 2 * HOUR);
+    expect(instance.blockedUntil("claudeApi")).toBeNull();
+  });
+
   it("stops a full reading from holding it once its config sets usageMeter to false, and keeps a refusal's hold", () => {
     const account = { id: "claude", name: "Claude", driver: "claude" as const, environment: {} };
     let accounts: Array<typeof account & { noUsage?: true }> = [account];
