@@ -373,6 +373,27 @@ describe("routines with checks", () => {
     expect(h.manager.listRuns()[0].status).toBe("running");
   });
 
+  it("Run now with nothing new says what it checked and, for a brief watch, where findings go", async () => {
+    const h = harness();
+    const brief = h.watch();
+    const plain = h.watch({ checks: ["mail"], deliver: null });
+    h.advance(CHECK_BOOT_HOLD_MS);
+    const briefRun = h.manager.runNow(brief.id)!;
+    const plainRun = h.manager.runNow(plain.id)!;
+    await h.settle();
+    expect(h.manager.listRuns().find((run) => run.id === briefRun.id)).toMatchObject({
+      status: "completed",
+      output: "Checked your calendar, mail and other automations' results: nothing new needed the AI, so no run started. Anything worth knowing goes to your brief.",
+      outputCode: "routines.server.nothingNewBrief",
+      outputParams: { checked: "routines.server.part.checkedCalendarMailRuns" },
+    });
+    expect(h.manager.listRuns().find((run) => run.id === plainRun.id)).toMatchObject({
+      status: "completed",
+      output: "Checked your mail: nothing new needed the AI, so no run started.",
+      outputCode: "routines.server.nothingNewChecked",
+    });
+  });
+
   it("Run now checks first: nothing new completes quietly, found items fill the run", async () => {
     const h = harness();
     const routine = h.watch();
