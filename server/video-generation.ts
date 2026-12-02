@@ -65,7 +65,8 @@ export function parseVideoCatalog(body: unknown): VideoModel[] | null {
     if (!entry.success) return [];
     const skus: Record<string, number> = {};
     for (const [sku, value] of Object.entries(entry.data.pricing_skus ?? {})) {
-      const amount = Number(value);
+      // A blank price is no price: Number("") is 0, which would make the clip free and leave it off the daily cap.
+      const amount = typeof value === "string" && !value.trim() ? Number.NaN : Number(value);
       // OpenRouter prices in dollars, except the SKUs whose name says cents.
       if (Number.isFinite(amount) && amount >= 0) skus[sku] = sku.includes("cents") ? amount / 100 : amount;
     }

@@ -10,7 +10,7 @@ const usd = (id: string, clip: { seconds: number; resolution: string; aspect?: s
 
 it("reads the catalog where it arrives: cents become dollars, an automatic length is dropped, an unreadable entry is left out", () => {
   expect(parseVideoCatalog({ nope: [] })).toBeNull();
-  expect(parseVideoCatalog({ data: [{ name: "no id" }, { id: "a/b", supported_durations: [-1, 8, 4], pricing_skus: { cents_per_second_output: "17", duration_seconds: "0.4", junk: "free" } }] })).toEqual([
+  expect(parseVideoCatalog({ data: [{ name: "no id" }, { id: "a/b", supported_durations: [-1, 8, 4], pricing_skus: { cents_per_second_output: "17", duration_seconds: "0.4", junk: "free", per_second_output: " " } }] })).toEqual([
     { id: "a/b", name: "a/b", durations: [4, 8], resolutions: [], aspects: [], frames: [], audioDefault: null, skus: { cents_per_second_output: 0.17, duration_seconds: 0.4 } },
   ] satisfies VideoModel[]);
 });
