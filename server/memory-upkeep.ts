@@ -73,7 +73,8 @@ export interface UpkeepDeps {
   quietMs: () => number;
   tidyHour: () => number;
   writing?: <T>(botId: string, write: () => T) => T;
-  /** The bot's learned skills, whole: a preference one of them already holds is a task rule, not a memory. */
+  /** The bot's learned skills that hold the person's own rules, whole: a preference one of them already holds is a task
+   * rule, not a memory. */
   skillTexts?: (botId: string) => readonly string[];
   now?: () => Date;
   log?: (line: string) => void;

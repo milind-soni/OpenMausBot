@@ -42,7 +42,8 @@ export function patchSkillText(current: string, oldString: string, newString: st
 }
 
 /** The request as staging reads it: a patch as an update with the patched file, and a skill the person's rules are in
- * marked so (the mark stays on every later change to it). `read`: the bot's current SKILL.md of that name. */
+ * marked so: one created or rewritten with person_rules, and any the bot patches in a conversation, which is how a
+ * correction reaches it. The mark stays on every later change. `read`: the bot's current SKILL.md of that name. */
 export function skillWriteRequest<T extends Record<string, unknown>>(body: T, read: (name: string) => string | null): T | { patchError: string } {
   const name = typeof body.skill_name === "string" ? body.skill_name.trim() : "";
   let request: T = body;
@@ -57,5 +58,5 @@ export function skillWriteRequest<T extends Record<string, unknown>>(body: T, re
   }
   if ((request.action !== "create" && request.action !== "update") || typeof request.skill_md !== "string") return request;
   const keeps = request.action === "update" && name !== "" && holdsPersonRules(read(name));
-  return body.person_rules === true || keeps ? { ...request, skill_md: markPersonRules(request.skill_md) } : request;
+  return body.person_rules === true || body.action === "patch" || keeps ? { ...request, skill_md: markPersonRules(request.skill_md) } : request;
 }

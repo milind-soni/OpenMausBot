@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { applyStagedSkillWrite, readSkillFile, stageSkillWrite } from "./skills.ts";
 import { holdsPersonRules, markPersonRules, patchSkillText, PERSON_RULE_SOURCE, skillWriteRequest } from "./skill-patch.ts";
+import { parseSkillReview, shownSkills } from "./skill-review.ts";
 
 const RECAP = [
   "---",
@@ -78,6 +79,15 @@ describe("skillWriteRequest", () => {
     expect(skillWriteRequest({ action: "create", skill_md: RECAP, source: "conversation" }, read({}))).toMatchObject({ skill_md: RECAP });
   });
 
+  it("marks a skill the bot patches, so a later review cannot rewrite the correction", () => {
+    const patched = skillWriteRequest({ action: "patch", skill_name: "meeting-recaps", old_string: "2. Then next steps.", new_string: "2. Then next steps.\n2b. Risks last." }, read({ "meeting-recaps": RECAP }));
+    const skillMd = mdOf(patched);
+    expect(holdsPersonRules(skillMd)).toBe(true);
+    const skills = [{ name: "meeting-recaps", description: "Use when writing meeting recaps.", editable: true, enabled: true, sha256: "a".repeat(64), body: skillMd }];
+    const rewrite = JSON.stringify({ changes: [{ action: "update", skill_name: "meeting-recaps", skill_md: RECAP.replace("2. Then next steps.\n", "") }] });
+    expect(parseSkillReview(rewrite, skills, shownSkills(skills, "").shown).changes).toEqual([]);
+  });
+
   it("leaves every other action alone", () => {
     const body = { action: "enable", skill_name: "meeting-recaps" };
     expect(skillWriteRequest(body, read({}))).toBe(body);
@@ -98,6 +108,6 @@ describe("create refuses a name that exists and points to patch", () => {
     const update = stageSkillWrite(bot, { action: "update", targetName: "meeting-recaps", files: [{ path: "SKILL.md", content: mdOf(request) }], source: "learn:conversation" });
     if ("error" in update) throw new Error(update.error);
     expect(applyStagedSkillWrite(bot, update.id)).not.toHaveProperty("error");
-    expect(readSkillFile(bot, "meeting-recaps")).toBe(RECAP.replace("4. A due date on every action item.", "4. A due date on every action item.\n5. Risks last."));
+    expect(readSkillFile(bot, "meeting-recaps")).toBe(markPersonRules(RECAP.replace("4. A due date on every action item.", "4. A due date on every action item.\n5. Risks last.")));
   });
 });

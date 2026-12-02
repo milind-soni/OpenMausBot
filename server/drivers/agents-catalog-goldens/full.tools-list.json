@@ -2442,7 +2442,7 @@
           },
           "person_rules": {
             "type": "boolean",
-            "description": "true: it holds the person's own rules for this task."
+            "description": "true: it holds the person's own rules for this task (a patch always does)."
           },
           "references": {
             "type": "array",

@@ -52,16 +52,17 @@ export function buildLearnedScenario(bench: LearnedBench, mode: LearnedBenchMode
   const bot = bench.subject.key;
   const freshTurns = bench.freshChats.map(() => bench.scripted.fresh);
   const timeoutMs = TURN_TIMEOUT_MS[mode];
+  const settled = (count: number): Step[] => [{ kind: "waitForTurns", bot, count, timeoutMs }, { kind: "waitForBusy", bot, busy: false, timeoutMs }];
   const steps: Step[] = [
     { kind: "send", bot, text: bench.rule.text },
-    { kind: "waitForTurns", bot, count: 1, timeoutMs },
+    ...settled(1),
     { kind: "send", bot, text: bench.correction.text },
-    { kind: "waitForTurns", bot, count: 2, timeoutMs },
+    ...settled(2),
     { kind: "readSkillState", bot, skill: bench.skill, saveAs: "after-correction" },
     ...bench.freshChats.flatMap((text, index): Step[] => [
       { kind: "newThread", bot, thread: freshName(index) },
       { kind: "send", bot, text, thread: freshName(index) },
-      { kind: "waitForTurns", bot, count: 3 + index, timeoutMs },
+      ...settled(3 + index),
     ]),
     { kind: "readSkillState", bot, skill: bench.skill, saveAs: "after-fresh-chats" },
   ];

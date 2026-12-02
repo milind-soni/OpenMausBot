@@ -7,6 +7,8 @@ import { capturePrompt, heldBySkill } from "./memory-capture.ts";
 import { dreamPrompt } from "./memory-dream.ts";
 import { createMemoryUpkeep, type UpkeepBot } from "./memory-upkeep.ts";
 import { closeMessageDb } from "./message-db.ts";
+import { personRuleSkillTexts } from "./skills-index.ts";
+import { applyStagedSkillWrite, stageSkillWrite } from "./skills.ts";
 import { ensureWorkspace, workspaceDir, WORKSPACES_DIR } from "./workspace.ts";
 
 const RULE = "from now on, structure meeting recaps in this order: decisions first, then next steps, who is doing what, a due date on every action item";
@@ -44,6 +46,22 @@ describe("a rule for how to do one kind of task", () => {
     expect(heldBySkill(["I'm vegetarian and I live in Pune"], [SKILL])).toBe(false);
     expect(heldBySkill([RULE], [])).toBe(false);
     expect(heldBySkill(["recaps"], [SKILL])).toBe(false);
+  });
+
+  it("never swallows a preference for every task beside a long skill", () => {
+    const long = `${SKILL}\n## Procedure\n${Array.from({ length: 40 }, (_, index) => `${index + 1}. Ask the person which replies, answers, drafts and summaries they want, then write them in plain words and send them.`).join("\n")}\n`;
+    expect(heldBySkill(["The person wants replies in English", "please always answer in English"], [long])).toBe(false);
+    expect(heldBySkill(["The person lives in Pune"], [long])).toBe(false);
+  });
+
+  it("is looked for only in the bot's learned skills that hold the person's own rules", () => {
+    const bot = `task-rules-${Math.random().toString(36).slice(2, 10)}`;
+    for (const content of [SKILL, SKILL.replace("name: meeting-recaps", "name: weekly-report").replace("source: person-rule\n", "")]) {
+      const staged = stageSkillWrite(bot, { action: "create", files: [{ path: "SKILL.md", content }], source: "learn:conversation" });
+      if ("error" in staged) throw new Error(staged.error);
+      applyStagedSkillWrite(bot, staged.id);
+    }
+    expect(personRuleSkillTexts(bot)).toEqual([SKILL]);
   });
 });
 

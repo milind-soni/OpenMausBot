@@ -752,7 +752,7 @@ const TOOL_DEFINITIONS = [
         skill_md: { type: "string", description: "create or update: the full SKILL.md with its YAML frontmatter." },
         old_string: { type: "string", description: "patch: an exact passage of the current SKILL.md, found once." },
         new_string: { type: "string", description: "patch: its replacement; empty deletes it." },
-        person_rules: { type: "boolean", description: "true: it holds the person's own rules for this task." },
+        person_rules: { type: "boolean", description: "true: it holds the person's own rules for this task (a patch always does)." },
         references: {
           type: "array",
           maxItems: 8,
