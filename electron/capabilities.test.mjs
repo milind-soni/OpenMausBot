@@ -219,6 +219,29 @@ describe("desktop capabilities", () => {
     });
   });
 
+  it("keeps Fedora's GNOME Wayland blocked and points it to a cloud desktop, not Ubuntu on Xorg", () => {
+    const wayland = { XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-0" };
+    const fedora = linuxLocalControlSupport("linux", { ...wayland, XDG_CURRENT_DESKTOP: "GNOME", XDG_SESSION_DESKTOP: "gnome" });
+    expect(fedora).toMatchObject({ available: false, session: "wayland", reasonCode: "linux-wayland-seat-safety-blocked" });
+    expect(fedora.message).not.toMatch(/Ubuntu/);
+    expect(fedora.message).toMatch(/Fedora, use a cloud desktop/);
+    const ubuntu = linuxLocalControlSupport("linux", { ...wayland, XDG_CURRENT_DESKTOP: "ubuntu:GNOME" });
+    expect(ubuntu.message).toBe(
+      "Local control is not available on Wayland yet. Sign out and choose Ubuntu on Xorg to use This computer.",
+    );
+
+    const blocked = { mode: "unavailable", reasonCode: "linux-wayland-seat-safety-blocked" };
+    const capabilitiesFor = (env, remote = false) =>
+      desktopCapabilities({ platform: "linux", env: { ...wayland, ...env }, localConnection: blocked, remote }).localComputer;
+    expect(capabilitiesFor({ XDG_CURRENT_DESKTOP: "GNOME" }).ubuntuDesktop).toBe(false);
+    expect(capabilitiesFor({ XDG_CURRENT_DESKTOP: "ubuntu:GNOME" }).ubuntuDesktop).toBe(true);
+    expect(capabilitiesFor({ XDG_CURRENT_DESKTOP: "GNOME" }, true).ubuntuDesktop).toBeUndefined();
+    expect(capabilitiesFor({}).ubuntuDesktop).toBeUndefined();
+    expect(linuxLocalControlSupport("linux", wayland).message).toMatch(/Ubuntu on Xorg/);
+    expect(desktopCapabilities({ platform: "linux", env: { XDG_SESSION_TYPE: "x11", DISPLAY: ":0" } }).localComputer)
+      .not.toHaveProperty("ubuntuDesktop");
+  });
+
   describe("Omarchy (Hyprland) detection matrix", () => {
     const hyprland = {
       XDG_SESSION_TYPE: "wayland",
@@ -280,7 +303,7 @@ describe("desktop capabilities", () => {
         compositor: "hyprland",
         enabled: true,
         status: "ready",
-        driver: { path: "/usr/bin/cua-driver", version: "0.41.3", source: "system-package" },
+        driver: { path: "/usr/bin/cua-driver", version: "0.63.3", source: "system-package" },
       };
       expect(localComputerReady("linux", connection)).toBe(true);
       expect(localComputerReady("linux", { ...connection, compositor: "gnome-mutter" })).toBe(false);
@@ -314,7 +337,7 @@ describe("desktop capabilities", () => {
       status: "ready",
       driver: {
         path: "/home/test/.local/bin/cua-driver",
-        version: "0.41.3",
+        version: "0.63.3",
         source: "user-local",
       },
     };
@@ -329,7 +352,7 @@ describe("desktop capabilities", () => {
       support: "limited",
       enabled: true,
       status: "ready",
-      driverVersion: "0.41.3",
+      driverVersion: "0.63.3",
       driverSource: "user-local",
     });
     expect(localComputerReady("linux", { ...connection, session: "wayland" })).toBe(false);
@@ -366,11 +389,12 @@ describe("desktop capabilities", () => {
 });
 
 describe("Mac driver support", () => {
-  it("names macOS 12 and older as too old for the driver, before it is loaded", () => {
-    const tooOld = { reasonCode: "macos-version-unsupported", reason: "Local desktop control needs macOS 13 Ventura or later." };
+  it("names macOS 14 and older as too old for the driver, before it is loaded", () => {
+    const tooOld = { reasonCode: "macos-version-unsupported", reason: "Local desktop control needs macOS 15 Sequoia or later." };
     expect(macDriverUnsupported("darwin", "21.6.0")).toEqual(tooOld);
     expect(macDriverUnsupported("darwin", "20.6.0")).toEqual(tooOld);
-    expect(macDriverUnsupported("darwin", "22.1.0")).toBeNull();
+    expect(macDriverUnsupported("darwin", "23.6.0")).toEqual(tooOld);
+    expect(macDriverUnsupported("darwin", "24.0.0")).toBeNull();
     expect(macDriverUnsupported("darwin", "25.0.0")).toBeNull();
     expect(macDriverUnsupported("win32", "10.0.19045")).toBeNull();
     expect(macDriverUnsupported("darwin", "")).toBeNull();
@@ -379,7 +403,7 @@ describe("Mac driver support", () => {
   it("keeps the too-old code for the page", () => {
     const localConnection = { mode: "unavailable", ...macDriverUnsupported("darwin", "21.6.0") };
     expect(desktopCapabilities({ platform: "darwin", localConnection }).localComputer).toMatchObject({
-      available: false, reasonCode: "macos-version-unsupported", message: "Local desktop control needs macOS 13 Ventura or later.",
+      available: false, reasonCode: "macos-version-unsupported", message: "Local desktop control needs macOS 15 Sequoia or later.",
     });
   });
 });

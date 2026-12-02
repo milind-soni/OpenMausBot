@@ -18,6 +18,7 @@ import { installOneHome } from "../../electron/one-home-main.mjs";
 import type { OneHomeView } from "../../electron/one-home.mjs";
 import { cloudPairingSignature, cloudRequestSignature } from "../../server/cloud-home.ts";
 import type { TeamMember } from "../../server/cloud-team.ts";
+import { hostTimeout } from "../../server/testing/host-timeout.ts";
 import { bitwardenCliPath } from "../../server/host/bitwarden-cli.ts";
 import { removeTempDir, waitForExit } from "../../server/testing/cleanup.ts";
 import type { FakeBwAccount } from "../../server/testing/fake-bw.ts";
@@ -70,6 +71,8 @@ export interface CloudSendFixture {
   desktopInstallation: { id: string; token: string; userId: string } | null;
   /** This computer's server's private port, asked as main asks it (cloud-logins.mjs). */
   handoff(what: ConnectionAsk): Promise<any>;
+  /** A message on this computer's server's private port, as main sends one (a My Cloud session for a bot opened in place). */
+  tellDesktop(message: object): void;
   /** The one-time move (one-home.mjs), as main runs it in the app that is open now. */
   oneHome: { kick(): Promise<void>; view(): OneHomeView | null; away(): boolean };
   /** The MausBot Cloud sign-in main reads: the Admin's word on this account's Cloud, its export of a held one, the Admin
@@ -254,7 +257,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     child.on("close", () => children.delete(child));
     child.stdout?.on("data", (chunk) => { logs += chunk; });
     child.stderr?.on("data", (chunk) => { logs += chunk; });
-    const deadline = Date.now() + 30_000;
+    const deadline = Date.now() + hostTimeout(30_000);
     for (;;) {
       if (child.exitCode !== null) throw new Error(`${name} exited:\n${logs}`);
       try { if ((await fetch(`http://127.0.0.1:${port}/api/health`)).ok) return child; } catch {}
@@ -605,6 +608,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
       listen();
     },
     handoff: (what) => asks.request(port, what as ConnectionAsk),
+    tellDesktop: (message) => port.postMessage(message),
     async picture(bytes) {
       const response = await fetch(`${desktopBase}/api/attachments`, { method: "POST", headers: { "x-openmausbot-desktop-owner": ownerCapability, "content-type": "image/png" }, body: bytes });
       return `/api/attachments/${((await response.json()) as { path: string }).path.split(/[\\/]/).pop()}`;

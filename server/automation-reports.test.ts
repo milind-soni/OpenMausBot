@@ -86,6 +86,7 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
   const runs = new Map<string, RoutineRun>();
   const busy = new Set<string>();
   const notified: Array<{ kind: string; threadId: string; detail: string }> = [];
+  const notifiedRuns: string[] = [];
   const wrote: string[] = [];
   const routines = {
     listRuns: () => [...runs.values()].map((run) => ({ ...run })).reverse(),
@@ -105,7 +106,7 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
   const create = () => createAutomationReports({
     store, routines: () => manager, busy: (_botId, threadId) => busy.has(threadId),
     wrote: (_bot: BotRecord, threadId) => wrote.push(threadId),
-    notify: (kind, _bot, threadId, detail) => notified.push({ kind, threadId, detail }),
+    notify: (kind, _bot, threadId, detail, run) => { notified.push({ kind, threadId, detail }); notifiedRuns.push(run.id); },
     ...(options.threadLanguage ? { threadLanguage: options.threadLanguage } : {}),
     ...(options.notes ? { notes: { has: (runId: string) => options.notes!.has(runId), take: (runId: string) => { const note = options.notes!.get(runId) ?? null; options.notes!.delete(runId); return note; } } } : {}),
   });
@@ -129,7 +130,7 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
   /** Everything written into the chat since the bot said hello. */
   const added = () => store.messagesFor(main).filter((message) => !greeting.has(message.id));
   return {
-    store, bot, main, runs, busy, notified, wrote, reports, finished, lines, added, create,
+    store, bot, main, runs, busy, notified, notifiedRuns, wrote, reports, finished, lines, added, create,
     offline: () => { manager = null; },
     online: () => { manager = routines; },
   };
@@ -153,7 +154,21 @@ describe("automation reports", () => {
     expect(f.runs.get(run.id)!.report).toEqual({ state: "posted", threadId: f.main, messageId: f.lines()[0]!.id });
     expect(f.wrote).toEqual([f.main]);
     expect(f.notified).toEqual([{ kind: "done", threadId: f.main, detail: "Inbox brief: Acme replied about the order." }]);
+    expect(f.notifiedRuns, "the notice knows which run it reports on").toEqual([run.id]);
     expect(f.store.messagesFor(f.main).some((message) => message.kind === "routine.run")).toBe(false);
+  });
+
+  it("ends the person's own unread mark on the chat with a report, and keeps it through a run with nothing new", () => {
+    const f = fixture();
+    const held = () => f.store.taskByThread(f.bot.id, f.main)?.heldUnread;
+    f.store.patchTask(f.bot.id, f.main, { unread: true, heldUnread: f.store.activePath(f.main).at(-1)!.id });
+    const quiet = f.finished("NOTHING NEW");
+    f.reports.runSettled(quiet, `turn-${quiet.id}`);
+    expect(held(), "nothing was written").toBeDefined();
+    const run = f.finished("Acme replied about the order.");
+    f.reports.runSettled(run, `turn-${run.id}`);
+    expect(f.store.taskByThread(f.bot.id, f.main)).toMatchObject({ unread: true });
+    expect(held(), "a report the person has not read yet is news").toBeUndefined();
   });
 
   it("writes nothing, marks nothing and notifies nobody for a run with nothing new", () => {
@@ -166,6 +181,73 @@ describe("automation reports", () => {
     expect(f.runs.get(run.id)!.report).toEqual({ state: "quiet" });
     expect(f.wrote).toEqual([]);
     expect(f.notified).toEqual([]);
+  });
+
+  it("posts no second copy in the chat of a run that already posted its report into a room or another thread", () => {
+    const f = fixture();
+    const run = f.finished("Posted today's plan in #family.", "Keep an eye on my day", { status: "running" });
+    f.reports.postedElsewhere({ ...run });
+    f.runs.get(run.id)!.status = "completed";
+    f.store.patchTask(f.bot.id, f.main, { unread: false });
+    f.reports.runSettled({ ...f.runs.get(run.id)! }, `turn-${run.id}`);
+    expect(f.added()).toEqual([]);
+    expect(f.runs.get(run.id)!.report).toEqual({ state: "quiet" });
+    expect(f.notified).toEqual([]);
+    expect(f.store.taskByThread(f.bot.id, f.main)?.unread).toBe(false);
+    const next = f.finished("Nothing posted anywhere: here is the plan.", "Keep an eye on my day");
+    f.reports.runSettled(next, `turn-${next.id}`);
+    expect(f.lines().map((line) => line.text), "a later run that posted nowhere reports as before").toEqual(["Nothing posted anywhere: here is the plan."]);
+  });
+
+  it("still asks the person, and writes a report held behind a busy chat quietly, for a run that posted elsewhere", () => {
+    const f = fixture();
+    const asks = f.finished("Posted the plan in #family.\nNEEDS INPUT: Book the dentist?", "Keep an eye on my day", { status: "running" });
+    f.reports.postedElsewhere({ ...asks });
+    f.runs.get(asks.id)!.status = "completed";
+    f.reports.runSettled({ ...f.runs.get(asks.id)! }, `turn-${asks.id}`);
+    expect(f.lines().map((line) => line.text)).toEqual(["Posted the plan in #family.\nBook the dentist?"]);
+    const done = f.finished("Posted the plan in #family.", "Keep an eye on my day", { status: "running" });
+    f.reports.postedElsewhere({ ...done });
+    f.runs.get(done.id)!.status = "completed";
+    f.busy.add(f.main);
+    f.reports.runSettled({ ...f.runs.get(done.id)! }, `turn-${done.id}`);
+    expect(f.lines()).toHaveLength(1);
+    f.busy.delete(f.main);
+    f.reports.flush();
+    expect(f.lines(), "nothing new is written once the chat frees up").toHaveLength(1);
+    expect(f.runs.get(done.id)!.report).toEqual({ state: "quiet" });
+  });
+
+  it("ignores a post from a conversation that is not a running automation run", () => {
+    const f = fixture();
+    const run = f.finished("Acme replied about the order.");
+    f.reports.postedElsewhere({ ...run });
+    f.reports.postedElsewhere(null);
+    f.reports.runSettled(run, `turn-${run.id}`);
+    expect(f.lines().map((line) => line.text)).toEqual(["Acme replied about the order."]);
+  });
+
+  it("marks only the run that made the post, not a newer run on the same conversation", () => {
+    const f = fixture();
+    const poster = f.finished("Posted the plan in #family.", "Keep an eye on my day", { status: "running" });
+    const caller = { ...poster };
+    f.runs.get(poster.id)!.status = "completed";
+    const newer = f.finished("Here is today's plan.", "Keep an eye on my day", { status: "running" });
+    f.reports.postedElsewhere(caller);
+    f.runs.get(newer.id)!.status = "completed";
+    f.reports.runSettled({ ...f.runs.get(newer.id)! }, `turn-${newer.id}`);
+    expect(f.lines().map((line) => line.text), "the newer run posted nowhere, so it reports").toEqual(["Here is today's plan."]);
+  });
+
+  it("posts the run's own reply when a later room post was refused and it was told to say it in its reply", () => {
+    const f = fixture();
+    const run = f.finished("Posted the short plan in #family. The full detail: dentist at 4, groceries after.", "Keep an eye on my day", { status: "running" });
+    f.reports.postedElsewhere({ ...run });
+    f.reports.keepReply({ ...run });
+    f.reports.postedElsewhere({ ...run });
+    f.runs.get(run.id)!.status = "completed";
+    f.reports.runSettled({ ...f.runs.get(run.id)! }, `turn-${run.id}`);
+    expect(f.lines().map((line) => line.text)).toEqual(["Posted the short plan in #family. The full detail: dentist at 4, groceries after."]);
   });
 
   it("asks the person in the chat, as a normal line they can answer, when the run needs them", () => {

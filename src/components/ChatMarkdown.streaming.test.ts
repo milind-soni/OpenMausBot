@@ -42,7 +42,8 @@ describe("a reply's Markdown while it streams", () => {
   let root: Root;
   const draw = (text: string, streaming: boolean) =>
     act(() => root.render(createElement(StreamingReplyContext, { value: streaming }, createElement(ChatMarkdown, { text }))));
-  const markup = () => host.innerHTML;
+  // The streaming mark only gates the fade-in; the page under it is what is compared.
+  const markup = () => host.innerHTML.replace(' data-streaming=""', "");
 
   beforeEach(() => {
     setLocale("en");
@@ -56,6 +57,22 @@ describe("a reply's Markdown while it streams", () => {
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
+  });
+
+  it("starts a long one-line block wrapped only once its fence closes, so a second line never unwraps it mid-stream", () => {
+    const line = `echo ${"a".repeat(80)}`;
+    const wrapPressed = () => host.querySelector("button[aria-pressed]")?.getAttribute("aria-pressed");
+    for (const [open, closed] of [
+      [`Run:\n\n\`\`\`sh\n${line}`, `Run:\n\n\`\`\`sh\n${line}\n\`\`\``],
+      // A fence inside a list item is parsed while it is still being written.
+      [`- Run:\n\n  \`\`\`sh\n  ${line}`, `- Run:\n\n  \`\`\`sh\n  ${line}\n  \`\`\``],
+    ]) {
+      draw(open!, true);
+      expect(wrapPressed(), open).toBe("false");
+      draw(closed!, false);
+      expect(wrapPressed(), closed).toBe("true");
+      act(() => root.render(null));
+    }
   });
 
   it("parses each finished block once and only the last block again as text arrives", () => {

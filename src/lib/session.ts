@@ -1,3 +1,4 @@
+import { productName } from "./brand";
 import { t } from "./i18n";
 import { serverErrorText } from "./server-error";
 import { forgetSharedSession } from "./session-reuse";
@@ -95,7 +96,7 @@ export function isOwnerOrAdmin(state: SessionState | null): boolean {
 export function takePairingCodeFromLocation(): string | null {
   const m = /[#&]code=([^&]+)/.exec(location.hash);
   if (!m) return null;
-  history.replaceState(null, "", location.pathname + location.search);
+  history.replaceState(history.state ?? null, "", location.pathname + location.search);
   return decodeURIComponent(m[1]);
 }
 
@@ -103,7 +104,7 @@ export function takePairingCodeFromLocation(): string | null {
 export function takeBrowserSignInFromLocation(): string | null {
   if (!/[#&]signin=/.test(location.hash)) return null;
   const m = /[#&]signin=(omb_pair_[A-Za-z0-9_-]{43})(?:&|$)/.exec(location.hash);
-  history.replaceState(null, "", location.pathname + location.search);
+  history.replaceState(history.state ?? null, "", location.pathname + location.search);
   return m ? m[1] : null;
 }
 
@@ -116,12 +117,13 @@ export function takeInvitedEmailFromLocation(): string | null {
   if (!email) return null;
   params.delete("email");
   const search = params.toString();
-  history.replaceState(null, "", location.pathname + (search ? `?${search}` : "") + location.hash);
+  history.replaceState(history.state ?? null, "", location.pathname + (search ? `?${search}` : "") + location.hash);
   return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) ? email : null;
 }
 
-export function defaultDeviceLabel(userAgent: string = navigator.userAgent): string {
-  const browser = /Edg\//.test(userAgent) ? "Edge" : /OPR\//.test(userAgent) ? "Opera" : /Chrome\//.test(userAgent) ? "Chrome" : /Firefox\//.test(userAgent) ? "Firefox" : /Safari\//.test(userAgent) ? "Safari" : "Browser";
+/** The desktop app's window is Chromium too, so its user agent alone would name it Chrome. */
+export function defaultDeviceLabel(userAgent: string = navigator.userAgent, desktopApp = typeof window !== "undefined" && Boolean(window.ogb?.workspaces)): string {
+  const browser = desktopApp ? productName() : /Edg\//.test(userAgent) ? "Edge" : /OPR\//.test(userAgent) ? "Opera" : /Chrome\//.test(userAgent) ? "Chrome" : /Firefox\//.test(userAgent) ? "Firefox" : /Safari\//.test(userAgent) ? "Safari" : "Browser";
   const os = /iPhone/.test(userAgent) ? "iPhone" : /iPad/.test(userAgent) ? "iPad" : /Android/.test(userAgent) ? "Android" : /Mac OS X/.test(userAgent) ? "Mac" : /Windows/.test(userAgent) ? "Windows" : /Linux/.test(userAgent) ? "Linux" : "";
   return os ? `${browser} on ${os}` : browser;
 }

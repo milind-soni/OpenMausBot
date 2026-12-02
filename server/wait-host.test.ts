@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Notification } from "../shared/notification.ts";
 import type { Message } from "./store.ts";
-import { cancelWaitFromCard, createWaitHost, waitContinuesHere, waitContinuationCheck, waitRunChat, waitTurnRunId, type WaitHostDeps } from "./wait-host.ts";
+import { cancelWaitFromCard, createWaitHost, waitContinuesHere, waitContinuationCheck, waitLineFields, waitRunChat, waitSetBy, waitTurnRunId, type WaitHostDeps } from "./wait-host.ts";
 import type { WaitRecord } from "./waits.ts";
 
 const NOW = 1_700_000_000_000;
@@ -107,6 +107,36 @@ describe("the store side of waits", () => {
     expect(waitRunChat({ botId: "bot-1", resultsThreadId: "room" }, () => false, false)).toBeNull();
   });
 
+  it("hands the follow-up whose turn set the wait, and nothing when no record says", () => {
+    host.followUp({ ...wait, followUp: "Deploy it.", setBy: "owner" });
+    expect(enqueue.mock.lastCall![0]).toMatchObject({ eventSource: "wait", waitSetBy: "owner" });
+    cloudHost.followUp({ ...wait, followUp: "Deploy it.", setBy: "person" });
+    expect(enqueue.mock.lastCall![0]).toMatchObject({ eventSource: "wait", waitSetBy: "person" });
+    cloudHost.followUp({ ...wait, followUp: "Deploy it." });
+    expect(enqueue.mock.lastCall![0]).not.toHaveProperty("waitSetBy");
+  });
+
+  it("takes whose turn sets a wait from the turn's own records, and keeps it wait after wait", () => {
+    const person = { personStarted: true, guest: false, outsideDriven: false, run: null, continuation: false, ownerOnly: () => true };
+    expect(waitSetBy(person)).toBe("owner");
+    expect(waitSetBy({ ...person, ownerOnly: () => false })).toBe("person");
+    // Nothing a person started: a routine's run, an outside event's run, a guest's turn, a conversation outside work reached.
+    expect(waitSetBy({ ...person, personStarted: false })).toBeUndefined();
+    expect(waitSetBy({ ...person, guest: true })).toBeUndefined();
+    expect(waitSetBy({ ...person, outsideDriven: true })).toBeUndefined();
+    expect(waitSetBy({ ...person, run: {} })).toBeUndefined();
+    expect(waitSetBy({ ...person, run: { eventSource: "app" }, continuation: true })).toBeUndefined();
+    // A wait set in a wait's follow-up keeps what the first wait had, both ways, and only as its verified follow-up.
+    for (const first of ["owner", "person", undefined] as const) {
+      const second = waitSetBy({ ...person, personStarted: false, run: { eventSource: "wait", waitSetBy: first }, continuation: true });
+      expect(second).toBe(first);
+      expect(waitSetBy({ ...person, personStarted: false, run: { eventSource: "wait", waitSetBy: second }, continuation: true })).toBe(first);
+    }
+    expect(waitSetBy({ ...person, run: { eventSource: "wait", waitSetBy: "owner" }, continuation: false })).toBeUndefined();
+    expect(waitSetBy({ ...person, run: { eventSource: "wait", waitSetBy: "owner" }, continuation: true, outsideDriven: true })).toBeUndefined();
+    expect(waitSetBy({ ...person, run: { eventSource: "wait" }, continuation: true })).toBeUndefined();
+  });
+
   it("knows a deleted bot from an idle one", () => {
     expect([host.botBusy("bot-1"), host.botBusy("gone")]).toEqual([false, undefined]);
   });
@@ -171,5 +201,14 @@ describe("the store side of waits", () => {
     ]) expect(waitContinuesHere({ ...run, ...patch }, "bot-1", "t-1", store, "run-1")).toBe(false);
     store.messages[0]!.wait!.status = "expired";
     expect(waitContinuesHere(run, "bot-1", "t-1", store, "run-1")).toBe(false);
+  });
+
+  it("names the wait a follow-up's line starts, only for the turn that wait's own run started", () => {
+    const run = { id: "run-1", eventSource: "wait" as const, triggerSource: "webhook" as const, webhookId: "wait:w1", deliveryId: "w1" };
+    expect(waitLineFields(run, "run-1")).toEqual({ waitId: "w1" });
+    expect(waitLineFields(run, undefined)).toEqual({});
+    expect(waitLineFields(null, "run-1")).toEqual({});
+    for (const patch of [{ id: "other" }, { eventSource: "app" as const }, { triggerSource: "schedule" as const }, { webhookId: "wait:w2" }, { deliveryId: undefined }])
+      expect(waitLineFields({ ...run, ...patch }, "run-1")).toEqual({});
   });
 });

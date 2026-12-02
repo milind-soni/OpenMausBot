@@ -1,8 +1,10 @@
 import { chiefTidies } from "../chief-of-staff.ts";
 import type { Coordinator, HandoffView } from "../coordinator.ts";
+import { mainThreadChoicePatch } from "../main-thread.ts";
 import { reachablePeers } from "../peer-roster.ts";
-import { threadTitleFrom, type BotRecord, type Store, type TaskRecord } from "../store.ts";
+import { isProjectEmoji, threadTitleFrom, type BotRecord, type Store, type TaskRecord } from "../store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
+import { closeRoomThreadAtTurnEnd } from "../room-thread-close.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
 
 const THREADS_PAGE = 100;
@@ -16,15 +18,19 @@ interface ThreadRow {
   /** Why a queued handoff hasn't started (host/queued-reason.ts). */
   waiting?: string;
   openedBy?: string;
+  /** The person's sidebar no longer shows it. */
+  archived?: true;
 }
 
 /** Only dispatch inside the internal capability gate: `from` and `fromThreadId` come from the caller's capability. */
 export function createInternalThreadRoutes(deps: {
-  store: Pick<Store, "bot" | "bots" | "tasks" | "taskByThread" | "appendMessage" | "patchTask" | "setTaskClosedBy" | "renameTask">;
-  coordinator: Pick<Coordinator, "awaitingAnswer" | "parkedDirect" | "activeDirect" | "active">;
+  store: Pick<Store, "bot" | "bots" | "tasks" | "taskByThread" | "appendMessage" | "patchTask" | "setTaskClosedBy" | "renameTask" | "patchBot" | "groupByThread" | "groupTaskByThread" | "createProject">;
+  coordinator: Pick<Coordinator, "threadActivity" | "awaitingAnswer" | "activeDirect">;
   from: BotRecord;
   fromThreadId: string;
   ownsThread(botId: string, threadId: string): boolean;
+  /** The bot's threads that may be its main thread (server/index.ts mainThreadTasks), as the person's own choice uses. */
+  mainThreadTasks(botId: string): TaskRecord[];
   /** A turn that may use the lent Mac sees only owner-only conversations: a title is words too. */
   shown(threadId: string): boolean;
   threadBusy(botId: string, threadId: string): boolean;
@@ -41,29 +47,9 @@ export function createInternalThreadRoutes(deps: {
       if (!deps.ownsThread(from.id, fromThreadId)) {
         return json(res, 403, { error: "source conversation does not belong to sender" });
       }
-      const rows: ThreadRow[] = [];
-      const stateOf = (bot: BotRecord, task: TaskRecord) => {
-        if (task.activity === "waiting-on-you" || coordinator.awaitingAnswer(task.threadId)) return "waiting-on-you" as const;
-        if (deps.threadBusy(bot.id, task.threadId)) return "running" as const;
-        if (coordinator.parkedDirect(task.threadId)) return "waiting-on-you" as const;
-        if (deps.queuedThreadPosition(bot.id, task.threadId) !== null) return "queued" as const;
-        if (coordinator.activeDirect(task.threadId)) return "queued" as const;
-        if (task.closedBy) return "closed" as const;
-        return "idle" as const;
-      };
-      // A queued handoff says why it waits and which handoff it is, so a bot can tell the person and match a report.
-      const queued = (bot: BotRecord, task: TaskRecord, state: ThreadState): Pick<ThreadRow, "waiting" | "delegationId"> => {
-        const node = state === "queued" ? coordinator.active().find((n) => n.threadId === task.threadId && n.botId === bot.id && !n.groupId && n.status === "queued") : undefined;
-        return node ? { waiting: deps.queuedReason(node, bot.id === from.id ? deps.shown : undefined), delegationId: node.id } : {};
-      };
+      const visible: { bot: BotRecord; task: TaskRecord; openedAt: number; openedBy?: string }[] = [];
       for (const task of store.tasks(from.id)) {
-        if (!deps.shown(task.threadId)) continue;
-        const state = stateOf(from, task);
-        rows.push({
-          threadId: task.threadId, botId: from.id, botName: from.name, title: task.title,
-          state, unread: task.unread === true, openedAt: task.openedBy?.at ?? task.createdAt,
-          delegationId: task.openedBy?.delegationId, own: true, ...queued(from, task, state),
-        });
+        if (deps.shown(task.threadId)) visible.push({ bot: from, task, openedAt: task.openedBy?.at ?? task.createdAt });
       }
       for (const peer of reachablePeers(store.bots, from)) {
         for (const task of store.tasks(peer.id)) {
@@ -71,20 +57,36 @@ export function createInternalThreadRoutes(deps: {
           if (!opener || !deps.shown(task.threadId)) continue;
           const mine = opener.botId === from.id;
           if (!mine && !chiefTidies(from, task, store.bot(opener.botId), peer)) continue;
-          const state = stateOf(peer, task);
-          rows.push({
-            threadId: task.threadId, botId: peer.id, botName: peer.name, title: task.title,
-            state, unread: task.unread === true, openedAt: opener.at,
-            delegationId: opener.delegationId, own: false, ...queued(peer, task, state),
-            ...(mine ? {} : { openedBy: opener.name }),
-          });
+          visible.push({ bot: peer, task, openedAt: opener.at, ...(mine ? {} : { openedBy: opener.name }) });
         }
       }
-      rows.sort((a, b) => b.openedAt - a.openedAt);
+      visible.sort((a, b) => b.openedAt - a.openedAt);
       const asked = Number(url.searchParams.get("page"));
       const page = Number.isSafeInteger(asked) && asked > 0 ? asked : 1;
       const start = (page - 1) * THREADS_PAGE;
-      return json(res, 200, { threads: rows.slice(start, start + THREADS_PAGE), total: rows.length, page, pageSize: THREADS_PAGE });
+      const selected = visible.slice(start, start + THREADS_PAGE);
+      if (selected.length === 0) return json(res, 200, { threads: [], total: visible.length, page, pageSize: THREADS_PAGE });
+      const pageThreads = new Map<string, Set<string>>();
+      for (const { bot, task } of selected) {
+        let bots = pageThreads.get(task.threadId);
+        if (!bots) { bots = new Set(); pageThreads.set(task.threadId, bots); }
+        bots.add(bot.id);
+      }
+      const activity = coordinator.threadActivity(pageThreads);
+      const threads = selected.map(({ bot, task, openedAt, openedBy }): ThreadRow => {
+        const state: ThreadState = (!task.closedBy && task.activity === "waiting-on-you") || activity.awaitingAnswer.has(task.threadId) ? "waiting-on-you"
+          : deps.threadBusy(bot.id, task.threadId) ? "running"
+          : deps.queuedThreadPosition(bot.id, task.threadId) !== null || activity.activeDirect.has(task.threadId) ? "queued"
+          : task.closedBy ? "closed" : "idle";
+        const node = state === "queued" ? activity.queued.get(task.threadId)?.get(bot.id) : undefined;
+        return {
+          threadId: task.threadId, botId: bot.id, botName: bot.name, title: task.title,
+          state, unread: task.unread === true, openedAt, delegationId: task.openedBy?.delegationId,
+          own: bot.id === from.id, ...(node ? { waiting: deps.queuedReason(node, bot.id === from.id ? deps.shown : undefined), delegationId: node.id } : {}),
+          ...(openedBy !== undefined ? { openedBy } : {}), ...(task.archivedAt !== undefined ? { archived: true } : {}),
+        };
+      });
+      return json(res, 200, { threads, total: visible.length, page, pageSize: THREADS_PAGE });
     }
     // rename_thread names only the conversation the turn speaks in. A room's thread is the room's, and an automation's
     // chat keeps the name its runs find it by.
@@ -105,6 +107,74 @@ export function createInternalThreadRoutes(deps: {
       if (!renamed) return json(res, 404, { error: "this conversation is not one of your own threads" });
       return json(res, 200, { renamed: true, title: renamed.title, previous });
     }
+    // set_main_thread: a bot sets or clears its own main thread, as the person's "Set as main thread" does, under the same
+    // rule (an open conversation, never an automation run or an archived one). Never a teammate's.
+    if (method === "POST" && path === "/api/internal/main-thread") {
+      if (!deps.ownsThread(from.id, fromThreadId)) {
+        return json(res, 403, { error: "source conversation does not belong to sender" });
+      }
+      const body = await deps.readBody() as { mainThreadId?: unknown; clear?: unknown } | null;
+      if (body?.clear === true) {
+        store.patchBot(from.id, mainThreadChoicePatch([], null)!);
+        return json(res, 200, { cleared: true });
+      }
+      const threadId = typeof body?.mainThreadId === "string" && body.mainThreadId.trim() ? body.mainThreadId.trim() : fromThreadId;
+      const task = store.taskByThread(from.id, threadId);
+      if (!task || !deps.shown(threadId)) {
+        return json(res, 404, { error: "that is not one of your own threads (a room's thread or a teammate's cannot be your main thread) — call list_threads" });
+      }
+      const choice = mainThreadChoicePatch(deps.mainThreadTasks(from.id), threadId);
+      if (!choice) {
+        const why = task.routineRunId ? "it holds an automation run" : task.archivedAt !== undefined ? "it is archived" : "it is not one of your conversations that can be main";
+        return json(res, 409, { error: `#${task.title} cannot be your main thread: ${why}` });
+      }
+      store.patchBot(from.id, choice);
+      return json(res, 200, { threadId, title: task.title });
+    }
+    // chat_folders: a bot lists and creates its own sidebar folders and moves its own threads, under the person's rules.
+    if ((method === "GET" && path === "/api/internal/folders") || (method === "POST" && (path === "/api/internal/folders" || path === "/api/internal/folders/move"))) {
+      if (!deps.ownsThread(from.id, fromThreadId)) {
+        return json(res, 403, { error: "source conversation does not belong to sender" });
+      }
+      if (method === "GET") {
+        const folders = store.bot(from.id)?.projects ?? [];
+        const own = store.tasks(from.id).filter((one) => one.projectId && deps.shown(one.threadId));
+        return json(res, 200, {
+          folders: folders.map((folder) => ({
+            ...folder, threads: own.filter((one) => one.projectId === folder.id).map((one) => ({ threadId: one.threadId, title: one.title })),
+          })),
+        });
+      }
+      const body = await deps.readBody() as Record<string, unknown> | null;
+      // Read after the body: the person may have added or removed a folder meanwhile.
+      const folders = store.bot(from.id)?.projects ?? [];
+      const sameName = (name: string) => folders.filter((folder) => folder.name.toLowerCase() === name.toLowerCase());
+      if (path === "/api/internal/folders") {
+        const name = typeof body?.name === "string" ? body.name.trim() : "";
+        if (!name || name.length > 80) return json(res, 400, { error: "the folder needs a name of 1 to 80 characters" });
+        if (body?.emoji != null && !isProjectEmoji(body.emoji)) return json(res, 400, { error: "emoji must be a single emoji, or left out" });
+        const existing = sameName(name)[0];
+        if (existing) return json(res, 200, { folder: existing, existed: true });
+        const folder = store.createProject(from.id, name, isProjectEmoji(body?.emoji) ? body.emoji : undefined);
+        if (!folder) return json(res, 404, { error: "your bot is gone" });
+        return json(res, 200, { folder });
+      }
+      if (body?.moveThreadId != null && typeof body.moveThreadId !== "string") return json(res, 400, { error: "thread_id must be a thread id from list_threads, or left out for this thread" });
+      if (typeof body?.folder !== "string") return json(res, 400, { error: "folder must be a folder name or id, or \"\" to take the thread out of its folder" });
+      const threadId = typeof body.moveThreadId === "string" && body.moveThreadId.trim() ? body.moveThreadId.trim() : fromThreadId;
+      const task = store.taskByThread(from.id, threadId);
+      if (!task || !deps.shown(threadId)) {
+        return json(res, 404, { error: "that is not one of your own threads (a room's thread or a teammate's stays where it is) — call list_threads" });
+      }
+      const wanted = body.folder.trim();
+      const byId = folders.find((folder) => folder.id === wanted);
+      const named = byId ? [byId] : wanted ? sameName(wanted) : [];
+      if (wanted && named.length === 0) return json(res, 404, { error: `you have no folder named "${wanted}" — create it first, or call chat_folders with action list` });
+      if (named.length > 1) return json(res, 409, { error: `you have ${named.length} folders named "${wanted}" — use the folder id from chat_folders list` });
+      const folder = named[0];
+      if (!store.patchTask(from.id, threadId, { projectId: folder?.id })) return json(res, 404, { error: "that thread is gone" });
+      return json(res, 200, { threadId, title: task.title, folder: folder ?? null });
+    }
     // close_thread folds a thread, never deletes it (a person's confirmed action), and never while it runs.
     const closeMatch = method === "POST" ? path.match(/^\/api\/internal\/threads\/([\w-]+)\/close$/) : null;
     if (!closeMatch) return PASS;
@@ -112,6 +182,13 @@ export function createInternalThreadRoutes(deps: {
       return json(res, 403, { error: "source conversation does not belong to sender" });
     }
     const threadId = closeMatch[1]!;
+    const room = threadId === fromThreadId ? store.groupByThread(threadId) : undefined;
+    if (room && !room.dm) {
+      const task = store.groupTaskByThread(room.id, threadId);
+      if (!task || !room.memberIds.includes(from.id)) return json(res, 404, { error: "this room thread is gone, or you are no longer in its room" });
+      if (task.closedAt === undefined) closeRoomThreadAtTurnEnd(threadId, from);
+      return json(res, 200, { closed: true, room: true, threadId, title: task.title, ...(task.closedAt !== undefined ? { alreadyClosed: true } : {}) });
+    }
     const owner = [from, ...reachablePeers(store.bots, from)].find((bot) => store.taskByThread(bot.id, threadId));
     const task = owner ? store.taskByThread(owner.id, threadId) : undefined;
     if (!owner || !task || !deps.shown(threadId)) return json(res, 404, { error: "no such thread — call list_threads for the ones you can see" });
@@ -126,7 +203,7 @@ export function createInternalThreadRoutes(deps: {
       return json(res, 409, { error: `#${task.title} is still running — wait for it to finish (list_threads), or the person can stop it from the app` });
     }
     if (task.closedBy) {
-      return json(res, 200, { closed: true, alreadyClosed: true, threadId, title: task.title, botName: owner.name, closedBy: task.closedBy.name });
+      return json(res, 200, { closed: true, alreadyClosed: true, threadId, title: task.title, botName: owner.name, closedBy: task.closedBy.name, archived: task.archivedAt !== undefined });
     }
     store.appendMessage(threadId, {
       role: "bot",
@@ -136,6 +213,6 @@ export function createInternalThreadRoutes(deps: {
     });
     if (task.unread) store.patchTask(owner.id, threadId, { unread: false });
     store.setTaskClosedBy(owner.id, threadId, { botId: from.id, name: from.name, at: Date.now() });
-    return json(res, 200, { closed: true, threadId, title: task.title, botName: owner.name });
+    return json(res, 200, { closed: true, threadId, title: task.title, botName: owner.name, archived: task.archivedAt !== undefined });
   };
 }

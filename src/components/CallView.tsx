@@ -5,7 +5,9 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AudioLines, Check, ChevronDown, Loader2, Phone, PhoneOff, X } from "lucide-react";
 
 import { useShowThreads } from "@/lib/thread-preferences";
-import { openBot, useStore, visibleMessages, type Bot } from "@/state/store"; import { isNewChatThread } from "@/state/new-chat";
+import { openBot, visibleMessages, type Bot } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
+import { sameFields, useStoreActions, useStoreDispatch, useStoreSelector } from "@/state/store-select"; import { isNewChatThread } from "@/state/new-chat";
 import { cn } from "@/lib/cn";
 import { useMenuMotion } from "./MenuMotion";
 import { currentCall, deferCallCleanup, endCall, startCall, useOnCall } from "@/lib/call";
@@ -27,10 +29,11 @@ import { callStarted } from "@/lib/product-events";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
 import { callCapabilityHelp, type CallCapabilityHelp } from "@/lib/call-capability";
 import { onCallStartRequest } from "@/lib/call-start-request";
-import { CALL_ENDPOINT_MS, listensHere, missingListenKey, speechBridge } from "@/lib/speech";
+import { CALL_ENDPOINT_MS, callSpeechEndNote, listensHere, missingListenKey, speechBridge } from "@/lib/speech";
 import { VoiceSetupDialog } from "./lazy-screens";
 import { openBotSettings } from "./bot-panel/panel-link";
 import { MENU_SHEET } from "./menu-recipe";
+import { DismissWarning } from "./DismissWarning";
 
 type Phase = "listening" | "sending" | "working" | "speaking";
 
@@ -38,12 +41,21 @@ type Phase = "listening" | "sending" | "working" | "speaking";
  * composer's own button: two buttons answering it would start two calls. */
 export type CallButtonPlacement = "header" | "composer" | "panel";
 
+/** Each bot's Live start from a blank chat, kept outside the button: making the conversation changes the chat's thread,
+ * which remounts the composer and the button inside it. */
+const liveStarts = new Map<string, { request: number; waiting: number }>();
+function liveStartOf(botId: string): { request: number; waiting: number } {
+  let pending = liveStarts.get(botId);
+  if (!pending) liveStarts.set(botId, (pending = { request: 0, waiting: 0 }));
+  return pending;
+}
+
 /** `fill` (Simple composer): a round button in that colour with its glyph in `ink`, and no chevron; the + menu picks the
  * call mode. */
 /** `inverse` (phone composer): a round ink-coloured button with an app-coloured glyph: white on Midnight, dark on Meadow. */
 /** `modeMenu: false` drops the call-mode chevron beside the button, for a composer whose + menu offers the modes. */
 export function CallButton({ bot, placement = "header", fill, ink, inverse, modeMenu }: { bot: Bot; placement?: CallButtonPlacement; fill?: string; ink?: string; inverse?: boolean; modeMenu?: boolean }) {
-  const { state } = useStore();
+  const store = useStoreRef();
   return (
     <CallTargetButton
       placement={placement}
@@ -54,11 +66,12 @@ export function CallButton({ bot, placement = "header", fill, ink, inverse, mode
       targetId={bot.id}
       targetName={bot.name}
       threadId={bot.threadId}
+      liveOverride={bot.liveOverride?.provider}
       voices={[bot.voice]}
       setupBotId={bot.id}
       requireExplicitVoices={false}
       liveCapable
-      onStart={(mode) => callStarted(state.instances, bot.modelSelection?.instanceId, mode)}
+      onStart={(mode) => callStarted(store.state().instances, bot.modelSelection?.instanceId, mode)}
     />
   );
 }
@@ -67,6 +80,7 @@ export function CallTargetButton({
   targetId,
   targetName,
   threadId,
+  liveOverride,
   voices,
   setupBotId,
   requireExplicitVoices,
@@ -86,17 +100,19 @@ export function CallTargetButton({
   targetId: string;
   targetName: string;
   threadId?: string;
+  liveOverride?: NonNullable<Bot["liveOverride"]>["provider"];
   voices: Array<string | undefined>;
   setupBotId?: string;
   requireExplicitVoices: boolean;
   liveCapable?: boolean;
   onStart: (mode: CallMode) => void;
 }) {
-  const { state, dispatch } = useStore();
+  const { config, liveCall } = useStoreSelector((state) => ({ config: state.config, liveCall: state.liveCall }), sameFields);
+  const { dispatch, flushBotPatches } = useStoreActions();
   const showThreads = useShowThreads();
   const { capabilities, ready: capabilitiesReady } = useDesktopCapabilities();
   const media = useLiveMedia();
-  const liveThreadId = liveCapable && !isNewChatThread(threadId) ? threadId : undefined;
+  const liveThreadId = liveCapable ? threadId : undefined;
   const canLive = liveThreadId !== undefined;
   // Check Live first: startCall also marks the target as on a call.
   const liveRunning = isLiveCallRunning(media.phase);
@@ -106,29 +122,33 @@ export function CallTargetButton({
   const active = onCall || onLiveCall;
   const remoteClient = globalThis.window?.ogb?.remoteClient?.active === true;
   const capabilityHelp = capabilitiesReady
-    ? callCapabilityHelp(capabilities, Boolean(speechBridge(state.config)?.speechStart), missingListenKey(capabilities, state.config))
+    ? callCapabilityHelp(capabilities, Boolean(speechBridge(config)?.speechStart), missingListenKey(capabilities, config))
     : null;
   const supported = capabilitiesReady && !capabilityHelp;
   const localVoice = localSystemVoiceActive();
-  const configured = localVoice || Boolean(state.config?.tts?.configured);
+  const configured = localVoice || Boolean(config?.tts?.configured);
   const everyTargetHasVoice = voices.length > 0 && voices.every((voice) => Boolean(voice));
   const voiceReady =
     localVoice ||
-    (configured && (requireExplicitVoices ? everyTargetHasVoice : Boolean(state.config?.tts?.ready || everyTargetHasVoice)));
-  const turnsHere = !capabilitiesReady || listensHere(capabilities, state.config);
+    (configured && (requireExplicitVoices ? everyTargetHasVoice : Boolean(config?.tts?.ready || everyTargetHasVoice)));
+  const turnsHere = !capabilitiesReady || listensHere(capabilities, config);
   const mode = effectiveCallMode(useCallMode(), { turnsHere, canLive });
   const liveMode = canLive && mode === "live";
   const turnsReady = capabilitiesReady && supported && voiceReady;
   const unavailable = !active && !liveElsewhere && !liveMode && !turnsReady;
-  const lineHeldElsewhere = liveMode && !onCall && liveLineHeldElsewhere(media, state.liveCall);
+  const lineHeldElsewhere = liveMode && !onCall && liveLineHeldElsewhere(media, liveCall);
   const voiceSetupRequired = capabilitiesReady && supported && !voiceReady;
-  const cloudHome = state.config?.cloudHome === true;
+  const cloudHome = config?.cloudHome === true;
   const [helpOpen, setHelpOpen] = useState(false);
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
   const [voiceSetupBotId, setVoiceSetupBotId] = useState(setupBotId);
   if (voiceSetupRequired && setupBotId !== voiceSetupBotId) setVoiceSetupBotId(setupBotId);
   const shownSetupBotId = voiceSetupRequired ? setupBotId : voiceSetupBotId;
-  const setupBot = shownSetupBotId ? state.bots.find((candidate) => candidate.id === shownSetupBotId) : undefined;
+  const needSetupBot = Boolean((voiceSetupRequired || voiceSetupOpen) && shownSetupBotId);
+  const { setupBot, elsewhereName } = useStoreSelector((state) => ({
+    setupBot: needSetupBot ? state.bots.find((candidate) => candidate.id === shownSetupBotId) : undefined,
+    elsewhereName: liveElsewhere ? state.bots.find((candidate) => candidate.id === media.botId)?.name : undefined,
+  }), sameFields);
   const helpMotion = useMenuMotion(Boolean(unavailable && helpOpen));
   const [menuOpen, setMenuOpen] = useState(false);
   const startPrompt = canLive && !active && media.needsKey && media.botId === targetId;
@@ -139,7 +159,6 @@ export function CallTargetButton({
   const helpId = useId();
   const menuId = useId();
   const keyId = useId();
-  const elsewhereName = liveElsewhere ? state.bots.find((candidate) => candidate.id === media.botId)?.name : undefined;
   const composer = placement === "composer";
   const round = Boolean(fill) || Boolean(inverse) || placement === "panel" || !modeMenu;
   const label = active
@@ -178,12 +197,34 @@ export function CallTargetButton({
 
   useEffect(() => () => dismissStartPrompt(targetId), [targetId]);
 
+  // A Live call from a blank chat starts once its conversation is made and its held settings are saved; a later start
+  // or a Turns call cancels it, and pressing Live again meanwhile waits for that same start.
+  useEffect(() => { if (onCall) liveStartOf(targetId).request++; }, [onCall, targetId]);
   const start = (next: CallMode) => {
     setHelpOpen(false);
     setMenuOpen(false);
+    for (const [other, start] of liveStarts) {
+      if (other !== targetId) {
+        start.request++;
+        liveStarts.delete(other);
+      }
+    }
+    const pending = liveStartOf(targetId);
+    if (next === "live" && pending.waiting && pending.waiting === pending.request) return;
+    const request = ++pending.request;
     if (next === "live" && liveThreadId !== undefined) {
       onStart("live");
-      void startLiveCall({ botId: targetId, threadId: liveThreadId, provider: state.config?.live?.provider });
+      const live = async (thread: string) => {
+        const saved = await flushBotPatches?.(targetId);
+        if (pending.waiting === request) pending.waiting = 0;
+        const provider = (saved ? saved.liveOverride?.provider : liveOverride) ?? config?.live?.provider;
+        if (pending.request === request) void startLiveCall({ botId: targetId, threadId: thread, provider });
+      };
+      pending.waiting = request;
+      if (isNewChatThread(liveThreadId)) {
+        const failed = () => { if (pending.waiting === request) pending.waiting = 0; };
+        dispatch({ type: "makeNewChat", botId: targetId, threadId: liveThreadId, onMade: live, onError: failed });
+      } else void live(liveThreadId);
       return;
     }
     if (!turnsReady) {
@@ -234,7 +275,7 @@ export function CallTargetButton({
 
   if (lineHeldElsewhere) return null;
   return (
-    <div ref={rootRef} className="relative flex items-center gap-0.5">
+    <div ref={rootRef} data-call-root={placement} className="relative flex items-center gap-0.5">
       <button
         ref={buttonRef}
         disabled={liveElsewhere || (onLiveCall && media.phase === "ending")}
@@ -334,9 +375,9 @@ export function CallTargetButton({
         <div
           ref={keyRef}
           id={keyId}
-          className={cn("animate-pop-in absolute right-0 z-30 max-h-[calc(100dvh-80px)] w-[340px] max-w-[90vw] overflow-y-auto overscroll-contain rounded-xl shadow-2xl", composer ? "bottom-full mb-1.5" : "top-full mt-1.5")}
+          className={cn("animate-menu-in absolute right-0 z-30 max-h-[calc(100dvh-80px)] w-[340px] max-w-[90vw] overflow-y-auto overscroll-contain rounded-xl shadow-2xl", composer ? "bottom-full mb-1.5" : "top-full mt-1.5")}
         >
-          <LiveKeyNeeded />
+          <LiveKeyNeeded override={liveOverride} />
         </div>
       )}
 
@@ -357,7 +398,7 @@ export function CallTargetButton({
                 start("live");
               }}
               className="mt-2.5 mr-2 rounded-lg border border-hairline px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-raised"
-              title={callModeHint("live", { cloudHome })}
+              title={callModeHint("live", { cloudHome, config })}
             >
               {t("call.live.startInstead")}
             </button>
@@ -410,7 +451,7 @@ export function CallModeMenu({ id, mode, onChoose, onClose, placement = "header"
   onChoose: (mode: CallMode) => void;
   onClose: () => void;
 }) {
-  const { state } = useStore();
+  const config = useStoreSelector((state) => state.config);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     ref.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
@@ -425,7 +466,7 @@ export function CallModeMenu({ id, mode, onChoose, onClose, placement = "header"
         if (event.key === "Tab") onClose();
         else navigateThreadMenu(event);
       }}
-      className={cn("animate-pop-in absolute right-0 z-30 w-[280px] text-left", MENU_SHEET, placement === "composer" ? "bottom-full mb-1.5" : "top-full mt-1.5")}
+      className={cn("animate-menu-in absolute right-0 z-30 w-[280px] text-left", MENU_SHEET, placement === "composer" ? "bottom-full mb-1.5" : "top-full mt-1.5")}
     >
       {CALL_MODES.map((entry) => {
         const unavailable = entry.id === "turns" ? turnsUnavailable : null;
@@ -448,7 +489,7 @@ export function CallModeMenu({ id, mode, onChoose, onClose, placement = "header"
             <span className="min-w-0 flex-1">
               <span className={cn("block text-[14px] leading-[18px]", unavailable ? "text-ink-tertiary" : "text-ink")}>{t(entry.label)}</span>
               <span className="mt-0.5 block text-[12px] leading-[1.4] text-ink-secondary">
-                {unavailable ? `${unavailable.label}. ${unavailable.reason}` : callModeHint(entry.id, { cloudHome, config: state.config })}
+                {unavailable ? `${unavailable.label}. ${unavailable.reason}` : callModeHint(entry.id, { cloudHome, config })}
               </span>
             </span>
             {mode === entry.id && <Check size={14} className="mt-0.5 shrink-0 text-accent" aria-hidden="true" />}
@@ -472,14 +513,17 @@ export function CallOverlay({ bot }: { bot: Bot }) {
 }
 
 function Call({ bot }: { bot: Bot }) {
-  const { state, dispatch } = useStore();
+  const config = useStoreSelector((state) => state.config);
+  const dispatch = useStoreDispatch();
   // One bridge for the whole call: a voice change mid-call must not stop or hear through another.
-  const [bridge] = useState(() => speechBridge(state.config));
+  const [bridge] = useState(() => speechBridge(config));
   const speech = useSpeech();
   const initialPhase: Phase = bot.busy ? "working" : "listening";
   const [phase, setPhase] = useState<Phase>(initialPhase);
   const [heard, setHeard] = useState("");
   const [note, setNote] = useState<string | null>(null);
+  // The × hides this note's words only; "Try microphone" stays, since the call has stopped listening.
+  const [dismissedNote, setDismissedNote] = useState<string | null>(null);
   const pushToTalk = usePushToTalk(bot.id, bridge, phase === "listening", () => {
     setNote(t("call.turns.pushToTalkFailed"));
   });
@@ -535,6 +579,8 @@ function Call({ bot }: { bot: Bot }) {
     });
   }, [bridge, bot.id, move]);
 
+  const playbackRate = useRef(bot.voicePlaybackRate ?? config?.tts?.playbackRate ?? 1);
+  playbackRate.current = bot.voicePlaybackRate ?? config?.tts?.playbackRate ?? 1;
   const say = useCallback(
     async (text: string) => {
       if (!alive.current || currentCall() !== bot.id) return false;
@@ -543,7 +589,7 @@ function Call({ bot }: { bot: Bot }) {
       // mic.
       move("speaking");
       hush();
-      await speaker.speak(text, { botId: bot.id, voiceId: bot.voice });
+      await speaker.speak(text, { botId: bot.id, voiceId: bot.voice, playbackRate: playbackRate.current });
       return alive.current && currentCall() === bot.id && sayGeneration.current === mine;
     },
     [bot.id, bot.voice, hush, move],
@@ -650,13 +696,7 @@ function Call({ bot }: { bot: Bot }) {
       }
       if (code === 1) {
         setNote(
-          message ?? t(reason === "helper-build-failed"
-            ? "call.turns.helperBuildFailed"
-            : reason === "dictation-disabled"
-              ? "composer.dictation.disabled"
-              : reason === "speech-not-authorized"
-                ? "call.turns.speechNotAuthorized"
-                : "composer.dictation.failed"),
+          message ?? t(callSpeechEndNote(reason)),
         );
         return;
       }
@@ -816,7 +856,7 @@ function Call({ bot }: { bot: Bot }) {
 
       {note && (
         <div className="flex max-w-[460px] flex-col items-center gap-2 text-center text-[13px] text-warning">
-          <span>{note}</span>
+          {note !== dismissedNote && <span className="flex items-start gap-1.5"><span className="min-w-0 break-words">{note}</span><DismissWarning onDismiss={() => setDismissedNote(note)} /></span>}
           <button
             onClick={listen}
             className="rounded-full border border-warning/40 px-3 py-1.5 text-[12px] hover:bg-warning/10"

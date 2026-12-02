@@ -1,6 +1,33 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { createLocalVmAvailability } from "./local-vm-availability.ts";
+import type { ContainerComputerStatus } from "./container-computer.ts";
+import { createLocalVmAvailability, waitForLocalVmDesktop } from "./local-vm-availability.ts";
+
+it("bounds the Local VM readiness wait and preserves the probe's failure reason", async () => {
+  const status = {
+    image: true, imageMatches: true, managed: true, container: "running",
+    network: "loopback", security: "hardened", persistence: "durable",
+    ready: false, problem: "Cua Driver is starting",
+  } as ContainerComputerStatus;
+  vi.useFakeTimers();
+  try {
+    const probe = vi.fn(async () => status);
+    const result = waitForLocalVmDesktop(status, probe, () => true);
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(await result).toMatchObject({ ready: false, problem: "Timed out waiting for the Local VM desktop. Cua Driver is starting" });
+    expect(probe).toHaveBeenCalledTimes(44);
+
+    let current = true;
+    probe.mockClear();
+    const cancelled = waitForLocalVmDesktop(status, probe, () => current);
+    current = false;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await cancelled).toBe(status);
+    expect(probe).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -52,5 +79,14 @@ describe("whether this server can give a bot a Local VM", () => {
     const availability = createLocalVmAvailability(async () => ({ daemonUp: true }));
     await flush();
     expect(availability.available()).toBe(true);
+  });
+
+  it("starts its first read at once, so the first turn already lists the tools every later turn lists", async () => {
+    let probes = 0;
+    const availability = createLocalVmAvailability(async () => { probes += 1; return { available: [] }; });
+    expect(probes).toBe(1);
+    await flush();
+    const turns = [availability.available(), availability.available()];
+    expect(turns).toEqual([false, false]);
   });
 });

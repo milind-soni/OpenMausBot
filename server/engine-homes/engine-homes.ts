@@ -10,7 +10,7 @@ import type { Audience } from "../audience.ts";
 import type { ProviderInstance } from "../contracts.ts";
 import { audienceHome, audienceHomeKey, audienceHomes, homedSpawn, type HomedSpawn } from "./layout.ts";
 import { migrateEngineHomes, type MigrationResult, type MigrationThread } from "./migrate.ts";
-import { syncSignIns } from "./sign-ins.ts";
+import { linkSignInFolder, syncSignIns } from "./sign-ins.ts";
 
 export interface EngineHomesSetup {
   dataDir: string;
@@ -99,8 +99,13 @@ export class EngineHomes {
     const homed = homedSpawn(env, { dataDir: setup.dataDir, serverHome: setup.serverHome, home });
     for (const folder of homed.folders) mkdirSync(folder, { recursive: true, mode: 0o700 });
     const others = audienceHomes(setup.dataDir).filter((dir) => dir !== home);
-    syncSignIns(homed.shared, (target) => others.map((dir) => join(dir, relative(home, target))));
-    return homed;
+    // A folder that could not be linked keeps copies of its sign-ins, bound file by file in a box, as before.
+    const linked = homed.signInFolders.filter((folder) => {
+      try { const link = linkSignInFolder(folder); return link === "linked" || link === "same"; } catch { return false; }
+    });
+    const shared = [...homed.shared, ...homed.signInFolders.filter((folder) => !linked.includes(folder)).flatMap((folder) => folder.files)];
+    syncSignIns(shared, (target) => others.map((dir) => join(dir, relative(home, target))));
+    return { ...homed, shared, signInFolders: linked };
   }
 }
 
@@ -115,7 +120,7 @@ export function withEngineHomes(instance: ProviderInstance, homes: EngineHomes =
     ...adapter,
     sendTurn: (input) => homes.within(input.threadId, () => adapter.sendTurn(input), input.botId),
     ...(adapter.compactSession ? { compactSession: (threadId, options) => homes.within(threadId, () => adapter.compactSession!(threadId, options), options.botId) } : {}),
-    ...(adapter.prestart ? { prestart: { ...adapter.prestart, start: (input) => homes.within(input.threadId, () => adapter.prestart!.start(input), input.botId) } } : {}),
+    ...(adapter.prestart ? { prestart: { ...adapter.prestart, start: (input, waitMs) => homes.within(input.threadId, () => adapter.prestart!.start(input, waitMs), input.botId) } } : {}),
     ...(warm ? { cacheKeepWarm: {
       ...warm,
       ping: (threadId, options) => homes.within(threadId, () => warm.ping(threadId, options)),

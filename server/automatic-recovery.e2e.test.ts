@@ -262,6 +262,28 @@ it("recovers a coordinated specialist and returns its result to the Chief exactl
   });
 }, 90_000);
 
+it("tries the next backup when the first saved backup model is no longer offered", async () => {
+  await withRecoveryFixture({ enabled: false }, async ({ api, control, calls, backupPrompts }) => {
+    const { bot } = await control("new-bot", "--name", "Retired backup model");
+    const threadId = bot.activeTaskId;
+    await api("PATCH", `/api/bots/${bot.id}/tasks/${threadId}`, { modelSelection: primary, updateBotDefault: true });
+    await api("PATCH", `/api/bots/${bot.id}`, {
+      fallback: [{ instanceId: "secondary", model: "retired-fixture-model" }, backup],
+    });
+    const text = "RECOVER_PAST_RETIRED_MODEL_2C";
+    await control("send", "--bot", bot.id, "--task", threadId, "--text", text);
+    expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("settled");
+    expect(calls().filter(call => call.method === "initialize.error")).toHaveLength(1);
+    expect(calls().filter(call => call.method === "session/prompt")).toHaveLength(0);
+    expect(backupPrompts()).toHaveLength(1);
+    const after = (await api("GET", "/api/bots")).bots.find((entry: any) => entry.id === bot.id);
+    expect(after.modelSelection).toEqual(primary);
+    expect(after.tasks.find((task: any) => task.threadId === threadId)).toMatchObject({ modelSelection: backup, busy: false });
+    const { messages } = await control("messages", "--bot", bot.id, "--task", threadId, "--limit", "30");
+    expect(messages.filter((message: any) => message.role === "user" && message.text === text)).toHaveLength(1);
+  });
+}, 90_000);
+
 it.each([true, false])("uses the ordered bot list only for proven pre-prompt failures and leaves defaults and siblings unchanged (Automatic recovery on: %s)", async (enabled) => {
   await withRecoveryFixture({ enabled }, async ({ api, control, calls, backupPrompts, evidence }) => {
     const { bot } = await control("new-bot", "--name", "Ordered startup fallback");
@@ -425,10 +447,13 @@ it.each(["Stop", "new message"])("does not recover a superseded turn after %s", 
 
 it("carries an OpenCode bot at its usage limit on with the bot's own backup, and its next message stays there", async () => {
   await withRecoveryFixture({ enabled: false, method: "session/prompt", error: { code: -32603, message: "Free usage limit reached" } },
-    async ({ api, control, calls, backupPrompts, serverLog, evidence }) => {
+    async ({ api, control, calls, backupPrompts, backupReceipt, serverLog, evidence }) => {
       const { bot } = await control("new-bot", "--name", "Researcher");
       const threadId = bot.activeTaskId;
-      await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: primary, fallback: [backup] });
+      const selectedBackup = { ...backup, effort: "medium" };
+      await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: primary, fallback: [selectedBackup] });
+      const saved = (await api("GET", "/api/bots")).bots.find((entry: any) => entry.id === bot.id);
+      expect(saved.fallback).toEqual([selectedBackup]);
       const send = (text: string) => control("send", "--bot", bot.id, "--task", threadId, "--text", text);
       const wait = () => control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30");
       const prompts = () => calls().filter((call) => call.method === "session/prompt").length;
@@ -442,9 +467,11 @@ it("carries an OpenCode bot at its usage limit on with the bot's own backup, and
       expect(prompts(), "OpenCode refused it once").toBe(1);
       expect(backupPrompts(), "the backup answered the same message").toHaveLength(1);
       expect(JSON.stringify(backupPrompts()[0])).toContain("FIND_REEF_PAPERS_9W");
+      const { argv } = backupReceipt();
+      expect(argv.slice(argv.indexOf("--effort"), argv.indexOf("--effort") + 2)).toEqual(["--effort", "medium"]);
       expect((await messages()).filter((message) => message.tool?.name?.startsWith("notice: continuing on"))).toHaveLength(1);
       const task = (await api("GET", "/api/bots")).bots.find((entry: any) => entry.id === bot.id).tasks.find((entry: any) => entry.threadId === threadId);
-      expect(task.modelSelection).toEqual(backup);
+      expect(task.modelSelection).toEqual(selectedBackup);
 
       await send("try again");
       expect((await wait()).status).toBe("settled");

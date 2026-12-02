@@ -254,14 +254,35 @@ function DraftSection({ active, draft, defaultsMode, owner }: { active: Section;
   const { state } = useStore();
   const team = useTeamPeople();
   const derived = useBotSettingsDerived(bot);
+  const initialOrgSoulRef = useRef<string>(bot.soul ?? "");
+  const inheritedSoulRef = useRef<string | null>(bot.soul?.trim() ? (bot.soul ?? "") : null);
   if (active === "Identity") return <div className="space-y-4">
     <StartingRole draft={draft} defaultsMode={defaultsMode} />
     <IdentitySection bot={bot} patch={derived.patch} activeState={derived.activeState} mascotMotion={null}
       namePlaceholder={defaultsMode ? t("newBot.randomName") : undefined} />
     <label className="block text-[13px] text-ink-secondary">{t("newBot.team")}
-      <Select size="lg" className="mt-1.5 w-full" value={bot.section ?? ""} onChange={event => draft.patch({ section: event.target.value })}>
+      <Select size="lg" className="mt-1.5 w-full" value={bot.section ?? ""} onChange={event => {
+        const nextSection = event.target.value;
+        const deptDefaults = !defaultsMode && nextSection ? state.departmentMeta.defaults?.[nextSection] : undefined;
+        const currentSoul = bot.soul ?? "";
+        const canReplaceSoul = !currentSoul.trim() || (inheritedSoulRef.current !== null && currentSoul === inheritedSoulRef.current);
+        const nextSoul = canReplaceSoul ? (deptDefaults?.soul ?? initialOrgSoulRef.current) : undefined;
+        if (canReplaceSoul) inheritedSoulRef.current = nextSoul?.trim() ? nextSoul : null;
+        draft.patch({
+          section: nextSection,
+          ...(deptDefaults?.approvalMode ? { approvalMode: deptDefaults.approvalMode } : {}),
+          ...(deptDefaults?.modelSelection ? { modelSelection: deptDefaults.modelSelection } : {}),
+          ...(deptDefaults?.mcpServers ? { mcpServers: [...deptDefaults.mcpServers] } : {}),
+          ...(nextSoul !== undefined ? { soul: nextSoul } : {}),
+        });
+      }}>
         <option value="">{t("teamSettings.general")}</option>{[...new Set([...(state.sections ?? []), ...state.bots.map(bot => bot.section ?? "")])].filter(Boolean).map(name => <option key={name}>{name}</option>)}
       </Select>
+      {!defaultsMode && bot.section && state.departmentMeta.defaults?.[bot.section] && (
+        <span data-dept-defaults-note={bot.section} className="mt-1 block text-[12px] text-ink-secondary">
+          {t("team.defaults.appliedHint", { department: bot.section })}
+        </span>
+      )}
     </label>
     {owner && team && <label className="block text-[13px] text-ink-secondary" data-new-bot-reports-to>{t("lookedAfter.owner")}
       <Select size="lg" className="mt-1.5 w-full" value={owner.value ?? ""} onChange={event => owner.choose(event.target.value)}>

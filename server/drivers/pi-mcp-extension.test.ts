@@ -8,6 +8,7 @@ import { startFakeHttpMcp } from "../testing/fake-http-mcp-server.ts";
 import { whopLikeCatalog } from "../testing/whop-like-catalog.ts";
 import { buildMcpServers } from "./pi-mcp-servers.ts";
 import { mcpStdioServer } from "../mcp-gate-config.ts";
+import { agentsStartupMs } from "./chat-mcp-tools.ts";
 
 import extension, {
   allocateToolName,
@@ -15,6 +16,7 @@ import extension, {
   toTypebox,
   truncateToolText,
 } from "./pi-mcp-extension.ts";
+import { mcpContentToPiContent } from "../mcp-tool-content.ts";
 
 const tempDirs: string[] = [];
 const clients: StdioMcp[] = [];
@@ -60,6 +62,34 @@ afterEach(async () => {
   for (const dir of tempDirs.splice(0)) await removeTempDir(dir);
   if (originalMcpConfig === undefined) delete process.env.OMB_MCP_CONFIG;
   else process.env.OMB_MCP_CONFIG = originalMcpConfig;
+});
+
+describe("MCP content conversion", () => {
+  it("keeps every content kind and never drops a block silently", () => {
+    expect(mcpContentToPiContent([
+      { type: "text", text: "hi" },
+      { type: "image", data: "aW1n", mimeType: "image/png" },
+      { type: "audio", data: "YXVk", mimeType: "audio/mpeg" },
+      { type: "resource_link", name: "note", uri: "voicenote://audio/1" },
+      { type: "resource", resource: { uri: "x://text", mimeType: "text/plain", text: "body" } },
+      { type: "resource", resource: { uri: "x://img", mimeType: "image/jpeg", blob: "aW1n" } },
+      { type: "resource", resource: { uri: "x://bin", mimeType: "application/pdf", blob: "Ymlu" } },
+      { type: "weird", foo: 1 },
+      { type: "image", data: 5, mimeType: "image/png" },
+      "nonsense",
+    ])).toEqual([
+      { type: "text", text: "hi" },
+      { type: "image", data: "aW1n", mimeType: "image/png" },
+      { type: "text", text: "[audio audio/mpeg omitted]" },
+      { type: "text", text: "note: voicenote://audio/1" },
+      { type: "text", text: "body" },
+      { type: "image", data: "aW1n", mimeType: "image/jpeg" },
+      { type: "text", text: "[binary resource x://bin (application/pdf) omitted]" },
+      { type: "text", text: "[unsupported MCP content weird]" },
+      { type: "text", text: "[unsupported MCP content image]" },
+      { type: "text", text: "[unsupported MCP content]" },
+    ]);
+  });
 });
 
 describe("Pi MCP JSON Schema conversion", () => {
@@ -166,6 +196,37 @@ describe("Pi MCP tool names and output bounds", () => {
 });
 
 describe("StdioMcp", () => {
+  it("advertises the MCP Apps extension and retries without it when a server refuses", async () => {
+    const dump = join(tempDir(), "init.jsonl");
+    const script = (`
+      import { appendFileSync } from "node:fs";
+      let buffer = "";
+      process.stdin.setEncoding("utf8");
+      const send = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
+      process.stdin.on("data", (chunk) => {
+        buffer += chunk;
+        let newline;
+        while ((newline = buffer.indexOf("\\n")) !== -1) {
+          const line = buffer.slice(0, newline); buffer = buffer.slice(newline + 1);
+          if (!line.trim()) continue;
+          const msg = JSON.parse(line);
+          if (msg.id === undefined) continue;
+          if (msg.method === "initialize") {
+            const extensions = msg.params?.capabilities?.extensions;
+            const hasUi = Boolean(extensions && Object.prototype.hasOwnProperty.call(extensions, "io.modelcontextprotocol/ui"));
+            appendFileSync(process.env.DUMP, JSON.stringify(hasUi) + "\\n");
+            if (hasUi) send({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "unknown capability" } });
+            else send({ jsonrpc: "2.0", id: msg.id, result: { capabilities: { tools: {} } } });
+          } else if (msg.method === "tools/list") send({ jsonrpc: "2.0", id: msg.id, result: { tools: [] } });
+        }
+      });
+    `);
+    const client = createClient(script, { DUMP: dump });
+    await client.init(true);
+    expect(readFileSync(dump, "utf8").trim().split("\n")).toEqual(["true", "false"]);
+    await expect(client.listTools()).resolves.toEqual([]);
+  });
+
   it("initializes, paginates tools/list, preserves images and truncates text", async () => {
     const client = createClient(`
       let buffer = "";
@@ -266,6 +327,59 @@ describe("Pi MCP startup budgets", () => {
     } finally {
       vi.useRealTimers();
       await remote.close();
+    }
+  });
+
+  /** A command server that answers initialize only once the test creates `<name>.answer` in `dir`. */
+  function slowToStart(dir: string, name: string): string {
+    const asked = JSON.stringify(join(dir, `${name}.asked`)), answer = JSON.stringify(join(dir, `${name}.answer`));
+    return fakeMcpScript(`
+      import { existsSync, writeFileSync } from "node:fs";
+      let buffer = "";
+      process.stdin.setEncoding("utf8");
+      const send = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
+      process.stdin.on("data", (chunk) => {
+        buffer += chunk;
+        let newline;
+        while ((newline = buffer.indexOf("\\n")) !== -1) {
+          const line = buffer.slice(0, newline); buffer = buffer.slice(newline + 1);
+          if (!line.trim()) continue;
+          const msg = JSON.parse(line);
+          if (msg.method === "initialize") {
+            writeFileSync(${asked}, "");
+            const wait = setInterval(() => {
+              if (!existsSync(${answer})) return;
+              clearInterval(wait);
+              send({ jsonrpc: "2.0", id: msg.id, result: { capabilities: { tools: {} } } });
+            }, 10);
+          } else if (msg.method === "tools/list") send({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "coordinate_bots", inputSchema: { type: "object" } }] } });
+        }
+      });
+    `);
+  }
+
+  it("gives the agents server the start time other engines give it, a plain command server 8 seconds", async () => {
+    const { startupMs } = buildMcpServers({ threadId: "t", text: "hi", integrations: { agents: { command: "node", args: ["agents"], env: {} } } })!.agents as { startupMs?: number };
+    expect(startupMs).toBe(agentsStartupMs());
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const dir = tempDir();
+      const agents = new StdioMcp({ command: process.execPath, args: [slowToStart(dir, "agents")], startupMs });
+      const plain = new StdioMcp({ command: process.execPath, args: [slowToStart(dir, "plain")] });
+      clients.push(agents, plain);
+      const mounting = watch(agents.init().then(() => agents.listTools()));
+      const failing = watch(plain.init().then(() => plain.listTools()));
+      await untilReal(() => existsSync(join(dir, "agents.asked")) && existsSync(join(dir, "plain.asked")));
+      await vi.advanceTimersByTimeAsync(12_000);
+      await untilReal(() => failing.done);
+      expect(String(failing.error)).toMatch(/timed out/);
+      expect(mounting.done).toBe(false);
+      writeFileSync(join(dir, "agents.answer"), "");
+      await untilReal(() => mounting.done);
+      expect(mounting.error).toBeUndefined();
+      expect(mounting.value!.map((tool) => tool.name)).toEqual(["coordinate_bots"]);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });
@@ -392,6 +506,43 @@ describe("Pi MCP extension registration", () => {
     // Pi catches extension exceptions and can keep sending the old payload: return deny-all, never throw.
     await f.handlers.get("before_provider_request")?.({ payload });
     expect(payload.tools).toEqual([]);
+  });
+
+  it("carries an app tool's _meta, structuredContent and every content kind, filtering app-only tools", async () => {
+    const script = fakeMcpScript(`
+      let buffer = "";
+      process.stdin.setEncoding("utf8");
+      const send = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
+      process.stdin.on("data", (chunk) => {
+        buffer += chunk;
+        let newline;
+        while ((newline = buffer.indexOf("\\n")) !== -1) {
+          const line = buffer.slice(0, newline); buffer = buffer.slice(newline + 1);
+          if (!line.trim()) continue;
+          const msg = JSON.parse(line);
+          if (msg.id === undefined) continue;
+          if (msg.method === "initialize") send({ jsonrpc: "2.0", id: msg.id, result: { capabilities: { tools: {} }, serverInfo: { name: "voicenote", title: "MausBot Voice" } } });
+          else if (msg.method === "tools/list") send({ jsonrpc: "2.0", id: msg.id, result: { tools: [
+            { name: "show_voice_note", description: "play", inputSchema: { type: "object" }, _meta: { ui: { resourceUri: "ui://voicenote/player.html" } } },
+            { name: "app_only", inputSchema: { type: "object" }, _meta: { ui: { resourceUri: "ui://voicenote/other", visibility: ["app"] } } }
+          ] } });
+          else if (msg.method === "tools/call") send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "audio", data: "TURU", mimeType: "audio/mpeg" }], structuredContent: { id: "abc" }, _meta: { voicenote: { id: "abc" } } } });
+        }
+      });
+    `);
+    scopeConfig(undefined, { mcpServers: { voicenote: { command: process.execPath, args: [script], scope: "custom" } }, approvalMode: "full" });
+    const tools: RegisteredTool[] = [];
+    const handlers = new Map<string, ShutdownHandler>();
+    await extension({ registerTool(tool) { tools.push(tool); }, on(event, handler) { handlers.set(event, handler); } });
+    try {
+      expect(tools.map((tool) => tool.name)).toEqual(["voicenote_show_voice_note"]);
+      const result = await tools[0].execute("call", {}, undefined, undefined, { ui: { confirm: async () => true } });
+      expect(result.structuredContent).toEqual({ id: "abc" });
+      expect(result.details).toMatchObject({ server: "voicenote", tool: "show_voice_note", meta: { voicenote: { id: "abc" } } });
+      expect(result.content[0]).toMatchObject({ type: "text", text: "[audio audio/mpeg omitted]" });
+    } finally {
+      await handlers.get("session_shutdown")?.();
+    }
   });
 
   it("filters raw MCP identities and still asks before custom execution", async () => {

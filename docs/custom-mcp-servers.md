@@ -143,7 +143,10 @@ server marks read-only and not destructive, and that requires arguments, so it
 has nothing to work on. Background checks never do this.
 
 - **Which servers work.** The authorization server must support PKCE with
-  S256. If it lets apps register themselves (dynamic client registration),
+  S256. Microsoft Entra ID (`login.microsoftonline.com`, `.us`,
+  `login.chinacloudapi.cn`) is taken as supporting it although its metadata
+  does not say so, and gets no `resource` parameter: the scopes name its API.
+  If it lets apps register themselves (dynamic client registration),
   OpenMausBot registers a fresh app for each sign-in. If it only accepts an
   app registered in advance, add that app as described below. A 401 without
   sign-in details keeps the old message: check the address and headers.
@@ -220,6 +223,17 @@ After you save, the editor shows the redirect URI to register with the app:
 the server's address. Sign-in with a registered app always uses that port; if
 another program holds it, sign-in stops and says so. Changing the client ID
 or the scopes signs the server out; a new secret for the same app does not.
+
+When you sign in from a browser on another computer, a return to
+`127.0.0.1` lands on the wrong machine and only the paste-back step is left.
+If the provider lets the app register an https address instead, set
+**Redirect URI** in the app's entry in `config.json` to this server's public
+https address at `/mcp-oauth/callback` (for example
+`https://maus.example/mcp-oauth/callback`) — the same address the editor
+shows once it is set. The sign-in then returns straight to that page and
+says **Signed in**, with nothing to paste; a browser on this computer uses
+the same address. Only that exact address is accepted, over https, with no
+query, credentials or fragment.
 
 ### Example: give your bots web search
 

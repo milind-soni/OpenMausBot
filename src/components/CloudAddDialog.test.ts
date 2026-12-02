@@ -135,6 +135,14 @@ describe("each screen of the sheet says one thing and offers one next step", () 
     for (const gone of ["Personal", "$29", "Your plan"]) expect(text(theirs)).not.toContain(gone);
   });
 
+  it("Choose tells someone with bots on this computer that a bot lives in one place, under the lede, and nobody else", () => {
+    const shown = (botsHere: boolean) => renderToStaticMarkup(createElement(ChooseScreen, { offer: TRIAL, now: NOW, busy: false, signedOut: false, notice: null, botsHere, onStart: vi.fn(), onSignIn: vi.fn() }));
+    inOrder(text(shown(true)), ["Runs your bots 24/7 in the cloud, even when this computer is off.", "Each bot lives in one place: this computer or My Cloud. Bots on My Cloud keep working while this computer is off.", "Starter"]);
+    expect(shown(false)).not.toContain("data-cloud-one-place");
+    expect(text(panel({ kind: "offer", offer: TRIAL, signedOut: false, notice: null }, { botsHere: true }).html)).toContain("Each bot lives in one place");
+    expect(panel({ kind: "offer", offer: TRIAL, signedOut: false, notice: null }).html).not.toContain("data-cloud-one-place");
+  });
+
   it("Choose from an Admin that still sells Personal: no Personal card, Pro is Most popular, and every card keeps the same rows", () => {
     const wire = ({ tier, label, amount, allowances }: (typeof PLANS)[number]) => ({ tier, label, price: { currency: "USD", amount, interval: "month" }, allowances });
     const personal = { ...PLANS[0]!, tier: "personal", label: "Personal", amount: 2900 };
@@ -229,6 +237,7 @@ describe("each screen of the sheet says one thing and offers one next step", () 
     expect(text(browser.html)).toContain("A sign-in is still under way in your browser.");
     button(browser.tree, "Cancel it and send the code")!.props.onClick(); expect(browser.handlers.cancelBrowser).toHaveBeenCalledOnce();
     expect(text(panel(email("busy")).html)).toContain("Try again in a moment.");
+    expect(text(panel(email("failed")).html)).toContain("Couldn't reach MausBot Cloud. Check your connection and try again.");
   });
 
   it("Sign in: the Admin's answers in plain words, with the one way on", () => {
@@ -239,7 +248,7 @@ describe("each screen of the sheet says one thing and offers one next step", () 
     expect(text(expired.html)).toContain("That code can't be used any more. Send a new one.");
     button(expired.tree, "Send a new code")!.props.onClick(); expect(expired.handlers.resend).toHaveBeenCalledOnce();
     for (const [problem, line] of [["signup-closed", "New Cloud accounts aren't available yet."], ["device-limit", "Sign one out on your Plan page"],
-      ["rate-limited", "Too many codes were asked for just now."], ["failed", "Couldn't reach MausBot Cloud."]] as const) expect(text(panel(code(problem)).html)).toContain(line);
+      ["rate-limited", "Too many codes were asked for just now."]] as const) expect(text(panel(code(problem)).html)).toContain(line);
     const sso = panel({ kind: "sign-in", phase: { step: "email", intent: true, problem: "sso" } });
     expect(text(sso.html)).toContain("Your organization uses single sign-on. Continue in browser");
     expect(text(sso.html)).not.toContain("Work account with single sign-on?");
@@ -486,6 +495,27 @@ describe("the sheet", () => {
     await press("Change");
     tree().find(node => node.type === "form")!.props.onSubmit({ preventDefault() {} }); await flush();
     expect(await settle()).toContain("Your organization uses single sign-on.");
+    await press("Continue in browser");
+    expect(bridge.signInCancel).toHaveBeenCalled();
+    expect(bridge.checkout).toHaveBeenCalledExactlyOnceWith("pro", "app_menu");
+  });
+
+  it.each(["failed outcome", "rejected IPC"])("verification with a %s retains the pasted code and offers browser sign-in", async failure => {
+    await settle(); await buy("pro");
+    tree().find(node => node.type === "form")!.props.onSubmit({ preventDefault() {} }); await flush(); await settle();
+    if (failure === "failed outcome") bridge.signInVerify.mockResolvedValueOnce({ outcome: "failed" });
+    else bridge.signInVerify.mockRejectedValueOnce(new Error("fixture IPC failure"));
+    const code = "48201937";
+    tree().find(node => node.type === "input")!.props.onPaste({ clipboardData: { getData: () => code }, preventDefault() {}, currentTarget: { parentElement: { querySelectorAll: () => [] } } });
+    await flush(); await settle();
+    const rendered = tree();
+    const alert = rendered.find(node => node.props.role === "alert")!;
+    expect.soft(label(nodes(alert.props.children).find(node => node.type === "p")!)).toBe("Couldn’t complete sign-in. Continue in browser to finish signing in.");
+    const boxes = rendered.filter(node => node.type === "input");
+    expect(boxes).toHaveLength(8);
+    expect.soft(boxes.map(box => box.props.value).join("")).toBe(code);
+    expect(bridge.signInVerify).toHaveBeenCalledExactlyOnceWith(code);
+    expect(button(rendered, "Continue in browser")!.props.className).toContain("ui-button-primary");
     await press("Continue in browser");
     expect(bridge.signInCancel).toHaveBeenCalled();
     expect(bridge.checkout).toHaveBeenCalledExactlyOnceWith("pro", "app_menu");

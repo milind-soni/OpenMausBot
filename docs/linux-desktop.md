@@ -93,12 +93,20 @@ The `.rpm` is community-supported: every release builds and checks it, but it is
 `.deb` is on Ubuntu. Install it with the package manager so its desktop dependencies are resolved:
 
 ```sh
-sudo dnf install ./OpenMausBot-x86_64.rpm
+cd ~/Downloads   # or wherever you saved the file
+sudo dnf install ./OpenMausBot-*.rpm
 ```
+
+The glob matches both the stable-named download (`OpenMausBot-x86_64.rpm`) and the versioned one from the
+releases page (`OpenMausBot-<version>-x86_64.rpm`), so the command works no matter which asset you saved.
 
 Remove it with `sudo dnf remove openmausbot`. Updates are downloaded by the app, which then copies the `rpm` install
 command and opens a terminal for you to run it. Other RPM distributions (RHEL, openSUSE) and image-based Fedora
 editions such as Silverblue are untested; use the AppImage there.
+
+Recent Fedora releases run GNOME only on Wayland (no Xorg session to choose), so **This computer** stays unavailable
+there for now, as on Ubuntu's GNOME Wayland (see [Enable local control](#enable-local-control)). Chat, screen preview,
+Cloud desktop and Private desktop still work.
 
 ### Arch Linux and EndeavourOS
 
@@ -222,7 +230,7 @@ fail-closed on Wayland. XWayland's `DISPLAY` never bypasses the Wayland safety g
 
 ## Enable local control
 
-Installed `.deb` and AppImage builds include the certified **Cua Driver 0.41.3** CLI and cursor-theme sidecar.
+Installed `.deb` and AppImage builds include the certified **Cua Driver 0.63.3** CLI and cursor-theme sidecar.
 On GNOME Xorg, open Settings, choose **Enable local control (Beta)**, wait for **Ready**, then explicitly assign a bot
 to **This computer**. No driver download, terminal command, `chmod`, or daemon setup is required. The owned daemon
 starts with `--no-overlay`, so Cua's decorative full-screen X11 cursor surface is never created. OpenMausBot also
@@ -236,17 +244,18 @@ user's physical pointer; approved click and typing actions still target the requ
 mouse remains under their control.
 
 On GNOME Wayland, **This computer** remains unavailable and an older persisted opt-in is reset to off with private
-file permissions. Sign out and choose **Ubuntu on Xorg** from the login-screen session menu, or continue using Chat,
-preview-only capture, Cloud, or Local VM. Wayland re-enablement requires its own real-seat evidence and will not be
-controlled by an environment override.
+file permissions. Sign out and choose an Xorg session from the login-screen session menu if it offers one
+(**Ubuntu on Xorg** on Ubuntu releases before 25.10). If it offers none (Ubuntu 25.10 and later, or Fedora, for
+example), use a cloud desktop. Either way you can keep using Chat, preview-only capture, Cloud, or Local VM.
+Wayland re-enablement requires its own real-seat evidence and will not be controlled by an environment override.
 
 Upstream release assets are mutable, so the build uses an explicit reviewed digest as its trust anchor (the release's
 own `checksums.txt` and Sigstore bundles were checked when the digest was reviewed, but the build does not depend on them):
 
-- source commit: `bd0e299c67dec6397b3d41a259452b2ea13a1cd5`;
-- archive SHA-256: `a00a7bc4a648adbcbc93bfbf5a058daf71ce8838ee172e33b197aaf649ecee14`;
-- packaged driver SHA-256: `83030028e7c9e3f4d753b3b27025135d44eb8d52f562cce0aaaf95777bc1b41f`;
-- packaged cursor-theme SHA-256: `d39efb960d207e7328d7a9dd48e3b6565f74be073f9c2ca8dcba86a4d0f28312`.
+- source commit: `4d37ba81f116c42285254bfcd6c8bc0c784ec8e2`;
+- archive SHA-256: `b971e8a2ed66f731337e5a315b7c15e657a1aeb1bf9fadf31384c43f652b5d78`;
+- packaged driver SHA-256: `093ebb94fd15b6c0a1b2b39794279d3531a1d4cd20a2864e142455193329b3e7`;
+- packaged cursor-theme SHA-256: `d537a56473730abf25161d851e50ea2bfd816da74738b90ce6525605ddb9fcbf`.
 
 Packaging verifies the exact archive size, checksum, member names/types/sizes, and inner hashes before extracting
 only those two executables. The app performs no runtime driver download or self-update. Cua's MIT license, the
@@ -318,7 +327,7 @@ How OpenMausBot decides:
   - the driver must be the fixed path `/usr/bin/cua-driver`, owned by root and not writable by anyone else;
   - `pacman -Qo` must say `cua-driver-bin` owns it (and owns its target, if it is a symlink);
   - the package version must name the binary that answers `--version`, in the bundled driver's minor line at or above
-    the bundled patch release (0.41.3 or a later 0.41.x).
+    the bundled patch release (0.63.3 or a later 0.63.x).
 
   That is the same root-owned package trust you already give the compositor. A user-installed copy or a `PATH`
   lookup never qualifies. If any check fails, OpenMausBot uses its bundled driver instead, started with
@@ -373,7 +382,8 @@ on Wayland. On Xorg, enable it from the **Local control** card first.
 
 On Xorg, press **Try again** and use the reason shown in the card. The bundled package requires no manual driver
 installation or `chmod`; an upgraded DEB repairs its exact package-owned directory modes automatically. On Wayland,
-the card directs you to Ubuntu on Xorg and intentionally offers no enable button.
+the card directs you to an Xorg session (**Ubuntu on Xorg** on Ubuntu) or, where none is offered, a cloud desktop,
+and intentionally offers no enable button.
 
 ### Screen preview does not start
 
@@ -397,3 +407,18 @@ If it prints `No suitable fusermount binary found on the $PATH` or `Cannot mount
 setup`, install the distribution's FUSE 3 package (`fuse3` on Ubuntu, Debian and Arch). If it then names a missing
 `lib*.so` file, install the desktop libraries listed under
 [Arch Linux and EndeavourOS](#arch-linux-and-endeavouros-appimage), or your distribution's packages for them.
+
+### A phone on the same Wi-Fi cannot pair
+
+On Same Wi-Fi the phone connects to this computer on TCP port 8810. A host firewall that drops incoming connections
+stops it, and the phone can only say it couldn't reach the computer. Omarchy turns on ufw with "deny incoming" by
+default; stock Ubuntu ships ufw turned off. While a pairing code is open, the pairing panel says when ufw is on and
+its rules, where they are readable without root, allow nothing on that port. Either turn on **Anywhere, through MausBot** (it needs no open port), or allow
+the port:
+
+```sh
+sudo ufw allow 8810/tcp
+```
+
+The app never changes the firewall itself. If pairing still fails, check that the phone is not on a guest network
+or one with client isolation, which stops devices on the same Wi-Fi from reaching each other.

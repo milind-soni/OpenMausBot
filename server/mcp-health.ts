@@ -1,7 +1,9 @@
 // Whether each command MCP server starts, started the way a bot's AI would start it. One that does not start is left
 // out of turns (an engine that mounts it anyway fails it on every session, and Claude Code then repeats the failure
-// under every tool search), the person hears about it once, and it is tried again on its own. A bot's own server is
-// checked for that bot; any other server starts the same for every bot on this computer, so one check stands for all.
+// under every tool search), the person hears about it once, and it is tried again on its own. A check that only ran out
+// of time is no verdict: the server stays in turns, nothing is said, and the check is tried again soon. A bot's own
+// server is checked for that bot; any other server starts the same for every bot on this computer, so one check stands
+// for all.
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -9,14 +11,21 @@ import { isAbsolute } from "node:path";
 import { writeFileAtomic } from "./atomic.ts";
 import type { McpServerSpec, StdioMcpSpec } from "./contracts.ts";
 
-/** A server that did not start is tried again after this long; one that started is trusted this long. */
+/** A server that did not start is tried again after this long; one that started is trusted this long; a check that ran
+ * out of time is tried again after this long. */
 export const RECHECK_FAILED_MS = 30 * 60_000;
 export const RECHECK_STARTED_MS = 6 * 60 * 60_000;
+export const RECHECK_TIMEOUT_MS = 60_000;
+/** Checks that ran out of time in a row before the server counts as not starting: one that hangs is not tried for ever. */
+export const TIMEOUTS_FOR_A_VERDICT = 3;
 const CHECKS_AT_ONCE = 2;
+/** The longest a turn waits for the recheck of a server left out for running out of time (a package runner's check may
+ * take far longer); a slower recheck finishes in the background and counts from the next turn. */
+export const RECHECK_WAIT_MS = 20_000;
 /** The check of a server that is no bot's own. */
 const EVERY_BOT = "*";
 
-export interface McpStartCheck { ok: boolean; at: number; error?: string }
+export interface McpStartCheck { ok: boolean; at: number; error?: string; timeout?: true; timeouts?: number }
 interface ServerHealth { key: string; checks: Record<string, McpStartCheck>; told?: string }
 type Bot = { id: string; name: string };
 type CommandServer = StdioMcpSpec & { bot?: string };
@@ -27,8 +36,9 @@ export interface McpHealthDeps {
   servers(): Record<string, CommandServer>;
   /** The bots whose turns start `name`. */
   users(name: string): Bot[];
-  /** Starts the server as `botId`'s AI would and lists its tools. */
-  start(name: string, server: StdioMcpSpec, botId: string): Promise<{ ok: true } | { ok: false; error: string }>;
+  /** Starts the server as `botId`'s AI would and lists its tools. `timeout: true`: the check ran out of time, which is
+   * no verdict about the server. `afterTimeout`: its last check ran out of time, so this one may wait longer. */
+  start(name: string, server: StdioMcpSpec, botId: string, afterTimeout: boolean): Promise<{ ok: true } | { ok: false; error: string; timeout?: true }>;
   /** Says it to the person, once. */
   tell(text: string, about: Bot): void;
   now?(): number;
@@ -71,14 +81,22 @@ export function createMcpHealth(deps: McpHealthDeps) {
     const health = state[name];
     return health && health.key === startKey(server) ? health.checks?.[standsFor(server, botId)] : undefined;
   };
-  const due = (check: McpStartCheck | undefined) => !check || now() - check.at >= (check.ok ? RECHECK_STARTED_MS : RECHECK_FAILED_MS);
+  /** A check that ran out of time proves nothing, until it has done so TIMEOUTS_FOR_A_VERDICT times in a row: till then
+   * the server is not said to be off and is not left out of turns. */
+  const provenFailure = (check: McpStartCheck | undefined): boolean =>
+    !!check && !check.ok && (check.timeout !== true || (check.timeouts ?? 1) >= TIMEOUTS_FOR_A_VERDICT);
+  const due = (check: McpStartCheck | undefined) =>
+    !check || now() - check.at >= (check.ok ? RECHECK_STARTED_MS : check.timeout && !provenFailure(check) ? RECHECK_TIMEOUT_MS : RECHECK_FAILED_MS);
 
-  const record = (name: string, server: CommandServer, botId: string, key: string, generation: number, result: { ok: true } | { ok: false; error: string }) => {
+  const record = (name: string, server: CommandServer, botId: string, key: string, generation: number, result: { ok: true } | { ok: false; error: string; timeout?: true }) => {
     const current = deps.servers()[name];
     if (!current || (generations.get(name) ?? 0) !== generation || current.bot !== server.bot || startKey(current) !== key) return;
     const health = state[name]?.key === key && state[name]!.checks ? state[name]! : (state[name] = { key, checks: {} });
-    health.checks[standsFor(server, botId)] = result.ok ? { ok: true, at: now() } : { ok: false, at: now(), error: result.error };
-    const tell = !result.ok && health.told !== key;
+    const prior = health.checks[standsFor(server, botId)];
+    const timeouts = (prior?.timeout ? prior.timeouts ?? 1 : 0) + 1;
+    health.checks[standsFor(server, botId)] = result.ok ? { ok: true, at: now() }
+      : { ok: false, at: now(), error: result.error, ...(result.timeout ? { timeout: true, timeouts } : {}) };
+    const tell = provenFailure(health.checks[standsFor(server, botId)]) && health.told !== key;
     if (tell) health.told = key;
     save();
     if (!tell) return;
@@ -92,12 +110,19 @@ export function createMcpHealth(deps: McpHealthDeps) {
     const id = `${name}\u0000${standsFor(server, botId)}\u0000${key}\u0000${generation}`;
     const pending = running.get(id);
     if (pending) return pending;
-    const work = slot(() => deps.start(name, server, botId))
+    const afterTimeout = checkOf(name, server, botId)?.timeout === true;
+    const work = slot(() => deps.start(name, server, botId, afterTimeout))
       .catch((error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : String(error) }))
       .then((result) => record(name, server, botId, key, generation, result))
       .finally(() => running.delete(id));
     running.set(id, work);
     return work;
+  };
+
+  const waitAtMost = (work: Promise<void>, ms: number): Promise<void> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const gaveUp = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); timer.unref?.(); });
+    return Promise.race([work, gaveUp]).finally(() => clearTimeout(timer));
   };
 
   const checkUsers = (name: string, force: boolean) => {
@@ -110,8 +135,9 @@ export function createMcpHealth(deps: McpHealthDeps) {
   };
 
   return {
-    /** Before a turn: waits for the first check of each of the bot's command servers, and starts any check due again in
-     * the background, so a turn waits for a server at most once. */
+    /** Before a turn: waits for the first check of each of the bot's command servers, and for the due recheck of one left
+     * out only because its checks ran out of time (a busy computer, not a broken server); starts any other check due
+     * again in the background. */
     async prepare(botId: string, names: readonly string[]): Promise<void> {
       const servers = deps.servers(), first: Promise<void>[] = [];
       for (const name of names) {
@@ -119,6 +145,7 @@ export function createMcpHealth(deps: McpHealthDeps) {
         if (!server) continue;
         const last = checkOf(name, server, botId);
         if (!last) first.push(check(name, server, botId));
+        else if (last.timeout && provenFailure(last) && due(last)) first.push(waitAtMost(check(name, server, botId), RECHECK_WAIT_MS));
         else if (due(last)) void check(name, server, botId);
       }
       await Promise.all(first);
@@ -126,20 +153,20 @@ export function createMcpHealth(deps: McpHealthDeps) {
     /** `mounted` without the command servers that did not start. */
     usable<T extends McpServerSpec>(botId: string, mounted: Record<string, T>): Record<string, T> {
       const servers = deps.servers();
-      return Object.fromEntries(Object.entries(mounted).filter(([name]) => !servers[name] || checkOf(name, servers[name], botId)?.ok !== false));
+      return Object.fromEntries(Object.entries(mounted).filter(([name]) => !servers[name] || !provenFailure(checkOf(name, servers[name], botId))));
     },
     /** Which of `names` are left out of this bot's turns, with why. */
     off(botId: string, names: readonly string[]): Array<{ name: string; error: string }> {
       const servers = deps.servers();
       return names.flatMap((name) => {
         const last = servers[name] ? checkOf(name, servers[name], botId) : undefined;
-        return last && !last.ok ? [{ name, error: last.error ?? "It did not start." }] : [];
+        return provenFailure(last) ? [{ name, error: last!.error ?? "It did not start." }] : [];
       });
     },
     /** Who a server is off for, by bot id. */
     offFor(name: string): string[] {
       const server = deps.servers()[name];
-      return server ? deps.users(name).filter((bot) => checkOf(name, server, bot.id)?.ok === false).map((bot) => bot.id) : [];
+      return server ? deps.users(name).filter((bot) => provenFailure(checkOf(name, server, bot.id))).map((bot) => bot.id) : [];
     },
     /** The bot's AI reported these did not connect: each is checked again now. */
     engineFailed(botId: string, names: readonly string[]): void {
