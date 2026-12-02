@@ -70,7 +70,8 @@ async function openApp(token: string, session: string) {
   const env = { ...sessionEnv({ home, session, chrome: tools.chrome }), ...(socketDir ? { AGENT_BROWSER_SOCKET_DIR: socketDir } : {}) };
   const browser = (...args: string[]) => agentBrowser(tools.binary, env, args, 120_000);
   await browser("set", "viewport", "1440", "900");
-  const open = async (url: string) => { try { await browser("open", url); } catch { await browser("open", url); } };
+  // A loaded machine can time out one open: try twice more before failing.
+  const open = async (url: string, tries = 3): Promise<void> => { try { await browser("open", url); } catch (error) { if (tries <= 1) throw error; await open(url, tries - 1); } };
   const evaluate = async <T>(js: string) => (await browser("eval", js)).result as T;
   await open(new URL("/package.json", preview.previewUrl).href);
   await evaluate(`(() => { for (const notice of ${JSON.stringify(NOTICES)}) localStorage.setItem(notice, "1"); return true; })()`);
@@ -83,9 +84,12 @@ async function openApp(token: string, session: string) {
     await evaluate(`import('/src/lib/skins.ts').then(({ applySkin }) => { applySkin(${JSON.stringify(name)}); return true; })`);
     await new Promise((resolve) => setTimeout(resolve, 700));
   };
+  /** The room on the Team side, its feed showing this thread: the side switch can land on Just me after the app settles. */
+  const openRoom = (groupId: string, threadId: string) => until(`(document.querySelector('[data-team-side-option="team"]')?.click(),
+    document.querySelector('[data-feed-thread="${threadId}"]') || void document.querySelector('[data-sidebar-group-row="${groupId}"]')?.click())`);
   const click = (selector: string) => evaluate(`(() => { const one = document.querySelector(${JSON.stringify(selector)}); one?.scrollIntoView({ block: 'center' }); one?.click(); return Boolean(one); })()`);
   return {
-    evaluate, until, browser, click,
+    evaluate, until, browser, click, openRoom,
     async ready() {
       await until(`${DISMISS} && (document.querySelector('[data-team-side-option="team"]')?.click(), document.querySelector('[data-sidebar-group-row="${everyone.id}"]'))`);
       for (const label of ["Skip setup", "Hide setup"]) {
@@ -199,14 +203,12 @@ async function openApp(token: string, session: string) {
     const app = await openApp(mira, "mira-reach");
     try {
       await app.ready();
-      await app.click(`[data-sidebar-group-row="${marketing.id}"]`);
-      await app.until(`document.querySelector('[data-feed-thread="${heroThread}"]')`);
+      await app.openRoom(marketing.id, heroThread);
       await app.click(`[data-feed-thread="${heroThread}"] button`);
       await app.until(`document.querySelector('[data-message-reach]')`);
       await new Promise((resolve) => setTimeout(resolve, 600));
       await app.pictures("02-reach-cant-see", true);
-      await app.click(`[data-sidebar-group-row="${everyone.id}"]`);
-      await app.until(`document.querySelector('[data-feed-thread="${launchThread}"]')`);
+      await app.openRoom(everyone.id, launchThread);
       await app.click(`[data-feed-thread="${launchThread}"] button`);
       await app.until(`document.querySelectorAll('[data-message-reach]').length > 0`);
       await new Promise((resolve) => setTimeout(resolve, 600));
@@ -233,8 +235,7 @@ async function openApp(token: string, session: string) {
       expect(replied.status, JSON.stringify(replied.body)).toBeLessThan(300);
       await expect.poll(async () => (await lines(mira, launchThread)).some((line) => line.role === "user" && line.text === answer && line.sender?.name === THEO.name)).toBe(true);
       await app.click("[data-sidebar-inbox]");
-      await app.click(`[data-sidebar-group-row="${everyone.id}"]`);
-      await app.until(`document.querySelector('[data-feed-thread="${launchThread}"]')`);
+      await app.openRoom(everyone.id, launchThread);
       await app.click(`[data-feed-thread="${launchThread}"] button`);
       await app.until(`document.body.innerText.includes(${JSON.stringify(answer)})`);
       await new Promise((resolve) => setTimeout(resolve, 600));
@@ -268,8 +269,7 @@ async function openApp(token: string, session: string) {
     const app = await openApp(mira, "mira-chip");
     try {
       await app.ready();
-      await app.click(`[data-sidebar-group-row="${marketing.id}"]`);
-      await app.until(`document.querySelector('[data-feed-thread="${heroThread}"]')`);
+      await app.openRoom(marketing.id, heroThread);
       await app.click(`[data-feed-thread="${heroThread}"] button`);
       await app.until(`document.querySelector('[data-handoff-refused]')`);
       await new Promise((resolve) => setTimeout(resolve, 600));
@@ -293,8 +293,7 @@ async function openApp(token: string, session: string) {
     try {
       await app.ready();
       // Mira reads the launch thread, so it is listed as read, owner and all.
-      await app.click(`[data-sidebar-group-row="${everyone.id}"]`);
-      await app.until(`document.querySelector('[data-feed-thread="${launchThread}"]')`);
+      await app.openRoom(everyone.id, launchThread);
       await app.click(`[data-feed-thread="${launchThread}"] button`);
       await new Promise((resolve) => setTimeout(resolve, 1_500));
       await app.click("[data-sidebar-inbox]");
