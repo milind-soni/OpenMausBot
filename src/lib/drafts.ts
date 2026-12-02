@@ -16,6 +16,8 @@ const restoreListeners = new Map<string, Set<DraftRestoreListener>>();
 const channelModeListeners = new Map<string, Set<() => void>>();
 const attachmentPendingCounts = new Map<string, number>();
 const attachmentPendingListeners = new Map<string, Set<() => void>>();
+const sendRequests = new Set<string>();
+const sendRequestListeners = new Map<string, Set<() => void>>();
 export interface FailedComposerSend {
   id: string;
   sendId: string;
@@ -392,6 +394,57 @@ export function useDraftAttachmentPending(id: string): boolean {
   return useSyncExternalStore(subscribe, snapshot, () => false);
 }
 
+/** Adds a citation from the Cite card; `send` (Cmd/Ctrl+Enter there) also sends the message. */
+export function addCitationToDraft(id: string, citation: Attachment, send: boolean): void {
+  appendDraftAttachments(id, [citation]);
+  if (send) requestDraftSend(id);
+}
+
+/** Asks the composer showing this draft to send it, for a send started outside the message box (the Cite card). */
+function requestDraftSend(id: string): void {
+  if (!sendRequestListeners.get(id)?.size) return;
+  sendRequests.add(id);
+  for (const listener of sendRequestListeners.get(id) ?? []) listener();
+}
+
+function takeDraftSendRequest(id: string): boolean {
+  if (!sendRequests.delete(id)) return false;
+  for (const listener of sendRequestListeners.get(id) ?? []) listener();
+  return true;
+}
+
+/** An image upload failed: a Cite card send waiting for it is dropped, so the message is not sent without the image.
+ *  The text and the citation stay in the message box. */
+export function cancelDraftSendRequest(id: string): void {
+  takeDraftSendRequest(id);
+}
+
+function subscribeToSendRequests(id: string, listener: () => void): () => void {
+  const listeners = sendRequestListeners.get(id) ?? new Set<() => void>();
+  listeners.add(listener);
+  sendRequestListeners.set(id, listeners);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size > 0) return;
+    sendRequestListeners.delete(id);
+    sendRequests.delete(id);
+  };
+}
+
+/** Sends the draft when the Cite card asks, from an effect: it runs after the render that holds what the card added.
+ *  A request made while the composer can't send (an upload still running) waits until `ready`. */
+export function useSendOnRequest(id: string, send: () => void, ready: boolean): void {
+  const subscribe = useCallback(
+    (listener: () => void) => subscribeToSendRequests(id, listener),
+    [id],
+  );
+  const snapshot = useCallback(() => sendRequests.has(id), [id]);
+  const requested = useSyncExternalStore(subscribe, snapshot, () => false);
+  useEffect(() => {
+    if (requested && ready && takeDraftSendRequest(id)) send();
+  }, [requested, ready, id]);
+}
+
 function subscribeToDraftRestores(id: string, listener: DraftRestoreListener): () => void {
   const listeners = restoreListeners.get(id) ?? new Set<DraftRestoreListener>();
   listeners.add(listener);
@@ -421,7 +474,24 @@ export function rememberFailedComposerSend(
   return failed;
 }
 
+const newChatLandings = new Map<string, string>();
+
+/** The blank chat's first send is retried in the conversation it created. A failure after that lands in that conversation's draft. */
+export function noteNewChatLanding(sendId: string | undefined, threadId: string): void {
+  if (sendId) newChatLandings.set(sendId, threadId);
+}
+
+function landedSend(sent: ComposerSendSnapshot): ComposerSendSnapshot {
+  const threadId = sent.sendId ? newChatLandings.get(sent.sendId) : undefined;
+  if (!threadId || !sent.threadId?.startsWith("new-chat-") || !sent.draftId.endsWith(`:${sent.threadId}`)) return sent;
+  newChatLandings.delete(sent.sendId);
+  const draftId = `${sent.draftId.slice(0, -sent.threadId.length)}${threadId}`;
+  // The blank chat's revision is not this conversation's. An untouched new conversation takes the prompt back; one the person already edited keeps its text and holds the failure beside it.
+  return { ...sent, threadId, draftId, revision: draftRevision(draftId) === 0 ? 0 : -1, replyToId: undefined };
+}
+
 export function recoverFailedComposerSend(sent: ComposerSendSnapshot): "restored" | "outbox" {
+  sent = landedSend(sent);
   if (draftRevision(sent.draftId) !== sent.revision) {
     rememberFailedComposerSend(sent.draftId, {
       sendId: sent.sendId,

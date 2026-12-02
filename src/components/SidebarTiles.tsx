@@ -6,7 +6,8 @@ import { t } from "@/lib/i18n";
 import { useLiveMedia } from "@/lib/live-call-media";
 import { stateForBot } from "@/lib/mascot";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { api, openBotRow, useStore, type Bot } from "@/state/store";
+import { api, openBotRow, type Bot } from "@/state/store";
+import { useStoreSelector } from "@/state/store-select";
 import { useChiefStepOpen } from "@/lib/default-bot";
 
 import { BotAvatar } from "./Avatar"; import { useMotionBeat } from "./mascot-beat";
@@ -129,9 +130,9 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, dr
 
 /** The sidebar while the first run's Chief step is open over an app with no bots of the person's own yet. */
 export function SidebarNoBots() {
-  const { state } = useStore();
+  const hasOwnBots = useStoreSelector((state) => state.bots.some((bot) => !bot.hidden && !bot.defaultBot));
   const chiefStep = useChiefStepOpen();
-  if (!chiefStep || state.bots.some((bot) => !bot.hidden && !bot.defaultBot)) return null;
+  if (!chiefStep || hasOwnBots) return null;
   return <p data-sidebar-empty="" className="px-5 pt-4 text-[13px] leading-[18px] text-ink-tertiary">{t("onboarding.shell.noBots")}</p>;
 }
 

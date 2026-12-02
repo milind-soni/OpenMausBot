@@ -243,7 +243,7 @@ const ITEM_TYPE_VISITS = 4_096;
 
 type TypeVisits = { left: number; spent: boolean };
 
-function includesArray(type: string | readonly unknown[]): boolean {
+function includesArray(type: unknown): boolean {
   return type === "array" || (Array.isArray(type) && type.includes("array"));
 }
 
@@ -271,6 +271,18 @@ function schemaItems(node: Json, root: Json, seen: Set<string>, hops: number): u
   if (!isObject(target)) return undefined;
   seen.add(ref);
   return schemaItems(target, root, seen, hops + 1);
+}
+
+/** Gemini rejects any array schema without `items`, which many connected tools leave out. */
+function withArrayItems(schema: Json): Json {
+  const copy = structuredClone(schema);
+  let changed = false;
+  walk(copy, 0, (node) => {
+    if ("items" in node || !includesArray(node.type)) return;
+    node.items = itemsOf(node, copy);
+    changed = true;
+  });
+  return changed ? copy : schema;
 }
 
 /** A subschema's type and nothing inside it, valid where Moonshot wants every subschema typed; a free-form object names
@@ -327,9 +339,23 @@ export type SchemaFit =
   | { outcome: "trimmed" | "loosened" | "minimal"; schema: Json; bytes: number; from: number }
   | { outcome: "dropped"; bytes: number; from: number };
 
-/** Least loss first, stopping at the first form that fits. */
-export function fitToolSchema(schema: Json, profile: ToolSchemaProfile): SchemaFit {
-  const typed = profile.id === "moonshot" ? withTypedMixedEnums(schema) : schema;
+/** The Gemini Schema subset the Antigravity and Gemini CLIs convert: an `x-*` extension such as
+ * `x-google-enum-descriptions`, or a local `$ref` it cannot resolve, makes the engine drop the whole tool from its call
+ * registry with no refusal, the way an oversized schema does: the model still reads the tool's definition, but every
+ * call fails as an unknown tool. Cleaning the schema before it is fitted keeps those tools registered; keywords the
+ * engine accepts pass through untouched. A schema whose refs do not all inline (a cycle, a ref that resolves to
+ * nothing) keeps its refs as they were rather than half-inline them. */
+function geminiSafeSchema(schema: Json): Json {
+  const clean = structuredClone(schema);
+  stripAnnotations(clean);
+  const inlined = inlineRefs(clean);
+  return inlined && !JSON.stringify(inlined).includes('"$ref"') ? inlined : clean;
+}
+
+/** Least loss first, stopping at the first form that fits. `keep`: the tool is still listed when no form fits, at its
+ * top-level fields, because a list without it cannot do its job (an entry tool, or a bot's only way to a secret). */
+export function fitToolSchema(schema: Json, profile: ToolSchemaProfile, options: { keep?: boolean } = {}): SchemaFit {
+  const typed = profile.id === "moonshot" ? withTypedMixedEnums(schema) : profile.id === "gemini" ? withArrayItems(geminiSafeSchema(schema)) : schema;
   const measured = profile.measureInlined ? inlineRefs(typed) : typed;
   const from = schemaBytes(measured ?? typed);
   if (measured && fits(measured, profile)) return { outcome: "kept", schema: typed, bytes: from };
@@ -354,7 +380,11 @@ export function fitToolSchema(schema: Json, profile: ToolSchemaProfile): SchemaF
     const top = topLevelOnly(working, chars);
     if (fits(top, profile)) return fitted("minimal", top);
   }
-  return { outcome: "dropped", bytes: schemaBytes(topLevelOnly(working, 0)), from };
+  const top = topLevelOnly(working, 0);
+  // A profile with a hard per-tool limit refuses the whole request over it, so a kept tool still has to fit; a soft
+  // list budget can carry it and decide per list.
+  const kept = options.keep === true && (profile.maxListBytes !== undefined || fits(top, profile));
+  return kept ? { outcome: "minimal", schema: top, bytes: schemaBytes(top), from } : { outcome: "dropped", bytes: schemaBytes(top), from };
 }
 
 /** A whole tool list fitted under `profile.maxListBytes`, undefined when the profile sets no budget. Least loss first,

@@ -34,6 +34,19 @@ keeps people apart on it. The bot box ([bot-box.md](bot-box.md)) is what makes t
   (`server/workspace-backup-team-private.ts`): no private conversation, none of its work folders or files only it used, no
   routine that lives in one nor any run that names one, no member's memory layer, no member's own MausBot, their inbox
   or anything under `people/`. Restoring such an export gives a team back everything but those.
+- **A department's people.** *Manage people* on a department's menu ticks members of the Organization into it, each
+  with an optional role and a star for a Lead (`members` in `section-contexts.json`). The list is the access itself
+  (`server/department-access.ts`), read at each check and written onto no bot: a ticked member sees and chats with every
+  bot of the department, one added later included, and the department's own group; a Lead can also edit those bots, and
+  change the department's people and brief, and move bots they can edit into and out of it
+  (`PUT /api/sidebar-sections/bots`), without being an Admin, and nothing wider. Unticking someone takes it away
+  at once. A person's own MausBot is never covered, a bot open to everyone stays as open as it was, and a bot's own
+  sharing still counts: a person gets the higher of the two. People are matched by address, as sharing is, and a saved
+  person who is not a member of the Organization gets nothing. Bots still reach each other only with the same audience,
+  and that audience counts the department's people, so nobody reads through a bot they see the words of one they cannot.
+  Such a bot's copy says `departmentShared`, which lists it under *Team*. What is the team's (the people row, group
+  chats, an empty department, a department's bots to manage) is listed under *Team* alone, and the Team map leaves out
+  a bot nobody else can use.
 - **The order of bots.** Each User's list of bots is in their own order (`bot-orders.json`): their reorder (`PUT
   /api/bots/order`, any level, Can view included) changes only their list and reaches only their streams. Whoever has
   never ordered theirs sees the team's order, which an Owner's or Admin's reorder sets: an admin's order is the team's,
@@ -737,7 +750,10 @@ person's MausBot from outside it: no other bot is told of it.
 other bot on the team, in any department, someone's Chief included, with nothing to set up (`canReach` in
 `server/peer-roster.ts`). Each bot's roster lists them all, its own department first; a Chief's lists its own team
 first and everyone else as reachable. Reaching a bot gives no authority over it: supervision, incidents, the inbox,
-setup changes and automations follow ownership and departments as above (`hasAuthority`, `canManage`). Only two
+setup changes and automations follow ownership and departments as above (`hasAuthority`, `canManage`). A Chief's setup
+change (profile, model, skills, team setup or deletion) to a bot that not everyone who can see the Chief can see waits
+on the person's card, at Full access too, and `list_team_setup` lists such a bot without its name, title or model
+(`setupChangeCovered`). Only two
 things narrow reach: archived bots, and the audience rule below (a bot shared with different people; a person's own MausBot is the
 one exception, above). A turn in someone's
 private chat may ask any bot, and the work it hands on stays in that person's audience; it never hands work into a room

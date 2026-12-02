@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Check } from "lucide-react";
-import { useStore, type InstanceInfo } from "@/state/store";
+import type { InstanceInfo } from "@/state/store";
+import { sameFields, useStoreActions, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
 import { companyInstanceFor, instanceCanRun, planCompanySwitch } from "@/lib/company-models";
 import { EngineSetup, needsCli } from "./EngineSetup";
@@ -8,7 +9,8 @@ import { EngineSetup, needsCli } from "./EngineSetup";
 const providerNames: Record<string, string> = { anthropic: "Anthropic", openai: "OpenAI", openrouter: "OpenRouter" };
 
 export function CompanyModels({ providers }: { providers: ReadonlyArray<{ id: string; configured: boolean; models: readonly string[] }> }) {
-  const { state, dispatch, flushBotPatches } = useStore();
+  const state = useStoreSelector((s) => ({ bots: s.bots, instances: s.instances }), sameFields);
+  const { dispatch, flushBotPatches } = useStoreActions();
   const [switching, setSwitching] = useState(false);
   const [done, setDone] = useState<{ name: string; bots: string[] } | null>(null);
   const plan = planCompanySwitch(state.bots, state.instances);

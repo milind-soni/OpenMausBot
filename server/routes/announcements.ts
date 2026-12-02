@@ -1,6 +1,6 @@
 import { announcementStore } from "../announcements/feed.ts";
 import { releaseNotesStore } from "../announcements/release-notes.ts";
-import { PASS, type RouteHandler } from "./table.ts";
+import { PASS, type RouteHandler } from "./pass.ts";
 
 export const ANNOUNCEMENTS_PATH = "/api/announcements";
 

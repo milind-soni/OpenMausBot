@@ -23,7 +23,8 @@ export type Refusal =
   | "typing-appends" | "toggle-element" | "key-without-window" | "partial-tree" | "final-action" | "secret-field" | "unreadable-field";
 
 const MAX_STEPS = 40;
-const ADDRESSING = new Set(["element_token", "element_index", "pid", "window_id", "session"]);
+/** Where and against which read a call acted; a repeat looks its target up fresh. `ui_tree_revision` (cua-driver 0.61) names the read. */
+const ADDRESSING = new Set(["element_token", "element_index", "pid", "window_id", "session", "ui_tree_revision"]);
 const PIXEL_TOOLS = new Set(["drag", "move_cursor", "zoom"]);
 export const ELEMENT_TOOLS: ReadonlySet<ActionTool> = new Set<ActionTool>(["click", "double_click", "right_click", "type_text", "set_value", "scroll"]);
 export const KEY_TOOLS: ReadonlySet<ActionTool> = new Set<ActionTool>(["press_key", "hotkey"]);
@@ -59,8 +60,11 @@ const CHOOSER_ROLE = /pop ?up|menu ?button|slider|incrementor|stepper|date|time|
 export const holdsTypedText = (role: string): boolean => !CHOOSER_ROLE.test(role);
 
 const ACTIVATING: ReadonlySet<ActionTool> = new Set<ActionTool>(["click", "double_click", "right_click", "press_key"]);
-const SECURE_ROLE = /secure/i;
-const TEXT_INPUT_ROLE = /text ?field|text ?area|combo ?box|search ?field/i;
+// AT-SPI (Cua Driver on Linux) names a hidden-text entry "password text" and a plain one "text" or "entry".
+const SECURE_ROLE = /secure|password/i;
+const TEXT_INPUT_ROLE = /text ?field|text ?area|combo ?box|search ?field|^text$|^entry$|password ?text/i;
+/** A field that takes typed text and doesn't hide it. */
+export const plainTextInput = (role: string): boolean => TEXT_INPUT_ROLE.test(role) && !SECURE_ROLE.test(role);
 const MENU_ROLE = /pop ?up|menu ?button/i;
 const RETURN_KEYS = new Set(["return", "enter", "kp_enter", "keypad_enter", "numpad_enter"]);
 const DELETE_KEYS = new Set(["delete", "backspace", "forwarddelete", "forward_delete", "del"]);

@@ -24,13 +24,13 @@ it("turns named skills on and off across a Chief's teammates with one call, and 
   const cli = (...args: string[]) => runControlOmb([...args, "--url", url]) as Promise<any>;
   const enabled = async (bot: { id: string }, name: string) =>
     ((await api("GET", `/api/bots/${bot.id}/skills`)).skills as any[]).find((skill) => skill.name === name)?.enabled;
-  const run = async (bot: { id: string; activeTaskId: string }, text: string, steps: unknown[]) => {
+  const run = async (bot: { id: string; activeTaskId: string }, text: string, steps: unknown[], ends = "settled") => {
     const before = providerTurns().length;
     (plans[bot.id] ??= { turns: [] }).turns.push({ steps, reply: `Done: ${text}` });
     writeFileSync(planPath, JSON.stringify(plans));
     await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", text);
     await expect.poll(() => providerTurns().length, { timeout: 25_000 }).toBe(before + 1);
-    expect((await cli("wait", "--bot", bot.id, "--task", bot.activeTaskId, "--timeout", "25")).status).toBe("settled");
+    expect((await cli("wait", "--bot", bot.id, "--task", bot.activeTaskId, "--timeout", "25")).status).toBe(ends);
     return providerTurns().slice(before)[0]!.evidence.filter((entry) => entry.step).map((entry) => entry.response.result.content[0].text as string);
   };
   const skillMd = (name: string) => `---\nname: ${name}\ndescription: Does ${name} the way this person likes.\n---\n\n# ${name}\n\nFollow the person's steps.\n`;
@@ -75,6 +75,23 @@ it("turns named skills on and off across a Chief's teammates with one call, and 
 
     expect(await api("POST", `/api/threads/${chief.activeTaskId}/undo`, { requestId: receipt.requestId })).toMatchObject({ ok: true, undone: true });
     expect([await enabled(ada, "research"), await enabled(bea, "lint")]).toEqual([false, true]);
+
+    // The server's teammateSkills, changed with no restart: "ask" always waits on the card, "off" refuses.
+    const research = [{ tool: "skill_manage", arguments: { action: "teammates", changes: [{ bot_id: ada.id, skill_name: "research", on: true }] } }];
+    expect((await api("PUT", "/api/config", { teammateSkills: "ask" })).teammateSkills).toBe("ask");
+    const [asked] = await run(chief, "Turn on Ada's research skill.", [{ ...research[0], expectError: false }], "needs-user");
+    expect(asked).toContain("confirmation card");
+    expect(await enabled(ada, "research")).toBe(false);
+    const card = ((await api("GET", `/api/threads/${chief.activeTaskId}/messages?limit=50`)).messages as any[]).filter((message) => message.card?.skillRequest).at(-1).card;
+    expect(card).toMatchObject({ options: ["Apply", "Deny"], skillRequest: { teammates: [{ botId: ada.id, name: "research", action: "enable" }] } });
+    await api("POST", `/api/threads/${chief.activeTaskId}/respond`, { requestId: card.requestId, behavior: "allow", reviewedSha256: card.skillRequest.sha256 });
+    expect(await enabled(ada, "research")).toBe(true);
+    expect((await api("PUT", "/api/config", { teammateSkills: "off" })).teammateSkills).toBe("off");
+    const [off] = await run(chief, "Turn off Ada's research skill.", [{ ...research[0], arguments: { ...research[0]!.arguments, changes: [{ bot_id: ada.id, skill_name: "research", on: false }] }, expectError: true }]);
+    expect(off).toContain("Changing other bots' skills is turned off on this server");
+    expect(await enabled(ada, "research")).toBe(true);
+    expect((await api("PUT", "/api/config", { teammateSkills: null })).teammateSkills).toBe("apply");
+    expect(JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8"))).not.toHaveProperty("teammateSkills");
   } finally {
     await waitForExit(fixture.child, { signal: "SIGTERM" });
   }

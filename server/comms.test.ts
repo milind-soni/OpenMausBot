@@ -188,6 +188,8 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
   const DELEGATOR = { instanceId: "askerDelegate", model: "fake-model" };
   const lastText = (messages: any[]): any => messages.findLast((m: any) => m.kind === "text" && m.role === "bot");
   const chip = (messages: any[], name: string): any => messages.find((m: any) => m.kind === "activity" && m.tool?.name === name);
+  // A teammate the prompt tags answers a consultation in the asker's chat as its own reply (server/tagged-answer.ts), not a chip.
+  const taggedAnswer = (messages: any[], requestId: string): any => messages.find((m: any) => m.kind === "text" && m.roomRequest?.id === requestId && m.roomRequest.phase === "result");
 
   const startRoutine = async (botId: string, text: string) => {
     const created = await api("POST", "/api/routines", {
@@ -474,11 +476,9 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
       const sent = chip(askerBot.messages, "Sent to Helper");
       expect(sent).toBeTruthy();
       expect(sent.threadRef).toMatchObject({ botId: helper.id, threadId: consult.threadId });
-      const replied = chip(askerBot.messages, "Helper replied");
-      expect(replied).toBeTruthy();
-      expect(replied.from?.botId).toBe(helper.id);
-      expect(replied.tool.output).toBe("hello from fake acp");
-      expect(replied.roomRequest).toEqual({ id: consult.id, phase: "result" });
+      expect(chip(askerBot.messages, "Helper replied")).toBeUndefined();
+      const replied = taggedAnswer(askerBot.messages, consult.id);
+      expect(replied).toMatchObject({ role: "bot", text: "hello from fake acp", from: { botId: helper.id } });
       expect(chip(askerBot.messages, "Resumed with Helper results, reviewing")).toBeTruthy();
       expect((await api("GET", "/api/bots")).body.groups.filter((g: any) => g.dm)).toEqual([]);
 
@@ -627,7 +627,7 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
       expect(replied.tool.output).toBe("hello from fake acp");
       expect(chip(askerBot.messages, "Resumed with Helper results, reviewing")).toBeTruthy();
 
-      expect(helperBot.tasks.find((task: any) => task.threadId === work.threadId)?.title).toBe("@Asker · work");
+      expect(helperBot.tasks.find((task: any) => task.threadId === work.threadId)?.title).toBe("@Asker · delegated task");
       const workMessages = await threadMessages(work.threadId);
       const inbound = workMessages.find((m: any) => m.roomRequest?.id === work.id && m.roomRequest.phase === "request");
       expect(inbound.from?.botId).toBe(asker.id);
@@ -946,12 +946,12 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
       const [consult] = assignments(helper.id, asker.id);
       expect(consult).toMatchObject({ mode: "consult" });
       expect(["queued", "running"]).toContain(consult.status);
-      expect(chip(askerBot.messages, "GateHelper replied")).toBeUndefined();
+      expect(taggedAnswer(askerBot.messages, consult.id)).toBeUndefined();
 
       writeFileSync(gateFile, "go");
       await waitUntil(async () => {
         askerBot = await bot(asker.id);
-        return chip(askerBot.messages, "GateHelper replied")?.tool.ok === true && lastText(askerBot.messages)?.text === WOKE_WITH_RESULT && !askerBot.busy;
+        return taggedAnswer(askerBot.messages, consult.id)?.from?.botId === helper.id && lastText(askerBot.messages)?.text === WOKE_WITH_RESULT && !askerBot.busy;
       }, 30_000, "the peer's answer never resumed the asker");
       expect(assignments(helper.id, asker.id)[0]).toMatchObject({ status: "completed", text: "ping from fake" });
       expect(assignments(helper.id, asker.id)[0].result.startsWith("echo: ")).toBe(true);

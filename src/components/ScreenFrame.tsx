@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ZoomIn } from "lucide-react";
 
-import { AttachmentPreviewDialog, type MessageAttachmentContext, type PreviewImage } from "@/components/AttachmentPreview";
+import { LazyAttachmentPreviewDialog, type MessageAttachmentContext, type PreviewImage } from "@/components/AttachmentPreview";
 import { t } from "@/lib/i18n";
 import type { Message } from "@/state/store";
 
@@ -39,7 +39,7 @@ export function ScreenFrame({ threadId, message }: { threadId: string; message: 
           <ZoomIn size={13} />
         </span>
       </button>
-      {open && <AttachmentPreviewDialog image={image} onClose={() => setOpen(false)} />}
+      {open && <LazyAttachmentPreviewDialog image={image} onClose={() => setOpen(false)} />}
     </div>
   );
 }

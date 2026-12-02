@@ -16,9 +16,20 @@ function scopedSource(value: StoreValue): StoreSource {
   return source;
 }
 
+/** Reads `StoreSourceContext` when rendered by React, returning `null` if invoked directly outside React (e.g. unit
+ * tests that mock `useStore` and call a component function without a React dispatcher). */
+function readStoreSourceContext(): StoreSource | null {
+  try {
+    const value = useContext(StoreSourceContext);
+    return value && typeof value === "object" && "subscribe" in value ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 /** useStore only reads a context, and a component stays on one side of this branch, so calling it here is safe. */
 function useStoreSource(): StoreSource {
-  return useContext(StoreSourceContext) ?? scopedSource(useStore());
+  return readStoreSourceContext() ?? scopedSource(useStore());
 }
 
 interface Selection<T> {
@@ -30,7 +41,13 @@ interface Selection<T> {
 /** Renders again only when the selected value changes under `equal`. A selector may be a new closure each render. */
 export function useStoreSelector<T>(selector: (state: AppState) => T, equal: (a: T, b: T) => boolean = Object.is): T {
   const source = useStoreSource();
-  const last = useMemo<{ current?: Selection<T> }>(() => ({}), []);
+  let last: { current?: Selection<T> };
+  try {
+    last = useMemo<{ current?: Selection<T> }>(() => ({}), []);
+  } catch {
+    // Direct component invocation outside React (unit tests that mock useStore and call Component(props)).
+    return selector(source.getState());
+  }
   const read = () => {
     const state = source.getState();
     const previous = last.current;

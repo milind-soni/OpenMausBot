@@ -29,6 +29,12 @@ export interface LiveCallState {
   error?: string;
 }
 
+export interface LiveCodexProgressFrame {
+  kind: "live.codex.progress";
+  callId: string;
+  text: string;
+}
+
 /** A line the bot said aloud on a Live call: when it began (epoch ms) and its words. */
 export interface LiveSpokenLine {
   at: number;
@@ -59,13 +65,22 @@ export interface LiveCallRecord {
  * the Gemini Live API on the person's Gemini key, which the client reaches with a single-use token the harness creates, or an
  * ElevenLabs agent the harness sets up on the person's ElevenLabs account, which the client reaches with a signed URL, or
  * "custom": an OpenAI-compatible server the person names (a gateway that serves the GPT-Live API), reached like OpenAI. */
-export type LiveProvider = "openai" | "azure" | "fish" | "gemini" | "elevenlabs" | "custom";
+export type LiveProvider = "openai" | "azure" | "fish" | "gemini" | "elevenlabs" | "custom" | "codex";
+
+/** A bot can choose GPT-Live or Fish Live 3 while sharing the workspace's provider credentials. */
+export type BotLiveOverride = { provider: "openai" } | { provider: "fish"; fishAgentId?: string };
 
 /** `live`: the key saved for Live calls only; `openai`: the OpenAI API key from Settings → API keys, used when there is no `live` key;
  * `fishAudio`: the Fish Audio key from Settings → API keys, the only key a Fish Audio call uses;
  * `gemini`: the Gemini key from Settings → API keys, the only key a Gemini call uses;
  * `elevenlabs`: the person's own ElevenLabs key from Settings → API keys, the only key an ElevenLabs call uses. */
 export type LiveKeySource = "live" | "openai" | "fishAudio" | "gemini" | "elevenlabs";
+
+export interface LiveHistoryLimits {
+  historyMessages: number;
+  historyMessageChars: number;
+  historyTotalChars: number;
+}
 
 /** Non-secret Live settings, as GET /api/config and PATCH /api/live/settings report them. */
 export interface LiveSettings {
@@ -86,8 +101,17 @@ export interface LiveSettings {
   voice: string;
   /** The Gemini Live voice for "gemini" calls; absent means Gemini's default. */
   geminiVoice?: string;
+  /** The Gemini Live model for "gemini" calls; absent means Gemini's default. */
+  geminiModel?: string;
   readTypedReplies: boolean;
   idleMinutes: number;
+  /** Opts direct OpenAI GPT-Live WebRTC calls into speech-wake standby; absent or false keeps active inference. */
+  standby?: boolean;
+  /** Whole seconds before standby, from 5 to 60; defaults to 15 when enabled. */
+  standbyIdleSeconds?: number;
+  historyMessages?: number;
+  historyMessageChars?: number;
+  historyTotalChars?: number;
 }
 
 /** The single-use token Fish Audio returns for one agent session (Fish API v1 `LiveKitSessionToken`), passed verbatim to

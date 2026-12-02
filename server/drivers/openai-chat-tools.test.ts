@@ -1,13 +1,13 @@
 // Real HTTP + stdio MCP contract tests; tools write only in a fresh temporary directory.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ensureDirs, NATIVE_DIR } from "../config.ts";
+import { DATA_DIR, ensureDirs, NATIVE_DIR } from "../config.ts";
 import { BUILT_IN_DATA_SYSTEM_PROMPT } from "../data/instructions.ts";
 import type { ProviderDriver, ProviderInstance, SendTurnInput } from "../contracts.ts";
 import { replyProblems } from "../harness/text-items.testkit.ts";
@@ -1389,6 +1389,30 @@ describe("structured tool execution boundaries", () => {
     })]);
   });
 
+  it("stops at the server's maxTurnToolCalls from config.json instead of 200", async () => {
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(join(DATA_DIR, "config.json"), JSON.stringify({ maxTurnToolCalls: 60 }));
+    try {
+      const f = await fixture((_body, response, round) => sse(response, [
+        chunk({ tool_calls: [toolCall("audit_write", '{"name":"receipt","value":"done"}', `call_${round}`)] }, "tool_calls"),
+      ]), "grok");
+      const stop = f.instance.adapter.onEvent((event) => {
+        if (event.type === "request.opened") void f.instance.adapter.respondToRequest(f.threadId, event.requestId!, { behavior: "allow" });
+      });
+      await f.start();
+      expect(await f.completed()).toMatchObject({ ok: false, stopReason: "error" });
+      stop();
+      expect(f.requests).toHaveLength(61);
+      expect(f.effects()).toHaveLength(60);
+      expect(f.recorder.events.filter((event) => event.type === "runtime.error")).toEqual([expect.objectContaining({
+        message: "Stopped after 60 tool calls without a final answer. The steps so far already ran, so ask only for what's left.",
+        terminal: true,
+      })]);
+    } finally {
+      rmSync(join(DATA_DIR, "config.json"), { force: true });
+    }
+  });
+
   it.each([1, 25])("preserves the active task and delivered steering in a cap handoff (%i calls per reply)", async callsPerReply => {
     const first = deferred<ServerResponse>();
     const f = await fixture((_body, response, round) => {
@@ -1464,7 +1488,10 @@ describe("structured tool execution boundaries", () => {
     expect(log.length).toBeLessThan(large.length);
     const outgoing = log.trim().split("\n").map((line) => JSON.parse(line) as { dir: string; msg: unknown })
       .filter((entry) => entry.dir === "out").map((entry) => entry.msg);
-    expect(outgoing).toEqual(f.requests.map((request) => ({ model: "fixture-model", messageCount: request.messages.length })));
+    expect(outgoing).toEqual(f.requests.map((request, index) => {
+      const before = f.requests[index - 1]?.messages.length;
+      return { model: "fixture-model", messageCount: request.messages.length, ...(before ? { repeats: { messages: before, of: before, tools: true } } : {}) };
+    }));
   });
 
   it.each(["stream", "approval", "rpc", "continuation"] as const)("cancels during %s, closes execution authority, and settles exactly once", async (stage) => {
@@ -1537,7 +1564,7 @@ describe("a turn with the person's Windows computer, the built-in browser and th
     return { ...others, agents: catalog(syntheticToolNames("agent", agents), { after: names.map((name) => join(gates, name)) }) };
   };
 
-  it("sends the first request without waiting for a slow server, and lists its tools from the next round", async () => {
+  it("sends a hosted model's first request without waiting for a slow server, and lists its tools from the next round", async () => {
     // The slow server cannot start until the first request has arrived: a turn that waited for it would give up on it
     // first, so its tools could never be listed in the next round, however slow the runner.
     const gate = mkdtempSync(join(tmpdir(), "omb-chat-tools-slow-"));
@@ -1552,7 +1579,7 @@ describe("a turn with the person's Windows computer, the built-in browser and th
       // The turn has the slow server's tools in hand before the next round.
       await settledServer("notes");
       sse(response, [chunk({ tool_calls: [toolCall("agents_agent_1", "{}")] }, "tool_calls")]);
-    });
+    }, "groq");
     await f.start({ integrations: { agents: catalog(syntheticToolNames("agent", 1)), custom: { notes } } });
     expect(await f.completed()).toMatchObject({ ok: true });
     expect(settledBeforeFirst).toBe(false);
@@ -1575,7 +1602,7 @@ describe("a turn with the person's Windows computer, the built-in browser and th
       if ((body.tools?.length ?? 0) <= 6) return answer(response);
       response.writeHead(400, { "content-type": "application/json" });
       response.end(JSON.stringify({ error: { message: `Invalid 'tools': array too long. Expected an array with maximum length 6, but got an array with length ${body.tools!.length} instead.`, type: "invalid_request_error" } }));
-    });
+    }, "groq");
     const warn = console.warn;
     console.warn = () => {};
     try {

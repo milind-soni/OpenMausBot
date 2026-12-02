@@ -16,13 +16,16 @@ import { productName } from "@/lib/brand";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { computerName, createLocal, placeInitials, suggestedLocalName } from "@/lib/places";
-import { AddCloudFlow } from "./cloud-buy/AddCloudFlow";
-import { NewOrganization } from "./cloud-buy/NewOrganization";
+import { lazyScreen } from "./lazy-screens";
 import { BackLink, FIELD, Heading, PRIMARY_WIDE } from "./cloud-buy/parts";
 import { Layer, useIsTopLayer } from "./Layer";
 import { SwatchRadios } from "./SwatchRadios";
 import { AddFormLendSwitch } from "./LendComputerSwitch";
 import { SETTINGS_INPUT } from "./SettingsPrimitives";
+
+/** The buy and new-organization flows load when the sheet first shows one. */
+export const AddCloudFlow = lazyScreen("AddCloudFlow", async () => (await import("./cloud-buy/AddCloudFlow")).AddCloudFlow);
+export const NewOrganization = lazyScreen("NewOrganization", async () => (await import("./cloud-buy/NewOrganization")).NewOrganization);
 
 const PAIR_COMMAND = "npx openmausbot pair";
 

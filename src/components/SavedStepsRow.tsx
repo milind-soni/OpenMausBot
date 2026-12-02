@@ -2,16 +2,18 @@ import { useState } from "react";
 
 import { savedStepsEnabled, savedStepsHere } from "@/lib/feature-flags";
 import { t } from "@/lib/i18n";
-import { api, useStore, type ConfigStatus } from "@/state/store";
+import { api, type ConfigStatus } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { SettingRow, Switch } from "./SettingsPrimitives";
 
 export function SavedStepsRow() {
-  const { state, dispatch } = useStore();
-  const on = savedStepsEnabled(state.config);
+  const config = useStoreSelector((state) => state.config);
+  const dispatch = useStoreDispatch();
+  const on = savedStepsEnabled(config);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  if (!savedStepsHere(state.config)) return null;
+  if (!savedStepsHere(config)) return null;
   const toggle = async () => {
     if (saving) return;
     setSaving(true);

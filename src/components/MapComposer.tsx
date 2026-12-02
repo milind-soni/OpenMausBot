@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useStoreDispatch } from "@/state/store-select";
 import { ArrowUp, X } from "lucide-react";
-import { openBot, useStore, type Bot } from "@/state/store";
+import { openBot, type Bot } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { mentionChoicesForQuery, mentionQueryAt } from "@/lib/mentions";
@@ -22,7 +23,7 @@ export function MapComposer({ bots, teams, onTagged, onSent }: {
   /** The bots a message just went to, so their cards can acknowledge it. */
   onSent: (botIds: string[]) => void;
 }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const showThreads = useShowThreads();
   const sendKey = useSendKey();
   const inputRef = useRef<HTMLTextAreaElement>(null);

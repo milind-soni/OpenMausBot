@@ -6,11 +6,13 @@ const f = vi.hoisted(() => ({ effects: [] as EffectCallback[], pair: vi.fn() }))
 vi.mock("react", async original => ({ ...await original<typeof import("react")>(), useEffect: (effect: EffectCallback) => { f.effects.push(effect); } }));
 vi.mock("../lib/session", async original => ({ ...await original<typeof import("../lib/session")>(), pairWithCode: f.pair, readSessionState: vi.fn().mockResolvedValue({ kind: "unauthenticated", error: "" }) }));
 vi.mock("../components/DesktopWorkspaceSwitcher", () => ({ DesktopWorkspaceSwitcher: () => null }));
-import { codeProblem, codeReady, openInAppLink, PairPage, pairIntro, pairsAutomatically, pairTitle, TeamLeftPage, teamPage, unencryptedPublic } from "./PairPage";
+import { backToComputer, codeProblem, codeReady, noCodeHint, openInAppLink, PairPage, pairIntro, pairsAutomatically, pairTitle, phoneBrowser, TeamLeftPage, teamPage, unencryptedPublic } from "./PairPage";
 import en from "../locales/en.json";
 import type { EnvironmentDescriptor } from "../lib/session";
 
 const code = "ABCD-EFGH-JK23";
+const androidChrome = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+const windowsChrome = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const render = (initialCode: string | null) => { f.effects = []; return renderToStaticMarkup(createElement(PairPage, { initialCode })); };
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 let replaced: string[];
@@ -70,6 +72,21 @@ it("a team's Cloud is called by the team's name, a person's own Cloud My Cloud",
   expect(pairTitle(null, "code")).toBe("Connect to this MausBot");
 });
 
+it("without a code: the command where it works, the app's Settings where the app runs the server, never a command it refuses", () => {
+  const descriptor = (selfUpdate: "operator" | "desktop-managed", capabilities: Record<string, unknown> = {}) =>
+    ({ environmentId: "e", label: "MacBook", platform: "darwin", version: "1", capabilities: { remoteSessions: true as const, selfUpdate, ...capabilities } }) as EnvironmentDescriptor;
+  expect(noCodeHint(null, false), "before the server describes itself, as before").toBe("command");
+  expect(noCodeHint(descriptor("operator"), false)).toBe("command");
+  // `openmausbot pair` is refused on a server the desktop app runs (cli-pairing.ts desktopOwnedRefusal).
+  expect(noCodeHint(descriptor("desktop-managed"), false)).toBe("app");
+  expect(noCodeHint(descriptor("desktop-managed"), true), "the app's own window: its Settings is the page that won't open").toBe("reopen");
+  expect(noCodeHint(descriptor("operator", { cloudHome: true }), false)).toBeNull();
+  expect(noCodeHint(descriptor("operator", { cloudHome: true, cloudTeam: true }), false)).toBeNull();
+  expect(en["pair.noCode.app"]).toContain("Settings → Devices");
+  expect(en["pair.noCode.app"]).not.toContain("openmausbot pair");
+  expect(en["pair.noCode.reopen"]).toContain("{app}");
+});
+
 it("names a wrong kind of code instead of letting it be sent as a wrong one", () => {
   expect(codeProblem("1234 5678")).toBe(en["serverError.pair.emailCode"]);
   expect(codeProblem("123456")).toBe(en["serverError.pair.oldCodeDevices"]);
@@ -92,6 +109,7 @@ it("warns only on plain http across the open internet", () => {
 
 it("asks for the code first, with email sign-in as a link below, and says how to get a code", async () => {
   vi.stubGlobal("window", {});
+  vi.stubGlobal("navigator", { userAgent: androidChrome, maxTouchPoints: 5 });
   vi.stubGlobal("location", { replace: () => {}, protocol: "http:", hostname: "203.0.113.9", origin: "http://203.0.113.9:8799" });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ environmentId: "e", label: "hetzner-1", platform: "linux", version: "1", capabilities: { emailSignIn: true } }) }));
   const html = render(code);
@@ -115,4 +133,41 @@ it("a team's page whose person is no longer in the team says so in one sentence,
   const html = renderToStaticMarkup(createElement(TeamLeftPage, { team: "Acme" }));
   expect(html).toContain("You&#x27;re no longer in Acme.");
   expect(html).not.toMatch(/<(input|button|a) /);
+});
+
+it("offers the phone app only to a phone or tablet, never to a desktop browser", () => {
+  expect(phoneBrowser(androidChrome, 5)).toBe(true);
+  expect(phoneBrowser("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", 5)).toBe(true);
+  expect(phoneBrowser("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", 5)).toBe(true);
+  expect(phoneBrowser("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", 0)).toBe(false);
+  expect(phoneBrowser(windowsChrome, 0)).toBe(false);
+  expect(phoneBrowser("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", 0)).toBe(false);
+  expect(phoneBrowser("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", 10)).toBe(true);
+  expect(phoneBrowser(windowsChrome, 10)).toBe(false);
+});
+
+it("Chrome on Windows sees the pairing form without the phone app's line", () => {
+  vi.stubGlobal("window", {});
+  vi.stubGlobal("navigator", { userAgent: windowsChrome, maxTouchPoints: 0 });
+  vi.stubGlobal("location", { replace: () => {}, protocol: "http:", hostname: "127.0.0.1", origin: "http://127.0.0.1:8799" });
+  const html = render(null);
+  expect(html).toContain(">Connect</button>");
+  expect(html).not.toContain(en["pair.onPhone"]);
+  expect(html).not.toContain("openmausbot://pair");
+});
+
+it("in the app, a saved server's sign-in page has a way back to This computer that goes there on click; this computer's own page and a browser don't", async () => {
+  const thisComputer = vi.fn().mockResolvedValue(undefined);
+  expect(backToComputer({ app: { version: "1", ownPage: false }, workspaces: { thisComputer } } as unknown as Window["ogb"])).toBe(thisComputer);
+  expect(backToComputer({ app: { version: "1", ownPage: true }, workspaces: { thisComputer } } as unknown as Window["ogb"])).toBeNull();
+  expect(backToComputer({ app: { version: "1", ownPage: false }, workspaces: {} } as unknown as Window["ogb"]), "an older app").toBeNull();
+  expect(backToComputer(undefined), "a browser").toBeNull();
+  vi.stubGlobal("window", { ogb: { app: { version: "1", ownPage: false }, workspaces: { thisComputer } } });
+  const html = render(null);
+  expect(html).toContain(">Back to This computer</button>");
+  expect(html).toContain("data-pair-this-computer");
+  vi.stubGlobal("window", { ogb: { app: { version: "1", ownPage: true }, workspaces: { thisComputer } } });
+  expect(render(null)).not.toContain("Back to This computer");
+  vi.stubGlobal("window", {});
+  expect(render(null)).not.toContain("Back to This computer");
 });

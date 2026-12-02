@@ -24,12 +24,13 @@ import { codexCliOverrides } from "./codex-process.ts";
 import { codexReleaseUpdate } from "./codex-update.ts";
 import { parseToml } from "../toml-lite.ts";
 import * as codexProcess from "./codex-process.ts";
-import { CODEX_SIGN_IN_EXPIRED, codexLimitFacts, codexNotSignedIn, codexSignInRefused, codexUserError } from "./codex-errors.ts";
+import { CODEX_SIGN_IN_EXPIRED, codexLimitFacts, codexNotSignedIn, codexSignInRefused, codexThreadBusyHelp, codexUserError } from "./codex-errors.ts";
 import { CODEX_USAGE_LIMIT_REACHED } from "../../shared/codex-usage-limit.ts";
+import { turnClockLine } from "../turn-clock.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { TEAM_TOOLS_FAILED } from "./team-tools.ts";
 import { unsupportedCallsNotice } from "./codex-unsupported-calls.ts";
-import { instructionsOverflowNotice, rebuiltSessionNotice } from "../resume-recovery.ts";
+import { busySessionNotice, instructionsOverflowNotice, rebuiltSessionNotice } from "../resume-recovery.ts";
 import { startFakeHttpMcp, type FakeHttpMcp } from "../testing/fake-http-mcp-server.ts";
 import { OWN_MCP_HTTP_ENV } from "./own-mcp-http.ts";
 import { ownMcpHttpRoutes } from "../routes/own-mcp-http.ts";
@@ -155,11 +156,11 @@ describe("CodexDriver turns (fake app-server)", () => {
   let scratch: string;
 
   const create = async (
-    opts: { mode?: string; fullAuto?: boolean; environment?: Record<string, string>; managed?: boolean; endpoint?: boolean; authMode?: "chatgpt-plan"; cli?: string } = {},
+    opts: { mode?: string; fullAuto?: boolean; environment?: Record<string, string>; managed?: boolean; endpoint?: boolean; authMode?: "chatgpt-plan"; cli?: string; instanceId?: string } = {},
   ) => {
     if (opts.mode) process.env.FAKE_CODEX_MODE = opts.mode;
     instance = await CodexDriver.create({
-      instanceId: "codex-test",
+      instanceId: opts.instanceId ?? "codex-test",
       displayName: "Codex Test",
       environment: {
         ...(opts.managed ? { HOME: scratch, USERPROFILE: scratch, CODEX_HOME: join(scratch, ".codex"), OPENMAUSBOT_COMPANY_API_KEY: "synthetic-company-fixture" } : {}),
@@ -1046,6 +1047,39 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(calls.some((call: { method: string }) => call.method === "turn/start")).toBe(false);
   });
 
+  it.each([
+    { approvalMode: "ask", approvalPolicy: "untrusted", approvalsReviewer: "user" },
+    { approvalMode: "auto", approvalPolicy: "on-request", approvalsReviewer: "auto_review" },
+  ] as const)("in the bot box with its seccomp filter, runs $approvalMode turns in the box's sandbox instead of Codex's own", async ({ approvalMode, approvalPolicy, approvalsReviewer }) => {
+    vi.spyOn(botBox, "enabled").mockReturnValue(true);
+    vi.spyOn(botBox, "seccomp").mockReturnValue("/data/box/seccomp.bpf");
+    await create({ mode: "resume" });
+    const dump = join(scratch, `box-sandbox-${approvalMode}.json`);
+    process.env.FAKE_CODEX_DUMP = dump;
+    await instance.adapter.sendTurn({ threadId: `t-box-sandbox-${approvalMode}`, text: "ls /", approvalMode });
+    await recorder.until((event) => event.type === "turn.completed");
+    expect(recorder.events.at(-1)).toMatchObject({ ok: true });
+    const calls = JSON.parse(readFileSync(dump, "utf8")).calls as Array<{ method: string; params: Record<string, unknown> }>;
+    expect(calls.find((call) => call.method === "thread/start")?.params).toMatchObject({ approvalPolicy, approvalsReviewer, sandbox: "workspace-write" });
+    expect(calls.find((call) => call.method === "turn/start")?.params).toMatchObject({
+      approvalPolicy, approvalsReviewer, sandboxPolicy: { type: "externalSandbox" },
+    });
+  });
+
+  it("keeps Codex's own sandbox when the box runs without a seccomp filter", async () => {
+    vi.spyOn(botBox, "enabled").mockReturnValue(true);
+    vi.spyOn(botBox, "seccomp").mockReturnValue(null);
+    await create({ mode: "resume" });
+    const dump = join(scratch, "box-no-seccomp.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    await instance.adapter.sendTurn({ threadId: "t-box-no-seccomp", text: "ls /", approvalMode: "ask" });
+    await recorder.until((event) => event.type === "turn.completed");
+    const calls = JSON.parse(readFileSync(dump, "utf8")).calls as Array<{ method: string; params: Record<string, unknown> }>;
+    expect(calls.find((call) => call.method === "turn/start")?.params).toMatchObject({
+      approvalPolicy: "on-request", sandboxPolicy: { type: "workspaceWrite" },
+    });
+  });
+
   it.each([false, true].flatMap(resumed => [null, {}, { type: "dangerFullAccess" }].map(sandbox => ({ resumed, sandbox }))))("refuses an absent or mismatched resolved sandbox: %j", async ({ resumed, sandbox }) => {
     await create({ mode: "resume" });
     const dump = join(scratch, "invalid-sandbox.json");
@@ -1237,6 +1271,21 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(recorder.events.some((event) => event.type === "runtime.error" && event.message.includes("cannot safely update bot instructions"))).toBe(true);
   });
 
+  it("trails the per-turn clock line, so a Codex session's first line stays the person's words", async () => {
+    vi.stubEnv("FAKE_CODEX_ECHO_INPUT", "1");
+    await create();
+    const dump = join(scratch, "clock.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    const clock = turnClockLine(Date.UTC(2026, 9, 13, 9, 30), "UTC");
+
+    await instance.adapter.sendTurn({ threadId: "t-clock-trails", text: `${clock}\n\ncut the middle` });
+    await recorder.until((event) => event.type === "turn.completed");
+
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    const turnStart = seen.calls.find((call: { method: string }) => call.method === "turn/start");
+    expect(turnStart.params.input).toEqual([{ type: "text", text: `cut the middle\n\n${clock}` }]);
+  });
+
   it("sends current-turn images inline, so the boxed Codex never opens an attachments path", async () => {
     vi.stubEnv("FAKE_CODEX_ECHO_INPUT", "1");
     await create();
@@ -1297,10 +1346,11 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(image).not.toHaveProperty("fromTool");
   });
 
-  it("marks an image an MCP tool's result returned as the tool's", async () => {
+  it("marks an image a custom MCP tool's result returned as the tool's, and drops the app's own computer screenshot", async () => {
     process.env.FAKE_CODEX_MODE = "mcp-image";
     await create();
-    await instance.adapter.sendTurn({ threadId: "t-mcp-image", text: "take a screenshot" });
+    await instance.adapter.sendTurn({ threadId: "t-mcp-image", text: "take a screenshot",
+      integrations: { localComputer: { command: process.execPath, args: ["fixture-computer"], env: {}, scope: "local-computer" } } });
     await recorder.until((event) => event.type === "turn.completed");
     expect(recorder.events.filter((event) => event.type === "item.completed" && event.itemType === "assistant_image")).toEqual([
       expect.objectContaining({ data: "iVBORw0KGgo=", fromTool: true }),
@@ -1346,6 +1396,71 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(env.CODEX_SQLITE_HOME).toBe(env.CODEX_HOME);
     expect(realpathSync(join(env.CODEX_HOME, "skills"))).toBe(realpathSync(join(codexHome, "skills")));
     expect(existsSync(join(codexHome, "sessions"))).toBe(false);
+  });
+
+  const unlinkedHome = (instanceId: string) => {
+    const personHome = join(scratch, "person-codex");
+    mkdirSync(personHome, { recursive: true });
+    writeFileSync(join(personHome, "auth.json"), "{}");
+    // A login MausBot's home kept from an earlier turn: the person's sign-in cannot be linked over it, as when
+    // Windows refuses the file link without Developer Mode, so the turn falls back to the person's own home.
+    const home = join(DATA_DIR, "providers", "codex-own", createHash("sha256").update(instanceId).digest("hex"), "codex");
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, "auth.json"), "a login of its own from an earlier turn");
+    return personHome;
+  };
+
+  it("keeps a turn going in the person's own Codex home when its login cannot be shared, with no notice in the chat", async () => {
+    const instanceId = "codex-test-person-home";
+    const personHome = unlinkedHome(instanceId);
+    const dump = join(scratch, "unlinked-home.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    await create({ instanceId, environment: { HOME: scratch, USERPROFILE: scratch, CODEX_HOME: personHome } });
+
+    const first = await instance.adapter.sendTurn({ threadId: "t-unlinked-home", text: "hi" });
+    await expect(recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId)).resolves.toMatchObject({ ok: true });
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.env.CODEX_HOME).toBe(personHome);
+    expect(seen.env.CODEX_SQLITE_HOME).toBeUndefined();
+
+    const second = await instance.adapter.sendTurn({ threadId: "t-unlinked-home", text: "again" });
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId);
+    expect(recorder.events.filter((e) => e.type === "runtime.notice" && /Codex home/.test((e as { message: string }).message))).toHaveLength(0);
+  });
+
+  it("rebuilds the conversation from the chat when another Codex app holds its thread, instead of the writer-lock error", async () => {
+    const instanceId = "codex-test-busy-thread";
+    const personHome = unlinkedHome(instanceId);
+    process.env.FAKE_CODEX_RESUME_ERROR = JSON.stringify({ code: -32600, message: "thread busy-thread already has an active writer" });
+    const dump = join(scratch, "busy-thread.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    await create({ instanceId, environment: { HOME: scratch, USERPROFILE: scratch, CODEX_HOME: personHome } });
+
+    const recoveryText = "Previous messages\nUser: go on";
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "t-busy-thread", text: "go on", resumeCursor: "busy-thread", recoveryText });
+    await expect(recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId)).resolves.toMatchObject({ ok: true });
+
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.env.CODEX_HOME).toBe(personHome);
+    expect(seen.calls.map((call: { method: string }) => call.method))
+      .toEqual(["initialize", "initialized", "config/read", "thread/resume", "thread/start", "turn/start"]);
+    expect(seen.calls.find((call: { method: string }) => call.method === "turn/start").params.input).toEqual([{ type: "text", text: recoveryText }]);
+    expect(recorder.events.filter((e) => e.type === "session.started" && e.turnId === turnId)).toMatchObject([{ sessionId: "codex-thread-1", rebuilt: true }]);
+    expect(recorder.events.filter((e) => e.type === "runtime.notice" && e.turnId === turnId).map((e) => (e as { message: string }).message))
+      .toContain(busySessionNotice("Codex"));
+    expect(recorder.events.some((e) => e.type === "runtime.error" && e.message.includes("already has an active writer"))).toBe(false);
+  });
+
+  it("explains an active-writer conflict for a turn that cannot rebuild", async () => {
+    const personHome = join(scratch, "person-codex-error");
+    mkdirSync(personHome, { recursive: true });
+    writeFileSync(join(personHome, "auth.json"), "{}");
+    process.env.FAKE_CODEX_RESUME_ERROR = JSON.stringify({ code: -32600, message: "thread busy-thread already has an active writer" });
+    await create({ environment: { HOME: scratch, USERPROFILE: scratch, CODEX_HOME: personHome } });
+
+    await instance.adapter.sendTurn({ threadId: "t-busy-no-recovery", text: "go on", resumeCursor: "busy-thread" });
+    await expect(recorder.until((e) => e.type === "runtime.error")).resolves.toMatchObject({ message: codexThreadBusyHelp() });
+    await expect(recorder.until((e) => e.type === "turn.completed")).resolves.toMatchObject({ ok: false });
   });
 
   it("mounts connected apps without placing credential values in argv", async () => {
@@ -3019,8 +3134,8 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(recorder.events.filter((event) => event.type === "turn.retrying")).toHaveLength(mode === "happy" ? 0 : 1);
   });
 
-  it("fails before user submission if native instruction updates are unsupported", async () => {
-    await create({ mode: "instructions-unsupported" });
+  it.each(["instructions-unsupported", "instructions-unknown-variant"])("fails before user submission if native instruction updates are unsupported (%s)", async (mode) => {
+    await create({ mode });
     const dump = join(scratch, "unsupported.json");
     process.env.FAKE_CODEX_DUMP = dump;
     await instance.adapter.sendTurn({ threadId: "t-old-codex", text: "go", system: "rules", resumeCursor: "old-session" });
@@ -3471,7 +3586,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     });
   });
 
-  it("never treats a normal MCP input form as a Full access permission", async () => {
+  it("asks a normal MCP input form instead of treating it as a Full access permission", async () => {
     await create({ mode: "mcp-form" });
     const dump = join(scratch, "mcp-form.json");
     process.env.FAKE_CODEX_DUMP = dump;
@@ -3481,14 +3596,19 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       text: "configure the service",
       approvalMode: "full",
     });
+    const opened = await recorder.until((event) => event.type === "request.opened");
+    expect(opened).toMatchObject({
+      requestType: "question",
+      requiresExplicitApproval: true,
+      declinable: true,
+      summary: "example: Which project should it use?",
+    });
+    expect((opened as { questions: unknown }).questions).toEqual([expect.objectContaining({ question: "project", options: [] })]);
+    await instance.adapter.respondToRequest("t-mcp-form", opened.requestId!, { behavior: "answer", message: "omb-preview" });
     await recorder.until((event) => event.type === "turn.completed");
 
-    expect(recorder.events.some((event) => event.type === "request.opened")).toBe(false);
-    expect(JSON.parse(readFileSync(dump, "utf8")).decision).toEqual({ action: "decline" });
-    expect(recorder.events.find((event) => event.type === "runtime.notice")).toMatchObject({
-      message: "example asked for input OpenMausBot can't show yet, so the request was declined.",
-      text: { key: "chat.notice.codexElicitationDeclined", params: { server: "example" } },
-    });
+    expect(JSON.parse(readFileSync(dump, "utf8")).decision).toEqual({ action: "accept", content: { project: "omb-preview" } });
+    expect(recorder.events.some((event) => event.type === "runtime.notice")).toBe(false);
   });
 
   it("grants Codex additional permissions with their native response shape", async () => {
@@ -4399,6 +4519,9 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     const noBearer = "unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses";
     expect(codexUserError(noBearer, "own")).toBe(codexNotSignedIn());
     expect(codexUserError(noBearer, "other")).toBe(noBearer);
+    const busy = "thread 01a1f7c2-b3ae-7802-aa96-a15555ce8e3b already has an active writer";
+    expect(codexUserError(busy, "own")).toBe(codexThreadBusyHelp());
+    expect(codexUserError(busy, "plan")).toBe(codexThreadBusyHelp());
   });
 
   it("auto-retries a transient turn/start failure, then completes with one final message", async () => {

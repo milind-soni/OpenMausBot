@@ -4,7 +4,7 @@ import { createAutomationDestinations, type AutomationDestinationDeps } from "./
 import { CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts";
 import type { Routine } from "./routines.ts";
 
-function world(writer: string, cloud = true, earlier: Array<{ webhookId: string; botId: string; resultsThreadId: string }> = []) {
+function world(writer: string, cloud = true, earlier: ReturnType<AutomationDestinationDeps["runs"]> = []) {
   const tasks = new Map([["person-chat", { threadId: "person-chat", title: "Person" }], ["hook-chat", { threadId: "hook-chat", title: "Hook · Results" }]]);
   const opened: Array<[string, string]> = [];
   const outside: string[] = [];
@@ -20,6 +20,31 @@ function world(writer: string, cloud = true, earlier: Array<{ webhookId: string;
   return { destinations, opened, outside, tasks };
 }
 const routine = { id: "r", name: "Daily", botId: "bot", resultsThreadId: "person-chat" } as Routine;
+
+describe("personal routine report destinations", () => {
+  const automatic = { ...routine, resultsThreadId: undefined };
+  it("finds this bot and routine’s last posted report across quiet and unrelated runs", () => {
+    const report = { state: "posted" as const, threadId: "person-chat", messageId: "message" };
+    const { destinations } = world("owner", false, [
+      { routineId: "r", botId: "bot", report: { state: "quiet" } },
+      { routineId: "other", botId: "bot", report: { ...report, threadId: "wrong" } },
+      { routineId: "r", botId: "other", report: { ...report, threadId: "wrong" } },
+      { routineId: "r", botId: "bot", report },
+    ]);
+    expect(destinations.routine(automatic, false)).toEqual({ threadId: "person-chat", previous: true });
+  });
+
+  it("uses a saved choice first and falls back when the last thread is closed or missing", () => {
+    const { destinations, tasks } = world("owner", false);
+    const remembered = { ...automatic, lastReportedThreadId: "person-chat" };
+    expect(destinations.routine({ ...remembered, resultsThreadId: "hook-chat" }, false)).toEqual({ threadId: "hook-chat" });
+    Object.assign(tasks.get("person-chat")!, { closedBy: {} });
+    expect(destinations.routine(remembered, false)).toEqual({ threadId: "main", main: true });
+    tasks.delete("person-chat");
+    expect(destinations.routine(remembered, false)).toEqual({ threadId: "main", main: true });
+    expect(destinations.routine(automatic, false)).toEqual({ threadId: "main", main: true });
+  });
+});
 
 describe("where an automation reports on a Cloud", () => {
   it("keeps the chat a person's routine chose", () => {
@@ -67,12 +92,12 @@ describe("where an outside event reports on a desktop or self-hosted home", () =
   });
 
   it("keeps using that chat for the webhook's later runs", () => {
-    const w = world("owner", false, [{ webhookId: "w", botId: "bot", resultsThreadId: "hook-chat" }]);
+    const w = world("owner", false, [{ routineId: "w", webhookId: "w", botId: "bot", resultsThreadId: "hook-chat" }]);
     expect(w.destinations.event(event)).toBe("hook-chat");
   });
 
   it("moves off a person's chat that an older run reported into", () => {
-    const w = world("owner", false, [{ webhookId: "w", botId: "bot", resultsThreadId: "person-chat" }]);
+    const w = world("owner", false, [{ routineId: "w", webhookId: "w", botId: "bot", resultsThreadId: "person-chat" }]);
     expect(w.destinations.event(event)).toBe("made-1");
   });
 });

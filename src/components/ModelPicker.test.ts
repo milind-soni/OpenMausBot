@@ -74,27 +74,19 @@ function renderEffort(instances: InstanceInfo[], effort?: EffortLevel): string {
 describe("EffortRow", () => {
   it("uses a compact dropdown without changing scope or conflating None with Default", () => {
     fixture.instances = [engine(["none", "low", "high"])];
-    const row = EffortRow({ bot: bot("high"), threadId: "independent-thread", updateBotDefault: true, compact: true })!;
+    const row = EffortRow({ bot: bot("high"), threadId: "independent-thread", compact: true })!;
     const select = Children.toArray(row.props.children).at(-1) as ReactElement<{ value: string; onChange: (event: ChangeEvent<HTMLSelectElement>) => void }>;
     expect(select.type).toBe(Select);
     expect(select.props.value).toBe("high");
     for (const value of ["none", ""]) {
       select.props.onChange({ target: { value } } as ChangeEvent<HTMLSelectElement>);
-      expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "setModel", botId: "atlas", threadId: "independent-thread", updateBotDefault: true,
+      expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "setModel", botId: "atlas", threadId: "independent-thread",
         selection: { instanceId: "codex", model: "gpt-5.6", effort: value || undefined } });
     }
     const markup = renderToStaticMarkup(createElement(EffortRow, { bot: bot(), compact: true }));
     expect(markup).toContain('aria-label="Reasoning effort"');
     expect(markup).not.toContain("<button");
     expect([...markup.matchAll(/<option[^>]*>([^<]+)</g)].map((match) => match[1])).toEqual(["Default", "None", "Low", "High"]);
-  });
-  it("can apply effort to the pinned thread and bot default together", () => {
-    fixture.instances = [engine(["high"])];
-    const row = EffortRow({ bot: bot(), threadId: "thread-atlas", updateBotDefault: true })!;
-    const levels = Children.toArray(row.props.children).at(-1) as ReactElement<{ children: ReactNode }>;
-    const high = Children.toArray(levels.props.children)[1] as ReactElement<{ onClick: () => void }>;
-    high.props.onClick();
-    expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "setModel", botId: "atlas", threadId: "thread-atlas", updateBotDefault: true, selection: { instanceId: "codex", model: "gpt-5.6", effort: "high" } });
   });
   it("pins thread effort changes without changing profile defaults", () => {
     fixture.instances = [engine(["high"])];
@@ -272,10 +264,10 @@ describe("OpenCode model variants", () => {
 
   it("keeps the saved choice after reload while allowing profile choices to update the profile", () => {
     expect(levelButtons(render("minimal")).find((button) => button.pressed)?.label).toBe("Minimal");
-    const row = ModelVariantRow({ bot: selected(), updateBotDefault: true })!;
+    const row = ModelVariantRow({ bot: selected() })!;
     const group = Children.toArray(row.props.children).at(-1) as ReactElement<{ children: ReactNode }>;
     (Children.toArray(group.props.children)[1] as ReactElement<{ onClick: () => void }>).props.onClick();
-    expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "setModel", botId: "atlas", threadId: undefined, updateBotDefault: true,
+    expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "setModel", botId: "atlas", threadId: undefined,
       selection: { instanceId: "opencode", model: "provider/model", variant: "minimal" } });
   });
 
