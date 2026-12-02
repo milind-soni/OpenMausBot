@@ -1,17 +1,23 @@
 // The answer is a verdict, never the key and never the provider's body; nothing here makes a clip.
-import { VIDEO_DAILY_USD_DEFAULT, VIDEO_MAX_PER_TURN_DEFAULT, type VideoModelList, type VideoProviderTest } from "../../shared/video-generation.ts";
-import { checkProviderKey } from "../provider-key-check.ts";
-import { planVideo, videoGenerationReady, videoProvider, type VideoCredentials, type VideoProviders } from "../video-generation.ts";
+import { VIDEO_DAILY_USD_DEFAULT, VIDEO_MAX_PER_TURN_DEFAULT, type VideoModelList, type VideoProvider, type VideoProviderTest } from "../../shared/video-generation.ts";
+import { checkProviderKey, type ProviderKeyKind } from "../provider-key-check.ts";
+import { connectionStatus } from "../media-connections.ts";
+import { planVideo, videoGenerationReady, videoKey, videoModelId, videoProvider, type VideoCredentials, type VideoProviders } from "../video-generation.ts";
+import { GEMINI_OPENAI_BASE } from "./image-settings.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
-const chosenModel = (cfg: VideoCredentials, providers: VideoProviders) => cfg.videoGen?.model?.trim() || providers[videoProvider(cfg)].defaultModel;
+/** Gemini's key is checked on Google's OpenAI-compatible route, as for images. */
+const KEY_CHECKS: Record<VideoProvider, { provider: ProviderKeyKind; url?: string }> = {
+  openrouter: { provider: "openrouter" }, gemini: { provider: "openaiCompat", url: GEMINI_OPENAI_BASE }, xai: { provider: "xai" },
+};
 
 /** Public settings describe availability without returning the provider's key. */
 export function videoGenStatus(cfg: VideoCredentials, providers: VideoProviders) {
   return {
     provider: videoProvider(cfg),
-    model: chosenModel(cfg, providers),
-    ready: videoGenerationReady(cfg, providers),
+    model: videoModelId(cfg, providers),
+    ready: videoGenerationReady(cfg),
+    connections: connectionStatus(cfg),
     maxPerTurn: cfg.videoGen?.maxPerTurn ?? VIDEO_MAX_PER_TURN_DEFAULT,
     dailyUsd: cfg.videoGen?.dailyUsd ?? VIDEO_DAILY_USD_DEFAULT,
   };
@@ -32,15 +38,16 @@ export async function videoModelList(cfg: VideoCredentials, providers: VideoProv
 }
 
 export async function testVideoProvider(cfg: VideoCredentials, providers: VideoProviders, fetchImpl: typeof fetch = fetch): Promise<VideoProviderTest> {
-  const entry = providers[videoProvider(cfg)];
-  const key = entry.key(cfg);
+  const provider = videoProvider(cfg);
+  const entry = providers[provider];
+  const key = videoKey(cfg, provider);
   if (!key) return { ok: false, reason: "no_key" };
-  const verdict = await checkProviderKey({ provider: videoProvider(cfg), key }, fetchImpl);
+  const verdict = await checkProviderKey({ ...KEY_CHECKS[provider], key }, fetchImpl);
   if (!verdict.ok) return { ok: false, reason: verdict.reason };
   const catalog = await entry.catalog();
   // No catalog leaves the model unchecked: never answer that it is there.
   if (!catalog) return { ok: false, reason: "unreachable" };
-  const model = chosenModel(cfg, providers);
+  const model = videoModelId(cfg, providers);
   if (!catalog.some((each) => each.id === model)) return { ok: false, reason: "model_missing", model };
   return { ok: true, ...(verdict.freeTier !== undefined ? { freeTier: verdict.freeTier } : {}) };
 }

@@ -14,14 +14,14 @@ import type { ImageInput } from "../image-generation.ts";
 import type { BotFolders } from "../pages/bundle.ts";
 import { createVideoDailyCap, type VideoDailyCap } from "../video-daily-cap.ts";
 import {
-  makeVideo, planVideo, usdText, videoProvider, videoSettingsText,
+  makeVideo, planVideo, usdText, videoKey, videoModelId, videoProvider, videoSettingsText,
   type VideoClock, type VideoCredentials, type VideoProviders,
 } from "../video-generation.ts";
 import { cardReason, readEditImage, type AttachedImage } from "./image-tools.ts";
 import { PASS } from "./table.ts";
 
 export const VIDEO_MESSAGES = {
-  notSetUp: "Video generation isn't set up on this computer. Ask the person to add an OpenRouter key in Settings → AI → Video generation (shown in Advanced mode).",
+  notSetUp: "Video generation isn't set up on this computer. Ask the person to add an OpenRouter, Gemini or xAI API key in Settings → AI.",
   noTurn: "This turn has not started yet or already ended, so no clip was made.",
   notPerson: "Clips are made only for a person's own message in a chat. This turn was started another way (a routine, a webhook, an app, a guest or a room goal's coordinator), so no clip was made and nothing was spent. Tell the person they can ask for the clip in a chat.",
   noCatalog: (provider: string) => `${provider}'s list of video models could not be loaded, so the clip's price is unknown and nothing was made. Try again shortly.`,
@@ -83,14 +83,15 @@ export async function generateVideoForTurn(raw: unknown, deps: VideoToolDeps): P
   }
   const ask = parsed.data;
   if (!deps.personTurn) return refuse(403, VIDEO_MESSAGES.notPerson);
-  const entry = deps.providers[videoProvider(deps.cfg)];
-  const key = entry.key(deps.cfg);
+  const provider = videoProvider(deps.cfg);
+  const entry = deps.providers[provider];
+  const key = videoKey(deps.cfg, provider);
   if (!key) return refuse(409, VIDEO_MESSAGES.notSetUp);
   if (!deps.turn) return refuse(409, VIDEO_MESSAGES.noTurn);
 
   const catalog = await entry.catalog();
   if (!catalog) return refuse(502, VIDEO_MESSAGES.noCatalog(entry.name));
-  const modelId = ask.model ?? (deps.cfg.videoGen?.model?.trim() || entry.defaultModel);
+  const modelId = ask.model ?? videoModelId(deps.cfg, deps.providers);
   const model = catalog.find((each) => each.id === modelId);
   if (!model) return refuse(400, `${entry.name} has no video model ${modelId.slice(0, 200)}. ${ask.model ? "Leave model out to use the person's own choice." : "Ask the person to pick another in Settings → AI → Video generation."}`);
   const frameAsks = ([["first_frame", ask.first_frame], ["last_frame", ask.last_frame]] as const).flatMap(([type, file]) => file ? [{ type, file }] : []);

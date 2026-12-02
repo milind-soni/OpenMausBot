@@ -132,6 +132,10 @@ describe("searching the keys", () => {
     expect(keyHidden("liveCalls", { live: { provider: "openai" } } as never)).toBe(false);
     expect(keyHidden("liveCalls", null)).toBe(false);
     expect(keyHidden("liveKey", { live: { provider: "fish" } } as never)).toBe(false);
+    // A key for pictures alone is not asked for: pictures use the provider's connection.
+    expect([keyHidden("imageOpenai", {} as never), keyHidden("imageGemini", null), keyHidden("imageCustom", null)]).toEqual([true, true, false]);
+    expect(keyHidden("imageOpenai", { savedKeys: { openaiImageApiKey: { configured: true } } } as never)).toBe(false);
+    expect(keyHidden("imageGemini", { imageGen: { geminiConfigured: true } } as never)).toBe(false);
   });
 });
 

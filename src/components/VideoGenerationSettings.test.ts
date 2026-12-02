@@ -4,12 +4,18 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ConfigStatus } from "@/state/store";
 
-const fixture = vi.hoisted(() => ({ config: null as ConfigStatus | null, api: vi.fn(), dispatch: vi.fn() }));
+const fixture = vi.hoisted(() => ({ config: null as ConfigStatus | null, api: vi.fn(), dispatch: vi.fn(), go: vi.fn() }));
 vi.mock("@/state/store", () => ({
   api: fixture.api,
   useStore: () => ({ state: { config: fixture.config }, dispatch: fixture.dispatch }),
 }));
-const { VideoGenerationSettings } = await import("./VideoGenerationSettings");
+const { VideoGenerationSettings: Page } = await import("./VideoGenerationSettings");
+const { SettingsShellContext } = await import("./settings/settings-shell");
+const { useKeyFocus } = await import("./keys/key-focus");
+// The pages live in Settings, whose shell their connection cards navigate with.
+const VideoGenerationSettings = () => createElement(SettingsShellContext.Provider, { value: { go: fixture.go } as never }, createElement(Page));
+let asked: ReturnType<typeof useKeyFocus> = null;
+const KeyFocusProbe = () => { asked = useKeyFocus(); return null; };
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root | null = null;
@@ -29,7 +35,8 @@ async function mount(videoGen: NonNullable<ConfigStatus["videoGen"]>, answers: R
   await act(async () => { root!.render(createElement(VideoGenerationSettings)); });
 }
 
-const READY = { provider: "openrouter" as const, model: "google/gemini-omni-1.2-flash", ready: true, maxPerTurn: 12, dailyUsd: 20 };
+const CONNECTED = { openai: false, gemini: false, openrouter: true, xai: true };
+const READY = { provider: "openrouter" as const, model: "google/gemini-omni-1.2-flash", ready: true, maxPerTurn: 12, dailyUsd: 20, connections: CONNECTED };
 const select = (label: string) => container.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
 const sentPatches = () => fixture.api.mock.calls
   .filter(([, init]) => (init as RequestInit | undefined)?.method === "PUT")
@@ -41,7 +48,7 @@ async function choose(label: string, value: string) {
   });
 }
 
-beforeEach(() => { fixture.api.mockReset(); fixture.dispatch.mockReset(); });
+beforeEach(() => { fixture.api.mockReset(); fixture.dispatch.mockReset(); fixture.go.mockReset(); });
 afterEach(async () => {
   await act(async () => { root?.unmount(); });
   container.remove();
@@ -61,17 +68,21 @@ it("lists the live catalog's models with a second's price, and saves the model, 
   });
   await act(async () => { cap.dispatchEvent(new Event("focusout", { bubbles: true })); });
   expect(sentPatches()).toEqual([
-    ["/api/config", { videoGen: { model: "google/veo-3.1" } }],
+    ["/api/config", { videoGen: { provider: "openrouter", model: "google/veo-3.1" } }],
     ["/api/config", { videoGen: { maxPerTurn: 3 } }],
     ["/api/config", { videoGen: { dailyUsd: 50 } }],
   ]);
 });
 
-it("says a key is needed, keeps a saved model the catalog lacks, and never saves a cap outside 1 to 1000", async () => {
-  await mount({ ...READY, ready: false, model: "acme/gone" });
-  expect(container.querySelector('[data-testid="video-gen-status"]')?.textContent).toBe("Not set up. Add a key below.");
+it("offers to connect the provider instead of asking for a key, keeps a saved model the catalog lacks, and never saves a cap outside 1 to 1000", async () => {
+  await mount({ ...READY, ready: false, model: "acme/gone", connections: { ...CONNECTED, openrouter: false } });
+  expect(container.querySelector('[data-testid="video-gen-status"]')?.textContent).toBe("Not set up. Connect a provider below.");
   expect(select("Model").value).toBe("acme/gone");
-  expect([...container.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Open AI › Other services", "Save"]);
+  expect(container.textContent).toContain("No OpenRouter connection yet");
+  expect(container.querySelector('input[type="password"]')).toBeNull();
+  expect([...container.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Connect OpenRouter"]);
+  await act(async () => { container.querySelector<HTMLButtonElement>("[data-media-connection] button")!.click(); });
+  expect(fixture.go).toHaveBeenCalledWith("ai", "ai-keys");
   const cap = container.querySelector<HTMLInputElement>('input[aria-label="Daily spend cap"]')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(cap, "0");
@@ -87,4 +98,29 @@ it("tests the key without making a clip and shows a fixed sentence for the verdi
   await act(async () => { test.click(); });
   expect(container.textContent).toContain("OpenRouter has no model google/gemini-omni-1.2-flash. Pick one from the list.");
   expect(fixture.api.mock.calls.map(([path]) => path)).toEqual(["/api/videos/models", "/api/videos/test"]);
+});
+
+it("opens the Gemini key's own row, further down the keys, for a Gemini connection", async () => {
+  await mount({ ...READY, provider: "gemini", model: "gemini-omni-1.2-flash", ready: false, connections: { ...CONNECTED, gemini: false } });
+  await act(async () => { [...container.querySelectorAll("button")].find((button) => button.textContent === "Connect Gemini")!.click(); });
+  expect(fixture.go).toHaveBeenCalledWith("ai", "keys-focus");
+  await act(async () => { root!.render(createElement(KeyFocusProbe)); });
+  expect(asked).toMatchObject({ row: "geminiTts" });
+});
+
+it("says which connection makes the clips, and starts another provider on its own models", async () => {
+  await mount(READY);
+  expect(container.querySelector('[data-media-connection="openrouter"]')?.textContent).toContain("Uses your OpenRouter connection");
+  expect([...select("Provider").options].map((option) => option.textContent)).toEqual(["OpenRouter", "Gemini", "Grok (xAI)"]);
+  await choose("Provider", "xai");
+  expect(sentPatches()).toEqual([["/api/config", { videoGen: { provider: "xai", model: "" } }]]);
+
+  await act(async () => { root?.unmount(); });
+  container.remove();
+  const xai = { source: "xai", models: [{ id: "grok-imagine-video-1.5", name: "Grok Imagine Video 1.5", usdPerSecond: 0.08 }] };
+  await mount({ ...READY, provider: "xai", model: "grok-imagine-video-1.5" }, { "/api/videos/models": xai, "/api/videos/test": { ok: true } });
+  expect(container.querySelector('[data-testid="video-gen-status"]')?.textContent).toBe("Ready · clips are made with Grok (xAI)");
+  expect([...select("Model").options].map((option) => option.textContent)).toEqual(["Grok Imagine Video 1.5 · $0.08/s"]);
+  await act(async () => { [...container.querySelectorAll("button")].find((button) => button.textContent === "Test")!.click(); });
+  expect(container.textContent).toContain("Works: the key is accepted and Grok (xAI) has the chosen model. No clip was made.");
 });

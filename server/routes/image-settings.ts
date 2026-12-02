@@ -10,7 +10,7 @@ import { customImageUrl, imageProviderKey, imageSlots, type ImageCredentials } f
 import { checkProviderKey, type ProviderKeyKind } from "../provider-key-check.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
-const GEMINI_OPENAI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai";
+export const GEMINI_OPENAI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai";
 const testSchema = z.object({ provider: z.enum(IMAGE_PROVIDERS) });
 
 /** Every openaiCompat target carries its own URL: without one, the key check would fall back to OpenRouter. */

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import { VIDEO_CATALOG_FIXTURE } from "./testing/fake-openrouter-video.ts";
-import { estimateVideoUsd, openrouterKeyedUrl, parseVideoCatalog, planVideo, type VideoModel } from "./video-generation.ts";
+import { createVideoProviders, estimateVideoUsd, openrouterKeyedUrl, parseVideoCatalog, planVideo, videoGenerationReady, videoKey, videoModelId, videoProvider, type VideoModel } from "./video-generation.ts";
 
 const catalog = parseVideoCatalog(VIDEO_CATALOG_FIXTURE)!;
 const model = (id: string) => catalog.find((each) => each.id === id)!;
@@ -51,4 +51,30 @@ it("sends the key to https openrouter.ai and its subdomains only", () => {
     "http://openrouter.ai/api/v1/videos", "https://openrouter.ai.evil.example/x", "https://evilopenrouter.ai/x", "https://user:pass@openrouter.ai/x",
     "https://openrouter.ai@evil.example/x", "https://storage.googleapis.com/x", "file:///etc/passwd", "not a url",
   ]) expect(openrouterKeyedUrl(refused), refused).toBeNull();
+});
+
+it("picks the first connected provider when the person never chose one: OpenRouter, then Gemini, then xAI", () => {
+  const [openrouter, gemini, xai] = [{ openrouter: { key: "or" } }, { imageGen: { geminiKey: "g" } }, { xai: { key: "x" } }];
+  expect(videoProvider({})).toBe("openrouter");
+  expect(videoGenerationReady({})).toBe(false);
+  expect(videoProvider({ ...openrouter, ...gemini, ...xai })).toBe("openrouter");
+  expect(videoProvider({ ...gemini, ...xai })).toBe("gemini");
+  expect(videoProvider(xai)).toBe("xai");
+  for (const cfg of [openrouter, gemini, xai, { openai: { key: "sk" }, ...xai }]) expect(videoGenerationReady(cfg)).toBe(true);
+  // OpenAI has no video provider here, so its key alone shows no tool.
+  expect(videoGenerationReady({ openai: { key: "sk" } })).toBe(false);
+  expect(videoModelId(xai, createVideoProviders())).toBe("grok-imagine-video-1.5");
+});
+
+it("keeps the person's own provider whatever else is connected, and reads a model saved before there was a choice as OpenRouter's", () => {
+  const all = { openrouter: { key: "or" }, tts: { geminiKey: "g" }, xai: { key: "x" } };
+  expect(videoProvider({ ...all, videoGen: { provider: "xai" } })).toBe("xai");
+  expect(videoGenerationReady({ openrouter: { key: "or" }, videoGen: { provider: "gemini" } })).toBe(false);
+  expect(videoProvider({ xai: { key: "x" }, videoGen: { model: "google/veo-3.1" } })).toBe("openrouter");
+});
+
+it("makes each provider's clips with its own connection's key, the voice Gemini key before the image one", () => {
+  const cfg = { openrouter: { key: " or " }, xai: { key: "x" }, tts: { geminiKey: "voice" }, imageGen: { geminiKey: "image", key: "openai-image" }, openai: { key: "sk" } };
+  expect([videoKey(cfg, "openrouter"), videoKey(cfg, "gemini"), videoKey(cfg, "xai")]).toEqual(["or", "voice", "x"]);
+  expect(videoKey({ imageGen: { geminiKey: "image" } }, "gemini")).toBe("image");
 });

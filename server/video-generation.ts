@@ -1,8 +1,11 @@
 import { open, rm } from "node:fs/promises";
 import { z } from "zod";
 
-import { VIDEO_DEFAULT_MODELS, type VideoGenerationConfig, type VideoProvider } from "../shared/video-generation.ts";
+import type { MediaConnection } from "../shared/media-connections.ts";
+import { VIDEO_DEFAULT_MODELS, VIDEO_PROVIDERS, type VideoGenerationConfig, type VideoProvider } from "../shared/video-generation.ts";
 import type { ImageInput } from "./image-generation.ts";
+import { fetchPastLimit } from "./drivers/openai-chat-fetch.ts";
+import { connectionKey, type ConnectionCredentials } from "./media-connections.ts";
 
 export const VIDEO_DEADLINE_MS = 14 * 60_000;
 /** With the download: inside the 960 s an engine waits on one agents tool call (AGENTS_TOOL_TIMEOUT_SECONDS). */
@@ -15,9 +18,8 @@ const CATALOG_FAILED_TTL_MS = 60_000;
 const RETRY_AFTER_MAX_MS = 120_000;
 const ERROR_MAX_CHARS = 300;
 
-export interface VideoCredentials {
+export interface VideoCredentials extends ConnectionCredentials {
   videoGen?: VideoGenerationConfig;
-  openrouter?: { key?: string };
 }
 
 export type FrameType = "first_frame" | "last_frame";
@@ -206,7 +208,8 @@ export type VideoOutcome =
   /** Nobody knows how the job ended: a paid one may exist, so it is never sent again. */
   | { kind: "may-bill"; error: string };
 
-type Submitted = { job: string } | Extract<VideoOutcome, { kind: "refused" | "may-bill" }>;
+/** `failed` when the provider answered the order itself without a clip. */
+type Submitted = { job: string } | Extract<VideoOutcome, { kind: "refused" | "may-bill" | "failed" }>;
 type Polled =
   | { state: "running"; retryAfterMs?: number }
   | { state: "completed"; url: string; usd: number | null }
@@ -215,10 +218,8 @@ type Polled =
 
 export interface VideoProviderEntry {
   name: string;
-  missing: string;
   defaultModel: string;
-  key(cfg: VideoCredentials): string;
-  /** The live catalog, kept for an hour; null when it could not be loaded. */
+  /** The models with what they make and cost: live and kept for an hour, or a fixed list; null when it could not be loaded. */
   catalog(): Promise<VideoModel[] | null>;
   submit(key: string, order: VideoOrder, signal: AbortSignal): Promise<Submitted>;
   poll(key: string, job: string, signal: AbortSignal): Promise<Polled>;
@@ -226,17 +227,97 @@ export interface VideoProviderEntry {
   download(key: string, url: string, file: string, signal: AbortSignal, timeoutMs: number): Promise<{ mime: "video/mp4" | "video/webm" } | string>;
 }
 
-/** Security: the only hosts the OpenRouter key is ever sent to, over TLS only. */
-export function openrouterKeyedUrl(raw: string): URL | null {
+/** Security: an address a key or a download may go to: https on the provider's own domain or a subdomain of it, nothing else. */
+function httpsOn(raw: string, domain: string): URL | null {
   let url: URL;
   try { url = new URL(raw); } catch { return null; }
   const host = url.hostname.toLowerCase();
   if (url.protocol !== "https:" || url.username || url.password) return null;
-  return host === "openrouter.ai" || host.endsWith(".openrouter.ai") ? url : null;
+  return host === domain || host.endsWith(`.${domain}`) ? url : null;
 }
 
+export const openrouterKeyedUrl = (raw: string) => httpsOn(raw, "openrouter.ai");
+
+type SendFetch = (url: string, init: RequestInit) => Promise<Response>;
+type KeyedInit = { method?: string; body?: string; timeoutMs?: number };
+type KeyedFetch = (raw: string, key: string, signal: AbortSignal, init?: KeyedInit) => Promise<Response | null>;
+
+/** Security: every request that carries a key goes through one of these. The address must be on the provider's own domain,
+ * and a redirect is never followed, so the key is not replayed to another host. null when the address is not the provider's. */
+function keyedFetch(fetchImpl: SendFetch, domain: string, auth: (key: string) => Record<string, string>): KeyedFetch {
+  return async (raw, key, signal, init = {}) => {
+    const url = httpsOn(raw, domain);
+    if (!url) return null;
+    return fetchImpl(url.href, {
+      method: init.method,
+      body: init.body,
+      headers: { ...auth(key), ...(init.body ? { "content-type": "application/json" } : {}) },
+      redirect: "manual",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(init.timeoutMs ?? REQUEST_TIMEOUT_MS)]),
+    });
+  };
+}
+
+const bearer = (key: string) => ({ authorization: `Bearer ${key}` });
 const oneLine = (text: string, key: string) => text.replaceAll(key, "[key]").replace(/\s+/g, " ").trim().slice(0, ERROR_MAX_CHARS);
-const dataUrl = (image: ImageInput) => ({ url: `data:${image.mime};base64,${image.bytes.toString("base64")}` });
+const dataUrl = (image: ImageInput) => `data:${image.mime};base64,${image.bytes.toString("base64")}`;
+const said = (error: unknown) => typeof error === "string" ? error : typeof (error as { message?: unknown } | null)?.message === "string" ? (error as { message: string }).message : "";
+const notSent = (why: string): Submitted => ({ kind: "refused", status: 400, error: `No clip was made and nothing was charged: ${why}` });
+
+/** Sends one order and reads the answer the way every provider bills it: a 4xx is not billed; a 5xx, an answer that cannot be
+ * read, or no answer at all can leave a paid job running, so the order is never sent again. */
+async function sendOrder(name: string, model: string, signal: AbortSignal, send: () => Promise<Response | null>, read: (body: unknown) => Submitted | null): Promise<Submitted> {
+  const unknown = (what: string): Submitted => ({ kind: "may-bill", error: `${name} ${what} when the clip was sent (model ${model}), so a job may have started` });
+  let response: Response | null;
+  try {
+    response = await send();
+  } catch {
+    return unknown(signal.aborted ? "was not heard from before the call was stopped" : "did not answer");
+  }
+  if (!response) return { kind: "refused", status: 500, error: "The clip was not sent." };
+  if (response.status >= 400 && response.status < 500) {
+    await response.body?.cancel().catch(() => undefined);
+    const why = ({ 401: `${name} refused the key`, 402: `the ${name} balance or key limit does not cover this clip`, 429: `${name} is rate limiting this key` } as Record<number, string>)[response.status]
+      ?? `${name} turned the request down`;
+    return { kind: "refused", status: response.status === 401 ? 401 : 502, error: `No clip was made and nothing was charged: ${why} (HTTP ${response.status}, model ${model}).` };
+  }
+  const accepted = response.ok ? read(await response.json().catch(() => null)) : null;
+  if (accepted) return accepted;
+  await response.body?.cancel().catch(() => undefined);
+  return unknown(response.ok ? "gave an answer that could not be read" : `answered HTTP ${response.status}`);
+}
+
+/** A status answer that is not the job's own: a 429 or 5xx is waited out, anything else unreadable loses the job. null when it should be read. */
+async function unreadPoll(name: string, response: Response): Promise<Polled | null> {
+  if (response.ok) return null;
+  await response.body?.cancel().catch(() => undefined);
+  if (response.status !== 429 && response.status < 500) return { state: "lost", error: `${name} could not say how the job is going (HTTP ${response.status})` };
+  const seconds = Number(response.headers.get("retry-after"));
+  return { state: "running", ...(response.status === 429 && seconds > 0 ? { retryAfterMs: Math.min(seconds * 1000, RETRY_AFTER_MAX_MS) } : {}) };
+}
+
+/** Writes a clip's bytes to `file`, up to the size cap; a sentence when it could not. */
+async function saveClip(name: string, response: Response, file: string): Promise<{ mime: "video/mp4" | "video/webm" } | string> {
+  if (!response.ok || !response.body) {
+    await response.body?.cancel().catch(() => undefined);
+    return `the clip could not be downloaded from ${name} (HTTP ${response.status})`;
+  }
+  const handle = await open(file, "wx", 0o600);
+  let bytes = 0;
+  try {
+    for await (const chunk of response.body) {
+      bytes += chunk.byteLength;
+      if (bytes > VIDEO_MAX_BYTES) return `the clip is over ${VIDEO_MAX_BYTES / 1024 / 1024} MB, so it was not saved`;
+      await handle.write(chunk);
+    }
+  } catch {
+    return `the clip stopped arriving while it was downloaded from ${name}`;
+  } finally {
+    await handle.close();
+  }
+  if (!bytes) return `${name} sent an empty clip`;
+  return { mime: response.headers.get("content-type")?.toLowerCase().includes("webm") ? "video/webm" : "video/mp4" };
+}
 
 const submittedSchema = z.object({ polling_url: z.string().min(1) });
 const polledSchema = z.object({
@@ -246,34 +327,14 @@ const polledSchema = z.object({
   error: z.unknown().optional(),
 });
 
-const SUBMIT_REFUSALS: Record<number, string> = {
-  401: "OpenRouter refused the key",
-  402: "the OpenRouter balance or key limit does not cover this clip",
-  429: "OpenRouter is rate limiting this key",
-};
-
 function openrouterVideo(fetchImpl: typeof fetch): VideoProviderEntry {
   const OPENROUTER = "https://openrouter.ai/api/v1";
+  const keyed = keyedFetch(fetchImpl, "openrouter.ai", bearer);
   let cached: { at: number; models: VideoModel[] | null } | null = null;
-
-  /** Security: every request that carries the key goes through here. A redirect is never followed, so the key is not replayed to another host. */
-  const keyed = async (raw: string, key: string, signal: AbortSignal, init: { method?: string; body?: string; timeoutMs?: number } = {}): Promise<Response | null> => {
-    const url = openrouterKeyedUrl(raw);
-    if (!url) return null;
-    return fetchImpl(url, {
-      method: init.method,
-      body: init.body,
-      headers: { authorization: `Bearer ${key}`, ...(init.body ? { "content-type": "application/json" } : {}) },
-      redirect: "manual",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(init.timeoutMs ?? REQUEST_TIMEOUT_MS)]),
-    });
-  };
 
   return {
     name: "OpenRouter",
-    missing: "Add an OpenRouter API key first",
     defaultModel: VIDEO_DEFAULT_MODELS.openrouter,
-    key: (cfg) => cfg.openrouter?.key?.trim() ?? "",
 
     async catalog() {
       if (cached && Date.now() - cached.at < (cached.models ? CATALOG_TTL_MS : CATALOG_FAILED_TTL_MS)) return cached.models;
@@ -289,33 +350,17 @@ function openrouterVideo(fetchImpl: typeof fetch): VideoProviderEntry {
       return models;
     },
 
-    async submit(key, { settings, prompt, frames, references }, signal) {
+    submit(key, { settings, prompt, frames, references }, signal) {
       const body = JSON.stringify({
         model: settings.model, prompt, duration: settings.seconds, resolution: settings.resolution, aspect_ratio: settings.aspect,
         ...(settings.askedAudio !== undefined ? { generate_audio: settings.askedAudio } : {}),
-        ...(frames.length ? { frame_images: frames.map((frame) => ({ type: "image_url", image_url: dataUrl(frame.image), frame_type: frame.type })) } : {}),
-        ...(references.length ? { input_references: references.map((image) => ({ type: "image_url", image_url: dataUrl(image) })) } : {}),
+        ...(frames.length ? { frame_images: frames.map((frame) => ({ type: "image_url", image_url: { url: dataUrl(frame.image) }, frame_type: frame.type })) } : {}),
+        ...(references.length ? { input_references: references.map((image) => ({ type: "image_url", image_url: { url: dataUrl(image) } })) } : {}),
       });
-      // OpenRouter: a 4xx from submit is not billed; a 5xx, or no answer at all, can leave a paid job running.
-      const unknown = (what: string): Submitted => ({ kind: "may-bill", error: `OpenRouter ${what} when the clip was sent (model ${settings.model}), so a job may have started` });
-      let response: Response | null;
-      try {
-        response = await keyed(`${OPENROUTER}/videos`, key, signal, { method: "POST", body });
-      } catch {
-        return unknown(signal.aborted ? "was not heard from before the call was stopped" : "did not answer");
-      }
-      if (!response) return { kind: "refused", status: 500, error: "The clip was not sent." };
-      if (response.status >= 400 && response.status < 500) {
-        await response.body?.cancel().catch(() => undefined);
-        const why = SUBMIT_REFUSALS[response.status] ?? "OpenRouter turned the request down";
-        return { kind: "refused", status: response.status === 401 ? 401 : 502, error: `No clip was made and nothing was charged: ${why} (HTTP ${response.status}, model ${settings.model}).` };
-      }
-      const accepted = response.ok ? submittedSchema.safeParse(await response.json().catch(() => null)) : null;
-      if (!accepted?.success) {
-        await response.body?.cancel().catch(() => undefined);
-        return unknown(response.ok ? "gave an answer that could not be read" : `answered HTTP ${response.status}`);
-      }
-      return { job: accepted.data.polling_url };
+      return sendOrder("OpenRouter", settings.model, signal, () => keyed(`${OPENROUTER}/videos`, key, signal, { method: "POST", body }), (answer) => {
+        const accepted = submittedSchema.safeParse(answer);
+        return accepted.success ? { job: accepted.data.polling_url } : null;
+      });
     },
 
     async poll(key, job, signal) {
@@ -326,23 +371,16 @@ function openrouterVideo(fetchImpl: typeof fetch): VideoProviderEntry {
         return { state: "running" };
       }
       if (!response) return { state: "lost", error: "OpenRouter gave a status address that is not on openrouter.ai, so the job was not followed" };
-      if (response.status === 429 || response.status >= 500) {
-        await response.body?.cancel().catch(() => undefined);
-        const seconds = Number(response.headers.get("retry-after"));
-        return { state: "running", ...(response.status === 429 && seconds > 0 ? { retryAfterMs: Math.min(seconds * 1000, RETRY_AFTER_MAX_MS) } : {}) };
-      }
-      const polled = response.ok ? polledSchema.safeParse(await response.json().catch(() => null)) : null;
-      if (!polled?.success) {
-        await response.body?.cancel().catch(() => undefined);
-        return { state: "lost", error: `OpenRouter could not say how the job is going (HTTP ${response.status})` };
-      }
+      const unread = await unreadPoll("OpenRouter", response);
+      if (unread) return unread;
+      const polled = polledSchema.safeParse(await response.json().catch(() => null));
+      if (!polled.success) return { state: "lost", error: `OpenRouter could not say how the job is going (HTTP ${response.status})` };
       const { status, unsigned_urls: urls, usage, error } = polled.data;
       if (status === "completed") {
         return urls?.[0] ? { state: "completed", url: urls[0], usd: usage?.cost ?? null } : { state: "lost", error: "OpenRouter finished the job without a clip to download" };
       }
       if (status === "failed" || status === "cancelled" || status === "expired") {
-        const said = typeof error === "string" ? error : typeof (error as { message?: unknown } | null)?.message === "string" ? (error as { message: string }).message : "";
-        return { state: "ended", error: `The clip ${status}${said ? `: ${oneLine(said, key)}` : ""}` };
+        return { state: "ended", error: `The clip ${status}${said(error) ? `: ${oneLine(said(error), key)}` : ""}` };
       }
       return { state: "running" };
     },
@@ -355,25 +393,164 @@ function openrouterVideo(fetchImpl: typeof fetch): VideoProviderEntry {
         return "the clip could not be downloaded from OpenRouter";
       }
       if (!response) return "OpenRouter gave a download address that is not on openrouter.ai, so the clip was not fetched";
-      if (!response.ok || !response.body) {
-        await response.body?.cancel().catch(() => undefined);
-        return `the clip could not be downloaded from OpenRouter (HTTP ${response.status})`;
-      }
-      const handle = await open(file, "wx", 0o600);
-      let bytes = 0;
+      return saveClip("OpenRouter", response, file);
+    },
+  };
+}
+
+const seconds = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
+
+/** Google lists no video catalog, so this is https://aistudio.google.com/docs/omni and /docs/pricing as read on 2026-12-01:
+ * 3 to 15 s with sound, and dollars a second by size. A last frame needs a 3 to 10 s clip, so it is not offered. */
+const GEMINI_VIDEO_MODELS: VideoModel[] = [{
+  id: "gemini-omni-1.2-flash", name: "Gemini Omni 1.2 Flash",
+  durations: seconds(3, 15), resolutions: ["360p", "720p", "1080p", "4k"], aspects: ["16:9", "9:16"], frames: ["first_frame"], audioDefault: true,
+  skus: { duration_seconds_360p: 0.023, duration_seconds_720p: 0.07, duration_seconds_1080p: 0.104, duration_seconds_4k: 0.209 },
+}];
+
+const geminiAnswerSchema = z.object({
+  status: z.string().nullish(),
+  steps: z.array(z.object({ content: z.unknown().optional() })).nullish(),
+});
+const geminiVideoPart = z.object({ type: z.literal("video"), uri: z.string().min(1) });
+
+/** Gemini answers one request with the finished clip (the Interactions API), stored as a file that is fetched once it is ready. */
+function geminiVideo(fetchImpl: typeof fetch, pastLimit: SendFetch): VideoProviderEntry {
+  const HOST = "generativelanguage.googleapis.com";
+  const GEMINI = `https://${HOST}/v1beta`;
+  const auth = (key: string) => ({ "x-goog-api-key": key });
+  const keyed = keyedFetch(fetchImpl, HOST, auth);
+  // Omni documents no background mode (aistudio.google.com/docs/background-execution lists other models), so the order's answer
+  // can take longer than the 300 s Node's fetch waits for headers: it waits up to VIDEO_DEADLINE_MS instead.
+  const ordered = keyedFetch(pastLimit, HOST, auth);
+
+  return {
+    name: "Gemini",
+    defaultModel: VIDEO_DEFAULT_MODELS.gemini,
+    catalog: async () => GEMINI_VIDEO_MODELS,
+
+    async submit(key, { settings, prompt, frames, references }, signal) {
+      if (settings.askedAudio === false) return notSent("Gemini clips always have sound. Leave audio out, or say in the prompt that the clip is silent.");
+      if (frames.length && references.length) return notSent("Gemini takes a first frame or reference images, not both in one clip.");
+      const images = [...frames.map((frame) => frame.image), ...references];
+      const body = JSON.stringify({
+        model: settings.model,
+        input: [...images.map((image) => ({ type: "image", data: image.bytes.toString("base64"), mime_type: image.mime })), { type: "text", text: prompt }],
+        response_format: { type: "video", aspect_ratio: settings.aspect, resolution: settings.resolution, duration: `${settings.seconds}s`, delivery: "uri" },
+        ...(images.length ? { generation_config: { video_config: { task: frames.length ? "image_to_video" : "reference_to_video" } } } : {}),
+        // A clip is handed over as a file only from a stored interaction.
+        store: true,
+      });
+      return sendOrder("Gemini", settings.model, signal, () => ordered(`${GEMINI}/interactions`, key, signal, { method: "POST", body, timeoutMs: VIDEO_DEADLINE_MS }), (answer) => {
+        const parsed = geminiAnswerSchema.safeParse(answer);
+        if (!parsed.success) return null;
+        const parts = (parsed.data.steps ?? []).flatMap((step) => Array.isArray(step.content) ? step.content : [step.content]);
+        const uri = parts.map((part) => geminiVideoPart.safeParse(part).data?.uri).find(Boolean);
+        const file = uri && /\/files\/([\w-]{1,200})$/.exec(uri.split("?", 1)[0]!)?.[1];
+        return file ? { job: file } : { kind: "failed", error: `Gemini answered without a clip${parsed.data.status ? ` (${oneLine(parsed.data.status, key)})` : ""}. It may still have charged for it`, usd: null };
+      });
+    },
+
+    async poll(key, job, signal) {
+      let response: Response | null;
       try {
-        for await (const chunk of response.body) {
-          bytes += chunk.byteLength;
-          if (bytes > VIDEO_MAX_BYTES) return `the clip is over ${VIDEO_MAX_BYTES / 1024 / 1024} MB, so it was not saved`;
-          await handle.write(chunk);
-        }
+        response = await keyed(`${GEMINI}/files/${job}`, key, signal);
       } catch {
-        return "the clip stopped arriving while it was downloaded from OpenRouter";
-      } finally {
-        await handle.close();
+        return { state: "running" };
       }
-      if (!bytes) return "OpenRouter sent an empty clip";
-      return { mime: response.headers.get("content-type")?.toLowerCase().includes("webm") ? "video/webm" : "video/mp4" };
+      if (!response) return { state: "lost", error: "The clip's file could not be asked for" };
+      const unread = await unreadPoll("Gemini", response);
+      if (unread) return unread;
+      const file = z.object({ state: z.string() }).safeParse(await response.json().catch(() => null));
+      if (!file.success) return { state: "lost", error: `Gemini could not say whether the clip's file is ready (HTTP ${response.status})` };
+      if (file.data.state === "ACTIVE") return { state: "completed", url: `${GEMINI}/files/${job}:download?alt=media`, usd: null };
+      return file.data.state === "FAILED" ? { state: "ended", error: "Gemini could not prepare the clip's file" } : { state: "running" };
+    },
+
+    async download(key, url, file, signal, timeoutMs) {
+      try {
+        let response = await keyed(url, key, signal, { timeoutMs });
+        // Google may hand the bytes over from a storage address: that one hop is followed without the key, on Google's own hosts only.
+        const moved = response && response.status >= 300 && response.status < 400 ? response.headers.get("location") : null;
+        if (response && moved) {
+          await response.body?.cancel().catch(() => undefined);
+          const next = httpsOn(new URL(moved, url).href, "googleapis.com") ?? httpsOn(new URL(moved, url).href, "googleusercontent.com");
+          response = next && await fetchImpl(next, { redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) });
+        }
+        return response ? await saveClip("Gemini", response, file) : "Gemini gave a download address that is not Google's, so the clip was not fetched";
+      } catch {
+        return "the clip could not be downloaded from Gemini";
+      }
+    },
+  };
+}
+
+const XAI_ASPECTS = ["16:9", "9:16", "1:1", "4:3", "3:4", "3:2", "2:3", "21:9", "5:2"];
+/** xAI lists no video catalog, so this is https://docs.grok.com/developers/model-capabilities/video/generation and each model's page
+ * under https://docs.grok.com/developers/models as read on 2026-12-01: 1 to 15 s, one price a second at every size. */
+const xaiModel = (id: string, name: string, usdPerSecond: number, resolutions: string[], frames: FrameType[]): VideoModel =>
+  ({ id, name, durations: seconds(1, 15), resolutions, aspects: XAI_ASPECTS, frames, audioDefault: true, skus: { duration_seconds: usdPerSecond } });
+const XAI_VIDEO_MODELS = [
+  xaiModel("grok-imagine-video-1.5", "Grok Imagine Video 1.5", 0.08, ["480p", "720p", "1080p"], ["first_frame", "last_frame"]),
+  xaiModel("grok-imagine-video-1.5-lite", "Grok Imagine Video 1.5 Lite", 0.02, ["480p", "720p", "1080p"], ["first_frame"]),
+  xaiModel("grok-imagine-video", "Grok Imagine Video", 0.05, ["480p", "720p"], ["first_frame"]),
+];
+
+const xaiPolledSchema = z.object({ status: z.string(), video: z.object({ url: z.string().min(1) }).nullish(), error: z.unknown().optional() });
+
+function xaiVideo(fetchImpl: typeof fetch): VideoProviderEntry {
+  const XAI = "https://api.x.ai/v1";
+  const keyed = keyedFetch(fetchImpl, "api.x.ai", bearer);
+
+  return {
+    name: "xAI",
+    defaultModel: VIDEO_DEFAULT_MODELS.xai,
+    catalog: async () => XAI_VIDEO_MODELS,
+
+    async submit(key, { settings, prompt, frames, references }, signal) {
+      const frame = (type: FrameType) => frames.find((each) => each.type === type)?.image;
+      const [first, last] = [frame("first_frame"), frame("last_frame")];
+      if ((references.length || last) && (resolutionHeight(settings.resolution) ?? 0) > 720) return notSent("with reference images or a last frame, xAI makes clips up to 720p. Ask for 720p.");
+      const body = JSON.stringify({
+        model: settings.model, prompt, duration: settings.seconds, aspect_ratio: settings.aspect, resolution: settings.resolution,
+        ...(settings.askedAudio !== undefined ? { generate_audio: settings.askedAudio } : {}),
+        ...(first ? { image: { url: dataUrl(first) } } : {}),
+        ...(last ? { last_frame: { url: dataUrl(last) } } : {}),
+        ...(references.length ? { reference_images: references.map((image) => ({ url: dataUrl(image) })) } : {}),
+      });
+      return sendOrder("xAI", settings.model, signal, () => keyed(`${XAI}/videos/generations`, key, signal, { method: "POST", body }), (answer) => {
+        const accepted = z.object({ request_id: z.string().regex(/^[\w-]{1,200}$/) }).safeParse(answer);
+        return accepted.success ? { job: accepted.data.request_id } : null;
+      });
+    },
+
+    async poll(key, job, signal) {
+      let response: Response | null;
+      try {
+        response = await keyed(`${XAI}/videos/${job}`, key, signal);
+      } catch {
+        return { state: "running" };
+      }
+      if (!response) return { state: "lost", error: "The job could not be asked for" };
+      const unread = await unreadPoll("xAI", response);
+      if (unread) return unread;
+      const polled = xaiPolledSchema.safeParse(await response.json().catch(() => null));
+      if (!polled.success) return { state: "lost", error: `xAI could not say how the job is going (HTTP ${response.status})` };
+      const { status, video, error } = polled.data;
+      if (status === "done") return video ? { state: "completed", url: video.url, usd: null } : { state: "lost", error: "xAI finished the job without a clip to download" };
+      if (status === "failed" || status === "expired") return { state: "ended", error: `The clip ${status}${said(error) ? `: ${oneLine(said(error), key)}` : ""}` };
+      return { state: "running" };
+    },
+
+    // Security: xAI's clip address is a temporary signed one, so the key is never sent with it; it must still be https on x.ai.
+    async download(_key, raw, file, signal, timeoutMs) {
+      const url = httpsOn(raw, "x.ai");
+      if (!url) return "xAI gave a download address that is not on x.ai, so the clip was not fetched";
+      try {
+        return await saveClip("xAI", await fetchImpl(url, { redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) }), file);
+      } catch {
+        return "the clip could not be downloaded from xAI";
+      }
     },
   };
 }
@@ -381,16 +558,32 @@ function openrouterVideo(fetchImpl: typeof fetch): VideoProviderEntry {
 /** Every video provider by id. One entry owns its catalog, price, submit, poll and download, so a provider is added here and nowhere else. */
 export type VideoProviders = Record<VideoProvider, VideoProviderEntry>;
 
-export function createVideoProviders(fetchImpl: typeof fetch = fetch): VideoProviders {
-  return { openrouter: openrouterVideo(fetchImpl) };
+/** `pastLimit` sends what may wait past Node fetch's 300 s; a test's `fetchImpl` stands in for it unless one is given. */
+export function createVideoProviders(fetchImpl?: typeof fetch, pastLimit: SendFetch = fetchImpl ?? fetchPastLimit): VideoProviders {
+  const send = fetchImpl ?? fetch;
+  return { openrouter: openrouterVideo(send), gemini: geminiVideo(send, pastLimit), xai: xaiVideo(send) };
 }
 
+/** The connection whose key each provider's clips are made and paid with. */
+const VIDEO_CONNECTIONS: Record<VideoProvider, MediaConnection> = { openrouter: "openrouter", gemini: "gemini", xai: "xai" };
+
+export function videoKey(cfg: VideoCredentials, provider: VideoProvider): string {
+  return connectionKey(cfg, VIDEO_CONNECTIONS[provider]);
+}
+
+/** The person's choice; when they never made one, the first provider with a key, in VIDEO_PROVIDERS' order. */
 export function videoProvider(cfg: VideoCredentials): VideoProvider {
-  return cfg.videoGen?.provider ?? "openrouter";
+  // A model saved without a provider was picked when OpenRouter was the only one.
+  const unchosen = cfg.videoGen?.model?.trim() ? "openrouter" : VIDEO_PROVIDERS.find((provider) => videoKey(cfg, provider));
+  return cfg.videoGen?.provider ?? unchosen ?? "openrouter";
 }
 
-export function videoGenerationReady(cfg: VideoCredentials, providers: VideoProviders): boolean {
-  return Boolean(providers[videoProvider(cfg)].key(cfg));
+export function videoModelId(cfg: VideoCredentials, providers: VideoProviders): string {
+  return cfg.videoGen?.model?.trim() || providers[videoProvider(cfg)].defaultModel;
+}
+
+export function videoGenerationReady(cfg: VideoCredentials): boolean {
+  return Boolean(videoKey(cfg, videoProvider(cfg)));
 }
 
 export interface VideoClock {

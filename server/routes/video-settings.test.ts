@@ -34,6 +34,28 @@ it("tests the key and the chosen model without making a clip", async () => {
 
 it("describes the settings without the key", () => {
   const status = videoGenStatus({ ...KEYED, videoGen: { dailyUsd: 5 } }, createVideoProviders());
-  expect(status).toEqual({ provider: "openrouter", model: "google/gemini-omni-1.2-flash", ready: true, maxPerTurn: 12, dailyUsd: 5 });
+  expect(status).toEqual({
+    provider: "openrouter", model: "google/gemini-omni-1.2-flash", ready: true, maxPerTurn: 12, dailyUsd: 5,
+    connections: { openai: false, gemini: false, openrouter: true, xai: false },
+  });
   expect(videoGenStatus({}, createVideoProviders()).ready).toBe(false);
+  expect(JSON.stringify(status)).not.toContain("secret");
+});
+
+it("lists Gemini's and xAI's own models with their listed price, and tests their key without making a clip", async () => {
+  const providers = await start();
+  expect(await videoModelList({ tts: { geminiKey: "gemini-secret" } }, providers)).toEqual({ source: "gemini", models: [{ id: "gemini-omni-1.2-flash", name: "Gemini Omni 1.2 Flash", usdPerSecond: 0.07 }] });
+  expect(await videoModelList({ xai: { key: "xai-secret" } }, providers)).toEqual({ source: "xai", models: [
+    { id: "grok-imagine-video-1.5", name: "Grok Imagine Video 1.5", usdPerSecond: 0.08 },
+    { id: "grok-imagine-video-1.5-lite", name: "Grok Imagine Video 1.5 Lite", usdPerSecond: 0.02 },
+    { id: "grok-imagine-video", name: "Grok Imagine Video", usdPerSecond: 0.05 },
+  ] });
+  const asked: string[] = [];
+  const check: typeof fetch = async (input, init) => {
+    asked.push(`${String(input)} ${new Headers(init?.headers).get("authorization")}`);
+    return new Response(JSON.stringify({ data: [] }), { status: 200 });
+  };
+  expect(await testVideoProvider({ imageGen: { geminiKey: "gemini-secret" } }, providers, check)).toEqual({ ok: true });
+  expect(await testVideoProvider({ xai: { key: "xai-secret" }, videoGen: { provider: "xai", model: "grok-imagine-video-9" } }, providers, check)).toEqual({ ok: false, reason: "model_missing", model: "grok-imagine-video-9" });
+  expect(asked).toEqual(["https://generativelanguage.googleapis.com/v1beta/openai/models Bearer gemini-secret", "https://api.x.ai/v1/models Bearer xai-secret"]);
 });
