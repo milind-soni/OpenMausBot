@@ -79,11 +79,21 @@ export async function listChatterboxVoices(baseUrl: string): Promise<Voice[]> {
  * (one generating, one waiting, then 429 "server busy: queue full"), while the renderer asks for several blocks ahead. */
 const BUSY = new Set([429, 503]);
 const BUSY_BACKOFF_MS = [250, 500, 1000];
+const MAX_BUSY_DELAY_MS = 60_000;
 
-function busyDelay(res: Response, attempt: number): number {
-  const seconds = Number(res.headers.get("retry-after") ?? Number.NaN);
-  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
-  return BUSY_BACKOFF_MS[Math.min(attempt, BUSY_BACKOFF_MS.length - 1)]!;
+export function retryAfterDelayMs(res: Response, attempt: number): number {
+  const raw = res.headers.get("retry-after")?.trim();
+  let ms: number | undefined;
+  if (raw) {
+    const seconds = Number(raw);
+    if (Number.isFinite(seconds) && seconds >= 0) ms = seconds * 1000;
+    else {
+      const when = Date.parse(raw);
+      if (Number.isFinite(when)) ms = Math.max(0, when - Date.now());
+    }
+  }
+  if (ms === undefined) ms = BUSY_BACKOFF_MS[Math.min(attempt, BUSY_BACKOFF_MS.length - 1)]!;
+  return Math.min(ms, MAX_BUSY_DELAY_MS);
 }
 
 /** wav: every browser plays it and every compatible server makes it. The server's own content-type wins. */
@@ -105,7 +115,7 @@ export async function synthesizeChatterbox(
   for (let attempt = 0; BUSY.has(res.status); attempt += 1) {
     await res.body?.cancel().catch(() => {});
     try {
-      await delay(busyDelay(res, attempt), undefined, { signal: deadline });
+      await delay(retryAfterDelayMs(res, attempt), undefined, { signal: deadline });
     } catch {
       throw new Error(`speaking timed out — the Chatterbox server at ${baseUrl.trim()} stayed busy`);
     }

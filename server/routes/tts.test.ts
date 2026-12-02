@@ -240,6 +240,9 @@ describe("speaking a reply through a one-clip-at-a-time local server", () => {
   let cfg: AppConfig;
   let active = 0;
   let waiting = 0;
+  let blockUntilRelease = false;
+  let releaseHold!: () => void;
+  let holdGate: Promise<void> = Promise.resolve();
   const posts: string[] = [];
   const clipFor = (input: string) => {
     const head = Buffer.alloc(44);
@@ -272,7 +275,8 @@ describe("speaking a reply through a one-clip-at-a-time local server", () => {
         while (active) await new Promise((r) => setTimeout(r, 5));
         waiting -= 1;
         active += 1;
-        await new Promise((r) => setTimeout(r, 60));
+        if (blockUntilRelease) await holdGate;
+        else await new Promise((r) => setTimeout(r, 60));
         active -= 1;
         res.writeHead(200, { "content-type": "audio/wav" });
         res.end(clipFor(JSON.parse(body).input));
@@ -324,7 +328,10 @@ describe("speaking a reply through a one-clip-at-a-time local server", () => {
   });
 
   it("stops asking once the renderer hangs up", async () => {
+    blockUntilRelease = true;
+    holdGate = new Promise<void>((r) => { releaseHold = r; });
     const hold = Array.from({ length: 2 }, (_, i) => speakRoute(`giữ chỗ ${i}`));
+  try {
     await vi.waitFor(() => expect(active + waiting).toBe(2));
     posts.length = 0;
     let hangUp!: () => void;
@@ -334,10 +341,14 @@ describe("speaking a reply through a one-clip-at-a-time local server", () => {
     hangUp();
     const result = await dropped;
     const asked = posts.filter((p) => p.includes("khối bị bỏ")).length;
-    await Promise.all(hold);
     await new Promise((r) => setTimeout(r, 300));
     expect(posts.filter((p) => p.includes("khối bị bỏ")).length).toBe(asked);
     expect(result.status).toBeUndefined();
     expect(result.json).toBeUndefined();
+  } finally {
+    blockUntilRelease = false;
+    releaseHold();
+    await Promise.all(hold);
+  }
   });
 });

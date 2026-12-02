@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 
 import type { AppConfig } from "../config.ts";
 import * as elevenlabs from "./elevenlabs.ts";
+import { retryAfterDelayMs } from "./chatterbox.ts";
 
 // tsconfig.server.json targets ES2023: Promise.withResolvers is ES2024.
 function withResolvers<T>() {
@@ -675,6 +676,22 @@ describe("Chatterbox (local server)", () => {
       await speak(cfg(chatCfg({ baseUrl: stubBase, voice: "alex" })), "xin chào");
       expect(Date.now() - started).toBeLessThan(200);
       expect(speechPosts()).toHaveLength(3);
+    });
+
+    it("parses Retry-After HTTP-date values", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-12-02T07:29:55.000Z"));
+      const res = new Response(null, {
+        status: 429,
+        headers: { "retry-after": "Wed, 02 Dec 2026 07:30:00 GMT" },
+      });
+      expect(retryAfterDelayMs(res, 0)).toBe(5_000);
+      vi.useRealTimers();
+    });
+
+    it("caps an oversized Retry-After delay", () => {
+      const res = new Response(null, { status: 429, headers: { "retry-after": "2147484" } });
+      expect(retryAfterDelayMs(res, 0)).toBe(60_000);
     });
 
     it("treats 503 as busy too", async () => {

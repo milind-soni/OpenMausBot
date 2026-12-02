@@ -58,7 +58,9 @@ export class Speaker {
   /** One output stream for every reply: a new media element per block reopens the device, and Bluetooth outputs
    * drop the start of each new stream in Chromium. */
   private context: AudioContext | null = null;
-  private source: AudioBufferSourceNode | null = null;
+  private media: HTMLAudioElement | null = null;
+  private mediaTap: MediaElementAudioSourceNode | null = null;
+  private objectUrl: string | null = null;
   private settlePlayback: ((finished: boolean) => void) | null = null;
   private request: AbortController | null = null;
   private localUtterance: SpeechSynthesisUtterance | null = null;
@@ -98,7 +100,7 @@ export class Speaker {
     this.localUtterance = null;
     if (typeof window !== "undefined") window.speechSynthesis?.cancel();
     if (this.settlePlayback) this.settlePlayback(false);
-    else this.stopClip();
+    else this.stopElement();
     this.idleOutput();
     if (this.snapshot.status !== "idle" || this.snapshot.error) this.set(IDLE);
   }
@@ -115,17 +117,19 @@ export class Speaker {
     };
   }
 
-  private stopClip() {
-    const source = this.source;
-    if (!source) return;
-    this.source = null;
-    source.onended = null;
-    try {
-      source.stop();
-    } catch {
-      // AudioBufferSourceNode.stop() throws before start().
+  private stopElement() {
+    const audio = this.media;
+    if (audio) {
+      audio.onended = null;
+      audio.onerror = null;
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
     }
-    source.disconnect();
+    if (this.objectUrl) {
+      URL.revokeObjectURL(this.objectUrl);
+      this.objectUrl = null;
+    }
   }
 
   /** Lets the output, and a Bluetooth device behind it, sleep between replies. */
@@ -318,7 +322,7 @@ export class Speaker {
         controller.abort();
         if (wasLive) {
           if (this.settlePlayback) this.settlePlayback(false);
-          else this.stopClip();
+          else this.stopElement();
           this.idleOutput();
           this.set({ ...IDLE, error });
         }
@@ -418,7 +422,7 @@ export class Speaker {
   private play(blob: Blob, live: () => boolean, probeMessageId?: string, probeBlock?: number, playbackRate = 1): Promise<boolean> {
     return new Promise((resolve) => {
       if (!live()) return resolve(false);
-      this.stopClip();
+      this.stopElement();
       let settled = false;
       const done = (ok: boolean) => {
         if (settled) return;
@@ -427,24 +431,35 @@ export class Speaker {
           recordBlockTiming(probeMessageId, probeBlock, "audioEnd");
         }
         if (this.settlePlayback === done) this.settlePlayback = null;
-        if (source && this.source === source) this.stopClip();
+        this.stopElement();
         resolve(ok);
       };
-      let source: AudioBufferSourceNode | null = null;
       this.settlePlayback = done;
       const start = async () => {
         const context = (this.context ??= new AudioContext());
         await context.resume().catch(() => {});
-        const buffer = await context.decodeAudioData(await blob.arrayBuffer());
         if (settled) return;
         if (!live()) return done(false);
-        source = context.createBufferSource();
-        source.buffer = buffer;
-        source.playbackRate.value = playbackRate;
-        source.connect(context.destination);
-        source.onended = () => done(true);
-        this.source = source;
-        source.start();
+        if (!this.mediaTap) {
+          const audio = new Audio();
+          this.media = audio;
+          const tap = context.createMediaElementSource(audio);
+          tap.connect(context.destination);
+          this.mediaTap = tap;
+        }
+        const audio = this.media!;
+        const url = URL.createObjectURL(blob);
+        this.objectUrl = url;
+        audio.playbackRate = playbackRate;
+        audio.preservesPitch = true;
+        audio.src = url;
+        audio.onended = () => done(true);
+        audio.onerror = () => done(false);
+        try {
+          await audio.play();
+        } catch {
+          return done(false);
+        }
         if (probeMessageId !== undefined && probeBlock !== undefined) {
           recordBlockTiming(probeMessageId, probeBlock, "audioStart");
         }
