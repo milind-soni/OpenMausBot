@@ -913,7 +913,7 @@ export function withEngineMemory(instance: ProviderInstance, memory: EngineMemor
     const owner = owners.get(item.threadId);
     if (item.type === "turn.started" && owner && owner.turnId === undefined) owner.turnId = item.turnId;
     const shown = present(item);
-    if (item.type === "turn.completed" && (owner?.turnId === undefined || owner.turnId === item.turnId)) {
+    if (item.type === "turn.completed" && (owner?.turnId === undefined || item.turnId === undefined || owner.turnId === item.turnId)) {
       if (owner) { owner.terminal = true; owner.controller?.abort(); }
       queueMicrotask(() => finish(item.threadId, owner));
     }
@@ -930,7 +930,7 @@ export function withEngineMemory(instance: ProviderInstance, memory: EngineMemor
     sendTurn: async (input) => {
       const { threadId } = input;
       const previous = owners.get(threadId);
-      if (previous && !previous.terminal) throw new Error("a turn is already running on this thread");
+      // A newer turn takes the thread over: an end the wrapper missed must never hold it, and the driver refuses a real overlap.
       if (previous) finish(threadId, previous);
       const owner: Owner = { terminal: false }; owners.set(threadId, owner);
       const current = () => owners.get(threadId) === owner && !owner.terminal;
