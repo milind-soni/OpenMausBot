@@ -42,13 +42,19 @@ export function onPublishedAppsChange(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
+/** The address of something a bot put online, or undefined when this build cannot read the one it was handed: a
+ * record from the server, or a link a bot wrote, may carry a spelling `new URL` refuses. */
+export function publishedAppUrl(value: string | null | undefined): URL | undefined {
+  if (!value) return undefined;
+  try { return new URL(value); } catch { return undefined; }
+}
+
 /** The app in the loaded list that this address is inside. */
 export function knownPublishedApp(href: string): PublishedApp | undefined {
-  let url: URL;
-  try { url = new URL(href); } catch { return undefined; }
+  const url = publishedAppUrl(href);
+  if (!url) return undefined;
   return known.find((app) => {
-    if (!app.url) return false;
-    const base = new URL(app.url);
-    return url.origin === base.origin && url.pathname.startsWith(base.pathname);
+    const base = publishedAppUrl(app.url);
+    return base !== undefined && url.origin === base.origin && url.pathname.startsWith(base.pathname);
   });
 }
