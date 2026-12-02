@@ -151,15 +151,16 @@ describe("the Simple header", () => {
       const simple = renderToStaticMarkup(createElement(ChatView, { bot: busyElsewhere }));
       const identity = simple.slice(simple.indexOf("data-chathead-identity"), simple.indexOf("data-chathead-controls"));
       const pill = identity.match(/<button[^>]*data-chathead-pill="true"[^>]*>([\s\S]*?)<\/button>/)!;
-      const threads = identity.match(/<button[^>]*data-chathead-threads="true"[^>]*>([\s\S]*?)<\/button>/)!;
+      const threads = identity.slice(identity.indexOf("data-chathead-threads"));
       const shell = identity.match(/<div[^>]*data-chathead-switch="closed"[^>]*>/)!;
       expect(pill[1]).toContain(">Pepper</span>");
       expect(pill[1]).toContain('data-chathead-elsewhere="true"');
       expect(shell[0].match(/class="([^"]*)"/)![1]!.split(" ")).toEqual(expect.arrayContaining(["rounded-full", "bg-composer", "ring-[0.5px]", "shadow-(--shadow-float)", "p-[5.5px]"]));
-      // A bot with two threads names the one on screen beside it, which opens the others.
-      expect(threads[0]).toContain('aria-expanded="false"');
-      expect(threads[1]).toContain("data-chathead-conversation");
-      expect(identity.replace(pill[0], "").replace(threads[0], "").replace(/<span role="status"[^>]*>[^<]*<\/span>/, "")).not.toMatch(/<(button|a|span)[\s>]/);
+      // A bot with two threads names the one on screen beside it, which opens the others in a menu.
+      expect(threads).toContain("data-chathead-conversation");
+      const switcher = fixture.menus.find((menu) => menu.ariaLabel === "Pepper threads")!;
+      expect(switcher.items.map((item) => item.key)).toEqual(busyElsewhere.tasks!.map((task) => `thread:${task.threadId}`).concat("new-thread"));
+      expect(identity.replace(pill[0], "")).not.toMatch(/<(button|a)[\s>]/);
       for (const gone of ["data-chathead-role", "data-background-activity", "data-chathead-back", 'data-testid="chat-more"']) {
         expect(simple, gone).not.toContain(gone);
       }
@@ -291,12 +292,12 @@ describe("header name", () => {
     expect(watch(working("mcp__browser__browser_snapshot", true, "cloud", true))).toBe("");
   });
 
-  it("centres the bot in the header's middle column, with the controls in the last", () => {
+  it("centres the bot in the header's middle column, which gives way before the controls on either side", () => {
     const markup = renderToStaticMarkup(createElement(ChatView, { bot }));
     const row = markup.match(/data-chathead-row="true" class="([^"]*)"/)?.[1] ?? "";
-    expect(row).toContain("@min-[30rem]/chathead:grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(max-content,1fr)]");
-    expect(markup).toMatch(/data-chathead-identity="true" class="[^"]*@min-\[30rem\]\/chathead:col-start-2[^"]*justify-self-center/);
-    expect(markup).toMatch(/data-chathead-controls="true" class="[^"]*@min-\[30rem\]\/chathead:col-start-3/);
+    expect(row.split(" ")).toEqual(expect.arrayContaining(["grid", "grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)]", "gap-x-6"]));
+    expect(markup).toMatch(/data-chathead-identity="true" class="[^"]*min-w-0[^"]*col-start-2 justify-center-safe/);
+    expect(markup).toMatch(/data-chathead-controls="true" class="[^"]*shrink-0[^"]*col-start-3 justify-self-end/);
   });
 });
 
@@ -637,15 +638,18 @@ describe("thread control placement", () => {
     expect(markup).not.toMatch(/class="[^"]*chat-text[^"\n]*bg-bubble-user/);
   });
 
-  it("wraps the header into a name line and a chip line when the column is narrow", () => {
-    const markup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, busy: false } }));
-    expect(markup).toContain("@container/chathead");
-    const row = /data-chathead-row="[^"]*" class="([^"]*)"/.exec(markup)!;
-    expect(row[1].split(" ")).toContain("@max-[30rem]/chathead:flex-wrap");
-    const identity = /data-chathead-identity="[^"]*" class="([^"]*)"/.exec(markup)!;
-    expect(identity[1].split(" ")).toEqual(expect.arrayContaining(["min-w-0", "@max-[30rem]/chathead:basis-full"]));
-    const controls = /data-chathead-controls="[^"]*" class="([^"]*)"/.exec(markup)!;
-    expect(controls[1].split(" ")).toEqual(expect.arrayContaining(["shrink-0", "@max-[30rem]/chathead:ml-auto", "@max-[30rem]/chathead:flex-wrap"]));
+  it("keeps the header on one row however narrow the column: the name gives way, the controls never wrap under it", () => {
+    for (const advanced of [true, false]) {
+      fixture.advanced = advanced;
+      const markup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, busy: false } }));
+      const row = /data-chathead-row="[^"]*" class="([^"]*)"/.exec(markup)!;
+      const identity = /data-chathead-identity="[^"]*" class="([^"]*)"/.exec(markup)!;
+      const controls = /data-chathead-controls="[^"]*" class="([^"]*)"/.exec(markup)!;
+      for (const classes of [row[1], identity[1], controls[1]]) expect(classes).not.toMatch(/wrap|basis-full/);
+      expect(identity[1].split(" ")).toContain("min-w-0");
+      expect(controls[1].split(" ")).toContain("shrink-0");
+    }
+    fixture.advanced = true;
   });
 
   it("keeps the Chief of Staff badge on one line instead of stacking a word per line", () => {

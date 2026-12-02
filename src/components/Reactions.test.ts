@@ -210,7 +210,7 @@ describe("reaction chips under a message", () => {
   it("pops in only a reaction made just now, not every reaction a transcript loads", async () => {
     const message: Message = { ...ASKED, reactions: [{ emoji: "👍", by: "p_bob", at: Date.now() }, { emoji: "❤️", by: "p_ada", at: 1 }, { emoji: "🎉", by: "p_cy" }] };
     await render(createElement(ReactionChips, { threadId: "t1", message }));
-    expect(chips().map((chip) => chip.classList.contains("animate-pop-in"))).toEqual([true, false, false]);
+    expect(chips().map((chip) => chip.classList.contains("animate-menu-in"))).toEqual([true, false, false]);
   });
 
   it("counts 👍 and 👎 side by side, and takes the viewer's own 👎 back with a tap", async () => {

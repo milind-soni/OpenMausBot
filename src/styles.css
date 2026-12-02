@@ -1,4 +1,11 @@
-@import "tailwindcss";
+@import "tailwindcss" source("../src");
+@source "../index.html";
+@source "../rail.html";
+/* The dev previews under scripts/testing render with this stylesheet too. */
+@source "../scripts/testing/*-preview.tsx";
+@source not "./locales";
+@source not "./**/*.test.ts";
+@source not "./**/*.test.tsx";
 @import "@fontsource-variable/inter";
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
@@ -125,7 +132,10 @@
   --animate-panel-beside-in: panel-beside-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
   --animate-sheet-in: sheet-in 0.26s cubic-bezier(0.22, 1, 0.36, 1);
   --animate-workspace-in: workspace-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-  --animate-pop-in: pop-in 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  /* A dialog cuts in on one frame: no entrance (the --motion-* tokens on :root). */
+  --animate-pop-in: none;
+  /* A menu or popover from its trigger: 100ms, transform and opacity only. */
+  --animate-menu-in: menu-in var(--motion-menu-enter) var(--motion-menu-ease) both;
   --animate-pop-out: pop-out 0.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   --animate-caret: caret-blink 1s step-end infinite;
   --animate-msg-in: msg-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
@@ -227,6 +237,14 @@
   --chat-column-max: 60rem;
   /* Menus; a phone rounds them like its sheets. */
   --radius-menu: 12px;
+  /* One set of timings for menus, popovers, dialogs and hover (MenuMotion.tsx). A menu or popover enters over
+     100ms on a strong ease-out from 40% opacity, so its first painted frame is already mostly there; a context menu
+     and a dialog cut in on one frame; nothing animates out; a row's hover fill is a hard cut and a pill's tint is
+     a short ease-out. */
+  --motion-menu-enter: 100ms;
+  --motion-menu-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-hover: 0ms;
+  --motion-pill-hover: 80ms;
 }
 :root[data-font] {
   --tracking-ui: 0;
@@ -1279,7 +1297,9 @@
 .chat-md :is(strong, b) {
   font-weight: 600;
 }
-[data-chat-bubble="simple"] .chat-md > * + * {
+/* Not `* + *`: a rule ending in "any element after a sibling" restyles all of a parent's children when one is put in front
+   of them (see the settings rows' hairlines below). */
+[data-chat-bubble="simple"] .chat-md > :where(:not(:first-child)) {
   margin-top: 10px;
 }
 /* No lone last word in a bubble or a reply's paragraphs. */
@@ -1684,14 +1704,18 @@ body {
 }
 
 /* The sidebar's bot rows and pinned bots give under the pointer like a button (98% over 50ms), but not while a
-   button inside the row is the one pressed. The colour fade the rows already had is repeated here, because this
-   transition replaces theirs. */
+   button inside the row is the one pressed. Their hover fill is a hard cut (--motion-hover); this transition replaces
+   the rows' own colour fade. */
 [data-sidebar-bot-row] {
   transition-property: color, background-color, border-color, outline-color, fill, stroke, scale;
-  transition-duration: 150ms, 150ms, 150ms, 150ms, 150ms, 150ms, 50ms;
+  transition-duration: var(--motion-hover), var(--motion-hover), var(--motion-hover), var(--motion-hover), var(--motion-hover), var(--motion-hover), 50ms;
   transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.4, 0, 0.2, 1),
     cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.4, 0, 0.2, 1), cubic-bezier(0.165, 0.84, 0.44, 1);
 }
+/* A sidebar row is a control, not text: a drag across it never selects its labels. A rename field inside keeps its
+   own selection. */
+:is([data-sidebar-bot-row], [data-sidebar-thread-row]) { user-select: none; }
+:is([data-sidebar-bot-row], [data-sidebar-thread-row]) :is(input, textarea) { user-select: text; }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-reduced-motion="true"]) [data-sidebar-bot-row]:active:not(:has(button:active)) {
     scale: 0.98;
@@ -1710,7 +1734,7 @@ body {
    A transition takes its timing from the state it goes to, so each state below carries the timing that reaches it. */
 [data-model-pill] {
   transition-property: color, background-color, padding;
-  transition-duration: 120ms, 120ms, 240ms;
+  transition-duration: var(--motion-pill-hover), var(--motion-pill-hover), 240ms;
   transition-timing-function: ease-out, ease-out, cubic-bezier(0.22, 1, 0.36, 1);
 }
 [data-model-pill][data-folded] { padding-inline: 0; }
@@ -1917,23 +1941,26 @@ body {
 [data-settings-look] .settings-quiet[data-danger]:enabled:hover { color: var(--color-danger); }
 /* Rows in a card part with a hairline that starts where their text starts: 16 in, 60 in a card whose rows lead with an icon. */
 /* A row wrapped in a `display: contents` element (for a data hook) parts from the one above all the same. */
-[data-settings-rows] > :not([hidden]) ~ :not([hidden], .contents),
-[data-settings-rows] > :not([hidden]) ~ .contents > :first-child {
+/* "After a shown row" is :nth-child(n + 2 of shown), not `shown ~ *`: a rule whose last part is any element after a
+   sibling makes the browser restyle every child of any parent, the whole chat included, whenever one child is put in
+   front of others, as a chat's older rows are. The :where() keeps each rule's weight as before. */
+[data-settings-rows] > :nth-child(n + 2 of :where(:not([hidden]))):not(.contents),
+[data-settings-rows] > .contents:nth-child(n + 2 of :where(:not([hidden]))) > :first-child {
   background-image: linear-gradient(var(--settings-edge), var(--settings-edge));
   background-repeat: no-repeat;
   background-size: calc(100% - 32px) 0.5px;
   background-position: 16px 0;
 }
 /* Rows kept together in a `display: contents` wrapper (a group with a data hook) part from each other the same way. */
-[data-settings-rows] > .contents > :not([hidden]) ~ :not([hidden], .contents) {
+[data-settings-rows] > .contents > :nth-child(n + 2 of :where(:not([hidden]))):not(.contents) {
   background-image: linear-gradient(var(--settings-edge), var(--settings-edge));
   background-repeat: no-repeat;
   background-size: calc(100% - 32px) 0.5px;
   background-position: 16px 0;
 }
-[data-settings-rows][data-settings-icons] > :not([hidden]) ~ :not([hidden], .contents),
-[data-settings-rows][data-settings-icons] > :not([hidden]) ~ .contents > :first-child,
-[data-settings-rows][data-settings-icons] > .contents > :not([hidden]) ~ :not([hidden], .contents) {
+[data-settings-rows][data-settings-icons] > :nth-child(n + 2 of :where(:not([hidden]))):not(.contents),
+[data-settings-rows][data-settings-icons] > .contents:nth-child(n + 2 of :where(:not([hidden]))) > :first-child,
+[data-settings-rows][data-settings-icons] > .contents > :nth-child(n + 2 of :where(:not([hidden]))):not(.contents) {
   background-size: calc(100% - 76px) 0.5px;
   background-position: 60px 0;
 }
@@ -2222,6 +2249,10 @@ body {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
+/* Inside a control last used with a pointer, focus that script moves, or a key that moves nothing, draws no ring. */
+[data-pointer-used] :focus-visible {
+  outline: none;
+}
 /* Settings: nav items, identity rows, search results and whole-row buttons (link, fold and card rows) take an inset
    ring, so it is never clipped by the card or drawn into the nav's edge. */
 [data-settings-look] :is([data-settings-page], [data-settings-hit], [data-settings-key-result], [data-settings-rows] > button, [data-settings-rows] > * > button[aria-expanded], [data-settings-fold] > button, [data-settings-rows] > button[data-pair-with-cloud]):focus-visible {
@@ -2229,6 +2260,11 @@ body {
 }
 /* A whole-row button in a card takes the card's corners, so its inset ring never cuts across a rounded corner. */
 [data-settings-look] [data-settings-rows] > button:focus-visible { border-radius: 12px; }
+/* A menu's trigger gets focus back when the menu closes. After a menu the mouse opened, the Escape that closed it
+   would make Chromium draw the keyboard ring there; menu-press.ts marks the trigger until its next key or blur. */
+[data-quiet-focus]:focus-visible {
+  outline: none;
+}
 /* A menu row shows keyboard focus as its hover fill. */
 [role="menu"] :is(button, [role^="menuitem"]):focus-visible {
   outline: none;
@@ -2306,6 +2342,25 @@ body {
   background: transparent;
 }
 
+/* Firefox does not inherit scrollbar-color from :root; every overflow pane
+   (dialogs, menus, settings, chat) gets the same thumb as WebKit above.
+   The gate is the engine, not a selector: -moz-appearance is a Gecko property
+   that Chromium does not recognize, so this holds in every Firefox version and
+   never in Chromium. Testing a webkit selector instead is fragile, because a
+   Firefox release can answer it differently. In Chromium, setting
+   scrollbar-color on an element turns off its ::-webkit-scrollbar rules there,
+   which drops the glass track margins (.glass-scroller). */
+@supports (-moz-appearance: none) {
+  :is(.overflow-y-auto, .overflow-auto, .overflow-x-auto, .overflow-y-scroll, .overflow-x-scroll, .overflow-scroll) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-scrollbar) transparent;
+  }
+}
+[class*="scrollbar-width:none"],
+[class*="scrollbar]:hidden"] {
+  scrollbar-width: none;
+}
+
 @keyframes panel-in {
   from { transform: translateX(28px); opacity: 0; }
   to { transform: translateX(0); opacity: 1; }
@@ -2322,9 +2377,9 @@ body {
   from { opacity: 0.92; }
   to { opacity: 1; }
 }
-@keyframes pop-in {
-  from { transform: scale(0.96) translateY(6px); opacity: 0; }
-  to { transform: scale(1) translateY(0); opacity: 1; }
+@keyframes menu-in {
+  from { transform: scale(0.96); opacity: 0.4; }
+  to { transform: scale(1); opacity: 1; }
 }
 @keyframes pop-out {
   from { transform: scale(1) translateY(0); opacity: 1; }
@@ -2573,6 +2628,12 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
   from { opacity: 0; }
 }
 .turn-phrase-in { animation: turn-phrase-in 0.32s ease-out both; }
+@keyframes icon-morph-in {
+  from { opacity: 0; transform: scale(0.84); }
+  to { opacity: 1; transform: none; }
+}
+.animate-icon-morph { animation: icon-morph-in 140ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.chevron-turn { transition: rotate 150ms cubic-bezier(0.22, 1, 0.36, 1), transform 150ms cubic-bezier(0.22, 1, 0.36, 1); }
 .turn-now-toggle {
   display: flex;
   min-width: 0;
@@ -2613,10 +2674,11 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
 @media (prefers-reduced-motion: reduce) {
   .turn-now-card { animation: none; }
   .turn-now-chevron { transition: none; }
-  .animate-caret, .animate-msg-in, .animate-pop-in, .animate-pop-out { animation: none; }
+  .animate-caret, .animate-msg-in, .animate-pop-in, .animate-pop-out, .animate-menu-in { animation: none; }
   .animate-status-pulse { animation: none; opacity: 0.6; }
   .thinking-sheen { display: none; }
-  .turn-phrase-in { animation: none; }
+  .turn-phrase-in, .animate-icon-morph { animation: none; }
+  .chevron-turn { transition: none; }
   .turn-mascot-in, .turn-mascot-out, .turn-answer { animation: none; }
   .reply-bubble-in { animation: none; }
   .animate-rise, .animate-spot-in { animation: none; }
@@ -2633,10 +2695,14 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
 :root[data-reduced-motion="true"] .animate-spot-in,
 :root[data-reduced-motion="true"] .animate-pop-in,
 :root[data-reduced-motion="true"] .animate-pop-out,
+:root[data-reduced-motion="true"] .animate-menu-in,
 :root[data-reduced-motion="true"] .md\:animate-panel-beside-in,
 :root[data-reduced-motion="true"] .step-open,
 :root[data-reduced-motion="true"] .check-in,
 :root[data-reduced-motion="true"] .progress-fill,
+:root[data-reduced-motion="true"] .turn-phrase-in,
+:root[data-reduced-motion="true"] .animate-icon-morph,
+:root[data-reduced-motion="true"] .chevron-turn,
 :root[data-reduced-motion="true"] .welcome-screen * {
   animation: none !important;
   transition: none !important;
@@ -3988,3 +4054,11 @@ button:disabled.bg-danger {
 :root[data-reduced-motion="true"] .thread-tab,
 :root[data-reduced-motion="true"] .thread-tab::before,
 :root[data-reduced-motion="true"] .thread-tab-indicator { animation: none !important; transition: none !important; }
+
+/* The composer's end buttons in the order a bot set for the person (Advanced mode; src/lib/composer-layout.ts). With no
+   order set the variables are unset, every button is 0, and the buttons keep their order in the markup. */
+[data-composer-actions] > [data-composer-end="stop"] { order: var(--composer-order-stop, 0); }
+[data-composer-actions] > [data-composer-context] { order: var(--composer-order-context, 0); }
+[data-composer-actions] > [data-composer-end="mic"] { order: var(--composer-order-mic, 0); }
+[data-composer-actions] > [data-call-root] { order: var(--composer-order-call, 0); }
+[data-composer-actions] > :is([data-composer-send], [data-composer-follow-up]) { order: var(--composer-order-send, 0); }

@@ -1,7 +1,7 @@
 /** The client-visible wire model for tasks, bots, messages and rooms. A field
  * here is one the server emits in every response and SSE frame that carries
  * the shape. */
-import type { PresenceFrame } from "./team-presence.ts"; import type { BoardItemFrame } from "./board.ts"; import type { HandoffCardFields } from "./sign-in-request.ts";
+import type { PresenceFrame } from "./team-presence.ts"; import type { DefaultGroupKind, DepartmentMetaSnapshot } from "./departments.ts"; import type { BoardItemFrame } from "./board.ts"; import type { HandoffCardFields } from "./sign-in-request.ts";
 import type { DataBroadcast } from "./data-surface.ts";
 import type { ApprovalMode } from "./approval-mode.ts";
 import type { ToolScope } from "./tool-scope.ts"; import type { ToolGroup } from "./tool-groups.ts";
@@ -20,7 +20,7 @@ import type { ProfileRequestCardData } from "./profile-request.ts";
 import type { ServerTextLine, ServerTextParams } from "./server-text.ts";
 import type { WireTool } from "./wire-tool.ts";
 import type { ModelRequestCardData } from "./model-request.ts";
-import type { ConnectorCardData } from "./connector-card.ts"; import type { McpChangeRequest } from "./mcp-request.ts"; import type { AppSettingCardField, WindowPrefFrame } from "./app-settings.ts";
+import type { ConnectorCardData } from "./connector-card.ts"; import type { McpChangeRequest } from "./mcp-request.ts"; import type { AppSettingCardField, WindowPrefFrame } from "./app-settings.ts"; import type { EmailDraftField } from "./email-draft.ts";
 import type { SkillRequestCardData } from "./skill-request.ts"; import type { OutsideWriteCardField } from "./outside-write.ts";
 import type { QuestionRequestCardData } from "./ask-question.ts";
 import type { AutomationLine, RoutineRunCardData } from "./routine-run.ts";
@@ -33,14 +33,14 @@ import type { Routine, RoutineRun } from "./routines.ts";
 import type { WebhookAttempt, WebhookTrigger } from "./webhooks.ts";
 import type { PublishedPageCard } from "./published-page.ts";
 import type { InboxItem, InboxTask } from "./inbox.ts";
-import type { LiveCallRecord, LiveCallState } from "./live-call-wire.ts";
-import type { ForkOrigin, TaskClosedBy, TaskOpenedBy } from "./task-provenance.ts"; import type { RoomThreadCloser } from "./room-threads.ts";
+import type { BotLiveOverride, LiveCallRecord, LiveCallState, LiveCodexProgressFrame } from "./live-call-wire.ts";
+import type { TaskClosedBy, TaskCreation, TaskOpenedBy } from "./task-provenance.ts"; import type { RoomThreadCloser } from "./room-threads.ts";
 import type { CompanionEndpointsSnapshot } from "./responses.ts";
 /** What a team bot's main chat is called, beside each person's own chats. */
 export const SHARED_CHAT_TITLE = "Shared chat";
 
-export type { LiveCallRecord, LiveCallState, LiveCallStatus, LiveClient, LiveElevenLabsSession, LiveElevenLabsTransport, LiveEndReason, LiveFishRelayCommand, LiveFishRelayEvent, LiveFishSessionToken, LiveFishTransport, LiveGeminiSession, LiveGeminiTransport, LiveKeySource, LiveProvider, LiveSettings, LiveSpokenLine } from "./live-call-wire.ts";
-export type { ForkOrigin, TaskClosedBy, TaskOpenedBy } from "./task-provenance.ts";
+export type { LiveCallRecord, LiveCallState, LiveCallStatus, LiveClient, LiveCodexProgressFrame, LiveElevenLabsSession, LiveElevenLabsTransport, LiveEndReason, LiveFishRelayCommand, LiveFishRelayEvent, LiveFishSessionToken, LiveFishTransport, LiveGeminiSession, LiveGeminiTransport, LiveHistoryLimits, LiveKeySource, LiveProvider, LiveSettings, LiveSpokenLine } from "./live-call-wire.ts";
+export type { ForkOrigin, TaskClosedBy, TaskOpenedBy } from "./task-provenance.ts"; export type { DefaultGroupKind, DepartmentCoordination, DepartmentCoordinationMode, DepartmentMetaSnapshot, DepartmentPerson } from "./departments.ts";
 export type { AuthPairResponse, AuthSessionResponse, BotCreateResponse, BotsResponse, BotUpdateResponse, CompanionE2EDescriptor, CompanionEndpointsSnapshot, InstancesResponse, LoopbackSessionResponse, PairedDevice, PairedSession, PairRequest, PairResponse, RoomCreateResponse, RoomTaskCreateResponse, RoomTaskUpdateResponse, RoomUpdateResponse, SearchHit, SearchResponse, SignedInSessionResponse, TaskResponse, WireComputerControl, WireInstance, WireMessagePage, WireModelOption } from "./responses.ts";
 
 /** Reasoning-effort levels, ascending: a union of what any engine accepts;
@@ -114,16 +114,14 @@ export interface BotMovedTo {
 }
 
 /** One task = one conversation with its own context, thread and provider session. */
-export interface WireTask extends InboxTask, HandoffStatusField {
+export interface WireTask extends InboxTask, HandoffStatusField, TaskCreation {
   /** Outstanding handoffs, not an active provider turn. */
   waitingForTeammates?: boolean;
   threadId: string;
-  /** The completed message whose visible history seeded this conversation. */
-  origin?: ForkOrigin;
   title: string;
   createdAt: number;
-  /** The first message already drove a title attempt for this thread, so a
-   * later one does not rename a thread the person may have retitled. */
+  /** Whether the title is eligible for automatic updates. Absent on older threads. */
+  titleMode?: "automatic" | "manual";
   titleFromFirstMessage?: true;
   /** Team Cloud only: this is the bot's main chat, everyone's who sees the bot. Its title is SHARED_CHAT_TITLE on every
    * person's copy, whatever is stored, and it can't be renamed. */
@@ -299,9 +297,9 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   avatarFocusY?: number;
   /** True when any task has unread output. */
   unread: boolean;
-  /** The bot's model: every thread without a model of its own runs on it
-   * and moves with it. Navigating tasks never changes this value. */
+  /** The bot's model: every thread without a model of its own runs on it and moves with it. Navigating tasks never changes this value. */
   modelSelection: ModelSelection;
+  /** A new thread starts on this, not modelSelection: its owner's latest pick in a thread, until they pick the bot's model. */ newThreadModel?: ModelSelection;
   /** where the bot works ("Works on"). Unset = auto. */
   computer?: Surface | "off";
   /** Which cloud computer backs computer: "cloud"; absent means Boat. */
@@ -323,9 +321,9 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   speakReplies?: boolean;
   /** How replies are shaped. Absent = "default". */
   replyStyle?: ReplyStyle;
-  /** This bot's own voice id, so a room of bots doesn't sound like one person. */
-  voice?: string;
+  /** This bot's own voice id, so a room of bots doesn't sound like one person. */ voice?: string; /** Playback speed; absent follows the installation's setting. */ voicePlaybackRate?: number;
   /** This bot's own Live call voice, a GPT-Live or Gemini Live voice id; absent, or not the call provider's, uses the app's. */ liveVoice?: string;
+  /** Absent uses the workspace's Live service. */ liveOverride?: BotLiveOverride;
   /** Whether this bot may send voice notes. Absent/true = allowed; false
    * hides the tool and refuses the route even with a voice configured. */
   voiceNotes?: boolean; /** The harness speaks each reply as a voice note; absent follows the installation's `tts.everyReply`. */ voiceNoteEveryReply?: boolean;
@@ -353,7 +351,7 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   /** The coordinator for this bot's sidebar section. */
   chiefOfStaff?: boolean;
   /** Owner-selected additional teams this Chief may coordinate. */
-  managedSections?: string[];
+  managedSections?: string[]; /** When `keepDesktopRunning` is true, this bot's Local VM desktop is never stopped by the idle timer. */ localVm?: { keepDesktopRunning?: boolean };
   /** Team Cloud only: the lowercased email of the member who created the bot (or moved it in). */
   createdBy?: string;
   /** Team Cloud only: the lowercased email of the member the bot reports to, whose inbox its questions, approvals,
@@ -373,11 +371,12 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   fallback?: ModelSelection[];
   /** Whether this bot gets the app's built-in browser. */
   browser?: boolean;
-  /** Record a screenshot and a short note of each browser action, kept with
-   * the conversation. Off unless true. */
+  /** Record a screenshot and a short note of each browser action, kept with the conversation. Off unless true. */
   recordBrowserSteps?: boolean;
   /** Capture facts from finished chats into memory and About me, and tidy nightly. On unless false. */
   memoryUpkeep?: boolean;
+  /** When false, capture and the dream add nothing to About me; the bot's own notes are kept and tidied as before. On unless false. */
+  memoryLearnAboutMe?: boolean;
   /** The model memory upkeep uses on this bot's OpenRouter connection; absent uses the connection's automatic pick. */
   memoryModel?: { instanceId: string; model: string };
   /** Prompt-cache keep-warm for this bot's Claude threads: true or false overrides the workspace setting; absent follows it. */
@@ -398,8 +397,7 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   /** What the bot is doing right now; transient like busy. */
   activity?: BotActivity;
   createdAt: number;
-  /** Who may see this bot on a workspace several people share. Absent means
-   * everyone. Sent to admins only; a member's copy of a bot never carries it. */
+  /** Who may see this bot on a workspace several people share. Absent means everyone. Sent to admins only; a member's copy of a bot never carries it. */
   visibility?: BotVisibility;
 }
 
@@ -436,7 +434,7 @@ export type CardAnswerer = (
 export const EXCERPT_SUMMARY_HEADER = "Historical excerpts in chronological order; newer corrections override older requests. These excerpts may omit earlier details.";
 
 /** One transcript line, serialized as stored. */
-export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCardFields, WaitLineField, CheckBackLineField, HandoffStatusField, BugReportField {
+export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCardFields, WaitLineField, CheckBackLineField, HandoffStatusField, BugReportField, EmailDraftField {
   roomRequest?: { id: string; phase: "request" | "result" };
   id: string;
   role: "bot" | "user";
@@ -803,13 +801,11 @@ export type GroupDefaultResponder =
   | { kind: "auto"; fallbackBotId?: string };
 
 /** One independent conversation inside a user-created channel. */
-export interface GroupTask {
+export interface GroupTask extends TaskCreation {
   threadId: string;
   /** Replies in this conversation that have not been read. */
   unread?: boolean;
   lastReadMessageId?: string;
-  /** The completed message whose visible history seeded this conversation. */
-  origin?: ForkOrigin;
   title: string;
   createdAt: number;
   pinnedCwd?: string | null;
@@ -824,8 +820,8 @@ export interface GroupTask {
   /** Epoch ms of the newest message, or createdAt when the thread has none. */
   updatedAt?: number;
   lastThreadOrderAt?: number;
-  /** The first message already drove a title attempt for this thread, so a
-   * later one does not rename a room the person may have retitled. */
+  /** Whether the title is eligible for automatic updates. Absent on older threads. */
+  titleMode?: WireTask["titleMode"];
   titleFromFirstMessage?: true;
   /** Whether a turn is actively running in this thread. */
   working?: boolean;
@@ -870,8 +866,8 @@ export interface WireGroup {
   cwd?: string;
   pinnedCwd?: string | null;
   pinnedMessageId?: string;
-  /** sidebar section heading this room is filed under. */
-  section?: string;
+  /** sidebar section heading this room is filed under, plus optional default-group & cross-department markers. */
+  section?: string; defaultKind?: DefaultGroupKind; crossDepartment?: boolean;
   /** New user-created rooms start with setup pending. */
   setupCompletedAt?: number | null;
   setupSkippedAt?: number | null;
@@ -956,7 +952,7 @@ export type ServerFrame =
   | { kind: "hello"; cursor: string; resumed: boolean }
   /** From a computer's companion, on a phone's own stream, when where the phone may connect changes. It has no seq. */
   | ({ kind: "companion.endpoints" } & CompanionEndpointsSnapshot)
-  | { kind: "sections"; sections: string[] }
+  | { kind: "sections"; sections: string[] } | { kind: "departmentMeta"; departmentMeta: DepartmentMetaSnapshot }
   | { kind: "bot.queued"; queues: BotQueuedMessages }
   | { kind: "message"; threadId: string; message: WireMessage }
   | { kind: "message.patch"; threadId: string; message: WireMessage }
@@ -991,7 +987,7 @@ export type ServerFrame =
   | { kind: "bot.deleted"; botId: string }
   /** The whole fleet (PUT /api/bots/order) or every room (PUT /api/groups/order) in its new order; a member is sent only the ones they see. */
   | { kind: "bots.order"; botIds: string[] } | { kind: "groups.order"; groupIds: string[] } | WindowPrefFrame | { kind: "theme"; skin?: string } | /** The Apps page's catalog changed; the list is read again. */ { kind: "apps-catalog" }
-  | { kind: "live.call"; botId: string; threadId: string; call: LiveCallState | null }
+  | { kind: "live.call"; botId: string; threadId: string; call: LiveCallState | null } | LiveCodexProgressFrame
   /** A job is waiting for the phone whose registry key this is; it polls now. */
   | { kind: "device.job"; phone: string; id: string }
   /** Who is here on a Team Cloud (shared/team-presence.ts). */

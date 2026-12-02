@@ -55,7 +55,7 @@ function manager(overrides: Partial<AppTriggerManagerOptions> = {}) {
         if (failure === "after-save") throw new Error("crashed after the run was saved");
         return run;
       },
-      merge: (triggerId, eventId, sameConversation, merge) => routines.mergeIntoQueuedRun(triggerId, eventId, sameConversation, merge),
+      merge: (triggerId, eventId, sameConversation, merge, resultsThreadId) => routines.mergeIntoQueuedRun(triggerId, eventId, sameConversation, merge, resultsThreadId),
       receipt: (triggerId, eventId) => routines.webhookRunReceipt(triggerId, eventId),
       pending: (triggerId) => routines.activeWebhookRunCount(triggerId),
       cancelQueued: (triggerId, message) => routines.cancelQueuedWebhook(triggerId, message),
@@ -73,6 +73,26 @@ async function gmailTrigger(triggers: AppTriggerManager, filter = { from: "acme.
 }
 
 describe("AppTriggerManager", () => {
+  it("runs an app event in isolation and sends its report to the chosen available conversation", async () => {
+    const options = { canChooseEventThread: (botId: string, id: string) => botId === "bot-1" && id === "orders" };
+    const triggers = manager(options);
+    const saved = await gmailTrigger(triggers);
+    await expect(triggers.update(saved.id, { preferredThreadId: "missing" })).rejects.toThrow("available conversation");
+    await triggers.update(saved.id, { preferredThreadId: "orders" });
+    const restarted = manager(options);
+    await restarted.runNow(saved.id);
+    await drain(restarted);
+    expect(runsOf(saved.id)[0]?.resultsThreadId).toBe("orders");
+    restarted.rememberReport(saved.id, "bot-1", "orders");
+    await restarted.update(saved.id, { preferredThreadId: null });
+    const reloaded = manager(options);
+    expect(reloaded.snapshot().triggers[0]).toMatchObject({ lastReportedThreadId: "orders" });
+    expect(reloaded.snapshot().triggers[0]?.preferredThreadId).toBeUndefined();
+    await reloaded.runNow(saved.id);
+    await drain(reloaded);
+    expect(runsOf(saved.id).every((run) => run.resultsThreadId === "orders")).toBe(true);
+  });
+
   it("rejects a concurrent duplicate before one event can queue two runs", async () => {
     const client = brokerClient(() => ({ url: broker.url, token: owner.token }));
     const type = await client.triggerType("GMAIL_NEW_GMAIL_MESSAGE");
@@ -329,7 +349,7 @@ describe("appEventCatalog", () => {
     const client = brokerClient(() => ({ url: broker.url, token: owner.token }));
     const everything = await appEventCatalog({ broker: client, connected, bot: {} });
     expect(everything.apps.map((app) => app.app)).toEqual(["gmail", "slack"]);
-    expect(everything.apps[0]!.events.map((event) => event.event)).toEqual(["GMAIL_NEW_GMAIL_MESSAGE", "GMAIL_EMAIL_SENT"]);
+    expect(everything.apps[0]!.events.map((event) => event.event)).toEqual(["GMAIL_NEW_GMAIL_MESSAGE", "GMAIL_EMAIL_SENT", "GMAIL_POLL_WITH_ENDPOINT_FLAG"]);
     expect(everything.apps[0]!.events[0]).toMatchObject({ delivery: "poll", filterFields: ["sender", "subject"] });
     const gmailOnly = await appEventCatalog({ broker: client, connected, bot: { connectorTools: { gmail: { tools: "*" } } } });
     expect(gmailOnly.apps.map((app) => app.app)).toEqual(["gmail"]);

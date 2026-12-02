@@ -1,5 +1,6 @@
 // Structured chat-completions calls. Assistant content becomes a tool call only for a local model, in chat-text-tool-calls.ts.
 import { randomUUID } from "node:crypto";
+import type { AskQuestion } from "../../shared/ask-question.ts";
 
 export interface ChatToolCall {
   id: string;
@@ -212,4 +213,18 @@ export class ChatToolCalls {
     }
     return calls;
   }
+}
+
+/** Scrubs display strings in parsed ask_user questions before emission while preserving card structure. */
+export function redactAskQuestions(questions: AskQuestion[], redact: (text: string) => string): AskQuestion[] {
+  return questions.map((entry) => ({
+    ...entry,
+    question: redact(entry.question),
+    ...(entry.header !== undefined ? { header: redact(entry.header) } : {}),
+    options: entry.options.map((option) => ({
+      ...option,
+      label: redact(option.label),
+      ...(option.description !== undefined ? { description: redact(option.description) } : {}),
+    })),
+  }));
 }

@@ -5,9 +5,10 @@
 // Security: with OMB_BOT_BOX=required a box that could not start refuses each spawn it would have wrapped (wrap throws
 // BoxRequiredError), so a bot never runs unconfined on a server that asked for the box.
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
+import { writeFileAtomic } from "../atomic.ts";
 import { engineInstallRoots } from "../engine-roots.ts";
 import { homeProgramDirs, resetPathCache } from "../env-path.ts";
 import { SERVER_ROOT, resolveProxy } from "../proxy-paths.ts";
@@ -259,7 +260,10 @@ export interface BoxReport {
 export function writeSeccompFile(dir: string): string | null {
   if (!seccompSupported()) return null;
   const file = join(dir, "seccomp.bpf");
-  writeFileSync(file, seccompBytes(), { mode: 0o600 });
+  // Security: writeFileSync's mode applies only when it creates the file, so a seccomp.bpf left with looser
+  // permissions would keep them and a local writer could swap in a filter that allows everything. A fresh
+  // inode with the mode, renamed over it, makes the 0600 above true whatever was there before.
+  writeFileAtomic(file, seccompBytes(), { mode: 0o600 });
   return file;
 }
 

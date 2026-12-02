@@ -1,0 +1,18 @@
+{
+  "id": "animated-avatar",
+  "name": "Animated avatar",
+  "version": "1.0.0",
+  "description": "Generate a looping mascot-style GIF for a bot's avatar.",
+  "defaultEnabled": true,
+  "triggerTerms": [
+    "animated-avatar",
+    "animated avatar",
+    "gif avatar",
+    "avatar a gif",
+    "avatar gif",
+    "animate my avatar",
+    "animate your avatar",
+    "make my avatar animated"
+  ],
+  "requiredCapabilities": []
+}

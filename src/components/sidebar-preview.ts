@@ -13,7 +13,7 @@ import { plainPreviewText } from "@/lib/plain-preview";
 import { isClientCancellation, isStoppedTurnName } from "../../shared/client-cancel";
 import { roomWorkingPreview } from "@/lib/room-threads";
 import { localizedCard } from "@/lib/widget-text";
-import { widgetToText } from "../../shared/widget";
+import { widgetToText } from "../../shared/widget-text";
 import { isSavedToThreadLine } from "@/lib/activity-text";
 
 /** The newest message a preview can show. A receipt or a screen frame says nothing about the conversation on its own. */

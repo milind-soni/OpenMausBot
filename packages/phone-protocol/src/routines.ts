@@ -141,6 +141,10 @@ export function isCountedSkip(run: Pick<RoutineRun, "skipped">): boolean {
  * indicators count, or one exact status. */
 export type RoutineRunStatusFilter = "all" | "problems" | RoutineRunStatus;
 
+/** A computer a routine's runs can be kept on: the person's own, the Local VM, the cloud computer, or the built-in browser only. */
+export type RoutineComputer = "local" | "vm" | "cloud" | "browser";
+export const ROUTINE_COMPUTERS: readonly RoutineComputer[] = ["local", "vm", "cloud", "browser"];
+
 export interface Routine {
   id: string;
   name: string;
@@ -189,7 +193,11 @@ export interface Routine {
   heldFor?: RoutineHoldCause;
   attachments?: RoutineContextAttachment[];
   sourceThreadId?: string;
+  /** The computer each run works on, kept from the chat the routine was made in when that chat was set to one.
+   * Missing means the bot's own Works on setting. */
+  computer?: RoutineComputer;
   resultsThreadId?: string;
+  lastReportedThreadId?: string;
   nextRunAt: number | null;
   createdAt: number;
   updatedAt: number;
@@ -219,6 +227,8 @@ export interface RoutineRun {
   /** Room task created for a team-goal run. */
   executionThreadId?: string;
   sourceThreadId?: string;
+  /** The routine's own computer when the run started (Routine.computer). */
+  computer?: RoutineComputer;
   resultsThreadId?: string;
   threadId?: string;
   startedAt?: number;
@@ -283,6 +293,8 @@ export interface RoutineInput {
   /** Omission preserves routing; null resets it to the bot's main thread (on a Team Cloud, a results chat everyone who
    * sees the bot reads); RESULTS_JUST_ME, on a Team Cloud only, the person's own private chat with the bot. */
   resultsThreadId?: string | null;
+  /** Omission preserves it on updates; null clears it, so runs follow the bot's Works on setting again. */
+  computer?: RoutineComputer | null;
 }
 
 /** On a Team Cloud, "Just me": the routine reports into the person's own private chat with the bot, theirs alone. */

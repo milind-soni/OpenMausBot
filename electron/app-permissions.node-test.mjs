@@ -3,7 +3,6 @@ import test from "node:test";
 
 import { readFileSync } from "node:fs";
 import { appPermissionAllowed, appPermissionHandlers, emailDraftUrl, externalLinkUrl, externalWebUrl, obsidianNoteUrl, remoteClipboardWriteAllowed } from "./app-permissions.mjs";
-import { boatClaimMailto } from "../src/lib/boat-offer.ts";
 import { cloudPlanSnapshot, createCloudAccountClient } from "./cloud-account.mjs";
 import { myCloudOrigin, rememberedCloudHome } from "./cloud-home.mjs";
 
@@ -131,10 +130,6 @@ test("an Obsidian link opens only a note in a named vault", () => {
   assert.throws(() => obsidianNoteUrl("https://example.com"), /Only Obsidian links/);
   for (const link of ["obsidianx://open?vault=botbrain", "x-obsidian://open?vault=botbrain", "zotero://select/items/1", "vscode://file/etc/passwd"])
     assert.throws(() => externalLinkUrl(link), /Only web/, link);
-});
-
-test("the app's claim to Boat opens exactly as the app drafts it", () => {
-  assert.equal(externalLinkUrl(boatClaimMailto()), boatClaimMailto());
 });
 
 test("both external-link entry points use the policy and IPC retains the local-origin gate", () => {

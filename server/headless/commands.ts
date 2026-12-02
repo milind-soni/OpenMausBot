@@ -42,7 +42,8 @@ async function doctorOnce(ctx: VerbContext): Promise<VerbOutcome> {
   if (tooOld) problems.push(`OpenMausBot ${server!.version ?? "(unknown version)"} is too old for the headless commands: it cannot report a conversation's job`);
   if (isOmb && !availableCount) problems.push("no engine is available: set one up with `openmausbot engine set KIND --key-env VAR`");
   if (session?.kind === "session" && typeof session.expiresAt === "number" && session.expiresAt - Date.now() < 14 * DAY) {
-    warnings.push(`this session expires in ${Math.max(0, Math.floor((session.expiresAt - Date.now()) / DAY))} days: sign in again with openmausbot login (a script: openmausbot token create)`);
+    const days = Math.max(0, Math.floor((session.expiresAt - Date.now()) / DAY));
+    warnings.push(`this session expires in ${days} day${days === 1 ? "" : "s"}: sign in again with openmausbot login (a script: openmausbot token create)`);
   }
   const browser = config?.browserEngine ?? null;
   if (browser && browser.kind !== "engine") warnings.push(`bots have no built-in browser here: ${browser.reason ?? "not installed"}${browser.installable ? " (install it with `openmausbot browser install`)" : ""}`);
@@ -135,11 +136,12 @@ export async function send(ctx: VerbContext): Promise<VerbOutcome> {
   const tool = target.type === "bot" ? "send_bot_message" : "send_channel_message";
   const title = opened === "new" && !target.taskId ? conversationTitle(ctx, text) : undefined;
   const current = opened === "current" && !target.taskId ? await conversationFor(await ctx.client(), target, "current") : undefined;
-  const args = { ...targetArgs(current ? { ...target, taskId: current } : target), text, send_id: flag(ctx.flags, "send-id") ?? newSendId() };
+  const requestedSendId = flag(ctx.flags, "send-id");
+  const args = { ...targetArgs(current ? { ...target, taskId: current } : target), text, send_id: requestedSendId ?? newSendId() };
   const preview = dryRun(ctx, tool, args, title !== undefined ? { newConversation: { title } } : {});
   if (preview) return preview;
   const client = await ctx.client();
-  const result = await client.tool(tool, title !== undefined ? { ...args, task_id: await conversationFor(client, target, "new", title) } : args);
+  const result = await client.tool(tool, title !== undefined ? { ...args, task_id: await conversationFor(client, target, "new", title, requestedSendId) } : args);
   return {
     result: title !== undefined ? { ...result, newConversation: { title } } : result, exitCode: EXIT.done,
     human: [`Sent to ${target.name ?? target.id} ${title !== undefined ? `in a new conversation, "${title}", ` : ""}(thread ${result.taskId})${result.queued ? "; it waits until the turn running there ends" : ""}.`,

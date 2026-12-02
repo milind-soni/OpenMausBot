@@ -557,7 +557,7 @@ if (["text", "json"].includes(argAfter("--output-format") ?? "")) {
   };
   if (titleCall && !process.env.FAKE_CLAUDE_TEXT_FILE && !(routes && routed())) {
     process.stderr.write("fake title failed\n");
-    replyText("fake title failed", 1, null);
+    process.exit(1);
   }
   // Background one-shots never overwrite the shared turn dump; FAKE_CLAUDE_TEXT_DUMP records them.
   const upkeepCall = titleCall || /You are the (?:CAPTURE|TIDY|ORGANIZE) step of a memory system|You are the SKILL REVIEW step/.test(prompt);
@@ -985,6 +985,13 @@ const playTurn = (prompt: JsonValue, late = false) => {
   if (mode === "exit-early") {
     process.stderr.write("fake-claude: simulated crash before result\n");
     process.exit(3);
+  }
+  if (mode === "signal-after-delta") {
+    const delta = { type: "content_block_delta", delta: { type: "text_delta", text: "half an answer" } };
+    process.stdout.write(`${JSON.stringify({ type: "stream_event", event: delta })}\n`, () => {
+      process.kill(process.pid, "SIGTERM");
+    });
+    return;
   }
   // FAKE_CLAUDE_TRANSIENTS launches fail transiently (exit 5), counted in the FAKE_CLAUDE_STATE file;
   // FAKE_CLAUDE_PARTIAL_FAILS makes the first one emit a text delta before failing; FAKE_CLAUDE_ANSWERED_FAILS makes it

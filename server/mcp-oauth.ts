@@ -106,6 +106,20 @@ function preferredPort(url: string): number {
   return 20_000 + (hash % 20_000);
 }
 
+/** The fixed port of a configured loopback return address, or null for any other address. */
+function configuredLoopbackPort(value: string): number | null {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "http:" || url.pathname !== CALLBACK_PATH) return null;
+    const host = url.hostname.replace(/^\[|\]$/g, "");
+    if (host !== "127.0.0.1" && host !== "localhost" && host !== "::1") return null;
+    const port = Number(url.port);
+    return port >= 1024 && port <= 65_535 ? port : null;
+  } catch {
+    return null;
+  }
+}
+
 export function mcpOAuthRedirectUri(url: string): string {
   return `http://127.0.0.1:${preferredPort(url)}${CALLBACK_PATH}`;
 }
@@ -145,6 +159,12 @@ function tokenAuthMethod(meta: McpAuthMetadata, secret: string | undefined): Tok
   return !supported || supported.includes("client_secret_basic") || !supported.includes("client_secret_post")
     ? "client_secret_basic"
     : "client_secret_post";
+}
+
+/** RFC 7591 §2: a server whose list leaves out "none" can't sign in a public client, so ask it for a secret. */
+function registrationAuthMethod(meta: McpAuthMetadata): TokenAuthMethod {
+  const supported = meta.tokenEndpointAuthMethods;
+  return !supported || supported.includes("none") ? "none" : tokenAuthMethod(meta, "requested");
 }
 
 /** RFC 6749 §2.3.1: Basic credentials are form-encoded first. */
@@ -532,7 +552,7 @@ export class McpOAuthManager {
   }
 
   /** A fresh client per sign-in: authorization servers prune idle clients, so a cached id goes stale. It asks to be
-   * public; a server that issues a secret anyway (Supabase) gets it back on every token request. */
+   * public when the server allows that; a server that issues a secret (Supabase) gets it back on every token request. */
   private async register(meta: McpAuthMetadata, redirectUri: string): Promise<ClientAuth> {
     if (!meta.registrationEndpoint) {
       throw new McpOAuthError("no-registration", meta.clientIdMetadataDocument
@@ -547,7 +567,7 @@ export class McpOAuthManager {
         redirect_uris: [redirectUri],
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
-        token_endpoint_auth_method: "none",
+        token_endpoint_auth_method: registrationAuthMethod(meta),
       }),
       redirect: "error",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -573,17 +593,33 @@ export class McpOAuthManager {
     if (previous) this.finish(previous, "cancelled", "Sign-in cancelled.");
     const meta = await discoverMcpAuth(url, wwwAuthenticate ?? await this.challenge(url));
     if (!meta) throw new McpOAuthError("not-oauth", "This server does not offer an OAuth sign-in. Add its token as a header instead.");
-    const registered = this.clients(name, url);
+    const configured = this.clients(name, url);
+    const registered = configured?.clientId ? { ...configured, clientId: configured.clientId } : undefined;
+    const scopes = configured?.scopes?.length ? configured.scopes : meta.scopes;
 
     /** An app with a configured return address always returns there: it is the one address the provider has registered,
-     * and the only one a browser on another computer can reach. The public route completes it, so no listener runs. */
+     * and the only one a browser on another computer can reach. A public https address is completed by the public route,
+     * so no listener runs; a fixed loopback port listens on exactly that port. */
     if (registered?.redirectUri) {
       const client: ClientAuth = {
         id: registered.clientId,
         ...(registered.clientSecret ? { secret: registered.clientSecret } : {}),
         method: tokenAuthMethod(meta, registered.clientSecret),
       };
-      const scopes = registered.scopes?.length ? registered.scopes : meta.scopes;
+      const loopback = configuredLoopbackPort(registered.redirectUri);
+      if (loopback !== null) {
+        const listener = await this.listener(loopback, true);
+        try {
+          const flow = this.open(name, url, starting, meta, registered.redirectUri, client, listener, scopes);
+          listener.reserved -= 1;
+          listener.flows.add(flow);
+          return { ...flow.status };
+        } catch (error) {
+          listener.reserved -= 1;
+          this.closeListener(listener);
+          throw error;
+        }
+      }
       return { ...this.open(name, url, starting, meta, registered.redirectUri, client, null, scopes).status };
     }
 
@@ -595,7 +631,7 @@ export class McpOAuthManager {
       } catch (error) {
         if (!(error instanceof RegistrationRefused)) throw error;
       }
-      if (client) return { ...this.open(name, url, starting, meta, redirectUri, client, null, meta.scopes).status };
+      if (client) return { ...this.open(name, url, starting, meta, redirectUri, client, null, scopes).status };
     }
 
     const listener = await this.listener(preferredPort(url), registered !== undefined);
@@ -604,7 +640,6 @@ export class McpOAuthManager {
       const client: ClientAuth = registered
         ? { id: registered.clientId, ...(registered.clientSecret ? { secret: registered.clientSecret } : {}), method: tokenAuthMethod(meta, registered.clientSecret) }
         : await this.register(meta, redirectUri);
-      const scopes = registered?.scopes?.length ? registered.scopes : meta.scopes;
       const flow = this.open(name, url, starting, meta, redirectUri, client, listener, scopes);
       listener.reserved -= 1;
       listener.flows.add(flow);

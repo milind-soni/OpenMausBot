@@ -30,6 +30,11 @@ async function readSmallFile(path: string): Promise<string | null> {
 
 export const defaultNativeSignInStore = (): NativeSignInStore => ({ readText: readSmallFile });
 
+/** Whether the CLI keeps a sign-in for this instance, live or expired. */
+export async function hasNativeSignIn(instanceId: string, store: NativeSignInStore = defaultNativeSignInStore()): Promise<boolean> {
+  return (await store.readText(antigravityNativeTokenPath({ directory: antigravityProfileDirectory(instanceId) }))) !== null;
+}
+
 /** The live access token of the sign-in the CLI keeps for this instance, in its profile's file; null when there is none
  * or it is stale. A file the CLI no longer writes is dead within the hour. */
 export async function readNativeAccessToken(instanceId: string, _env: NodeJS.ProcessEnv, now: number, store: NativeSignInStore = defaultNativeSignInStore()): Promise<string | null> {
