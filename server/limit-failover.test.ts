@@ -16,6 +16,15 @@ describe("limitBackupAllowed", () => {
     expect(limitBackupAllowed({ instanceId: "codex", driverKind: "codex" }, { instanceId: "codex-2", driverKind: "codex" })).toBe(false);
   });
 
+  it("never moves an Antigravity account's turn to another Google account at its limit, whatever that account's environment holds", () => {
+    const google = { instanceId: "antigravity", driverKind: "antigravityAgent" };
+    const other = { instanceId: "antigravity-work", driverKind: "antigravityAgent" };
+    expect(limitBackupAllowed(google, other, {})).toBe(false);
+    expect(limitBackupAllowed(google, other, { environment: { ANTHROPIC_API_KEY: "sk-test", OPENAI_API_KEY: "sk-test" } })).toBe(false);
+    expect(limitBackupAllowed(google, other, { access: "api" })).toBe(false);
+    expect(limitBackupAllowed(google, claude)).toBe(true);
+  });
+
   it("allows another engine, or the same engine on a pay-per-use key", () => {
     expect(limitBackupAllowed(claude, { instanceId: "codex", driverKind: "codex" })).toBe(true);
     expect(limitBackupAllowed(claude, { instanceId: "claude-api", driverKind: "claudeAgent" }, { environment: { ANTHROPIC_API_KEY: "sk-test" } })).toBe(true);
