@@ -46,7 +46,7 @@ const REFUSALS = [
   { status: 402, code: "billing_insufficient", sentence: "Your ModelGo balance has run out, so billing stopped this request. Top up in the ModelGo console, then run it again." },
   { status: 403, code: "first_recharge_required", sentence: "ModelGo's free models need a first top-up on your account. Top up in the ModelGo console, then run it again." },
 ] as const;
-const plainRefusal = (status: number, body: string) =>
+export const plainRefusal = (status: number, body: string) =>
   REFUSALS.find((refusal) => refusal.status === status && body.includes(refusal.code))?.sentence;
 
 export const ModelgoDriver: ProviderDriver<ModelgoConfig> = {
