@@ -28,16 +28,22 @@ const NOTIFIED_ELSEWHERE: ReadonlySet<PersonWait["kind"]> = new Set(["question",
 const CARD_ROWS: ReadonlySet<Message["kind"]> = new Set(["secret", "signin", "connector", "options"]);
 
 /** A routine's report that ended on a NEEDS INPUT question (automation-reports.ts) asks the person in words, not on a card. */
-const routineAsk = (row: Message): boolean =>
-  row.role === "bot" && row.kind === "text" && row.automation?.needsYou === true && row.automation.copyOf === undefined;
+const routineReport = (row: Message): boolean =>
+  row.role === "bot" && row.kind === "text" && row.automation !== undefined && row.automation.copyOf === undefined;
+const routineAsk = (row: Message): boolean => routineReport(row) && row.automation?.needsYou === true;
 
 /** The newest routine question on this branch the person has not written past since `since`: it rests on them as a card
- * would, so its chat shows under Needs you instead of among the chats to review. */
+ * would, so its chat shows under Needs you instead of among the chats to review. A later report from the same routine
+ * that asks nothing settles it: that routine is no longer stuck. */
 export function restingRoutineAsk(path: readonly Message[], since: number): PersonWait | undefined {
+  const settled = new Set<string>();
   for (let index = path.length - 1; index >= 0; index -= 1) {
     const row = path[index]!;
     if (row.at < since || personWrote(row)) return undefined;
-    if (routineAsk(row)) return { kind: "question", messageId: row.id, at: row.at, label: row.text ?? "" };
+    const line = row.automation;
+    if (!line || !routineReport(row)) continue;
+    if (!routineAsk(row)) settled.add(line.routineId);
+    else if (!settled.has(line.routineId)) return { kind: "question", messageId: row.id, at: row.at, label: row.text ?? "" };
   }
   return undefined;
 }
@@ -124,7 +130,7 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
         return;
       }
       if (!CARD_ROWS.has(change.message.kind)) {
-        if (change.type === "message" && withCards.has(change.threadId) && personWrote(change.message)) refresh(change.threadId);
+        if (change.type === "message" && withCards.has(change.threadId) && (personWrote(change.message) || routineReport(change.message))) refresh(change.threadId);
         return;
       }
       withCards.add(change.threadId);

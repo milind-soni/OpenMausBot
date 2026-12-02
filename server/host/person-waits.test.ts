@@ -178,6 +178,17 @@ describe("a conversation resting on the person", () => {
     expect(waits.waiting()).toEqual([]);
   });
 
+  it("drops a routine's question from Needs you once a later run of the same routine reports without one", () => {
+    const { store, waits, bot } = fixture();
+    report(store, bot.threadId, true);
+    store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "Other routine asks", automation: { ...RUN, routineId: "routine-2", needsYou: true } });
+    report(store, bot.threadId, false);
+    expect(waits.waiting()).toEqual([expect.objectContaining({ label: "Other routine asks" })]);
+    store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "All clear", automation: { ...RUN, routineId: "routine-2" } });
+    expect(store.taskByThread(bot.id, bot.threadId)?.activity).toBe("idle");
+    expect(waits.waiting()).toEqual([]);
+  });
+
   it("restores a routine's open question after a restart", () => {
     const { store, known, thread, task } = fixture();
     report(store, thread, true);
