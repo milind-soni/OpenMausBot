@@ -256,6 +256,40 @@ CMD ["node", "/app/dist-server/cloud-home-start.js"]
 
 # The self-hosted server, last so a plain `docker build .` builds it.
 FROM runtime AS server
+# Tools bots reach for in their shell on a self-hosted server: jq for JSON, ripgrep and fd to search, sqlite3,
+# zstd, xz, zip and unzip for archives, file, less and ps. gh, so a bot can work with GitHub once someone signs it
+# in (its login lands in ~/.config/gh on the volume). uv and uvx, at the Cloud home's version, so a connector or
+# script someone runs with uvx works here as it does there. Without them a bot installs its own copies into
+# the volume, where nothing pins or updates them. The release binaries are pinned and checked against their
+# digests. Their own layer, beneath the app files, so a code-only change leaves it cached.
+ARG GH_VERSION=2.106.0
+ARG GH_SHA256_AMD64=a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033
+ARG GH_SHA256_ARM64=5e8a0c51e1a8345f36bd0b8bb88604b6a5388df16f3ab3e3b9b6d794fa223a67
+ARG UV_VERSION=0.13.4
+ARG UV_SHA256_AMD64=2b428396f12572d4429cf210ca234dd599a33b3af0958a4d5ed569d63e3f344f
+ARG UV_SHA256_ARM64=1ae72b4718729e2ccc4f1ae2c6d1e531ca8467800e0546e9130b3886023a60ab
+ARG TARGETARCH
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends jq ripgrep fd-find sqlite3 zstd xz-utils zip unzip file less procps \
+  && rm -rf /var/lib/apt/lists/* \
+  && ln -s /usr/bin/fdfind /usr/local/bin/fd \
+  && if [ "$TARGETARCH" = arm64 ]; then \
+       gh_arch=arm64 gh_sha="$GH_SHA256_ARM64" uv_arch=aarch64 uv_sha="$UV_SHA256_ARM64"; \
+     else \
+       gh_arch=amd64 gh_sha="$GH_SHA256_AMD64" uv_arch=x86_64 uv_sha="$UV_SHA256_AMD64"; \
+     fi \
+  && mkdir -p /tmp/tools-install && cd /tmp/tools-install \
+  && curl -fsSLo gh.tar.gz "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${gh_arch}.tar.gz" \
+  && echo "$gh_sha  gh.tar.gz" | sha256sum -c - \
+  && tar -xzf gh.tar.gz --strip-components=2 "gh_${GH_VERSION}_linux_${gh_arch}/bin/gh" \
+  && curl -fsSLo uv.tar.gz "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${uv_arch}-unknown-linux-gnu.tar.gz" \
+  && echo "$uv_sha  uv.tar.gz" | sha256sum -c - \
+  && tar -xzf uv.tar.gz --strip-components=1 \
+  && install -m 0755 gh uv uvx /usr/local/bin/ \
+  && cd / && rm -rf /tmp/tools-install \
+  && jq --version && rg --version | head -1 && fd --version && sqlite3 --version | cut -d' ' -f1 \
+  && zstd --version && unzip -v | head -1 && file --version | head -1 \
+  && gh --version | grep -qF "gh version ${GH_VERSION} " && uv --version | grep -qF "uv ${UV_VERSION}"
 # Optional engine CLIs baked into the image (space-separated npm packages).
 ARG ENGINES=""
 RUN if [ -n "$ENGINES" ]; then HOME=/tmp/omb-build-home npm install -g --no-audit --no-fund $ENGINES && rm -rf /tmp/omb-build-home /tmp/node-compile-cache; fi
