@@ -407,6 +407,18 @@ describe("what the person learns when a provider fails", () => {
     expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({ generationConfig: { imageConfig: { aspectRatio: "16:9" } } });
   });
 
+  it("uses the backup when the base has no such model, and never when the base refused the prompt", async () => {
+    const answer = (status: number, body: unknown) => vi.fn<typeof fetch>(async (url) => String(url).includes("api.x.ai") ? imageResponse() : new Response(JSON.stringify(body), { status }));
+    for (const [status, body] of [[404, {}], [400, { error: { code: "model_not_found" } }], [400, { error: { message: "The model gpt-image-9 does not exist or is not supported." } }]] as const) {
+      await expect(generateImage(BOTH, { prompt: "owl" }, { fetchImpl: answer(status, body) })).resolves.toMatchObject({ provider: "xai", usedFallback: true });
+    }
+    for (const body of [{ error: { code: "moderation_blocked", message: "Your request was rejected by the safety system." } }, { error: { message: "This prompt may violate our content policy." } }]) {
+      const fetchMock = answer(400, body);
+      await expect(generateImage(BOTH, { prompt: "owl" }, { fetchImpl: fetchMock })).rejects.toThrow("OpenAI image generation failed (HTTP 400");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it("names the model a provider refused, so a wrong model ID is visible", async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => new Response("{}", { status: 404 }));
     const cfg = { openrouter: { key: "or-secret" }, imageGen: { primary: { provider: "openrouter" as const, model: "google/not-a-model" } } };

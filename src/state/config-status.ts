@@ -167,6 +167,8 @@ export interface ConfigStatus {
     primary?: ImageSlotStatus;
     fallback?: ImageSlotStatus | null;
     ready?: boolean;
+    /** No base chosen: each image's model is picked for it (Automatic). */
+    auto?: boolean;
     maxPerTurn?: number;
     complexity?: ImageComplexity;
     customUrl?: string;
@@ -180,7 +182,7 @@ export interface ConfigStatus {
     connections?: Record<MediaConnection, boolean>;
   };
   /** Clips bots make with generate_video: ready-or-not and the limits, never the key. */
-  videoGen?: { provider: VideoProvider; model: string; ready: boolean; maxPerTurn: number; dailyUsd: number; connections?: Record<MediaConnection, boolean> };
+  videoGen?: { provider: VideoProvider; model: string; ready: boolean; auto?: boolean; maxPerTurn: number; dailyUsd: number; connections?: Record<MediaConnection, boolean> };
   /** who's using the app — collected in onboarding, shown in the sidebar */
   profile?: { name: string; email: string; aboutMe?: string; avatarUrl?: string };
   /** Rules every bot follows, ahead of its department's context and its own instructions; sent to admins only. */

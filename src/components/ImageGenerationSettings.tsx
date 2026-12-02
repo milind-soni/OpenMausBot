@@ -27,6 +27,8 @@ type LiveProvider = keyof typeof LIVE_LISTS;
 type LiveLists = Partial<Record<LiveProvider, LiveImageModels>>;
 const liveProvider = (provider: ImageProvider | null): provider is LiveProvider => provider === "openrouter" || provider === "modelgo";
 const OTHER_MODEL = "\u0000other";
+const AUTO = "\u0000auto";
+const CONNECTIONS: readonly ConnectionProvider[] = ["openai", "gemini", "openrouter", "xai", "modelgo"];
 
 /** A fixed sentence per verdict: the vendor's own body never reaches the page. */
 function imageTestText(provider: ImageProvider, result: ImageProviderTest): { ok: boolean; text: string } {
@@ -53,12 +55,13 @@ export function ImageGenerationSettings() {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
   const status = state.config?.imageGen;
   const primary = status?.primary ?? { provider: status?.provider ?? "openai", model: status?.model ?? IMAGE_DEFAULT_MODELS.openai, configured: status?.configured === true };
-  const fallback = status?.fallback ?? null;
+  const auto = status?.auto === true;
+  const fallback = auto ? null : status?.fallback ?? null;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [liveModels, setLiveModels] = useState<LiveLists>({});
   const [more, setMore] = useState(false);
-  const unread = [primary.provider, fallback?.provider ?? null].filter(liveProvider).filter((provider) => !liveModels[provider]).sort().join(" ");
+  const unread = [auto ? null : primary.provider, fallback?.provider ?? null].filter(liveProvider).filter((provider) => !liveModels[provider]).sort().join(" ");
 
   useEffect(() => {
     if (!unread) return;
@@ -87,16 +90,17 @@ export function ImageGenerationSettings() {
   };
 
   const chooseProvider = (slot: Slot, value: string) => {
+    if (value === AUTO) return void save({ imageGen: { primary: null, provider: null } });
     if (slot === "fallback" && value === "") return void save({ imageGen: { fallback: null } });
     const provider = value as ImageProvider;
     const hidesBackup = slot === "primary" && fallback?.provider === provider;
     return void save({ imageGen: { [slot]: { provider }, ...(hidesBackup ? { fallback: null } : {}) } });
   };
 
-  const providers = [primary.provider, ...(fallback ? [fallback.provider] : [])].filter((provider, index, all) => all.indexOf(provider) === index);
+  const providers = auto ? CONNECTIONS : [primary.provider, ...(fallback ? [fallback.provider] : [])].filter((provider, index, all) => all.indexOf(provider) === index);
 
   const statusText = status?.ready
-    ? primary.configured
+    ? auto ? t("imageGen.status.auto") : primary.configured
       ? t("imageGen.status.ready", { provider: PROVIDER_LABEL[primary.provider] })
       : t("imageGen.status.backupOnly", { provider: PROVIDER_LABEL[fallback!.provider] })
     : t("media.status.notReady");
@@ -105,19 +109,19 @@ export function ImageGenerationSettings() {
       <SettingsGroup label={t("settings.ai.images")} block="images"
         description={<>{t("imageGen.introShort")}{" "}<LearnMore onClick={() => setMore((open) => !open)} /></>}
         footnote={<span role="status" data-testid="image-gen-status" className="inline-flex items-center">
-          {status?.ready ? <StatusDot tone={primary.configured ? "success" : "warning"} /> : <span aria-hidden="true" className="mr-1.5 inline-block size-1.5 rounded-full bg-ink/20" />}
+          {status?.ready ? <StatusDot tone={auto || primary.configured ? "success" : "warning"} /> : <span aria-hidden="true" className="mr-1.5 inline-block size-1.5 rounded-full bg-ink/20" />}
           {statusText}
         </span>}>
         {more && <p data-image-gen-more="" className="px-4 text-[12px] leading-4 text-ink-secondary">{t("imageGen.intro")}</p>}
         <SettingsRows selectWidth={200}>
           <SlotRow
-            slot="primary" provider={primary.provider} model={primary.model} configured={primary.configured} liveModels={liveModels}
+            slot="primary" provider={auto ? null : primary.provider} model={primary.model} configured={primary.configured} liveModels={liveModels} auto={auto}
             disabled={saving || !state.config} onProvider={chooseProvider} onModel={(model) => void save({ imageGen: { primary: { provider: primary.provider, model } } })}
           />
-          <SlotRow
+          {!auto && <SlotRow
             slot="fallback" provider={fallback?.provider ?? null} model={fallback?.model ?? ""} configured={fallback?.configured === true} exclude={primary.provider} liveModels={liveModels}
             disabled={saving || !state.config} onProvider={chooseProvider} onModel={(model) => fallback && void save({ imageGen: { fallback: { provider: fallback.provider, model } } })}
-          />
+          />}
           <SettingRow title={t("imageGen.maxPerTurn.label")} subtitle={t("imageGen.maxPerTurn.help")} message={error ? <span role="alert" className="text-danger">{error}</span> : undefined}>
             <Select
               data-testid="image-gen-max"
@@ -129,7 +133,7 @@ export function ImageGenerationSettings() {
               {Array.from({ length: 10 }, (_, index) => index + 1).map((count) => <option key={count} value={count}>{count}</option>)}
             </Select>
           </SettingRow>
-          {[primary, fallback].some((slot) => slot && supportsImageComplexity(slot)) && (
+          {!auto && [primary, fallback].some((slot) => slot && supportsImageComplexity(slot)) && (
             <SettingRow title={t("imageGen.complexity.label")} subtitle={t("imageGen.complexity.help")}>
               <Select
                 data-testid="image-gen-complexity"
@@ -153,8 +157,10 @@ export function ImageGenerationSettings() {
   );
 }
 
-function SlotRow({ slot, provider, model, configured, exclude, liveModels, disabled, onProvider, onModel }: {
+function SlotRow({ slot, provider, model, configured, exclude, liveModels, disabled, onProvider, onModel, auto = false }: {
   slot: Slot;
+  /** The base offers Automatic, and it is on. */
+  auto?: boolean;
   provider: ImageProvider | null;
   model: string;
   configured: boolean;
@@ -169,15 +175,16 @@ function SlotRow({ slot, provider, model, configured, exclude, liveModels, disab
     <>
       <SettingRow
         title={label}
-        subtitle={provider && !configured ? t(provider === "custom" ? "imageGen.slot.needsConnection" : provider === "higgsfield" ? "imageGen.slot.needsHiggsfield" : "media.slot.needsConnection") : t(slot === "primary" ? "imageGen.primary.help" : "imageGen.fallback.help")}
+        subtitle={auto ? t("media.auto.help") : provider && !configured ? t(provider === "custom" ? "imageGen.slot.needsConnection" : provider === "higgsfield" ? "imageGen.slot.needsHiggsfield" : "media.slot.needsConnection") : t(slot === "primary" ? "imageGen.primary.help" : "imageGen.fallback.help")}
       >
         <Select
           data-testid={`image-gen-${slot}`}
-          value={provider ?? ""}
+          value={auto ? AUTO : provider ?? ""}
           onChange={(event) => onProvider(slot, event.target.value)}
           disabled={disabled}
           aria-label={label}
         >
+          {slot === "primary" && <option value={AUTO}>{t("media.auto")}</option>}
           {slot === "fallback" && <option value="">{t("imageGen.fallback.none")}</option>}
           {IMAGE_PROVIDERS.filter((option) => option !== exclude).map((option) => <option key={option} value={option}>{PROVIDER_LABEL[option]}</option>)}
         </Select>

@@ -25,6 +25,7 @@ function videoTestText(provider: VideoProvider, result: VideoProviderTest): { ok
   return { ok: false, text: t("imageGen.test.unexpected") };
 }
 
+const AUTO = "\u0000auto";
 const noDot = <span aria-hidden="true" className="mr-1.5 inline-block size-1.5 rounded-full bg-ink/20" />;
 
 export function VideoGenerationSettings() {
@@ -33,6 +34,7 @@ export function VideoGenerationSettings() {
   const provider = status?.provider ?? "openrouter";
   const model = status?.model ?? VIDEO_DEFAULT_MODELS[provider];
   const ready = status?.ready === true;
+  const auto = status?.auto === true;
   const [models, setModels] = useState<VideoModelList | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,7 +70,7 @@ export function VideoGenerationSettings() {
     setCap(null);
     if (Number.isFinite(dollars) && dollars >= 1 && dollars <= VIDEO_DAILY_USD_LIMIT && dollars !== status?.dailyUsd) void save({ dailyUsd: dollars });
   };
-  const test = async () => videoTestText(provider, await api<VideoProviderTest>("/api/videos/test", { method: "POST" }));
+  const test = async (each: VideoProvider) => videoTestText(each, await api<VideoProviderTest>("/api/videos/test", { method: "POST", ...(auto ? { body: JSON.stringify({ provider: each }) } : {}) }));
 
   const choices = models?.models ?? [];
   const price = choices.find((choice) => choice.id === model)?.usdPerSecond;
@@ -78,17 +80,19 @@ export function VideoGenerationSettings() {
       <SettingsGroup label={t("settings.ai.videos")} block="videos" description={t("videoGen.intro")}
         footnote={<span role="status" data-testid="video-gen-status" className="inline-flex items-center">
           {ready ? <StatusDot tone="success" /> : noDot}
-          {ready ? t("videoGen.status.ready", { provider: PROVIDER_LABEL[provider] }) : t("media.status.notReady")}
+          {ready ? auto ? t("videoGen.status.auto") : t("videoGen.status.ready", { provider: PROVIDER_LABEL[provider] }) : t("media.status.notReady")}
         </span>}>
         <SettingsRows selectWidth={200}>
-          <SettingRow title={t("videoGen.provider.label")} subtitle={ready ? t("videoGen.provider.help") : t("media.slot.needsConnection")}
+          <SettingRow title={t("videoGen.provider.label")} subtitle={auto ? t("media.auto.help") : ready ? t("videoGen.provider.help") : t("media.slot.needsConnection")}
             message={error ? <span role="alert" className="text-danger">{error}</span> : undefined}>
             {/* The model saved for one provider is not another's: a new provider starts on its own default. */}
-            <Select data-testid="video-gen-provider" value={provider} onChange={(event) => void save({ provider: event.target.value, model: "" })} disabled={disabled} aria-label={t("videoGen.provider.label")}>
+            <Select data-testid="video-gen-provider" value={auto ? AUTO : provider} disabled={disabled} aria-label={t("videoGen.provider.label")}
+              onChange={(event) => void save(event.target.value === AUTO ? { provider: null, model: null } : { provider: event.target.value, model: "" })}>
+              <option value={AUTO}>{t("media.auto")}</option>
               {VIDEO_PROVIDERS.map((option) => <option key={option} value={option}>{PROVIDER_LABEL[option]}</option>)}
             </Select>
           </SettingRow>
-          <SettingRow title={t("decider.model.label")} subtitle={models?.source === "builtin" ? t("media.model.builtinNote", { provider: PROVIDER_LABEL[provider] }) : price == null ? t("videoGen.model.help") : t("videoGen.model.price", { price: usd(price) })}>
+          {!auto && <SettingRow title={t("decider.model.label")} subtitle={models?.source === "builtin" ? t("media.model.builtinNote", { provider: PROVIDER_LABEL[provider] }) : price == null ? t("videoGen.model.help") : t("videoGen.model.price", { price: usd(price) })}>
             <Select data-testid="video-gen-model" value={model} onChange={(event) => void save({ provider, model: event.target.value })} disabled={disabled} aria-label={t("decider.model.label")}>
               {!choices.some((choice) => choice.id === model) && <option value={model}>{model}</option>}
               {choices.map((choice) => (
@@ -97,7 +101,7 @@ export function VideoGenerationSettings() {
                 </option>
               ))}
             </Select>
-          </SettingRow>
+          </SettingRow>}
           <SettingRow title={t("videoGen.maxPerTurn.label")} subtitle={t("videoGen.maxPerTurn.help")}>
             <Select data-testid="video-gen-max" value={String(status?.maxPerTurn ?? VIDEO_MAX_PER_TURN_DEFAULT)} onChange={(event) => void save({ maxPerTurn: Number(event.target.value) })} disabled={disabled} aria-label={t("videoGen.maxPerTurn.label")}>
               {Array.from({ length: VIDEO_MAX_PER_TURN_LIMIT }, (_, index) => index + 1).map((count) => <option key={count} value={count}>{count}</option>)}
@@ -120,7 +124,9 @@ export function VideoGenerationSettings() {
         </SettingsRows>
       </SettingsGroup>
 
-      <MediaConnectionCard connection={provider} block={`videos-${provider}`} connected={status?.connections?.[provider] === true} scope={model} test={test} />
+      {(auto ? VIDEO_PROVIDERS : [provider]).map((each) => (
+        <MediaConnectionCard key={each} connection={each} block={`videos-${each}`} connected={status?.connections?.[each] === true} scope={auto ? "" : model} test={() => test(each)} />
+      ))}
     </>
   );
 }

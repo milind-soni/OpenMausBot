@@ -279,6 +279,18 @@ const UNREACHED_CODES = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOS
 /** Answers that refuse before any work: no access, no credit, or rate limited. */
 const NOT_STARTED_STATUSES = new Set([401, 402, 403, 429]);
 
+const MODEL_MISSING = /model_not_found|not[ _]found|is not supported|unsupported model|model_protocol_not_offered/i;
+/** Words of a refusal about the prompt itself: a provider's safety decision is never routed around by asking another. */
+const PROMPT_REFUSED = /safety|polic(?:y|ies)|moderation|content[ _-]?filter|blocked|violat|prohibited|inappropriate|harmful/i;
+
+/** An answer that refused this key or model before any work, so another key or model may take the request: no key or credit,
+ * a rate limit, a model it does not have or offer (`documented`: a refusal the provider documents), never one about the prompt.
+ * The body is only read for this; it is never shown. */
+export function refusedForModel(status: number, body: string, documented = false): boolean {
+  if (PROMPT_REFUSED.test(body)) return false;
+  return documented || NOT_STARTED_STATUSES.has(status) || status === 404 || ((status === 400 || status === 422) && MODEL_MISSING.test(body));
+}
+
 function fail(message: string, status: number, neverStarted = false): never {
   throw Object.assign(new Error(message), { status, neverStarted });
 }
@@ -315,6 +327,10 @@ export function imageSlots(cfg: ImageCredentials): { primary: ImageSlot; fallbac
   const same = fallback && fallback.provider === primary.provider && fallback.model === primary.model;
   return { primary, fallback: same ? null : fallback };
 }
+
+/** The person chose an image provider in Settings: their base (and backup) make every image. Otherwise Settings show
+ * Automatic and the media router picks each image's model. */
+export const imageChosenInSettings = (cfg: ImageCredentials): boolean => Boolean(cfg.imageGen?.primary || cfg.imageGen?.provider);
 
 export function primaryImageSlot(cfg: ImageCredentials): ImageSlot {
   return imageSlots(cfg).primary;
@@ -457,10 +473,11 @@ export async function generateImageWith(
   if (!response.ok) {
     // Upstream errors can repeat authorization headers or signed URLs: return only the provider and status, or the sentence one
     // of its documented refusals reads as, never the body. A documented refusal comes before any work.
-    const refused = provider.refusal?.(response.status, await boundedResponseText(response).catch(() => ""), slot.model);
+    const answer = await boundedResponseText(response).catch(() => "");
+    const refused = provider.refusal?.(response.status, answer, slot.model);
     await response.body?.cancel().catch(() => undefined);
     fail(refused ?? `${provider.name} image generation failed (HTTP ${response.status}, model ${slot.model})`, response.status === 401 ? 401 : 502,
-      Boolean(refused) || NOT_STARTED_STATUSES.has(response.status));
+      refusedForModel(response.status, answer, Boolean(refused)));
   }
 
   let text: string;

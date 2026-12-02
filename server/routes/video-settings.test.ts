@@ -36,7 +36,7 @@ it("tests the key and the chosen model without making a clip", async () => {
 it("describes the settings without the key", () => {
   const status = videoGenStatus({ ...KEYED, videoGen: { dailyUsd: 5 } }, createVideoProviders());
   expect(status).toEqual({
-    provider: "openrouter", model: "google/gemini-omni-1.2-flash", ready: true, maxPerTurn: 12, dailyUsd: 5,
+    provider: "openrouter", model: "google/gemini-omni-1.2-flash", ready: true, auto: true, maxPerTurn: 12, dailyUsd: 5,
     connections: { openai: false, gemini: false, openrouter: true, xai: false, modelgo: false },
   });
   expect(videoGenStatus({}, createVideoProviders()).ready).toBe(false);

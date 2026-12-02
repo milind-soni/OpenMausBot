@@ -111,7 +111,7 @@ it("opens the Gemini key's own row, further down the keys, for a Gemini connecti
 it("says which connection makes the clips, and starts another provider on its own models", async () => {
   await mount(READY);
   expect(container.querySelector('[data-media-connection="openrouter"]')?.textContent).toContain("Uses your OpenRouter connection");
-  expect([...select("Provider").options].map((option) => option.textContent)).toEqual(["OpenRouter", "Gemini", "Grok (xAI)", "ModelGo"]);
+  expect([...select("Provider").options].map((option) => option.textContent)).toEqual(["Automatic (best model for each request)", "OpenRouter", "Gemini", "Grok (xAI)", "ModelGo"]);
   await choose("Provider", "xai");
   expect(sentPatches()).toEqual([["/api/config", { videoGen: { provider: "xai", model: "" } }]]);
 
@@ -123,6 +123,20 @@ it("says which connection makes the clips, and starts another provider on its ow
   expect([...select("Model").options].map((option) => option.textContent)).toEqual(["Grok Imagine Video 1.5 · $0.08/s"]);
   await act(async () => { [...container.querySelectorAll("button")].find((button) => button.textContent === "Test")!.click(); });
   expect(container.textContent).toContain("Works: the key is accepted and Grok (xAI) has the chosen model. No clip was made.");
+});
+
+it("shows Automatic when nothing was chosen, with every connection, and goes back to it from a chosen provider", async () => {
+  await mount({ ...READY, auto: true });
+  expect(container.querySelector('[data-testid="video-gen-status"]')?.textContent).toBe("Ready · each clip uses the best connected model");
+  expect(select("Provider").selectedOptions[0]?.textContent).toBe("Automatic (best model for each request)");
+  expect(select("Model")).toBeNull();
+  expect([...container.querySelectorAll("[data-media-connection]")].map((card) => card.getAttribute("data-media-connection"))).toEqual(["openrouter", "gemini", "xai", "modelgo"]);
+  await choose("Provider", "xai");
+  await act(async () => { root?.unmount(); });
+  container.remove();
+  await mount(READY);
+  await choose("Provider", select("Provider").options[0]!.value);
+  expect(sentPatches()).toEqual([["/api/config", { videoGen: { provider: "xai", model: "" } }], ["/api/config", { videoGen: { provider: null, model: null } }]]);
 });
 
 it("makes clips with a ModelGo connection: the key's priced models, its key row, and a model not on an API it can use", async () => {

@@ -3,13 +3,14 @@ import type { ServerResponse } from "node:http";
 import { extname } from "node:path";
 import { z } from "zod";
 
-import { IMAGE_MAX_PER_TURN_DEFAULT, IMAGE_PROVIDERS } from "../../shared/image-generation.ts";
+import { IMAGE_DEFAULT_MODELS, IMAGE_MAX_PER_TURN_DEFAULT, IMAGE_PROVIDERS } from "../../shared/image-generation.ts";
 import type { MediaCardAsk } from "../../shared/media-card.ts";
 import { IMAGE_MAX_REFERENCES, IMAGE_PROMPT_MAX_CHARS } from "../drivers/agents-image-tools.ts";
 import {
-  generateImage, imageGenerationReady, imageProviderName, imageSlots, markupProblem, pngInfo,
-  type GeneratedImage, type ImageCredentials, type ImageInput,
+  generateImage, generateImageWith, imageChosenInSettings, imageGenerationReady, imageProviderKey, imageProviderName, imageSlots, markupProblem, pngInfo, shouldUseFallback,
+  type GeneratedImage, type GeneratedSlotImage, type ImageCredentials, type ImageInput, type ImageRequest, type ImageSlot,
 } from "../image-generation.ts";
+import { ROUTE_TRIES, type MediaRouter } from "../media-router.ts";
 import { IMAGE_MAX_BYTES } from "../attachments.ts";
 import { placeFile, saveTarget } from "../bot-file-save.ts";
 import { botFileSource, PageBundleError, type BotFolders } from "../pages/bundle.ts";
@@ -19,7 +20,7 @@ import type { json } from "../harness/http.ts";
 import { PASS } from "./table.ts";
 
 export const IMAGE_MESSAGES = {
-  notSetUp: "Image generation isn't set up on this computer. Ask the person to choose an image provider in Settings → AI → Images (shown in Advanced mode).",
+  notSetUp: "Image generation isn't set up on this computer. Ask the person to add an OpenAI, Gemini, OpenRouter, xAI or ModelGo API key in Settings → AI.",
   noTurn: "This turn has not started yet or already ended, so the image could not be shown.",
   notSaved: "The image could not be saved on this computer. Try again shortly.",
   notPerson: "Images are made only for a person's own message in a chat. This turn was started another way (a routine, a webhook, an app, a guest or a room goal's coordinator), so no image was made. Tell the person they can ask for the image in a chat.",
@@ -108,9 +109,24 @@ export interface ImageToolDeps {
   /** Images still being made, per turn key: they count toward the limit before they are attached. */
   inFlight: Map<string, number>;
   signal?: AbortSignal;
+  /** Picks the model when neither the bot named a provider the person set up in Settings nor the person chose one there. */
+  router?: Pick<MediaRouter, "images">;
 }
 
 type Outcome = { status: number; body: { text: string } | { error: string } };
+
+/** The first routed model that makes the image; the next is tried only when one refused before any work, as a backup is. */
+async function generateRouted(cfg: ImageCredentials, routed: readonly ImageSlot[], request: ImageRequest, fetchImpl?: typeof fetch, signal?: AbortSignal): Promise<GeneratedSlotImage> {
+  const tries = routed.slice(0, ROUTE_TRIES);
+  for (const [index, slot] of tries.entries()) {
+    try {
+      return { ...await generateImageWith(cfg, slot, request, fetchImpl, undefined, signal), ...slot, usedFallback: false };
+    } catch (error) {
+      if (index === tries.length - 1 || !shouldUseFallback(error)) throw error;
+    }
+  }
+  throw new Error("no routed image model");
+}
 
 export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, edit?: { image: ImageInput; markup?: ImageInput }): Promise<Outcome> {
   const parsed = requestSchema.safeParse(raw);
@@ -128,8 +144,18 @@ export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, ed
   }
 
   const { primary, fallback } = imageSlots(deps.cfg);
+  const settingsSlot = imageChosenInSettings(deps.cfg) && (!provider || primary.provider === provider || fallback?.provider === provider);
+  // Auto unless the person's Settings answer this call: a provider the bot named is routed within when Settings do not name it.
+  let routed = deps.router && !settingsSlot
+    ? await deps.router.images(deps.cfg, { prompt, references: referencePaths?.length ?? 0, editOrGif: Boolean(edit || format), ...(provider && { provider }) })
+    : [];
+  if (provider && deps.router && !settingsSlot && !routed.length) {
+    if (!imageProviderKey(deps.cfg, provider)) return { status: 409, body: { error: `${imageProviderName(provider)} is not connected on this computer, so no image was made. Leave provider out to use what is connected.` } };
+    // Connected but none of its models makes this (a GIF, a markup edit): its default says why.
+    routed = [{ provider, model: IMAGE_DEFAULT_MODELS[provider] }];
+  }
   let slot: "primary" | "fallback" | undefined;
-  if (provider) {
+  if (provider && !routed.length) {
     const base = primary.provider === provider;
     const backup = fallback?.provider === provider;
     if (!base && !backup) {
@@ -137,7 +163,7 @@ export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, ed
       return { status: 400, body: { error: `${imageProviderName(provider)} is not one of the person's image providers: ${set}. Use one of those, or ask the person to change it in Settings.` } };
     }
     if (!(base && backup)) slot = base ? "primary" : "fallback";
-  } else if (!imageGenerationReady(deps.cfg)) {
+  } else if (!routed.length && !imageGenerationReady(deps.cfg)) {
     return { status: 409, body: { error: IMAGE_MESSAGES.notSetUp } };
   }
 
@@ -154,7 +180,10 @@ export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, ed
   if (!target) deps.inFlight.set(turn.key, (deps.inFlight.get(turn.key) ?? 0) + 1);
   const card = turn.card({ tool: edit ? "edit_image" : "generate_image", prompt, ...(aspect && { aspect }), ...(saveAs && { savedAs: saveAs }) });
   try {
-    const image = await generateImage(deps.cfg, { prompt, aspect, ...(format && { gif: { frames, frameDurationMs } }), ...(edit && { edit }), references }, { slot, fetchImpl: deps.fetchImpl, signal: deps.signal });
+    const request: ImageRequest = { prompt, aspect, ...(format && { gif: { frames, frameDurationMs } }), ...(edit && { edit }), references };
+    const image = routed.length
+      ? await generateRouted(deps.cfg, routed, request, deps.fetchImpl, deps.signal)
+      : await generateImage(deps.cfg, request, { slot, fetchImpl: deps.fetchImpl, signal: deps.signal });
     made = true;
     const file = turn.keep({ bytes: image.bytes, mime: image.mime });
     if (!target && !file) {
@@ -231,6 +260,7 @@ export function createImageToolRoutes(deps: ImageTurnStore & {
   config: () => ImageCredentials; dataDir: string; fetchImpl?: typeof fetch;
   /** The stored image at `file` when it was attached in this thread, else null. */
   conversationImage: (threadId: string, file: string) => string | null;
+  router?: ImageToolDeps["router"];
 }) {
   const inFlight = new Map<string, number>();
   const daily = createImageDailyCap(deps.dataDir);
@@ -255,7 +285,7 @@ export function createImageToolRoutes(deps: ImageTurnStore & {
         if (problem) return ctx.json(ctx.res, 400, { error: problem });
         edit = { image: image as ImageInput, ...(markup && { markup: markup as ImageInput }) };
       }
-      const outcome = await generateImageForTurn(request, { cfg: deps.config(), personTurn: ctx.personTurn, daily, fetchImpl: deps.fetchImpl, folders: ctx.folders, attached, turn, inFlight, signal: call.signal }, edit);
+      const outcome = await generateImageForTurn(request, { cfg: deps.config(), personTurn: ctx.personTurn, daily, fetchImpl: deps.fetchImpl, folders: ctx.folders, attached, turn, inFlight, signal: call.signal, router: deps.router }, edit);
       ctx.json(ctx.res, outcome.status, outcome.body);
     },
   };

@@ -73,6 +73,20 @@ afterEach(() => {
 });
 
 describe("Image generation settings", () => {
+  it("shows Automatic when no base was chosen, with every connection, and goes back to it from a chosen base", async () => {
+    await mount({ configured: true, ready: true, auto: true, primary: { provider: "openai", model: "gpt-image-2", configured: true }, fallback: null, connections: OPENROUTER_CONNECTED });
+    expect(container.querySelector('[data-testid="image-gen-status"]')?.textContent).toBe("Ready · each image uses the best connected model");
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="Base provider"]')!.selectedOptions[0]?.textContent).toBe("Automatic (best model for each request)");
+    expect(container.querySelector('select[aria-label="Backup provider"]')).toBeNull();
+    expect([...container.querySelectorAll("[data-media-connection]")].map((card) => card.getAttribute("data-media-connection"))).toEqual(["openai", "gemini", "openrouter", "xai", "modelgo"]);
+    act(() => root?.unmount());
+    container.remove();
+    await mount({ configured: true, ready: true, primary: { provider: "gemini", model: "gemini-2.5-flash-image", configured: true }, fallback: null, connections: OPENROUTER_CONNECTED });
+    expect(options("Base provider")[0]).toEqual(["", "\u0000auto"]);
+    await choose("Base provider", "\u0000auto");
+    expect(sentPatches()).toEqual([["/api/config", { imageGen: { primary: null, provider: null } }]]);
+  });
+
   it("says nothing is set up and offers to connect the base, with no key field, on a fresh install", async () => {
     const view = await mount({ configured: false, primary: { provider: "openai", model: "gpt-image-2", configured: false }, fallback: null, ready: false });
     expect(view.querySelector('[data-testid="image-gen-status"]')?.textContent).toBe("Not set up. Connect a provider below.");

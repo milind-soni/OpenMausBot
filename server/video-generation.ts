@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import type { MediaConnection } from "../shared/media-connections.ts";
 import { VIDEO_DEFAULT_MODELS, VIDEO_PROVIDERS, type VideoGenerationConfig, type VideoProvider } from "../shared/video-generation.ts";
-import type { ImageInput } from "./image-generation.ts";
+import { refusedForModel, type ImageInput } from "./image-generation.ts";
 import { fetchPastLimit } from "./drivers/openai-chat-fetch.ts";
 import { connectionKey, type ConnectionCredentials } from "./media-connections.ts";
 import { MODELGO_API, MODELGO_HOST, modelgoCatalog, modelgoModels, modelgoNotOffered, modelgoRefusal, modelgoVideoApi, modelgoVideoModel } from "./modelgo-media.ts";
@@ -209,8 +209,9 @@ export interface VideoOrder {
 export type VideoOutcome =
   /** The clip is in the file. `usd` is the provider's own charge, null when it did not say; `seconds` its length, when it said. */
   | { kind: "made"; mime: "video/mp4" | "video/webm"; usd: number | null; seconds?: number }
-  /** The provider turned the request down before any job started. */
-  | { kind: "refused"; status: number; error: string }
+  /** The provider turned the request down before any job started. `elsewhere`: for this key or model alone (no key or credit,
+   * a rate limit, a model or option it lacks), never for the prompt, so another model may make the clip. */
+  | { kind: "refused"; status: number; error: string; elsewhere?: true }
   /** A job ran and ended without a clip in the file. */
   | { kind: "failed"; error: string; usd: number | null }
   /** Nobody knows how the job ended: a paid one may exist, so it is never sent again. */
@@ -272,11 +273,12 @@ const bearer = (key: string) => ({ authorization: `Bearer ${key}` });
 const oneLine = (text: string, key: string) => text.replaceAll(key, "[key]").replace(/\s+/g, " ").trim().slice(0, ERROR_MAX_CHARS);
 const dataUrl = (image: ImageInput) => `data:${image.mime};base64,${image.bytes.toString("base64")}`;
 const said = (error: unknown) => typeof error === "string" ? error : typeof (error as { message?: unknown } | null)?.message === "string" ? (error as { message: string }).message : "";
-const notSent = (why: string): Submitted => ({ kind: "refused", status: 400, error: `No clip was made and nothing was charged: ${why}` });
+const notSent = (why: string): Submitted => ({ kind: "refused", status: 400, error: `No clip was made and nothing was charged: ${why}`, elsewhere: true });
 
 /** Sends one order and reads the answer the way every provider bills it: a 4xx is not billed; a 5xx, an answer that cannot be
  * read, or no answer at all can leave a paid job running, so the order is never sent again. `explain` reads a 4xx's body as the
- * sentence a refusal the provider documents reads as; without it, or when it names none, the body is never read. */
+ * sentence a refusal the provider documents reads as; otherwise the body is read only to tell a refusal of the model or key from
+ * one of the prompt, and never shown. */
 async function sendOrder(name: string, model: string, signal: AbortSignal, send: () => Promise<Response | null>, read: (body: unknown) => Submitted | null,
   explain?: (status: number, body: string) => string | undefined): Promise<Submitted> {
   const unknown = (what: string): Submitted => ({ kind: "may-bill", error: `${name} ${what} when the clip was sent (model ${model}), so a job may have started` });
@@ -286,14 +288,16 @@ async function sendOrder(name: string, model: string, signal: AbortSignal, send:
   } catch {
     return unknown(signal.aborted ? "was not heard from before the call was stopped" : "did not answer");
   }
-  if (!response) return { kind: "refused", status: 500, error: "The clip was not sent." };
+  if (!response) return { kind: "refused", status: 500, error: "The clip was not sent.", elsewhere: true };
   if (response.status >= 400 && response.status < 500) {
-    const explained = explain?.(response.status, await response.text().catch(() => ""));
+    const body = await response.text().catch(() => "");
+    const explained = explain?.(response.status, body);
     await response.body?.cancel().catch(() => undefined);
-    if (explained) return { kind: "refused", status: response.status === 401 ? 401 : 502, error: `No clip was made and nothing was charged: ${explained}` };
+    const elsewhere = refusedForModel(response.status, body, Boolean(explained)) ? { elsewhere: true as const } : {};
+    if (explained) return { kind: "refused", status: response.status === 401 ? 401 : 502, error: `No clip was made and nothing was charged: ${explained}`, ...elsewhere };
     const why = ({ 401: `${name} refused the key`, 402: `the ${name} balance or key limit does not cover this clip`, 429: `${name} is rate limiting this key` } as Record<number, string>)[response.status]
       ?? `${name} turned the request down`;
-    return { kind: "refused", status: response.status === 401 ? 401 : 502, error: `No clip was made and nothing was charged: ${why} (HTTP ${response.status}, model ${model}).` };
+    return { kind: "refused", status: response.status === 401 ? 401 : 502, error: `No clip was made and nothing was charged: ${why} (HTTP ${response.status}, model ${model}).`, ...elsewhere };
   }
   const accepted = response.ok ? read(await response.json().catch(() => null)) : null;
   if (accepted) return accepted;
@@ -724,6 +728,9 @@ export function videoModelFor(catalog: readonly VideoModel[], entry: VideoProvid
   const listed = catalog.find((each) => each.id === (chosen || entry.defaultModel));
   return listed ?? (chosen ? undefined : catalog.find((each) => typeof planVideo(each, { frames: [], references: 0 }) !== "string"));
 }
+
+/** The person chose a video provider or model in Settings; otherwise Settings show Automatic and the media router picks. */
+export const videoChosenInSettings = (cfg: VideoCredentials): boolean => Boolean(cfg.videoGen?.provider || cfg.videoGen?.model?.trim());
 
 export function videoGenerationReady(cfg: VideoCredentials): boolean {
   return Boolean(videoKey(cfg, videoProvider(cfg)));

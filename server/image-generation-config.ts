@@ -28,11 +28,15 @@ export const imageGenConfigSchema = z.object({
   customModel: imageModelIdSchema.optional(),
 });
 /** A patch from an older client names one `provider`; it becomes the base, so only `primary` decides it. */
-export const imageGenPatchSchema = imageGenConfigSchema.extend({ primary: savedImageSlotSchema.optional(), fallback: savedImageSlotSchema.nullable().optional(), customModel: savedModelIdSchema.optional() })
+/** `primary: null` (with `provider: null`) clears the person's base: Settings show Automatic again. */
+export const imageGenPatchSchema = imageGenConfigSchema.extend({
+  primary: savedImageSlotSchema.nullable().optional(), fallback: savedImageSlotSchema.nullable().optional(), customModel: savedModelIdSchema.optional(),
+  provider: imageGenConfigSchema.shape.provider.unwrap().nullable().optional(),
+})
   .transform(({ provider, customModel, ...patch }) => {
     const typed = [patch.primary, patch.fallback].find((slot) => slot?.provider === "custom" && slot.model)?.model;
     const remembered = typed ?? (provider && provider !== "custom" ? undefined : customModel);
-    const next = remembered === undefined ? patch : { ...patch, customModel: remembered };
+    const next = { ...remembered === undefined ? patch : { ...patch, customModel: remembered }, ...(provider === null ? { provider: null } : {}) };
     return !provider || patch.primary ? next : { ...next, primary: { provider } };
   });
 

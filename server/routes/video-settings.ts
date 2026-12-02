@@ -1,9 +1,11 @@
 // The answer is a verdict, never the key and never the provider's body; nothing here makes a clip.
-import { VIDEO_DAILY_USD_DEFAULT, VIDEO_MAX_PER_TURN_DEFAULT, type VideoModelList, type VideoProvider, type VideoProviderTest } from "../../shared/video-generation.ts";
+import { z } from "zod";
+
+import { VIDEO_DAILY_USD_DEFAULT, VIDEO_MAX_PER_TURN_DEFAULT, VIDEO_PROVIDERS, type VideoModelList, type VideoProvider, type VideoProviderTest } from "../../shared/video-generation.ts";
 import { checkProviderKey, type ProviderKeyKind } from "../provider-key-check.ts";
 import { connectionStatus } from "../media-connections.ts";
 import { modelgoOffers } from "../modelgo-media.ts";
-import { planVideo, videoGenerationReady, videoKey, videoModelFor, videoModelId, videoProvider, type VideoCredentials, type VideoProviders } from "../video-generation.ts";
+import { planVideo, videoChosenInSettings, videoGenerationReady, videoKey, videoModelFor, videoModelId, videoProvider, type VideoCredentials, type VideoProviders } from "../video-generation.ts";
 import { GEMINI_OPENAI_BASE } from "./image-settings.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -18,6 +20,7 @@ export function videoGenStatus(cfg: VideoCredentials, providers: VideoProviders)
     provider: videoProvider(cfg),
     model: videoModelId(cfg, providers),
     ready: videoGenerationReady(cfg),
+    auto: !videoChosenInSettings(cfg),
     connections: connectionStatus(cfg),
     maxPerTurn: cfg.videoGen?.maxPerTurn ?? VIDEO_MAX_PER_TURN_DEFAULT,
     dailyUsd: cfg.videoGen?.dailyUsd ?? VIDEO_DAILY_USD_DEFAULT,
@@ -38,8 +41,9 @@ export async function videoModelList(cfg: VideoCredentials, providers: VideoProv
   };
 }
 
-export async function testVideoProvider(cfg: VideoCredentials, providers: VideoProviders, fetchImpl: typeof fetch = fetch): Promise<VideoProviderTest> {
-  const provider = videoProvider(cfg);
+/** `chosen`: one connection's key, as Automatic's cards test it; else the provider Settings use. */
+export async function testVideoProvider(cfg: VideoCredentials, providers: VideoProviders, fetchImpl: typeof fetch = fetch, chosen?: VideoProvider): Promise<VideoProviderTest> {
+  const provider = chosen ?? videoProvider(cfg);
   const entry = providers[provider];
   const key = videoKey(cfg, provider);
   if (!key) return { ok: false, reason: "no_key" };
@@ -59,13 +63,15 @@ export async function testVideoProvider(cfg: VideoCredentials, providers: VideoP
 }
 
 export function createVideoSettingsRoutes(deps: { config: () => VideoCredentials; providers: VideoProviders; fetch?: typeof fetch }): RouteHandler {
-  return async ({ res, path, method, json }) => {
+  return async ({ req, res, path, method, json, readBody }) => {
     if (path === "/api/videos/models" && method === "GET") {
       res.setHeader("cache-control", "no-store");
       return json(res, 200, await videoModelList(deps.config(), deps.providers));
     }
     if (path !== "/api/videos/test" || method !== "POST") return PASS;
+    const asked = z.object({ provider: z.enum(VIDEO_PROVIDERS).optional() }).nullable().safeParse(await readBody(req, 8192));
+    if (!asked.success) return json(res, 400, { error: `provider must be one of ${VIDEO_PROVIDERS.join(", ")}` });
     res.setHeader("cache-control", "no-store");
-    return json(res, 200, await testVideoProvider(deps.config(), deps.providers, deps.fetch));
+    return json(res, 200, await testVideoProvider(deps.config(), deps.providers, deps.fetch, asked.data?.provider));
   };
 }
