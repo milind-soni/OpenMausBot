@@ -52,6 +52,7 @@ function profiles(): Record<string, Record<string, string>> {
             OMB_SKILL_AUTHORING_ENABLED: flag(skills),
             OMB_SHARED_COMPUTERS_ENABLED: flag(shared),
             OMB_VOICE_NOTES: flag(voice),
+            OMB_SPEECH: flag(voice),
             OMB_CHIEF_OF_STAFF: flag(chief),
             OMB_COMPUTER_SELECTION: "1",
           };

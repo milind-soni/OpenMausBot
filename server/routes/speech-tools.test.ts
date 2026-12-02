@@ -112,10 +112,11 @@ describe("generate_speech for a turn", () => {
 describe("the generate_speech route", () => {
   const ELEVENLABS: AppConfig = { tts: { key: "el-secret", voice: "workspace-voice" } } as AppConfig;
 
-  function route(cfg: AppConfig, bot: { voice?: string; voiceNotes?: boolean }) {
+  function route(cfg: AppConfig, bot: { voice?: string; voiceNotes?: boolean }, systemVoices = false) {
     const folder = scratch();
     const speak = vi.fn(async () => ({ bytes: wavBytes(0.5), mime: "audio/wav" }));
-    const routes = createSpeechToolRoutes({ config: () => cfg, liveTurn: () => "turn-1", speak });
+    const systemSpeak = vi.fn(async () => ({ bytes: wavBytes(0.75), mime: "audio/wav" as const }));
+    const routes = createSpeechToolRoutes({ config: () => cfg, liveTurn: () => "turn-1", speak, systemVoice: { available: () => systemVoices, speak: systemSpeak } });
     const call = async (path = "/api/internal/speech/generate") => {
       let answer: { status: number; body: unknown } | undefined;
       const out = await routes.internal({
@@ -126,7 +127,7 @@ describe("the generate_speech route", () => {
       });
       return out === PASS ? PASS : answer!;
     };
-    return { call, speak, folder };
+    return { call, speak, systemSpeak, folder };
   }
 
   it("speaks with the bot's own voice on the person's provider", async () => {
@@ -136,11 +137,20 @@ describe("the generate_speech route", () => {
     expect(existsSync(join(r.folder, "hello.wav"))).toBe(true);
   });
 
-  it("refuses, as send_voice_note is hidden, when no voice is set up or the bot's voice notes are off", async () => {
-    for (const r of [route({} as AppConfig, {}), route(ELEVENLABS, { voiceNotes: false })]) {
-      expect(await r.call()).toEqual({ status: 409, body: { error: SPEECH_MESSAGES.notSetUp } });
-      expect(r.speak).not.toHaveBeenCalled();
-    }
+  it("speaks with this computer's default voice when no voice is chosen, and refuses only when no voice can speak", async () => {
+    const system = route({ tts: { provider: "system" } } as AppConfig, {}, true);
+    expect(await system.call()).toEqual({ status: 201, body: { text: "Saved hello.wav (0.75 s), spoken with your system voice." } });
+    expect(system.systemSpeak).toHaveBeenCalledWith("Hello.");
+    expect(system.speak).not.toHaveBeenCalled();
+    const none = route({} as AppConfig, {}, false);
+    expect(await none.call()).toEqual({ status: 409, body: { error: SPEECH_MESSAGES.notSetUp } });
+    expect([...none.speak.mock.calls, ...none.systemSpeak.mock.calls]).toEqual([]);
+  });
+
+  it("speaks with the bot's voice even with its voice notes off: those gate send_voice_note only", async () => {
+    const r = route(ELEVENLABS, { voiceNotes: false });
+    expect(await r.call()).toMatchObject({ status: 201 });
+    expect(r.speak).toHaveBeenCalledWith(ELEVENLABS, "Hello.", undefined, undefined, expect.any(AbortSignal));
   });
 
   it("leaves other requests to the next route", async () => {

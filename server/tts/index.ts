@@ -103,6 +103,12 @@ export function voiceReady(cfg: AppConfig, voiceId?: string): boolean {
   return Boolean(elevenLabs(cfg) && (voiceId || cfg.tts?.voice));
 }
 
+/** generate_speech can speak: the bot's or the app's voice is ready, or this computer has voices of its own, whose default
+ * speaks when none is chosen. Voice notes stay with voiceReady alone. */
+export function speechReady(cfg: AppConfig, voiceId?: string, platform: string = process.platform): boolean {
+  return voiceReady(cfg, voiceId) || systemVoices.systemVoicesAvailable(platform);
+}
+
 /**
  * Returns a redacted voice configuration descriptor for status and UI display. Never includes the key.
  * @param cfg The application configuration.

@@ -12,13 +12,14 @@ import { AUDIO_FORMATS, audioSeconds } from "../tts/audio-length.ts";
 import type { Audio } from "../tts/elevenlabs.ts";
 import { voiceNoteFailure } from "../tts/errors.ts";
 import { speak, voiceProvider, voiceReady, type VoiceProvider } from "../tts/index.ts";
+import { synthesizeSystem, systemVoicesAvailable } from "../tts/system-voices.ts";
 import { PASS } from "./table.ts";
 
 /** A voiceover is one file per beat: a long video's beats, each redone a few times, and no runaway loop. */
 export const SPEECH_MAX_PER_TURN = 20;
 
 export const SPEECH_MESSAGES = {
-  notSetUp: "You have no voice set up, so nothing was spoken. Ask the person to pick a voice, with Voice notes on, in your profile's Voice settings.",
+  notSetUp: "You have no voice set up, so nothing was spoken. Ask the person to pick a voice in your profile's Voice settings.",
   noTurn: "This turn has not started yet or already ended, so nothing was spoken.",
   notPerson: "Speech is made only for a person's own message in a chat. This turn was started another way (a routine, a webhook, an app, a guest or a room goal's coordinator), so nothing was spoken. Tell the person they can ask for it in a chat.",
   perTurn: `This turn already has ${SPEECH_MAX_PER_TURN} audio files, the most one reply may make. Work with what you have.`,
@@ -121,19 +122,23 @@ export interface SpeechRouteContext {
   bot: () => { voice?: string; voiceNotes?: boolean };
 }
 
-export function createSpeechToolRoutes(deps: { config: () => AppConfig; liveTurn: (threadId: string) => string | undefined; speak?: typeof speak }) {
+/** This computer's own voices: its default speaks when no voice is chosen. */
+const SYSTEM_VOICE = { available: () => systemVoicesAvailable(), speak: (text: string) => synthesizeSystem(text, undefined) };
+
+export function createSpeechToolRoutes(deps: { config: () => AppConfig; liveTurn: (threadId: string) => string | undefined; speak?: typeof speak; systemVoice?: typeof SYSTEM_VOICE }) {
   const made = new Map<string, { turn: string; count: number }>();
   const say = deps.speak ?? speak;
+  const system = deps.systemVoice ?? SYSTEM_VOICE;
   return {
     async internal(ctx: SpeechRouteContext): Promise<typeof PASS | void> {
       if (ctx.method !== "POST" || ctx.path !== "/api/internal/speech/generate") return PASS;
       ctx.requireActive();
       const cfg = deps.config();
       const bot = ctx.bot();
-      // Advertisement is presentation only: the voice is checked again on every call.
-      const voice = bot.voiceNotes !== false && voiceReady(cfg, bot.voice)
+      // Advertisement is presentation only: the voice is checked again on every call. Voice notes being off does not stop speech.
+      const voice = voiceReady(cfg, bot.voice)
         ? { provider: PROVIDER_NAMES[voiceProvider(cfg)], speak: async (text: string, signal: AbortSignal) => say(cfg, text, bot.voice, undefined, signal) }
-        : null;
+        : system.available() ? { provider: PROVIDER_NAMES.system, speak: (text: string) => system.speak(text) } : null;
       const call = new AbortController();
       ctx.res.once("close", () => { if (!ctx.res.writableEnded) call.abort(); });
       const outcome = await generateSpeechForTurn(await ctx.readBody(), {
