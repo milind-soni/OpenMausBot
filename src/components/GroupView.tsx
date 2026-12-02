@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { activeLocale, t } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
+import { useActiveLocale } from "@/lib/use-active-locale";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { Square } from "lucide-react";
 import {
@@ -326,10 +327,11 @@ export const Transcript = memo(function Transcript({
 });
 
 export function GroupView({ group, inForkPanel = false, bare = false }: { group: Group; inForkPanel?: boolean; /** Beside the room's feed: no header or bulletin of its own. */ bare?: boolean }) {
-  const { hasForkPanel, error, notice, config } = useStoreSelector(
-    (state) => ({ hasForkPanel: Boolean(state.forkPanel), error: state.error, notice: state.notice, config: state.config }),
+  const state = useStoreSelector(
+    (s) => ({ hasForkPanel: Boolean(s.forkPanel), error: s.error, notice: s.notice, config: s.config }),
     sameFields,
   );
+  const locale = useActiveLocale();
   const members = useStoreSelector(
     (state) => group.memberIds.map((id) => state.bots.find((b) => b.id === id)).filter((b): b is Bot => Boolean(b)),
     sameItems,
@@ -355,7 +357,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
   const closeMembers = useCallback(() => setMembersOpen(false), []);
   useEffect(() => setFindOpen(false), [group.threadId]);
   useChatFindRequests(group.threadId, findOpen, setFindOpen);
-  useChatFindShortcut(inForkPanel, hasForkPanel, setFindOpen);
+  useChatFindShortcut(inForkPanel, state.hasForkPanel, setFindOpen);
   const speaker = members.find((b) => b.id === group.busyBotId);
   const threadWorking = roomThreadWorking(group, group.threadId);
   const threadSpeakerId = roomThreadSpeakerId(group, group.threadId);
@@ -466,11 +468,11 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
       />}
 
       {findOpen && <ChatFindBar threadId={group.threadId} inForkPanel={inForkPanel} onClose={() => setFindOpen(false)} />}
-      <ChatErrorBanner message={error} onDismiss={() => dispatch({ type: "error", message: null })} />
-      <ChatNotice notice={notice} />
+      <ChatErrorBanner message={state.error} onDismiss={() => dispatch({ type: "error", message: null })} />
+      <ChatNotice notice={state.notice} />
       <RoomContextWarnings group={group} members={members} />{!remoteClient && !bare && !simpleHeader && <RoomChiefAbsent group={group} />}
 
-      {!bare && !group.dm && !remoteClient && config && group.defaultResponder.kind === "auto" && !jevRoomRoutingOn(config) && (
+      {!bare && !group.dm && !remoteClient && state.config && group.defaultResponder.kind === "auto" && !jevRoomRoutingOn(state.config) && (
         <div className="w-full px-5">
           <p data-testid="room-jev-off" className="mb-1 px-2 text-[12px] text-ink-secondary">
             {t("room.responder.jevOffHint", { name: defaultResponderName(group, members) ?? t("room.responder.leadFallback") })}{" "}
@@ -531,7 +533,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
               </div>
               <div className="text-[17px] font-semibold text-ink">{group.name}</div>
               <div className="max-w-[380px] text-[14px] text-ink-secondary">
-                {groupResponseHint(group, members, { jevOn: jevRoomRoutingOn(config) })}
+                {groupResponseHint(group, members, { jevOn: jevRoomRoutingOn(state.config) })}
               </div>
             </div>
           )}
@@ -546,7 +548,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
           <Transcript
             group={group}
             members={members}
-            locale={activeLocale()} localVoice={localSystemVoiceActive()}
+            locale={locale} localVoice={localSystemVoiceActive()}
             messages={windowedMessages}
             transcript={group.messages}
             pinnedSignInIds={pinnedSignInIds}

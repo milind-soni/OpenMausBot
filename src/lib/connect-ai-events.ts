@@ -49,5 +49,5 @@ export function useDialogOpened(place: ConnectAiPlace | null): void {
 export function useSignInStarted(instanceId: string) {
   const step = useConnectAiSteps(useConnectAiPlace());
   const store = useOptionalStoreRef();
-  return () => step("sign_in_started", { driverKind: store?.state().instances.find((instance) => instance.instanceId === instanceId)?.driverKind ?? "" });
+  return () => step("sign_in_started", { driverKind: store?.state().instances?.find((instance) => instance.instanceId === instanceId)?.driverKind ?? "" });
 }
