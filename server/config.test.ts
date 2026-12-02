@@ -1095,6 +1095,31 @@ describe("default fleet", () => {
     expect(cfg.instances).not.toHaveProperty("chatgpt");
     expect(instanceConfigs({ instances: { standalone: { driver: "fake" } } })).not.toHaveProperty("chatgpt");
   });
+
+  it("restores ChatGPT plan defaults on an existing built-in without changing its saved config", () => {
+    const saved = { driver: "codex" as const, displayName: "Work plan", config: { model: "gpt-fixture" }, environment: { CUSTOM: "yes" } };
+    const cfg: AppConfig = { instances: {
+      codex: { driver: "codex", config: { cli: "/fixture/codex" }, environment: { CODEX_HOME: "/other-account", OPENAI_API_KEY: "not-for-plan" } },
+      chatgpt: saved,
+    } };
+    expect(instanceConfigs(cfg).chatgpt).toEqual({
+      driver: "codex", displayName: "Work plan", environment: { CUSTOM: "yes" },
+      config: { authMode: "chatgpt-plan", model: "gpt-fixture", cli: "/fixture/codex" },
+    });
+    expect(cfg.instances?.chatgpt).toBe(saved);
+    expect(saved.config).not.toHaveProperty("authMode");
+    expect(instanceConfigs({ instances: { chatgpt: { driver: "codex" } } }).chatgpt).toMatchObject({
+      displayName: "ChatGPT plan", config: { authMode: "chatgpt-plan" },
+    });
+    expect(instanceConfigs({ instances: { chatgpt: { driver: "codex", config: { managed: { url: "https://billing.example.com" } } } } }).chatgpt?.config).toEqual({
+      managed: { url: "https://billing.example.com" },
+    });
+    expect(instanceConfigs({ instances: { chatgpt: { driver: "codex", config: { endpoint: { url: "https://api.example.com" } } } } }).chatgpt?.config).toEqual({
+      endpoint: { url: "https://api.example.com" },
+    });
+    expect(instanceConfigs({ instances: { chatgpt: { driver: "fake" } } }).chatgpt).toEqual({ driver: "fake", environment: {} });
+  });
+
   it("adds Mistral to product fleets and scopes its saved credential to Mistral", () => {
     const map = instanceConfigs({ mistral: { key: "mistral-fixture" }, instances: { codex: { driver: "codex" } } });
     expect(map.mistral).toEqual({ driver: "mistral", environment: { MISTRAL_API_KEY: "mistral-fixture" } });
