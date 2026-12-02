@@ -94,6 +94,7 @@ export const SETTINGS_PLACES = [
   {"id":"help","path":"Settings → This app → Help","words":["help center","feedback","diagnostics","logs","tour","welcome tour"]},
   {"id":"language","path":"Settings → General → Language","words":["language","translate"],"advanced":true,"simplePath":"Settings → This app → Language"},
   {"id":"send-key","path":"Settings → General → Send messages with","words":["enter","return","shift+enter","new line","keyboard"],"advanced":true},
+  {"id":"focus-composer-key","path":"Settings → General → Language and typing → Focus chat input","words":["composer","focus input","keyboard","shortcut"],"advanced":true},
   {"id":"talk","path":"Settings → General → Talk shortcut","words":["voice","microphone","mic","dictation","talk"],"advanced":true,"only":"the desktop app"},
   {"id":"notifications","path":"Settings → General → Notifications","words":["notifications","notify","alerts","sounds","mute","silent","chime","feed"],"advanced":true,"simplePath":"Settings → This app → Notifications"},
   {"id":"startup","path":"Settings → General → Startup","words":["open at login","startup","launch"],"advanced":true,"only":"the desktop app"},

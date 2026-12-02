@@ -3,6 +3,7 @@ import { ChevronLeft, Loader2, Menu } from "lucide-react";
 import { CLOUD_LINK_SETTINGS, openBot, StoreProvider, useStore } from "@/state/store";
 import { nextShortcutBot, shortcutBots, shownBotIds } from "@/lib/sidebar-shortcut-order";
 import { useShowThreads } from "@/lib/thread-preferences";
+import { focusComposerFromShortcut } from "@/lib/focus-composer";
 import { useWelcomeViewer } from "@/components/onboarding/welcome-viewer";
 import {
   LazyAppNotices, LazyConversationShareDialogs, LazyFirstConversationTour, LazyGuidedTour,
@@ -252,7 +253,10 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       }
 
       const mod = e.metaKey || e.ctrlKey;
-      if (!mod) return;
+      if (!mod) {
+        if (state.activeView === "chat" && !state.appSettingsOpen && !paletteOpen && !drawerOpen) focusComposerFromShortcut(e);
+        return;
+      }
       const bots = shortcutBots(state.bots.filter((b) => !b.hidden), shownBotIds(document.querySelector("[data-sidebar-root]")));
       const step = e.shiftKey ? botCycleStep(e) : null;
       const newThreadKey = e.key.toLowerCase() === "t" && !e.shiftKey && !e.altKey;
@@ -298,7 +302,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [state.bots, state.selectedId, state.activeView, state.shortcutsOpen, chatBot, showThreads, dispatch]);
+  }, [state.bots, state.selectedId, state.activeView, state.shortcutsOpen, state.appSettingsOpen, paletteOpen, drawerOpen, chatBot, showThreads, dispatch]);
 
   useThreadCycleKeys();
   useReadShownChatOnFocus();

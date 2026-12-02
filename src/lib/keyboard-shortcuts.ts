@@ -1,3 +1,4 @@
+import { DEFAULT_FOCUS_COMPOSER_KEY, focusComposerKeyParts, type FocusComposerKey } from "./focus-composer-key";
 import type { SendKey } from "./send-key";
 import { START_FRESH_KEYS } from "./start-fresh";
 import { t } from "@/lib/i18n";
@@ -72,6 +73,12 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
   {
     category: "Chat & Composer",
     items: [
+      {
+        id: "focus-composer",
+        description: "Focus chat input",
+        macKeys: [DEFAULT_FOCUS_COMPOSER_KEY],
+        winKeys: [DEFAULT_FOCUS_COMPOSER_KEY],
+      },
       {
         id: "send-message",
         description: "Send message",
@@ -183,16 +190,22 @@ const SEND_ROWS: Record<Exclude<SendKey, "enter">, [Keys, Keys, Keys]> = {
   "mod-enter": [MOD_ENTER, ENTER, { macKeys: ["⌘", "⇧", "Return"], winKeys: ["Ctrl", "Shift", "Enter"] }],
 };
 
-export function shortcutGroupsFor(sendKey: SendKey): readonly ShortcutGroup[] {
-  if (sendKey === "enter") return SHORTCUT_GROUPS;
-  const [send, newLine, followUp] = SEND_ROWS[sendKey];
+export function shortcutGroupsFor(sendKey: SendKey, focusKey: FocusComposerKey = DEFAULT_FOCUS_COMPOSER_KEY): readonly ShortcutGroup[] {
+  if (sendKey === "enter" && focusKey === DEFAULT_FOCUS_COMPOSER_KEY) return SHORTCUT_GROUPS;
+  const [send, newLine, followUp] = sendKey === "enter" ? [] : SEND_ROWS[sendKey];
+  const focusKeys = focusComposerKeyParts(focusKey);
+  const keys: Record<string, Keys | undefined> = {
+    "focus-composer": { macKeys: focusKeys, winKeys: focusKeys },
+    "send-message": send,
+    "new-line": newLine,
+    "send-follow-up": followUp,
+  };
   return SHORTCUT_GROUPS.map((group) => ({
     ...group,
-    items: group.items.map((item) =>
-      item.id === "send-message" ? { ...item, ...send }
-        : item.id === "new-line" ? { ...item, ...newLine }
-          : item.id === "send-follow-up" ? { ...item, ...followUp }
-            : item),
+    items: group.items.map((item) => {
+      const replacement = keys[item.id];
+      return replacement ? { ...item, ...replacement } : item;
+    }),
   }));
 }
 
