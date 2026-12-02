@@ -1,4 +1,12 @@
 {
+  "chat.draftBlock.title": "Taslak",
+  "chat.draftBlock.edited": "Düzenlendi",
+  "chat.draftBlock.copy": "Kopyala",
+  "chat.draftBlock.copied": "Kopyalandı",
+  "chat.draftBlock.copyFailed": "Kopyalanamadı",
+  "chat.draftBlock.useInMessage": "Mesajda kullan",
+  "activity.tool.team.showDraft": "Taslağı göster",
+  "serverError.draftBlock.notHere": "Bu taslak bu konuşmada yok.",
   "chat.emailDraft.title": "Gmail taslağı",
   "chat.emailDraft.sent": "Gmail'den gönderildi",
   "chat.emailDraft.to": "Kime",

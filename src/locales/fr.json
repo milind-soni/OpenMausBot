@@ -1,4 +1,12 @@
 {
+  "chat.draftBlock.title": "Brouillon",
+  "chat.draftBlock.edited": "Modifié",
+  "chat.draftBlock.copy": "Copier",
+  "chat.draftBlock.copied": "Copié",
+  "chat.draftBlock.copyFailed": "Copie impossible",
+  "chat.draftBlock.useInMessage": "Utiliser dans le message",
+  "activity.tool.team.showDraft": "Afficher le brouillon",
+  "serverError.draftBlock.notHere": "Ce brouillon n'est pas dans cette conversation.",
   "settings.threads.saving": "Enregistrement…",
   "chat.emailDraft.title": "Brouillon Gmail",
   "chat.emailDraft.sent": "Envoyé depuis Gmail",
