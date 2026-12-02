@@ -523,17 +523,19 @@ describe("built-in macOS voices", () => {
   };
 
   const system = { provider: "system" as const, voice: "Albert" };
-  const onMac = process.platform === "darwin";
+  const builtIn = process.platform === "darwin" || process.platform === "win32";
+  // `say`'s own arguments; Windows' PowerShell voices are tested in system-voices.test.ts.
+  const sayHere = process.platform !== "win32";
 
   it("needs no key — only a picked voice — once selected", async () => {
     const { voiceConfigured, voiceReady, describeVoice } = await voice();
-    expect(voiceConfigured(cfg(system))).toBe(onMac);
-    expect(voiceReady(cfg({ provider: "system" }), "Albert")).toBe(onMac);
-    expect(voiceReady(cfg(system))).toBe(onMac);
+    expect(voiceConfigured(cfg(system))).toBe(builtIn);
+    expect(voiceReady(cfg({ provider: "system" }), "Albert")).toBe(builtIn);
+    expect(voiceReady(cfg(system))).toBe(builtIn);
     const described = describeVoice(cfg(system));
     expect(described).toEqual({
-      configured: onMac,
-      ready: onMac,
+      configured: builtIn,
+      ready: builtIn,
       voice: "Albert",
       provider: "system",
       baseUrl: "",
@@ -541,7 +543,7 @@ describe("built-in macOS voices", () => {
     });
   });
 
-  it("parses the say voice table, header junk and all", async () => {
+  it.runIf(sayHere)("parses the say voice table, header junk and all", async () => {
     const { listVoices } = await voice();
     const record: string[][] = [];
     expect(await listVoices(cfg({ provider: "system" }), fakeSay(record))).toEqual([
@@ -552,7 +554,7 @@ describe("built-in macOS voices", () => {
     expect(record[0].slice(0, 2)).toEqual(["-v", "?"]);
   });
 
-  it("synthesizes to a WAV without any key or network", async () => {
+  it.runIf(sayHere)("synthesizes to a WAV without any key or network", async () => {
     const { speak } = await voice();
     const record: string[][] = [];
     const audio = await speak(cfg({ provider: "system" }), "hello there", "Albert", fakeSay(record));
