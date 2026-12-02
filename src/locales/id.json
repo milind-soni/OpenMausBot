@@ -1890,5 +1890,11 @@
   "lending.action.website": "Membuka situs web",
   "lending.action.chrome": "Menggunakan Chrome Anda",
   "lending.action.invalid": "Permintaan tidak valid",
-  "lending.action.other": "Permintaan lain"
+  "lending.action.other": "Permintaan lain",
+  "settings.teammateSkills.title": "Bot pemimpin dapat mengubah skill rekan tim",
+  "settings.teammateSkills.line": "Berlaku saat bot pemimpin (Kepala Staf) mengaktifkan atau menonaktifkan skill rekan timnya. “Tanya saya dulu” menampilkan kartu kepada Anda setiap kali.",
+  "settings.teammateSkills.yes": "Ya",
+  "settings.teammateSkills.ask": "Tanya saya dulu",
+  "settings.teammateSkills.no": "Tidak",
+  "settings.teammateSkills.error": "Pengaturan ini tidak dapat disimpan. Coba lagi."
 }
