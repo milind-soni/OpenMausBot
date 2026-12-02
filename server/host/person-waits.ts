@@ -27,6 +27,21 @@ export interface PersonWaitsDeps {
 const NOTIFIED_ELSEWHERE: ReadonlySet<PersonWait["kind"]> = new Set(["question", "approval"]);
 const CARD_ROWS: ReadonlySet<Message["kind"]> = new Set(["secret", "signin", "connector", "options"]);
 
+/** A routine's report that ended on a NEEDS INPUT question (automation-reports.ts) asks the person in words, not on a card. */
+const routineAsk = (row: Message): boolean =>
+  row.role === "bot" && row.kind === "text" && row.automation?.needsYou === true && row.automation.copyOf === undefined;
+
+/** The newest routine question on this branch the person has not written past since `since`: it rests on them as a card
+ * would, so its chat shows under Needs you instead of among the chats to review. */
+export function restingRoutineAsk(path: readonly Message[], since: number): PersonWait | undefined {
+  for (let index = path.length - 1; index >= 0; index -= 1) {
+    const row = path[index]!;
+    if (row.at < since || personWrote(row)) return undefined;
+    if (routineAsk(row)) return { kind: "question", messageId: row.id, at: row.at, label: row.text ?? "" };
+  }
+  return undefined;
+}
+
 export function createPersonWaits(deps: PersonWaitsDeps) {
   const { store } = deps;
   const now = deps.now ?? Date.now;
@@ -39,8 +54,12 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
   const restsOn = (threadId: string): PersonWait | undefined => {
     const owner = store.botByThread(threadId);
     if (owner && store.taskByThread(owner.id, threadId)?.closedBy) return undefined;
-    const wait = restingOnPerson(store.activePath(threadId), Boolean(store.groupByThread(threadId)));
-    return wait && now() - wait.at < NEEDS_YOU_WINDOW_MS ? wait : undefined;
+    const path = store.activePath(threadId);
+    const since = now() - NEEDS_YOU_WINDOW_MS;
+    const card = restingOnPerson(path, Boolean(store.groupByThread(threadId)));
+    const ask = restingRoutineAsk(path, since);
+    const wait = card && card.at > since ? card : undefined;
+    return wait && (!ask || wait.at >= ask.at) ? wait : ask;
   };
 
   function show(threadId: string, wait: PersonWait | undefined): void {
@@ -99,6 +118,11 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
 
   store.onChange((change) => {
     if (change.type === "message" || change.type === "message.patch") {
+      if (change.type === "message" && routineAsk(change.message)) {
+        withCards.add(change.threadId);
+        refresh(change.threadId);
+        return;
+      }
       if (!CARD_ROWS.has(change.message.kind)) {
         if (change.type === "message" && withCards.has(change.threadId) && personWrote(change.message)) refresh(change.threadId);
         return;
