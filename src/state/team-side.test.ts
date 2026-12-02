@@ -10,7 +10,7 @@ vi.mock("./api", () => ({
 
 import { openBot } from "./thread-navigation";
 import { rememberOwnChat, setTeamChats, type TeamChats } from "./team-chats";
-import { botOnSide, listedSide, savedTeamSide, setTeamSide, sharedWithOthers, showTeamSide, sideOfThread, tasksOfSide, teamSide, teamSideView, teamThreadOf, teamThreadToOpen } from "./team-side";
+import { botOnSide, listedSide, onTeamMap, savedTeamSide, setTeamSide, sharedWithOthers, showTeamSide, sideOfThread, tasksOfSide, teamSide, teamSideView, teamThreadOf, teamThreadToOpen } from "./team-side";
 
 const ADA: TeamChats = { teamId: "team-acme", member: true, opened: [], person: "ada@acme.test" };
 const BEN: TeamChats = { ...ADA, person: "ben@acme.test" };
@@ -130,6 +130,13 @@ describe("what each side of the sidebar lists", () => {
     expect(sharedWithOthers({ ...owner, access: { everyone: "none", people: { "ada@acme.test": "edit" } } }), "the owner's own entry is nobody else").toBe(false);
     expect(sharedWithOthers({ ...owner, access: { everyone: "none", people: { "ben@acme.test": "view" } } })).toBe(true);
     expect(sharedWithOthers({ ...owner, access: { everyone: "chat", people: {} } })).toBe(true);
+    expect(sharedWithOthers({ ...owner, access: { everyone: "none", people: {} }, departmentShared: true }), "its department's people read it").toBe(true);
+    // The Team map of a Team Cloud leaves out what nobody else can use; anywhere else it shows every bot.
+    const unshared = { ...owner, access: { everyone: "none" as const, people: {} } };
+    expect([onTeamMap(unshared, true), onTeamMap(unshared, false)]).toEqual([false, true]);
+    expect(onTeamMap({ ...unshared, departmentShared: true }, true)).toBe(true);
+    expect(onTeamMap({ defaultBot: { person: "ada@acme.test" }, yourAccess: "edit" }, true), "a person's own MausBot").toBe(false);
+    expect(onTeamMap({ yourAccess: "chat" }, true)).toBe(true);
     expect(sharedWithOthers({ ...owner, visibility: "admins" }), "set up before levels, admins only").toBe(false);
     expect(sharedWithOthers({ ...owner, visibility: { people: ["ada@acme.test"] } })).toBe(false);
     expect(sharedWithOthers({ ...owner }), "set up before levels, everyone").toBe(true);
