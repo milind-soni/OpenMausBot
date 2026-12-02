@@ -1028,7 +1028,7 @@ export function stageSkillWrite(
   const manifest = readManifest(botId);
   const existing = manifest[parsed.name];
   if (input.action === "create" && existing) {
-    return { error: `a skill named "${parsed.name}" is already imported — choose a different name` };
+    return { error: `a skill named "${parsed.name}" already exists: change it with action "patch" (or "update") and skill_name "${parsed.name}", or choose a different name for a separate skill` };
   }
   if (input.action === "update" && !existing) {
     return { error: `no imported skill named "${parsed.name}" — create it instead` };
