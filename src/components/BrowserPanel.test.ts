@@ -568,9 +568,10 @@ describe("closing the last tab", () => {
   it.each([
     ["available", { myChrome: true }],
     ["lendable on My Cloud", { myChrome: false, myChromeLendable: true as const }],
-  ])("offers no Close on the only tab of a My Chrome profile (%s), which stays on agent-browser under the Chrome engine", async (_, myChrome) => {
+    ["with its own Chrome address", { myChrome: false }, { attachedChrome: true as const }],
+  ])("offers no Close on the only tab of a My Chrome profile (%s), which stays on agent-browser under the Chrome engine", async (_, myChrome, profile = {}) => {
     fixture.state.config.browserEngine = { kind: "engine", engine: "chrome", ...myChrome };
-    fixture.state.config.browserProfiles = [{ id: "mine", name: "Mine", browser: "chrome" }];
+    fixture.state.config.browserProfiles = [{ id: "mine", name: "Mine", browser: "chrome", ...profile }];
     await render({ bot: { ...bot, browserProfile: "mine" } });
     await act(async () => FakeSocket.instances.at(-1)!.refuse());
     await flush();
