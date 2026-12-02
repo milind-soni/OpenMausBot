@@ -373,7 +373,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     save();
     if (brief) await deps.report(report);
     const sentence = troubleSentence(trouble);
-    return { ...(run ? { run } : {}), ...(sentence ? { trouble: sentence } : {}), ...(wakeAt !== undefined ? { wakeAt } : {}), ...(read.length ? { read } : {}) };
+    return { ...(run ? { run } : {}), ...(sentence ? { trouble: sentence } : {}), ...(wakeAt !== undefined ? { wakeAt } : {}), ...(read.length && !report.unfenced ? { read } : {}) };
   }
 
   function settled(run: RoutineRun): void {

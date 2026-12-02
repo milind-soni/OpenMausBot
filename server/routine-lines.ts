@@ -9,7 +9,7 @@ export const ROUTINE_LINE = {
   "routines.server.nothingNew": "Nothing new since the last check",
   "routines.server.nothingNewBrief": "Checked {checked}: nothing new needed the AI, so no run started. Anything worth knowing goes to your brief.",
   "routines.server.nothingNewChecked": "Checked {checked}: nothing new needed the AI, so no run started.",
-  "routines.server.nothingNewHeld": "Checked {checked} while another run of this automation was still going: anything new waits until it ends.",
+  "routines.server.nothingNewHeld": "Checked {checked} while another run of this automation was still going: work that needs a new AI run waits until it ends.",
   "routines.server.part.checkedCalendar": "your calendar",
   "routines.server.part.checkedMail": "your mail",
   "routines.server.part.checkedRuns": "your other automations' results",

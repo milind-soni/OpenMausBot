@@ -422,7 +422,7 @@ describe("routines with checks", () => {
     expect(h.asked.at(-1)).toEqual({ name: "Keep an eye on my day", manual: true, hold: "running" });
     expect(h.manager.listRuns().find((run) => run.id === manual.id)).toMatchObject({
       status: "completed",
-      output: "Checked your mail while another run of this automation was still going: anything new waits until it ends.",
+      output: "Checked your mail while another run of this automation was still going: work that needs a new AI run waits until it ends.",
       outputCode: "routines.server.nothingNewHeld",
     });
   });

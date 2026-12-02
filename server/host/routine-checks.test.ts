@@ -177,6 +177,7 @@ describe("a routine's checks", () => {
     s.meeting("standup", 8);
     const result = await s.checks.check(s.routine(), { manual: false });
     expect(result.run).toBeUndefined();
+    expect(result.read).toBeUndefined();
     expect(s.reports[0]).toMatchObject({ unfenced: true });
     expect(s.reports[0]!.remind!.map((event) => event.title)).toEqual(["standup"]);
   });
