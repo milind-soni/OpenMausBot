@@ -1208,6 +1208,25 @@ const playTurn = (prompt: JsonValue, late = false) => {
     finishIfDone();
   };
 
+  if (mode === "interrupted-tool") {
+    const interrupted = "fixture-interrupted-tool";
+    if (promptText(prompt).includes("Follow up on the interrupted tool")) {
+      out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: interrupted, content: "late result" }] } });
+      out({ type: "assistant", message: { content: [
+        { type: "tool_use", id: defaultToolId, name: "Read", input: { file_path: "second.txt" } },
+        { type: "text", text: "The next tool finished." },
+      ] } });
+      out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: defaultToolId, content: "second result" }] } });
+      finish();
+    } else {
+      out({ type: "assistant", message: { content: [{ type: "tool_use", id: interrupted, name: "Read", input: { file_path: "first.txt" } }] } });
+      out({ type: "result", is_error: true, stop_reason: "interrupted", result: "Tool was interrupted." });
+      turnRunning = false;
+      finishIfDone();
+    }
+    return;
+  }
+
   const script = streamScript(promptText(prompt));
   if (script) {
     const streamEvent = (event: unknown) => out({ type: "stream_event", event, parent_tool_use_id: null, session_id: sessionId });
