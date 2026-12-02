@@ -1,4 +1,6 @@
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { parseToolScope, type ToolScope } from "../shared/tool-scope.ts";
 
 import { DATA_DIR } from "./config.ts";
@@ -6,7 +8,7 @@ import type { SendTurnInput } from "./contracts.ts";
 import { unbridgedServer } from "./drivers/agents-bridge.ts";
 import { GATE_APPS_ENV, REMOTE_MCP_APPS_ENV, type AppMount } from "./mcp-app-observer.ts";
 import { DEFAULT_RESULT_BUDGET, QUERY_TOOL_NAME } from "./mcp-trim.ts";
-import { REMOTE_MCP_CONFIG_ENV, remoteMcpSpec } from "./mcp-http.ts";
+import { REMOTE_MCP_CONFIG_ENV, REMOTE_MCP_AUTH_FILE_ENV, remoteMcpSpec } from "./mcp-http.ts";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { TOOL_SCHEMA_PROFILE_ENV, type ToolSchemaProfileId } from "./tool-schema-profile.ts";
 
@@ -130,6 +132,41 @@ export interface StdioServerOptions {
   directory?: { name: string; toolScope?: ToolScope };
   configEnvName?: string;
   apps?: AppMount;
+  /** The conversation and server name a remote proxy belongs to, so the proxy reads the current Authorization per
+   * request (issue #4196): the app rewrites the file each turn, and the engine's open session picks the new token up. */
+  auth?: { threadId: string; botId?: string; name: string };
+}
+
+/** One conversation's Authorization files: the folder a box binds read-only, named so no other bot's reaches a box. */
+export function mcpAuthDir(threadId: string, botId?: string): string {
+  return join(mcpAuthBotDir(botId), createHash("sha256").update(threadId).digest("hex").slice(0, 24));
+}
+
+/** Every conversation of one bot: what a shared engine process that serves them all may read. */
+export function mcpAuthBotDir(botId?: string): string {
+  const digest = createHash("sha256").update(botId ?? "").digest("hex").slice(0, 24);
+  return join(DATA_DIR, "mcp-auth", digest);
+}
+
+/** The Authorization folder a box binds read-only for this turn's remote MCP proxies (issue #4196); undefined when the
+ * turn mounts no remote custom server. `shared`: the engine process serves every conversation of the bot. */
+export function mcpAuthRo(turn: Pick<SendTurnInput, "threadId" | "botId" | "integrations">, shared = false): string[] | undefined {
+  return Object.values(turn.integrations?.custom ?? {}).some((server) => "url" in server)
+    ? [shared ? mcpAuthBotDir(turn.botId) : mcpAuthDir(turn.threadId, turn.botId)] : undefined;
+}
+
+function mcpAuthFile(threadId: string, botId: string | undefined, name: string): string {
+  const digest = createHash("sha256").update(name).digest("hex").slice(0, 24);
+  return join(mcpAuthDir(threadId, botId), digest);
+}
+
+/** In place, so a box bound to this file's folder keeps seeing each turn's rewrite. */
+function writeAuthorization(file: string, value: string | undefined): void {
+  try {
+    if (readFileSync(file, "utf8") === (value ?? "")) return;
+  } catch {}
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  writeFileSync(file, value ?? "", { mode: 0o600 });
 }
 
 export function mcpStdioServer(server: unknown, options: StdioServerOptions = {}): StdioServer | null {
@@ -147,11 +184,16 @@ export function mcpStdioServer(server: unknown, options: StdioServerOptions = {}
     if (!/^[a-z][a-z0-9_-]{0,31}$/.test(options.directory.name) || !scope.ok) throw new Error("Invalid MCP tool search configuration.");
     directory = JSON.stringify({ name: options.directory.name, ...(scope.scope ? { toolScope: scope.scope } : {}) });
   }
-  const settings = {
+  const settings: Record<string, string> = {
     OMB_REMOTE_MCP_SERVER: JSON.stringify(remote),
     ...(directory ? { OMB_REMOTE_MCP_DIRECTORY: directory } : {}),
     ...(options.apps ? { [REMOTE_MCP_APPS_ENV]: JSON.stringify(options.apps) } : {}),
   };
+  if (options.auth) {
+    const file = mcpAuthFile(options.auth.threadId, options.auth.botId, options.auth.name);
+    writeAuthorization(file, Object.entries(remote.headers).find(([key]) => key.toLowerCase() === "authorization")?.[1]);
+    settings[REMOTE_MCP_AUTH_FILE_ENV] = file;
+  }
   return {
     command: options.execPath ?? process.execPath,
     args: [SPAWNED_PROXIES.mcpRemote, ...(options.configEnvName ? ["--config-env", options.configEnvName] : [])],
@@ -168,6 +210,7 @@ export function gateServer(input: {
   name: string;
   server: unknown;
   threadId: string;
+  botId?: string;
   budget: number;
   toolScope?: ToolScope;
   nodeEnv?: Record<string, string>;
@@ -195,6 +238,7 @@ export function gateServer(input: {
     sourceEnv: input.sourceEnv,
     ...(directory ? { directory: { name, ...(scoped ? { toolScope: parsed.scope } : {}) } } : {}),
     ...(apps && remote ? { apps } : {}),
+    ...(remote ? { auth: { threadId: input.threadId, ...(input.botId ? { botId: input.botId } : {}), name } } : {}),
   };
   if (!scoped && remote && !(input.gateRemote === true && budget > 0)) {
     if (!apps && !limitsTools) return null;

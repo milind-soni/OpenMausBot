@@ -47,7 +47,7 @@ import {
 } from "./local-inject.ts";
 import { appendNative } from "./native.ts";
 import { allowsTool, parseToolScope } from "../../shared/tool-scope.ts";
-import { buildMcpServers } from "./pi-mcp-servers.ts";
+import { buildMcpServers } from "./pi-mcp-servers.ts"; import { mcpAuthRo } from "../mcp-gate-config.ts";
 import { piSessionDir, piSessionPath, piTurnArgs } from "./pi-session.ts";
 import { piAgentDir, readPiDefaultModel, withOwnPiAgentDir } from "./pi-agent-dir.ts";
 import { noticeFailure } from "../chat-notices.ts";
@@ -425,7 +425,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           return spawnCli(config.cli, childArgs, {
             stdio: ["pipe", "pipe", "pipe"],
             cwd: turn.cwd,
-            box: { rw: [sessionDir, mcpTempDir], engine: DRIVER_KIND },
+            box: { rw: [sessionDir, mcpTempDir], engine: DRIVER_KIND, ro: mcpAuthRo(turn) },
             env: piEnvironment({ ...turnEnv, OMB_MCP_CONFIG: join(mcpTempDir, "mcp.json") }),
           }, "bot");
         } catch (err) {

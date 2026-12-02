@@ -1,4 +1,5 @@
 // This client never logs a header value.
+import { readFileSync } from "node:fs";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { BlockList, isIP } from "node:net";
@@ -42,6 +43,20 @@ export const REMOTE_MCP_STARTUP_MS = 30_000;
 
 /** Only this name reaches argv, never the address or a header value. */
 export const REMOTE_MCP_CONFIG_ENV = /^OMB_REMOTE_MCP_CONFIG_[a-f0-9]{64}$/;
+
+/** Names the file whose contents are the current Authorization value a long-lived proxy presents; empty means none. */
+export const REMOTE_MCP_AUTH_FILE_ENV = "OMB_REMOTE_MCP_AUTH_FILE";
+
+/** undefined: no file named or unreadable, so the spec's own header stands. null: the app now sends no authorization. */
+export function readAuthorizationFile(path: string | undefined): string | null | undefined {
+  if (!path) return undefined;
+  try {
+    const value = readFileSync(path, "utf8").trim();
+    return value ? value : null;
+  } catch {
+    return undefined;
+  }
+}
 
 interface JsonRpcMessage {
   jsonrpc?: unknown;
@@ -209,6 +224,8 @@ export class RemoteMcpClient {
   private readonly fetchImpl: typeof fetch;
   private readonly maxBytes: number;
   private readonly onNotification: ((message: JsonRpcMessage) => void) | undefined;
+  /** The current Authorization value, read per request: a renewed sign-in must reach an open session. */
+  private readonly authorization: (() => string | null | undefined) | undefined;
   private sessionId: string | null = null;
   private protocolVersion: string | null = null;
   private nextId = 1;
@@ -218,11 +235,12 @@ export class RemoteMcpClient {
   private sseFailure: Error | undefined;
   private readonly sseAbort = new AbortController();
 
-  constructor(target: RemoteMcpSpec, options: { fetch?: typeof fetch; maxBytes?: number; onNotification?: (message: JsonRpcMessage) => void } = {}) {
+  constructor(target: RemoteMcpSpec, options: { fetch?: typeof fetch; maxBytes?: number; onNotification?: (message: JsonRpcMessage) => void; authorization?: () => string | null | undefined } = {}) {
     this.target = target;
     this.fetchImpl = options.fetch ?? fetch;
     this.maxBytes = options.maxBytes ?? MAX_REMOTE_MCP_BYTES;
     this.onNotification = options.onNotification;
+    this.authorization = options.authorization;
   }
 
   extensions: "ok" | "refused" | undefined;
@@ -298,6 +316,9 @@ export class RemoteMcpClient {
   private headers(): Headers {
     const headers = new Headers();
     for (const [name, value] of Object.entries(this.target.headers)) headers.set(name, value);
+    const authorization = this.authorization?.();
+    if (authorization === null) headers.delete("authorization");
+    else if (authorization !== undefined) headers.set("authorization", authorization);
     headers.set("accept", "application/json, text/event-stream");
     if (this.sessionId) headers.set("mcp-session-id", this.sessionId);
     if (this.protocolVersion) headers.set("mcp-protocol-version", this.protocolVersion);
