@@ -26,7 +26,7 @@ keeps people apart on it. The bot box ([bot-box.md](bot-box.md)) is what makes t
   line, and a read reaches only their own streams. A private chat keeps its one mark. A notification everyone who sees
   a conversation gets (a "done", a mention) is one entry with each person's own read mark (`read_by` on the feed's
   row, never sent): reading it, Read all and opening its conversation mark it read for that person alone and tell only
-  their own apps (`notifications.read`). A mark made before marks were each person's stays read for everyone. A person's read marks go when they leave the team. A bot's shared chats say who can read them, *"Shared · everyone in Acme can see"* or, on a bot set to Only people added (`onlyPeopleAdded` on everyone's copy of it), *"Shared · only people added and admins can see"*. Every private chat says so in its header, *"Private · only you"*, and the first one on a
+  their own apps (`notifications.read`). A mark made before marks were each person's stays read for everyone. A person's read marks go when they leave the team. A bot's shared chats say who can read them, *"Shared · everyone in Acme can see"* or, on a bot shared via its department (`departmentShared` on everyone's copy of it), *"Shared · <Department> and admins can see"*, or on a bot set to Only people added (`onlyPeopleAdded`), *"Shared · only people added and admins can see"*. Every private chat says so in its header, *"Private · only you"*, and the first one on a
   device also says it as a sentence: *"Your chats in Acme are private. Only you can see them: not other members, not
   Acme's admins."* The server marks such a conversation `private: true` on the wire (`WireTask.private`). When you leave
   the team (or are removed), your private chats and everything only yours there are deleted, never handed to an admin
@@ -44,7 +44,7 @@ keeps people apart on it. The bot box ([bot-box.md](bot-box.md)) is what makes t
   sharing still counts: a person gets the higher of the two. People are matched by address, as sharing is, and a saved
   person who is not a member of the Organization gets nothing. Bots still reach each other only with the same audience,
   and that audience counts the department's people, so nobody reads through a bot they see the words of one they cannot.
-  Such a bot's copy says `departmentShared`, which lists it under *Team*. What is the team's (the people row, group
+  Such a bot's copy says `departmentShared`, which lists it under *Team*. Its chat header names the department (*Shared · Sales and admins can see*). A department's Lead or an Admin can also set per-department new-bot defaults (`PUT /api/sidebar-sections/defaults`) that new bots in that department inherit automatically, and linked departments show connector lines on the Team map. In rooms and shared bot chats, `@person` mentions (without tagging a bot) and `@department` mentions notify teammates without waking bots, and room threads support an assigned thread owner (`PATCH /api/groups/:id/tasks/:threadId`). What is the team's (the people row, group
   chats, an empty department, a department's bots to manage) is listed under *Team* alone, and the Team map leaves out
   a bot nobody else can use.
 - **The order of bots.** Each User's list of bots is in their own order (`bot-orders.json`): their reorder (`PUT

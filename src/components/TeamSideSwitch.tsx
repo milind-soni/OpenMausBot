@@ -8,7 +8,7 @@ import { useShowThreads } from "@/lib/thread-preferences";
 import { openBot, useStore, type AppState, type Bot, type Group } from "@/state/store";
 import { listedSide, setTeamSide, showTeamSide, sideOfThread, teamSide, teamSideView, useTeamSide, type TeamSide } from "@/state/team-side";
 import { useStoreSelector } from "@/state/store-select";
-import { markTeamPrivateChatsLineSaid, sharedChatAudience } from "./TeamPrivateChatsLine";
+import { markTeamPrivateChatsLineSaid, sharedChatAudience, sharedDepartmentName } from "./TeamPrivateChatsLine";
 
 const SIDES = [{ side: "me", label: "teamSide.me", Icon: Lock }, { side: "team", label: "teamSide.team", Icon: Users }] as const;
 const HINT_KEY = (teamId: string) => `omb.team-side-hint.${teamId}`;
@@ -154,7 +154,7 @@ export function TeamAudienceLabel({ bot, group }: { bot?: Bot; group?: Group }) 
   if (!readers || !teamName) return null;
   const Icon = readers === "me" ? Lock : Users;
   const sharedWith = bot?.tasks?.find((task) => task.threadId === bot.threadId)?.sharedWith?.name;
-  const label = readers === "me" ? t("team.privateHeader") : group ? t("teamSide.groupAudience") : sharedChatAudience(teamName, bot?.onlyPeopleAdded, sharedWith);
+  const label = readers === "me" ? t("team.privateHeader") : group ? t("teamSide.groupAudience") : sharedChatAudience(teamName, bot?.onlyPeopleAdded, sharedWith, sharedDepartmentName(bot));
   return (
     <div role="note" data-team-audience={readers} className="relative z-[1] flex items-center gap-1 px-2 pb-1 text-[12px] leading-4 text-ink-secondary">
       <Icon size={12} aria-hidden="true" className="shrink-0" /><span className="truncate">{label}</span>

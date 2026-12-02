@@ -1,4 +1,4 @@
-import type { DepartmentCoordination, DepartmentMetaSnapshot, DepartmentPerson } from "../../shared/departments";
+import type { DepartmentBotDefaults, DepartmentCoordination, DepartmentMetaSnapshot, DepartmentPerson } from "../../shared/departments";
 import { api } from "../state/api";
 import type { Group } from "../state/store";
 
@@ -11,6 +11,21 @@ export async function saveDepartmentMembers(
   people: Array<Partial<DepartmentPerson> & { name: string }>,
 ): Promise<{ section: string; people: DepartmentPerson[]; departmentMeta: DepartmentMetaSnapshot }> {
   return api(`/api/sidebar-sections/members?section=${encodeURIComponent(section)}`, { method: "PUT", body: JSON.stringify({ people }) });
+}
+
+export async function saveDepartmentDefaults(
+  section: string,
+  defaults: {
+    modelSelection?: DepartmentBotDefaults["modelSelection"] | null;
+    approvalMode?: DepartmentBotDefaults["approvalMode"] | null;
+    mcpServers?: string[] | null;
+    soul?: string | null;
+  },
+): Promise<{ section: string; defaults: DepartmentBotDefaults | null; departmentMeta: DepartmentMetaSnapshot }> {
+  return api(`/api/sidebar-sections/defaults?section=${encodeURIComponent(section)}`, {
+    method: "PUT",
+    body: JSON.stringify(defaults),
+  });
 }
 
 export async function saveDepartmentCoordination(

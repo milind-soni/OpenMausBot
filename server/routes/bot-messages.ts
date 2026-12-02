@@ -63,6 +63,8 @@ export interface BotMessageRouteDeps {
   registry: Pick<ProviderRegistry, "get">;
   /** On a team: the words for a turn with no AI to answer with, having told who can connect one. */
   noAiRefusal?(threadId: string, sender: ResolvedSender | undefined, instanceId?: string): Error | null;
+  /** On a Team Cloud shared bot chat: true when a line @-tags teammates without tagging the bot, so the line is posted without waking the bot. */
+  skipBotForPersonMention?(bot: BotRecord, threadId: string, text: string, mentions?: readonly string[]): boolean;
   routines(): RoutineManager | null;
   handoffs: Pick<Handoffs, "current" | "steered">;
   /** The turn running in a thread now, as its runtime events name it. */
@@ -340,6 +342,16 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           }
         : undefined;
       const sender = messageSender(auth);
+      if (!guarded && !press && !appSent && !pointed && deps.skipBotForPersonMention?.(bot, threadId, text, mentions)) {
+        const existing = sendId ? store.messagesFor(threadId).find((message) => message.sendId === sendId) : undefined;
+        const message = existing ?? store.appendMessage(threadId, {
+          role: "user", kind: "text", text,
+          ...(sender ? { sender } : {}),
+          ...(replyTo ? { replyTo } : {}),
+          ...(sendId ? { sendId } : {}),
+        });
+        return json(res, 202, { ok: true, threadId, message });
+      }
       const guardedStart = guarded
         ? async (currentAtStart: BotRecord): Promise<DirectSendReceipt> => {
             // No await between these checks and startTurn: never steer or enqueue under stale permissions.
