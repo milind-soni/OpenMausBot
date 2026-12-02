@@ -85,7 +85,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
     && matchesSearch(query, automation.name, sentenceOf(automation), botName(automation.botId))));
   const groups = groupByBot(listed, botName);
   const open = all.find((automation) => automation.id === openId) ?? null;
-  const setAll = usePauseAll(view === "list" ? listed : [], JSON.stringify([activeDepartment, showFilter ? botFilter : "all", query]), actions);
+  const setAll = usePauseAll(view === "list" ? listed : [], all, JSON.stringify([activeDepartment, showFilter ? botFilter : "all", query]), actions);
 
   const editRoutine = editing?.kind === "schedule" ? state.routines.find((routine) => routine.id === editing.id) : undefined;
   const editWebhook = editing?.kind === "webhook" ? state.webhooks.find((webhook) => webhook.id === editing.id) : undefined;
@@ -210,19 +210,20 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
 /** "Pause all" turns off every automation on in the list shown, with Undo; "Resume all" then turns back on only the
  * ones it turned off and that are still off. One the person switches by hand is theirs again. Shown for two or more
  * automations with a switch. */
-function usePauseAll(listed: readonly Automation[], list: string, actions: AutomationActions) {
+function usePauseAll(listed: readonly Automation[], everyAutomation: readonly Automation[], list: string, actions: AutomationActions) {
   const [pausedByAll, remember] = usePausedByAll(list);
   const [toast, showToast] = useUndoToast();
-  const latest = useRef({ listed, actions });
-  latest.current = { listed, actions };
+  const latest = useRef({ everyAutomation, actions });
+  latest.current = { everyAutomation, actions };
   const switchable = listed.filter((automation) => automationStatus(automation).state !== "done");
   const toResume = switchable.filter((automation) => !automation.enabled && pausedByAll.includes(automation.id));
   const toPause = switchable.filter((automation) => automation.enabled);
   const offer = switchable.length < 2 ? null : toResume.length ? "resume" : toPause.length ? "pause" : null;
 
-  /** Turns back on those of `ids` still off, and keeps in the list's set only the ones that could not be. */
+  /** Turns back on those of `ids` still off, and keeps in the list's set only the ones that could not be. Looks them up
+   * among all automations, so Undo still finds them after a search or filter change hid them from the list. */
   const resume = async (ids: readonly string[]) => {
-    const off = latest.current.listed.filter((automation) => !automation.enabled && ids.includes(automation.id) && automationStatus(automation).state !== "done");
+    const off = latest.current.everyAutomation.filter((automation) => !automation.enabled && ids.includes(automation.id) && automationStatus(automation).state !== "done");
     const resumed = await latest.current.actions.setAllEnabled(off, true);
     remember(off.map((automation) => automation.id).filter((id) => !resumed.includes(id)));
   };
