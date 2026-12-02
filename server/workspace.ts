@@ -291,6 +291,7 @@ const UPDATED_MARK = / · updated \d{4}-\d{2}-\d{2}$/;
 const ENTRY_MARKS = / · (?:updated|confirmed|until|expired|superseded|moved) \d{4}-\d{2}-\d{2}/g;
 const TYPED_PREFIX = /^\s*- \d{4}-\d{2}-\d{2} · (?:from [^·\n]* · )?/;
 const BULLET = /^(?:[-*•]|\d+[.)])\s+/;
+const BARE_BULLET = /^\s*(?:[-*•]|\d+[.)])\s*$/;
 
 function cleanSource(source: string | undefined): string {
   return (source ?? "").replace(/·/g, "-").replace(/\s+/g, " ").trim().slice(0, 80);
@@ -377,8 +378,12 @@ export function editMemoryText(current: string, update: MemoryUpdate, opts: Memo
       next = current.slice(0, span.start) + current.slice(current[span.end] === "\n" ? span.end + 1 : span.end);
     } else if (update.action === "remove") {
       next = current.slice(0, index) + current.slice(index + oldText.length);
+      const rest = lineSpan(next, index, 0);
       const atLineStart = index === 0 || next[index - 1] === "\n";
-      if (atLineStart && next[index] === "\n") next = next.slice(0, index) + next.slice(index + 1);
+      if (BARE_BULLET.test(next.slice(rest.start, rest.end))) {
+        // Only the bullet would be left: that note is gone, not an empty "- " line.
+        next = next.slice(0, rest.start) + next.slice(next[rest.end] === "\n" ? rest.end + 1 : rest.end);
+      } else if (atLineStart && next[index] === "\n") next = next.slice(0, index) + next.slice(index + 1);
     } else if (update.action === "supersede") {
       if (oldText.includes("\n")) {
         return { ok: false, code: "invalid", error: "supersede works on one entry line at a time; give oldText from a single entry." };
