@@ -1,21 +1,18 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import vm from "node:vm";
-import { createAppZoom, registerAppZoom, ZOOM_STEPS, zoomPercent, zoomStep } from "./app-zoom.mjs";
+import { createAppZoom, ZOOM_STEPS, zoomPercent, zoomStep } from "./app-zoom.mjs";
 import { createDesktopPrefs } from "./desktop-prefs.mjs";
 
 function fakeWindow(zoom = 1) {
-  const sent = [], navigated = [];
+  const navigated = [];
   const webContents = {
     zoom,
     isDestroyed: () => false,
     getZoomFactor() { return this.zoom; },
     setZoomFactor(factor) { this.zoom = factor; },
-    send: (...args) => sent.push(args),
     on: (event, listener) => { assert.equal(event, "did-navigate"); navigated.push(listener); },
   };
-  return { win: { isDestroyed: () => false, webContents }, sent, navigate() { for (const listener of navigated) listener(); } };
+  return { win: { isDestroyed: () => false, webContents }, navigate() { for (const listener of navigated) listener(); } };
 }
 
 function memoryPrefs(record = null) {
@@ -60,8 +57,8 @@ test("until the person zooms from the app, the window keeps Chromium's own zoom 
   assert.equal(saved(), null);
 });
 
-test("a zoom chosen in the app is saved, told to the page, and put back on every page the window loads after", () => {
-  const { win, sent, navigate } = fakeWindow();
+test("a zoom chosen in the app is saved and put back on every page the window loads after", () => {
+  const { win, navigate } = fakeWindow();
   const { prefs, saved } = memoryPrefs();
   const zoom = createAppZoom({ prefs: () => prefs, target: () => win });
   zoom.attach(win);
@@ -69,11 +66,9 @@ test("a zoom chosen in the app is saved, told to the page, and put back on every
   assert.deepEqual(zoom.zoomIn(), { factor: 1.25, percent: 125 });
   assert.equal(win.webContents.zoom, 1.25);
   assert.equal(saved().zoom, 1.25);
-  assert.deepEqual(sent.at(-1), ["app-zoom:changed", { factor: 1.25, percent: 125 }]);
   win.webContents.zoom = 1;
   navigate();
   assert.equal(win.webContents.zoom, 1.25, "a Cloud's page gets the same zoom");
-  assert.equal(sent.length, 3);
   assert.deepEqual(zoom.zoomOut(), { factor: 1.1, percent: 110 });
   assert.deepEqual(zoom.reset(), { factor: 1, percent: 100 });
   assert.equal(saved().zoom, 1);
@@ -95,56 +90,4 @@ test("with no window yet, zooming saves the choice and reports it", () => {
   const zoom = createAppZoom({ prefs: () => prefs, target: () => null });
   assert.deepEqual(zoom.zoomOut(), { factor: 0.9, percent: 90 });
   assert.equal(prefs.zoom(), 0.9);
-});
-
-test("main answers the app window's pages only", async () => {
-  const handlers = new Map();
-  const { win } = fakeWindow();
-  const zoom = createAppZoom({ prefs: () => memoryPrefs().prefs, target: () => win });
-  registerAppZoom({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, zoom, allowed: (event) => event.app === true });
-  assert.deepEqual([...handlers.keys()], ["app-zoom:state", "app-zoom:in", "app-zoom:out", "app-zoom:reset"]);
-  assert.deepEqual(await handlers.get("app-zoom:in")({ app: true }), { factor: 1.1, percent: 110 });
-  for (const channel of handlers.keys()) assert.throws(() => handlers.get(channel)({ app: false }), /only available in this app's window/, channel);
-});
-
-const PRELOAD = readFileSync(new URL("./preload.cjs", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-const LOCAL = "http://127.0.0.1:18799";
-function preload(origin, activation) {
-  let bridge = null;
-  const invoked = [], heard = new Map();
-  vm.runInNewContext(PRELOAD, {
-    process: { platform: "win32", argv: [`--omb-local-origin=${LOCAL}`] },
-    location: { origin }, navigator: { userActivation: { isActive: activation } }, TextEncoder, localStorage: { getItem: () => null },
-    require: () => ({ webUtils: {}, contextBridge: { exposeInMainWorld: (_name, value) => { bridge = value; } },
-      ipcRenderer: { on(channel, handler) { heard.set(channel, handler); }, removeListener(channel) { heard.delete(channel); }, send() {}, sendSync: () => undefined,
-        invoke: (...args) => { invoked.push(args); return Promise.resolve({ factor: 1, percent: 100 }); } } }),
-  });
-  return { bridge, invoked, heard };
-}
-
-test("every page of the window gets the zoom; a server's page changes it only from the person's click or key", async () => {
-  const local = preload(LOCAL, false);
-  await local.bridge.appZoom.zoomIn();
-  assert.deepEqual(local.invoked, [["app-zoom:in"]]);
-
-  const server = preload("https://bots.example.test", false);
-  assert.equal(typeof server.bridge.appZoom.state, "function");
-  await server.bridge.appZoom.state();
-  for (const name of ["zoomIn", "zoomOut", "reset"]) await assert.rejects(server.bridge.appZoom[name](), /Choose a zoom command/, name);
-  assert.deepEqual(server.invoked, [["app-zoom:state"]]);
-
-  const clicked = preload("https://bots.example.test", true);
-  await clicked.bridge.appZoom.reset();
-  await clicked.bridge.appZoom.zoomOut();
-  assert.deepEqual(clicked.invoked, [["app-zoom:reset"], ["app-zoom:out"]]);
-});
-
-test("a page hears every change to the window's zoom until it stops listening", () => {
-  const { bridge, heard } = preload(LOCAL, false);
-  const states = [];
-  const stop = bridge.appZoom.onChange((state) => states.push(state));
-  heard.get("app-zoom:changed")({}, { factor: 1.5, percent: 150 });
-  assert.deepEqual(states, [{ factor: 1.5, percent: 150 }]);
-  stop();
-  assert.equal(heard.has("app-zoom:changed"), false);
 });

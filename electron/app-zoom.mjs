@@ -32,15 +32,10 @@ export function createAppZoom({ prefs, target }) {
   };
   const factor = () => saved() ?? (Number(contents()?.getZoomFactor()) || 1);
   const state = () => ({ factor: factor(), percent: zoomPercent(factor()) });
-  const changed = () => {
-    const next = state();
-    try { contents()?.send("app-zoom:changed", next); } catch {}
-    return next;
-  };
   const choose = (next) => {
     prefs()?.setZoom?.(next);
     contents()?.setZoomFactor(next);
-    return changed();
+    return state();
   };
   return {
     state,
@@ -53,20 +48,7 @@ export function createAppZoom({ prefs, target }) {
         const chosen = saved();
         if (chosen === null || win.isDestroyed()) return;
         win.webContents.setZoomFactor(chosen);
-        changed();
       });
     },
   };
-}
-
-/** `allowed(event)`: the sender is a page of the app's window. */
-export function registerAppZoom({ ipcMain, zoom, allowed }) {
-  const handle = (channel, run) => ipcMain.handle(channel, (event) => {
-    if (!allowed(event)) throw new Error(`${channel} is only available in this app's window`);
-    return run();
-  });
-  handle("app-zoom:state", zoom.state);
-  handle("app-zoom:in", zoom.zoomIn);
-  handle("app-zoom:out", zoom.zoomOut);
-  handle("app-zoom:reset", zoom.reset);
 }

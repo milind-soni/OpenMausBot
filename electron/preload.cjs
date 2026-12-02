@@ -92,7 +92,7 @@ if (typeof window !== "undefined") {
 }
 /** A page's typed array can arrive from another realm, where `instanceof Uint8Array` is false. */
 const iconBytes = (value) => (ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : undefined);
-const REMOTE_SAFE = new Set(["platform", "app", "getCapabilities", "onCapabilitiesChanged", "applySkin", "setUnreadCount", "permStatus", "workspaces", "rail", "cloudAdd", "cloudPlan", "cloudSendPage", "placesTogether", "accountSheet", "desktopNotices", "desktopNotifications", "desktopAnalytics", "desktopLanguage", "updatesConsent", "windowControls", "onOpenAppSettings", "windowFrame", "appZoom", "softwareRendering", "appUpdate", "lendComputer"]);
+const REMOTE_SAFE = new Set(["platform", "app", "getCapabilities", "onCapabilitiesChanged", "applySkin", "setUnreadCount", "permStatus", "workspaces", "rail", "cloudAdd", "cloudPlan", "cloudSendPage", "placesTogether", "accountSheet", "desktopNotices", "desktopNotifications", "desktopAnalytics", "desktopLanguage", "updatesConsent", "windowControls", "onOpenAppSettings", "windowFrame", "softwareRendering", "appUpdate", "lendComputer"]);
 /** My Cloud's own page once it is the person's home (main checks the sender again): it is this app's page then. */
 const HOME_PAGE = ["home", "onChatLink", "localApps", "onPackageInstall", "exportDiagnostics", "openLogsFolder", "openAtLogin", "callActive"];
 function updaterOffered() {
@@ -259,17 +259,6 @@ const bridge = {
     state: () => ipcRenderer.invoke("window-frame:state"),
     set: (on) => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("window-frame:set", on === true) : Promise.reject(new Error("Choose to turn the window frame on or off.")),
-  },
-  // The zoom of the whole window, the same on every page it shows; a server's page changes it only from the person's click or key.
-  appZoom: {
-    state: () => ipcRenderer.invoke("app-zoom:state"),
-    ...Object.fromEntries([["zoomIn", "app-zoom:in"], ["zoomOut", "app-zoom:out"], ["reset", "app-zoom:reset"]].map(([name, channel]) => [name, () =>
-      isLocalPage || navigator.userActivation?.isActive === true ? ipcRenderer.invoke(channel) : Promise.reject(new Error("Choose a zoom command to zoom."))])),
-    onChange: (cb) => {
-      const handler = (_event, state) => cb(state);
-      ipcRenderer.on("app-zoom:changed", handler);
-      return () => ipcRenderer.removeListener("app-zoom:changed", handler);
-    },
   },
   // Buying another Cloud from the rail's ＋, on this app's page or a hosted Cloud's: plain words in, what the sheet says
   // out; the account, the token and the checkout page stay in main. Only from the person's click where it opens anything.
