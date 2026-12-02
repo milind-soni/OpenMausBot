@@ -50,13 +50,15 @@ describe("the person-rule mark", () => {
   });
 });
 
+const mdOf = (request: Record<string, unknown>) => String(request.skill_md);
+
 describe("skillWriteRequest", () => {
   const read = (files: Record<string, string>) => (name: string) => files[name] ?? null;
 
   it("turns a patch into the update it amounts to, with the conversation as its source", () => {
     const request = skillWriteRequest({ action: "patch", skill_name: "meeting-recaps", old_string: "4. A due date on every action item.", new_string: "4. A due date on every action item.\n5. Risks last." }, read({ "meeting-recaps": RECAP }));
     expect(request).toMatchObject({ action: "update", skill_name: "meeting-recaps", source: "conversation" });
-    expect((request as { skill_md: string }).skill_md).toContain("5. Risks last.");
+    expect(mdOf(request)).toContain("5. Risks last.");
   });
 
   it("names what a patch is missing", () => {
@@ -67,12 +69,12 @@ describe("skillWriteRequest", () => {
 
   it("marks a skill of the person's rules and keeps the mark on every later change", () => {
     const created = skillWriteRequest({ action: "create", skill_md: RECAP, source: "conversation", person_rules: true }, read({}));
-    expect(holdsPersonRules((created as { skill_md: string }).skill_md)).toBe(true);
+    expect(holdsPersonRules(mdOf(created))).toBe(true);
     const current = markPersonRules(RECAP);
     const rewritten = skillWriteRequest({ action: "update", skill_name: "meeting-recaps", skill_md: RECAP.replace("Decisions", "Outcomes"), source: "conversation" }, read({ "meeting-recaps": current }));
-    expect(holdsPersonRules((rewritten as { skill_md: string }).skill_md)).toBe(true);
+    expect(holdsPersonRules(mdOf(rewritten))).toBe(true);
     const patched = skillWriteRequest({ action: "patch", skill_name: "meeting-recaps", old_string: "2. Then next steps.", new_string: "2. Then next steps, each with an owner." }, read({ "meeting-recaps": current }));
-    expect(holdsPersonRules((patched as { skill_md: string }).skill_md)).toBe(true);
+    expect(holdsPersonRules(mdOf(patched))).toBe(true);
     expect(skillWriteRequest({ action: "create", skill_md: RECAP, source: "conversation" }, read({}))).toMatchObject({ skill_md: RECAP });
   });
 
@@ -93,7 +95,7 @@ describe("create refuses a name that exists and points to patch", () => {
     });
     const request = skillWriteRequest({ action: "patch", skill_name: "meeting-recaps", old_string: "4. A due date on every action item.", new_string: "4. A due date on every action item.\n5. Risks last." }, (name) => readSkillFile(bot, name));
     if ("patchError" in request) throw new Error(request.patchError);
-    const update = stageSkillWrite(bot, { action: "update", targetName: "meeting-recaps", files: [{ path: "SKILL.md", content: request.skill_md as string }], source: "learn:conversation" });
+    const update = stageSkillWrite(bot, { action: "update", targetName: "meeting-recaps", files: [{ path: "SKILL.md", content: mdOf(request) }], source: "learn:conversation" });
     if ("error" in update) throw new Error(update.error);
     expect(applyStagedSkillWrite(bot, update.id)).not.toHaveProperty("error");
     expect(readSkillFile(bot, "meeting-recaps")).toBe(RECAP.replace("4. A due date on every action item.", "4. A due date on every action item.\n5. Risks last."));
