@@ -343,7 +343,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const before = { ...(existing.owner ? { owner: existing.owner } : {}), ...(existing.closedAt !== undefined ? { closedAt: existing.closedAt } : {}) };
       const task = Object.keys(patch).length ? store.patchGroupTask(group.id, m[2], patch) : existing;
       if (!task) return json(res, 404, { error: "no such channel task" });
-      if (task !== existing) deps.threadChanged?.(messageSender(auth), m[2], before, { ...(task.owner ? { owner: task.owner } : {}), ...(task.closedAt !== undefined ? { closedAt: task.closedAt } : {}) });
+      if (Object.keys(patch).length) deps.threadChanged?.(messageSender(auth), m[2], before, { ...(task.owner ? { owner: task.owner } : {}), ...(task.closedAt !== undefined ? { closedAt: task.closedAt } : {}) });
       return json(res, 200, { task } satisfies RoomTaskUpdateResponse);
     }
     if (m && method === "DELETE") {

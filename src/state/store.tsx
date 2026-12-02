@@ -246,7 +246,7 @@ export interface Task extends Pick<WireTask, "heldUnread" | "private" | "shared"
   surface?: "cloud" | "vm" | "local" | "browser";
   surfaceAuto?: true;
   openedBy?: ThreadOpener;
-  closedBy?: ThreadCloser;
+  closedBy?: ThreadCloser; /** A room thread's: when it was closed, and the person who owns it. */ closedAt?: number; owner?: import("../../shared/room-threads").RoomThreadOwner;
   archivedAt?: number;
   snoozedUntil?: number;
 }

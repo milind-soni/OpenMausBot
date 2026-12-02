@@ -59,7 +59,7 @@ describe("whom a tagged room line reached", () => {
     const f = fixture({ roomPeople: [CLEO.email], departmentMembers: { Design: [{ email: BEN.email }] } });
     const line = f.said("room-thread", "@Design and @Ben please look", CLEO);
     f.team.noteReach("room-thread", line.id, []);
-    expect(f.lines("room-thread").find((one) => one.id === line.id)!.reach).toEqual({ people: [], bots: [], unseen: ["Ben", "Design"] });
+    expect(f.lines("room-thread").find((one) => one.id === line.id)!.reach).toEqual({ people: ["Ben"], bots: [], unseen: ["Ben", "Design"] });
     expect(f.lines(f.inboxOf(BEN).threadId).at(-1)!.inbox!.origin, "Ben still can't open it").toBeUndefined();
   });
 

@@ -12,6 +12,7 @@ import { conversationLanguage, serverLine } from "../server-lines.ts";
 import type { Store } from "../store.ts";
 import { createBoardDispatcher, type BoardBrief } from "./dispatcher.ts";
 import { createBoard } from "./host.ts";
+import { isOpen } from "./state.ts";
 
 /** Brief text of the item's first line the bot is handed; the whole thread is in its context anyway. */
 const BRIEF_TEXT_MAX = 2_000;
@@ -195,6 +196,11 @@ export function createTeamBoard(deps: TeamBoardDeps) {
     /** What a resent line may have been saved as: addressed to the item's bot. */
     addressed(groupId: string, threadId: string, text: string): string | null {
       return addressedTo(groupId, threadId, text, ["needs_person", "working"])?.text ?? null;
+    },
+    /** A person closed a room thread: a piece that was theirs is done. */
+    closed(threadId: string, person: string): void {
+      const item = board.get(threadId);
+      if (item?.forPerson && isOpen(item.state)) board.move(threadId, { move: "done" }, { kind: "person", person });
     },
     start(): void {
       dispatcher.start();

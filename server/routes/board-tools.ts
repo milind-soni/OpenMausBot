@@ -185,7 +185,7 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
       }
     }
     const lines = body.items.map((entry) => { const item = made.get(entry.key)!; return `- ${entry.key} → ${item.threadId} [${item.state}] ${item.title}`; });
-    return { status: 201, text: `Added to ${room.name}; the server gives each ready item to a free bot of the room:\n${lines.join("\n")}` };
+    return { status: 201, text: `Added to ${room.name}; the server gives each ready item to a free bot of the room it is for (none for a person's, which waits on them):\n${lines.join("\n")}` };
   }
 
   function list(botId: string, threadId: string, body: z.infer<typeof listSchema>): { status: number; text: string } {

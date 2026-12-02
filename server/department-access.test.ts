@@ -282,8 +282,9 @@ describe("a department's own group opens for its people", () => {
     expect(opened).toEqual(["Sales", "Sales"]);
   });
 
-  it("opens as before for a department whose list names nobody yet", () => {
-    expect(mayOpenDepartmentGroup(session(LEO), "Support")).toBe(true);
+  it("is the owner's and admins' alone while a department's list names nobody", () => {
+    expect(mayOpenDepartmentGroup(session(LEO), "Support")).toBe(false);
+    expect(mayOpenDepartmentGroup(session("admin@example.com", ["client", "admin"]), "Support")).toBe(true);
     writeDepartmentMembers("Support", [{ name: "Maya Chen", email: MAYA }]);
     expect(mayOpenDepartmentGroup(session(LEO), "Support")).toBe(false);
     expect(mayOpenDepartmentGroup(session(MAYA), "Support")).toBe(true);

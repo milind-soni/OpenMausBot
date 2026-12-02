@@ -14,11 +14,11 @@ export function useDepartmentManageCheck(): (section?: string | null) => boolean
   return useCallback((section?: string | null) => ownerOrAdmin !== false || Boolean(section && leadsDepartment(members[section], email)), [ownerOrAdmin, members, email]);
 }
 
-/** Whether the person signed in may open a department's own group: the owner and admins, anyone on its people list, and
- * anyone who sees its bots while that list names nobody (server/department-access.ts mayOpenDepartmentGroup decides). */
+/** Whether the person signed in may open a department's own group: the owner and admins, and anyone on its people list
+ * (server/department-access.ts mayOpenDepartmentGroup decides). */
 export function useDepartmentOpenCheck(): (section: string) => boolean {
   const ownerOrAdmin = useOwnerOrAdmin();
   const email = useViewerEmail();
   const members = useStoreSelector((state) => state.departmentMeta.members);
-  return useCallback((section: string) => ownerOrAdmin !== false || !members[section]?.length || onDepartmentList(members[section], email), [ownerOrAdmin, members, email]);
+  return useCallback((section: string) => ownerOrAdmin !== false || onDepartmentList(members[section], email), [ownerOrAdmin, members, email]);
 }

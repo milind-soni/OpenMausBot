@@ -283,7 +283,8 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
       if (!to || notified.has(to.key)) continue;
       notified.add(to.key);
       const shown = deps.sees(to).thread(threadId);
-      (shown ? reached : unseen).push(to.name);
+      reached.push(to.name);
+      if (!shown) unseen.push(to.name);
       inbox.deliver(to.key, {
         kind: "message", reason: "mentioned", from: writer ? { name: writer.name, email: writer.email } : { name: writerName },
         ...(writer ? { to: "person" as const, asker: writer.key } : {}), origin: at.origin(line.id), text: hit.excerpt,

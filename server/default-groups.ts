@@ -132,7 +132,7 @@ export function ensureTeamDefaultGroup(
   if (existing) {
     const kept = existing.memberIds.filter((id) => {
       const bot = deps.store.bot(id);
-      return Boolean(bot && audienceOf(bot) === "everyone");
+      return Boolean(bot && !bot.hidden && !bot.defaultBot && audienceOf(bot) === "everyone");
     });
     const desired = [...new Set([...memberIds, ...kept])];
     const unchanged = desired.length === existing.memberIds.length && desired.every((id, idx) => existing.memberIds[idx] === id)
