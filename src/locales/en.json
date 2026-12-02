@@ -8823,6 +8823,7 @@
   "grokMove.alreadyHere": "Already here: {names}",
   "grokMove.unreadable": "Couldn't be read: {names}",
   "grokMove.notAdded": "Couldn't be added: {names}",
+  "grokMove.warning.mergedFields": "The parts of {name} disagreed on the title, description or instructions. The longer text was kept; check it after the import.",
   "grokMove.isHere": "{name} is here",
   "engines.defaultName.claudeApi": "Claude (API key)",
   "engines.defaultName.chatgpt": "ChatGPT plan",

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { GROK_EXPORT_FORMAT, GROK_EXPORT_PROMPT, GROK_NOTES_FILE, GrokImportError, grokExportDocument, grokMovePlan, mergeGrokBots, parseGrokExport, type GrokBot } from "./grok-import.ts";
+import { GROK_EXPORT_FORMAT, GROK_EXPORT_PROMPT, GROK_NOTES_FILE, GrokImportError, grokExportDocument, grokMovePlan, mergeGrokBots, parseGrokExport, parseGrokExportWithConflicts, type GrokBot } from "./grok-import.ts";
 import { parsePackageDocument } from "./package-format.ts";
 
 const TOKEN = "sk-abcdefghijklmnopqrstuvwx";
@@ -273,5 +273,13 @@ describe("what comes over", () => {
     expect(mergeGrokBots([bot("Own the review."), bot("")]).conflicts).toEqual([]);
     expect(mergeGrokBots([bot("Own the review."), bot("Own the review.")]).conflicts).toEqual([]);
     expect(mergeGrokBots([bot("Own the review."), bot("")]).bots[0]!.instructions).toBe("Own the review.");
+  });
+
+  it("reports a title that two parts of one reply disagree on, and keeps the longer one", () => {
+    const part = (title: string) => JSON.stringify({ format: GROK_EXPORT_FORMAT, version: 1, bots: [{ name: "Desk", title }] });
+    const read = parseGrokExportWithConflicts(`\`\`\`json\n${part("Desk")}\n\`\`\`\n\`\`\`json\n${part("Customer success desk")}\n\`\`\``);
+    expect(read.bots.map((bot) => [bot.name, bot.title])).toEqual([["Desk", "Customer success desk"]]);
+    expect(read.conflicts).toEqual([{ bot: "Desk", field: "title" }]);
+    expect(parseGrokExport(`\`\`\`json\n${part("Desk")}\n\`\`\`\n\`\`\`json\n${part("Customer success desk")}\n\`\`\``)[0]!.title).toBe("Customer success desk");
   });
 });

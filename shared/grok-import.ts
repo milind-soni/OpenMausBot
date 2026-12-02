@@ -294,9 +294,8 @@ export function mergeGrokBots(bots: readonly GrokBot[]): { bots: GrokBot[]; conf
   return { bots: [...merged.values()], conflicts };
 }
 
-/** The Bots in a reply or file: a bare document, a fenced one, or several with chat text around them. A document with
- * credential-looking keys is refused whole, and token-shaped text anywhere else is redacted, before anything uses it. */
-export function parseGrokExport(text: string): GrokBot[] {
+/** The Bots in a reply or file, and where parts of one Bot disagreed (see mergeGrokBots). */
+export function parseGrokExportWithConflicts(text: string): { bots: GrokBot[]; conflicts: GrokMergeConflict[] } {
   if (text.length > GROK_EXPORT_MAX_CHARS) throw new GrokImportError("tooLarge");
   const documents = documentsIn(text.replace(/^﻿/, ""));
   if (!documents.length) throw new GrokImportError(text.split("{").length > text.split("}").length ? "cutOff" : "notExport");
@@ -304,9 +303,15 @@ export function parseGrokExport(text: string): GrokBot[] {
   if (refused.length) throw new GrokImportError("credentials", refused.slice(0, 5));
   if (documents.some((document) => typeof document.version === "number" && document.version > 1)) throw new GrokImportError("newerVersion");
   const raw = documents.flatMap((document) => (Array.isArray(document.bots) ? document.bots.filter(isRecord) : [document]));
-  const bots = mergeGrokBots(raw.map(readBot).filter((bot) => bot.name).map((bot) => redactStrings(bot))).bots;
-  if (!bots.length) throw new GrokImportError("notExport");
-  return bots;
+  const merged = mergeGrokBots(raw.map(readBot).filter((bot) => bot.name).map((bot) => redactStrings(bot)));
+  if (!merged.bots.length) throw new GrokImportError("notExport");
+  return merged;
+}
+
+/** The Bots in a reply or file: a bare document, a fenced one, or several with chat text around them. A document with
+ * credential-looking keys is refused whole, and token-shaped text anywhere else is redacted, before anything uses it. */
+export function parseGrokExport(text: string): GrokBot[] {
+  return parseGrokExportWithConflicts(text).bots;
 }
 
 /** Bots as one export document holding only what parseGrokExport reads from it: what a service that carries an

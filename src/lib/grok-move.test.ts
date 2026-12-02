@@ -145,4 +145,27 @@ describe("files found on this computer", () => {
     expect(found.bots.find((bot) => bot.name === "Drew")).toMatchObject({ title: "Newest", memories: ["a"] });
     expect(found.refused).toEqual([{ file: "grok-bot-export-bad.json", error: expect.stringContaining("passwords or keys") }]);
   });
+
+  it("keeps the longer title of two files that disagree, reports it, and names the Bot in the preview", () => {
+    const found = foundExports([
+      file("grok-bot-export-desk-a.json", [{ name: "Desk", title: "Desk" }], 1),
+      file("grok-bot-export-desk-b.json", [{ name: "Desk", title: "Customer success desk" }], 2),
+    ]);
+    expect(found.bots.map((bot) => [bot.name, bot.title])).toEqual([["Desk", "Customer success desk"]]);
+    expect(found.conflicts).toEqual([{ bot: "Desk", field: "title" }]);
+    expect(found.refused).toEqual([]);
+    expect(previewGrokMove(found.bots, facts(), found.conflicts).merged).toEqual(["Desk"]);
+    expect(previewGrokMove(found.bots, facts()).merged).toEqual([]);
+  });
+
+  it("names no Bot that is already here, since nothing of it comes over", () => {
+    const found = foundExports([
+      file("grok-bot-export-desk-a.json", [{ name: "Desk", title: "Desk" }], 1),
+      file("grok-bot-export-desk-b.json", [{ name: "Desk", title: "Customer success desk" }], 2),
+    ]);
+    const first = previewGrokMove(found.bots, facts()).plans[0]!;
+    const here = previewGrokMove(found.bots, facts({ bots: [{ id: "here-Desk", name: "Desk", installedPackage: { id: first.packageId, name: "Desk" } as never }] }), found.conflicts);
+    expect(here.plans).toEqual([]);
+    expect(here.merged).toEqual([]);
+  });
 });

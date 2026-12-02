@@ -12,7 +12,7 @@ import { api } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { useStoreSelector } from "@/state/store-select";
 import type { LocaleKey } from "@/locales";
-import { GROK_EXPORT_MAX_CHARS, GROK_EXPORT_PROMPT, parseGrokExport, type GrokBot } from "../../shared/grok-import";
+import { GROK_EXPORT_MAX_CHARS, GROK_EXPORT_PROMPT, parseGrokExportWithConflicts, type GrokBot, type GrokMergeConflict } from "../../shared/grok-import";
 
 const PRIMARY = "ui-button ui-button-primary min-h-9 px-4 text-[14px]";
 const SECONDARY = "ui-button min-h-9 px-4 text-[14px]";
@@ -43,7 +43,7 @@ export function BotCounts({ heading, skills, routines, memories, notes, skillsOf
   );
 }
 
-export function GrokMoveLines({ paused, history = null, files = null, apps, moved, unreadable, failed = [] }: { paused: string | null; history?: string | null; files?: string | null; apps: number; moved: readonly string[]; unreadable: readonly string[]; failed?: readonly string[] }) {
+export function GrokMoveLines({ paused, history = null, files = null, apps, moved, unreadable, failed = [], merged = [] }: { paused: string | null; history?: string | null; files?: string | null; apps: number; moved: readonly string[]; unreadable: readonly string[]; failed?: readonly string[]; merged?: readonly string[] }) {
   const lines = [
     history,
     paused,
@@ -52,6 +52,7 @@ export function GrokMoveLines({ paused, history = null, files = null, apps, move
     moved.length ? t("grokMove.alreadyHere", { names: moved.join(", ") }) : null,
     unreadable.length ? t("grokMove.unreadable", { names: unreadable.join(", ") }) : null,
     failed.length ? t("grokMove.notAdded", { names: failed.join(", ") }) : null,
+    ...merged.map((name) => t("grokMove.warning.mergedFields", { name })),
   ].filter((line) => line !== null);
   return lines.length > 0 && <div className="flex flex-col gap-1">{lines.map((line) => <p key={line} className={LINE}>{line}</p>)}</div>;
 }
@@ -189,7 +190,8 @@ export function GrokMoveDialog({ onClose, inline = false }: { onClose: () => voi
   const lastSeq = useRef(0);
   /** The Bots in the preview came through the link, so a finished import ends it. */
   const viaLink = useRef(false);
-  const arrived = useMemo(() => foundExports(arrivedFiles).bots, [arrivedFiles]);
+  const arrivedFound = useMemo(() => foundExports(arrivedFiles), [arrivedFiles]);
+  const arrived = arrivedFound.bots;
   /** Leaving the dialog ends the link, so nothing stays open to the internet once the person has left the move. */
   const linkOpen = useRef(false);
   const left = useRef(false);
@@ -240,12 +242,12 @@ export function GrokMoveDialog({ onClose, inline = false }: { onClose: () => voi
     setConnecting(false);
   };
 
-  const show = async (read: () => GrokBot[], fromLink = false) => {
+  const show = async (read: () => { bots: GrokBot[]; conflicts: GrokMergeConflict[] }, fromLink = false) => {
     try {
-      const bots = read();
+      const { bots, conflicts } = read();
       viaLink.current = fromLink;
       const servers = await api<{ servers?: Array<{ name: string }> }>("/api/mcp/servers").then((answer) => answer.servers ?? [], () => []);
-      setPreview(previewGrokMove(bots, { bots: store.state().bots, servers: new Set(servers.map((server) => server.name)), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
+      setPreview(previewGrokMove(bots, { bots: store.state().bots, servers: new Set(servers.map((server) => server.name)), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }, conflicts));
       setError("");
     } catch (cause) {
       setError(grokErrorText(cause));
@@ -265,9 +267,10 @@ export function GrokMoveDialog({ onClose, inline = false }: { onClose: () => voi
       (cause: unknown) => { throw new Error(refusal(file.name, grokErrorText(cause))); },
     );
     void Promise.all(files.map(read)).then((parts) => show(() => {
-      const { bots, refused: [first] } = foundExports(parts);
+      const found = foundExports(parts);
+      const [first] = found.refused;
       if (first) throw new Error(refusal(first.file, first.error));
-      return bots;
+      return found;
     }), (cause: unknown) => setError(grokErrorText(cause)));
   };
   // The chat box behind this dialog attaches any file dropped on the window, and one Send would hand a private export to its
@@ -347,15 +350,15 @@ export function GrokMoveDialog({ onClose, inline = false }: { onClose: () => voi
               ))}
               <GrokMoveLines history={local ? t("grokMove.historyPreview") : null} paused={preview.plans.some((plan) => plan.routines > 0) ? t("grokMove.pausedPreview") : null}
                 apps={preview.plans.reduce((total, plan) => total + plan.apps, 0)}
-                moved={local ? [] : preview.moved.map(({ name }) => name)} unreadable={preview.unreadable} />
+                moved={local ? [] : preview.moved.map(({ name }) => name)} unreadable={preview.unreadable} merged={preview.merged} />
               {local && preview.moved.length > 0 && <p className={LINE}>{t("grokMove.alreadyHereChats", { names: preview.moved.map(({ name }) => name).join(", ") })}</p>}
             </>
           ) : (
             <BringBack local={local} look={look} found={found} reply={reply} error={error} onReply={setReply}
-              onFiles={(files) => readFiles.current(files)} onFound={() => void show(() => found.bots)}
+              onFiles={(files) => readFiles.current(files)} onFound={() => void show(() => found)}
               connect={local && connector.available && (
                 <ConnectGrokBot url={connector.connectorUrl} stopped={connector.stopped} names={arrived.map((bot) => bot.name)} error={connectFailed} busy={connecting}
-                  onConnect={() => void connect()} onUse={() => void show(() => arrived, true)} />
+                  onConnect={() => void connect()} onUse={() => void show(() => arrivedFound, true)} />
               )} />
           )}
         </div>
@@ -375,7 +378,7 @@ export function GrokMoveDialog({ onClose, inline = false }: { onClose: () => voi
               </button>
             </>
           ) : (
-            <button type="button" data-grok-move-continue disabled={!reply.trim()} onClick={() => void show(() => parseGrokExport(reply))} className={PRIMARY}>{t("onboarding.continue")}</button>
+            <button type="button" data-grok-move-continue disabled={!reply.trim()} onClick={() => void show(() => parseGrokExportWithConflicts(reply))} className={PRIMARY}>{t("onboarding.continue")}</button>
           )}
         </div>
       </div>
