@@ -378,10 +378,8 @@ export async function issueRelayToken(request: Request, env: Env): Promise<Respo
   const parsed = requestSchema.safeParse(await readBoundedJSON(request).catch(() => null));
   const installation = await requireAuthenticatedInstallation(request, env);
   const now = Date.now();
-  if (!parsed.success) {
-    await env.DB.batch(checkInStatements(env, installation, now));
-    throw new HTTPError(400, "invalid_request");
-  }
+  // A rejected body did not report a release, so it is not a sighting.
+  if (!parsed.success) throw new HTTPError(400, "invalid_request");
 
   // The one request every relay-capable desktop makes each hour: keep the stored
   // release current in the same check-in write so a self-updated desktop is never
