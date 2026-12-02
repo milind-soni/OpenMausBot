@@ -2208,6 +2208,23 @@ describe("agents-proxy MCP surface", () => {
     }
   });
 
+  it("lists the skills the bot's MCP servers offer with the source that imports each, and ranks them for a query", async () => {
+    const before = skillsResponse;
+    const source = "mcp:context7:skill://context7-mcp/SKILL.md";
+    skillsResponse = { skills: [], staged: [], offered: [{ server: "context7", name: "context7-mcp", description: "Look up current library docs\nwith Context7.", source }] };
+    try {
+      const listed = (await callTool("skills_list", {})).result.content[0].text as string;
+      expect(listed).not.toContain("no imported skills");
+      expect(listed).toContain(`- context7-mcp (from MCP server "context7"; add it with skill_manage action="import" source="${source}"): Look up current library docs with Context7.`);
+      const found = (await callTool("skills_list", { query: "library docs" })).result.content[0].text as string;
+      expect(found).toContain("No enabled skill matches");
+      expect(found).toContain(`source="${source}"`);
+      expect((await callTool("skills_list", { query: "deploy a preview" })).result.content[0].text).not.toContain("context7");
+    } finally {
+      skillsResponse = before;
+    }
+  });
+
   it("lists, views, and stages skills without enabling them", async () => {
     const list = await rpc("tools/list");
     const manage = list.result.tools.find((t: { name: string }) => t.name === "skill_manage");

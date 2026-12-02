@@ -2463,7 +2463,7 @@
           },
           "source": {
             "type": "string",
-            "description": "create or update: the URL, folder or 'conversation' it came from. import: owner/repo, a GitHub link to the skill's folder or SKILL.md, or a skills.sh link."
+            "description": "create or update: the URL, folder or 'conversation' it came from. import: owner/repo, a GitHub skill folder or SKILL.md link, a skills.sh link, or skills_list's mcp: source."
           },
           "all_bots": {
             "type": "boolean",
