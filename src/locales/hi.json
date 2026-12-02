@@ -2981,6 +2981,7 @@
   "voice.liveCall.fishAgentHelp": "डिफ़ॉल्ट एजेंट इस्तेमाल करने के लिए खाली छोड़ें। कस्टम Fish Live 3 एजेंट को सिस्टम प्रॉम्प्ट बदलने की अनुमति देनी चाहिए और उसमें delegate क्लाइंट टूल होना चाहिए।",
   "voice.fish.modelDrama": "Drama 3",
   "server.voice.noNoteNoVoice": "इस जवाब के साथ वॉइस नोट नहीं: इस बॉट के लिए अभी कोई आवाज़ सेट नहीं है।",
+  "server.video.firstClipCost": "क्लिप आपकी {provider} कुंजी पर पैसे खर्च करते हैं: हर क्लिप का शुल्क वहीं लगता है। बॉट क्लिप पर एक दिन में अधिकतम {cap} खर्च करते हैं।",
   "server.voice.noNoteFailed": "इस जवाब के साथ वॉइस नोट नहीं: आवाज़ नहीं बन सकी ({reason})।",
   "server.voice.turnEnded": "मैं पूरा करने से पहले रुक गया: {reason}",
   "botApi.title": "Bot API",

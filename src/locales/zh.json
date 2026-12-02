@@ -10885,6 +10885,7 @@
   "botIdentity.ai.openImageSettings": "打开图片设置",
   "botIdentity.ai.getGeminiKey": "获取 Gemini API 密钥",
   "server.voice.noNoteNoVoice": "这条回复没有语音留言：这个机器人还没有设置声音。",
+  "server.video.firstClipCost": "视频片段会在你的 {provider} 密钥上产生费用：每个片段都在那里计费。机器人每天在片段上最多花费 {cap}。",
   "server.voice.noNoteFailed": "这条回复没有语音留言：无法生成声音（{reason}）。",
   "agentEndpoints.responses": "使用 API 密钥而非 OAuth。网关必须支持流式 Responses（/v1/responses），包括工具调用。仅支持 Chat Completions 是不够的。请使用 HTTPS 或到 localhost 的安全隧道。",
   "agentEndpoints.messages": "使用 API 密钥而非 OAuth。网关必须支持 Anthropic Messages（/v1/messages），包括流式和工具调用。HTTP 会以明文发送你的密钥；建议使用 HTTPS 或安全隧道。",

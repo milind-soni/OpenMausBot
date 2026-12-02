@@ -5797,6 +5797,7 @@
   "voice.liveCall.fishAgentId": "ID del agente de Fish Audio",
   "voice.liveCall.fishAgentHelp": "Déjalo en blanco para usar el agente predeterminado. Un agente propio de Fish Live 3 debe permitir cambiar el prompt del sistema y tener la herramienta de cliente delegate.",
   "server.voice.noNoteNoVoice": "Sin nota de voz en esta respuesta: este bot todavía no tiene una voz configurada.",
+  "server.video.firstClipCost": "Los clips cuestan dinero en tu clave de {provider}: cada uno se cobra allí. Los bots gastan como máximo {cap} al día en clips.",
   "server.voice.noNoteFailed": "Sin nota de voz en esta respuesta: no se pudo generar la voz ({reason}).",
   "server.voice.turnEnded": "Me detuve antes de terminar: {reason}",
   "botApi.title": "Bot API",

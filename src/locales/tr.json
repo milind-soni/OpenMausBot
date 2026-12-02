@@ -5289,6 +5289,7 @@
   "voice.liveCall.fishAgentId": "Fish Audio ajan kimliği",
   "voice.liveCall.fishAgentHelp": "Varsayılan ajanı kullanmak için boş bırakın. Özel bir Fish Live 3 ajanı, sistem isteminin değiştirilmesine izin vermeli ve delegate istemci aracına sahip olmalıdır.",
   "server.voice.noNoteNoVoice": "Bu yanıt için sesli not yok: bu botun henüz ayarlanmış bir sesi yok.",
+  "server.video.firstClipCost": "Klipler {provider} anahtarınızda ücretlidir: her biri orada ücretlendirilir. Botlar kliplere günde en fazla {cap} harcar.",
   "server.voice.noNoteFailed": "Bu yanıt için sesli not yok: ses oluşturulamadı ({reason}).",
   "server.voice.turnEnded": "Bitirmeden durdum: {reason}",
   "botApi.title": "Bot API",

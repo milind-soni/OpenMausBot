@@ -3241,6 +3241,7 @@
   "voice.liveCall.fishAgentHelp": "Leer lassen, um den Standard-Agenten zu verwenden. Ein eigener Fish-Live-3-Agent muss das Überschreiben des Systemprompts erlauben und das Client-Tool „delegate“ haben.",
   "voice.fish.modelDrama": "Drama 3",
   "server.voice.noNoteNoVoice": "Keine Sprachnachricht zu dieser Antwort: Für diesen Bot ist noch keine Stimme eingerichtet.",
+  "server.video.firstClipCost": "Clips kosten Geld auf deinem {provider}-Schlüssel: Jeder wird dort abgerechnet. Bots geben höchstens {cap} pro Tag für Clips aus.",
   "server.voice.noNoteFailed": "Keine Sprachnachricht zu dieser Antwort: Die Stimme konnte nicht erzeugt werden ({reason}).",
   "server.voice.turnEnded": "Ich habe aufgehört, bevor ich fertig war: {reason}",
   "botApi.title": "Bot API",

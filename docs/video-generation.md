@@ -16,11 +16,14 @@ result with `attach_file`.
 
 ## Setup
 
-Open **Settings → AI → Video generation** (shown in Advanced mode). Choose:
+Open **Settings → AI → Video generation** (listed in Advanced mode only;
+Simple mode uses the defaults, and a bot's link opens just this section).
+Choose:
 
 - **Provider**: OpenRouter, Gemini, Grok (xAI) or ModelGo. Until you choose
   one, it is the first you have connected, in that order. Your own choice
-  always wins.
+  always wins: a model the bot's call names is used only while Settings are
+  on Automatic, since a call cannot show whether you named it.
 - **Model**: the provider's video models, each with what one second costs at
   720p. The default is the provider's first model in the table below.
   - OpenRouter: its live video catalog (`/api/v1/videos/models`, fetched
@@ -64,7 +67,7 @@ switch: every bot on the installation can use it, within the limits below.
 | `first_frame`, `last_frame` | A PNG, JPEG or WebP in the working folder, up to 10 MB, that the clip starts from or ends on. |
 | `references` | Up to 4 images that fix the look or a character across clips. |
 | `save_as` | A new `.mp4` path in the working folder. `videos/clip-<yyyymmdd-hhmmss>.mp4` when omitted. |
-| `model` | Only when the person named one. It must be in the catalog. |
+| `model` | Only when the person named one. It must be in the catalog. Used only while Settings are on Automatic. |
 | `quote` | `true` answers the price and the settings that would be used. Nothing is made, spent or counted. |
 
 The answer names the saved path, the settings used and the cost, for example
@@ -93,6 +96,10 @@ provider can still charge for one, unless ModelGo says it was `not_charged`.
 
 ## Guardrails
 
+- **Told once**: before a bot's first paid clip on a provider's key, the chat
+  shows one line saying clips cost money on that key and the day's cap. It is
+  shown once per person and provider, and remembered across restarts. Images
+  and voiceovers get no such line.
 - **Only for a person**: `generate_video` makes a clip only in a turn a
   person's own message started. A routine, a webhook, an outside app, a guest
   or a room goal's coordinator is refused, so nothing spends the key

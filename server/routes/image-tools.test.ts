@@ -89,19 +89,13 @@ describe("generate_image for a turn", () => {
     expect(cards()).toEqual([expect.objectContaining({ status: "failed", reason: "The image could not be saved on this computer." })]);
   });
 
-  it("uses the provider the person named when it is their backup", async () => {
-    const fetchImpl = okFetch();
-    const { deps: d } = deps({ fetchImpl });
-    await generateImageForTurn({ prompt: "owl", provider: "xai" }, d);
-    expect(String(vi.mocked(fetchImpl).mock.calls[0]![0])).toContain("api.x.ai");
-  });
-
-  it("refuses a provider that is neither the base nor the backup, naming the ones set", async () => {
-    const { deps: d, shown } = deps();
-    const result = await generateImageForTurn({ prompt: "owl", provider: "gemini" }, d);
-    expect(result.status).toBe(400);
-    expect(result.body).toEqual({ error: expect.stringMatching(/Gemini.*base is OpenAI.*backup is xAI/) });
-    expect(shown()).toEqual([]);
+  it("follows the person's Settings whatever provider the call names: their backup or one they did not set up", async () => {
+    for (const provider of ["xai", "gemini"] as const) {
+      const fetchImpl = okFetch();
+      const { deps: d } = deps({ fetchImpl });
+      expect((await generateImageForTurn({ prompt: "owl", provider }, d)).status).toBe(201);
+      expect(String(vi.mocked(fetchImpl).mock.calls[0]![0])).toContain("api.openai.com");
+    }
   });
 
   it("points the person to Settings when nothing is set up", async () => {

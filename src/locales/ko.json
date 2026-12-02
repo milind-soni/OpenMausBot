@@ -7077,6 +7077,7 @@
   "composer.queued.seePlans": "요금제 보기",
   "settings.threads.starter": "Starter는 봇당 한 번에 스레드 하나를 실행하고, 더 큰 요금제는 더 많이 실행합니다. 봇이 스스로 시작한 작업은 그대로 실행되며, 봇마다 하나씩 쓸 수 있습니다.",
   "server.voice.noNoteNoVoice": "이 답변에는 음성 메모가 없어요: 이 봇에 아직 목소리가 설정되지 않았어요.",
+  "server.video.firstClipCost": "클립은 {provider} 키로 비용이 들어요: 하나하나 그쪽에 청구돼요. 봇이 클립에 쓰는 금액은 하루 최대 {cap}이에요.",
   "server.voice.noNoteFailed": "이 답변에는 음성 메모가 없어요: 목소리를 만들지 못했어요 ({reason}).",
   "server.voice.turnEnded": "끝내기 전에 멈췄어요: {reason}",
   "botApi.title": "Bot API",

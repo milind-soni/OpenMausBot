@@ -9652,6 +9652,7 @@
   "botIdentity.ai.openImageSettings": "開啟圖片設定",
   "botIdentity.ai.getGeminiKey": "取得 Gemini API 金鑰",
   "server.voice.noNoteNoVoice": "這則回覆沒有語音留言：這個機器人還沒有設定聲音。",
+  "server.video.firstClipCost": "影片片段會在你的 {provider} 金鑰上產生費用：每個片段都在那裡計費。機器人每天在片段上最多花費 {cap}。",
   "server.voice.noNoteFailed": "這則回覆沒有語音留言：無法產生聲音（{reason}）。",
   "server.voice.turnEnded": "我在完成前停下了：{reason}",
   "phone.code.e2e.wifi": "此 Wi-Fi",

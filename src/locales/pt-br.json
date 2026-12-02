@@ -8681,6 +8681,7 @@
   "composer.queued.seePlans": "Ver planos",
   "settings.threads.starter": "O Starter permite uma conversa por vez em cada bot; planos maiores permitem mais. Cada bot tem sua própria vaga. O trabalho que o bot inicia por conta própria continua rodando.",
   "server.voice.noNoteNoVoice": "Sem nota de voz nesta resposta: este bot ainda não tem uma voz configurada.",
+  "server.video.firstClipCost": "Os clipes custam dinheiro na sua chave do {provider}: cada um é cobrado lá. Os bots gastam no máximo {cap} por dia com clipes.",
   "server.voice.noNoteFailed": "Sem nota de voz nesta resposta: não foi possível gerar a voz ({reason}).",
   "server.voice.turnEnded": "Parei antes de terminar: {reason}",
   "botApi.title": "API do bot",

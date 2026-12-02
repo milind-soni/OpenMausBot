@@ -129,6 +129,16 @@ describe("generate_video for a turn", () => {
     expect((await t.make()).status).toBe(201);
   });
 
+  it("says before each clip it sends which provider bills it and the day's cap, and nothing for a quote", async () => {
+    const t = await setup({ cfg: { openrouter: { key: KEY }, videoGen: { dailyUsd: 5 } } });
+    const told: Array<[string, number]> = [];
+    t.deps.firstClip = (provider, cap) => { told.push([provider, cap]); };
+    await t.make({ quote: true });
+    expect(told).toEqual([]);
+    expect((await t.make()).status).toBe(201);
+    expect(told).toEqual([["OpenRouter", 5]]);
+  });
+
   it("snaps the length up to one the model makes, or to its longest, and the size to its nearest", async () => {
     const t = await setup();
     expect(text(await t.make({ quote: true, model: "google/veo-3.1", seconds: 5 }))).toContain("(google/veo-3.1, 6 s, 720p, 16:9, with audio)");

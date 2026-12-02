@@ -3414,6 +3414,7 @@
   "voice.liveCall.fishAgentHelp": "Залиште порожнім, щоб використати агента за замовчуванням. Власний агент Fish Live 3 має дозволяти заміну системного промпту й мати клієнтський інструмент delegate.",
   "voice.fish.modelDrama": "Drama 3",
   "server.voice.noNoteNoVoice": "Без голосової нотатки до цієї відповіді: цей бот ще не має налаштованого голосу.",
+  "server.video.firstClipCost": "Кліпи коштують грошей на вашому ключі {provider}: кожен оплачується там. Боти витрачають на кліпи не більше {cap} на день.",
   "server.voice.noNoteFailed": "Без голосової нотатки до цієї відповіді: не вдалося створити голос ({reason}).",
   "server.voice.turnEnded": "Я зупинився, не завершивши: {reason}",
   "botApi.title": "Bot API",

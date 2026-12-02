@@ -151,23 +151,25 @@ export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, ed
   }
 
   const { primary, fallback } = imageSlots(deps.cfg);
-  const settingsSlot = imageChosenInSettings(deps.cfg) && (!provider || primary.provider === provider || fallback?.provider === provider);
-  // Auto unless the person's Settings answer this call: a provider the bot named is routed within when Settings do not name it.
-  let routed = deps.router && !settingsSlot
-    ? await deps.router.images(deps.cfg, { prompt, references: referencePaths?.length ?? 0, editOrGif: Boolean(edit || format), ...(provider && { provider }) })
+  // The person's Settings pick makes every image. A call cannot show whether the person named the provider, so one named
+  // in it only steers Automatic.
+  const chosen = imageChosenInSettings(deps.cfg);
+  const named = chosen ? undefined : provider;
+  let routed = deps.router && !chosen
+    ? await deps.router.images(deps.cfg, { prompt, references: referencePaths?.length ?? 0, editOrGif: Boolean(edit || format), ...(named && { provider: named }) })
     : [];
-  if (provider && deps.router && !settingsSlot && !routed.length) {
-    if (!imageProviderKey(deps.cfg, provider)) return { status: 409, body: { error: `${imageProviderName(provider)} is not connected on this computer, so no image was made. Leave provider out to use what is connected.` } };
+  if (named && deps.router && !routed.length) {
+    if (!imageProviderKey(deps.cfg, named)) return { status: 409, body: { error: `${imageProviderName(named)} is not connected on this computer, so no image was made. Leave provider out to use what is connected.` } };
     // Connected but none of its models makes this (a GIF, a markup edit): its default says why.
-    routed = [{ provider, model: IMAGE_DEFAULT_MODELS[provider] }];
+    routed = [{ provider: named, model: IMAGE_DEFAULT_MODELS[named] }];
   }
   let slot: "primary" | "fallback" | undefined;
-  if (provider && !routed.length) {
-    const base = primary.provider === provider;
-    const backup = fallback?.provider === provider;
+  if (named && !routed.length) {
+    const base = primary.provider === named;
+    const backup = fallback?.provider === named;
     if (!base && !backup) {
       const set = `the base is ${imageProviderName(primary.provider)}${fallback ? ` and the backup is ${imageProviderName(fallback.provider)}` : " and there is no backup"}`;
-      return { status: 400, body: { error: `${imageProviderName(provider)} is not one of the person's image providers: ${set}. Use one of those, or ask the person to change it in Settings.` } };
+      return { status: 400, body: { error: `${imageProviderName(named)} is not one of the person's image providers: ${set}. Use one of those, or ask the person to change it in Settings.` } };
     }
     if (!(base && backup)) slot = base ? "primary" : "fallback";
   } else if (!routed.length && !imageGenerationReady(deps.cfg)) {

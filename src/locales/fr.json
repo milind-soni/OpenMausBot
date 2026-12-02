@@ -2983,6 +2983,7 @@
   "voice.liveCall.fishAgentHelp": "Laissez vide pour utiliser l'agent par défaut. Un agent Fish Live 3 personnalisé doit autoriser le remplacement du prompt système et disposer de l'outil client delegate.",
   "voice.fish.modelDrama": "Drama 3",
   "server.voice.noNoteNoVoice": "Pas de note vocale pour cette réponse : ce bot n’a pas encore de voix configurée.",
+  "server.video.firstClipCost": "Les clips coûtent de l’argent sur ta clé {provider} : chacun y est facturé. Les bots dépensent au plus {cap} par jour en clips.",
   "server.voice.noNoteFailed": "Pas de note vocale pour cette réponse : la voix n’a pas pu être générée ({reason}).",
   "server.voice.turnEnded": "Je me suis arrêté avant d’avoir fini : {reason}",
   "botApi.title": "Bot API",

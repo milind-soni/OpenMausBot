@@ -196,10 +196,10 @@ When the backup makes the image, the bot is told why the base did not, such as
 `OpenAI image generation failed (HTTP 401, model gpt-image-2)`. When both fail,
 the error names both reasons.
 
-When the person names a provider ("make it with Grok"), the bot passes it and
-only that provider is tried; it must be the base or the backup. When the base
-and the backup are the same provider, naming it keeps the normal base-then-backup
-order.
+A provider chosen in Settings makes every image, whatever provider the bot's
+call names: a call cannot show whether the person or the bot named it. With
+Settings on Automatic, a provider the call names ("make it with Grok") steers
+the choice to that provider's models.
 
 A generation stops when the bot's tool call goes away (the turn is stopped or
 the engine gives up on the call), and nothing is attached.

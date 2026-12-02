@@ -10957,6 +10957,7 @@
   "botIdentity.ai.openImageSettings": "Impostazioni delle immagini aperte",
   "botIdentity.ai.getGeminiKey": "Ottieni una chiave API Gemini",
   "server.voice.noNoteNoVoice": "Nessuna nota vocale con questa risposta: questo bot non ha ancora una voce impostata.",
+  "server.video.firstClipCost": "I clip costano denaro sulla tua chiave {provider}: ognuno viene addebitato lì. I bot spendono al massimo {cap} al giorno in clip.",
   "server.voice.noNoteFailed": "Nessuna nota vocale con questa risposta: non è stato possibile creare la voce ({reason}).",
   "agentEndpoints.responses": "Usa una chiave API senza OAuth. Il gateway deve supportare Responses in streaming (/v1/responses), incluse le chiamate agli strumenti. I soli completamenti chat non bastano. Usa HTTPS o un tunnel sicuro verso localhost.",
   "agentEndpoints.messages": "Usa una chiave API senza OAuth. Il gateway deve supportare Anthropic Messages (/v1/messages), con streaming e chiamate agli strumenti. HTTP invia la chiave in chiaro; preferisci HTTPS o un tunnel sicuro.",

@@ -181,14 +181,15 @@ describe("generate_image with the router", () => {
     expect(cards()[0]).toMatchObject({ status: "done", model: "gemini-3.1-flash-image" });
   });
 
-  it("lets a provider the bot names, then the person's Settings, win over the router", async () => {
+  it("lets the person's Settings, then a provider the call names, win over the router", async () => {
     const t = await providers();
     const named = imageDeps({ ...OPENAI, ...GEMINI }, t);
     expect((await generateImageForTurn({ prompt: "a misty forest", provider: "openai" }, named.deps)).body).toEqual({ text: expect.stringContaining("OpenAI (gpt-image-2)") });
     const settings = imageDeps({ ...OPENAI, ...GEMINI, imageGen: { geminiKey: "AIza-gemini", primary: { provider: "gemini", model: "gemini-2.5-flash-image" } } }, t);
     expect((await generateImageForTurn({ prompt: "a logo" }, settings.deps)).body).toEqual({ text: expect.stringContaining("Gemini (gemini-2.5-flash-image)") });
+    // A call cannot show whether the person named the provider, so the person's Settings pick wins over it.
     const both = imageDeps({ ...OPENAI, ...GEMINI, imageGen: { geminiKey: "AIza-gemini", primary: { provider: "gemini" } } }, t);
-    expect((await generateImageForTurn({ prompt: "a misty forest", provider: "openai" }, both.deps)).body).toEqual({ text: expect.stringContaining("OpenAI (gpt-image-2)") });
+    expect((await generateImageForTurn({ prompt: "a misty forest", provider: "openai" }, both.deps)).body).toEqual({ text: expect.stringContaining("Gemini (") });
     const absent = imageDeps(GEMINI, t);
     expect((await generateImageForTurn({ prompt: "a forest", provider: "xai" }, absent.deps)).body).toEqual({ error: "xAI is not connected on this computer, so no image was made. Leave provider out to use what is connected." });
   });
@@ -242,7 +243,7 @@ describe("generate_video with the router", () => {
   const posts = (t: Awaited<ReturnType<typeof providers>>) => [...t.openrouter.requests.filter((request) => request.method === "POST").map((request) => `openrouter ${String(request.body?.model)}`),
     ...t.modelgo.requests.filter((request) => request.method === "POST").map((request) => `modelgo ${String(request.body?.model)}`)];
 
-  it("makes the clip with the routed model, and a model the bot names or the person set wins", async () => {
+  it("makes the clip with the routed model; the person's Settings pick wins, and a model the call names steers only Automatic", async () => {
     const t = await providers();
     const auto = videoDeps({ ...OPENROUTER, ...MODELGO }, t);
     expect((await generateVideoForTurn({ prompt: "waves on a beach" }, auto)).body).toEqual({ text: expect.stringContaining("made by google/veo-3.1-lite on OpenRouter") });
@@ -250,6 +251,8 @@ describe("generate_video with the router", () => {
     expect((await generateVideoForTurn({ prompt: "waves", model: "minimax-h3" }, named)).body).toEqual({ text: expect.stringContaining("made by minimax-h3 on ModelGo") });
     const settings = videoDeps({ ...OPENROUTER, ...MODELGO, videoGen: { provider: "openrouter", model: "bytedance/seedance-2.0-mini" } }, t);
     expect((await generateVideoForTurn({ prompt: "waves" }, settings)).body).toEqual({ text: expect.stringContaining("made by bytedance/seedance-2.0-mini on OpenRouter") });
+    const overridden = videoDeps({ ...OPENROUTER, ...MODELGO, videoGen: { provider: "openrouter", model: "bytedance/seedance-2.0-mini" } }, t);
+    expect((await generateVideoForTurn({ prompt: "waves", model: "minimax-h3" }, overridden)).body).toEqual({ text: expect.stringContaining("made by bytedance/seedance-2.0-mini on OpenRouter") });
   });
 
   it("sends the clip to the next routed model when one is refused before any job, and never after one may have started", async () => {

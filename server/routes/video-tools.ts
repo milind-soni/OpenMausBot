@@ -67,8 +67,10 @@ export interface VideoToolDeps {
   signal: AbortSignal;
   clock?: VideoClock;
   now?: () => Date;
-  /** Picks the model when the bot named none and the person chose none in Settings, or finds the one the bot named. */
+  /** Picks the model when the person chose none in Settings, the one the bot named first. */
   router?: Pick<MediaRouter, "videos">;
+  /** Called just before a clip is sent, with the provider that bills it: the first paid clip on a key gets a line in the chat. */
+  firstClip?: (provider: string, capUsd: number) => void;
 }
 
 type Outcome = { status: number; body: { text: string } | { error: string } };
@@ -85,11 +87,13 @@ interface Clip {
   settings: VideoSettings;
 }
 
-/** The clips to try, best first: the routed models unless the person chose a provider or model in Settings and the bot named
- * none; else the one Settings give. A refusal when none can be made. */
+/** The clips to try, best first: the one Settings give when the person chose a provider or model there, whatever the bot
+ * named (a call cannot show whether the person named the model); else the routed models, the bot's named one first. A
+ * refusal when none can be made. */
 async function clipChoices(ask: { prompt: string; model?: string }, plan: VideoAsk, deps: VideoToolDeps): Promise<Clip[] | Outcome> {
-  if (deps.router && (ask.model || !videoChosenInSettings(deps.cfg))) {
-    const routed = await deps.router.videos(deps.cfg, { ...plan, prompt: ask.prompt, ...(ask.model && { model: ask.model }) });
+  const named = videoChosenInSettings(deps.cfg) ? undefined : ask.model;
+  if (deps.router && !videoChosenInSettings(deps.cfg)) {
+    const routed = await deps.router.videos(deps.cfg, { ...plan, prompt: ask.prompt, ...(named && { model: named }) });
     if (routed.length) return routed.slice(0, ROUTE_TRIES).map(({ provider, settings }) => ({ entry: deps.providers[provider], key: videoKey(deps.cfg, provider), settings }));
   }
   const provider = videoProvider(deps.cfg);
@@ -99,9 +103,9 @@ async function clipChoices(ask: { prompt: string; model?: string }, plan: VideoA
   if (!deps.turn) return refuse(409, VIDEO_MESSAGES.noTurn);
   const catalog = await entry.catalog(key);
   if (!catalog) return refuse(502, VIDEO_MESSAGES.noCatalog(entry.name));
-  const chosen = ask.model ?? deps.cfg.videoGen?.model?.trim();
+  const chosen = named ?? deps.cfg.videoGen?.model?.trim();
   const model = videoModelFor(catalog, entry, chosen);
-  if (!model) return refuse(400, `${entry.name} has no video model ${(chosen || entry.defaultModel).slice(0, 200)}. ${ask.model ? "Leave model out to use the person's own choice." : "Ask the person to pick another in Settings → AI → Video generation."}`);
+  if (!model) return refuse(400, `${entry.name} has no video model ${(chosen || entry.defaultModel).slice(0, 200)}. ${named ? "Leave model out to use the person's own choice." : "Ask the person to pick another in Settings → AI → Video generation."}`);
   const settings = planVideo(model, plan);
   return typeof settings === "string" ? refuse(400, settings) : [{ entry, key, settings }];
 }
@@ -153,6 +157,7 @@ export async function generateVideoForTurn(raw: unknown, deps: VideoToolDeps): P
     });
     try {
       sent = true;
+      deps.firstClip?.(entry.name, capUsd);
       let outcome = await makeVideo(entry, key, order(settings), temp, deps.signal, deps.clock);
       // A refusal came before any job, so nothing was charged: the next routed model makes the clip instead.
       for (const next of clips.slice(1)) {
@@ -162,6 +167,7 @@ export async function generateVideoForTurn(raw: unknown, deps: VideoToolDeps): P
         if (!deps.daily.reserve(next.settings.usd, capUsd)) break;
         ({ entry, key, settings } = next);
         held = spent = settings.usd;
+        deps.firstClip?.(entry.name, capUsd);
         outcome = await makeVideo(entry, key, order(settings), temp, deps.signal, deps.clock);
       }
       if (outcome.kind === "refused") {
@@ -215,7 +221,7 @@ export interface VideoRouteContext {
   show: VideoToolDeps["show"];
 }
 
-export function createVideoToolRoutes(deps: { config: () => VideoCredentials; providers: VideoProviders; dataDir: string; conversationImage: (threadId: string, file: string) => string | null; liveTurn: (threadId: string) => string | undefined; card: MediaCards["open"]; clock?: VideoClock; router?: VideoToolDeps["router"] }) {
+export function createVideoToolRoutes(deps: { config: () => VideoCredentials; providers: VideoProviders; dataDir: string; conversationImage: (threadId: string, file: string) => string | null; liveTurn: (threadId: string) => string | undefined; card: MediaCards["open"]; clock?: VideoClock; router?: VideoToolDeps["router"]; firstClip?: (threadId: string, provider: string, capUsd: number) => void }) {
   const clips = new Map<string, { turn: string; count: number }>();
   const daily = createVideoDailyCap(deps.dataDir);
   return {
@@ -229,6 +235,7 @@ export function createVideoToolRoutes(deps: { config: () => VideoCredentials; pr
         cfg: deps.config(), providers: deps.providers, personTurn: ctx.personTurn, turn, clips, threadId: ctx.threadId,
         card: (ask) => deps.card({ threadId: ctx.threadId, turnId: turn!, from: ctx.speaker }, ask), show: ctx.show,
         daily, folders: ctx.folders, attached: (file) => deps.conversationImage(ctx.threadId, file), tempDir: join(deps.dataDir, "video-tmp"), signal: call.signal, clock: deps.clock, router: deps.router,
+        ...(deps.firstClip && { firstClip: (provider: string, capUsd: number) => deps.firstClip!(ctx.threadId, provider, capUsd) }),
       });
       ctx.json(ctx.res, outcome.status, outcome.body);
     },
