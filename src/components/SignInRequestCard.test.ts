@@ -89,7 +89,7 @@ describe("SignInRequestCard while it waits", () => {
   it("stays pinned in view while it waits, like the password and connect cards", () => {
     const classes = pendingCardClasses(view());
     expect(classes).toContain("sticky");
-    expect(classes).toContain("z-10");
+    expect(classes).toContain("z-20");
     expect(classes).toContain("bg-composer");
   });
 
@@ -97,7 +97,7 @@ describe("SignInRequestCard while it waits", () => {
     const html = view(undefined, { stays: false });
     const classes = pendingCardClasses(html);
     expect(classes).not.toContain("sticky");
-    expect(classes).not.toContain("z-10");
+    expect(classes).not.toContain("z-20");
     expect(classes).toContain("bg-composer");
     for (const label of ["Open", "Done", "Cancel"]) expect(html).toContain(label);
   });
@@ -291,7 +291,7 @@ describe("PinnedSignInSlot", () => {
     expect(html).toContain("example.com");
     const classes = pendingCardClasses(html);
     expect(classes).not.toContain("sticky");
-    expect(classes).not.toContain("z-10");
+    expect(classes).not.toContain("z-20");
     expect(classes).toContain("bg-composer");
     for (const label of ["Open", "Done", "Cancel"]) expect(html).toContain(label);
   });

@@ -157,7 +157,7 @@ function bridgeFor(origin, { clicked = false, rule = null } = {}) {
 
 it("My Cloud's page gets the update bridge, and it restarts the app only on the person's click", async () => {
   const local = bridgeFor(LOCAL);
-  expect(Object.keys(local.bridge.updater).sort()).toEqual(["check", "install", "onState", "seen"]);
+  expect(Object.keys(local.bridge.updater).sort()).toEqual(["check", "install", "onState", "seen", "setAutomatic"]);
   expect(local.asked, "this computer's page has the whole bridge without asking").toEqual([]);
   await local.bridge.updater.install();
   expect(local.invoked).toEqual([["update:install"]]);
@@ -165,14 +165,16 @@ it("My Cloud's page gets the update bridge, and it restarts the app only on the 
   const rule = mainRule();
   rule.show(page(CLOUD), "cloud");
   const cloud = bridgeFor(CLOUD, { rule });
-  expect(Object.keys(cloud.bridge.updater).sort()).toEqual(["check", "install", "onState", "seen"]);
+  expect(Object.keys(cloud.bridge.updater).sort()).toEqual(["check", "install", "onState", "seen", "setAutomatic"]);
   await expect(cloud.bridge.updater.install()).rejects.toThrow(/Restart to update/);
+  await expect(cloud.bridge.updater.setAutomatic(false), "a page cannot turn updates off without the person's click").rejects.toThrow(/automatic updates/);
   await cloud.bridge.updater.check();
   cloud.bridge.updater.onState(() => {});
   expect(cloud.invoked).toEqual([["update:check"], ["update:get-state"]]);
   const clicked = bridgeFor(CLOUD, { clicked: true, rule });
   await clicked.bridge.updater.install();
-  expect(clicked.invoked).toEqual([["update:install"]]);
+  await clicked.bridge.updater.setAutomatic(false);
+  expect(clicked.invoked).toEqual([["update:install"], ["update:set-automatic", false]]);
 });
 
 it("another server's page never gets the update bridge; My Cloud's does, even while the sign-in restores", () => {
@@ -292,6 +294,49 @@ it("a downloaded update installs by itself at a quiet moment on macOS and Window
   }
 });
 
+it("with automatic updates off, nothing is fetched or installed by itself, a staged update waits for Restart, and Check for updates still works", async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  const quiet = { locked: () => true, idleMs: () => 0, typedAt: () => 0, shown: () => true, busy: () => null, work: async () => null, watch: () => {} };
+  try {
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    let saved = false;
+    const prefs = { autoUpdates: () => saved, setAutoUpdates: (on) => { saved = on; } };
+    const { updater, autoUpdater, handlers } = await load(() => true);
+    updater.startUpdater(quiet, prefs);
+    expect(autoUpdater.autoInstallOnAppQuit, "a download never installs on quit").toBe(false);
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
+    await settle();
+    expect(autoUpdater.checkForUpdates, "no background checks").not.toHaveBeenCalled();
+    expect(await handlers.get("update:get-state")({})).toMatchObject({ status: "idle", automatic: false });
+    expect(updater.unattendedUpdates()).toBe("restart");
+
+    await handlers.get("update:check")({});
+    await settle();
+    expect(autoUpdater.downloadUpdate, "Check for updates still downloads").toHaveBeenCalledTimes(1);
+    const staged = await handlers.get("update:get-state")({});
+    expect(staged.status).toBe("downloaded");
+    expect(staged.installsByItself).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await settle();
+    expect(autoUpdater.quitAndInstall, "no quiet install").not.toHaveBeenCalled();
+
+    expect(await handlers.get("update:set-automatic")({}, true)).toMatchObject({ automatic: true, installsByItself: true });
+    expect(saved).toBe(true);
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(true);
+    expect(await handlers.get("update:set-automatic")({}, false)).toMatchObject({ automatic: false });
+    expect(saved).toBe(false);
+    expect(autoUpdater.autoInstallOnAppQuit, "turning it off stops an install on quit already staged").toBe(false);
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+  }
+});
+
+it("automatic updates are only switched from this app's window", async () => {
+  const { updater, handlers } = await load(() => false);
+  updater.startUpdater(null, { autoUpdates: () => true, setAutoUpdates: vi.fn() });
+  expect(() => handlers.get("update:set-automatic")({}, false)).toThrow(/only available/);
+});
+
 it("My Cloud's page hears \"Restart to update\" once the sign-in it loaded before is restored", async () => {
   const rule = mainRule();
   rule.launching();
@@ -344,7 +389,7 @@ it("downloads an update by itself: the first check after launch starts it, and n
 it("My Cloud's page reads and drives the update channels, and another server's page is refused", async () => {
   const rule = mainRule();
   const { handlers } = await load(rule.pageAllowed);
-  expect([...handlers.keys()].sort()).toEqual(["update:check", "update:for-server-page", "update:get-state", "update:install", "update:seen"]);
+  expect([...handlers.keys()].sort()).toEqual(["update:check", "update:for-server-page", "update:get-state", "update:install", "update:seen", "update:set-automatic"]);
 
   const cloud = page(CLOUD);
   rule.show(cloud, "cloud");
