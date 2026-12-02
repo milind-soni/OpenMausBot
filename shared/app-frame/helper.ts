@@ -18,8 +18,8 @@
 // data, state and connectors answer only for a page shown with show_html `uses` naming them; otherwise they reject with the
 // reason. A connector call that changes something runs only after the person clicked in the page.
 //
-// Outside a room it also reports the person's text selection (mausbot/notifications/selection), so the host can
-// offer to cite it in the chat's composer. Everywhere it reports whether the page, as rendered, opens with a heading
+// Everywhere it reports the person's text selection (mausbot/notifications/selection), so the host can
+// offer to cite it in the chat's composer, and whether the page, as rendered, opens with a heading
 // (mausbot/notifications/heading), so the host's card knows whether to put the page's title above it.
 //
 // A page pasted from an SDK build runs its own App beside this one: the helper's request ids are strings
@@ -260,9 +260,9 @@ const helperSource = (room: boolean) => `(function () {
       return last;
     };
   };
-  // What the person selects, and where it ends, so the host can offer to cite it as chat does. Not in a room.
+  // What the person selects, and where it ends, so the host can offer to cite it as chat does.
   var watchSelection = function () {
-    if (room || typeof document.getSelection !== "function") return;
+    if (typeof document.getSelection !== "function") return;
     var shown = false;
     var timer = null;
     var report = function () {
