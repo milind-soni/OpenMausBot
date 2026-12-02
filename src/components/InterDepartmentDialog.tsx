@@ -8,10 +8,11 @@ import { createCrossDepartmentRoom, ensureDefaultGroup, saveDepartmentCoordinati
 import { t } from "@/lib/i18n";
 import { imeComposing } from "@/lib/send-key";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
-import { useStore } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 export function InterDepartmentDialog({ onClose }: { onClose: () => void }) {
-  const { state, dispatch } = useStore();
+  const dispatch = useStoreDispatch();
+  const state = useStoreSelector((s) => ({ departmentMeta: s.departmentMeta, sections: s.sections, bots: s.bots }), sameFields);
   const isAdmin = useOwnerOrAdmin() !== false;
   const current = state.departmentMeta.coordination;
 

@@ -215,12 +215,12 @@ describe("default groups & cross-department sync groups", () => {
     syncExistingDefaultGroups(deps, "Engineering");
     expect(store.group(first.group.id)?.memberIds).toEqual(["eng-chief", "eng-dev", "eng-qa"]);
 
-    // Team Hub default group excludes personal bots and includes team bots across departments
+    // The "Everyone" default group excludes personal bots and includes team bots across departments
     const hub = ensureTeamDefaultGroup(deps);
     expect("group" in hub && hub.created).toBe(true);
     if ("group" in hub) {
       expect(hub.group.defaultKind).toBe("team");
-      expect(hub.group.name).toBe("Team Hub");
+      expect(hub.group.name).toBe("Everyone");
       expect(hub.group.memberIds).toEqual(["eng-chief", "eng-dev", "des-bot", "eng-qa"]);
     }
   });

@@ -107,7 +107,7 @@ export function ensureDepartmentDefaultGroup(
   return { group: fresh, created: true };
 }
 
-/** Ensures the workspace's all-team / inter-department default group ("Team Hub") exists and stays synced. */
+/** Ensures the workspace's all-team / inter-department default group ("Everyone") exists and stays synced. */
 export function ensureTeamDefaultGroup(
   deps: DefaultGroupsDeps,
 ): { group: GroupRecord; created: boolean } | { error: string; status: number } {
@@ -159,7 +159,7 @@ export function ensureTeamDefaultGroup(
 
   const memberBots = memberIds.map((id) => allBots.find((b) => b.id === id)!).filter(Boolean);
   const group = deps.store.createGroup(
-    uniqueRoomName(deps.store, "Team Hub"),
+    uniqueRoomName(deps.store, "Everyone"),
     memberIds,
     false,
     undefined,

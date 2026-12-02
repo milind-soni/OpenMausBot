@@ -9,10 +9,10 @@ import type { Action, Bot, Group } from "@/state/store";
 import type { DepartmentPerson } from "../../shared/departments";
 import type { Dispatch } from "react";
 import { t } from "@/lib/i18n";
-import { useStore } from "@/state/store";
+import { useStoreDispatch } from "@/state/store-select";
 
 /**
- * Default group placeholder row shown in the sidebar (both for the all-team "Team Hub" and each department's default
+ * Default group placeholder row shown in the sidebar (both for the all-department "Everyone" group and each department's default
  * group) before the room has been materialized. Clicking opens the real server-backed default group (with threads);
  * clicking `+` opens it and immediately creates a new thread.
  */
@@ -31,7 +31,7 @@ export function DefaultGroupRow({
   compact?: boolean;
   onOpened?: () => void;
 }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const [opening, setOpening] = useState(false);
 
   const label = kind === "team"

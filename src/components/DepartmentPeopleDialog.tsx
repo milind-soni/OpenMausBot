@@ -8,7 +8,9 @@ import { cn } from "@/lib/cn";
 import { saveDepartmentMembers } from "@/lib/department-api";
 import { t } from "@/lib/i18n";
 import { imeComposing } from "@/lib/send-key";
-import { api, useStore } from "@/state/store";
+import { api } from "@/state/store";
+import { Select } from "./Select";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 interface TeamMemberOption {
   email: string;
@@ -24,7 +26,8 @@ function initialsOf(name: string): string {
 }
 
 export function DepartmentPeopleDialog({ section, onClose }: { section: string; onClose: () => void }) {
-  const { state, dispatch } = useStore();
+  const dispatch = useStoreDispatch();
+  const state = useStoreSelector((s) => ({ departmentMeta: s.departmentMeta, config: s.config }), sameFields);
   const initial = state.departmentMeta.members[section] ?? [];
   const [people, setPeople] = useState<DepartmentPerson[]>(initial);
   const [workspacePeople, setWorkspacePeople] = useState<TeamMemberOption[]>([]);
@@ -297,16 +300,17 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
                 <div className="text-[11px] text-ink-tertiary">{t("team.people.syncAccessHint")}</div>
               </div>
               {syncBotAccess && (
-                <select
+                <Select
+                  size="sm"
                   value={accessLevel}
                   disabled={saving}
                   onChange={(e) => setAccessLevel(e.target.value as GrantedLevel)}
-                  className="rounded-lg border border-hairline/50 bg-panel px-2 py-1 text-[12px] text-ink"
+                  className="shrink-0"
                 >
                   <option value="view">View</option>
                   <option value="chat">Chat</option>
                   <option value="edit">Edit</option>
-                </select>
+                </Select>
               )}
             </label>
           </div>
