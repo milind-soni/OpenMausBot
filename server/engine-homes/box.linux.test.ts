@@ -1,7 +1,7 @@
 // The engine homes in a real box, where one can run: Linux with an unprivileged bubblewrap (a Cloud home, the Fly test
 // machine). Elsewhere the suite says so and skips, like the box's own self-check.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bwrapArgs, planBox, type BoxRequest } from "../bot-box/plan.ts";
 import { detectBox } from "../bot-box/detect.ts";
 import { audienceHome, engineHomesRoot, homedSpawn } from "./layout.ts";
-import { syncSignIns } from "./sign-ins.ts";
+import { linkSignInFolder, syncSignIns } from "./sign-ins.ts";
 
 const detection = detectBox({ env: { ...process.env, OMB_BOT_BOX: "1" } });
 const available = detection.box === "bwrap" && detection.tools !== null;
@@ -64,6 +64,23 @@ describe.skipIf(!available)(`engine homes in a real box (${available ? "bubblewr
     expect(output).toContain("RENAME-REFUSED");
     expect(output).toContain("WROTE-IN-PLACE");
     expect(JSON.parse(readFileSync(join(serverHome, ".claude", ".credentials.json"), "utf8")).claudeAiOauth.accessToken).toBe("tok-refreshed");
+  }, 60_000);
+
+  it("an engine that renames its refresh into its sign-in folder (kimi-code 2.5.2) writes the team's sign-in from the box", () => {
+    put(join(serverHome, ".kimi-code", "credentials", "kimi-code.json"), '{"access_token":"at-0","refresh_token":"rt-0"}');
+    for (const folder of homed.signInFolders) expect(linkSignInFolder(folder)).toMatch(/^(?:linked|same)$/);
+    const kimi = '"$HOME/.kimi-code/credentials"';
+    const output = runInBox({ env: homed.env, home: homed.home, shared: homed.shared, signInFolders: homed.signInFolders }, [
+      `cat ${kimi}/kimi-code.json; echo`,
+      `printf '%s' '{"access_token":"at-1","refresh_token":"rt-1"}' > ${kimi}/.kimi-code.json.tmp && mv ${kimi}/.kimi-code.json.tmp ${kimi}/kimi-code.json && echo RENAMED || echo RENAME-REFUSED`,
+      'mkdir "$HOME/.kimi-code/oauth/kimi-code.lock" && echo LOCKED',
+    ].join("\n"));
+    expect(output).toContain('"refresh_token":"rt-0"');
+    expect(output).toContain("RENAMED");
+    expect(output).toContain("LOCKED");
+    expect(JSON.parse(readFileSync(join(serverHome, ".kimi-code", "credentials", "kimi-code.json"), "utf8")).refresh_token).toBe("rt-1");
+    // The lock is the team's too, so two audiences never refresh one token at once.
+    expect(existsSync(join(serverHome, ".kimi-code", "oauth", "kimi-code.lock"))).toBe(true);
   }, 60_000);
 
   it("without an engine home (the box as it was) the same shell reads the shared home's transcripts", () => {
