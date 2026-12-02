@@ -59,6 +59,14 @@ describe("botChangeLines", () => {
     expect(changed).toEqual({ lines: ["headers.X-Team → acme"], keys: ["X-Api-Key", "Authorization"], clientSecret: false });
     expect(JSON.stringify(changed)).not.toMatch(/plainopaque123xyz|opaque-value-123|abc123/);
   });
+
+  it("names a redirect-only oauth change so the update is not reported as nothing changed", () => {
+    const redirectUri = "http://127.0.0.1:33418/callback";
+    const before = remote();
+    const after = remote({ oauth: { ...before.oauth, redirectUri } });
+    expect(botChangeLines(before, after, { oauth: { redirectUri } }).lines).toEqual([`oauth.redirectUri: – → ${redirectUri}`]);
+    expect(botChangeLines(after, before, { oauth: { redirectUri: "" } }).lines).toEqual([`oauth.redirectUri: ${redirectUri} → –`]);
+  });
 });
 
 describe("mergeBotUpdate", () => {

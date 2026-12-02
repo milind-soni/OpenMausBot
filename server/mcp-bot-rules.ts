@@ -150,6 +150,7 @@ export function botChangeLines(existing: StoredMcpServer, next: StoredMcpServer,
     change("type", existing.type, next.type);
     change("oauth.clientId", existing.oauth?.clientId ?? "", next.oauth?.clientId ?? "");
     change("oauth.scopes", (existing.oauth?.scopes ?? []).join(" "), (next.oauth?.scopes ?? []).join(" "));
+    change("oauth.redirectUri", existing.oauth?.redirectUri ?? "", next.oauth?.redirectUri ?? "");
   } else if (!isRemoteMcpServer(existing) && !isRemoteMcpServer(next)) {
     change("command", existing.command, next.command, [redactSecretsInText(existing.command), redactSecretsInText(next.command)]);
     change("args", JSON.stringify(existing.args), JSON.stringify(next.args), [redactedArgs(existing.args).join(" "), redactedArgs(next.args).join(" ")]);
