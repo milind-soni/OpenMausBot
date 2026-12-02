@@ -25,6 +25,12 @@ function request(body: unknown, path = "/api/side-question", method = "POST") {
   return { context, sent, res };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((yes) => { resolve = yes; });
+  return { promise, resolve };
+}
+
 type Call = { prompt: string; options?: TextGenerationOptions; via: "text" | "background" };
 
 function engine(instanceId: string, driverKind: string, own: { text?: boolean; background?: boolean } = { text: true }, answer = "Staging is the test copy of the database.") {
@@ -146,6 +152,65 @@ describe("POST /api/side-question", () => {
     const { context, sent } = request(ask("Hello"));
     await createSideQuestionRoutes(routes)(context);
     expect(sent).toMatchObject({ status: 502, body: { errorKey: "serverError.sideQuestion.failed" } });
+  });
+
+  it("refuses a follow-up to a full side conversation without asking the AI", async () => {
+    const claude = engine("claude", "claudeAgent");
+    const routes = deps("claude", sideJobs([claude.instance]));
+    const owner = { botId: "claude", threadId: "main", actor: "loopback" };
+    const side = routes.conversations.add(undefined, owner, "b1", "q", "a")!;
+    for (let index = 1; index < 20; index++) routes.conversations.add(side.id, owner, "b1", `q${index}`, `a${index}`);
+    const { context, sent } = request(ask("One more", side.id));
+    await createSideQuestionRoutes(routes)(context);
+    expect(sent).toMatchObject({ status: 409, body: { errorKey: "serverError.sideQuestion.full" } });
+    expect(claude.calls).toHaveLength(0);
+  });
+
+  it("answers one follow-up at a time in a side conversation", async () => {
+    const answer = deferred<string>();
+    const slow: SideJobInstance = { ...engine("claude", "claudeAgent").instance, generateText: () => answer.promise };
+    const routes = deps("claude", sideJobs([slow]));
+    const owner = { botId: "claude", threadId: "main", actor: "loopback" };
+    const side = routes.conversations.add(undefined, owner, "b1", "q", "a")!;
+    const route = createSideQuestionRoutes(routes);
+    const first = request(ask("First", side.id));
+    const answering = route(first.context);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const second = request(ask("Second", side.id));
+    await route(second.context);
+    expect(second.sent).toMatchObject({ status: 409, body: { errorKey: "serverError.sideQuestion.busy" } });
+    answer.resolve("One");
+    await answering;
+    expect(first.sent.status).toBe(200);
+    const third = request(ask("Third", side.id));
+    await route(third.context);
+    expect(third.sent.status).toBe(200);
+    expect(routes.conversations.get(side.id, owner)!.turns.map((turn) => turn.text)).toEqual(["q", "a", "First", "One", "Third", "One"]);
+  });
+
+  it("says a side conversation ended when it goes while the answer is written", async () => {
+    const answer = deferred<string>();
+    const slow: SideJobInstance = { ...engine("claude", "claudeAgent").instance, generateText: () => answer.promise };
+    const routes = deps("claude", sideJobs([slow]));
+    const owner = { botId: "claude", threadId: "main", actor: "loopback" };
+    const side = routes.conversations.add(undefined, owner, "b1", "q", "a")!;
+    const { context, sent } = request(ask("Follow-up", side.id));
+    const answering = createSideQuestionRoutes(routes)(context);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    routes.conversations.drop(side.id, owner);
+    answer.resolve("Too late");
+    await answering;
+    expect(sent).toMatchObject({ status: 404, body: { errorKey: "serverError.sideQuestion.ended" } });
+  });
+
+  it("refuses a follow-up when its anchor is no longer on the chat's path", async () => {
+    const claude = engine("claude", "claudeAgent");
+    const routes = deps("claude", sideJobs([claude.instance]));
+    const side = routes.conversations.add(undefined, { botId: "claude", threadId: "main", actor: "loopback" }, "edited-away", "q", "a")!;
+    const { context, sent } = request(ask("Follow-up", side.id));
+    await createSideQuestionRoutes(routes)(context);
+    expect(sent).toMatchObject({ status: 409, body: { errorKey: "serverError.sideQuestion.moved" } });
+    expect(claude.calls).toHaveLength(0);
   });
 
   it("stops the call when the person goes away", async () => {

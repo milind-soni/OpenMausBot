@@ -33,11 +33,11 @@ const SIDE_ID = /^[\w-]{1,100}$/;
 
 export const isSideId = (value: unknown): value is string => typeof value === "string" && SIDE_ID.test(value);
 
-/** The text messages a side question reads: the last few on the path, up to and including the anchor when it is still
- * there. `anchorId` is the newest of them, where a fork made from this side conversation starts. */
+/** The text messages a side question reads: the last few on the path, up to and including the anchor a follow-up
+ * names. `anchorId` is the newest of them, where a fork made from this side conversation starts. Null when the path
+ * has no text yet, or no longer holds the named anchor (an edit moved the chat to another branch). */
 export function sideContext(path: readonly SideContextRow[], anchorId?: string): { rows: SideTurn[]; anchorId: string } | null {
-  const end = anchorId === undefined ? -1 : path.findIndex((row) => row.id === anchorId);
-  const upTo = end < 0 ? path : path.slice(0, end + 1);
+  const upTo = anchorId === undefined ? path : path.slice(0, path.findIndex((row) => row.id === anchorId) + 1);
   const said = upTo.filter((row) => row.kind === "text" && row.text?.trim());
   const anchor = said.at(-1);
   if (!anchor) return null;

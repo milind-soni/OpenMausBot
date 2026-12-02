@@ -22,6 +22,8 @@ export interface SideConversations {
   /** Adds one question and its answer, starting the conversation when `id` is undefined; null when it is full or gone. */
   add(id: string | undefined, owner: SideOwner, anchorId: string, question: string, answer: string): SideConversation | null;
   drop(id: string, owner: SideOwner): boolean;
+  /** Ends every side conversation beside a deleted bot's chats. */
+  forgetBot(botId: string): void;
 }
 
 export const SIDE_CONVERSATION_IDLE_MS = 60 * 60_000;
@@ -31,7 +33,7 @@ export function sideActor(auth: RequestAuth, actorKey: (auth: RequestAuth & { ki
   return auth.kind === "session" ? `session:${actorKey(auth)}` : "loopback";
 }
 
-/** Kept in memory only: a restart, an hour untouched or a dismissal ends one, and nothing of it reaches the chat. */
+/** Kept in memory only: a restart, an hour untouched, a dismissal or the bot's deletion ends one, and nothing of it reaches the chat. */
 export function createSideConversations(now: () => number = Date.now): SideConversations {
   const live = new Map<string, SideConversation>();
   const sweep = () => {
@@ -65,6 +67,9 @@ export function createSideConversations(now: () => number = Date.now): SideConve
     },
     drop(id, owner) {
       return Boolean(owned(live.get(id), owner)) && live.delete(id);
+    },
+    forgetBot(botId) {
+      for (const [id, side] of live) if (side.botId === botId) live.delete(id);
     },
   };
 }

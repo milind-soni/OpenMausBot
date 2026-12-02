@@ -45,6 +45,16 @@ describe("side conversations", () => {
     expect(sides.add(side.id, owner, "a", "one more", "no")).toBeNull();
   });
 
+  it("end with the bot they were asked beside", () => {
+    const sides = createSideConversations();
+    const gone = sides.add(undefined, owner, "a", "q", "a")!;
+    const other = { ...owner, botId: "bot-2" };
+    const kept = sides.add(undefined, other, "a", "q", "a")!;
+    sides.forgetBot(owner.botId);
+    expect(sides.get(gone.id, owner)).toBeNull();
+    expect(sides.get(kept.id, other)).not.toBeNull();
+  });
+
   it("are told apart by session, not shared between people on one server", () => {
     const key = (auth: RequestAuth & { kind: "session" }) => auth.session.id;
     const session = (id: string) => ({ kind: "session", via: "cookie", scopes: ["client"], session: { id } }) as unknown as RequestAuth;

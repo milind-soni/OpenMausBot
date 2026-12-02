@@ -30,7 +30,7 @@ export interface TaskRouteDeps {
   store: Pick<Store,
     | "bot" | "bots" | "taskByThread" | "project" | "projectBotForTask" | "patchTask" | "patchProject" | "tasks"
     | "switchTaskModel" | "switchTask" | "retitleTask" | "reorderProjects" | "refreshTaskPermissions" | "messagesTail"
-    | "messagesFor" | "deleteTasks" | "deleteProject" | "createTask" | "forkTask" | "createProject" | "appendMessage">;
+    | "messagesFor" | "deleteTasks" | "deleteProject" | "createTask" | "forkTask" | "createProject" | "appendMessage" | "deleteTask">;
   sideConversations: Pick<SideConversations, "get" | "drop">;
   /** On a Cloud home only the owner changes how a bot asks for approval. */
   cloudHome: boolean;
@@ -182,7 +182,13 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       const task = store.forkTask(bot.id, m[2], anchorId, fork.branchLeafId);
       if (!task) return json(res, 404, anchorId === undefined ? FORK_NO_TEXT : { error: "no such completed message in this conversation" });
       if (side) {
-        for (const turn of side.turns) store.appendMessage(task.threadId, { role: turn.role, kind: "text", text: turn.text });
+        // All or nothing: a fork missing some turns is removed and the side conversation stays, so a retry makes one fork.
+        try {
+          for (const turn of side.turns) store.appendMessage(task.threadId, { role: turn.role, kind: "text", text: turn.text });
+        } catch (error) {
+          store.deleteTask(bot.id, task.threadId);
+          throw error;
+        }
         sideConversations.drop(side.id, side);
       }
       if (auth.kind === "session") threadStarters.set(task.threadId, actorKey(auth));

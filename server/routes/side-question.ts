@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import {
-  clippedAnswer, isSideId, sideContext, sideQuestionPrompt, SIDE_QUESTION_MAX_CHARS,
+  clippedAnswer, isSideId, sideContext, sideQuestionPrompt, SIDE_QUESTION_MAX_CHARS, SIDE_QUESTION_MAX_EXCHANGES,
   type SideContextRow, type SideQuestionAnswer,
 } from "../../shared/side-question.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -36,6 +36,8 @@ const dropPath = /^\/api\/side-question\/([\w-]{1,100})$/;
 const dropBody = z.object({ botId: z.string().min(1).max(200), threadId: z.string().min(1).max(200) }).strict();
 
 export function createSideQuestionRoutes(deps: SideQuestionDeps): RouteHandler {
+  // A follow-up is answered from the turns before it, so a side conversation takes one at a time.
+  const answering = new Set<string>();
   return async ({ req, res, path, method, auth, json, readBody }) => {
     const dropped = dropPath.exec(path);
     if (dropped) {
@@ -59,10 +61,13 @@ export function createSideQuestionRoutes(deps: SideQuestionDeps): RouteHandler {
     const owner = { botId, threadId, actor: deps.actor(auth) };
     const side = sideId === undefined ? null : deps.conversations.get(sideId, owner);
     if (sideId !== undefined && !side) return json(res, 404, userError("serverError.sideQuestion.ended"));
+    if (side && side.turns.length >= SIDE_QUESTION_MAX_EXCHANGES * 2) return json(res, 409, userError("serverError.sideQuestion.full"));
+    if (side && answering.has(side.id)) return json(res, 409, userError("serverError.sideQuestion.busy"));
     const context = sideContext(deps.messages(threadId), side?.anchorId);
-    if (!context) return json(res, 409, userError("serverError.sideQuestion.noText"));
+    if (!context) return json(res, 409, userError(side ? "serverError.sideQuestion.moved" : "serverError.sideQuestion.noText"));
     const writer = deps.writer(botId);
     if (!writer) return json(res, 409, userError("serverError.sideQuestion.unavailable"));
+    if (side) answering.add(side.id);
     const stop = new AbortController();
     const gone = () => { if (!res.writableFinished) stop.abort(); };
     res.once("close", gone);
@@ -78,11 +83,15 @@ export function createSideQuestionRoutes(deps: SideQuestionDeps): RouteHandler {
       return json(res, spendCap ? 409 : 502, spendCap ? { error: error.message, code: "spend_cap" } : userError("serverError.sideQuestion.failed"));
     } finally {
       res.off("close", gone);
+      if (side) answering.delete(side.id);
     }
     if (res.writableEnded || res.destroyed) return;
     if (!answer) return json(res, 502, userError("serverError.sideQuestion.failed"));
     const saved = deps.conversations.add(side?.id, owner, context.anchorId, text, answer);
-    if (!saved) return json(res, 409, userError("serverError.sideQuestion.full"));
+    // It can end while the answer is written: it expired, was dismissed, or made way for newer ones.
+    if (!saved) return side && deps.conversations.get(side.id, owner)
+      ? json(res, 409, userError("serverError.sideQuestion.full"))
+      : json(res, 404, userError("serverError.sideQuestion.ended"));
     return json(res, 200, { sideId: saved.id, text: answer } satisfies SideQuestionAnswer);
   };
 }

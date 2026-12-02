@@ -29,6 +29,8 @@ export const USER_ERROR = {
   "serverError.sideQuestion.failed": "Couldn't get an answer. Try again.",
   "serverError.sideQuestion.ended": "This side conversation has ended. Close it and ask again.",
   "serverError.sideQuestion.full": "This side conversation is full. Turn it into a fork to keep going.",
+  "serverError.sideQuestion.busy": "Wait for the answer before you ask again.",
+  "serverError.sideQuestion.moved": "The chat no longer has the message this side conversation started from. Close it and ask again.",
   "serverError.chat.busyFresh": "the thread is working — stop it before starting fresh",
   "serverError.chat.questionGone": "this question is no longer available",
   "serverError.chat.askerGone": "the bot that asked this question is no longer available",
