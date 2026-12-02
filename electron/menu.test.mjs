@@ -83,6 +83,40 @@ describe("buildApplicationMenu", () => {
     },
   );
 
+  const settingsFileItems = (template) => template.flatMap((menu) => (menu.submenu ?? []).filter((entry) => entry.id === "open-settings-file" || entry.id === "reload-settings").map((entry) => ({ menu: menu.label, entry })));
+
+  it.each([["darwin", false], ["darwin", true], ["linux", false], ["linux", true], ["win32", false], ["win32", true]])(
+    "offers Open Settings File and Reload Settings on %s (Open at Login: %s), beside Settings… on macOS and in the File menu elsewhere",
+    (platform, loginItem) => {
+      const onOpen = vi.fn(), onReload = vi.fn();
+      const template = build(platform, { settingsFile: { enabled: true, onOpen, onReload }, openAtLogin: loginItem ? { checked: false, onToggle: vi.fn() } : null });
+      const found = settingsFileItems(template);
+      expect(found.map(({ menu, entry }) => [menu, entry.label, entry.enabled, entry.visible])).toEqual([
+        [platform === "darwin" ? "OpenMausBot" : "File", "Open Settings File", true, undefined],
+        [platform === "darwin" ? "OpenMausBot" : "File", "Reload Settings", true, undefined],
+      ]);
+      const submenu = template[0].submenu;
+      if (platform === "darwin") {
+        const at = submenu.findIndex((entry) => entry.label === "Settings…");
+        expect(submenu.slice(at + 1, at + 3).map((entry) => entry.id)).toEqual(["open-settings-file", "reload-settings"]);
+      } else {
+        expect(submenu.slice(0, 3).map((entry) => entry.id ?? entry.type)).toEqual(["open-settings-file", "reload-settings", "separator"]);
+        expect(submenu.filter((entry) => entry.visible !== false).at(-1).role).toBe("quit");
+        expect(submenu.filter((entry) => entry.accelerator === "CmdOrCtrl+,")).toHaveLength(1);
+      }
+      found[0].entry.click();
+      found[1].entry.click();
+      expect(onOpen).toHaveBeenCalledOnce();
+      expect(onReload).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(["darwin", "linux", "win32"])("greys both items out on %s while a Cloud, a team or another server is on screen", (platform) => {
+    const template = build(platform, { settingsFile: { enabled: false, onOpen: vi.fn(), onReload: vi.fn() } });
+    expect(settingsFileItems(template).map(({ entry }) => entry.enabled)).toEqual([false, false]);
+    expect(settingsFileItems(build(platform))).toEqual([]);
+  });
+
   it.each(["linux", "win32"])("does not add an app menu on %s", (platform) => {
     const template = build(platform);
     expect(template[0].role).toBe("fileMenu");

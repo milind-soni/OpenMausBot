@@ -14,6 +14,8 @@ function turnWith(
     state: { text: state.replied ?? "", stopped: false, producedItem: false, repliedText: false, toolsSinceShown: false, thoughtSinceTool: false },
     runningTools: new Set<string>(state.toolRunning ? ["call"] : []),
     endedToolIds: new Set<string>(state.toolsEnded ? ["call"] : []),
+    ownScreenToolIds: new Set<string>(),
+    ownScreen: new Set<string>(),
     flushAssistantText() {
       const said = current.state.text;
       current.state.text = "";

@@ -233,3 +233,15 @@ it("with it off, the bot-facing route hides behind the same unknown-endpoint ans
   expect(used.status).toBe(404);
   expect(used.body).toEqual({ error: "unknown internal endpoint" });
 });
+
+it("with it off, the owner's pairing hears that its owner turned lending off, and the desktop says so instead of asking for an update", async () => {
+  const owner = await paired(["admin", "client"]);
+  const session = (await api("GET", "/api/auth/session", undefined, bearer(owner.token))).body;
+  expect(session).toMatchObject({ own: true, lendingOff: true });
+  expect(session).not.toHaveProperty("lending");
+  const { env, sharing } = desktop(owner.token);
+  try {
+    expect(await sharing.ownRefusal(env)).toBe("off");
+    await expect(sharing.lendOwn(env, { computer: true })).rejects.toThrow(/turned off/);
+  } finally { sharing.close(); }
+});

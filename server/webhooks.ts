@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
@@ -60,6 +60,7 @@ export interface WebhookManagerOptions {
   file?: string;
   now?: () => number;
   emit?: (event: WebhookManagerEvent) => void;
+  canChooseEventThread?: (botId: string, threadId: string) => boolean;
   botState: (botId: string) => "ready" | "busy" | "missing";
   enqueue: (input: {
     webhookId: string;
@@ -70,6 +71,7 @@ export interface WebhookManagerOptions {
     deliveryId: string;
     receivedAt: number;
     sameConversation?: boolean;
+    resultsThreadId?: string;
     /** The person's own Run now test, not an outside delivery. */
     byPerson?: boolean;
   }) => { id: string };
@@ -126,7 +128,7 @@ const triggerInputSchema = z.object({
   maxPendingRuns: maxPendingRunsSchema.nullable().optional(),
   sameConversation: z.boolean().optional(),
 });
-const triggerPatchSchema = triggerInputSchema.partial();
+const triggerPatchSchema = triggerInputSchema.partial().extend({ preferredThreadId: z.string().min(1).max(128).nullable().optional() });
 const verificationSampleSchema = z.object({
   receivedAt: z.number().finite().nonnegative(),
   eventName: z.string().optional(),
@@ -148,6 +150,8 @@ const storedWebhookSchema = z.object({
   lastReceivedAt: z.number().finite().nonnegative().optional(),
   lastRunId: z.string().optional(),
   resultsThreadId: z.string().min(1).optional(),
+  preferredThreadId: z.string().min(1).optional(),
+  lastReportedThreadId: z.string().min(1).optional(),
   deliveryCount: z.number().int().nonnegative(),
   verificationPending: z.boolean().optional(),
   verifiedAt: z.number().finite().nonnegative().optional(),
@@ -298,7 +302,7 @@ function parseTriggerInput(value: JsonValue): WebhookTriggerInput {
   return parsed.data;
 }
 
-function parseTriggerPatch(value: JsonValue): Partial<WebhookTriggerInput> {
+function parseTriggerPatch(value: JsonValue): z.output<typeof triggerPatchSchema> {
   const parsed = triggerPatchSchema.safeParse(value);
   if (!parsed.success) invalidInput(parsed.error);
   return parsed.data;
@@ -529,6 +533,13 @@ export class WebhookManager {
     });
     if (this.options.botState(clean.botId) === "missing") fail(400, "That MAUS no longer exists");
     if (clean.groupId) this.assertRoomMember(clean.botId, clean.groupId);
+    if (patch.preferredThreadId && (clean.groupId || !this.options.canChooseEventThread?.(clean.botId, patch.preferredThreadId))) fail(400, "Choose an available conversation belonging to this bot");
+    if (clean.botId !== trigger.botId || clean.groupId) {
+      delete trigger.lastReportedThreadId;
+      delete trigger.resultsThreadId;
+    }
+    if (patch.preferredThreadId) trigger.preferredThreadId = patch.preferredThreadId;
+    else if (patch.preferredThreadId === null || clean.botId !== trigger.botId || clean.groupId) delete trigger.preferredThreadId;
     Object.assign(trigger, clean, { updatedAt: this.now() });
     if (!clean.eventTypes?.length) delete trigger.eventTypes;
     if (!clean.payloadFilter) delete trigger.payloadFilter;
@@ -541,6 +552,14 @@ export class WebhookManager {
     this.save();
     this.emit(trigger);
     return publicTrigger(trigger);
+  }
+
+  rememberReport(id: string, botId: string, threadId: string): void {
+    const trigger = this.webhooks.find((item) => item.id === id && item.botId === botId);
+    if (!trigger || trigger.lastReportedThreadId === threadId) return;
+    trigger.lastReportedThreadId = threadId;
+    this.save();
+    this.emit(trigger);
   }
 
   remove(id: string): boolean {
@@ -620,6 +639,17 @@ export class WebhookManager {
   authorize(endpointId: string, secret: string): boolean {
     const trigger = this.webhooks.find((candidate) => candidate.endpointId === endpointId);
     return Boolean(trigger && secretMatches(secret, trigger.secretHash));
+  }
+
+  /** The kept secret leaves this method only after GitHub's signature authenticates the raw request bytes. */
+  githubSecret(endpointId: string, signature: string | undefined, raw: Buffer): { secret: string } | { unavailable: true } | null {
+    if (!signature || !/^sha256=[a-f0-9]{64}$/.test(signature)) return null;
+    const trigger = this.webhooks.find((candidate) => candidate.endpointId === endpointId);
+    if (!trigger) return null;
+    const secret = this.unseal(trigger);
+    if (!secret) return { unavailable: true };
+    const expected = createHmac("sha256", secret).update(raw).digest();
+    return timingSafeEqual(Buffer.from(signature.slice(7), "hex"), expected) ? { secret } : null;
   }
 
   receive(endpointId: string, secret: string, event: WebhookEvent): WebhookReceiveResult | Promise<WebhookReceiveResult> {
@@ -776,10 +806,11 @@ export class WebhookManager {
   }
 
   /** Anyone who reaches the receiver can send a wrong secret: one rolling record per burst, saved with the next real change. */
-  recordUnauthorized(endpointId: string, event: Partial<WebhookEvent> = {}): WebhookAttempt | null {
+  recordUnauthorized(endpointId: string, event: Partial<WebhookEvent> = {}, secretUnavailable = false): WebhookAttempt | null {
     const trigger = this.webhooks.find((candidate) => candidate.endpointId === endpointId);
     if (!trigger) return null;
-    const details = (count: number) => ({ outcome: "rejected" as const, statusCode: 401, reason: count > 1 ? `${UNAUTHORIZED_REASON} (${count} requests)` : UNAUTHORIZED_REASON, deliveryId: event.deliveryId });
+    const reason = secretUnavailable ? "Replace this automation's address and update GitHub's Secret; the saved secret cannot be recovered." : UNAUTHORIZED_REASON;
+    const details = (count: number) => ({ outcome: "rejected" as const, statusCode: 401, reason: count > 1 ? `${reason} (${count} requests)` : reason, deliveryId: event.deliveryId });
     const at = this.attempts.findLastIndex((attempt) => attempt.webhookId === trigger.id);
     const burst = at === -1 ? undefined : this.attempts[at]!;
     if (!burst || burst.outcome !== "rejected" || burst.statusCode !== 401 || this.now() - burst.receivedAt > UNAUTHORIZED_BURST_MS) {
@@ -797,10 +828,12 @@ export class WebhookManager {
     const admitted = this.admit(trigger, event, byPerson, now);
     if ("receipt" in admitted) return admitted.receipt;
     const { deliveryId } = admitted;
+    const choice = trigger.preferredThreadId ?? trigger.lastReportedThreadId;
+    const preferred = choice && this.options.canChooseEventThread?.(trigger.botId, choice) ? choice : undefined;
     if (trigger.delivery === "post") {
       // Never fall through to a task run.
       if (!this.options.post) fail(503, "This server cannot post webhook messages to chat");
-      const threadId = this.options.resolvePostThread?.(trigger, false);
+      const threadId = preferred ?? this.options.resolvePostThread?.(trigger, false);
       if (!threadId) fail(503, "This server could not resolve a destination thread for this delivery");
       if (threadId !== trigger.resultsThreadId) {
         trigger.resultsThreadId = threadId;
@@ -810,6 +843,7 @@ export class WebhookManager {
       const text =
         raw && typeof raw === "object" && typeof raw.text === "string" && raw.text.trim() ? raw.text : serializePayload(event.payload);
       this.options.post(trigger.botId, threadId, text.slice(0, 20000));
+      if (this.options.canChooseEventThread?.(trigger.botId, threadId)) trigger.lastReportedThreadId = threadId;
       this.deliveries.push({ key: `${trigger.endpointId}:${deliveryId}`, runId: "post", at: now });
       if (this.deliveries.length > MAX_DELIVERIES) this.deliveries.splice(0, this.deliveries.length - MAX_DELIVERIES);
       trigger.lastReceivedAt = now;
@@ -829,6 +863,7 @@ export class WebhookManager {
       deliveryId,
       receivedAt: now,
       sameConversation: trigger.sameConversation,
+      ...(preferred ? { resultsThreadId: preferred } : {}),
       ...(byPerson ? { byPerson: true } : {}),
     });
     this.deliveries.push({ key: `${trigger.endpointId}:${deliveryId}`, runId: run.id, at: now });

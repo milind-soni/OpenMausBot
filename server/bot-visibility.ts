@@ -8,6 +8,7 @@ import { z } from "zod";
 import { accessFromVisibility, entryMatches, higherLevel, sharedLevel, type BotAccess, type BotAccessLevel } from "../shared/bot-access.ts";
 import { botOwner, type OwnedBot } from "../shared/bot-owner.ts";
 import { defaultBotPerson } from "../shared/default-bot.ts";
+import { filterDepartmentMeta, type DepartmentMetaSnapshot } from "../shared/departments.ts";
 import type { BotVisibility } from "../shared/wire.ts";
 import { audienceIncludes, type Audience } from "./audience.ts";
 import { SHARED_CHAT_TITLE } from "../shared/wire.ts";
@@ -177,9 +178,25 @@ export interface VisibilityGroup {
   threadId: string;
   memberIds: readonly string[];
   section?: string;
+  /** "department": the department's own group, which that department's people see (department-access.ts). */
+  defaultKind?: string;
   tasks?: ReadonlyArray<{ threadId: string }>;
   /** The narrowest audience the room has had: a bot leaving never widens it, only an admin's explicit reset. */
   audienceFloor?: unknown;
+  /** Explicitly bridges bots from multiple departments under inter-department coordination. */
+  crossDepartment?: boolean;
+}
+
+/** What a department's people list gives (department-access.ts): read at check time, never stored on a bot. */
+export interface DepartmentRule {
+  /** Who sees the bot: its own sharing widened by its department's people. */
+  audience(bot: VisibilityBot): BotVisibility;
+  /** What the bot's department gives this address: none, chat, or edit for a Lead. */
+  level(bot: VisibilityBot, email: string | undefined): BotAccessLevel;
+  /** Whether this address is on the department's list. */
+  member(email: string | undefined, section: string | undefined): boolean;
+  /** Whether the bot's department gives it to anyone but whoever looks after it. */
+  shares(bot: VisibilityBot): boolean;
 }
 
 export type ThreadOwner = { bot: string; group?: undefined } | { group: string; bot?: undefined };
@@ -191,6 +208,7 @@ export class VisibleSet {
   private readonly viewer: Viewer;
   private readonly ownerOf: (threadId: string) => ThreadOwner | undefined;
   private readonly audiences: ThreadAudiences | null;
+  private readonly department: DepartmentRule | null;
   private threads: Map<string, ThreadOwner> | null = null;
   private readonly botMemo = new Map<string, boolean>();
 
@@ -200,9 +218,11 @@ export class VisibleSet {
     viewer: Viewer,
     ownerOf?: (threadId: string) => ThreadOwner | undefined,
     audiences?: ThreadAudiences,
+    department?: DepartmentRule,
   ) {
     this.viewer = viewer;
     this.audiences = audiences ?? null;
+    this.department = department ?? null;
     // On a Team Cloud nobody's view is everything, an admin's included: each conversation has its own audience.
     this.everything = this.audiences === null && (viewer.kind === "all" ||
       (!bots.some((bot) => isRestricted(bot.visibility)) && !groups.some((group) => isRestricted(group.audienceFloor))));
@@ -223,7 +243,14 @@ export class VisibleSet {
     if (!this.bot(id)) return "none";
     if (this.viewer.kind === "all") return "edit";
     const bot = this.audiences ? this.bots.get(id) : undefined;
-    return bot ? memberLevel(bot, this.viewer.email) : "chat";
+    if (!bot) return "chat";
+    return higherLevel(memberLevel(bot, this.viewer.email), this.department?.level(bot, this.viewer.email) ?? "none");
+  }
+
+  /** The bot's department has people who see it: its shared chats are read by them. */
+  departmentShared(id: string): boolean {
+    const bot = this.bots.get(id);
+    return Boolean(bot && this.department?.shares(bot));
   }
 
   bot(id: string): boolean {
@@ -231,7 +258,7 @@ export class VisibleSet {
     let seen = this.botMemo.get(id);
     if (seen === undefined) {
       const bot = this.bots.get(id);
-      seen = bot && this.someoneElsesOwn(bot) ? false : this.viewer.kind === "all" || Boolean(bot && viewerSees(this.viewer, bot.visibility));
+      seen = bot && this.someoneElsesOwn(bot) ? false : this.viewer.kind === "all" || Boolean(bot && viewerSees(this.viewer, this.department ? this.department.audience(bot) : bot.visibility));
       this.botMemo.set(id, seen);
     }
     return seen;
@@ -250,7 +277,10 @@ export class VisibleSet {
     const group = this.groups.get(id);
     if (!group) return false;
     const members = group.memberIds.filter((member) => this.bots.has(member));
-    return members.length > 0 && members.every((member) => this.bot(member)) && viewerSees(this.viewer, group.audienceFloor);
+    const memberMatch = group.crossDepartment ? members.some((member) => this.bot(member)) : members.every((member) => this.bot(member));
+    if (members.length === 0 || !memberMatch) return false;
+    // A department's own group is its people's: they see every bot in it, whatever the room's older floor says.
+    return viewerSees(this.viewer, group.audienceFloor) || (group.defaultKind === "department" && this.department?.member(this.viewer.email, group.section) === true);
   }
 
   /** A conversation's unread mark and read line as this viewer read it; the task as it is where everyone reads alike. */
@@ -430,7 +460,7 @@ function withLevel<T extends object>(bot: T, visible: VisibleSet): T {
   if (typeof record.id !== "string") return bot;
   const yourAccess = visible.level(record.id);
   const { access: _access, ...rest } = record;
-  const audience = isRestricted(record.visibility) ? { onlyPeopleAdded: true as const } : {};
+  const audience = { ...(isRestricted(record.visibility) ? { onlyPeopleAdded: true as const } : {}), ...(visible.departmentShared(record.id) ? { departmentShared: true as const } : {}) };
   return (yourAccess === "edit" ? { ...rest, access: accessOf(record), yourAccess, ...audience } : { ...rest, yourAccess, ...audience }) as T;
 }
 
@@ -534,6 +564,13 @@ export function frameForMember(payload: Record<string, unknown>, ctx: FrameConte
     case "sections": {
       const sections = Array.isArray(payload.sections) ? payload.sections.filter((s): s is string => typeof s === "string") : [];
       return { ...payload, sections: visible.sections(sections) };
+    }
+    case "departmentMeta": {
+      const meta = payload.departmentMeta as DepartmentMetaSnapshot | undefined;
+      if (!meta || typeof meta !== "object") return undefined;
+      const allNames = [...new Set([...Object.keys(meta.members ?? {}), ...(meta.coordination?.links ?? []).flat()])];
+      const shown = new Set(visible.sections(allNames));
+      return { ...payload, departmentMeta: filterDepartmentMeta(meta, shown) };
     }
     case "bot.queued": {
       const queues = field("queues");

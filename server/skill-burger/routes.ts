@@ -11,6 +11,8 @@ import { cleanSummary, summaryPrompt } from "../../shared/skill-burger/summary.t
 import { caseName, type Workflow } from "../../shared/skill-burger/format.ts";
 import { applyDecisions, decisionsPrompt, parseDecisions, type Decisions } from "../../shared/skill-burger/decisions.ts";
 import { applyChoices, draftView } from "../../shared/skill-burger/draft-view.ts";
+import { deskRecording } from "./desk-record.ts";
+import type { DeskSnapshot } from "./desk.ts";
 import { applyEdit, editUndo, insertFix } from "./edit.ts";
 import type { RunHistory } from "./history.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -39,6 +41,8 @@ export interface SkillBurgerRouteDeps {
   teammate?(idOrName: string): { id?: string; name: string; role?: string } | undefined;
   /** Each burger's recent runs. */
   history?: Pick<RunHistory, "list">;
+  /** The desktop calls of the thread's last finished request, as the computer saw them. */
+  desk?(threadId: string): DeskSnapshot | null;
   root?: string;
 }
 
@@ -131,7 +135,10 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
     const actor = deps.actorOf?.(auth);
     return Boolean(actor && saverOf(name, deps.root) === actor);
   };
-  const drafted = (messages: readonly RunMessage[], summary?: string) => draftWorkflow(messages, { ...(summary ? { summary } : {}), ...(deps.teammate ? { teammate: deps.teammate } : {}) });
+  const drafted = (threadId: string, messages: readonly RunMessage[], summary?: string) => {
+    const desk = deskRecording(messages, deps.desk?.(threadId) ?? null);
+    return draftWorkflow(messages, { ...(summary ? { summary } : {}), ...(deps.teammate ? { teammate: deps.teammate } : {}), ...(desk ? { desk } : {}) });
+  };
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
     if (path === SKILL_BURGER_DRAFT_PATH) {
       // The card's view of the finished run: the same draft a save writes, so its step ids are the ones saved.
@@ -141,7 +148,7 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       const { botId, threadId } = body.data;
       if (!deps.owns(botId, threadId) || !deps.sees(auth, threadId)) return json(res, 404, { error: "No such conversation." });
       const messages = deps.messages(threadId);
-      const draft = drafted(messages);
+      const draft = drafted(threadId, messages);
       return json(res, 200, { draft: draft ? draftView(draft.workflow, draft.layers, messages) : null });
     }
     if (path === SKILL_BURGER_SUMMARY_PATH) {
@@ -154,7 +161,7 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       const layers = burgerLayers(messages).filter((layer) => layer.status === "done");
       const ask = askOf(messages);
       if (!burgerWorthy(layers) || !ask || !deps.summarize) return json(res, 200, { summary: null });
-      const draft = drafted(messages);
+      const draft = drafted(threadId, messages);
       const run = decisionRunKey(threadId, messages);
       const words = botWords(messages);
       const [reply, decided] = await Promise.all([
@@ -184,7 +191,7 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
         if (!deps.owns(botId, threadId) || !deps.sees(auth, threadId)) return json(res, 404, { error: "No such conversation." });
         if (!mayAdd(auth, botId)) return json(res, 403, { error: CANT_ADD });
         const messages = deps.messages(threadId);
-        const draft = drafted(messages, summary);
+        const draft = drafted(threadId, messages, summary);
         if (!draft) return json(res, 422, { error: "This run has nothing to save yet." });
         const chosen = applyChoices(applyDecisions(draft.workflow, decisionsFor.find(decisionRunKey(threadId, messages), draft.workflow)), { ...(skip ? { skip } : {}), ...(inputs ? { inputs } : {}) });
         if ("error" in chosen) return json(res, 422, { error: chosen.error });

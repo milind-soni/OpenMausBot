@@ -262,6 +262,28 @@ it("recovers a coordinated specialist and returns its result to the Chief exactl
   });
 }, 90_000);
 
+it("tries the next backup when the first saved backup model is no longer offered", async () => {
+  await withRecoveryFixture({ enabled: false }, async ({ api, control, calls, backupPrompts }) => {
+    const { bot } = await control("new-bot", "--name", "Retired backup model");
+    const threadId = bot.activeTaskId;
+    await api("PATCH", `/api/bots/${bot.id}/tasks/${threadId}`, { modelSelection: primary, updateBotDefault: true });
+    await api("PATCH", `/api/bots/${bot.id}`, {
+      fallback: [{ instanceId: "secondary", model: "retired-fixture-model" }, backup],
+    });
+    const text = "RECOVER_PAST_RETIRED_MODEL_2C";
+    await control("send", "--bot", bot.id, "--task", threadId, "--text", text);
+    expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("settled");
+    expect(calls().filter(call => call.method === "initialize.error")).toHaveLength(1);
+    expect(calls().filter(call => call.method === "session/prompt")).toHaveLength(0);
+    expect(backupPrompts()).toHaveLength(1);
+    const after = (await api("GET", "/api/bots")).bots.find((entry: any) => entry.id === bot.id);
+    expect(after.modelSelection).toEqual(primary);
+    expect(after.tasks.find((task: any) => task.threadId === threadId)).toMatchObject({ modelSelection: backup, busy: false });
+    const { messages } = await control("messages", "--bot", bot.id, "--task", threadId, "--limit", "30");
+    expect(messages.filter((message: any) => message.role === "user" && message.text === text)).toHaveLength(1);
+  });
+}, 90_000);
+
 it.each([true, false])("uses the ordered bot list only for proven pre-prompt failures and leaves defaults and siblings unchanged (Automatic recovery on: %s)", async (enabled) => {
   await withRecoveryFixture({ enabled }, async ({ api, control, calls, backupPrompts, evidence }) => {
     const { bot } = await control("new-bot", "--name", "Ordered startup fallback");

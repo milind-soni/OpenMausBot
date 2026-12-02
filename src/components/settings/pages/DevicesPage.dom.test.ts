@@ -175,6 +175,27 @@ async function render(over: Partial<SettingsShell["ctx"]> = {}, shellOver: Parti
 }
 
 describe("the Devices page", () => {
+  it("shows the paired-phone computer name on this computer when Advanced is enabled", async () => {
+    session = { kind: "loopback", trust: "owner" };
+    companion = { ...companion, routes: { wifi: off, relay: off, tailscale: { on: true, since: NOW, name: "ada.tail1.ts.net", computers: true }, https: off }, tailnetShare: { on: true, origin: "https://ada.tail1.ts.net:8799", https: true, problem: null } };
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const path = new URL(String(input), "http://127.0.0.1").pathname;
+      requests.push(`${init?.method ?? "GET"} ${path} ${init?.body ?? ""}`);
+      if (path === "/api/auth/session") return Response.json(session);
+      if (path === "/api/config") return Response.json({ membership: { authority: "local", pairingCodes: true }, computerName: "garage" });
+      return Response.json({ sessions: [], current: null, pairings: [] });
+    });
+
+    await render({ here: true, advanced: true });
+
+    expect($<HTMLInputElement>("[data-computer-name] input")?.value).toBe("garage");
+    await act(async () => $<HTMLInputElement>("[data-computer-name] input")!.focus());
+    await type("[data-computer-name] input", "garage-voice");
+    await act(async () => $<HTMLInputElement>("[data-computer-name] input")!.blur());
+    await settle();
+    expect(requests).toContain('PATCH /api/config {"computerName":"garage-voice"}');
+  });
+
   it("lists this computer first, then each group by what a person calls it, every row with its state in a mark and words", async () => {
     await render();
     expect($("[data-device-node=here]")?.textContent).toContain("This computer");

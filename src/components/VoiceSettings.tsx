@@ -1,7 +1,8 @@
 // Security: the harness holds the cloud provider keys; the renderer never talks to ElevenLabs or Fish Audio itself.
 import { DEFAULT_OPENAI_VOICE, OPENAI_VOICES } from "../../shared/openai-voice";
 import { DEFAULT_DEEPSEEK_VOICE, DEEPSEEK_VOICES } from "../../shared/deepseek-voice";
-import { useEffect, useRef, useState } from "react";
+import { FISH_TTS_MODELS, type FishTtsModel } from "../../shared/fish-voice";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Check, Loader2, Volume2 } from "lucide-react";
 
 import { api, useStore, type Bot, type ConfigStatus } from "@/state/store";
@@ -18,18 +19,15 @@ import {
   type RemoteVoiceProvider,
 } from "@/lib/local-voice";
 import { t } from "@/lib/i18n";
+import { useAdvancedMode } from "@/lib/interface-mode";
 import { cn } from "@/lib/cn";
 import { voiceKeyDraftValue, type VoiceKeyDraft } from "@/lib/voice-key-draft";
 import { VoicePicker, type PickerVoice } from "./VoicePicker";
 import { Select } from "./Select";
 import { Switch } from "./SettingsPrimitives";
 import { KeysLink } from "./keys/KeysLink";
-
-const FISH_MODELS = [
-  { value: "s2.1-pro", label: "voice.fish.modelPro" },
-  { value: "s2.1-pro-free", label: "voice.fish.modelFree" },
-] as const;
-type FishModel = (typeof FISH_MODELS)[number]["value"];
+import { VOICE_PLAYBACK_RATES } from "../../shared/voice-playback";
+import { imeComposing } from "@/lib/send-key";
 
 export function VoiceSettings({
   bot,
@@ -37,11 +35,12 @@ export function VoiceSettings({
   workspaceConfigurationLocked = false,
 }: {
   bot: Bot;
-  onPatch: (patch: Partial<Pick<Bot, "voice" | "speakReplies" | "voiceNotes" | "voiceNoteEveryReply">>) => void;
+  onPatch: (patch: Partial<Pick<Bot, "voice" | "speakReplies" | "voiceNotes" | "voiceNoteEveryReply">> & { voicePlaybackRate?: number | null }) => void;
   workspaceConfigurationLocked?: boolean;
 }) {
   const { state, dispatch } = useStore();
   const tts = state.config?.tts;
+  const advanced = useAdvancedMode();
 
   const [keyDraft, setKeyDraft] = useState<VoiceKeyDraft>({ provider: null, value: "" });
   const [serverUrl, setServerUrl] = useState("");
@@ -68,10 +67,13 @@ export function VoiceSettings({
   const [deviceVoice, setDeviceVoice] = useState(() => remoteSystemVoice(bot.id));
   const usesLocalSystem = localMacClient && deviceProvider === "system";
   const provider = tts?.provider ?? "elevenlabs";
-  const searchable = (provider === "fish" || provider === "elevenlabs" || provider === "gemini") && !usesLocalSystem;
+  const searchable = (provider === "fish" || provider === "elevenlabs" || provider === "gemini" || provider === "cartesia") && !usesLocalSystem;
   const voiceSearch = searchable && provider !== "gemini" ? searchedQuery : "";
   const pickedVoice = searchable && provider !== "gemini" ? (bot.voice ?? "") : "";
-  const cloudProvider = provider === "gemini"
+  const cloudProvider = provider === "cartesia"
+    ? { id: "cartesia" as const, name: "Cartesia", credential: "cartesiaTtsKey" as const, configField: "cartesiaKey" as const,
+        placeholder: t("voice.cartesia.keyPlaceholder"), keyUrl: "https://play.cartesia.ai/keys" }
+    : provider === "gemini"
     ? { id: "gemini" as const, name: "Gemini", credential: "geminiTtsKey" as const, configField: "geminiKey" as const,
         placeholder: t("voice.gemini.keyPlaceholder"), keyUrl: "https://aistudio.google.com/api-keys" }
     : provider === "fish"
@@ -94,7 +96,7 @@ export function VoiceSettings({
         }
       : null;
   const key = cloudProvider ? voiceKeyDraftValue(keyDraft, cloudProvider.id) : "";
-  const hostProviderLabel = provider === "gemini" ? t("voice.hostLabel", { provider: "Gemini" }) : provider === "fish"
+  const hostProviderLabel = provider === "cartesia" || provider === "gemini" ? t("voice.hostLabel", { provider: provider === "cartesia" ? "Cartesia" : "Gemini" }) : provider === "fish"
     ? t("voice.hostLabel", { provider: t("voice.fish.label") })
     : provider === "elevenlabs"
       ? t("voice.hostLabel", { provider: t("voice.elevenlabs.label") })
@@ -155,7 +157,7 @@ export function VoiceSettings({
     setLoadingVoices(true);
     const params = new URLSearchParams();
     if (voiceSearch) params.set("q", voiceSearch);
-    if (provider === "fish" && pickedVoice) params.set("current", pickedVoice);
+    if ((provider === "fish" || provider === "cartesia") && pickedVoice) params.set("current", pickedVoice);
     const query = params.toString();
     api(`/api/tts/voices${query ? `?${query}` : ""}`)
       .then((r: { voices?: typeof voices; error?: string }) => {
@@ -227,6 +229,11 @@ export function VoiceSettings({
       .finally(() => setSwitching(false));
   };
 
+  const onEnter = (event: KeyboardEvent<HTMLInputElement>, go: () => void) => {
+    if (event.nativeEvent && imeComposing(event.nativeEvent)) return;
+    if (event.key === "Enter") go();
+  };
+
   const saveKey = () => {
     const nextKey = key.trim();
     if (!nextKey || !cloudProvider || keyDraft.provider !== cloudProvider.id) return Promise.resolve();
@@ -263,11 +270,11 @@ export function VoiceSettings({
       .finally(() => setSavingServer(false));
   };
 
-  const saveFishModel = (next: FishModel) => {
-    if (next === tts?.fishModel || savingFishModel) return;
+  const saveFishModel = (fishModel: FishTtsModel) => {
+    if (fishModel === tts?.fishModel || savingFishModel) return;
     setSavingFishModel(true);
     setError(null);
-    api("/api/config", { method: "PUT", body: JSON.stringify({ tts: { fishModel: next } }) })
+    api("/api/config", { method: "PUT", body: JSON.stringify({ tts: { fishModel } }) })
       .then((status: ConfigStatus) => dispatch({ type: "configStatus", config: status }))
       .catch((e: Error) => setError(e.message))
       .finally(() => setSavingFishModel(false));
@@ -344,6 +351,7 @@ export function VoiceSettings({
               { value: "system", label: t("voice.macBuiltIn"), available: systemVoicesAvailable, span: "col-span-1" },
               { value: "chatterbox", label: t("voice.chatterboxLocal"), available: true, span: "col-span-1" },
               { value: "deepseek", label: "DeepSeek", available: true, span: "col-span-1" },
+              { value: "cartesia", label: "Cartesia", available: true, span: "col-span-1" },
             ] as const).map((option) => (
               <button
                 key={option.value}
@@ -378,7 +386,7 @@ export function VoiceSettings({
             type="password"
             value={key}
             onChange={(e) => setKeyDraft({ provider: cloudProvider.id, value: e.target.value })}
-            onKeyDown={(e) => e.key === "Enter" && key.trim() && void saveKey()}
+            onKeyDown={(e) => onEnter(e, () => { if (key.trim()) void saveKey(); })}
             placeholder={configured && !included ? t("voice.keySavedPlaceholder") : cloudProvider.placeholder}
             aria-label={t("voice.keyLabel", { name: cloudProvider.name })}
             autoComplete="off"
@@ -410,14 +418,14 @@ export function VoiceSettings({
           <div className="mb-1.5 text-[13px] text-ink-secondary">{t("voice.fish.model")}</div>
           <Select
             value={tts.fishModel ?? "s2.1-pro"}
-            onChange={(e) => saveFishModel(e.target.value as FishModel)}
+            onChange={(e) => saveFishModel(e.target.value as FishTtsModel)}
             disabled={savingFishModel}
             aria-label={t("voice.fish.model")}
             className="w-full"
           >
-            {FISH_MODELS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {t(option.label)}
+            {FISH_TTS_MODELS.map((model) => (
+              <option key={model} value={model}>
+                {model === "s2.1-pro" ? t("voice.fish.modelPro") : model === "s2.1-pro-free" ? t("voice.fish.modelFree") : t("voice.fish.modelDrama")}
               </option>
             ))}
           </Select>
@@ -457,7 +465,7 @@ export function VoiceSettings({
             type="url"
             value={serverUrl}
             onChange={(e) => setServerUrl(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && void saveServer()}
+            onKeyDown={(e) => onEnter(e, () => { void saveServer(); })}
             placeholder="http://127.0.0.1:4123"
             aria-label={t("voice.chatterboxAddress")}
             autoComplete="off"
@@ -476,7 +484,7 @@ export function VoiceSettings({
           type="text"
           value={model}
           onChange={(e) => setModel(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && void saveServer()}
+          onKeyDown={(e) => onEnter(e, () => { void saveServer(); })}
           placeholder={t("voice.chatterboxModelPlaceholder")}
           aria-label={t("voice.chatterboxModel")}
           autoComplete="off"
@@ -556,7 +564,7 @@ export function VoiceSettings({
               </Select>
             )}
             <button
-              onClick={() => void speaker.speak(t("voice.sample"), { voiceId: bot.voice, botId: bot.id })}
+              onClick={() => void speaker.speak(t("voice.sample"), { voiceId: bot.voice, botId: bot.id, playbackRate: bot.voicePlaybackRate ?? tts?.playbackRate ?? 1 })}
               disabled={!ready || preparingSample}
               aria-busy={preparingSample}
               title={ready ? t("voice.hear") : t("voice.pickFirst")}
@@ -605,6 +613,18 @@ export function VoiceSettings({
           onClick={() => onPatch({ voiceNotes: bot.voiceNotes === false })}
         />
       </div>
+
+      {(advanced || bot.voicePlaybackRate !== undefined) && <div data-bot-voice-playback-rate className="mt-4 flex items-center justify-between gap-4">
+        <div className="min-w-0">
+          <div className="text-[13px] font-medium text-ink">{t("voice.playbackRate")}</div>
+          <div className="mt-0.5 text-[12px] leading-relaxed text-ink-secondary">{t("voice.playbackRate.botHelp")}</div>
+        </div>
+        <Select size="sm" aria-label={t("voice.playbackRate")} value={String(bot.voicePlaybackRate ?? "")}
+          onChange={(event) => onPatch({ voicePlaybackRate: event.target.value ? Number(event.target.value) : null })}>
+          <option value="">{t("voice.playbackRate.default")}</option>
+          {VOICE_PLAYBACK_RATES.map((rate) => <option key={rate} value={rate}>{rate}×</option>)}
+        </Select>
+      </div>}
 
       <div data-voice-every-reply className="mt-4 flex items-center justify-between gap-4">
         <div>

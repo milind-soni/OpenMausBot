@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Plus, Zap } from "lucide-react";
+import { Pause, Play, Plus, Zap } from "lucide-react";
 
 import { automationsFrom, automationSentence, automationStatus, orderAutomations, runLine, statusLine, type Automation } from "@/lib/automations";
 import { cn } from "@/lib/cn";
@@ -13,16 +13,18 @@ import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-se
 import { useAppTriggers } from "@/lib/app-triggers";
 import { useMinuteTick } from "@/lib/minute-tick";
 import { AppEventEditor } from "./automations/AppEventEditor";
-import { useAllAutomationActions } from "./automations/app-actions";
+import { type AutomationActions, SET_ALL_BUSY, useAllAutomationActions } from "./automations/app-actions";
 import { AutomationPanel } from "./automations/AutomationPanel";
 import { AutomationsCalendar } from "./automations/AutomationsCalendar";
 import { LimitWarnings } from "./automations/LimitWarnings";
 import { NewAutomation, type SetUpKind } from "./automations/NewAutomation";
 import { FixButton, StatusMark } from "./automations/parts";
+import { usePausedByAll } from "./automations/paused-by-all";
 import { RoutineEditor } from "./RoutineCalendarPage";
 import { Select } from "./Select";
 import { Switch } from "./SettingsPrimitives";
 import { TOOL_PAGE_TITLE, ToolPage, ToolPageActions, ToolPageHeader } from "./ToolPageShell";
+import { UndoToast, useUndoToast } from "./UndoToast";
 import { WebhookEditor } from "./WebhookTrigger";
 import { schedulableBots, useTeamPeople } from "@/state/team-people";
 
@@ -77,6 +79,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
   const listed = orderAutomations(all.filter((automation) => inDepartment(automation.botId) && (!showFilter || botFilter === "all" || automation.botId === botFilter)));
   const open = all.find((automation) => automation.id === openId) ?? null;
   const sentenceOf = (automation: Automation) => automationSentence(automation, botName(automation.botId));
+  const setAll = usePauseAll(view === "list" ? listed : [], JSON.stringify([activeDepartment, showFilter ? botFilter : "all"]), actions);
 
   const editRoutine = editing?.kind === "schedule" ? state.routines.find((routine) => routine.id === editing.id) : undefined;
   const editWebhook = editing?.kind === "webhook" ? state.webhooks.find((webhook) => webhook.id === editing.id) : undefined;
@@ -99,6 +102,12 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
                 <option value="all">{t("automations.allBots")}</option>
                 {departmentBots.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
               </Select>
+            )}
+            {setAll.offer && (
+              <button type="button" className="ui-button ui-button-sm" data-automations-set-all="" disabled={actions.busy !== null} onClick={() => void setAll.run()}>
+                {setAll.offer === "pause" ? <Pause size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
+                {t(setAll.offer === "pause" ? "automations.pauseAll" : "automations.resumeAll")}
+              </button>
             )}
             <div role="group" aria-label={t("automations.view")} className="flex items-center rounded-lg border border-hairline/50 bg-panel p-0.5">
               {(["list", "calendar"] as const).map((option) => (
@@ -146,22 +155,22 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
                             <span>{problemLine.when} {problemLine.mark} {problemLine.text}</span>
                           </button>}
                           {!!automation.noStartStreak && <div className="mt-1 text-[13px] text-warning" data-automation-no-start="">{t("routines.noStartStreak", { count: automation.noStartStreak })}</div>}
-                          {actions.error && actions.errorFor?.endsWith(`:${automation.id}`) && <p role="alert" className="mt-1 text-[12px] text-danger">{actions.error}</p>}
+                          {!open && actions.error && actions.errorFor?.endsWith(`:${automation.id}`) && <p role="alert" className="mt-1 text-[12px] text-danger">{actions.error}</p>}
                         </div>
-                        {status.state !== "done" && <Switch checked={automation.enabled} disabled={actions.busy === `toggle:${automation.id}`} aria-label={t("automations.toggle", { name: automation.name })} onClick={() => void actions.toggle(automation)} className="relative z-10 mt-0.5 shrink-0" />}
+                        {status.state !== "done" && <Switch checked={automation.enabled} disabled={actions.busy === `toggle:${automation.id}` || actions.busy === SET_ALL_BUSY} aria-label={t("automations.toggle", { name: automation.name })} onClick={() => { setAll.forget(automation.id); void actions.toggle(automation); }} className="relative z-10 mt-0.5 shrink-0" />}
                       </li>
                     );
                   })}
                 </ul>
               )}
-              {actions.error && !listed.some((automation) => actions.errorFor?.endsWith(`:${automation.id}`)) && <p role="alert" className="mt-3 text-[12px] text-danger">{actions.error}</p>}
+              {!open && actions.error && !listed.some((automation) => actions.errorFor?.endsWith(`:${automation.id}`)) && <p role="alert" className="mt-3 text-[12px] text-danger">{actions.error}</p>}
               <RoutineWakeBar />
             </div>
           </div>
         )}
         {open && (
           <div className="absolute inset-y-0 right-0 z-30 flex shadow-2xl lg:static lg:shadow-none">
-            <AutomationPanel key={open.id} automation={open} sentence={sentenceOf(open)} onClose={() => setOpenId(null)} onDeleted={() => setOpenId(null)} onEdit={() => setEditing({ kind: open.kind, id: open.id })} />
+            <AutomationPanel key={open.id} automation={open} sentence={sentenceOf(open)} actions={actions} onClose={() => setOpenId(null)} onDeleted={() => setOpenId(null)} onEdit={() => setEditing({ kind: open.kind, id: open.id })} />
           </div>
         )}
       </div>
@@ -174,8 +183,46 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
         <WebhookEditor webhook={editWebhook} bots={editorBots} initialBotId={editing.botId} onClose={() => setEditing(null)} onCredential={(credential, id) => { saveWebhookCredential(webhookCredentialStore(), id, credential); setOpenId(id); }} />
       )}
       {editing?.kind === "app" && (editApp || !editing.id) && <AppEventEditor trigger={editApp} bots={editorBots} initialBotId={editing.botId} onClose={() => setEditing(null)} onSaved={(trigger) => setOpenId(trigger.id)} />}
+      <UndoToast toast={setAll.toast} onDone={setAll.hideToast} />
     </ToolPage>
   );
+}
+
+/** "Pause all" turns off every automation on in the list shown, with Undo; "Resume all" then turns back on only the
+ * ones it turned off and that are still off. One the person switches by hand is theirs again. Shown for two or more
+ * automations with a switch. */
+function usePauseAll(listed: readonly Automation[], list: string, actions: AutomationActions) {
+  const [pausedByAll, remember] = usePausedByAll(list);
+  const [toast, showToast] = useUndoToast();
+  const latest = useRef({ listed, actions });
+  latest.current = { listed, actions };
+  const switchable = listed.filter((automation) => automationStatus(automation).state !== "done");
+  const toResume = switchable.filter((automation) => !automation.enabled && pausedByAll.includes(automation.id));
+  const toPause = switchable.filter((automation) => automation.enabled);
+  const offer = switchable.length < 2 ? null : toResume.length ? "resume" : toPause.length ? "pause" : null;
+
+  /** Turns back on those of `ids` still off, and keeps in the list's set only the ones that could not be. */
+  const resume = async (ids: readonly string[]) => {
+    const off = latest.current.listed.filter((automation) => !automation.enabled && ids.includes(automation.id) && automationStatus(automation).state !== "done");
+    const resumed = await latest.current.actions.setAllEnabled(off, true);
+    remember(off.map((automation) => automation.id).filter((id) => !resumed.includes(id)));
+  };
+  const pause = async () => {
+    const paused = await actions.setAllEnabled(toPause, false);
+    if (!paused.length) return;
+    remember(paused);
+    showToast({
+      text: paused.length === 1 ? t("automations.pausedAll.one") : t("automations.pausedAll.other", { count: paused.length }),
+      undo: () => void resume(paused),
+    });
+  };
+  return {
+    offer,
+    run: () => offer === "resume" ? resume(toResume.map((automation) => automation.id)) : pause(),
+    forget: (id: string) => { if (pausedByAll.includes(id)) remember(pausedByAll.filter((kept) => kept !== id)); },
+    toast,
+    hideToast: () => showToast(null),
+  };
 }
 
 /** While a Mac sleeps no schedule runs: the shell can hold it awake the hour before one is due, plugged in only. */
@@ -187,9 +234,16 @@ function RoutineWakeBar() {
     if (!bridge) return;
     let cancelled = false;
     const load = () => bridge.wakeState().then((next) => { if (!cancelled) setState(next); }).catch(() => {});
-    void load();
-    const timer = window.setInterval(load, 30_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    const tick = () => { if (typeof document === "undefined" || document.visibilityState !== "hidden") void load(); };
+    tick();
+    const timer = window.setInterval(tick, 30_000);
+    const onVisibility = () => { if (document.visibilityState === "visible") void load(); };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [bridge]);
   if (!bridge || !state) return null;
   return (

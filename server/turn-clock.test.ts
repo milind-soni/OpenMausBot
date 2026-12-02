@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hostTimeZone, takesTurnClock, turnClockLine, withTurnClock } from "./turn-clock.ts";
+import { hostTimeZone, takesTurnClock, turnClockLine, withTrailingTurnClock, withTurnClock } from "./turn-clock.ts";
 
 const at = (iso: string) => Date.parse(iso);
 
@@ -74,5 +74,23 @@ describe("withTurnClock", () => {
     expect(first).toContain("Thursday, 2026-10-08 23:59 Asia/Baghdad");
     expect(second).toContain("Friday, 2026-10-09 00:01 Asia/Baghdad");
     expect(second).not.toContain("2026-10-08");
+  });
+});
+
+describe("withTrailingTurnClock", () => {
+  const clock = turnClockLine(at("2026-10-08T16:48:00Z"), "Asia/Baghdad");
+
+  it("moves a leading clock line to the end, so the first line is the person's own words", () => {
+    expect(withTrailingTurnClock(`${clock}\n\ncut the middle`)).toBe(`cut the middle\n\n${clock}`);
+  });
+
+  it("carries a note riding on the clock line along with it", () => {
+    const noted = `${clock}\nnear its limit note\n\ncut the middle`;
+    expect(withTrailingTurnClock(noted)).toBe(`cut the middle\n\n${clock}\nnear its limit note`);
+  });
+
+  it("leaves a text that does not lead with the clock untouched", () => {
+    expect(withTrailingTurnClock("cut the middle")).toBe("cut the middle");
+    expect(withTrailingTurnClock(`${clock}\n\n`)).toBe(`${clock}\n\n`);
   });
 });

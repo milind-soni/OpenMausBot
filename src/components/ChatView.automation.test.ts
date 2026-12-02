@@ -127,6 +127,23 @@ describe("an automation's line in the chat", () => {
     expect(caption("m2")).toBeNull();
   });
 
+  it("gives the routine header a scannable pill-and-divider boundary above the reply without tucking into the message before it", async () => {
+    await draw(transcript([{ id: "r1", parentId: "m2", role: "bot", kind: "text", text: "# Morning Summary\n\nAll systems normal.", at: at(3), automation: line("run-1") }]));
+    const label = caption("run-1")!;
+    expect(label.className).toContain("mt-2");
+    expect(label.className).not.toContain("text-[11px]");
+    expect(label.querySelector("[data-automation-rule]")?.getAttribute("aria-hidden")).toBe("true");
+    const badge = label.querySelector<HTMLElement>("[data-automation-badge]")!;
+    expect(badge.className).toContain("ui-chip");
+    expect(badge.className).toContain("bg-panel");
+    expect(badge.textContent).toContain("Inbox brief");
+    expect(badge.querySelector<HTMLElement>('[title="Inbox brief"]')?.textContent).toBe("Inbox brief");
+    const open = badge.querySelector<HTMLButtonElement>("button")!;
+    expect(open.className).toContain("motion-reduce:transition-none");
+    expect(open.className).toContain("focus-visible:outline-focus");
+    expect(document.querySelector('[data-mid="r1"]')?.hasAttribute("data-tuck")).toBe(false);
+  });
+
   it("says when the run needs the person or could not finish, and offers no run it cannot open", async () => {
     await draw(transcript([
       { id: "r1", parentId: "m2", role: "bot", kind: "text", text: "Should I send it?", at: at(3), automation: line("run-1", { needsYou: true }) },
@@ -135,6 +152,16 @@ describe("an automation's line in the chat", () => {
     expect(caption("run-1")?.textContent).toContain(t("chat.automation.needsYou"));
     expect(caption("run-gone")?.textContent).toContain(t("chat.automation.failed"));
     expect(caption("run-gone")?.querySelector("button")).toBeNull();
+  });
+
+  it("never moves Regenerate onto an earlier request's answer when only a tagged teammate answered the latest", async () => {
+    const chief = { botId: "chief", name: "Chief", color: "red" as const };
+    const asked: Message = { id: "u2", parentId: "m2", role: "user", kind: "text", text: "@Chief and the budget?", at: at(3) };
+    await draw(transcript([asked, { id: "c2", parentId: "u2", role: "bot", kind: "text", text: "$4.20 today.", at: at(4), from: chief }]));
+    expect(await regenerateOffers()).toEqual([]);
+    await draw(transcript([asked, { id: "c2", parentId: "u2", role: "bot", kind: "text", text: "$4.20 today.", at: at(4), from: chief },
+      { id: "p2", parentId: "c2", role: "bot", kind: "text", text: "That is under budget.", at: at(5), turnId: "t2", turnTerminal: true }]));
+    expect(await regenerateOffers()).toEqual(["p2"]);
   });
 
   it("never offers Regenerate on a report, which would branch the person's chat away from it", async () => {

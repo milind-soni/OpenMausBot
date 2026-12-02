@@ -1,5 +1,5 @@
 import { botOwner } from "../shared/bot-owner.ts";
-import { sameAudience } from "./bot-visibility.ts"; import type { DefaultBotFields } from "../shared/default-bot.ts";
+import { audienceWithin, sameAudience } from "./bot-visibility.ts"; import { audienceOf, type DepartmentBot } from "./department-access.ts"; import type { DefaultBotFields } from "../shared/default-bot.ts";
 import type { BotActivity } from "./store.ts";
 
 export interface RosterMember extends Pick<DefaultBotFields, "defaultBot"> {
@@ -88,6 +88,14 @@ export function canManageSetup(from: RosterMember, target: RosterMember): boolea
     !ownedChief(from) && !ownedChief(target) && hasTeamAuthority(from, target.section);
 }
 
+/** Security invariant: a setup change `from` makes to `target` applies without the person's card only when everyone who
+ * can see `from` can also see `target`; otherwise a person using a Chief could get a bot they cannot see changed unseen. */
+export function setupChangeCovered(from: (DepartmentBot & { id: string }) | null | undefined,
+  target: (DepartmentBot & { id: string }) | null | undefined): boolean {
+  if (!from || !target) return false;
+  return from.id === target.id || audienceWithin(audienceOf(from), audienceOf(target));
+}
+
 /** Why `from` may not manage `target` when the department rule alone decided; otherwise null. */
 export function departmentRefusal(from: RosterMember, target: RosterMember): string | null {
   if (!canReach(from, target) || ownedChief(from) || ownedChief(target) || hasTeamAuthority(from, target.section)) return null;
@@ -125,9 +133,9 @@ export function peerStatusWords(status: PeerStatus): string {
 
 /** Same audience only: a teammate others can see would carry this bot's words to people who cannot see it. */
 export const peerAllowed = (
-  from: { visibility?: unknown },
-  target: string | { id: string; visibility?: unknown },
-): boolean => typeof target === "string" || sameAudience(from.visibility, target.visibility);
+  from: DepartmentBot,
+  target: string | (DepartmentBot & { id: string }),
+): boolean => typeof target === "string" || sameAudience(audienceOf(from), audienceOf(target));
 
 /** Departments are folders, not walls: any bot reaches any other visible bot, a Chief someone owns included. Only the
  * bots' audiences narrow it, and reaching a bot grants no authority over it. */
@@ -141,7 +149,7 @@ export type LookedAfterBy = (bot: RosterMember) => string | null;
 /** Why `from` cannot reach `target`, in words for the bot: null when it can. */
 export function reachRefusal(from: RosterMember, target: RosterMember, lookedAfterBy?: LookedAfterBy): string | null {
   if (canReach(from, target)) return null;
-  if (!target.hidden && !sameAudience(from.visibility, target.visibility)) {
+  if (!target.hidden && !sameAudience(audienceOf(from), audienceOf(target))) {
     const name = peerName(target.name);
     const who = lookedAfterBy?.(target);
     const ask = who ? `ask ${peerName(who)}, who looks after it` : "ask an admin";
@@ -191,7 +199,7 @@ export function namesTeammate(target: Pick<RosterMember, "id" | "name">, raw: st
 }
 
 /** Their audiences alone would let `from` reach `target`, whatever its own list of peers says. */
-export const reachesInAudience = (from: RosterMember, target: RosterMember): boolean => sameAudience(from.visibility, target.visibility);
+export const reachesInAudience = (from: RosterMember, target: RosterMember): boolean => sameAudience(audienceOf(from), audienceOf(target));
 
 /** The teammate `raw` names when `from` may not reach it. A person's own MausBot is never named to anyone else, nor a bot
  * `hides` keeps from `from`. */
@@ -236,7 +244,7 @@ export function resolveTeammate<T extends RosterMember>(
   }
   const near = reachable.filter(bot => loose(bot.name) === loose(wanted));
   if (near.length === 1) return { id: near[0]!.id, byName: true };
-  const apart = bots.find(bot => bot.id !== from.id && !bot.hidden && !bot.defaultBot && !wider?.hides(bot) && !sameAudience(from.visibility, bot.visibility) && (fold(bot.name) === name || loose(bot.name) === loose(wanted)));
+  const apart = bots.find(bot => bot.id !== from.id && !bot.hidden && !bot.defaultBot && !wider?.hides(bot) && !sameAudience(audienceOf(from), audienceOf(bot)) && (fold(bot.name) === name || loose(bot.name) === loose(wanted)));
   if (apart) return { error: wider?.refusal(apart) ?? reachRefusal(from, apart, lookedAfterBy)! };
   // An archived bot of that name keeps the answer here; the stub a bot left when it moved away does not, since it lives on elsewhere.
   const away = bots.some(bot => !movedAway(bot) && !wider?.hides(bot) && (fold(bot.name) === name || loose(bot.name) === loose(wanted))) ? null : elsewhere(wanted);

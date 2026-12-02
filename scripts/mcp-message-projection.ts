@@ -3,6 +3,16 @@ export function isRecord(value: unknown): value is Record<string, any> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+export function sendReceipt(receipt: unknown) {
+  const body = isRecord(receipt) ? receipt : {};
+  const message = isRecord(body.message) ? body.message : undefined;
+  return {
+    ...(message && typeof message.id === "string" ? { messageId: message.id, at: message.at } : {}),
+    ...(body.queued === true ? { queued: true, queueId: body.queueId } : {}),
+    ...(body.steered === true ? { steered: true } : {}),
+  };
+}
+
 export function projectMessage(message: Record<string, any>) {
   const card = isRecord(message.card)
     ? {
