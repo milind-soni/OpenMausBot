@@ -37,6 +37,7 @@ export interface EngineLimitInstance {
 
 const REPORTING_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "grokAgent", "opencodeGo"]);
 const UNSUPPORTED_WHY = "This AI does not report usage limits to this app.";
+const CHATGPT_PLAN_UNSUPPORTED_WHY = "OpenAI does not expose remaining ChatGPT plan usage to apps signed in with Continue with ChatGPT. ChatGPT shows it on its own Usage page: https://chatgpt.com/#settings/Usage";
 const NO_WINDOWS_WHY = "The account answered but reported no usage windows.";
 const NOT_CHECKED_WHY = "Usage could not be checked just now. Try again later.";
 
@@ -107,7 +108,7 @@ export function engineLimitsFor(input: {
     }
     if (!report) return [{ ...base, status: "unknown", checkedAt: null, windows: [], why: NOT_CHECKED_WHY }];
     const row = report.providers.find((candidate) => candidate.id === instance.instanceId);
-    if (!row) return [{ ...base, status: "unsupported", checkedAt: null, windows: [], why: UNSUPPORTED_WHY }];
+    if (!row) return [{ ...base, status: "unsupported", checkedAt: null, windows: [], why: snapshot.chatgptPlan ? CHATGPT_PLAN_UNSUPPORTED_WHY : UNSUPPORTED_WHY }];
     if (!row.ok) return [{ ...base, status: "unknown", checkedAt: report.fetchedAt, windows: [], why: row.error ?? NOT_CHECKED_WHY }];
     const windows = rowWindows(row);
     const plan = row.plan ? { plan: row.plan } : {};
