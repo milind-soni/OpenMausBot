@@ -1641,9 +1641,23 @@ describe("a turn with the person's Windows computer, the built-in browser and th
     const names = f.requests[0].tools!.map((tool) => tool.function.name);
     expect(names).toHaveLength(128);
     expect(names.at(-1)).toBe("ask_user");
-    expect(f.recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.notice",
-      message: `"data" listed 2 of 5 tools, "device" listed 0 of 23 tools to fit the model's 128-tool limit; the rest are left out of this turn.` }));
-    expect(f.recorder.events.some((event) => event.type === "runtime.error")).toBe(false);
+    expect(f.recorder.events.filter((event) => event.type === "runtime.notice" || event.type === "runtime.error")).toEqual([]);
+  });
+
+  it("says which tools the limit left out only when the model calls one of them, once per turn", async () => {
+    const f = await fixture((_body, response, round) => {
+      if (round === 1 || round === 2) sse(response, [chunk({ tool_calls: [toolCall("device_phone_1", "{}", `call-${round}`)] }, "tool_calls")]);
+      else answer(response);
+    });
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      await f.start({ integrations: integrations(51, { composio: catalog(syntheticToolNames("router", 14)), device: catalog(syntheticToolNames("phone", 23)) }) });
+      await f.completed();
+    } finally { console.warn = warn; }
+    expect(f.requests[0].tools!.map((tool) => tool.function.name)).not.toContain("device_phone_1");
+    expect(f.recorder.events.filter((event) => event.type === "runtime.notice").map((event) => (event as { message: string }).message))
+      .toEqual([`"data" listed 2 of 5 tools, "device" listed 0 of 23 tools to fit the model's 128-tool limit; the rest are left out of this turn.`]);
   });
 
   it("reaches a configured server past the limit through the tool search, says so in one line, and keeps the bot's tool budget", async () => {
@@ -1653,8 +1667,7 @@ describe("a turn with the person's Windows computer, the built-in browser and th
     const names = f.requests[0].tools!.map((tool) => tool.function.name);
     expect(names).toHaveLength(118);
     expect(names.slice(-4)).toEqual(["mcp_search_tools", "mcp_describe_tool", "mcp_call_tool", "ask_user"]);
-    expect(f.recorder.events.filter((event) => event.type === "runtime.notice").map((event) => (event as { message: string }).message))
-      .toEqual([`To fit the model's 128-tool limit, the tools of "notes" are reached through the tool search this turn.`]);
+    expect(f.recorder.events.filter((event) => event.type === "runtime.notice")).toEqual([]);
     expect(toolBudgetOf("mira")).toEqual({ limit: 128, listed: 117, servers: [{ name: "notes", tools: 14, direct: false }] });
   });
 
