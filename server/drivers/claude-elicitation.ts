@@ -2,25 +2,29 @@
 // person something during a tool call, the CLI writes {type:"control_request", request:{subtype:"elicitation"}}
 // and waits for a control_response on stdin; a control_cancel_request withdraws the question (the server gave up).
 // Unanswered, the tool call failed "No response to elicitation prompt within the allowed time". A plain confirmation
-// becomes an approval card; a form with fields or a link to open is declined at once with a note in the chat.
+// becomes an approval card; a flat form (string, number, integer, boolean and enum fields, as the MCP spec allows)
+// becomes a question card; a link or a schema outside that spec is declined at once with a note in the chat.
 import type { RuntimeEvent } from "../../shared/runtime-events.ts";
 import { noticeFailure, noticeSummary } from "../chat-notices.ts";
 import type { DRIVER_NOTICE } from "./driver-notices.ts";
+import { elicitationContent, elicitationForm, type ElicitationField } from "./mcp-elicitation-form.ts";
 
 type Body<T> = T extends unknown ? Omit<T, "threadId" | "turnId" | "provider" | "providerInstanceId" | "createdAt" | "eventId"> : never;
 type ElicitationEvent = Body<Extract<RuntimeEvent, { type: "request.opened" | "request.resolved" | "runtime.notice" }>>;
+type Behavior = "allow" | "deny" | "answer";
 
 const CARD_PREFIX = "elicitation:";
 const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 
 /** `write` settles true once the frame reached the CLI's stdin, false when it could not be sent. */
 export function claudeElicitations(write: (frame: unknown) => Promise<boolean>, emit: (event: ElicitationEvent) => void) {
-  const pending = new Set<string>();
+  // A confirmation stores null; a form keeps the fields its answer is read back into.
+  const pending = new Map<string, ElicitationField[] | null>();
   // Answers still being written to the CLI; true once the card was withdrawn meanwhile.
   const sending = new Map<string, boolean>();
   const reply = (id: string, response: Record<string, unknown>) =>
     write({ type: "control_response", response: { subtype: "success", request_id: id, response } });
-  const resolved = (id: string, behavior: "allow" | "deny", source: "user" | "timeout" | "system") =>
+  const resolved = (id: string, behavior: Behavior, source: "user" | "timeout" | "system") =>
     emit({ type: "request.resolved", requestId: CARD_PREFIX + id, behavior, source });
   return {
     /** Consumes an elicitation frame or its withdrawal; false for every other frame. */
@@ -49,7 +53,8 @@ export function claudeElicitations(write: (frame: unknown) => Promise<boolean>, 
         ...(properties && typeof properties === "object" ? Object.keys(properties) : []),
         ...(Array.isArray(required) ? required.filter((name: unknown) => typeof name === "string") : []),
       ]).size;
-      if (r.mode === "url" || fields > 0) {
+      const form = r.mode === "url" ? null : elicitationForm(r.requested_schema);
+      if (r.mode === "url" || (fields > 0 && !form)) {
         void reply(id, { action: "decline" });
         const url = text(r.url);
         const withUrl = /^https:\/\//i.test(url);
@@ -68,10 +73,23 @@ export function claudeElicitations(write: (frame: unknown) => Promise<boolean>, 
         });
         return true;
       }
-      pending.add(id);
       const summary = message
         ? server ? { summary: `${server}: ${message}` } : noticeSummary("chat.notice.elicitationMessageGeneric", { message })
         : server ? noticeSummary("chat.notice.elicitationContinue", { server }) : noticeSummary("chat.notice.elicitationContinueGeneric");
+      pending.set(id, form);
+      if (form) {
+        emit({
+          type: "request.opened",
+          requestId: CARD_PREFIX + id,
+          requestType: "question",
+          tool: serverName ? `mcp__${serverName}` : "mcp",
+          ...summary,
+          questions: form.map((field) => field.ask),
+          declinable: true,
+          requiresExplicitApproval: true,
+        });
+        return true;
+      }
       emit({
         type: "request.opened",
         requestId: CARD_PREFIX + id,
@@ -85,13 +103,18 @@ export function claudeElicitations(write: (frame: unknown) => Promise<boolean>, 
     },
     /**
      * The person's answer to one of these cards: "sent" once the CLI has it, "failed" when it could not be
-     * delivered (the card is withdrawn, never shown as approved), false when the card is not an open elicitation.
+     * delivered (the card is withdrawn, never shown as approved), "declined" when a form answer did not fit its
+     * schema and the CLI was told no instead, false when the card is not an open elicitation.
      */
-    async answer(requestId: string, behavior: "allow" | "deny" | "answer"): Promise<"sent" | "failed" | false> {
+    async answer(requestId: string, behavior: Behavior, message?: string): Promise<"sent" | "declined" | "failed" | false> {
       const id = requestId.startsWith(CARD_PREFIX) ? requestId.slice(CARD_PREFIX.length) : "";
-      if (!pending.delete(id)) return false;
+      if (!pending.has(id)) return false;
+      const form = pending.get(id) ?? null;
+      pending.delete(id);
       sending.set(id, false);
-      const delivered = await reply(id, behavior === "allow" ? { action: "accept", content: {} } : { action: "decline" });
+      const content = behavior === "answer" && form ? elicitationContent(form, message) : null;
+      const accepted = behavior === "allow" || content !== null;
+      const delivered = await reply(id, accepted ? { action: "accept", content: content ?? {} } : { action: "decline" });
       const cancelled = sending.get(id);
       sending.delete(id);
       // The card was withdrawn (CLI cancelled, session closed) while the answer was on its way: it never counts.
@@ -100,12 +123,17 @@ export function claudeElicitations(write: (frame: unknown) => Promise<boolean>, 
         resolved(id, "deny", "system");
         return "failed";
       }
-      resolved(id, behavior === "allow" ? "allow" : "deny", "user");
+      // A form answer that did not fit the schema was sent as a refusal, and says so.
+      if (behavior === "answer" && content === null) {
+        resolved(id, "deny", "user");
+        return "declined";
+      }
+      resolved(id, behavior, "user");
       return "sent";
     },
     /** The CLI that asked is gone: every open card is withdrawn. */
     close(): void {
-      for (const id of pending) resolved(id, "deny", "system");
+      for (const id of pending.keys()) resolved(id, "deny", "system");
       pending.clear();
       // Answers still on their way are withdrawn now too; answer() then reports them as failed.
       for (const [id, withdrawn] of sending) {

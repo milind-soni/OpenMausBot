@@ -31,6 +31,8 @@ export interface ChromeRail {
   shown(): boolean;
   framed(): boolean;
   expanded(): boolean;
+  /** The skin of the page beside the rail, worn by the rail's page now and each time it loads. */
+  wearSkin(skin: string): void;
   send(channel: string, ...values: unknown[]): void;
   install(ipcMain: { handle(channel: string, handler: (...args: any[]) => unknown): void }): void;
 }

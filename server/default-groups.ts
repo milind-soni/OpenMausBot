@@ -1,8 +1,7 @@
-import type { DepartmentPerson } from "../shared/departments.ts";
-import type { GrantedLevel } from "../shared/bot-access.ts";
 // Auto-managed default groups (per-department and all-team/cross-department) plus cross-department sync room helper.
 import { canCoordinateAcrossDepartments, departmentSectionKey } from "../shared/departments.ts";
 import { narrowestAudience, sameAudience } from "./bot-visibility.ts";
+import { audienceOf } from "./department-access.ts";
 import { readDepartmentCoordination } from "./section-context.ts";
 import type { BotRecord, GroupRecord, Store } from "./store.ts";
 
@@ -25,16 +24,16 @@ function compatibleMembers(
   if (bots.length === 0) return { memberIds: [], crossDepartment: false };
   const allIds = bots.map((b) => b.id);
   const coordination = readDepartmentCoordination();
-  const hasMixedAudience = bots.some((a) => bots.some((b) => a.id !== b.id && !sameAudience(a.visibility, b.visibility)));
+  const hasMixedAudience = bots.some((a) => bots.some((b) => a.id !== b.id && !sameAudience(audienceOf(a), audienceOf(b))));
   if (!roomAudienceConflict(allIds)) {
     const crossDept = hasMixedAudience && bots.some((a) =>
-      bots.some((b) => a.id !== b.id && !sameAudience(a.visibility, b.visibility) && canCoordinateAcrossDepartments(a, b, coordination)));
+      bots.some((b) => a.id !== b.id && !sameAudience(audienceOf(a), audienceOf(b)) && canCoordinateAcrossDepartments(a, b, coordination)));
     return { memberIds: allIds, crossDepartment: crossDept };
   }
   // Fallback when some bots have incompatible audiences: pick the largest same-audience cluster (preferring chiefs/first bot).
   let best: BotRecord[] = [];
   for (const seed of bots) {
-    const cluster = bots.filter((b) => sameAudience(seed.visibility, b.visibility));
+    const cluster = bots.filter((b) => sameAudience(audienceOf(seed), audienceOf(b)));
     if (cluster.length > best.length) best = cluster;
   }
   return { memberIds: best.map((b) => b.id), crossDepartment: false };
@@ -100,7 +99,7 @@ export function ensureDepartmentDefaultGroup(
       bulletin: `Default team group for the ${section} department. Start a new thread for each project, request, or discussion.`,
     },
   );
-  const floor = narrowestAudience(memberBots.map((b) => b.visibility));
+  const floor = narrowestAudience(memberBots.map((b) => audienceOf(b)));
   if (floor !== "everyone") deps.store.patchGroup(group.id, { audienceFloor: floor });
   const fresh = deps.store.group(group.id) ?? group;
   deps.afterChange?.(fresh, true);
@@ -172,7 +171,7 @@ export function ensureTeamDefaultGroup(
     },
   );
   if (!crossDepartment) {
-    const floor = narrowestAudience(memberBots.map((b) => b.visibility));
+    const floor = narrowestAudience(memberBots.map((b) => audienceOf(b)));
     if (floor !== "everyone") deps.store.patchGroup(group.id, { audienceFloor: floor });
   }
   const fresh = deps.store.group(group.id) ?? group;
@@ -212,7 +211,7 @@ export function createCrossDepartmentGroup(
   const conflict = deps.roomAudienceConflict(memberIds);
   if (conflict) return { error: conflict, status: 409 };
 
-  const hasMixedAudience = requested.some((a) => requested.some((b) => a.id !== b.id && !sameAudience(a.visibility, b.visibility)));
+  const hasMixedAudience = requested.some((a) => requested.some((b) => a.id !== b.id && !sameAudience(audienceOf(a), audienceOf(b))));
   const preferredName = input.name?.trim() || sections.join(" ↔ ");
   const group = deps.store.createGroup(
     uniqueRoomName(deps.store, preferredName),
@@ -227,33 +226,10 @@ export function createCrossDepartmentGroup(
     },
   );
   if (!hasMixedAudience) {
-    const floor = narrowestAudience(requested.map((b) => b.visibility));
+    const floor = narrowestAudience(requested.map((b) => audienceOf(b)));
     if (floor !== "everyone") deps.store.patchGroup(group.id, { audienceFloor: floor });
   }
   const fresh = deps.store.group(group.id) ?? group;
   deps.afterChange?.(fresh, true);
   return { group: fresh };
-}
-
-/** Grants Team Cloud bot access to emails listed in a department roster when bots are not already open to everyone. */
-export function syncDepartmentBotAccess(
-  bots: readonly BotRecord[],
-  section: string,
-  people: readonly DepartmentPerson[],
-  level: GrantedLevel,
-  grant: (bot: BotRecord, next: { everyone: "none" | "view" | "chat" | "edit"; people: Record<string, GrantedLevel> }) => void,
-): void {
-  const emails = [...new Set(people.map((p) => p.email?.trim().toLowerCase() ?? "").filter((email) => email.includes("@")))];
-  if (emails.length === 0) return;
-  for (const bot of bots) {
-    if (bot.hidden || bot.defaultBot || departmentSectionKey(bot.section) !== section) continue;
-    const current = bot.access;
-    if (current?.everyone && current.everyone !== "none") continue;
-    const nextPeople: Record<string, GrantedLevel> = { ...current?.people };
-    let changed = false;
-    for (const email of emails) {
-      if (!nextPeople[email]) { nextPeople[email] = level; changed = true; }
-    }
-    if (changed) grant(bot, { everyone: current?.everyone ?? "none", people: nextPeople });
-  }
 }
