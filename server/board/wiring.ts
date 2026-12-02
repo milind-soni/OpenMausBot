@@ -42,6 +42,10 @@ export interface TeamBoardDeps {
   cardWaiting(threadId: string): boolean;
   /** The line @-tags a teammate (a person, not a bot). */
   mentionsPerson?(text: string): boolean;
+  /** The team's departments, by name. */
+  departments?(): readonly string[];
+  /** A teammate by name or address who can see the room, or why not (team-messages.ts `personFor`). */
+  teammate?(raw: string, groupId: string): { key: string; name: string } | { error: string };
   /** Multiplies the dispatcher's waits and a later's minute; only tests set it (OMB_BOARD_TIME_SCALE, up to 1,000). */
   timeScale?: number;
 }
@@ -85,6 +89,7 @@ export function createTeamBoard(deps: TeamBoardDeps) {
   const dispatcher = createBoardDispatcher({
     board, on, timeScale: scale,
     roomBots: memberBots,
+    departmentOf: (botId) => store.bot(botId)?.section ?? "",
     botFree: deps.botFree,
     // A person's line queued behind a running turn starts the next one there: the thread is still at work.
     threadWorking: (groupId, threadId) => deps.threadWorking(groupId, threadId) || queuedChannelSends(threadId) > 0,
@@ -174,6 +179,12 @@ export function createTeamBoard(deps: TeamBoardDeps) {
         return { ok: asked.status === 200, text: asked.text, ...(asked.person ? { person: asked.person, ...(asked.name ? { name: asked.name } : {}) } : {}) };
       },
       tooManyLaters: (threadId) => line(threadId, "server.board.tooManyLaters", { count: BOARD_LIMITS.latersMax }),
+      ...(deps.departments ? { departments: deps.departments } : {}),
+      ...(deps.teammate ? { person: deps.teammate } : {}),
+      tell: (botId, threadId, to, title) => {
+        const bot = store.bot(botId);
+        deps.askPerson(botId, threadId, { key: to.key }, line(threadId, "server.board.yours", { title }), line(threadId, "server.board.yoursTitle", { bot: bot?.name ?? botId, title }));
+      },
     }),
     /** A person's chat line in a room thread whose item waits on a person: addressed to the bot that asked, with the move
      * that takes the item back to work once the line is sent. Null for every other line. */

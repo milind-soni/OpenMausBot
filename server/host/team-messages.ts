@@ -428,6 +428,14 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     ask,
     inbox,
     noteReach,
+    /** A teammate by name or address who can see this room, for a piece of work that is theirs; or why not. */
+    personFor(raw: string, roomThreadId: string): { key: string; name: string } | { error: string } {
+      if (!team) return { error: "Work is a person's only on a team's Cloud." };
+      const found = resolve(raw);
+      if ("error" in found) return { error: found.error };
+      if (!deps.sees(found.person).thread(roomThreadId)) return { error: `${found.person.name} can't see this room, so the piece can't be theirs. Name someone who can, or leave for out.` };
+      return { key: found.person.key, name: found.person.name };
+    },
     /** Each teammate here and the tags that reach them ("@Ada", "@Ada Lovelace"); empty off a team. A bot sharing a tag
      * is never reached by it: a tie is the person's (shared/person-mention.ts). */
     people(): Array<{ name: string; tags: readonly string[] }> {

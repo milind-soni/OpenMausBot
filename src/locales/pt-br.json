@@ -473,6 +473,8 @@
   "server.board.stopped": "Parado após {count} tentativas: cada vez terminou sem concluir o item.",
   "server.board.tooManyLaters": "Adiado {count} vezes sem terminar, então parou.",
   "server.board.askTitle": "{bot} pergunta a você sobre \"{title}\"",
+  "server.board.yours": "\"{title}\" é seu: nenhum bot vai assumir. A conversa tem as instruções; marque como concluído lá quando terminar.",
+  "server.board.yoursTitle": "{bot} passou \"{title}\" para você",
   "server.teammates.sentInRoom": "Enviado para {bot} · {room}",
   "server.teammates.sentDirectly": "Enviado diretamente para {bot}: ele não está em {room}.",
   "server.teammates.sentDirectlyHere": "Enviado diretamente para {bot}: ele não está neste grupo.",

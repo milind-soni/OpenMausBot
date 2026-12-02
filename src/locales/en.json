@@ -465,6 +465,8 @@
   "server.board.stopped": "Stopped after {count} tries: each turn ended without finishing the item.",
   "server.board.tooManyLaters": "Set aside {count} times without finishing, so it stopped.",
   "server.board.askTitle": "{bot} asks you about \"{title}\"",
+  "server.board.yours": "\"{title}\" is yours: no bot will take it. Its thread has the brief; mark it done there when it's finished.",
+  "server.board.yoursTitle": "{bot} handed you \"{title}\"",
   "server.teammates.sentInRoom": "Sent to {bot} · {room}",
   "server.teammates.sentDirectly": "Sent to {bot} directly: it isn't in {room}.",
   "server.teammates.sentDirectlyHere": "Sent to {bot} directly: it isn't in this room.",
