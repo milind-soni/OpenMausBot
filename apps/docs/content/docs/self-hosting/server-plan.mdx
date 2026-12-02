@@ -39,7 +39,7 @@ The installer checks each of these before it changes anything, and stops on the 
 | Processor | 2 cores | 4 cores |
 | Memory | 4 GB | 8 GB |
 | Free disk | 20 GB | 80 GB |
-| Network | Ports 80 and 443 open and free; outbound HTTPS to the image registries, Let's Encrypt, GitHub and `cloud.openmausbot.com` | |
+| Network | Ports 80 and 443 open and free; outbound HTTPS to the image registries, Let's Encrypt, GitHub, `cloudflare.com` (to learn the server's public address) and `cloud.openmausbot.com` | |
 | A domain | A name, such as `maus.example.com`, whose A record points at the server | |
 
 To only check a server, without changing anything:
@@ -124,4 +124,4 @@ curl -fsSL https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/deploy
 
 ## If MausBot is down
 
-Your server does not depend on us to run. The licence is checked on the server, with no call to MausBot, so an outage of ours stops only updates, backups and health reporting from MausBot. People sign in with a pairing code you make on the server, or an emailed code. Emailed codes go through MausBot's account service unless you set your own mail server (`OMB_SIGNIN_SMTP_URL`). Sessions already open keep working.
+Your server does not depend on us to run. The licence is checked on the server, with no call to MausBot, so an outage of ours stops only updates, backups and health reporting from MausBot. Pairing codes you make on the server keep working, and so do sessions already open. Emailed sign-in codes go through MausBot's account service, so they stop while it is down, unless you set your own mail server (`OMB_SIGNIN_SMTP_URL`).
