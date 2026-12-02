@@ -1,12 +1,17 @@
 import { mentionedDepartmentNames, taggableDepartments } from "../shared/department-mention.ts";
 import { tagsEveryone } from "../shared/everyone-mention.ts";
-import type { MentionablePerson } from "../shared/person-mention.ts";
+import { teammateMentions, type MentionablePerson } from "../shared/person-mention.ts";
 import { mentionsOnlyTeammates } from "../shared/person-only-mention.ts";
 import type { RoomThreadOwner } from "../shared/room-threads.ts";
 import { personKey } from "./person-key.ts";
 import { mentionedBots, type BotRecord } from "./store.ts";
 
 export type DepartmentMembersMap = Record<string, ReadonlyArray<{ email?: string }>>;
+
+/** Whether the line @-tags at least one teammate, a name a bot shares being the bot's. */
+export function tagsTeammate(text: string, people: readonly MentionablePerson[], botNames: readonly string[]): boolean {
+  return people.length > 0 && teammateMentions(text, people, botNames).length > 0;
+}
 
 /** True when a room message @-mentions teammates (or a department's people) without addressing any bot in the room or @everyone. */
 export function isPeopleOnlyGroupMention(input: {

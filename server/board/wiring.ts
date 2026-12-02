@@ -40,8 +40,17 @@ export interface TeamBoardDeps {
   askPerson(botId: string, threadId: string, to: { name?: string; key?: string }, question: string, title: string): { status: number; text: string; person?: string; name?: string };
   /** A card in this thread waits on a person (person-waits.ts), which owns the thread's waiting state while it does. */
   cardWaiting(threadId: string): boolean;
+  /** The line @-tags a teammate (a person, not a bot). */
+  mentionsPerson?(text: string): boolean;
   /** Multiplies the dispatcher's waits and a later's minute; only tests set it (OMB_BOARD_TIME_SCALE, up to 1,000). */
   timeScale?: number;
+}
+
+/** A person's line in a thread whose item `bot` holds, as that bot is to read it: as it is when it names the bot, null
+ * when it talks to a teammate instead (it is theirs, not the bot's), else with the bot's @name in front. */
+export function lineForHolder(text: string, bot: { name: string }, mentionsPerson: (text: string) => boolean): string | null {
+  if (resolveMentions(text, [bot]).bots.length > 0) return text;
+  return mentionsPerson(text) ? null : `@${bot.name} ${text}`;
 }
 
 export function createTeamBoard(deps: TeamBoardDeps) {
@@ -114,8 +123,8 @@ export function createTeamBoard(deps: TeamBoardDeps) {
     const item = board.get(threadId);
     const bot = item?.holder ? store.bot(item.holder.botId) : null;
     if (!item || item.groupId !== groupId || !states.includes(item.state) || !bot || bot.hidden || !memberBots(groupId)?.includes(bot.id)) return null;
-    const named = resolveMentions(text, [bot]).bots.length > 0;
-    return { text: named ? text : `@${bot.name} ${text}`, botId: bot.id };
+    const addressed = lineForHolder(text, bot, (said) => deps.mentionsPerson?.(said) ?? false);
+    return addressed === null ? null : { text: addressed, botId: bot.id };
   }
 
   const routes = createBoardRoutes({
