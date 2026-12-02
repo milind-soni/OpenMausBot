@@ -355,7 +355,7 @@ describe("the model picker in Simple mode", () => {
     expect(bottom).toMatch(/data-effort-auto="true" aria-pressed="false"[^>]*title="The model decides how hard to think."[^>]*>Auto<\/button>/);
     thinking(opened).onReset();
     expect(fixture.dispatch).toHaveBeenLastCalledWith({
-      type: "setModel", botId: "scout", threadId: "thread-scout", updateBotDefault: true,
+      type: "setModel", botId: "scout", threadId: "thread-scout",
       selection: { instanceId: "claude", model: "claude-opus-5-5" },
     });
     fixture.values = [];
@@ -458,18 +458,19 @@ describe("the model picker in Simple mode", () => {
     expect(renderToStaticMarkup(render(bot()).nodes.find((node) => node.props["data-tour"] === "model")!)).not.toContain("data-model-attention");
   });
 
-  it("makes every pick the bot's default too, so new threads start on it, with no checkbox", () => {
+  it("keeps a pick in a thread to that thread, with no checkbox or scope switch", () => {
     const opened = open(bot());
     expect(opened.html).not.toContain('type="checkbox"');
+    expect(opened.html).not.toContain("Apply model changes to");
     pane(opened)!.props.onPick(instance("claude"), "claude-sonnet-5-5");
     expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({
-      type: "setModel", botId: "scout", threadId: "thread-scout", updateBotDefault: true,
+      type: "setModel", botId: "scout", threadId: "thread-scout", updateBotDefault: false,
       selection: expect.objectContaining({ instanceId: "claude", model: "claude-sonnet-5-5" }),
     }));
   });
 
-  it.each([[true, false], [true, null], [false, false], [false, null]] as const)(
-    "keeps a guest's model and effort changes thread-only (Cloud: %s, owner status: %s)", (cloudHome, ownerOrAdmin) => {
+  it.each([[false, true], [true, true], [true, false], [true, null], [false, false], [false, null]] as const)(
+    "keeps everyone's model and effort changes in a thread to that thread (Cloud: %s, owner status: %s)", (cloudHome, ownerOrAdmin) => {
     fixture.cloudHome = cloudHome;
     fixture.ownerOrAdmin = ownerOrAdmin;
     const opened = open(bot());
@@ -485,28 +486,7 @@ describe("the model picker in Simple mode", () => {
     });
   });
 
-  it("still updates defaults for the Cloud owner", () => {
-    fixture.cloudHome = true;
-    const opened = open(bot());
-    pane(opened)!.props.onPick(instance("claude"), "claude-sonnet-5-5");
-    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ updateBotDefault: true }));
-    thinking(opened).onPick("high");
-    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ updateBotDefault: true }));
-  });
-
-  it("does not reuse the full picker's bot scope for a Cloud guest's Simple choice", () => {
-    fixture.cloudHome = true;
-    fixture.advanced = true;
-    const forBot = bot();
-    const full = open(forBot);
-    click(full.nodes.find((node) => node.type === "button" && node.props.children === "Thread + bot default"));
-    fixture.ownerOrAdmin = false;
-    fixture.advanced = false;
-    pane(render(forBot))!.props.onPick(instance("claude"), "claude-sonnet-5-5");
-    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ updateBotDefault: false }));
-  });
-
-  it.each([false, null, true])("uses the Cloud owner's actual authority for named-variant defaults (%s)", (ownerOrAdmin) => {
+  it.each([false, null, true])("keeps a named-variant pick in the thread whoever picks it (owner status: %s)", (ownerOrAdmin) => {
     fixture.cloudHome = true;
     fixture.ownerOrAdmin = ownerOrAdmin;
     const variants = [{ id: "default", label: "Default" }, { id: "high", label: "High" }];
@@ -516,30 +496,21 @@ describe("the model picker in Simple mode", () => {
     (select.props.onChange as (event: unknown) => void)({ target: { value: "1" } });
     expect(fixture.dispatch).toHaveBeenLastCalledWith({
       type: "setModel", botId: "scout", threadId: "thread-scout",
-      ...(ownerOrAdmin === true ? { updateBotDefault: true } : {}),
       selection: { instanceId: "claude", model: "claude-opus-5-5", variant: "high" },
     });
   });
 
-  it("keeps the Advanced picker's own scope choice (this thread unless asked)", () => {
+  it.each([true, false, null])("has no scope switch in the Advanced picker: its model and effort picks change this thread only (owner status: %s)", (ownerOrAdmin) => {
     fixture.advanced = true;
+    fixture.ownerOrAdmin = ownerOrAdmin;
     const opened = open(bot());
     expect(pane(opened)).toBeUndefined();
-    expect(opened.html).toContain("Only this thread");
-  });
-
-  it.each([false, null])("offers a guest no bot scope in the full picker and keeps its picks thread-only (owner status: %s)", (ownerOrAdmin) => {
-    fixture.advanced = true;
-    const forBot = bot();
-    const asOwner = open(forBot);
-    click(asOwner.nodes.find((node) => node.type === "button" && node.props.children === "Thread + bot default"));
-    fixture.ownerOrAdmin = ownerOrAdmin;
-    const asGuest = render(forBot);
-    expect(asGuest.html).not.toContain("Thread + bot default");
-    const effort = asGuest.nodes.find((node) => node.type === EffortRow)!;
-    expect(effort.props.updateBotDefault).toBe(false);
-    (asGuest.nodes.find((node) => (node.props.option as Option | undefined)?.id === "claude-sonnet-5-5")!.props.onPick as () => void)();
-    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "setModel", updateBotDefault: false }));
+    expect(opened.html).not.toContain("Only this thread");
+    expect(opened.html).not.toContain("Thread + bot default");
+    const effort = opened.nodes.find((node) => node.type === EffortRow)!;
+    expect(effort.props).not.toHaveProperty("updateBotDefault");
+    (opened.nodes.find((node) => (node.props.option as Option | undefined)?.id === "claude-sonnet-5-5")!.props.onPick as () => void)();
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "setModel", threadId: "thread-scout", updateBotDefault: false }));
   });
 
   it("opens the same floating menu from bot settings' Default model, without a second Thinking control, and edits the bot's default", () => {
@@ -612,24 +583,21 @@ describe("the model picker in Simple mode", () => {
     }));
   });
 
-  it.each([[true, true], [false, false], [null, false]] as const)(
-    "lets the bot panel's picker, given the open thread, set the default only for the Cloud owner (owner: %s)",
-    (ownerOrAdmin, updatesDefault) => {
-      fixture.cloudHome = true;
-      fixture.ownerOrAdmin = ownerOrAdmin;
-      const simple = pane(open(bot(), { contained: true, thread: true }))!;
-      expect(simple.props.thinking).toBeNull();
-      simple.props.onPick(instance("claude"), "claude-haiku-4-5-20251001");
-      expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({
-        type: "setModel", botId: "scout", threadId: "thread-scout", updateBotDefault: updatesDefault,
-      }));
-    },
-  );
+  it.each([true, false, null] as const)("keeps the bot panel's picker, given the open thread, to that thread (owner: %s)", (ownerOrAdmin) => {
+    fixture.cloudHome = true;
+    fixture.ownerOrAdmin = ownerOrAdmin;
+    const simple = pane(open(bot(), { contained: true, thread: true }))!;
+    expect(simple.props.thinking).toBeNull();
+    simple.props.onPick(instance("claude"), "claude-haiku-4-5-20251001");
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: "setModel", botId: "scout", threadId: "thread-scout", updateBotDefault: false,
+    }));
+  });
 
   it("writes the picked effort level", () => {
     thinking(open(bot())).onPick("high");
     expect(fixture.dispatch).toHaveBeenLastCalledWith({
-      type: "setModel", botId: "scout", threadId: "thread-scout", updateBotDefault: true,
+      type: "setModel", botId: "scout", threadId: "thread-scout",
       selection: { instanceId: "claude", model: "claude-opus-5-5", effort: "high" },
     });
   });
@@ -688,8 +656,8 @@ describe("the model picker in Simple mode", () => {
     expect(render(bot()).html).not.toContain("data-model-picker-content");
   });
 
-  it.each([[true, true], [false, false], [null, false]] as const)(
-    "keeps the list's rule for a pick in the full picker behind Set up (owner: %s)", (ownerOrAdmin, updatesDefault) => {
+  it.each([true, false, null] as const)(
+    "keeps the list's rule for a pick in the full picker behind Set up (owner: %s)", (ownerOrAdmin) => {
       fixture.ownerOrAdmin = ownerOrAdmin;
       const missing: InstanceInfo = { ...cursor, snapshot: { state: "unavailable", reason: "`cursor-agent` isn't installed" } };
       fixture.instances = [claude(), missing];
@@ -697,11 +665,10 @@ describe("the model picker in Simple mode", () => {
       pane(open(forBot))!.props.onSetUp(missing, false);
       fixture.instances = [claude(), cursor];
       const full = render(forBot);
-      expect(menu(full.html).includes("every thread that uses the bot&#x27;s model")).toBe(updatesDefault);
-      expect(menu(full.html).includes("Thread + bot default")).toBe(updatesDefault);
+      expect(menu(full.html)).not.toContain("Thread + bot default");
       (full.nodes.find((node) => node.type === ModelRow)!.props.onPick as () => void)();
       expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({
-        type: "setModel", threadId: "thread-scout", updateBotDefault: updatesDefault,
+        type: "setModel", threadId: "thread-scout", updateBotDefault: false,
         selection: expect.objectContaining({ instanceId: "cursor", model: "auto" }),
       }));
     },
@@ -943,7 +910,7 @@ describe("a thread's picker and its bot's model", () => {
   it("says on the current model that a thread follows its bot, with no follow row to click", () => {
     const opened = open(scout(null));
     expect(list(opened).follow).toBe(false);
-    expect(list(opened).current!.meta).toBe("Scout's model, used in all its chats");
+    expect(list(opened).current!.meta).toBe("Scout's model");
     expect(menu(opened.html)).not.toContain("data-follow-bot-model");
     expect(render(scout(null)).nodes.find((node) => node.props["data-tour"] === "model")!.props.title).toContain("Uses Scout's model");
   });
@@ -977,26 +944,13 @@ describe("a thread's picker and its bot's model", () => {
     expect(closed).not.toContain("data-thread-models-notice");
   });
 
-  it("once the menu closes after a pick changes the bot's model, says how many threads keep their own, until it opens again", () => {
+  it("keeps a pick to its thread: other threads, following the bot's model or not, are left alone and no notice counts them", () => {
     const forBot = scout(null, [{ threadId: "kept", model: haiku }, { threadId: "follows", model: null }]);
     const opened = open(forBot);
     pane(opened)!.props.onPick(instance("claude"), "claude-sonnet-5-5");
-    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "setModel", updateBotDefault: true }));
-    // Sonnet 5.5 has effort levels, so the menu stays open for them; the chip closes it.
-    expect(render(forBot).html).not.toContain("data-thread-models-notice");
-    const closed = open(forBot);
-    expect(closed.html).toContain("data-thread-models-notice");
-    expect(closed.html).toContain("menu-surface");
-    expect(closed.html).toContain("1 thread uses its own model.");
-    expect(closed.html).toContain("Switch it too");
-    open(forBot);
-    expect(render(forBot).html).not.toContain("data-thread-models-notice");
-  });
-
-  it("says nothing after a bot model change when every thread follows the bot", () => {
-    const forBot = scout(null, [{ threadId: "follows", model: null }]);
-    pane(open(forBot))!.props.onPick(instance("claude"), "claude-sonnet-5-5");
-    expect(render(forBot).html).not.toContain("data-thread-models-notice");
+    expect(fixture.dispatch).toHaveBeenCalledTimes(1);
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "setModel", threadId: "thread-scout", updateBotDefault: false }));
+    expect(open(forBot).html).not.toContain("data-thread-models-notice");
   });
 });
 
@@ -1050,7 +1004,6 @@ describe("every capability of the picker stays reachable", () => {
     const behind = {
       "the full picker opens in place, with a way back": pane(full) === undefined && fullHtml.includes("data-model-back"),
       "engine rail with API keys": full.nodes.some((node) => node.type === ModelEngineRail) && fullHtml.includes(">API keys<"),
-      "this thread or the bot's default": fullHtml.includes("Only this thread") && fullHtml.includes("Thread + bot default"),
       "engine status and refresh": fullHtml.includes("Sign-in required") && fullHtml.includes("data-model-refresh"),
       "the account select": fullHtml.includes('<option value="claude-work" selected="">Work</option>'),
       "install and sign-in help": full.nodes.some((node) => node.type === EngineSetup),
@@ -1098,7 +1051,6 @@ describe("every capability of the picker stays reachable", () => {
       "use the bot's model, checked while following": opened.nodes.some((node) => node.type === FollowBotModelRow),
       "engine rail with Cloud, API keys and Local, and a way to add keys": html.includes(">Cloud<") && html.includes(">API keys<") && html.includes(">Local<") && html.includes("data-rail-add-api-key"),
       "a managed engine stays on the rail, dimmed": html.includes("Managed by Acme") && html.includes("opacity-40"),
-      "this thread or the bot's default": html.includes("Only this thread"),
       "engine name, refresh and version": html.includes("data-model-refresh") && html.includes("2.1.300"),
       "the Claude account select": html.includes('aria-label="Account"'),
       "the engine's update notice": html.includes("Update Claude"),

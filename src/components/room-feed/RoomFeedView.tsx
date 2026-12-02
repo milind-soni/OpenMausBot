@@ -68,6 +68,7 @@ export function RoomFeedView({ group }: { group: Group }) {
   const store = useStoreRef();
   const bots = useStoreSelector((state) => state.bots, sameDrawnBots);
   const you = useStoreSelector((state) => state.config?.profile?.name?.trim()) || t("room.feed.you");
+  const yourPicture = useStoreSelector((state) => state.config?.profile?.avatarUrl) || undefined;
   const error = useStoreSelector((state) => state.error);
   const notice = useStoreSelector((state) => state.notice);
   const openThread = useStoreSelector((state) => (state.forkPanel?.kind === "group" && state.forkPanel.ownerId === group.id ? state.forkPanel.threadId : null));
@@ -197,7 +198,7 @@ export function RoomFeedView({ group }: { group: Group }) {
                     </button>
                   </li>
                 ) : (
-                  <RoomFeedRow key={item.row.threadId || "pending"} row={item.row} groupId={group.id} bots={bots} you={you} now={now} open={item.row.threadId !== "" && item.row.threadId === openThread}
+                  <RoomFeedRow key={item.row.threadId || "pending"} row={item.row} groupId={group.id} bots={bots} you={you} yourPicture={yourPicture} now={now} open={item.row.threadId !== "" && item.row.threadId === openThread}
                     onOpen={open} actions={actions} />
                 ))}
               </ol>

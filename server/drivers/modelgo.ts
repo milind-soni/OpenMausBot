@@ -73,7 +73,7 @@ export const ModelgoDriver: ProviderDriver<ModelgoConfig> = {
     };
     let catalog = withConfiguredModel(NO_MODELS.options);
     let imageModels = new Set<string>();
-    const refreshModels = async () => {
+    const fetchModels = async () => {
       if (!apiKey) return;
       try {
         const response = await fetch(`${config.url}/models`, {
@@ -97,7 +97,10 @@ export const ModelgoDriver: ProviderDriver<ModelgoConfig> = {
         }
       } catch {}
     };
-    const firstRefresh = refreshModels();
+    // One list request at a time; while no model is listed, each status read asks again, so a start without a network recovers.
+    let listing: Promise<void> | null = null;
+    const refreshModels = () => listing ??= fetchModels().finally(() => { listing = null; });
+    void refreshModels();
     return createOpenAIChatRuntime({
       input, driverKind: "modelgo", apiKey, apiUrl: config.url,
       tools: config.tools, models: () => catalog, refreshModels, reasoning: true,
@@ -109,7 +112,7 @@ export const ModelgoDriver: ProviderDriver<ModelgoConfig> = {
       missingKeyError: "Save a ModelGo API key in Settings → AI → Providers, or set MODELGO_API_KEY.",
       unavailableReason: "No ModelGo API key — open Settings → AI → Providers.",
       serverUnavailable: async () => {
-        await firstRefresh;
+        if (apiKey && !catalog.options.length) await refreshModels();
         return apiKey && !catalog.options.length ? { reason: "ModelGo listed no models for this key. Check the key in the ModelGo console, then check again." } : null;
       },
       timeoutMs: 180_000, billing: "metered", includeUsageInCompleted: true,

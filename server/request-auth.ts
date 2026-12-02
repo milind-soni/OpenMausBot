@@ -361,6 +361,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   // what a bot made in the conversations this viewer can read, the same rows those conversations' messages show (routes/bot-library.ts)
   { methods: ["GET"], path: /^\/api\/bots\/[\w-]+\/library$/ },
   { methods: ["GET"], path: /^\/api\/search$/ },
+  { methods: ["GET"], path: /^\/api\/threads\/[\w-]+\/goals$/ },
   { methods: ["GET"], path: /^\/api\/threads\/[\w-]+\/messages$/ },
   { methods: ["GET"], path: /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/image$/ },
   { methods: ["GET"], path: /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/tool$/ },
@@ -376,6 +377,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   { methods: ["POST"], path: /^\/api\/stop-line$/ },
   // One suggested next line for a conversation the caller reads and may write in (routes/suggested-reply.ts).
   { methods: ["POST"], path: /^\/api\/suggested-reply$/ },
+  // Save or send a draft card in a conversation the caller reads and may write in (email-draft-card.ts).
+  { methods: ["POST"], path: /^\/api\/email-draft$/ },
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/messages\/[\w-]+\/edit$/ },
   { methods: ["POST", "DELETE"], path: /^\/api\/bots\/[\w-]+\/setup-request$/ }, // Set me up: what a typed /setup could do
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/active-branch$/ },
@@ -517,7 +520,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   // what the viewer's own bots put online, from conversations they can read; the handler deletes only what is theirs
   { methods: ["GET"], path: /^\/api\/published-apps(?:\/framing)?$/ },
   { methods: ["POST"], path: /^\/api\/published-apps\/delete$/ },
-  // the apps a person saved from bots' pages: the handler shows and changes only their own, from conversations they read
+  // the apps a person saved from bots' pages: the handler shows and changes only their own, from conversations they read;
+  // everyone sees the sample apps, which only an admin removes or renames
   { methods: ["GET", "POST"], path: /^\/api\/local-apps$/ },
   { methods: ["GET", "PATCH", "DELETE"], path: /^\/api\/local-apps\/la_[A-Za-z0-9_-]{16}$/ },
   { methods: ["GET"], path: /^\/api\/local-apps\/la_[A-Za-z0-9_-]{16}\/app$/ },

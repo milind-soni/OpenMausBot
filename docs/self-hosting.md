@@ -1385,7 +1385,10 @@ grant desktop control.
 
 Managed VPS desktops stop after 480 idle minutes by default. Set
 `vpsIdle.timeoutMinutes` in `config.json` to a whole number from 5 to 1440.
-Private desktops have their own `localVm.idleTimeoutMinutes` setting.
+Private desktops have their own `localVm.idleTimeoutMinutes` setting. With
+`localVm.mode: "per-bot"`, a bot's own `localVm.keepDesktopRunning: true`
+keeps its desktop up through idle; it still counts toward `localVm.maxInstances`
+and the setting is cleared when the bot is deleted.
 
 An open Local VM viewer keeps that VM's idle timer active. Remote VPS viewers
 share a tunnel; it closes 30 seconds after the last viewer leaves, allowing
@@ -1486,8 +1489,9 @@ chosen backup that can carry on, the bot waits for the reset and the
 notification says so ("…no backup you chose can take over"); no other AI is
 picked for it. Nobody is asked.
 
-- **Which AI.** For one model's own limit, the same AI's default model first;
-  then the backups chosen for the bot or in Automatic recovery, in that order.
+- **Which AI.** The backups chosen for the bot or in Automatic recovery, in
+  that order; for one model's own limit or its credits, the same AI's default
+  model after them.
   Only an AI that can run a turn now (installed, signed in,
   allowed by your organisation, not limited itself) with the tools and the
   working folder the current one has, and one the conversation's approval level
@@ -1825,6 +1829,53 @@ the bot then answered. With the loop guard on, set `loopGuard.correctiveRounds`
 (0-5, default 0) and such a bot is sent back to re-run the failed call up to
 that many times first; the turn counts as done only if the tools it runs after
 that succeed. A tool call that was denied is never sent back.
+
+## Tool calls in one turn
+
+A bot on an API model (xAI, Mistral, Groq, Greenference, ModelGo, Cerebras,
+Meta, MiniMax or an OpenAI-compatible endpoint) may make at most 200 tool calls
+in one turn. A turn that reaches the limit stops with "Stopped after 200 tool
+calls without a final answer", and work nobody is watching continues from where
+it stopped, as for any spent budget.
+
+Set `maxTurnToolCalls` in `config.json` to change it, from 10 to 1000:
+
+```json
+{ "maxTurnToolCalls": 60 }
+```
+
+A number outside that range is held to the nearest end, and anything that is
+not a number leaves the default of 200; either way the server logs one line
+saying so. The setting is read at the start of each turn, so a change applies
+from the next turn without a restart. The person can also ask a bot to change
+it (the bot's settings tool calls it `bots.maxTurnToolCalls`); there is no row
+for it in Settings. Engines that run their own agent (Claude Code, Codex, Pi,
+Muse Code and the ACP agents) keep their own limits, which this does not change.
+
+## Lead bots and teammates' skills
+
+A lead bot (Chief of Staff) can turn its teammates' skills on or off in one
+call. Set `teammateSkills` in `config.json` to decide how:
+
+- `"apply"` (the default): the change applies as the lead bot's approval level
+  allows, as for its own skills. In a room it always waits on a card.
+- `"ask"`: every such change waits on an approval card for the person, in a
+  chat or a room, at every approval level, Full access included.
+- `"off"`: the lead bot is refused with "Changing other bots' skills is turned
+  off on this server", which it passes on, and is not offered the action. The
+  person still changes any bot's skills in that bot's settings.
+
+```json
+{ "teammateSkills": "ask" }
+```
+
+Any other value leaves `"apply"`, with one line in the log. The refusal and
+the card apply from the lead bot's next call, without a restart; the lead bot's
+list of tools drops the action from its next conversation or engine restart.
+In Advanced mode, the owner or an admin also finds it as "Lead bot can change
+teammates' skills" under Settings → You and your bots → Limits, and can ask a
+bot to change it (`bots.teammateSkills`). On a Team Cloud the same team admin
+rules apply as for every other server setting.
 
 ## A turn that goes silent
 

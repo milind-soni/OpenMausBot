@@ -5,7 +5,8 @@ import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { cn } from "@/lib/cn";
 import { departmentUnread, markDepartmentRead } from "@/lib/folder-read";
 import { t } from "@/lib/i18n";
-import { api, useStore } from "@/state/store";
+import { api } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { MENU_ITEM, MENU_ITEM_SEPARATOR } from "./menu-recipe";
 
 function Label({ children }: { children: string }) {
@@ -14,9 +15,10 @@ function Label({ children }: { children: string }) {
 
 /** Reads every conversation of the department's bots and its group chats; shown only while something there is unread. */
 function MarkDepartmentRead({ name, className, onDone }: { name: string; className: string; onDone: () => void }) {
-  const { state, dispatch } = useStore();
+  const { bots, groups } = useStoreSelector((state) => ({ bots: state.bots, groups: state.groups }), sameFields);
+  const dispatch = useStoreDispatch();
   const [reading, setReading] = useState(false);
-  const unread = departmentUnread(name, state.bots, state.groups);
+  const unread = departmentUnread(name, bots, groups);
   if (!reading && unread.bots.length === 0 && unread.groups.length === 0) return null;
   const read = async () => {
     setReading(true);
@@ -36,10 +38,11 @@ function MarkDepartmentRead({ name, className, onDone }: { name: string; classNa
 
 /** Pause or resume every bot in the department: only the owner or an admin. */
 function PauseDepartment({ name, className, onDone }: { name: string; className: string; onDone: () => void }) {
-  const { state, dispatch } = useStore();
+  const config = useStoreSelector((state) => state.config);
+  const dispatch = useStoreDispatch();
   const [saving, setSaving] = useState(false);
   if (useOwnerOrAdmin() !== true) return null;
-  const paused = isPausedHere(state.config, "department", name);
+  const paused = isPausedHere(config, "department", name);
   const toggle = async () => {
     setSaving(true);
     try {

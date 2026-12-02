@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { MessageActions, type MessageMenuItem } from "./MessageActions";
+import { MessageActions, menuOpensAbove, type MessageMenuItem } from "./MessageActions";
 
 type Props = Parameters<typeof MessageActions>[0];
 
@@ -58,5 +58,19 @@ describe("MessageActions", () => {
   it("mirrors the row on the user side so it starts at the bubble", () => {
     expect(render({ side: "user" })).toContain("flex-row-reverse");
     expect(render({ side: "bot" })).not.toContain("flex-row-reverse");
+  });
+});
+
+describe("menuOpensAbove", () => {
+  it("opens downward when the menu fits above the floor", () => {
+    expect(menuOpensAbove(500, 472, 200, 792)).toBe(false);
+  });
+
+  it("flips up when the menu would cross the composer dock and there is room above", () => {
+    expect(menuOpensAbove(620, 592, 200, 632)).toBe(true);
+  });
+
+  it("stays downward when it would cross the floor but there is no room above", () => {
+    expect(menuOpensAbove(200, 172, 200, 250)).toBe(false);
   });
 });

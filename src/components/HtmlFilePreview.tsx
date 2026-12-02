@@ -8,7 +8,7 @@ import { cn } from "@/lib/cn";
 import { useFileBesideChat, type FilePreview } from "@/lib/file-preview";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { tableDelimiter } from "@/lib/table-data";
+import { tableDelimiter } from "@/lib/table-helpers";
 import { PREVIEW_MAX_BYTES } from "../../shared/upload-limits";
 
 /** Security: the frame may draw what the file carries inline, and fetch nothing at all. */

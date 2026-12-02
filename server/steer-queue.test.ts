@@ -295,6 +295,75 @@ describe("steer-queue module", () => {
     expect(run.mock.calls.map((call) => [call[2], call[6].sender?.name])).toEqual([["and the PR", "Priya"], ["what is due", "Tom"]]);
   });
 
+  it("restores a first insertion ahead of an unattended report queued before it", () => {
+    const bot = fakeBot("bot-first-restore", "thread-first-restore", true);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    const report = { botId: "bot-reporter", name: "Reporter", incident: { threadId: "thread-reporter" } };
+    queueSteeredMessage(bot.id, bot.threadId, "the report", { unattended: true, peerAsk: report });
+    queueSteeredMessage(bot.id, bot.threadId, "my own request", { first: true });
+    restoreSteeredMessages();
+    bot.busy = false;
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls[0]![2]).toBe("my own request");
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls[1]![2]).toBe("the report");
+  });
+
+  it("restores the asker's own addition ahead of another person's line", () => {
+    const bot = fakeBot("bot-ahead-restore", "thread-ahead-restore", true);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    const tom = { name: "Tom", id: "p_tom" }, priya = { name: "Priya", id: "p_priya" };
+    queueSteeredMessage(bot.id, bot.threadId, "what is due", { sender: tom, first: true });
+    queueSteeredMessage(bot.id, bot.threadId, "and the PR", { sender: priya, first: true, aheadOfOthers: "p_priya" });
+    restoreSteeredMessages();
+    bot.busy = false;
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls.map((call) => call[2])).toEqual(["and the PR", "what is due"]);
+  });
+
+  it("restores rows written before place hints existed in their rowid order, and still replays a newer first", () => {
+    const bot = fakeBot("bot-legacy-order", "thread-legacy-order", true);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    saveChatFollowup({ id: "legacy-order-report", kind: "bot", ownerId: bot.id, threadId: bot.threadId,
+      payload: { text: "older report", prompt: "older report", peerAsk: { botId: "bot-reporter", name: "Reporter" } } });
+    saveChatFollowup({ id: "legacy-order-note", kind: "bot", ownerId: bot.id, threadId: bot.threadId,
+      payload: { text: "older note", prompt: "older note" } });
+    queueSteeredMessage(bot.id, bot.threadId, "my own request", { first: true });
+    restoreSteeredMessages();
+    bot.busy = false;
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls.map((call) => call[2])).toEqual(["my own request", "older report", "older note"]);
+  });
+
+  it("keeps a row without a timestamp behind a first message queued after it, across restarts", () => {
+    const bot = fakeBot("bot-legacy-clock", "thread-legacy-clock", true);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    let clock = 1_000;
+    const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    try {
+      saveChatFollowup({ id: "legacy-plain-line", kind: "bot", ownerId: bot.id, threadId: bot.threadId,
+        payload: { text: "older person line", prompt: "older person line" } });
+      restoreSteeredMessages();
+      clock = 200_000;
+      queueSteeredMessage(bot.id, bot.threadId, "my own request", { first: true });
+      clock = 300_000;
+      restoreSteeredMessages();
+    } finally {
+      now.mockRestore();
+    }
+    bot.busy = false;
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls.map((call) => call[2])).toEqual(["older person line", "my own request"]);
+  });
+
   it("drains one call's spoken lines as one turn, and the next call's as its own", () => {
     const bot = fakeBot("bot-call-groups", "thread-call-groups", true);
     const store = fakeStore([bot]);

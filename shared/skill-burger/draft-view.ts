@@ -3,6 +3,7 @@
 // step repeats exactly or is the bot's to redo with judgement. Built on the server from the same draft a save writes,
 // so the step ids the person unticks are the ids that are saved. The person's choices (steps left out, inputs renamed
 // or given another value) are applied here too, the same way the save applies them.
+import { actionView, type ActionView } from "./computer.ts";
 import { textLine, workflowSchema, type Workflow, type WorkflowStep } from "./format.ts";
 import { askOf, type BurgerLayer, type LayerKind, type RunMessage } from "./layers.ts";
 
@@ -33,6 +34,8 @@ export interface DraftStepView {
   tries?: number;
   /** Steps whose output this one uses: leaving one of those out leaves this one out too. */
   needs: string[];
+  /** A computer step's actions, as the card's templates show them. */
+  actions?: ActionView[];
 }
 
 export interface DraftView {
@@ -94,6 +97,7 @@ export function draftView(workflow: Workflow, layers: readonly BurgerLayer[], me
       id: step.id, kind: step.kind, label: step.label, exact: step.kind !== "ai" && !(step.kind === "decide" && !step.rules?.length), needs: needsOf(step),
       ...(step.kind === "app" ? { app: step.app } : {}), ...(detailOf(step) ? { detail: detailOf(step) } : {}),
       ...(layer?.tries && !composedFor(step.id) ? { tries: layer.tries } : {}),
+      ...(step.kind === "computer" ? { actions: step.actions.map((action) => actionView(action, step.on)) } : {}),
     };
     if (step.kind !== "delegate") return base;
     const delegation = layer?.delegation;

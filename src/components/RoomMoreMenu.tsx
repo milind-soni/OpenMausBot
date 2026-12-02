@@ -1,4 +1,5 @@
 import { useState, type JSX } from "react";
+import { useStoreDispatch } from "@/state/store-select";
 import { Copy, Download, Gauge, MessagesSquare, MoreHorizontal, Search, SquarePen, Timer } from "lucide-react";
 
 import { requestChatFind, useChatFindOpen } from "@/lib/chat-find";
@@ -12,7 +13,7 @@ import { conversationTranscript } from "@/lib/conversation-transcript";
 import { t } from "@/lib/i18n";
 import { localizedTaskTitle } from "@/lib/task-title";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { useStore, type Group } from "@/state/store";
+import { type Group } from "@/state/store";
 import { PRESET_TURN_LIMITS, useConversationTurnLimit } from "./ConversationTurnLimit";
 import { groupUsageSummary } from "./GroupUsageChip";
 import { ShortcutHint } from "./ShortcutHint";
@@ -31,7 +32,7 @@ function turnLimitLabel(minutes: number): string {
 }
 
 function useRoomMoreItems(group: Group): { items: SidebarMenuItem[]; on: boolean } {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const showThreads = useShowThreads();
   const findOpen = useChatFindOpen(group.threadId);
   const limit = useConversationTurnLimit(group);

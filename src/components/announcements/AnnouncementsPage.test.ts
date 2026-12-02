@@ -54,7 +54,7 @@ describe("Announcements", () => {
     await open();
     expect(document.querySelector("h1")?.textContent).toBe("Announcements");
     expect(rows().map(row => row.dataset.announcementItem)).toEqual([card.id, TEAMS_NOTICE, "modelgo-offer-2026-11", "grok-move-2026-11", "whats-new-2026-11",
-      "boat-credit-2026-11", "product-hunt-launch-2026-10", "cloud-trial-intro-v1"]);
+      "product-hunt-launch-2026-10", "cloud-trial-intro-v1"]);
     const teams = rows()[1]!;
     expect(teams.querySelector("time")?.getAttribute("datetime")).toBe("2026-11-17T00:00:00.000Z");
     expect(teams.textContent).toContain("Nov 17, 2026");
@@ -63,8 +63,6 @@ describe("Announcements", () => {
     const hunt = rows().find(row => row.dataset.announcementItem === "product-hunt-launch-2026-10")!;
     expect(hunt.querySelector("[data-announcement-ended]")?.textContent).toBe("Ended");
     expect(hunt.querySelector("button"), "no button to an offer that is over").toBeNull();
-    const boat = rows().find(row => row.dataset.announcementItem === "boat-credit-2026-11")!;
-    expect([...boat.querySelectorAll("button")].map(button => button.textContent)).toEqual(["Get Boat", "I bought it: claim my $50"]);
     expect(rows().find(row => row.dataset.announcementItem === "whats-new-2026-11")?.textContent, "the earlier What's new reopens only when it has something for this account")
       .not.toContain("Show again");
   });

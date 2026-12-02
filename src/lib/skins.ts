@@ -1,4 +1,4 @@
-import { SKIN_IDS } from "../../shared/app-settings";
+import { SKIN_IDS } from "../../shared/app-settings-ids";
 import { paintAuroraField } from "./aurora-field";
 import { syncBrowserChrome } from "./browser-chrome";
 import { hasPriorRun } from "./prior-run";
