@@ -4156,6 +4156,8 @@
   "settings.notificationSounds.play": "Звуки сповіщень",
   "settings.notificationSounds.title": "Звуки сповіщень",
   "settings.openAtLogin.failed": "Не вдалося змінити. Спробуйте ще раз або перевірте об’єкти входу в системних налаштуваннях.",
+  "settings.openAtLogin.startInTray": "Запускати в лотку",
+  "settings.openAtLogin.startInTraySubtitle": "Під час входу {app} залишається прихованим у лотку. Відкрийте його звідти.",
   "settings.openAtLogin.title": "Відкривати під час входу",
   "settings.pinnedCircles.title": "Закріплені боти як кружечки",
   "settings.profile.awayEmails": "Писати мені, коли мене немає",

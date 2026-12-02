@@ -2204,6 +2204,8 @@
   "settings.openAtLogin.title": "Apri all'accesso",
   "settings.openAtLogin.subtitle": "Apre {app} quando accedi a questo computer, così bot e routine sono pronti senza aprirlo tu.",
   "settings.openAtLogin.failed": "Impossibile modificarlo. Riprova o controlla gli elementi di login nelle impostazioni di sistema.",
+  "settings.openAtLogin.startInTray": "Avvia nell'area di notifica",
+  "settings.openAtLogin.startInTraySubtitle": "All'accesso, {app} resta nascosto nell'area di notifica. Aprilo da lì.",
   "settings.updatesConsent.title": "Novità del prodotto via email",
   "settings.updatesConsent.subtitle": "Novità e consigli, circa due volte al mese. Puoi disiscriverti quando vuoi.",
   "settings.updatesConsent.to": "Inviata a {email}.",

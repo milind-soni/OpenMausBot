@@ -88,7 +88,7 @@ test("Windows: Settings shows on while Windows already starts the app, even from
   const login = createOpenAtLogin({ app, file: path.join(dir, "win.json"), platform: "win32", home: dir, argv: ["OpenMausBot.exe"] });
   const handlers = new Map();
   installOpenAtLogin({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, guard: (_channel, handler) => handler, loginItem: login, changed: () => {} });
-  assert.deepEqual(await handlers.get("open-at-login:state")({}), { available: true, on: true });
+  assert.deepEqual(await handlers.get("open-at-login:state")({}), { available: true, on: true, startInTray: { available: true, on: false, own: false } });
   app.items.get("electron.app.OpenMausBot").enabled = false;
   assert.equal(login.chosen(), false, "an entry turned off in Task Manager starts nothing");
 });
@@ -104,6 +104,39 @@ test("Windows: turning it off removes every entry that starts the app, and lendi
   login.choose(true);
   login.follow(true);
   assert.deepEqual([...app.items].sort(), [["OpenMausBot at login", { args: [], enabled: true }], ["electron.app.OpenMausBot", { args: ["--omb-hidden"], enabled: true }]]);
+});
+
+test("Windows: the person's entry starts in the tray when asked, and the choice survives turning Open at login off", async t => {
+  const dir = await temp(t);
+  const app = windowsApp([{ name: "OpenMausBot at login" }]);
+  const login = createOpenAtLogin({ app, file: path.join(dir, "win.json"), platform: "win32", home: dir, argv: ["OpenMausBot.exe"] });
+  const handlers = new Map();
+  installOpenAtLogin({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, guard: (_channel, handler) => handler, loginItem: login, changed: () => {} });
+  assert.deepEqual((await handlers.get("open-at-login:start-in-tray")({}, true)).startInTray, { available: true, on: true, own: true });
+  assert.deepEqual(app.items.get("OpenMausBot at login"), { args: ["--omb-hidden"], enabled: true });
+  assert.deepEqual((await handlers.get("open-at-login:start-in-tray")({}, false)).startInTray, { available: true, on: false, own: true });
+  assert.deepEqual(app.items.get("OpenMausBot at login"), { args: [], enabled: true }, "the entry already there follows the choice");
+  login.choose(false);
+  assert.equal(app.items.size, 0);
+  login.setStartsInTray(true);
+  assert.equal(login.startsInTray(), true, "the choice is kept while Open at login is off");
+  login.choose(true);
+  assert.deepEqual(app.items.get("OpenMausBot at login"), { args: ["--omb-hidden"], enabled: true });
+  assert.equal(login.startsInTray(), true, "the entry's own arguments say it starts hidden");
+  app.items.get("OpenMausBot at login").args = [];
+  assert.equal(login.startsInTray(), false, "the switch follows the entry, not the saved choice");
+  assert.equal(createOpenAtLogin({ app, file: path.join(dir, "win.json"), platform: "win32", home: dir, argv: ["OpenMausBot.exe", "--omb-hidden"] }).startedHidden(), true);
+  assert.equal(createOpenAtLogin({ app, file: path.join(dir, "win.json"), platform: "win32", home: dir, argv: ["OpenMausBot.exe"] }).startedHidden(), false);
+});
+
+test("Windows: the tray choice leaves lending's entry alone and is offered only with an entry of the person's own", async t => {
+  const dir = await temp(t);
+  const app = windowsApp([{ name: "electron.app.OpenMausBot", args: ["--omb-hidden"] }]);
+  const login = createOpenAtLogin({ app, file: path.join(dir, "win.json"), platform: "win32", home: dir, argv: ["OpenMausBot.exe"] });
+  login.setStartsInTray(true);
+  assert.equal(login.startsInTray(), true);
+  assert.equal(login.startInTrayOwn(), false, "no entry of the person's own to change");
+  assert.equal(app.items.has("OpenMausBot at login"), false, "lending's entry is not rewritten");
 });
 
 test("Linux: the person's autostart entry has no hidden flag and no lending mark, and lending never removes it", async t => {
@@ -128,12 +161,12 @@ test("a build that cannot add a login item offers no switch and changes nothing"
   const handlers = new Map();
   let redraws = 0;
   installOpenAtLogin({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, guard: (_channel, handler) => handler, loginItem: login, changed: () => redraws++ });
-  assert.deepEqual(await handlers.get("open-at-login:state")({}), { available: false, on: false });
+  assert.deepEqual(await handlers.get("open-at-login:state")({}), { available: false, on: false, startInTray: { available: false, on: false, own: false } });
   await handlers.get("open-at-login:set")({}, true);
   assert.equal(app.getLoginItemSettings().openAtLogin, false);
   const packaged = createOpenAtLogin({ app: fakeApp(), file: path.join(dir, "mac.json"), platform: "darwin", home: dir });
   installOpenAtLogin({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, guard: (_channel, handler) => handler, loginItem: packaged, changed: () => redraws++ });
-  assert.deepEqual(await handlers.get("open-at-login:set")({}, true), { available: true, on: true });
-  assert.deepEqual(await handlers.get("open-at-login:set")({}, "yes"), { available: true, on: false }, "only a real true turns it on");
+  assert.deepEqual(await handlers.get("open-at-login:set")({}, true), { available: true, on: true, startInTray: { available: false, on: false, own: false } });
+  assert.deepEqual(await handlers.get("open-at-login:set")({}, "yes"), { available: true, on: false, startInTray: { available: false, on: false, own: false } }, "only a real true turns it on");
   assert.equal(redraws, 3, "the app menu's item is drawn again after each change");
 });

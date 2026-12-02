@@ -4189,6 +4189,8 @@
   "settings.notificationSounds.play": "Mitteilungstöne",
   "settings.notificationSounds.title": "Mitteilungstöne",
   "settings.openAtLogin.failed": "Das ging nicht. Versuch es noch einmal oder prüf die Anmeldeobjekte in deinen Systemeinstellungen.",
+  "settings.openAtLogin.startInTray": "Im Infobereich starten",
+  "settings.openAtLogin.startInTraySubtitle": "Bei der Anmeldung bleibt {app} im Infobereich, außer Sicht. Öffne es von dort.",
   "settings.openAtLogin.title": "Beim Anmelden öffnen",
   "settings.pinnedCircles.title": "Angeheftete Bots als Kreise",
   "settings.profile.awayEmails": "Mail an mich, wenn ich weg bin",

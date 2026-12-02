@@ -1,6 +1,7 @@
 // While this computer is lent, the app starts with the person's session, out of sight, so My Cloud's bots can use it
 // again after a restart without anyone opening it. Lending only ever removes a login item it added, and only such a
-// launch starts hidden: one the person set up themselves, here or in the system's settings, opens the window.
+// launch starts hidden: one the person set up themselves, here or in the system's settings, opens the window unless
+// they asked Windows to start it in the tray too.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -22,7 +23,8 @@ export function autostartEntry(exec, { lending = true } = {}) {
  * that the person turned Open at login off (Windows, where lending then adds no entry of its own).
  * `follow(on)` keeps the login item in step with lending; `startedHidden()` says this launch came from it.
  * `chosen()` and `choose(on)`: the person's own login item, which opens the window and which lending never removes; on
- * Windows, whether Windows starts the app at sign-in at all, as its Startup apps list shows.
+ * Windows, whether Windows starts the app at sign-in at all, as its Startup apps list shows. `startsInTray()` and
+ * `setStartsInTray(on)` keep the person's Windows entry hidden at sign-in: the window opens from the tray instead.
  * The always-on home (always-on-home.mjs) has its own calls: `hold(on)` keeps the item while lending stops, `homeAdd()`
  * adds the person's kind of item, and `homeRelease()` takes away only that one, or gives it to lending.
  */
@@ -36,6 +38,13 @@ export function createOpenAtLogin({ app, file, platform = process.platform, env 
    * default), so lending's `--omb-hidden` entry reads as off; `launchItems` lists the entries that start this executable,
    * each with its name, arguments and whether Task Manager has it enabled. */
   const windowsStartsApp = () => (app.getLoginItemSettings().launchItems ?? []).filter(item => item.enabled !== false);
+  const ownEntry = () => windowsStartsApp().find(item => item.name === CHOSEN_NAME);
+  /** The entry's own arguments while it exists; the saved choice while Open at login is off and there is no entry to read. */
+  const startsInTray = () => {
+    if (platform !== "win32") return false;
+    const entry = ownEntry();
+    return entry ? entry.args?.includes(HIDDEN_ARG) === true : saved().startInTray === true;
+  };
   const ours = () => { try { return fs.readFileSync(autostart, "utf8").includes(MARK); } catch { return false; } };
   let holding = false;
   let whenChosen = () => {};
@@ -49,7 +58,7 @@ export function createOpenAtLogin({ app, file, platform = process.platform, env 
       return;
     }
     if (platform === "win32") {
-      if (on) app.setLoginItemSettings({ openAtLogin: true, args: [], name: CHOSEN_NAME });
+      if (on) app.setLoginItemSettings({ openAtLogin: true, args: startsInTray() ? [HIDDEN_ARG] : [], name: CHOSEN_NAME });
       else for (const item of windowsStartsApp()) app.setLoginItemSettings({ openAtLogin: false, args: item.args ?? [], name: item.name });
       store({ declined: !on });
       return;
@@ -138,6 +147,18 @@ export function createOpenAtLogin({ app, file, platform = process.platform, env 
       }
       return argv.includes(HIDDEN_ARG);
     },
+    /** Windows only: the person's own entry can start the app in the tray, out of sight, instead of opening its window.
+     * `own` says whether that entry exists now; the choice is still kept when it does not. */
+    startsInTray,
+    /** Kept while Open at login is off, so turning it on later uses the same choice, and applied now to an entry already there. */
+    setStartsInTray(on) {
+      if (!app.isPackaged || platform !== "win32") return;
+      store({ startInTray: on === true });
+      if (!ownEntry()) return;
+      app.setLoginItemSettings({ openAtLogin: true, args: on === true ? [HIDDEN_ARG] : [], name: CHOSEN_NAME });
+    },
+    startInTrayAvailable: () => app.isPackaged && platform === "win32",
+    startInTrayOwn: () => platform === "win32" && ownEntry() !== undefined,
   };
   return login;
 }
@@ -145,7 +166,13 @@ export function createOpenAtLogin({ app, file, platform = process.platform, env 
 /** Settings' switch, on this computer's own page or My Cloud's page once it is home (`guard`); `changed` redraws the
  * app menu's item. */
 export function installOpenAtLogin({ ipcMain, guard, loginItem, changed }) {
-  const state = () => ({ available: loginItem.available(), on: loginItem.chosen() });
+  const state = () => ({
+    available: loginItem.available(), on: loginItem.chosen(),
+    startInTray: { available: loginItem.startInTrayAvailable(), on: loginItem.startsInTray(), own: loginItem.startInTrayOwn() },
+  });
   ipcMain.handle("open-at-login:state", guard("open-at-login:state", state));
   ipcMain.handle("open-at-login:set", guard("open-at-login:set", (_event, on) => { loginItem.choose(on === true); changed(); return state(); }));
+  ipcMain.handle("open-at-login:start-in-tray", guard("open-at-login:start-in-tray", (_event, on) => {
+    loginItem.setStartsInTray(on === true); return state();
+  }));
 }

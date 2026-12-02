@@ -2042,6 +2042,8 @@
   "settings.openAtLogin.title": "Abrir ao iniciar sessão",
   "settings.openAtLogin.subtitle": "Abrir o app {app} quando você entrar neste computador, para que os bots e as rotinas fiquem prontos sem você precisar abrir o app.",
   "settings.openAtLogin.failed": "Não foi possível alterar esta opção. Tente novamente ou confira as opções de início automático nas configurações do sistema.",
+  "settings.openAtLogin.startInTray": "Iniciar na bandeja",
+  "settings.openAtLogin.startInTraySubtitle": "Ao entrar, o {app} fica oculto na bandeja. Abra-o por lá.",
   "settings.updatesConsent.title": "Novidades do produto por e-mail",
   "settings.updatesConsent.subtitle": "Novos recursos e dicas, cerca de duas vezes por mês. Você pode cancelar a inscrição quando quiser.",
   "settings.updatesConsent.to": "Enviadas para {email}.",

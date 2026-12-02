@@ -679,7 +679,7 @@ lives in main.
 While a Cloud can use it, the app opens at login, out of sight
 (`electron/open-at-login.mjs`: a login item on macOS and Windows, an XDG
 autostart entry on Linux; only one this app added is ever removed, and only such
-a launch starts hidden). Lending runs while the app is open: quitting it (or the
+a launch starts hidden, unless the person chose Start in the tray on Windows). Lending runs while the app is open: quitting it (or the
 computer sleeping) only pauses it until the app runs again. When this app's
 session on a Cloud has ended (unused for a month, or signed out there), main
 signs the window back in to that Cloud with a fresh one-time code, at most every

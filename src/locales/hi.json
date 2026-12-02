@@ -3729,6 +3729,8 @@
   "settings.notificationSounds.play": "सूचना ध्वनियाँ",
   "settings.notificationSounds.title": "सूचना ध्वनियाँ",
   "settings.openAtLogin.failed": "इसे बदला नहीं जा सका। फिर से कोशिश करें, या सिस्टम सेटिंग्स में लॉगिन आइटम देखें।",
+  "settings.openAtLogin.startInTray": "ट्रे में प्रारंभ करें",
+  "settings.openAtLogin.startInTraySubtitle": "साइन इन करते समय, {app} ट्रे में छिपा रहता है। उसे वहीं से खोलें।",
   "settings.openAtLogin.title": "लॉगिन पर खोलें",
   "settings.pinnedCircles.title": "पिन किए बॉट्स गोलों के रूप में",
   "settings.profile.awayEmails": "जब मैं दूर रहूँ तो मुझे ईमेल करें",

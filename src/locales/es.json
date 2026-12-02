@@ -6504,6 +6504,8 @@
   "settings.followUp.title": "Enviar mientras un bot trabaja",
   "settings.language.subtitleComplete": "La app sigue el idioma del sistema salvo que elijas uno aquí.",
   "settings.openAtLogin.failed": "No se pudo cambiar. Inténtalo de nuevo o revisa los ítems de inicio en los ajustes del sistema.",
+  "settings.openAtLogin.startInTray": "Iniciar en la bandeja",
+  "settings.openAtLogin.startInTraySubtitle": "Al iniciar sesión, {app} permanece oculto en la bandeja. Ábrelo desde allí.",
   "settings.openAtLogin.title": "Abrir al iniciar sesión",
   "settings.profile.awayEmails": "Avísame por email cuando no esté",
   "settings.savedSteps.title": "Repetir tareas del ordenador sin IA",

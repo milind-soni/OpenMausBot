@@ -2196,6 +2196,8 @@
   "settings.openAtLogin.title": "เปิดเมื่อเข้าสู่ระบบ",
   "settings.openAtLogin.subtitle": "เปิด {app} เมื่อคุณลงชื่อเข้าใช้คอมพิวเตอร์เครื่องนี้ เพื่อให้บอทและ routine พร้อมใช้งานโดยไม่ต้องเปิดแอปเอง",
   "settings.openAtLogin.failed": "เปลี่ยนไม่สำเร็จ ลองอีกครั้งหรือตรวจสอบรายการเข้าสู่ระบบในการตั้งค่าระบบ",
+  "settings.openAtLogin.startInTray": "เริ่มในถาดระบบ",
+  "settings.openAtLogin.startInTraySubtitle": "เมื่อเข้าสู่ระบบ {app} จะซ่อนอยู่ในถาดระบบ เปิดได้จากที่นั่น",
   "settings.updatesConsent.title": "อัปเดตผลิตภัณฑ์ทางอีเมล",
   "settings.updatesConsent.subtitle": "ฟีเจอร์ใหม่และเคล็ดลับ ประมาณเดือนละสองครั้ง ยกเลิกการรับได้ทุกเมื่อ",
   "settings.updatesConsent.to": "ส่งไปที่ {email}",

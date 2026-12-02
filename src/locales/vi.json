@@ -5996,6 +5996,8 @@
   "settings.followUp.title": "Gửi khi bot đang làm việc",
   "settings.language.subtitleComplete": "Ứng dụng theo ngôn ngữ hệ thống, trừ khi bạn chọn một ngôn ngữ ở đây.",
   "settings.openAtLogin.failed": "Không thay đổi được. Hãy thử lại, hoặc kiểm tra Mục đăng nhập trong cài đặt hệ thống.",
+  "settings.openAtLogin.startInTray": "Khởi động trong khay hệ thống",
+  "settings.openAtLogin.startInTraySubtitle": "Khi đăng nhập, {app} ẩn trong khay hệ thống. Mở nó từ đó.",
   "settings.openAtLogin.title": "Mở khi đăng nhập",
   "settings.profile.awayEmails": "Gửi email cho tôi khi tôi vắng mặt",
   "settings.savedSteps.title": "Lặp lại việc trên máy tính mà không cần AI",

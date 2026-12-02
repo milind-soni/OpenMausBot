@@ -7253,6 +7253,8 @@
   "settings.followUp.title": "Отправка, пока бот работает",
   "settings.language.subtitleComplete": "Приложение использует язык системы, если вы не выберете другой здесь.",
   "settings.openAtLogin.failed": "Не удалось изменить. Попробуйте ещё раз или проверьте объекты входа в системных настройках.",
+  "settings.openAtLogin.startInTray": "Запускать в трее",
+  "settings.openAtLogin.startInTraySubtitle": "При входе {app} остаётся скрытым в трее. Откройте его оттуда.",
   "settings.openAtLogin.title": "Открывать при входе",
   "settings.profile.awayEmails": "Писать мне, когда меня нет",
   "settings.savedSteps.title": "Повторять задачи на компьютере без ИИ",

@@ -3877,6 +3877,8 @@
   "settings.notificationSounds.play": "Sons de notification",
   "settings.notificationSounds.title": "Sons de notification",
   "settings.openAtLogin.failed": "Impossible de modifier ceci. Réessayez, ou vérifiez les éléments d'ouverture dans les réglages du système.",
+  "settings.openAtLogin.startInTray": "Démarrer dans la zone de notification",
+  "settings.openAtLogin.startInTraySubtitle": "À la connexion, {app} reste masqué dans la zone de notification. Ouvrez-le depuis là.",
   "settings.openAtLogin.title": "Ouvrir à la connexion",
   "settings.pinnedCircles.title": "Bots épinglés en cercles",
   "settings.profile.awayEmails": "M'écrire quand je suis absent",

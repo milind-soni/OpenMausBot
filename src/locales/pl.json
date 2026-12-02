@@ -7198,6 +7198,8 @@
   "settings.followUp.title": "Wysyłanie, gdy bot pracuje",
   "settings.language.subtitleComplete": "Aplikacja używa języka systemu, chyba że wybierzesz tu inny.",
   "settings.openAtLogin.failed": "Nie udało się tego zmienić. Spróbuj ponownie lub sprawdź elementy logowania w ustawieniach systemu.",
+  "settings.openAtLogin.startInTray": "Uruchamiaj w zasobniku",
+  "settings.openAtLogin.startInTraySubtitle": "Przy logowaniu {app} pozostaje ukryty w zasobniku. Otwórz go stamtąd.",
   "settings.openAtLogin.title": "Otwieraj przy logowaniu",
   "settings.profile.awayEmails": "Napisz do mnie, gdy mnie nie ma",
   "settings.savedSteps.title": "Powtarzaj zadania komputera bez AI",

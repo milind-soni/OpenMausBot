@@ -1795,6 +1795,8 @@
   "settings.openAtLogin.title": "ログイン時に開く",
   "settings.openAtLogin.subtitle": "このコンピューターにサインインしたときに {app} を開きます。自分で開かなくても、ボットとルーティンがすぐ使える状態になります。",
   "settings.openAtLogin.failed": "変更できませんでした。もう一度試すか、システム設定の「ログイン項目」を確認してください。",
+  "settings.openAtLogin.startInTray": "トレイで起動",
+  "settings.openAtLogin.startInTraySubtitle": "サインイン時、{app} はトレイに隠れたまま起動します。トレイから開けます。",
   "settings.updatesConsent.title": "製品のお知らせをメールで受信",
   "settings.updatesConsent.subtitle": "新機能やヒントを月2回程度お届けします。配信はいつでも停止できます。",
   "settings.updatesConsent.to": "送信先：{email}",

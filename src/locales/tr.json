@@ -5996,6 +5996,8 @@
   "settings.followUp.title": "Bot çalışırken gönderme",
   "settings.language.subtitleComplete": "Uygulama, burada bir dil seçmediğin sürece sistem dilini kullanır.",
   "settings.openAtLogin.failed": "Değiştirilemedi. Tekrar dene veya sistem ayarlarındaki giriş öğelerini kontrol et.",
+  "settings.openAtLogin.startInTray": "Sistem tepsisinde başlat",
+  "settings.openAtLogin.startInTraySubtitle": "Oturum açıldığında {app} sistem tepsisinde gizli kalır. Oradan açabilirsin.",
   "settings.openAtLogin.title": "Oturum açılınca aç",
   "settings.profile.awayEmails": "Uzaktayken bana e-posta gönder",
   "settings.savedSteps.title": "Bilgisayar işlerini yapay zekâ olmadan tekrarla",

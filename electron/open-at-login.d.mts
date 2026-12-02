@@ -4,6 +4,7 @@ type LoginItem = {
   follow(on: boolean): void; startedHidden(): boolean; available(): boolean; chosen(): boolean; choose(on: boolean): void;
   whenChosen(listener: () => void): void; hold(on: boolean): void; starts(): boolean; homeAdd(): boolean | null;
   homeRelease(options?: { declined?: boolean | null; lending?: boolean }): void;
+  startsInTray(): boolean; setStartsInTray(on: boolean): void; startInTrayAvailable(): boolean; startInTrayOwn(): boolean;
 };
 export declare function createOpenAtLogin(options: {
   app: {
