@@ -168,6 +168,41 @@ describe("a conversation resting on the person", () => {
     expect(store.bot(bot.id)?.busy).toBe(false);
     expect(store.taskByThread(bot.id, left)?.activity).toBe("idle");
   });
+
+  const RUN = { routineId: "routine-1", runId: "run-1", name: "Morning check", trigger: "schedule" as const, executionThreadId: "exec-1", scheduledFor: 1 };
+  const report = (store: Store, threadId: string, needsYou: boolean, at?: number) =>
+    store.appendMessage(threadId, { role: "bot", kind: "text", text: "Which inbox should I clear?", ...(at ? { at } : {}), automation: { ...RUN, ...(needsYou ? { needsYou: true as const } : {}) } });
+
+  it("waits on the person when a routine's report ends on a NEEDS INPUT question, until they write back", () => {
+    const { store, waits, bot } = fixture();
+    const asked = report(store, bot.threadId, true);
+    expect(store.taskByThread(bot.id, bot.threadId)).toMatchObject({ activity: "waiting-on-you", busy: false });
+    expect(store.bot(bot.id)).toMatchObject({ activity: "waiting-on-you" });
+    expect(waits.waiting()).toEqual([expect.objectContaining({ kind: "question", messageId: asked.id, threadId: bot.threadId, botId: bot.id, label: "Which inbox should I clear?" })]);
+    store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "The work one" });
+    expect(store.taskByThread(bot.id, bot.threadId)?.activity).toBe("idle");
+    expect(waits.waiting()).toEqual([]);
+  });
+
+  it("leaves a routine's plain report, and its question once a week old, among the chats to review", () => {
+    const { store, waits, bot, thread, task } = fixture();
+    report(store, bot.threadId, false);
+    report(store, thread, true, Date.now() - 8 * 24 * 60 * 60_000);
+    expect(store.taskByThread(bot.id, bot.threadId)?.activity ?? "idle").toBe("idle");
+    expect(task().activity ?? "idle").toBe("idle");
+    expect(waits.waiting()).toEqual([]);
+  });
+
+  it("restores a routine's open question after a restart", () => {
+    const { store, known, thread, task } = fixture();
+    report(store, thread, true);
+    (store.bots as BotRecord[]).forEach((one) => one.tasks?.forEach((row) => { row.activity = "idle"; }));
+    const restarted = createPersonWaits({ store, notify: () => {}, threadsWithCards: () => [...known] });
+    known.add(thread);
+    restarted.boot();
+    expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
+    expect(restarted.waiting().map((wait) => wait.kind)).toEqual(["question"]);
+  });
 });
 
 describe("telling the person", () => {
