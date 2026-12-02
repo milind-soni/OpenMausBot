@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { productName } from "@/lib/brand";
 import { t } from "@/lib/i18n";
+import { usePageVisible } from "@/lib/page-visible";
 
 export type LendView = DesktopLendView;
 
@@ -45,14 +46,16 @@ export function useLendComputer(id: string | null, enabled = true) {
   const [pending, setPending] = useState<boolean | null>(null);
   const [error, setError] = useState("");
   const busy = useRef(false);
+  const pageVisible = usePageVisible();
   useEffect(() => {
     if (!bridge || !enabled) { setView(null); return; }
+    if (!pageVisible) return;
     let alive = true;
     const read = () => void bridge.state(id).then((next) => { if (alive && !busy.current) setView(next); }).catch(() => {});
     read();
     const timer = window.setInterval(read, READ_EVERY_MS);
     return () => { alive = false; window.clearInterval(timer); };
-  }, [bridge, id, enabled]);
+  }, [bridge, id, enabled, pageVisible]);
   const run = useCallback(async (act: (lend: NonNullable<typeof bridge>) => Promise<LendView>, next: boolean | null) => {
     if (!bridge || busy.current) return;
     busy.current = true; setPending(next); setError("");
