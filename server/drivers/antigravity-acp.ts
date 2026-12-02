@@ -24,8 +24,8 @@
 // while a Windows unpack is still growing.
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
-import { lstat, mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { constants, existsSync, statSync } from "node:fs";
+import { access, lstat, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
@@ -36,9 +36,10 @@ import { ANTIGRAVITY_CLI_TOOL_BUDGET } from "../tool-list-budget.ts";
 import { killCliTree, spawnCli } from "../procs.ts";
 import { BOX_SSH_CONNECTION } from "../bot-box/env.ts";
 import type { BoxRelay } from "../bot-box/relay.ts";
+import { ACP_CLIENT_INFO } from "./acp/driver-hooks.ts";
 import type { ModelCatalog } from "../contracts.ts";
 import type { ChildProcess } from "node:child_process";
-import type { AntigravityRuntime } from "./antigravity-runtime.ts";
+import { refuseAntigravityTooOld, type AntigravityRuntime } from "./antigravity-runtime.ts";
 import { ANTIGRAVITY_CLI_TOKEN_FILE } from "./antigravity-cli-install.ts";
 import { acpVariantOption, surveyModelVariants } from "./acp/config-options.ts";
 import { StderrTail, exitDetail } from "./acp/exit-report.ts";
@@ -296,8 +297,9 @@ export async function prepareAntigravityProfile(input: {
     AGY_ACP_FORCE_FILE_STORAGE: "1",
     ...(nativeCli
       ? {
-          // Updates come only through this app's updater; the release folder is read-only besides.
-          AGY_CLI_DISABLE_AUTO_UPDATE: "1",
+          // Updates come only through this app's updater; the release folder is read-only besides. The CLI's
+          // troubleshooting docs name "true": with "1" its interactive mode still updates itself.
+          AGY_CLI_DISABLE_AUTO_UPDATE: "true",
           // The CLI ignores AGY_ACP_FORCE_FILE_STORAGE and keeps one Google sign-in per computer in the OS keyring,
           // whatever --gemini-dir says. 1.5.14 and 1.5.15 keep each profile's in its file instead while they believe
           // they run over SSH. 1.5.16 ignores SSH_CONNECTION and uses the keychain whenever it can open one, unless
@@ -332,7 +334,7 @@ export async function antigravityProfileAuthenticated(profile: AntigravityProfil
   try {
     const info = await stat(profile.tokenPath);
     if (!info.isFile() || info.size <= 0 || info.size > 1024 * 1024) return false;
-    await readFile(profile.tokenPath, { encoding: "utf8" });
+    await access(profile.tokenPath, constants.R_OK);
     const refused = refusedTokens.get(profile.tokenPath);
     if (refused === tokenStamp(info)) return false;
     if (refused !== undefined) refusedTokens.delete(profile.tokenPath);
@@ -364,7 +366,6 @@ export class AntigravityAcpClient {
   private stopping?: Promise<boolean>;
   private readonly onAuthorizationUrl?: (url: string) => void;
   private readonly tempDirectory?: string;
-  private readonly runtimeVersion: string | null;
   /** On Windows a running executable pins its file and directory: do not rename or delete before this settles. */
   readonly exited: Promise<void>;
 
@@ -377,7 +378,6 @@ export class AntigravityAcpClient {
   ) {
     this.onAuthorizationUrl = onAuthorizationUrl;
     this.tempDirectory = profile.tempDirectory;
-    this.runtimeVersion = runtime.version;
     this.child = spawnCli(
       runtime.executablePath,
       antigravityLaunchArgs(runtime, profile.directory),
@@ -535,9 +535,10 @@ export class AntigravityAcpClient {
     };
     const initialized = await this.request("initialize", {
       protocolVersion: 1,
-      clientInfo: antigravityClientInfo(this.runtimeVersion),
+      clientInfo: ACP_CLIENT_INFO,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
     }, Math.min(windowMs, Math.max(0, deadline - Date.now())), expired);
+    refuseAntigravityTooOld(initialized);
     this.initializationComplete = true;
     this.nativeStartupHint = undefined;
     this.stderrTail.clear();
@@ -743,19 +744,6 @@ export async function probeAntigravityModels(input: {
   } finally {
     client.close();
   }
-}
-
-/** Whether runtimes that offer some models only to editors they know are told an editor's name. */
-export const ANTIGRAVITY_EDITOR_CLIENT_NAME = true;
-// `agy acp` 1.5.1 offers every model to every ACP client; older runtimes allowlist editors.
-const OPEN_MODEL_ACCESS_RELEASE = [1, 5, 1] as const;
-
-/** The `clientInfo` a runtime of `version` is started with. Before 1.5.1, and for a version that is not known, a runtime
- * offers its non-Gemini models only to clients on its allowlist, so it is given a name from that list. */
-export function antigravityClientInfo(version: string | null | undefined, editorName = ANTIGRAVITY_EDITOR_CLIENT_NAME): { name: string; version: string } {
-  const match = /^(\d+)\.(\d+)\.(\d+)/u.exec(version?.trim() ?? "");
-  const open = match !== null && OPEN_MODEL_ACCESS_RELEASE.reduce((difference, part, index) => difference || Number(match[index + 1]) - part, 0) >= 0;
-  return open || !editorName ? { name: "openmausbot", version: "0.0.0" } : { name: "zed", version: "0.0.0" };
 }
 
 const runtimeVersion = (value: unknown) => typeof value === "string" ? value.replace(/^agy_acp_server_/u, "").trim() : "";
