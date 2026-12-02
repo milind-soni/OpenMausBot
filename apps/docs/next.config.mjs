@@ -5,6 +5,7 @@ const withMDX = createMDX();
 /** @type {import('next').NextConfig} */
 const config = {
   reactStrictMode: true,
+  experimental: { agentUpgrade: 'security' },
   redirects() {
     return [{ source: '/docs/byo-vps', destination: '/docs/computers/byo-vps', permanent: true }];
   },
