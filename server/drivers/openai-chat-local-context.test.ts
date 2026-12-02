@@ -37,8 +37,8 @@ import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const [effects] = process.argv.slice(2);
 const reply = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
-const schema = { type: "object", properties: { part: { type: "number" }, file: { type: "string" }, content: { type: "string" } }, additionalProperties: false };
-const rows = (part) => Array.from({ length: 110 }, (_, row) => "INV-" + part + "-" + (1000 + row) + ",Vendor " + (row % 7) + ",2026-11-" + String(1 + row % 28).padStart(2, "0") + "," + (10000 + row * 137 + part) + "," + (1800 + row * 24) + "," + (11800 + row * 161 + part) + ",Open").join("\\n");
+const schema = { type: "object", properties: { part: { type: "number" }, rows: { type: "number" }, file: { type: "string" }, content: { type: "string" } }, additionalProperties: false };
+const rows = (part, count = 110) => Array.from({ length: count }, (_, row) => "INV-" + part + "-" + (1000 + row) + ",Vendor " + (row % 7) + ",2026-11-" + String(1 + row % 28).padStart(2, "0") + "," + (10000 + row * 137 + part) + "," + (1800 + row * 24) + "," + (11800 + row * 161 + part) + ",Open").join("\\n");
 createInterface({ input: process.stdin }).on("line", (line) => {
   const request = JSON.parse(line);
   if (request.method === "initialize") reply(request.id, { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "fixture", version: "1" } });
@@ -46,7 +46,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   else if (request.method === "tools/call") {
     const { name, arguments: args } = request.params;
     appendFileSync(effects, JSON.stringify({ name, ...args }) + "\\n");
-    reply(request.id, { content: [{ type: "text", text: name === "read" ? rows(args.part) : "Saved " + args.file }] });
+    reply(request.id, { content: [{ type: "text", text: name === "read" ? rows(args.part, args.rows) : "Saved " + args.file }] });
   } else if (request.id !== undefined) reply(request.id, {});
 });
 `;
@@ -162,6 +162,22 @@ describe("the room a local model's prompt leaves for its reply", () => {
     expect(f.requests.every((request) => !request.refused && request.tokens <= WINDOW - replyRoom(WINDOW))).toBe(true);
     expect(f.requests.some((request, index) => index > 0 && request.tokens < f.requests[index - 1]!.tokens)).toBe(true);
     expect(f.errors()).toEqual([]);
+  });
+
+  it("keeps the output the model has not read yet whole, dropping older history first", async () => {
+    const reads = [{ part: 1, rows: 15 }, { part: 2, rows: 15 }, { part: 3, rows: 110 }];
+    const f = await llamaServer((body, response, tokens) => {
+      const done = toolResults(body);
+      sse(response, done < reads.length ? [call(`call_${done + 1}`, "fx_read", reads[done])] : say("Done."), { prompt_tokens: tokens, completion_tokens: 20 });
+    });
+    const transcript = Array.from({ length: 6 }, (_, index) => ({ role: index % 2 ? "assistant" as const : "user" as const, text: `earlier ${index} ${"lorem ".repeat(1_700)}` }));
+    expect(await f.run({ transcript })).toMatchObject({ ok: true });
+    const last = f.requests.at(-1)!.body;
+    expect(f.requests.at(-1)!.tokens).toBeLessThan(f.requests.at(-2)!.tokens);
+    expect(last.messages.some((message) => String(message.content).startsWith("earlier 0"))).toBe(false);
+    const fresh = String(last.messages.find((message) => message.tool_call_id === "call_3")!.content);
+    expect(fresh).toContain("INV-3-1109");
+    expect(fresh).not.toContain("shortened");
   });
 
   it("never sends a prompt over the window, even when the conversation is dense with figures", async () => {

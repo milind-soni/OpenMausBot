@@ -10,7 +10,6 @@ const MESSAGE_TOKENS = 8;
 /** Trimmed this far below the budget, the next rounds of the turn add to a stable prefix instead of trimming again. */
 const KEPT_AFTER_TRIM = 0.7;
 const KEPT_AFTER_CUT_OFF = 0.5;
-const MIN_DENSITY = 0.8;
 const MAX_TRIMS = 6;
 
 /** Counted the way the densest common tokenizers split text: Qwen's gives every digit its own token, and CSV, figures and
@@ -84,7 +83,7 @@ export function createContextRoom(window: () => number | undefined, request: Ope
     for (let round = 0; round < MAX_TRIMS && now > goal; round++) {
       const fixed = textTokens(JSON.stringify(tools));
       const fits = Math.max(0.05, (goal - fixed) / Math.max(1, now - fixed));
-      const smaller = smallerResend(messages, request, requestSize(messages).bytes, fits);
+      const smaller = smallerResend(messages, request, requestSize(messages).bytes, fits, { newestLast: true });
       if (!smaller) break;
       messages.splice(0, messages.length, ...smaller.messages);
       now = estimate(messages, tools);
@@ -97,7 +96,7 @@ export function createContextRoom(window: () => number | undefined, request: Ope
       if (!(promptTokens > 0)) return;
       const listed = JSON.stringify(tools);
       const guessed = estimateTokens(messages) + textTokens(listed);
-      if (guessed > 0) density = Math.max(MIN_DENSITY, promptTokens / guessed);
+      if (guessed > 0) density = Math.max(1, promptTokens / guessed);
       measured = { sent: [...messages], tools: listed, tokens: promptTokens };
     },
     /** Shrinks the prompt in place when it leaves the reply less than its room. */

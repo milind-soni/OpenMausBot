@@ -1,6 +1,6 @@
-// One model request at a time to each model server on this machine or network. llama.cpp's slots share one KV cache by
-// default (--kv-unified), so two requests that each fit a slot's window can fill it together, and it then cancels every
-// request in flight; Ollama and LM Studio queue a second request themselves, so waiting here costs them nothing.
+// One model request at a time to each model server on this machine or network. llama.cpp (b12110, --kv-unified) gives its
+// slots one shared KV cache: requests that each fit a slot's window can fill it together, and it then cancels every
+// request in flight.
 const AT_ONCE = 1;
 
 interface Server { running: number; waiting: Array<() => void> }
