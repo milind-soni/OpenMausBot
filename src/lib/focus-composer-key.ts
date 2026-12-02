@@ -40,12 +40,14 @@ function onStorage(event: StorageEvent) {
   notify();
 }
 
+// Registered once for the module's lifetime so a session-only choice is
+// dropped when another window saves the key, even with nothing subscribed.
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") window.addEventListener("storage", onStorage);
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  if (listeners.size === 1) window.addEventListener("storage", onStorage);
   return () => {
     listeners.delete(listener);
-    if (listeners.size === 0) window.removeEventListener("storage", onStorage);
   };
 }
 
