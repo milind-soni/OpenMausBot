@@ -1,7 +1,7 @@
 import { cloudAsleep, onCloudPower } from "../lib/cloud-power";
 import { api, ApiError, retryRequest, snapshotArrays } from "./api"; import { serverFetch } from "@/lib/relay-server";
 import { cancelGroupQueued, steerGroupQueued } from "./group-queue-actions";
-import { capHeldInBackground, loadOlderPage, MESSAGE_PAGE_SIZE, olderThanHeld, reduceOlderMessages, reduceTrimHeldMessages } from "./message-history";
+import { capHeldInBackground, loadOlderPage, MESSAGE_PAGE_SIZE, olderThanHeld, reduceOlderMessages, reduceTrimHeldMessages } from "./message-history"; import { EMPTY_DEPARTMENT_META, type DepartmentMetaSnapshot } from "../../shared/departments";
 import { readChatSnapshot } from "./chat-snapshot";
 import { followHeldTails, noteAppPagePatch } from "./held-tails";
 export { MESSAGE_PAGE_SIZE } from "./message-history";
@@ -162,7 +162,7 @@ export interface Message extends Pick<import("../../shared/wire").WireMessage, "
 
 export type GroupDefaultResponder = import("../../shared/wire").GroupDefaultResponder;
 
-export interface Group extends Pick<WireGroup, "memberContext" | "queue" | "chiefAbsent" | "farMembers" | "turnsPerMember"> {
+export interface Group extends Pick<WireGroup, "memberContext" | "queue" | "chiefAbsent" | "farMembers" | "turnsPerMember" | "defaultKind" | "crossDepartment"> {
   usage?: GroupThreadUsage | null;
   id: string;
   threadId: string;
@@ -502,7 +502,7 @@ export interface ModelVariantSession {
 export interface AppState {
   bots: Bot[];
   groups: Group[];
-  sections?: string[];
+  sections?: string[]; departmentMeta: DepartmentMetaSnapshot;
   instances: InstanceInfo[];
   modelVariantSessions: Record<string, ModelVariantSession>;
   config: ConfigStatus | null;
@@ -581,7 +581,7 @@ export type Action =
       type: "hydrate";
       bots: Bot[];
       groups: Group[];
-      sections?: string[];
+      sections?: string[]; departmentMeta?: DepartmentMetaSnapshot;
       computerControl: Record<string, ComputerControlState>;
       botQueuedMessages?: AppState["pendingQueued"];
       preserveNavigation?: boolean;
@@ -590,7 +590,7 @@ export type Action =
       resumeId?: string;
     }
   | { type: "botQueues"; queues: AppState["pendingQueued"] }
-  | { type: "sections"; sections: string[] } | { type: "sectionsOrdered"; sections: string[] }
+  | { type: "sections"; sections: string[] } | { type: "sectionsOrdered"; sections: string[] } | { type: "departmentMeta"; departmentMeta: DepartmentMetaSnapshot }
   | { type: "botsOrdered"; botIds: string[] } | { type: "groupsOrdered"; groupIds: string[] }
   | { type: "sectionDeleted"; section: string; sections: string[] }
   | { type: "showRoutines"; section?: "schedule" | "logs"; view?: "calendar" | "list"; botId?: string; routineId?: string; runStatus?: RoutineRunStatusFilter }
@@ -892,7 +892,7 @@ function reduceApp(state: AppState, action: Action): AppState {
           if (merged.description === null) merged.description = undefined;
           return keepGroupNavigation(previous, merged, action.preserveNavigation === true && navigatedSince(previous, action.navigationSince, state.transcriptGeneration), action.taskIdsAtStart);
         }),
-        sections: action.sections ?? [],
+        sections: action.sections ?? [], departmentMeta: action.departmentMeta ?? state.departmentMeta,
         computerControl: action.computerControl,
         selectedId,
         hydrated: true as const,
@@ -920,7 +920,7 @@ function reduceApp(state: AppState, action: Action): AppState {
         bots: state.bots.map(bot => bot.section === action.section ? { ...bot, section: undefined } : bot),
         groups: state.groups.map(group => group.section === action.section ? { ...group, section: undefined } : group),
       };
-    case "sections": return { ...state, sections: action.sections };
+    case "sections": return { ...state, sections: action.sections }; case "departmentMeta": return { ...state, departmentMeta: action.departmentMeta };
     case "sectionsOrdered": { const sections = reorderNamesIfMoved(state.sections ?? [], action.sections); return sections ? { ...state, sections } : state; }
     // The server's fleet or room order (PUT /api/bots/order, /api/groups/order): a stable partial reorder, so the sidebar shows what a phone just did.
     case "botsOrdered": { const bots = reorderIfMoved(state.bots, action.botIds); return bots ? { ...state, bots } : state; }
@@ -1802,7 +1802,7 @@ export const initialState: AppState = {
   transcriptGeneration: {},
   bots: [],
   groups: [],
-  sections: [],
+  sections: [], departmentMeta: EMPTY_DEPARTMENT_META,
   instances: [],
   config: null,
   liveCall: null,
@@ -2947,13 +2947,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         })
         .catch(() => {});
       const chat = () =>
-        readChatSnapshot(store.getState, readLastConversation() ?? undefined).then(({ bots, groups, sections, computerControl, botQueuedMessages }) => {
+        readChatSnapshot(store.getState, readLastConversation() ?? undefined).then(({ bots, groups, sections, departmentMeta, computerControl, botQueuedMessages }) => {
           if (!alive) return;
           rawDispatch({
             type: "hydrate",
             bots,
             groups: groups ?? [],
-            sections: sections ?? [],
+            sections: sections ?? [], departmentMeta,
             computerControl: computerControl ?? {},
             botQueuedMessages,
             preserveNavigation: selectionRevision.current !== navigationAtStart,
@@ -3026,9 +3026,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         bumpPeripheralVersion("webhooks");
       }
       switch (frame.kind) {
-        case "sections":
-          rawDispatch({ type: "sections", sections: frame.sections });
-          break;
+        case "sections": rawDispatch({ type: "sections", sections: frame.sections }); break;
+        case "departmentMeta": rawDispatch({ type: "departmentMeta", departmentMeta: frame.departmentMeta }); break;
         case "bots.order":
           rawDispatch({ type: "botsOrdered", botIds: frame.botIds });
           break;
