@@ -69,13 +69,20 @@ export async function placeFile(target: SaveTarget, extension: string, source: B
   for (let attempt = 1; attempt <= MAX_NUMBERED; attempt += 1) {
     const name = `${target.stem}${attempt > 1 ? `-${attempt}` : ""}${extension}`;
     const path = join(target.dir, name);
-    // Security: "wx" refuses any name that is there, a dangling link included; on Windows CopyFile with
-    // COPYFILE_EXCL writes through such a link.
+    // Security: a name that is there, a dangling link included, is never opened. "wx" alone is not enough: on Windows it
+    // follows a dangling link and creates the link's target.
+    if (await lstat(path).then(() => true, () => false)) continue;
     const file = await open(path, "wx").catch((error: NodeJS.ErrnoException) => {
       if (error.code === "EEXIST") return null;
       throw error;
     });
     if (!file) continue;
+    // A link put there since the check: nothing is written through it (nor is its target removed, which may not be
+    // the file this open made), and the next name is tried.
+    if (await lstat(path).then((info) => info.isSymbolicLink(), () => true)) {
+      await file.close().catch(() => undefined);
+      continue;
+    }
     // The file opened must be in the folder checked: nothing is written through a folder swapped in the meantime.
     if (dirname(await realpath(path).catch(() => "")) !== target.dir) {
       await file.close().catch(() => undefined);
