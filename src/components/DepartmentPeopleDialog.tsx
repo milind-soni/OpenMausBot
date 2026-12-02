@@ -30,7 +30,8 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
 
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialog.current?.querySelector<HTMLElement>("[data-person-row] button")?.focus();
+    // The Organization's members arrive after the dialog opens: until a row can take it, the dialog holds the focus.
+    (dialog.current?.querySelector<HTMLElement>("[data-person-row] button") ?? dialog.current)?.focus();
     return () => { if (opener?.isConnected) opener.focus(); };
   }, []);
 
@@ -92,7 +93,8 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
         role="dialog"
         aria-modal="true"
         aria-labelledby="department-people-title"
-        className="flex max-h-[90vh] w-full max-w-[480px] flex-col rounded-2xl border border-hairline/50 bg-panel p-5 text-ink shadow-2xl"
+        tabIndex={-1}
+        className="flex max-h-[90vh] w-full max-w-[480px] flex-col rounded-2xl border outline-none border-hairline/50 bg-panel p-5 text-ink shadow-2xl"
         onKeyDown={(event) => {
           if (imeComposing(event.nativeEvent)) { event.stopPropagation(); return; }
           if (event.key === "Escape" && !saving) { event.stopPropagation(); onClose(); }

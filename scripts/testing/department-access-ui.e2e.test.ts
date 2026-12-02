@@ -39,13 +39,13 @@ const botsOf = async (token: string) => ((await team.as(token, "GET", "/api/bots
 const salesSeenBy = async (token: string) => (await botsOf(token)).filter((bot) => sales.some((one) => one.id === bot.id)).map((bot) => `${bot.name}:${bot.yourAccess}`).sort();
 const people = (...list: Array<{ email: string; lead?: boolean; role?: string }>) => ({ people: list.map((person) => ({ name: person.email, ...person })) });
 
-async function openApp(token: string) {
+async function openApp(token: string, session = "d0") {
   const preview = await mountPreview({ info: { url: team.base } }, { entry: "/scripts/testing/threads-preview.tsx", route: "/__threads.html", title: "Departments",
     logLevel: "warn", proxyHeaders: { ...fx.edge, authorization: `Bearer ${token}` } });
   // agent-browser 0.37 refuses a socket path over 103 bytes, and it lives under this home.
-  const home = join(fx.root, "b0");
+  const home = join(fx.root, `b-${session}`);
   mkdirSync(join(home, "tmp"), { recursive: true });
-  const env = sessionEnv({ home, session: "d0", chrome: tools.chrome });
+  const env = sessionEnv({ home, session, chrome: tools.chrome });
   const browser = (...args: string[]) => agentBrowser(tools.binary, env, args, 120_000);
   await browser("set", "viewport", "1440", "900");
   const evaluate = async <T>(js: string) => (await browser("eval", js)).result as T;
@@ -94,7 +94,7 @@ async function openApp(token: string) {
 const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group-row], [data-sidebar-bot-row], [data-bot-id]')].map((row) => (row.dataset.section !== undefined ? '# ' + row.dataset.section : row.querySelector('.truncate')?.textContent ?? '').trim()).filter(Boolean)`;
 
 (enabled ? describe : describe.skip)("a department's people and its group, in the real app on a Team Cloud", () => {
-  let app: Awaited<ReturnType<typeof openApp>> | null = null;
+  let app: Awaited<ReturnType<typeof openApp>> | null = null, hers: Awaited<ReturnType<typeof openApp>> | null = null;
 
   beforeAll(async () => {
     mkdirSync(SHOTS, { recursive: true });
@@ -123,6 +123,7 @@ const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group
 
   afterAll(async () => {
     await app?.close().catch(() => {});
+    await hers?.close().catch(() => {});
     await fx?.close();
   }, hostTimeout(120_000));
 
@@ -217,5 +218,48 @@ const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group
     await app.evaluate(`[...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent.trim() === "Save").click(); true`);
     await app.until(`!document.querySelector('[data-people-list]')`);
     expect(await salesSeenBy(leo)).toEqual(["Closer:chat", "Prospector:chat", "Quoter:chat"]);
+  }, hostTimeout(300_000));
+
+  it("gives the department's people its group, follows the list live in a member's app, and lets a Lead manage people there", async () => {
+    const members = "/api/sidebar-sections/members?section=Sales";
+    expect((await team.as(olive, "PUT", members, people({ ...MIRA, lead: true }))).status).toBe(200);
+    // The department's group, which Olive opened: its people see it and write in it, nobody else learns it exists.
+    expect((await team.as(leo, "POST", "/api/groups/default", { kind: "department", section: "Sales" })).status).toBe(404);
+    const opened = await team.as(mira, "POST", "/api/groups/default", { kind: "department", section: "Sales" });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(200);
+    const room = opened.body.group as { id: string; threadId: string };
+    const said = await team.as(mira, "POST", `/api/groups/${room.id}/messages`, { text: "Morning, Sales.", threadId: room.threadId });
+    expect(said.status, JSON.stringify(said.body)).toBeLessThan(300);
+    const roomsOf = async (token: string) => ((await team.as(token, "GET", "/api/bots?messages=0")).body.groups as Array<{ id: string }>).map((group) => group.id);
+    expect(await roomsOf(leo)).not.toContain(room.id);
+    expect((await team.as(olive, "PUT", members, people({ ...MIRA, lead: true }, LEO))).status).toBe(200);
+    expect(await roomsOf(leo), "someone ticked in later sees the group that was already there").toContain(room.id);
+
+    // Mira's own app, left open: the bots leave when Olive unticks her and come back with the tick, with no reload.
+    hers = await openApp(mira, "m0");
+    await hers.ready();
+    const closer = `[data-sidebar-bot-row="${sales[0]!.id}"]`;
+    await hers.until(`document.querySelector('${closer}')`);
+    await hers.evaluate("window.__stayed = true");
+    expect((await team.as(olive, "PUT", members, people(LEO))).status).toBe(200);
+    await hers.until(`!document.querySelector('${closer}') && !document.querySelector('[data-sidebar-group-row="${room.id}"]')`);
+    expect((await team.as(olive, "PUT", members, people({ ...MIRA, lead: true }, LEO))).status).toBe(200);
+    await hers.until(`document.querySelector('${closer}') && document.querySelector('[data-sidebar-group-row="${room.id}"]')`);
+    expect(await hers.evaluate<boolean>("window.__stayed === true"), "the page was never loaded again").toBe(true);
+
+    // She is a Lead, not an Admin: Manage people is on her department's menu, and what she saves is kept.
+    await hers.evaluate(`document.querySelector('[data-section="Sales"] button[aria-haspopup]').click(); true`);
+    await hers.until(`document.querySelector('[data-team-people]')`);
+    await hers.evaluate(`document.querySelector('[data-team-people]').click(); true`);
+    await hers.until(`document.querySelectorAll('[role="dialog"] [data-person-row]').length >= 12`);
+    await hers.evaluate(`document.querySelector('[data-person-row="chidi.anagonye@acme.test"] [role="checkbox"]').click(); true`);
+    await hers.evaluate(`[...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent.trim() === "Save").click(); true`);
+    await hers.until(`!document.querySelector('[data-people-list]')`);
+    const saved = (await team.as(olive, "GET", "/api/sidebar-sections/meta")).body.members.Sales as Array<{ email: string; lead?: boolean }>;
+    expect(saved.map((person) => `${person.email}${person.lead ? "*" : ""}`).sort()).toEqual(["chidi.anagonye@acme.test", LEO.email, `${MIRA.email}*`].sort());
+    // Support has no Lead in her: its menu offers her no people.
+    await hers.evaluate(`document.querySelector('[data-section="Support"] button[aria-haspopup]').click(); true`);
+    await hers.until(`document.querySelector('[role="menu"]')`);
+    expect(await hers.evaluate<boolean>(`Boolean(document.querySelector('[data-team-people]'))`)).toBe(false);
   }, hostTimeout(300_000));
 });
