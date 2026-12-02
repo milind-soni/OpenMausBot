@@ -39,7 +39,6 @@ const PHONE_KEY_CREDENTIALS = Object.freeze({
   anthropic: "anthropicApiKey",
   openrouter: "openrouterApiKey",
   mistral: "mistralApiKey",
-  minimax: "minimaxApiKey",
   cerebras: "cerebrasApiKey",
   groq: "groqApiKey",
   greenference: "greenferenceApiKey",
