@@ -11,7 +11,8 @@ const OWNER = { email: "olive@acme.test", role: "owner" as const };
 const ADA = { email: "ada@acme.test", role: "member" as const };
 const CLEO = { email: "cleo@acme.test", role: "member" as const };
 const ENGINE = `process.env.FAKE_CLAUDE_TOOL_CALLS_FILE = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/calls.json";
-process.env.FAKE_CLAUDE_MARKER_REPLIES = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/replies.json";`;
+process.env.FAKE_CLAUDE_MARKER_REPLIES = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/replies.json";
+process.env.FAKE_CLAUDE_RELEASE = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/release";`;
 
 async function withTeam(test: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>) {
   const f = await setup();
@@ -66,6 +67,34 @@ it("refuses a restricted room's explicit existing team thread without sending it
     expect(target.status).toBe(200);
     expect(JSON.stringify(target.body)).not.toContain(message);
     expect(target.body.messages.map((row: { id: string }) => row.id)).toEqual(before.body.messages.map((row: { id: string }) => row.id));
+  } finally { events.close(); }
+}), hostTimeout(120_000));
+
+it("does not send restricted room standing work into a team thread", () => withTeam(async f => {
+  const marker = "standing-secret-5786";
+  f.script([{ name: "coordinate_bots", server: "agents", input: { bot_ids: [f.target.id], message: marker } }]);
+  const events = await f.events();
+  try {
+    const ended = events.until(frame => (frame.kind === "message" || frame.kind === "message.patch") && frame.threadId === f.room.threadId && frame.message?.turnTerminal === true, 60_000);
+    expect((await f.team.as(f.ada, "POST", `/api/groups/${f.room.id}/messages`, { text: "@Scout assign standing work", threadId: f.room.threadId })).status).toBe(202);
+    await ended;
+    const bots = await f.team.as(f.cleo, "GET", "/api/bots");
+    const target = (bots.body.bots as Array<{ id: string; tasks?: Array<{ threadId: string }> }>).find(bot => bot.id === f.target.id);
+    for (const task of target?.tasks ?? []) expect(JSON.stringify((await f.messages(f.cleo, task.threadId)).body)).not.toContain(marker);
+  } finally { events.close(); }
+}), hostTimeout(120_000));
+
+it("does not send restricted room self work into a team thread", () => withTeam(async f => {
+  const marker = "self-secret-5786";
+  f.script([{ name: "start_thread", server: "agents", input: { title: "Side work", message: marker } }]);
+  const events = await f.events();
+  try {
+    const ended = events.until(frame => (frame.kind === "message" || frame.kind === "message.patch") && frame.threadId === f.room.threadId && frame.message?.turnTerminal === true, 60_000);
+    expect((await f.team.as(f.ada, "POST", `/api/groups/${f.room.id}/messages`, { text: "@Scout start side work", threadId: f.room.threadId })).status).toBe(202);
+    await ended;
+    const bots = await f.team.as(f.cleo, "GET", "/api/bots");
+    const sender = (bots.body.bots as Array<{ id: string; tasks?: Array<{ threadId: string }> }>).find(bot => bot.id === f.sender.id);
+    for (const task of sender?.tasks ?? []) expect(JSON.stringify((await f.messages(f.cleo, task.threadId)).body)).not.toContain(marker);
   } finally { events.close(); }
 }), hostTimeout(120_000));
 
@@ -125,6 +154,56 @@ it("keeps lane-initiated explicit work out of team-visible threads", () => withT
     for (const task of target?.tasks ?? []) expect(JSON.stringify((await f.messages(f.cleo, task.threadId)).body)).not.toContain("lane-secret-5786");
   } finally { events.close(); }
 }), hostTimeout(120_000));
+
+it("keeps work in a retained lane private after its room is deleted", () => withTeam(async f => {
+  const lane = await f.team.as(f.owner, "POST", "/api/bots", { name: "RetainedLane", visibility: "everyone" });
+  const other = await f.team.as(f.owner, "POST", "/api/bots", { name: "ParallelLane", visibility: "everyone" });
+  expect(lane.status).toBe(201);
+  expect(other.status).toBe(201);
+  expect((await f.team.as(f.owner, "PATCH", `/api/groups/${f.room.id}`, { memberIds: [f.sender.id, lane.body.bot.id, other.body.bot.id] })).status).toBe(200);
+  writeFileSync(join(f.team.home, "calls.json"), JSON.stringify({
+    "create-retained-lanes": [{ name: "coordinate_bots", server: "agents", input: { bot_ids: [lane.body.bot.id, other.body.bot.id], message: "Do room work" } }],
+    "continue-retained-lane": [
+      { name: "fixture_pause", input: {}, hold: true },
+      { name: "coordinate_bots", server: "agents", input: { bot_ids: [f.target.id], thread: "new", message: "deleted-room-coordinate-secret" } },
+      { name: "start_thread", server: "agents", input: { title: "Side work", message: "deleted-room-self-secret" } },
+    ],
+  }));
+  const events = await f.events();
+  try {
+    const roomDone = events.until(frame => (frame.kind === "message" || frame.kind === "message.patch") && frame.threadId === f.room.threadId && frame.message?.turnTerminal === true, 60_000);
+    expect((await f.team.as(f.ada, "POST", `/api/groups/${f.room.id}/messages`, { text: "@Scout create-retained-lanes", threadId: f.room.threadId })).status).toBe(202);
+    await roomDone;
+    const bots = await f.team.as(f.owner, "GET", "/api/bots");
+    const all = bots.body.bots as Array<{ id: string; tasks?: Array<{ threadId: string; openedBy?: { roomLane?: boolean } }> }>;
+    const laneTask = all.find(bot => bot.id === lane.body.bot.id)?.tasks?.find(task => task.openedBy?.roomLane);
+    expect(laneTask).toBeDefined();
+    const ownerEvents = await openSse(`${f.team.base}/api/events`, { ...f.fx.edge, authorization: `Bearer ${f.owner}` });
+    try {
+      const paused = ownerEvents.until(frame => frame.threadId === laneTask!.threadId && frame.message?.tool?.name === "fixture_pause", 60_000);
+      expect((await f.team.as(f.owner, "POST", `/api/bots/${lane.body.bot.id}/messages`, { text: "continue-retained-lane", threadId: laneTask!.threadId })).status).toBe(202);
+      await paused;
+      expect((await f.team.as(f.owner, "DELETE", `/api/groups/${f.room.id}`)).status).toBe(200);
+      expect((await f.messages(f.owner, laneTask!.threadId)).status).toBe(200);
+      expect((await f.messages(f.cleo, laneTask!.threadId)).status).toBe(404);
+      const results = ["coordinate_bots", "start_thread"].map(name => ownerEvents.until(frame => frame.kind === "message.patch" && frame.threadId === laneTask!.threadId && frame.message?.tool?.name === name && typeof frame.message.tool.ok === "boolean", 60_000));
+      writeFileSync(join(f.team.home, "release"), "release");
+      expect((await Promise.all(results)).map(frame => frame.message.tool.ok)).toEqual([false, false]);
+    } finally { ownerEvents.close(); }
+    const after = await f.team.as(f.cleo, "GET", "/api/bots");
+    for (const bot of after.body.bots as Array<{ id: string; tasks?: Array<{ threadId: string }> }>) {
+      if (bot.id !== lane.body.bot.id && bot.id !== f.target.id) continue;
+      for (const task of bot.tasks ?? []) {
+        const text = JSON.stringify((await f.messages(f.cleo, task.threadId)).body);
+        expect(text).not.toContain("deleted-room-coordinate-secret");
+        expect(text).not.toContain("deleted-room-self-secret");
+      }
+    }
+    const laneMessages = await f.messages(f.owner, laneTask!.threadId);
+    const tools = (laneMessages.body.messages as Array<{ tool?: { name: string; ok?: boolean } }>).filter(row => row.tool?.name === "coordinate_bots" || row.tool?.name === "start_thread");
+    expect(tools.slice(-2).map(row => row.tool?.ok)).toEqual([false, false]);
+  } finally { events.close(); }
+}), hostTimeout(180_000));
 
 it("delivers a new member-private handoff and returns only its location to the room", () => withTeam(async f => {
   const mcp = await startFakeHttpMcp({ tools: [{ name: "read_notes" }] });
