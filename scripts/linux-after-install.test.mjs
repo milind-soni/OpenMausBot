@@ -22,6 +22,9 @@ function fixture() {
     fs.writeFileSync(path.join(cuaRoot, executable), "fixture", { mode: 0o664 });
     fs.chmodSync(path.join(cuaRoot, executable), 0o664);
   }
+  const binary = Buffer.alloc(20);
+  binary.writeUInt16LE(62, 18);
+  fs.writeFileSync(path.join(appRoot, "openmausbot"), binary);
   const chromiumSandbox = path.join(appRoot, "chrome-sandbox");
   fs.writeFileSync(chromiumSandbox, "fixture", { mode: 0o664 });
   fs.chmodSync(chromiumSandbox, 0o664);
@@ -32,6 +35,7 @@ function fixture() {
   fs.writeFileSync(path.join(browserRoot, "agent-browser"), "fixture", { mode: 0o664 });
   fs.writeFileSync(path.join(chromeRoot, "chrome-headless-shell"), "fixture", { mode: 0o664 });
   fs.writeFileSync(path.join(chromeRoot, "chrome_crashpad_handler"), "fixture", { mode: 0o775 });
+  fs.chmodSync(path.join(chromeRoot, "chrome_crashpad_handler"), 0o775);
   fs.writeFileSync(path.join(chromeRoot, "icudtl.dat"), "fixture", { mode: 0o664 });
   fs.copyFileSync(browserPolicy, path.join(resources, "openmausbot-browser.apparmor"));
   const systemRoot = path.join(appRoot, "test-system");

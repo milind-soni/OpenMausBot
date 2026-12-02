@@ -212,11 +212,11 @@ nsis:
 linux:
   target:
     - target: AppImage
-      arch: x64
+      arch: [x64, arm64]
     - target: deb
-      arch: x64
+      arch: [x64, arm64]
     - target: rpm
-      arch: x64
+      arch: [x64, arm64]
   # Keep the vector source in the freedesktop scalable icon hierarchy. A
   # lone 1024px PNG is not indexed by GNOME's hicolor theme on Ubuntu 24.04.
   icon: build/icon.svg
@@ -230,13 +230,13 @@ linux:
   # The reviewed x64 CLI runtime is staged before packaging and remains
   # outside ASAR so executable modes and adjacent sidecars are preserved.
   extraResources:
-    - from: dist-native/cua-linux-x64
-      to: cua-linux-x64
-    - from: dist-native/cloudflared/linux-x64/cloudflared
+    - from: dist-native/cua-linux-${arch}
+      to: cua-linux-${arch}
+    - from: dist-native/cloudflared/linux-${arch}/cloudflared
       to: cloudflared/cloudflared
-    - from: dist-native/browser/linux-x64
+    - from: dist-native/browser/linux-${arch}
       to: browser-engine
-    - from: dist-native/duckdb/linux-x64/node_modules
+    - from: dist-native/duckdb/linux-${arch}/node_modules
       to: duckdb/node_modules
     - from: build/linux-openmausbot-browser.apparmor
       to: openmausbot-browser.apparmor
