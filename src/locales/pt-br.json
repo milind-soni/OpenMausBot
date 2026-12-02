@@ -5381,6 +5381,8 @@
   "automations.wake": "Manter este computador acordado para automações agendadas",
   "automations.wakeBattery": "Ligue na tomada para mantê-lo acordado.",
   "automations.allBots": "Todos os bots",
+  "automations.search": "Buscar automações",
+  "automations.searchEmpty": "Nenhuma automação corresponde a “{query}”.",
   "automations.allDepartments": "Todas as equipes",
   "automations.generalDepartment": "Geral",
   "automations.status.working": "Ligada",

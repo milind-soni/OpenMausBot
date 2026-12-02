@@ -4833,6 +4833,8 @@
   "automations.wake": "スケジュールされた自動化のために、このコンピューターをスリープさせない",
   "automations.wakeBattery": "スリープを防ぐには、電源に接続してください。",
   "automations.allBots": "すべてのボット",
+  "automations.search": "自動化を検索",
+  "automations.searchEmpty": "「{query}」に一致する自動化はありません。",
   "automations.status.working": "オン",
   "automations.status.paused": "一時停止中",
   "automations.status.needsYou": "対応が必要",

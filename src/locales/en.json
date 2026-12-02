@@ -5724,6 +5724,8 @@
   "automations.wake": "Keep this computer awake for scheduled automations",
   "automations.wakeBattery": "Plug in to hold it awake.",
   "automations.allBots": "All bots",
+  "automations.search": "Search automations",
+  "automations.searchEmpty": "No automations match “{query}”.",
   "automations.allDepartments": "All departments",
   "automations.generalDepartment": "General",
   "automations.status.working": "On",
