@@ -69,7 +69,9 @@ Settings, under Updates (`botSandbox` in `/api/config`, sent only by the server 
 With `required`, three more things refuse every spawn rather than let it run in a box that may not hold, each with its
 reason in the log and in Settings, until the server starts again without it:
 
-- the box was found but could not open its gates (`start-failed`): the server keeps serving instead of crash-looping;
+- the box was found but could not open its gates (`start-failed`): the server keeps serving instead of crash-looping.
+  The server image does the same without `required`. Everywhere else (a Cloud home, a desktop with `OMB_BOT_BOX=1`) the
+  error stops the server's start, as it always did, so no bot runs unconfined where the box was meant to hold;
 - the self-check the server runs a few seconds after start fails a check that must pass, or gives no answer
   (`self-check-failed`). The checks that only warn (`BOX_WARN_ONLY_CHECKS` in `shared/bot-sandbox.ts`, the same list as
   the installer's `SANDBOX_WARN_ONLY`) never refuse. Turns in the seconds before the check has run are not held back;
