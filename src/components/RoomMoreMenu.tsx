@@ -1,3 +1,4 @@
+import { groupDisplayName } from "@/lib/group-name";
 import { useState, type JSX } from "react";
 import { useStoreDispatch } from "@/state/store-select";
 import { Copy, Download, Gauge, MessagesSquare, MoreHorizontal, Search, SquarePen, Timer } from "lucide-react";
@@ -39,7 +40,7 @@ function useRoomMoreItems(group: Group): { items: SidebarMenuItem[]; on: boolean
   const [copyStatus, setCopyStatus] = useState<"copied" | "failed" | null>(null);
   const messages = group.messages;
   const hasMessages = messages.length > 0;
-  const transcript = () => conversationTranscript({ threadId: group.threadId, hasMore: group.hasMore, title: group.name, messages, isGroup: true });
+  const transcript = () => conversationTranscript({ threadId: group.threadId, hasMore: group.hasMore, title: groupDisplayName(group), messages, isGroup: true });
   const threads = showThreads ? [] : orderedThreadList(group.tasks ?? []);
   const usage = groupUsageSummary(group.usage);
   const feed = useRoomFeed(group);
@@ -91,7 +92,7 @@ function useRoomMoreItems(group: Group): { items: SidebarMenuItem[]; on: boolean
       disabled: !hasMessages,
       onSelect: () => {
         const content = transcript();
-        const save = (markdown: string) => downloadMarkdownTranscript(slugifyTranscriptFilename(group.name), markdown);
+        const save = (markdown: string) => downloadMarkdownTranscript(slugifyTranscriptFilename(groupDisplayName(group)), markdown);
         if (typeof content === "string") save(content);
         else void content.then(save).catch((cause) => dispatch({ type: "error", message: cause instanceof Error ? cause.message : String(cause) }));
       },
