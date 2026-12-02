@@ -75,6 +75,18 @@ describe("the Data routes", () => {
     expect((await call("GET", "/api/bots/bot-1/data/nothing")).status).toBe(400);
   });
 
+  it("answers a table name that is not valid percent-encoding as a bad request, not a 500", async () => {
+    const { call } = await serve();
+    for (const path of [
+      "/api/bots/bot-1/data/tables/%/stats",
+      "/api/bots/bot-1/data/tables/%/histogram?column=total",
+    ]) {
+      const answer = await call("GET", path);
+      expect(answer.status, path).toBe(400);
+      expect(String(answer.body.error), path).not.toMatch(/URI malformed/);
+    }
+  });
+
   it("reads the sheet without writing it or telling every client about the catalog", async () => {
     const { call, frames, dir } = await serve();
     await call("GET", "/api/bots/bot-1/data");

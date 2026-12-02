@@ -64,6 +64,9 @@ ipcRenderer.on("app:open-settings", (_event, section) => {
 // The full bridge goes only to the local server's UI; a remote page gets the safe subset, and main enforces the same rule.
 const localOrigin = process.argv.find((arg) => arg.startsWith("--omb-local-origin="))?.slice("--omb-local-origin=".length) ?? null;
 const isLocalPage = !localOrigin || location.origin === localOrigin;
+// The skin of the page beside the window's rail, kept for the rail's page if it listens after main told it.
+let railSkin = null;
+if (isLocalPage) ipcRenderer.on("rail:skin", (_event, skin) => { railSkin = String(skin); });
 
 // The window's own rail of places stands at its left edge (electron/chrome-rail.mjs): main says how wide, and every page
 // beside it, whatever server it comes from, moves over by that much, at any zoom (a zoom change resizes the page). The
@@ -247,6 +250,8 @@ const bridge = {
       onSkin: (cb) => {
         const handler = (_event, skin) => cb(String(skin));
         ipcRenderer.on("rail:skin", handler);
+        // Main tells the skin once the page loads, which can be before the page listens.
+        if (railSkin) cb(railSkin);
         return () => ipcRenderer.removeListener("rail:skin", handler);
       },
       onFramed: (cb) => {
@@ -492,6 +497,8 @@ const bridge = {
     check: () => ipcRenderer.invoke("update:check"),
     install: () => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("update:install") : Promise.reject(new Error("Choose Restart to update.")),
+    setAutomatic: (on) => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("update:set-automatic", on === true) : Promise.reject(new Error("Use the switch to change automatic updates.")),
     seen: () => ipcRenderer.invoke("update:seen"),
     onState: (cb) => {
       ipcRenderer

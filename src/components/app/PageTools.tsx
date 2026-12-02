@@ -369,7 +369,7 @@ export function PageFullScreen(props: PageToolsProps & {
   close(): void;
   /** Open in this pane, leaving the message box usable, rather than over the whole window. */
   pane?: HTMLElement | null;
-  /** Text the person selected in the page, to cite it: never in a room. */
+  /** Text the person selected in the page, to cite it. */
   onSelection?(selection: AppSelection | null): void;
   onDraft?(text: string): void;
 }) {
