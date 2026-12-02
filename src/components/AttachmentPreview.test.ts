@@ -171,6 +171,18 @@ describe("attachment preview surfaces", () => {
     expect(html).toContain("Save a copy of Final report.pdf");
     expect(html).toContain("type=\"button\"");
   });
+
+  it("shows each file's type on its chip", () => {
+    const html = renderToStaticMarkup(createElement(AttachedFileChips, {
+      files: [
+        { path: "/store/123e4567-e89b-42d3-a456-426614174001.xlsx", name: "Budget.xlsx", private: true },
+        { path: "/store/123e4567-e89b-42d3-a456-426614174002.docx", name: "Letter.docx", private: true },
+      ],
+      message: { threadId: "thread-1", messageId: "message-1" },
+    }));
+    expect(html).toContain("lucide-file-spreadsheet");
+    expect(html).toContain("lucide-file-type");
+  });
 });
 
 describe("Show in folder for a file outside the workspace", () => {
