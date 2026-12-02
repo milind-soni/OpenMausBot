@@ -1,4 +1,12 @@
 {
+  "chat.draftBlock.title": "Szkic",
+  "chat.draftBlock.edited": "Edytowano",
+  "chat.draftBlock.copy": "Kopiuj",
+  "chat.draftBlock.copied": "Skopiowano",
+  "chat.draftBlock.copyFailed": "Nie udało się skopiować",
+  "chat.draftBlock.useInMessage": "Użyj w wiadomości",
+  "activity.tool.team.showDraft": "Pokaż szkic",
+  "serverError.draftBlock.notHere": "Tego szkicu nie ma w tej rozmowie.",
   "chat.emailDraft.title": "Wersja robocza Gmaila",
   "chat.emailDraft.sent": "Wysłano z Gmaila",
   "chat.emailDraft.to": "Do",

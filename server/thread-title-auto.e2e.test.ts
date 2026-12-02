@@ -17,8 +17,8 @@ it("names a successful fixture conversation from the request and first visible r
   const control = (...args: string[]) => runControlOmb([...args, "--url", fixture.info.url]) as Promise<any>;
   try {
     const { bot } = await control("new-bot", "--name", "Title fixture");
-    await control("send", "--bot", bot.id, "--text", "Fix payroll export");
-    expect((await control("wait", "--bot", bot.id, "--timeout", "30")).status).toBe("settled");
+    const { since } = await control("send", "--bot", bot.id, "--text", "Fix payroll export");
+    expect((await control("wait", "--bot", bot.id, "--since", String(since), "--timeout", "30")).status).toBe("settled");
     await expect.poll(async () => {
       const result = await control("bots");
       return result.bots.find((candidate: any) => candidate.id === bot.id)?.tasks.find((task: any) => task.taskId === bot.activeTaskId)?.title;
@@ -43,8 +43,8 @@ it("titles a failed turn from the request without its interim progress", async (
   const control = (...args: string[]) => runControlOmb([...args, "--url", fixture.info.url]) as Promise<any>;
   try {
     const { bot } = await control("new-bot", "--name", "Title fixture");
-    await control("send", "--bot", bot.id, "--text", "Fix payroll export");
-    expect(await control("wait", "--bot", bot.id, "--timeout", "30")).toMatchObject({ status: "settled", state: "failed" });
+    const { since } = await control("send", "--bot", bot.id, "--text", "Fix payroll export");
+    expect(await control("wait", "--bot", bot.id, "--since", String(since), "--timeout", "30")).toMatchObject({ status: "settled", state: "failed" });
     await expect.poll(() => { try { return JSON.parse(readFileSync(dump, "utf8")).prompt; } catch { return ""; } }, { timeout: 15_000 }).toContain("Fix payroll export");
     const { prompt } = JSON.parse(readFileSync(dump, "utf8"));
     expect(prompt).not.toContain("Inspecting the ledger.");
