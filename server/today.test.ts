@@ -234,6 +234,15 @@ describe("needs you", () => {
     ]);
   });
 
+  it("drops a broken two-word app (Zoho Mail) once a later call to it worked", () => {
+    const w = world();
+    const zoho = (slug: string) => JSON.stringify({ tools: [{ tool_slug: slug, arguments: {} }] });
+    w.tool(w.atlas.threadId, at(11), "COMPOSIO_MULTI_EXECUTE_TOOL", false, { input: zoho("ZOHO_MAIL_LIST_EMAILS"), output: "Error: {\"successful\":false,\"error\":\"401 Unauthorized: reconnect Zoho Mail\"}" });
+    expect(kinds(todayReport(w.sources(), ADMIN, MIDNIGHT, NOW).needsYou)).toEqual([["connection", "Zohomail"]]);
+    w.tool(w.atlas.threadId, at(12), "COMPOSIO_MULTI_EXECUTE_TOOL", true, { input: zoho("ZOHO_MAIL_LIST_FOLDERS") });
+    expect(todayReport(w.sources(), ADMIN, MIDNIGHT, NOW).needsYou).toEqual([]);
+  });
+
   it.each(["Send the draft", ""])("codes approval titles without changing the English for %j", (title) => {
     const w = world();
     w.say(w.atlas.threadId, { role: "bot", kind: "options", at: at(12), card: { title, subtitle: "", options: ["Allow", "Deny"], requestType: "permission", requestId: "permission" } });

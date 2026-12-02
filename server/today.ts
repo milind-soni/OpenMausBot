@@ -67,8 +67,8 @@ const TITLE_CHARS = 160;
 const FAILURE_SETTLES_MS = 30_000;
 /** A run's last turn summary lands this soon after the run is marked finished. */
 const RUN_SETTLES_MS = 60_000;
-/** Enough of an app's name to find its calls however a tool spells it (GOOGLEDRIVE_…, claude_ai_Google_Drive). */
-const APP_WORD_CHARS = 5;
+/** Enough of an app's name to find its calls however a tool spells it (GOOGLEDRIVE_…, claude_ai_Google_Drive, ZOHO_MAIL_…). */
+const APP_WORD_CHARS = 4;
 
 type Owner = { botId?: string; groupId?: string };
 /** A card's fields that tell a question for the person from an approval, a receipt or an offer to switch engines. */
