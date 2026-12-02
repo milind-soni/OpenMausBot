@@ -1,3 +1,4 @@
+import { groupDisplayName } from "@/lib/group-name";
 import { MentionText } from "./MentionText";
 import { parseAppLink } from "../../electron/app-link.mjs";
 import { openLocalApp } from "@/lib/local-apps";
@@ -34,7 +35,7 @@ export function collectThreadRefs(
   for (const group of groups) {
     if (group.dm) continue;
     for (const task of group.tasks ?? []) {
-      refs.push({ botId: group.id, botName: group.name, threadId: task.threadId, title: task.title, activeAt: task.createdAt });
+      refs.push({ botId: group.id, botName: groupDisplayName(group), threadId: task.threadId, title: task.title, activeAt: task.createdAt });
     }
   }
   return refs;

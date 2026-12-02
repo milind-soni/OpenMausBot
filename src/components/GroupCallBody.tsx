@@ -1,3 +1,4 @@
+import { groupDisplayName } from "@/lib/group-name";
 // Half-duplex like CallView: the native recognizer has no echo cancellation. Replies are queued so a fast second member
 // never cuts off the first.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -481,7 +482,7 @@ export default function GroupCall({ group, members }: { group: Group; members: B
       </div>
 
       <div className="flex flex-col items-center gap-1.5 text-center">
-        <div className="text-[20px] font-medium text-ink">{group.name}</div>
+        <div className="text-[20px] font-medium text-ink">{groupDisplayName(group)}</div>
         <div className="flex items-center gap-2 text-[14px] text-ink-secondary">
           {(phase === "working" || phase === "sending") && <Loader2 size={13} className="animate-spin" />}
           {status}

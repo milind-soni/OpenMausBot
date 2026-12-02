@@ -1,0 +1,189 @@
+import { departmentsLinked, type DepartmentCoordination } from "../../shared/departments";
+import type { Point, Tile } from "./team-canvas";
+import type { TeamMapSection } from "./team-map";
+
+export interface DepartmentLinkLine {
+  key: string;
+  from: string;
+  to: string;
+  mode: DepartmentCoordination["mode"];
+  path: string;
+  start: Point;
+  end: Point;
+  label: Point;
+}
+
+interface Curve { start: Point; first: Point; second: Point; end: Point }
+
+const DETOUR = 56;
+const SAMPLES = 24;
+const round = (n: number) => Math.round(n * 100) / 100;
+
+const curvePoint = ({ start, first, second, end }: Curve, t: number): Point => {
+  const u = 1 - t;
+  return {
+    x: u * u * u * start.x + 3 * u * u * t * first.x + 3 * u * t * t * second.x + t * t * t * end.x,
+    y: u * u * u * start.y + 3 * u * u * t * first.y + 3 * u * t * t * second.y + t * t * t * end.y,
+  };
+};
+
+/** Whether the open segment (a, b) intersects the strict interior of `tile` (Liang-Barsky). */
+function segmentCrossesTile(a: Point, b: Point, tile: Tile): boolean {
+  const xMin = tile.x, xMax = tile.x + tile.width;
+  const yMin = tile.y, yMax = tile.y + tile.height;
+  const dx = b.x - a.x, dy = b.y - a.y;
+  let t0 = 0, t1 = 1;
+  const clip = (p: number, q: number): boolean => {
+    if (p === 0) return q > 0;
+    const r = q / p;
+    if (p < 0) {
+      if (r >= t1) return false;
+      if (r > t0) t0 = r;
+    } else {
+      if (r <= t0) return false;
+      if (r < t1) t1 = r;
+    }
+    return true;
+  };
+  return (
+    clip(-dx, a.x - xMin)
+    && clip(dx, xMax - a.x)
+    && clip(-dy, a.y - yMin)
+    && clip(dy, yMax - a.y)
+    && t0 < t1
+  );
+}
+
+function crossedTileCount(curve: Curve, tiles: readonly Tile[]): number {
+  const points: Point[] = [];
+  for (let step = 0; step <= SAMPLES; step++) points.push(curvePoint(curve, step / SAMPLES));
+  let hits = 0;
+  for (const tile of tiles) {
+    for (let i = 0; i < SAMPLES; i++) {
+      if (segmentCrossesTile(points[i]!, points[i + 1]!, tile)) {
+        hits += 1;
+        break;
+      }
+    }
+  }
+  return hits;
+}
+
+const crossesTiles = (curve: Curve, tiles: readonly Tile[]) => crossedTileCount(curve, tiles) > 0;
+
+function directCurve(from: Tile, to: Tile): Curve {
+  const sideBySide = from.x + from.width <= to.x || to.x + to.width <= from.x;
+  const forward = sideBySide ? from.x < to.x : from.y < to.y;
+  const anchor = (tile: Tile, leaving: boolean): Point => {
+    const far = leaving === forward;
+    return sideBySide
+      ? { x: far ? tile.x + tile.width : tile.x, y: tile.y + tile.height / 2 }
+      : { x: tile.x + tile.width / 2, y: far ? tile.y + tile.height : tile.y };
+  };
+  const start = anchor(from, true), end = anchor(to, false);
+  const bend = sideBySide ? (end.x - start.x) / 2 : (end.y - start.y) / 2;
+  const first = sideBySide ? { x: start.x + bend, y: start.y } : { x: start.x, y: start.y + bend };
+  const second = sideBySide ? { x: end.x - bend, y: end.y } : { x: end.x, y: end.y - bend };
+  return { start, first, second, end };
+}
+
+/** Control coordinate so a cubic Bezier with endpoints (a, b) peaks past `target` at t = 0.5. */
+function overshootControl(a: number, b: number, target: number, below: boolean): number {
+  const required = (target - 0.125 * (a + b)) / 0.75;
+  return below ? Math.min(target, required) : Math.max(target, required);
+}
+
+function detours(from: Tile, to: Tile, blocking: readonly Tile[]): Curve[] {
+  const all = [from, to, ...blocking];
+  const maxRight = Math.max(...all.map((tile) => tile.x + tile.width));
+  const minLeft = Math.min(...all.map((tile) => tile.x));
+  const maxBottom = Math.max(...all.map((tile) => tile.y + tile.height));
+  const minTop = Math.min(...all.map((tile) => tile.y));
+  const midY = (tile: Tile) => tile.y + tile.height / 2;
+  const midX = (tile: Tile) => tile.x + tile.width / 2;
+  const sideways = (edge: (tile: Tile) => number, target: number, leftSide: boolean): Curve => {
+    const sx = edge(from), ex = edge(to);
+    const out = overshootControl(sx, ex, target, leftSide);
+    return {
+      start: { x: sx, y: midY(from) }, first: { x: out, y: midY(from) },
+      second: { x: out, y: midY(to) }, end: { x: ex, y: midY(to) },
+    };
+  };
+  const upDown = (edge: (tile: Tile) => number, target: number, topSide: boolean): Curve => {
+    const sy = edge(from), ey = edge(to);
+    const out = overshootControl(sy, ey, target, topSide);
+    return {
+      start: { x: midX(from), y: sy }, first: { x: midX(from), y: out },
+      second: { x: midX(to), y: out }, end: { x: midX(to), y: ey },
+    };
+  };
+  const out: Curve[] = [];
+  for (const pad of [DETOUR, DETOUR * 2.5, DETOUR * 5]) {
+    out.push(
+      upDown((tile) => tile.y, minTop - pad, true),
+      upDown((tile) => tile.y + tile.height, maxBottom + pad, false),
+      sideways((tile) => tile.x + tile.width, maxRight + pad, false),
+      sideways((tile) => tile.x, minLeft - pad, true),
+    );
+  }
+  return out;
+}
+
+const curveLength = ({ start, first, second, end }: Curve) =>
+  Math.hypot(first.x - start.x, first.y - start.y)
+  + Math.hypot(second.x - first.x, second.y - first.y)
+  + Math.hypot(end.x - second.x, end.y - second.y);
+
+function svgPath({ start, first, second, end }: Curve): string {
+  return `M ${round(start.x)} ${round(start.y)} C ${round(first.x)} ${round(first.y)}, ${round(second.x)} ${round(second.y)}, ${round(end.x)} ${round(end.y)}`;
+}
+
+/** Curved lines connecting linked named departments on the Team Map when inter-department coordination is on. */
+export function departmentLinkLines(
+  sections: ReadonlyArray<Pick<TeamMapSection, "key">>,
+  tiles: readonly Tile[],
+  coordination?: DepartmentCoordination | null,
+): DepartmentLinkLine[] {
+  if (!coordination?.enabled) return [];
+  const named: Array<{ key: string; tile: Tile }> = [];
+  sections.forEach((section, index) => {
+    const tile = tiles[index];
+    if (section.key && tile) named.push({ key: section.key, tile });
+  });
+  if (named.length < 2) return [];
+  const allTiles = tiles.filter(Boolean);
+  const lines: DepartmentLinkLine[] = [];
+  for (let i = 0; i < named.length; i++) {
+    for (let j = i + 1; j < named.length; j++) {
+      const a = named[i], b = named[j];
+      if (!departmentsLinked(coordination, a.key, b.key)) continue;
+      const others = allTiles.filter((tile) => tile !== a.tile && tile !== b.tile);
+      const direct = directCurve(a.tile, b.tile);
+      let curve: Curve;
+      if (!crossesTiles(direct, others)) {
+        curve = direct;
+      } else {
+        const allForDetour = [a.tile, b.tile, ...others];
+        const candidates = detours(a.tile, b.tile, others).map((candidate) => ({
+          candidate,
+          hits: crossedTileCount(candidate, allForDetour),
+          length: curveLength(candidate),
+        }));
+        candidates.sort((left, right) => left.hits - right.hits || left.length - right.length);
+        const best = candidates[0];
+        curve = best && best.hits < crossedTileCount(direct, others) ? best.candidate : (best?.hits === 0 ? best.candidate : direct);
+      }
+      lines.push({
+        key: `${a.key}::${b.key}`,
+        from: a.key,
+        to: b.key,
+        mode: coordination.mode,
+        path: svgPath(curve),
+        start: curve.start,
+        end: curve.end,
+        label: curvePoint(curve, 0.5),
+      });
+    }
+  }
+  return lines;
+}
