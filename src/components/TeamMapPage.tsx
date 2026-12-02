@@ -442,7 +442,7 @@ export function TeamMapPage() {
       )}
       {teamEditor && <TeamDialog {...teamEditor} onClose={() => setTeamEditor(null)} />}
       {peopleEditor && <DepartmentPeopleDialog section={peopleEditor} onClose={() => setPeopleEditor(null)} />}
-      {defaultsEditor && <DepartmentDefaultsDialog section={defaultsEditor} onClose={() => setDefaultsEditor(null)} />}
+      {defaultsEditor && <DepartmentDefaultsDialog key={defaultsEditor} section={defaultsEditor} onClose={() => setDefaultsEditor((current) => (current === defaultsEditor ? null : current))} />}
       {coordinationOpen && <InterDepartmentDialog onClose={() => setCoordinationOpen(false)} />}
       {memoryEditor && <TeamMemoryDialog key={memoryEditor.section} {...memoryEditor} onClose={() => setMemoryEditor(null)} />}
       <ConfirmDialog open={pendingMove !== null} tone="neutral" title={t("canvas.moveConfirmTitle", { name: pendingMove?.bot.name ?? t("canvas.bot"), team: pendingMove?.destination || t("settings.section.general") })}

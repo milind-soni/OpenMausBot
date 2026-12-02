@@ -32,16 +32,20 @@ export function sharedDepartmentName(bot?: { departmentShared?: boolean; section
 }
 
 /** Who can read a team bot's shared chats (its main chat, a routine's report, a conversation its person shared); `sharedWith`
- * the one other person a conversation shared with one person is read by, and `department` the department whose people
- * share the bot. */
-export function sharedChatAudience(team: string, onlyPeopleAdded?: boolean, sharedWith?: string, department?: string): string {
+ * the one other person a conversation shared with one person is read by, `department` the department whose people
+ * share the bot, and `plusPeople` whether individual people outside that department were also added. */
+export function sharedChatAudience(team: string, onlyPeopleAdded?: boolean, sharedWith?: string, department?: string, plusPeople?: boolean): string {
   if (sharedWith !== undefined) return t("teamSide.sharedWith", { name: sharedWith });
-  if (onlyPeopleAdded && department) return t("team.sharedHeaderDepartment", { department });
+  if (onlyPeopleAdded && department) {
+    return plusPeople
+      ? t("team.sharedHeaderDepartmentAndPeople", { department })
+      : t("team.sharedHeaderDepartment", { department });
+  }
   return onlyPeopleAdded ? t("team.sharedHeaderPeople") : t("team.sharedHeader", { team });
 }
 
-export function TeamSharedHeader({ team, onlyPeopleAdded, sharedWith, department }: { team: { name: string }; onlyPeopleAdded?: boolean; sharedWith?: string; department?: string }) {
-  return <ChatHeadAudience icon={<Users size={12} aria-hidden="true" className="shrink-0" />} label={sharedChatAudience(team.name, onlyPeopleAdded, sharedWith, department)} data-chathead-shared="" />;
+export function TeamSharedHeader({ team, onlyPeopleAdded, sharedWith, department, plusPeople }: { team: { name: string }; onlyPeopleAdded?: boolean; sharedWith?: string; department?: string; plusPeople?: boolean }) {
+  return <ChatHeadAudience icon={<Users size={12} aria-hidden="true" className="shrink-0" />} label={sharedChatAudience(team.name, onlyPeopleAdded, sharedWith, department, plusPeople)} data-chathead-shared="" />;
 }
 
 /** On a narrow header only the icon shows, so the bot's name keeps its room. */

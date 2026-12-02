@@ -254,6 +254,7 @@ function DraftSection({ active, draft, defaultsMode, owner }: { active: Section;
   const { state } = useStore();
   const team = useTeamPeople();
   const derived = useBotSettingsDerived(bot);
+  const inheritedSoulRef = useRef<string | null>(null);
   if (active === "Identity") return <div className="space-y-4">
     <StartingRole draft={draft} defaultsMode={defaultsMode} />
     <IdentitySection bot={bot} patch={derived.patch} activeState={derived.activeState} mascotMotion={null}
@@ -262,12 +263,16 @@ function DraftSection({ active, draft, defaultsMode, owner }: { active: Section;
       <Select size="lg" className="mt-1.5 w-full" value={bot.section ?? ""} onChange={event => {
         const nextSection = event.target.value;
         const deptDefaults = !defaultsMode && nextSection ? state.departmentMeta.defaults?.[nextSection] : undefined;
+        const currentSoul = bot.soul ?? "";
+        const canReplaceSoul = !currentSoul.trim() || (inheritedSoulRef.current !== null && currentSoul === inheritedSoulRef.current);
+        const nextSoul = canReplaceSoul ? (deptDefaults?.soul ?? "") : undefined;
+        if (canReplaceSoul) inheritedSoulRef.current = deptDefaults?.soul ?? null;
         draft.patch({
           section: nextSection,
           ...(deptDefaults?.approvalMode ? { approvalMode: deptDefaults.approvalMode } : {}),
           ...(deptDefaults?.modelSelection ? { modelSelection: deptDefaults.modelSelection } : {}),
           ...(deptDefaults?.mcpServers ? { mcpServers: [...deptDefaults.mcpServers] } : {}),
-          ...(deptDefaults?.soul && !bot.soul?.trim() ? { soul: deptDefaults.soul } : {}),
+          ...(nextSoul !== undefined ? { soul: nextSoul } : {}),
         });
       }}>
         <option value="">{t("teamSettings.general")}</option>{[...new Set([...(state.sections ?? []), ...state.bots.map(bot => bot.section ?? "")])].filter(Boolean).map(name => <option key={name}>{name}</option>)}

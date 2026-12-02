@@ -343,11 +343,15 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         : undefined;
       const sender = messageSender(auth);
       if (!guarded && !press && !appSent && !pointed && deps.skipBotForPersonMention?.(bot, threadId, text, mentions)) {
-        const existing = sendId ? store.messagesFor(threadId).find((message) => message.sendId === sendId) : undefined;
-        const message = existing ?? store.appendMessage(threadId, {
-          role: "user", kind: "text", text,
+        if (sendId) {
+          const accepted = acceptedSendMatch(store.messagesFor(threadId), sendId, text, replyTo?.id);
+          if (accepted.kind === "conflict") return json(res, 409, { error: "sendId already belongs to another message" });
+          if (accepted.kind === "match") return json(res, 202, { ok: true, threadId, message: accepted.message });
+        }
+        const message = store.appendMessage(threadId, {
+          role: "user", kind: "text", text, peopleOnly: true,
           ...(sender ? { sender } : {}),
-          ...(replyTo ? { replyTo } : {}),
+          ...(replyTo ? { replyToId: replyTo.id } : {}),
           ...(sendId ? { sendId } : {}),
         });
         return json(res, 202, { ok: true, threadId, message });

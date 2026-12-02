@@ -247,6 +247,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
   function personWrote(threadId: string, line: Message) {
     const writer = byKey(line.sender?.id);
     if (writer) { inbox.seen(writer.key, threadId); inbox.wrote(writer.key, threadId); }
+    if (deps.confined?.(threadId)) return;
     const at = owner(threadId);
     if (!at || !line.text) return;
     const writerName = writer?.name ?? line.sender?.name ?? "Someone";

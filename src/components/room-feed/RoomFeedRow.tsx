@@ -131,7 +131,7 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
   const markLabel = row.mark === "waiting" ? t("sidebar.preview.waiting") : row.mark === "unread" ? t("task.unread") : null;
   // A work status stands where "Closed" would; a bot working on it now is already said by the line under it.
   const work = row.work && !row.archived && !(row.work.kind === "working" && row.working) ? row.work : null;
-  const label = [speaker.name, text || t("room.feed.attachment"), row.replies > 0 ? replies : t("room.feed.noReplies"), work ? work.label : row.closedBy ? t("task.closed") : null, markLabel].filter(Boolean).join(", ");
+  const label = [speaker.name, text || t("room.feed.attachment"), row.replies > 0 ? replies : t("room.feed.noReplies"), row.owner ? t("room.thread.owner", { name: row.owner.name }) : null, work ? work.label : row.closedBy ? t("task.closed") : null, markLabel].filter(Boolean).join(", ");
   const quiet = row.archived || Boolean(row.closedBy);
   const openMenuAt = (x: number, y: number) => setMenu(threadMenuAt(x, y));
   const rename = (title: string | null) => {

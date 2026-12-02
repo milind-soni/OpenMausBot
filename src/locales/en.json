@@ -12632,6 +12632,7 @@
   "team.coordination.needTwoDepartments": "Create at least two departments to configure links or cross-department sync groups.",
   "team.coordination.saved": "Coordination settings saved",
   "team.sharedHeaderDepartment": "Shared · {department} and admins can see",
+  "team.sharedHeaderDepartmentAndPeople": "Shared · {department}, people added, and admins can see",
   "botAccess.department": "{department} and admins",
   "team.coordination.linkChiefs": "{from} ↔ {to} · Chiefs of Staff",
   "team.coordination.linkAll": "{from} ↔ {to} · All bots",

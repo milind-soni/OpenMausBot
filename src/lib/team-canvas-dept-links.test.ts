@@ -24,6 +24,31 @@ describe("departmentLinkLines", () => {
     expect(lines[0].label.y).not.toBe(110);
   });
 
+  it("routes around a tall blocking tile spanning above and below the linked tiles", () => {
+    const tallSections = [{ key: "Sales" }, { key: "Support" }, { key: "Legal" }];
+    const tallTiles = [tile("Sales", 0, 200, 280, 220), tile("Support", 360, 0, 280, 620), tile("Legal", 720, 200, 280, 220)];
+    const lines = departmentLinkLines(tallSections, tallTiles, {
+      enabled: true,
+      mode: "chiefs",
+      links: [["Sales", "Legal"]],
+    });
+    expect(lines).toHaveLength(1);
+    // Curve midpoint must clear the tall Support tile (y < 0 or y > 620).
+    expect(lines[0].label.y < 0 || lines[0].label.y > 620).toBe(true);
+  });
+
+  it("detects a narrow blocking tile between widely spaced departments", () => {
+    const wideSections = [{ key: "Sales" }, { key: "Support" }, { key: "Legal" }];
+    const wideTiles = [tile("Sales", 0, 0, 280, 220), tile("Support", 630, 0, 120, 220), tile("Legal", 5000, 0, 280, 220)];
+    const lines = departmentLinkLines(wideSections, wideTiles, {
+      enabled: true,
+      mode: "all",
+      links: [["Sales", "Legal"]],
+    });
+    expect(lines).toHaveLength(1);
+    expect(lines[0].label.y).not.toBe(110);
+  });
+
   it("connects every named department pair when links are open, skipping the unnamed General section", () => {
     const lines = departmentLinkLines(sections, tiles, { enabled: true, mode: "all" });
     expect(lines.map((line) => `${line.from}:${line.to}`)).toEqual([
