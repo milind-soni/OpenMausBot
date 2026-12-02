@@ -5,6 +5,8 @@ import { CLOUD_COMPUTER_TOOLS } from "./cloud-computer-tools.ts";
 import { DATA_TOOLS } from "./data/tools.ts";
 import bridgedAgents from "./drivers/agents-catalog-goldens/bridged.tools-list.json" with { type: "json" };
 import fullAgents from "./drivers/agents-catalog-goldens/full.tools-list.json" with { type: "json" };
+import { SHORT_DESCRIPTIONS } from "./drivers/agents-media-short-descriptions.ts";
+import { VIDEO_TOOL_DEFINITIONS } from "./drivers/agents-video-tools.ts";
 import { createPageSchema, wideSchema } from "./testing/oversized-tool-schema.ts";
 import { fitToolListForBudget, fitToolSchema, itemsOf, schemaBytes, toolSchemaProfile, toolSchemaProfileFor, type ToolSchemaProfile } from "./tool-schema-profile.ts";
 
@@ -186,6 +188,24 @@ describe("fitting a tool list to Gemini's list budget", () => {
     const fitted = fitToolListForBudget(tools, GEMINI);
     expect(bytes(fitted)).toBeLessThanOrEqual(GEMINI.maxListBytes!);
     expect(names(fitted)).toEqual(names(tools));
+  });
+
+  it("shortens only a media tool's own description, and only when every schema at its smallest is still over", () => {
+    const video = VIDEO_TOOL_DEFINITIONS[0]!;
+    const other = { name: "other", description: "x".repeat(400), inputSchema: { type: "object", properties: { id: { type: "string" } } } as Json };
+    const smallest = fitToolListForBudget([other, video], { ...GEMINI, maxListBytes: 1 });
+    expect(smallest.map((tool) => tool.description)).toEqual([other.description, SHORT_DESCRIPTIONS.get("generate_video")!.short]);
+    // Room for every full description once the schemas are at their smallest: nothing is shortened.
+    const roomy = bytes(smallest) - SHORT_DESCRIPTIONS.get("generate_video")!.short.length + video.description.length;
+    expect(fitToolListForBudget([other, video], { ...GEMINI, maxListBytes: roomy }).map((tool) => tool.description)).toEqual([other.description, video.description]);
+    // Just short of that, the video tool takes its short form and the list fits; the other tool keeps its words.
+    const fitted = fitToolListForBudget([other, video], { ...GEMINI, maxListBytes: roomy - 1 });
+    expect(bytes(fitted)).toBeLessThanOrEqual(roomy - 1);
+    expect(fitted.map((tool) => tool.description)).toEqual([other.description, SHORT_DESCRIPTIONS.get("generate_video")!.short]);
+    // Another server's tool by the same name, or a list with no media tool, keeps its words even over the budget.
+    const lookalike = { ...video, description: "Another server's own generate_video." };
+    expect(fitToolListForBudget([other, lookalike], { ...GEMINI, maxListBytes: 1 }).map((tool) => tool.description)).toEqual([other.description, lookalike.description]);
+    expect(bytes(fitToolListForBudget([other], { ...GEMINI, maxListBytes: 100 }))).toBeGreaterThan(100);
   });
 
   it("each tool keeps its required fields and the trimming loses the deep words first", () => {
