@@ -121,9 +121,8 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
     deletable: actions?.deletable !== false });
   const fromBot = "botId" in row.speaker;
   const text = useMemo(() => previewText(row, fromBot), [row, fromBot]);
-  // A name equal to the first line would only repeat it.
-  const given = row.named && row.title ? localizedTaskTitle(row.title) : undefined;
-  const heading = given && given.trim() !== text.trim() ? given : undefined;
+  // A name a person gave shows as typed; one equal to the first line would only repeat it.
+  const heading = row.named && row.title && row.title.trim() !== text.split("\n", 1)[0]!.trim() ? row.title : undefined;
   const long = text.length > LONG_CHARS || text.split("\n").length > LONG_LINES;
   const repliers = useMemo(() => {
     const seen = new Set<string>();

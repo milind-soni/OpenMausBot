@@ -125,6 +125,12 @@ describe("a room feed row", () => {
     act(() => root!.unmount());
     render(row({ title: "Plan the launch", named: true }), vi.fn(), false, roomActions());
     expect(item().querySelector("[data-feed-title]")).toBeNull();
+    act(() => root!.unmount());
+    render(row({ title: "Plan the launch", named: true, text: "Plan the launch\nDetails" }), vi.fn(), false, roomActions());
+    expect(item().querySelector("[data-feed-title]")).toBeNull();
+    act(() => root!.unmount());
+    render(row({ title: "New thread", named: true }), vi.fn(), false, roomActions());
+    expect(item().querySelector("[data-feed-title]")?.textContent).toBe("New thread");
   });
 
   it("shows the row whose thread is open beside the feed as current", () => {
