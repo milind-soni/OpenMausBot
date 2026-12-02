@@ -378,6 +378,7 @@ describe("routines with checks", () => {
     const brief = h.watch();
     const plain = h.watch({ checks: ["mail"], deliver: null });
     h.advance(CHECK_BOOT_HOLD_MS);
+    h.answers.push({ read: ["calendar", "mail", "runs"] }, { read: ["mail"] });
     const briefRun = h.manager.runNow(brief.id)!;
     const plainRun = h.manager.runNow(plain.id)!;
     await h.settle();
@@ -392,6 +393,22 @@ describe("routines with checks", () => {
       output: "Checked your mail: nothing new needed the AI, so no run started.",
       outputCode: "routines.server.nothingNewChecked",
     });
+  });
+
+  it("a quiet Run now names only the sources its checks read, never one they skipped", async () => {
+    const h = harness();
+    const routine = h.watch();
+    h.advance(CHECK_BOOT_HOLD_MS);
+    h.answers.push({ read: ["mail", "runs"] }, {});
+    const partly = h.manager.runNow(routine.id)!;
+    await h.settle();
+    const nothing = h.manager.runNow(routine.id)!;
+    await h.settle();
+    expect(h.manager.listRuns().find((run) => run.id === partly.id)).toMatchObject({
+      output: "Checked your mail and your other automations' results: nothing new needed the AI, so no run started. Anything worth knowing goes to your brief.",
+      outputParams: { checked: "routines.server.part.checkedMailRuns" },
+    });
+    expect(h.manager.listRuns().find((run) => run.id === nothing.id)).toMatchObject({ output: "Nothing new since the last check", outputCode: "routines.server.nothingNew" });
   });
 
   it("Run now checks first: nothing new completes quietly, found items fill the run", async () => {

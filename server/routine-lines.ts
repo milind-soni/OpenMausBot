@@ -134,10 +134,10 @@ const CHECKED_PART: Record<string, RoutineLineKey> = {
   "calendar,mail,runs": "routines.server.part.checkedCalendarMailRuns",
 };
 
-/** The line a Run now with nothing for the AI completes with: what was checked, and for a brief watch where its findings
- * went, so a quiet run does not read as one that never started. */
-export function nothingNewLine(routine: { checks?: readonly string[]; deliver?: string }): { output: string; outputCode: RoutineLineKey; outputParams?: ServerTextParams } {
-  const checked = CHECKED_PART[["calendar", "mail", "runs"].filter((check) => routine.checks?.includes(check)).join(",")];
+/** The line a Run now with nothing for the AI completes with: the sources its checks read, and for a brief watch where its
+ * findings went, so a quiet run does not read as one that never started. */
+export function nothingNewLine(routine: { deliver?: string }, read: readonly string[] = []): { output: string; outputCode: RoutineLineKey; outputParams?: ServerTextParams } {
+  const checked = CHECKED_PART[["calendar", "mail", "runs"].filter((check) => read.includes(check)).join(",")];
   if (!checked) return { output: routineLine("routines.server.nothingNew"), outputCode: "routines.server.nothingNew" };
   const key = routine.deliver === "brief" ? "routines.server.nothingNewBrief" : "routines.server.nothingNewChecked";
   return { output: routineLine(key, { checked }), outputCode: key, outputParams: { checked } };

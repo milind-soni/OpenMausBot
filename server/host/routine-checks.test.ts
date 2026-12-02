@@ -83,9 +83,18 @@ describe("a routine's checks", () => {
   it("nothing new means no run, and the brief still hears what needs no AI", async () => {
     const s = setup();
     const result = await s.checks.check(s.routine(), { manual: false });
-    expect(result).toEqual({});
+    expect(result).toEqual({ read: ["calendar", "mail", "runs"] });
     expect(s.reports).toHaveLength(1);
     expect(s.reports[0]).toMatchObject({ meetings: [], clashes: [], remind: [], runs: [] });
+  });
+
+  it("reports only the sources it read: a calendar that is not connected or not allowed is left out", async () => {
+    const off = setup({ connected: { gmail: true, googlecalendar: false } });
+    expect(await off.checks.check(off.routine(), { manual: true })).toEqual({ read: ["mail", "runs"] });
+    const barred = setup({ may: (app) => app !== "googlecalendar" });
+    expect(await barred.checks.check(barred.routine({ checks: ["calendar", "mail"] }), { manual: true })).toEqual({ read: ["mail"] });
+    const none = setup({ connected: {} });
+    expect(await none.checks.check(none.routine({ checks: ["calendar", "mail"] }), { manual: true })).toEqual({});
   });
 
   it("new mail and a meeting to prepare become one run; its answer being kept moves the cursor", async () => {
@@ -98,7 +107,7 @@ describe("a routine's checks", () => {
     expect(result.run!.prompt).toContain("id a · from Sender a <a@x.test>");
     expect(result.run!.prompt).toContain("title planning");
     expect(s.checks.items(result.run!.key)?.mail.map((email) => email.id)).toEqual(["b", "a"]);
-    expect(await s.checks.check(s.routine(), { manual: false, hold: "running" })).toEqual({ wakeAt: expect.any(Number) });
+    expect(await s.checks.check(s.routine(), { manual: false, hold: "running" })).toEqual({ wakeAt: expect.any(Number), read: ["calendar", "mail", "runs"] });
     s.checks.commit(result.run!.key);
     s.advance(15 * MINUTE);
     expect((await s.checks.check(s.routine(), { manual: false })).run).toBeUndefined();
