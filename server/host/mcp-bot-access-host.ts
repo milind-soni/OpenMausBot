@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 
 import {
   invertMcpAccessPlan, isEmptyMcpAccessPlan, mcpAccessSnapshot, mcpAccessState, mcpPlanRefusal, mcpServerOnForBot, newBotsGetMcpServer, planMcpBotAccess, usesFixedMcpList,
@@ -141,7 +141,8 @@ const sorted = (value: unknown): unknown => Array.isArray(value) ? value.map(sor
 export function createMcpBotAccess(deps: McpBotAccessDeps) {
   const undos = new Map<string, Snapshot>();
 
-  const hash = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 32);
+  const fingerprintKey = randomBytes(32);
+  const hash = (text: string) => createHmac("sha256", fingerprintKey).update(text).digest("hex").slice(0, 32);
   const lockOf = (name: string, server: StoredMcpServer): McpAccessLock | undefined =>
     server.bot ? "owned" : deps.personal().includes(name) ? "person" : server.runsOn ? "elsewhere" : deps.policyRefusal(name, server) ? "policy" : undefined;
 
