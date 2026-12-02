@@ -28,12 +28,25 @@ test("zoom steps in and out one step at a time, stops at either end, and leaves 
   assert.equal(zoomStep(1, -1), 0.9);
   assert.equal(zoomStep(ZOOM_STEPS.at(-1), 1), ZOOM_STEPS.at(-1));
   assert.equal(zoomStep(ZOOM_STEPS[0], -1), ZOOM_STEPS[0]);
-  assert.equal(zoomStep(1.095, 1), 1.1, "Chromium's +0.5 level");
-  assert.equal(zoomStep(1.095, -1), 1);
+  assert.equal(zoomStep(1.2 ** 0.5, 1), 1.1, "Chromium's +0.5 level");
+  assert.equal(zoomStep(1.2 ** 0.5, -1), 1);
+  assert.equal(zoomStep(1.1 + 1e-9, 1), 1.25, "floating-point error at a step");
+  assert.equal(zoomStep(1.1 - 1e-9, 1), 1.25);
+  assert.equal(zoomStep(1.1 + 1e-9, -1), 1);
   assert.equal(zoomStep(Number.NaN, 1), 1.1);
   assert.equal(zoomPercent(0.67), 67);
   assert.equal(zoomPercent(1.25), 125);
   assert.equal(zoomPercent(0), 100);
+});
+
+test("from each of Chromium's own zoom levels, a step goes to the nearest step above or below", () => {
+  for (let half = -8; half <= 8; half++) {
+    const factor = 1.2 ** (half / 2);
+    const above = ZOOM_STEPS.find((step) => step > factor) ?? ZOOM_STEPS.at(-1);
+    const below = ZOOM_STEPS.findLast((step) => step < factor) ?? ZOOM_STEPS[0];
+    assert.equal(zoomStep(factor, 1), above, `in from ${factor}`);
+    assert.equal(zoomStep(factor, -1), below, `out from ${factor}`);
+  }
 });
 
 test("until the person zooms from the app, the window keeps Chromium's own zoom and nothing is saved", () => {

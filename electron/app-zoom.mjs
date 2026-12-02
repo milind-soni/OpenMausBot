@@ -3,7 +3,8 @@
 // window loads instead. Until they choose one, the window keeps Chromium's own zoom, as it did before.
 
 export const ZOOM_STEPS = Object.freeze([0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]);
-const NEAR = 0.005;
+// Only enough to absorb floating-point error: Chromium's own +0.5 level, 1.2 ** 0.5 (about 1.0954), is 0.0046 below 1.1.
+const NEAR = 0.001;
 
 export const isZoomStep = (value) => typeof value === "number" && ZOOM_STEPS.includes(value);
 
