@@ -97,7 +97,11 @@ export function takePairingCodeFromLocation(): string | null {
   const m = /[#&]code=([^&]+)/.exec(location.hash);
   if (!m) return null;
   history.replaceState(history.state ?? null, "", location.pathname + location.search);
-  return decodeURIComponent(m[1]);
+  try {
+    return decodeURIComponent(m[1]);
+  } catch {
+    return null;
+  }
 }
 
 /** A single-use sign-in credential: taken off the address bar and out of history before anything renders, never shown. */
