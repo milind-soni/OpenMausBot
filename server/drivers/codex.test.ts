@@ -3586,7 +3586,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     });
   });
 
-  it("never treats a normal MCP input form as a Full access permission", async () => {
+  it("asks a normal MCP input form instead of treating it as a Full access permission", async () => {
     await create({ mode: "mcp-form" });
     const dump = join(scratch, "mcp-form.json");
     process.env.FAKE_CODEX_DUMP = dump;
@@ -3596,14 +3596,19 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       text: "configure the service",
       approvalMode: "full",
     });
+    const opened = await recorder.until((event) => event.type === "request.opened");
+    expect(opened).toMatchObject({
+      requestType: "question",
+      requiresExplicitApproval: true,
+      declinable: true,
+      summary: "example: Which project should it use?",
+    });
+    expect((opened as { questions: unknown }).questions).toEqual([expect.objectContaining({ question: "project", options: [] })]);
+    await instance.adapter.respondToRequest("t-mcp-form", opened.requestId!, { behavior: "answer", message: "omb-preview" });
     await recorder.until((event) => event.type === "turn.completed");
 
-    expect(recorder.events.some((event) => event.type === "request.opened")).toBe(false);
-    expect(JSON.parse(readFileSync(dump, "utf8")).decision).toEqual({ action: "decline" });
-    expect(recorder.events.find((event) => event.type === "runtime.notice")).toMatchObject({
-      message: "example asked for input OpenMausBot can't show yet, so the request was declined.",
-      text: { key: "chat.notice.codexElicitationDeclined", params: { server: "example" } },
-    });
+    expect(JSON.parse(readFileSync(dump, "utf8")).decision).toEqual({ action: "accept", content: { project: "omb-preview" } });
+    expect(recorder.events.some((event) => event.type === "runtime.notice")).toBe(false);
   });
 
   it("grants Codex additional permissions with their native response shape", async () => {

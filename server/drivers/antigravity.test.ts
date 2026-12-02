@@ -33,9 +33,8 @@ import { AntigravityAuthController } from "./antigravity-auth.ts";
 import {
   ANTIGRAVITY_RELEASE_VERSION,
   resolveAntigravityReleaseAsset,
-  type AntigravityReleaseAsset,
 } from "./antigravity-release.ts";
-import { installAntigravityRuntime, resolveAntigravityRuntime } from "./antigravity-runtime.ts";
+import { resolveAntigravityRuntime } from "./antigravity-runtime.ts";
 import * as antigravityTemp from "./antigravity-temp.ts";
 import { VERIFICATION_TEMP_KEY, antigravityTempDir, sweepAntigravityTemp } from "./antigravity-temp.ts";
 import {
@@ -341,11 +340,11 @@ describe("stopping the runtime before touching its files", () => {
     writeFileSync(fake.executable, `#!/usr/bin/env node\nprocess.on('SIGTERM', () => {});\nsetInterval(() => {}, 1 << 30);\nawait import(${JSON.stringify(pathToFileURL(FAKE_ACP).href)});\n`);
     const runtime = await resolveAntigravityRuntime(fake.executable);
     vi.stubEnv("FAKE_ACP_AGENT_NAME", "Google Antigravity");
-    vi.stubEnv("FAKE_ACP_AGENT_VERSION", "1.1.1");
+    vi.stubEnv("FAKE_ACP_AGENT_VERSION", "1.5.7");
     vi.stubEnv("FAKE_ACP_AUTH_METHOD", "oauth-personal");
     const spawned = vi.spyOn(procs, "spawnCli");
     try {
-      await expect(validateAntigravityRuntime(runtime, "agy_acp_server_1.1.1")).resolves.toBeUndefined();
+      await expect(validateAntigravityRuntime(runtime, "1.5.7")).resolves.toBeUndefined();
       expect(spawned.mock.results[0]!.value.signalCode).toBe("SIGKILL");
     } finally {
       await Promise.all(spawned.mock.results.map(({ value }) => procs.killCliTree(value, 0)));
@@ -373,7 +372,7 @@ describe("stopping the runtime before touching its files", () => {
     const fake = fakeRuntime();
     const runtime = await resolveAntigravityRuntime(fake.executable);
     vi.stubEnv("FAKE_ACP_AGENT_NAME", "Google Antigravity");
-    vi.stubEnv("FAKE_ACP_AGENT_VERSION", "1.1.1");
+    vi.stubEnv("FAKE_ACP_AGENT_VERSION", "1.5.7");
     vi.stubEnv("FAKE_ACP_AUTH_METHOD", "oauth-personal");
     let sawClose = false;
     const spawn = procs.spawnCli;
@@ -382,7 +381,7 @@ describe("stopping the runtime before touching its files", () => {
       child.once("close", () => { sawClose = true; });
       return child;
     });
-    await validateAntigravityRuntime(runtime, "agy_acp_server_1.1.1");
+    await validateAntigravityRuntime(runtime, "1.5.7");
     expect(spawned).toHaveBeenCalledTimes(1);
     expect(sawClose).toBe(true);
     const child = spawned.mock.results[0]!.value;
@@ -534,22 +533,12 @@ describe("official Antigravity runtime", () => {
     "C:\\Tools\\agy.ps1",
     "/opt/homebrew/bin/agy",
     "/Users/someone/.local/bin/agy",
-  ])("migrates the saved legacy CLI path %s to the official runtime", async (legacyPath) => {
+  ])("takes the saved legacy CLI path %s for the CLI this app installs, never a Classic runtime on PATH", async (legacyPath) => {
     const fake = fakeRuntime();
     const officialExecutable = join(fake.directory, process.platform === "win32" ? "agy_acp_server.exe" : "agy_acp_server.par");
     copyFileSync(fake.executable, officialExecutable);
     if (process.platform !== "win32") chmodSync(officialExecutable, 0o755);
-    const runtime = await resolveAntigravityRuntime(legacyPath, { PATH: fake.directory }, fake.directory);
-    expect(runtime).toMatchObject({ executablePath: officialExecutable, source: "path" });
-  });
-
-  it("explains the setup when a legacy CLI has no replacement installed: the Google Antigravity CLI a new install takes, or the pinned runtime alone", async () => {
-    if (!resolveAntigravityReleaseAsset()) return;
-    const fake = fakeRuntime();
-    await expect(resolveAntigravityRuntime("/old/bin/agy", { PATH: "" }, fake.directory))
-      .rejects.toThrow(/Google Antigravity CLI is not installed yet/);
-    await expect(resolveAntigravityRuntime("/old/bin/agy", { PATH: "" }, fake.directory, { nativeByDefault: false }))
-      .rejects.toThrow(/Install official Antigravity, then Sign in with Google/);
+    await expect(resolveAntigravityRuntime(legacyPath, { PATH: fake.directory }, fake.directory)).rejects.toThrow(/Google Antigravity CLI is not installed yet/);
   });
 
   it("preserves a valid explicitly selected official runtime even if named agy", async () => {
@@ -667,69 +656,6 @@ describe("official Antigravity runtime", () => {
     });
     await expect(probeAntigravityModels({ runtime, profile, fallbackDefault: "gemini-9-flash" })).resolves.toMatchObject({ default: "gemini-4-neon" });
   }, 20_000);
-
-  it("rejects a download redirected to insecure HTTP", async () => {
-    const baseDir = mkdtempSync(join(tmpdir(), "omb-antigravity-insecure-"));
-    scratch.push(baseDir);
-    const asset: AntigravityReleaseAsset = {
-      version: "insecure-test",
-      url: "https://dl.google.com/test-antigravity.zip",
-      sha256: "00".repeat(32),
-      archiveBytes: 1,
-      executable: { name: "agy_acp_server.par", bytes: 1 },
-      harness: { name: "localharness_external", bytes: 1 },
-    };
-    const response = new Response(new Uint8Array([0]), { headers: { "content-length": "1" } });
-    Object.defineProperty(response, "url", { value: "http://dl.google.com/test-antigravity.zip" });
-    await expect(installAntigravityRuntime({
-      baseDir,
-      asset,
-      fetchImpl: async () => response,
-    })).rejects.toThrow(/redirected outside/u);
-  });
-
-  it("coalesces, verifies, extracts, and reuses a pinned download without touching another install", async () => {
-    const baseDir = mkdtempSync(join(tmpdir(), "omb-antigravity-install-"));
-    scratch.push(baseDir);
-    const versions = join(baseDir, "tools", "antigravity-acp", `${process.platform}-${process.arch}`, "versions");
-    const otherStaging = join(versions, ".install-other-active", "runtime");
-    mkdirSync(otherStaging, { recursive: true });
-    const otherFile = join(otherStaging, "agy_acp_server.exe");
-    writeFileSync(otherFile, "another app process is still installing");
-    const archive = Buffer.from(
-      "UEsDBBQAAAAIAMaAI13ihkXDEwAAABEAAAASAAAAYWd5X2FjcF9zZXJ2ZXIucGFyU1bUT8rM0y/O4EqtyCxRMOACAFBLAwQUAAAACADGgCNd4oZFwxMAAAARAAAAFQAAAGxvY2FsaGFybmVzc19leHRlcm5hbFNW1E/KzNMvzuBKrcgsUTDgAgBQSwECFAMUAAAACADGgCNd4oZFwxMAAAARAAAAEgAAAAAAAAAAAAAAgAEAAAAAYWd5X2FjcF9zZXJ2ZXIucGFyUEsBAhQDFAAAAAgAxoAjXeKGRcMTAAAAEQAAABUAAAAAAAAAAAAAAIABQwAAAGxvY2FsaGFybmVzc19leHRlcm5hbFBLBQYAAAAAAgACAIMAAACJAAAAAAA=",
-      "base64",
-    );
-    const asset: AntigravityReleaseAsset = {
-      version: "test-release",
-      url: "https://dl.google.com/test-antigravity.zip",
-      sha256: "ebefcc10b5101013da6d0cb2a101ca644015377ee0f9ec5cf4efec7d9dfb7442",
-      archiveBytes: archive.length,
-      executable: { name: "agy_acp_server.par", bytes: 17 },
-      harness: { name: "localharness_external", bytes: 17 },
-    };
-    let fetches = 0;
-    let validations = 0;
-    const options = {
-      baseDir,
-      asset,
-      fetchImpl: async () => {
-        fetches += 1;
-        return new Response(archive, { headers: { "content-length": String(archive.length) } });
-      },
-      validate: async () => { validations += 1; },
-    };
-    const first = installAntigravityRuntime(options);
-    expect(installAntigravityRuntime(options)).toBe(first);
-    const installed = await first;
-    expect(readFileSync(installed.executablePath, "utf8")).toBe("#!/bin/sh\nexit 0\n");
-    expect(readFileSync(installed.harnessPath!, "utf8")).toBe("#!/bin/sh\nexit 0\n");
-    await installAntigravityRuntime(options);
-    expect(fetches).toBe(1);
-    expect(validations).toBe(2);
-    expect(readFileSync(otherFile, "utf8")).toBe("another app process is still installing");
-    expect(readdirSync(versions).filter((name) => name.startsWith(".install-"))).toEqual([".install-other-active"]);
-  });
 
   it("isolates profiles by instance and strips ambient Google credentials", async () => {
     const fake = fakeRuntime();

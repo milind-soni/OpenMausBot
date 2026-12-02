@@ -6,6 +6,7 @@ import type { IncomingMessage } from "node:http";
 
 import { atLeast, type BotAccessLevel } from "../../shared/bot-access.ts";
 import { bodyThreadIds, memberLevel, pathSubject, type AccessBot, type ThreadOwner, type VisibleSet } from "../bot-visibility.ts";
+import { withDepartmentLevel, type DepartmentBot } from "../department-access.ts";
 import { onParsedBody } from "../harness/http.ts";
 import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -101,8 +102,8 @@ export function setupCardRefusal(card: SetupCard | undefined, bot: { id: string;
 
 /** A message another app relays for a person (the guarded route's onBehalfOf) needs that person to be able to chat with
  * the bot; one that names nobody is anyone in the team, so it needs everyone to be able to. */
-export function relayedSendRefusal(bot: AccessBot & { name: string }, email: string | undefined, admin: boolean): string | null {
-  if (admin || atLeast(memberLevel(bot, email), "chat")) return null;
+export function relayedSendRefusal(bot: AccessBot & DepartmentBot & { name: string }, email: string | undefined, admin: boolean): string | null {
+  if (admin || atLeast(withDepartmentLevel(memberLevel(bot, email), bot, email), "chat")) return null;
   return `${email ?? "Someone outside the people added"} can't chat with ${bot.name} here.`;
 }
 

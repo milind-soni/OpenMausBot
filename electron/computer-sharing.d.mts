@@ -11,6 +11,8 @@ export interface SharingState {
   connected?: boolean;
   /** Why it is not connected: "paused", or "not-own" / "machine-changed" once lending to that server ended. */
   problem?: string;
+  /** Why a server that is still the one lent to no longer takes this computer as its owner's, as ownServerRefusal says it: "team", "cloud", "not-owner" or "shared". */
+  why?: string;
   error?: string;
 }
 interface Workspace { id: string; name: string; origin: string }

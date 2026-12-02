@@ -105,7 +105,7 @@ describe("fitting a list into its share", () => {
     expect(dropped.length).toBeGreaterThan(0);
     expect(dropped.filter((name) => PROTECTED_TOOLS.includes(name))).toEqual([]);
     // Each protected tool still names every top-level field it takes, its type and choices, and what it requires.
-    for (const name of PROTECTED_TOOLS) {
+    for (const name of PROTECTED_TOOLS.filter((name) => names(agents).includes(name))) {
       const shown = fitted.tools.find((tool) => tool.name === name)!.inputSchema as Json;
       const original = agents.find((tool) => tool.name === name)!.inputSchema as Json;
       expect(Object.keys(shown.properties as Json)).toEqual(Object.keys(original.properties as Json));
@@ -116,6 +116,14 @@ describe("fitting a list into its share", () => {
       }
       expect(shown.required).toEqual(original.required);
     }
+  });
+
+  it("keeps a connected-apps entry tool and a bot's way to a secret, so the CLI's drop takes other tools first", () => {
+    const composio = ["COMPOSIO_GET_TOOL_SCHEMAS", "COMPOSIO_REMOTE_BASH_TOOL", "COMPOSIO_WAIT_FOR_CONNECTIONS", "COMPOSIO_SEARCH_SKILLS", "COMPOSIO_USE_SKILL",
+      "COMPOSIO_SEARCH_TOOLS", "COMPOSIO_MULTI_EXECUTE_TOOL"].map((name) => ({ name, description: name.startsWith("COMPOSIO_") && (name.includes("SEARCH_TOOLS") || name.includes("MULTI_EXECUTE")) ? "Run an app action." : "words ".repeat(80), inputSchema: { type: "object", properties: { q: { type: "string" } } } }));
+    const fitted = fitToolListToShare(composio, 1_200);
+    expect(names(fitted.tools)).toEqual(names(composio));
+    expect(cliDrops(fitted.tools, fitted.bytes - 1).filter((name) => name.includes("SEARCH_TOOLS") || name.includes("MULTI_EXECUTE"))).toEqual([]);
   });
 
   it("does nothing without a share, under another engine's profile, or to anything that is not a tool list", () => {
