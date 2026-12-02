@@ -2264,12 +2264,12 @@ async function interruptAllDirectThreads(botId: string): Promise<void> {
   }
   await Promise.all(threads.map((task) => interruptDirectThread(botId, task.threadId, SYSTEM_STOP.bot)));
 }
-const retiredProviderTurns = new RetiredTurnRegistry();
+const toolTurnMessages = createToolTurnMessages();
+const retiredProviderTurns = new RetiredTurnRegistry(undefined, toolTurnMessages.retire);
 const pendingCancelledProviderHandshakes = new PendingTurnCancellations();
 
 const turnAttachmentsByTurn = new Map<string, Array<ParkedTurnAttachment>>();
 const turnAttachmentKey = parkedFilesKey;
-const toolTurnMessages = createToolTurnMessages();
 
 function purgeTurnAttachmentsForThread(threadId: string): void {
   for (const [key, attachments] of turnAttachmentsByTurn) {
@@ -2292,7 +2292,6 @@ function clearCancelledProviderHandshake(threadId: string, ownerId: string): voi
 
 function retireProviderTurn(turnId: string): void {
   retiredProviderTurns.retire(turnId);
-  toolTurnMessages.retire(turnId);
   for (const [key, attachments] of turnAttachmentsByTurn) {
     if (!key.endsWith(`:${turnId}`)) continue;
     turnAttachmentsByTurn.delete(key);
