@@ -795,8 +795,8 @@ describe("an engine's adapter on a Cloud home", () => {
     h.state.available = 50 * MB;
     h.memory.tick();
     await settle();
-    fake.emit({ threadId: "b", turnId: "tb", type: "runtime.error", message: "opencodeGo exited null before the prompt result" });
-    fake.emit({ threadId: "b", turnId: "tb", type: "turn.completed", ok: false, stopReason: "exit_before_result" });
+    fake.emit({ threadId: "b", turnId: "turn-b", type: "runtime.error", message: "opencodeGo exited null before the prompt result" });
+    fake.emit({ threadId: "b", turnId: "turn-b", type: "turn.completed", ok: false, stopReason: "exit_before_result" });
     await settle();
     expect(seen.map((event) => event.type === "runtime.error" ? event.message : event.type)).toEqual([
       `${memoryStopText(false)} (opencodeGo exited null before the prompt result)`, "turn.completed"]);
@@ -805,8 +805,41 @@ describe("an engine's adapter on a Cloud home", () => {
     // An engine that ends its turn without an error of its own: the reason comes first.
     h.oomKill();
     h.children.get(1000)!.exit("SIGKILL");
-    fake.emit({ threadId: "a", turnId: "ta", type: "turn.completed", ok: false, stopReason: "exit_before_result" });
+    fake.emit({ threadId: "a", turnId: "turn-a", type: "turn.completed", ok: false, stopReason: "exit_before_result" });
     expect(seen.slice(2).map((event) => event.type === "runtime.error" ? event.message : event.type)).toEqual([memoryStopText(false), "turn.completed"]);
+  });
+
+  it("preserves the same memory-stop diagnostics for all listeners when one immediately starts a successor", async () => {
+    const h = host();
+    const fake = fakeInstance();
+    const decorated = withEngineMemory(fake.instance, h.memory);
+    await decorated.adapter.sendTurn({ threadId: "a", text: "first" } as SendTurnInput);
+    await decorated.adapter.sendTurn({ threadId: "b", text: "old" } as SendTurnInput);
+    h.spawn("a"); h.advance(1_000); h.spawn("b");
+    h.state.available = 50 * MB; h.memory.tick(); await settle();
+    expect(h.memory.stopFailure("b")).not.toBeNull();
+    h.state.available = 4 * GB;
+    const first: RuntimeEvent[] = [], second: RuntimeEvent[] = [];
+    let successor: Promise<{ turnId: string }> | undefined;
+    const offFirst = decorated.adapter.onEvent(event => {
+      first.push(event);
+      if (event.type === "turn.completed" && event.turnId === "turn-b" && !successor) {
+        successor = decorated.adapter.sendTurn({ threadId: "b", text: "successor" } as SendTurnInput);
+      }
+    });
+    const offSecond = decorated.adapter.onEvent(event => second.push(event));
+    try {
+      fake.emit({ threadId: "b", turnId: "turn-b", type: "turn.completed", ok: false, stopReason: "exit_before_result" });
+      await successor;
+      expect(first.filter(event => event.type === "runtime.error")).toEqual([
+        expect.objectContaining({ message: memoryStopText(false), text: { key: "chat.notice.memoryReclaimedTask" } }),
+      ]);
+      expect(second.filter(event => event.type === "runtime.error")).toEqual(first.filter(event => event.type === "runtime.error"));
+    } finally {
+      offFirst(); offSecond();
+      fake.emit({ threadId: "b", turnId: "turn-b", type: "turn.completed", ok: true, stopReason: null });
+      fake.emit({ threadId: "a", turnId: "turn-a", type: "turn.completed", ok: true, stopReason: null });
+    }
   });
 
   it("makes a chat-runtime turn wait for memory, as its MCP servers need it", async () => {

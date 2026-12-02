@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Plus, X } from "lucide-react";
-import { api, useStore, type Bot } from "@/state/store";
+import { api, type Bot } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { BotPickerList } from "./BotPickerList";
 import { t } from "@/lib/i18n";
 import { imeComposing } from "@/lib/send-key";
@@ -13,7 +14,8 @@ export function TeamDialog({ section, rename = false, onClose, onRenamed }: {
   onRenamed?: (oldName: string, newName: string) => void;
   onClose: () => void;
 }) {
-  const { state, dispatch } = useStore();
+  const state = useStoreSelector((s) => ({ bots: s.bots, groups: s.groups, sections: s.sections, botCreationPending: s.botCreationPending }), sameFields);
+  const dispatch = useStoreDispatch();
   const [name, setName] = useState(section ?? "");
   const managing = Boolean(section) && !rename;
   const initialMembers = useRef(new Set(managing ? state.bots.filter(bot => !bot.hidden && (bot.section?.trim() ?? "") === section).map(bot => bot.id) : []));
