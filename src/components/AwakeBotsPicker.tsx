@@ -5,7 +5,8 @@ import { awakeCandidates, showBotLimit } from "@/lib/bot-limit";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { api } from "@/state/api";
-import { useStore, type Bot } from "@/state/store";
+import type { Bot } from "@/state/store";
+import { sameFields, useStoreSelector } from "@/state/store-select";
 import { BotAvatar } from "./Avatar";
 import { PRIMARY_BUTTON } from "./NoticeCard";
 
@@ -24,9 +25,9 @@ export function initialAwake(bots: readonly Candidate[], paused: ReadonlySet<str
 
 /** Which of a Starter Cloud's bots stay awake: the plan's number of them, the rest paused until swapped in or an upgrade. */
 export function AwakeBotsPicker({ limit, onSaved, swapIn }: { limit: number; onSaved: () => void; swapIn?: string }) {
-  const { state } = useStore();
-  const bots = awakeCandidates(state.bots.filter((bot) => !isPlaceId(bot.id)));
-  const paused = new Set(state.config?.pausedBots ?? []);
+  const { bots: allBots, pausedBots } = useStoreSelector((s) => ({ bots: s.bots, pausedBots: s.config?.pausedBots }), sameFields);
+  const bots = awakeCandidates(allBots.filter((bot) => !isPlaceId(bot.id)));
+  const paused = new Set(pausedBots ?? []);
   const wanted = Math.min(limit, bots.length);
   const [chosen, setChosen] = useState<Set<string>>(() => initialAwake(bots, paused, wanted, swapIn));
   const [busy, setBusy] = useState(false);
@@ -79,8 +80,10 @@ export function AwakeBotsPicker({ limit, onSaved, swapIn }: { limit: number; onS
 
 /** Opens the picker from settings while bots are paused. */
 export function PausedBotsButton() {
-  const { state } = useStore();
-  const paused = state.config?.pausedBots?.length ?? 0;
-  if (!paused || state.config?.awakeLimit === undefined) return null;
+  const { paused, awakeLimit } = useStoreSelector((s) => ({
+    paused: s.config?.pausedBots?.length ?? 0,
+    awakeLimit: s.config?.awakeLimit,
+  }), sameFields);
+  if (!paused || awakeLimit === undefined) return null;
   return <button type="button" className="ui-button" onClick={() => showBotLimit("paused")}>{t("botLimit.paused.chooseAction", { count: paused })}</button>;
 }
