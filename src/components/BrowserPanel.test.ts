@@ -565,11 +565,11 @@ describe("closing the last tab", () => {
     expect(socket.sent.at(-1)).toEqual({ type: "tabClose", tabId: "t1" });
   });
 
-  it.each([
-    ["available", { myChrome: true }],
-    ["lendable on My Cloud", { myChrome: false, myChromeLendable: true as const }],
-    ["with its own Chrome address", { myChrome: false }, { attachedChrome: true as const }],
-  ])("offers no Close on the only tab of a My Chrome profile (%s), which stays on agent-browser under the Chrome engine", async (_, myChrome, profile = {}) => {
+  it.each<[string, { myChrome: boolean; myChromeLendable?: true }, { attachedChrome?: true }]>([
+    ["available", { myChrome: true }, {}],
+    ["lendable on My Cloud", { myChrome: false, myChromeLendable: true }, {}],
+    ["with its own Chrome address", { myChrome: false }, { attachedChrome: true }],
+  ])("offers no Close on the only tab of a My Chrome profile (%s), which stays on agent-browser under the Chrome engine", async (_, myChrome, profile) => {
     fixture.state.config.browserEngine = { kind: "engine", engine: "chrome", ...myChrome };
     fixture.state.config.browserProfiles = [{ id: "mine", name: "Mine", browser: "chrome", ...profile }];
     await render({ bot: { ...bot, browserProfile: "mine" } });
