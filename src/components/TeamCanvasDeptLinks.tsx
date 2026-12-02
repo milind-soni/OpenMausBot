@@ -54,6 +54,16 @@ export function TeamCanvasDeptLinks({ lines, live }: { lines: readonly Departmen
   );
 }
 
+export function deptLinkLabel(line: Pick<DepartmentLinkLine, "from" | "to" | "mode">, live?: LiveLinks): string {
+  const handoff = live?.get(departmentPairKey(line.from, line.to));
+  return handoff
+    ? `${handoff.from} → ${handoff.to} · ${t(handoff.state === "running" ? "canvas.edge.working" : "canvas.edge.queued")}`
+    : t(line.mode === "chiefs" ? "team.coordination.badgeChiefs" : "team.coordination.badgeAll");
+}
+
+/** About how much room a label takes on the map: 11px text, its padding and, while live, its dot. */
+export const deptLinkLabelSize = (label: string, live: boolean) => ({ width: label.length * 6.3 + 18 + (live ? 12 : 0), height: 20 });
+
 /** One label per department link: how the two are linked, or which way work is going while a handoff is live. Drawn
  * above every line on the map, so a connector passes under it rather than through it. */
 export function TeamCanvasDeptLinkLabels({ lines, live }: { lines: readonly DepartmentLinkLine[]; live?: LiveLinks }) {
@@ -62,9 +72,7 @@ export function TeamCanvasDeptLinkLabels({ lines, live }: { lines: readonly Depa
     <div aria-hidden className="pointer-events-none absolute left-0 top-0">
       {lines.map((line) => {
         const handoff = live?.get(departmentPairKey(line.from, line.to));
-        const label = handoff
-          ? `${handoff.from} → ${handoff.to} · ${t(handoff.state === "running" ? "canvas.edge.working" : "canvas.edge.queued")}`
-          : t(line.mode === "chiefs" ? "team.coordination.badgeChiefs" : "team.coordination.badgeAll");
+        const label = deptLinkLabel(line, live);
         return (
           <span
             key={line.key}
