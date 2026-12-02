@@ -362,7 +362,7 @@ describe("memory_update", () => {
     expect(result.text.split("current fact")[1]).toBe(
       `\n${MEMORY_MAX_LINES - 1} lines have no date, so the size rule never moves them and dated entries go first, even new ones:\n`
       + "- old run note 0\n- old run note 1\n- old run note 2\n- old run note 3\n- old run note 4\n"
-      + `…and ${MEMORY_MAX_LINES - 6} more\nTo let one move like the rest, supersede it with the same fact (that dates it), or remove it if it no longer holds.`,
+      + `…and ${MEMORY_MAX_LINES - 6} more\nTo let one move like the rest, remove it and append it again (that dates it), or just remove it if it no longer holds.`,
     );
   });
 

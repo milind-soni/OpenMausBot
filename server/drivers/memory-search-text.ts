@@ -65,7 +65,7 @@ export function memoryMovedText(r: Json): string {
     ? `\nTo stay within what loads each session, moved ${moved.length === 1 ? "1 older entry" : `${moved.length} older entries`} to your archive (session_search finds them):\n${firstFew(moved)}`
     : "";
   const undatedNote = undated.length
-    ? `\n${undated.length === 1 ? "1 line has" : `${undated.length} lines have`} no date, so the size rule never moves ${undated.length === 1 ? "it" : "them"} and dated entries go first, even new ones:\n${firstFew(undated)}\nTo let one move like the rest, supersede it with the same fact (that dates it), or remove it if it no longer holds.`
+    ? `\n${undated.length === 1 ? "1 line has" : `${undated.length} lines have`} no date, so the size rule never moves ${undated.length === 1 ? "it" : "them"} and dated entries go first, even new ones:\n${firstFew(undated)}\nTo let one move like the rest, remove it and append it again (that dates it), or just remove it if it no longer holds.`
     : "";
   return `${movedNote}${undatedNote}`;
 }
