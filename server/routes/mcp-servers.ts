@@ -198,7 +198,7 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
         const body = await readBody(req);
         const text = typeof body?.json === "string" ? body.json : "";
         if (auth.kind === "session" && !sessions.isLive(auth.session.id)) {
-          return { status: 401, error: "unauthorized: this session has expired or was revoked" };
+          return { status: 401, ...userError("serverError.auth.sessionRevoked") };
         }
         if (!text.trim()) return { status: 400, error: "Paste the JSON block first." };
         const parsed = parseMcpServersImport(text);
