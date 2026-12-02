@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import { writeFileAtomic } from "./atomic.ts";
+import { usesBoat } from "./simular-box.ts";
 
 export const teamComputerCreate = z.object({
   name: z.string().trim().min(1).max(60).refine(value => [...value].every(character => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127)),
@@ -55,7 +56,7 @@ export class TeamComputers {
   }
   forBot(bot: { computer?: string; cloudBackend?: string; section?: string }): TeamComputerRecord | undefined {
     // Explicit destinations are permissions, not suggestions. Only Auto inherits.
-    return bot.computer === undefined && bot.cloudBackend !== "vps" ? this.forSection(bot.section) : undefined;
+    return bot.computer === undefined && usesBoat(bot) ? this.forSection(bot.section) : undefined;
   }
   create(name: string, id: string = randomUUID()): TeamComputerRecord {
     const entries = this.list();

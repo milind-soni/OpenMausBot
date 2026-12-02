@@ -9,6 +9,10 @@ export interface McpServerSummary {
   bot?: string;
   /** The bots it is off for, because it doesn't start for them. */
   offFor?: string[];
+  /** A remote server's address and sign-in, so a hosted app's connection can be read from the summary. */
+  type?: string;
+  url?: string;
+  auth?: "signed-in" | "needs-sign-in";
 }
 
 let cached: { servers: McpServerSummary[] | null; error: boolean } = { servers: null, error: false };
@@ -24,9 +28,14 @@ const subscribe = (listener: () => void) => {
 export function updateMcpServers(servers: McpServerSummary[]): void {
   generation += 1;
   inflight = null;
-  cached = { servers: servers.map(({ name, enabled, bot, offFor }) => ({ name, enabled: Boolean(enabled), ...(bot ? { bot } : {}), ...(offFor?.length ? { offFor } : {}) })), error: false };
+  cached = { servers: servers.map(({ name, enabled, bot, offFor, type, url, auth }) => ({
+    name, enabled: Boolean(enabled), ...(bot ? { bot } : {}), ...(offFor?.length ? { offFor } : {}), ...(type ? { type } : {}), ...(url ? { url } : {}), ...(auth ? { auth } : {}),
+  })), error: false };
   for (const listener of listeners) listener();
 }
+
+/** The last list read, without asking the server again. */
+export const mcpServersNow = (): McpServerSummary[] | null => cached.servers;
 
 export function loadMcpServers(force = false): Promise<McpServerSummary[]> {
   if (!force && cached.servers && !cached.error) return Promise.resolve(cached.servers);

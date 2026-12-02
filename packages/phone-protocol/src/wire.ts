@@ -63,7 +63,8 @@ export interface ModelSelection {
 }
 
 /** Which cloud computer backs computer: "cloud"; absent means Boat. */
-export type CloudBackend = "box" | "vps";
+/** Where a bot's cloud desktop comes from: Boat ("box", the default), the person's own server, or their own Simular Box account. */
+export type CloudBackend = "box" | "vps" | "simular";
 
 /** A place a bot can act. `cloud` covers both cloud backends. */
 export type Surface = "cloud" | "vm" | "local" | "browser";

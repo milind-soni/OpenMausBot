@@ -1,6 +1,7 @@
 import { Blocks, Clapperboard, CreditCard, Mail, PhoneCall, RadioTower, Smartphone, type LucideIcon } from "lucide-react";
 
 import bubblavLogo from "@/assets/bubblav/logo.png";
+import simularBoxLogo from "@/assets/simular-box/logo.svg";
 import whopLogo from "@/assets/whop/logo.png";
 import type { LocaleKey } from "@/locales";
 import { POSTIZ_SERVER } from "../../shared/postiz";
@@ -105,6 +106,15 @@ export const HOSTED_MCP_APPS = [
     keywords: "higgsfield ai image video generate generation picture clip film soul kling seedance",
   },
   {
+    id: "simular-box",
+    label: "Simular Box",
+    url: "https://mcp.box.simular.ai/mcp",
+    icon: { image: simularBoxLogo },
+    description: "simularBox.description",
+    notice: "simularBox.notice",
+    keywords: "simular box cloud desktop computer linux ubuntu chrome shell screen",
+  },
+  {
     id: "composio-connect",
     label: "Composio Connect",
     url: "https://connect.composio.dev/mcp",
@@ -121,6 +131,9 @@ export type HostedApp = (typeof HOSTED_MCP_APPS)[number];
 export type HostedMcpAppId = HostedApp["id"];
 
 export type HostedConnections = Readonly<Record<HostedMcpAppId, boolean>>;
+
+/** The card a bot's "Cloud desktop from Simular Box" choice connects through. */
+export const SIMULAR_BOX_APP = "simular-box" satisfies HostedMcpAppId;
 
 interface ServerAddress { type?: string; url?: string }
 

@@ -8,6 +8,7 @@ import { latestTurnFrame } from "../screen-frame-source.ts";
 import { sectionKey, type BotRecord, type Store } from "../store.ts";
 import { teamComputerOwner, type TeamComputerRecord, type TeamComputers } from "../team-computers.ts";
 import type { RemoteComputerProvider } from "./config.ts";
+import { usesBoat } from "../simular-box.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 /** Small enough for a wall of live screens; the bot's own turn frames stay full size. */
@@ -38,9 +39,9 @@ export function mapComputers(input: {
   const bots = input.bots.filter((bot) => !bot.hidden);
   const teams = input.teamComputers.filter((computer) => computer.section !== null);
   const sharedBy = (computer: (typeof teams)[number]) => bots.filter((bot) =>
-    bot.computer === undefined && bot.cloudBackend !== "vps" && sectionKey(bot.section) === computer.section);
+    bot.computer === undefined && usesBoat(bot) && sectionKey(bot.section) === computer.section);
   const usesTeam = new Set(teams.flatMap((computer) => sharedBy(computer).map((bot) => bot.id)));
-  const own = bots.filter((bot) => bot.cloudBackend !== "vps" && (bot.computer === "cloud" || (!usesTeam.has(bot.id) && input.machine(bot.id) !== undefined)));
+  const own = bots.filter((bot) => usesBoat(bot) && (bot.computer === "cloud" || (!usesTeam.has(bot.id) && input.machine(bot.id) !== undefined)));
   return [
     ...own.map((bot) => ({
       id: bot.id, kind: "bot" as const, name: bot.name, botIds: [bot.id],

@@ -17,6 +17,8 @@ import {
   type ServerKind,
 } from "../../shared/place-view";
 import { canUseMcpServer } from "../../shared/tool-scope";
+import { simularBoxConnected } from "@/lib/cloud-providers";
+import { mcpServersNow } from "@/lib/mcp-servers";
 
 export const placeTranslate: PlaceTranslate = (key, params) => t(key as LocaleKey, params);
 
@@ -61,6 +63,8 @@ export function placeFacts(input: {
   local?: PlaceFacts["local"];
   computer?: PlaceFacts["computer"];
   teamComputer?: string;
+  /** Simular Box's card is on and signed in; read from the shared server list when the caller has none. */
+  simular?: boolean;
 }): PlaceFacts {
   const { bot, config, seat } = input;
   const instance = input.instances.find((candidate) => candidate.instanceId === bot.modelSelection.instanceId);
@@ -70,7 +74,8 @@ export function placeFacts(input: {
     bot: bot.name,
     plan: seat.plan,
     boat: config?.box?.configured ? (config.box.included ? "included" : "own-key") : "none",
-    backend: bot.cloudBackend === "vps" ? "vps" : "box",
+    backend: bot.cloudBackend === "vps" || bot.cloudBackend === "simular" ? bot.cloudBackend : "box",
+    simular: input.simular ?? simularBoxConnected(mcpServersNow()),
     engine: engineFacts(instance, bot.modelSelection.model),
     toolsAllowComputer: canUseMcpServer(bot.toolScope, "computer"),
     browserOn: builtInBrowserEnabled(config) && browserAvailable(config),
@@ -135,6 +140,7 @@ export function openPlaceAction(
     case "sign-in": appSettings("engines"); return true;
     case "manage-computers": appSettings("computer"); return true;
     case "add-boat-key": dispatch(openKeySettings("box")); return true;
+    case "connect-simular": dispatch({ type: "togglePlugins", open: true, surface: "mcp" }); return true;
     case "open-vm-settings":
       window.sessionStorage?.setItem("openmausbot.settings.section", "computer");
       appSettings("computer");

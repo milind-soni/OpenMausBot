@@ -68,7 +68,7 @@ export function botState(bot: Rec, held: ReadonlySet<string> | null): string {
 
 export function botComputer(bot: Rec): string {
   if (bot.computer === "off") return "none";
-  if (bot.computer === "cloud") return bot.cloudBackend === "vps" ? "cloud (VPS)" : "cloud";
+  if (bot.computer === "cloud") return bot.cloudBackend === "vps" ? "cloud (VPS)" : bot.cloudBackend === "simular" ? "cloud (Simular Box)" : "cloud";
   if (bot.computer === "vm") return "local VM";
   if (bot.computer === "local") return "this computer";
   return bot.computer ?? "auto";

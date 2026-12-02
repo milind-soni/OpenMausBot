@@ -4,6 +4,7 @@ import { SHARED_LOCAL_VM_TARGET, perBotLocalVmTarget, type LocalVmTarget } from 
 import type { RequestAuth } from "../request-auth.ts";
 import type { BotRecord } from "../store.ts";
 import type { Surface } from "../surface.ts";
+import { usesBoat } from "../simular-box.ts";
 import { teamComputerOwner } from "../team-computers.ts";
 
 /** A person's hold on the one shared Local VM. Bot ids match [\w-]+, so no bot's own key can equal it. */
@@ -43,7 +44,7 @@ export function createSharedVmControl(deps: SharedVmControlDeps) {
     const place = threadId ? deps.place(bot, threadId) : undefined;
     if (place !== undefined) return place === "vm";
     if (threadId && deps.turnVmTargets.get(threadId)?.key === SHARED_LOCAL_VM_TARGET.key) return true;
-    return bot.computer === "vm" || (bot.computer === undefined && bot.cloudBackend !== "vps");
+    return bot.computer === "vm" || (bot.computer === undefined && usesBoat(bot));
   };
   /** The team cloud computer a conversation's hold lands on: its running team turn's, else the one the bot inherits. */
   const teamKey = (bot: BotRecord, threadId?: string): string | undefined => {

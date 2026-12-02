@@ -28,7 +28,7 @@ export type PlaceSource = "works-on" | "pin" | "auto-pin" | "routine" | "room";
 export const PLACE_ACTIONS = [
   "choose-model", "open-tools", "sign-in", "start", "wake", "watch", "see-plan", "manage-computers",
   "try-again", "open-my-cloud", "add-boat-key", "turn-on-browser", "open-team-map", "open-vm-settings",
-  "clear-pin", "change-routine", "open-computer-panel",
+  "clear-pin", "change-routine", "open-computer-panel", "connect-simular",
 ] as const;
 export type PlaceActionId = (typeof PLACE_ACTIONS)[number];
 
@@ -55,6 +55,8 @@ export interface PlaceParams {
   cause?: string;
   /** The cloud desktop's limit is a free trial's. */
   trial?: boolean;
+  /** The cloud desktop comes from the person's own Simular Box account, not Boat. */
+  provider?: "simular";
 }
 
 export interface PlaceAction {
@@ -85,8 +87,10 @@ export interface PlaceFacts {
   plan?: boolean;
   /** Where cloud computers come from here: the plan's, the person's own Boat key, or nowhere. */
   boat: "included" | "own-key" | "none";
-  /** The cloud computer's provider: Boat, or the person's own server. */
-  backend?: "box" | "vps";
+  /** The cloud computer's provider: Boat, the person's own server, or their own Simular Box account. */
+  backend?: "box" | "vps" | "simular";
+  /** Simular Box's MCP server is on and signed in here. */
+  simular?: boolean;
   engine: {
     name: string;
     model?: string;
@@ -130,6 +134,7 @@ export const PLACE_EN = {
   "place.view.ccSignIn.lineMyCloud": "Sign in to {engine} in the Cloud first. {bot} uses it on its cloud desktop too.",
   "place.view.ccNew.short": "Ready",
   "place.view.ccNew.line": "{bot} gets its own cloud desktop from Boat the first time a task needs one. The first start takes about a minute.",
+  "place.view.ccNew.lineSimular": "{bot} uses the cloud desktop from Simular Box in your own Box account. It's one desktop, shared by every bot that uses Simular Box.",
   "place.view.ccStarting.short": "Starting…",
   "place.view.ccStarting.line": "Starting {bot}'s cloud desktop. The first start takes about a minute.",
   "place.view.ccWaking.short": "Waking…",
@@ -156,10 +161,13 @@ export const PLACE_EN = {
   "place.view.ccClearing.line": "{bot}'s previous cloud desktop is still being removed.",
   "place.view.ccProvider.short": "Couldn't start",
   "place.view.ccProvider.line": "Your Boat account couldn't start {bot}'s cloud desktop: {words}",
+  "place.view.ccProvider.lineSimular": "Your Simular Box account couldn't run {bot}'s task: {words}",
   "place.view.ccOnMyCloud.short": "For Cloud bots",
   "place.view.ccOnMyCloud.line": "Cloud desktops from your plan work for Cloud bots for now.",
   "place.view.ccNeedsKey.short": "Connect Boat first",
   "place.view.ccNeedsKey.line": "Bots here can get their own cloud desktops from Boat, a paid service.",
+  "place.view.ccNeedsKey.shortSimular": "Connect Simular Box first",
+  "place.view.ccNeedsKey.lineSimular": "Connect your own Simular Box account first. It needs a Simular account; new accounts get $5 of free credits.",
   "place.view.vps.short": "Your own machine",
   "place.view.vps.line": "Uses your own Linux machine, connected over SSH.",
   "place.view.browser.short": "Only websites",
@@ -191,6 +199,7 @@ export const PLACE_EN = {
   "place.action.tryAgain": "Try again",
   "place.action.openMyCloud": "Open the Cloud",
   "place.action.addBoatKey": "Connect Boat",
+  "place.action.connectSimular": "Connect Simular Box",
   "place.action.turnOnBrowser": "Turn on the browser",
   "place.action.openTeamMap": "Open Team map",
   "place.action.openVmSettings": "Private desktop settings",
@@ -224,6 +233,7 @@ export const PLACE_WORDS: Record<PlaceActionId, string> = {
   "clear-pin": "Clear this conversation's place in the composer to continue.",
   "change-routine": "Change where this routine runs.",
   "open-computer-panel": "Check it in the Screen panel.",
+  "connect-simular": "Connect your Simular Box account under Plugins › MCP servers.",
 };
 
 /** The words a person reads, in some language: the app passes its t(), the
@@ -277,7 +287,7 @@ const PASSING: ReadonlySet<PlaceState> = new Set(["cc-unavailable", "cc-no-start
  * them, so the line ends "Ask an Admin to change it." instead. */
 const ADMIN_ONLY: ReadonlySet<PlaceActionId> = new Set([
   "choose-model", "open-tools", "sign-in", "see-plan", "manage-computers", "open-my-cloud",
-  "add-boat-key", "turn-on-browser", "open-team-map", "open-vm-settings", "change-routine",
+  "add-boat-key", "turn-on-browser", "open-team-map", "open-vm-settings", "change-routine", "connect-simular",
 ]);
 /** Starting or waking a computer early: a User's own message does it, so
  * there is nothing to ask anyone for. */
@@ -301,6 +311,7 @@ const ACTION_KEY: Record<PlaceActionId, PlaceKey> = {
   "clear-pin": "place.action.clearPin",
   "change-routine": "place.action.changeRoutine",
   "open-computer-panel": "place.action.openComputerPanel",
+  "connect-simular": "place.action.connectSimular",
 };
 
 export function placeState(facts: PlaceFacts): { state: PlaceState; params: PlaceParams } {
@@ -330,6 +341,8 @@ export function placeState(facts: PlaceFacts): { state: PlaceState; params: Plac
   if (!facts.toolsAllowComputer) return { state: "cc-tools-off", params: { bot } };
   if (!facts.engine.signedIn) return { state: "cc-sign-in", params: { bot, engine: facts.engine.name } };
   if (vps) return { state: "vps", params: { bot } };
+  // The person's own Simular Box account: none of the plan's or Boat's states apply.
+  if (facts.backend === "simular") return simularState(facts, bot);
   if (facts.refusal) return { state: facts.refusal.state, params: { bot, ...facts.refusal.params } };
   if (facts.boat === "none") {
     // My Cloud always has the plan's computers while the plan is active.
@@ -344,6 +357,22 @@ export function placeState(facts: PlaceFacts): { state: PlaceState; params: Plac
     default: return { state: "cc-new", params: { bot } };
   }
 }
+
+function simularState(facts: PlaceFacts, bot: string): { state: PlaceState; params: PlaceParams } {
+  const provider = "simular" as const;
+  if (facts.refusal) return { state: facts.refusal.state, params: { bot, ...facts.refusal.params, provider } };
+  if (!facts.simular) return { state: "cc-needs-key", params: { bot, provider } };
+  switch (facts.computer) {
+    case "starting": return { state: "cc-starting", params: { bot, provider } };
+    case "waking": return { state: "cc-waking", params: { bot, provider } };
+    case "on": return { state: "cc-on", params: { bot, provider } };
+    case "asleep": return { state: "cc-asleep", params: { bot, provider } };
+    default: return { state: "cc-new", params: { bot, provider } };
+  }
+}
+
+/** The states whose words name the provider: Simular Box has its own line for each. */
+const PROVIDER_LINES: ReadonlySet<PlaceState> = new Set(["cc-new", "cc-provider", "cc-needs-key"]);
 
 /** Where the person goes when a passing cause stops a place: try again in
  * place, clear the pin that holds this conversation, change where the
@@ -363,6 +392,7 @@ function lineKey(state: PlaceState, params: PlaceParams, server?: ServerKind): P
   if (state === "auto") {
     return server === "my-cloud" ? "place.view.auto.lineMyCloud" : server === "linux" || server === "remote" ? "place.view.auto.lineLinux" : "place.view.auto.lineDesktop";
   }
+  if (params.provider === "simular" && PROVIDER_LINES.has(state)) return `place.view.${segment}.lineSimular` as PlaceKey;
   if (state === "cc-sign-in" && server === "my-cloud") return "place.view.ccSignIn.lineMyCloud";
   if (state === "cc-no-hours" && params.trial) return "place.view.ccNoHours.lineTrial";
   // A refusal read from a code alone has no numbers or names to give.
@@ -410,6 +440,9 @@ export function placeViewOf(state: PlaceState, params: PlaceParams, context: Pla
   const segment = STATE[state].key;
   let line = translate(lineKey(state, params, context.server), values);
   let action: PlaceActionId | null = context.source && PASSING.has(state) ? sourceAction(context.source, state) : STATE[state].action;
+  if (action === "add-boat-key" && params.provider === "simular") action = "connect-simular";
+  // Simular Box is the person's own account-wide desktop: this app never starts or wakes it on its own.
+  if (params.provider === "simular" && (action === "start" || action === "wake")) action = null;
   // A failed row never offers what only the panel can do on the spot.
   if (context.source && (action === "start" || action === "wake" || action === "watch")) action = null;
   if (context.source === "auto-pin") line = `${line} ${translate("place.backOnAuto")}`;
@@ -429,7 +462,7 @@ export function placeViewOf(state: PlaceState, params: PlaceParams, context: Pla
   return {
     state,
     params,
-    short: translate(`place.view.${segment}.short` as PlaceKey, values),
+    short: translate((state === "cc-needs-key" && params.provider === "simular" ? `place.view.${segment}.shortSimular` : `place.view.${segment}.short`) as PlaceKey, values),
     line,
     action: action && label ? { id: action, label } : null,
   };

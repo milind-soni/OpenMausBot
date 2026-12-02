@@ -120,7 +120,7 @@ export function buildUsageSnapshot(input: UsageInput): EventProps {
     cloud_computer_source: config.box?.configured ? config.box.included === true ? "included" : "own_key" : "none",
     cloud_computers: count(input.computers?.cloudComputers),
     team_computers: count(input.computers?.teamComputers),
-    bots_cloud_boat: tally(bots, (bot) => bot.computer === "cloud" && bot.cloudBackend !== "vps"),
+    bots_cloud_boat: tally(bots, (bot) => bot.computer === "cloud" && bot.cloudBackend !== "vps" && bot.cloudBackend !== "simular"),
     bots_cloud_vps: tally(bots, (bot) => bot.computer === "cloud" && bot.cloudBackend === "vps"),
     bots: bots.length,
     bots_local_vm: place("vm"),

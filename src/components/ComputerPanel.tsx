@@ -21,7 +21,7 @@ import { listenLiveFrames } from "@/lib/live-events";
 import { CloudScreenPreview } from "./CloudScreenPreview"; import { ResetCloudComputerButton } from "./ResetCloudComputerButton"; import { CloudComputerRecoveryRow } from "./CloudComputerRecovery";
 import { isActiveTurnRefusal, isRemoteScreenshotContention } from "@/lib/remote-desktop";
 import { CloudBackendPicker } from "./CloudBackendPicker";
-import { SimpleVpsChoices } from "./SimpleVpsChoices";
+import { SimpleVpsChoices } from "./SimpleVpsChoices"; import { CloudProviderCards, CloudTileIcon } from "./CloudProviderCards"; import { simularBoxConnected } from "@/lib/cloud-providers"; import { useMcpServers } from "@/lib/mcp-servers";
 import { placeManagedBy, worksOnChoices, WorksOnGrid, worksOnHintKey, worksOnSelected } from "./WorksOnGrid";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
 import { RoutinesSection } from "./bot-settings/RoutinesSection";
@@ -172,7 +172,7 @@ export function ComputerPanel({
   const [teamComputer, setTeamComputer] = useState<{
     id: string; name: string; botId: string; section: string;
   } | null>(null);
-  const cloudBackend = bot.cloudBackend ?? "box";
+  const cloudBackend = bot.cloudBackend ?? "box", { servers: mcpServers } = useMcpServers();
   const computerSelectionPersisted = Boolean(
     persistedComputerSelection
       && persistedComputerSelection.botId === bot.id
@@ -1097,7 +1097,7 @@ export function ComputerPanel({
           : boatState === "archived" || boatState === "stopped" ? "asleep" : undefined;
   const viewOf = (place: PlaceFacts["place"], refusal?: PlaceFacts["refusal"]): PlaceView => placeViewFor({
     ...placeFacts({
-      bot, place, seat: placeSeat, config: state.config, instances: state.instances,
+      bot, place, seat: placeSeat, config: state.config, instances: state.instances, simular: simularBoxConnected(mcpServers),
       local: { ready: localSelectable, reason: localDisabledReason ?? t("computer.unavailableLocal") },
       ...(place === "cloud" ? { computer: cloudComputer } : {}),
       ...(place === "auto" && currentTeamComputer ? { teamComputer: currentTeamComputer.name } : {}),
@@ -1719,7 +1719,7 @@ export function ComputerPanel({
                     disabled ? "cursor-not-allowed opacity-50" : "hover:border-accent/40 hover:bg-control/60",
                   )}
                 >
-                  <Icon size={16} className={cn("shrink-0", selected ? "text-accent" : "text-ink-secondary")} aria-hidden="true" />
+                  {mode === "cloud" && !state.config?.cloudHome ? <CloudTileIcon backend={cloudBackend} selected={selected} Icon={Icon} /> : <Icon size={16} className={cn("shrink-0", selected ? "text-accent" : "text-ink-secondary")} aria-hidden="true" />}
                   <span className="w-full truncate text-[12px] font-medium leading-4">{simpleLabel}</span>
                   {issue && <span className="w-full truncate text-[11px] leading-3 text-ink-secondary">{view.short}</span>}
                 </button>
@@ -1750,7 +1750,7 @@ export function ComputerPanel({
                 </button>
               </div>
             )}
-            {vpsPhase && <SimpleVpsChoices bot={bot} backend={cloudBackend} onBackend={(backend) => updateComputerSelection({ cloudBackend: backend })}
+            {profileBot.computer === "cloud" && <CloudProviderCards value={cloudBackend} onChange={(backend) => updateComputerSelection({ cloudBackend: backend })} />}{vpsPhase && <SimpleVpsChoices bot={bot} backend={cloudBackend} onBackend={(backend) => updateComputerSelection({ cloudBackend: backend })}
               onAutoStart={() => dispatch({ type: "updateBot", botId: bot.id, patch: { autoStartVps: !bot.autoStartVps } })} />}
           </div>
         )}
