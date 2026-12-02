@@ -8,6 +8,7 @@
 // holds still apply. That holds only while the key still acts as the owner and the server still allows it: otherwise the
 // thread is fenced like any other API thread, and the key can't go on in it.
 import { z } from "zod";
+import { dirname, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
 
@@ -137,6 +138,17 @@ function replyAttachments(lines: readonly Message[]): BotApiAttachment[] {
       : [])).slice(0, 8);
 }
 
+/** The image a caller sent with a line, read from the line's own attachment record and only from the uploads folder:
+ * the words around it are the caller's, so a tag typed there is never taken for one. */
+function callerImage(line: Message): { kind: "image"; path: string; mime: string } | null {
+  if (line.via !== "api" || line.role !== "user") return null;
+  const image = line.attachments?.find((attachment) => attachment.kind === "image");
+  return image && resolve(dirname(image.path)) === resolve(ATTACHMENTS_DIR) ? { kind: "image", path: image.path, mime: image.mime } : null;
+}
+
+/** The engine's image tag for an upload; also shown under the caller's words in the app. */
+const imageTag = (path: string) => `\n\n<attached-image path="${path.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}" />`;
+
 function finishedReply(lines: readonly Message[], thread: string): Extract<BotApiReply, { reply: string }> {
   const attachments = replyAttachments(lines);
   return { reply: replyText(lines), thread, ...(attachments.length ? { attachments } : {}) };
@@ -212,7 +224,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         }
         const stored = await saveImageUpload(bytes, call.image.mime);
         imagePath = stored.path;
-        imageLine = `\n\n<attached-image path="${stored.path.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}" />`;
+        imageLine = imageTag(stored.path);
         if (threadId !== undefined && deps.threadBusy(botId, threadId)) return { status: 409, body: { thread: threadId, status: "working" } };
         if (!deps.canStart(botId, threadId ?? "")) fail(409, BUSY, "The bot already had as many conversations going as it may");
         if (pendingFor(botId) >= BOT_API_MAX_PENDING) fail(409, BUSY, `The bot is busy: ${BOT_API_MAX_PENDING} calls are still being answered`);
@@ -226,7 +238,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         opened = true;
         store.patchTask(botId, threadId, owned ? { botApi: true, botApiAsOwner: true } : { botApi: true, outside: true });
       }
-      userMessage = store.appendMessage(threadId, { role: "user", kind: "text", text: message + imageLine, via: "api", ...(owned ? { apiAsOwner: true as const } : {}) });
+      userMessage = store.appendMessage(threadId, { role: "user", kind: "text", text: message + imageLine, via: "api", ...(imagePath && call.image ? { attachments: [{ kind: "image" as const, path: imagePath, mime: call.image.mime }] } : {}), ...(owned ? { apiAsOwner: true as const } : {}) });
       recordedImagePath = imagePath;
       imagePath = undefined;
     } finally {
@@ -275,14 +287,16 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     // Never upgraded: a thread opened as the owner's work runs as theirs only while the key still acts as the owner.
     const owned = task.botApiAsOwner === true && asOwner(botId);
     const message = source.text.trim();
-    const imageLine = /\n\n(<attached-image path="[^"\r\n]+" \/>)$/.exec(message)?.[0] ?? "";
+    // Security: the image comes from the line's attachment record, never from its text, which holds the caller's words.
+    const image = callerImage(source), imageLine = image ? imageTag(image.path) : "";
+    const shown = imageLine.trim(), words = shown && message.endsWith(shown) ? message.slice(0, -shown.length).trimEnd() : message;
     const leafBefore = store.activeLeaf(threadId), rewoundBefore = task.rewound;
-    const userMessage = store.branchMessage(threadId, source.id, message, sendId, undefined, undefined, { via: "api", ...(owned ? { apiAsOwner: true as const } : {}) });
+    const userMessage = store.branchMessage(threadId, source.id, message, sendId, undefined, undefined, { via: "api", ...(image ? { attachments: [image] } : {}), ...(owned ? { apiAsOwner: true as const } : {}) });
     if (!userMessage) return null;
     store.patchTask(botId, threadId, { rewound: true });
     markRunning(botId, threadId, true);
     try {
-      await deps.startTurn(botId, (owned ? botApiOwnerPrompt(message) : botApiPrompt(message, source.at)) + imageLine, {
+      await deps.startTurn(botId, (owned ? botApiOwnerPrompt(words) : botApiPrompt(words, source.at)) + imageLine, {
         threadId, automationSource: "api", unattended: true, userMessage,
         onSettled: () => markRunning(botId, threadId, false),
         onDispatchError: () => markRunning(botId, threadId, false),
