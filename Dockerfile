@@ -256,6 +256,16 @@ CMD ["node", "/app/dist-server/cloud-home-start.js"]
 
 # The self-hosted server, last so a plain `docker build .` builds it.
 FROM runtime AS server
+# Tools bots reach for in their shell on a self-hosted server, all from Debian bookworm: jq for JSON, ripgrep and fd to
+# search, sqlite3, zstd, xz, zip and unzip for archives, file, less and ps. Without them a bot installs its own copies
+# into the volume, where nothing updates them. Their own layer, beneath the app files, so a code-only change leaves it
+# cached.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends jq ripgrep fd-find sqlite3 zstd xz-utils zip unzip file less procps \
+  && rm -rf /var/lib/apt/lists/* \
+  && ln -s /usr/bin/fdfind /usr/local/bin/fd \
+  && jq --version && rg --version | head -1 && fd --version && sqlite3 --version | cut -d' ' -f1 \
+  && zstd --version && unzip -v | head -1 && file --version | head -1
 # Optional engine CLIs baked into the image (space-separated npm packages).
 ARG ENGINES=""
 RUN if [ -n "$ENGINES" ]; then HOME=/tmp/omb-build-home npm install -g --no-audit --no-fund $ENGINES && rm -rf /tmp/omb-build-home /tmp/node-compile-cache; fi

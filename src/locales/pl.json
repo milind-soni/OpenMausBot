@@ -871,6 +871,7 @@
   "question.otherPlaceholder": "Wpisz własną odpowiedź",
   "question.submit": "Wyślij odpowiedź",
   "question.submitAll": "Wyślij odpowiedzi",
+  "question.decline": "Odrzuć",
   "question.status.answered": "Odpowiedziano",
   "question.status.waiting": "Czeka na twoją odpowiedź",
   "question.status.closed": "Zamknięte bez odpowiedzi",

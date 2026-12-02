@@ -578,6 +578,7 @@
   "question.otherPlaceholder": "Kendi yanıtınızı yazın",
   "question.submit": "Yanıtı gönder",
   "question.submitAll": "Yanıtları gönder",
+  "question.decline": "Reddet",
   "question.status.answered": "Yanıtlandı",
   "question.status.waiting": "Yanıtınız bekleniyor",
   "question.status.closed": "Yanıtlanmadan kapatıldı",

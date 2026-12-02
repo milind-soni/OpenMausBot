@@ -981,6 +981,7 @@
   "question.otherPlaceholder": "自分の回答を入力",
   "question.submit": "回答を送信",
   "question.submitAll": "回答をまとめて送信",
+  "question.decline": "断る",
   "question.status.answered": "回答済み",
   "question.status.waiting": "回答を待っています",
   "question.status.closed": "未回答のまま終了",

@@ -3055,6 +3055,7 @@
   "question.aria.tabs": "Fragen",
   "question.submit": "Antwort senden",
   "question.submitAll": "Antworten senden",
+  "question.decline": "Ablehnen",
   "question.done": "Fertig",
   "question.progress": "{answered} von {count} beantwortet",
   "question.multiHint": "Wähle alles aus, was passt",

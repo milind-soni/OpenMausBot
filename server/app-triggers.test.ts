@@ -329,7 +329,7 @@ describe("appEventCatalog", () => {
     const client = brokerClient(() => ({ url: broker.url, token: owner.token }));
     const everything = await appEventCatalog({ broker: client, connected, bot: {} });
     expect(everything.apps.map((app) => app.app)).toEqual(["gmail", "slack"]);
-    expect(everything.apps[0]!.events.map((event) => event.event)).toEqual(["GMAIL_NEW_GMAIL_MESSAGE", "GMAIL_EMAIL_SENT"]);
+    expect(everything.apps[0]!.events.map((event) => event.event)).toEqual(["GMAIL_NEW_GMAIL_MESSAGE", "GMAIL_EMAIL_SENT", "GMAIL_POLL_WITH_ENDPOINT_FLAG"]);
     expect(everything.apps[0]!.events[0]).toMatchObject({ delivery: "poll", filterFields: ["sender", "subject"] });
     const gmailOnly = await appEventCatalog({ broker: client, connected, bot: { connectorTools: { gmail: { tools: "*" } } } });
     expect(gmailOnly.apps.map((app) => app.app)).toEqual(["gmail"]);

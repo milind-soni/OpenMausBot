@@ -1237,6 +1237,7 @@
   "question.otherPlaceholder": "Scrivi una tua risposta",
   "question.submit": "Invia la risposta",
   "question.submitAll": "Invia le risposte",
+  "question.decline": "Rifiuta",
   "question.status.answered": "Risposta inviata",
   "question.status.waiting": "In attesa della tua risposta",
   "question.status.closed": "Chiusa senza risposta",

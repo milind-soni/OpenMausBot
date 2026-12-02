@@ -437,6 +437,7 @@
   "question.otherPlaceholder": "Введіть власну відповідь",
   "question.submit": "Надіслати відповідь",
   "question.submitAll": "Надіслати відповіді",
+  "question.decline": "Відхилити",
   "question.status.answered": "Відповідено",
   "question.status.waiting": "Чекаємо на вашу відповідь",
   "question.aria.card": "Запитання від вашого бота",

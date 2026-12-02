@@ -877,6 +877,7 @@
   "question.otherPlaceholder": "Введите свой ответ",
   "question.submit": "Отправить ответ",
   "question.submitAll": "Отправить ответы",
+  "question.decline": "Отклонить",
   "question.status.answered": "Отвечено",
   "question.status.waiting": "Ожидание вашего ответа",
   "question.status.closed": "Закрыто без ответа",

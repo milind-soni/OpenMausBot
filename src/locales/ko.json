@@ -916,6 +916,7 @@
   "question.otherPlaceholder": "직접 답변 입력",
   "question.submit": "답변 보내기",
   "question.submitAll": "답변 모두 보내기",
+  "question.decline": "거절",
   "question.status.answered": "답변함",
   "question.status.waiting": "답변을 기다리는 중",
   "question.status.closed": "답변 없이 닫힘",
