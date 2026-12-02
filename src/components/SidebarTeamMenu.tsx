@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowDown, ArrowUp, CheckCheck, Loader2, Pause, Play, Share2, SlidersHorizontal, SquarePen, Trash2, Users } from "lucide-react";
+import { ArrowDown, ArrowUp, CheckCheck, Hash, Loader2, Pause, Play, Share2, SlidersHorizontal, SquarePen, Trash2, UserPlus, Users } from "lucide-react";
 import { isPausedHere, setPaused } from "@/lib/bot-pause";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { cn } from "@/lib/cn";
@@ -60,11 +60,13 @@ function PauseDepartment({ name, className, onDone }: { name: string; className:
 }
 
 /** A department's menu, from its line's ⋯ or a right-click on its name. */
-export function TeamMenuItems({ onAddBots, onRename, onShare, onDelete, onSetForAll, onMoveUp, onMoveDown, department, onRead }: {
+export function TeamMenuItems({ onAddBots, onManagePeople, onOpenDefaultGroup, onRename, onShare, onDelete, onSetForAll, onMoveUp, onMoveDown, department, onRead }: {
   /** The department this menu is for: with it, the menu offers Mark all as read. */
   department?: string;
   onRead?: () => void;
   onAddBots: () => void;
+  onManagePeople?: () => void;
+  onOpenDefaultGroup?: () => void;
   onRename: () => void;
   /** Absent for a department this computer's server does not have (the one list's place department, which only the app
    * keeps): sharing it would name a department the server lacks. */
@@ -79,6 +81,8 @@ export function TeamMenuItems({ onAddBots, onRename, onShare, onDelete, onSetFor
   return (
     <>
       <button type="button" role="menuitem" autoFocus className={item} onClick={onAddBots}><Users size={16} /><Label>{t("team.addBots")}</Label></button>
+      {onManagePeople && <button type="button" role="menuitem" data-team-people className={item} onClick={onManagePeople}><UserPlus size={16} /><Label>{t("team.people.menu")}</Label></button>}
+      {onOpenDefaultGroup && <button type="button" role="menuitem" data-team-default-group className={item} onClick={onOpenDefaultGroup}><Hash size={16} /><Label>{t("team.defaultGroup.menu")}</Label></button>}
       <button type="button" role="menuitem" className={item} onClick={onRename}><SquarePen size={16} /><Label>{t("team.rename")}</Label></button>
       {onSetForAll && <button type="button" role="menuitem" data-team-settings className={item} onClick={onSetForAll}><SlidersHorizontal size={16} /><Label>{t("teamSettings.menu")}</Label></button>}
       {department !== undefined && <PauseDepartment name={department} className={cn(item, "disabled:opacity-60")} onDone={onRead ?? (() => {})} />}
