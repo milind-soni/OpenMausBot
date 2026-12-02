@@ -12,7 +12,7 @@ import { AppDone, AppHeader, AppInfo, AppOpenButton, AppPlaceholder, AppStrip, A
 import { AppFrame, type AppFrameHandle, type AppFrameProblem } from "./AppFrame";
 import type { AppSelection } from "./app-frame-host";
 import { PageCitationButton } from "../CitationUI";
-import { appendComposerDraft, appendDraftAttachments } from "@/lib/drafts";
+import { addCitationToDraft, appendComposerDraft } from "@/lib/drafts";
 import { returnFocusToComposer } from "../AskCard";
 import { useCanWriteIn } from "@/lib/cloud-guest";
 import { closePage, onPageOpened, openPage, openPageFor } from "@/lib/open-page";
@@ -411,8 +411,8 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
           source={room && groupId
             ? { ownerType: "group", ownerId: groupId, threadId, messageId: message.id }
             : { ownerType: "bot", ownerId: botId, threadId, messageId: message.id }}
-          onAdd={(citation) => {
-            appendDraftAttachments(room && groupId ? `group:${groupId}:${threadId}` : `bot:${botId}:${threadId}`, [citation]);
+          onAdd={(citation, send) => {
+            addCitationToDraft(room && groupId ? `group:${groupId}:${threadId}` : `bot:${botId}:${threadId}`, citation, send);
             if (!pane) { setSelection(null); setFullScreen(false); }
           }}
           onDismiss={() => setSelection(null)}
