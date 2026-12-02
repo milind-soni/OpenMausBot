@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -109,7 +109,9 @@ describe("Regenerate title", { timeout: 60_000 }, () => {
       const current = (await api("GET", "/api/bots?messages=0")).body.bots.find((candidate: { id: string }) => candidate.id === botId);
       return !current?.busy && (page?.messages ?? []).some((message: { role: string; kind: string }) => message.role === "bot" && message.kind === "text");
     }, { timeout: 20_000, interval: 150 }).toBe(true);
-    await expect.poll(() => taskTitle(botId, threadId), { timeout: 10_000 }).toBe("Initial login investigation");
+    // The title is generated, but the bot's main thread shows as Main until a person names it.
+    await expect.poll(() => existsSync(titleDump), { timeout: 10_000 }).toBe(true);
+    expect(await taskTitle(botId, threadId)).toBe("Main");
     rmSync(titleDump, { force: true });
 
     expect((await api("PATCH", `/api/bots/${botId}/tasks/${threadId}`, { title: "My name for it" })).status).toBe(200);

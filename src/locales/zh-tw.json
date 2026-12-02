@@ -3080,6 +3080,7 @@
   "task.newShort": "新增對話",
   "task.untitledChat": "未命名對話",
   "task.sharedChat": "共享聊天",
+  "task.mainThread": "主執行緒",
   "task.untitledConversation": "新對話",
   "task.matching": "{count} 個符合的對話",
   "task.list": "對話",

@@ -3373,6 +3373,7 @@
   "task.chip": "Conversa",
   "task.newShort": "Nova conversa",
   "task.sharedChat": "Conversa compartilhada",
+  "task.mainThread": "Principal",
   "task.untitledConversation": "Nova conversa",
   "task.untitledChat": "Conversa sem título",
   "task.matching": "Conversas encontradas: {count}",

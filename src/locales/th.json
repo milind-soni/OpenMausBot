@@ -3529,6 +3529,7 @@
   "task.chip": "เธรด",
   "task.newShort": "เธรดใหม่",
   "task.sharedChat": "แชตที่แชร์",
+  "task.mainThread": "หลัก",
   "task.untitledConversation": "การสนทนาใหม่",
   "task.untitledChat": "แชตไม่มีชื่อ",
   "task.matching": "เธรดที่ตรงกัน {count} รายการ",
