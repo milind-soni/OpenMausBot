@@ -38,7 +38,8 @@ export function TeamDialog({ section, rename = false, onClose, onRenamed }: {
   const addBotIds = [...picked].filter(id => !initialMembers.current.has(id));
   const removeBotIds = [...initialMembers.current].filter(id => !picked.has(id));
   const unchanged = managing ? !addBotIds.length && !removeBotIds.length : moving && !picked.size;
-  const save = async () => {
+  /** Saves the dialog's changes and closes it; `then` runs once they are saved. */
+  const save = async (then?: () => void) => {
     if (saving || (!moving && !name.trim()) || unchanged) return;
     if (section === undefined && [...(state.sections ?? []), ...state.bots.map((bot) => bot.section), ...state.groups.map((group) => group.section)].includes(name.trim())) {
       setError(t("team.duplicate"));
@@ -60,14 +61,17 @@ export function TeamDialog({ section, rename = false, onClose, onRenamed }: {
       for (const bot of result.bots ?? []) dispatch({ type: "botPatched", bot });
       if (rename && section !== undefined) onRenamed?.(section, name.trim());
       onCloseRef.current();
+      then?.();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
       setSaving(false);
     }
   };
   const createBot = () => {
+    const newBot = () => dispatch({ type: "newBot", section });
+    if (!unchanged) { void save(newBot); return; }
     onCloseRef.current();
-    dispatch({ type: "newBot", section });
+    newBot();
   };
   return createPortal(
     <div className="ui-scrim fixed inset-0 z-50 flex items-center justify-center p-4" onMouseDown={(event) => {

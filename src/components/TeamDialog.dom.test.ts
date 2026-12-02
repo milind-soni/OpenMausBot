@@ -4,10 +4,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppState, Bot } from "@/state/store";
 
-const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), state: null as unknown, ask: null as ((department: string | undefined) => Promise<unknown>) | null }));
+const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), state: null as unknown, ask: null as ((department: string | undefined) => Promise<unknown>) | null,
+  calls: [] as Array<[string, unknown]> }));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
-  return { ...original, useStore: () => ({ state: fixture.state ?? original.initialState, dispatch: fixture.dispatch }) };
+  return { ...original, api: async (path: string, init?: RequestInit) => { fixture.calls.push([path, init?.body ? JSON.parse(String(init.body)) : null]); return { sections: ["Marketing", "Engineering"], bots: [] }; },
+    useStore: () => ({ state: fixture.state ?? original.initialState, dispatch: fixture.dispatch }) };
 });
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 vi.mock("@/lib/new-bot", async (importOriginal) => ({
@@ -36,6 +38,7 @@ const text = () => document.body.textContent ?? "";
 beforeEach(() => {
   fixture.state = acme();
   fixture.dispatch.mockReset();
+  fixture.calls.length = 0;
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -68,6 +71,18 @@ describe("a department's dialogs", () => {
     act(() => newBot.click());
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "newBot", section: "Marketing" });
+    expect(fixture.calls, "nothing to save first").toEqual([]);
+  });
+
+  it("saves the ticks already made before New bot closes the dialog, so none are lost", async () => {
+    const onClose = vi.fn();
+    draw(createElement(TeamDialog, { section: "Marketing", onClose }));
+    act(() => document.querySelector<HTMLElement>('[role="checkbox"][aria-label="Seedling"]')!.click());
+    const newBot = [...document.querySelectorAll("button")].find((button) => button.textContent === "New bot")!;
+    await act(async () => { newBot.click(); });
+    expect(fixture.calls).toEqual([["/api/sidebar-sections?section=Marketing", { addBotIds: ["seedling"], removeBotIds: [] }]]);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "newBot", section: "Marketing" });
   });
 });
 

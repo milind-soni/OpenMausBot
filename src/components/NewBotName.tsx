@@ -57,7 +57,7 @@ export function NewBotNameHost() {
         </label>
         <label data-new-bot-audience={audience} className="mt-3 flex items-center justify-between gap-3 text-[13px] text-ink-secondary">
           <span className="shrink-0">{t("newBot.whoCanUse")}</span>
-          <Select size="sm" className="min-w-0" value={audience} onChange={(event) => setAudience(event.target.value as NewBotAudience)}>
+          <Select size="sm" className="max-w-[65%]" value={audience} onChange={(event) => setAudience(event.target.value as NewBotAudience)}>
             {department && <option value="department">{t("newBot.audience.department", { department })}</option>}
             {!department && <option value="me">{t("newBot.audience.me")}</option>}
             <option value="everyone">{teamName ? t("teamSettings.everyone", { team: teamName }) : t("newBot.audience.everyone")}</option>

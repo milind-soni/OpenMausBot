@@ -349,8 +349,8 @@ async function openAs(who: Who, size: readonly [string, string], query = "") {
       await rui.evaluate(`[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find((item) => /templates/i.test(item.textContent)).click(); true`);
       await rui.click("[data-ready-bot] button");
       await rui.until("document.querySelector('[data-new-bot-shared]')");
-      expect(await rui.evaluate<string>("document.querySelector('[data-new-bot-shared]').dataset.newBotShared"), "preset to Just me").toBe("me");
-      expect(await rui.evaluate<string[]>("[...document.querySelectorAll('[data-new-bot-shared] option')].map((option) => option.textContent)")).toEqual(["Just me", "Everyone in Acme"]);
+      expect(await rui.evaluate<string>("document.querySelector('[data-new-bot-shared]').dataset.newBotShared"), "preset to Only me").toBe("me");
+      expect(await rui.evaluate<string[]>("[...document.querySelectorAll('[data-new-bot-shared] option')].map((option) => option.textContent)")).toEqual(["Only me", "Everyone in Acme"]);
       expect(await rui.evaluate<boolean>("Boolean(document.querySelector('[data-new-bot-visibility]'))"), "one choice, not two").toBe(false);
       if (everyone) {
         await rui.evaluate(`(() => { const select = document.querySelector('[data-new-bot-shared] select');
