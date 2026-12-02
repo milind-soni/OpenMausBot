@@ -14,14 +14,14 @@ import type { ImageInput } from "../image-generation.ts";
 import type { BotFolders } from "../pages/bundle.ts";
 import { createVideoDailyCap, type VideoDailyCap } from "../video-daily-cap.ts";
 import {
-  makeVideo, planVideo, usdText, videoKey, videoModelId, videoProvider, videoSettingsText,
+  makeVideo, planVideo, usdText, videoKey, videoModelFor, videoProvider, videoSettingsText,
   type VideoClock, type VideoCredentials, type VideoProviders,
 } from "../video-generation.ts";
 import { cardReason, readEditImage, type AttachedImage } from "./image-tools.ts";
 import { PASS } from "./table.ts";
 
 export const VIDEO_MESSAGES = {
-  notSetUp: "Video generation isn't set up on this computer. Ask the person to add an OpenRouter, Gemini or xAI API key in Settings → AI.",
+  notSetUp: "Video generation isn't set up on this computer. Ask the person to add an OpenRouter, Gemini, xAI or ModelGo API key in Settings → AI.",
   noTurn: "This turn has not started yet or already ended, so no clip was made.",
   notPerson: "Clips are made only for a person's own message in a chat. This turn was started another way (a routine, a webhook, an app, a guest or a room goal's coordinator), so no clip was made and nothing was spent. Tell the person they can ask for the clip in a chat.",
   noCatalog: (provider: string) => `${provider}'s list of video models could not be loaded, so the clip's price is unknown and nothing was made. Try again shortly.`,
@@ -89,11 +89,11 @@ export async function generateVideoForTurn(raw: unknown, deps: VideoToolDeps): P
   if (!key) return refuse(409, VIDEO_MESSAGES.notSetUp);
   if (!deps.turn) return refuse(409, VIDEO_MESSAGES.noTurn);
 
-  const catalog = await entry.catalog();
+  const catalog = await entry.catalog(key);
   if (!catalog) return refuse(502, VIDEO_MESSAGES.noCatalog(entry.name));
-  const modelId = ask.model ?? videoModelId(deps.cfg, deps.providers);
-  const model = catalog.find((each) => each.id === modelId);
-  if (!model) return refuse(400, `${entry.name} has no video model ${modelId.slice(0, 200)}. ${ask.model ? "Leave model out to use the person's own choice." : "Ask the person to pick another in Settings → AI → Video generation."}`);
+  const chosen = ask.model ?? deps.cfg.videoGen?.model?.trim();
+  const model = videoModelFor(catalog, entry, chosen);
+  if (!model) return refuse(400, `${entry.name} has no video model ${(chosen || entry.defaultModel).slice(0, 200)}. ${ask.model ? "Leave model out to use the person's own choice." : "Ask the person to pick another in Settings → AI → Video generation."}`);
   const frameAsks = ([["first_frame", ask.first_frame], ["last_frame", ask.last_frame]] as const).flatMap(([type, file]) => file ? [{ type, file }] : []);
   const settings = planVideo(model, { seconds: ask.seconds, aspect: ask.aspect, resolution: ask.resolution, audio: ask.audio, frames: frameAsks.map((frame) => frame.type), references: ask.references?.length ?? 0 });
   if (typeof settings === "string") return refuse(400, settings);
@@ -148,8 +148,10 @@ export async function generateVideoForTurn(raw: unknown, deps: VideoToolDeps): P
         card.failed(`The clip was made for ${cost}, but it could not be saved.`);
         return refuse(500, `${entry.name} made the clip for ${cost}, but it could not be saved in your working folder. Do not make it again without asking the person.`);
       }
-      const made = { model: settings.model, seconds: settings.seconds, resolution: settings.resolution, usd: spent, ...(outcome.usd === null && { usdEstimated: true as const }) };
-      const by = `Saved ${saved} (${videoSettingsText(settings)}), made by ${settings.model} on ${entry.name} for ${cost}.`;
+      const seconds = outcome.seconds ?? settings.seconds;
+      const made = { model: settings.model, seconds, resolution: settings.resolution, usd: spent, ...(outcome.usd === null && { usdEstimated: true as const }) };
+      const length = seconds === settings.seconds ? "" : ` It is ${seconds} s long, not the ${settings.seconds} s asked.`;
+      const by = `Saved ${saved} (${videoSettingsText({ ...settings, seconds })}), made by ${settings.model} on ${entry.name} for ${cost}.${length}`;
       if (ask.save_as) {
         card.done({ ...made, savedAs: saved });
         return { status: 201, body: { text: `${by} It is a working file: the person sees only a small mark for it in the chat. Show it with attach_file when it is the result they asked for.` } };

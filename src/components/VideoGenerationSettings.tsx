@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { api, type ConfigStatus } from "@/state/store";
+import { productName } from "@/lib/brand";
 import { t } from "@/lib/i18n";
 import {
   VIDEO_DAILY_USD_DEFAULT, VIDEO_DAILY_USD_LIMIT, VIDEO_DEFAULT_MODELS, VIDEO_MAX_PER_TURN_DEFAULT, VIDEO_MAX_PER_TURN_LIMIT, VIDEO_PROVIDERS,
@@ -17,6 +18,7 @@ const PROVIDER_LABEL: Record<VideoProvider, string> = CONNECTION_NAME;
 function videoTestText(provider: VideoProvider, result: VideoProviderTest): { ok: boolean; text: string } {
   if (result.ok) return result.freeTier ? { ok: false, text: t("videoGen.test.noCredit") } : { ok: true, text: t("videoGen.test.ok", { provider: PROVIDER_LABEL[provider] }) };
   if (result.reason === "model_missing") return { ok: false, text: t("videoGen.test.modelMissing", { provider: PROVIDER_LABEL[provider], model: result.model }) };
+  if (result.reason === "protocol_missing") return { ok: false, text: t("videoGen.test.protocolMissing", { model: result.model, app: productName() }) };
   if (result.reason === "rejected") return { ok: false, text: t("imageGen.test.rejected") };
   if (result.reason === "unreachable") return { ok: false, text: t("imageGen.test.unreachable") };
   if (result.reason === "no_key") return { ok: false, text: t("imageGen.key.missing") };
@@ -86,7 +88,7 @@ export function VideoGenerationSettings() {
               {VIDEO_PROVIDERS.map((option) => <option key={option} value={option}>{PROVIDER_LABEL[option]}</option>)}
             </Select>
           </SettingRow>
-          <SettingRow title={t("decider.model.label")} subtitle={models?.source === "builtin" ? t("decider.model.builtinNote") : price == null ? t("videoGen.model.help") : t("videoGen.model.price", { price: usd(price) })}>
+          <SettingRow title={t("decider.model.label")} subtitle={models?.source === "builtin" ? t("media.model.builtinNote", { provider: PROVIDER_LABEL[provider] }) : price == null ? t("videoGen.model.help") : t("videoGen.model.price", { price: usd(price) })}>
             <Select data-testid="video-gen-model" value={model} onChange={(event) => void save({ provider, model: event.target.value })} disabled={disabled} aria-label={t("decider.model.label")}>
               {!choices.some((choice) => choice.id === model) && <option value={model}>{model}</option>}
               {choices.map((choice) => (

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { plainRefusal } from "./drivers/modelgo.ts";
+import type { VideoModel } from "./video-generation.ts";
 
 /** Security: a ModelGo key goes to this host only. */
 export const MODELGO_HOST = "api.modelgo.ai";
@@ -103,6 +104,24 @@ export function modelgoRate(tiers: readonly ModelgoTier[], clip: { resolution: s
     && (tier.mode === undefined || tier.mode === mode));
   const rates = fits.map((tier) => tier.usdPerSecond);
   return rates.length && rates.every((rate) => rate !== null) ? Math.max(...rates as number[]) : null;
+}
+
+/** Clip lengths the catalog's description gives for the default model, read 2026-12-02. Other models' lengths are not listed: the
+ * asked length is sent, and the clip's sentence says the length ModelGo reports when it differs. */
+const DURATIONS = new Map([["veo-3.1-lite", [4, 6, 8]]]);
+const ANY_LENGTH = Array.from({ length: 30 }, (_, index) => index + 1);
+
+/** A model the key lists, priced from its catalog listing; with no listing, nothing prices it. ModelGo lists no shapes or frames for
+ * a model, so every one is offered: the unified API refuses one the model does not take, the task API may ignore it. */
+export function modelgoVideoModel(id: string, listing: ModelgoListing | undefined): VideoModel {
+  const tiers = listing?.tiers ?? [];
+  return {
+    id, name: listing?.name ?? id,
+    durations: DURATIONS.get(id) ?? ANY_LENGTH,
+    resolutions: [...new Set(tiers.flatMap((tier) => tier.resolution ? [tier.resolution] : []))],
+    aspects: ["16:9", "9:16", "1:1"], frames: ["first_frame", "last_frame"], audioDefault: null, skus: {},
+    rate: (clip, imageToVideo) => modelgoRate(tiers, { ...clip, imageToVideo }),
+  };
 }
 
 async function readCatalog(fetchImpl: typeof fetch): Promise<Map<string, ModelgoListing> | null> {

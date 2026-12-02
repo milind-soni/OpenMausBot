@@ -1,8 +1,8 @@
 /** In the order one is picked when the person never chose: the first with a key. */
-export const VIDEO_PROVIDERS = ["openrouter", "gemini", "xai"] as const;
+export const VIDEO_PROVIDERS = ["openrouter", "gemini", "xai", "modelgo"] as const;
 export type VideoProvider = (typeof VIDEO_PROVIDERS)[number];
 
-export const VIDEO_DEFAULT_MODELS: Record<VideoProvider, string> = { openrouter: "google/gemini-omni-1.2-flash", gemini: "gemini-omni-1.2-flash", xai: "grok-imagine-video-1.5" };
+export const VIDEO_DEFAULT_MODELS: Record<VideoProvider, string> = { openrouter: "google/gemini-omni-1.2-flash", gemini: "gemini-omni-1.2-flash", xai: "grok-imagine-video-1.5", modelgo: "veo-3.1-lite" };
 export const VIDEO_MAX_PER_TURN_DEFAULT = 12;
 export const VIDEO_MAX_PER_TURN_LIMIT = 30;
 export const VIDEO_DAILY_USD_DEFAULT = 20;
@@ -35,4 +35,5 @@ export interface VideoModelList {
 export type VideoProviderTest =
   | { ok: true; freeTier?: boolean }
   | { ok: false; reason: "no_key" | "rejected" | "unreachable" | "unexpected" }
-  | { ok: false; reason: "model_missing"; model: string };
+  /** `protocol_missing`: ModelGo has the model, but not on its unified video API. */
+  | { ok: false; reason: "model_missing" | "protocol_missing"; model: string };

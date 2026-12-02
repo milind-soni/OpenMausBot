@@ -1,6 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 
 import { startFakeOpenRouterVideo, type FakeOpenRouterVideo } from "../testing/fake-openrouter-video.ts";
+import { fakeModelgo } from "../testing/fake-modelgo.ts";
 import { createVideoProviders } from "../video-generation.ts";
 import { testVideoProvider, videoGenStatus, videoModelList } from "./video-settings.ts";
 
@@ -58,4 +59,27 @@ it("lists Gemini's and xAI's own models with their listed price, and tests their
   expect(await testVideoProvider({ imageGen: { geminiKey: "gemini-secret" } }, providers, check)).toEqual({ ok: true });
   expect(await testVideoProvider({ xai: { key: "xai-secret" }, videoGen: { provider: "xai", model: "grok-imagine-video-9" } }, providers, check)).toEqual({ ok: false, reason: "model_missing", model: "grok-imagine-video-9" });
   expect(asked).toEqual(["https://generativelanguage.googleapis.com/v1beta/openai/models Bearer gemini-secret", "https://api.x.ai/v1/models Bearer xai-secret"]);
+});
+
+it("lists the video models a ModelGo key may call on an API clips are made with, priced by the second, and tests that ModelGo offers the model there, without making a clip", async () => {
+  const fake = fakeModelgo();
+  const providers = createVideoProviders(fake.fetch);
+  const cfg = { modelgo: { key: "modelgo-secret" }, videoGen: { provider: "modelgo" as const } };
+  expect(await videoModelList(cfg, providers)).toEqual({ source: "modelgo", models: [
+    { id: "veo-3.1-lite", name: "Google: Veo 3.1 Lite", usdPerSecond: expect.closeTo(0.0508) },
+    { id: "minimax-h3", name: "MiniMax: MiniMax H3", usdPerSecond: expect.closeTo(0.0758) },
+    { id: "wan2.7-t2v", name: "wan2.7-t2v", usdPerSecond: expect.closeTo(0.0909) },
+    { id: "heygen-video-1", name: "HeyGen: HeyGen Video", usdPerSecond: expect.closeTo(0.0365) },
+    { id: "unified-video-1", name: "Made up: Unified Video", usdPerSecond: expect.closeTo(0.05) },
+  ] });
+  expect(await videoModelList({ videoGen: { provider: "modelgo" } }, providers)).toEqual({ source: "builtin", models: [{ id: "veo-3.1-lite", name: "veo-3.1-lite", usdPerSecond: null }] });
+  expect(await testVideoProvider(cfg, providers, fake.fetch)).toEqual({ ok: true });
+  fake.script.endpoints = { status: 200, body: { data: { endpoints: [{ protocol: "modelgo_videos" }] } } };
+  expect(await testVideoProvider(cfg, providers, fake.fetch)).toEqual({ ok: true });
+  fake.script.endpoints = { status: 200, body: { data: { endpoints: [{ protocol: "openai_video" }] } } };
+  expect(await testVideoProvider(cfg, providers, fake.fetch)).toEqual({ ok: false, reason: "protocol_missing", model: "veo-3.1-lite" });
+  expect(await testVideoProvider({ ...cfg, videoGen: { provider: "modelgo", model: "kling-9" } }, providers, fake.fetch)).toEqual({ ok: false, reason: "model_missing", model: "kling-9" });
+  expect(fake.requests.filter((request) => request.method !== "GET")).toEqual([]);
+  expect(new Set(fake.requests.filter((request) => request.keyed).map((request) => request.host))).toEqual(new Set(["api.modelgo.ai"]));
+  expect(videoGenStatus(cfg, providers)).toMatchObject({ provider: "modelgo", model: "veo-3.1-lite", ready: true });
 });

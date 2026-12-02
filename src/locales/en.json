@@ -12660,5 +12660,6 @@
   "keys.purpose.gemini": "Gemini voices, images and video clips",
   "imageGen.test.okModelgo": "Works: the key is accepted and ModelGo offers the chosen model for images. No image was made.",
   "imageGen.test.protocolMissing": "ModelGo has {model}, but not on an API {app} can make images with (it needs ModelGo's OpenAI Images or Gemini API). Pick another model.",
-  "media.model.builtinNote": "{provider}'s model catalog could not be loaded, so this is the built-in list."
+  "media.model.builtinNote": "{provider}'s model catalog could not be loaded, so this is the built-in list.",
+  "videoGen.test.protocolMissing": "ModelGo has {model}, but not on an API {app} can make clips with (it needs ModelGo's task API). Pick another model."
 }
