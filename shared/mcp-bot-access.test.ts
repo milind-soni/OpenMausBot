@@ -39,8 +39,6 @@ describe("effective access today", () => {
   });
 });
 
-/** Every place that reads a bot's server list goes through shared/mcp-bot-access.ts, so a rule about who may use a server
- * lives in one function. These idioms re-encode "no list means every server" and are allowed only where the file says why. */
 const ABSENT_MEANS_ALL = [
   /[\w)\]]\??\.mcpServers\??\.includes\(/u,
   /!\s*(?:\w+\??\.)*(?:bot|sender|creator)\w*\.mcpServers\b(?!\s*\))/u,
@@ -250,7 +248,6 @@ describe("planMcpBotAccess", () => {
   });
 });
 
-/** A small deterministic generator: the property test must give the same bots every run. */
 function lcg(seed: number): () => number {
   let state = seed >>> 0;
   return () => {

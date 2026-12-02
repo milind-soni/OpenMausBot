@@ -210,7 +210,6 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
       if (added.status >= 300 || !request || !caller || !deps.access) return answer(res, json, added);
       const saved = deps.access.apply(name, request, null, caller);
       if (!saved.ok) {
-        // The row exists and is off: the screen reloads and goes to the selection on it, it does not test or enable it.
         const view = saved.view ?? (() => { const read = deps.access!.read(name, caller); return read.ok ? read.value : undefined; })();
         return json(res, saved.status, { ...accessFailureBody(saved), ...(view ? { view } : {}), added: true, name });
       }

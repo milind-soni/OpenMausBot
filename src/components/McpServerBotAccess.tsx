@@ -8,11 +8,12 @@ import { api } from "@/state/store";
 import { McpBotChoice } from "./McpBotChoice";
 
 type Saved = McpAccessView & { written?: string[]; undo?: string };
-type Failure = Error & { body?: { code?: string; view?: McpAccessView } };
+type Failure = Error & { status?: number; body?: { code?: string; view?: McpAccessView } };
 /** Where keyboard focus goes after the next render: into the sheet when it opens, onto the changes when they are reviewed, back to Change when it closes. */
 type FocusTarget = "sheet" | "review" | "change";
 
 const names = (rows: readonly { name: string }[]) => rows.map((row) => row.name).join(", ");
+const invalidUndo = ({ status, body }: Failure): boolean => status === 410 || body?.code === "stale" || body?.code === "partial";
 
 /** One server's Bots section: who has it, and a sheet to change it. Reads and saves through
  * /api/mcp/servers/:name/bots, so a stale screen is refused and nothing here writes a bot directly. */
@@ -41,6 +42,7 @@ export function McpServerBotAccess({ server, summary, enabled = true, disabled =
   const sheetRef = useRef<HTMLDivElement>(null);
   const reviewRef = useRef<HTMLDivElement>(null);
   const whyId = useId();
+  const sheetId = useId();
 
   const read = useCallback(async () => {
     const mine = ++generation.current;
@@ -66,7 +68,7 @@ export function McpServerBotAccess({ server, summary, enabled = true, disabled =
 
   const shown = view ?? summary ?? null;
   const live = view?.enabled ?? enabled;
-  const nameOf = (id: string) => view?.bots.find((bot) => bot.id === id)?.name ?? id;
+  const nameOf = (id: string) => view?.bots.find((bot) => bot.id === id)?.name;
   const said = shown ? summaryOf(shown.state, nameOf) : null;
   const text = said ? t(said.key, said.params) : "";
   const line = shown && said ? `${live ? text : t("mcpAccess.summary.whenOn", { summary: text })} · ${t(newBotsKey(shown))}` : "";
@@ -115,6 +117,7 @@ export function McpServerBotAccess({ server, summary, enabled = true, disabled =
       close();
       onChanged?.();
     } catch (cause) {
+      if (invalidUndo(cause as Failure)) setUndo(null);
       failed(cause);
       close();
     } finally {
@@ -130,7 +133,7 @@ export function McpServerBotAccess({ server, summary, enabled = true, disabled =
       setMessage({ tone: "ok", text: t("mcpAccess.undone") });
       onChanged?.();
     } catch (cause) {
-      setUndo(null);
+      if (invalidUndo(cause as Failure)) setUndo(null);
       failed(cause);
     } finally {
       setSaving(false);
@@ -142,23 +145,24 @@ export function McpServerBotAccess({ server, summary, enabled = true, disabled =
   const needsBots = choice?.mode === "selected" && choice.selected.size === 0;
   const why = choice && view && diff ? (diff.blocked.length > 0 ? t("mcpAccess.review.blocked", { bots: names(diff.blocked) }) : !needsBots && unchanged ? t("mcpAccess.review.nothing") : null) : null;
   const pending = (view?.pending ?? summary?.pending) === true;
+  const canUndo = Boolean(undo && !choice);
   return (
     <div data-mcp-access={server} className="mt-3 border-t border-hairline/40 pt-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="text-[13px] font-medium text-ink">{t("mcpAccess.title")}</span>
         <span data-mcp-access-summary className="min-w-0 flex-1 text-[12px] text-ink-secondary">{line}</span>
-        {!locked && !choice && <button ref={changeRef} type="button" disabled={disabled || saving || reading} onClick={() => void open()} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] text-ink hover:bg-raised disabled:opacity-40">{reading && <Loader2 size={12} className="animate-spin" />}{t("mcpAccess.change")}</button>}
+        {(!locked || choice) && <button ref={changeRef} type="button" aria-expanded={Boolean(choice)} aria-controls={sheetId} disabled={disabled || saving || reading} onClick={choice ? close : () => void open()} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] text-ink hover:bg-raised disabled:opacity-40">{reading && <Loader2 size={12} className="animate-spin" />}{t("mcpAccess.change")}</button>}
       </div>
       {pending && <div data-mcp-access-pending role="status" className="mt-1 text-[12px] text-warning">{t("mcpAccess.pending")}</div>}
       {locked && <div data-mcp-access-locked className="mt-1 text-[12px] text-ink-secondary">{t(lockKey(locked))}</div>}
       {loadError && !view && <div role="alert" className="mt-2 text-[12px] text-danger">{t("mcpAccess.loadFailed")} <button type="button" onClick={() => void open()} className="underline">{t("mcpAccess.retry")}</button></div>}
-      {message && (
-        <div role={message.tone === "ok" ? "status" : "alert"} className={message.tone === "ok" ? "mt-2 flex items-center gap-2 text-[12px] text-success" : message.tone === "warn" ? "mt-2 text-[12px] text-warning" : "mt-2 text-[12px] text-danger"}>
-          <span>{message.text}</span>
-          {message.tone === "ok" && undo && <button type="button" disabled={saving} onClick={() => void undoLast()} className="underline disabled:opacity-40">{t("mcpAccess.undo")}</button>}
+      {(message || canUndo) && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px]">
+          {message && <span role={message.tone === "ok" ? "status" : "alert"} className={message.tone === "ok" ? "text-success" : message.tone === "warn" ? "text-warning" : "text-danger"}>{message.text}</span>}
+          {canUndo && <button type="button" disabled={saving || reading} onClick={() => void undoLast()} className="underline disabled:opacity-40">{t("mcpAccess.undo")}</button>}
         </div>
       )}
-      {choice && diff && view && (
+      <div id={sheetId} hidden={!choice}>{choice && diff && view && (
         <div ref={sheetRef} data-mcp-access-sheet role="group" aria-label={t("mcpAccess.title")} className="mt-3 rounded-xl border border-hairline/60 bg-raised/40 p-3"
           onKeyDown={(event) => { if (event.key === "Escape" && !saving) { event.stopPropagation(); close(); } }}>
           <McpBotChoice name={`mcp-access-${server}`} bots={view.bots} choice={choice} disabled={saving || reviewing} leftOut={leftOutOf(view).map((bot) => bot.name)}
@@ -183,7 +187,7 @@ export function McpServerBotAccess({ server, summary, enabled = true, disabled =
             </button>
           </div>
         </div>
-      )}
+      )}</div>
     </div>
   );
 }

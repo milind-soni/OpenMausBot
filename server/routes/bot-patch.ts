@@ -381,7 +381,6 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         if (typeof body.parkDirectMessages !== "boolean") return json(res, 400, { error: "parkDirectMessages must be true or false" });
         patch.parkDirectMessages = body.parkDirectMessages;
       }
-      // The bot's own page names what was ticked; the lists it becomes are worked out here, from what is saved now.
       const pickerSnapshot = body.mcpSwitch === undefined ? null : {
         servers: cfg.mcpServers,
         mcpServers: existingBot?.mcpServers,
@@ -435,7 +434,6 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           }
         }
       }
-      // Grants only mean something while the bot has no list of its own.
       if (Array.isArray(requestedMcpServers) || requestedMcpOptIns?.length === 0) requestedMcpOptIns = undefined;
       if (body.mcpOptIns !== undefined || Array.isArray(patch.mcpServers)) patch.mcpOptIns = requestedMcpOptIns;
       const widensMcpSelection = (current: BotRecord | null | undefined) => current && (body.mcpServers !== undefined || body.mcpOptIns !== undefined) &&

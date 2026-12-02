@@ -25,7 +25,6 @@ export interface McpBotAccessDeps {
   patchBot(id: string, patch: { mcpServers?: string[]; mcpOptIns?: string[] | undefined }): void;
   /** Saves the whole server list. Throws when the save fails. */
   persistServers(next: Record<string, unknown>): void;
-  /** The one flag every writer of the server list takes (server/host/mcp-config.ts). */
   busy: BusyFlag;
   policyRefusal(name: string, server: object): string | undefined;
   /** Servers each person connects for themselves, on a Team Cloud. */
@@ -111,16 +110,34 @@ export type McpAccessResult<T> = { ok: true; value: T } | McpAccessFailure;
 /** Grants that could not be cleared for an absent server. */
 export type McpAccessForgotten = { ok: true } | { ok: false; error: string };
 
+export function clearMcpBotGrants(
+  name: string,
+  bots: readonly (McpBotSelection & { id: string })[],
+  patchBot: McpBotAccessDeps["patchBot"],
+): McpAccessForgotten {
+  let cleared = true;
+  for (const bot of bots) {
+    if (!bot.mcpOptIns?.includes(name)) continue;
+    const rest = bot.mcpOptIns.filter((item) => item !== name);
+    try {
+      patchBot(bot.id, { mcpOptIns: rest.length ? rest : undefined });
+    } catch {
+      cleared = false;
+    }
+  }
+  return cleared ? { ok: true } : { ok: false, error: `Some bot grants for ${name} could not be cleared. The name cannot be reused until they are cleared.` };
+}
+
 export function persistMcpServerList(
   config: { mcpServers?: Record<string, unknown> },
   next: Record<string, unknown>,
   save: (patch: { mcpServers: Record<string, unknown> }) => void,
-  forget: (name: string) => McpAccessForgotten,
+  clearGrants: (name: string) => McpAccessForgotten,
 ): void {
   // An interrupted removal can leave grants for an absent server. They must never attach to its replacement.
   for (const name of Object.keys(next)) {
     if (Object.hasOwn(config.mcpServers ?? {}, name)) continue;
-    const cleared = forget(name);
+    const cleared = clearGrants(name);
     if (!cleared.ok) throw new Error(cleared.error);
   }
   save({ mcpServers: next });
@@ -289,7 +306,6 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
     return { ok: true, value: { view, written, gains: plan.gains.filter((id) => seen(caller, id)), losses: plan.losses.filter((id) => seen(caller, id)), ...(undo ? { undo } : {}) } };
   }
 
-  /** Every write of the server list takes the same flag, so two editors never interleave. */
   function held<T>(run: () => McpAccessResult<T>): McpAccessResult<T> {
     if (deps.busy.get()) return { ok: false, status: 409, error: MCP_CONFIG_BUSY, code: "busy_config" };
     deps.busy.set(true);
@@ -357,17 +373,7 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
     /** Invalidate Undo and clear grants for an absent server. A fixed list keeps the name, as it always has. */
     forget(name: string): McpAccessForgotten {
       for (const [token, snapshot] of undos) if (snapshot.name === name) undos.delete(token);
-      const failed: string[] = [];
-      for (const bot of deps.bots()) {
-        if (!bot.mcpOptIns?.includes(name)) continue;
-        const rest = bot.mcpOptIns.filter((item) => item !== name);
-        try {
-          deps.patchBot(bot.id, { mcpOptIns: rest.length ? rest : undefined });
-        } catch {
-          failed.push(bot.id);
-        }
-      }
-      return failed.length ? { ok: false, error: `Some bot grants for ${name} could not be cleared. The name cannot be reused until they are cleared.` } : { ok: true };
+      return clearMcpBotGrants(name, deps.bots(), deps.patchBot);
     },
   };
 }

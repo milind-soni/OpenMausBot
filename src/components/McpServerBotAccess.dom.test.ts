@@ -56,14 +56,13 @@ describe("the Bots section of a server", () => {
   it("says who has it in each of the four states, and while the server is off", async () => {
     const states: Array<[McpAccessView["state"], string]> = [
       [{ kind: "all", bots: 7 }, "All bots · new bots get it"],
-      [{ kind: "most", bots: 7, selected: 5, withoutIt: ["bo", "cy"] }, "5 of 7 bots · BO, CY have a fixed list without it · new bots get it"],
+      [{ kind: "most", bots: 7, selected: 5, withoutIt: ["bo", "cy"] }, "5 of 7 bots · 2 have a fixed list without it · new bots get it"],
       [{ kind: "selected", bots: 7, selected: 1 }, "Selected bots · 1 of 7 · new bots don't get it"],
       [{ kind: "none", bots: 7 }, "No bots · new bots don't get it"],
     ];
     for (const [state, text] of states) {
       await mount({ summary: { state, newBots: state.kind === "all" || state.kind === "most", templateDecides: false, pending: false }, enabled: true });
-      expect(summary(), state.kind).toContain(text.split(" · ")[0]!);
-      expect(summary(), state.kind).toContain(text.split(" · ").at(-1)!);
+      expect(summary(), state.kind).toBe(text);
     }
     await mount({ enabled: false });
     expect(summary()).toBe("Off. When on: Selected bots · 1 of 3 · new bots don't get it");
@@ -131,6 +130,10 @@ describe("the Bots section of a server", () => {
     expect(posts()).toEqual([["/api/mcp/servers/vinted/bots", { mode: "none", fingerprint: "f1" }]]);
     expect(host.textContent).toContain("Saved. Bots get the change from their next turn.");
     expect(onChanged).toHaveBeenCalled();
+    reads = [after];
+    await click("Change");
+    await click("Cancel");
+    expect(button("Undo")).toBeDefined();
     await click("Undo");
     expect(posts().at(-1)).toEqual(["/api/mcp/servers/vinted/bots/undo", { token: "token-1" }]);
     expect(host.textContent).toContain("Undone.");
@@ -240,14 +243,24 @@ describe("batch 5: the editor as a person uses it", () => {
 
   it("moves keyboard focus into the editor, onto the changes when they are reviewed, and back to Change when it closes", async () => {
     await mount();
+    const change = button("Change")!;
+    const controlled = document.getElementById(change.getAttribute("aria-controls")!)!;
+    expect(change.getAttribute("aria-expanded")).toBe("false");
+    expect(controlled.hidden).toBe(true);
     await click("Change");
     const sheet = host.querySelector("[data-mcp-access-sheet]")!;
+    expect(button("Change")).toBe(change);
+    expect(change.getAttribute("aria-expanded")).toBe("true");
+    expect(controlled.hidden).toBe(false);
+    expect(controlled.contains(sheet)).toBe(true);
     expect(sheet.contains(document.activeElement), "focus went into the editor").toBe(true);
     await mode("No bots");
     await click("Review this change");
     expect(document.activeElement).toBe(host.querySelector("[data-mcp-access-review]"));
     await click("Cancel");
     expect(host.querySelector("[data-mcp-access-sheet]")).toBeNull();
+    expect(change.getAttribute("aria-expanded")).toBe("false");
+    expect(controlled.hidden).toBe(true);
     expect(document.activeElement).toBe(button("Change"));
   });
 

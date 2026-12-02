@@ -81,10 +81,14 @@ export const sameChoice = (view: Pick<McpAccessView, "optIn" | "bots" | "state">
 export type McpAccessLine = { key: LocaleKey; params?: Record<string, string | number> };
 
 /** The row's one-line summary of who has it, from stored state alone. */
-export function summaryOf(state: McpAccessState, nameOf: (id: string) => string): McpAccessLine {
+export function summaryOf(state: McpAccessState, nameOf: (id: string) => string | undefined): McpAccessLine {
   switch (state.kind) {
     case "all": return { key: "mcpAccess.summary.all" };
-    case "most": return { key: "mcpAccess.summary.most", params: { selected: state.selected, bots: state.bots, fixed: state.withoutIt.map(nameOf).join(", ") } };
+    case "most": {
+      const names = state.withoutIt.map(nameOf);
+      const fixed = names.every((name) => name !== undefined) ? names.join(", ") : state.withoutIt.length;
+      return { key: "mcpAccess.summary.most", params: { selected: state.selected, bots: state.bots, fixed } };
+    }
     case "selected": return { key: "mcpAccess.summary.selected", params: { selected: state.selected, bots: state.bots } };
     case "none": return { key: "mcpAccess.summary.none" };
   }

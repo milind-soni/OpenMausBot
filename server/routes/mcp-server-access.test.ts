@@ -561,11 +561,13 @@ describe("saving and recovering a bot selection", () => {
     const { choose, faults, call, a, cfg } = await world();
     faults.patch.add(faults.patches + 1);
     await choose("notes", { mode: "selected", bots: [a] });
-    const edited = await call("PUT", "/api/mcp/servers/notes", { command: "npx", args: ["notes-mcp", "--again"], optIn: undefined, accessPending: undefined });
+    const edited = await call("PUT", "/api/mcp/servers/notes", { command: "npx", args: ["notes-mcp", "--again"], optIn: false, accessPending: false });
     expect(edited.status).toBe(200);
-    expect((cfg.mcpServers as Record<string, object>).notes).toMatchObject({ accessPending: true, optIn: true });
+    expect((cfg.mcpServers as Record<string, object>).notes).toMatchObject({ accessPending: true, optIn: true, args: ["notes-mcp", "--again"] });
     const plain = await world();
-    await plain.call("PUT", "/api/mcp/servers/notes", { command: "npx", args: ["notes-mcp"], optIn: true, accessPending: true });
+    const plainEdit = await plain.call("PUT", "/api/mcp/servers/notes", { command: "npx", args: ["notes-mcp", "--again"], optIn: true, accessPending: true });
+    expect(plainEdit.status).toBe(200);
+    expect((plain.cfg.mcpServers as Record<string, object>).notes).toMatchObject({ args: ["notes-mcp", "--again"] });
     expect((plain.cfg.mcpServers as Record<string, object>).notes).not.toHaveProperty("accessPending");
     expect((plain.cfg.mcpServers as Record<string, object>).notes).not.toHaveProperty("optIn");
   });

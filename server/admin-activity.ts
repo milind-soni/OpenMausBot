@@ -269,6 +269,13 @@ export function botChangeRows(
   return rows;
 }
 
+export function mcpAccessChangeRows(
+  changes: ReadonlyArray<{ id: string; name: string; before: object; after: object }>,
+  isPersonal: (id: string) => boolean,
+): Array<Omit<AdminActionRow, "at" | "actor">> {
+  return changes.filter(({ id }) => !isPersonal(id)).flatMap(({ id, name, before, after }) =>
+    botChangeRows({ id, name }, { ...before }, { ...after }, undefined, ["mcpServers", "mcpOptIns"]));
+}
 
 export interface SignInLists {
   admins: readonly string[];
