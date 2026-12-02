@@ -61,10 +61,12 @@ export async function askSideQuestion(target: SideQuestionTarget, question: stri
   if (!text || (sideQuestionFor(before, target) && before.status !== "idle")) return;
   if (before && !sideQuestionFor(before, target)) forget(before);
   const kept = sideQuestionFor(before, target) ? before : null;
-  const retrying = kept?.error?.retry === text && kept.turns.at(-1)?.role === "user";
+  // A question that failed is still shown, unanswered, as the last turn: asked again it stays, and a new one replaces it.
+  const failed = kept?.error?.retry !== undefined && kept.turns.at(-1)?.role === "user";
+  const answered = (failed ? kept.turns.slice(0, -1) : kept?.turns) ?? [];
   const asking: SideQuestionState = {
     ...target, session: kept?.session ?? ++sessions, sideId: kept?.sideId, focus: kept?.focus ?? 0, status: "asking", error: undefined,
-    turns: retrying ? kept.turns : [...(kept?.turns ?? []), { role: "user", text }],
+    turns: failed && kept.error!.retry === text ? kept.turns : [...answered, { role: "user", text }],
   };
   set(asking);
   try {
@@ -107,7 +109,9 @@ export async function forkSideQuestion(dispatch: (action: Action) => void): Prom
     dispatch({ type: "openForkPanel", kind: "bot", ownerId: state.botId, threadId: result.task.threadId, focusComposer: true });
   } catch (error) {
     const now = get();
-    if (now?.session === state.session) set({ ...now, status: "idle", error: { message: errorText(error) } });
+    // A question that failed before can still be asked again.
+    const retry = state.error?.retry;
+    if (now?.session === state.session) set({ ...now, status: "idle", error: { message: errorText(error), ...(retry === undefined ? {} : { retry }) } });
   }
 }
 

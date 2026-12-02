@@ -59,6 +59,16 @@ describe("the /btw side conversation", () => {
     expect(currentSideQuestion()).toMatchObject({ error: undefined, turns: [{ role: "user", text: "What is staging?" }, { role: "bot", text: "A test copy." }] });
   });
 
+  it("replaces a failed question when a different one is asked", async () => {
+    api.mockResolvedValueOnce({ sideId: "side-1", text: "One" });
+    await askSideQuestion(target, "First");
+    api.mockRejectedValueOnce(new Error("Couldn't get an answer. Try again."));
+    await askSideQuestion(target, "Second");
+    api.mockResolvedValueOnce({ sideId: "side-1", text: "Three" });
+    await askSideQuestion(target, "Third");
+    expect(currentSideQuestion()?.turns.map((turn) => turn.text)).toEqual(["First", "One", "Third", "Three"]);
+  });
+
   it("forgets the conversation on the server when it is closed, and drops an answer that comes after", async () => {
     api.mockResolvedValueOnce({ sideId: "side-1", text: "One" });
     await askSideQuestion(target, "First");
@@ -119,5 +129,18 @@ describe("the /btw side conversation", () => {
     expect(currentSideQuestion()).toMatchObject({ sideId: "side-1", status: "idle", error: { message: "Wait for this conversation to finish before forking it." } });
     expect(currentSideQuestion()?.error?.retry).toBeUndefined();
     expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("keeps a failed question's retry when the fork is refused", async () => {
+    api.mockResolvedValueOnce({ sideId: "side-1", text: "One" });
+    await askSideQuestion(target, "First");
+    api.mockRejectedValueOnce(new Error("Couldn't get an answer. Try again."));
+    await askSideQuestion(target, "Second");
+    api.mockRejectedValueOnce(new Error("Wait for this conversation to finish before forking it."));
+    await forkSideQuestion(vi.fn());
+    expect(currentSideQuestion()).toMatchObject({ sideId: "side-1", error: { message: "Wait for this conversation to finish before forking it.", retry: "Second" } });
+    api.mockResolvedValueOnce({ sideId: "side-1", text: "Two" });
+    await askSideQuestion(target, "Second");
+    expect(currentSideQuestion()?.turns.map((turn) => turn.text)).toEqual(["First", "One", "Second", "Two"]);
   });
 });

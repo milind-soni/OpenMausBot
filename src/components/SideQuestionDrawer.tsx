@@ -34,15 +34,19 @@ export function useComposerSideQuestion({ target, text, editText, stopDictation 
   return { available: Boolean(target), target, command: question !== null, submit };
 }
 
-export function SideQuestionDrawer({ target }: { target: SideQuestionTarget }) {
+/** `onClosed` gets focus back to the chat's composer once the drawer is gone. */
+export function SideQuestionDrawer({ target, onClosed }: { target: SideQuestionTarget; onClosed?: () => void }) {
   const state = useSideQuestion();
   const dispatch = useStoreDispatch();
-  const [draft, setDraft] = useState("");
+  // A draft belongs to one side conversation: after closing, a new one starts empty.
+  const [typed, setTyped] = useState<{ session?: number; text: string }>({ text: "" });
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
   const shown = sideQuestionFor(state, target) ? state : null;
   const focus = shown?.focus ?? 0;
   const turns = shown?.turns.length ?? 0;
+  const draft = typed.session === shown?.session ? typed.text : "";
+  const setDraft = (text: string) => setTyped({ session: shown?.session, text });
 
   useEffect(() => {
     if (focus) fieldRef.current?.focus();
@@ -73,7 +77,7 @@ export function SideQuestionDrawer({ target }: { target: SideQuestionTarget }) {
           {shown.status === "forking" ? t("sideQuestion.forking") : t("sideQuestion.fork")}
         </button>
         <button type="button" className="ui-icon-button shrink-0" aria-label={t("sideQuestion.close")} title={t("sideQuestion.close")}
-          onClick={dismissSideQuestion}>
+          onClick={() => { dismissSideQuestion(); onClosed?.(); }}>
           <X size={16} aria-hidden="true" />
         </button>
       </header>
