@@ -47,6 +47,10 @@ export interface EngineFolder {
   shared: readonly string[];
   /** The driver kinds whose engine signs in here; a bot box of any other engine never reads these files. */
   drivers: readonly string[];
+  /** Folders of `shared` files the engine replaces by renaming a new file over the old one and keeps nothing else in: on a
+   * Team Cloud each audience's is a link to the team's folder itself (sign-ins.ts), as a copy would keep a refresh token the
+   * team's has since spent, and a box can rename into a bound folder but not over a bound file. */
+  folders?: readonly string[];
 }
 
 /** kimi-code 2.4.1 (resolveKimiCodeOAuthKey) names a kimi.ai sign-in after its region's OAuth host and API address. */
@@ -58,7 +62,10 @@ export const ENGINE_FOLDERS: readonly EngineFolder[] = [
   { env: "CLAUDE_CONFIG_DIR", home: ".claude", shared: [".credentials.json"], drivers: ["claudeAgent"] },
   { env: "CODEX_HOME", home: ".codex", shared: ["auth.json", "config.toml"], drivers: ["codex"] },
   { env: "GROK_HOME", home: ".grok", shared: ["auth.json", "config.toml"], drivers: ["grokAgent"] },
-  { env: "KIMI_CODE_HOME", home: ".kimi-code", shared: ["credentials/kimi-code.json", KIMI_AI_SIGN_IN, "config.toml"], drivers: ["kimiAgent"] },
+  { env: "KIMI_CODE_HOME", home: ".kimi-code", shared: ["credentials/kimi-code.json", KIMI_AI_SIGN_IN, "config.toml"], drivers: ["kimiAgent"],
+    // kimi-code 2.5.2 (FileTokenStorage.save) renames a refresh into place and throws when it cannot; its refresh lock
+    // (oauth/<name>.lock) has to be one for every audience too.
+    folders: ["credentials", "oauth"] },
   { env: "DSH_HOME", home: ".dsh", shared: [".credentials.yaml", ".env"], drivers: ["deepseekAgent"] },
   { env: "FACTORY_HOME_OVERRIDE", home: "", shared: [".factory/auth.v2.file", ".factory/auth.v2.keyring", ".factory/settings.json"], drivers: ["droidAgent"] },
   { env: "XDG_CONFIG_HOME", home: ".config", shared: ["muse/auth.json"], drivers: ["museCode"] },
@@ -83,6 +90,13 @@ export interface HomedSpawn {
   /** The engine folders the environment names inside `home`, to exist before the spawn. */
   folders: string[];
   shared: SharedFile[];
+  /** The team's sign-in folders (EngineFolder.folders), each linked where the audience's engine looks for it. */
+  signInFolders: SignInFolder[];
+}
+
+export interface SignInFolder extends SharedFile {
+  /** Its `shared` files, kept as copies like any other where the folder cannot be linked. */
+  files: SharedFile[];
 }
 
 const short = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 12);
@@ -108,17 +122,23 @@ export function homedSpawn(env: Record<string, string | undefined>, input: { dat
     out[variable] = moved(variable, value);
     folders.push(out[variable]!);
   }
-  const shared: SharedFile[] = [];
+  const shared: SharedFile[] = [], signInFolders: SignInFolder[] = [];
   for (const folder of ENGINE_FOLDERS) {
     const named = folder.env ? env[folder.env] : undefined;
     const set = named !== undefined && isAbsolute(named);
     const source = set ? resolve(named) : join(realHome, folder.home);
     const target = set ? out[folder.env!]! : join(home, folder.home);
     if (under(source, engineHomesRoot(dataDir))) continue;
+    for (const name of folder.folders ?? []) {
+      const entry: SignInFolder = { source: join(source, name), target: join(target, name), files: [] };
+      if (!signInFolders.some((known) => known.target === entry.target)) signInFolders.push(entry);
+    }
     for (const file of folder.shared) {
       const entry = { source: join(source, file), target: join(target, file) };
-      if (!shared.some((known) => known.target === entry.target)) shared.push(entry);
+      const linked = signInFolders.find((known) => under(entry.target, known.target));
+      const list = linked ? linked.files : shared;
+      if (!list.some((known) => known.target === entry.target)) list.push(entry);
     }
   }
-  return { env: out, home, folders, shared };
+  return { env: out, home, folders, shared, signInFolders };
 }

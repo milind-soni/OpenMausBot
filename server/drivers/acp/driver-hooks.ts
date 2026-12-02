@@ -3,6 +3,7 @@
 import type { ChildProcess } from "node:child_process";
 
 import type { SendTurnInput } from "../../contracts.ts";
+import type { ServerText } from "../../../shared/server-text.ts";
 import type { AcpConfig } from "./core.ts";
 import type { AcpHost } from "./host.ts";
 
@@ -48,6 +49,9 @@ export interface AcpDriverHooks {
    * that chunk instead of failing the prompt, returns the failure in its words, which fails the turn as a thrown one
    * does; the text before the chunk stays the reply. Null for any other chunk. */
   replyFailure?(chunk: string): string | null;
+  /** For a turn that ended with nothing said: the failure its stored sign-in now shows (refused or gone), which ends the
+   * turn signed out instead of empty. Null when the sign-in still holds. `env` is the turn's, before its engine home. */
+  signInLost?(env: Record<string, string | undefined>): { message: string; text: ServerText } | null;
   /** initialize's own `_meta` (beside clientCapabilities' vendor `_meta`), for an agent that reads who its client is there. */
   initializeMeta?: Record<string, unknown>;
   /** session/cancel's `_meta`, for an agent that reads how its turn was stopped there. */

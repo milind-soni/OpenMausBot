@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { isDeepStrictEqual } from "node:util";
 
 import type { McpServerSpec } from "./contracts.ts";
-import { discoverMcpAuth, type McpAuthMetadata } from "./mcp-oauth-discovery.ts";
+import { discoverMcpAuth, isMicrosoftIdentityIssuer, type McpAuthMetadata } from "./mcp-oauth-discovery.ts";
 import { McpOAuthStore, type McpOAuthRecord, type McpOAuthTokens } from "./mcp-oauth-store.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
 
@@ -182,6 +182,11 @@ function listen(server: Server, port: number): Promise<void> {
 
 function sameSecret(actual: string, expected: string): boolean {
   return Buffer.byteLength(actual) === Buffer.byteLength(expected) && timingSafeEqual(Buffer.from(actual), Buffer.from(expected));
+}
+
+/** RFC 8707 audience binding, left out where the authorization server refuses it. */
+function resourceField(issuer: string | undefined, resource: string): { resource?: string } {
+  return isMicrosoftIdentityIssuer(issuer) ? {} : { resource };
 }
 
 async function postForm(
@@ -505,7 +510,7 @@ export class McpOAuthManager {
       answer = await postForm(record.tokenEndpoint, {
         grant_type: "refresh_token",
         refresh_token: tokens.refresh,
-        resource: record.url,
+        ...resourceField(record.issuer, record.url),
       }, client);
     } catch (error) {
       // A connection that never opened sent nothing, so the token is still good. Any other lost answer keeps it spent,
@@ -734,7 +739,7 @@ export class McpOAuthManager {
     authorize.searchParams.set("state", state);
     authorize.searchParams.set("code_challenge", createHash("sha256").update(verifier).digest("base64url"));
     authorize.searchParams.set("code_challenge_method", "S256");
-    authorize.searchParams.set("resource", meta.resource);
+    if (!isMicrosoftIdentityIssuer(meta.issuer)) authorize.searchParams.set("resource", meta.resource);
     if (scopes?.length) authorize.searchParams.set("scope", scopes.join(" "));
 
     const status: McpSignInStatus = {
@@ -822,7 +827,7 @@ export class McpOAuthManager {
         code,
         redirect_uri: flow.redirectUri,
         code_verifier: flow.verifier,
-        resource: flow.meta.resource,
+        ...resourceField(flow.meta.issuer, flow.meta.resource),
       }, flow.client);
       const tokens = answer.status >= 200 && answer.status < 300 ? tokensFrom(answer.body) : null;
       if (!tokens) return "The server did not accept this sign-in. Start again.";

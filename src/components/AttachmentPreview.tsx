@@ -5,7 +5,6 @@ import {
   Check,
   Download,
   Eye,
-  FileText,
   ImageOff,
   LoaderCircle,
   Maximize2,
@@ -18,6 +17,7 @@ import {
   type TranscriptFileAttachment,
   type TranscriptImageAttachment,
 } from "@/lib/composer-attachments";
+import { FileTypeIcon } from "./FileTypeIcon";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { serverErrorText } from "@/lib/server-error";
@@ -388,7 +388,7 @@ function MessageFolderFile({ folderPath, name, bytes, message }: {
         ) : save.state === "saved" ? (
           <Check size={12} className="shrink-0 text-success" aria-hidden="true" />
         ) : (
-          <FileText size={12} className="shrink-0" aria-hidden="true" />
+          <FileTypeIcon name={name} size={12} />
         )}
         {name}
       </button>
@@ -676,7 +676,7 @@ export function AttachedFileChip({ file, message, linked = false, compact = fals
   if (!message || (!file.private && !linked)) {
     return (
       <div title={t("attach.legacyFile", { name: file.name })} className={cn("flex max-w-[280px] items-center gap-2 overflow-hidden rounded-lg border border-hairline/40 bg-inset/70 px-2.5 py-2 text-[12px] text-ink-secondary", className)}>
-        <FileText size={14} className="shrink-0" aria-hidden="true" />
+        <FileTypeIcon name={file.name} size={14} />
         <span className="min-w-0 flex-1 truncate text-ink">{file.name}</span>
         <span className="text-[11px]">{t("attach.unavailable")}</span>
       </div>
@@ -693,7 +693,7 @@ export function AttachedFileChip({ file, message, linked = false, compact = fals
           {...chipNameAction(preview, save, file.name, save.retryable)}
           className="flex min-h-10 min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left transition-colors hover:bg-raised/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:cursor-wait disabled:hover:bg-transparent"
         >
-          <FileText size={14} className="shrink-0" aria-hidden="true" />
+          <FileTypeIcon name={file.name} size={14} />
           <span className="min-w-0 flex-1 truncate text-ink">{file.name}</span>{note && <span className="min-w-0 max-w-[45%] shrink truncate text-[11px] text-ink-tertiary">{note}</span>}
           {preview.opens ? <Eye size={13} className="shrink-0" /> : save.state === "saving" ? (
             <LoaderCircle size={13} className="shrink-0 animate-spin" />
@@ -751,7 +751,7 @@ function CompactFileChip({ file, message, linked, save, preview, className }: {
   if (!message || (!file.private && !linked)) {
     return (
       <span title={t("attach.legacyFile", { name: file.name })} className={cn(FILE_CHIP, "gap-1.5 px-2.5", className)}>
-        <FileText size={14} className="shrink-0" aria-hidden="true" />
+        <FileTypeIcon name={file.name} size={14} />
         {name}
         <span className="shrink-0 text-[12px]">{t("attach.unavailable")}</span>
       </span>
@@ -768,7 +768,7 @@ function CompactFileChip({ file, message, linked, save, preview, className }: {
           {...chipNameAction(preview, save, file.name, save.retryable)}
           className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-full ps-2.5 pe-2 transition-colors hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-wait"
         >
-          <FileText size={14} className="shrink-0" aria-hidden="true" />
+          <FileTypeIcon name={file.name} size={14} />
           {name}
           {preview.opens ? <Eye size={13} className="shrink-0" aria-hidden="true" /> : save.state === "saving" ? (
             <LoaderCircle size={13} className="shrink-0 animate-spin" aria-hidden="true" />
