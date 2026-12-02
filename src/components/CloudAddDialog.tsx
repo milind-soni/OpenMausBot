@@ -13,7 +13,7 @@ import { blockedProblem, cloudAddView, offerPlan, sameTerms, startedSleeps, type
 import { t } from "@/lib/i18n";
 import { welcomeOnScreen } from "@/lib/onboarding";
 import { hasBotsHere } from "@/lib/move-changes";
-import { useStore } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { AddCloudFlow } from "./cloud-buy/AddCloudFlow";
 import { ChooseScreen } from "./cloud-buy/ChooseScreen";
 import { OneCloudScreen, StatusScreen } from "./cloud-buy/OneCloudScreen";
@@ -118,8 +118,12 @@ type AutoOpen = number | "off" | "done" | null;
 type Note = "copied" | "pay-failed" | "interest-sent" | "interest-failed" | null;
 
 export function CloudAddDialog({ now = Date.now }: { now?: () => number }) {
-  const { state, dispatch } = useStore();
-  const request = state.cloudAdd;
+  const { request, profileEmail, botsHere } = useStoreSelector((s) => ({
+    request: s.cloudAdd,
+    profileEmail: s.config?.profile?.email?.trim() || null,
+    botsHere: hasBotsHere({ bots: s.bots, cloudHome: s.config?.cloudHome === true, desktop: Boolean(window.ogb), remote: window.ogb?.remoteClient?.active === true }),
+  }), sameFields);
+  const dispatch = useStoreDispatch();
   const bridge = cloudAccountBridge();
   const [account, setAccount] = useState<CloudAccountState | null>(null);
   const [offer, setOffer] = useState<CloudOffer | null | undefined>(undefined);
@@ -141,7 +145,7 @@ export function CloudAddDialog({ now = Date.now }: { now?: () => number }) {
   const [terms, setTerms] = useState(false);
   const [extraWide, setExtraWide] = useState(false);
   const open = Boolean(request && bridge);
-  const profileEmail = state.config?.profile?.email?.trim() || null;
+
   // Over the welcome flow the sheet is as good as closed for "ready": main notifies, and nothing switches the window away.
   const overWelcome = welcomeOnScreen();
   useEffect(() => {
@@ -389,7 +393,7 @@ export function CloudAddDialog({ now = Date.now }: { now?: () => number }) {
     close,
   };
   const ui: CloudAddUi = { chosen, current: currentTier(account), offerShown, now: now(), busy, openFailed,
-    botsHere: hasBotsHere({ bots: state.bots, cloudHome: state.config?.cloudHome === true, desktop: Boolean(window.ogb), remote: window.ogb?.remoteClient?.active === true }), email: form.email, code: form.code, profileEmail, look: shownLook,
+    botsHere, email: form.email, code: form.code, profileEmail, look: shownLook,
     counting: typeof auto === "number" ? auto : null, copied: note === "copied", payFailed: note === "pay-failed",
     interest: note === "interest-sent" ? "sent" : note === "interest-failed" ? "failed" : null };
   return <CloudAddSheet kind={view.kind} staging={account?.staging === true} onClose={close}><CloudAddPanel view={view} ui={ui} actions={actions} /></CloudAddSheet>;
