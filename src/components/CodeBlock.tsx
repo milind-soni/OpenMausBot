@@ -164,6 +164,47 @@ const highlightKey = (lang: string, code: string) => `${lang}:${codeHash(code)}`
 // Shiki tokenizes on the renderer's main thread: 100 KB of TypeScript took 1.1 s, 1 MB took 12 s.
 export const HIGHLIGHT_MAX_CHARS = 100_000;
 
+/** Colourings waiting for the page to be idle, one per idle period, in the order their blocks mounted. */
+const idleColouring: Array<{ key: string; code: string; lang: string }> = [];
+let idleColouringRuns = false;
+function nextIdleColouring() {
+  const job = idleColouring.shift();
+  if (!job) {
+    idleColouringRuns = false;
+    return;
+  }
+  const run = (deadline?: IdleDeadline) => {
+    // Only a long idle period: a job is a tokenizing pass (and, the first time, a grammar) that must not hold up a
+    // switch's answer or a frame. A short one waits for the next.
+    if (deadline && deadline.timeRemaining() < IDLE_COLOURING_MIN_MS) {
+      requestIdleCallback(run);
+      return;
+    }
+    if (highlightCache.has(job.key)) return nextIdleColouring();
+    highlightFence(job.code, job.lang).then((out) => rememberHighlight(job.key, out)).catch(() => {}).finally(nextIdleColouring);
+  };
+  if (typeof requestIdleCallback === "function") requestIdleCallback(run);
+  else setTimeout(run, 50);
+}
+const IDLE_COLOURING_MIN_MS = 10;
+/**
+ * Colours a block that is not near the screen while the page is idle, into the cache only: the first scroll that brings
+ * it near then swaps in markup already made, and the highlighter and its grammar load before anyone scrolls, not during
+ * the scroll. Returns the cancel, for a block that unmounts or comes near first.
+ */
+export function colourWhenIdle(key: string, code: string, lang: string): () => void {
+  const job = { key, code, lang };
+  idleColouring.push(job);
+  if (!idleColouringRuns) {
+    idleColouringRuns = true;
+    nextIdleColouring();
+  }
+  return () => {
+    const at = idleColouring.indexOf(job);
+    if (at >= 0) idleColouring.splice(at, 1);
+  };
+}
+
 export interface CodeBlockProps {
   code: string;
   lang: string;
@@ -236,6 +277,7 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
       alive = false;
     };
   }, [code, lang, key, near]);
+  useEffect(() => (key !== null && !near && !highlightCache.has(key) ? colourWhenIdle(key, code, lang || "text") : undefined), [code, lang, key, near]);
 
   const download = () => {
     const filename = getSnippetFileName(lang);

@@ -6095,7 +6095,7 @@
   "computer.preview.cantConnect": "เชื่อมต่อกับหน้าจอไม่ได้",
   "computer.preview.retry": "ลองดูตัวอย่างอีกครั้ง",
   "computer.linux.title": "การควบคุมในเครื่อง",
-  "computer.linux.meta": "เบต้า · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.41.3",
+  "computer.linux.meta": "เบต้า · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.63.3",
   "computer.linux.metaOmarchy": "ทดลองใช้ · Omarchy (Hyprland) · Wayland",
   "computer.linux.ready": "พร้อมใช้งาน",
   "computer.linux.waylandBadge": "ใช้บน Wayland ไม่ได้",

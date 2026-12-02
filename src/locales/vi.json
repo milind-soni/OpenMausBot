@@ -3671,7 +3671,7 @@
   "computer.preview.cantConnect": "Không thể kết nối với màn hình.",
   "computer.preview.retry": "Thử tải lại xem trước",
   "computer.linux.title": "Điều khiển cục bộ",
-  "computer.linux.meta": "Beta · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.41.3",
+  "computer.linux.meta": "Beta · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.63.3",
   "computer.linux.metaOmarchy": "Thử nghiệm · Omarchy (Hyprland) · Wayland",
   "computer.linux.ready": "Sẵn sàng",
   "computer.linux.waylandBadge": "Không khả dụng trên Wayland",
