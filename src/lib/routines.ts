@@ -3,6 +3,7 @@ export type {
   RoutineSchedule,
   RoutineScheduleInput,
   RoutineRunOn,
+  RoutineComputer,
   RoutineTarget,
   RoutineGoalStatus,
   RoutineContextAttachment,

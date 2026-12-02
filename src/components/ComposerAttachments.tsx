@@ -9,7 +9,7 @@ import {
   type Attachment,
   type PasteAttachment,
 } from "@/lib/composer-attachments";
-import { AttachmentPreviewDialog, previewImage, type PreviewImage } from "./AttachmentPreview";
+import { LazyAttachmentPreviewDialog, previewImage, type PreviewImage } from "./AttachmentPreview";
 import { CitationBadge } from "./CitationUI";
 import type { CitationAttachment } from "@/lib/citations";
 import { t } from "@/lib/i18n";
@@ -18,6 +18,11 @@ import { attachNoticeText, pasteSummaryText, sizeText } from "@/lib/attach-notic
 /** Electron 32 removed File.path — only the preload can name a file. */
 export function pathForFile(file: File): string {
   return window.ogb?.getPathForFile?.(file) ?? "";
+}
+
+/** A file's place for a bot on this same computer: the desktop app on its own server, never one paired to another. */
+export function localPathForFile(file: File): string {
+  return window.ogb?.remoteClient?.active === true ? "" : pathForFile(file);
 }
 
 export function ComposerAttachments({
@@ -84,6 +89,7 @@ export function ComposerAttachments({
         const { attachments, problems } = await intakeFiles(files, {
           allowImages: callbacks.current.allowImages,
           getPath: pathForFile,
+          localPath: localPathForFile,
           uploadImage: callbacks.current.uploadImage,
           imageSlots: callbacks.current.imageSlots,
           imageBytes: callbacks.current.imageBytes,
@@ -212,7 +218,7 @@ export function ComposerAttachments({
           )}
         </div>
       )}
-      {preview && <AttachmentPreviewDialog image={preview} onClose={() => setPreview(null)} />}
+      {preview && <LazyAttachmentPreviewDialog image={preview} onClose={() => setPreview(null)} />}
     </>
   );
 }

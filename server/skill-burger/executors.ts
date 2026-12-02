@@ -9,10 +9,14 @@ import { dirname, isAbsolute, relative, resolve as resolvePath, sep } from "node
 import { appToolCall } from "../connector-app-tools.ts";
 import { toolData } from "../connected-reads.ts";
 import { killCliTree, spawnCli } from "../procs.ts";
+import { unsafeFileNameProblem } from "../skill-folder.ts";
+import { runComputerStep } from "./computer-step.ts";
+import type { DeskReach } from "./desk-caller.ts";
 import type { ExecResult, StepExecutors } from "./runner.ts";
 
 const MULTI_EXECUTE = "COMPOSIO_MULTI_EXECUTE_TOOL";
 const FILE_OUTSIDE = "a saved step writes files only inside this conversation's folder";
+const FILE_NAME = "a saved step's file name must be one the folders store as an ordinary file";
 const NO_FOLLOW = typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0;
 
 function isInside(root: string, candidate: string): boolean {
@@ -25,6 +29,9 @@ function writeInside(cwd: string, path: string, content: string): ExecResult {
   const target = resolvePath(root, path);
   const inside = relative(root, target);
   if (!inside || !isInside(root, target)) return { ok: false, error: FILE_OUTSIDE };
+  // Containment alone is not enough: `NUL` opens a device and stores nothing, and `report.txt:notes` writes an NTFS
+  // alternate stream that the person's own tools do not show - both inside the folder, both reported as written.
+  for (const part of inside.split(sep)) if (unsafeFileNameProblem(part)) return { ok: false, error: FILE_NAME };
   const dir = dirname(target);
   // Check the deepest existing ancestor before creating folders so a symlinked directory cannot escape mkdirSync.
   for (let cur = dir; cur !== root;) {
@@ -77,6 +84,8 @@ export interface ExecutorContext {
   connected?: () => Promise<readonly string[] | null>;
   /** The shell a command runs in on this computer. */
   shell?: { command: string; args: (script: string) => string[] };
+  /** The computer this run's turn mounted, through the same gates the turn's own calls meet. */
+  desk?: () => DeskReach | null;
 }
 
 const tooLarge = (maxBytes: number): ExecResult => ({ ok: false, error: `the output went over ${Math.round(maxBytes / 1024)} KB`, tooLarge: true });
@@ -164,8 +173,44 @@ async function runOnVm(context: ExecutorContext, input: Parameters<StepExecutors
   if (vm.status !== 409 || vm.body.code !== "no_vm_for_turn") return { ok: false, error: String(vm.body.error ?? "the command failed") };
   const computer = await context.internal("computer", "/api/internal/computer/mcp", { jsonrpc: "2.0", id: rpcId(), method: "tools/call", params: { name: "exec", arguments: { command } } }, input.signal);
   if (!computer.ok) return { ok: false, error: String(vm.body.error ?? computer.body.error ?? "there is no cloud computer to run this on") };
-  const result = callText(computer.body);
-  return result.ok && typeof result.output === "string" && Buffer.byteLength(result.output) > input.maxBytes ? tooLarge(input.maxBytes) : result;
+  return finishCloudCommand(context, computer.body, input);
+}
+
+async function finishCloudCommand(context: ExecutorContext, first: Record<string, unknown>, input: Parameters<StepExecutors["shell"]>[0]): Promise<ExecResult> {
+  let frame = first;
+  let processId: string | undefined;
+  for (;;) {
+    input.signal.throwIfAborted();
+    const result = callText(frame);
+    if (!result.ok) return result;
+    if (Buffer.byteLength(String(result.output)) > input.maxBytes) return tooLarge(input.maxBytes);
+    const content = record(frame.result)?.content;
+    const progress = (Array.isArray(content) ? content : []).flatMap((part) => {
+      const text = record(part)?.text;
+      if (typeof text !== "string") return [];
+      try {
+        const value = record(JSON.parse(text));
+        return value && typeof value.status === "string" ? [value] : [];
+      } catch { return []; }
+    })[0];
+    if (!progress) return processId ? { ok: false, error: "The cloud computer did not return the command's status. Check it before retrying." } : result;
+    if (progress.status === "finished") {
+      if (!Number.isInteger(progress.exitCode)) return { ok: false, error: "The cloud command's exit code is unknown. Check it before retrying." };
+      return progress.exitCode === 0 ? { ok: true, output: progress } : {
+        ok: false, error: String(progress.stderr || progress.stdout || `exit code ${progress.exitCode}`),
+      };
+    }
+    if (progress.status !== "running") return { ok: false, error: String(progress.note || progress.stderr || "The cloud computer lost track of the command. Check it before retrying.") };
+    if (typeof progress.processId !== "string" || !progress.processId || (processId && progress.processId !== processId)) {
+      return { ok: false, error: "The cloud computer did not identify the running command. Check it before retrying." };
+    }
+    processId = progress.processId;
+    const status = await context.internal("computer", "/api/internal/computer/mcp", {
+      jsonrpc: "2.0", id: rpcId(), method: "tools/call", params: { name: "exec_status", arguments: { process_id: processId, wait_seconds: 20 } },
+    }, input.signal);
+    if (!status.ok) return { ok: false, error: String(status.body.error ?? "The cloud computer could not report the command's status. Check it before retrying.") };
+    frame = status.body;
+  }
 }
 
 /** Single-quoted for a POSIX shell: the value is data, never code. */
@@ -188,6 +233,7 @@ export function appFrame(tool: string, args: Record<string, unknown>, account: s
 export function createExecutors(context: ExecutorContext): StepExecutors {
   return {
     ...(context.connected ? { connected: context.connected } : {}),
+    computer: (input) => runComputerStep(input.step, { reach: context.desk?.() ?? null, fill: input.fill, action: input.action, signal: input.signal }),
     // A delegate step's hand-offs go through coordinate_bots' own route, as this turn: the same reach, limits and receipts.
     async teammates(signal) {
       const answer = await context.internal("agents", `/api/internal/agents?self=${encodeURIComponent(context.botId)}`, undefined, signal);

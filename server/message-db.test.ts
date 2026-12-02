@@ -23,6 +23,7 @@ import { closeMessageDb,
   latestSaidByBot,
   markNotificationLogRead,
   prepared,
+  readMessage,
   readMessageText,
   recentMessages,
   recentNotificationLog,
@@ -33,6 +34,8 @@ import { closeMessageDb,
   recallMessages,
   searchMessages,
   setActiveLeaf,
+  attachmentNameIndex,
+  threadsReferencing,
   updateMessage, describeMissingFts5 } from "./message-db.ts";
 import type { NotificationLogEntry } from "../shared/notification.ts";
 import { withPeerProvenance } from "./peer-provenance.ts";
@@ -48,6 +51,14 @@ const msg = (id: string, text: string, extra: Partial<Message> = {}): Message =>
   text,
   at: Date.now(),
   ...extra,
+});
+const UPLOAD_A = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png";
+const UPLOAD_B = "9e8d7c6b-5a49-4f3e-ab1a-0c9d8e7f6a5b.jpg";
+const storedUpload = (name: string): NonNullable<Message["attachments"]>[number] => ({
+  kind: "file",
+  path: join(DATA_DIR, "attachments", name),
+  mime: "application/pdf",
+  name: "notes.pdf",
 });
 
 describe("message-db", () => {
@@ -186,6 +197,50 @@ describe("message-db", () => {
     const counts = breaker.prepare("SELECT thread_id, count(*) AS n FROM messages GROUP BY thread_id ORDER BY thread_id").all();
     breaker.close();
     expect(counts.map((row) => ({ ...row }))).toEqual([{ thread_id: "r1", n: 1 }, { thread_id: "r2", n: 1 }]);
+  });
+
+  it("threadsReferencing answers a stored upload's name from the index: a patch-added name is found and a patch-removed one is not", () => {
+    insertMessage("t1", msg("m1", "hello", { attachments: [storedUpload(UPLOAD_B)] }));
+    expect(threadsReferencing(UPLOAD_A)).toEqual([]); // the first query builds the index from the rows
+    insertMessage("t1", msg("m2", "", { attachments: [storedUpload(UPLOAD_A)] }));
+    expect(threadsReferencing(UPLOAD_A)).toEqual(["t1"]);
+    // host/turn-attachments.ts patches attachments onto an existing reply, and the upsert keeps the row's old rowid:
+    updateMessage("t1", msg("m2", ""));
+    expect(threadsReferencing(UPLOAD_A)).toEqual([]);
+    expect(threadsReferencing(UPLOAD_B)).toEqual(["t1"]);
+  });
+
+  it("threadsReferencing stops finding a name once a thread that named it is deleted", () => {
+    insertMessage("t1", msg("m1", "", { attachments: [storedUpload(UPLOAD_A)] }));
+    insertMessage("t2", msg("m1", "", { attachments: [storedUpload(UPLOAD_A)] }));
+    expect(threadsReferencing(UPLOAD_A).sort()).toEqual(["t1", "t2"]);
+    deleteThread("t2");
+    expect(threadsReferencing(UPLOAD_A)).toEqual(["t1"]);
+  });
+
+  it("threadsReferencing rebuilds the attachment-name index when messages.db reopens, so it stays exact", () => {
+    insertMessage("t1", msg("m1", "", { attachments: [storedUpload(UPLOAD_A)] }));
+    expect(threadsReferencing(UPLOAD_A)).toEqual(["t1"]);
+    closeMessageDb();
+    insertMessage("t2", msg("m1", "", { attachments: [storedUpload(UPLOAD_A)] })); // the reopen resets the index; the write hook is quiet until the next build
+    expect(threadsReferencing(UPLOAD_A).sort()).toEqual(["t1", "t2"]);
+    expect(threadsReferencing(UPLOAD_B)).toEqual([]);
+  });
+
+  it("threadsReferencing reads the rows for a name no stored upload can have", () => {
+    insertMessage("t1", msg("m1", "saved it as my notes.txt in the folder"));
+    expect(threadsReferencing("my notes.txt")).toEqual(["t1"]);
+    expect(threadsReferencing("no-such-thing.txt")).toEqual([]);
+  });
+
+  it("builds the attachment-name index once, not per query or per write", () => {
+    const before = attachmentNameIndex.builds;
+    insertMessage("t1", msg("m1", "", { attachments: [storedUpload(UPLOAD_A)] }));
+    threadsReferencing(UPLOAD_A);
+    threadsReferencing(UPLOAD_A);
+    updateMessage("t1", msg("m1", "edited", { attachments: [storedUpload(UPLOAD_A)] }));
+    expect(threadsReferencing(UPLOAD_A)).toEqual(["t1"]);
+    expect(attachmentNameIndex.builds).toBe(before + 1);
   });
 
   it("recall ranks by relevance, scopes to the given threads, and survives updates and deletes", () => {
@@ -649,5 +704,55 @@ describe("notification_log", () => {
     expect(rows.map((r) => r.id)).not.toContain("n2");
     expect(rows[0]?.id).toBe("n502");
     expect(rows.map((r) => r.id)).toContain("n3");
+  });
+});
+
+describe("SQLite cache and prepared statement reuse", () => {
+  beforeEach(() => {
+    closeMessageDb();
+    rmSync(DATA_DIR, { recursive: true, force: true });
+    mkdirSync(DATA_DIR, { recursive: true });
+  });
+
+  it("applies the 16 MiB page cache PRAGMA and reuses cached statements until closed", () => {
+    const row = prepared("PRAGMA cache_size").get() as { cache_size: number };
+    expect(row.cache_size).toBe(-16384);
+    const first = prepared("SELECT 1 AS n");
+    expect(prepared("SELECT 1 AS n")).toBe(first);
+    closeMessageDb();
+    expect(prepared("SELECT 1 AS n") === first).toBe(false);
+  });
+
+  it("reads and writes through its cached statements again after the database is closed and reopened", () => {
+    insertMessage("t-cache", msg("m1", "before close"));
+    expect(readMessage("t-cache", "m1")?.text).toBe("before close");
+    const cached = prepared("SELECT json FROM messages WHERE thread_id = ? AND id = ?");
+    closeMessageDb();
+    // The closed database's statement is finalized with it, and none of the cached functions reach for it.
+    expect(() => cached.get("t-cache", "m1")).toThrow();
+    expect(readMessage("t-cache", "m1")?.text).toBe("before close");
+    insertMessage("t-cache", msg("m2", "after reopen"));
+    updateMessage("t-cache", msg("m2", "after reopen, edited"));
+    expect(readMessage("t-cache", "m2")?.text).toBe("after reopen, edited");
+    expect(prepared("SELECT json FROM messages WHERE thread_id = ? AND id = ?") === cached).toBe(false);
+  });
+
+  // Windows will not delete a file SQLite holds open.
+  it.skipIf(process.platform === "win32")("prepares afresh on the new database when db() opens again because its file went", () => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      insertMessage("t-moved", msg("m1", "on the old file"));
+      const cached = prepared("SELECT json FROM messages WHERE thread_id = ? AND id = ?");
+      expect(readMessage("t-moved", "m1")).not.toBeNull();
+      for (const suffix of ["", "-wal", "-shm"]) rmSync(join(DATA_DIR, `messages.db${suffix}`), { force: true });
+      clock.mockReturnValue(now + 1_000);
+      expect(readMessage("t-moved", "m1")).toBeNull();
+      expect(prepared("SELECT json FROM messages WHERE thread_id = ? AND id = ?") === cached).toBe(false);
+      insertMessage("t-moved", msg("m2", "on the new file"));
+      expect(readMessage("t-moved", "m2")?.text).toBe("on the new file");
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

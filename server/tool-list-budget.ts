@@ -39,8 +39,12 @@ export function definitionListBytes(tools: readonly ListedTool[]): number {
 }
 
 /** Tools never to be the ones the CLI leaves out, most important first. It drops the largest first, so when a list cannot
- * fit these are made smaller still. */
-export const PROTECTED_TOOLS: readonly string[] = ["coordinate_bots", "start_thread", "show_html", "trigger", "memory_update", "attach_file"];
+ * fit these are made smaller still. `request_credential` is how a bot reads a Vault secret and how any engine asks for a
+ * missing key, and the connected-apps entry tools are the only way to search and run an app action. */
+export const PROTECTED_TOOLS: readonly string[] = [
+  "coordinate_bots", "request_credential", "start_thread", "show_html", "trigger", "memory_update", "attach_file",
+  "COMPOSIO_SEARCH_TOOLS", "COMPOSIO_MULTI_EXECUTE_TOOL", "COMPOSIO_MANAGE_CONNECTIONS",
+];
 
 /** Tool descriptions are cut to this many characters before any is cut further. */
 export const TOOL_DESCRIPTION_FLOOR = 120;
@@ -95,6 +99,21 @@ function acceptsArray(type: unknown): boolean {
   return type === "array" || (Array.isArray(type) && type.includes("array"));
 }
 
+function withArrayItems(node: unknown, root: Json): unknown {
+  if (!isObject(node)) return node;
+  const result = Object.fromEntries(Object.entries(node).map(([key, value]) => {
+    if (SCHEMA_MAPS.has(key) && isObject(value)) {
+      return [key, Object.fromEntries(Object.entries(value).map(([name, child]) => [name, withArrayItems(child, root)]))];
+    }
+    if (SCHEMA_LISTS.has(key) && Array.isArray(value)) {
+      return [key, value.map((child) => withArrayItems(child, root))];
+    }
+    return [key, SCHEMA_SLOTS.has(key) ? withArrayItems(value, root) : value];
+  }));
+  if (acceptsArray(node.type) && !("items" in node)) result.items = itemsOf(node, root);
+  return result;
+}
+
 /** A top-level field that holds an object, or a nested value, as just its type and choices. Gemini requires `items` on
  * every array: a list of objects keeps `{type:"object"}`, and any other array keeps its item type (a string when that
  * type cannot be named). A field that is not nested stays as it was, except an array that would otherwise go out with
@@ -138,7 +157,11 @@ export function withDescriptionLevel<T extends ListedTool>(tools: readonly T[], 
 
 /** Each tool's schema as a model is shown it. */
 export function withCompactSchemas<T extends ListedTool>(tools: readonly T[]): T[] {
-  return tools.map((tool) => (isObject(tool.inputSchema) ? { ...tool, inputSchema: compactAdvertisedSchema(tool.inputSchema) } : tool));
+  return tools.map((tool) => {
+    if (!isObject(tool.inputSchema)) return tool;
+    const schema = compactAdvertisedSchema(tool.inputSchema);
+    return { ...tool, inputSchema: withArrayItems(schema, schema) };
+  });
 }
 
 function longest(tools: readonly ListedTool[], of: (tool: ListedTool) => string[]): number {

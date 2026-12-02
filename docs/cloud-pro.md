@@ -2384,8 +2384,8 @@ first one due shows, and it takes the launch (`launchNotice`, kept for the
 window's session, so a reload is the same launch). After it, only the
 product-updates question may follow in that launch; every other notice waits for
 a later launch, in the list's order. A new notice is one entry in `NOTICES` and
-its fact in AppNotices. So What's new and Boat's credit offer never share a
-launch: What's new comes first, and the Boat card waits for a later one.
+its fact in AppNotices. So What's new and a later card never share a
+launch: What's new comes first, and the card waits for a later one.
 
 1. **What's new** (`whats-new/WhatsNewPopup`, campaign id `whats-new-2026-11c`):
    one centered popup with its slides, **Next** and **Back**, its dots
@@ -2396,7 +2396,8 @@ launch: What's new comes first, and the Boat card waits for a later one.
    and in this desktop's own record (`electron/desktop-prefs.mjs`), so every
    port the app's page is served on agrees. A close also counts as seeing the
    earlier What's new (`whats-new-2026-11b`, `whats-new-2026-11`), the Teams
-   popup and ModelGo's sponsor card, so nobody sees those again; a new campaign
+   popup and ModelGo's first sponsor card (never its card of
+   `modelgo-offer-2026-12`), so nobody sees those again; a new campaign
    id shows it once more to everyone who closed them. It is the launch's notice,
    centred, on every page but a branded build's, never during setup (the
    welcome, the tour), before a new install's first reply, a call, a move,
@@ -2468,7 +2469,14 @@ launch: What's new comes first, and the Boat card waits for a later one.
 4. **This computer's My Cloud card** (`CloudNotice`): a ready My Cloud for
    someone with a plan, or **Sign in again** where the sign-in ended (Not now
    kept per card).
-5. **Star us on GitHub**, asked once.
+5. **ModelGo, a sponsor** (`ModelgoOfferCard`, id `modelgo-offer-2026-12`):
+   once per person, after What's new and every notice to act on, never in a
+   launch another notice took. **Get a ModelGo key** opens its site, **Add
+   key** (where this person may save one) opens Settings at its key; either,
+   Not now, its X or Escape end it for good. Not for someone with ModelGo set
+   up, a Team Cloud's members, a branded build, an organization that refuses
+   ModelGo or with promotional messages off. What's new never counts it seen.
+6. **Star us on GitHub**, asked once.
 
 None of them shows over setup (the welcome flow, the tour, and on My Cloud its
 engine sign-in and its setup checklist until that is done or hidden), a dialog,

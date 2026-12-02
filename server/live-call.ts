@@ -1,7 +1,8 @@
 // The provider key never leaves the harness: the renderer only ever holds the SDP answer and its media connection.
 import { CLOUD_HOME_PLACE } from "./system-prompt.ts";
-import type { LiveProvider } from "../shared/wire.ts";
+import type { LiveHistoryLimits, LiveProvider } from "../shared/wire.ts";
 import type { Message } from "./store.ts";
+import { LIVE_STANDBY_IDLE_SECONDS_DEFAULT, resolveLiveHistoryLimits } from "../shared/live-call.ts";
 
 export const LIVE_MODEL = "gpt-live-1";
 const OPENAI_BASE = "https://api.openai.com";
@@ -52,11 +53,13 @@ export interface LiveEndpoint {
   apiBase: string;
   /** The OpenAI model id, the Azure deployment name, the Fish Audio agent id or ElevenLabs agent id ('' until one is set up) or the Gemini Live model id. */
   model: string;
+  /** A selected Fish agent belongs to its account and is never modified by the harness. */
+  fixedAgent?: true;
 }
 
 export function liveProviderName(provider: LiveProvider): string {
   return provider === "azure" ? "Azure OpenAI" : provider === "fish" ? "Fish Audio" : provider === "gemini" ? "Gemini" : provider === "elevenlabs" ? "ElevenLabs"
-    : provider === "custom" ? "The custom endpoint" : "OpenAI";
+    : provider === "codex" ? "Codex" : provider === "custom" ? "The custom endpoint" : "OpenAI";
 }
 
 /** Only a loopback http URL is accepted, read at call time. */
@@ -138,10 +141,6 @@ export function liveAuthHeaders(provider: LiveProvider, key: string): Record<str
   return provider === "azure" ? { "api-key": key } : { authorization: `Bearer ${key}` };
 }
 
-// The API caps startup history at 128 messages / 8,192 tokens; stay well inside it.
-const HISTORY_MESSAGES = 8;
-const HISTORY_MESSAGE_CHARS = 600;
-const HISTORY_TOTAL_CHARS = 6_000;
 const CREATE_TIMEOUT_MS = 20_000;
 
 export interface LiveBot {
@@ -229,18 +228,36 @@ export function spokenHangUp(text: string): boolean {
     || ZH_HANG_UP.test(text.trim().replace(ZH_HANG_UP_LEAD, ""));
 }
 
-export function liveInitialInput(history: LiveHistoryMessage[]) {
+/** Picks the newest non-empty messages inside the configured chat-history limits, capped by `provider`. */
+export function selectLiveHistory(
+  history: LiveHistoryMessage[],
+  limits?: Partial<LiveHistoryLimits>,
+  provider: LiveProvider = "openai",
+): LiveHistoryMessage[] {
+  const { historyMessages, historyMessageChars, historyTotalChars } = resolveLiveHistoryLimits(limits, provider);
+  if (historyMessages <= 0 || historyMessageChars <= 0 || historyTotalChars <= 0) return [];
   const picked: LiveHistoryMessage[] = [];
   let total = 0;
   for (const message of [...history].reverse()) {
-    if (picked.length >= HISTORY_MESSAGES) break;
-    const text = message.text.replace(/\s+/g, " ").trim().slice(0, HISTORY_MESSAGE_CHARS);
+    if (picked.length >= historyMessages) break;
+    const text = message.text.replace(/\s+/g, " ").trim().slice(0, historyMessageChars);
     if (!text) continue;
-    if (total + text.length > HISTORY_TOTAL_CHARS) break;
+    if (total + text.length > historyTotalChars) {
+      if (picked.length === 0) picked.unshift({ role: message.role, text: text.slice(0, historyTotalChars) });
+      break;
+    }
     total += text.length;
     picked.unshift({ role: message.role, text });
   }
-  return picked.map((message) => message.role === "user"
+  return picked;
+}
+
+export function liveInitialInput(
+  history: LiveHistoryMessage[],
+  limits?: Partial<LiveHistoryLimits>,
+  provider: LiveProvider = "openai",
+) {
+  return selectLiveHistory(history, limits, provider).map((message) => message.role === "user"
     ? { type: "message" as const, role: "user" as const, content: [{ type: "input_text" as const, text: message.text }] }
     : { type: "message" as const, role: "assistant" as const, content: [{ type: "output_text" as const, text: message.text }] });
 }
@@ -259,6 +276,9 @@ export interface CreateLiveSessionInput {
   cloudHome: boolean;
   voice?: string;
   endpoint?: LiveEndpoint;
+  standby?: boolean;
+  standbyIdleSeconds?: number;
+  historyLimits?: Partial<LiveHistoryLimits>;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }
@@ -272,13 +292,17 @@ export async function createLiveSession(input: CreateLiveSessionInput): Promise<
   if (!input.sdp.trim() || Buffer.byteLength(input.sdp) > MAX_SDP_BYTES) {
     throw new LiveSessionError("The call could not start: the connection offer was invalid.", 400);
   }
-  const initialInput = liveInitialInput(input.history);
+  const initialInput = liveInitialInput(input.history, input.historyLimits, endpoint.provider);
   const body = {
     session: {
       model: endpoint.model,
       instructions: liveInstructions(input.bot, { cloudHome: input.cloudHome }),
       delegation: { type: "client" },
       audio: { output: { voice: liveVoice(input.voice) } },
+      ...(endpoint.provider === "openai" && input.standby ? {
+        wake_policy: { type: "speech" },
+        idle_timeout_s: input.standbyIdleSeconds ?? LIVE_STANDBY_IDLE_SECONDS_DEFAULT,
+      } : {}),
       // Azure's GPT-Live refuses `session.client` ("Unknown parameter"): see LIVE_DATA_CHANNEL for who may hold such a call.
       ...(endpoint.provider === "azure" ? {} : { client: { data_channel: LIVE_DATA_CHANNEL } }),
       ...(initialInput.length ? { input: initialInput } : {}),

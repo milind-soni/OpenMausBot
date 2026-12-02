@@ -206,7 +206,7 @@ const RECONNECT_EVERY_MS = 15 * 60_000;
 const LINK_RETRY_MS = [2_000, 5_000, 15_000, 60_000];
 /** Lending that is failing, as the menu and a notification say it; a sleeping Cloud or a Pause is no failure. */
 const WHY_NOT_LENT = Object.freeze({ "connect-first": "native.lendTray.whySignIn", "machine-changed": "native.lendTray.whyMoved", "account-changed": "native.lendTray.whyAccount", "not-cloud": "native.lendTray.whyMoved", "not-own": "native.lendTray.whyMoved" });
-const whyNotLent = problem => WHY_NOT_LENT[problem] ?? "native.lendTray.whyUnreachable";
+const whyNotLent = (problem, why) => ({ shared: "native.lendTray.whyShared", "not-owner": "native.lendTray.whyNotOwner" })[why] ?? WHY_NOT_LENT[problem] ?? "native.lendTray.whyUnreachable";
 /** The link carried bytes this recently: the tray says the computer is in use. */
 const IN_USE_MS = 5_000;
 /** The menu keeps naming the bot that acted here this long after its last action, so it doesn't flicker between steps. */
@@ -303,7 +303,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
     if (paused) return [];
     const failing = lent.flatMap(env => {
       const now = status.get(env.id);
-      return now && !now.connected && now.problem !== "asleep" && now.problem !== "paused" && (now.problem || now.error) ? [{ name: env.name, why: t(whyNotLent(now.problem)) }] : [];
+      return now && !now.connected && now.problem !== "asleep" && now.problem !== "paused" && (now.problem || now.error) ? [{ name: env.name, why: t(whyNotLent(now.problem, now.why)) }] : [];
     });
     const ended = environments().flatMap(env => {
       const record = records[env.id], reason = record?.stopped?.reason;
@@ -438,7 +438,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
   const cloudIdentity = async env => {
     const described = await describe(env), { auth, info } = described;
     const own = ownHomeId(env);
-    if (own !== null && (auth.own !== true || info.environmentId !== own)) throw Object.assign(new Error(t("native.lend.homeChanged")), { problem: "not-cloud" });
+    if (own !== null && (auth.own !== true || info.environmentId !== own)) throw Object.assign(new Error(t("native.lend.homeChanged")), { problem: "not-cloud", ...(info.environmentId === own ? { why: ownServerRefusal(auth) } : {}) });
     if ((own === null && auth.cloudHome !== true) || !Array.isArray(auth.scopes) || !auth.scopes.includes("admin")) throw Object.assign(new Error("This server is not My Cloud"), { problem: "not-cloud" });
     takes(env, described);
     return info;
@@ -447,7 +447,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
   const ownIdentity = async env => {
     const described = await describe(env, false);
     if (!ownServerSession(described.auth)) throw Object.assign(new Error(t("native.lend.notOwnServer")), { problem: "not-own", why: ownServerRefusal(described.auth) ?? "not-owner" });
-    if (!described.supported) throw Object.assign(new Error(UPDATE_SERVER), { why: "old" });
+    if (!described.supported) throw described.auth.lendingOff === true ? Object.assign(new Error(t("native.lend.sharingOff")), { why: "off" }) : Object.assign(new Error(UPDATE_SERVER), { why: "old" });
     takes(env, { ...described, link: false, chrome: false });
     return described.info;
   };
@@ -630,7 +630,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
             continue;
           }
           const problem = grant.cloud ? error.problem ?? (error.status === 401 || error.status === 403 ? "connect-first" : "waiting") : undefined;
-          if (!signal.aborted) status.set(env.id, { connected: false, error: error.message, ...(problem ? { problem } : {}) });
+          if (!signal.aborted) status.set(env.id, { connected: false, error: error.message, ...(problem ? { problem } : {}), ...(problem && error.why ? { why: error.why } : {}) });
           changed();
           // Its session on My Cloud ended (unused for a month, or signed out there): sign back in rather than wait for a click.
           if (problem === "connect-first" && reconnect && !signal.aborted && now() - (reconnected.get(env.id) ?? -Infinity) >= RECONNECT_EVERY_MS) {
@@ -865,7 +865,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
     },
     /** Whether `env` is a server of the person's own, checked now: its identity, or null (not paired as its admin, a team
      * or Cloud, too old to take a lent computer, or not answering). */
-    ownServer: env => ownIdentity(env).catch(() => null), /** Why `env` is not a server of the person's own: ownServerRefusal's word, "old", or "unreachable". */ ownRefusal: env => ownIdentity(env).then(() => null, error => error?.why ?? "unreachable"),
+    ownServer: env => ownIdentity(env).catch(() => null), /** Why `env` is not a server of the person's own: ownServerRefusal's word, "old", "off" (its owner turned Computer sharing off there) or "unreachable". */ ownRefusal: env => ownIdentity(env).then(() => null, error => error?.why ?? "unreachable"),
     /** A server of the person's own whose pairing here was never asked about: its identity, for the popup; null once the
      * person answered for this pairing (a grant they allowed carries over to a new pairing of that same server); false
      * when it is not a server of their own. */

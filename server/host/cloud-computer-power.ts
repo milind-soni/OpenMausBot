@@ -31,7 +31,7 @@ export const CLOUD_COMPUTER_NOT_ANSWERING_YET = "the cloud computer is awake but
 export const CLOUD_COMPUTER_DISK_NOT_BACK_YET = "the cloud computer is awake but still restoring its disk";
 const REMOVAL_POLL_MS = 3_000;
 
-type ScheduledRoutine = Pick<Routine, "botId" | "runOn" | "enabled" | "nextRunAt">;
+type ScheduledRoutine = Pick<Routine, "botId" | "runOn" | "enabled" | "nextRunAt"> & Partial<Pick<Routine, "target" | "computer">>;
 
 export interface CloudComputerPowerDeps {
   cfg: AppConfig;

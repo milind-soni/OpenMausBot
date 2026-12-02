@@ -8,7 +8,8 @@ import { BotAvatar } from "@/components/Avatar";
 import { t } from "@/lib/i18n";
 import { finishTeamWelcome, markTeamWelcomeShown, teamWelcomeView, WELCOME_USE_MS } from "@/lib/team-welcome";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { api, openBot, useStore } from "@/state/store";
+import { api, openBot } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
 
 /**
@@ -17,10 +18,11 @@ import { useTeamPeople } from "@/state/team-people";
  * (PUT /api/me/welcome), so it shows once whichever device they open first, in the app or a browser.
  */
 export function TeamWelcome({ team, invitedBy }: { team: { id: string; name: string }; invitedBy: string | null }) {
-  const { state, dispatch } = useStore();
+  const bots = useStoreSelector((state) => state.bots);
+  const dispatch = useStoreDispatch();
   const showThreads = useShowThreads();
   const people = useTeamPeople();
-  const view = teamWelcomeView({ invitedBy, people: people?.people ?? [], bots: state.bots });
+  const view = teamWelcomeView({ invitedBy, people: people?.people ?? [], bots });
   const action = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     action.current?.focus({ preventScroll: true });
@@ -36,7 +38,7 @@ export function TeamWelcome({ team, invitedBy }: { team: { id: string; name: str
   const start = () => {
     done();
     dispatch({ type: "showChat" });
-    const bot = state.bots.find((candidate) => candidate.id === view.first?.id);
+    const bot = bots.find((candidate) => candidate.id === view.first?.id);
     if (bot) openBot(dispatch, bot, showThreads);
   };
   const inviter = view.inviter ? view.inviter.name.trim() || view.inviter.email : null;
@@ -62,7 +64,7 @@ export function TeamWelcome({ team, invitedBy }: { team: { id: string; name: str
         <h2 id="team-welcome-bots" className="text-[13px] font-medium text-ink-secondary">{t("teamWelcome.bots")}</h2>
         {view.bots.length ? <ul className="flex flex-col gap-2">
           {view.bots.map((bot) => {
-            const full = state.bots.find((candidate) => candidate.id === bot.id);
+            const full = bots.find((candidate) => candidate.id === bot.id);
             return <li key={bot.id} data-team-welcome-bot={bot.id} className="flex min-w-0 items-start gap-3 rounded-xl border border-hairline/50 bg-card/50 p-3">
               {full && <BotAvatar bot={full} size={28} />}
               <span className="min-w-0"><span className="block truncate text-[14px] font-medium text-ink">{bot.name}</span>

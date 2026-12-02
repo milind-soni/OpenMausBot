@@ -452,6 +452,26 @@ describe("team setup that applies on its own", () => {
     expect(h.apply).toHaveBeenCalledTimes(1);
   });
 
+  it("waits on the card at Full access when it changes or deletes a bot seen by fewer people than the Chief", async () => {
+    const h = harness(); h.autoApply.mockReturnValue("full-access"); h.peer.visibility = { people: ["ada@example.test"] };
+    const response = await h.submit([{ action: "update", botId: h.peer.id, fields: { title: "Research lead" } }]);
+    expect(response).toMatchObject({ applied: false, state: "pending" });
+    expect(h.apply).not.toHaveBeenCalled();
+    expect(h.messages[0].card?.options).toEqual(["Apply setup", "Cancel"]);
+    expect(await h.resolve(response.requestId)).toMatchObject({ duplicate: false, result: { state: "applied" } });
+    expect(h.peer.title).toBe("Research lead");
+    const deletion = await h.service.submitDeletion({ botId: h.chief.id, threadId: h.chief.threadId, targetBotId: h.peer.id, reason: "User requested deletion" });
+    expect(deletion).toMatchObject({ applied: false, state: "pending" });
+    expect(h.deleteBot).not.toHaveBeenCalled();
+  });
+
+  it("applies at Full access a change to a bot everyone who sees the Chief also sees, and new bots", async () => {
+    const h = harness(); h.autoApply.mockReturnValue("full-access");
+    h.chief.visibility = { people: ["ada@example.test"] }; h.peer.visibility = { people: ["ada@example.test", "bo@example.test"] };
+    const response = await h.submit([specialist("Mira", "Work"), { action: "update", botId: h.peer.id, fields: { title: "Research lead" } }]);
+    expect(response).toMatchObject({ applied: true, state: "applied" });
+  });
+
   it("deletes through the same guarded lifecycle without publishing a pending confirmation", async () => {
     const h = harness(); h.autoApply.mockReturnValue("full-access");
     const response = await h.service.submitDeletion({ botId: h.chief.id, threadId: h.chief.threadId, targetBotId: h.peer.id, reason: "User requested deletion" });

@@ -27,7 +27,7 @@ import { clientGroupPatchViolation, requestSource, type RequestAuth } from "../r
 import type { RoomContextTracker } from "../room-context.ts";
 import { parseConversationTurnTimeout } from "../room-turn-timeout.ts";
 import type { RoutineManager } from "../routines.ts";
-import { acceptedSendMatch, parseSendId, parseStopId, sendFingerprint, StopReceipts, type SendSequencer } from "../send-idempotency.ts";
+import { acceptedSendMatch, parseSendId, parseStopId, sendFingerprint, StopReceipts, taskCreationKey, type SendSequencer } from "../send-idempotency.ts";
 import type { SkillReview } from "../skill-review.ts";
 import { assertWithinBudget } from "../spend.ts";
 import { mentionedBots, type BotRecord, type GroupRecord, type GroupTaskPatch, type Message, type Store } from "../store.ts";
@@ -195,7 +195,14 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       }
       const request = createGroupTaskRequestSchema.safeParse(body);
       if (!request.success) return json(res, 400, { error: "title must be text" });
-      const task = store.createGroupTask(group.id, request.data.title, request.data.activate !== false);
+      const creationKey = taskCreationKey(body.sendId, group.id, auth, actorKey);
+      const existing = creationKey && store.groupTasks(group.id).find(task => task.creationKey === creationKey);
+      if (existing) {
+        const refusal = cloudThreadRefusal(auth, existing.threadId);
+        if (refusal) return json(res, 403, { error: refusal });
+        return json(res, 200, { group: own(groupWithThread(group)), task: existing } satisfies RoomTaskCreateResponse);
+      }
+      const task = store.createGroupTask(group.id, request.data.title, request.data.activate !== false, creationKey);
       if (!task) return json(res, 500, { error: "couldn't create that task" });
       // Who opened it decides who may answer its cards on a shared workspace.
       if (auth.kind === "session") threadStarters.set(task.threadId, actorKey(auth));
@@ -284,8 +291,8 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       }
       const parsedLimit = limiting ? parseConversationTurnTimeout(body.turnTimeoutMinutes) : null;
       if (parsedLimit && !parsedLimit.ok) return json(res, 400, { error: parsedLimit.error });
-      // Echoing the current title is not a rename: newer clients send it so an older server keeps the title.
-      const titleChange = renaming && body.title !== existing.title;
+      // Older clients echo the title with a pin or unpin request.
+      const titleChange = renaming && (!pinning || body.title !== existing.title);
       const notYours = titleChange ? cloudThreadRefusal(auth, m[2]) : null;
       if (notYours) return json(res, 403, { error: notYours });
       if (titleChange && groupThreadIsWorking(group.id, m[2])) {

@@ -282,7 +282,12 @@ export class SecretVault {
     const forms = secretForms(value).sort((a, b) => b.length - a.length);
     if (!forms.length) return;
     this.held.push({ forms, until });
-    if (this.held.length > HELD_LIMIT) this.held.shift();
+    // The cap bounds memory, but a secret that has not expired must stay masked: evicting the oldest regardless
+    // would unmask a live one, and that failure shows a secret rather than hiding it.
+    if (this.held.length > HELD_LIMIT) {
+      const now = this.now();
+      this.held = this.held.filter((entry) => entry.until > now);
+    }
   }
 }
 

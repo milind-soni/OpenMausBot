@@ -1,5 +1,6 @@
 import { Children, createContext, use, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Check, Copy, Ellipsis, Reply, X } from "lucide-react";
+import { Ellipsis, Reply } from "lucide-react";
+import { CopyFeedbackIcon } from "./CopyFeedbackIcon";
 import { popoverClosesOnKey, usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
@@ -34,6 +35,19 @@ export const MESSAGE_ROW = "data-message-row";
 const INTERACTIVE = "a, button, input, textarea, select, summary, label, [role=button], [contenteditable=true]";
 const OWN_MENU_MEDIA = "img, video, audio";
 const LONG_PRESS_MS = 450;
+const MENU_VIEW_MARGIN = 8;
+
+/** Pixel floor a downward menu must stay above: the closest composer dock, else the window. */
+export function menuViewFloor(from: Element | null, viewportHeight?: number): number {
+  const view = viewportHeight ?? (typeof window !== "undefined" ? window.innerHeight : 0);
+  const box = from?.closest("[data-glass-frame]")?.querySelector(".chat-column-dock")?.getBoundingClientRect();
+  const floor = box && box.height > 0 ? Math.min(box.top, view) : view;
+  return floor - MENU_VIEW_MARGIN;
+}
+
+export function menuOpensAbove(downFrom: number, upFrom: number, height: number, floor: number, ceiling = MENU_VIEW_MARGIN): boolean {
+  return downFrom + height > floor && upFrom - height > ceiling;
+}
 
 function focusVisible(target: EventTarget | null): boolean {
   try {
@@ -41,6 +55,16 @@ function focusVisible(target: EventTarget | null): boolean {
   } catch {
     return false;
   }
+}
+
+/** The left and right edges the menu can be seen between: the window, cut to the nearest ancestor that clips sideways. */
+function menuRoom(from: Element | null): { left: number; right: number } {
+  for (let node = from?.parentElement; node; node = node.parentElement) {
+    if (!["hidden", "clip", "auto", "scroll"].includes(getComputedStyle(node).overflowX)) continue;
+    const box = node.getBoundingClientRect();
+    return { left: Math.max(0, box.left), right: Math.min(window.innerWidth, box.right) };
+  }
+  return { left: 0, right: window.innerWidth };
 }
 
 export function MessageActions({
@@ -183,19 +207,22 @@ export function MessageActions({
   useLayoutEffect(() => {
     if (!menuOpen) return;
     const menuBox = menuRef.current?.getBoundingClientRect();
+    const floor = menuViewFloor(rootRef.current, window.innerHeight);
     if (pointAt && menuBox) {
-      setMenuAbove(pointAt.clientY + menuBox.height > window.innerHeight - 8 && pointAt.clientY - menuBox.height > 8);
-      setMenuFlipped(pointAt.clientX + menuBox.width > window.innerWidth - 8 && pointAt.clientX - menuBox.width >= 8);
+      setMenuAbove(menuOpensAbove(pointAt.clientY, pointAt.clientY, menuBox.height, floor));
+      const room = menuRoom(rootRef.current);
+      setMenuFlipped(pointAt.clientX + menuBox.width > room.right - 8 && pointAt.clientX - menuBox.width >= room.left + 8);
       menuRef.current?.querySelector<HTMLButtonElement>("[role=menuitem]:not(:disabled)")?.focus();
       return;
     }
     const more = moreRef.current?.getBoundingClientRect();
-    if (menuBox && more) setMenuAbove(more.bottom + 4 + menuBox.height > window.innerHeight - 8 && more.top - 4 - menuBox.height > 8);
+    if (menuBox && more) setMenuAbove(menuOpensAbove(more.bottom + 4, more.top - 4, menuBox.height, floor));
     const rowBox = rootRef.current?.getBoundingClientRect();
     if (menuBox && rowBox) {
       const rtl = getComputedStyle(rootRef.current!).direction === "rtl";
-      const fitsRight = rowBox.left + menuBox.width <= window.innerWidth - 8;
-      const fitsLeft = rowBox.right - menuBox.width >= 8;
+      const room = menuRoom(rootRef.current);
+      const fitsRight = rowBox.left + menuBox.width <= room.right - 8;
+      const fitsLeft = rowBox.right - menuBox.width >= room.left + 8;
       const fitsStart = rtl ? fitsLeft : fitsRight;
       const fitsEnd = rtl ? fitsRight : fitsLeft;
       setMenuFlipped(mirrored ? !fitsEnd && fitsStart : !fitsStart && fitsEnd);
@@ -312,7 +339,7 @@ export function CopyButton({ text, className }: { text: string; className?: stri
         className,
       )}
     >
-      {state === "copied" ? <Check {...ACTION_ICON} className="text-success" /> : state === "failed" ? <X {...ACTION_ICON} className="text-danger" /> : <Copy {...ACTION_ICON} />}
+      <CopyFeedbackIcon state={state} {...ACTION_ICON} />
     </button>
   );
 }

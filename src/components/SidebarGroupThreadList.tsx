@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, type Dispatch } from "react";
-import { useStore, type Action, type Group } from "@/state/store";
+import type { Action, Group } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { activeLocale, t } from "@/lib/i18n";
 import { roomThreadAttention, roomThreadWorking } from "@/lib/room-threads";
 import { setRoomThreadClosed, threadRowCloser } from "@/lib/room-thread-close";
@@ -11,18 +12,19 @@ export function roomThreadRowActions(groupId: string, dispatch: Dispatch<Action>
   return {
     onRename: (task: { threadId: string }, title: string) => dispatch({ type: "renameGroupTask", groupId, threadId: task.threadId, title }),
     onDelete: (task: { threadId: string }) => dispatch({ type: "deleteGroupTask", groupId, threadId: task.threadId }),
-    onPin: (task: { threadId: string; title: string }, pinned: boolean) => dispatch({ type: "pinGroupTask", groupId, threadId: task.threadId, pinned, title: task.title }),
+    onPin: (task: { threadId: string }, pinned: boolean) => dispatch({ type: "pinGroupTask", groupId, threadId: task.threadId, pinned }),
     onArchive: (task: { threadId: string }, archivedAt: number | null) => dispatch({ type: "archiveGroupTask", groupId, threadId: task.threadId, archivedAt }),
     onSetClosed: (task: { threadId: string }, closed: boolean) => setRoomThreadClosed(groupId, task.threadId, closed, dispatch),
   };
 }
 
 export function GroupThreadList({ group, selected, query = "" }: { group: Group; selected: boolean; query?: string }) {
-  const { state, dispatch } = useStore();
+  const { bots, revealThread } = useStoreSelector((state) => ({ bots: state.bots, revealThread: state.revealThread }), sameFields);
+  const dispatch = useStoreDispatch();
   const now = useRelativeNow();
   const [showAll, setShowAll] = useState(false);
   const tasks = (group.tasks ?? [{ threadId: group.threadId, title: group.name, createdAt: group.createdAt }]).map((task) => {
-    const { waiting, unread } = roomThreadAttention(group, task, state.bots);
+    const { waiting, unread } = roomThreadAttention(group, task, bots);
     return { ...task, busy: roomThreadWorking(group, task.threadId), unread, activity: waiting ? "waiting-on-you" as const : undefined, closedBy: undefined, closer: threadRowCloser(task) };
   });
   const bulk = useBulkSelect();
@@ -30,7 +32,7 @@ export function GroupThreadList({ group, selected, query = "" }: { group: Group;
   const visible = orderedThreadList(visibleSidebarThreads(tasks, group.threadId, query, [], showAll || bulk.active))
     .map(({ closer, ...task }) => ({ ...task, closedBy: closer }));
   const selection = bulk.forRows(visible);
-  useRevealedThreadRow(state.revealThread, selected ? group.threadId : null);
+  useRevealedThreadRow(revealThread, selected ? group.threadId : null);
   const latest = useRef(group);
   latest.current = group;
   const groupId = group.id;

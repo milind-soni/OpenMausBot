@@ -1,7 +1,9 @@
-import { BookOpen, Trash2, Users } from "lucide-react";
+import { BookOpen, FolderOpen, Trash2, Users } from "lucide-react";
 import { t } from "@/lib/i18n";
+import { relayLink } from "@/lib/relay-server";
 import { skillImportLines } from "@/lib/skill-import";
-import type { SkillImportSummary } from "../../../shared/skill-import";
+import type { SkillFolderProblem, SkillImportSummary } from "../../../shared/skill-import";
+import type { LocaleKey } from "@/locales";
 import { useEffect, useRef, useState } from "react";
 
 import { type Bot } from "@/state/store";
@@ -20,7 +22,7 @@ export interface ManagedSkill {
   enabled: boolean;
   source: string;
   warnings: string[];
-  /** "imported": one copy brought in from this computer for every bot, switched per bot and never removed from one.
+  /** "imported": one copy brought in from this computer for every bot, switched per bot and removable from one bot.
    * "native": loaded by the bot's engine from a skills folder of its own; changed only there.
    * "project": shipped in the folder the bot works in; used while the owner trusts project skills, changed only there. */
   origin?: "private" | "library" | "all-bots" | "imported" | "native" | "project";
@@ -29,6 +31,8 @@ export interface ManagedSkill {
   canUseOnAllBots?: boolean;
   /** An imported skill that is on but not in this bot's list: the bot finds it when a task needs it. */
   listed?: boolean;
+  /** An imported copy whose source folder is gone: removing it clears OpenMausBot's copy for every bot. */
+  sourceGone?: boolean;
 }
 
 /** On all of the person's bots, with this bot's own switch. */
@@ -314,6 +318,64 @@ export function SkillReviewDialog({
   );
 }
 
+const SKILL_FOLDER_PROBLEM: Record<SkillFolderProblem, LocaleKey> = {
+  missing: "skills.import.folder.missing",
+  "too-large": "skills.import.folder.tooLarge",
+  "too-many": "skills.import.folder.tooMany",
+  unreadable: "skills.import.folder.unreadable",
+};
+
+export function useSkillImport(botId: string, { refresh, setError }: Pick<ReturnType<typeof useManagedSkills>, "refresh" | "setError">, failure: string) {
+  const { request: api, draft } = useBotEditor();
+  const bridge = globalThis.window?.ogb;
+  const pick = draft || bridge?.remoteClient?.active || relayLink() ? undefined : bridge?.pickSkillFolder;
+  const [source, setSource] = useState("");
+  const [importing, setImporting] = useState<"url" | "folder" | null>(null);
+  const [imported, setImported] = useState<string[] | null>(null);
+
+  const selection = useRef(botId);
+  useEffect(() => {
+    selection.current = botId;
+    setImporting(null);
+    setImported(null);
+    setSource("");
+    return () => { selection.current = ""; };
+  }, [botId]);
+  const submit = async (from: "url" | "folder") => {
+    const trimmed = source.trim();
+    if (importing || (from === "folder" ? !pick : !trimmed)) return;
+    setImporting(from);
+    try {
+      const picked = from === "folder" ? await pick?.() : null;
+      if (selection.current !== botId || (from === "folder" && !picked)) return;
+      setError("");
+      setImported(null);
+      if (picked && "error" in picked) throw new Error(t(SKILL_FOLDER_PROBLEM[picked.error] ?? "skills.import.folder.unreadable"));
+      if (picked && relayLink()) throw new Error(failure);
+      const result = await api<{ imported?: SkillImportSummary[] }>(`/api/bots/${botId}/skills${picked ? "?from=folder" : ""}`, {
+        method: "POST",
+        ...(picked ? { redirect: "error" } : {}),
+        body: JSON.stringify(picked ? { files: picked.files } : { source: trimmed }),
+      });
+      if (selection.current !== botId) return;
+      const summaries = result.imported ?? [];
+      setImported(skillImportLines(picked ? summaries.map((summary) => ({
+        ...summary,
+        skipped: [...picked.skipped, ...summary.skipped],
+        skippedCount: picked.skippedCount + summary.skippedCount,
+      })) : summaries));
+      if (!picked) setSource("");
+      await refresh(() => selection.current !== botId);
+    } catch (cause) {
+      if (selection.current === botId) setError(cause instanceof Error && cause.message ? cause.message : failure);
+    } finally {
+      if (selection.current === botId) setImporting(null);
+    }
+  };
+
+  return { source, setSource, importing, imported, submit, canPick: Boolean(pick) };
+}
+
 export function SkillsSection({ bot }: { bot: Bot }) {
   const { request: api } = useBotEditor();
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields);
@@ -324,9 +386,7 @@ export function SkillsSection({ bot }: { bot: Bot }) {
     libraryPool, addFromLibrary, setAddFromLibrary, assignmentBusy, addToBot,
   } = useManagedSkills(bot);
   const [viewing, setViewing] = useState<{ name: string; text: string } | null>(null);
-  const [source, setSource] = useState("");
-  const [importing, setImporting] = useState(false);
-  const [importMessage, setImportMessage] = useState("");
+  const { source, setSource, importing, imported, submit, canPick } = useSkillImport(bot.id, { refresh, setError }, t("skills.error.import"));
   const skillDialogRef = useRef<HTMLDivElement>(null);
   const skillDialogOpen = Boolean(viewing);
 
@@ -367,6 +427,21 @@ export function SkillsSection({ bot }: { bot: Bot }) {
   }, [bot.id]);
 
   const remove = async (skill: ManagedSkill) => {
+    if (skill.origin === "imported") {
+      const stale = skill.sourceGone === true;
+      if (!window.confirm(t(stale ? "skills.imported.removeStaleConfirm" : "skills.imported.removeConfirm", { name: skill.name }))) return;
+      setWorking(skill.name);
+      setError("");
+      try {
+        await api(`/api/bots/${bot.id}/skills/${encodeURIComponent(skill.name)}${stale ? "?scope=all-bots" : ""}`, { method: "DELETE" });
+        await refresh();
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : t("skills.error.remove"));
+      } finally {
+        setWorking("");
+      }
+      return;
+    }
     if (skill.origin === "library") {
       if (assignmentBusy.current) return;
       if (!window.confirm(t("skills.unassignConfirm", { name: skill.name }))) return;
@@ -406,27 +481,6 @@ export function SkillsSection({ bot }: { bot: Bot }) {
       setViewing({ name: skill.name, text: result.text ?? "" });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("skills.error.load"));
-    }
-  };
-
-  const importSkill = async () => {
-    const trimmed = source.trim();
-    if (!trimmed) return;
-    setImporting(true);
-    setError("");
-    setImportMessage("");
-    try {
-      const result = (await api(`/api/bots/${bot.id}/skills`, {
-        method: "POST",
-        body: JSON.stringify({ source: trimmed }),
-      })) as { imported?: SkillImportSummary[] };
-      setImportMessage([...skillImportLines(result.imported ?? []), t("skills.import.reviewBelow")].join(" "));
-      setSource("");
-      await refresh();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("skills.error.import"));
-    } finally {
-      setImporting(false);
     }
   };
 
@@ -471,32 +525,35 @@ export function SkillsSection({ bot }: { bot: Bot }) {
             <div className="text-[12px] text-ink-secondary">{t("skills.library.manageHint")}</div>
           </div>
         ) : (
-          <>
-            <form
-              className="mt-3 flex items-center gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void importSkill();
-              }}
+          <form
+            className="mt-3 flex items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submit("url");
+            }}
+          >
+            <input
+              className={inputCls}
+              placeholder={t("skills.import.placeholder")}
+              aria-label={t("skills.import.label")}
+              value={source}
+              onChange={(e) => setSource(e.target.value)}
+            />
+            <button
+              type="submit"
+              disabled={Boolean(importing) || !source.trim()}
+              className="shrink-0 rounded-lg bg-control px-3 py-2 text-[13px] text-ink hover:bg-raised-hover disabled:opacity-50"
             >
-              <input
-                className={inputCls}
-                placeholder={t("skills.import.placeholder")}
-                aria-label={t("skills.import.label")}
-                value={source}
-                onChange={(e) => setSource(e.target.value)}
-              />
-              <button
-                type="submit"
-                disabled={importing || !source.trim()}
-                className="shrink-0 rounded-lg bg-control px-3 py-2 text-[13px] text-ink hover:bg-raised-hover disabled:opacity-50"
-              >
-                {importing ? t("skills.import.importing") : t("skills.import.button")}
-              </button>
-            </form>
-            {importMessage && <div className="mt-1 text-[12px] text-ink-secondary">{importMessage}</div>}
-          </>
+              {t(importing === "url" ? "skills.import.importing" : "skills.import.button")}
+            </button>
+          </form>
         )}
+        {canPick && (
+          <button type="button" className="ui-button ui-button-md mt-2" disabled={Boolean(importing)} onClick={() => void submit("folder")}>
+            <FolderOpen size={14} aria-hidden="true" />{t(importing === "folder" ? "skills.import.importing" : "templateImport.chooseFolder")}
+          </button>
+        )}
+        {imported && <div role="status" className="mt-1 text-[12px] text-ink-secondary">{[...imported, t("skills.import.reviewBelow")].join(" ")}</div>}
 
         {loading ? (
           <div className="mt-3 text-[12px] text-ink-secondary">{t("skills.loading")}</div>
@@ -544,7 +601,7 @@ export function SkillsSection({ bot }: { bot: Bot }) {
                       <Users size={15} />
                     </button>
                   )}
-                  {skill.origin !== "imported" && !inFolder(skill) && (
+                  {!inFolder(skill) && (
                     <button
                       aria-label={t("skills.removeName", { name: skill.name })}
                       title={t("skills.remove")}
@@ -557,6 +614,7 @@ export function SkillsSection({ bot }: { bot: Bot }) {
                   )}
                 </div>
                 <div className="mt-1 truncate text-[11px] text-ink-secondary" title={skill.source}>{t("skills.source", { source: skill.source })}</div>
+                {skill.sourceGone && <div className="mt-1 text-[11px] text-ink-secondary">{t("skills.imported.sourceGone")}</div>}
                 {skill.warnings.length > 0 && (
                   <div className="mt-1 text-[11px] text-warning">{skill.warnings.join(" · ")}</div>
                 )}

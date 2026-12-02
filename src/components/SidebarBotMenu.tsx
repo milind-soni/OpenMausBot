@@ -2,7 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Archive, BellDot, Check, CheckCheck, ChevronRight, ClipboardCopy, Copy, Crown, FolderMinus, FolderOpen, FolderPlus, Loader2, MessagesSquare, MoreHorizontal, Pause, Pencil, Pin, PinOff, Play, SquarePen, Star, Trash2, Upload, Users } from "lucide-react";
 import { isBotHeld, isEveryBotPaused, isPausedHere, setEveryBotPaused, setPaused } from "@/lib/bot-pause";
-import { api, useStore, openBot, type Bot } from "@/state/store";
+import { api, openBot, type Bot } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { cn } from "@/lib/cn";
 import { useHeldMenuMotion } from "./MenuMotion";
 import { t } from "@/lib/i18n";
@@ -29,6 +31,9 @@ import { openBotSettings } from "./bot-panel/panel-link";
 import { ShortcutHint } from "./ShortcutHint";
 import { isArchived } from "./SidebarThreadRow";
 import { usePublishChoices } from "./publish-template";
+
+const EMPTY_DEPARTMENTS: string[] = [];
+const sameStrings = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 
 type Flyout = "more" | "move" | "publish";
 
@@ -74,16 +79,32 @@ export function BotContextMenu({
   const rowFlyout = (row: Element | null): Flyout | null => (row && (Object.keys(flyoutRows) as Flyout[]).find((key) => flyoutRows[key].current === row)) || null;
   const more = moreIntent.current;
   const shown = motion.value;
-  const { state, dispatch } = useStore();
+  const store = useStoreRef();
+  const dispatch = useStoreDispatch();
+  const { bot, deleting, engine, visibleBotCount, selectedIsBot, config } = useStoreSelector((state) => {
+    if (!shown) return { bot: undefined, deleting: false, engine: undefined, visibleBotCount: 0, selectedIsBot: false, config: undefined };
+    const found = state.bots.find((b) => b.id === shown.botId);
+    return {
+      bot: found,
+      deleting: found ? state.deletingBots[found.id] === true : false,
+      engine: found ? state.instances.find((instance) => instance.instanceId === found.modelSelection.instanceId) : undefined,
+      visibleBotCount: state.bots.filter((candidate) => !candidate.hidden).length,
+      selectedIsBot: found ? state.selectedId === found.id : false,
+      config: state.config,
+    };
+  }, sameFields);
+  const departments = useStoreSelector(
+    (state) => (shown ? departmentNames(state) : EMPTY_DEPARTMENTS),
+    sameStrings,
+  );
   const showThreads = useShowThreads();
   const admin = useOwnerOrAdmin();
   const member = admin === false;
   const mayMove = useMayMoveBots();
-  const clearThreads = useDeleteAllThreads(simpleMenu), moveToTeam = useMoveToTeam({ blocked: (bot) => (bot.defaultBot ? t("teamMove.blockedDefault", { name: bot.name }) : bot.chiefOfStaff ? t("teamMove.blockedChief") : state.bots.filter((candidate) => !candidate.hidden).length <= 1 ? t("teamMove.blockedLast") : undefined) });
+  const clearThreads = useDeleteAllThreads(simpleMenu), moveToTeam = useMoveToTeam({ blocked: (candidate) => (candidate.defaultBot ? t("teamMove.blockedDefault", { name: candidate.name }) : candidate.chiefOfStaff ? t("teamMove.blockedChief") : store.state().bots.filter((entry) => !entry.hidden).length <= 1 ? t("teamMove.blockedLast") : undefined) });
   const moveToCloud = useMoveToMyCloud();
   const publishChoices = usePublishChoices();
   const remoteClient = window.ogb?.remoteClient?.active === true;
-  const bot = shown ? state.bots.find((b) => b.id === shown.botId) : undefined;
   const team = useTeamPeople();
   const menuRef = useRef<HTMLDivElement>(null);
   const latestMenu = useRef(menu);
@@ -160,10 +181,7 @@ export function BotContextMenu({
   });
 
   if (!motion.shown || !bot || !shown) return <>{clearThreads.dialog}{moveToTeam.dialog}{moveToCloud.dialog}</>;
-  const deleting = state.deletingBots[bot.id] === true;
-  const engine = state.instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId);
   const canCoordinate = engine?.capabilities?.agentsMcp === true;
-  const visibleBotCount = state.bots.filter((candidate) => !candidate.hidden).length;
   const archiveBlocked = Boolean(bot.chiefOfStaff) || visibleBotCount <= 1;
   const archiveHint = bot.chiefOfStaff
     ? t("sidebar.bot.archiveBlockedChief")
@@ -182,7 +200,7 @@ export function BotContextMenu({
       : { disabled: !bot.chiefOfStaff && !canCoordinate, hint: !bot.chiefOfStaff && !canCoordinate ? t("sidebar.bot.chiefNeedsEngine") : undefined },
   );
   const openForSettings = () => {
-    if (state.selectedId === bot.id) dispatch({ type: "select", id: bot.id });
+    if (selectedIsBot) dispatch({ type: "select", id: bot.id });
     else openBot(dispatch, bot, showThreads);
   };
   const item = (
@@ -215,16 +233,16 @@ export function BotContextMenu({
   const divider = (key: string) => <div key={key} role="separator" className={MENU_ITEM_SEPARATOR} />;
 
   // Only the owner or an admin pauses; a bot paused with its department is resumed from the department's menu.
-  const pausedHere = isPausedHere(state.config, "bot", bot.id), everyBotPaused = isEveryBotPaused(state.config);
+  const pausedHere = isPausedHere(config, "bot", bot.id), everyBotPaused = isEveryBotPaused(config);
   const pause = admin !== true ? null : item(pausedHere ? <Play size={16} className="text-ink-secondary" /> : <Pause size={16} className="text-ink-secondary" />,
     t(pausedHere ? "pause.resumeBot" : "pause.pauseBot"),
     () => { void setPaused("bot", bot.id, !pausedHere).catch((error: unknown) => dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) })); },
-    !pausedHere && isBotHeld(state.config, bot.id) ? { disabled: true, hint: t(everyBotPaused ? "pause.byAll" : "pause.byDepartment") } : undefined);
+    !pausedHere && isBotHeld(config, bot.id) ? { disabled: true, hint: t(everyBotPaused ? "pause.byAll" : "pause.byDepartment") } : undefined);
   const pauseAll = admin !== true ? null : item(everyBotPaused ? <Play size={16} className="text-ink-secondary" /> : <Pause size={16} className="text-ink-secondary" />,
     t(everyBotPaused ? "pause.resumeAll" : "pause.pauseAll"),
     () => { void setEveryBotPaused(!everyBotPaused).catch((error: unknown) => dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) })); });
 
-  const newThreadHint = state.selectedId === bot.id ? <ShortcutHint id="new-thread" /> : undefined;
+  const newThreadHint = selectedIsBot ? <ShortcutHint id="new-thread" /> : undefined;
 
   const showFlyout = (key: Flyout, focus: boolean) => {
     more.openNow(key);
@@ -298,7 +316,7 @@ export function BotContextMenu({
         navigateThreadMenu(event);
       }}
       style={{ top: shown.y, left: shown.x }}
-      className={cn("fixed z-40 max-h-[calc(100dvh-16px)] w-max min-w-[180px] max-w-[calc(100vw-16px)] animate-pop-in overflow-y-auto overscroll-contain", MENU_SHEET)}
+      className={cn("fixed z-40 max-h-[calc(100dvh-16px)] w-max min-w-[180px] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain", MENU_SHEET)}
     >
       {rows[flyout]}
     </div>,
@@ -308,7 +326,6 @@ export function BotContextMenu({
   if (simpleMenu) {
     const copyId = item(<ClipboardCopy size={16} className="text-ink-secondary" />, t("sidebar.copyConversationId"), () => { void copyText(bot.threadId); });
     const current = bot.section?.trim() ?? "";
-    const departments = departmentNames(state);
     const moveItems = [
       ...departments.map((name) => item(
         <span className="flex size-4 shrink-0 items-center justify-center">{name === current && <Check size={15} className="text-accent" />}</span>,
@@ -319,10 +336,10 @@ export function BotContextMenu({
       ...(current ? [item(<FolderMinus size={16} className="text-ink-secondary" />, t("sidebar.section.removeFromDepartment"), () => moveBotsToSection(dispatch, [bot.id], ""))] : []),
     ];
     const moveToSection = mayMove ? flyoutButton("move", moveRef, <FolderPlus size={16} className="text-ink-secondary" />, t("sidebar.bot.moveToSection")) : null;
-    const rename = onRename && (team ? mayRename(bot, team) : !state.config?.team) && item(<SquarePen size={16} className="text-ink-secondary" />, t("sidebar.bot.rename"), () => onRename(bot.id));
+    const rename = onRename && (team ? mayRename(bot, team) : !config?.team) && item(<SquarePen size={16} className="text-ink-secondary" />, t("sidebar.bot.rename"), () => onRename(bot.id));
     const editProfile = item(<Pencil size={16} className="text-ink-secondary" />, t("sidebar.bot.simple.editProfile"), () => {
       openForSettings();
-      if (!state.settingsOpen) dispatch({ type: "toggleSettings", open: true });
+      if (!store.state().settingsOpen) dispatch({ type: "toggleSettings", open: true });
     });
     const owner = team && mayChangeOwner(bot, team) ? item(<Users size={16} className="text-ink-secondary" />, ownerMenuLabel(bot, team), () => pickOwnerOf(bot, team, shown)) : null;
     const rows = member ? [] : allThreadRows(bot);
@@ -356,7 +373,7 @@ export function BotContextMenu({
       openForSettings();
       openBotSettings(dispatch, "history", { botId: bot.id, anchor: "conversations" });
     });
-    const openTask = state.selectedId === bot.id ? bot.tasks?.find((task) => task.threadId === bot.threadId) : undefined;
+    const openTask = selectedIsBot ? bot.tasks?.find((task) => task.threadId === bot.threadId) : undefined;
     const setMain = remoteClient || admin !== true || !openTask || openTask.routineRunId || openTask.private || isArchived(openTask) ? null : item(
       <Star size={16} className="text-ink-secondary" />, t("sidebar.bot.simple.setMainThread"),
       () => dispatch({ type: "updateBot", botId: bot.id, patch: { mainThreadChoice: bot.threadId } }),
@@ -430,7 +447,7 @@ export function BotContextMenu({
         }),
         item(<Pencil size={16} className="text-ink-secondary" />, t("sidebar.bot.editProfile"), () => {
           openForSettings();
-          if (!state.settingsOpen) dispatch({ type: "toggleSettings", open: true });
+          if (!store.state().settingsOpen) dispatch({ type: "toggleSettings", open: true });
         }),
         publishRow,
         item(<ClipboardCopy size={16} className="text-ink-secondary" />, t("sidebar.copyConversationId"), () => {
@@ -459,7 +476,7 @@ export function BotContextMenu({
         divider("d1"),
         item(<Pencil size={16} className="text-ink-secondary" />, t("sidebar.bot.editProfile"), () => {
           openForSettings();
-          if (!state.settingsOpen) dispatch({ type: "toggleSettings", open: true });
+          if (!store.state().settingsOpen) dispatch({ type: "toggleSettings", open: true });
         }),
         (!member || ownEdit) && item(<Copy size={16} className="text-ink-secondary" />, t("sidebar.bot.duplicate"), () =>
           dispatch({ type: "duplicateBot", botId: bot.id }),

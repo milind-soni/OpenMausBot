@@ -5,7 +5,7 @@ import {
   fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync,
   readSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync,
 } from "node:fs";
-import { isAbsolute, join, parse, posix, relative, resolve, sep, win32 } from "node:path";
+import { join, parse, posix, resolve, win32 } from "node:path";
 import { homedir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { pipeline } from "node:stream/promises";
@@ -15,7 +15,7 @@ import { userErrorFields, userErrorThrown } from "./user-errors.ts";
 import { WORKSPACE_BACKUP_CLIENT_KEYS } from "../shared/workspace-backup-client.ts";
 import { INSTRUCTION_FILE, restorePaths, validRelative } from "./workspace-backup-paths.ts";
 import { cjkSearchText } from "./cjk-search.ts";
-import { browserProfileFolder, bytecodeCache, dataEngineSpillPath, examplePaths, ephemeralWorkspaceTokenPath, excludedWorkspaceAuthPath, installedDependencyFolder, managedTaskSkillLink, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig } from "./workspace-backup-policy.ts";
+import { browserProfileFolder, bytecodeCache, carriedTwice, dataEngineSpillPath, dataRelativePath, dataRelativePaths, examplePaths, ephemeralWorkspaceTokenPath, excludedWorkspaceAuthPath, installedDependencyFolder, managedTaskSkillLink, pathUnder, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig, topLevelLinksOut, type FollowedTopLevelLink } from "./workspace-backup-policy.ts";
 import { omittedAsTeamPrivate, routinesWithoutTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
 import { flushLaterSaves } from "./save-batch.ts";
 import { DATA_TABLES, foldLegacySidecars, LEGACY_SIDECARS, LIVE_DATABASE_SIDECARS, SNAPSHOT_DATABASES, snapshotDatabases, tooLargeError } from "./workspace-backup-databases.ts";
@@ -172,7 +172,8 @@ function writeJson(path: string, value: unknown): void {
 function privateMetadata(manifest: Manifest): WorkspaceBackupPrivateMetadata {
   return { summary: manifest.summary, clientState: manifest.clientState };
 }
-function assertLocalAuthOutsideSnapshot(dataDir: string): void {
+const HOME_FIELDS = new Set(["HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "LOCALAPPDATA"]);
+function assertLocalAuthOutsideSnapshot(dataDir: string, followed: readonly FollowedTopLevelLink[] = []): void {
   const configPath = join(dataDir, "config.json");
   const config = existsSync(configPath) ? privateJson(configPath) : {};
   const instances = record(config) && record(config.instances) ? config.instances : {};
@@ -183,10 +184,9 @@ function assertLocalAuthOutsideSnapshot(dataDir: string): void {
     const expanded = text.startsWith("~/") || text.startsWith("~\\") ? join(home, text.slice(2)) : text;
     const resolved = resolve(expanded);
     const exists = entryExists(resolved);
-    const path = relative(exists ? realpathSync(dataDir) : resolve(dataDir), exists ? realpathSync(resolved) : resolved).replaceAll("\\", "/");
-    if (path === ".." || path.startsWith("../") || isAbsolute(path)) return;
-    if (path && (excluded(path.split("/")[0]) || excludedWorkspaceAuthPath(path))) return;
-    throw new Error(`Provider authentication storage (${field}) is inside backed-up workspace files. Move that login storage into the excluded providers folder or outside this workspace before backing up or restoring.`);
+    // A followed link into a provider's own login folder carries its sign-in; one into a home folder need not.
+    const carried = (found: string, path = found.replaceAll("\\", "/")) => !path || !(excluded(path.split("/")[0]) || excludedWorkspaceAuthPath(path));
+    if (dataRelativePaths(exists ? realpathSync(dataDir) : resolve(dataDir), followed, exists ? realpathSync(resolved) : resolved, !HOME_FIELDS.has(field)).some((found) => carried(found))) throw new Error(`Provider authentication storage (${field}) is inside backed-up workspace files. Move that login storage into the excluded providers folder or outside this workspace before backing up or restoring.`);
   };
   const environments = [process.env, ...Object.values(instances).filter(record).map((instance) => ({ ...process.env, ...(record(instance.environment) ? instance.environment : {}) }))];
   for (const environment of environments) {
@@ -316,7 +316,8 @@ export async function createWorkspaceBackup(dataDir: string, options: CreateWork
 
 export async function createWorkspaceBackupSnapshot(dataDir: string, options: CreateWorkspaceBackupOptions, jobId?: string): Promise<CreatedWorkspaceBackup> {
   if (Object.hasOwn(options, "credentials")) throw new Error("Workspace backups do not transfer credentials.");
-  assertLocalAuthOutsideSnapshot(dataDir);
+  const linksOut = topLevelLinksOut(realpathSync(dataDir)), walked = linksOut.filter((link) => !excluded(link.name) && !LEGACY_SIDECARS.has(link.name));
+  assertLocalAuthOutsideSnapshot(dataDir, linksOut);
   const salt = randomBytes(16);
   const key = await passwordKey(options.password, salt);
   const job = newJob(dataDir, jobId);
@@ -331,7 +332,7 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
   let skippedDependencies = 0;
   let skippedWorkLinks = 0;
   let copiedLinks = 0;
-  const leftLinks: string[] = [], leftProfiles: string[] = [];
+  const leftLinks: string[] = [], leftProfiles: string[] = [], moved: FollowedTopLevelLink[] = [];
   try {
     const root = realpathSync(dataDir);
     await snapshotDatabases(root, snapshot);
@@ -374,28 +375,29 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
           // named in the backup's note; anywhere else it still stops the backup.
           const leave = path.startsWith("workspaces/");
           try { target = realpathSync(source); } catch { if (leave) { leftLinks.push(path); continue; } throw new Error(`Cannot back up dangling symbolic link: ${path}`); }
-          const rel = relative(root, target);
-          if (rel === ".." || rel.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) || isAbsolute(rel)) {
-            if (leave) { leftLinks.push(path); continue; }
-            throw new Error(`Cannot back up symbolic link outside the workspace: ${path}`);
+          const rel = dataRelativePath(root, prefix ? walked : [], target);
+          const followed = rel === undefined && !prefix;
+          if (!followed) {
+            if (rel === undefined) { if (leave) { leftLinks.push(path); continue; } throw new Error(`Cannot back up symbolic link outside the workspace: ${path}`); }
+            const portableRel = rel.replaceAll("\\", "/");
+            // Only the app's disposable native-discovery links may be omitted; any other link is user data.
+            if (/^workspaces\/[^/]+\/\.(?:claude|agents|grok)\/skills\/[^/]+$/.test(path) &&
+              portableRel.startsWith(`workspaces/${path.split("/")[1]}/skills/`)) {
+              skippedLinks++;
+              continue;
+            }
+            const workspace = /^workspaces\/[^/]+\//.exec(path)?.[0];
+            if (!workspace || !portableRel.startsWith(workspace)) {
+              throw new Error(`Cannot back up user-created symbolic link; replace it with regular files first: ${path}`);
+            }
           }
-          const portableRel = rel.replaceAll("\\", "/");
-          // Only the app's disposable native-discovery links may be omitted; any other link is user data.
-          if (/^workspaces\/[^/]+\/\.(?:claude|agents|grok)\/skills\/[^/]+$/.test(path) &&
-            portableRel.startsWith(`workspaces/${path.split("/")[1]}/skills/`)) {
-            skippedLinks++;
-            continue;
-          }
-          const workspace = /^workspaces\/[^/]+\//.exec(path)?.[0];
-          if (!workspace || !portableRel.startsWith(workspace)) {
-            throw new Error(`Cannot back up user-created symbolic link; replace it with regular files first: ${path}`);
-          }
-          if (chain.some((folder) => folder === target || folder.startsWith(`${target}${sep}`))) {
+          if (chain.some((folder) => pathUnder(target, folder) !== undefined)) {
             throw userErrorThrown("serverError.backup.recursiveLink", { path });
           }
+          if (followed && carriedTwice(moved, target)) throw new Error(`Cannot back up user-created symbolic link; replace it with regular files first: ${path}`);
           source = target;
           stat = lstatSync(source);
-          copiedLinks++;
+          if (followed) moved.push({ name, target }); else copiedLinks++;
         }
         if (entries.length >= MAX_WORKSPACE_BACKUP_FILES) throw new Error("The workspace exceeds the 100,000-entry backup limit.");
         const caseTwin = foldedPaths.get(path.toLowerCase());
@@ -433,6 +435,7 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
     walk(root);
     if (skippedLinks) warnings.push(`${skippedLinks} managed skill discovery link(s) were omitted and are recreated by the app.`);
     if (skippedDependencies) warnings.push(`${skippedDependencies} installed dependency folder(s) (node_modules or Python virtual environments) were omitted; reinstall them in the project after restoring.`);
+    if (moved.length) warnings.push(`${moved.length} top-level item(s) of the data folder link to another place and were saved as copies of what they point to; restoring puts them back as regular folders and files: ${examplePaths(moved.map((link) => link.name))}.`);
     if (copiedLinks) warnings.push(`${copiedLinks} symbolic link(s) inside a workspace were saved as copies of what they point to; restoring creates regular files and folders there.`);
     if (leftProfiles.length) warnings.push(`${leftProfiles.length} browser profile folder(s) in bot folders were left out with their sign-ins, cookies and caches; sign in again after restoring: ${examplePaths(leftProfiles)}.`);
     if (leftLinks.length) warnings.push(`${leftLinks.length} symbolic link(s) in bot folders were left out because they point to nothing or outside this backup: ${examplePaths(leftLinks)}.`);

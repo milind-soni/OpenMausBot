@@ -12,7 +12,7 @@ const require = createRequire(import.meta.url);
 const environments = require("./environments.cjs");
 const localOrigin = require("./local-origin.cjs");
 
-const POPUP = "whats-new-2026-11", BOAT = "boat-credit-2026-11", GROK = "grok-move-2026-11", MODELGO = "modelgo-offer-2026-11";
+const POPUP = "whats-new-2026-11", RETIRED = "boat-credit-2026-11", GROK = "grok-move-2026-11", MODELGO = "modelgo-offer-2026-11";
 const NOON = new Date(2026, 9, 16, 12).getTime();
 const LOCAL = "http://127.0.0.1:18799", CLOUD = "https://omb-u-1.fly.dev", VPS = "https://bots.example.test";
 
@@ -20,13 +20,25 @@ test("a page on an older release keeps working with the longer list: its own ids
   let saved = { seen: [POPUP, GROK, "gone-notice"] };
   const prefs = createDesktopPrefs({ read: () => saved, write: value => { saved = structuredClone(value); } });
   assert.deepEqual(prefs.seen(), [POPUP, GROK]);
-  prefs.markSeen(BOAT);
-  assert.deepEqual(saved.seen, [POPUP, GROK, BOAT], "the new id is kept beside the ones an older page records");
-  assert.ok(prefs.seen().includes(BOAT) && prefs.seen().includes(POPUP), "the lookups an older page makes");
+  prefs.markSeen(MODELGO);
+  assert.deepEqual(saved.seen, [POPUP, GROK, MODELGO], "the new id is kept beside the ones an older page records");
+  assert.ok(prefs.seen().includes(MODELGO) && prefs.seen().includes(POPUP), "the lookups an older page makes");
 });
 
-test("What's new, Boat's credit offer and the Grok Bot move are the notices a page can record; seen and analytics survive a restart; a broken record never stops the app", () => {
-  assert.deepEqual([...DESKTOP_NOTICES], [POPUP, BOAT, GROK, MODELGO, "teams-2026-11b", "whats-new-2026-11b", "whats-new-2026-11c"]);
+test("a retired notice stays recordable: a desktop that closed the card still tells a Cloud on an older version it was seen, so the card never comes back there", () => {
+  let saved = { seen: [POPUP, RETIRED] };
+  const prefs = createDesktopPrefs({ read: () => saved, write: value => { saved = structuredClone(value); } });
+  assert.deepEqual(prefs.seen(), [POPUP, RETIRED], "kept across the update that removed the card");
+  prefs.markSeen(GROK);
+  assert.deepEqual(saved.seen, [POPUP, RETIRED, GROK], "and through later writes");
+  let fresh = { seen: [] };
+  const other = createDesktopPrefs({ read: () => fresh, write: value => { fresh = structuredClone(value); } });
+  other.markSeen(RETIRED);
+  assert.deepEqual(fresh.seen, [RETIRED], "an older page that closes it now is remembered too");
+});
+
+test("What's new and the Grok Bot move are the notices a page can record; seen and analytics survive a restart; a broken record never stops the app", () => {
+  assert.deepEqual([...DESKTOP_NOTICES], [POPUP, RETIRED, GROK, MODELGO, "teams-2026-11b", "whats-new-2026-11b", "whats-new-2026-11c", "modelgo-offer-2026-12"]);
   let saved = null;
   const writes = [];
   const prefs = createDesktopPrefs({ read: () => saved, write: value => { writes.push(value); saved = structuredClone(value); } });
@@ -35,11 +47,11 @@ test("What's new, Boat's credit offer and the Grok Bot move are the notices a pa
   assert.equal(writes.length, 0, "nothing a page names outside the list is written");
   prefs.markSeen(POPUP); prefs.markSeen(POPUP);
   assert.deepEqual(prefs.seen(), [POPUP]); assert.equal(writes.length, 1);
-  prefs.markSeen(BOAT);
-  assert.deepEqual(prefs.seen(), [POPUP, BOAT]); assert.equal(writes.length, 2);
+  prefs.markSeen(GROK);
+  assert.deepEqual(prefs.seen(), [POPUP, GROK]); assert.equal(writes.length, 2);
   prefs.setAnalytics(false);
   const restarted = createDesktopPrefs({ read: () => saved, write: value => { saved = value; } });
-  assert.deepEqual(restarted.seen(), [POPUP, BOAT]); assert.equal(restarted.analytics(), false);
+  assert.deepEqual(restarted.seen(), [POPUP, GROK]); assert.equal(restarted.analytics(), false);
   restarted.setAnalytics("yes"); assert.equal(restarted.analytics(), false, "only true turns it on");
   restarted.setAnalytics(true); assert.equal(restarted.analytics(), true);
 
@@ -106,7 +118,7 @@ test("a write that fails leaves the last whole record on disk, analytics opt-out
 });
 
 const WELCOMED = { onboarding: { completedAt: "2026-10-01T09:00:00.000Z", version: WELCOME_VERSION, hintsSeen: [] } };
-function desktopMain({ offered = true, page = event => event.page, config = () => WELCOMED, record = null } = {}) {
+function desktopMain({ offered = true, page = event => event.page, config = () => WELCOMED, record = null, silenced } = {}) {
   const handlers = new Map(), listeners = new Map(), calls = [], told = [], languages = [];
   let saved = record, now = NOON;
   registerDesktopPrefs({
@@ -118,10 +130,11 @@ function desktopMain({ offered = true, page = event => event.page, config = () =
     onLanguage: language => languages.push(language),
     now: () => now,
     systemName: async () => "Ada Lovelace",
+    ...(silenced ? { silenced } : {}),
   });
   const ask = (channel, page, ...args) => handlers.get(channel)({ page, sender: `${page}-page` }, ...args);
   const answer = channel => page => { const event = { page }; listeners.get(channel)(event); return event.returnValue; };
-  return { ask, read: answer("desktop-analytics:read"), language: answer("desktop-language:read"), told, languages, calls, channels: [...handlers.keys()], saved: () => saved, later: ms => { now += ms; } };
+  return { ask, read: answer("desktop-analytics:read"), id: answer("desktop-analytics:id"), language: answer("desktop-language:read"), told, languages, calls, channels: [...handlers.keys()], saved: () => saved, later: ms => { now += ms; } };
 }
 
 test("every page of this desktop's window reads and records the same notices; nothing else is answered", async () => {
@@ -179,6 +192,64 @@ test("the analytics switch is This computer's page's to set; a server's page in 
   assert.equal(main.read("server"), null);
   const broken = desktopMain({ page: () => { throw new Error("Object has been destroyed"); } });
   assert.equal(broken.read("local"), null);
+});
+
+test("the analytics id is made once, kept across restarts, and deleted with its day when the switch goes off", () => {
+  let saved = null;
+  const open = () => createDesktopPrefs({ read: () => saved, write: value => { saved = structuredClone(value); } });
+  const first = open();
+  assert.equal(saved, null, "nothing is made until something is to be sent");
+  const id = first.analyticsId();
+  assert.match(id, /^[A-Za-z0-9_-]{32}$/);
+  assert.equal(first.analyticsId(), id);
+  assert.notEqual(id, first.installId(), "never the id the product-updates question knows this computer by");
+  first.setActiveDay("2026-11-29"); first.setActiveDay("not a day");
+  assert.equal(open().analyticsId(), id, "the same after a restart");
+  assert.equal(open().activeDay(), "2026-11-29");
+  first.setAnalytics(true);
+  assert.equal(open().analyticsId(), id, "turning it on keeps the id");
+
+  first.setAnalytics(false);
+  assert.deepEqual([saved.analytics, "analyticsId" in saved, "activeDay" in saved], [false, false, false], "deleted from the file");
+  assert.equal(typeof saved.installId, "string", "nothing else is touched");
+  for (const prefs of [first, open()]) {
+    assert.equal(prefs.analyticsId(), null); assert.equal(prefs.activeDay(), null);
+    prefs.setActiveDay("2026-11-30");
+  }
+  assert.deepEqual(["analyticsId" in saved, "activeDay" in saved], [false, false], "none is made while it is off");
+  saved = { analytics: false, analyticsId: id, activeDay: "2026-11-29" };
+  assert.deepEqual([open().analyticsId(), open().activeDay()], [null, null], "a file that still names one is not believed");
+
+  saved = { analytics: false };
+  const again = open();
+  again.setAnalytics(true);
+  assert.notEqual(again.analyticsId(), id, "on again is a new id");
+});
+
+test("only this computer's own page is told the analytics id; none is made for another page, with the switch off or in a silenced run", async () => {
+  const main = desktopMain();
+  for (const page of ["cloud", "server", null]) assert.equal(main.id(page), null, String(page));
+  assert.equal(main.saved(), null, "asking from another page makes no id");
+  const id = main.id("local");
+  assert.match(id, /^[A-Za-z0-9_-]{32}$/);
+  assert.equal(main.id("local"), id);
+  for (const page of ["cloud", "server", null]) assert.equal(main.id(page), null, String(page));
+  await main.ask("desktop-analytics:set", "local", false);
+  assert.equal(main.id("local"), null);
+  assert.equal("analyticsId" in main.saved(), false);
+  const silent = desktopMain({ silenced: () => true });
+  assert.equal(silent.id("local"), null);
+  assert.equal(silent.saved(), null);
+});
+
+test("a run that sends no analytics reads as switched off on every page of the window, whatever choice is kept", async () => {
+  for (const record of [null, { analytics: true }]) {
+    const main = desktopMain({ record, silenced: () => true });
+    for (const page of ["local", "cloud", "server"]) assert.equal(main.read(page), false, `${JSON.stringify(record)} ${page}`);
+    assert.equal(main.read(null), null, "a page outside this desktop's window is told nothing");
+    assert.deepEqual(main.saved(), record, "nothing is written: the kept choice holds for a run that does send");
+  }
+  assert.equal(desktopMain({ record: { analytics: true }, silenced: () => false }).read("local"), true);
 });
 
 test("the app language picked on any page of the window is the one every page reads, and it outlives a restart", async () => {
@@ -278,6 +349,7 @@ test("the preload gives every page of the window the notices and the switch's st
     assert.equal(page.bridge.desktopAnalytics.enabled(), false, "turned off on this desktop");
     assert.deepEqual(asked(), ["desktop-analytics:read"]);
     assert.equal(page.bridge.desktopAnalytics.set, undefined, "a server's page cannot change the desktop's switch");
+    assert.equal(page.bridge.desktopAnalytics.id, undefined, "a server's page cannot ask for the desktop's analytics id");
     await page.bridge.desktopNotices.state(); await page.bridge.desktopNotices.seen({ toString: () => POPUP });
     assert.deepEqual(page.invoked, [["desktop-notices:state"], ["desktop-notices:seen", POPUP]]);
     assert.deepEqual(Object.keys(page.bridge.desktopNotices), ["state", "seen", "shown"], "no page moves the window to this computer");
@@ -291,6 +363,8 @@ test("the preload gives every page of the window the notices and the switch's st
   await local.bridge.desktopAnalytics.set(true);
   assert.equal(local.bridge.desktopAnalytics.enabled(), true);
   assert.deepEqual(local.invoked, [["desktop-analytics:set", true]]);
+  assert.equal(local.bridge.desktopAnalytics.id(), null, "main told no id");
+  assert.equal(local.synced.at(-1), "desktop-analytics:id", "asked of main each time, never kept by the page's bridge");
   const unsaved = preload(LOCAL);
   for (let i = 0; i < 3; i++) assert.equal(unsaved.bridge.desktopAnalytics.enabled(), null);
   assert.deepEqual(unsaved.synced, ["desktop-analytics:read"], "no choice saved yet is asked once too");
@@ -448,6 +522,17 @@ test("the window draws its own frame until the person turns it off, and the choi
   prefs.setWindowFrame("off");
   assert.equal(createDesktopPrefs({ read: () => saved, write: () => {} }).windowFrame(), true, "only false turns it off");
   assert.equal(createDesktopPrefs({ read: () => ({ windowFrame: "no" }), write: () => {} }).windowFrame(), true);
+});
+
+test("updates install automatically until the person turns it off, and the choice survives a restart", () => {
+  let saved = null, writes = 0;
+  const prefs = createDesktopPrefs({ read: () => saved, write: value => { saved = structuredClone(value); writes++; } });
+  assert.equal(prefs.autoUpdates(), true);
+  prefs.setAutoUpdates(true);
+  assert.equal(writes, 0, "turning on what is on writes nothing");
+  prefs.setAutoUpdates(false);
+  assert.equal(createDesktopPrefs({ read: () => saved, write: () => {} }).autoUpdates(), false);
+  assert.equal(createDesktopPrefs({ read: () => ({ autoUpdates: "no" }), write: () => {} }).autoUpdates(), true, "only false turns it off");
 });
 
 test("Settings reads and changes the window's frame on any page of the window; on Windows the change waits for a restart", async () => {

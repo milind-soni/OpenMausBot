@@ -16,9 +16,10 @@ import { timingSafeEqual } from "node:crypto";
 import type { ServerResponse } from "node:http";
 
 import { intoPlace, isPlaceId, outOfPlace, ownId, PLACE_FILE_PREFIX, PLACE_KEY } from "../../shared/place-ids.ts";
+import { desktopParent } from "../parent-port.ts";
 import { fromOwnPage } from "../request-auth.ts";
 import { userError, type UserErrorKey } from "../user-errors.ts";
-import { PASS, type RouteContext, type RouteHandler } from "../routes/table.ts";
+import { PASS, type RouteContext, type RouteHandler } from "../routes/pass.ts";
 
 /** The live stream of the one bot open in place: `?bot=<cloud:id>`, and `since` (or Last-Event-ID) to resume. */
 export const PLACE_EVENTS_PATH = `/api/places/${PLACE_KEY}/events`;
@@ -65,7 +66,7 @@ const ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ["POST", /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/reactions$/],
   ["GET", /^\/api\/threads\/[\w-]+\/job$/],
   ["POST", /^\/api\/threads\/[\w-]+\/job\/[\w-]+\/stop$/],
-  ["GET", /^\/api\/threads\/[\w-]+\/messages$/],
+  ["GET", /^\/api\/threads\/[\w-]+\/(?:messages|goals)$/],
   ["GET", /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/(?:image|file|tool)$/],
   // A file a message names: its bytes, a folder's list, or a link a <video> or <audio> element can play (`?media=`).
   ["POST", /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/file$/],
@@ -450,7 +451,7 @@ export function listenPlacePort(port: Port | undefined, proxy: PlaceProxy = plac
     if (record(message) && message.type === "openmausbot:desktop-mutation-token" && typeof message.token === "string") proxy.setOwnerToken(message.token);
   });
 }
-listenPlacePort((process as NodeJS.Process & { parentPort?: Port }).parentPort);
+listenPlacePort(desktopParent);
 
 export const placeProxyRoutes: RouteHandler = (ctx) => placeProxy.route(ctx);
 

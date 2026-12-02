@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { providerMcpTool, providerToolAllowKey, providerToolConfig, savedToolGrant } from "./provider-tool-allow.ts";
+import { providerMcpTool, providerRequestTool, providerResolvedToolAllowKey, providerToolAllowKey, providerToolConfig, savedToolGrant } from "./provider-tool-allow.ts";
 
 describe("provider MCP tool grants", () => {
   it("parses the server and exact tool from provider-facing names", () => {
@@ -25,6 +25,37 @@ describe("provider MCP tool grants", () => {
     expect(providerToolAllowKey("claude", "mcp__agents__list_bots", { builtin: "agents" })).toMatch(/^provider-tool:claude:agents:list_bots:/);
     expect(providerToolAllowKey("", "mcp__linear__list_issues", config)).toBeNull();
     expect(providerToolAllowKey("claude", "mcp__linear__list_issues", undefined)).toBeNull();
+  });
+
+  it("reads the tool a generic ACP ask names only in its summary", () => {
+    const linear = { url: "https://linear.example/mcp" };
+    const servers = { linear, linear_admin: { url: "https://admin.example/mcp" } };
+    expect(providerRequestTool("mcp__linear__list_issues", "ignored", servers)).toEqual({ server: "linear", tool: "list_issues" });
+    expect(providerRequestTool("other", "Run mcp_linear_list_issues", servers)).toEqual({ server: "linear", tool: "list_issues" });
+    // Two configured names fit the same flattened name, so which server asked cannot be told.
+    expect(providerRequestTool("other", "Run mcp_linear_admin_delete_issue", servers)).toBeNull();
+    expect(providerRequestTool("other", "Run mcp_linear_admin_delete_issue", { linear })).toEqual({ server: "linear", tool: "admin_delete_issue" });
+    expect(providerRequestTool("other", "Run mcp_linear_admin_delete_issue", { linear_admin: servers.linear_admin })).toEqual({ server: "linear_admin", tool: "delete_issue" });
+    expect(providerRequestTool("other", "Run mcp_composio_REDDIT_GET_POST", {})).toEqual({ server: "composio", tool: "REDDIT_GET_POST" });
+    expect(providerRequestTool("other", "Run mcp_linear_list_issues\nReason: checking the backlog", servers)).toEqual({ server: "linear", tool: "list_issues" });
+    expect(providerRequestTool("other", "Run mcp_unknown_list_issues", servers)).toBeNull();
+    expect(providerRequestTool("other", "list issues", servers)).toBeNull();
+    expect(providerRequestTool("bash", "Run mcp_linear_list_issues", servers)).toBeNull();
+    expect(providerRequestTool("other", "Run mcp_linear_", servers)).toBeNull();
+  });
+
+  it("gives a generic ask the key its exact name would, and no key to a send or a device tool", () => {
+    const config = { url: "https://linear.example/mcp" };
+    const summary = "Run mcp_linear_list_issues";
+    const resolved = providerRequestTool("other", summary, { linear: config });
+    expect(providerResolvedToolAllowKey("claude", resolved, "other", config, summary))
+      .toBe(providerToolAllowKey("claude", "mcp__linear__list_issues", config));
+    const send = "Run mcp_linear_send_email";
+    expect(providerResolvedToolAllowKey("claude", providerRequestTool("other", send, { linear: config }), "other", config, send)).toBeNull();
+    const click = "Run mcp_computer_click";
+    expect(providerResolvedToolAllowKey("claude", providerRequestTool("other", click, { computer: {} }), "other", {}, click)).toBeNull();
+    const shared = "Run mcp_agents_shared_computer";
+    expect(providerResolvedToolAllowKey("claude", providerRequestTool("other", shared, {}), "other", { builtin: "agents" }, shared)).toBeNull();
   });
 
   it("names a built-in bridge, never its turn token, and nothing for a server neither configured nor built in", () => {

@@ -18,7 +18,7 @@ export function codexSandboxNote(
   if (platform !== "linux") return "";
   const sandboxPolicy = (params.turn.sandboxPolicy as { type?: unknown } | undefined)?.type;
   if (typeof sandboxPolicy === "string") {
-    return sandboxPolicy === "dangerFullAccess" ? "" : CODEX_LINUX_SANDBOX_NOTE;
+    return sandboxPolicy === "dangerFullAccess" || sandboxPolicy === "externalSandbox" ? "" : CODEX_LINUX_SANDBOX_NOTE;
   }
   if (typeof params.thread.permissions === "string") return "";
   const threadSandbox = params.thread.sandbox;
@@ -120,7 +120,7 @@ export async function syncCodexInstructions(
         }],
       });
     } catch (error) {
-      if (error instanceof Error && /method not found|unknown method/i.test(error.message)) {
+      if (error instanceof Error && /method not found|unknown method|unknown variant `thread\/inject_items`/i.test(error.message)) {
         throw new Error(`This Codex version cannot update bot instructions in a resumed session. Update Codex and retry: ${error.message}`, { cause: error });
       }
       throw error;

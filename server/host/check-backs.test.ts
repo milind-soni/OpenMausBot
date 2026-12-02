@@ -19,7 +19,7 @@ function harness(over: Partial<CheckBackDeps> = {}, dir = mkdtempSync(join(tmpdi
     alive: new Set(["scout:t1", "scout:t2", "ada:t9"]),
     busy: new Set<string>(),
     lines: new Map<string, CheckBackLine>(),
-    started: [] as Array<{ id: string; threadId: string; prompt: string; origin: unknown }>,
+    started: [] as Array<{ id: string; threadId: string; prompt: string; origin: unknown; ownerLine?: string }>,
     refuseStart: null as string | null,
   };
   let lineId = 0;
@@ -31,7 +31,7 @@ function harness(over: Partial<CheckBackDeps> = {}, dir = mkdtempSync(join(tmpdi
     line: (_record, line, messageId) => { const id = messageId ?? `m${++lineId}`; h.lines.set(id, line); return id; },
     start: async (record, prompt) => {
       if (h.refuseStart) throw new Error(h.refuseStart);
-      h.started.push({ id: record.id, threadId: record.threadId, prompt, origin: record.origin });
+      h.started.push({ id: record.id, threadId: record.threadId, prompt, origin: record.origin, ownerLine: record.ownerLine });
     },
     log: () => {},
     ...over,
@@ -81,6 +81,16 @@ describe("check-backs", () => {
     const { manager } = harness();
     const made = manager.create(asked({ origin: { kind: "user", request: "x", lends: true } }));
     expect(made.ok && made.record.origin).toEqual({ kind: "user", request: "x" });
+  });
+
+  it("keeps the owner's line its turn answered, for the wake's card, and only that", async () => {
+    const { h, manager } = harness();
+    const made = manager.create(asked({ ownerLine: "u1" }));
+    expect(made.ok && made.record.ownerLine).toBe("u1");
+    expect(manager.create(asked()).ok && manager.list("scout", "t1").map((record) => record.ownerLine)).toEqual(["u1", undefined]);
+    h.clock += 5 * MIN;
+    await manager.tick();
+    expect(h.started[0]).toMatchObject({ ownerLine: "u1" });
   });
 
   it("carries the condition into the turn", async () => {
