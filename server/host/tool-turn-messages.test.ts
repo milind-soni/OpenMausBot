@@ -17,3 +17,13 @@ it("retires only the associations owned by the ended turn or detached engine", (
   expect(pending.take("shared-thread", "active", "tool")).toBe("active-message");
   expect(pending.take("shared-thread", "active", "tool")).toBeUndefined();
 });
+
+it("leaves an activity with no known turn untouched by a late result", () => {
+  const pending = createToolTurnMessages();
+  pending.start("thread", undefined, "tool", "unowned-row", "engine");
+  pending.start("thread", "sibling", "tool", "live-row", "engine");
+
+  pending.end("thread", "interrupted");
+  expect(pending.take("thread", undefined, "tool")).toBeUndefined();
+  expect(pending.take("thread", "sibling", "tool")).toBe("live-row");
+});
