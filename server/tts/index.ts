@@ -1,5 +1,6 @@
 import type { AppConfig } from "../config.ts";
 import { voiceCredential } from "../included-services.ts";
+import { connectionKey } from "../media-connections.ts";
 import * as chatterbox from "./chatterbox.ts";
 import * as elevenlabs from "./elevenlabs.ts";
 import * as openai from "./openai.ts";
@@ -29,6 +30,7 @@ export class NoVoiceConfigured extends Error {
 }
 
 const elevenLabs = (cfg: AppConfig) => voiceCredential(cfg.tts?.key);
+const geminiKey = (cfg: AppConfig) => connectionKey(cfg, "gemini");
 /** A bot's voice from another provider's catalog speaks in the workspace's DeepSeek voice. */
 const deepseekVoice = (cfg: AppConfig, voiceId?: string) => (deepseek.isDeepSeekVoice(voiceId) ? voiceId : cfg.tts?.voice ?? "");
 
@@ -49,7 +51,7 @@ export function voiceProvider(cfg: AppConfig): VoiceProvider {
  */
 export function providerConfigured(cfg: AppConfig): boolean {
   const provider = voiceProvider(cfg);
-  if (provider === "gemini") return Boolean(cfg.tts?.geminiKey);
+  if (provider === "gemini") return Boolean(geminiKey(cfg));
   if (provider === "cartesia") return Boolean(cfg.tts?.cartesiaKey);
   if (provider === "openai") return Boolean(cfg.openai?.key);
   if (provider === "deepseek") return Boolean(cfg.deepseek?.key);
@@ -67,7 +69,7 @@ export function providerConfigured(cfg: AppConfig): boolean {
  */
 export function voiceConfigured(cfg: AppConfig): boolean {
   const provider = voiceProvider(cfg);
-  if (provider === "gemini") return Boolean(cfg.tts?.geminiKey && gemini.isSupportedVoice(cfg.tts?.voice));
+  if (provider === "gemini") return Boolean(geminiKey(cfg) && gemini.isSupportedVoice(cfg.tts?.voice));
   if (provider === "cartesia") return Boolean(cfg.tts?.cartesiaKey && cfg.tts?.voice);
   if (provider === "openai") return Boolean(cfg.openai?.key && cfg.tts?.voice);
   if (provider === "deepseek") return Boolean(cfg.deepseek?.key && deepseek.isDeepSeekVoice(cfg.tts?.voice));
@@ -88,7 +90,7 @@ export function voiceConfigured(cfg: AppConfig): boolean {
  */
 export function voiceReady(cfg: AppConfig, voiceId?: string): boolean {
   const provider = voiceProvider(cfg);
-  if (provider === "gemini") return Boolean(cfg.tts?.geminiKey && gemini.isSupportedVoice(voiceId || cfg.tts?.voice));
+  if (provider === "gemini") return Boolean(geminiKey(cfg) && gemini.isSupportedVoice(voiceId || cfg.tts?.voice));
   if (provider === "cartesia") return Boolean(cfg.tts?.cartesiaKey && (voiceId || cfg.tts?.voice));
   if (provider === "openai") return Boolean(cfg.openai?.key && (voiceId || cfg.tts?.voice));
   if (provider === "deepseek") return Boolean(cfg.deepseek?.key && deepseek.isDeepSeekVoice(deepseekVoice(cfg, voiceId)));
@@ -155,7 +157,7 @@ export async function listVoices(
 ): Promise<elevenlabs.Voice[]> {
   const provider = voiceProvider(cfg);
   if (provider === "cartesia") return cfg.tts?.cartesiaKey ? cartesia.listVoices(cfg.tts.cartesiaKey, search) : [];
-  if (provider === "gemini") return cfg.tts?.geminiKey ? gemini.listVoices() : [];
+  if (provider === "gemini") return geminiKey(cfg) ? gemini.listVoices() : [];
   if (provider === "openai") return cfg.openai?.key ? openai.listVoices() : [];
   if (provider === "deepseek") return cfg.deepseek?.key ? deepseek.listVoices() : [];
   if (provider === "xai") return cfg.xai?.key ? grok.listVoices(cfg.xai.key) : [];
@@ -206,7 +208,7 @@ export function speak(cfg: AppConfig, text: string, voiceId?: string, run?: syst
     return cartesia.synthesize(text, voice, key, cfg.tts?.cartesiaModel, cfg.tts?.cartesiaLanguage, signal);
   }
   if (provider === "gemini") {
-    const key = cfg.tts?.geminiKey;
+    const key = geminiKey(cfg);
     if (!key) throw new NoVoiceConfigured("key", "Add a Gemini API key in Settings to use Gemini voice.");
     const voice = voiceId || cfg.tts?.voice;
     if (!voice) throw new NoVoiceConfigured("voice");

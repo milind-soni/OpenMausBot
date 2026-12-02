@@ -69,7 +69,7 @@ describe("generate_image for a turn", () => {
   it("says so when the backup made the image, and why the base did not", async () => {
     const { deps: d } = deps({ cfg: { ...CFG, imageGen: { ...CFG.imageGen, key: "" } } });
     const result = await generateImageForTurn({ prompt: "owl" }, d);
-    expect(result.body).toEqual({ text: expect.stringMatching(/xAI .*backup image provider, because the base failed: Add an OpenAI image API key first/) });
+    expect(result.body).toEqual({ text: expect.stringMatching(/xAI .*backup image provider, because the base failed: Add an OpenAI API key first/) });
   });
 
   it("still moves to the backup when the person names a provider the base and backup share", async () => {

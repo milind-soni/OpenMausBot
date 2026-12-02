@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { IMAGE_DEFAULT_MODELS } from "../shared/image-generation.ts";
-import { generateImage, imageGenerationReady, imageSlots, markupProblem } from "./image-generation.ts";
+import { keepKeysOutOfImageModels } from "./image-generation-config.ts";
+import { generateImage, imageGenerationReady, imageProviderKey, imageSlots, markupProblem } from "./image-generation.ts";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 const BOTH = {
@@ -34,6 +35,60 @@ describe("image slots", () => {
 
   it("ignores a backup identical to the base", () => {
     expect(imageSlots({ imageGen: { primary: { provider: "xai" }, fallback: { provider: "xai" } } }).fallback).toBeNull();
+  });
+});
+
+describe("one connection per provider", () => {
+  const sentKey = async (cfg: Parameters<typeof generateImage>[0]) => {
+    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+    await generateImage(cfg, { prompt: "owl" }, { fetchImpl: fetchMock });
+    return `${hostOf(fetchMock.mock.calls[0]!)} ${new Headers(fetchMock.mock.calls[0]![1]?.headers).get("authorization")}`;
+  };
+
+  it("makes OpenAI images with the OpenAI connection's key, and with a key saved for images when there is one", async () => {
+    expect(await sentKey({ openai: { key: "sk-chat" } })).toBe("api.openai.com Bearer sk-chat");
+    expect(await sentKey({ openai: { key: "sk-chat" }, imageGen: { key: "sk-image" } })).toBe("api.openai.com Bearer sk-image");
+  });
+
+  it("makes Gemini images with the Gemini key saved for voices, and with the one saved for images when there is one", async () => {
+    expect(await sentKey({ tts: { geminiKey: "voice-key" } })).toBe("generativelanguage.googleapis.com Bearer voice-key");
+    expect(await sentKey({ tts: { geminiKey: "voice-key" }, imageGen: { geminiKey: "image-key" } })).toBe("generativelanguage.googleapis.com Bearer image-key");
+  });
+
+  it("keeps xAI and OpenRouter on their connection, and Custom on its own key only", () => {
+    const cfg = { openai: { key: "sk-chat" }, xai: { key: "x" }, openrouter: { key: "or" }, imageGen: { customApiKey: "gateway" } };
+    expect((["xai", "openrouter", "custom", "higgsfield"] as const).map((provider) => imageProviderKey(cfg, provider))).toEqual(["x", "or", "gateway", ""]);
+    expect(imageProviderKey({ openai: { key: "sk-chat" } }, "custom")).toBe("");
+  });
+
+  it("picks the first connected provider as the base when the person never chose one: OpenAI, Gemini, OpenRouter, then xAI", () => {
+    const [openai, gemini, openrouter, xai] = [{ openai: { key: "sk" } }, { tts: { geminiKey: "g" } }, { openrouter: { key: "or" } }, { xai: { key: "x" } }];
+    const base = (cfg: Parameters<typeof imageSlots>[0]) => imageSlots(cfg).primary.provider;
+    expect(base({ ...openai, ...gemini, ...openrouter, ...xai })).toBe("openai");
+    expect(base({ ...gemini, ...openrouter, ...xai })).toBe("gemini");
+    expect(base({ ...openrouter, ...xai })).toBe("openrouter");
+    expect(imageSlots(xai).primary).toEqual({ provider: "xai", model: "grok-imagine-image-2.0" });
+    for (const cfg of [openai, gemini, openrouter, xai]) expect(imageGenerationReady(cfg)).toBe(true);
+    expect(imageGenerationReady({})).toBe(false);
+  });
+
+  it("keeps the person's own base whatever else is connected", () => {
+    const connected = { openai: { key: "sk" }, xai: { key: "x" } };
+    expect(imageSlots({ ...connected, imageGen: { primary: { provider: "xai" } } }).primary.provider).toBe("xai");
+    expect(imageSlots({ ...connected, imageGen: { provider: "custom", customModel: "local/image" } }).primary.provider).toBe("custom");
+    expect(imageGenerationReady({ xai: { key: "x" }, imageGen: { primary: { provider: "gemini" } } })).toBe(false);
+  });
+
+  it("refuses to save a connection's key as a model", () => {
+    const disk = { openai: { key: "chat-key" }, tts: { geminiKey: "voice-key" }, imageGen: {} };
+    for (const model of ["chat-key", "voice-key"]) {
+      expect(() => keepKeysOutOfImageModels(disk, { primary: { provider: "openai", model } })()).toThrow("This is an API key, not a model ID");
+    }
+    expect(() => keepKeysOutOfImageModels(disk, { primary: { provider: "openai", model: "gpt-image-2" } })()).not.toThrow();
+  });
+
+  it("never uses a connection's key that was saved as a model", () => {
+    expect(imageSlots({ openai: { key: "chat-key-saved-as-model" }, imageGen: { primary: { provider: "openai", model: "chat-key-saved-as-model" } } }).primary.model).toBe(IMAGE_DEFAULT_MODELS.openai);
   });
 });
 

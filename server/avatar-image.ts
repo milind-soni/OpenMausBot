@@ -5,6 +5,7 @@ import {
   customImageUrl, generateImage, IMAGE_GENERATION_TIMEOUT_MS, imageGenerationReady, imageSlotConfigured, imageSlots,
   type GeneratedImage, type ImageCredentials, type ImageSlot,
 } from "./image-generation.ts";
+import { connectionStatus } from "./media-connections.ts";
 import type { BotRecord } from "./store.ts";
 
 export const AVATAR_DIRECTION_MAX_CHARS = 400;
@@ -37,6 +38,7 @@ export function avatarImageStatus(cfg: ImageCredentials) {
     customKeyConfigured: Boolean(cfg.imageGen?.customApiKey?.trim()),
     geminiConfigured: Boolean(cfg.imageGen?.geminiKey?.trim()),
     openrouterConfigured: Boolean(cfg.openrouter?.key?.trim()),
+    connections: connectionStatus(cfg),
   };
 }
 

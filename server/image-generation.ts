@@ -4,6 +4,7 @@ import { z } from "zod";
 import { IMAGE_DEFAULT_MODELS, IMAGE_PROVIDERS, looksLikeApiKey, supportsImageComplexity, normalizeImageGenerationUrl, type ImageGenerationConfig, type ImageProvider } from "../shared/image-generation.ts";
 import { decodeGeneratedImage } from "./generated-image.ts";
 import { generateHiggsfieldImage, higgsfieldReady } from "./higgsfield-mcp.ts";
+import { mediaKey, type ConnectionCredentials, type KeySource } from "./media-connections.ts";
 
 export const IMAGE_GENERATION_TIMEOUT_MS = 120_000;
 const MAX_UPSTREAM_RESPONSE_BYTES = 15 * 1024 * 1024;
@@ -17,10 +18,8 @@ const geminiResponseSchema = z.object({
   candidates: z.array(z.object({ content: z.object({ parts: z.array(z.object({ thought: z.boolean().optional(), inlineData: z.object({ data: z.string() }).optional() })) }).optional() })),
 });
 
-export interface ImageCredentials {
+export interface ImageCredentials extends ConnectionCredentials {
   imageGen?: ImageGenerationConfig;
-  xai?: { key?: string };
-  openrouter?: { key?: string };
 }
 
 export interface ImageSlot {
@@ -103,10 +102,9 @@ function multipart(fields: Record<string, unknown>, files: ReadonlyArray<readonl
   return form;
 }
 
-const PROVIDERS: Record<ImageProvider, {
+const PROVIDERS: Record<ImageProvider, KeySource<ImageCredentials> & {
   name: string;
   missing: string;
-  key: (cfg: ImageCredentials) => string | undefined;
   url: (cfg: ImageCredentials) => string;
   editUrl?: string;
   body: (request: ImageRequest) => Record<string, unknown>;
@@ -115,8 +113,9 @@ const PROVIDERS: Record<ImageProvider, {
 }> = {
   openai: {
     name: "OpenAI",
-    missing: "Add an OpenAI image API key first",
-    key: (cfg) => cfg.imageGen?.key,
+    missing: "Add an OpenAI API key first",
+    ownKey: (cfg) => cfg.imageGen?.key,
+    connection: "openai",
     url: () => "https://api.openai.com/v1/images/generations",
     editUrl: OPENAI_EDITS_URL,
     body: (request) => ({ size: OPENAI_SIZES[request.aspect ?? "1:1"], quality: request.draft ? "low" : "auto", output_format: "webp" }),
@@ -126,7 +125,7 @@ const PROVIDERS: Record<ImageProvider, {
   xai: {
     name: "xAI",
     missing: "Add an xAI API key first",
-    key: (cfg) => cfg.xai?.key,
+    connection: "xai",
     url: () => "https://api.x.ai/v1/images/generations",
     body: (request) => ({ response_format: "b64_json", aspect_ratio: request.aspect ?? "1:1" }),
     // Multi-image editing takes up to five source images.
@@ -135,7 +134,8 @@ const PROVIDERS: Record<ImageProvider, {
   gemini: {
     name: "Gemini",
     missing: "Add a Gemini API key first",
-    key: (cfg) => cfg.imageGen?.geminiKey,
+    ownKey: (cfg) => cfg.imageGen?.geminiKey,
+    connection: "gemini",
     // Google's OpenAI-compatible route; the native API has no stable Images shape.
     url: () => "https://generativelanguage.googleapis.com/v1beta/openai/images/generations",
     body: (request) => ({ response_format: "b64_json", size: OPENAI_SIZES[request.aspect ?? "1:1"], n: 1 }),
@@ -154,7 +154,7 @@ const PROVIDERS: Record<ImageProvider, {
   openrouter: {
     name: "OpenRouter",
     missing: "Add an OpenRouter API key first",
-    key: (cfg) => cfg.openrouter?.key,
+    connection: "openrouter",
     url: () => "https://openrouter.ai/api/v1/images",
     body: (request) => ({ aspect_ratio: request.aspect ?? "1:1" }),
     references: {
@@ -165,14 +165,13 @@ const PROVIDERS: Record<ImageProvider, {
   higgsfield: {
     name: "Higgsfield",
     missing: "Connect Higgsfield in Plugins first",
-    key: () => undefined,
     url: () => "",
     body: () => ({}),
   },
   custom: {
     name: "Custom",
     missing: "Set a valid custom image API URL and model first",
-    key: (cfg) => cfg.imageGen?.customApiKey,
+    ownKey: (cfg) => cfg.imageGen?.customApiKey,
     url: (cfg) => `${customImageUrl(cfg)}/images/generations`,
     body: (request) => ({ response_format: "b64_json", size: OPENAI_SIZES[request.aspect ?? "1:1"], n: 1 }),
   },
@@ -185,8 +184,11 @@ export function imageProviderName(provider: ImageProvider): string {
 const REFERENCE_PROVIDERS = new Intl.ListFormat("en").format(IMAGE_PROVIDERS.filter((provider) => PROVIDERS[provider].references).map(imageProviderName));
 
 export function imageProviderKey(cfg: ImageCredentials, provider: ImageProvider): string {
-  return PROVIDERS[provider].key(cfg)?.trim() ?? "";
+  return mediaKey(cfg, PROVIDERS[provider]);
 }
+
+/** The base when the person never chose one: the first of these with a key. */
+const IMAGE_AUTO_ORDER: readonly ImageProvider[] = ["openai", "gemini", "openrouter", "xai"];
 
 const UNREACHED_CODES = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH"]);
 /** Answers that refuse before any work: no access, no credit, or rate limited. */
@@ -222,7 +224,7 @@ export function imageSlots(cfg: ImageCredentials): { primary: ImageSlot; fallbac
     model: usable(model) || (provider === "custom" ? usable(cfg.imageGen?.customModel) : "") || IMAGE_DEFAULT_MODELS[provider],
   });
   const saved = cfg.imageGen?.primary;
-  const primary = saved ? resolveSlot(saved.provider, saved.model) : resolveSlot(cfg.imageGen?.provider ?? "openai");
+  const primary = saved ? resolveSlot(saved.provider, saved.model) : resolveSlot(cfg.imageGen?.provider ?? IMAGE_AUTO_ORDER.find((provider) => imageProviderKey(cfg, provider)) ?? "openai");
   const backup = cfg.imageGen?.fallback;
   const fallback = backup ? resolveSlot(backup.provider, backup.model) : null;
   const same = fallback && fallback.provider === primary.provider && fallback.model === primary.model;
@@ -236,7 +238,7 @@ export function primaryImageSlot(cfg: ImageCredentials): ImageSlot {
 export function imageSlotConfigured(cfg: ImageCredentials, slot: ImageSlot): boolean {
   if (slot.provider === "custom") return Boolean(customImageUrl(cfg) && slot.model);
   if (slot.provider === "higgsfield") return higgsfieldReady() && Boolean(slot.model);
-  return Boolean(PROVIDERS[slot.provider].key(cfg)?.trim() && slot.model);
+  return Boolean(imageProviderKey(cfg, slot.provider) && slot.model);
 }
 
 export function imageGenerationReady(cfg: ImageCredentials): boolean {
@@ -313,7 +315,7 @@ export async function generateImageWith(
     return generateHiggsfieldImage({ model: slot.model, prompt: request.prompt, ...(request.aspect && { aspect: request.aspect }) }, { ...(cancel && { signal: cancel }) });
   }
 
-  const apiKey = provider.key(cfg)?.trim();
+  const apiKey = imageProviderKey(cfg, slot.provider);
   const gpt26 = supportsImageComplexity(slot);
   if (request.gif && !gpt26) fail("Animated GIFs need a GPT-Image-2.6 model (Sunburst or Flare) on OpenAI", 409, true);
   const complexity = gpt26 ? cfg.imageGen?.complexity : undefined;

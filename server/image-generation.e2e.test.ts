@@ -101,7 +101,7 @@ it("falls back from a keyless base to the backup and shows the image once, on th
   expect(listedTools(turn)).toContain("generate_image");
   const step = turn.evidence.find((entry) => entry.step)?.response?.result;
   expect(step?.isError).toBeFalsy();
-  expect(step?.content[0]?.text).toContain("backup image provider, because the base failed: Add an OpenAI image API key first");
+  expect(step?.content[0]?.text).toContain("backup image provider, because the base failed: Add an OpenAI API key first");
 
   expect(f.images.requests).toEqual([
     { model: "fixture-image", prompt: "a navy owl with a brass compass", response_format: "b64_json", size: "1536x1024", n: 1 },
