@@ -25,6 +25,7 @@ export interface WebhookTrigger {
    *  trigger's bot must be a member of the room, checked on create, on edit,
    *  and again at every delivery. */
   groupId?: string;
+  delivery?: "run" | "post";
   deliveryCount: number;
   verificationPending?: boolean;
   verifiedAt?: number;

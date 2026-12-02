@@ -509,9 +509,18 @@ describe("automations made before the owner kept the managed service out", () =>
 });
 
 describe("app-event automation that keeps one conversation", () => {
+  it("honors an explicit opt-out on creation", async () => {
+    const trigger = await manager().create({
+      botId: "bot-1", name: "Order replies", prompt: "Draft a reply.",
+      app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE", sameConversation: false,
+    });
+    expect(trigger).not.toHaveProperty("sameConversation");
+    expect(manager().get(trigger.id)).not.toHaveProperty("sameConversation");
+  });
+
   it("saves the option, hands it to each run, and turns it off again", async () => {
     const triggers = manager();
-    const trigger = await triggers.create({ botId: "bot-1", name: "Order replies", prompt: "Draft a reply.", app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE", sameConversation: true });
+    const trigger = await triggers.create({ botId: "bot-1", name: "Order replies", prompt: "Draft a reply.", app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE" });
     expect(trigger.sameConversation).toBe(true);
     await broker.deliver(trigger.remote.triggerId!, { subject: "Order #1" }, "msg_same_1");
     await drain(triggers);

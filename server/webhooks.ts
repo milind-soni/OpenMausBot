@@ -460,7 +460,8 @@ export class WebhookManager {
 
   create(input: JsonValue): CreatedWebhook {
     this.assertWritable();
-    const clean = cleanInput(parseTriggerInput(input));
+    const parsed = parseTriggerInput(input);
+    const clean = cleanInput({ ...parsed, sameConversation: parsed.sameConversation ?? parsed.delivery !== "post" });
     if (this.options.botState(clean.botId) === "missing") fail(400, "That MAUS no longer exists");
     if (clean.groupId) this.assertRoomMember(clean.botId, clean.groupId);
     const now = this.now();

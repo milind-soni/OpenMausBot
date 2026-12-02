@@ -206,9 +206,9 @@ describe("bounded scheduled overlap and run health", () => {
     expect(new RoutineManager(h.options).listRoutines()[0].overlap).toBeUndefined();
   });
 
-  it("leaves explicit manual requests independent of the scheduled queue", async () => {
+  it("leaves explicit manual requests independent of the scheduled queue in separate conversations", async () => {
     const h = harness(start);
-    const routine = h.manager.create({ ...input(), overlap: "queue" });
+    const routine = h.manager.create({ ...input(), overlap: "queue", sameConversation: false });
     h.setNow(start + 5 * 60_000); await h.manager.tick();
     h.manager.runNow(routine.id); await h.manager.tick();
     expect(h.started).toHaveLength(2);
@@ -4577,12 +4577,23 @@ describe("schedule automations that keep one conversation", () => {
     expect(new RoutineManager(h.options).listRoutines()[0]).toMatchObject({ sameConversation: true, continuity: true });
   });
 
-  it("opens a new conversation for every run by default and once turned off", async () => {
+  it("defaults to one conversation and persists that choice", async () => {
     const h = harness();
     const routine = h.manager.create(daily);
-    expect(routine.sameConversation).toBeUndefined();
-    expect(await twoRuns(h, routine.id)).toEqual(["thread-1", "thread-2"]);
+    expect(routine.sameConversation).toBe(true);
+    expect(new RoutineManager(h.options).listRoutines()[0]?.sameConversation).toBe(true);
+    expect(await twoRuns(h, routine.id)).toEqual(["thread-1", "thread-1"]);
+  });
 
+  it("opens a new conversation for every run when explicitly off", async () => {
+    const h = harness();
+    const routine = h.manager.create({ ...daily, sameConversation: false });
+    expect(routine.sameConversation).toBeUndefined();
+    expect(new RoutineManager(h.options).update(routine.id, { name: "Renamed" })?.sameConversation).toBeUndefined();
+    expect(await twoRuns(h, routine.id)).toEqual(["thread-1", "thread-2"]);
+  });
+
+  it("opens a new conversation for every run after switching off", async () => {
     const other = harness();
     const on = other.manager.create({ ...daily, sameConversation: true });
     expect(other.manager.update(on.id, { sameConversation: false })?.sameConversation).toBeUndefined();

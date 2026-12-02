@@ -1,6 +1,7 @@
 import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { RoutineConversationControls } from "@/components/routines/RoutineConversationControls";
 import type { AppState, Bot } from "@/state/store";
 import type { Routine, RoutineRun } from "@/lib/routines";
 
@@ -342,7 +343,11 @@ describe("routine editor", () => {
     };
     fixture.values = [];
     let tree = capture(() => EventEditor(props));
-    const toggle = () => tree.find((node) => node.type === "input" && node.props["aria-label"] === "Remember the last run")!;
+    const toggle = () => {
+      const controls = tree.find(named("RoutineConversationControls"))!;
+      return nodes(RoutineConversationControls(controls.props as Parameters<typeof RoutineConversationControls>[0]))
+        .find((node) => node.type === "input" && node.props["aria-label"] === "Remember the last run")!;
+    };
     (toggle().props.onChange as (event: unknown) => void)({ target: { checked: true } });
     tree = capture(() => EventEditor(props));
     expect(toggle().props.checked).toBe(true);

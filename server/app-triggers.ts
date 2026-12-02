@@ -286,7 +286,7 @@ export class AppTriggerManager {
       app, appName: appLabel(app), event: type.slug, eventName: type.name || type.slug, delivery: type.type === "poll" ? "poll" : "instant",
       accountId: account.id, ...(account.alias ? { accountLabel: account.alias } : {}), config, ...(filter ? { filter } : {}),
       remote: { state: "pending" }, ...(input.sourceThreadId ? { sourceThreadId: input.sourceThreadId } : {}),
-      ...(input.sameConversation ? { sameConversation: true } : {}),
+      ...(input.sameConversation !== false ? { sameConversation: true } : {}),
       received: 0, filtered: 0, createdAt: now, updatedAt: now,
     };
     await this.exclusive(async () => {
@@ -321,7 +321,7 @@ export class AppTriggerManager {
     try {
       return await this.create({ id: record.id, botId: record.botId, name: record.name, prompt: record.prompt, app: record.app, event: record.event, account: record.accountId,
         ...(record.filter ? { filter: record.filter } : {}), config, runOn: record.runOn, enabled: false, ...(record.sourceThreadId ? { sourceThreadId: record.sourceThreadId } : {}),
-        ...(record.sameConversation ? { sameConversation: true } : {}) });
+        sameConversation: record.sameConversation === true });
     } catch (error) {
       // Another copy of the same move may have completed while this one validated its account and event.
       if (error instanceof AppTriggerError && error.status === 409 && this.triggers.some((candidate) => candidate.id === record.id)) {

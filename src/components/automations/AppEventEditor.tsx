@@ -10,6 +10,7 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { type Bot } from "@/state/store";
 import { Select } from "../Select";
+import { RunConversationChoice } from "./RunConversationChoice";
 import { suggestedName } from "../WebhookTrigger";
 import { useStoreDispatch } from "@/state/store-select";
 
@@ -27,6 +28,7 @@ export function AppEventEditor({ trigger, bots, initialBotId, onClose, onSaved }
   const [config, setConfig] = useState<Record<string, string>>({});
   const [prompt, setPrompt] = useState(trigger?.prompt ?? "");
   const [name, setName] = useState(trigger?.name ?? "");
+  const [sameConversation, setSameConversation] = useState(trigger ? trigger.sameConversation === true : true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -64,9 +66,9 @@ export function AppEventEditor({ trigger, bots, initialBotId, onClose, onSaved }
     setError("");
     try {
       const saved = trigger
-        ? await appTriggerApi.update(trigger.id, { name: name.trim() || trigger.name, prompt: prompt.trim(), filter: Object.keys(cleanFilter).length ? cleanFilter : null })
+        ? await appTriggerApi.update(trigger.id, { name: name.trim() || trigger.name, prompt: prompt.trim(), sameConversation, filter: Object.keys(cleanFilter).length ? cleanFilter : null })
         : await appTriggerApi.create({
-          botId, app, event: chosen?.event ?? event, prompt: prompt.trim(), name: name.trim() || suggestedName(prompt, bot),
+          botId, app, event: chosen?.event ?? event, prompt: prompt.trim(), name: name.trim() || suggestedName(prompt, bot), sameConversation,
           ...(account ? { account } : {}), ...(Object.keys(cleanFilter).length ? { filter: cleanFilter } : {}),
           ...(Object.keys(config).length ? { config } : {}),
         });
@@ -158,6 +160,7 @@ export function AppEventEditor({ trigger, bots, initialBotId, onClose, onSaved }
               <textarea value={prompt} onChange={(input) => setPrompt(input.target.value)} rows={3} placeholder={t("automations.editor.appEvent.whatPlaceholder")} className={cn(FIELD, "resize-y py-3 leading-relaxed")} />
             </label>
           )}
+          {(trigger || appEntry) && <RunConversationChoice value={sameConversation} onChange={setSameConversation} />}
           {(trigger || appEntry) && (
             <details className="rounded-xl border border-hairline/45 bg-inset/45 px-4 py-3">
               <summary className="cursor-pointer text-[13px] font-medium text-ink">{t("automations.more")}</summary>

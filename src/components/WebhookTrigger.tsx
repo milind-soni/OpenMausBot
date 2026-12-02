@@ -1,6 +1,7 @@
 // The editor for an automation that runs when another app sends something: who does it and what it does, with the
 // rest under More. The words a person sees never say webhook, endpoint or payload.
 import { useRef, useState } from "react";
+import { RunConversationChoice } from "@/components/automations/RunConversationChoice";
 import { Cloud, Laptop, Loader2, X } from "lucide-react";
 
 import { BotAvatar } from "@/components/Avatar";
@@ -28,6 +29,7 @@ export function WebhookEditor({ webhook, bots, initialBotId, onClose, onCredenti
   const [runOn, setRunOn] = useState<RoutineRunOn>(webhook?.runOn ?? "maus");
   const [eventTypes, setEventTypes] = useState((webhook?.eventTypes ?? []).join(", "));
   const [maxPendingRuns, setMaxPendingRuns] = useState(webhook?.maxPendingRuns?.toString() ?? "");
+  const [sameConversation, setSameConversation] = useState(webhook ? webhook.sameConversation === true : true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -41,7 +43,7 @@ export function WebhookEditor({ webhook, bots, initialBotId, onClose, onCredenti
       setError(t("automations.editor.app.limitError", { max: WEBHOOK_MAX_PENDING_RUNS_LIMIT }));
       return;
     }
-    const input: WebhookTriggerInput = { name: name.trim() || suggestedName(prompt, bot), prompt: prompt.trim(), botId, runOn, ...webhookActivationDefaults(webhook), eventTypes: eventTypes.split(",").map((value) => value.trim()).filter(Boolean), maxPendingRuns: pendingLimit };
+    const input: WebhookTriggerInput = { name: name.trim() || suggestedName(prompt, bot), prompt: prompt.trim(), botId, runOn, sameConversation, ...webhookActivationDefaults(webhook), eventTypes: eventTypes.split(",").map((value) => value.trim()).filter(Boolean), maxPendingRuns: pendingLimit };
     setSaving(true);
     setError("");
     try {
@@ -79,6 +81,7 @@ export function WebhookEditor({ webhook, bots, initialBotId, onClose, onCredenti
             <span className="mb-2 block text-[13px] font-medium text-ink">{t("automations.editor.app.what")}</span>
             <textarea autoFocus value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={3} placeholder={t("automations.editor.app.whatPlaceholder")} className={cn(FIELD, "resize-y py-3 leading-relaxed")} />
           </label>
+          {webhook?.delivery !== "post" && <RunConversationChoice value={sameConversation} onChange={setSameConversation} />}
           <details className="rounded-xl border border-hairline/45 bg-inset/45 px-4 py-3">
             <summary className="cursor-pointer text-[13px] font-medium text-ink">{t("automations.more")}</summary>
             <div className="mt-4 space-y-4">

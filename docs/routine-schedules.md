@@ -9,6 +9,11 @@ it. The change applies at once; its card shows the rule, its timezone and the
 next three dates, with Edit, Pause and Undo. The scheduler wakes the bot at the
 matching time; no model runs in the background to check the date.
 
+New scheduled tasks, connected app events and webhooks that run a bot reuse one
+thread for their runs. In an automation's editor, use **Run conversation** to
+choose **Start a new thread for each run**. In chat, you can ask the bot to make
+the same change for one automation.
+
 A routine can also name **checks** (calendar, mail, other routines' runs): plain
 code that runs on each tick before any AI turn, so a quiet tick costs nothing.
 See [Proactive routines](proactive-routines.md).

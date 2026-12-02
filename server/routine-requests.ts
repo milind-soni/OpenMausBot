@@ -2,6 +2,7 @@ import { instructionsUpdateRefusal } from "./automation-instructions.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { routineRunLimits } from "./routine-run-limits.ts";
+import { defaultRoutineConversation } from "./routine-input.ts";
 import { formatInstant, routineCronText } from "./routine-cron-text.ts";
 import { conversationLanguage, serverLine } from "./server-lines.ts";
 import { plainClock, plainTimeZone, plainWeekdays } from "../shared/plain-time-zone.ts";
@@ -32,7 +33,6 @@ import type {
   RoutineRequestChanges,
   RoutineRequestDefinition,
   RoutineRequestOperation,
-  RoutineRequestRunOn,
   RoutineRequestSchedule,
   RoutineRequestScheduleChanges,
   RoutineRequestSnapshot,
@@ -201,10 +201,6 @@ function text(value: string, field: string, max: number): string {
   return redacted;
 }
 
-function runOn(value: RoutineRequestRunOn | undefined): RoutineRequestRunOn {
-  return value ?? "maus";
-}
-
 function duration(value: number | undefined): number {
   const normalized = value ?? 30;
   if (!Number.isInteger(normalized) || normalized < 5 || normalized > 240) {
@@ -367,10 +363,11 @@ function normalizeDefinition(input: RoutineToolDefinitionInput, now: number, own
     name: text(input.name, "name", 80),
     instructions: text(input.instructions, "instructions", 20_000),
     schedule: normalizeSchedule(input.schedule, now, ownEngine),
-    runOn: runOn(input.runOn),
+    runOn: input.runOn ?? "maus",
     durationMinutes: duration(input.durationMinutes),
     ...(timeoutMinutes == null ? {} : { timeoutMinutes }),
-    ...(input.continuity === true ? { continuity: true } : {}), ...(input.sameConversation === true ? { sameConversation: true } : {}),
+    ...(input.continuity === true ? { continuity: true } : {}),
+    sameConversation: input.sameConversation ?? defaultRoutineConversation(input),
     ...(input.overlap === "queue" ? { overlap: "queue" as const } : {}),
     ...(input.runOnStartup === true ? { runOnStartup: true } : {}),
   };
@@ -381,7 +378,7 @@ function normalizeChanges(input: RoutineToolChangesInput, now: number, ownEngine
   if (input.name !== undefined) changes.name = text(input.name, "name", 80);
   if (input.instructions !== undefined) changes.instructions = text(input.instructions, "instructions", 20_000);
   if (input.schedule !== undefined) changes.schedule = normalizeScheduleChanges(input.schedule, now, ownEngine);
-  if (input.runOn !== undefined) changes.runOn = runOn(input.runOn);
+  if (input.runOn !== undefined) changes.runOn = input.runOn;
   if (input.durationMinutes !== undefined) changes.durationMinutes = duration(input.durationMinutes);
   if (input.timeoutMinutes !== undefined) changes.timeoutMinutes = timeout(input.timeoutMinutes);
   if (input.continuity !== undefined) changes.continuity = input.continuity === true; if (input.sameConversation !== undefined) changes.sameConversation = input.sameConversation === true;
@@ -720,7 +717,7 @@ function inputFromDefinition(definition: RoutineRequestDefinition, botId: string
     schedule: asSchedule(definition.schedule, now),
     durationMinutes: definition.durationMinutes,
     ...(definition.timeoutMinutes === undefined ? {} : { timeoutMinutes: definition.timeoutMinutes }),
-    ...(definition.continuity ? { continuity: true } : {}), ...(definition.sameConversation ? { sameConversation: true } : {}),
+    ...(definition.continuity ? { continuity: true } : {}), sameConversation: definition.sameConversation === true,
     ...(definition.overlap === "queue" ? { overlap: "queue" as const } : {}),
     ...(definition.runOnStartup ? { runOnStartup: true } : {}),
   };
@@ -1151,7 +1148,7 @@ export class RoutineRequestService {
             schedule: asSchedule(before.schedule, now),
             durationMinutes: before.durationMinutes,
             ...(before.timeoutMinutes === undefined ? {} : { timeoutMinutes: before.timeoutMinutes }),
-            ...(before.continuity ? { continuity: true } : {}), ...(before.sameConversation ? { sameConversation: true } : {}),
+            ...(before.continuity ? { continuity: true } : {}), sameConversation: before.sameConversation === true,
             ...(before.overlap === "queue" ? { overlap: "queue" as const } : {}),
             ...(before.runOnStartup ? { runOnStartup: true } : {}),
             ...(before.resultsThreadId ? { resultsThreadId: before.resultsThreadId } : {}),

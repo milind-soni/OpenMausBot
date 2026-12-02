@@ -771,9 +771,17 @@ describe("wrong-secret calls, counted", () => {
 });
 
 describe("webhook that keeps one conversation", () => {
+  it("honors an explicit opt-out on creation", () => {
+    const h = harness();
+    const { webhook, secret } = h.manager.create({ name: "Leads", prompt: "Handle it", botId: "maus-1", sameConversation: false });
+    expect(webhook).not.toHaveProperty("sameConversation");
+    h.manager.receive(webhook.endpointId, secret, { payload: {}, deliveryId: "one" });
+    expect(h.queued.at(-1)?.sameConversation).toBeUndefined();
+  });
+
   it("saves the option, hands it to each run, and turns it off again", () => {
     const h = harness();
-    const { webhook, secret } = h.manager.create({ name: "Leads", prompt: "Handle it", botId: "maus-1", sameConversation: true });
+    const { webhook, secret } = h.manager.create({ name: "Leads", prompt: "Handle it", botId: "maus-1" });
     expect(webhook.sameConversation).toBe(true);
     h.manager.receive(webhook.endpointId, secret, { payload: {}, deliveryId: "one" });
     expect(h.queued.at(-1)).toMatchObject({ webhookId: webhook.id, sameConversation: true });

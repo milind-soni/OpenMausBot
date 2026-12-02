@@ -48,6 +48,10 @@ export function routineThreadModel(routine: Pick<Routine, "botId" | "modelSelect
   return routine?.modelSelection && keepsPermissions(checks, routine.botId, routine.modelSelection) ? routine.modelSelection : undefined;
 }
 
+export function defaultRoutineConversation(input: { target?: Routine["target"]; schedule?: { type: string } }): boolean {
+  return input.target !== "room-goal" && input.schedule?.type !== "limit_reset";
+}
+
 export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine, "id" | "createdAt" | "updatedAt" | "nextRunAt"> {
   const name = String(input.name ?? "").trim().slice(0, 80);
   const prompt = String(input.prompt ?? "").trim().slice(0, 20_000);

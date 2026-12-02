@@ -136,7 +136,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
           ...(body.filter && typeof body.filter === "object" ? { filter: body.filter as never } : {}),
           ...(body.config && typeof body.config === "object" ? { config: body.config as Record<string, unknown> } : {}),
           ...(body.runOn === "cloud" ? { runOn: "cloud" as const } : {}),
-          ...(body.sameConversation === true ? { sameConversation: true } : {}),
+          ...(typeof body.sameConversation === "boolean" ? { sameConversation: body.sameConversation } : {}),
         });
         return json(res, 201, { trigger });
       }

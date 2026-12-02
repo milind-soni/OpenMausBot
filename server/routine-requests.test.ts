@@ -161,7 +161,7 @@ describe("RoutineRequestService", () => {
 
     it.each<Partial<RoutineInput>>([
       { enabled: false }, { botId: "bot-b" }, { target: "room-goal", groupId: "room-a" },
-      { runOn: "cloud" }, { continuity: true }, { sameConversation: true }, { timeoutMinutes: 10 }, { durationMinutes: 60 }, { overlap: "queue" },
+      { runOn: "cloud" }, { continuity: true }, { sameConversation: false }, { timeoutMinutes: 10 }, { durationMinutes: 60 }, { overlap: "queue" },
       { runOnStartup: true },
       { schedule: { type: "daily", time: "10:00", weekdays: [1, 3] } },
       { attachments: [{ id: "context", name: "Context", path: "/fixture/context.txt", kind: "file", size: 20 }] },
@@ -411,9 +411,9 @@ describe("RoutineRequestService", () => {
     expect(JSON.stringify(card)).toContain("redacted");
   });
 
-  it("carries same_conversation from the proposal through the card to the created routine", async () => {
+  it.each([{}, { sameConversation: true }])("keeps one conversation through the proposal and creation: %j", async (input) => {
     const { service, store, routines } = harness();
-    const proposed = await service.propose({ botId: "bot-a", threadId: "thread-a", proposal: createProposal({ sameConversation: true }) });
+    const proposed = await service.propose({ botId: "bot-a", threadId: "thread-a", proposal: createProposal(input) });
     expect(proposed.detail).toContain("Continuity: Each run continues the previous run's conversation");
     expect(proposed.detail).toContain("each run continues the previous run's conversation.");
     expect(store.messagesFor("thread-a")[0]!.card!.routineRequest?.operation).toMatchObject({ action: "create", routine: { sameConversation: true } });
@@ -429,19 +429,19 @@ describe("RoutineRequestService", () => {
       threadId: "thread-plain",
       proposal: createProposal(),
     });
-    expect(plain.detail).toContain("Continuity: Each run starts fresh");
+    expect(plain.detail).toContain("Continuity: Each run continues the previous run's conversation");
 
     const proposed = await service.propose({
       botId: "bot-a",
       threadId: "thread-a",
-      proposal: createProposal({ continuity: true }),
+      proposal: createProposal({ continuity: true, sameConversation: false }),
     });
     expect(proposed.detail).toContain("Continuity: Carries the previous run's report into the next run");
 
     const card = store.messagesFor("thread-a")[0]!.card!;
     expect(card.routineRequest?.operation).toMatchObject({
       action: "create",
-      routine: { continuity: true },
+      routine: { continuity: true, sameConversation: false },
     });
 
     const result = service.resolve({
@@ -451,7 +451,8 @@ describe("RoutineRequestService", () => {
       behavior: "allow",
     });
     expect(result.state).toBe("applied");
-    expect(routines.listRoutines().find((routine) => routine.name === "Morning brief")?.continuity).toBe(true);
+    expect(routines.listRoutines().find((routine) => routine.name === "Morning brief")).toMatchObject({ continuity: true });
+    expect(routines.listRoutines().find((routine) => routine.name === "Morning brief")).not.toHaveProperty("sameConversation");
   });
 
   it("carries run on startup from the proposal through the card to the created routine", async () => {
@@ -506,6 +507,7 @@ describe("RoutineRequestService", () => {
     const reordered: typeof original = {
       operation: {
         routine: {
+          sameConversation: routine.sameConversation,
           durationMinutes: routine.durationMinutes,
           schedule: routine.schedule.type === "once"
             ? { at: routine.schedule.at, type: "once" }
@@ -569,7 +571,7 @@ describe("RoutineRequestService", () => {
     const card = store.messagesFor("thread-a")[0]!.card!;
 
     expect(card.subtitle).toContain(
-      "Will run about 288 times a day; each run starts a fresh session.\n\nInstructions:",
+      "Will run about 288 times a day; each run continues the previous run's conversation.\n\nInstructions:",
     );
   });
 
@@ -589,7 +591,7 @@ describe("RoutineRequestService", () => {
     const card = store.messagesFor("thread-a")[0]!.card!;
 
     expect(card.subtitle).toContain(
-      "Will run 5 days a week; each run starts a fresh session.\n\nInstructions:",
+      "Will run 5 days a week; each run continues the previous run's conversation.\n\nInstructions:",
     );
   });
 
@@ -608,7 +610,7 @@ describe("RoutineRequestService", () => {
     });
     const everyDayCard = store.messagesFor("thread-a")[0]!.card!;
     expect(everyDayCard.subtitle).toContain(
-      "Will run every day; each run starts a fresh session.\n\nInstructions:",
+      "Will run every day; each run continues the previous run's conversation.\n\nInstructions:",
     );
 
     await service.propose({
@@ -616,6 +618,7 @@ describe("RoutineRequestService", () => {
       threadId: "thread-b",
       proposal: createProposal({
         schedule: { type: "once", at: new Date(clock.now + 60_000).toISOString() },
+        sameConversation: false,
       }),
     });
     const onceCard = store.messagesFor("thread-b")[0]!.card!;
@@ -658,7 +661,7 @@ describe("RoutineRequestService", () => {
       changes: { schedule: { type: "interval", everyMinutes: 60 } },
     });
     expect(scheduleChanged.subtitle).toContain(
-      "Will run about 24 times a day; each run starts a fresh session.",
+      "Will run about 24 times a day; each run continues the previous run's conversation.",
     );
 
     const nameOnly = await apply({
@@ -667,7 +670,7 @@ describe("RoutineRequestService", () => {
       changes: { name: "Renamed brief" },
     });
     expect(nameOnly.subtitle).toContain(
-      "Will run about 24 times a day; each run starts a fresh session.",
+      "Will run about 24 times a day; each run continues the previous run's conversation.",
     );
   });
 
