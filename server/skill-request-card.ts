@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { isMcpSkillSource } from "./mcp-skills.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { fetchSkillFromSource, type SkillImportSignIn } from "./skill-fetch.ts";
 import { isSkillReferencePath, MAX_SKILL_REFERENCES, STAGED_SKILL_REFERENCE_MAX_BYTES } from "./skill-storage.ts";
@@ -7,6 +8,14 @@ import { listSkills, readSkillFile, readSkillReferences, STAGED_GIST_MAX } from 
 import type { SkillRequestCardData } from "../shared/skill-request.ts";
 
 type SkillFile = { path: string; content: string };
+
+export interface ImportedSkill {
+  source: string;
+  files: Array<{ path: string; content: Buffer }>;
+  skipped: ReadonlyArray<{ path: string }>;
+}
+
+export type McpSkillImport = (source: string) => Promise<{ skills: ImportedSkill[] } | { error: string }>;
 
 export function skillCardCopy(staged: {
   action: "create" | "update";
@@ -61,11 +70,14 @@ export async function importedSkillRequest<T extends Record<string, unknown>>(
   fetcher: typeof fetch = fetch,
   cancel?: AbortSignal,
   authorization?: () => Promise<SkillImportSignIn>,
+  mcp?: McpSkillImport,
 ): Promise<T | { importError: string }> {
   if (body.action !== "import") return body;
   const source = typeof body.source === "string" ? body.source.trim() : "";
   if (!source) return { importError: "skill_manage import needs source: owner/repo, a GitHub link to a skill folder or its SKILL.md, or a skills.sh link." };
-  const fetched = await fetchSkillFromSource(source, fetcher, cancel, authorization);
+  const fetched: { skills: ImportedSkill[] } | { error: string } = !isMcpSkillSource(source)
+    ? await fetchSkillFromSource(source, fetcher, cancel, authorization)
+    : mcp ? await mcp(source) : { error: "this bot cannot reach its MCP servers here" };
   if ("error" in fetched) return { importError: `Could not import a skill from ${source}: ${fetched.error}` };
   if (fetched.skills.length !== 1) {
     const names = fetched.skills.map((skill) => skill.source.split("/").pop()).join(", ");
