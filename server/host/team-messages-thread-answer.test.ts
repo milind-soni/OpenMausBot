@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { BEN, CLEO, key, session, teamInbox } from "../testing/team-inbox-fixture.ts";
+import { ADA, BEN, CLEO, key, session, teamInbox } from "../testing/team-inbox-fixture.ts";
 
 const fixtures: Array<ReturnType<typeof teamInbox>> = [];
 const fixture = (options: Parameters<typeof teamInbox>[0] = {}) => { const made = teamInbox(options); fixtures.push(made); return made; };
@@ -43,5 +43,33 @@ describe("an answer from the inbox to a mention in a room thread", () => {
     const row = f.team.view(session(BEN.email))!.rows[0]!;
     expect(row.replyIn).toBeUndefined();
     expect(row.replyPrivate).toBeUndefined();
+  });
+});
+
+describe("a room thread's owner and its close", () => {
+  const owner = (who: { email: string; name: string }) => ({ id: key(who.email), name: who.name, email: who.email });
+
+  it("offers as owners only the people who can see the thread", () => {
+    const f = fixture({ roomPeople: [CLEO.email] });
+    expect(f.team.ownerChoices("room-thread").map((one) => one.email).sort()).toEqual([ADA.email, CLEO.email]);
+  });
+
+  it("tells the new owner, and the one they replace, but never whoever made the change", () => {
+    const f = fixture();
+    f.said("room-thread", "Let's launch the pricing page", CLEO);
+    f.team.threadChanged({ name: "Cleo", id: key(CLEO.email) }, "room-thread", {}, { owner: owner(BEN) });
+    const bens = f.inboxOf(BEN);
+    expect(f.lines(bens.threadId).at(-1)).toMatchObject({ text: "You own \"Pricing page\": Cleo made you its owner.", inbox: { from: { name: "Cleo" }, origin: { threadId: "room-thread", groupId: "room" } } });
+    f.team.threadChanged({ name: "Cleo", id: key(CLEO.email) }, "room-thread", { owner: owner(BEN) }, { owner: owner(ADA) });
+    expect(f.lines(bens.threadId).at(-1)!.text).toBe("Cleo made Ada the owner of \"Pricing page\" instead of you.");
+    expect(f.team.view(session(CLEO.email))?.rows ?? [], "Cleo did it herself").toEqual([]);
+  });
+
+  it("tells whoever started the thread and its owner when it closes", () => {
+    const f = fixture();
+    f.said("room-thread", "Contoso's invoices are wrong", BEN);
+    f.team.threadChanged({ name: "Cleo", id: key(CLEO.email) }, "room-thread", { owner: owner(ADA) }, { owner: owner(ADA), closedAt: 5 });
+    expect(f.lines(f.inboxOf(BEN).threadId).at(-1)!.text).toBe("Cleo closed \"Pricing page\".");
+    expect(f.notified.map((one) => [one.forPerson, one.title])).toContainEqual([key(ADA.email), "Cleo closed \"Pricing page\"."]);
   });
 });

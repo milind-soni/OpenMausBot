@@ -6,6 +6,7 @@ import { copyTranscriptToClipboard, downloadMarkdownTranscript, formatTranscript
 import { t } from "@/lib/i18n";
 import { localizedTaskTitle } from "@/lib/task-title";
 import { threadRowCloser } from "@/lib/room-thread-close";
+import { useThreadOwnerChoices } from "@/lib/room-thread-owner";
 import { WORK_INK, type WorkStatus } from "@/lib/room-work";
 import type { Group, GroupTask, Message } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
@@ -33,7 +34,8 @@ export function ThreadPanelHeading({ group, task, messages, working, work, onClo
   const now = useRelativeNow();
   const actions = useMemo(() => roomThreadRowActions(group.id, dispatch), [group.id, dispatch]);
   const teamPeople = useTeamPeople();
-  const ownerChoices = useMemo(() => teamPeople?.people ?? [], [teamPeople]);
+  const canOwn = useThreadOwnerChoices(group.id, task.threadId, menu !== null);
+  const ownerChoices = useMemo(() => (canOwn ? (teamPeople?.people ?? []).filter((person) => canOwn.has(person.email.toLowerCase())) : []), [teamPeople, canOwn]);
   const markdown = () => formatTranscriptMarkdown({ title: task.title, messages, isGroup: true });
   const limit = useConversationTurnLimit({ ...group, threadId: task.threadId });
   const limits: Array<{ key: string; minutes: number | null; label: string }> = [

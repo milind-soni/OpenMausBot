@@ -17,6 +17,7 @@ import { mentionedDepartmentNames } from "../../shared/department-mention.ts";
 import type { InboxView } from "../../shared/inbox.ts";
 import { countsForYou } from "../../shared/inbox-reason.ts";
 import type { NeedsYouItem } from "../../shared/today.ts";
+import type { RoomThreadOwner } from "../../shared/room-threads.ts";
 import type { ResolvedSender } from "../../shared/wire.ts";
 import { audienceMember, type Audience } from "../audience.ts";
 import type { CloudTeam, TeamRole } from "../cloud-team.ts";
@@ -255,11 +256,11 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
 
   /** Where a person's line was written, for what it sends on: its name and where it points. A room that seats no bot (a
    * people-only room) points at itself. */
-  function spotOf(threadId: string): { name: string; group?: GroupRecord; origin(messageId: string): NonNullable<Delivery["origin"]> } | null {
+  function spotOf(threadId: string): { name: string; group?: GroupRecord; origin(messageId?: string): NonNullable<Delivery["origin"]> } | null {
     const at = owner(threadId);
     if (at) return { name: at.group?.name ?? at.bot.name, ...(at.group ? { group: at.group } : {}), origin: (messageId) => originOf(at, threadId, messageId) };
     const group = store.groupByThread(threadId);
-    return group && !group.dm ? { name: group.name, group, origin: (messageId) => ({ botId: group.id, threadId, groupId: group.id, messageId }) } : null;
+    return group && !group.dm ? { name: group.name, group, origin: (messageId) => ({ botId: group.id, threadId, groupId: group.id, ...(messageId ? { messageId } : {}) }) } : null;
   }
 
   /** Whom each room line that tagged a teammate or a department reached, until the room says which bots it woke. */
@@ -318,6 +319,43 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     if (tagged && at.group && writer) {
       reaching.set(line.id, { people: reached, unseen });
       if (reaching.size > REACHING_MAX) reaching.delete(reaching.keys().next().value!);
+    }
+  }
+
+  /** The people who can see a room thread, the only ones who may own it. */
+  function ownerChoices(threadId: string): Array<{ key: string; email: string; name: string }> {
+    return current().filter((one) => deps.sees(one).thread(threadId)).map(({ key, email, name }) => ({ key, email, name }));
+  }
+
+  /** A room thread's owner changed or it was closed: one line to each person it concerns, never to whoever did it. */
+  function threadChanged(actor: ResolvedSender | undefined, threadId: string, before: { owner?: RoomThreadOwner; closedAt?: number }, after: { owner?: RoomThreadOwner; closedAt?: number }): void {
+    const spot = spotOf(threadId);
+    if (!team || !spot?.group || deps.confined?.(threadId)) return;
+    const language = conversationLanguage(threadId);
+    const thread = store.groupTaskByThread(spot.group.id, threadId)?.title || spot.name;
+    const by = byKey(actor?.id);
+    const name = by?.name ?? actor?.name ?? serverLine(language, "server.threads.someone");
+    const newest = store.messagesFor(threadId).at(-1)?.id;
+    const told = new Set<string>(by ? [by.key] : []);
+    const tell = (key: string | undefined, text: string) => {
+      const to = byKey(key);
+      if (!to || told.has(to.key)) return;
+      told.add(to.key);
+      inbox.deliver(to.key, {
+        kind: "message", from: by ? { name: by.name, email: by.email } : { name }, origin: spot.origin(newest),
+        text, title: text, notify: "mention",
+      });
+    };
+    const owner = after.owner, was = before.owner;
+    if (owner?.id !== was?.id) {
+      if (owner) tell(owner.id, serverLine(language, "server.threads.youOwn", { name, thread }));
+      if (was) tell(was.id, owner ? serverLine(language, "server.threads.ownerMoved", { name, owner: owner.name, thread }) : serverLine(language, "server.threads.ownerCleared", { name, thread }));
+    }
+    if (before.closedAt === undefined && after.closedAt !== undefined) {
+      const starter = deps.starters.get(threadId) ?? store.messagesFor(threadId).find((line) => line.role === "user" && !line.peerAsk && line.sender?.id)?.sender?.id;
+      const text = serverLine(language, "server.threads.closed", { name, thread });
+      tell(starter, text);
+      tell(owner?.id, text);
     }
   }
 
@@ -428,6 +466,8 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     ask,
     inbox,
     noteReach,
+    ownerChoices,
+    threadChanged,
     /** A teammate by name or address who can see this room, for a piece of work that is theirs; or why not. */
     personFor(raw: string, roomThreadId: string): { key: string; name: string } | { error: string } {
       if (!team) return { error: "Work is a person's only on a team's Cloud." };
