@@ -31,10 +31,10 @@ export function TeamDialog({ section, rename = false, onClose, onRenamed }: {
     return () => { if (opener?.isConnected) opener.focus(); };
   }, []);
   const moving = section !== undefined && !rename;
-  const title = rename ? t("team.rename") : managing ? t(initialMembers.current.size ? "team.manageBots" : "team.addBots") : moving ? t("team.moveTo", { name: section || t("teamSettings.general") }) : t("team.create");
+  const title = rename ? t("team.rename") : managing ? t(initialMembers.current.size ? "team.manageBots" : "team.addBots") : moving ? t("team.moveTo", { name: section || t("team.noDepartment") }) : t("team.create");
   // A Lead, who is no admin, moves only the bots they can edit, by the route that checks it (/api/sidebar-sections/bots).
   const lead = useOwnerOrAdmin() === false;
-  const candidates = state.bots.filter((bot) => !bot.hidden && (managing || !moving || (bot.section?.trim() ?? "") !== section) && (!lead || !managing || bot.yourAccess === "edit"));
+  const candidates = state.bots.filter((bot) => !bot.hidden && !bot.defaultBot?.person && (managing || !moving || (bot.section?.trim() ?? "") !== section) && (!lead || !managing || bot.yourAccess === "edit"));
   const addBotIds = [...picked].filter(id => !initialMembers.current.has(id));
   const removeBotIds = [...initialMembers.current].filter(id => !picked.has(id));
   const unchanged = managing ? !addBotIds.length && !removeBotIds.length : moving && !picked.size;
@@ -66,11 +66,8 @@ export function TeamDialog({ section, rename = false, onClose, onRenamed }: {
     }
   };
   const createBot = () => {
-    setError("");
-    dispatch({ type: "newBot", section, preserveSelection: true, onError: setError, onCreated: (bot) => {
-      initialMembers.current.add(bot.id);
-      setPicked(previous => new Set([...previous, bot.id]));
-    } });
+    onCloseRef.current();
+    dispatch({ type: "newBot", section });
   };
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onMouseDown={(event) => {
@@ -100,7 +97,7 @@ export function TeamDialog({ section, rename = false, onClose, onRenamed }: {
         </label>}
         {!rename && <>
           <p className="mb-3 text-[13px] leading-relaxed text-ink-secondary">
-            {managing ? t("team.manageIntro") : moving ? t("team.moveIntro") : t("team.createIntro")} {t("team.moveWarning")}
+            {managing ? t("team.manageIntroNoDepartment") : moving ? t("team.moveIntro") : t("team.createIntro")}
           </p>
           {managing && <button disabled={saving || state.botCreationPending} onClick={createBot}
             className="mb-3 flex items-center gap-1.5 rounded-lg px-3 py-2 text-[13px] text-accent hover:bg-raised disabled:opacity-40">
