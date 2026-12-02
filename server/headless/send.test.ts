@@ -11,7 +11,7 @@ function harness() {
     calls.push({ name, args });
     if (name === "create_task") return { success: true, task: { taskId: "fresh" } };
     if (name === "send_channel_message") return { success: true, channelId: args.channel_id, taskId: args.task_id ?? "r-active", messageId: "m1" };
-    if (name === "send_bot_message") return { success: true, botId: args.bot_id, taskId: args.task_id ?? "b-active", messageId: "m1" };
+    if (name === "send_bot_message") return { success: true, botId: args.bot_id, taskId: args.task_id ?? "b-active", messageId: "m1", at: 1_700_000_000_000 };
     throw new Error(`unexpected tool ${name}`);
   });
   const request = vi.fn(async (path: string) => {
@@ -57,6 +57,16 @@ describe("send", () => {
     await h.run(["send", "Launch Room", "hello", "--task", "r-old"]);
     expect(h.calls.map((call) => [call.name, call.args.task_id])).toEqual([
       ["send_channel_message", undefined], ["send_channel_message", "r-active"], ["send_channel_message", "r-old"]]);
+  });
+
+  it("says where to wait from, so a turn that ends before the wait still reports how it ended", async () => {
+    const h = harness();
+    const human = await h.run(["send", "--bot", "lead", "hello"]);
+    expect(human.out[1]).toBe("Follow it with: openmausbot wait --thread b-active --since 1700000000000");
+    const json = await h.run(["send", "--bot", "lead", "hello", "--json"]);
+    expect(JSON.parse(json.out[0]!)).toMatchObject({ taskId: "b-active", since: 1_700_000_000_000 });
+    const untimed = await h.run(["send", "Launch Room", "hello"]);
+    expect(untimed.out[1]).toBe("Follow it with: openmausbot wait --thread r-active");
   });
 
   it("starts nothing on --dry-run, and refuses --title without --task new", async () => {
