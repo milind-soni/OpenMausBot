@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Check, ChevronDown, Pin, SquarePen } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -41,6 +41,24 @@ function ThreadMark({ tab }: { tab: ThreadTab }) {
   return null;
 }
 
+/** Whether the thread's name has stepped out of a pill too narrow for it, onto the hidden second line of its box. */
+function useNameStepsAside() {
+  const name = useRef<HTMLSpanElement>(null);
+  const [aside, setAside] = useState(false);
+  useLayoutEffect(() => {
+    const element = name.current;
+    const box = element?.parentElement;
+    if (!element || !box) return;
+    const measure = () => setAside(element.offsetTop >= box.clientHeight);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, []);
+  return { name, aside };
+}
+
 /** The open thread's row in the pill's open menu. */
 function openThreadRow(pill: HTMLElement | null) {
   const id = pill?.querySelector('[aria-haspopup="menu"]')?.getAttribute("aria-controls");
@@ -72,6 +90,8 @@ export function ThreadSwitcherPill({ bot, tabs, head, label, panelOpen, onToggle
   const current = tabs.find((tab) => tab.threadId === active);
   const canWrite = bot.yourAccess !== "view";
   const { pointer, onPointerDown } = usePointerUse();
+  const { name, aside } = useNameStepsAside();
+  const threadName = current ? tabTitle(current) : "";
 
   const items: SidebarMenuItem[] = tabs.map((tab) => {
     const selected = tab.threadId === active;
@@ -108,20 +128,20 @@ export function ThreadSwitcherPill({ bot, tabs, head, label, panelOpen, onToggle
 
   return (
     <div ref={pill} data-chathead-switch={open ? "open" : "closed"} data-pointer-used={pointer ? "" : undefined} onPointerDown={onPointerDown} onKeyDown={intoMenu}
-      className={cn("group/pill flex h-[39px] min-w-0 max-w-full items-center rounded-full p-[5.5px] text-ink", ELEVATED_FLOAT, open ? ELEVATED_OPEN : ELEVATED_TINT)}>
+      className={cn("group/pill flex h-[39px] min-w-0 max-w-full items-center rounded-full p-[5.5px] text-ink [&>div]:flex [&>div]:min-w-7 [&>div]:shrink-[100000]", ELEVATED_FLOAT, open ? ELEVATED_OPEN : ELEVATED_TINT)}>
       <button type="button" data-chathead-pill data-tour="bot-pill" onClick={onToggle} title={t("chat.openBotPanel")} aria-label={label}
         aria-expanded={panelOpen} aria-controls={panelOpen ? BOT_PANEL_ID : undefined} className={cn(PART, "shrink")}>
         {head}
       </button>
-      <SidebarPopoverMenu items={items} ariaLabel={t("task.namedList", { name: bot.name })} onOpenChange={onOpenChange}
+      <SidebarPopoverMenu items={items} ariaLabel={t("task.namedList", { name: bot.name })} triggerTitle={threadName} onOpenChange={onOpenChange}
         triggerClassName={cn(PART, "group/threads pe-2 ps-1 text-[14px] font-medium leading-5 transition-colors duration-[120ms] motion-reduce:transition-none",
           open ? "text-ink" : "text-ink-secondary hover:text-ink")}
         renderTrigger={({ open: shown }) => (
-          <span data-chathead-threads className="flex min-w-0 items-center gap-1">
-            <span data-chathead-conversation dir="auto" className="min-w-0 max-w-[180px] truncate max-md:max-w-[120px]">{current ? tabTitle(current) : ""}</span>
+          <span data-chathead-threads className="flex h-5 min-w-0 max-w-[196px] flex-row-reverse flex-wrap items-center justify-end gap-x-1 overflow-hidden">
             <ChevronDown size={12} aria-hidden="true"
-              className={cn("shrink-0 text-ink-tertiary transition-[opacity,rotate] duration-[120ms] ease-out motion-reduce:transition-none",
-                shown ? "rotate-180 opacity-100" : "opacity-0 group-hover/pill:opacity-100 group-focus-visible/threads:opacity-100 touch:opacity-100")} />
+              className={cn("h-5 shrink-0 text-ink-tertiary transition-[opacity,rotate] duration-[120ms] ease-out motion-reduce:transition-none",
+                shown ? "rotate-180 opacity-100" : aside ? "opacity-100" : "opacity-0 group-hover/pill:opacity-100 group-focus-visible/threads:opacity-100 touch:opacity-100")} />
+            <span ref={name} data-chathead-conversation dir="auto" title={threadName} className="max-w-max grow basis-12 truncate">{threadName}</span>
           </span>
         )} />
     </div>

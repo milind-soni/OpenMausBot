@@ -82,6 +82,7 @@ import { RoomBulletin } from "./RoomBulletin";
 import { RoomHeader } from "./RoomHeader";
 import { useChatFindRequests, useChatFindShortcut } from "@/lib/chat-find";
 import { simpleRoomHeader } from "@/lib/room-panel";
+import { transcriptRowKeys } from "@/lib/transcript-row-keys";
 
 export const RoomToolChip = memo(function RoomToolChip({ message, roomId, threadId, live = false }: { message: Message; roomId?: string; threadId?: string; live?: boolean; /** Drawn again in a new language. */ locale?: string }) {
   const bots = useStoreSelector((s) => s.bots), instances = useStoreSelector((s) => s.instances), dispatch = useStoreDispatch(), store = useStoreRef();
@@ -188,6 +189,8 @@ export const Transcript = memo(function Transcript({
       emerging={emerging} eager={eager} onReply={onReply} canReact={canReact} phone={phone} locale={locale} localVoice={localVoice} />
   );
   const unreadIds = useMemo(() => unreadMessageIds(messages, unreadDividerId), [messages, unreadDividerId]);
+  // A send keeps one row from its optimistic stand-in to the server's copy (lib/transcript-row-keys).
+  const rowKeys = useMemo(() => transcriptRowKeys(messages), [messages]);
   let dividerPlaced = false;
   const dividerAbove = (rows: readonly Message[]) => {
     if (!unreadIds || dividerPlaced || !rows.some((row) => unreadIds.has(row.id))) return null;
@@ -290,10 +293,10 @@ export const Transcript = memo(function Transcript({
               textRow(m, m.id === emergingId, m.id === newestMessageId || m.id === newestUserMessageId)
             )
           ) : null;
-        if (!row) return divider && <div key={m.id} className="contents">{divider}</div>;
+        if (!row) return divider && <div key={rowKeys.get(m.id) ?? m.id} className="contents">{divider}</div>;
         const fold = folds.byTerminalId.get(m.id);
         return (
-          <div key={m.id} className="contents" data-mid={m.id}>
+          <div key={rowKeys.get(m.id) ?? m.id} className="contents" data-mid={m.id}>
             {newDay && (
               <div className="py-3 text-center text-[13px] text-ink-secondary">
                 {dayLabel(m.at)} {formatTime(m.at)}

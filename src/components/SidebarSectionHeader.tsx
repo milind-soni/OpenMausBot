@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, GripVertical, MoreHorizontal, Share2, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, GripVertical, MoreHorizontal, Share2, Trash2, Users } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
 
 import { cn } from "@/lib/cn";
@@ -30,6 +30,9 @@ export function SidebarSectionHeader({
   menuOpen = false,
   naming,
   dropInto = false,
+  peopleCount,
+  peopleTitle,
+  onPeopleClick,
 }: {
   name: string;
   /** How many rows the section holds, for a section whose size is the point of it. */
@@ -55,6 +58,10 @@ export function SidebarSectionHeader({
   naming?: SectionNaming;
   /** A dragged bot would go into this department. */
   dropInto?: boolean;
+  /** Number of people assigned to this department. */
+  peopleCount?: number;
+  peopleTitle?: string;
+  onPeopleClick?: () => void;
 }) {
   const reorderable = canReorder && !naming;
   const Chevron = collapsed ? ChevronRight : ChevronDown;
@@ -79,6 +86,15 @@ export function SidebarSectionHeader({
 
   const counted = count !== undefined;
   const size = counted && <span data-section-count="" className={cn("shrink-0 text-[12px] leading-4 tabular-nums text-ink-tertiary", line && "me-auto")}>{count}</span>;
+  const peopleBadge = peopleCount !== undefined && peopleCount > 0 && !naming && (onPeopleClick ? (
+    <button type="button" data-section-people="" title={peopleTitle} aria-label={peopleTitle} onClick={(event) => { event.stopPropagation(); onPeopleClick(); }} className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-raised/80 px-1.5 text-[11px] font-medium tabular-nums text-ink-secondary hover:bg-control hover:text-ink">
+      <Users size={11} aria-hidden="true" /><span>{peopleCount}</span>
+    </button>
+  ) : (
+    <span data-section-people="" title={peopleTitle} className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-raised/80 px-1.5 text-[11px] font-medium tabular-nums text-ink-secondary">
+      <Users size={11} aria-hidden="true" /><span>{peopleCount}</span>
+    </span>
+  ));
   const dropMark = dropInto ? "bg-accent/10 outline outline-2 -outline-offset-2 outline-accent/70" : undefined;
 
   if (line) {
@@ -120,6 +136,7 @@ export function SidebarSectionHeader({
             {tail}
           </div>
         )}
+        {peopleBadge}
         {onMenu && !naming && (
           <button
             type="button"
@@ -166,6 +183,7 @@ export function SidebarSectionHeader({
           {attentionLabel && <span className="sr-only">{attentionLabel}</span>}
         </div>
       )}
+      {peopleBadge}
       {onShare && !naming && (
         <button
           type="button"
