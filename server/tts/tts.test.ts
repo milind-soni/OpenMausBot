@@ -523,7 +523,11 @@ describe("built-in macOS voices", () => {
   };
 
   const system = { provider: "system" as const, voice: "Albert" };
-  const onMac = process.platform === "darwin";
+  const onMac = process.platform === "darwin" || process.platform === "win32";
+  // `say` is macOS's; a Windows host speaks through SAPI instead (system-voices.test.ts).
+  const asMac = () => { platform = vi.spyOn(process, "platform", "get").mockReturnValue("darwin"); };
+  let platform: { mockRestore(): void } | null = null;
+  afterEach(() => { platform?.mockRestore(); platform = null; });
 
   it("needs no key — only a picked voice — once selected", async () => {
     const { voiceConfigured, voiceReady, describeVoice } = await voice();
@@ -542,6 +546,7 @@ describe("built-in macOS voices", () => {
   });
 
   it("parses the say voice table, header junk and all", async () => {
+    asMac();
     const { listVoices } = await voice();
     const record: string[][] = [];
     expect(await listVoices(cfg({ provider: "system" }), fakeSay(record))).toEqual([
@@ -553,6 +558,7 @@ describe("built-in macOS voices", () => {
   });
 
   it("synthesizes to a WAV without any key or network", async () => {
+    asMac();
     const { speak } = await voice();
     const record: string[][] = [];
     const audio = await speak(cfg({ provider: "system" }), "hello there", "Albert", fakeSay(record));

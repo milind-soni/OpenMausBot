@@ -13,7 +13,7 @@ describe("synthesizeSystem", () => {
         await writeFile(args[args.indexOf("-o") + 1], "RIFF");
         return { stdout: "" };
       };
-      await synthesizeSystem(`  ${text}  `, "Samantha", run);
+      await synthesizeSystem(`  ${text}  `, "Samantha", run, "darwin");
       expect(calls).toHaveLength(1);
       expect(calls[0].slice(-2), text).toEqual(["--", text]);
       expect(calls[0].filter((arg) => arg.startsWith("--input-file") || arg.startsWith("--output-file")).length, text)
