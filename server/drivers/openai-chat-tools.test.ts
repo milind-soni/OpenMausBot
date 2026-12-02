@@ -1660,6 +1660,20 @@ describe("a turn with the person's Windows computer, the built-in browser and th
       .toEqual([`"data" listed 2 of 5 tools, "device" listed 0 of 23 tools to fit the model's 128-tool limit; the rest are left out of this turn.`]);
   });
 
+  it("says which tools the limit left out when the model calls one of them with malformed arguments", async () => {
+    const f = await fixture((_body, response, round) => {
+      if (round === 1) sse(response, [chunk({ tool_calls: [toolCall("device_phone_1", "{")] }, "tool_calls")]);
+      else answer(response);
+    });
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      await f.start({ integrations: integrations(51, { composio: catalog(syntheticToolNames("router", 14)), device: catalog(syntheticToolNames("phone", 23)) }) });
+      await f.completed();
+    } finally { console.warn = warn; }
+    expect(f.recorder.events.filter((event) => event.type === "runtime.notice")).toHaveLength(1);
+  });
+
   it("reaches a configured server past the limit through the tool search, says so in one line, and keeps the bot's tool budget", async () => {
     const f = await fixture((_body, response) => answer(response));
     await f.start({ botId: "mira", integrations: integrations(42, { custom: { notes: catalog(syntheticToolNames("note", 14)) } }) });
@@ -1693,6 +1707,26 @@ describe("a turn with the person's Windows computer, the built-in browser and th
     await f.start({ botId: "ines", integrations: integrations(42, { custom: { notes: catalog(syntheticToolNames("note", 14)) } }) });
     await f.recorder.until((event) => event.type === "turn.completed" && f.requests.length === 3);
     expect(f.requests[2].tools).toHaveLength(110);
+  });
+
+  it("does not repeat the refit's limit lines when the model then calls a tool the limit left out", async () => {
+    const f = await fixture((body, response) => {
+      if ((body.tools?.length ?? 0) > 110) {
+        response.writeHead(400, { "content-type": "application/json" });
+        return response.end(JSON.stringify({ error: { message: `Invalid 'tools': array too long. Expected an array with maximum length 110, but got an array with length ${body.tools!.length} instead.`, type: "invalid_request_error" } }));
+      }
+      if (!body.messages.some((message) => message.role === "tool")) return sse(response, [chunk({ tool_calls: [toolCall("notes_note_1", "{}")] }, "tool_calls")]);
+      answer(response);
+    });
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      await f.start({ botId: "noor", integrations: integrations(42, { custom: { notes: catalog(syntheticToolNames("note", 14)) } }) });
+      await f.completed();
+    } finally { console.warn = warn; }
+    expect(f.recorder.events.filter((event) => event.type === "runtime.notice").map((event) => (event as { message: string }).message))
+      .toEqual([`"composio" listed 4 of 7 tools, "data" listed 0 of 5 tools to fit the model's 110-tool limit; the rest are left out of this turn.`,
+        `To fit the model's 110-tool limit, the tools of "notes" are reached through the tool search this turn.`]);
   });
 });
 
