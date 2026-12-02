@@ -74,7 +74,7 @@ export async function importedSkillRequest<T extends Record<string, unknown>>(
 ): Promise<T | { importError: string }> {
   if (body.action !== "import") return body;
   const source = typeof body.source === "string" ? body.source.trim() : "";
-  if (!source) return { importError: "skill_manage import needs source: owner/repo, a GitHub link to a skill folder or its SKILL.md, or a skills.sh link." };
+  if (!source) return { importError: "skill_manage import needs source: owner/repo, a GitHub link to a skill folder or its SKILL.md, a skills.sh link, or the mcp: source skills_list shows." };
   const fetched: { skills: ImportedSkill[] } | { error: string } = !isMcpSkillSource(source)
     ? await fetchSkillFromSource(source, fetcher, cancel, authorization)
     : mcp ? await mcp(source) : { error: "this bot cannot reach its MCP servers here" };

@@ -80,7 +80,6 @@ export interface ChatAppsMcp {
    * server each person connects for themselves is not reached this way. */
   openServer: GateServers["open"];
   signedInServer(name: string, server: McpServerSpec): Promise<McpServerSpec | null>;
-  appsExtension(name: string, server: McpServerSpec): boolean;
   serverChanged(name: string): void;
   forgetServer(name: string): void;
   close(): void;
@@ -480,7 +479,7 @@ export function createChatAppsMcp(deps: ChatAppsMcpDeps): ChatAppsMcp {
   startup?.unref?.();
 
   const service: ChatAppsMcp = {
-    catalog, connections, recordMcpAppCall, access, rpc, turnMounts, probeOptions, serverChanged, openServer, signedInServer: signedIn, appsExtension: extensionFor,
+    catalog, connections, recordMcpAppCall, access, rpc, turnMounts, probeOptions, serverChanged, openServer, signedInServer: signedIn,
     hasApps(name) {
       const raw = deps.storedServers()[name];
       return raw && typeof raw === "object" ? catalog.get(name, raw as Record<string, unknown>)?.apps : undefined;

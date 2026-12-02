@@ -133,7 +133,6 @@ describe("createMcpSkills", () => {
     const mcp = createMcpSkills({
       mountedServers: () => ({ docs: remote, hidden: remote, local }),
       signedInServer: async (_name, server) => server,
-      appsExtension: () => true,
       connections: {
         capabilities: async (name) => { opened.push(name); return { extensions: await fake.server.extensions(signal()) }; },
         request: async (name, _server, method, params) => { opened.push(name); return fake.server.request(method, params, signal()); },
@@ -149,6 +148,26 @@ describe("createMcpSkills", () => {
     await mcp.offered(bot, new Set(), signal());
     expect(new Set(opened)).toEqual(new Set(["docs"]));
     expect(opened.length).toBe(2);
+  });
+
+  it("asks a server that is down again only after a minute", async () => {
+    let clock = 0, asked = 0;
+    const mcp = createMcpSkills({
+      mountedServers: () => ({ docs: remote }),
+      signedInServer: async (_name, server) => server,
+      now: () => clock,
+      connections: {
+        capabilities: async () => { asked += 1; throw new McpRpcError(-32603, "down"); },
+        request: async () => ({}),
+      },
+    });
+    expect(await mcp.offered(bot, new Set(), signal())).toEqual([]);
+    clock = 59_000;
+    expect(await mcp.offered(bot, new Set(), signal())).toEqual([]);
+    expect(asked).toBe(1);
+    clock = 60_000;
+    await mcp.offered(bot, new Set(), signal());
+    expect(asked).toBe(2);
   });
 
   it("imports only from a remote server that is the bot's", async () => {

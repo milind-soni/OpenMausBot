@@ -6,7 +6,7 @@ import { parse as parseYaml } from "yaml";
 import { DESCRIPTION_MAX, isSkillName } from "../shared/skill-md.ts";
 import { canUseMcpServer } from "../shared/tool-scope.ts";
 import type { McpServerSpec } from "./contracts.ts";
-import type { AppConnections } from "./mcp-app-connections.ts";
+import { AppConnections } from "./mcp-app-connections.ts";
 import { McpHttpError } from "./mcp-http.ts";
 import { isRemoteMcpServer } from "./mcp-registry.ts";
 import { redactSecretsInText } from "./redact.ts";
@@ -25,6 +25,7 @@ const LIST_PAGES = 20;
 const LIST_MS = 8_000;
 const FETCH_MS = 30_000;
 const CACHE_MS = 5 * 60_000;
+const FAILED_MS = 60_000;
 const OFFERS_MAX = 50;
 
 type Json = Record<string, unknown>;
@@ -185,10 +186,10 @@ export interface McpSkillOffer {
 }
 
 export interface McpSkillsDeps {
-  connections: Pick<AppConnections, "capabilities" | "request">;
+  /** Its own pool by default, so listing skills never closes a connection a live MCP App is using. */
+  connections?: Pick<AppConnections, "capabilities" | "request">;
   mountedServers(bot: BotRecord): Record<string, McpServerSpec>;
   signedInServer(name: string, server: McpServerSpec): Promise<McpServerSpec | null>;
-  appsExtension(name: string, server: McpServerSpec): boolean;
   now?(): number;
 }
 
@@ -199,31 +200,35 @@ export interface McpSkills {
 
 export function createMcpSkills(deps: McpSkillsDeps): McpSkills {
   const now = deps.now ?? Date.now;
+  const connections = deps.connections ?? new AppConnections();
   const listings = new Map<string, { until: number; skills: McpSkillEntry[] }>();
 
-  const connect = async (name: string, spec: McpServerSpec): Promise<McpSkillServer | null> => {
-    const signed = await deps.signedInServer(name, spec).catch(() => null);
-    if (!signed) return null;
-    const extension = deps.appsExtension(name, signed);
-    return {
-      name,
-      async extensions(signal) {
-        const declared = (await deps.connections.capabilities(name, signed, signal, extension))?.extensions;
-        return isRecord(declared) ? declared : undefined;
-      },
-      request: (method, params, signal) => deps.connections.request(name, signed, method, params, signal, extension),
-    };
-  };
+  const skillServer = (name: string, signed: McpServerSpec): McpSkillServer => ({
+    name,
+    async extensions(signal) {
+      const declared = (await connections.capabilities(name, signed, signal, false))?.extensions;
+      return isRecord(declared) ? declared : undefined;
+    },
+    request: (method, params, signal) => connections.request(name, signed, method, params, signal, false),
+  });
 
+  // Keyed by the signed-in server, so one person's listing is never offered to another's bots.
   const listed = async (name: string, spec: McpServerSpec, signal: AbortSignal): Promise<McpSkillEntry[]> => {
-    const key = `${name}\u0000${createHash("sha256").update(JSON.stringify(spec)).digest("hex")}`;
+    const signed = await deps.signedInServer(name, spec).catch(() => null);
+    if (!signed) return [];
+    const key = `${name}\u0000${createHash("sha256").update(JSON.stringify(signed)).digest("hex")}`;
     const cached = listings.get(key);
     if (cached && now() < cached.until) return cached.skills;
-    const server = await connect(name, spec);
-    if (!server) return [];
-    const listing = await listMcpSkills(server, AbortSignal.any([signal, AbortSignal.timeout(LIST_MS)]));
-    listings.set(key, { until: now() + Math.min(listing.ttlMs ?? CACHE_MS, CACHE_MS), skills: listing.skills });
-    return listing.skills;
+    if (listings.size > 100) for (const [other, entry] of listings) if (now() >= entry.until) listings.delete(other);
+    try {
+      const listing = await listMcpSkills(skillServer(name, signed), AbortSignal.any([signal, AbortSignal.timeout(LIST_MS)]));
+      listings.set(key, { until: now() + Math.min(listing.ttlMs ?? CACHE_MS, CACHE_MS), skills: listing.skills });
+      return listing.skills;
+    } catch {
+      // A server that is down would otherwise hold up every skills_list for LIST_MS.
+      if (!signal.aborted) listings.set(key, { until: now() + FAILED_MS, skills: [] });
+      return [];
+    }
   };
 
   const serversSafeToList = (bot: BotRecord) => Object.entries(deps.mountedServers(bot))
@@ -231,7 +236,7 @@ export function createMcpSkills(deps: McpSkillsDeps): McpSkills {
 
   return {
     async offered(bot, known, signal) {
-      const lists = await Promise.all(serversSafeToList(bot).map(([name, spec]) => listed(name, spec, signal).catch(() => [])));
+      const lists = await Promise.all(serversSafeToList(bot).map(([name, spec]) => listed(name, spec, signal)));
       return lists.flat().filter((entry) => !known.has(entry.name)).slice(0, OFFERS_MAX)
         .map((entry) => ({ server: entry.server, name: entry.name, description: entry.description, source: mcpSkillSource(entry.server, entry.uri) }));
     },
@@ -242,9 +247,9 @@ export function createMcpSkills(deps: McpSkillsDeps): McpSkills {
       const spec = Object.hasOwn(mounted, parsed.server) ? mounted[parsed.server]! : undefined;
       if (!spec || !canUseMcpServer(bot.toolScope, parsed.server)) return { error: `MCP server "${parsed.server}" is not one of this bot's` };
       if (!isRemoteMcpServer(spec)) return { error: `MCP server "${parsed.server}" runs on this computer, and skills come only from remote MCP servers for now` };
-      const server = await connect(parsed.server, spec);
-      if (!server) return { error: `sign in to MCP server "${parsed.server}" first` };
-      return fetchMcpSkill(server, parsed.uri, AbortSignal.any([signal, AbortSignal.timeout(FETCH_MS)]));
+      const signed = await deps.signedInServer(parsed.server, spec).catch(() => null);
+      if (!signed) return { error: `sign in to MCP server "${parsed.server}" first` };
+      return fetchMcpSkill(skillServer(parsed.server, signed), parsed.uri, AbortSignal.any([signal, AbortSignal.timeout(FETCH_MS)]));
     },
   };
 }
