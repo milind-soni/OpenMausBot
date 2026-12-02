@@ -1,4 +1,12 @@
 {
+  "chat.draftBlock.title": "下書き",
+  "chat.draftBlock.edited": "編集済み",
+  "chat.draftBlock.copy": "コピー",
+  "chat.draftBlock.copied": "コピーしました",
+  "chat.draftBlock.copyFailed": "コピーできませんでした",
+  "chat.draftBlock.useInMessage": "メッセージに使う",
+  "activity.tool.team.showDraft": "下書きを表示",
+  "serverError.draftBlock.notHere": "その下書きはこの会話にありません。",
   "chat.emailDraft.title": "Gmail の下書き",
   "chat.emailDraft.sent": "Gmail から送信済み",
   "chat.emailDraft.to": "宛先",

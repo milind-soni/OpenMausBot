@@ -1,4 +1,12 @@
 {
+  "chat.draftBlock.title": "草稿",
+  "chat.draftBlock.edited": "已编辑",
+  "chat.draftBlock.copy": "复制",
+  "chat.draftBlock.copied": "已复制",
+  "chat.draftBlock.copyFailed": "无法复制",
+  "chat.draftBlock.useInMessage": "用在消息中",
+  "activity.tool.team.showDraft": "显示草稿",
+  "serverError.draftBlock.notHere": "这份草稿不在此对话中。",
   "chat.emailDraft.title": "Gmail 草稿",
   "chat.emailDraft.sent": "已从 Gmail 发送",
   "chat.emailDraft.to": "收件人",

@@ -1,4 +1,12 @@
 {
+  "chat.draftBlock.title": "Entwurf",
+  "chat.draftBlock.edited": "Bearbeitet",
+  "chat.draftBlock.copy": "Kopieren",
+  "chat.draftBlock.copied": "Kopiert",
+  "chat.draftBlock.copyFailed": "Kopieren fehlgeschlagen",
+  "chat.draftBlock.useInMessage": "In Nachricht übernehmen",
+  "activity.tool.team.showDraft": "Entwurf zeigen",
+  "serverError.draftBlock.notHere": "Dieser Entwurf ist nicht in diesem Gespräch.",
   "settings.threads.saving": "Wird gespeichert …",
   "chat.emailDraft.title": "Gmail-Entwurf",
   "chat.emailDraft.sent": "Aus Gmail gesendet",

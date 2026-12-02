@@ -1,4 +1,12 @@
 {
+  "chat.draftBlock.title": "Черновик",
+  "chat.draftBlock.edited": "Изменено",
+  "chat.draftBlock.copy": "Копировать",
+  "chat.draftBlock.copied": "Скопировано",
+  "chat.draftBlock.copyFailed": "Не удалось скопировать",
+  "chat.draftBlock.useInMessage": "Вставить в сообщение",
+  "activity.tool.team.showDraft": "Показать черновик",
+  "serverError.draftBlock.notHere": "Этого черновика нет в этом разговоре.",
   "chat.emailDraft.title": "Черновик Gmail",
   "chat.emailDraft.sent": "Отправлено из Gmail",
   "chat.emailDraft.to": "Кому",

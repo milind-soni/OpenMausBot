@@ -1,4 +1,12 @@
 {
+  "chat.draftBlock.title": "ฉบับร่าง",
+  "chat.draftBlock.edited": "แก้ไขแล้ว",
+  "chat.draftBlock.copy": "คัดลอก",
+  "chat.draftBlock.copied": "คัดลอกแล้ว",
+  "chat.draftBlock.copyFailed": "คัดลอกไม่ได้",
+  "chat.draftBlock.useInMessage": "ใช้ในข้อความ",
+  "activity.tool.team.showDraft": "แสดงฉบับร่าง",
+  "serverError.draftBlock.notHere": "ฉบับร่างนั้นไม่อยู่ในบทสนทนานี้",
   "connectedWorkspaces.localTitle": "สภาพแวดล้อมในคอมพิวเตอร์เครื่องนี้",
   "connectedWorkspaces.missing": "ไม่พบ",
   "connectedWorkspaces.current": "ปัจจุบัน",

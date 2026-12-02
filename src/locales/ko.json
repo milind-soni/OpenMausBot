@@ -1,4 +1,12 @@
 {
+  "chat.draftBlock.title": "초안",
+  "chat.draftBlock.edited": "수정됨",
+  "chat.draftBlock.copy": "복사",
+  "chat.draftBlock.copied": "복사됨",
+  "chat.draftBlock.copyFailed": "복사하지 못했어요",
+  "chat.draftBlock.useInMessage": "메시지에 사용",
+  "activity.tool.team.showDraft": "초안 보기",
+  "serverError.draftBlock.notHere": "그 초안은 이 대화에 없어요.",
   "chat.emailDraft.title": "Gmail 임시보관 메일",
   "chat.emailDraft.sent": "Gmail에서 보냄",
   "chat.emailDraft.to": "받는 사람",
