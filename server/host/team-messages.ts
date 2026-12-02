@@ -271,13 +271,17 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
   function personWrote(threadId: string, line: Message) {
     const writer = byKey(line.sender?.id);
     if (writer) { inbox.seen(writer.key, threadId); inbox.wrote(writer.key, threadId); }
+    if (deps.confined?.(threadId)) return;
     const at = spotOf(threadId);
     if (!at || !line.text) return;
     const writerName = writer?.name ?? line.sender?.name ?? "Someone";
     const notified = new Set<string>(writer ? [writer.key] : []);
     const reached: string[] = [], unseen: string[] = [];
     let tagged = false;
-    for (const hit of teammateMentions(line.text, mentionable(), botNames())) {
+    const deptMap = deps.departmentMembers?.();
+    const bots = botNames();
+    const competing = deptMap ? [...bots, ...Object.keys(deptMap)] : bots;
+    for (const hit of teammateMentions(line.text, mentionable(), competing)) {
       const to = byKey(hit.key);
       tagged = true;
       if (!to || notified.has(to.key)) continue;
@@ -291,11 +295,10 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
         title: shown ? `${writerName} mentioned you in ${at.name}` : `Message from ${writerName}`, notify: "mention", representable: Boolean(writer),
       });
     }
-    const deptMap = deps.departmentMembers?.();
     if (deptMap) {
       const people = current();
       const excerpt = oneLine(line.text, 280);
-      for (const dept of mentionedDepartmentNames(line.text, Object.keys(deptMap), botNames())) {
+      for (const dept of mentionedDepartmentNames(line.text, Object.keys(deptMap), bots)) {
         tagged = true;
         let listed = 0, blind = 0;
         for (const member of deptMap[dept] ?? []) {

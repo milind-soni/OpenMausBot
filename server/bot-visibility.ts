@@ -197,6 +197,8 @@ export interface DepartmentRule {
   member(email: string | undefined, section: string | undefined): boolean;
   /** Whether the bot's department gives it to anyone but whoever looks after it. */
   shares(bot: VisibilityBot): boolean;
+  /** Whether individual people outside the bot's department were also added to it. */
+  extraPeople?(bot: VisibilityBot): boolean;
 }
 
 export type ThreadOwner = { bot: string; group?: undefined } | { group: string; bot?: undefined };
@@ -251,6 +253,12 @@ export class VisibleSet {
   departmentShared(id: string): boolean {
     const bot = this.bots.get(id);
     return Boolean(bot && this.department?.shares(bot));
+  }
+
+  /** Besides its department, individual people outside that department were also added to the bot. */
+  departmentPlusPeople(id: string): boolean {
+    const bot = this.bots.get(id);
+    return Boolean(bot && this.department?.extraPeople?.(bot));
   }
 
   bot(id: string): boolean {
@@ -461,7 +469,7 @@ function withLevel<T extends object>(bot: T, visible: VisibleSet): T {
   if (typeof record.id !== "string") return bot;
   const yourAccess = visible.level(record.id);
   const { access: _access, ...rest } = record;
-  const audience = { ...(isRestricted(record.visibility) ? { onlyPeopleAdded: true as const } : {}), ...(visible.departmentShared(record.id) ? { departmentShared: true as const } : {}) };
+  const audience = { ...(isRestricted(record.visibility) ? { onlyPeopleAdded: true as const } : {}), ...(visible.departmentShared(record.id) ? { departmentShared: true as const } : {}), ...(visible.departmentPlusPeople(record.id) ? { departmentPlusPeople: true as const } : {}) };
   return (yourAccess === "edit" ? { ...rest, access: accessOf(record), yourAccess, ...audience } : { ...rest, yourAccess, ...audience }) as T;
 }
 

@@ -6,7 +6,7 @@ import { basename } from "node:path";
 
 import { baseBotId } from "../audience.ts";
 import { audienceEquals, audienceWithin, narrowestAudience, roomFeeds, routineRunVisible, routineVisible, SEES_EVERYTHING, VisibleSet, type PathSubject, type ThreadAudiences, type ThreadOwner, type Viewer } from "../bot-visibility.ts";
-import { audienceOf as botAudience, departmentLevel, departmentShares, inDepartment } from "../department-access.ts";
+import { audienceOf as botAudience, departmentHasExtraPeople, departmentLevel, departmentShares, inDepartment } from "../department-access.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { BotRecord, GroupRecord, Store } from "../store.ts";
@@ -30,7 +30,7 @@ export function createVisibilityHost(deps: VisibilityHostDeps) {
     return { kind: "member", ...(auth.session.email ? { email: auth.session.email } : {}) };
   }
 
-  const department = { audience: botAudience, level: departmentLevel, member: inDepartment, shares: departmentShares };
+  const department = { audience: botAudience, level: departmentLevel, member: inDepartment, shares: departmentShares, extraPeople: departmentHasExtraPeople };
   const threadOwners = new Map<string, ThreadOwner | null>();
   const visibleSets = new Map<string, VisibleSet>();
   function threadOwner(threadId: string): ThreadOwner | undefined {

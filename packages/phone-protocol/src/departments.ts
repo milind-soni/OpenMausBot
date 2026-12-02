@@ -201,12 +201,12 @@ export function filterDepartmentMeta(
   meta: DepartmentMetaSnapshot,
   visibleSections: ReadonlySet<string>,
 ): DepartmentMetaSnapshot {
-  const members: Record<string, DepartmentPerson[]> = {};
+  const members: Record<string, DepartmentPerson[]> = Object.create(null);
   for (const [section, list] of Object.entries(meta.members)) {
     if (visibleSections.has(section) && list.length > 0) members[section] = list;
   }
   const links = meta.coordination.links?.filter(([a, b]) => visibleSections.has(a) && visibleSections.has(b));
-  const defaults: Record<string, DepartmentBotDefaults> = {};
+  const defaults: Record<string, DepartmentBotDefaults> = Object.create(null);
   for (const [section, entry] of Object.entries(meta.defaults ?? {})) {
     if (visibleSections.has(section)) defaults[section] = entry;
   }

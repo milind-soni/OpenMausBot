@@ -34,6 +34,10 @@ export const MODELGO_OFFER_NOTICE = "modelgo-offer-2026-11";
  * Only closing or using it counts it as seen. Counted on modelgo_offer with MODELGO_CARD_CAMPAIGN. */
 export const MODELGO_CARD_NOTICE = "modelgo-offer-2026-12";
 export const MODELGO_CARD_CAMPAIGN = "2026-12";
+/** The MausBot Cloud popup (src/lib/cloud-offer-popup.ts): once per desktop, to someone on this computer's page with no Cloud
+ * plan, the first time the window is quiet after this update, ahead of What's new and every other offer. Get MausBot Cloud,
+ * Not now, the X and Escape count it seen; a new id shows it once more. */
+export const CLOUD_OFFER_NOTICE = "cloud-offer-2026-12";
 /** Update MausBot on your phone: once per phone with an older app after this computer's secure link ended. */
 export const PHONE_UPDATE_NOTICE = "phone-app-update";
 /** A card from the project's announcements file (src/lib/announcements.ts keeps which ones each person saw, and allows one a
@@ -49,6 +53,7 @@ export const NOTICES = [
   TEAMS_NOTICE,
   GROK_MOVE_NOTICE,
   PHONE_UPDATE_NOTICE,
+  CLOUD_OFFER_NOTICE,
   WHATS_NEW_NOTICE,
   SIMPLE_MODE_NOTICE,
   UPDATES_CONSENT_NOTICE,

@@ -38,7 +38,7 @@ export function RoutineAudience({ team, bot, value, madeIn }: { team?: { name: s
   if (!team || !bot) return null;
   const mine = onlyMine(bot, value, madeIn), Icon = mine ? Lock : Users;
   return <p role="note" data-routine-audience={mine ? "me" : "shared"} className="mt-2 flex items-center gap-1 text-[12px] leading-4 text-ink-secondary">
-    <Icon size={12} aria-hidden="true" className="shrink-0" /><span>{mine ? t("team.privateHeader") : sharedChatAudience(team.name, bot.onlyPeopleAdded, undefined, sharedDepartmentName(bot))}</span>
+    <Icon size={12} aria-hidden="true" className="shrink-0" /><span>{mine ? t("team.privateHeader") : sharedChatAudience(team.name, bot.onlyPeopleAdded, undefined, sharedDepartmentName(bot), bot.departmentPlusPeople)}</span>
   </p>;
 }
 

@@ -7,9 +7,11 @@ afterEach(() => {
 });
 
 describe("groupDisplayName", () => {
-  it("localizes the default Everyone team group in non-English locales", () => {
+  it("localizes the default Everyone team group and collision-adjusted defaults in non-English locales", () => {
     setLocale("pt-br");
     expect(groupDisplayName({ name: "Everyone", defaultKind: "team" })).toBe("Todos");
+    expect(groupDisplayName({ name: "Everyone Group", defaultKind: "team" })).toBe("Todos");
+    expect(groupDisplayName({ name: "Everyone 2", defaultKind: "team" })).toBe("Todos 2");
   });
 
   it("keeps a custom name when someone renamed the default team group", () => {

@@ -99,6 +99,19 @@ export function departmentShares(bot: DepartmentBot & OwnedBot): boolean {
   return [...people.keys()].some((email) => email !== owner);
 }
 
+/** Whether the bot also has individually added readers outside its department (excluding whoever looks after it). */
+export function departmentHasExtraPeople(bot: DepartmentBot & OwnedBot): boolean {
+  const stored = storedVisibility(bot.visibility);
+  if (stored === "everyone" || stored === "admins") return false;
+  const section = covered(bot);
+  const people = section ? roster().get(section) : undefined;
+  const owner = botOwner(bot);
+  return stored.people.some((entry) => {
+    const email = address(entry);
+    return Boolean(email && email !== owner && !people?.has(email));
+  });
+}
+
 /** Who sees the bot: its own sharing, and for a bot not open to everyone its department's people as well. */
 export function audienceOf(bot: DepartmentBot): BotVisibility {
   const stored = storedVisibility(bot.visibility);

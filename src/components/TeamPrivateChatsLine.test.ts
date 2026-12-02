@@ -29,10 +29,12 @@ describe("who can see a team's private chat", () => {
     expect(html).not.toContain("everyone");
   });
 
-  it("names the department when a restricted bot is shared through its department", () => {
+  it("names the department when a restricted bot is shared through its department, and notes extra added people when present", () => {
     const html = renderToStaticMarkup(createElement(TeamSharedHeader, { team: { name: "Acme" }, onlyPeopleAdded: true, department: "Sales" }));
     expect(html).toContain("Shared · Sales and admins can see");
     expect(html).not.toContain("only people added");
+    const withExtra = renderToStaticMarkup(createElement(TeamSharedHeader, { team: { name: "Acme" }, onlyPeopleAdded: true, department: "Sales", plusPeople: true }));
+    expect(withExtra).toContain("Shared · Sales, people added, and admins can see");
     expect(sharedDepartmentName({ departmentShared: true, section: "Sales" })).toBe("Sales");
     expect(sharedDepartmentName({ departmentShared: false, section: "Sales" })).toBeUndefined();
     expect(sharedDepartmentName({ departmentShared: true, section: "   " })).toBeUndefined();

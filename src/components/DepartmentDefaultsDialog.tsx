@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Loader2, SlidersHorizontal, X } from "lucide-react";
 
 import type { DepartmentBotDefaults } from "../../shared/departments";
+import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { saveDepartmentDefaults } from "@/lib/department-api";
 import { t } from "@/lib/i18n";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -24,20 +25,18 @@ export function DepartmentDefaultsDialog({ section, onClose }: { section: string
   const [soul, setSoul] = useState(existing?.soul ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const dialogRef = useRef<HTMLDivElement>(null);
   const firstRef = useRef<HTMLSelectElement>(null);
 
+  const requestClose = () => {
+    if (!saving) onClose();
+  };
+
+  useModalDialog(dialogRef, requestClose);
+
   useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     firstRef.current?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.stopPropagation(); onClose(); }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      if (opener?.isConnected) opener.focus();
-    };
-  }, [onClose]);
+  }, []);
 
   const modelChoices = useMemo(() => {
     const list: Array<{ value: string; label: string }> = [];
@@ -51,6 +50,13 @@ export function DepartmentDefaultsDialog({ section, onClose }: { section: string
     }
     return list;
   }, [state.instances]);
+
+  const staleModelChoice = useMemo(() => {
+    if (!modelValue || modelChoices.some((choice) => choice.value === modelValue)) return null;
+    const idx = modelValue.indexOf(MODEL_SEP);
+    const label = idx > 0 ? `${modelValue.slice(0, idx)} · ${modelValue.slice(idx + MODEL_SEP.length)}` : modelValue;
+    return { value: modelValue, label };
+  }, [modelChoices, modelValue]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -70,10 +76,12 @@ export function DepartmentDefaultsDialog({ section, onClose }: { section: string
       if (modelValue) {
         const idx = modelValue.indexOf(MODEL_SEP);
         if (idx > 0) {
-          payload.modelSelection = {
-            instanceId: modelValue.slice(0, idx),
-            model: modelValue.slice(idx + MODEL_SEP.length),
-          };
+          const instanceId = modelValue.slice(0, idx);
+          const model = modelValue.slice(idx + MODEL_SEP.length);
+          const effort = existing?.modelSelection?.instanceId === instanceId && existing.modelSelection.model === model
+            ? existing.modelSelection.effort
+            : undefined;
+          payload.modelSelection = effort ? { instanceId, model, effort } : { instanceId, model };
         }
       }
       const res = await saveDepartmentDefaults(section, payload);
@@ -88,12 +96,14 @@ export function DepartmentDefaultsDialog({ section, onClose }: { section: string
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 outline-none"
       role="dialog"
       aria-modal="true"
       aria-label={t("team.defaults.title", { department: section })}
       data-department-defaults-dialog={section}
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      onClick={(e) => { if (e.target === e.currentTarget) requestClose(); }}
     >
       <div className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl border border-hairline bg-panel shadow-2xl">
         <div className="flex items-start justify-between gap-3 border-b border-hairline/60 px-5 py-4">
@@ -107,8 +117,9 @@ export function DepartmentDefaultsDialog({ section, onClose }: { section: string
           <button
             type="button"
             aria-label={t("common.close")}
-            className="rounded-lg p-1 text-ink-secondary hover:bg-raised hover:text-ink"
-            onClick={onClose}
+            className="rounded-lg p-1 text-ink-secondary hover:bg-raised hover:text-ink disabled:opacity-40"
+            onClick={requestClose}
+            disabled={saving}
           >
             <X size={16} />
           </button>
@@ -132,7 +143,7 @@ export function DepartmentDefaultsDialog({ section, onClose }: { section: string
             </Select>
           </label>
 
-          {modelChoices.length > 0 && (
+          {(modelChoices.length > 0 || Boolean(staleModelChoice)) && (
             <label className="block text-[13px] text-ink-secondary">
               {t("team.defaults.modelLabel")}
               <Select
@@ -142,13 +153,13 @@ export function DepartmentDefaultsDialog({ section, onClose }: { section: string
                 onChange={(event) => setModelValue(event.target.value)}
               >
                 <option value="">{t("team.defaults.inherit")}</option>
+                {staleModelChoice && <option value={staleModelChoice.value}>{staleModelChoice.label}</option>}
                 {modelChoices.map((choice) => (
                   <option key={choice.value} value={choice.value}>{choice.label}</option>
                 ))}
               </Select>
             </label>
           )}
-
 
           <label className="block text-[13px] text-ink-secondary">
             {t("team.defaults.soulLabel")}
@@ -165,8 +176,8 @@ export function DepartmentDefaultsDialog({ section, onClose }: { section: string
         <div className="flex items-center justify-end gap-2 border-t border-hairline/60 px-5 py-3">
           <button
             type="button"
-            className="rounded-lg border border-hairline px-3 py-1.5 text-[13px] text-ink-secondary hover:bg-raised hover:text-ink"
-            onClick={onClose}
+            className="rounded-lg border border-hairline px-3 py-1.5 text-[13px] text-ink-secondary hover:bg-raised hover:text-ink disabled:opacity-40"
+            onClick={requestClose}
             disabled={saving}
           >
             {t("common.cancel")}

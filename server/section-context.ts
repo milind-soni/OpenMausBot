@@ -371,7 +371,7 @@ export function readDepartmentMeta(visibleSections?: readonly string[]): Departm
   for (const [key, list] of Object.entries(file.members ?? {})) {
     if (list.length > 0) members[key] = [...list];
   }
-  const defaults: Record<string, DepartmentBotDefaults> = {};
+  const defaults: Record<string, DepartmentBotDefaults> = Object.create(null);
   for (const [key, entry] of Object.entries(file.defaults ?? {})) {
     defaults[key] = structuredClone(entry);
   }

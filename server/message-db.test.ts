@@ -36,6 +36,7 @@ import { closeMessageDb,
   setActiveLeaf,
   attachmentNameIndex,
   threadsReferencing,
+  threadsWithCardsSince,
   updateMessage, describeMissingFts5 } from "./message-db.ts";
 import type { NotificationLogEntry } from "../shared/notification.ts";
 import { withPeerProvenance } from "./peer-provenance.ts";
@@ -600,6 +601,17 @@ describe("start-up reads on their indexes", () => {
     insertMessage("run", { ...msg("asked", "", { at: 10, role: "bot" }), kind: "options", card });
     insertMessage("results", { ...msg("copy", "", { at: 20, role: "bot" }), kind: "options", card, automation: { routineId: "r", runId: "run-1", needsYou: true, copyOf: "asked" } } as Message);
     expect(openCardRows().map((row) => [row.threadId, row.id, row.copyOf])).toEqual([["run", "asked", null], ["results", "copy", "asked"]]);
+  });
+
+  it("finds the chats where a routine's question still waits, on its own index, beside open cards", () => {
+    const line = { routineId: "r", runId: "run-1", name: "Morning check", trigger: "schedule", executionThreadId: "run", scheduledFor: 1 } as const;
+    insertMessage("asks", { ...msg("asked", "Which inbox?", { at: 20, role: "bot" }), automation: { ...line, needsYou: true } });
+    insertMessage("told", { ...msg("told", "All done.", { at: 20, role: "bot" }), automation: line });
+    insertMessage("copied", { ...msg("copy", "Sign in to Gmail.", { at: 20, role: "bot" }), automation: { ...line, needsYou: true, copyOf: "card" } });
+    insertMessage("old", { ...msg("old", "Which inbox?", { at: 5, role: "bot" }), automation: { ...line, needsYou: true } });
+    expect(threadsWithCardsSince(10)).toEqual(["asks"]);
+    const plan = (prepared("EXPLAIN QUERY PLAN SELECT thread_id FROM messages INDEXED BY messages_routine_asks WHERE kind = 'text' AND json_extract(json, '$.automation.needsYou') IS NOT NULL AND json_extract(json, '$.automation.copyOf') IS NULL AND at >= ?").all(10) as Array<{ detail: string }>).map((row) => row.detail).join("\n");
+    expect(plan).toContain("messages_routine_asks");
   });
 });
 

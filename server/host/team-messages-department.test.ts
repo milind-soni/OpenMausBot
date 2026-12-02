@@ -43,6 +43,30 @@ describe("@department people notifications", () => {
     f.said("cleo-private", "@Sales secret note", CLEO);
     expect(f.notified).toEqual([]);
   });
+
+  it("never delivers @person or @department excerpts out of a confined thread", () => {
+    const f = fixture({
+      confined: ["room-thread"],
+      departmentMembers: {
+        Sales: [{ email: BEN.email }, { email: ADA.email }],
+      },
+    });
+    f.said("room-thread", "@Ben @Sales confidential board notes", CLEO);
+    expect(f.notified).toEqual([]);
+    expect(f.lines(f.inboxOf(BEN).threadId)).toEqual([]);
+  });
+
+  it("lets multi-word department names beat a shorter teammate first-name tag", () => {
+    const f = fixture({
+      departmentMembers: {
+        "Ben Operations": [{ email: ADA.email }],
+      },
+    });
+    // Cleo tags @Ben Operations in a thread Ben cannot see; Ben must not receive a direct-mention excerpt.
+    f.said("cleo-private", "@Ben Operations please check this private draft", CLEO);
+    expect(f.notified).toEqual([]);
+    expect(f.lines(f.inboxOf(BEN).threadId)).toEqual([]);
+  });
 });
 
 describe("whom a tagged room line reached", () => {
