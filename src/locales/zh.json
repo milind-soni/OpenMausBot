@@ -6753,7 +6753,6 @@
   "canvas.addToMap": "添加到团队地图",
   "canvas.cloudComputer": "云端桌面",
   "canvas.localVm": "私有桌面…",
-  "canvas.edge.running": "运行中",
   "canvas.edge.queued": "排队中",
   "canvas.edge.connected": "已连接",
   "canvas.moveConfirmTitle": "要把 {name} 移到 {team} 吗？",

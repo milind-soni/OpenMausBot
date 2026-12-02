@@ -6772,7 +6772,6 @@
   "canvas.addToMap": "Aggiungi alla mappa del team",
   "canvas.cloudComputer": "Desktop cloud",
   "canvas.localVm": "Desktop privato…",
-  "canvas.edge.running": "In esecuzione",
   "canvas.edge.queued": "In coda",
   "canvas.edge.connected": "Connesso",
   "canvas.moveConfirmTitle": "Spostare {name} in {team}?",

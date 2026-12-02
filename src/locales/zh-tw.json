@@ -6060,7 +6060,6 @@
   "canvas.addToMap": "加入團隊地圖",
   "canvas.cloudComputer": "雲端桌面",
   "canvas.localVm": "私人桌面…",
-  "canvas.edge.running": "執行中",
   "canvas.edge.queued": "排隊中",
   "canvas.edge.connected": "已連線",
   "canvas.moveConfirmTitle": "要將 {name} 移到 {team} 嗎？",

@@ -6490,7 +6490,7 @@
   "canvas.addToMap": "Adicionar ao mapa da equipe",
   "canvas.cloudComputer": "Desktop na nuvem",
   "canvas.localVm": "Desktop privado…",
-  "canvas.edge.running": "Em execução",
+  "canvas.edge.working": "Trabalhando",
   "canvas.edge.queued": "Na fila",
   "canvas.edge.connected": "Conectado",
   "canvas.moveConfirmTitle": "Mover {name} para {team}?",
@@ -12675,7 +12675,5 @@
   "teamFiles.departmentEmpty.title": "Nenhum arquivo em {department} ainda",
   "teamFiles.departmentEmpty.body": "Envie arquivos ou crie uma pasta aqui para organizar os arquivos compartilhados de {department}.",
   "automations.departmentEmpty": "Nenhuma automação para {department} ainda.",
-  "automations.filterEmpty": "Nenhuma automação corresponde a este filtro.",
-  "team.handoff.waiting": "Aguardando",
-  "team.handoff.crossDeptTooltip": "Repasse entre departamentos de {from} para {to} ({status})"
+  "automations.filterEmpty": "Nenhuma automação corresponde a este filtro."
 }

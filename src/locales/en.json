@@ -6829,7 +6829,7 @@
   "canvas.addToMap": "Add to team map",
   "canvas.cloudComputer": "Cloud desktop",
   "canvas.localVm": "Private desktop…",
-  "canvas.edge.running": "Running",
+  "canvas.edge.working": "Working",
   "canvas.edge.queued": "Queued",
   "canvas.edge.connected": "Connected",
   "canvas.moveConfirmTitle": "Move {name} to {team}?",
@@ -12675,7 +12675,5 @@
   "teamFiles.departmentEmpty.title": "No files in {department} yet",
   "teamFiles.departmentEmpty.body": "Upload files or create a folder here to organize shared files for {department}.",
   "automations.departmentEmpty": "No automations for {department} yet.",
-  "automations.filterEmpty": "No automations match this filter.",
-  "team.handoff.waiting": "Waiting",
-  "team.handoff.crossDeptTooltip": "Cross-department handoff from {from} to {to} ({status})"
+  "automations.filterEmpty": "No automations match this filter."
 }

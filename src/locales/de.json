@@ -3289,7 +3289,6 @@
   "canvas.dropHere": "Zieh Bots hierher oder füge vorhandene Bots über das Abteilungsmenü hinzu.",
   "canvas.edge.connected": "Verbunden",
   "canvas.edge.queued": "Wartet",
-  "canvas.edge.running": "Läuft",
   "canvas.editBot": "{name} bearbeiten",
   "canvas.fit": "Abteilungen einpassen",
   "canvas.fitHint": "Abteilungen einpassen (0)",

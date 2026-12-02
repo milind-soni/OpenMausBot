@@ -6758,7 +6758,6 @@
   "canvas.addToMap": "เพิ่มในแผนผังทีม",
   "canvas.cloudComputer": "เดสก์ท็อปบนคลาวด์",
   "canvas.localVm": "เดสก์ท็อปส่วนตัว…",
-  "canvas.edge.running": "กำลังทำงาน",
   "canvas.edge.queued": "อยู่ในคิว",
   "canvas.edge.connected": "เชื่อมต่อแล้ว",
   "canvas.moveConfirmTitle": "ย้าย {name} ไปที่ {team} หรือไม่",
