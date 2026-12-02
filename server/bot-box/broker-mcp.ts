@@ -90,7 +90,9 @@ export function brokerRemoteMcp(
 export function retryBrokeredMcp(turn: BrokerTurn, failed: readonly string[]): string[] {
   const known = remembered.get(conversation(turn));
   const retried = known ? failed.filter((name) => known.names.includes(name)) : [];
-  if (retried.length) revokeRemembered(conversation(turn));
+  // The turn that reported it is still running on this token, so its other servers keep it until the next turn: a
+  // fingerprint no turn can match makes that turn revoke it and mint a new one.
+  if (retried.length && known) known.fingerprint = "";
   return retried;
 }
 

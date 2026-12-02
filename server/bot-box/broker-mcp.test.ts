@@ -124,8 +124,11 @@ describe("remote MCP servers through the broker", () => {
     expect(retryBrokeredMcp({ botId: "b1", threadId: "t9" }, ["notion"]), "a conversation with nothing brokered").toEqual([]);
     expect(url(brokerRemoteMcp(custom, { botId: "b1", threadId: "t1" }, b)), "nothing failed here: same token, same warm engine").toBe(first);
     expect(retryBrokeredMcp({ botId: "b1", threadId: "t1" }, ["notion", "files"])).toEqual(["notion"]);
+    const token = (link: string) => /\/b\/([^/]+)\//.exec(link)![1]!;
+    expect(credentials.lookup(token(first), "mcp-notion").ok, "the turn that reported it keeps its token to the end").toBe(true);
     const next = url(brokerRemoteMcp(custom, { botId: "b1", threadId: "t1" }, b));
     expect(next, "a new token, so the engine's server list changes and it starts again").not.toBe(first);
+    expect(credentials.lookup(token(first), "mcp-notion"), "and the next turn revokes the old one").toMatchObject({ ok: false, error: "unknown_token" });
     expect(url(brokerRemoteMcp(custom, { botId: "b1", threadId: "t1" }, b)), "then kept again").toBe(next);
   });
 
