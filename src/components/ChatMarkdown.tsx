@@ -964,7 +964,7 @@ function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS,
   const scope = { message: streaming ? undefined : message, imageOffsets: streaming ? undefined : parts[0]?.imageOffsets, threads, currentBotId, delivered, originals };
   return (
     <MessageScopeContext.Provider value={scope}>
-      <div data-look="bot-text" data-streaming={streaming ? "" : undefined} className="chat-md min-w-0 [&>*+*]:mt-2">
+      <div data-look="bot-text" data-streaming={streaming ? "" : undefined} className="chat-md min-w-0 [&>:where(:not(:first-child))]:mt-2">
         {parts.map((part, index) => (
           // The whole text's tree puts a line break between its top-level blocks; the parts keep it.
           <Fragment key={index}>{index > 0 && "\n"}{part.fence ? <StreamSourceContext value={part.text}><>{[<MarkdownCode key={OPEN_FENCE_KEY} fence={part.fence} />]}</></StreamSourceContext> : draw(part)}</Fragment>

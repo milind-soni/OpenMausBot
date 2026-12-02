@@ -25,7 +25,7 @@ Electron main process
   Desktop / Cherry Studio / LibreChat.
 - **Local desktop use = `cua-driver`**. macOS packages the Rust Mach-O in app
   Resources; Windows x64 packages `cua-driver.exe`, its background helper and the
-  matching UniFFI SDK outside ASAR; Ubuntu x64 packages the certified 0.41.3 ELF
+  matching UniFFI SDK outside ASAR; Ubuntu x64 packages the certified 0.63.3 ELF
   plus its cursor-theme sidecar outside ASAR. Each remains paired with the
   application release. The Linux support applies to the Ubuntu 24.04 GNOME/Xorg
   beta and guarded GNOME/Wayland beta;
@@ -109,7 +109,7 @@ GNOME/Wayland additionally requires WinRects v8 plus the exact Cua health-report
   and `?Privacy_ScreenCapture`). Expect macOS 15's ~monthly screen-recording
   re-prompt; the `persistent-content-capture` entitlement is Apple-gated and
   not realistically available to us.
-- Computer use needs macOS 15 or later: the pinned 0.45.4 SDK declares
+- Computer use needs macOS 15 or later: the pinned 0.63.3 SDK declares
   `minos 13.0` in `otool -l`, but links ScreenCaptureKit strongly and names
   `SCScreenshotManager` (macOS 14) and `SCRecordingOutput` (macOS 15), so dyld
   cannot load it below 15. `macDriverUnsupported` in

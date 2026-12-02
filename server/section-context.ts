@@ -1,6 +1,6 @@
 import { userErrorThrown } from "./user-errors.ts";
 // Never writable by agents: a compromised or mistaken bot must not persist instructions into every teammate's turns.
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
@@ -243,6 +243,22 @@ export function readDepartmentMembers(section?: string | null): DepartmentPerson
   const key = sectionContextKey(section);
   if (!key) return [];
   return [...(loadFile().members?.[key] ?? [])];
+}
+
+let peopleNow: { stamp: string; people: Record<string, DepartmentPerson[]> } | null = null;
+
+/** Every department's people as saved now, read again only when the file changed: what decides who sees a department's
+ * bots (department-access.ts) is asked on every check. */
+export function departmentPeopleNow(): Record<string, DepartmentPerson[]> {
+  let stamp = "";
+  try {
+    const stat = statSync(SECTION_CONTEXTS_FILE);
+    stamp = `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    stamp = "";
+  }
+  if (!peopleNow || peopleNow.stamp !== stamp) peopleNow = { stamp, people: stamp ? readAllDepartmentMembers() : {} };
+  return peopleNow.people;
 }
 
 /** All department people keyed by department name. */
