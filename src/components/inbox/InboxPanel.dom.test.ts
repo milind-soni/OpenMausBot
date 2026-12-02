@@ -259,16 +259,18 @@ describe("the inbox's bot and status filters", () => {
     tasks: Array.from({ length: 10 }, (_, index) => ({ threadId: `ben-${index}`, title: `Ben finished ${index}`, createdAt: 0, updatedAt: minutes(10 + index) })),
   } as unknown as Bot;
   const titles = (section: string) => [...document.querySelectorAll<HTMLElement>(`[${section}] button[title]:not([data-inbox-pin])`)].map((row) => row.querySelector("span.min-w-0 > span")?.textContent ?? row.textContent);
-  const choose = (selector: string, value: string) => act(async () => {
-    const select = document.querySelector<HTMLSelectElement>(selector)!;
-    select.value = value;
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  const choose = async (selector: string, value: string) => {
+    await act(async () => { document.querySelector<HTMLButtonElement>(`${selector} button`)!.click(); });
+    await act(async () => { document.querySelector<HTMLButtonElement>(`[role="listbox"] [role="option"][data-value="${value}"]`)!.click(); });
+  };
+  const triggerLabel = (selector: string) => document.querySelector(`${selector} button span`)?.textContent;
 
   it("lists every bot that has a conversation, and keeps the lists whole until the person picks", async () => {
     openInbox();
     await mount(createElement(InboxPanel), [ada, ben]);
-    const owners = [...document.querySelectorAll<HTMLOptionElement>("[data-inbox-filter-owner] option")].map((option) => option.textContent);
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="inbox-filter-owner"] button')!.click(); });
+    const owners = [...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')].map((option) => option.textContent);
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="inbox-filter-owner"] button')!.click(); });
     expect(owners).toEqual(["All bots and rooms", "Ada", "Ben"]);
     expect(titles("data-inbox-active")).toEqual(["Ada asking", "Ada running"]);
     expect(titles("data-inbox-finished"), "the newest ten").toEqual(Array.from({ length: 10 }, (_, index) => `Ben finished ${index}`));
@@ -277,13 +279,13 @@ describe("the inbox's bot and status filters", () => {
   it("shows one bot's conversations, including a finished one older than the newest ten", async () => {
     openInbox();
     await mount(createElement(InboxPanel), [ada, ben]);
-    await choose("[data-inbox-filter-owner]", "bot:ada");
+    await choose("[data-testid='inbox-filter-owner']", "bot:ada");
     expect(titles("data-inbox-active")).toEqual(["Ada asking", "Ada running"]);
     expect(titles("data-inbox-finished")).toEqual(["Ada finished"]);
-    await choose("[data-inbox-filter-status]", "waiting");
+    await choose("[data-testid='inbox-filter-status']", "waiting");
     expect(titles("data-inbox-active")).toEqual(["Ada asking"]);
     expect(document.querySelector("[data-inbox-finished]"), "finished conversations are not waiting").toBeNull();
-    await choose("[data-inbox-filter-status]", "finished");
+    await choose("[data-testid='inbox-filter-status']", "finished");
     expect(document.querySelector("[data-inbox-active] button[title]")).toBeNull();
     expect(titles("data-inbox-finished")).toEqual(["Ada finished"]);
   });
@@ -291,14 +293,14 @@ describe("the inbox's bot and status filters", () => {
   it("says when nothing matches, and clears both pickers from there", async () => {
     openInbox();
     await mount(createElement(InboxPanel), [ada, ben]);
-    await choose("[data-inbox-filter-owner]", "bot:ben");
-    await choose("[data-inbox-filter-status]", "working");
+    await choose("[data-testid='inbox-filter-owner']", "bot:ben");
+    await choose("[data-testid='inbox-filter-status']", "working");
     expect(document.querySelector("[data-inbox-filter-empty]")?.textContent).toContain("No conversations match these filters.");
-    expect(document.querySelector<HTMLSelectElement>("[data-inbox-filter-owner]")!.value, "the picker shows the choice in force").toBe("bot:ben");
+    expect(triggerLabel("[data-testid='inbox-filter-owner']"), "the picker shows the choice in force").toBe("Ben");
     await click("[data-inbox-filter-empty] button");
     expect(document.querySelector("[data-inbox-filter-empty]")).toBeNull();
-    expect(document.querySelector<HTMLSelectElement>("[data-inbox-filter-owner]")!.value).toBe("");
-    expect(document.querySelector<HTMLSelectElement>("[data-inbox-filter-status]")!.value).toBe("");
+    expect(triggerLabel("[data-testid='inbox-filter-owner']")).toBe("All bots and rooms");
+    expect(triggerLabel("[data-testid='inbox-filter-status']")).toBe("Any status");
     expect(titles("data-inbox-active")).toEqual(["Ada asking", "Ada running"]);
   });
 });

@@ -1,6 +1,8 @@
+import { useMemo } from "react";
 import { t } from "@/lib/i18n";
+import { useActiveLocale } from "@/lib/use-active-locale";
 import type { LocaleKey } from "@/locales";
-import { Select } from "../Select";
+import { PopoverSelect } from "../PopoverSelect";
 import type { ThreadFilter, ThreadOwner, ThreadStatus } from "./thread-filter";
 
 const STATUSES: ReadonlyArray<{ status: ThreadStatus; label: LocaleKey }> = [
@@ -13,18 +15,24 @@ const STATUSES: ReadonlyArray<{ status: ThreadStatus; label: LocaleKey }> = [
 export function ThreadFilterBar({ owners, filter, onChange }: {
   owners: readonly ThreadOwner[]; filter: ThreadFilter; onChange(filter: ThreadFilter): void;
 }) {
+  const locale = useActiveLocale();
+  const ownerOptions = useMemo(() => [{ value: "", label: t("inbox.filter.allOwners") },
+    ...owners.map((owner) => ({ value: owner.key, label: owner.name }))], [owners, locale]);
+  const statusOptions = useMemo(() => [{ value: "", label: t("inbox.filter.allStatus") },
+    ...STATUSES.map((one) => ({ value: one.status, label: t(one.label) }))], [locale]);
+
   return (
     <div data-inbox-thread-filter className="flex items-center gap-2 border-t border-hairline/40 px-[13px] py-2">
-      <Select variant="quiet" size="sm" className="min-w-0 flex-1" data-inbox-filter-owner aria-label={t("inbox.filter.owner")}
-        value={filter.owner?.key ?? ""} onChange={(event) => onChange({ ...filter, owner: owners.find((owner) => owner.key === event.target.value) })}>
-        <option value="">{t("inbox.filter.allOwners")}</option>
-        {owners.map((owner) => <option key={owner.key} value={owner.key}>{owner.name}</option>)}
-      </Select>
-      <Select variant="quiet" size="sm" className="min-w-0 flex-1" data-inbox-filter-status aria-label={t("inbox.filter.status")}
-        value={filter.status ?? ""} onChange={(event) => onChange({ ...filter, status: STATUSES.find((one) => one.status === event.target.value)?.status })}>
-        <option value="">{t("inbox.filter.allStatus")}</option>
-        {STATUSES.map((one) => <option key={one.status} value={one.status}>{t(one.label)}</option>)}
-      </Select>
+      <div data-inbox-filter-owner className="min-w-0 flex-1">
+        <PopoverSelect className="w-full" data-testid="inbox-filter-owner"
+          aria-label={t("inbox.filter.owner")} value={filter.owner?.key ?? ""} options={ownerOptions}
+          onChange={(next) => onChange({ ...filter, owner: owners.find((owner) => owner.key === next) })} />
+      </div>
+      <div data-inbox-filter-status className="min-w-0 flex-1">
+        <PopoverSelect className="w-full" data-testid="inbox-filter-status"
+          aria-label={t("inbox.filter.status")} value={filter.status ?? ""} options={statusOptions}
+          onChange={(next) => onChange({ ...filter, status: STATUSES.find((one) => one.status === next)?.status })} />
+      </div>
     </div>
   );
 }
