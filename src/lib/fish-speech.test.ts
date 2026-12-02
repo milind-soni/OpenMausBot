@@ -316,41 +316,8 @@ describe("Fish Audio listener", () => {
     expect(wakeRequest).not.toHaveBeenCalled();
   });
 
-  it("finishes the capture when the page is hidden mid-recording, keeping what was captured", async () => {
-    await fishSpeech.speechStart();
-    feed(loud, 5);
-    feed(quiet, 5);
-    hidePage();
-    await settle();
-    const [path, init] = sent.api.mock.calls[0]!;
-    expect(path).toBe("/api/tts/transcribe");
-    expect(new TextDecoder().decode(init.body.slice(0, 4))).toBe("RIFF");
-    expect(lines).toEqual([{ partial: false, text: "hello bot" }]);
-    expect(ends).toEqual([{ code: 0, reason: "interrupted" }]);
-    expect(wakeRelease).toHaveBeenCalledOnce();
-  });
 
-  it("does not finish the capture twice when the page hides again during the upload", async () => {
-    let releaseUpload!: (value: { text: string }) => void;
-    sent.api.mockImplementationOnce(() => new Promise((resolve) => { releaseUpload = resolve; }));
-    await fishSpeech.speechStart();
-    feed(loud, 5);
-    hidePage();
-    hidePage();
-    releaseUpload({ text: "hello bot" });
-    await settle();
-    expect(sent.api).toHaveBeenCalledOnce();
-    expect(ends).toEqual([{ code: 0, reason: "interrupted" }]);
-  });
 
-  it("ends quietly with no upload when hidden before any speech", async () => {
-    await fishSpeech.speechStart();
-    feed(quiet, 20);
-    hidePage();
-    await settle();
-    expect(sent.api).not.toHaveBeenCalled();
-    expect(ends).toEqual([{ code: 0, reason: "completed" }]);
-  });
 
   it("re-acquires the wake lock when the page returns while still listening", async () => {
     let grant!: (value: ReturnType<typeof stream>) => void;

@@ -113,19 +113,8 @@ const endListeners = new Set<(info: End) => void>();
 // Every start, stop and finish bumps this, so a late mic grant or upload can never speak for the next session.
 let generation = 0;
 let session: Session = { phase: "idle" };
+// A phone that locks itself mid-recording stops the microphone and loses the clip, so the screen stays awake while it listens.
 const screenWake = createScreenWake();
-let stopWatchingHidden: (() => void) | null = null;
-
-// A lock or app switch hides the page mid-capture: keep what was heard instead of losing the clip.
-function watchHidden() {
-  stopWatchingHidden?.();
-  if (typeof document === "undefined") return;
-  const onHidden = () => {
-    if (document.visibilityState === "hidden") finishCapture(generation, true);
-  };
-  document.addEventListener("visibilitychange", onHidden);
-  stopWatchingHidden = () => document.removeEventListener("visibilitychange", onHidden);
-}
 
 const emitTranscript = (line: Line) => Array.from(transcriptListeners).forEach((fn) => fn(line));
 const emitEnd = (info: End) => Array.from(endListeners).forEach((fn) => fn(info));
@@ -144,8 +133,6 @@ function teardown() {
   if (session.phase === "listening") release(session.mic);
   if (session.phase === "transcribing") session.abort.abort();
   session = { phase: "idle" };
-  stopWatchingHidden?.();
-  stopWatchingHidden = null;
   screenWake.release();
 }
 
@@ -156,7 +143,7 @@ function micFailure(error: unknown): End {
   return { code: 1, reason: "microphone-failed" };
 }
 
-async function upload(gen: number, frames: Float32Array[], abort: AbortController, end: End) {
+async function upload(gen: number, frames: Float32Array[], abort: AbortController) {
   try {
     const { text } = await api<{ text?: string }>("/api/tts/transcribe", {
       method: "POST",
@@ -170,7 +157,7 @@ async function upload(gen: number, frames: Float32Array[], abort: AbortControlle
     screenWake.release();
     // An empty final would make a call listen twice: once for it, once for the end.
     if (text?.trim()) emitTranscript({ partial: false, text });
-    emitEnd(end);
+    emitEnd(completed());
   } catch (error) {
     if (gen !== generation) return;
     session = { phase: "idle" };
@@ -179,11 +166,9 @@ async function upload(gen: number, frames: Float32Array[], abort: AbortControlle
   }
 }
 
-function finishCapture(gen: number, interrupted = false) {
+function finishCapture(gen: number) {
   if (gen !== generation || session.phase !== "listening") return;
   const { mic, clip } = session;
-  stopWatchingHidden?.();
-  stopWatchingHidden = null;
   release(mic);
   if (!clip.spoke) {
     session = { phase: "idle" };
@@ -192,7 +177,7 @@ function finishCapture(gen: number, interrupted = false) {
   }
   const abort = new AbortController();
   session = { phase: "transcribing", abort };
-  void upload(gen, clip.frames(), abort, interrupted ? { code: 0, reason: "interrupted" } : completed());
+  void upload(gen, clip.frames(), abort);
 }
 
 export const fishSpeech: SpeechBridge = {
@@ -236,7 +221,6 @@ export const fishSpeech: SpeechBridge = {
     void mic.context.resume().catch(() => {});
     session = { phase: "listening", mic, clip };
     screenWake.acquire();
-    watchHidden();
   },
   async speechStop() {
     teardown();
