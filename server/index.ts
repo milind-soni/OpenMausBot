@@ -6925,22 +6925,22 @@ function directContext(bot: BotRecord, threadId: string, messages: Message[]): C
   const userName = userNameFor(threadId), labels = lineLabels(threadId);
   const newestReports = newestAutomationLines(messages);
   return messages.filter(isContextMessage).map(m => ({
-    id: m.id, role: m.role === "user" ? "user" : "assistant",
+    id: m.id, role: m.role === "user" || m.roomRequest?.phase === "request" ? "user" : "assistant",
     text: m.kind === "compaction" ? ""
       : m.roomRequest?.phase === "result" ? teammateReportContext(m.roomRequest.id, bot.id)
         : m.kind === "digest" && m.digest ? digestPromptLine(m.digest, m.from?.name ?? bot.name)
           : m.peerAsk ? peerLineText(m.peerAsk.name, m.text ?? "", "delivered")
-            : m.role !== "user" && m.from ? peerReplayText(m, m.from.name, transcriptText(m, messagesById, userName))
+            : m.roomRequest?.phase === "request" || (m.role !== "user" && m.from) ? peerReplayText(m, m.from?.name ?? "unknown teammate", transcriptText(m, messagesById, userName))
               : m.automation ? automationContextText(m.automation, m.at, transcriptText(m, messagesById, userName))
                 : labelledLine(m, transcriptText(m, messagesById, userName), labels),
-    keep: m.roomRequest?.phase === "result" || Boolean(m.peerAsk) || (m.role !== "user" && Boolean(m.from)) || newestReports.has(m.id),
+    keep: m.roomRequest?.phase === "request" || m.roomRequest?.phase === "result" || Boolean(m.peerAsk) || (m.role !== "user" && Boolean(m.from)) || newestReports.has(m.id),
     ...(m.steered ? { steered: true } : {}),
   }));
 }
 
 function peerReplayText(m: Message, name: string, text: string): string {
   if (m.roomRequest?.phase !== "request") return peerLineText(name, text, "report");
-  return `${coordinator.note(m.roomRequest.id) ?? peerProvenanceNote({ botName: name, delivery: "coordinate_bots" })}\n${JSON.stringify(escapeNotes(text))}`;
+  return peerLineText(name, `${coordinator.note(m.roomRequest.id) ?? peerProvenanceNote({ botName: name, delivery: "coordinate_bots" })}\n${text}`, "delivered");
 }
 const { lineLabels, personPrompt, routineRunNote } = createLineLabels({ sharedChat: (threadId) => sharedMembership() && !store.groupByThread(threadId) && audienceMember(teamHost.audienceOf(threadId)) === null, userName: userNameFor, teamRole: (key) => (teamOwners.people?.list() ?? []).find((one) => personKey({ id: "", email: one.email }) === key)?.role, routineName: (threadId) => { const run = routines?.runForThread(threadId); return routines?.listRoutines().find((one) => one.id === run?.routineId)?.name; } });
 
@@ -7716,7 +7716,7 @@ async function beginTurn(
         const { turnText: contextTurnText, resume, replayed } = buildTurnContext({
           text: userTurnText,
           transcript: replay.transcript,
-          rewound, fresh: fresh || contextReset,
+          rewound, fresh: fresh || contextReset, continuation: opts?.coordination?.resumed,
           continuingAfterFold: contextReset && (opts?.cardContinuation === true || !text.trim()),
           externallyUpdated: Boolean(externalContextMarker) || handedStale,
           replaysNatively: replaysNatively(instance.driverKind),
@@ -7726,12 +7726,12 @@ async function beginTurn(
         // The driver may fall back to one fresh session when the provider no longer honours the cursor; this is what it sends there.
         const recoveryIsReplay = resumeCursor !== undefined && externalUpdate && transcript.length > 0;
         const recoveryText = resumeCursor === undefined ? undefined : recoveryIsReplay
-          ? buildTurnContext({ text: userTurnText, transcript: selection.inline, rewound: false, fresh: false, externallyUpdated: true, replaysNatively: false }).turnText
-          : buildRecoveryText({ text: userTurnText, transcript: selection.inline });
+          ? buildTurnContext({ text: userTurnText, transcript: selection.inline, rewound: false, fresh: false, externallyUpdated: true, replaysNatively: false, continuation: opts?.coordination?.resumed }).turnText
+          : buildRecoveryText({ text: userTurnText, transcript: selection.inline, continuation: opts?.coordination?.resumed });
         const carried = [...skipTranscript];
         const windowIds = selection.representedIds;
         return {
-          turnText: withUnseenMessages(unseenBlock, contextTurnText),
+          turnText: withUnseenMessages(unseenBlock, contextTurnText, opts?.coordination?.resumed),
           images: replayed ? [...replay.images, ...turnImages] : turnImages, videos: turnVideos,
           resumeCursor, sessionReset: !resume, recoveryText,
           handoff: strictResume ? {

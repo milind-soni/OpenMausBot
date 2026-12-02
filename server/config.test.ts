@@ -2204,6 +2204,12 @@ describe("workspace credential env strip", () => {
     }
   });
 
+  it("strips a workspace credential whatever its spelling", () => {
+    const env = { omb_composio_broker_token: "broker", Openai_Compat_Api_Key: "workspace", KEEP: "yes" };
+    stripWorkspaceCredentialEnv(env);
+    expect(env).toEqual({ KEEP: "yes" });
+  });
+
   it("covers in-process secrets and private app-state paths", () => {
     expect(WORKSPACE_CREDENTIAL_ENV).toContain("BOX_TOKEN");
     expect(WORKSPACE_CREDENTIAL_ENV).toContain("OMB_TTS_KEY");
