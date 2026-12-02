@@ -216,7 +216,7 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
           {error ? (
             <p id={`${id}-error`} role="alert" className="mt-1.5 text-[12px] leading-4 text-danger">{error}</p>
           ) : team ? (
-            <p className="mt-1.5 text-[12px] leading-4 text-ink-tertiary">{t("team.people.addHint", { name: section })}</p>
+            <p className={cn("mt-1.5 text-[12px] leading-4 text-ink-tertiary", open && "invisible")}>{t("team.people.addHint", { name: section })}</p>
           ) : null}
         </div>
 
