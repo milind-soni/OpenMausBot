@@ -85,8 +85,8 @@ function useLookAround(deep: boolean): Look {
 }
 
 /** How far the intro has come: everything at once, or part by part when a first run has just landed here (stageIntro).
- * The follow-up waits for its facts, and comes at once when they arrive after its time. Staging starts when the intro is
- * first seen, not when it mounts behind the Chief step. Reduced motion shows everything at once. */
+ * The follow-up waits for its facts, and comes at once when they arrive after its time. Reduced motion shows everything
+ * at once. */
 function useArrival(first: boolean, ai: boolean, ready: boolean): { shown: number; staged: boolean } {
   const reduced = usePrefersReducedMotion();
   const animate = first && !reduced;

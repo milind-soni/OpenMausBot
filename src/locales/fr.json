@@ -3909,8 +3909,6 @@
   "settings.userBubbles.simpleTitle": "Utiliser la couleur du bot pour mes messages",
   "settings.userBubbles.subtitle": "En tête-à-tête, vos messages sont remplis d'un dégradé de la couleur du bot. Les salons gardent la bulle neutre.",
   "settings.welcome.appTour": "Revoir la visite de l'app",
-  "settings.welcome.replay": "Revoir la visite d'accueil",
-  "settings.welcome.subtitleShort": "Redécouvrez l'app et votre Chief of Staff, et connectez une IA.",
   "sidebar.account.automationsNeedYou": "Des automatisations ont besoin de vous",
   "sidebar.account.moving": "Déménagement vers Mon Cloud…",
   "sidebar.cloudOwner": "Cloud de {email}",
