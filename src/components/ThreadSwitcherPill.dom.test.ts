@@ -77,6 +77,8 @@ describe("the pill's thread switcher", () => {
       [undefined, "Shopping"], ["Travel", "Berlin trip"], ["Work", "Launch plan"], [undefined, "Weekly sales"],
     ]);
     expect(document.body.textContent).not.toContain("No folder");
+    const keys = [...document.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"));
+    expect(keys.slice(-2), "Archive for the open thread, then New thread, after every folder").toEqual(["archive-thread", "new-thread"]);
     act(() => rows()[0]!.click());
     expect(sent()).toEqual([{ type: "switchTask", botId: "pepper", threadId: "loose" }]);
   });
