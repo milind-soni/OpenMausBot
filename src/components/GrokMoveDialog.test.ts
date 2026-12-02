@@ -367,6 +367,7 @@ describe("Move from Grok Bot", () => {
     expect(GROK_EXPORT_PROMPT).toContain(`"format": "${GROK_EXPORT_FORMAT}"`);
     expect(GROK_EXPORT_PROMPT).toContain("grok-bot-export-<your name>.json");
     expect(GROK_EXPORT_PROMPT).toMatch(/Never include passwords, API keys, tokens, webhook keys, cookies or card numbers/);
+    expect(GROK_EXPORT_PROMPT).toMatch(/Never write a file larger than 3\.5 MB/);
   });
 });
 
