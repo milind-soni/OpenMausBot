@@ -10,6 +10,8 @@ import { appToolCall } from "../connector-app-tools.ts";
 import { toolData } from "../connected-reads.ts";
 import { killCliTree, spawnCli } from "../procs.ts";
 import { unsafeFileNameProblem } from "../skill-folder.ts";
+import { runComputerStep } from "./computer-step.ts";
+import type { DeskReach } from "./desk-caller.ts";
 import type { ExecResult, StepExecutors } from "./runner.ts";
 
 const MULTI_EXECUTE = "COMPOSIO_MULTI_EXECUTE_TOOL";
@@ -82,6 +84,8 @@ export interface ExecutorContext {
   connected?: () => Promise<readonly string[] | null>;
   /** The shell a command runs in on this computer. */
   shell?: { command: string; args: (script: string) => string[] };
+  /** The computer this run's turn mounted, through the same gates the turn's own calls meet. */
+  desk?: () => DeskReach | null;
 }
 
 const tooLarge = (maxBytes: number): ExecResult => ({ ok: false, error: `the output went over ${Math.round(maxBytes / 1024)} KB`, tooLarge: true });
@@ -229,6 +233,7 @@ export function appFrame(tool: string, args: Record<string, unknown>, account: s
 export function createExecutors(context: ExecutorContext): StepExecutors {
   return {
     ...(context.connected ? { connected: context.connected } : {}),
+    computer: (input) => runComputerStep(input.step, { reach: context.desk?.() ?? null, fill: input.fill, action: input.action, signal: input.signal }),
     // A delegate step's hand-offs go through coordinate_bots' own route, as this turn: the same reach, limits and receipts.
     async teammates(signal) {
       const answer = await context.internal("agents", `/api/internal/agents?self=${encodeURIComponent(context.botId)}`, undefined, signal);

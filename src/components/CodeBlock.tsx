@@ -1,7 +1,8 @@
 // Security: Shiki's output is generator-escaped; nothing else reaches the DOM as HTML.
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { HighlighterCore } from "shiki/core";
-import { Check, Copy, Download, MoreHorizontal, WrapText, X } from "lucide-react";
+import { Download, MoreHorizontal, WrapText } from "lucide-react";
+import { CopyFeedbackIcon } from "./CopyFeedbackIcon";
 
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
@@ -163,6 +164,47 @@ const highlightKey = (lang: string, code: string) => `${lang}:${codeHash(code)}`
 // Shiki tokenizes on the renderer's main thread: 100 KB of TypeScript took 1.1 s, 1 MB took 12 s.
 export const HIGHLIGHT_MAX_CHARS = 100_000;
 
+/** Colourings waiting for the page to be idle, one per idle period, in the order their blocks mounted. */
+const idleColouring: Array<{ key: string; code: string; lang: string }> = [];
+let idleColouringRuns = false;
+function nextIdleColouring() {
+  const job = idleColouring.shift();
+  if (!job) {
+    idleColouringRuns = false;
+    return;
+  }
+  const run = (deadline?: IdleDeadline) => {
+    // Only a long idle period: a job is a tokenizing pass (and, the first time, a grammar) that must not hold up a
+    // switch's answer or a frame. A short one waits for the next.
+    if (deadline && deadline.timeRemaining() < IDLE_COLOURING_MIN_MS) {
+      requestIdleCallback(run);
+      return;
+    }
+    if (highlightCache.has(job.key)) return nextIdleColouring();
+    highlightFence(job.code, job.lang).then((out) => rememberHighlight(job.key, out)).catch(() => {}).finally(nextIdleColouring);
+  };
+  if (typeof requestIdleCallback === "function") requestIdleCallback(run);
+  else setTimeout(run, 50);
+}
+const IDLE_COLOURING_MIN_MS = 10;
+/**
+ * Colours a block that is not near the screen while the page is idle, into the cache only: the first scroll that brings
+ * it near then swaps in markup already made, and the highlighter and its grammar load before anyone scrolls, not during
+ * the scroll. Returns the cancel, for a block that unmounts or comes near first.
+ */
+export function colourWhenIdle(key: string, code: string, lang: string): () => void {
+  const job = { key, code, lang };
+  idleColouring.push(job);
+  if (!idleColouringRuns) {
+    idleColouringRuns = true;
+    nextIdleColouring();
+  }
+  return () => {
+    const at = idleColouring.indexOf(job);
+    if (at >= 0) idleColouring.splice(at, 1);
+  };
+}
+
 export interface CodeBlockProps {
   code: string;
   lang: string;
@@ -186,9 +228,7 @@ export function CodePlate({ copied, onCopy, copyLabel, items }: {
       <button type="button" onClick={onCopy} className={PLATE_BUTTON}
         title={copied === "copied" ? t("code.copiedTitle") : copied === "failed" ? t("common.copyFailed") : copyLabel}
         aria-label={copied === "copied" ? t("code.copiedTitle") : copied === "failed" ? t("common.copyFailed") : copyLabel}>
-        {copied === "failed" ? <X size={16} className="text-danger" aria-hidden="true" />
-          : copied === "copied" ? <Check size={16} className="text-success" aria-hidden="true" />
-            : <Copy size={16} aria-hidden="true" />}
+        <CopyFeedbackIcon state={copied} size={16} />
       </button>
       {copied !== "idle" && <span role="status" className="sr-only">{copied === "failed" ? t("common.copyFailed") : t("code.copiedTitle")}</span>}
       <SidebarPopoverMenu items={items} ariaLabel={t("chat.more")} placement="above" align="end" triggerTitle={t("chat.more")}
@@ -203,11 +243,15 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
   const frame = useRef<HTMLDivElement>(null);
   // A long chat can hold dozens of blocks: coloured ones are thousands of spans to style and lay out on every switch,
   // so a block is coloured only once it comes near the screen.
-  const near = useNearScreen(frame);
   const highlightable = !open && code.length <= HIGHLIGHT_MAX_CHARS;
-  const [html, setHtml] = useState<string | null>(() => highlightable && near ? highlightCache.get(highlightKey(lang, code)) ?? null : null);
+  const key = useMemo(() => highlightable ? highlightKey(lang, code) : null, [highlightable, lang, code]);
+  // A colouring already made (a chat opened again) is drawn in the frame the block first appears in, read here in render.
+  const cached = key === null ? undefined : highlightCache.get(key);
+  const near = useNearScreen(frame, cached !== undefined);
+  const [html, setHtml] = useState<string | null>(null);
+  const shown = !highlightable || !near ? null : cached ?? html;
   // React compares dangerouslySetInnerHTML by identity: a fresh object each render rebuilds the highlighted DOM.
-  const markup = useMemo(() => (html ? { __html: html } : null), [html]);
+  const markup = useMemo(() => (shown ? { __html: shown } : null), [shown]);
   const { state: copied, copy } = useCopyFeedback(code);
   const [wrapLines, setWrapLines] = useState(initialWrap);
   useEffect(() => {
@@ -215,11 +259,11 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
   }, [initialWrap]);
 
   useEffect(() => {
-    if (!highlightable) return setHtml(null);
+    if (key === null) return setHtml(null);
     if (!near) return;
-    const key = highlightKey(lang, code);
-    const cached = highlightCache.get(key);
-    if (cached) return setHtml(cached);
+    // Held in state too, so a colouring the cache later lets go of stays drawn.
+    const ready = highlightCache.get(key);
+    if (ready) return setHtml(ready);
     let alive = true;
     highlightFence(code, lang || "text")
       .then((out) => {
@@ -232,7 +276,8 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
     return () => {
       alive = false;
     };
-  }, [code, lang, highlightable, near]);
+  }, [code, lang, key, near]);
+  useEffect(() => (key !== null && !near && !highlightCache.has(key) ? colourWhenIdle(key, code, lang || "text") : undefined), [code, lang, key, near]);
 
   const download = () => {
     const filename = getSnippetFileName(lang);
@@ -313,9 +358,7 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
             title={copied === "copied" ? t("code.copiedTitle") : copied === "failed" ? t("common.copyFailed") : t("code.copyTitle")}
             aria-label={copied === "copied" ? t("code.copiedAria") : copied === "failed" ? t("common.copyFailed") : t("code.copyAria")}
           >
-            {copied === "failed" ? <X size={12} className="text-danger" aria-hidden="true" />
-              : copied === "copied" ? <Check size={12} className="text-success" aria-hidden="true" />
-                : <Copy size={12} aria-hidden="true" />}
+            <CopyFeedbackIcon state={copied} size={12} />
             <span aria-hidden="true" className="hidden max-sm:inline touch:inline">{t("code.copy")}</span>
             <span role="status" className={`max-sm:sr-only touch:sr-only ${copied === "failed" ? "text-danger font-medium" : copied === "copied" ? "text-success font-medium" : ""}`}>
               {copied === "failed" ? t("common.copyFailed") : copied === "copied" ? t("code.copied") : t("code.copy")}

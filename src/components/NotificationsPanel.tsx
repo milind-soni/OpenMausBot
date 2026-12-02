@@ -140,8 +140,14 @@ export function NotificationsPanel() {
   const visible = filterNotifications(state.notifications, activeFilter);
   const unreadCount = state.notifications.reduce((count, n) => count + (n.read ? 0 : 1), 0);
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
+    const tick = () => { if (typeof document === "undefined" || document.visibilityState !== "hidden") setNow(Date.now()); };
+    const timer = setInterval(tick, 30_000);
+    const onVisibility = () => { if (document.visibilityState === "visible") setNow(Date.now()); };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, []);
 
   const openRow = (entry: NotificationLogEntry) => {

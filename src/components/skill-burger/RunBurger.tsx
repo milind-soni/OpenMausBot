@@ -6,6 +6,7 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { addBurgerPath, undoBurgerEdit } from "@/lib/skill-burger";
 import { BurgerPill, PILL_ACTION, pillMarks, Sheen, WithCount } from "./BurgerPill";
+import { computerText } from "./computer-line";
 import { RowExtra, RunHistory } from "./RunExtras";
 import { LayerIcon } from "./SkillBurger";
 
@@ -30,7 +31,9 @@ function Row({ row }: { row: RunRow }) {
   const passed = row.state === "skipped" || row.state === "not_taken";
   const label = row.kind === "decide" ? t("skillBurger.run.decide", { question: row.label })
     : row.kind === "delegate" && row.who?.length ? t("skillBurger.layer.ask", { who: row.who.length > 1 ? t("skillBurger.draft.names", { some: row.who.slice(0, -1).join(", "), last: row.who[row.who.length - 1]! }) : row.who[0]! })
+    : row.kind === "computer" && row.actions ? computerText(row.actions.first, row.actions.total)
     : row.label;
+  const actions = row.actions;
   return (
     <li
       data-burger-layer={row.kind}
@@ -49,6 +52,7 @@ function Row({ row }: { row: RunRow }) {
         <LayerIcon kind={row.kind} app={row.app} />
         {row.state === "running" ? <Cooking text={label} /> : <span className="min-w-0 flex-1 truncate" title={label}>{label}</span>}
         {row.kind === "ai" && row.state !== "running" && <span className={QUIET}>{t("skillBurger.aiTag")}</span>}
+        {actions && actions.total > 1 && row.state !== "done" && row.state !== "waiting" && <span className={QUIET} data-burger-actions>{t("skillBurger.computer.progress", { done: actions.done, total: actions.total })}</span>}
         {row.state === "skipped" && <span className={QUIET}>{t("skillBurger.run.skipped")}</span>}
         {row.state === "not_taken" && <span className={QUIET}>{t("skillBurger.run.notThisTime")}</span>}
         {row.state === "done" && row.kind !== "decide" && <Check size={14} aria-label={t("skillBurger.run.done")} className="shrink-0 text-success" />}
@@ -65,6 +69,11 @@ function Row({ row }: { row: RunRow }) {
         </span>
       )}
       {row.error && <span className="mt-0.5 truncate ps-[26px] text-[12px]" title={row.error}>{row.error}</span>}
+      {!row.error && actions?.stopped && (
+        <span className="mt-0.5 truncate ps-[26px] text-[12px] text-ink-secondary" title={actions.stopped} data-burger-stopped>
+          {t("skillBurger.computer.stopped", { index: Math.min(actions.done + 1, actions.total), why: actions.stopped })}
+        </span>
+      )}
       {row.detail && <RowExtra detail={row.detail} label={label} />}
     </li>
   );

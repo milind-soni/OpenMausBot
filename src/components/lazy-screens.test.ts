@@ -209,6 +209,20 @@ describe("preloadScreens", () => {
     expect(preloads.length).toBe(stubbed.length);
   });
 
+  it("skips background screen preloading on save-data or 2g connections", () => {
+    vi.useFakeTimers();
+    const preloads = stubPreloads();
+    const origNavigator = globalThis.navigator;
+    vi.stubGlobal("navigator", { ...origNavigator, connection: { saveData: true } });
+    preloadScreens("cloud.example");
+    vi.runAllTimers();
+    for (const preload of preloads) expect(preload).not.toHaveBeenCalled();
+    vi.stubGlobal("navigator", { ...origNavigator, connection: { effectiveType: "2g" } });
+    preloadScreens("cloud.example");
+    vi.runAllTimers();
+    for (const preload of preloads) expect(preload).not.toHaveBeenCalled();
+  });
+
   it("a window opened onto Settings fetches Settings at once, not when idle", async () => {
     let settingsFetched = false;
     vi.resetModules();
@@ -268,11 +282,23 @@ describe("launch bundle", () => {
       "LocalVmWorkspace", "NewBotDialog", "PhoneAppDialog", "PhoneSetupFlow", "PluginsPanel", "published-apps/PublishedAppsPage", "skill-burger/SkillBurgersPage", "RemoteAgentSettingsPanel", "remote-desktop-panel", "RoutineCalendarPage",
       "RoutinesPage", "SettingsModal", "ShareTemplateDialog", "ImportDialog", "TeamLibraryPanel", "TeamMapPage", "team-files/TeamFilesPage", "TriggersPage", "WebhookTrigger", "room-panel/RoomPanel",
       "inbox/InboxPanel", "TeamDialog", "TeamSettingsDialog", "VoiceSetupDialog", "usage/TraceView", "bot-access/ShareBotDialog", "CommandAllowlistDialog", "WorkspaceBackupSettings",
+      "GroupView", "room-feed/RoomFeedView", "ForkPanel", "WebPanelPage", "TeamWelcome", "cloud-welcome/CloudWelcome", "CloudIntent", "CloudEngineSignIn", "NoEngines", "MemberApps", "skill-burger/SkillBurgerSlot", "published-apps/SiteFrame",
     ].map((name) => `components/${name}.tsx`);
     expect(deferred.filter((file) => reached.has(file))).toEqual([]);
     expect(reached.has("lib/template-details.ts"), "the team library brings the YAML parser in").toBe(false);
     expect(reached.has("../shared/browser-mates.ts")).toBe(true);
     expect(reached.has("../shared/logins.ts"), "saved logins bring the public-suffix list in").toBe(false);
+    expect(reached.has("components/settings/settings-index.ts"), "settings metadata stays out of App boot").toBe(false);
+    expect(reached.has("lib/table-data.ts"), "papaparse stays in the table worker").toBe(false);
+  });
+
+  it("keeps zod schema modules out of the main.tsx and rail.tsx boot entries", () => {
+    for (const entry of ["main.tsx", "rail.tsx"]) {
+      const reached = launchModules(entry);
+      expect(reached.has("../shared/theme.ts"), `${entry} should use shared/theme-tokens.ts`).toBe(false);
+      expect(reached.has("../shared/app-settings.ts"), `${entry} should use shared/app-settings-ids.ts`).toBe(false);
+      expect(reached.has("../packages/phone-protocol/src/app-settings.ts"), `${entry} should not pull zod schemas`).toBe(false);
+    }
   });
 
   it("the sign-in and home pages leave the app out", () => {

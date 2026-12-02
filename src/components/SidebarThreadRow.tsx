@@ -1,3 +1,4 @@
+import { useSharedClock } from "@/lib/shared-clock";
 import { memo, useEffect, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import { Archive, ArchiveRestore, BellOff, Brain, Check, ChevronRight, CircleCheck, CircleDashed, Clock, Clock3, FolderInput, Link2, Link2Off, Loader2, MoreHorizontal, Pencil, Pin, PinOff, RefreshCw, Star, Trash2 } from "lucide-react";
@@ -223,44 +224,8 @@ export function useRevealedThreadRow(reveal: AppState["revealThread"], currentTh
   }, [reveal, currentThreadId]);
 }
 
-type RelativeClock = {
-  win: Window & typeof globalThis;
-  doc: Document;
-  timer: number;
-  sync: () => void;
-  listeners: Set<(now: number) => void>;
-};
-let sharedRelativeClock: RelativeClock | null = null;
-
 export function useRelativeNow(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (sharedRelativeClock && (sharedRelativeClock.win !== window || sharedRelativeClock.doc !== document)) {
-      sharedRelativeClock = null;
-    }
-    if (!sharedRelativeClock) {
-      const listeners = new Set<(next: number) => void>();
-      const win = window, doc = document;
-      const sync = () => {
-        if (doc.visibilityState !== "visible") return;
-        const next = Date.now();
-        for (const notify of listeners) notify(next);
-      };
-      sharedRelativeClock = { win, doc, timer: win.setInterval(sync, 30_000), sync, listeners };
-      doc.addEventListener("visibilitychange", sync);
-    }
-    const clock = sharedRelativeClock;
-    clock.listeners.add(setNow);
-    return () => {
-      clock.listeners.delete(setNow);
-      if (clock.listeners.size === 0) {
-        clock.win.clearInterval(clock.timer);
-        clock.doc.removeEventListener("visibilitychange", clock.sync);
-        if (sharedRelativeClock === clock) sharedRelativeClock = null;
-      }
-    };
-  }, []);
-  return now;
+  return useSharedClock(30_000);
 }
 const attentionRank = (task: ThreadRowTask, activeId: string): number => {
   if (task.activity === "waiting-on-you") return 0;
@@ -414,7 +379,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
       </button>}
       {advanced && task.link && <a href={task.link} target="_blank" rel="noreferrer" dir="ltr" title={task.link} aria-label={t("task.openLink", { link: threadLinkLabel(task.link) ?? task.link })}
         className={cn("shrink-0 rounded px-1 font-mono text-[12px] text-ink-secondary hover:bg-raised hover:text-ink outline-none focus-visible:ring-1 focus-visible:ring-accent/60 [unicode-bidi:isolate]", panel && "mt-2.5")}>{threadLinkLabel(task.link) ?? t("task.link")}</a>}
-      {!renaming && <span className={cn("flex shrink-0 items-center gap-2 px-1", panel && "pt-2.5 empty:hidden")} onClick={choose} onContextMenu={contextMenu}>
+      {!renaming && <span className={cn("flex shrink-0 cursor-pointer select-none items-center gap-2 px-1", panel && "pt-2.5 empty:hidden")} onClick={choose} onContextMenu={contextMenu}>
         {updatedLabel && !panel && <time dateTime={new Date(updatedAt).toISOString()} className="shrink-0 tabular-nums text-[12px] font-medium leading-4 text-ink-secondary">{updatedLabel}</time>}
         {task.pinned === true && <Pin size={11} className="shrink-0 text-ink-secondary" aria-label={t("sidebar.bot.pin")} />}
         {task.activity === "waiting-on-you" ? <span className="shrink-0 text-[12px] font-medium leading-4 text-warning">{t("task.waiting")}</span> : isWaitingOnTeammate(task) ? <Clock3 size={11} className="shrink-0 text-ink-secondary" aria-label={t("task.waitingOnTeammate")} /> : isWorking(task) && !panel ? <Loader2 size={11} className="shrink-0 animate-spin text-success" aria-label={activityLabel ?? t("chat.activity.working")} /> : task.queued ? <span className="shrink-0 text-[10px] text-ink-secondary">{t("task.queued")}</span> : null}

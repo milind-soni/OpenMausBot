@@ -230,7 +230,7 @@ fail-closed on Wayland. XWayland's `DISPLAY` never bypasses the Wayland safety g
 
 ## Enable local control
 
-Installed `.deb` and AppImage builds include the certified **Cua Driver 0.41.3** CLI and cursor-theme sidecar.
+Installed `.deb` and AppImage builds include the certified **Cua Driver 0.63.3** CLI and cursor-theme sidecar.
 On GNOME Xorg, open Settings, choose **Enable local control (Beta)**, wait for **Ready**, then explicitly assign a bot
 to **This computer**. No driver download, terminal command, `chmod`, or daemon setup is required. The owned daemon
 starts with `--no-overlay`, so Cua's decorative full-screen X11 cursor surface is never created. OpenMausBot also
@@ -252,10 +252,10 @@ Wayland re-enablement requires its own real-seat evidence and will not be contro
 Upstream release assets are mutable, so the build uses an explicit reviewed digest as its trust anchor (the release's
 own `checksums.txt` and Sigstore bundles were checked when the digest was reviewed, but the build does not depend on them):
 
-- source commit: `bd0e299c67dec6397b3d41a259452b2ea13a1cd5`;
-- archive SHA-256: `a00a7bc4a648adbcbc93bfbf5a058daf71ce8838ee172e33b197aaf649ecee14`;
-- packaged driver SHA-256: `83030028e7c9e3f4d753b3b27025135d44eb8d52f562cce0aaaf95777bc1b41f`;
-- packaged cursor-theme SHA-256: `d39efb960d207e7328d7a9dd48e3b6565f74be073f9c2ca8dcba86a4d0f28312`.
+- source commit: `4d37ba81f116c42285254bfcd6c8bc0c784ec8e2`;
+- archive SHA-256: `b971e8a2ed66f731337e5a315b7c15e657a1aeb1bf9fadf31384c43f652b5d78`;
+- packaged driver SHA-256: `093ebb94fd15b6c0a1b2b39794279d3531a1d4cd20a2864e142455193329b3e7`;
+- packaged cursor-theme SHA-256: `d537a56473730abf25161d851e50ea2bfd816da74738b90ce6525605ddb9fcbf`.
 
 Packaging verifies the exact archive size, checksum, member names/types/sizes, and inner hashes before extracting
 only those two executables. The app performs no runtime driver download or self-update. Cua's MIT license, the
@@ -327,7 +327,7 @@ How OpenMausBot decides:
   - the driver must be the fixed path `/usr/bin/cua-driver`, owned by root and not writable by anyone else;
   - `pacman -Qo` must say `cua-driver-bin` owns it (and owns its target, if it is a symlink);
   - the package version must name the binary that answers `--version`, in the bundled driver's minor line at or above
-    the bundled patch release (0.41.3 or a later 0.41.x).
+    the bundled patch release (0.63.3 or a later 0.63.x).
 
   That is the same root-owned package trust you already give the compositor. A user-installed copy or a `PATH`
   lookup never qualifies. If any check fails, OpenMausBot uses its bundled driver instead, started with

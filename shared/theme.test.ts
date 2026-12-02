@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { rehomeThemeCss, SAFE_LOOK_PARAM, themeCssProblem, themeFileSchema, themeGuide, THEME_HOOKS, themeValueLoads } from "./theme.ts";
+import { parseThemeFile, rehomeThemeCss, SAFE_LOOK_PARAM, themeCssProblem, themeFileSchema, themeGuide, THEME_HOOKS, themeValueLoads } from "./theme.ts";
 
 describe("themeValueLoads", () => {
   it.each([
@@ -77,4 +77,34 @@ it("tells a bot every hook, the rule against loading and both ways back", () => 
   expect(guide).toContain("Ctrl+Alt+Shift+R");
   expect(guide).toContain(`?${SAFE_LOOK_PARAM}`);
   expect(guide).toMatch(/cannot see the result/);
+});
+
+it("parseThemeFile matches themeFileSchema across valid and invalid inputs", () => {
+  const valid = [
+    { name: "  Minimal  " },
+    { name: "Dual", skin: "system", canvas: "#112233", accent: "#abc", colors: { app: "#101010", accent: "color-mix(in srgb, #fff 20%, #000)" }, light: { canvas: "#fafafa", colors: { ink: "#111" } }, dark: { accent: "#ff00aa" }, font: "\"Inter Variable\", serif", css: "[data-look=\"app\"] { color: red; }" },
+  ];
+  for (const input of valid) {
+    const zod = themeFileSchema.safeParse(input);
+    expect(zod.success).toBe(true);
+    expect(parseThemeFile(input)).toEqual(zod.success ? zod.data : null);
+  }
+  const invalid: unknown[] = [
+    null,
+    {},
+    { name: "   " },
+    { name: "X", extra: true },
+    { name: "X", skin: "unknown-skin" },
+    { name: "X", canvas: "red" },
+    { name: "X", colors: { app: "url(https://example.com/a.png)" } },
+    { name: "X", colors: { app: "image-set(a 1x)" } },
+    { name: "X", colors: { bogus: "#111" } },
+    { name: "X", light: { extra: "#111" } },
+    { name: "X", font: "Inter; url(x)" },
+    { name: "X", css: "a".repeat(100_001) },
+  ];
+  for (const input of invalid) {
+    expect(themeFileSchema.safeParse(input).success).toBe(false);
+    expect(parseThemeFile(input)).toBeNull();
+  }
 });
