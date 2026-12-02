@@ -19,6 +19,9 @@ export const RECHECK_TIMEOUT_MS = 60_000;
 /** Checks that ran out of time in a row before the server counts as not starting: one that hangs is not tried for ever. */
 export const TIMEOUTS_FOR_A_VERDICT = 3;
 const CHECKS_AT_ONCE = 2;
+/** The longest a turn waits for the recheck of a server left out for running out of time (a package runner's check may
+ * take far longer); a slower recheck finishes in the background and counts from the next turn. */
+export const RECHECK_WAIT_MS = 20_000;
 /** The check of a server that is no bot's own. */
 const EVERY_BOT = "*";
 
@@ -116,6 +119,12 @@ export function createMcpHealth(deps: McpHealthDeps) {
     return work;
   };
 
+  const waitAtMost = (work: Promise<void>, ms: number): Promise<void> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const gaveUp = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); timer.unref?.(); });
+    return Promise.race([work, gaveUp]).finally(() => clearTimeout(timer));
+  };
+
   const checkUsers = (name: string, force: boolean) => {
     const server = deps.servers()[name];
     if (!server) return;
@@ -135,7 +144,8 @@ export function createMcpHealth(deps: McpHealthDeps) {
         const server = servers[name];
         if (!server) continue;
         const last = checkOf(name, server, botId);
-        if (!last || (last.timeout && provenFailure(last) && due(last))) first.push(check(name, server, botId));
+        if (!last) first.push(check(name, server, botId));
+        else if (last.timeout && provenFailure(last) && due(last)) first.push(waitAtMost(check(name, server, botId), RECHECK_WAIT_MS));
         else if (due(last)) void check(name, server, botId);
       }
       await Promise.all(first);
