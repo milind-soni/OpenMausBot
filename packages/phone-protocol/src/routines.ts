@@ -197,6 +197,7 @@ export interface Routine {
    * Missing means the bot's own Works on setting. */
   computer?: RoutineComputer;
   resultsThreadId?: string;
+  lastReportedThreadId?: string;
   nextRunAt: number | null;
   createdAt: number;
   updatedAt: number;

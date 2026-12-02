@@ -36,6 +36,13 @@ describe("t", () => {
     expect(t("engines.cloud")).toBe("Cloud");
   });
 
+  it("shows the key itself when neither the pack nor English carries it, instead of throwing", () => {
+    // A dynamic call site that names a key a later build removed must not unmount the view it renders.
+    const unknown = "engines.inventedLater" as Parameters<typeof t>[0];
+    expect(t(unknown)).toBe("engines.inventedLater");
+    expect(t(unknown, { name: "Maus" })).toBe("engines.inventedLater");
+  });
+
   it("fills {app} with the product's name, a white-label brand's own name, or the name a caller passes", () => {
     expect(t("routines.runsOn.localHint")).toBe("Starts while MausBot is open here.");
     expect(t("routines.runsOn.localHint", { app: "Acme" })).toBe("Starts while Acme is open here.");

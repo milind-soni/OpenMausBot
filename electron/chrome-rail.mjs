@@ -49,6 +49,8 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
   let framed = true, frameGrace = null;
   // The document beside the rail offered its button; a new one may still (`grace`); the page stopped responding.
   let offered = false, grace = null, hung = false, told = "";
+  // The skin the page beside wears, told again to a rail's page that loads after that page said it.
+  let skin = null;
   const alive = () => Boolean(win && !win.isDestroyed());
   const layout = () => {
     if (!view || !shown || !alive()) return;
@@ -108,7 +110,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
     contents.on("will-navigate", stay);
     contents.on("will-redirect", stay);
     contents.on("render-process-gone", () => { log("chrome rail: its page went away; loading it again"); void contents.loadURL(url()).catch(() => {}); });
-    contents.on("did-finish-load", () => contents.send("rail:framed", framed));
+    contents.on("did-finish-load", () => { contents.send("rail:framed", framed); if (skin) contents.send("rail:skin", skin); });
     // Only a load's failing says so: the error page that replaces it finishes loading too.
     contents.on("did-fail-load", (_event, code, _description, _url, mainFrame) => { if (mainFrame && code !== ABORTED) unloaded = true; });
     load(contents);
@@ -210,7 +212,12 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
         frameDrawn(drawn !== false);
       });
     },
-    /** Tells the rail's page something (the places changed, the skin of the page beside it). */
+    /** The page beside the rail wears this skin: the rail's page wears it now, and whenever it loads again. */
+    wearSkin(next) {
+      skin = next;
+      rail.send("rail:skin", next);
+    },
+    /** Tells the rail's page something (the places changed, the capabilities). */
     send(channel, ...values) {
       if (view && !view.webContents.isDestroyed()) view.webContents.send(channel, ...values);
     },

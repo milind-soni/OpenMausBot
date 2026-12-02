@@ -444,6 +444,9 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   const triggerAutoEarlier = useCallback(() => {
     if (expandingRef.current || drawFromRef.current) return;
     if (hiddenCount > 0) {
+      const el = scrollRef.current;
+      if (drawnBounds.end === null && el && el.scrollTop > 0 && readingBottom() &&
+          windowEarlier(drawnBounds, messages.length).end !== null) return;
       setBottomFollow(false);
       expandingRef.current = stepWindow(windowEarlier);
     } else if (hasMore && !olderPending) {
