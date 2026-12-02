@@ -77,6 +77,8 @@ describe("the pill's thread switcher", () => {
       [undefined, "Shopping"], ["Travel", "Berlin trip"], ["Work", "Launch plan"], [undefined, "Weekly sales"],
     ]);
     expect(document.body.textContent).not.toContain("No folder");
+    const keys = [...document.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"));
+    expect(keys.slice(-2), "Archive for the open thread, then New thread, after every folder").toEqual(["archive-thread", "new-thread"]);
     act(() => rows()[0]!.click());
     expect(sent()).toEqual([{ type: "switchTask", botId: "pepper", threadId: "loose" }]);
   });
@@ -211,6 +213,42 @@ describe("the pill's thread switcher", () => {
     expect(threads.firstElementChild!.tagName.toLowerCase()).toBe("svg");
     expect(title.className.split(" ")).toEqual(expect.arrayContaining(["max-w-max", "basis-12", "truncate"]));
     expect(trigger().title).toBe("Launch plan");
+  });
+
+  it("archives the open thread from the menu, goes back to the main thread, and Undo brings it back", () => {
+    vi.spyOn(Date, "now").mockReturnValue(1234);
+    render(pepper(THREADS, "trip"));
+    act(() => trigger().click());
+    const keys = [...document.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"));
+    expect(keys.slice(-2), "New thread stays the last row").toEqual(["archive-thread", "new-thread"]);
+    act(() => q('[data-menu-key="archive-thread"]')!.click());
+    expect(sent()).toEqual([
+      { type: "switchTask", botId: "pepper", threadId: "sales" },
+      { type: "updateTask", botId: "pepper", threadId: "trip", patch: { archivedAt: 1234 } },
+    ]);
+    render(pepper([THREADS[0]!, task("trip", "Berlin trip", 3, { archivedAt: 1234 })], "sales"));
+    expect(q("[data-chathead-switch]"), "one thread left: the plain pill").toBeNull();
+    expect(document.body.textContent).toContain("Thread hidden");
+    dispatch.mockClear();
+    act(() => [...document.querySelectorAll("button")].find((button) => button.textContent === "Undo")!.click());
+    expect(sent()).toEqual([
+      { type: "updateTask", botId: "pepper", threadId: "trip", patch: { archivedAt: null } },
+      { type: "switchTask", botId: "pepper", threadId: "trip" },
+    ]);
+    vi.restoreAllMocks();
+  });
+
+  it("offers no Archive on the main thread, a thread at work, or to a view-only person", () => {
+    for (const [bot, why] of [
+      [pepper(THREADS, "sales"), "the main thread"],
+      [pepper([THREADS[0]!, THREADS[1]!, task("trip", "Berlin trip", 3, { busy: true })], "trip"), "a thread at work"],
+      [{ ...pepper(THREADS, "trip"), yourAccess: "view" } as Bot, "view only"],
+    ] as const) {
+      render(bot);
+      act(() => trigger().click());
+      expect(q('[data-menu-key="archive-thread"]'), why).toBeNull();
+      act(() => root?.unmount()); root = null; document.body.innerHTML = "";
+    }
   });
 
   it("stays the plain pill for a bot with one thread", () => {

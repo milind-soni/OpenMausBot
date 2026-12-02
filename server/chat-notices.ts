@@ -90,6 +90,7 @@ export const CHAT_NOTICE = {
   "chat.notice.phone.write.PHONE_SEND_MESSAGE": "Send message on {phone}",
   "chat.notice.phone.write.PHONE_SEND_WHATSAPP": "Send whatsapp on {phone}",
   "chat.notice.acpEmpty": "{provider} finished without replying.",
+  "chat.notice.kimiSignInExpired": "Kimi's sign-in has expired. Sign in again in Settings → AI.",
   "chat.notice.acpEndedAfterTools": "{provider} thought right past the last tool, then finished the turn without a last reply. Ask it to continue or summarize what it did.",
   "chat.notice.acpToolCallFragment": "{provider}'s reply ended on a tool call it never ran, so the turn was not completed.",
   "chat.notice.acpNoReason": "{provider} stopped without saying why.",

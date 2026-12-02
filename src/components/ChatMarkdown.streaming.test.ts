@@ -59,6 +59,22 @@ describe("a reply's Markdown while it streams", () => {
     host.remove();
   });
 
+  it("starts a long one-line block wrapped only once its fence closes, so a second line never unwraps it mid-stream", () => {
+    const line = `echo ${"a".repeat(80)}`;
+    const wrapPressed = () => host.querySelector("button[aria-pressed]")?.getAttribute("aria-pressed");
+    for (const [open, closed] of [
+      [`Run:\n\n\`\`\`sh\n${line}`, `Run:\n\n\`\`\`sh\n${line}\n\`\`\``],
+      // A fence inside a list item is parsed while it is still being written.
+      [`- Run:\n\n  \`\`\`sh\n  ${line}`, `- Run:\n\n  \`\`\`sh\n  ${line}\n  \`\`\``],
+    ]) {
+      draw(open!, true);
+      expect(wrapPressed(), open).toBe("false");
+      draw(closed!, false);
+      expect(wrapPressed(), closed).toBe("true");
+      act(() => root.render(null));
+    }
+  });
+
   it("parses each finished block once and only the last block again as text arrives", () => {
     const head = "# Plan\n\nFirst paragraph with **bold**.\n\n";
     draw(`${head}Second`, true);
