@@ -12,7 +12,9 @@ the viewer. If the provider fails or refuses, the card says why in a line.
 Open **Settings → Image generation** (an AI page shown in Advanced mode; a
 link from the avatar editor opens it in Simple mode too). Choose:
 
-- **Base provider**: used first for every image.
+- **Base provider**: used first for every image. Until you choose one, it is
+  the first provider you have connected, in this order: OpenAI, Gemini,
+  OpenRouter, Grok (xAI). Your own choice always wins.
 - **Backup provider** (optional): used only when the base could not start.
 - **Model** for each: a list with the recommended models first. For
   OpenRouter, the rest of the list is its live image catalog
@@ -31,16 +33,21 @@ link from the avatar editor opens it in Simple mode too). Choose:
   person's own message started (or work handed on from one). A routine, a
   webhook, an outside app or a guest's turn is refused with a line the bot
   can pass on, so nothing spends the image key unattended.
-- **Keys**: each chosen provider gets a key field on this page. The Grok and
-  OpenRouter fields save the same key as **API keys**. A key pasted into a
-  model field is refused.
-- **Test** (once a key is saved): checks the key with the provider and makes
+- **Connections**: each chosen provider's card says which connection it uses,
+  such as "Uses your OpenAI connection". A provider is connected once, with an
+  API key under **API keys**, and images use that key. A provider with no
+  connection shows a **Connect** button that opens its row there. Only Custom
+  has key and address fields on this page. A key pasted into a model field is
+  refused.
+- **Test** (once the provider is connected): checks the key with the provider and makes
   no image. For OpenRouter it also checks that the chosen model exists, and
   says when the account has no credit, since image models are paid. For the
   other providers the model is only checked when the first image is made.
 
 Bots are shown `generate_image` only while the base or the backup has what it
-needs, so a bot never spends a turn finding out it cannot make images.
+needs, so a bot never spends a turn finding out it cannot make images. With no
+base chosen, that is as soon as OpenAI, Gemini, OpenRouter or Grok (xAI) is
+connected.
 
 `edit_image` changes an image the bot already has, from a prompt. It takes two
 paths: the image (PNG, JPEG or WebP, up to 10 MB) and, optionally, a markup: a
@@ -92,11 +99,17 @@ never dropped silently.
 
 | Provider | Key | Default model | Endpoint |
 | --- | --- | --- | --- |
-| OpenAI | its own, in this section | `gpt-image-2` | `api.openai.com/v1/images/generations` |
-| Grok (xAI) | in this section; the same key as under **API keys** | `grok-imagine-image-2.0` | `api.x.ai/v1/images/generations` |
-| Gemini | its own (Google AI Studio), in this section | `gemini-2.5-flash-image` | `generativelanguage.googleapis.com/v1beta/openai/images/generations` |
-| OpenRouter | in this section; the same key as under **API keys** | `google/gemini-2.5-flash-image` | `openrouter.ai/api/v1/images` |
+| OpenAI | your OpenAI connection (`openai.key`) | `gpt-image-2` | `api.openai.com/v1/images/generations` |
+| Grok (xAI) | your Grok (xAI) connection (`xai.key`) | `grok-imagine-image-2.0` | `api.x.ai/v1/images/generations` |
+| Gemini | your Gemini key (Google AI Studio): the one saved for voices (`tts.geminiKey`), else the one saved for images | `gemini-2.5-flash-image` | `generativelanguage.googleapis.com/v1beta/openai/images/generations` |
+| OpenRouter | your OpenRouter connection (`openrouter.key`) | `google/gemini-2.5-flash-image` | `openrouter.ai/api/v1/images` |
 | Custom | optional, in this section | none: enter one | `<base URL>/images/generations` |
+
+A key saved for images alone still wins: an OpenAI image key
+(`imageGen.key`, `OMB_OPENAI_IMAGE_KEY`) is used before the OpenAI connection,
+and a Gemini image key (`imageGen.geminiKey`, `OMB_GEMINI_IMAGE_KEY`) before
+the Gemini voice key. The provider's card says so and offers to remove it.
+Nothing is moved or deleted when you update.
 
 Each key goes only to its own provider; a missing key is never borrowed from
 another one. Signing in to a ChatGPT, Claude, Gemini, Grok or Copilot
