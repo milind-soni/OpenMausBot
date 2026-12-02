@@ -37,3 +37,10 @@ export interface ForkOrigin {
   threadId: string;
   messageId: string;
 }
+
+export interface TaskCreation {
+  /** The completed message whose visible history seeded this conversation. */
+  origin?: ForkOrigin;
+  /** Opaque receipt for a keyed conversation creation, scoped to the caller and owner. */
+  creationKey?: string;
+}

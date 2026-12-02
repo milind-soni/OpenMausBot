@@ -56,7 +56,7 @@ export interface RecallResult {
 
 /** A CJK character carries about a word, so it counts twice toward the minimum length. */
 export function recallQuery(text: string): string | null {
-  const trimmed = text.trim();
+  const trimmed = withoutCitationMarkers(text).trim();
   if (trimmed.length + [...trimmed].filter(hasCjk).length < RECALL_MIN_CHARS) return null;
   return recallTerms(trimmed.slice(0, RECALL_QUERY_CHARS)).length ? trimmed.slice(0, RECALL_QUERY_CHARS) : null;
 }
