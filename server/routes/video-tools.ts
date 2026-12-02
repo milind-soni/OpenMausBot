@@ -22,7 +22,7 @@ import { cardReason, readEditImage, type AttachedImage } from "./image-tools.ts"
 import { PASS } from "./table.ts";
 
 export const VIDEO_MESSAGES = {
-  notSetUp: "Video generation isn't set up on this computer. Ask the person to add an OpenRouter, Gemini, xAI or ModelGo API key in Settings → AI.",
+  notSetUp: "No video key is connected, so nothing was made. Ask the person for one with request_credential (a secure card, never in chat): geminiTtsKey (Gemini: images, clips and voice) or openrouterApiKey (images and clips); xaiApiKey or modelgoApiKey also work. In reason, say where to get it (aistudio.google.com/apikey, openrouter.ai/keys). Then call this tool again.",
   noTurn: "This turn has not started yet or already ended, so no clip was made.",
   notPerson: "Clips are made only for a person's own message in a chat. This turn was started another way (a routine, a webhook, an app, a guest or a room goal's coordinator), so no clip was made and nothing was spent. Tell the person they can ask for the clip in a chat.",
   noCatalog: (provider: string) => `${provider}'s list of video models could not be loaded, so the clip's price is unknown and nothing was made. Try again shortly.`,

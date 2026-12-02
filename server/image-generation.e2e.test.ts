@@ -121,11 +121,24 @@ it("falls back from a keyless base to the backup and shows the image once, on th
   expect(image.path.endsWith(files[0]!)).toBe(true);
 }), 60_000);
 
-it("hides generate_image from a bot when no image provider is set up", async () => withImageFixture(async (f) => {
+it("offers generate_image and generate_video with no key connected, and their calls ask for one with request_credential", async () => withImageFixture(async (f) => {
   const bot = await f.newBot("No image bot");
-  f.savePlan({ [bot.id]: { steps: [], reply: "No images here." } });
-  expect(await f.ask(bot, "Make an image.")).toBe("settled");
-  expect(listedTools(f.turnOf(bot.id))).not.toContain("generate_image");
+  f.savePlan({ [bot.id]: {
+    steps: [
+      { tool: "generate_image", arguments: { prompt: "an owl" }, expectError: true },
+      { tool: "generate_video", arguments: { prompt: "an owl taking off" }, expectError: true },
+    ],
+    reply: "I need a key first.",
+  } });
+  expect(await f.ask(bot, "Make an image and a clip of an owl.")).toBe("settled");
+  const turn = f.turnOf(bot.id);
+  expect(listedTools(turn)).toEqual(expect.arrayContaining(["generate_image", "edit_image", "generate_video", "request_credential"]));
+  const answers = turn.evidence.filter((entry) => entry.step).map((entry) => entry.response?.result);
+  expect(answers.map((answer) => answer?.isError)).toEqual([true, true]);
+  expect(answers.map((answer) => answer?.content[0]?.text)).toEqual([
+    expect.stringMatching(/^No image key is connected, so nothing was made\. Ask the person for one with request_credential .*geminiTtsKey.*openrouterApiKey/),
+    expect.stringMatching(/^No video key is connected, so nothing was made\. Ask the person for one with request_credential .*geminiTtsKey.*openrouterApiKey/),
+  ]);
   expect(f.images.requests).toEqual([]);
 }), 60_000);
 

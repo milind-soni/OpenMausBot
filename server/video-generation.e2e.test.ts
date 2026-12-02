@@ -55,11 +55,11 @@ async function withVideoFixture(test: (f: VideoFixture) => Promise<void>) {
 const listedTools = (turn: z.infer<typeof evidenceSchema>) => turn.evidence[0]?.result?.tools?.map((tool) => tool.name) ?? [];
 const FIXTURE_KEY = { openrouter: { key: "sk-or-v1-fixture-not-a-real-key" } };
 
-it("shows generate_video to a bot only once an OpenRouter key is saved", async () => withVideoFixture(async (f) => {
+it("shows generate_video to a bot before a key is saved, so it can ask for one, and after", async () => withVideoFixture(async (f) => {
   const before = await f.newBot("No clip bot");
-  f.savePlan({ [before.id]: { steps: [], reply: "No clips here." } });
+  f.savePlan({ [before.id]: { steps: [], reply: "I need a key first." } });
   await f.ask(before, "Make a clip.");
-  expect(listedTools(f.turnOf(before.id))).not.toContain("generate_video");
+  expect(listedTools(f.turnOf(before.id))).toContain("generate_video");
 
   await f.api("/api/config", FIXTURE_KEY, "PUT");
   const after = await f.newBot("Clip bot");

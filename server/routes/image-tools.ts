@@ -20,7 +20,7 @@ import type { json } from "../harness/http.ts";
 import { PASS } from "./table.ts";
 
 export const IMAGE_MESSAGES = {
-  notSetUp: "Image generation isn't set up on this computer. Ask the person to add an OpenAI, Gemini, OpenRouter, xAI or ModelGo API key in Settings → AI.",
+  notSetUp: "No image key is connected, so nothing was made. Ask the person for one with request_credential (a secure card, never in chat): geminiTtsKey (Gemini: images, clips and voice) or openrouterApiKey (images and clips); openaiApiKey, xaiApiKey or modelgoApiKey also work. In reason, say where to get it (aistudio.google.com/apikey, openrouter.ai/keys). Then call this tool again.",
   noTurn: "This turn has not started yet or already ended, so the image could not be shown.",
   notSaved: "The image could not be saved on this computer. Try again shortly.",
   notPerson: "Images are made only for a person's own message in a chat. This turn was started another way (a routine, a webhook, an app, a guest or a room goal's coordinator), so no image was made. Tell the person they can ask for the image in a chat.",

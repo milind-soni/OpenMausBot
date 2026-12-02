@@ -6,9 +6,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createImageDailyCap } from "./image-daily-cap.ts";
 import type { ImageCredentials } from "./image-generation.ts";
 import { createMediaRouter, imageIntent, modelFamily, rankImages, rankVideos, VIDEO_GENERAL, type VideoRouteAsk } from "./media-router.ts";
-import { generateImageForTurn } from "./routes/image-tools.ts";
+import { IncomingMessage, ServerResponse } from "node:http";
+import { Socket } from "node:net";
+
+import { createImageToolRoutes, generateImageForTurn, IMAGE_MESSAGES } from "./routes/image-tools.ts";
 import { videoModels } from "./routes/media-models.ts";
-import { generateVideoForTurn, type VideoToolDeps } from "./routes/video-tools.ts";
+import { createVideoToolRoutes, generateVideoForTurn, VIDEO_MESSAGES, type VideoToolDeps } from "./routes/video-tools.ts";
 import { fakeModelgo } from "./testing/fake-modelgo.ts";
 import { startFakeOpenRouterVideo, type FakeOpenRouterVideo } from "./testing/fake-openrouter-video.ts";
 import { recordMediaCards } from "./testing/media-card-recorder.ts";
@@ -266,5 +269,62 @@ describe("generate_video with the router", () => {
     const lost = videoDeps({ ...OPENROUTER, ...MODELGO }, unknown);
     expect((await generateVideoForTurn({ prompt: "waves", model: "veo-3.1-lite" }, lost)).status).toBe(504);
     expect(posts(unknown)).toEqual(["openrouter google/veo-3.1-lite"]);
+  });
+});
+
+describe("with no key connected", () => {
+  const context = (path: string, body: unknown, personTurn = true) => {
+    let answer: { status: number; body: unknown } | undefined;
+    const folder = scratch();
+    return {
+      ctx: {
+        method: "POST", path, res: new ServerResponse(new IncomingMessage(new Socket())), json: ((_res: unknown, status: number, sent: unknown) => { answer = { status, body: sent }; }) as never,
+        readBody: async () => body, threadId: "thread", requireActive: () => {}, personTurn, folders: async () => ({ roots: [folder], vmWorkspace: null }),
+        show: async (saved: string) => ({ kind: "file" as const, path: `/store/${saved}`, mime: "video/mp4", name: saved }),
+      },
+      answer: () => answer!,
+    };
+  };
+
+  it("asks for a key with request_credential and makes nothing, then makes the image on the next call once a key is saved", async () => {
+    const t = await providers();
+    const cfg: ImageCredentials = {};
+    const media = recordMediaCards();
+    const routes = createImageToolRoutes({
+      config: () => cfg, router: t.router, fetchImpl: t.fetchImpl, dataDir: scratch(), conversationImage: () => null, liveTurn: () => "turn",
+      key: (threadId, turnId) => `${threadId}:${turnId}`, images: () => 0, card: media.open, keep: (image) => ({ path: "/store/1", mime: image.mime }),
+    });
+    const first = context("/api/internal/images/generate", { prompt: "an owl" });
+    await routes.internal(first.ctx);
+    expect(first.answer()).toEqual({ status: 409, body: { error: IMAGE_MESSAGES.notSetUp } });
+    expect(IMAGE_MESSAGES.notSetUp).toContain("request_credential");
+    expect([...t.images, ...media.cards()]).toEqual([]);
+    const outside = context("/api/internal/images/generate", { prompt: "an owl" }, false);
+    await routes.internal(outside.ctx);
+    expect(outside.answer()).toEqual({ status: 403, body: { error: IMAGE_MESSAGES.notPerson } });
+    // The person saves a Gemini key on the card; the running config changes in place, and the next call reads it.
+    cfg.tts = { geminiKey: "AIza-saved-mid-turn" };
+    const second = context("/api/internal/images/generate", { prompt: "an owl" });
+    await routes.internal(second.ctx);
+    expect(second.answer()).toEqual({ status: 201, body: { text: expect.stringContaining("Gemini (gemini-3.1-flash-image)") } });
+    expect(t.images).toEqual(["generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image:generateContent"]);
+  });
+
+  it("asks for a key for a clip too, and makes it once an OpenRouter key is saved", async () => {
+    const t = await providers();
+    const cfg: VideoCredentials = {};
+    const media = recordMediaCards();
+    const routes = createVideoToolRoutes({
+      config: () => cfg, providers: t.videoProviders, router: t.router, dataDir: scratch(), conversationImage: () => null, liveTurn: () => "turn",
+      card: media.open, clock: { now: () => 0, sleep: async () => {} },
+    });
+    const first = context("/api/internal/videos/generate", { prompt: "waves" });
+    await routes.internal(first.ctx);
+    expect(first.answer()).toEqual({ status: 409, body: { error: VIDEO_MESSAGES.notSetUp } });
+    expect(t.openrouter.requests.filter((request) => request.method === "POST")).toEqual([]);
+    cfg.openrouter = { key: "sk-or-v1-saved-mid-turn" };
+    const second = context("/api/internal/videos/generate", { prompt: "waves" });
+    await routes.internal(second.ctx);
+    expect(second.answer()).toEqual({ status: 201, body: { text: expect.stringContaining("made by google/veo-3.1-lite on OpenRouter") } });
   });
 });
