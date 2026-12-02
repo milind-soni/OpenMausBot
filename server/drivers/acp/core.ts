@@ -1276,7 +1276,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             }
             if (variant !== undefined && requestedVariantOption().currentValue !== variant) {
               throw new Error(`${support.displayName} changed variant before the prompt`);
-            } const promptOutcome = await support.promptOutcome?.(instanceId, sessionId);
+            } const promptOutcome = await support.promptOutcome?.(instanceId, sessionId), promptTokens = await support.promptTokens?.(session.env, sessionId);
             if (state.settled || state.stopped || session.closing) throw new Error("turn stopped");
             if (expectedModeId !== undefined && readSessionModes(session.sessionConfigResult)?.currentModeId !== expectedModeId) throw new Error(`${support.displayName} changed mode before the prompt`);
             state.promptSent = true; clock.promptSent(Date.now());
@@ -1310,8 +1310,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               const tokens = promptTokenUsage(answer);
               if (tokens) emit({ ...base(threadId, turnId), type: "thread.token-usage.updated", ...tokens });
             }
-            const final = answers.at(-1);
-            const reason = final?.stopReason, reported = await promptOutcome?.(final); if (reported) throw reported;
+            // Recorded tokens land last before the turn settles: a later context-only usage_update would zero them.
+            const final = answers.at(-1), reason = final?.stopReason, reported = await promptOutcome?.(final), recorded = await promptTokens?.(final); if (recorded) emit({ ...base(threadId, turnId), type: "thread.token-usage.updated", ...recorded, ...(state.usageLast === null ? {} : { contextTokens: undefined }) }); if (reported) throw reported;
             if (failure && reason === "end_turn") { flushAssistantText(); throw new Error(failure); }
             if (reason === "end_turn") settle(threadId, session, true, null);
             else if (reason === "cancelled" || state.stopped) settle(threadId, session, true, "cancelled");
