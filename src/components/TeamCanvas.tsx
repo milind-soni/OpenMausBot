@@ -100,9 +100,10 @@ function currentActivity(bot: Bot | undefined, instances: ReturnType<typeof useS
   return bot.tasks?.find((task) => task.busy && task.threadId !== bot.threadId && task.title.trim())?.title;
 }
 
-export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemory, onEditTeam, onPeople, peopleBySection = {}, onDeleteTeam, onComputer, onComputerDrop, onTeamComputer, teamComputers = {}, connectedBotIds = [], computers = NO_COMPUTERS, computerFrames = {}, onOpenComputer, taggedBotIds = [], sent, bottomInset = 0, settling = false, edges = NO_EDGES }: {
+export function TeamCanvas({ sections, canManage, canManageSection, onMove, onInstructions, onMemory, onEditTeam, onPeople, peopleBySection = {}, onDeleteTeam, onComputer, onComputerDrop, onTeamComputer, teamComputers = {}, connectedBotIds = [], computers = NO_COMPUTERS, computerFrames = {}, onOpenComputer, taggedBotIds = [], sent, bottomInset = 0, settling = false, edges = NO_EDGES }: {
   sections: TeamMapSection<Bot>[];
   canManage: boolean;
+  canManageSection?: (section: string) => boolean;
   onMove: (bot: Bot, destination: string) => Promise<boolean | void>;
   onInstructions: (key: string, label: string) => void;
   onMemory?: (key: string, label: string) => void;
@@ -463,13 +464,17 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
               className="flex min-w-0 max-w-[120px] shrink items-center gap-1.5 rounded-md px-1.5 py-2 text-[10px] text-ink-secondary hover:bg-control hover:text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:pointer-events-none">
               <Monitor size={12} className="shrink-0" /><span className="truncate">{computer.name}</span>
             </button>}
-            {section.key && (peopleBySection[section.key]?.length ?? 0) > 0 && (
+            {section.key && (peopleBySection[section.key]?.length ?? 0) > 0 && (canManage || canManageSection?.(section.key) ? (
               <button type="button" onClick={() => onPeople?.(section.key)} title={peopleBySection[section.key].map((p) => p.role ? `${p.name} (${p.role})` : p.name).join(", ")} className="inline-flex items-center gap-1 rounded-full bg-accent/12 px-2 py-0.5 text-[10px] font-medium text-accent hover:bg-accent/20">
                 <Users size={10} />{peopleBySection[section.key].length}
               </button>
-            )}
+            ) : (
+              <span title={peopleBySection[section.key].map((p) => p.role ? `${p.name} (${p.role})` : p.name).join(", ")} className="inline-flex items-center gap-1 rounded-full bg-accent/12 px-2 py-0.5 text-[10px] font-medium text-accent">
+                <Users size={10} />{peopleBySection[section.key].length}
+              </span>
+            ))}
             <span className="text-[11px] tabular-nums text-ink-secondary">{section.chiefs.length + section.members.length}</span>
-            {canManage && <details className="relative" onToggle={(event) => {
+            {(canManage || Boolean(section.key && canManageSection?.(section.key))) && <details className="relative" onToggle={(event) => {
               if (event.currentTarget.open) {
                 const bounds = viewport.current?.getBoundingClientRect();
                 setMenuAbove(bounds && event.currentTarget.getBoundingClientRect().bottom > bounds.bottom - 210 * view.scale ? section.key : null);
@@ -485,9 +490,9 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
                 <button className={menuButton} onClick={() => onEditTeam(section.key)} aria-label={t("team.moveTo", { name: section.name })}><Users size={14} />{t("team.moveTo", { name: section.name })}</button>
                 {section.key && onPeople && <button className={menuButton} onClick={() => onPeople(section.key)} aria-label={t("team.people.menu")}><UserPlus size={14} />{t("team.people.menu")}</button>}
                 <button className={menuButton} onClick={() => onInstructions(section.key, section.name)} aria-label={t("team.instructionsEdit", { name: section.name })}><BookOpen size={14} />{t("team.instructions")}</button>
-                {onMemory && <button className={menuButton} onClick={() => onMemory(section.key, section.name)} aria-label={t("team.memoryFor", { name: section.name })}><Brain size={14} />{t("team.memory")}</button>}
-                {section.key && <button className={menuButton} onClick={() => onEditTeam(section.key, true)} aria-label={t("team.renameAria", { name: section.name })}><Pencil size={14} />{t("team.rename")}</button>}
-                {section.key && <button className={cn(menuButton, "hover:text-danger")} onClick={() => onDeleteTeam(section.key)} aria-label={t("team.deleteAria", { name: section.name })}><Trash2 size={14} />{t("team.delete")}</button>}
+                {canManage && onMemory && <button className={menuButton} onClick={() => onMemory(section.key, section.name)} aria-label={t("team.memoryFor", { name: section.name })}><Brain size={14} />{t("team.memory")}</button>}
+                {canManage && section.key && <button className={menuButton} onClick={() => onEditTeam(section.key, true)} aria-label={t("team.renameAria", { name: section.name })}><Pencil size={14} />{t("team.rename")}</button>}
+                {canManage && section.key && <button className={cn(menuButton, "hover:text-danger")} onClick={() => onDeleteTeam(section.key)} aria-label={t("team.deleteAria", { name: section.name })}><Trash2 size={14} />{t("team.delete")}</button>}
               </div>
             </details>}
           </header>

@@ -152,6 +152,34 @@ export function canCoordinateAcrossDepartments(
   return true;
 }
 
+/** Whether `email` is designated as a lead of `section`. */
+export function isDepartmentLead(
+  members: Readonly<Record<string, readonly DepartmentPerson[]>> | null | undefined,
+  section?: string | null,
+  email?: string | null,
+): boolean {
+  const key = departmentSectionKey(section);
+  const target = email?.trim().toLowerCase();
+  if (!key || !target || !members) return false;
+  return (members[key] ?? []).some((person) => person.lead === true && person.email?.trim().toLowerCase() === target);
+}
+
+/** All department names for which `email` is designated as a lead. */
+export function leadDepartmentsFor(
+  members: Readonly<Record<string, readonly DepartmentPerson[]>> | null | undefined,
+  email?: string | null,
+): string[] {
+  const target = email?.trim().toLowerCase();
+  if (!target || !members) return [];
+  const out: string[] = [];
+  for (const [section, list] of Object.entries(members)) {
+    if (section && list.some((person) => person.lead === true && person.email?.trim().toLowerCase() === target)) {
+      out.push(section);
+    }
+  }
+  return out;
+}
+
 /** Filters a DepartmentMetaSnapshot down to only the sections visible to a member. */
 export function filterDepartmentMeta(
   meta: DepartmentMetaSnapshot,

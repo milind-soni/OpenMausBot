@@ -117,7 +117,7 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
     }
   };
 
-  const hasEmails = people.some((p) => Boolean(p.email?.includes("@")));
+  const hasEmails = people.some((p) => Boolean(p.email?.includes("@"))) || initial.some((p) => Boolean(p.email?.includes("@")));
 
   return createPortal(
     <div

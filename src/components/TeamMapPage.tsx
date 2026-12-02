@@ -27,6 +27,8 @@ import { CanvasComputers } from "./CanvasComputers";
 import { useMapComputers, useShowComputers } from "@/lib/map-computers";
 import { MapComposer } from "./MapComposer";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+import { useDepartmentManageCheck } from "@/lib/use-department-lead";
+import { sharedWithOthers } from "@/state/team-side";
 import { openBotSettings } from "./bot-panel/panel-link";
 import type { TeamComputer } from "../../shared/team-computer";
 
@@ -76,7 +78,8 @@ interface SectionContextResponse {
   maxBytes: number;
 }
 
-export function SectionContextDialog({ section, label, onClose }: { section: string; label: string; onClose: () => void }) {
+export function SectionContextDialog({ section, label, leadOnly = false, onClose }: { section: string; label: string; leadOnly?: boolean; onClose: () => void }) {
+  const endpoint = leadOnly && section ? `/api/sidebar-sections/brief?section=${encodeURIComponent(section)}` : `/api/section-context?section=${encodeURIComponent(section)}`;
   const dialogRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const onCloseRef = useRef(onClose);
@@ -142,7 +145,7 @@ export function SectionContextDialog({ section, label, onClose }: { section: str
     let cancelled = false;
     setLoading(true);
     setError(null);
-    void api(`/api/section-context?section=${encodeURIComponent(section)}`)
+    void api(endpoint)
       .then((result: SectionContextResponse) => {
         if (cancelled) return;
         setText(result.text);
@@ -160,17 +163,14 @@ export function SectionContextDialog({ section, label, onClose }: { section: str
     return () => {
       cancelled = true;
     };
-  }, [section]);
+  }, [endpoint]);
 
   const save = async () => {
     if (bytes > maxBytes) return;
     setSaving(true);
     setError(null);
     try {
-      const result: SectionContextResponse = await api(
-        `/api/section-context?section=${encodeURIComponent(section)}`,
-        { method: "PUT", body: JSON.stringify({ text }) },
-      );
+      const result: SectionContextResponse = await api(endpoint, { method: "PUT", body: JSON.stringify({ text }) });
       setSavedText(result.text);
       setText(result.text);
       setUpdatedAt(result.updatedAt);
@@ -292,7 +292,10 @@ export function TeamMapPage() {
   const pendingMoveRef = useRef(pendingMove);
   pendingMoveRef.current = pendingMove;
   useEffect(() => () => pendingMoveRef.current?.resolve(false), []);
-  const bots = useMemo(() => state.bots.filter((bot) => !bot.hidden && !isPlaceId(bot.id)), [state.bots]);
+  const canManageSection = useDepartmentManageCheck();
+  const isTeamCloud = Boolean(state.config?.team);
+  // On a Team workspace, keep private/personal bots on the sidebar "Just me" tab so the Team Map stays purely organizational.
+  const bots = useMemo(() => state.bots.filter((bot) => !bot.hidden && !isPlaceId(bot.id) && (!isTeamCloud || sharedWithOthers(bot))), [state.bots, isTeamCloud]);
   const sections = useMemo(() => {
     const names = [...new Set([...(state.sections ?? []), ...state.groups.flatMap((group) => group.section ? [group.section] : [])])];
     const order = (key: string) => key === "" ? -1 : names.includes(key) ? names.indexOf(key) : names.length;
@@ -398,7 +401,7 @@ export function TeamMapPage() {
       </div>}
       <div className="relative flex min-h-0 flex-1">
       <div className="relative flex min-h-0 min-w-0 flex-1">
-      <TeamCanvas sections={sections} edges={edges} canManage={!remoteClient && admin !== false} onMove={requestMove} taggedBotIds={taggedBotIds} sent={sent} bottomInset={bots.length ? 96 : 0}
+      <TeamCanvas sections={sections} edges={edges} canManage={!remoteClient && admin !== false} canManageSection={(section) => !remoteClient && canManageSection(section)} onMove={requestMove} taggedBotIds={taggedBotIds} sent={sent} bottomInset={bots.length ? 96 : 0}
         settling={!remoteClient && (!computersChoiceLoaded || (showComputers && !mapComputers.answered))}
         connectedBotIds={state.settingsOpen ? edges.flatMap((edge) => edge.sourceBotId === state.selectedId ? [edge.targetBotId] : edge.targetBotId === state.selectedId ? [edge.sourceBotId] : []) : []}
         onComputer={(bot) => openBotSettings(dispatch, "access", { botId: bot.id })}
@@ -427,6 +430,7 @@ export function TeamMapPage() {
         <SectionContextDialog
           section={contextEditor.section}
           label={contextEditor.label}
+          leadOnly={admin === false && Boolean(contextEditor.section)}
           onClose={() => setContextEditor(null)}
         />
       )}

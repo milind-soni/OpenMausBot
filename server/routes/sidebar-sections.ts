@@ -4,8 +4,18 @@ import type { GrantedLevel } from "../../shared/bot-access.ts";
 import { departmentSectionKey, normalizeDepartmentPeople, type DepartmentCoordination, type DepartmentMetaSnapshot, type DepartmentPerson } from "../../shared/departments.ts";
 import type { WireBot } from "../../shared/wire.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
-import type { RequestAuth } from "../request-auth.ts";
-import { readDepartmentMembers, readDepartmentMeta, writeDepartmentCoordination, writeDepartmentMembers } from "../section-context.ts";
+import { canManageDepartment } from "../department-access.ts";
+import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
+import {
+  SECTION_CONTEXT_MAX_BYTES,
+  readDepartmentMembers,
+  readDepartmentMeta,
+  readSectionContext,
+  sectionContextLabel,
+  writeDepartmentCoordination,
+  writeDepartmentMembers,
+  writeSectionContext,
+} from "../section-context.ts";
 import type { BotRecord, Store } from "../store.ts";
 import type { TeamComputers } from "../team-computers.ts";
 import { USER_ERROR, userError, type UserErrorKey } from "../user-errors.ts";
@@ -49,12 +59,14 @@ export interface SidebarSectionRouteDeps {
   wireBot(bot: BotRecord): WireBot;
   /** The same filter the live department list (the `sections` frame) applies to this caller. */
   visibleFor(auth: RequestAuth): Pick<VisibleSet, "sections" | "everything" | "member">;
+  /** Whether a non-admin caller may edit the named bot (used when a department lead moves bots). */
+  canEditBot?(auth: RequestAuth, botId: string): boolean;
   /** A department was renamed (`to`) or deleted (null): what is kept about it by name follows. */
   renamed?(from: string, to: string | null): void;
   /** Broadcasts updated department people & coordination metadata to live sessions. */
   broadcastDepartmentMeta?(): void;
-  /** Optional hook to sync Team Cloud bot access when department people are saved with `syncBotAccess: true`. */
-  syncDepartmentBotAccess?(section: string, people: DepartmentPerson[], level: GrantedLevel): void;
+  /** Reconciles Team Cloud bot access when department people or bots change (grants members/leads, revokes removed). */
+  syncDepartmentBotAccess?(section: string, people: DepartmentPerson[], level: GrantedLevel, previousPeople?: DepartmentPerson[]): void;
   /** Keeps existing default groups synced after department changes, or creates one when requested. */
   syncDefaultGroups?(section?: string, createIfMissing?: boolean): void;
   /** Optional hook notified when inter-department coordination policy changes. */
@@ -88,15 +100,55 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
     if (path === "/api/sidebar-sections/members" && method === "PUT") {
       const section = departmentSectionKey(url.searchParams.get("section"));
       if (!section) return json(res, 400, { error: "Choose a named department" });
+      if (!canManageDepartment(auth, section)) {
+        return json(res, 403, { error: "Only an admin or a lead of this department can manage its people." });
+      }
       if (!store.sections.includes(section)) return json(res, 404, userError("serverError.department.notFound"));
       const parsed = membersBodySchema.safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "people must be a list of department members" });
+      const previousPeople = readDepartmentMembers(section);
       const people = writeDepartmentMembers(section, parsed.data.people);
-      if (parsed.data.syncBotAccess) {
-        deps.syncDepartmentBotAccess?.(section, people, parsed.data.accessLevel ?? "chat");
+      if (parsed.data.syncBotAccess !== false) {
+        deps.syncDepartmentBotAccess?.(section, people, parsed.data.accessLevel ?? "chat", previousPeople);
       }
       deps.broadcastDepartmentMeta?.();
-      return json(res, 200, { section, people, departmentMeta: readDepartmentMeta() });
+      deps.syncDefaultGroups?.(section);
+      return json(res, 200, { section, people, departmentMeta: departmentMetaFor(deps, auth) });
+    }
+    if (path === "/api/sidebar-sections/brief" && (method === "GET" || method === "PUT")) {
+      const section = departmentSectionKey(url.searchParams.get("section"));
+      if (!section) return json(res, 400, { error: "Choose a named department" });
+      if (!store.sections.includes(section)) return json(res, 404, userError("serverError.department.notFound"));
+      const allowed = method === "PUT"
+        ? canManageDepartment(auth, section)
+        : canManageDepartment(auth, section) || deps.visibleFor(auth).sections(store.sections).includes(section);
+      if (!allowed) {
+        return json(res, 403, { error: "Only an admin or a lead of this department can edit its instructions." });
+      }
+      if (method === "GET") {
+        const context = readSectionContext(section);
+        return json(res, 200, {
+          section,
+          label: sectionContextLabel(section),
+          text: context?.text ?? "",
+          updatedAt: context?.updatedAt ?? null,
+          maxBytes: SECTION_CONTEXT_MAX_BYTES,
+        });
+      }
+      const parsed = z.object({ text: z.string() }).safeParse(await readBody(req));
+      if (!parsed.success) return json(res, 400, { error: "text must be a string" });
+      if (Buffer.byteLength(parsed.data.text, "utf8") > SECTION_CONTEXT_MAX_BYTES) {
+        return json(res, 400, { error: `section context is capped at ${SECTION_CONTEXT_MAX_BYTES / 1000}KB` });
+      }
+      const context = writeSectionContext(section, parsed.data.text);
+      return json(res, 200, {
+        ok: true,
+        section,
+        label: sectionContextLabel(section),
+        text: context?.text ?? "",
+        updatedAt: context?.updatedAt ?? null,
+        maxBytes: SECTION_CONTEXT_MAX_BYTES,
+      });
     }
     if (path === "/api/sidebar-sections/coordination" && method === "PUT") {
       const parsed = coordinationBodySchema.safeParse(await readBody(req));
@@ -139,12 +191,23 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
       if (nextName) deps.syncDefaultGroups?.(nextName);
       return json(res, 200, { sections: store.sections });
     }
-    if (method === "PUT" && path === "/api/sidebar-sections") {
+    if (method === "PUT" && (path === "/api/sidebar-sections" || path === "/api/sidebar-sections/bots")) {
       const section = url.searchParams.get("section")?.trim();
-      if (!section || !store.sections.includes(section)) return json(res, 404, userError("serverError.department.notFound"));
+      if (!section) return json(res, 404, userError("serverError.department.notFound"));
+      if (!canManageDepartment(auth, section)) {
+        return json(res, 403, { error: "Only an admin or a lead of this department can manage its bots." });
+      }
+      if (!store.sections.includes(section)) return json(res, 404, userError("serverError.department.notFound"));
       const ids = z.array(z.string().regex(/^[\w-]+$/)).max(MAX_WORKSPACE_BOTS);
       const parsed = z.object({ addBotIds: ids, removeBotIds: ids }).strict().safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "Provide addBotIds and removeBotIds" });
+      if (!ownerOrAdmin(auth) && deps.canEditBot) {
+        for (const id of [...parsed.data.addBotIds, ...parsed.data.removeBotIds]) {
+          if (!deps.canEditBot(auth, id)) {
+            return json(res, 403, { error: "Only people who can edit a bot can move it into or out of this department." });
+          }
+        }
+      }
       for (const [botIds, destination] of [[parsed.data.addBotIds, section], [parsed.data.removeBotIds, undefined]] as const) {
         for (const id of botIds) {
           const bot = store.bot(id);
@@ -162,7 +225,9 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
         }
       }
       deps.syncDefaultGroups?.(section);
-      return json(res, 200, { sections: store.sections, bots: result.bots.map(wireBot) });
+      const visible = deps.visibleFor(auth);
+      const sections = visible.everything || !visible.member ? store.sections : visible.sections(store.sections);
+      return json(res, 200, { sections, bots: result.bots.map(wireBot) });
     }
     if (method === "POST" && path === "/api/sidebar-sections") {
       const parsed = createSidebarSectionSchema.safeParse(await readBody(req));

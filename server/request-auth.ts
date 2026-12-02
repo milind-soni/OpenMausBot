@@ -505,6 +505,10 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   // who a Team Cloud bot can report to, and handing over a bot the member owns: the handler checks who may
   { methods: ["GET"], path: /^\/api\/team\/people$/ },
   { methods: ["GET"], path: /^\/api\/sidebar-sections\/meta$/ },
+  // department people, bots, and brief: the handler lets admins anywhere and department leads only for their own department
+  { methods: ["PUT"], path: /^\/api\/sidebar-sections\/members$/ },
+  { methods: ["GET", "PUT"], path: /^\/api\/sidebar-sections\/brief$/ },
+  { methods: ["PUT"], path: /^\/api\/sidebar-sections\/bots$/ },
   // the workspace's banner picture: everyone signed in here sees it; changing it (PUT, DELETE) is an admin's
   { methods: ["GET"], path: /^\/api\/workspace\/banner$/ },
   // the project's announcement cards, the same public file for everyone (routes/announcements.ts)

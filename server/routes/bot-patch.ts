@@ -101,6 +101,8 @@ export interface BotPatchRouteDeps {
   /** A bot's model changed, from `before` to `after`, seen in `threadId` (host/no-terminal.ts says there what it takes away). */
   modelSwitched?(botId: string, threadId: string, before: ModelSelection, after: ModelSelection, routinesFollow: boolean): void;
   vpsServerSwitched?(bot: BotRecord): void;
+  /** A bot moved between departments (or into/out of one): inherits destination department access & syncs default groups. */
+  departmentBotMoved?(bot: BotRecord, fromSection: string | undefined, toSection: string | undefined): void;
 }
 
 export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
@@ -823,6 +825,9 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if (beforeProfile) {
         const now = store.bot(bot.id)!;
         recordProfileChange(bot.id, "user", "api", beforeProfile, profileSnapshot(now));
+      }
+      if (Object.hasOwn(patch, "section") && (existingBot?.section?.trim() || "") !== (bot.section?.trim() || "")) {
+        deps.departmentBotMoved?.(store.bot(bot.id) ?? bot, existingBot?.section, bot.section);
       }
       if (Object.hasOwn(patch, "visibility") && JSON.stringify(beforeVisibility ?? "everyone") !== JSON.stringify(bot.visibility ?? "everyone")) {
         for (const group of store.groups.filter((candidate) => candidate.memberIds.includes(bot!.id))) {

@@ -58,6 +58,8 @@ export interface BotCreateRouteDeps {
   personaliseSetupCard?(bot: BotRecord): void;
   /** The Chief of Staff of a scope changed: these bots' flags did. */
   chiefChanged?(changed: readonly BotRecord[]): void;
+  /** A non-personal bot was created inside a named department: inherits department membership access & syncs default group. */
+  departmentBotJoined?(bot: BotRecord, section: string, hadExplicitVisibility: boolean): void;
   /** The request may make a bot that arrives by a move (`arriving`): the app's own main process on this computer, or My
    * Cloud's owner on My Cloud (index.ts cloudSendOwner); never on a team's Cloud. */
   movesIn?(auth: RequestAuth): boolean;
@@ -301,11 +303,15 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
         try { routines!.update(routine.id, { enabled: true }); }
         catch { warnings.push(`Bot created; routine ${routine.id} could not be activated.`); }
       }
+      if (bot.section && !arriving && !bot.defaultBot) {
+        deps.departmentBotJoined?.(bot, bot.section, created !== null);
+      }
       deps.personaliseSetupCard?.(bot);
+      const createdBot = store.bot(bot.id) ?? bot;
       return json(res, 201, {
-        ...(warnings.length ? { warnings } : {}), ...(deps.paused(bot.id) ? { paused: true } : {}),
+        ...(warnings.length ? { warnings } : {}), ...(deps.paused(createdBot.id) ? { paused: true } : {}),
         bot: {
-          ...wireBot(bot),
+          ...wireBot(createdBot),
           messages: store.messagesFor(bot.threadId),
           activeLeafId: store.activeLeaf(bot.threadId),
         },
