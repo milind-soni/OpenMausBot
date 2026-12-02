@@ -10029,6 +10029,7 @@
   "serverError.sideQuestion.failed": "Não foi possível obter uma resposta. Tente novamente.",
   "serverError.sideQuestion.ended": "Esta conversa à parte terminou. Feche-a e faça a pergunta novamente.",
   "serverError.sideQuestion.full": "Esta conversa à parte está cheia. Converta-a em bifurcação para continuar.",
+  "serverError.sideQuestion.busy": "Aguarde a resposta antes de perguntar de novo.",
   "serverError.model.accountUpdating": "Esta conta de IA está sendo atualizada. Tente novamente em instantes.",
   "serverError.chat.busyEdit": "O bot ainda está trabalhando nesta conversa. Pare o bot antes de editar.",
   "serverError.chat.busyVersion": "O bot ainda está trabalhando nesta conversa. Pare o bot antes de trocar de versão.",

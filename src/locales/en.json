@@ -10099,6 +10099,7 @@
   "serverError.sideQuestion.failed": "Couldn't get an answer. Try again.",
   "serverError.sideQuestion.ended": "This side conversation has ended. Close it and ask again.",
   "serverError.sideQuestion.full": "This side conversation is full. Turn it into a fork to keep going.",
+  "serverError.sideQuestion.busy": "Wait for the answer before you ask again.",
   "serverError.emailDraft.notHere": "That draft is not in this conversation.",
   "serverError.emailDraft.alreadySent": "This email was already sent.",
   "serverError.emailDraft.busy": "This draft is still being saved.",

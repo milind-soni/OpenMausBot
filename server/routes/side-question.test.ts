@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { SIDE_ANSWER_MAX_TOKENS, SIDE_QUESTION_MAX_EXCHANGES, type SideContextRow } from "../../shared/side-question.ts";
 import type { TextGenerationOptions } from "../contracts.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import { createSideConversations } from "../side-conversations.ts";
+import { createSideConversations, type SideConversation } from "../side-conversations.ts";
 import { createSideJobs, type SideJobBot, type SideJobInstance } from "../side-jobs.ts";
 import { createSideQuestionRoutes, type SideQuestionDeps } from "./side-question.ts";
 import { PASS, type RouteContext } from "./table.ts";
@@ -185,6 +185,24 @@ describe("POST /api/side-question", () => {
     await route(context);
     expect(sent).toMatchObject({ status: 409, body: { error: "Atlas is paused." } });
     expect(claude.calls).toHaveLength(0);
+  });
+
+  it("answers one follow-up at a time in a side conversation", async () => {
+    let release!: (text: string) => void;
+    const slow: SideJobInstance = { ...engine("claude", "claudeAgent").instance, generateText: () => new Promise<string>((resolve) => { release = resolve; }) };
+    const routes = deps("claude", sideJobs([slow]));
+    const owner = { botId: "claude", threadId: "main", actor: "loopback" };
+    const side = routes.conversations.add(undefined, owner, "b1", "q", "a") as SideConversation;
+    const route = createSideQuestionRoutes(routes);
+    const first = request(ask("First", side.id));
+    const answering = route(first.context);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const second = request(ask("Second", side.id));
+    await route(second.context);
+    expect(second.sent).toMatchObject({ status: 409, body: { errorKey: "serverError.sideQuestion.busy" } });
+    release("One");
+    await answering;
+    expect(first.sent.status).toBe(200);
   });
 
   it("stops the call when the person goes away", async () => {

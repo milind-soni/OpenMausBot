@@ -38,6 +38,8 @@ const dropPath = /^\/api\/side-question\/([\w-]{1,100})$/;
 const dropBody = z.object({ botId: z.string().min(1).max(200), threadId: z.string().min(1).max(200) }).strict();
 
 export function createSideQuestionRoutes(deps: SideQuestionDeps): RouteHandler {
+  // A follow-up is answered from the turns before it, so a side conversation takes one at a time.
+  const answering = new Set<string>();
   return async ({ req, res, path, method, auth, json, readBody }) => {
     const dropped = dropPath.exec(path);
     if (dropped) {
@@ -63,12 +65,14 @@ export function createSideQuestionRoutes(deps: SideQuestionDeps): RouteHandler {
     if (sideId !== undefined && !side) return json(res, 404, userError("serverError.sideQuestion.ended"));
     // Checked before the call, so a full conversation never pays for an answer it cannot keep.
     if (side && sideConversationFull(side)) return json(res, 409, userError("serverError.sideQuestion.full"));
+    if (side && answering.has(side.id)) return json(res, 409, userError("serverError.sideQuestion.busy"));
     const context = sideContext(deps.messages(threadId), side?.anchorId);
     if (!context) return json(res, side ? 404 : 409, userError(side ? "serverError.sideQuestion.ended" : "serverError.sideQuestion.noText"));
     const refused = deps.refusal(botId, threadId);
     if (refused) return json(res, 409, { error: refused });
     const writer = deps.writer(botId, threadId);
     if (!writer) return json(res, 409, userError("serverError.sideQuestion.unavailable"));
+    if (side) answering.add(side.id);
     const stop = new AbortController();
     const gone = () => { if (!res.writableFinished) stop.abort(); };
     res.once("close", gone);
@@ -83,6 +87,7 @@ export function createSideQuestionRoutes(deps: SideQuestionDeps): RouteHandler {
       const spendCap = error instanceof Error && "code" in error && error.code === "spend_cap";
       return json(res, spendCap ? 409 : 502, spendCap ? { error: error.message, code: "spend_cap" } : userError("serverError.sideQuestion.failed"));
     } finally {
+      if (side) answering.delete(side.id);
       res.off("close", gone);
     }
     if (res.writableEnded || res.destroyed) return;
