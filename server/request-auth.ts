@@ -1,6 +1,6 @@
 // Loopback requests (Host and Origin both loopback) or paired sessions (bearer, cookie, stream ticket); a session swaps the loopback rule for same-origin (CSRF) and a scope check.
 // Browsers never get loopback trust: a page a bot opens is a browser on this machine too.
-import type { IncomingMessage } from "node:http";
+import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 
@@ -278,6 +278,16 @@ export function labelFromUserAgent(userAgent: string | undefined): string {
   const browser = /Edg\//.test(ua) ? "Edge" : /OPR\//.test(ua) ? "Opera" : /Chrome\//.test(ua) ? "Chrome" : /Firefox\//.test(ua) ? "Firefox" : /Safari\//.test(ua) ? "Safari" : /curl\//.test(ua) ? "curl" : "Client";
   const os = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" : /Mac OS X/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows" : /Linux/.test(ua) ? "Linux" : "";
   return os ? `${browser} on ${os}` : browser;
+}
+
+export function userAgentHeader(header: IncomingHttpHeaders["user-agent"]): string | undefined {
+  return typeof header === "string" ? header : header?.[0];
+}
+
+/** Fields every pairing exchange reads from the HTTP request. */
+export function pairingWireFromRequest(req: IncomingMessage): { source: string; userAgent: string | undefined; fallbackLabel: string } {
+  const userAgent = userAgentHeader(req.headers["user-agent"]);
+  return { source: requestSource(req), userAgent, fallbackLabel: labelFromUserAgent(userAgent) };
 }
 
 export function parseCookies(header: string | undefined): Map<string, string> {
