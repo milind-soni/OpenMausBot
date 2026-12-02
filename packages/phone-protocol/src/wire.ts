@@ -299,9 +299,9 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   avatarFocusY?: number;
   /** True when any task has unread output. */
   unread: boolean;
-  /** The bot's model: every thread without a model of its own runs on it
-   * and moves with it. Navigating tasks never changes this value. */
+  /** The bot's model: every thread without a model of its own runs on it and moves with it. Navigating tasks never changes this value. */
   modelSelection: ModelSelection;
+  /** A new thread starts on this, not modelSelection: its owner's latest pick in a thread, until they pick the bot's model. */ newThreadModel?: ModelSelection;
   /** where the bot works ("Works on"). Unset = auto. */
   computer?: Surface | "off";
   /** Which cloud computer backs computer: "cloud"; absent means Boat. */

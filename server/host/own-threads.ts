@@ -71,6 +71,13 @@ export function createOwnThreads(deps: Pick<SpawnLevelDeps, "sourceLevel" | "may
       const approvalMode = levelFor(bot, modelSelection, { botId, threadId: parentThreadId });
       return { ...(modelSelection ? { modelSelection } : {}), ...(approvalMode ? { approvalMode } : {}) };
     },
+    /** A thread a person opens on `bot`: on its owner's latest thread pick, at a level that engine carries, while it can run. */
+    startsOn(bot: BotRecord): { modelSelection?: ModelSelection; approvalMode?: NewThreadLevel } {
+      const picked = bot.newThreadModel;
+      if (!picked || deps.givesWay(picked, bot.modelSelection)) return {};
+      const approvalMode = levelFor(bot, picked);
+      return { modelSelection: picked, ...(approvalMode ? { approvalMode } : {}) };
+    },
     name(requester: Omit<Placed, "threadId">, child: Placed): string | undefined {
       return own(requester, child) ? `#${store.taskByThread(child.botId, child.threadId)?.title ?? "Thread"}` : undefined;
     },

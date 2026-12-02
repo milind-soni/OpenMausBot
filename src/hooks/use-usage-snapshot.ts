@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { preloadConnectedApps } from "@/lib/connected-apps";
-import { localDesktopPage } from "@/components/onboarding/WelcomeGate";
+import { localDesktopPage } from "@/components/onboarding/welcome-viewer";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { sendDailySnapshot, SNAPSHOT_CHECK_MS, snapshotReady, type UsageSources } from "@/lib/usage-snapshot";
 import { api, useStore, type ConfigStatus } from "@/state/store";

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { arrivalMark, assertBotHere, botMoveRefusal, COMPUTER_TEAM_PREFIX, createBotMoves, MY_CLOUD_TEAM, personalTeam } from "./bot-moves.ts";
 import { arrivalsFile } from "./move-back.ts";
@@ -440,5 +440,43 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
 
   it("a computer team is a place of the person's own; a team's own id never is", () => {
     expect([personalTeam(MY_CLOUD_TEAM), personalTeam("computer-inst-1"), personalTeam("computer-"), personalTeam("0b6f8e52-9d6c-4f0e-8f43-2f0c3cf8c1d2")]).toEqual([true, true, false, false]);
+  });
+
+  it("runs the lapse check timer only while at least one bot has a lapsing hold", async () => {
+    vi.useFakeTimers();
+    const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+    const clearIntervalSpy = vi.spyOn(globalThis, "clearInterval");
+    try {
+      const bots = new Map<string, Record<string, unknown>>([["scout", { id: "scout", name: "Scout" }]]);
+      let clock = 10 * MINUTE;
+      const moves = createBotMoves({
+        store: {
+          bot: (id) => bots.get(id) as never,
+          patchBot: (id, patch) => { const bot = bots.get(id); if (!bot) return null; Object.assign(bot, patch); if (patch.movedTo === undefined) delete bot.movedTo; return bot as never; },
+          get bots() { return [...bots.values()] as never; },
+        },
+        routines: () => null, webhooks: () => null, appEvents: () => null, waits: () => null,
+        busy: () => false, now: () => clock, computer: false, lapseCheckMs: 15_000,
+      });
+      expect(setIntervalSpy).not.toHaveBeenCalled();
+
+      await moves.hold("scout", LAPTOP, { lapse: true });
+      expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+
+      await moves.release("scout");
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+
+      await moves.hold("scout", LAPTOP, { lapse: true });
+      expect(setIntervalSpy).toHaveBeenCalledTimes(2);
+      clock += 31 * MINUTE;
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(bots.get("scout")!.movedTo).toBeUndefined();
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(2);
+      moves.close();
+    } finally {
+      setIntervalSpy.mockRestore();
+      clearIntervalSpy.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });
