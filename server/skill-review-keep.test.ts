@@ -95,6 +95,23 @@ describe("parsing a review of a kept skill", () => {
   });
 });
 
+describe("a review that would create a second skill for the person's task", () => {
+  const { shown } = shownSkills(skills, "");
+  const create = (name: string, description: string, gist = "") => JSON.stringify({ changes: [{ action: "create", gist,
+    skill_md: `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n\nThe person likes structured recaps.\n` }] });
+
+  it("adds a note to the person's skill instead, by a near-same name or the same Use when", () => {
+    for (const answer of [create("meeting-recap-format", "Formats recaps.", "Recaps list open questions."), create("meeting-summaries", "Use when writing meeting recaps.", "Recaps list open questions.")]) {
+      expect(parseSkillReview(answer, skills, shown).changes).toEqual([{ action: "update", name: "meeting-recaps", baseSha256: "a".repeat(64),
+        gist: "Review note: Recaps list open questions.", skillMd: `${RECAP.trimEnd()}\n\n${REVIEW_NOTES_HEADING}\n\n- Recaps list open questions.\n` }]);
+    }
+  });
+
+  it("still creates a skill for another kind of task", () => {
+    expect(parseSkillReview(create("chart-making", "Use when making charts."), skills, shown).changes).toEqual([expect.objectContaining({ action: "create", name: "chart-making" })]);
+  });
+});
+
 describe("the scheduler around a skill the bot wrote in its turn", () => {
   let dir: string;
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "omb-skill-review-keep-")); });

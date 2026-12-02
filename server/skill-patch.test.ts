@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { applyStagedSkillWrite, readSkillFile, stageSkillWrite } from "./skills.ts";
-import { holdsPersonRules, markPersonRules, patchSkillText, PERSON_RULE_SOURCE, skillWriteRequest } from "./skill-patch.ts";
+import { holdsPersonRules, markPersonRules, patchSkillText, PERSON_RULE_SOURCE, personRuleSkillFor, sameTask, skillWriteRequest } from "./skill-patch.ts";
 import { parseSkillReview, shownSkills } from "./skill-review.ts";
 
 const RECAP = [
@@ -109,5 +109,37 @@ describe("create refuses a name that exists and points to patch", () => {
     if ("error" in update) throw new Error(update.error);
     expect(applyStagedSkillWrite(bot, update.id)).not.toHaveProperty("error");
     expect(readSkillFile(bot, "meeting-recaps")).toBe(markPersonRules(RECAP.replace("4. A due date on every action item.", "4. A due date on every action item.\n5. Risks last.")));
+  });
+});
+
+describe("a second skill for a task the person's rules already cover", () => {
+  const recap = { name: "meeting-recaps", description: "Use when writing meeting recaps." };
+  const skillMd = (name: string, description: string) => `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n`;
+
+  it("is the same task by a same or near-same name, or by the same Use when", () => {
+    expect(sameTask(recap, { name: "meeting-recap", description: "Formats recaps." })).toBe(true);
+    expect(sameTask(recap, { name: "recaps-of-meetings", description: "Formats recaps." })).toBe(true);
+    expect(sameTask(recap, { name: "meeting-recap-format", description: "Formats recaps." })).toBe(true);
+    expect(sameTask(recap, { name: "client-meeting-recaps", description: "Formats recaps." })).toBe(true);
+    expect(sameTask(recap, { name: "meeting-summaries", description: "Use when writing a meeting recap." })).toBe(true);
+    expect(sameTask(recap, { name: "meeting-agendas", description: "Use when writing meeting agendas." })).toBe(false);
+    expect(sameTask(recap, { name: "weekly-report", description: "Use when writing the weekly report." })).toBe(false);
+    expect(sameTask({ name: "email", description: "Use when writing emails." }, { name: "email-newsletter", description: "Sends the newsletter." })).toBe(false);
+  });
+
+  it("is found only among skills holding the person's own rules", () => {
+    const held = markPersonRules(RECAP);
+    expect(personRuleSkillFor(skillMd("meeting-recap-format", "Formats recaps."), [held])).toBe("meeting-recaps");
+    expect(personRuleSkillFor(skillMd("meeting-recap-format", "Formats recaps."), [RECAP])).toBeNull();
+    expect(personRuleSkillFor(skillMd("weekly-report", "Use when writing the weekly report."), [held])).toBeNull();
+  });
+
+  it("is refused when the bot creates it in a turn, pointing to a patch of the person's skill", () => {
+    const held = markPersonRules(RECAP);
+    expect(skillWriteRequest({ action: "create", skill_md: skillMd("meeting-summaries", "Use when writing meeting recaps."), source: "conversation" }, () => null, () => [held]))
+      .toEqual({ patchError: '"meeting-recaps" already holds the person\'s own rules for this kind of task: change it with action "patch" and skill_name "meeting-recaps" instead of creating a second skill.' });
+    expect(skillWriteRequest({ action: "create", skill_md: skillMd("weekly-report", "Use when writing the weekly report."), source: "conversation" }, () => null, () => [held]))
+      .toMatchObject({ action: "create" });
+    expect(skillWriteRequest({ action: "import", source: "owner/repo" }, () => null, () => [held])).toMatchObject({ action: "import" });
   });
 });

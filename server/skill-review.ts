@@ -6,12 +6,13 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 
+import { readSkillFrontmatter } from "../shared/skill-md.ts";
 import type { WireMessage } from "../shared/wire.ts";
 import { isSkillSwitchAction, skillSwitchVerb, type SkillRequestAction } from "../shared/skill-request.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { MAX_SKILL_REVIEW_STEPS } from "./config.ts";
 import { AUTHORING_STANDARDS, LEARN_SOURCE_PREFIX } from "./skill-learn.ts";
-import { holdsPersonRules } from "./skill-patch.ts";
+import { holdsPersonRules, personRuleSkillFor } from "./skill-patch.ts";
 
 export const SKILL_REVIEW_MARKER = "You are the SKILL REVIEW step";
 export const MAX_REVIEW_CHANGES = 3;
@@ -305,7 +306,8 @@ export function frontmatterName(skillMd: string): string | null {
 }
 
 /** Updates only to shown learned skills (against the shown version), creates only under free names, one change per skill.
- * A kept skill (keptSkills, and any skill holding the person's own rules) is never rewritten: only a note is appended. */
+ * A kept skill (keptSkills, and any skill holding the person's own rules) is never rewritten: only a note is appended. A
+ * create for the task a skill of the person's own rules covers becomes a note on that skill. */
 export function parseSkillReview(text: string, skills: readonly ReviewSkill[], shown: ReadonlySet<string>, kept: ReadonlySet<string> = new Set()): { changes: ReviewChange[]; note: string } {
   const parsed = jsonPayload(text);
   const object = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
@@ -341,6 +343,16 @@ export function parseSkillReview(text: string, skills: readonly ReviewSkill[], s
       changes.push({ action, name, skillMd, gist, baseSha256: existing.sha256 });
     } else {
       if (byName.has(name)) continue;
+      const held = personRuleSkillFor(skillMd, skills.flatMap((skill) => (skill.editable && typeof skill.body === "string" ? [skill.body] : [])));
+      if (held !== null) {
+        const existing = byName.get(held)!;
+        const line = oneLine(gist || readSkillFrontmatter(skillMd)?.fields.description || name, REVIEW_NOTE_MAX);
+        if (!touched.has(held) && shown.has(held) && typeof existing.body === "string") {
+          changes.push({ action: "update", name: held, skillMd: withReviewNote(existing.body, line), gist: `Review note: ${line}`, baseSha256: existing.sha256 });
+          touched.add(held);
+        }
+        continue;
+      }
       changes.push({ action, name, skillMd, gist });
     }
     touched.add(name);

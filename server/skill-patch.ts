@@ -1,6 +1,6 @@
 // skill_manage patch, and the frontmatter mark on a skill that holds rules the person stated, as a change to the request
-// before it is staged: a patch becomes the update it amounts to, so every update rule (learned only, Undo, the guest card)
-// applies to it unchanged.
+// before it is staged: a patch becomes the update it amounts to, so every update rule (learned only, Undo) applies to it
+// unchanged.
 import { parseSkillMd, readSkillFrontmatter } from "../shared/skill-md.ts";
 
 /** The frontmatter `source` of a skill the bot wrote from the person's own rules in a conversation. */
@@ -43,9 +43,17 @@ export function patchSkillText(current: string, oldString: string, newString: st
 
 /** The request as staging reads it: a patch as an update with the patched file, and a skill the person's rules are in
  * marked so: one created or rewritten with person_rules, and any the bot patches in a conversation, which is how a
- * correction reaches it. The mark stays on every later change. `read`: the bot's current SKILL.md of that name. */
-export function skillWriteRequest<T extends Record<string, unknown>>(body: T, read: (name: string) => string | null): T | { patchError: string } {
+ * correction reaches it. The mark stays on every later change. A create for the task a skill of the person's own rules
+ * already covers is refused, pointing to a patch. `read`: the bot's current SKILL.md of that name; `personRuleSkills`:
+ * the bot's learned skills that hold the person's own rules, whole. */
+export function skillWriteRequest<T extends Record<string, unknown>>(
+  body: T,
+  read: (name: string) => string | null,
+  personRuleSkills: () => readonly string[] = () => [],
+): T | { patchError: string } {
   const name = typeof body.skill_name === "string" ? body.skill_name.trim() : "";
+  const duplicate = body.action === "create" && typeof body.skill_md === "string" ? personRuleSkillFor(body.skill_md, personRuleSkills()) : null;
+  if (duplicate) return { patchError: `"${duplicate}" already holds the person's own rules for this kind of task: change it with action "patch" and skill_name "${duplicate}" instead of creating a second skill.` };
   let request: T = body;
   if (body.action === "patch") {
     if (!name) return { patchError: "skill_manage patch needs skill_name: the exact name from skills_list." };
@@ -59,4 +67,46 @@ export function skillWriteRequest<T extends Record<string, unknown>>(body: T, re
   if ((request.action !== "create" && request.action !== "update") || typeof request.skill_md !== "string") return request;
   const keeps = request.action === "update" && name !== "" && holdsPersonRules(read(name));
   return body.person_rules === true || body.action === "patch" || keeps ? { ...request, skill_md: markPersonRules(request.skill_md) } : request;
+}
+
+const TASK_FILLER = new Set([
+  "a", "an", "the", "of", "for", "to", "and", "in", "on", "with", "from", "my", "our", "your", "their", "person", "use", "when",
+  "how", "do", "doing", "write", "writing", "make", "making", "create", "creating", "skill", "rule", "format", "style",
+  "template", "structure", "structured", "guide", "guidelines",
+]);
+
+/** The words that name a kind of task, without filler and with a plain plural folded: "meeting-recaps" and "recaps of
+ * meetings" both give meeting and recap. */
+function taskWords(text: string): Set<string> {
+  return new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+    .map((word) => (word.length > 3 && word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word))
+    .filter((word) => !TASK_FILLER.has(word)));
+}
+
+/** Whether `wider` names the same task as `held`, or that task with at most one more word ("client-meeting-recaps"). */
+function sameWords(held: ReadonlySet<string>, wider: ReadonlySet<string>): boolean {
+  if (!held.size || [...held].some((word) => !wider.has(word))) return false;
+  return wider.size === held.size || (held.size >= 2 && wider.size === held.size + 1);
+}
+
+const useWhen = (description: string) => /\buse when\s+([^.]*)/i.exec(description)?.[1] ?? "";
+
+/** Whether a new skill is for the same kind of task as an existing one: the same or near-same name, or the same "Use when
+ * <task>" description. */
+export function sameTask(existing: { name: string; description: string }, proposed: { name: string; description: string }): boolean {
+  if (sameWords(taskWords(existing.name), taskWords(proposed.name))) return true;
+  const held = taskWords(useWhen(existing.description));
+  const wanted = taskWords(useWhen(proposed.description));
+  return held.size > 0 && held.size === wanted.size && [...held].every((word) => wanted.has(word));
+}
+
+/** The skill holding the person's own rules that `skillMd` would duplicate, among `skillTexts`; null when none. */
+export function personRuleSkillFor(skillMd: string, skillTexts: readonly string[]): string | null {
+  const proposed = parseSkillMd(skillMd);
+  if ("error" in proposed) return null;
+  for (const text of skillTexts) {
+    const existing = parseSkillMd(text);
+    if (!("error" in existing) && holdsPersonRules(text) && sameTask(existing, proposed)) return existing.name;
+  }
+  return null;
 }
