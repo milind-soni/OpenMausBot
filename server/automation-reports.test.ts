@@ -183,6 +183,73 @@ describe("automation reports", () => {
     expect(f.notified).toEqual([]);
   });
 
+  it("posts no second copy in the chat of a run that already posted its report into a room or another thread", () => {
+    const f = fixture();
+    const run = f.finished("Posted today's plan in #family.", "Keep an eye on my day", { status: "running" });
+    f.reports.postedElsewhere({ ...run });
+    f.runs.get(run.id)!.status = "completed";
+    f.store.patchTask(f.bot.id, f.main, { unread: false });
+    f.reports.runSettled({ ...f.runs.get(run.id)! }, `turn-${run.id}`);
+    expect(f.added()).toEqual([]);
+    expect(f.runs.get(run.id)!.report).toEqual({ state: "quiet" });
+    expect(f.notified).toEqual([]);
+    expect(f.store.taskByThread(f.bot.id, f.main)?.unread).toBe(false);
+    const next = f.finished("Nothing posted anywhere: here is the plan.", "Keep an eye on my day");
+    f.reports.runSettled(next, `turn-${next.id}`);
+    expect(f.lines().map((line) => line.text), "a later run that posted nowhere reports as before").toEqual(["Nothing posted anywhere: here is the plan."]);
+  });
+
+  it("still asks the person, and writes a report held behind a busy chat quietly, for a run that posted elsewhere", () => {
+    const f = fixture();
+    const asks = f.finished("Posted the plan in #family.\nNEEDS INPUT: Book the dentist?", "Keep an eye on my day", { status: "running" });
+    f.reports.postedElsewhere({ ...asks });
+    f.runs.get(asks.id)!.status = "completed";
+    f.reports.runSettled({ ...f.runs.get(asks.id)! }, `turn-${asks.id}`);
+    expect(f.lines().map((line) => line.text)).toEqual(["Posted the plan in #family.\nBook the dentist?"]);
+    const done = f.finished("Posted the plan in #family.", "Keep an eye on my day", { status: "running" });
+    f.reports.postedElsewhere({ ...done });
+    f.runs.get(done.id)!.status = "completed";
+    f.busy.add(f.main);
+    f.reports.runSettled({ ...f.runs.get(done.id)! }, `turn-${done.id}`);
+    expect(f.lines()).toHaveLength(1);
+    f.busy.delete(f.main);
+    f.reports.flush();
+    expect(f.lines(), "nothing new is written once the chat frees up").toHaveLength(1);
+    expect(f.runs.get(done.id)!.report).toEqual({ state: "quiet" });
+  });
+
+  it("ignores a post from a conversation that is not a running automation run", () => {
+    const f = fixture();
+    const run = f.finished("Acme replied about the order.");
+    f.reports.postedElsewhere({ ...run });
+    f.reports.postedElsewhere(null);
+    f.reports.runSettled(run, `turn-${run.id}`);
+    expect(f.lines().map((line) => line.text)).toEqual(["Acme replied about the order."]);
+  });
+
+  it("marks only the run that made the post, not a newer run on the same conversation", () => {
+    const f = fixture();
+    const poster = f.finished("Posted the plan in #family.", "Keep an eye on my day", { status: "running" });
+    const caller = { ...poster };
+    f.runs.get(poster.id)!.status = "completed";
+    const newer = f.finished("Here is today's plan.", "Keep an eye on my day", { status: "running" });
+    f.reports.postedElsewhere(caller);
+    f.runs.get(newer.id)!.status = "completed";
+    f.reports.runSettled({ ...f.runs.get(newer.id)! }, `turn-${newer.id}`);
+    expect(f.lines().map((line) => line.text), "the newer run posted nowhere, so it reports").toEqual(["Here is today's plan."]);
+  });
+
+  it("posts the run's own reply when a later room post was refused and it was told to say it in its reply", () => {
+    const f = fixture();
+    const run = f.finished("Posted the short plan in #family. The full detail: dentist at 4, groceries after.", "Keep an eye on my day", { status: "running" });
+    f.reports.postedElsewhere({ ...run });
+    f.reports.keepReply({ ...run });
+    f.reports.postedElsewhere({ ...run });
+    f.runs.get(run.id)!.status = "completed";
+    f.reports.runSettled({ ...f.runs.get(run.id)! }, `turn-${run.id}`);
+    expect(f.lines().map((line) => line.text)).toEqual(["Posted the short plan in #family. The full detail: dentist at 4, groceries after."]);
+  });
+
   it("asks the person in the chat, as a normal line they can answer, when the run needs them", () => {
     const f = fixture();
     const run = f.finished("I drafted a reply to Acme.\nNEEDS INPUT: Should I send it?");

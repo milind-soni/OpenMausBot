@@ -1,4 +1,12 @@
 {
+  "chat.draftBlock.title": "下書き",
+  "chat.draftBlock.edited": "編集済み",
+  "chat.draftBlock.copy": "コピー",
+  "chat.draftBlock.copied": "コピーしました",
+  "chat.draftBlock.copyFailed": "コピーできませんでした",
+  "chat.draftBlock.useInMessage": "メッセージに使う",
+  "activity.tool.team.showDraft": "下書きを表示",
+  "serverError.draftBlock.notHere": "その下書きはこの会話にありません。",
   "chat.emailDraft.title": "Gmail の下書き",
   "chat.emailDraft.sent": "Gmail から送信済み",
   "chat.emailDraft.to": "宛先",
@@ -411,6 +419,13 @@
   "cloudIntro.start": "無料トライアルを始める",
   "cloudIntro.howTo": "やり方を見る",
   "cloudIntro.later": "Cloud はアプリ左側のメニューからいつでも追加できます。",
+  "cloudOffer.title": "MausBot Cloud でボットを常時稼働",
+  "cloudOffer.alwaysOn": "このコンピューターの電源がオフやスリープ中でも、ボットは動き続けます",
+  "cloudOffer.phone": "どこにいても、スマートフォンからボットにアクセスできます",
+  "cloudOffer.noSetup": "セットアップは不要です。運用はすべてお任せください",
+  "cloudOffer.price": "月額 {price} からのプランをご用意しています",
+  "cloudOffer.credit": "初月には Claude クレジットが含まれます",
+  "cloudOffer.buy": "MausBot Cloud を購入",
   "whatsNew.eyebrow": "新機能",
   "whatsNew.slideOf": "スライド {n}/{count}",
   "whatsNew.next": "次へ",
@@ -8366,5 +8381,6 @@
   "botIdentity.ai.keyNeeded": "画像の作成には画像用の API キーが必要です。Antigravity や Gemini などの AI サブスクリプションでは、ここで画像を作成できません。",
   "botIdentity.ai.getGeminiKey": "Gemini の API キーを取得",
   "publishedApps.access.owner": "自分のみ",
-  "pair.backTo": "{place}に戻る"
+  "pair.backTo": "{place}に戻る",
+  "chat.notice.kimiSignInExpired": "Kimi のサインインの有効期限が切れました。「設定 → AI」でもう一度サインインしてください。"
 }

@@ -4,7 +4,7 @@ import { useMemo, type ComponentProps } from "react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import type { Bot } from "@/state/store"; import { useStoreSelector } from "@/state/store-select";
+import type { Bot } from "@/state/store"; import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { awayFromMainThread } from "@/state/thread-navigation";
 import { useComposerFocused } from "@/lib/composer-focus";
 import { BotAvatar } from "./Avatar";
@@ -14,6 +14,7 @@ import { BOT_PANEL_ID } from "./bot-panel/side-panel";
 import { sharedChatAudience } from "./TeamPrivateChatsLine";
 import { showsTabs, threadTabs } from "./thread-tabs";
 import { ThreadSwitcherPill } from "./ThreadSwitcherPill";
+import { UndoToast, useUndoToast } from "./UndoToast";
 
 /** The factory title a new conversation starts with. */
 const UNTITLED = "New thread";
@@ -56,6 +57,19 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false 
     : !title || title === UNTITLED ? t("task.untitledChat") : localizedTaskTitle(title);
   const label = t("chat.openProfileAria", { name: bot.name });
   const tabs = useMemo(() => (switcher ? threadTabs(bot) : []), [switcher, bot.id, bot.threadId, bot.switchingTo, bot.mainThreadId, bot.tasks, bot.busy]);
+  const dispatch = useStoreDispatch();
+  // Held here, not in the switcher: archiving the second-last thread folds the switcher away, and Undo must outlive it.
+  const [toast, setToast] = useUndoToast();
+  const archive = (threadId: string) => {
+    const back = bot.mainThreadId && bot.mainThreadId !== threadId ? bot.mainThreadId : tabs.find((tab) => !tab.draft && tab.threadId !== threadId)?.threadId;
+    if (back) dispatch({ type: "switchTask", botId: bot.id, threadId: back });
+    dispatch({ type: "updateTask", botId: bot.id, threadId, patch: { archivedAt: Date.now() } });
+    setToast({ text: t("sidebar.threads.hidden"), undo: () => {
+      dispatch({ type: "updateTask", botId: bot.id, threadId, patch: { archivedAt: null } });
+      dispatch({ type: "switchTask", botId: bot.id, threadId });
+    } });
+  };
+  const toastView = <UndoToast toast={toast} onDone={() => setToast(null)} />;
   if (showsTabs(tabs)) {
     const head = <>
       <BotAvatar bot={bot} size={28} {...avatar} glance={glance} />
@@ -63,9 +77,10 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false 
       {privacyLabel && <span data-chathead-privacy={privacy?.kind} title={privacyLabel} className="flex shrink-0 text-ink-tertiary"><PrivacyIcon size={13} aria-hidden="true" /><span className="sr-only">{privacyLabel}</span></span>}
       {elsewhere > 0 && <span role="img" data-chathead-elsewhere aria-label={t("task.otherActivity", { count: elsewhere })} className="size-1.5 shrink-0 rounded-full bg-accent" />}
     </>;
-    return <ThreadSwitcherPill bot={bot} tabs={tabs} head={<span className="flex min-w-0 items-center gap-2 pe-1">{head}</span>} label={label} panelOpen={open} onToggle={onToggle} />;
+    return <><ThreadSwitcherPill bot={bot} tabs={tabs} head={<span className="flex min-w-0 items-center gap-2 pe-1">{head}</span>} label={label} panelOpen={open} onToggle={onToggle} onArchive={archive} />{toastView}</>;
   }
   return (
+    <>
     <button
       type="button"
       data-chathead-pill
@@ -101,5 +116,7 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false 
         </span>
       )}
     </button>
+    {toastView}
+    </>
   );
 }

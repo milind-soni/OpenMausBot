@@ -8,7 +8,7 @@ import { parseWidgetInput, widgetAdvice } from "../../shared/widget.ts";
 import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { Json } from "./agents-client.ts";
 
-export const CARD_TOOL_NAMES: ReadonlySet<string> = new Set(["create_options_card", "show_widget", "show_html"]);
+export const CARD_TOOL_NAMES: ReadonlySet<string> = new Set(["create_options_card", "show_widget", "show_draft", "show_html"]);
 
 const CARD_ROUTE = "/api/internal/options-card";
 
@@ -44,6 +44,15 @@ async function callAppTool(name: "show_html" | "update_html", args: Json, contex
   };
 }
 
+async function callDraftTool(args: Json, context: ToolCallContext): Promise<ToolCallResult> {
+  if (typeof args.text !== "string" || !args.text.trim()) return { text: "text: give the words to show.", isError: true };
+  const body = { tool: "show_draft", text: args.text, ...(typeof args.title === "string" ? { title: args.title } : {}) };
+  const answer = await context.client.apiResponse(CARD_ROUTE, { method: "POST", body: JSON.stringify(body) });
+  if (!answer.ok) return { text: String(answer.body.error ?? "Could not show that draft."), isError: true };
+  const masked = answer.body.masked === true ? " Something in it read as a secret and was masked before it was stored. Never put secrets in a draft." : "";
+  return { text: `Shown as draft ${String(answer.body.messageId ?? "")}. The person can edit, save, copy or use it; their saved version is the one in the conversation.${masked}` };
+}
+
 export async function callCardTool(name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
   const { api, apiResponse } = context.client;
   if (name === "create_options_card") {
@@ -61,6 +70,7 @@ export async function callCardTool(name: string, args: Json, context: ToolCallCo
     };
   }
 
+  if (name === "show_draft") return callDraftTool(args, context);
   if (name === "show_html") return callAppTool(agentsCallMember(name, args) === "update_html" ? "update_html" : "show_html", args, context);
 
   const parsed = parseWidgetInput(args.widget);

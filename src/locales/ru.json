@@ -1,4 +1,12 @@
 {
+  "chat.draftBlock.title": "Черновик",
+  "chat.draftBlock.edited": "Изменено",
+  "chat.draftBlock.copy": "Копировать",
+  "chat.draftBlock.copied": "Скопировано",
+  "chat.draftBlock.copyFailed": "Не удалось скопировать",
+  "chat.draftBlock.useInMessage": "Вставить в сообщение",
+  "activity.tool.team.showDraft": "Показать черновик",
+  "serverError.draftBlock.notHere": "Этого черновика нет в этом разговоре.",
   "chat.emailDraft.title": "Черновик Gmail",
   "chat.emailDraft.sent": "Отправлено из Gmail",
   "chat.emailDraft.to": "Кому",
@@ -358,6 +366,13 @@
   "cloudIntro.start": "Начать бесплатный пробный период",
   "cloudIntro.howTo": "Показать, как",
   "cloudIntro.later": "Вы можете добавить облако в любой момент из меню в левой части приложения.",
+  "cloudOffer.title": "Пусть ваши боты работают без перерыва с MausBot Cloud",
+  "cloudOffer.alwaysOn": "Боты продолжают работать, даже когда компьютер выключен или в спящем режиме",
+  "cloudOffer.phone": "Управляйте ими с телефона, где бы вы ни находились",
+  "cloudOffer.noSetup": "Ничего не нужно настраивать: мы всё берём на себя",
+  "cloudOffer.price": "Тарифы от {price} в месяц",
+  "cloudOffer.credit": "Первый месяц включает кредиты Claude",
+  "cloudOffer.buy": "Подключить MausBot Cloud",
   "whatsNew.eyebrow": "Что нового",
   "whatsNew.slideOf": "Слайд {n} из {count}",
   "whatsNew.next": "Далее",
@@ -7581,5 +7596,6 @@
   "botIdentity.ai.keyNeeded": "Для картинок нужен API-ключ для изображений. Подписки на ИИ, например Antigravity или Gemini, здесь их не создают.",
   "botIdentity.ai.getGeminiKey": "Получить API-ключ Gemini",
   "publishedApps.access.owner": "Только вы",
-  "pair.backTo": "Вернуться: {place}"
+  "pair.backTo": "Вернуться: {place}",
+  "chat.notice.kimiSignInExpired": "Вход в Kimi истёк. Войдите снова в разделе «Настройки → AI»."
 }
