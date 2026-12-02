@@ -125,8 +125,9 @@ describe("VoiceSettings", () => {
     ]);
   });
 
-  it("offers Windows' own voices on Windows, with no key to add", async () => {
+  it("offers Windows' own voices on Windows, with no key to add, in Simple mode too", async () => {
     fixture.platform = "win32";
+    fixture.advanced = false;
     fixture.config = { tts: { configured: true, provider: "system", voice: "" } };
     fixture.api.mockResolvedValue({ voices: [{ id: "Microsoft Zira Desktop", label: "Microsoft Zira Desktop" }] });
     await render(bot("pepper"), vi.fn());

@@ -501,6 +501,45 @@ describe("Fish Audio", () => {
   });
 });
 
+describe("the Windows app with no voice chosen", () => {
+  const platform = process.platform;
+  const asWindowsApp = () => {
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    vi.stubEnv("OMB_DESKTOP_PARENT", "1");
+  };
+  afterEach(() => {
+    Object.defineProperty(process, "platform", { value: platform, configurable: true });
+    vi.unstubAllEnvs();
+  });
+
+  it("reads replies in Windows' own default voice, with no key and no pick", async () => {
+    const { describeVoice, voiceReady, speak } = await voice();
+    asWindowsApp();
+    expect(describeVoice({})).toMatchObject({ provider: "system", configured: true, ready: true, voice: "" });
+    expect(voiceReady({}, "a-bot-voice-from-another-provider")).toBe(true);
+    let request: { text: string; voice: string } | undefined;
+    const run = async (file: string, args: string[]) => {
+      expect(file).toMatch(/powershell\.exe$/);
+      const { readFile, writeFile } = await import("node:fs/promises");
+      request = JSON.parse(await readFile(args[args.indexOf("-Request") + 1], "utf8"));
+      await writeFile((request as unknown as { out: string }).out, "RIFF");
+      return { stdout: "" };
+    };
+    const audio = await speak({}, "hello there", undefined, run);
+    expect(request).toMatchObject({ text: "hello there", voice: "" });
+    expect(audio.mime).toBe("audio/wav");
+  });
+
+  it("keeps a voice key or a picked engine the person has", async () => {
+    const { describeVoice } = await voice();
+    asWindowsApp();
+    expect(describeVoice(cfg({ key: "sk-own", voice: "v-1" })).provider).toBe("elevenlabs");
+    expect(describeVoice(cfg({ provider: "fish" })).provider).toBe("fish");
+    vi.stubEnv("OMB_DESKTOP_PARENT", "");
+    expect(describeVoice({})).toMatchObject({ provider: "elevenlabs", ready: false });
+  });
+});
+
 describe("built-in macOS voices", () => {
   // The header above `say -v ?`'s table is localized, and some voice names contain spaces.
   const LISTING = [
@@ -524,7 +563,6 @@ describe("built-in macOS voices", () => {
 
   const system = { provider: "system" as const, voice: "Albert" };
   const builtIn = process.platform === "darwin" || process.platform === "win32";
-  // `say`'s own arguments; Windows' PowerShell voices are tested in system-voices.test.ts.
   const sayHere = process.platform !== "win32";
 
   it("needs no key — only a picked voice — once selected", async () => {

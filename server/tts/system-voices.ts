@@ -13,6 +13,11 @@ export function systemVoicesAvailable(platform: string = process.platform): bool
   return platform === "darwin" || platform === "win32";
 }
 
+/** The Windows app reads with Windows' default voice when none is picked: SAPI falls back to it for any name. */
+export function speaksWithoutPick(platform: string = process.platform, env: NodeJS.ProcessEnv = process.env): boolean {
+  return platform === "win32" && env.OMB_DESKTOP_PARENT === "1";
+}
+
 export type Runner = (file: string, args: string[], timeout: number) => Promise<{ stdout: string }>;
 
 // windowsHide: without it every PowerShell run flashes a console window on Windows.

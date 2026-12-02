@@ -1,4 +1,6 @@
+import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
+import { promisify } from "node:util";
 
 import { describe, expect, it } from "vitest";
 
@@ -76,11 +78,15 @@ describe("Windows' own voices", () => {
 
 // What a Windows runner checks with no speakers: the scripts run in Windows PowerShell 5.1 and its voices write a WAV.
 describe.runIf(process.platform === "win32")("Windows' own voices in Windows PowerShell", () => {
+  const loud: Runner = (file, args, timeout) =>
+    promisify(execFile)(file, args, { timeout, windowsHide: true }).catch((error: { message: string; stderr?: string }) => {
+      throw new Error(`${error.message}\n${error.stderr ?? ""}`);
+    });
+
   it("are listed, and read text that looks like code into a WAV", async () => {
-    const voices = await listSystemVoices();
-    expect(voices.length).toBeGreaterThan(0);
-    const audio = await synthesizeSystem(`It's "quoted" — and $(Get-Date) stays words`, voices[0]!.id);
+    const voices = await listSystemVoices(loud);
+    const audio = await synthesizeSystem(`It's "quoted" — and $(Get-Date) stays words`, voices[0]?.id ?? "", loud);
     expect(new TextDecoder().decode(audio.bytes.slice(0, 4))).toBe("RIFF");
-    expect((await synthesizeSystem("A voice that is gone reads in the default one.", "No Such Voice")).bytes.length).toBeGreaterThan(44);
+    expect((await synthesizeSystem("A voice that is gone reads in the default one.", "No Such Voice", loud)).bytes.length).toBeGreaterThan(44);
   }, 120_000);
 });

@@ -405,7 +405,7 @@ export function CallTargetButton({
             >
               {t("call.turns.addListenKey")}
             </button>
-          ) : canLive && (
+          ) : canLive && !(voiceSetupRequired && setupBot) && (
             <button
               type="button"
               onClick={() => {
