@@ -31,7 +31,7 @@ vi.mock("./Avatar", () => ({ BotAvatar: () => null, MausAvatar: () => null }));
 const { ShareTemplateDialog } = await import("./ShareTemplateDialog");
 
 const card: TemplateCard = {
-  id: "tpl-marketing", scope: "team", name: "Marketing", tagline: "", avatars: [{ key: "echo", name: "Echo", color: "green" }],
+  id: "tpl-marketing", scope: "department", name: "Marketing", tagline: "", avatars: [{ key: "echo", name: "Echo", color: "green" }],
   counts: { bots: 1, skills: 0, routines: 0, apps: 0 }, redacted: 0, skipped: [], status: "draft", scrubbed: { paths: 0, emails: 0, phones: 0, names: 0 },
 };
 
