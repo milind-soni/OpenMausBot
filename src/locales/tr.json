@@ -3665,7 +3665,7 @@
   "computer.preview.cantConnect": "Ekrana bağlanılamadı.",
   "computer.preview.retry": "Önizlemeyi tekrar dene",
   "computer.linux.title": "Yerel kontrol",
-  "computer.linux.meta": "Beta · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.41.3",
+  "computer.linux.meta": "Beta · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.63.3",
   "computer.linux.metaOmarchy": "Deneysel · Omarchy (Hyprland) · Wayland",
   "computer.linux.ready": "Hazır",
   "computer.linux.waylandBadge": "Wayland üzerinde kullanılamaz",
