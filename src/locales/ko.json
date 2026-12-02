@@ -882,6 +882,7 @@
   "approval.applied.teamUpdated": "{names} 업데이트됨",
   "approval.applied.botDeleted": "{name}이(가) {target}을(를) 삭제했어요",
   "approval.applied.teamMemory": "{name}이(가) 부서 메모리에 저장했어요: {title}",
+  "approval.applied.teamMemoryForgotten": "{name}이(가) 부서 메모리에서 삭제했어요: {title}",
   "approval.applied.field.name": "이름",
   "approval.applied.field.title": "직함",
   "approval.applied.field.description": "설명",

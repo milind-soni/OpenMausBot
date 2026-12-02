@@ -4654,7 +4654,12 @@
       "native.dialog.settingsReload.unchanged": "0860b1bf988f62a8d87b4b0ce76b2b36c71c4dbb0a3e6929845156dcd7742cbf",
       "native.dialog.settingsReload.failed": "2e5a43d7f00d767b2fb0d579e935bf6d5c7b2c9114f3577e2627e1e662cdc749",
       "native.dialog.settingsReload.keptLast": "2eef57c6ce8ee64ebeb2e0cd070245efa97576955045674aaf9b20b0a17b3a68",
-      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329"
+      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329",
+      "server.teamMemory.forgottenTitle": "a2612a58c907ab925605dfc2201e42f0cb1d98940f94f669e3694e1c01b5f527",
+      "server.teamMemory.forgetTitle": "69a01cd072e51afbc05d6c3fc87fff657317e3b3b08ab89552ddb7867a48bf92",
+      "server.teamMemory.forget": "a6bd489d955044992dd33f0f18fee68c83842c20eb0f6f50cb96f07b7d6dd8dd",
+      "server.teamMemory.keep": "183f00f483d3844e875d26eac74c676054383aef38ed5a8e4d1505ef21008585",
+      "server.teamMemory.forgetWhy": "348c742b72d5935ecf496da5149feff82e888c418906e5054a136e3a2d9bb373"
     },
     "es": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -11491,7 +11496,8 @@
       "native.dialog.settingsReload.unchanged": "0860b1bf988f62a8d87b4b0ce76b2b36c71c4dbb0a3e6929845156dcd7742cbf",
       "native.dialog.settingsReload.failed": "2e5a43d7f00d767b2fb0d579e935bf6d5c7b2c9114f3577e2627e1e662cdc749",
       "native.dialog.settingsReload.keptLast": "2eef57c6ce8ee64ebeb2e0cd070245efa97576955045674aaf9b20b0a17b3a68",
-      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329"
+      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329",
+      "approval.applied.teamMemoryForgotten": "3a845c51e10914df72cc2a008e7aef77e415d2c4a96b4e12627d4edd053e03f2"
     },
     "fr": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -28208,7 +28214,8 @@
       "native.dialog.settingsReload.unchanged": "0860b1bf988f62a8d87b4b0ce76b2b36c71c4dbb0a3e6929845156dcd7742cbf",
       "native.dialog.settingsReload.failed": "2e5a43d7f00d767b2fb0d579e935bf6d5c7b2c9114f3577e2627e1e662cdc749",
       "native.dialog.settingsReload.keptLast": "2eef57c6ce8ee64ebeb2e0cd070245efa97576955045674aaf9b20b0a17b3a68",
-      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329"
+      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329",
+      "approval.applied.teamMemoryForgotten": "3a845c51e10914df72cc2a008e7aef77e415d2c4a96b4e12627d4edd053e03f2"
     },
     "pt-br": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -40791,7 +40798,13 @@
       "native.dialog.settingsReload.unchanged": "0860b1bf988f62a8d87b4b0ce76b2b36c71c4dbb0a3e6929845156dcd7742cbf",
       "native.dialog.settingsReload.failed": "2e5a43d7f00d767b2fb0d579e935bf6d5c7b2c9114f3577e2627e1e662cdc749",
       "native.dialog.settingsReload.keptLast": "2eef57c6ce8ee64ebeb2e0cd070245efa97576955045674aaf9b20b0a17b3a68",
-      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329"
+      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329",
+      "server.teamMemory.forgottenTitle": "a2612a58c907ab925605dfc2201e42f0cb1d98940f94f669e3694e1c01b5f527",
+      "server.teamMemory.forgetTitle": "69a01cd072e51afbc05d6c3fc87fff657317e3b3b08ab89552ddb7867a48bf92",
+      "server.teamMemory.forget": "a6bd489d955044992dd33f0f18fee68c83842c20eb0f6f50cb96f07b7d6dd8dd",
+      "server.teamMemory.keep": "183f00f483d3844e875d26eac74c676054383aef38ed5a8e4d1505ef21008585",
+      "server.teamMemory.forgetWhy": "348c742b72d5935ecf496da5149feff82e888c418906e5054a136e3a2d9bb373",
+      "approval.applied.teamMemoryForgotten": "3a845c51e10914df72cc2a008e7aef77e415d2c4a96b4e12627d4edd053e03f2"
     },
     "zh": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -53124,7 +53137,13 @@
       "native.dialog.settingsReload.unchanged": "0860b1bf988f62a8d87b4b0ce76b2b36c71c4dbb0a3e6929845156dcd7742cbf",
       "native.dialog.settingsReload.failed": "2e5a43d7f00d767b2fb0d579e935bf6d5c7b2c9114f3577e2627e1e662cdc749",
       "native.dialog.settingsReload.keptLast": "2eef57c6ce8ee64ebeb2e0cd070245efa97576955045674aaf9b20b0a17b3a68",
-      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329"
+      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329",
+      "server.teamMemory.forgottenTitle": "a2612a58c907ab925605dfc2201e42f0cb1d98940f94f669e3694e1c01b5f527",
+      "server.teamMemory.forgetTitle": "69a01cd072e51afbc05d6c3fc87fff657317e3b3b08ab89552ddb7867a48bf92",
+      "server.teamMemory.forget": "a6bd489d955044992dd33f0f18fee68c83842c20eb0f6f50cb96f07b7d6dd8dd",
+      "server.teamMemory.keep": "183f00f483d3844e875d26eac74c676054383aef38ed5a8e4d1505ef21008585",
+      "server.teamMemory.forgetWhy": "348c742b72d5935ecf496da5149feff82e888c418906e5054a136e3a2d9bb373",
+      "approval.applied.teamMemoryForgotten": "3a845c51e10914df72cc2a008e7aef77e415d2c4a96b4e12627d4edd053e03f2"
     },
     "zh-tw": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -65571,7 +65590,13 @@
       "native.dialog.settingsReload.unchanged": "0860b1bf988f62a8d87b4b0ce76b2b36c71c4dbb0a3e6929845156dcd7742cbf",
       "native.dialog.settingsReload.failed": "2e5a43d7f00d767b2fb0d579e935bf6d5c7b2c9114f3577e2627e1e662cdc749",
       "native.dialog.settingsReload.keptLast": "2eef57c6ce8ee64ebeb2e0cd070245efa97576955045674aaf9b20b0a17b3a68",
-      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329"
+      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329",
+      "server.teamMemory.forgottenTitle": "a2612a58c907ab925605dfc2201e42f0cb1d98940f94f669e3694e1c01b5f527",
+      "server.teamMemory.forgetTitle": "69a01cd072e51afbc05d6c3fc87fff657317e3b3b08ab89552ddb7867a48bf92",
+      "server.teamMemory.forget": "a6bd489d955044992dd33f0f18fee68c83842c20eb0f6f50cb96f07b7d6dd8dd",
+      "server.teamMemory.keep": "183f00f483d3844e875d26eac74c676054383aef38ed5a8e4d1505ef21008585",
+      "server.teamMemory.forgetWhy": "348c742b72d5935ecf496da5149feff82e888c418906e5054a136e3a2d9bb373",
+      "approval.applied.teamMemoryForgotten": "3a845c51e10914df72cc2a008e7aef77e415d2c4a96b4e12627d4edd053e03f2"
     },
     "uk": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -90461,7 +90486,8 @@
       "native.dialog.settingsReload.unchanged": "0860b1bf988f62a8d87b4b0ce76b2b36c71c4dbb0a3e6929845156dcd7742cbf",
       "native.dialog.settingsReload.failed": "2e5a43d7f00d767b2fb0d579e935bf6d5c7b2c9114f3577e2627e1e662cdc749",
       "native.dialog.settingsReload.keptLast": "2eef57c6ce8ee64ebeb2e0cd070245efa97576955045674aaf9b20b0a17b3a68",
-      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329"
+      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329",
+      "approval.applied.teamMemoryForgotten": "3a845c51e10914df72cc2a008e7aef77e415d2c4a96b4e12627d4edd053e03f2"
     },
     "ru": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -98043,7 +98069,8 @@
       "native.dialog.settingsReload.unchanged": "0860b1bf988f62a8d87b4b0ce76b2b36c71c4dbb0a3e6929845156dcd7742cbf",
       "native.dialog.settingsReload.failed": "2e5a43d7f00d767b2fb0d579e935bf6d5c7b2c9114f3577e2627e1e662cdc749",
       "native.dialog.settingsReload.keptLast": "2eef57c6ce8ee64ebeb2e0cd070245efa97576955045674aaf9b20b0a17b3a68",
-      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329"
+      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329",
+      "approval.applied.teamMemoryForgotten": "3a845c51e10914df72cc2a008e7aef77e415d2c4a96b4e12627d4edd053e03f2"
     },
     "it": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -110461,7 +110488,13 @@
       "native.dialog.settingsReload.unchanged": "0860b1bf988f62a8d87b4b0ce76b2b36c71c4dbb0a3e6929845156dcd7742cbf",
       "native.dialog.settingsReload.failed": "2e5a43d7f00d767b2fb0d579e935bf6d5c7b2c9114f3577e2627e1e662cdc749",
       "native.dialog.settingsReload.keptLast": "2eef57c6ce8ee64ebeb2e0cd070245efa97576955045674aaf9b20b0a17b3a68",
-      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329"
+      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329",
+      "server.teamMemory.forgottenTitle": "a2612a58c907ab925605dfc2201e42f0cb1d98940f94f669e3694e1c01b5f527",
+      "server.teamMemory.forgetTitle": "69a01cd072e51afbc05d6c3fc87fff657317e3b3b08ab89552ddb7867a48bf92",
+      "server.teamMemory.forget": "a6bd489d955044992dd33f0f18fee68c83842c20eb0f6f50cb96f07b7d6dd8dd",
+      "server.teamMemory.keep": "183f00f483d3844e875d26eac74c676054383aef38ed5a8e4d1505ef21008585",
+      "server.teamMemory.forgetWhy": "348c742b72d5935ecf496da5149feff82e888c418906e5054a136e3a2d9bb373",
+      "approval.applied.teamMemoryForgotten": "3a845c51e10914df72cc2a008e7aef77e415d2c4a96b4e12627d4edd053e03f2"
     },
     "ko": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -118520,7 +118553,8 @@
       "native.dialog.settingsReload.unchanged": "0860b1bf988f62a8d87b4b0ce76b2b36c71c4dbb0a3e6929845156dcd7742cbf",
       "native.dialog.settingsReload.failed": "2e5a43d7f00d767b2fb0d579e935bf6d5c7b2c9114f3577e2627e1e662cdc749",
       "native.dialog.settingsReload.keptLast": "2eef57c6ce8ee64ebeb2e0cd070245efa97576955045674aaf9b20b0a17b3a68",
-      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329"
+      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329",
+      "approval.applied.teamMemoryForgotten": "3a845c51e10914df72cc2a008e7aef77e415d2c4a96b4e12627d4edd053e03f2"
     },
     "th": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -130914,7 +130948,13 @@
       "native.dialog.settingsReload.unchanged": "0860b1bf988f62a8d87b4b0ce76b2b36c71c4dbb0a3e6929845156dcd7742cbf",
       "native.dialog.settingsReload.failed": "2e5a43d7f00d767b2fb0d579e935bf6d5c7b2c9114f3577e2627e1e662cdc749",
       "native.dialog.settingsReload.keptLast": "2eef57c6ce8ee64ebeb2e0cd070245efa97576955045674aaf9b20b0a17b3a68",
-      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329"
+      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329",
+      "server.teamMemory.forgottenTitle": "a2612a58c907ab925605dfc2201e42f0cb1d98940f94f669e3694e1c01b5f527",
+      "server.teamMemory.forgetTitle": "69a01cd072e51afbc05d6c3fc87fff657317e3b3b08ab89552ddb7867a48bf92",
+      "server.teamMemory.forget": "a6bd489d955044992dd33f0f18fee68c83842c20eb0f6f50cb96f07b7d6dd8dd",
+      "server.teamMemory.keep": "183f00f483d3844e875d26eac74c676054383aef38ed5a8e4d1505ef21008585",
+      "server.teamMemory.forgetWhy": "348c742b72d5935ecf496da5149feff82e888c418906e5054a136e3a2d9bb373",
+      "approval.applied.teamMemoryForgotten": "3a845c51e10914df72cc2a008e7aef77e415d2c4a96b4e12627d4edd053e03f2"
     }
   }
 }

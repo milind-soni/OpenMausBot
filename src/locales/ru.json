@@ -843,6 +843,7 @@
   "approval.applied.teamUpdated": "обновлены {names}",
   "approval.applied.botDeleted": "{name} удалил {target}",
   "approval.applied.teamMemory": "{name} сохранил в память отдела: {title}",
+  "approval.applied.teamMemoryForgotten": "{name} удалил из памяти отдела: {title}",
   "approval.applied.field.name": "имя",
   "approval.applied.field.title": "название",
   "approval.applied.field.description": "описание",
