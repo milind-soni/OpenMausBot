@@ -172,6 +172,20 @@ describe("the pill's thread switcher", () => {
     expect(visited).toEqual([...order.slice(1), order[0]]);
   });
 
+  it("gives way on a narrow header thread name first, wrapping it out of sight before the bot's name shortens; tooltips keep both", () => {
+    render(pepper(THREADS, "launch"));
+    const pill = q("[data-chathead-switch]")!;
+    const threads = q("[data-chathead-threads]")!;
+    const title = q("[data-chathead-conversation]")!;
+    expect(title.title).toBe("Launch plan");
+    expect(q('[data-chathead-pill] span[title="Pepper"]')).not.toBeNull();
+    expect(pill.className.split(" ")).toEqual(expect.arrayContaining(["min-w-0", "[&>div]:shrink-[100000]", "[&>div]:min-w-7"]));
+    expect(threads.className.split(" ")).toEqual(expect.arrayContaining(["flex-row-reverse", "flex-wrap", "h-5", "overflow-hidden"]));
+    expect(threads.firstElementChild!.tagName.toLowerCase()).toBe("svg");
+    expect(title.className.split(" ")).toEqual(expect.arrayContaining(["max-w-max", "basis-12", "truncate"]));
+    expect(trigger().title).toBe("Launch plan");
+  });
+
   it("stays the plain pill for a bot with one thread", () => {
     render(pepper([task("sales", "Weekly sales", 5)], "sales"));
     expect(q("[data-chathead-threads]")).toBeNull();

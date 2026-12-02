@@ -4091,5 +4091,11 @@
   "botIdentity.ai.keyNeeded": "तस्वीरें बनाने के लिए इमेज API कुंजी चाहिए। Antigravity या Gemini जैसी AI सदस्यताएँ यहाँ तस्वीरें नहीं बना सकतीं।",
   "botIdentity.ai.getGeminiKey": "Gemini API कुंजी पाएँ",
   "publishedApps.access.owner": "केवल आप",
+  "settings.teammateSkills.title": "लीड बॉट साथियों की स्किल बदल सकता है",
+  "settings.teammateSkills.line": "जब लीड बॉट (चीफ़ ऑफ़ स्टाफ़) अपने साथियों की स्किल चालू या बंद करता है। पहले मुझसे पूछें हर बार आपको एक कार्ड दिखाता है।",
+  "settings.teammateSkills.yes": "हाँ",
+  "settings.teammateSkills.ask": "पहले मुझसे पूछें",
+  "settings.teammateSkills.no": "नहीं",
+  "settings.teammateSkills.error": "यह सेटिंग सहेजी नहीं जा सकी। कृपया फिर से कोशिश करें।",
   "pair.backTo": "{place} पर वापस जाएँ"
 }

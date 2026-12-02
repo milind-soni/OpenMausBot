@@ -73,8 +73,26 @@ export function base64Bytes(value: string, url: boolean) {
   }
 }
 
-export async function hmacKey(secret: string, usage: "sign" | "verify" = "verify") {
-  return crypto.subtle.importKey("raw", utf8(secret), { name: "HMAC", hash: "SHA-256" }, false, [usage]);
+const HMAC_KEY_CACHE_MAX = 16;
+const hmacKeyCache = new Map<string, Promise<CryptoKey>>();
+
+export function hmacKey(secret: string, usage: "sign" | "verify" = "verify"): Promise<CryptoKey> {
+  const cacheKey = `${usage}:${secret}`;
+  const cached = hmacKeyCache.get(cacheKey);
+  if (cached) {
+    hmacKeyCache.delete(cacheKey);
+    hmacKeyCache.set(cacheKey, cached);
+    return cached;
+  }
+  const pending = crypto.subtle
+    .importKey("raw", utf8(secret), { name: "HMAC", hash: "SHA-256" }, false, [usage])
+    .catch((error: unknown) => {
+      if (hmacKeyCache.get(cacheKey) === pending) hmacKeyCache.delete(cacheKey);
+      throw error;
+    });
+  hmacKeyCache.set(cacheKey, pending);
+  while (hmacKeyCache.size > HMAC_KEY_CACHE_MAX) hmacKeyCache.delete(hmacKeyCache.keys().next().value!);
+  return pending;
 }
 
 function base64Url(bytes: ArrayBuffer) {
