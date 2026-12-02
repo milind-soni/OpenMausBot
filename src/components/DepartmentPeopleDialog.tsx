@@ -22,9 +22,8 @@ const face = (name: string, email: string, size: number) => <PersonFace person={
 type Choice = { kind: "member"; member: OrganizationMember } | { kind: "invite"; person: DepartmentPerson };
 
 /** A department's people, changed one at a time and saved as each change is made. On a Team Cloud the list is the
- * access itself (server/department-access.ts): its people see and chat with the department's bots, and a Lead edits
- * them and looks after this list. Someone added by an address that nobody in the Organization has gets that access
- * once they sign in. */
+ * access itself: its people see and chat with the department's bots, and a Lead edits them and looks after this list.
+ * Someone added by an address that nobody in the Organization has gets that access once they sign in. */
 export function DepartmentPeopleDialog({ section, onClose }: { section: string; onClose: () => void }) {
   const dispatch = useStoreDispatch();
   const { stored, team } = useStoreSelector((s) => ({ stored: s.departmentMeta.members[section] ?? NOBODY, team: Boolean(s.config?.team) }), sameFields);
@@ -34,7 +33,6 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
   const [highlight, setHighlight] = useState(0);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<{ key: string; title: string } | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
   const latest = useRef<DepartmentPerson[] | null>(null);
   const queue = useRef<Promise<void>>(Promise.resolve());
   const alive = useRef(true);
@@ -43,12 +41,14 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
   const id = useId();
   const people = pending ?? stored;
 
-  // Escape closes what is open inside the dialog first: a row's menu (which closes itself), a title being edited, then
-  // what was typed.
+  const titling = useRef<{ key: string; title: string } | null>(null);
+  const editTitle = (next: { key: string; title: string } | null) => {
+    titling.current = next;
+    setEditing(next);
+  };
+
   useModalDialog(dialog, () => {
-    if (menuOpen) return;
-    if (editing) return setEditing(null);
-    if (query) return setQuery("");
+    if (titling.current) return editTitle(null);
     onClose();
   });
 
@@ -118,10 +118,11 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
   };
 
   const saveTitle = () => {
-    if (!editing) return;
-    const now = people.find((person) => personKey(person) === editing.key);
-    if (now && (now.role ?? "") !== editing.title.trim()) change((list) => withChange(list, editing.key, { role: editing.title }));
-    setEditing(null);
+    const edit = titling.current;
+    if (!edit) return;
+    const now = people.find((person) => personKey(person) === edit.key);
+    if (now && (now.role ?? "") !== edit.title.trim()) change((list) => withChange(list, edit.key, { role: edit.title }));
+    editTitle(null);
   };
 
   const listId = `${id}-choices`;
@@ -173,6 +174,7 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
               onKeyDown={(event) => {
                 if (imeComposing(event.nativeEvent)) return;
                 if (event.key === "Enter") { event.preventDefault(); submit(); }
+              else if (event.key === "Escape" && query) { event.preventDefault(); setQuery(""); }
                 else if (event.key === "ArrowDown" && open) { event.preventDefault(); setHighlight((active + 1) % choices.length); }
                 else if (event.key === "ArrowUp" && open) { event.preventDefault(); setHighlight((active - 1 + choices.length) % choices.length); }
               }}
@@ -240,7 +242,7 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
                       data-person-title-field
                       aria-label={t("team.people.titleFor", { name })}
                       placeholder={t("team.people.titlePlaceholder")}
-                      onChange={(event) => setEditing({ key, title: event.target.value })}
+                      onChange={(event) => editTitle({ key, title: event.target.value })}
                       onKeyDown={(event) => { if (event.key === "Enter" && !imeComposing(event.nativeEvent)) { event.preventDefault(); saveTitle(); } }}
                       onBlur={saveTitle}
                       className="h-7 w-full rounded-lg border border-hairline bg-inset px-2 text-[13px] text-ink outline-none placeholder:text-ink-tertiary focus:border-focus"
@@ -260,10 +262,9 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
                   align="end"
                   triggerClassName="shrink-0 rounded-lg"
                   triggerTitle={t("team.people.actionsFor", { name })}
-                  onOpenChange={setMenuOpen}
                   items={[
                     { key: "lead", label: t(lead ? "team.people.removeLead" : "team.people.makeLead"), onSelect: () => change((now) => withChange(now, key, { lead: !lead })) },
-                    { key: "title", label: t("team.people.setTitle"), onSelect: () => setEditing({ key, title: person.role ?? "" }) },
+                    { key: "title", label: t("team.people.setTitle"), onSelect: () => editTitle({ key, title: person.role ?? "" }) },
                     { key: "remove", label: t("team.people.removeFrom", { name: section }), separatorBefore: true, onSelect: () => change((now) => withoutPerson(now, key)) },
                   ]}
                   renderTrigger={({ open: shown }) => (

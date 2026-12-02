@@ -558,9 +558,10 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
           const [sourceBotId = "", targetBotId = ""] = line.key.split(":");
           const cross = crossDepartmentEdge({ sourceBotId, targetBotId, state: line.state }, botById);
           if (cross && linkedPairs.has(departmentPairKey(cross.from, cross.to))) return null;
-          return <span key={line.key} data-handoff-label style={{ left: line.label.x, top: line.label.y }}
+          const status = t(line.state === "running" ? "canvas.edge.working" : "canvas.edge.queued");
+          return <span key={line.key} data-handoff-label data-cross-department={cross ? "true" : undefined} style={{ left: line.label.x, top: line.label.y }}
             className={cn("absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full bg-panel px-2 py-0.5 text-[11px] font-medium shadow-sm ring-1",
-              line.state === "running" ? "text-success ring-success/30" : "text-warning ring-warning/30")}>{t(line.state === "running" ? "canvas.edge.working" : "canvas.edge.queued")}</span>;
+              line.state === "running" ? "text-success ring-success/30" : "text-warning ring-warning/30")}>{cross ? `${cross.from} → ${cross.to} · ${status}` : status}</span>;
         })}
       </div>}
       <TeamCanvasDeptLinkLabels lines={placedDeptLinks} live={liveDeptLinks} />

@@ -41,16 +41,18 @@ const SALES: DepartmentPerson[] = [
   { id: "nina.patel@northwind.test", name: "Nina Patel", email: "nina.patel@northwind.test" },
 ];
 let root: Root;
+const onClose = vi.fn();
 
 beforeEach(async () => {
   setLocale("en");
   state = { departmentMeta: { members: { Sales: SALES } }, config: { team: true } };
   save.mockReset().mockImplementation(async (section: string, people: DepartmentPerson[]) => ({ section, people, departmentMeta: { members: { [section]: people } } }));
   dispatch.mockClear();
+  onClose.mockClear();
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => { root.render(createElement(DepartmentPeopleDialog, { section: "Sales", onClose: () => {} })); });
+  await act(async () => { root.render(createElement(DepartmentPeopleDialog, { section: "Sales", onClose })); });
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -66,7 +68,9 @@ async function type(text: string) {
     field().dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
-const press = (key: string) => act(async () => { field().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
+const keyOn = (target: Element, key: string) => act(async () => { target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
+const press = (key: string) => keyOn(field(), key);
+const menu = () => document.querySelector('[role="menu"]');
 async function pick(key: string, label: string) {
   await act(async () => { row(key).querySelector<HTMLButtonElement>("button")!.click(); });
   const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((entry) => entry.textContent?.includes(label));
@@ -130,4 +134,46 @@ it("puts the list back and says so when a change cannot be saved", async () => {
   expect(rows()).toEqual(SALES.map((person) => person.id));
   expect(document.querySelector('[role="alert"]')?.textContent).toBe("Couldn't save that change. Check your connection and try again.");
   expect(dispatch).not.toHaveBeenCalled();
+});
+
+it("sets a title from the row menu with Enter, keeping everything else as saved", async () => {
+  await pick("grace@northwind.test", "Set title…");
+  const title = document.querySelector<HTMLInputElement>("[data-person-title-field]")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(title, " Account exec ");
+    title.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await keyOn(title, "Enter");
+  expect(save.mock.calls[0]![1]).toEqual([SALES[0], { ...SALES[1], role: "Account exec" }, SALES[2]]);
+  expect(row("grace@northwind.test").querySelector("[data-person-title]")?.textContent).toBe("· Account exec");
+});
+
+it("drops a title being edited on Escape, saving nothing even as the field goes", async () => {
+  await pick("priya@northwind.test", "Set title…");
+  const title = document.querySelector<HTMLInputElement>("[data-person-title-field]")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(title, "Head of Sales");
+    title.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await keyOn(title, "Escape");
+  await act(async () => { title.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); title.dispatchEvent(new FocusEvent("blur")); });
+  expect(document.querySelector("[data-person-title-field]")).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+it("closes an open row menu on Escape before the dialog, and the open suggestions before that too", async () => {
+  const trigger = row("grace@northwind.test").querySelector<HTMLButtonElement>("button")!;
+  await act(async () => { trigger.click(); });
+  expect(menu()).not.toBeNull();
+  await keyOn(trigger, "Escape");
+  expect(menu()).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+
+  await type("le");
+  await press("Escape");
+  expect(field().value).toBe("");
+  expect(onClose).not.toHaveBeenCalled();
+  await press("Escape");
+  expect(onClose).toHaveBeenCalledTimes(1);
 });
