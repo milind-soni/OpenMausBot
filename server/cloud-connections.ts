@@ -30,6 +30,8 @@ export interface ConnectionListing {
   runsHere?: true;
   /** A command-line MCP server: the program it starts, which My Cloud needs too. */
   launcher?: string;
+  /** An MCP server chosen for specific bots: a move must keep it so, or refuse. */
+  selectedOnly?: true;
   /** A key: the engines (instance ids) it runs. */
   for?: string[];
   /** A sign-in that refreshes itself (an MCP server's own account): it moves, and this computer then forgets it. */
@@ -158,6 +160,7 @@ export function listConnections(sources: ConnectionSources): ConnectionListing[]
     items.push({ id: `mcp:${name}`, kind: "mcp", label: name, detail,
       ...(runsHere(server) ? { runsHere: true as const } : {}),
       ...(remote ? {} : { launcher: launcherOf(server.command) }),
+      ...(server.optIn && !server.bot ? { selectedOnly: true as const } : {}),
       ...(remote && sources.mcpAuth(name, server.url) === "signed-in" ? { signIn: true as const } : {}) });
   }
   for (const { provider } of movingKeys(cfg)) items.push({ id: `key:${provider.id}`, kind: "key", label: provider.label, for: [...provider.for] });

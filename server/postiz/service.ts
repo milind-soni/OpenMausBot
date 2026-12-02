@@ -77,7 +77,13 @@ export function createPostiz(deps: PostizDeps) {
     try {
       const servers = { ...deps.cfg().mcpServers };
       const before = entry();
-      if (next) servers[POSTIZ_SERVER] = next; else delete servers[POSTIZ_SERVER];
+      if (next) {
+        servers[POSTIZ_SERVER] = {
+          ...next,
+          ...(before?.optIn ? { optIn: true } : {}),
+          ...(before?.accessPending ? { accessPending: true, enabled: false } : {}),
+        };
+      } else delete servers[POSTIZ_SERVER];
       deps.persistMcpServers(servers);
       // A sign-in belongs to one address.
       if (!next || before?.url !== next.url) deps.mcpOAuth.forget(POSTIZ_SERVER);

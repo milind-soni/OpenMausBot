@@ -226,7 +226,7 @@ export function configChangeRows(before: unknown, after: unknown): Array<Omit<Ad
 /** What a bot may do, where, and who may see it; display fields (colour, unread, pins) are not audited. */
 export const BOT_AUDIT_FIELDS = [
   "approvalMode", "autoApprove", "alwaysAllow", "toolScope", "connectorScopes", "connectorTools", "computer", "cloudBackend", "autoStartVps", "vpsAlias",
-  "cwd", "composio", "browser", "browserProfile", "mcpServers", "chiefOfStaff", "managedSections", "section",
+  "cwd", "composio", "browser", "browserProfile", "mcpServers", "mcpOptIns", "chiefOfStaff", "managedSections", "section",
   "parkDirectMessages", "hidden", "modelSelection", "helperModel", "checkWork", "visibility",
 ] as const;
 
@@ -269,6 +269,13 @@ export function botChangeRows(
   return rows;
 }
 
+export function mcpAccessChangeRows(
+  changes: ReadonlyArray<{ id: string; name: string; before: object; after: object }>,
+  isPersonal: (id: string) => boolean,
+): Array<Omit<AdminActionRow, "at" | "actor">> {
+  return changes.filter(({ id }) => !isPersonal(id)).flatMap(({ id, name, before, after }) =>
+    botChangeRows({ id, name }, { ...before }, { ...after }, undefined, ["mcpServers", "mcpOptIns"]));
+}
 
 export interface SignInLists {
   admins: readonly string[];

@@ -12,8 +12,8 @@ export interface SendItem {
   /** Of a bot coming back to the side that lists it: the other side's is newer, and goes. */
   returning?: true;
 }
-/** `chats`: the server takes chats by row (server/cloud-send-chats.ts). `vault`: it takes saved Vault secrets by id. */
-export interface SendSummary { v: 1; appVersion: string | null; items: SendItem[]; chats?: true; vault?: true }
+/** `chats`: the server takes chats by row (server/cloud-send-chats.ts). `vault`: it takes saved Vault secrets by id. `mcpAccess`: it keeps a bot's grants for selected-only MCP servers. */
+export interface SendSummary { v: 1; appVersion: string | null; items: SendItem[]; chats?: true; vault?: true; mcpAccess?: true }
 
 export type RowState = "only-here" | "on-both" | "to-update" | "differs" | "removed" | "off";
 export interface PlanRow {
@@ -56,6 +56,8 @@ export declare const itemKey: Readonly<{
   setting(name: string): string;
   moved(kind: MoveKind, id: string): string;
 }>;
+export declare function botPatch(bot: Record<string, unknown>, parts: readonly string[], keepsSelection?: boolean): Record<string, unknown>;
+export declare function modelForCloud(selection: unknown): Record<string, unknown> | null;
 export declare function parseSendSummary(value: unknown): SendSummary | null;
 export declare function planSend(input: { local: SendSummary | null; cloud: SendSummary | null; sent?: SentRecord; off?: Record<string, OffReason>; force?: string[] }): SendPlan;
 export declare function pendingRows(plan: Pick<SendPlan, "rows">): PlanRow[];

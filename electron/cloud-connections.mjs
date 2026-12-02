@@ -52,12 +52,14 @@ export function parseConnections(value) {
       ...(typeof item.launcher === "string" && LAUNCHER.test(item.launcher) ? { launcher: item.launcher } : {}),
       ...(Array.isArray(item.for) ? { for: strings(item.for, ENGINE, 20) } : {}),
       ...(item.signIn === true ? { signIn: true } : {}),
+      ...(item.selectedOnly === true ? { selectedOnly: true } : {}),
       ...(item.mode === "managed" || item.mode === "own" ? { mode: item.mode } : {}),
       ...(typeof item.account === "string" && item.account.length <= 120 ? { account: item.account } : {}),
       ...(typeof item.installationId === "string" && INSTALLATION.test(item.installationId) ? { installationId: item.installationId } : {}),
     }));
   return { computer: { environmentId, label: label.trim().slice(0, 120) }, connections, engines: strings(value.engines, ENGINE, 200), commands: strings(value.commands, LAUNCHER, 40),
-    ...(value.managedApps === false ? { managedApps: false } : {}), ...(value.vaultKeys === true ? { vaultKeys: true } : {}) };
+    ...(value.managedApps === false ? { managedApps: false } : {}), ...(value.vaultKeys === true ? { vaultKeys: true } : {}),
+    ...(value.mcpAccess === true ? { mcpAccess: true } : {}), ...(value.mcpAccessReplace === true ? { mcpAccessReplace: true } : {}) };
 }
 
 /** This computer's connections, by name only, and the computer they are on. */
@@ -196,14 +198,23 @@ export async function sendConnections(collected, target, { local, release = true
       // A Cloud too old to read a `vault:<id>` key would save the pointer as the key itself: it goes once the Cloud has updated.
       if (Array.isArray(keys) && keys.length && !cloud.vaultKeys) throw new ConnectionMoveError("outdated", "My Cloud needs an update before it can take this computer's apps and keys. It updates by itself.");
       const { enabled, runsOn: marked, ...definition } = pick(server, MCP_FIELDS);
+      const there = cloud.connections.find((theirs) => theirs.id === item.id);
+      // A server chosen for specific bots stays that way or does not move: checked before anything is sent for it, because an
+      // older My Cloud would save it open to every bot, and one that has it open already would keep it so.
+      const restricted = server.optIn === true && !server.bot;
+      if (restricted && !cloud.mcpAccess) throw new ConnectionMoveError("outdated", `My Cloud needs an update before it can take ${item.label}, which only some of your bots use. Nothing was sent for it. It updates by itself.`);
+      if (restricted && there && there.selectedOnly !== true) throw new ConnectionMoveError("refused", `${item.label} is already on My Cloud and every bot there can use it. Nothing was sent for it. Choose its bots in My Cloud first, then try again.`, true);
+      if (restricted && there && !cloud.mcpAccessReplace) throw new ConnectionMoveError("outdated", `My Cloud needs an update before it can replace ${item.label} without changing who can use it. Nothing was sent for it.`);
       const missing = item.launcher && !cloud.commands.includes(item.launcher) ? item.launcher : null;
       const runsOn = record(marked) ? marked : item.runsHere || missing ? collected.computer : null;
       const keysField = Array.isArray(keys) && keys.length ? { vaultKeys: keys } : {};
       let saved;
-      if (cloud.connections.some((theirs) => theirs.id === item.id)) {
-        saved = await target.call("PUT", `/api/mcp/servers/${name}`, { ...definition, enabled: enabled === true, runsOn, ...keysField });
+      if (there) {
+        saved = await target.call("PUT", `/api/mcp/servers/${name}`, { ...definition, enabled: enabled === true, runsOn, ...keysField, ...(restricted ? { requireSelectedOnly: true } : {}) });
       } else {
-        saved = await target.call("POST", "/api/mcp/servers", { name, ...definition, ...(runsOn ? { runsOn } : {}), ...keysField });
+        // Restricted: saved selected-only with no bot chosen, and left off until that is durable; the bots that may use it get their own grant when they move.
+        saved = await target.call("POST", "/api/mcp/servers", { name, ...definition, ...(runsOn ? { runsOn } : {}), ...(restricted ? { access: { mode: "none" } } : {}), ...keysField });
+        if (saved.ok && restricted && !record(saved.body?.access)) throw new ConnectionMoveError("refused", `My Cloud did not confirm that ${item.label} stays chosen for specific bots, so it was left off.`, true);
         if (saved.ok && enabled === true) saved = await target.call("PATCH", `/api/mcp/servers/${name}`, { enabled: true });
       }
       if (!saved.ok) throw refused(saved, `My Cloud did not take ${item.label}.`);

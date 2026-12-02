@@ -9,6 +9,8 @@ export interface Connection {
   launcher?: string;
   for?: string[];
   signIn?: true;
+  /** Chosen for specific bots. */
+  selectedOnly?: true;
   mode?: "managed" | "own";
   account?: string;
   installationId?: string;
@@ -19,7 +21,7 @@ export interface ConnectionComputer { environmentId: string; label: string }
 
 export interface CollectedConnections { computer: ConnectionComputer; connections: Connection[] }
 
-export interface ConnectionsRead extends CollectedConnections { engines: string[]; commands: string[] }
+export interface ConnectionsRead extends CollectedConnections { engines: string[]; commands: string[]; vaultKeys?: true; mcpAccess?: true; mcpAccessReplace?: true }
 
 export interface ConnectionsLocal {
   json(route: string): Promise<unknown>;

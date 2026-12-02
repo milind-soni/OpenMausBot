@@ -11,6 +11,7 @@ import {
   parseMcpServerMutation,
   parseMcpServersImport,
   parseStoredMcpServer,
+  storedMcpSelectionFacts,
 } from "./mcp-registry.ts";
 
 describe("a team setup plan's MCP server", () => {
@@ -479,8 +480,8 @@ describe("a web connection that is one bot's own", () => {
   it("starts only for that bot", async () => {
     const { customMcpServers } = await import("./config.ts");
     const cfg = { mcpServers: { linear_ada: linear, shared: { type: "http", url: "https://b.example/mcp" } } } as never;
-    expect(Object.keys(customMcpServers(cfg, undefined, BOT))).toEqual(["linear_ada", "shared"]);
-    expect(Object.keys(customMcpServers(cfg, undefined, "someone-else"))).toEqual(["shared"]);
+    expect(Object.keys(customMcpServers(cfg, { id: BOT }))).toEqual(["linear_ada", "shared"]);
+    expect(Object.keys(customMcpServers(cfg, { id: "someone-else" }))).toEqual(["shared"]);
   });
 
   it("counts as that bot's own, not against every bot's 20", () => {
@@ -500,5 +501,37 @@ describe("a web connection that is one bot's own", () => {
 
   it("an sse connection can be one bot's own too", () => {
     expect(parseStoredMcpServer("s", { type: "sse", url: "https://s.example/sse", bot: BOT })).toMatchObject({ ok: true, server: { type: "sse", bot: BOT } });
+  });
+});
+
+describe("a selected-only server", () => {
+  const stdio = { command: "npx", args: ["vinted-mcp"], env: {}, enabled: true, optIn: true };
+  const remote = { type: "http", url: "https://vinted.example/mcp", headers: {}, enabled: true, optIn: true };
+
+  it("is stored and listed as selected-only, for a command server and a url server alike", () => {
+    expect(parseStoredMcpServer("vinted", stdio)).toMatchObject({ ok: true, server: { optIn: true } });
+    expect(parseStoredMcpServer("vinted", remote)).toMatchObject({ ok: true, server: { optIn: true } });
+    expect(listMcpServers({ a: stdio, b: remote, c: { command: "x" } }).map((server) => server.optIn)).toEqual([true, true, undefined]);
+    expect(storedMcpSelectionFacts({ a: stdio, c: { command: "x", bot: "ada" }, bad: { nonsense: 1 } })).toEqual([{ name: "a", optIn: true }, { name: "c", bot: "ada" }]);
+  });
+
+  it("only ever holds true", () => {
+    expect(parseStoredMcpServer("vinted", { ...stdio, optIn: false }).ok).toBe(false);
+    expect(parseStoredMcpServer("vinted", { ...stdio, optIn: "yes" }).ok).toBe(false);
+  });
+
+  it("keeps the flag when the server is edited, and an edit cannot set or clear it", () => {
+    const existing = (parseStoredMcpServer("vinted", stdio) as { ok: true; server: Parameters<typeof parseMcpServerMutation>[2] }).server;
+    expect(parseMcpServerMutation("vinted", { command: "npx", args: ["other"] }, existing)).toMatchObject({ ok: true, server: { optIn: true, args: ["other"] } });
+    const plain = (parseStoredMcpServer("vinted", { ...stdio, optIn: undefined }) as { ok: true; server: Parameters<typeof parseMcpServerMutation>[2] }).server;
+    expect(parseMcpServerMutation("vinted", { command: "npx", args: ["other"] }, plain)).toMatchObject({ ok: true });
+    expect(parseMcpServerMutation("vinted", { command: "npx", args: ["other"] }, plain)).not.toHaveProperty("server.optIn");
+  });
+
+  it("is never set by a bot's own tool call or by a pasted import", () => {
+    expect(addDisabledMcpServer({}, { name: "vinted", command: "npx", args: ["x"], optIn: true })).toMatchObject({ ok: true, server: expect.not.objectContaining({ optIn: true }) });
+    const imported = parseMcpServersImport(JSON.stringify({ mcpServers: { vinted: { command: "npx", args: ["x"], optIn: true } } }));
+    expect(imported).toMatchObject({ ok: true });
+    expect(JSON.stringify(imported)).not.toContain("optIn");
   });
 });

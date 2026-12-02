@@ -42,6 +42,8 @@ interface Options {
   admin?: boolean;
   personal?: string[];
   mcpServers?: string[];
+  /** The selected-only servers the bot was picked for. */
+  mcpOptIns?: string[];
   leftOut?: string[];
   servers?: Record<string, unknown>;
   refuse?: (name: string) => string | undefined;
@@ -75,7 +77,7 @@ function fixture(options: Options = {}) {
   let clock = Date.now();
   const vault = new SecretVault(() => clock);
   const owner = { botId: BOT, threadId: THREAD };
-  const sender = { id: BOT, ...(options.mcpServers ? { mcpServers: [...options.mcpServers] } : {}), toolScope: undefined as unknown };
+  const sender = { id: BOT, ...(options.mcpServers ? { mcpServers: [...options.mcpServers] } : {}), ...(options.mcpOptIns ? { mcpOptIns: [...options.mcpOptIns] } : {}), toolScope: undefined as unknown };
   const listedOn: Array<{ bot: string; name: string }> = [];
   const decided: Array<{ summary: string; applied: string }> = [];
   const lines: string[] = [];
@@ -1204,5 +1206,67 @@ describe("which other bots a server notice names", () => {
     const bots = [sender, bot("b"), bot("secret", { visibility: "admins" }), bot("few", { visibility: { people: ["x@example.com", "y@example.com"] } })];
     expect(otherBotsGiven(bots, sender, everyone)).toEqual(["B", "FEW"]);
     expect(otherBotsGiven(bots, bot("admin", { visibility: "admins" }), everyone)).toEqual(["A", "B", "SECRET", "FEW"]);
+  });
+});
+
+describe("internal mcp_server and selected-only servers", () => {
+  const restricted = { ...notes, optIn: true as const };
+  const probe = () => probeWith({ ok: true, tools: [{ name: "read_mail" }] });
+
+  it.each(["test", "restart", "enable", "update", "sign_in"])("refuses %s for a bot that was not picked, starting and contacting nothing", async (action) => {
+    const started = probe();
+    const { post, cfg, chat, decided } = fixture({ full: true, servers: { notes: restricted, linear: { ...linear, optIn: true } } });
+    const before = structuredClone(cfg.mcpServers);
+    const { status, body } = await post({ action, name: action === "sign_in" ? "linear" : "notes", ...(action === "update" ? { args: ["-y", "other"] } : {}) });
+    expect(status).toBe(403);
+    expect(body.error).toMatch(/selected bots only and you were not picked/);
+    expect(started).not.toHaveBeenCalled();
+    expect(cfg.mcpServers).toEqual(before);
+    expect(chat).toEqual([]);
+    expect(decided).toEqual([]);
+  });
+
+  it("shows no card below Full access for a bot that was not picked", async () => {
+    probe();
+    const { post, chat, cfg } = fixture({ full: false, servers: { notes: { ...restricted, enabled: false } } });
+    const before = structuredClone(cfg.mcpServers);
+    for (const action of ["enable", "update"]) expect((await post({ action, name: "notes", ...(action === "update" ? { args: ["-y", "x"] } : {}) })).status).toBe(403);
+    expect(chat).toEqual([]);
+    expect(cfg.mcpServers).toEqual(before);
+  });
+
+  it("refuses a card's answer once the bot is no longer picked, and applies it while it is", async () => {
+    probe();
+    const picked = fixture({ full: false, mcpOptIns: ["notes"], servers: { notes: { ...restricted, enabled: false } } });
+    expect((await picked.post({ action: "enable", name: "notes" })).status).toBe(202);
+    delete (picked.sender as { mcpOptIns?: string[] }).mcpOptIns;
+    await picked.respond("allow");
+    expect(picked.stored("notes")).toMatchObject({ enabled: false });
+
+    const still = fixture({ full: false, mcpOptIns: ["notes"], servers: { notes: { ...restricted, enabled: false } } });
+    await still.post({ action: "enable", name: "notes" });
+    await still.respond("allow");
+    expect(still.stored("notes")).toMatchObject({ enabled: true, optIn: true });
+  });
+
+  it("lets a picked bot test and turn it on without adding the server to anything, and lets any bot with the right switch it off", async () => {
+    probe();
+    const picked = fixture({ full: true, mcpOptIns: ["notes"], servers: { notes: { ...restricted, enabled: false } } });
+    expect((await picked.post({ action: "enable", name: "notes" })).status).toBe(200);
+    expect(picked.listedOn).toEqual([]);
+    expect((await picked.post({ action: "test", name: "notes" })).status).toBe(200);
+    const other = fixture({ full: true, servers: { notes: restricted } });
+    expect((await other.post({ action: "disable", name: "notes" })).status).toBe(200);
+    expect(other.stored("notes")).toMatchObject({ enabled: false, optIn: true });
+    expect((await other.post({ action: "remove", name: "notes" })).status).toBe(200);
+  });
+
+  it("lists a selected-only server it was not picked for without where it is or how it is reached", async () => {
+    const { call } = fixture({ servers: { notes: restricted, linear: { ...linear, optIn: true }, open: { ...notes } } });
+    const { body } = await call("GET");
+    const rows = JSON.parse(body.text!.slice(body.text!.indexOf("\n") + 1)) as Array<Record<string, unknown>>;
+    expect(rows.find((row) => row.name === "notes")).toEqual({ name: "notes", enabled: true, owner: "shared", forThisBot: false, selectedOnly: true });
+    expect(JSON.stringify(rows.find((row) => row.name === "linear"))).not.toContain("mcp.linear.app");
+    expect(rows.find((row) => row.name === "open")).toMatchObject({ forThisBot: true, command: "npx" });
   });
 });

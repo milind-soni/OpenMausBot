@@ -11,6 +11,7 @@ import { setAdvancedMode } from "@/lib/interface-mode";
 const fixture = vi.hoisted(() => ({
   api: vi.fn(),
   config: null as null | { team?: { id: string; name: string } },
+  bots: [] as Array<{ id: string; name: string; hidden?: boolean }>,
   servers: [] as Array<Record<string, unknown>>,
   sharedHeaders: {} as Record<string, Record<string, string>>,
   personalMcp: [] as string[],
@@ -19,7 +20,7 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock("@/state/store", () => ({
   api: fixture.api,
-  useStore: () => ({ state: { config: fixture.config, bots: [] }, dispatch: vi.fn() }),
+  useStore: () => ({ state: { config: fixture.config, bots: fixture.bots }, dispatch: vi.fn() }),
 }));
 vi.mock("@/lib/app-links", () => ({ openExternalLink: vi.fn(async () => {}) }));
 vi.mock("@/lib/mcp-servers", () => ({ updateMcpServers: vi.fn() }));
@@ -54,6 +55,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   setLocale("en");
   fixture.config = null;
+  fixture.bots = [];
   fixture.servers = [];
   fixture.sharedHeaders = {};
   fixture.personalMcp = [];
@@ -131,6 +133,25 @@ describe("Adding an MCP server from one paste box", () => {
     expect(host.querySelector('[role="switch"][aria-label="Turn my-mcp off"]')?.getAttribute("aria-checked")).toBe("true");
     expect(host.innerHTML).not.toContain(SECRET);
     expect(calls("PUT")).toEqual([]);
+  });
+
+  it("saves a server for selected bots with the entry itself, and adds one for every bot as before", async () => {
+    fixture.bots = [{ id: "ps", name: "Personal Shopper" }, { id: "seller", name: "Seller" }];
+    await click("Add server");
+    await type("textarea[aria-label='Server link or setup command']", "https://mcp.vinted.example/mcp");
+    expect(host.querySelector("[data-mcp-add-access]")).not.toBeNull();
+    await click("Add");
+    expect(calls("POST", "/api/mcp/servers")[0]?.body).toEqual({ name: "vinted", type: "http", url: "https://mcp.vinted.example/mcp", headers: {} });
+
+    await click("Add server");
+    await type("textarea[aria-label='Server link or setup command']", "https://mcp.other.example/mcp");
+    await act(async () => ([...host.querySelectorAll("[data-mcp-add-access] label")].find((element) => element.textContent?.startsWith("Selected bots"))!.querySelector("input") as HTMLInputElement).click());
+    await click("Add");
+    expect(host.querySelector("[data-mcp-editor] [role=alert]")?.textContent).toBe("Tick at least one bot, or choose No bots.");
+    expect(calls("POST", "/api/mcp/servers")).toHaveLength(1);
+    await act(async () => (host.querySelector('[data-mcp-bot-row="ps"] input') as HTMLInputElement).click());
+    await click("Add");
+    expect(calls("POST", "/api/mcp/servers")[1]?.body).toEqual({ name: "other", type: "http", url: "https://mcp.other.example/mcp", headers: {}, access: { mode: "selected", bots: ["ps"] } });
   });
 
   it("says a saved server it can't reach is saved but off, and why, and turns it on from Try again", async () => {
@@ -616,5 +637,35 @@ describe("A saved server's switch", () => {
     } finally {
       now.mockRestore();
     }
+  });
+
+  it("goes to the unfinished choice of bots on a server that was saved before saving its bots failed, without testing or switching it on", async () => {
+    fixture.bots = [{ id: "ps", name: "Personal Shopper" }];
+    const base = fixture.api.getMockImplementation()!;
+    fixture.api.mockImplementation(async (path: string, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "POST" && path === "/api/mcp/servers") {
+        fixture.servers = [...fixture.servers, { name: "vinted", type: "http", url: "https://mcp.vinted.example/mcp", headerKeys: [], enabled: false, optIn: true, accessPending: true,
+          botAccess: { state: { kind: "none", bots: 1 }, newBots: false, templateDecides: false, pending: true } }];
+        throw Object.assign(new Error("Nothing was saved (disk full)."), { body: { added: true, name: "vinted", code: "not_saved", view: { enabled: false, pending: true } } });
+      }
+      if ((init?.method ?? "GET") === "GET" && path === "/api/mcp/servers/vinted/bots") {
+        return { enabled: false, optIn: true, pending: true, newBots: false, templateDecides: false, state: { kind: "none", bots: 1 }, fingerprint: "f1",
+          bots: [{ id: "ps", name: "Personal Shopper", hidden: false, busy: false, inherits: true, selected: false, status: "not-selected", editable: true }] };
+      }
+      return base(path, init);
+    });
+    await click("Add server");
+    await type("textarea[aria-label='Server link or setup command']", "https://mcp.vinted.example/mcp");
+    await act(async () => ([...host.querySelectorAll("[data-mcp-add-access] label")].find((element) => element.textContent?.startsWith("Selected bots"))!.querySelector("input") as HTMLInputElement).click());
+    await settle();
+    await act(async () => host.querySelector<HTMLInputElement>('[data-mcp-bot-row="ps"] input')!.click());
+    await click("Add");
+    expect(host.querySelector("[data-mcp-editor]"), "the editor closes: the server exists").toBeNull();
+    expect(host.textContent).toContain("vinted was added and is off, but choosing its bots did not finish");
+    expect(host.querySelector('[data-mcp-access="vinted"] [data-mcp-access-sheet]'), "its Bots section is open to finish").not.toBeNull();
+    expect(calls("POST", "/api/mcp/servers/vinted/test"), "never tested").toEqual([]);
+    expect(calls("PATCH", "/api/mcp/servers/vinted"), "never switched on").toEqual([]);
+    expect(host.querySelector('[role="switch"][aria-label="Turn vinted on"]')!.hasAttribute("disabled")).toBe(true);
+    expect(host.querySelector("[data-mcp-access-pending]")).not.toBeNull();
   });
 });

@@ -56,6 +56,12 @@ describe("new-bot templates", () => {
     ]) expect(newBotDefaultsSchema.safeParse({ profile }).success).toBe(false);
   });
 
+  it("accepts fixed server selections at creation and rejects per-bot grant updates", () => {
+    expect(resolveBotCreationDefaults(undefined, { settings: { mcpServers: ["notes"] } }).profile).toEqual({ mcpServers: ["notes"] });
+    expect(() => resolveBotCreationDefaults(undefined, { useDefaults: false, settings: { mcpOptIns: ["notes"] } })).toThrow("unsupported bot field: mcpOptIns");
+    expect(() => resolveBotCreationDefaults(undefined, { useDefaults: false, settings: { mcpSwitch: { all: true } } })).toThrow("unsupported bot field: mcpSwitch");
+  });
+
   it("never permits memory paths to escape the new bot's memory folder", () => {
     const accepted = { "MEMORY.md": "Index", "memory/preferences.md": "Keep replies short" };
     expect(newBotDefaultsSchema.parse({ memory: accepted }).memory).toEqual(accepted);

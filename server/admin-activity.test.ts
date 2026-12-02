@@ -14,6 +14,7 @@ import {
   changedPaths,
   configChangeRows,
   flushAdminActivity,
+  mcpAccessChangeRows,
   parseActivityWhat,
   pruneAdminActivity,
   readAdminActivityRange,
@@ -26,6 +27,15 @@ import { bindDecisionRetention, DEFAULT_DECISION_RETENTION_DAYS, type DecisionRo
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const dirs: string[] = [];
+
+it("keeps personal MausBot access changes out of the team audit", () => {
+  const selection = { before: {}, after: { mcpOptIns: ["notes"] } };
+  const rows = mcpAccessChangeRows([
+    { id: "personal", name: "MausBot", ...selection },
+    { id: "team", name: "Team bot", ...selection },
+  ], (id) => id === "personal");
+  expect(rows).toMatchObject([{ target: { id: "team" }, changed: ["mcpOptIns"] }]);
+});
 const tempDir = () => {
   const dir = mkdtempSync(join(tmpdir(), "omb-admin-activity-"));
   dirs.push(dir);

@@ -417,3 +417,19 @@ it("still forgets the sign-in when forgetting the server's Vault items fails", (
   expect(() => host.botDeleted("iris")).toThrow("vault write failed");
   expect(forgotten).toEqual(["linear_iris"]);
 });
+
+it("starts a selected-only server only for the bots picked for it, and starts nothing for the rest", async () => {
+  const picked = { id: "iris", name: "Iris", mcpOptIns: ["lab"] }, listed = { id: "paul", name: "Paul", mcpServers: ["notes", "lab"] };
+  const { cfg, host, started } = setup({ bots: [picked, PAUL, ROSA, listed] });
+  cfg.mcpServers!.lab = { command: "npx", args: ["lab-mcp"], enabled: true, optIn: true } as never;
+  await host.prepare(picked);
+  await host.prepare(PAUL);
+  await host.health.settled();
+  expect(Object.keys(host.mounted(picked))).toContain("lab");
+  expect(Object.keys(host.mounted(PAUL)), "a bot on every server that was not picked").not.toContain("lab");
+  expect(Object.keys(host.mounted(listed)), "a fixed list that names it").toContain("lab");
+  expect(host.mounted(ROSA)).toEqual({});
+  expect(host.given(picked)).toContain("lab");
+  expect(host.given(PAUL)).not.toContain("lab");
+  expect(started.filter((entry) => entry.startsWith("lab:")), "never started for a bot it is not for").toEqual(["lab:iris"]);
+});

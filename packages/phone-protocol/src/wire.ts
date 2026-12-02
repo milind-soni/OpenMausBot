@@ -384,8 +384,8 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   checkWork?: import("./check-work.ts").CheckWork;
   /** false: the workspace's helper model never writes this bot's background texts. Absent or true: allowed. */
   helperModel?: boolean;
-  /** Which of the app-wide MCP servers this bot mounts, by name. */
-  mcpServers?: string[];
+  /** Which of the app-wide MCP servers this bot mounts, by name; absent: every enabled one. `mcpOptIns`: the selected-only ones it was picked for while it has no list. */
+  mcpServers?: string[]; mcpOptIns?: string[];
   /** Owner-selected original tool identities. An empty allowlist permits none. */
   toolScope?: ToolScope;
   /** Id of a named browser profile; absent = the bot's own private session. */

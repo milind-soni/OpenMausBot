@@ -171,7 +171,7 @@ export class CloudSendError extends Error {
 export function namedRefusal(answer: { status: number; body: any }): { message: string; errorKey: string; errorParams: Record<string, string | number> } | null;
 export function unanswered(error: unknown): boolean;
 
-export function botPatch(bot: Record<string, unknown>, parts: string[], cloudBots: ReadonlySet<string>): Record<string, unknown>;
+export { botPatch } from "./cloud-send-parts.mjs";
 export function parseSendState(value: unknown): { v: 1; clouds: Record<string, any> };
 export function sendNotice(snapshot: CloudSendSnapshot): CloudSendNotice;
 
