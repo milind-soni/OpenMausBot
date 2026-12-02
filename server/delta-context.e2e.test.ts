@@ -1121,6 +1121,37 @@ it("does not hand the model a queued follow-up that a restart recovered with an 
   expect(f.prompt(next)).not.toContain("RECOVERED_FOLLOWUP");
 }), hostTimeout(90_000));
 
+it("after a restart onto a CLI that cannot refresh the prompt, rebuilds with the queued result and updated soul", () => fixture(async (f) => {
+  await warmUp(f);
+  const original = f.nativeSession();
+  f.plan[f.lead.id] = { reply: "EXTERNAL_RESULT_MARK", gateFile: f.gate("lead") };
+  f.plan[f.chief.id] = { turns: [{}, f.delegate("build", [f.lead], "Build the export"), { reply: "Reviewed", gateFile: f.gate("return") }] };
+  await f.send("Please have Engineering build the export.");
+  await leadRunning(f);
+  await expect.poll(async () => (await f.messages()).some((m: any) => m.role === "bot" && m.text === "Assigned"), { timeout: 15_000 }).toBe(true);
+  f.open(f.gate("lead"));
+  // The return turn reads its prompt (the result is still unseen) and holds before the provider acts on it.
+  await expect.poll(() => f.consumed(), { timeout: 20_000 }).toBe(3);
+  await f.api(`/api/bots/${f.chief.id}`, { soul: "RESTART_SOUL_MARK Always answer in German." }, "PATCH");
+  await f.restart(() => {}, "SIGTERM", { FAKE_CLAUDE_VERSION: "2.1.197" });
+
+  f.plan[f.chief.id] = { reply: "Answered after restart" };
+  await f.send("What did Engineering find?");
+  await f.wait();
+  const rebuilt = f.turns().filter((turn: any) => f.prompt(turn).includes("What did Engineering find?")).at(-1);
+  expect(f.launches().at(-1).resume).toBeNull();
+  expect(rebuilt.system).toContain("RESTART_SOUL_MARK");
+  expect(count(f.prompt(rebuilt), "EXTERNAL_RESULT_MARK")).toBe(1);
+  const replacement = f.nativeSession();
+  expect(replacement).not.toBe(original);
+
+  f.plan[f.chief.id] = { reply: "Nothing new" };
+  await f.send("And now?");
+  await f.wait();
+  expect(f.nativeSession()).toBe(replacement);
+  expect(f.prompt(f.turns().at(-1))).not.toContain("EXTERNAL_RESULT_MARK");
+}), hostTimeout(120_000));
+
 it("resumes a delegated return with the updated soul when teammates finish", () => fixture(async (f) => {
   await warmUp(f);
   f.plan[f.lead.id] = { reply: "SOUL_CHANGE_RESULT", gateFile: f.gate("lead") };

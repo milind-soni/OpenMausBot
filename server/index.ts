@@ -7688,7 +7688,7 @@ async function beginTurn(
       const followed = folderToFollow(bot, threadId, task.cwd, { worksInFolders: supportsWorkspaceFiles(instance.driverKind), keepsPrivateFolder: guestConfined || linkLimited || cloudGuestOpened(threadId) });
       const strictResume = instance.adapter.capabilities.strictResume === true;
       const externalContextMarker = isExternalContextMarker(task.lastInstanceId) ? task.lastInstanceId : undefined;
-      const resuming = resumePlan({ task, instanceId, strictResume, refreshesPrompt: strictResume && instance.driverKind === "claudeAgent", compacted: selection.compacted, recordId: record?.id, folderChanged: followed !== undefined,
+      const resuming = resumePlan({ task, instanceId, refreshesPrompt: strictResume && instance.driverKind === "claudeAgent", compacted: selection.compacted, recordId: record?.id, folderChanged: followed !== undefined,
         contextOrder, replayable, externalMarker: externalContextMarker, coordinationResumed: Boolean(opts?.coordination?.resumed), effort });
       // After a rewind the native session still holds the abandoned branch; the flag clears only once dispatched, or a failed dispatch loses the next attempt's history.
       const { contextReset, rewound, fresh, unseen, externalUpdate } = resuming;
@@ -7733,7 +7733,7 @@ async function beginTurn(
           turnText: withUnseenMessages(unseenBlock, contextTurnText),
           images: replayed ? [...replay.images, ...turnImages] : turnImages, videos: turnVideos,
           resumeCursor, sessionReset: !resume, recoveryText,
-          handoff: strictResume ? {
+          handoff: (strictResume || resuming.handed !== undefined) ? {
             botId: bot.id, instanceId, config, resumeCursor: typeof resumeCursor === "string" ? resumeCursor : undefined,
             ...(instance.driverKind === "codex" ? { effort: effort ?? null } : {}),
             started: sessionStart(contextOrder, replayed ? windowIds : [], carried),

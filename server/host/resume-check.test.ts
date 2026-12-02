@@ -111,6 +111,13 @@ describe("whether the next turn carries on a session", () => {
     expect(setup(unseen).resumes()).toBe(true);
   });
 
+  it("still uses the delivery ledger when the CLI cannot promise a strict resume", () => {
+    const unseen = { handedMessages: { claude: handedAll({ through: "m1", config: "old" }) } };
+    expect(setup(unseen, { keep: ["m3"], strict: false }).resumes()).toBe(false);
+    expect(setup({}, { strict: false }).resumes()).toBe(true);
+    expect(setup({ handedMessages: { claude: handedAll({ session: "other" }) } }, { strict: false }).resumes()).toBe(false);
+  });
+
   it("is never true for a task that is gone", () => {
     const { check, input } = setup();
     const gone = createResumeCheck({ store: { taskByThread: () => undefined, activePath: () => messages } as never, directContext: () => [], latestCompaction: () => undefined, context: () => undefined,
