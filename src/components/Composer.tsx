@@ -15,6 +15,7 @@ import { uploadDraftImage } from "@/lib/composer-uploads";
 import { intakeFilesWithNotice } from "@/lib/attach-notice";
 import { activeLocale, t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
+import { continueComposerList } from "@/lib/composer-list";
 import { isDictationToggle, isMacPlatform } from "@/lib/keyboard-shortcuts";
 import { imeComposing, sendKeyLabel, sendsMessage, useSendKey } from "@/lib/send-key";
 import { alternateSend, alternateSendLabel, useFollowUpDefault } from "@/lib/follow-up"; import { followUpChoices, resolveFollowUp, type FollowUp } from "../../shared/follow-up";
@@ -909,6 +910,8 @@ export function Composer({
                 return;
               }
               send(followUpFor(alternateSend(e.nativeEvent, sendKey)));
+            } else if (e.key === "Enter" && !e.altKey && continueComposerList(e.currentTarget, editText)) {
+              e.preventDefault();
             }
             if (e.key !== "Escape") return;
             if (recording) stopDictation();
