@@ -346,7 +346,7 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
 
   // A run waiting on a card still counts toward its webhook's unfinished runs, so new events are refused until it is answered.
   const refused = (sources.webhooks?.listAttempts() ?? []).filter((attempt) => attempt.statusCode === 429 && /unfinished/.test(attempt.reason ?? ""));
-  for (const run of refused.length ? sources.routines?.listRuns() ?? [] : []) {
+  for (const run of refused.length ? sources.routines?.listRuns(now - NEEDS_YOU_WINDOW_MS) ?? [] : []) {
     if (run.status !== "waiting" || !run.webhookId || !run.threadId) continue;
     const since = run.startedAt ?? run.scheduledFor;
     if (!refused.some((attempt) => attempt.webhookId === run.webhookId && attempt.receivedAt >= since)) continue;
