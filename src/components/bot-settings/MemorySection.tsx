@@ -32,6 +32,7 @@ import {
 import { localizedRelativeTime } from "@/lib/relative-time";
 import { shortPath } from "@/lib/short-path";
 import { activeLocale, t } from "@/lib/i18n";
+import { randomUuid } from "@/lib/random-uuid";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { roomMemoryCaptureEnabled } from "@/lib/feature-flags";
 import { api, ApiError, type Bot, type ConfigStatus } from "@/state/store";
@@ -350,7 +351,28 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
         />
       )}
 
-      {overview && <MemoryGauge index={overview.index} />}
+      {overview && (
+        <MemoryGauge
+          index={overview.index}
+          askName={bot.name}
+          onAsk={bot.busy ? undefined : () => {
+            const { index } = overview;
+            dispatch({ type: "toggleSettings", open: false });
+            dispatch({
+              type: "send",
+              botId: bot.id,
+              threadId: bot.threadId,
+              sendId: randomUuid(),
+              text: t("memory.capacity.askPrompt", {
+                lines: index.lines,
+                maxLines: index.maxLines,
+                bytes: formatBytes(index.bytes),
+                maxBytes: formatBytes(index.maxBytes),
+              }),
+            });
+          }}
+        />
+      )}
 
       {bot.memoryEnabled !== false && <MemoryUpkeepCard
         enabled={bot.memoryUpkeep !== false}
@@ -559,23 +581,28 @@ export function MemoryUpkeepCard({
   );
 }
 
-export function MemoryGauge({ index }: { index: MemoryCapacity }) {
+export function MemoryGauge({ index, askName, onAsk }: { index: MemoryCapacity; askName?: string; onAsk?: () => void }) {
   const status = capacityStatus(index);
   const fill = status.level === "over" ? "bg-danger" : status.level === "near" ? "bg-warning" : "bg-accent";
   return (
-    <div className={cn("rounded-xl p-4", status.level === "over" ? "border border-danger/30 bg-danger/10" : "bg-card")}>
-      <div className="flex items-center justify-between gap-3 text-[13px]">
+    <div className={cn("min-w-0 rounded-xl p-4", status.level === "over" ? "border border-danger/30 bg-danger/10" : "bg-card")}>
+      <div className="flex min-w-0 flex-col gap-1 text-[13px]">
         <span className="font-medium text-ink">{t("memory.capacity.title")}</span>
-        <span className={cn("text-[12px]", status.level === "over" ? "text-danger" : "text-ink-secondary")}>
+        <span className={cn("text-[12px] leading-snug", status.level === "over" ? "text-danger" : "text-ink-secondary")}>
           {t("memory.capacity.summary", { lines: index.lines, maxLines: index.maxLines, bytes: formatBytes(index.bytes), maxBytes: formatBytes(index.maxBytes) })}
         </span>
       </div>
       <GaugeBar label={t("memory.capacity.lines")} share={status.lineShare} fill={fill} />
       <GaugeBar label={t("memory.capacity.size")} share={status.byteShare} fill={fill} />
       <p className={cn("mt-2 text-[13px] leading-relaxed", status.level === "over" ? "text-danger" : "text-ink-secondary")}>
-          {status.warning ?? t("memory.capacity.sentence", { lines: index.lines, maxLines: index.maxLines, bytes: formatBytes(index.bytes), maxBytes: formatBytes(index.maxBytes), maxLoaded: index.maxLines })}
+        {status.warning ?? t("memory.capacity.sentence", { lines: index.lines, maxLines: index.maxLines, bytes: formatBytes(index.bytes), maxBytes: formatBytes(index.maxBytes), maxLoaded: index.maxLines })}
       </p>
-      {status.warning && <p className="mt-1 text-[12px] text-ink-secondary">{t("memory.capacity.sentence", { lines: index.lines, maxLines: index.maxLines, bytes: formatBytes(index.bytes), maxBytes: formatBytes(index.maxBytes), maxLoaded: index.maxLines })}</p>}
+      {status.warning && <p className="mt-1 text-[12px] leading-relaxed text-ink-secondary">{t("memory.capacity.sentence", { lines: index.lines, maxLines: index.maxLines, bytes: formatBytes(index.bytes), maxBytes: formatBytes(index.maxBytes), maxLoaded: index.maxLines })}</p>}
+      {status.level === "over" && onAsk && askName && (
+        <button type="button" className={cn(buttonCls, "mt-3")} onClick={onAsk}>
+          {t("memory.capacity.askBot", { name: askName })}
+        </button>
+      )}
     </div>
   );
 }
@@ -584,7 +611,7 @@ function GaugeBar({ label, share, fill }: { label: string; share: number; fill: 
   const width = `${Math.min(100, Math.round(share * 100))}%`;
   return (
     <div className="mt-2 flex items-center gap-2 text-[12px] text-ink-secondary">
-      <span className="w-10 shrink-0">{label}</span>
+      <span className="w-24 shrink-0">{label}</span>
       <div
         className="h-1.5 flex-1 overflow-hidden rounded-full bg-inset"
         role="meter"
