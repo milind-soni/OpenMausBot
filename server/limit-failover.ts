@@ -12,6 +12,8 @@ import { hostTimeZone } from "./turn-clock.ts";
 
 /** An engine instance with one of these keys bills each use instead of drawing on a subscription's limit. */
 const PAY_PER_USE_KEYS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "XAI_API_KEY"];
+/** Engines this app signs in only with a subscription account: no key in their environment makes one bill each use. */
+const ACCOUNT_ONLY_DRIVERS: ReadonlySet<string> = new Set(["antigravityAgent"]);
 
 type Engine = { instanceId: string; driverKind: string };
 
@@ -22,7 +24,7 @@ export function limitBackupAllowed(from: Engine, to: Engine, toConfig?: Pick<Ins
   fromConfig?: Pick<InstanceConfig, "environment" | "access">): boolean {
   if (to.instanceId === from.instanceId) return false;
   if (!otherSignInOfSameSubscription(from, to)) return true;
-  return billsEachUse(toConfig) || billsEachUse(fromConfig);
+  return !ACCOUNT_ONLY_DRIVERS.has(to.driverKind) && (billsEachUse(toConfig) || billsEachUse(fromConfig));
 }
 
 /** An engine instance that bills each use (a pay-per-use key, as its access or in its environment) instead of drawing on
