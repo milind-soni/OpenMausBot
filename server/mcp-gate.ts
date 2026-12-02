@@ -10,7 +10,7 @@ import { APP_ONLY_REFUSAL, AppObserver, GATE_APPS_ENV, modelVisible, parseAppMou
 import { directoryCallTarget, isDirectoryTool } from "./mcp-directory.ts";
 import { QUERY_TOOL, QUERY_TOOL_NAME, ResultStore, answerQuery, describeShape, exampleQuery } from "./mcp-shape.ts";
 import { fitToolList } from "./mcp-tool-schema.ts";
-import { DEFAULT_RESULT_BUDGET, type HeldResult, trimResultText, trimStructured } from "./mcp-trim.ts";
+import { type HeldResult, normalizeResultBudget, trimResultText, trimStructured } from "./mcp-trim.ts";
 import { descendantsOf, signalTree, stopTree, type TreeProcess } from "./proc-descendants.ts";
 import { killCliTree } from "./procs.ts";
 import { readStdioLines } from "./stdio-lines.ts";
@@ -42,8 +42,7 @@ const GATE_ENV_KEYS = ["OMB_GATE_NAME", "OMB_GATE_SPILL_DIR", "OMB_GATE_BUDGET",
 const gateEnv = gateEnvironment();
 const NAME = gateEnv.OMB_GATE_NAME || "mcp";
 const SPILL_DIR = gateEnv.OMB_GATE_SPILL_DIR || "";
-const rawBudget = Number(gateEnv.OMB_GATE_BUDGET);
-const BUDGET = Number.isFinite(rawBudget) && rawBudget >= 0 ? rawBudget : DEFAULT_RESULT_BUDGET;
+const BUDGET = normalizeResultBudget(Number(gateEnv.OMB_GATE_BUDGET));
 const SPILL_MAX_AGE_MS = 24 * 60 * 60_000;
 const SPILL_HINT = gateEnv.OMB_GATE_SPILL_HINT === "1";
 const DIRECTORY = gateEnv.OMB_GATE_DIRECTORY === "1";
@@ -183,15 +182,21 @@ function trimCallResult(result: Json, tool: string): boolean {
   const total = textBlocks.reduce((sum, block) => sum + block.text.length, 0);
   if (!textBlocks.length || total <= BUDGET) return false;
 
-  const share = Math.floor(BUDGET / textBlocks.length);
   const path = spill(tool, textBlocks.map((block) => block.text).join("\n"));
   const held = textBlocks.length === 1 ? hold(tool, textBlocks[0]!.text) : undefined;
   const structuredIsText = textBlocks.length === 1 && Boolean(result.structuredContent) && typeof result.structuredContent === "object"
     && sameJson(textBlocks[0]!.text, result.structuredContent);
   let trimmed = false;
   let keptValue: unknown;
+  let blocksLeft = textBlocks.filter((block) => block.text.length > 0).length;
+  let omissionPending = blocksLeft > BUDGET;
+  let remaining = BUDGET - Number(omissionPending);
   for (const block of textBlocks) {
+    if (!block.text.length) continue;
+    const share = Math.ceil(remaining / blocksLeft--);
+    if (share === 0) { block.text = omissionPending ? "…" : ""; omissionPending = false; trimmed = true; continue; }
     const outcome = trimResultText({ text: block.text, budget: share, spillPath: path, spillHint: SPILL_HINT, toolName: tool, held });
+    remaining -= outcome.text.length;
     if (!outcome.trimmed) continue;
     block.text = outcome.text;
     keptValue = outcome.value;
