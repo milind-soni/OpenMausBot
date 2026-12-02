@@ -197,9 +197,7 @@ export interface GroupTask {
   unread?: boolean;
   lastReadMessageId?: string;
   origin?: import("../../shared/wire").ForkOrigin;
-  title: string;
-  /** "manual" once a person named the thread; the server's own titles are "automatic". */
-  titleMode?: "automatic" | "manual";
+  title: string; titleMode?: "automatic" | "manual";
   createdAt: number;
   pinnedCwd?: string | null;
   pinnedMessageId?: string;
