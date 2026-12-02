@@ -7095,7 +7095,6 @@
   "teamFiles.noPreview": "Não há visualização para este tipo de arquivo. Baixe-o para abrir.",
   "teamFiles.previewTooLarge": "Grande demais para visualizar aqui. Baixe-o para abrir.",
   "teamFiles.empty.title": "Nada aqui ainda",
-  "teamFiles.empty.body": "Solte arquivos aqui ou envie-os. Todos na equipe e todos os bots podem lê-los.",
   "teamFiles.drop": "Solte para enviar aqui",
   "teamFiles.used": "{used} de {cap} usados",
   "teamFiles.loadFailed": "Não foi possível carregar os arquivos da equipe.",
@@ -12670,11 +12669,10 @@
   "inbox.myWork.reason.assigned": "Atribuído a você",
   "inbox.myWork.reason.mention": "Mencionado",
   "team.people.invalidEmail": "Informe um endereço de e-mail válido.",
-  "teamWelcome.departments": "Seus departamentos:",
+  "teamWelcome.departments": "Seus departamentos",
   "teamFiles.scopeLabel": "Escopo dos arquivos",
   "teamFiles.scopeAll": "Toda a Organização",
   "teamFiles.departmentEmpty.title": "Nenhum arquivo em {department} ainda",
-  "teamFiles.departmentEmpty.body": "Envie arquivos ou crie uma pasta aqui para organizar os arquivos compartilhados de {department}.",
   "automations.departmentEmpty": "Nenhuma automação para {department} ainda.",
   "automations.filterEmpty": "Nenhuma automação corresponde a este filtro."
 }

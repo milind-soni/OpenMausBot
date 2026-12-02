@@ -7464,7 +7464,6 @@
   "teamFiles.noPreview": "No preview for this kind of file. Download it to open it.",
   "teamFiles.previewTooLarge": "Too large to preview here. Download it to open it.",
   "teamFiles.empty.title": "Nothing here yet",
-  "teamFiles.empty.body": "Drop files here or upload them. Everyone on the team and every bot can read them.",
   "teamFiles.drop": "Drop to upload here",
   "teamFiles.used": "{used} of {cap} used",
   "teamFiles.loadFailed": "Team files couldn't be loaded.",
@@ -12670,11 +12669,10 @@
   "inbox.myWork.reason.assigned": "Assigned to you",
   "inbox.myWork.reason.mention": "Mentioned",
   "team.people.invalidEmail": "Enter a valid email address.",
-  "teamWelcome.departments": "Your departments:",
+  "teamWelcome.departments": "Your departments",
   "teamFiles.scopeLabel": "Files scope",
   "teamFiles.scopeAll": "All Organization",
   "teamFiles.departmentEmpty.title": "No files in {department} yet",
-  "teamFiles.departmentEmpty.body": "Upload files or create a folder here to organize shared files for {department}.",
   "automations.departmentEmpty": "No automations for {department} yet.",
   "automations.filterEmpty": "No automations match this filter."
 }

@@ -7402,7 +7402,6 @@
   "teamFiles.noPreview": "Nessuna anteprima per questo tipo di file. Scaricalo per aprirlo.",
   "teamFiles.previewTooLarge": "Troppo grande da vedere qui. Scaricalo per aprirlo.",
   "teamFiles.empty.title": "Ancora niente qui",
-  "teamFiles.empty.body": "Getta i file qui o caricali. Tutti nella squadra e ogni bot possono leggerli.",
   "teamFiles.drop": "Vai a caricare qui",
   "teamFiles.used": "{used} di {cap} usato",
   "teamFiles.loadFailed": "I file del team non potrebbero essere caricati.",

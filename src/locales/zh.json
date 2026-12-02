@@ -7383,7 +7383,6 @@
   "teamFiles.noPreview": "这种文件类型没有预览。请下载后打开。",
   "teamFiles.previewTooLarge": "文件过大，无法在此预览。请下载后打开。",
   "teamFiles.empty.title": "这里还没有内容",
-  "teamFiles.empty.body": "把文件拖到这里或上传文件。团队所有人和每个机器人都能读取它们。",
   "teamFiles.drop": "松开以上传到此处",
   "teamFiles.used": "已用 {used}，共 {cap}",
   "teamFiles.loadFailed": "无法加载团队文件。",

@@ -11664,7 +11664,6 @@
   "teamFiles.noPreview": "此檔案類型不支援預覽，請下載後再開啟。",
   "teamFiles.previewTooLarge": "檔案過大，無法在此預覽，請下載後再開啟。",
   "teamFiles.empty.title": "尚無任何內容",
-  "teamFiles.empty.body": "將檔案拖曳至此處或點擊上傳，團隊所有成員與每個機器人皆可讀取。",
   "teamFiles.drop": "放開滑鼠即可上傳至此處",
   "teamFiles.used": "已使用 {used}／{cap}",
   "teamFiles.loadFailed": "無法載入團隊檔案。",

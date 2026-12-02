@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { Building2, Lock } from "lucide-react";
+import { Lock } from "lucide-react";
 import { WindowDragStrip } from "@/components/DesktopCapabilities";
 import { PRIMARY, QUIET } from "@/components/cloud-welcome/parts";
 import { PersonFace } from "@/components/TeamOwner";
@@ -58,14 +58,9 @@ export function TeamWelcome({ team, invitedBy }: { team: { id: string; name: str
         </p>
         {myDepartments.length > 0 && (
           <div data-team-welcome-departments className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 text-[12px] font-medium text-ink-secondary">
-              <Building2 size={13} aria-hidden="true" />
-              {t("teamWelcome.departments")}
-            </span>
+            <span className="me-0.5 text-[13px] text-ink-secondary">{t("teamWelcome.departments")}</span>
             {myDepartments.map((department) => (
-              <span key={department} className="rounded-full border border-accent/25 bg-accent/10 px-2.5 py-0.5 text-[12px] font-medium text-accent">
-                {department}
-              </span>
+              <span key={department} className="ui-chip border border-hairline text-ink">{department}</span>
             ))}
           </div>
         )}

@@ -7383,7 +7383,6 @@
   "teamFiles.noPreview": "ไม่มีตัวอย่างสำหรับไฟล์ประเภทนี้ ดาวน์โหลดเพื่อเปิด",
   "teamFiles.previewTooLarge": "ไฟล์ใหญ่เกินกว่าจะแสดงตัวอย่างที่นี่ ดาวน์โหลดเพื่อเปิด",
   "teamFiles.empty.title": "ยังไม่มีไฟล์",
-  "teamFiles.empty.body": "วางไฟล์หรืออัปโหลด ทุกคนในทีมและบอททุกตัวอ่านไฟล์ได้",
   "teamFiles.drop": "วางเพื่ออัปโหลดที่นี่",
   "teamFiles.used": "ใช้ไป {used} จาก {cap}",
   "teamFiles.loadFailed": "โหลดไฟล์ทีมไม่สำเร็จ",
