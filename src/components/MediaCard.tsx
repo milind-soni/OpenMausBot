@@ -1,5 +1,5 @@
-import { Clapperboard, Download, Image as ImageIcon, ImageOff, VideoOff } from "lucide-react";
-import { use, useEffect, useMemo, useState } from "react";
+import { Clapperboard, Download, Image as ImageIcon, ImageOff, Pencil, VideoOff } from "lucide-react";
+import { use, useContext, useEffect, useMemo, useState } from "react";
 
 import { messageVideoLink, VideoAttachment } from "@/components/AttachmentGallery";
 import {
@@ -7,6 +7,9 @@ import {
   type MessageAttachmentContext, type PreviewImage,
 } from "@/components/AttachmentPreview";
 import { BOT_BUBBLE_FINISH } from "@/components/chat-bubble";
+import { ChatRowsContext } from "@/components/ChatRows";
+import { appendDraftAttachments } from "@/lib/drafts";
+import { randomUuid } from "@/lib/random-uuid";
 import { ChatBusyContext } from "@/components/MessageActions";
 import { ShimmerPhrase } from "@/components/TurnPresence";
 import { useNow } from "@/lib/cloud-work";
@@ -39,6 +42,12 @@ function elapsedText(ms: number): string {
 function madeImage(row: Row): PreviewImage | null {
   const file = mediaFile(row);
   return file?.kind === "image" ? previewImage(file.path, mediaFileName(row.media)) : null;
+}
+
+/** Puts a made image in this chat's message box, so the next message changes it or starts from it. */
+function editInComposer(botId: string, threadId: string, file: MediaCardFile, name: string): void {
+  appendDraftAttachments(`bot:${botId}:${threadId}`, [{ kind: "image", id: randomUuid(), path: file.path, name: `${name}.${file.mime.split("/")[1] ?? "png"}`, size: 0, mime: file.mime }]);
+  requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-tour="composer"] textarea')?.focus());
 }
 
 function cardWidth(ratio: number): string {
@@ -100,6 +109,7 @@ export function MediaCard({ message, threadId }: { message: Row; threadId: strin
   const now = useNow(phase === "making" && clip, 1000);
   const [viewing, setViewing] = useState(false);
   const context = useMemo(() => ({ threadId, messageId: message.id }), [threadId, message.id]);
+  const rows = useContext(ChatRowsContext);
   if (phase === "failed" || phase === "stalled") return <EndedLine card={card} phase={phase} />;
 
   const ratio = mediaTileRatio(card);
@@ -119,7 +129,7 @@ export function MediaCard({ message, threadId }: { message: Row; threadId: strin
         )}
       </div>
       <figcaption className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
-        <div className="min-w-40 flex-1">
+        <div className="min-w-56 flex-1">
           {made ? (
             <>
               <p dir="auto" title={card.prompt} className="truncate text-[13px] leading-[18px]">{card.prompt}</p>
@@ -137,10 +147,19 @@ export function MediaCard({ message, threadId }: { message: Row; threadId: strin
             </>
           )}
         </div>
-        {image?.downloadUrl && (
-          <a href={image.downloadUrl} download={image.downloadName} className="ui-button ui-button-sm shrink-0">
-            <Download size={14} aria-hidden="true" />{t("attach.download")}
-          </a>
+        {image && (
+          <div className="flex shrink-0 items-center gap-2">
+            {file && rows && (
+              <button type="button" data-media-edit className="ui-button ui-button-sm" onClick={() => editInComposer(rows.botId, threadId, file, mediaFileName(card))}>
+                <Pencil size={14} aria-hidden="true" />{t("media.edit")}
+              </button>
+            )}
+            {image.downloadUrl && (
+              <a href={image.downloadUrl} download={image.downloadName} className="ui-button ui-button-sm">
+                <Download size={14} aria-hidden="true" />{t("attach.download")}
+              </a>
+            )}
+          </div>
         )}
         {file && !image && <DownloadClip clip={file} message={context} />}
       </figcaption>

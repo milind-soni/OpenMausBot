@@ -64,3 +64,19 @@ it("draws a run of working files as one strip of small pictures, never as cards"
   expect(host.querySelectorAll('[data-look="media-strip"] img')).toHaveLength(2);
   expect(host.querySelector('[data-look="media-strip"] p')!.textContent).toBe("Making working files… 2 of 3");
 });
+
+it("puts a made image in the chat's message box with Edit, and offers no Edit outside a bot's chat", async () => {
+  const drafts = await import("@/lib/drafts");
+  const { ChatRowsContext } = await import("./ChatRows");
+  setLocale("en");
+  const host = document.createElement("div");
+  document.body.append(host);
+  const message = row("a", done, [picture("harbour")]);
+  const rows = { botId: "bot", threadId: "thread" } as unknown as NonNullable<Parameters<typeof ChatRowsContext.Provider>[0]["value"]>;
+  await act(async () => { createRoot(host).render(createElement(ChatRowsContext, { value: rows }, createElement(MediaRow, { message, strips: new Map(), threadId: "thread" }))); });
+  await act(async () => { host.querySelector<HTMLButtonElement>("[data-media-edit]")!.click(); });
+  expect(drafts.getDraftAttachments(localStorage, "bot:bot:thread")).toEqual([
+    expect.objectContaining({ kind: "image", path: "/store/harbour.png", mime: "image/png", name: "a-quiet-harbour-at-sunrise.png" }),
+  ]);
+  expect((await draw([row("b", done, [picture("harbour")])], false)).querySelector("[data-media-edit]")).toBeNull();
+});

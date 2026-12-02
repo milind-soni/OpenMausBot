@@ -12650,6 +12650,7 @@
   "media.workingFiles.one": "{count} working file",
   "media.workingFilesMaking": "Making working files… {made} of {count}",
   "media.workingFilesLost": "{count} not made",
+  "media.edit": "Edit",
   "media.connection.uses": "Uses your {provider} connection",
   "media.connection.separate": "Uses a separate {provider} key saved for images",
   "media.connection.none": "No {provider} connection yet",
