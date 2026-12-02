@@ -4,7 +4,6 @@ import type { ChildProcess } from "node:child_process";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { dirname, join } from "node:path";
 import { stageAntigravitySkills } from "./antigravity-skills.ts";
-import { antigravityAccount } from "./antigravity-account.ts";
 import type {
   DriverCreateInput,
   ModelCatalog,
@@ -22,13 +21,11 @@ import {
   antigravityCliSessionMode,
   antigravityCliTakesHttpMcp,
   antigravityCliToolBudget,
-  antigravityClientInfo,
   antigravityLaunchArgs,
   antigravityProfileAuthenticated,
   antigravityProfileDirectory,
   antigravitySessionSetup,
   antigravityTakesSystemPrompt,
-  antigravityCliTokenPath,
   antigravityTokenPath,
   authorizationUrlFromLine,
   noteAntigravitySignedIn,
@@ -49,14 +46,12 @@ import { AcpDiscoveryRpcError, AcpDiscoveryTimeoutError } from "./acp/custom-mod
 import {
   antigravityInstallRunning,
   antigravityManagedInstallAvailable,
-  isAntigravityNativeAlias,
-  isAntigravityPinnedAlias,
   antigravityPathRunsNativeCli,
   installAntigravityRuntime,
+  refuseAntigravityTooOld,
   resolveAntigravityRuntime,
   type AntigravityRuntime,
 } from "./antigravity-runtime.ts";
-import { ANTIGRAVITY_NATIVE_CLI } from "./antigravity-cli-install.ts";
 import { acpFileEditWithin } from "./permission-command.ts";
 import { resolveAntigravityReleaseAsset } from "./antigravity-release.ts";
 import { AntigravityProcesses, stopOrphanedAntigravityRuntimesOnce } from "./antigravity-processes.ts";
@@ -185,7 +180,7 @@ const support: AcpSupport = {
     docsUrl: "https://github.com/agentclientprotocol/registry/tree/main/antigravity-acp",
     ...(antigravityManagedInstallAvailable()
       // A client from before the native CLI shows this size whatever else is sent: the pinned archive's, or none.
-      ? { managed: { label: "Install official Antigravity", downloadBytes: managedAsset?.archiveBytes ?? 0, ...(ANTIGRAVITY_NATIVE_CLI ? { sizeUnknown: true as const } : {}) } }
+      ? { managed: { label: "Install official Antigravity", downloadBytes: managedAsset?.archiveBytes ?? 0, sizeUnknown: true as const } }
       : {}),
   },
   images: true,
@@ -273,11 +268,13 @@ const support: AcpSupport = {
     },
   },
   processStarted: (child, instanceId) => launched.get(instanceId)?.nativeCli === true ? trackNative(instanceId, child) : runtimeProcesses.track(instanceId, child),
-  sessionSetupParams: antigravitySessionSetup,
+  sessionSetupParams: (initialized, system) => {
+    refuseAntigravityTooOld(initialized);
+    return antigravitySessionSetup(initialized, system);
+  },
   sessionSystemPrompt: (initialized, instanceId) => launched.get(instanceId)?.nativeCli === true && antigravityTakesSystemPrompt(initialized),
   // One model family's quota is not the account's: Gemini and the models that share another allowance keep running.
   limitFacts: (_text, model) => antigravityLimitFacts(model, [...support.models.options.map((option) => option.id), ...offeredModels]),
-  clientInfo: (instanceId) => antigravityClientInfo(launched.get(instanceId)?.version),
   // In `default` the native CLI asks before every edit; Auto-accept edits answers those, as `auto_edit` did.
   // Security: only a file edit inside the turn's folder is answered; one that names a command or another place is asked.
   allowsAlone: (instanceId, turn, toolCall) => launched.get(instanceId)?.nativeCli === true
@@ -304,14 +301,12 @@ const support: AcpSupport = {
       if (runtime.harnessPath === null) {
         // A CLI that could not answer leaves `authenticated` out, which no caller reads as signed out.
         const authenticated = await nativeSignedIn(instanceId, runtime, profile).catch(() => undefined);
-        const account = authenticated ? await antigravityAccount(antigravityCliTokenPath(instanceId)) : undefined;
-        return { state: "available", version: runtime.version, nativeCli: true, ...(authenticated === undefined ? {} : { authenticated }), ...(account ? { account } : {}) };
+        return { state: "available", version: runtime.version, nativeCli: true, ...(authenticated === undefined ? {} : { authenticated }) };
       }
       return {
         state: "available",
         version: runtime.version,
         authenticated: await antigravityProfileAuthenticated(profile),
-        account: await antigravityAccount(profile.tokenPath),
       };
     } catch (error) {
       return { state: "unavailable", reason: error instanceof Error ? error.message : String(error) };
@@ -450,11 +445,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
             installRuntime: async () => {
               installFailure = undefined;
               try {
-                await installAntigravityRuntime({
-                  validate: validateAntigravityRuntime,
-                  native: isAntigravityNativeAlias(input.config.cli),
-                  ...(isAntigravityPinnedAlias(input.config.cli) ? { nativeByDefault: false } : {}),
-                });
+                await installAntigravityRuntime({ validate: validateAntigravityRuntime });
               } catch (error) {
                 installFailure = error instanceof Error ? error.message : String(error);
                 throw error;
