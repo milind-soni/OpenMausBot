@@ -6913,6 +6913,7 @@
   "settings.page.importExport": "Импорт и экспорт",
   "settings.data.takeOut": "Забрать своё",
   "settings.import.grokTitle": "Переезд из Grok Bot",
+  "grokMove.warning.mergedFields": "Части {name} расходились в названии, описании или инструкциях. Оставлен более длинный текст; проверьте его после импорта.",
   "settings.data.move": "Перенести на {place}",
   "settings.data.storage": "Хранилище",
   "settings.desktops.automation": "Автоматизация",

@@ -8643,6 +8643,7 @@
   "grokMove.alreadyHere": "已经在这里：{names}",
   "grokMove.unreadable": "无法读取：{names}",
   "grokMove.notAdded": "无法添加：{names}",
+  "grokMove.warning.mergedFields": "{name} 的各个部分在标题、说明或指示上不一致。已保留较长的文本；导入后请检查。",
   "grokMove.isHere": "{name} 已在这里",
   "engines.defaultName.claudeApi": "Claude（API 密钥）",
   "engines.defaultName.chatgpt": "ChatGPT 方案",

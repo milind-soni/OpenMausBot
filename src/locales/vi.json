@@ -5651,6 +5651,7 @@
   "settings.page.importExport": "Nhập và xuất",
   "settings.data.takeOut": "Đưa dữ liệu ra",
   "settings.import.grokTitle": "Chuyển từ Grok Bot",
+  "grokMove.warning.mergedFields": "Các phần của {name} không khớp nhau về tiêu đề, mô tả hoặc hướng dẫn. Đã giữ văn bản dài hơn; hãy kiểm tra sau khi nhập.",
   "settings.import.appsTitle": "Từ các ứng dụng AI của bạn",
   "settings.data.move": "Chuyển sang {place}",
   "settings.data.storage": "Lưu trữ",

@@ -4692,7 +4692,8 @@
       "serverError.auth.lacksScope": "7fb5169dac79dbf0adc306aff88c8e174007e26b39e5bfb0314484d7e74d342e",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "grokMove.warning.mergedFields": "91c684e0b52857eab37aed4eee74bec0baed5eaa4e230f1f3995c51d1844c8b8"
     },
     "es": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -11551,7 +11552,8 @@
       "chat.notice.kimiSignInExpired": "9b114ef4699e93d7a9561e4b278836d04072338d963f71759f3d159dfdb856d4",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "grokMove.warning.mergedFields": "91c684e0b52857eab37aed4eee74bec0baed5eaa4e230f1f3995c51d1844c8b8"
     },
     "fr": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -15821,7 +15823,8 @@
       "chat.notice.kimiSignInExpired": "9b114ef4699e93d7a9561e4b278836d04072338d963f71759f3d159dfdb856d4",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "grokMove.warning.mergedFields": "91c684e0b52857eab37aed4eee74bec0baed5eaa4e230f1f3995c51d1844c8b8"
     },
     "hi": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -19943,7 +19946,8 @@
       "chat.notice.kimiSignInExpired": "9b114ef4699e93d7a9561e4b278836d04072338d963f71759f3d159dfdb856d4",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "grokMove.warning.mergedFields": "91c684e0b52857eab37aed4eee74bec0baed5eaa4e230f1f3995c51d1844c8b8"
     },
     "ja": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -28332,7 +28336,8 @@
       "chat.notice.kimiSignInExpired": "9b114ef4699e93d7a9561e4b278836d04072338d963f71759f3d159dfdb856d4",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "grokMove.warning.mergedFields": "91c684e0b52857eab37aed4eee74bec0baed5eaa4e230f1f3995c51d1844c8b8"
     },
     "pt-br": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -41076,7 +41081,8 @@
       "team.defaults.soulPlaceholder": "9050b14464f569ed4665f2f2a231538c76462afca97889fffc51455adc495403",
       "team.defaults.inherit": "706e7d9f0e1dc1ec7df9d700d109ec76d1b00e77e8fb7a444af04483e49a989c",
       "team.defaults.appliedHint": "fe08323386560f6e05d8d58c3912cfe646a2973f1fe5363a64df36b8a62df83b",
-      "team.defaults.saveFailed": "88e122c4a1ac304616dc24cde45964d7128ae01716a3269706144745ebf9452b"
+      "team.defaults.saveFailed": "88e122c4a1ac304616dc24cde45964d7128ae01716a3269706144745ebf9452b",
+      "grokMove.warning.mergedFields": "91c684e0b52857eab37aed4eee74bec0baed5eaa4e230f1f3995c51d1844c8b8"
     },
     "zh": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -53447,7 +53453,8 @@
       "native.lendTray.whyNotOwner": "452112cae7473b3b32e11cd7c69a0783100f7bbb7c53d097925cbc0b74dbba54",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "grokMove.warning.mergedFields": "91c684e0b52857eab37aed4eee74bec0baed5eaa4e230f1f3995c51d1844c8b8"
     },
     "zh-tw": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -65932,7 +65939,8 @@
       "native.lendTray.whyNotOwner": "452112cae7473b3b32e11cd7c69a0783100f7bbb7c53d097925cbc0b74dbba54",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "grokMove.warning.mergedFields": "91c684e0b52857eab37aed4eee74bec0baed5eaa4e230f1f3995c51d1844c8b8"
     },
     "uk": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -70471,7 +70479,8 @@
       "chat.notice.kimiSignInExpired": "9b114ef4699e93d7a9561e4b278836d04072338d963f71759f3d159dfdb856d4",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "grokMove.warning.mergedFields": "91c684e0b52857eab37aed4eee74bec0baed5eaa4e230f1f3995c51d1844c8b8"
     },
     "vi": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -77005,7 +77014,8 @@
       "chat.notice.kimiSignInExpired": "9b114ef4699e93d7a9561e4b278836d04072338d963f71759f3d159dfdb856d4",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "grokMove.warning.mergedFields": "91c684e0b52857eab37aed4eee74bec0baed5eaa4e230f1f3995c51d1844c8b8"
     },
     "tr": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -83359,7 +83369,8 @@
       "chat.notice.kimiSignInExpired": "9b114ef4699e93d7a9561e4b278836d04072338d963f71759f3d159dfdb856d4",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "grokMove.warning.mergedFields": "91c684e0b52857eab37aed4eee74bec0baed5eaa4e230f1f3995c51d1844c8b8"
     },
     "pl": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -90909,7 +90920,8 @@
       "chat.notice.kimiSignInExpired": "9b114ef4699e93d7a9561e4b278836d04072338d963f71759f3d159dfdb856d4",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "grokMove.warning.mergedFields": "91c684e0b52857eab37aed4eee74bec0baed5eaa4e230f1f3995c51d1844c8b8"
     },
     "ru": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -98513,7 +98525,8 @@
       "chat.notice.kimiSignInExpired": "9b114ef4699e93d7a9561e4b278836d04072338d963f71759f3d159dfdb856d4",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "grokMove.warning.mergedFields": "91c684e0b52857eab37aed4eee74bec0baed5eaa4e230f1f3995c51d1844c8b8"
     },
     "it": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -111160,7 +111173,8 @@
       "boatSignIn.usesKey": "02f18eab940ecea4bea3d8e9a6ef0ad9021039278b944c4ac0502a98eff55555",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "grokMove.warning.mergedFields": "91c684e0b52857eab37aed4eee74bec0baed5eaa4e230f1f3995c51d1844c8b8"
     },
     "ko": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -119241,7 +119255,8 @@
       "chat.notice.kimiSignInExpired": "9b114ef4699e93d7a9561e4b278836d04072338d963f71759f3d159dfdb856d4",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "grokMove.warning.mergedFields": "91c684e0b52857eab37aed4eee74bec0baed5eaa4e230f1f3995c51d1844c8b8"
     },
     "th": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -131673,7 +131688,8 @@
       "native.lendTray.whyNotOwner": "452112cae7473b3b32e11cd7c69a0783100f7bbb7c53d097925cbc0b74dbba54",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "grokMove.warning.mergedFields": "91c684e0b52857eab37aed4eee74bec0baed5eaa4e230f1f3995c51d1844c8b8"
     }
   }
 }

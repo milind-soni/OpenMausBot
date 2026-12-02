@@ -5652,6 +5652,7 @@
   "settings.page.importExport": "İçe ve dışa aktar",
   "settings.data.takeOut": "Dışarı aktar",
   "settings.import.grokTitle": "Grok Bot'tan taşın",
+  "grokMove.warning.mergedFields": "{name} parçaları başlık, açıklama veya talimatlarda birbirini tutmuyordu. Daha uzun metin korundu; içe aktardıktan sonra kontrol edin.",
   "settings.import.appsTitle": "Yapay zekâ uygulamalarından",
   "settings.data.move": "{place} konumuna taşı",
   "settings.data.storage": "Depolama",

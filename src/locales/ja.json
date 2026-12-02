@@ -7432,6 +7432,7 @@
   "grokMove.alreadyHere": "移行済み：{names}",
   "grokMove.unreadable": "読み取れませんでした：{names}",
   "grokMove.notAdded": "追加できませんでした：{names}",
+  "grokMove.warning.mergedFields": "{name} の各部分でタイトル、説明、指示が一致していませんでした。長いほうのテキストを残したので、インポート後に確認してください。",
   "grokMove.isHere": "{name} を移行しました",
   "botApi.title": "Bot API",
   "botApi.switch": "アプリにこのボットと話させる",

@@ -3815,6 +3815,7 @@
   "settings.page.importExport": "Import & Export",
   "settings.data.takeOut": "Dinge mitnehmen",
   "settings.import.grokTitle": "Von Grok Bot umziehen",
+  "grokMove.warning.mergedFields": "Die Teile von {name} stimmten bei Titel, Beschreibung oder Anweisungen nicht überein. Der längere Text wurde behalten; prüfe ihn nach dem Import.",
   "settings.import.appsTitle": "Aus deinen KI-Apps",
   "backup.import": "Backup importieren",
   "settings.data.move": "Nach {place} umziehen",

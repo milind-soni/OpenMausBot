@@ -8807,6 +8807,7 @@
   "grokMove.alreadyHere": "Já importados: {names}",
   "grokMove.unreadable": "Não foi possível ler: {names}",
   "grokMove.notAdded": "Não foi possível adicionar: {names}",
+  "grokMove.warning.mergedFields": "As partes de {name} divergiam sobre o título, a descrição ou as instruções. Ficou o texto mais longo; confira depois de importar.",
   "grokMove.isHere": "{name} está aqui",
   "engines.defaultName.claudeApi": "Claude (chave de API)",
   "engines.defaultName.chatgpt": "Plano do ChatGPT",

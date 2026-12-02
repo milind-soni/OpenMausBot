@@ -8678,6 +8678,7 @@
   "grokMove.alreadyHere": "มีอยู่แล้วที่นี่: {names}",
   "grokMove.unreadable": "อ่านไม่ได้: {names}",
   "grokMove.notAdded": "เพิ่มไม่ได้: {names}",
+  "grokMove.warning.mergedFields": "ส่วนต่าง ๆ ของ {name} ไม่ตรงกันในชื่อ คำอธิบาย หรือคำสั่ง ระบบเก็บข้อความที่ยาวกว่าไว้ ตรวจสอบหลังนำเข้าแล้ว",
   "grokMove.isHere": "{name} อยู่ที่นี่แล้ว",
   "engines.defaultName.claudeApi": "Claude (API key)",
   "engines.defaultName.chatgpt": "แพ็กเกจ ChatGPT",
