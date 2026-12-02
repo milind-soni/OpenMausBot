@@ -4,6 +4,7 @@ import {
   botCycleStep,
   filterShortcutGroups,
   isDictationToggle,
+  isFocusComposerShortcut,
   isSidebarToggle,
   SHORTCUT_GROUPS,
   shortcutGroupsFor,
@@ -226,5 +227,31 @@ describe("botCycleStep", () => {
       expect(shortcutKeysForPlatform(item, false)).toEqual(["Ctrl", "D"]);
       expect(shortcutDescription(item)).toBe("Start or stop dictation");
     });
+  });
+});
+
+describe("isFocusComposerShortcut", () => {
+  const key = (init: Partial<KeyboardEvent>) => ({
+    key: "l", target: new Target(), metaKey: false, ctrlKey: false, shiftKey: false, altKey: false,
+    defaultPrevented: false, isComposing: false, ...init,
+  });
+
+  it("is ⌘L on macOS and Ctrl+L elsewhere, listed in the sheet", () => {
+    expect(isFocusComposerShortcut(key({ metaKey: true }))).toBe(true);
+    expect(isFocusComposerShortcut(key({ ctrlKey: true }))).toBe(true);
+    const item = SHORTCUT_GROUPS.flatMap((group) => group.items).find((entry) => entry.id === "focus-composer")!;
+    expect(shortcutKeysForPlatform(item, true)).toEqual(["⌘", "L"]);
+    expect(shortcutKeysForPlatform(item, false)).toEqual(["Ctrl", "L"]);
+    expect(shortcutDescription(item)).toBe("Return focus to the chat composer");
+  });
+
+  it("ignores plain L, extra modifiers, composition, handled keys, and dialogs", () => {
+    expect(isFocusComposerShortcut(key({}))).toBe(false);
+    expect(isFocusComposerShortcut(key({ metaKey: true, shiftKey: true }))).toBe(false);
+    expect(isFocusComposerShortcut(key({ ctrlKey: true, altKey: true }))).toBe(false);
+    expect(isFocusComposerShortcut(key({ metaKey: true, isComposing: true }))).toBe(false);
+    expect(isFocusComposerShortcut(key({ metaKey: true, defaultPrevented: true }))).toBe(false);
+    expect(isFocusComposerShortcut(key({ metaKey: true, target: new Target("dialog") }))).toBe(false);
+    expect(isFocusComposerShortcut(key({ metaKey: true, target: new Target(null, true) }))).toBe(false);
   });
 });
