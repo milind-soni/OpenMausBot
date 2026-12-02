@@ -9,7 +9,8 @@ import { ConnectAiPlaceContext, useConnectAiSteps } from "@/lib/connect-ai-event
 import { DEFAULT_BOT_NAME, myDefaultBot, useViewerEmail } from "@/lib/default-bot";
 import { activeLocale, t } from "@/lib/i18n";
 import { aiChoices, aiWorks, firstAis, type FirstAiKind } from "@/lib/onboarding";
-import { useStore, type InstanceInfo } from "@/state/store";
+import type { InstanceInfo } from "@/state/store";
+import { sameFields, useStoreSelector } from "@/state/store-select";
 import { freeFallback } from "../../../shared/ai-ranking";
 import { ConnectAiDialog } from "./ConnectAi";
 import { PILL, SignInPill, useSignInPill } from "./SignInPill";
@@ -59,7 +60,7 @@ function DemoComposer({ reduced, onTyping }: { reduced: boolean; onTyping: (typi
  * no AI working yet the pills are the sign-ins (Claude, ChatGPT and OpenCode), and Next comes once the AI has answered
  * its test message. */
 export function MeetScreen({ hosted, onNext }: { hosted: boolean; onNext: () => void }) {
-  const { state } = useStore();
+  const state = useStoreSelector((s) => ({ bots: s.bots, instances: s.instances }), sameFields);
   const reduced = usePrefersReducedMotion();
   const maus = myDefaultBot(state.bots, useViewerEmail());
   // An AI counts once it answered a test message (or cannot be sent one); OpenCode's free model only once picked here.

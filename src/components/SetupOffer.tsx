@@ -10,7 +10,8 @@ import { currentReactor, useReactor } from "@/lib/cloud-guest";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { api, useStore, type Bot, type Message } from "@/state/store";
+import { api, type Bot, type Message } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { moveChoiceFocus, returnFocusToComposer } from "./AskCard";
 
 const blank = (bot: Pick<Bot, "soul" | "description">): boolean => !bot.soul?.trim() && !bot.description?.trim();
@@ -28,7 +29,11 @@ const PLACEHOLDER_WIDTHS = ["62%", "48%", "56%", "44%", "58%", "30%"];
  * transcript cover the moments before that reaches this screen. The conversation's AI must have the tools a bot sets
  * itself up with. */
 export function SetupOffer({ botId, threadId, message, transcript }: { botId: string; threadId: string; message: Message; transcript: Message[] }) {
-  const { state, dispatch } = useStore();
+  const state = useStoreSelector((s) => ({
+    bot: s.bots.find((candidate) => candidate.id === botId),
+    instances: s.instances,
+  }), sameFields);
+  const dispatch = useStoreDispatch();
   const [busy, setBusy] = useState(false);
   const [closed, setClosed] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -53,7 +58,7 @@ export function SetupOffer({ botId, threadId, message, transcript }: { botId: st
     const timer = setTimeout(() => setRewriteWaitedOut(stamp), PENDING_GRACE_MS);
     return () => clearTimeout(timer);
   }, [rewriting, stamp]);
-  const bot = state.bots.find((candidate) => candidate.id === botId);
+  const bot = state.bot;
   if (closed || message.setupOffer !== true || !bot) return null;
   const selection = bot.tasks?.find((task) => task.threadId === threadId)?.modelSelection ?? bot.modelSelection;
   const capable = state.instances.find((instance) => instance.instanceId === selection?.instanceId)?.capabilities?.agentsMcp === true;
