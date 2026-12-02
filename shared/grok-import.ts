@@ -60,6 +60,7 @@ Write one JSON document with exactly this shape, then save it as grok-bot-export
 
 Rules: include EVERY routine you own (paused ones too) and EVERY skill enabled for you, with full text, not summaries. If you cannot read something (a routine's schedule, a skill's text), leave it out and tell me in your reply what you left out; never guess or fill it in from memory. Never include passwords, API keys, tokens, webhook keys, cookies or card numbers: leave those out entirely. Output valid JSON only (no comments).
 Never write a file larger than 3.5 MB. If one document would pass that, split it first: send several documents, each complete and valid in this same shape with the same bot name, each holding the part the others do not, and each under 3.5 MB. They are imported together.
+Put title, description and instructions in the first document only: the later documents carry the same bot name with those three fields empty, so no text is repeated or lost.
 `;
 
 export type GrokImportErrorCode = "notExport" | "cutOff" | "tooLarge" | "credentials" | "newerVersion" | "unusable";
@@ -255,8 +256,21 @@ function redactStrings<T>(value: T): T {
 
 /** One Bot per name: lists are joined dropping only exact repeats (two different routines may share a name) and other
  * fields keep the last non-empty value, so a split or repeated export imports each thing once. */
-export function mergeGrokBots(bots: readonly GrokBot[]): GrokBot[] {
+/** A Bot split across files may repeat title, description or instructions in more than one part with different text. */
+export interface GrokMergeConflict { bot: string; field: "title" | "description" | "instructions" }
+
+/** The parts of one split Bot keep their text whole: the longest version wins and a disagreement is reported, so nothing is dropped silently. */
+function mergeText(into: string, theirs: string, conflicts: GrokMergeConflict[], bot: string, field: GrokMergeConflict["field"]): string {
+  if (!theirs.trim()) return into;
+  if (!into.trim()) return theirs;
+  if (into === theirs) return into;
+  conflicts.push({ bot, field });
+  return theirs.length > into.length ? theirs : into;
+}
+
+export function mergeGrokBots(bots: readonly GrokBot[]): { bots: GrokBot[]; conflicts: GrokMergeConflict[] } {
   const merged = new Map<string, GrokBot>();
+  const conflicts: GrokMergeConflict[] = [];
   for (const bot of bots) {
     const key = bot.name.toLowerCase();
     const into = merged.get(key);
@@ -267,9 +281,9 @@ export function mergeGrokBots(bots: readonly GrokBot[]): GrokBot[] {
     const union = <T,>(mine: T[], theirs: T[]) => [...new Map([...mine, ...theirs].map((item) => [JSON.stringify(item), item])).values()];
     merged.set(key, {
       name: into.name,
-      title: bot.title || into.title,
-      description: bot.description || into.description,
-      instructions: bot.instructions || into.instructions,
+      title: mergeText(into.title, bot.title, conflicts, into.name, "title"),
+      description: mergeText(into.description, bot.description, conflicts, into.name, "description"),
+      instructions: mergeText(into.instructions, bot.instructions, conflicts, into.name, "instructions"),
       memories: union(into.memories, bot.memories),
       userFacts: union(into.userFacts, bot.userFacts),
       skills: union(into.skills, bot.skills),
@@ -277,7 +291,7 @@ export function mergeGrokBots(bots: readonly GrokBot[]): GrokBot[] {
       apps: union(into.apps, bot.apps),
     });
   }
-  return [...merged.values()];
+  return { bots: [...merged.values()], conflicts };
 }
 
 /** The Bots in a reply or file: a bare document, a fenced one, or several with chat text around them. A document with
@@ -290,7 +304,7 @@ export function parseGrokExport(text: string): GrokBot[] {
   if (refused.length) throw new GrokImportError("credentials", refused.slice(0, 5));
   if (documents.some((document) => typeof document.version === "number" && document.version > 1)) throw new GrokImportError("newerVersion");
   const raw = documents.flatMap((document) => (Array.isArray(document.bots) ? document.bots.filter(isRecord) : [document]));
-  const bots = mergeGrokBots(raw.map(readBot).filter((bot) => bot.name).map((bot) => redactStrings(bot)));
+  const bots = mergeGrokBots(raw.map(readBot).filter((bot) => bot.name).map((bot) => redactStrings(bot))).bots;
   if (!bots.length) throw new GrokImportError("notExport");
   return bots;
 }

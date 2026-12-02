@@ -255,6 +255,23 @@ describe("what comes over", () => {
 
   it("merges the same Bot across files by name, whatever the case", () => {
     const bot = (name: string, memories: string[]): GrokBot => ({ name, title: "", description: "", instructions: "", memories, userFacts: [], skills: [], routines: [], apps: [] });
-    expect(mergeGrokBots([bot("Desk", ["a"]), bot("desk", ["a", "b"]), bot("Other", [])]).map((item) => [item.name, item.memories])).toEqual([["Desk", ["a", "b"]], ["Other", []]]);
+    expect(mergeGrokBots([bot("Desk", ["a"]), bot("desk", ["a", "b"]), bot("Other", [])]).bots.map((item) => [item.name, item.memories])).toEqual([["Desk", ["a", "b"]], ["Other", []]]);
+  });
+
+  it("keeps the longest text when a split Bot repeats a field with different wording, and reports the disagreement", () => {
+    const bot = (instructions: string, title = ""): GrokBot => ({ name: "Desk", title, description: "", instructions, memories: [], userFacts: [], skills: [], routines: [], apps: [] });
+    const short = bot("Own the review.");
+    const long = bot("Own the weekly account-health review. Never contact a customer without approval.", "Customer success");
+    const merged = mergeGrokBots([short, long]);
+    expect(merged.bots[0]!.instructions).toBe(long.instructions);
+    expect(merged.bots[0]!.title).toBe("Customer success");
+    expect(merged.conflicts).toEqual([{ bot: "Desk", field: "instructions" }]);
+  });
+
+  it("says nothing when the repeated field is empty on one side or exactly the same", () => {
+    const bot = (instructions: string): GrokBot => ({ name: "Desk", title: "", description: "", instructions, memories: [], userFacts: [], skills: [], routines: [], apps: [] });
+    expect(mergeGrokBots([bot("Own the review."), bot("")]).conflicts).toEqual([]);
+    expect(mergeGrokBots([bot("Own the review."), bot("Own the review.")]).conflicts).toEqual([]);
+    expect(mergeGrokBots([bot("Own the review."), bot("")]).bots[0]!.instructions).toBe("Own the review.");
   });
 });

@@ -73,7 +73,7 @@ export function foundExports(files: GrokLook["files"]): FoundExports {
       return [];
     }
   });
-  return { bots: mergeGrokBots(bots), refused };
+  return { bots: mergeGrokBots(bots).bots, refused };
 }
 
 export interface GrokPreview {
