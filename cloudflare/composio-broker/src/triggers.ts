@@ -89,18 +89,24 @@ type RemoteResult = "done" | "missing" | { error: string };
 const NEEDS_SETUP = "needs_setup";
 type TypeLookup = TriggerType | typeof NEEDS_SETUP | null;
 
+/** A type the catalog dropped, and why, so a person can hear which instead of an empty list. */
+export interface SkippedType {
+  slug: string;
+  reason: "needs_webhook_endpoint_setup" | "invalid_schema" | "no_toolkit";
+}
+
 /** The catalog is the same for every installation. Cache API calls do nothing on a workers.dev host, so each
  *  isolate keeps its own copy. */
-const typeCache = new Map<string, { value: TriggerType[] | TypeLookup; expiresAt: number }>();
+const typeCache = new Map<string, { value: unknown; expiresAt: number }>();
 
-function cachedType<T extends TriggerType[] | TypeLookup>(key: string): T | undefined {
+function cachedType<T>(key: string): T | undefined {
   const entry = typeCache.get(key);
   if (entry && Date.now() < entry.expiresAt) return entry.value as T;
   typeCache.delete(key);
   return undefined;
 }
 
-function rememberType(key: string, value: TriggerType[] | TypeLookup) {
+function rememberType(key: string, value: unknown) {
   typeCache.delete(key);
   typeCache.set(key, { value, expiresAt: Date.now() + TYPE_CACHE_MS });
   for (const oldest of typeCache.keys()) {
@@ -113,13 +119,21 @@ export function forgetTriggerTypes() {
   typeCache.clear();
 }
 
-/** Types that need the project's own webhook endpoint per toolkit can never fire through the shared subscription. */
-function usableType(item: unknown): TriggerType | null {
+/** Why the catalog cannot offer a type, or "usable". A poll trigger is delivered by Composio's own polling, so a
+ *  toolkit-wide "needs a webhook endpoint" flag does not apply to it: Gmail's new-message poll trigger stays usable. */
+function typeProblem(item: unknown): "needs_webhook_endpoint_setup" | "invalid_schema" | "no_toolkit" | null {
   const parsed = triggerTypeSchema.safeParse(item);
-  if (!parsed.success || parsed.data.requires_webhook_endpoint_setup === true) return null;
+  if (!parsed.success) return "invalid_schema";
   const type = parsed.data;
-  const toolkit = type.toolkit?.slug?.toLowerCase();
-  if (!toolkit) return null;
+  if (!type.toolkit?.slug?.toLowerCase()) return "no_toolkit";
+  if (type.requires_webhook_endpoint_setup === true && (type.type ?? "").toLowerCase() !== "poll") return "needs_webhook_endpoint_setup";
+  return null;
+}
+
+function usableType(item: unknown): TriggerType | null {
+  if (typeProblem(item) !== null) return null;
+  const type = triggerTypeSchema.parse(item);
+  const toolkit = type.toolkit!.slug!.toLowerCase();
   return {
     slug: type.slug.toUpperCase(),
     toolkit,
@@ -133,11 +147,12 @@ function usableType(item: unknown): TriggerType | null {
   };
 }
 
-async function typesForToolkit(env: Env, toolkit: string): Promise<TriggerType[]> {
+async function typesForToolkit(env: Env, toolkit: string): Promise<{ types: TriggerType[]; skipped: SkippedType[] }> {
   const key = `toolkit:${toolkit}`;
-  const hit = cachedType<TriggerType[]>(key);
+  const hit = cachedType<{ types: TriggerType[]; skipped: SkippedType[] }>(key);
   if (hit) return hit;
   const types: TriggerType[] = [];
+  const skipped: SkippedType[] = [];
   const seen = new Set<string>();
   let cursor: string | undefined;
   for (let page = 0; page < MAX_TYPE_PAGES; page += 1) {
@@ -149,14 +164,20 @@ async function typesForToolkit(env: Env, toolkit: string): Promise<TriggerType[]
     for (const item of body.items) {
       const type = usableType(item);
       if (type?.toolkit === toolkit) types.push(type);
+      else {
+        const problem = typeProblem(item);
+        const slug = (item as { slug?: unknown } | null)?.slug;
+        if (problem !== null && typeof slug === "string") skipped.push({ slug: slug.toUpperCase(), reason: problem });
+      }
     }
     const next = body.next_cursor || undefined;
     if (!next || seen.has(next)) break;
     seen.add(next);
     cursor = next;
   }
-  rememberType(key, types);
-  return types;
+  const catalog = { types, skipped };
+  rememberType(key, catalog);
+  return catalog;
 }
 
 export async function triggerType(env: Env, slug: string): Promise<TriggerType | null> {
@@ -178,7 +199,7 @@ async function lookupTriggerType(env: Env, slug: string): Promise<TypeLookup> {
   }
   if (!response.ok) throw new Error(await upstreamError(response, `Event type unavailable (${response.status})`));
   const item = await response.json();
-  const type = usableType(item) ?? (triggerTypeSchema.safeParse(item).data?.requires_webhook_endpoint_setup === true ? NEEDS_SETUP : null);
+  const type = usableType(item) ?? (typeProblem(item) === "needs_webhook_endpoint_setup" ? NEEDS_SETUP : null);
   rememberType(key, type);
   return type;
 }
@@ -200,7 +221,7 @@ export async function listTriggerTypes(url: URL, installation: EventInstallation
   const loaded = toolkits.slice(0, MAX_TYPE_TOOLKITS);
   const entries = await Promise.all(loaded.map(async (toolkit) => {
     try {
-      return [toolkit, { types: await typesForToolkit(env, toolkit) }] as const;
+      return [toolkit, await typesForToolkit(env, toolkit)] as const;
     } catch (error) {
       return [toolkit, { error: error instanceof Error ? error.message : String(error) }] as const;
     }
@@ -279,6 +300,22 @@ export async function otherBindings(env: Env, installationId: string, triggerId:
   return row?.n ?? 0;
 }
 
+const OTHER_BOUND_CHUNK = 90;
+
+/** Batched form of otherBindings(..., false) for listTriggers, avoiding one D1 round-trip per unbound remote instance. */
+async function otherBoundTriggerIds(env: Env, installationId: string, triggerIds: readonly string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (let offset = 0; offset < triggerIds.length; offset += OTHER_BOUND_CHUNK) {
+    const chunk = triggerIds.slice(offset, offset + OTHER_BOUND_CHUNK);
+    const placeholders = chunk.map(() => "?").join(", ");
+    const { results } = await env.DB.prepare(
+      `SELECT DISTINCT composio_trigger_id FROM trigger_bindings WHERE installation_id != ? AND composio_trigger_id IN (${placeholders})`,
+    ).bind(installationId, ...chunk).all<{ composio_trigger_id: string }>();
+    for (const row of results) found.add(row.composio_trigger_id);
+  }
+  return found;
+}
+
 /** Composio returns the existing instance (and re-enables it) for a config it already has, so several local triggers
  *  can share one binding. A config change is a new create followed by deleting the old instance once no local
  *  trigger uses it: moving a shared binding in place would cut off the other triggers. */
@@ -291,8 +328,12 @@ export async function createTrigger(request: Request, installation: EventInstall
   const account = accounts.find((candidate) => candidate.id === connectedAccountId);
   const toolkit = account?.toolkit?.slug?.toLowerCase();
   if (!account || !toolkit) return json({ error: "that connected account does not belong to this installation" }, 403);
-  const type = await triggerType(env, slug);
-  if (!type) return json({ error: `unknown or unsupported event type ${slug}` }, 404);
+  const lookup = await lookupTriggerType(env, slug);
+  if (lookup === NEEDS_SETUP) {
+    return json({ error: `${slug.toUpperCase()} can't be used yet: this event needs webhook setup on our side first. Pick another event this app offers.` }, 422);
+  }
+  if (!lookup) return json({ error: `unknown or unsupported event type ${slug}` }, 404);
+  const type = lookup;
   if (type.toolkit !== toolkit) return json({ error: `${type.slug} is a ${type.toolkit} event, and that account is ${toolkit}` }, 400);
   const upsert = await composioRequest(env, `/trigger_instances/${encodeURIComponent(type.slug)}/upsert`, {
     method: "POST",
@@ -365,7 +406,7 @@ export async function deleteTrigger(triggerId: string, installation: EventInstal
  *  whose `remote.state` is "missing" is created again, an `unbound` instance (one no installation binds) is deleted,
  *  and an `enabled` that differs from `remote.state` is patched. */
 export async function listTriggers(installation: EventInstallation, env: Env, now = Date.now()) {
-  const [bindings, drops, usage] = await Promise.all([
+  const [bindings, drops, usage, remoteResult] = await Promise.all([
     env.DB.prepare(
       "SELECT composio_trigger_id, toolkit, trigger_slug, connected_account_id, created_at, disabled_at FROM trigger_bindings WHERE installation_id = ? ORDER BY created_at, composio_trigger_id",
     ).bind(installation.id).all<BindingRow>(),
@@ -378,24 +419,30 @@ export async function listTriggers(installation: EventInstallation, env: Env, no
          (SELECT COUNT(*) FROM events WHERE installation_id = ?1 AND acked_at IS NULL) AS queued_events,
          COALESCE((SELECT SUM(bytes) FROM events WHERE installation_id = ?1 AND acked_at IS NULL), 0) AS queued_bytes`,
     ).bind(installation.id, utcDay(now)).first<{ events_today: number; queued_events: number; queued_bytes: number }>(),
+    listRemoteInstances(env, actingUser(installation)).then(
+      (instances) => ({ remote: instances as RemoteInstance[] | null, remoteError: undefined as string | undefined }),
+      (error: unknown) => ({ remote: null as RemoteInstance[] | null, remoteError: error instanceof Error ? error.message : String(error) }),
+    ),
   ]);
-  let remote: RemoteInstance[] | null = null;
-  let remoteError: string | undefined;
-  try {
-    remote = await listRemoteInstances(env, actingUser(installation));
-  } catch (error) {
-    remoteError = error instanceof Error ? error.message : String(error);
-  }
+  const { remote, remoteError } = remoteResult;
   const remoteById = new Map((remote ?? []).map((instance) => [instance.id, instance]));
   const bound = new Set(bindings.results.map((row) => row.composio_trigger_id));
-  for (const instance of remote ?? []) {
-    if (!bound.has(instance.id) && (await otherBindings(env, installation.id, instance.id, false)) > 0) bound.add(instance.id);
+  const candidateUnbound = (remote ?? []).map((instance) => instance.id).filter((id) => !bound.has(id));
+  if (candidateUnbound.length > 0) {
+    for (const id of await otherBoundTriggerIds(env, installation.id, candidateUnbound)) bound.add(id);
+  }
+  const dropsByTrigger = new Map<string, Record<string, { count: number; lastAt: number }>>();
+  for (const drop of drops.results) {
+    let entry = dropsByTrigger.get(drop.composio_trigger_id);
+    if (!entry) {
+      entry = {};
+      dropsByTrigger.set(drop.composio_trigger_id, entry);
+    }
+    entry[drop.reason] = { count: drop.dropped, lastAt: drop.last_dropped_at };
   }
   const triggers = bindings.results.map((row) => {
     const instance = remoteById.get(row.composio_trigger_id);
-    const dropped = Object.fromEntries(drops.results
-      .filter((drop) => drop.composio_trigger_id === row.composio_trigger_id)
-      .map((drop) => [drop.reason, { count: drop.dropped, lastAt: drop.last_dropped_at }]));
+    const dropped = dropsByTrigger.get(row.composio_trigger_id) ?? {};
     return {
       triggerId: row.composio_trigger_id,
       slug: row.trigger_slug,

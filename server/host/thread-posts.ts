@@ -81,7 +81,7 @@ const pending = new Map<string, string>();
 /** POST /api/internal/post-to-thread: checks the call and sends it through coordinate_bots as a post, so its reach rules hold. */
 export async function postToThread(body: unknown, deps: { senderId: string; fromThreadId: string; waitsOn: (threadId: string) => boolean;
   store: Pick<Store, "botByThread" | "groupByThread" | "messagesFor">; coordinateBots: (call: CoordinateBotsCall) => Promise<Reply>;
-  /** A delivered post makes the thread one bots go on writing in, so it no longer closes on a hand-off's result. */
+  /** A delivered post makes the thread one bots go on writing in, so it no longer closes when a hand-off's work ends. */
   kept?: (botId: string, threadId: string) => void }): Promise<Reply> {
   const refuse = (status: number, error: string): Reply => ({ status, body: { error } });
   const parsed = PostBody.safeParse(body);

@@ -8,6 +8,8 @@ sent.
 
 - `posthog-js` loads only while the switch is on. With the switch off, the library is never downloaded and nothing is
   sent.
+- A development build of the desktop app, and the app under its own automated tests, send nothing, from the app or from
+  any page its window shows.
 - Autocapture, pageviews, surveys and feature flags are off. Events come only from the calls listed on this page, and
   switching analytics back on sends no event of its own.
 - Every event carries `app_version` (for example `0.1.112`), `surface`: `local` for the desktop app's own window,
@@ -15,13 +17,17 @@ sent.
   `desktop` for a page the desktop app shows, `browser` for a page a browser shows.
 - PostHog adds its standard device facts to every event: operating system, browser and its version, device type,
   screen and window size, language and time zone. Like any server, PostHog sees the IP address a request comes from.
-- Events are tied to a random id that PostHog keeps in the page's storage. Nothing ties them to you: the app never sends
-  your email or your name with them.
+- Events are tied to a random id. A page in a browser, and a server's page the desktop app shows, keep one that PostHog
+  makes in that page's storage. The desktop app makes one for the install and keeps it in its own settings file: the
+  app's own events and this computer's page send under it, and no server's page is ever told it. It is made from nothing
+  of your computer or of you. Nothing ties any of these ids to you: the app never sends your email or your name with
+  them.
 
 ## Turning it off
 
 **Settings → General → Usage analytics.** When it is off, nothing loads and nothing is sent: no events, no daily
-snapshot, none of the snapshot's requests, and none of the desktop app's launch events.
+snapshot, none of the snapshot's requests, and none of the desktop app's own events. Turning it off in the desktop app
+also deletes the install's id; turning it on again makes a new one.
 
 The desktop app keeps the switch for this computer's page itself, so it holds whichever port the app serves that page on
 (it moves to another when its usual one is taken). It is read before anything loads, and before any email is tied to
@@ -128,7 +134,7 @@ use their own Boat key, and how many bots run on cloud computers, without sendin
 | --- | --- | --- |
 | `app_first_open` | The first time this app page starts with analytics on | `platform`: `desktop`, `browser` |
 | `app_opened` | Each time this app page starts with analytics on | `platform`: `desktop`, `browser` |
-| `app_active` | Once a day you use the app: when this app page starts, comes into view or is focused, or when a check every ten minutes finds a new day while the page is in view and focused. At most once per day by your computer's date for each app page, and never while the page is hidden | `platform`: `desktop`, `browser`; `mode`: `simple`, `advanced`, the look this app page is in when it counts the day |
+| `app_active` | Once a day you use the app: when this app page starts, comes into view or is focused, or when a check every ten minutes finds a new day while the page is in view and focused. At most once per day by your computer's date for each app page, and never while the page is hidden. The desktop app itself sends it too, at most once per day for the install and only while one of its windows is in view (never from a start at login out of sight, or while it waits in the tray), under the same id as this computer's page, so the install counts once | `platform`: `desktop`, `browser`; `mode`: `simple`, `advanced`, the look this app page is in when it counts the day. From the desktop app itself: `platform`: `desktop`, `surface`: `main`, `app_version` and the operating system, nothing else |
 | `onboarding_step` | A first-run screen is shown | `step`: `meet`, `chief`; `replay`: true/false |
 | `connect_ai` | Connecting an AI takes a step in a first-run flow: the first screen, its Connect an AI dialog, the one MausBot's chat opens, the one on the clean workspace's line, or a new Cloud's welcome. Never from Settings | `step`: `opened` (the flow asked for an AI, or found one already working), `dialog_opened` (the Connect an AI dialog opened), `chosen` (you picked an AI: its button, its setup or its row), `sign_in_started` (a sign-in to it began), `test_started`, `test_ok`, `test_failed` (the tiny test message through it), `later` (Set up later on the first screen, Skip on a Cloud's welcome); `place`: `meet`, `chat`, `home_line`, `cloud_welcome`; `engine`: engine, when one is named; `ai_ready`: true/false, with `opened`; `reason`: why the test failed, a test failure word, with `test_failed`, and with `opened` when the AI found had failed its last test; `seconds`: how long the test took, with `test_ok` and `test_failed` |
 | `app_load` | This app page has its server, its data and its settings, or still waits for one of them half a minute after it started, or shows its error screen. Once per page start | `stage`: `ready`, `slow`, `error`; `seconds`: since the page started, with `ready`; `onboarded`: true/false, the first-run tour was finished, with `ready`; `waiting`: `server`, `data`, `settings`, with `slow` |
@@ -150,9 +156,9 @@ use their own Boat key, and how many bots run on cloud computers, without sendin
 | `app_snapshot` | Once a day, as described above | The properties in the snapshot table |
 | `cloud_card_shown` | The MausBot Cloud card is shown | `variant`: `signed_out`, `free` |
 | `cloud_card_action` | You act on the MausBot Cloud card | `action`: `start`, `howto`, `signin`, `not_now`, `close` |
-| `whats_new` | The What's new popups (each once per person after an update, and again from Announcements): the earlier one on this computer's page, a slide comes on screen, counted once per slide each time the popup is up, or you act on it; the Teams one on every page, it comes on screen or you act on it | `action`: `seen`, `next`, `back` (the slide changed, by its buttons, its dots or the arrow keys), `get_pro` (Get Pro, which opens Add a Cloud), `see_cloud` (See the new Cloud, which opens the Cloud website), `start_team` (Start a Team, which opens the Team plan's checkout on the Cloud website, or Add a Cloud for someone with a plan of their own), `invite` (Invite your team, which opens the team's People page on MausBot Cloud), `see_team_plans` (See Team plans, which opens the website's Team plans), `got_it`, `not_now`, `close` (the X, Escape or a click outside); `slide`: the slide it happened on: `pro` (the new MausBot Cloud), `team` (Team), `teams` (the Teams popup); `audience`: `no_plan` (both slides), `own_plan` (a Cloud plan of one's own: the Team slide only), and for the Teams popup `team_admin` (a Team Cloud's Owner or Admin), `team_member` (a Team Cloud's member, or a desktop signed in to a team), `no_team` (everyone else); `signed_in`: true/false, signed in to MausBot Cloud in the app (the earlier popup only); `campaign`: the popup's campaign, `whats-new-2026-11` or `teams-2026-11b` |
+| `whats_new` | The What's new popups (each once per person, and again from Announcements): What's new, one centred popup on every page but a branded build's, a slide comes on screen, counted once per slide each time the popup is up, or you act on it; the Teams one, now only for a Team Cloud's members, it comes on screen or you act on it | `action`: `seen`, `next`, `back` (the slide changed, by its buttons, its dots or the arrow keys), `get_pro` (Get Pro, which opens Add a Cloud), `see_cloud` (See the new Cloud, which opens the Cloud website), `start_team` (Start a Team, which opens the Team plan's checkout on the Cloud website, or Add a Cloud for someone with a plan of their own), `invite` (Invite your team, which opens the team's People page on MausBot Cloud), `open_apps` (Open apps, which opens Published apps), `get_key` and `add_key` (the ModelGo slide's Get a ModelGo key and Add key, in `whats-new-2026-11b` only), `see_team_plans` (See Team plans, which opens the website's Team plans), `got_it` (the last slide, when it only tells), `not_now` (on a slide that sells or has a button of its own), `close` (the X, Escape or a click outside); `slide`: the slide it happened on, in What's new's order: `apps` (Your apps have a home), `publish` (Publish your bots), `pro` (the new MausBot Cloud) or `cloudNews` (What's new in MausBot Cloud, for whom has a Cloud), `team` (Team) or `teamNews` (What's new for your team, for whom is in one), `together` (the notice of This computer and My Cloud together, last), `modelgo` (ModelGo, a sponsor, in `whats-new-2026-11b` only), `teams` (the Teams popup); `audience`: `no_plan` (no Cloud plan on this desktop), `own_plan` (a Cloud plan of one's own), `team_admin` (a Team Cloud's Owner or Admin), `other` (anyone else What's new can't place: a Cloud's or a server's page, a browser, a plan being bought), and for the Teams popup `team_member` (a Team Cloud's member, or a desktop signed in to a team), `no_team` (everyone else); `signed_in`: true/false, signed in to MausBot Cloud in the app (What's new only); `campaign`: the popup's campaign, `whats-new-2026-11c` (Apps, Publish, the Cloud, Team and the notice of the bots together), `whats-new-2026-11b` (the new Cloud, Team and ModelGo), `whats-new-2026-11` (the earliest, from Announcements) or `teams-2026-11b` |
 | `cloud_howto` | The "Show me how" tip ends | `result`: `no_button`, `skipped`, `closed` |
-| `cloud_dialog_shown` | The Add a Cloud dialog opens | `source`: `app_card`, `app_howto`, `app_menu`, `app_settings`, `app_routines`, `app_whats_new_pro` (Get Pro in the What's new popup), `app_whats_new_team` (Start a Team in it or in the Teams popup, for someone with a plan of their own), `app_onboarding` (Try Cloud under MausBot's first messages); `view`: the dialog's first screen |
+| `cloud_dialog_shown` | The Add a Cloud dialog opens | `source`: `app_card`, `app_howto`, `app_menu`, `app_settings`, `app_routines`, `app_whats_new_pro` (Get Pro in the What's new popup), `app_whats_new_team` (Start a Team in it, for someone with a plan of their own), `app_onboarding` (Try Cloud under MausBot's first messages), `update_popup` (Get MausBot Cloud in the one-time Cloud popup); `view`: the dialog's first screen |
 | `cloud_dialog_view` | The Add a Cloud dialog reaches a step | `view`: `received`, `starting`, `ready` |
 | `cloud_signin` | Signing in to MausBot Cloud inside the Add a Cloud dialog takes a step | `step`: `code_sent` (a sign-in code was emailed), `signed_in`, `browser` (Continue in browser); `source`: as for `cloud_dialog_shown` |
 | `cloud_checkout_opened` | A Cloud checkout opens in the browser, from the Add a Cloud dialog or, where the app has none (a browser page, or a desktop showing another computer), straight from the button that asks for it | `plan`: Cloud plan (for `via` `web`, the plan its link asks for: `pro`, or `team` for Start a Team); `trial`: true/false, from the dialog only; `source`: as for `cloud_dialog_shown`; `via`: only without the dialog: `web` (the plan's checkout on the Cloud website opened in a new tab), `cloud_page` (on a Cloud, or for Sign in, the Cloud website's own page for the account opened instead) |
@@ -165,13 +171,13 @@ use their own Boat key, and how many bots run on cloud computers, without sendin
 | `cloud_welcome_step` | A step of a new Cloud's welcome is shown | `step`: `bring`, `engine`, `files`, `done` |
 | `cloud_welcome_ended` | A new Cloud's welcome ends | `reason`: `done`, `skipped`; `at`: the step it ended on |
 | `product_hunt_card` | You act on the Product Hunt card | `action`: `upvote`, `not_now`, `close` |
-| `boat_offer` | Boat's credit offer: its one-time card is shown or you act on it, or you act on it on the Boat card in Settings → API keys | `action`: `shown` (the card only), `get_boat`, `claim` (the drafted email to Boat opened), `not_now`, `close`; `place`: `card`, `settings` |
-| `modelgo_offer` | ModelGo, a sponsor: its one-time popup or its first-run option is shown, or you act on the popup, the first-run option or the ModelGo row in Settings → API keys | `action`: `shown` (the popup and the first-run option), `get_key` (ModelGo's site opened), `add_key` (Settings: a key was saved there; first run: you opened the ModelGo row to add one; never the popup), `not_now`, `close` (the popup only); `place`: `popup`, `onboarding`, `settings` |
+| `modelgo_offer` | ModelGo, a sponsor: its corner card (once per person, campaign `2026-12`), its What's new slide (`whats-new-2026-11b` only) or its first-run option is shown, or you act on the card, the slide, the first-run option or the ModelGo row in Settings → API keys | `action`: `shown` (the card, the slide and the first-run option), `get_key` (ModelGo's site opened), `add_key` (Settings: a key was saved there; first run: you opened the ModelGo row to add one; the card and the slide: Add key opened Settings at ModelGo's key), `not_now`, `close` (the card's X or Escape; the slide: What's new closed while it was on screen); `place`: `popup` (the corner card, or the What's new slide in `whats-new-2026-11b`), `onboarding`, `settings`; `campaign`: `2026-12` on the card's events, the What's new campaign on the slide's, none elsewhere |
 | `announcement` | A card from the project's public announcements file (sponsor offers, product news, tips; [Announcements](https://github.com/milind-soni/OpenMausBot/blob/main/docs/announcements.md)) is shown, or you act on it | `id`: the card's own id from that file, the same for everyone who sees the card; `kind`: `sponsor`, `product`, `tip`; `action`: `shown`, `primary` (its main button), `secondary` (its second button), `close` (Not now, the X or Escape) |
 | `simple_mode_prompt` | The Simple mode popup, shown once in each browser after an update when nothing else is on screen, is shown, its Simple mode switch is flipped, or it is closed (Done, the X, Escape or a click outside) | `action`: `shown`, `toggled`, `closed`; `mode`: `simple`, `advanced`, the mode it was shown or closed in, or the one a flip turned on |
 | `new_look_notice` | The notice that Simple is now the only look, shown once in each browser that was on Advanced mode, when nothing else is on screen, is shown or closed (Done, the X, Escape or a click outside) | `action`: `shown`, `closed` |
 | `advanced_back_notice` | The notice that Advanced mode is back, shown once in each browser that was on Advanced mode before Simple became the only look and is put back on it, when nothing else is on screen, is shown or closed (Done, the X, Escape or a click outside) | `action`: `shown`, `closed` |
 | `grok_move_popup` | The one-time Move from Grok Bot popup is shown or you act on it | `action`: `shown`, `start`, `not_now`, `close` |
+| `cloud_offer_popup` | The one-time MausBot Cloud popup, shown once after an update to someone on this computer's desktop app with no Cloud plan, is shown or you act on it | `action`: `shown`, `clicked` (Get MausBot Cloud opened the Add a Cloud dialog), `dismissed` (Not now, the X or Escape); `campaign`: `cloud-offer-2026-12` |
 | `two_places_card` | You act on the card that says your bots live in two places (this computer and a server of your own, or My Cloud) | `action`: `bring`, `not_now`; `kind`: `server`, `cloud`, the place it offered |
 
 `api_key_saved` reports `ok` for a key the server checks with its provider before saving it (Boat, Composio,
@@ -188,8 +194,9 @@ count.
 - It follows the same switch. With the switch off, it sends nothing. While no choice has been made, it sends on the
   computer's first launch, and on a later launch only when the launch before ran a version whose page keeps a switch
   turned off in the page's own storage (0.1.113 or later), so that switch holds here too.
-- Each launch makes a random id that is kept nowhere and used for nothing else: it ties one launch's stages together,
-  never two launches, never a page's events, never you. PostHog keeps no person for it.
+- Every stage is sent under the install's id (see What it is) and marked `telemetry`: `launch`, so a launch is never
+  counted as someone using the app. `launch_id`, a random id made for the launch and kept nowhere, ties one launch's
+  stages together. PostHog keeps no person for either.
 - Only the packaged app sends, never a development build.
 
 | Stage | When | Properties besides `stage` |
@@ -203,4 +210,5 @@ count.
 | `page_crashed` | The window's page crashed | `reason`: `crashed`, `oom`, `killed`, `abnormal-exit`, `launch-failed`, `integrity-failure` |
 
 Every stage also carries `ms` (milliseconds since the app started), `first_launch` (true/false), `updated` (true/false,
-the first launch of a new version), `app_version`, `platform`: `desktop`, `surface`: `main`, and the operating system.
+the first launch of a new version), `telemetry`: `launch`, `launch_id`, `app_version`, `platform`: `desktop`,
+`surface`: `main`, and the operating system.

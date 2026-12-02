@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Globe, Hand, Loader2, LockKeyhole, Moon, X } from "lucide-react";
 import { browserUnavailableReason } from "@/lib/feature-flags";
 import { t } from "@/lib/i18n";
@@ -9,6 +9,7 @@ import { ChromeRow, type BrowserNav, type BrowserTab } from "./browser/ChromeRow
 import { ExtensionsMenu, extensionsOf, type BrowserExtension } from "./browser/ExtensionsMenu";
 import { MoreMenu } from "./browser/MoreMenu";
 import { PasskeyNotice } from "./browser/PasskeyNotice";
+import { useBrowserPageSize } from "./browser/page-size";
 import { StreamSurface, type StreamSurfaceHandle, type SurfaceConnect } from "./browser/StreamSurface";
 import { BrowserViewerPill, usePaneHold } from "./viewer-pill-host";
 import { createBrowserControl, startsInteraction, streamTransport, type BrowserControl, type BrowserTakeStatus } from "@/lib/browser-control";
@@ -84,7 +85,9 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
   const floating = useBrowserPictureInPicture();
   const pageVisible = usePageVisible();
   const panel = useRef<HTMLDivElement>(null);
+  const footer = useRef<HTMLDivElement>(null);
   const pageArea = useRef<HTMLDivElement>(null);
+  const pageSize = useBrowserPageSize();
   const address = useRef<HTMLInputElement>(null);
   const surface = useRef<StreamSurfaceHandle>(null);
   const profilesDialog = useRef<HTMLDialogElement>(null);
@@ -107,6 +110,23 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
   keepNow.current = kept || signInOpen;
   const profileName = bot.browserProfile === "guest" ? t("browser.panel.temporary")
     : state.config?.browserProfiles?.find((profile) => profile.id === bot.browserProfile)?.name ?? t("browser.panel.ownBrowser", { name: bot.name });
+  useLayoutEffect(() => {
+    const pane = panel.current;
+    const toolbar = footer.current;
+    if (!pane || !toolbar) return;
+    const measure = () => {
+      const trigger = toolbar.querySelector("summary");
+      if (!trigger) return;
+      const room = trigger.getBoundingClientRect().top - pane.getBoundingClientRect().top - pane.clientTop;
+      toolbar.style.setProperty("--browser-menu-room", `${room}px`);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(pane);
+    observer.observe(toolbar);
+    return () => observer.disconnect();
+  }, []);
   useEffect(() => { if (showProfiles) profilesDialog.current?.showModal(); else profilesDialog.current?.close(); }, [showProfiles]);
   useEffect(() => {
     browserControl.current?.hold(showTyping);
@@ -374,60 +394,19 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
   useEffect(() => { placePane.current(); }, [paneVisible, paneMode, bot.id, bot.browserProfile, scopedThread, tabs]);
   const pipSupported = stream && supportsBrowserPictureInPicture();
   const passkeyWall = passkeyWallAt(nav.url);
+  // A My Chrome profile stays on agent-browser even when the Chrome engine is on: one with its own Chrome address, or any
+  // while My Chrome is available or My Cloud could lend it.
+  const engine = state.config?.browserEngine;
+  const myChrome = (state.config?.browserProfiles ?? []).some((profile) => profile.id === bot.browserProfile && profile.browser === "chrome"
+    && (profile.attachedChrome === true || engine?.myChrome === true || engine?.myChromeLendable === true));
   return <div ref={panel} className={maximized
     ? "fixed inset-0 z-50 flex flex-col overflow-hidden bg-card text-ink"
     : "flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-hairline/40 bg-card text-ink"} data-browser-transport={stream ? "stream" : "live"}>
-    <ChromeRow
-      ref={address}
-      botName={bot.name}
-      tabs={tabs}
-      nav={nav}
-      connected={connected}
-      control={control}
-      takeStatus={takeStatus}
-      hint={t(kept || signInOpen ? "browser.control.keptHint" : "browser.control.yoursHint", { name: bot.name })}
-      commandsReady={commandsReady}
-      profileName={profileName}
-      fullscreen={fullscreen}
-      maximized={maximized}
-      pillBelow={maximized}
-      onCommand={interact}
-      onAddress={(text) => {
-        const url = resolveAddressBarInput(text);
-        if (commandsReady && url) interact({ type: "navigate", url });
-        else if (text.trim()) setError(t("browser.panel.enterAddress"));
-      }}
-      onTake={takeControl}
-      onHandBack={handBack}
-      onFullscreen={toggleFullscreen}
-      onMaximize={toggleMaximize}
-      onProfiles={() => { browserControl.current?.handBack(); setShowProfiles(true); }}
-      menu={<>{stream ? <ExtensionsMenu
-        ready={connected && you}
-        extensions={extensions}
-        onList={() => clientRef.current?.send({ type: "extensions" })}
-        onOpen={(id) => clientRef.current?.send({ type: "openExtension", id })}
-      /> : null}<MoreMenu
-        stream={stream}
-        ready={connected && you}
-        typing={typingReady}
-        setting={setting}
-        zoom={zoom}
-        pip={pipSupported ? { open: floating === bot.id } : null}
-        onViewport={(next) => clientRef.current?.send({ type: "viewport", setting: next })}
-        onZoom={(factor) => clientRef.current?.send({ type: "zoom", factor })}
-        onPip={togglePip}
-        onType={() => { setMasked(false); setShowTyping(true); }}
-        onSecret={() => { setMasked(true); setShowTyping(true); }}
-        {...(importable ? { onImport: () => setShowImport(true) } : {})}
-        onReconnect={reconnect}
-        onRestart={restart}
-      /></>}
-    />
     {(error || (notReaching && connected)) && <div role="alert" className="flex shrink-0 items-center justify-between gap-2 border-b border-hairline/30 px-3 py-2 text-[12px] text-danger"><span>{notReaching && connected ? t("browser.input.notReaching") : error}</span>{(!connected || notReaching) && <button className="shrink-0 underline" onClick={reconnect}>{t("browser.panel.reconnect")}</button>}</div>}
     {takeStatus === "stale" && <div role="status" className="shrink-0 border-b border-hairline/30 px-3 py-1.5 text-[12px] text-accent-text">{t("browser.control.stale", { name: bot.name })}</div>}
     {passkeyWall && passkeyDismissed !== nav.url && <PasskeyNotice wall={passkeyWall} botName={bot.name} onDismiss={() => setPasskeyDismissed(nav.url)} />}
-    <div ref={pageArea} {...(paneMode ? { "data-native-view-host": "" } : {})} className="relative flex min-h-0 flex-1 flex-col bg-inset/40">
+    <div ref={pageSize.ref} className="flex min-h-0 flex-1 items-center justify-center bg-inset/40">
+    <div ref={pageArea} data-browser-page {...(paneMode ? { "data-native-view-host": "" } : {})} style={pageSize.size ?? undefined} className={`relative flex min-h-0 min-w-0 flex-col overflow-hidden ${pageSize.size ? "" : "size-full"}`}>
       {shown ? (
         <StreamSurface
           key={`${attempt}:${stream ? "stream" : "live"}:${bot.browserProfile ?? ""}${desktopView ? ":desktop" : ""}`}
@@ -466,6 +445,57 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
             : gone ? <button type="button" className="rounded-lg border border-hairline px-3 py-1.5 text-[12px] text-ink hover:bg-inset" onClick={reconnect}>{t("browser.panel.reconnect")}</button> : null}
         </div>
       ) : null}
+    </div>
+    </div>
+    <div ref={footer} data-browser-footer className="relative z-20 shrink-0 border-t border-hairline/40">
+    <ChromeRow
+      ref={address}
+      botName={bot.name}
+      tabs={tabs}
+      nav={nav}
+      connected={connected}
+      control={control}
+      takeStatus={takeStatus}
+      hint={t(kept || signInOpen ? "browser.control.keptHint" : "browser.control.yoursHint", { name: bot.name })}
+      commandsReady={commandsReady}
+      closesLastTab={state.config?.browserEngine?.engine === "chrome" && !myChrome}
+      profileName={profileName}
+      fullscreen={fullscreen}
+      maximized={maximized}
+      pillBelow={maximized}
+      onCommand={interact}
+      onAddress={(text) => {
+        const url = resolveAddressBarInput(text);
+        if (commandsReady && url) interact({ type: "navigate", url });
+        else if (text.trim()) setError(t("browser.panel.enterAddress"));
+      }}
+      onTake={takeControl}
+      onHandBack={handBack}
+      onFullscreen={toggleFullscreen}
+      onMaximize={toggleMaximize}
+      onProfiles={() => { browserControl.current?.handBack(); setShowProfiles(true); }}
+      menu={<>{stream ? <ExtensionsMenu
+        ready={connected && you}
+        extensions={extensions}
+        onList={() => clientRef.current?.send({ type: "extensions" })}
+        onOpen={(id) => clientRef.current?.send({ type: "openExtension", id })}
+      /> : null}<MoreMenu
+        stream={stream}
+        ready={connected && you}
+        typing={typingReady}
+        setting={setting}
+        zoom={zoom}
+        pip={pipSupported ? { open: floating === bot.id } : null}
+        onViewport={(next) => clientRef.current?.send({ type: "viewport", setting: next })}
+        onZoom={(factor) => clientRef.current?.send({ type: "zoom", factor })}
+        onPip={togglePip}
+        onType={() => { setMasked(false); setShowTyping(true); }}
+        onSecret={() => { setMasked(true); setShowTyping(true); }}
+        {...(importable ? { onImport: () => setShowImport(true) } : {})}
+        onReconnect={reconnect}
+        onRestart={restart}
+      /></>}
+    />
     </div>
     {maximized && <BrowserViewerPill bot={bot} you={paneMode ? paneHold.held : you} pending={takeStatus === "pending" || takeStatus === "slow"} onTake={takeControl} onStop={handBack} onDone={() => paneHold.set(false)} onCollapse={() => setMaximized(false)} />}
     <dialog ref={profilesDialog} onClose={() => setShowProfiles(false)} onClick={(e) => { if (e.target === e.currentTarget) setShowProfiles(false); }} className="m-auto w-[min(420px,calc(100%-32px))] max-h-[80vh] overflow-auto rounded-2xl border border-hairline/50 bg-card p-5 text-ink shadow-2xl backdrop:bg-black/40">

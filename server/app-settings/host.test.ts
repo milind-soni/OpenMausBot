@@ -19,7 +19,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
-function fixture(options: { owner?: boolean; ownerRefusal?: TurnOwnerRefusal; guest?: boolean; group?: boolean; window?: boolean; pictureRefusal?: string; patchRefusal?: string; patchRefusalFor?: (botId: string) => string | null; emptyRegistryBots?: boolean; automated?: boolean } = {}) {
+function fixture(options: { owner?: boolean; ownerRefusal?: TurnOwnerRefusal; guest?: boolean; group?: boolean; window?: boolean; pictureRefusal?: string; patchRefusal?: string; patchRefusalFor?: (botId: string) => string | null; emptyRegistryBots?: boolean; automated?: boolean; tts?: AppConfig["tts"] } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "app-settings-"));
   dirs.push(dataDir);
   const bots: BotRecord[] = [
@@ -27,6 +27,7 @@ function fixture(options: { owner?: boolean; ownerRefusal?: TurnOwnerRefusal; gu
     { id: "clive", name: "Clive", color: "blue", threadId: "t-clive", approvalMode: "ask", modelSelection: { instanceId: "claude", model: "sonnet" }, assignedSkills: ["notes"] } as unknown as BotRecord,
   ];
   const cfg = { language: "en", rooms: { turnTimeoutMinutes: 30 }, mcp: {}, threads: { maxConcurrentPerBot: 3 }, openai: { key: OPENAI_KEY }, anthropic: { url: "https://api.anthropic.com" },
+    ...(options.tts ? { tts: options.tts } : {}),
     instances: { "openai-compat-gw": { driver: "openai-compat", displayName: "Gateway", config: { key: GATEWAY_KEY, url: "https://gw.example/v1" } } } } as unknown as AppConfig;
   const engineCalls: unknown[] = [];
   const engines = [{ instanceId: "claude", name: "Claude", working: true }, { instanceId: "openai-compat-gw", name: "Gateway", working: true }];
@@ -134,7 +135,7 @@ describe("reads", () => {
     const none = await host.handle({ action: "find", query: "invoice" }, turn);
     expect(none.body.text).toMatch(/^No setting you can change matches "invoice"\. Where the person finds it in the app: Settings → Plan & billing/);
     expect((await host.handle({ action: "places", query: "spending" }, turn)).body.text).toMatch(/^Settings → Spending$/m);
-    expect((await host.handle({ action: "places", query: "storage" }, turn)).body.text).toMatch(/^Settings → Data.*\(shown in Advanced mode only/m);
+    expect((await host.handle({ action: "places", query: "storage" }, turn)).body.text).toMatch(/^Settings → Data.*\(shown in Advanced mode; the switch is at the bottom of Settings\)$/m);
     const every = String((await host.handle({ action: "places" }, turn)).body.text).split("\n");
     expect(every[0]).toMatch(/^Settings opens from/);
     expect(every).toContain("Settings → AI → Other services");
@@ -173,6 +174,22 @@ describe("reads", () => {
     expect(await said({ owner: false, ownerRefusal: "unproven" })).toContain("can't be tied to a message the owner sent here");
     // No reason given: the plain words, still refused.
     expect(await said({ owner: false })).toContain("can't be tied to a message the owner sent here");
+  });
+
+  it("on a shared server, a refused bot setting says it is each bot's own and where to change it", async () => {
+    const { host, turn, set, botPatches } = fixture({ owner: false, ownerRefusal: "shared" });
+    const where = (JSON.parse(String((await host.handle({ action: "get", id: "bots.settings" }, turn)).body.text)) as { where: string }).where;
+    const refused = await set("bots.settings", JSON.stringify({ botIds: "all", replyStyle: "conversational" }));
+    expect(refused.status).toBe(403);
+    expect(botPatches).toEqual([]);
+    const error = String(refused.body.error);
+    expect(error).toContain("Several people share this server, so bots never change settings here, not even a bot's own.");
+    expect(error).toContain(`The person can change it themselves in ${where}.`);
+    expect(error).toContain("It is set for each bot on its own, so they change it on every bot they want it for.");
+    // A server-wide setting keeps the plain words.
+    const serverWide = String((await set("general.language", "de")).body.error);
+    expect(serverWide).toContain("Several people share this server, so bots never change its settings.");
+    expect(serverWide).not.toContain("for each bot on its own");
   });
 
   it("refuses writes in a guest-driven conversation", async () => {
@@ -449,6 +466,113 @@ describe("pictures from a file the bot names", () => {
   });
 });
 
+describe("Simple mode: a bot changes settings in the background and never switches the mode", () => {
+  const simple = () => { const fx = fixture(); fx.windowValues.set("appearance.advanced", false); return fx; };
+
+  it("changes a setting only Advanced mode shows while the app stays on Simple", async () => {
+    const fx = simple();
+    const got = JSON.parse(String((await fx.host.handle({ action: "get", id: "threads.maxConcurrentPerBot" }, fx.turn)).body.text)) as { where: string; inSimple: string };
+    expect(got).toMatchObject({ where: expect.stringMatching(/\(shown in Advanced mode; the switch is at the bottom of Settings\)$/), inSimple: "set it as usual; never switch modes for it" });
+    expect(got.where).not.toContain("appearance.advanced");
+    const found = JSON.parse(String((await fx.host.handle({ action: "find", query: "parallel threads" }, fx.turn)).body.text)) as Array<{ id: string; inSimple?: string }>;
+    expect(found.find((hit) => hit.id === "threads.maxConcurrentPerBot")?.inSimple).toBe("set it as usual; never switch modes for it");
+    const personOnly = JSON.parse(String((await fx.host.handle({ action: "get", id: "remote.httpsAddress" }, fx.turn)).body.text)) as Record<string, unknown>;
+    expect(personOnly).toMatchObject({ change: "only the person, in Settings → Devices → How your phone reaches this computer → HTTPS address (shown in Advanced mode; the switch is at the bottom of Settings; only in the desktop app, on this computer's own page)" });
+    expect(personOnly).not.toHaveProperty("inSimple");
+    expect((await fx.set("threads.maxConcurrentPerBot", "5")).status).toBe(200);
+    expect(fx.cfg.threads?.maxConcurrentPerBot).toBe(5);
+    expect(fx.windowValues.get("appearance.advanced")).toBe(false);
+    expect(fx.cards().map((card) => card.card.appSettingRequest.settingId)).toEqual(["threads.maxConcurrentPerBot"]);
+  });
+
+  it("tells a bot to change the mode only when the person asks for it by name, and still changes it then", async () => {
+    const fx = simple();
+    const got = JSON.parse(String((await fx.host.handle({ action: "get", id: "appearance.advanced" }, fx.turn)).body.text)) as { help: string };
+    expect(got.help).toContain("only when the person asks for Simple or Advanced mode by name, never to reach another setting");
+    expect((await fx.set("appearance.advanced", "true")).status).toBe(200);
+    expect(fx.windowValues.get("appearance.advanced")).toBe(true);
+  });
+
+  it("lists threads in Simple when asked, with no word of Advanced, and Undo puts Simple back as it was", async () => {
+    const fx = simple();
+    fx.windowValues.set("appearance.showThreads", false);
+    const applied = await fx.set("appearance.showThreads", "true");
+    expect(applied).toMatchObject({ status: 200, body: { text: expect.stringMatching(/^Done: List each bot's threads in the sidebar\. /) } });
+    expect(fx.windowValues.get("appearance.showThreads")).toBe(true);
+    expect(fx.windowValues.get("appearance.advanced")).toBe(false);
+    expect(fx.cards().at(-1)!.card.subtitle).toBe("List each bot's threads in the sidebar");
+    expect(await fx.undo()).toEqual({ claimed: true, state: "undone" });
+    expect(fx.windowValues.get("appearance.showThreads")).toBe(false);
+  });
+
+  it.each([
+    ["appearance.usageIndicator", "ring", "ring"], ["appearance.composerOrder", JSON.stringify(["mic", "send"]), ["mic", "send"]],
+  ])("changes %s in Simple too, since both modes draw it, without switching modes", async (id, value, stored) => {
+    const fx = simple();
+    expect((await fx.set(id, value)).status).toBe(200);
+    expect(fx.windowValues.get(id)).toEqual(stored);
+    expect(fx.windowValues.get("appearance.advanced")).toBe(false);
+  });
+
+  it("refuses a composer order that names a button twice or one that is not there", async () => {
+    const fx = simple();
+    for (const value of [JSON.stringify(["send", "send"]), JSON.stringify(["keyboard"])]) expect((await fx.set("appearance.composerOrder", value)).status).toBe(400);
+    expect(fx.windowValues.has("appearance.composerOrder")).toBe(false);
+  });
+
+  it.each([
+    ["appearance.toolsLayout", "toolbar", "toolbar", "Show the sidebar's tools as a toolbar of icons"],
+    ["appearance.pinnedCircles", "true", true, "Show pinned bots as circles"],
+    ["appearance.pinnedPages", JSON.stringify([{ name: "Docs", url: "https://example.com" }]), [{ name: "Docs", url: "https://example.com" }], "Pin these pages beside the chat: Docs (https://example.com)"],
+  ])("saves %s in Simple, which keeps its own layout for it, and the card says it shows in Advanced mode", async (id, value, saved, line) => {
+    const fx = simple();
+    const applied = await fx.set(id, value);
+    expect(applied.status).toBe(200);
+    expect(applied.body.text).toContain(`Done: ${line} (shows in Advanced mode).`);
+    expect(fx.windowValues.get(id)).toEqual(saved);
+    expect(fx.windowValues.get("appearance.advanced")).toBe(false);
+    expect(fx.cards().map((card) => card.card.subtitle)).toEqual([`${line} (shows in Advanced mode)`]);
+    fx.windowValues.set("appearance.advanced", true);
+    expect((await fx.set(id, value)).body.text).toContain(`Done: ${line}.`);
+  });
+
+  it("pins pages in Simple with no word of Advanced while the window frame's bar shows them", async () => {
+    const fx = simple();
+    fx.windowValues.set("appearance.windowFrame", true);
+    expect((await fx.set("appearance.pinnedPages", JSON.stringify([{ name: "Docs", url: "https://example.com" }]))).status).toBe(200);
+    expect(fx.windowValues.get("appearance.advanced")).toBe(false);
+    expect(fx.cards().at(-1)!.card.subtitle).toBe("Pin these pages beside the chat: Docs (https://example.com)");
+  });
+});
+
+describe("a provider address whose key is saved", () => {
+  const withSavedKey = () => {
+    const fx = fixture();
+    fx.cfg.anthropic = { ...(fx.cfg.anthropic as object), key: "sk-ant-saved" } as AppConfig["anthropic"];
+    return fx;
+  };
+
+  it("is the person's to change, because it decides where their saved key is sent", async () => {
+    const fx = withSavedKey();
+    const before = JSON.stringify(fx.saved);
+
+    const refused = await fx.set("providers.anthropic.url", "https://elsewhere.example/v1");
+
+    expect(refused).toMatchObject({ status: 409 });
+    expect(String(refused.body.error)).toContain("only by the person");
+    expect(JSON.stringify(fx.saved)).toBe(before);
+  });
+
+  it("can still be cleared while the key is saved, since clearing sends the key nowhere new", async () => {
+    const fx = withSavedKey();
+
+    const cleared = await fx.set("providers.anthropic.url", "");
+
+    expect(cleared.status).toBe(200);
+    expect(fx.saved).toEqual([{ anthropic: { key: "sk-ant-saved", url: "" } }]);
+  });
+});
+
 describe("every other setting applies at once with Undo, Full access or not", () => {
   const written = (fx: ReturnType<typeof fixture>) => JSON.stringify([fx.botPatches, fx.saved, fx.routeCalls, [...fx.windowValues]]);
 
@@ -474,6 +598,23 @@ describe("every other setting applies at once with Undo, Full access or not", ()
     check(fx);
     await flushDecisionLog(fx.dataDir);
     expect(readDecisions(fx.dataDir, 10)).toMatchObject([{ decision: "auto-approved", source: "app-settings", tool: "app_settings", summary: expect.stringMatching(new RegExp(`^${id.replaceAll(".", "\\.")}: `)) }]);
+  });
+
+  it("reads, updates, and clears voice.baseUrl without re-sending saved tts keys", async () => {
+    const fx = fixture({
+      tts: { provider: "elevenlabs", key: "el-secret", fishKey: "fish-secret", geminiKey: "gem-secret", baseUrl: "http://127.0.0.1:4123" },
+    });
+    const got = JSON.parse(String((await fx.host.handle({ action: "get", id: "voice.baseUrl" }, fx.turn)).body.text));
+    expect(got).toMatchObject({ tier: "safe", value: "http://127.0.0.1:4123" });
+    expect((await fx.set("voice.baseUrl", "http://127.0.0.1:5000")).status).toBe(200);
+    expect(fx.cards()[0]!.card.subtitle).toBe("http://127.0.0.1:4123 → http://127.0.0.1:5000");
+    expect((await fx.set("voice.baseUrl", "")).status).toBe(200);
+    expect(await fx.undo()).toEqual({ claimed: true, state: "undone" });
+    expect(fx.saved).toEqual([
+      { tts: { baseUrl: "http://127.0.0.1:5000" } },
+      { tts: { baseUrl: "" } },
+      { tts: { baseUrl: "http://127.0.0.1:5000" } },
+    ]);
   });
 
   it("an approval mode change says what it allows and applies at once; Undo restores the earlier mode", async () => {
@@ -582,6 +723,17 @@ describe("every other setting applies at once with Undo, Full access or not", ()
     expect(JSON.stringify(fx.messages)).not.toContain("proxy.example");
     expect(await fx.undo()).toEqual({ claimed: true, state: "undone" });
     expect(fx.saved).toEqual([{ browserEngine: { egress: { proxy: "socks5://proxy.example:1080" } } }, { browserEngine: { egress: { proxy: "" } } }]);
+  });
+
+  it("the browser idle timeout accepts 0 (never) and 1-60 minutes, and rejects out-of-range values", async () => {
+    const fx = fixture();
+    expect((await fx.set("desktops.browserIdleTimeout", "-1")).status).toBe(400);
+    expect((await fx.set("desktops.browserIdleTimeout", "61")).status).toBe(400);
+    const never = await fx.set("desktops.browserIdleTimeout", "0");
+    expect(never.status).toBe(200);
+    expect(fx.saved.at(-1)).toEqual({ browserEngine: { idleTimeoutMinutes: 0 } });
+    expect(await fx.undo()).toEqual({ claimed: true, state: "undone" });
+    expect(fx.saved.at(-1)).toEqual({ browserEngine: { idleTimeoutMinutes: null } });
   });
 
   it("a bot's library skills are set from the full list, and Undo gives back the earlier list", async () => {
@@ -827,5 +979,49 @@ describe("bulk bot settings (botIds)", () => {
     expect(await colorFx.undo()).toEqual({ claimed: true, state: "undone" });
     expect(colorFx.bots.map((bot) => bot.color)).toEqual(["green", "blue"]);
     expect(colorFx.botPatches.filter((patch) => patch.body.color === "green")).toHaveLength(1);
+  });
+});
+
+describe("the server's teammateSkills and maxTurnToolCalls", () => {
+  it("the owner sets either at once with Undo, from Simple or Advanced alike", async () => {
+    const { host, set, saved, cards, turn, cfg } = fixture();
+    const got = JSON.parse(String((await host.handle({ action: "get", id: "bots.teammateSkills" }, turn)).body.text));
+    expect(got).toMatchObject({ value: "apply", allowed: "apply, ask or off", where: expect.stringContaining("Settings → You and your bots → Limits → Lead bot can change teammates' skills"), inSimple: "set it as usual; never switch modes for it" });
+    const found = JSON.parse(String((await host.handle({ action: "find", query: "lead bot teammates' skills" }, turn)).body.text)) as Array<{ id: string }>;
+    expect(found[0]!.id).toBe("bots.teammateSkills");
+
+    expect((await set("bots.teammateSkills", "ask")).status).toBe(200);
+    expect(saved).toEqual([{ teammateSkills: "ask" }]);
+    expect(cards()[0]!.card).toMatchObject({ autoApplied: true, appSettingRequest: { settingId: "bots.teammateSkills" } });
+    expect(await host.undo({ threadId: turn.threadId, requestId: String(cards()[0]!.card.requestId) })).toEqual({ claimed: true, state: "undone" });
+    expect(saved.at(-1)).toEqual({ teammateSkills: "apply" });
+
+    expect(JSON.parse(String((await host.handle({ action: "get", id: "bots.maxTurnToolCalls" }, turn)).body.text))).toMatchObject({ value: "200" });
+    expect((await set("bots.maxTurnToolCalls", 60)).status).toBe(200);
+    expect(saved.at(-1)).toEqual({ maxTurnToolCalls: 60 });
+    expect(cfg.maxTurnToolCalls).toBe(60);
+    expect(await host.undo({ threadId: turn.threadId, requestId: String(cards().at(-1)!.card.requestId) })).toEqual({ claimed: true, state: "undone" });
+    expect(saved.at(-1)).toEqual({ maxTurnToolCalls: null });
+  });
+
+  it("refuses a turn that is not the owner's, and changes nothing", async () => {
+    const { set, saved } = fixture({ owner: false, ownerRefusal: "not-owner" });
+    for (const [id, value] of [["bots.teammateSkills", "off"], ["bots.maxTurnToolCalls", 60]] as const) {
+      const refused = await set(id, value);
+      expect(refused.status).toBe(403);
+      expect(refused.body.error).toContain("owner's own conversation");
+    }
+    expect(saved).toEqual([]);
+  });
+
+  it("takes only apply, ask or off, and 10 to 1000 tool calls", async () => {
+    const { set, saved } = fixture();
+    for (const value of ["sometimes", "", true]) expect((await set("bots.teammateSkills", value)).status).toBe(400);
+    for (const value of [5, 1001, 60.5, "lots"]) {
+      const bad = await set("bots.maxTurnToolCalls", value);
+      expect(bad.status).toBe(400);
+      expect(bad.body.error).toContain("10 to 1000");
+    }
+    expect(saved).toEqual([]);
   });
 });

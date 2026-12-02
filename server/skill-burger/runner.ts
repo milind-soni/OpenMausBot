@@ -1,7 +1,8 @@
 // Runs a saved Skill Burger without the AI: each step exactly as it was recorded, in the place it ran (an app through the
-// connectors gate, a command in the bot's own box or on its cloud computer, a page in its browser, a file in its folder),
-// with values piped from earlier steps and args filled from the person's request. The AI does only what needs judgement:
-// an AI step, a decide step that weighs something, a desktop's clicks, and a case nobody has saved steps for yet. The run
+// connectors gate, a command in the bot's own box or on its cloud computer, a page in its browser, a file in its folder,
+// desktop actions on the computer the turn mounted), with values piped from earlier steps and args filled from the
+// person's request. The AI does only what needs judgement: an AI step, a decide step that weighs something, desktop
+// actions whose target isn't on the screen as recorded, and a case nobody has saved steps for yet. The run
 // pauses there and hands the step to the bot, which does it and resumes. A run stops at the first failed step and never
 // tries a step with side effects twice; each step has a time limit and an output cap.
 import { randomUUID } from "node:crypto";
@@ -9,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import { caseOf, teammateNames, type Workflow, type WorkflowRef, type WorkflowStep } from "../../shared/skill-burger/format.ts";
 import { redactSecretsInText } from "../../shared/redact.ts";
 import { appMeta } from "../../shared/skill-burger/apps.ts";
+import { handedComputerPrompt, type ComputerOutcome, type ComputerStep, type ComputerStepDeps } from "./computer-step.ts";
 import { collect, matchTeammates, missingPrompt, readReassignment, readReview, repliesText, reviewPrompt, sendRound, type DelegateExecutors, type DelegationState } from "./delegate-step.ts";
 
 export const STEP_TIMEOUT_MS = 60_000;
@@ -88,16 +90,20 @@ export type ExecResult = { ok: true; output: unknown } | { ok: false; error: str
 export interface StepExecutors extends Partial<DelegateExecutors> {
   shell(input: { command: string; cwd?: string; env: Record<string, string>; stdin?: string; where: "bot" | "vm"; tool: string; signal: AbortSignal; maxBytes: number }): Promise<ExecResult>;
   app(input: { app: string; tool: string; args: Record<string, unknown>; account?: string; signal: AbortSignal; maxBytes: number }): Promise<ExecResult>;
-  browser(input: { url: string; signal: AbortSignal }): Promise<ExecResult>;
+  browser(input: { url: string; where?: "browser" | "vm"; signal: AbortSignal }): Promise<ExecResult>;
   file(input: { path: string; content: string; signal: AbortSignal }): Promise<ExecResult>;
   /** The apps this bot is connected to (their slugs), or null when that can't be told. */
   connected?(): Promise<readonly string[] | null>;
+  /** A computer step on the screen this run's turn mounted. */
+  computer?(input: { step: ComputerStep } & Pick<ComputerStepDeps, "fill" | "action" | "signal">): Promise<ComputerOutcome>;
 }
 
 /** Each step's start and end, as the chat shows any tool call: the card reads these to cook and stack the run's layers. */
 export interface StepEvents {
   started(run: string, name: string, step: WorkflowStep): void;
   ended(run: string, name: string, step: WorkflowStep, result: StepResult): void;
+  /** One action of a computer step, as its own row: started with its line, ended with how it went. */
+  action?(run: string, name: string, step: WorkflowStep, index: number, update: { line: string } | { ok: boolean; output: string }): void;
 }
 
 export interface RunDeps {
@@ -134,13 +140,19 @@ export function resolve(node: unknown, args: Record<string, unknown>, results: R
 
 const asText = (value: unknown): string => (value === undefined || value === null ? "" : typeof value === "string" ? value : JSON.stringify(value));
 
+function asNumber(value: unknown): number {
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return NaN;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : NaN;
+}
+
 function compare(left: unknown, op: string, right: unknown): boolean {
   switch (op) {
     case "exists": return left !== undefined && left !== null && left !== "" && !(Array.isArray(left) && left.length === 0);
     case "eq": return asText(left) === asText(right);
     case "ne": return asText(left) !== asText(right);
-    case "gt": return Number(left) > Number(right);
-    case "lt": return Number(left) < Number(right);
+    case "gt": return asNumber(left) > asNumber(right);
+    case "lt": return asNumber(left) < asNumber(right);
     default: return false;
   }
 }
@@ -171,7 +183,7 @@ function parsed(output: unknown): unknown {
 }
 
 /** Waits for `run` up to `ms`, aborting what it was given when the time is up. */
-async function timed(ms: number, outer: AbortSignal | undefined, run: (signal: AbortSignal) => Promise<ExecResult>): Promise<ExecResult | "timeout"> {
+async function timed<T>(ms: number, outer: AbortSignal | undefined, run: (signal: AbortSignal) => Promise<T>): Promise<T | "timeout"> {
   const controller = new AbortController();
   const stop = () => controller.abort();
   outer?.addEventListener("abort", stop, { once: true });
@@ -286,15 +298,54 @@ export async function runFrom(state: Omit<RunState, "waiting" | "createdAt"> & {
       if (missing) return hand(step, "missing_case", { decide: step.id, case: ruled });
       continue;
     }
-    if (step.kind === "ai" || step.where === "yourComputer") return hand(step, "ai_step");
-    if (step.kind === "delegate") return startDelegation(step, state.delegation?.step === step.id ? state.delegation.who : {});
+    if (step.kind === "ai" || (step.where === "yourComputer" && step.kind !== "computer")) return hand(step, "ai_step");
+    if (step.kind === "computer") {
+      // Never failed: an action may already have changed the screen, and going on from a failed step would run it again
+      // from its first action. What is left goes to the bot instead, and its resume goes on with the next step.
+      deps.events.started(id, name, step);
+      const fill = (text: ComputerStep["actions"][number]["text"]) => asText(resolve(text, args, results));
+      let finished = 0;
+      let open = true;
+      const action = {
+        started: (at: number, line: string) => { if (open) deps.events.action?.(id, name, step, at, { line }); },
+        ended: (at: number, ok: boolean, output: string) => {
+          if (!open) return;
+          if (ok) finished = at + 1;
+          deps.events.action?.(id, name, step, at, { ok, output: clip(redactSecretsInText(output), ERROR_MAX) });
+        },
+      };
+      const limit = step.timeoutMs ?? STEP_TIMEOUT_MS;
+      const computer = deps.exec.computer;
+      const ran: ComputerOutcome | "timeout" = computer
+        ? await timed(limit, deps.signal, (signal) => computer({ step, fill, action, signal })).catch((error: unknown): ComputerOutcome => ({ ok: false, done: 0, reason: error instanceof Error ? error.message : String(error) }))
+        : { ok: false, done: 0, reason: "this run can't reach a computer" };
+      open = false;
+      const outcome: ComputerOutcome = ran === "timeout" ? { ok: false, done: finished, reason: `it took longer than ${Math.round(limit / 1000)} s` } : ran;
+      if (deps.signal?.aborted) return envelope({ status: "cancelled" });
+      if (outcome.ok) {
+        end(step, { state: "done", output: outcome.output });
+        continue;
+      }
+      deps.events.action?.(id, name, step, outcome.done, { ok: false, output: clip(redactSecretsInText(outcome.reason), ERROR_MAX) });
+      return hand(step, "ai_step", undefined, { prompt: handedComputerPrompt(step, outcome, fill) });
+    }
+    if (step.kind === "delegate") {
+      const chosen = state.delegation?.step === step.id ? state.delegation.who : {};
+      if (step.tasks.every((task) => chosen[task.bot.name] === null)) {
+        end(step, { state: "skipped" });
+        continue;
+      }
+      return startDelegation(step, chosen);
+    }
 
     deps.events.started(id, name, step);
     const limit = step.timeoutMs ?? STEP_TIMEOUT_MS;
     const outcome = await timed(limit, deps.signal, (signal) => execute(step, args, results, deps.exec, signal))
       .catch((error: unknown): ExecResult => ({ ok: false, error: error instanceof Error ? error.message : String(error) }));
     if (deps.signal?.aborted) return envelope({ status: "cancelled" });
-    if (outcome === "timeout") return fail(step, "timeout", `"${step.label}" took longer than ${Math.round(limit / 1000)} s and was stopped.`);
+    if (outcome === "timeout") return fail(step, "timeout", `"${step.label}" took longer than ${Math.round(limit / 1000)} s${step.kind === "shell" && step.where === "vm"
+      ? ". The run stopped, but the cloud command may still be running. Check its status before retrying."
+      : " and was stopped."}`);
     if (!outcome.ok) return fail(step, outcome.tooLarge ? "output_too_large" : "step_failed", clip(redactSecretsInText(outcome.error), ERROR_MAX));
     const output = parsed(outcome.output);
     const check = checkRule(step);
@@ -327,7 +378,7 @@ async function execute(step: WorkflowStep, args: Record<string, unknown>, result
       return exec.app({ app: step.app, tool: step.tool, args: resolve(step.args, args, results) as Record<string, unknown>, ...(step.account ? { account: step.account } : {}), signal, maxBytes: OUTPUT_MAX_BYTES });
     case "browser": {
       const url = asText(resolve(step.url, args, results));
-      return /^https?:\/\//i.test(url) ? exec.browser({ url, signal }) : { ok: false, error: `not a web address: ${clip(url, 80)}` };
+      return /^https?:\/\//i.test(url) ? exec.browser({ url, where: step.where === "vm" ? "vm" : "browser", signal }) : { ok: false, error: `not a web address: ${clip(url, 80)}` };
     }
     case "file":
       return exec.file({ path: step.path, content: asText(resolve(step.content, args, results)), signal });
@@ -412,7 +463,7 @@ export async function resumeRun(state: RunState, response: string, deps: RunDeps
       const replies = Object.values(delegation.replies);
       results[step.id] = {
         state: "done",
-        output: { replies: Object.fromEntries(replies.map((reply) => [reply.name, reply.text])), text: repliesText(delegation.replies), rounds: delegation.round, ...(unmet.length ? { unmet } : {}) },
+        output: { replies: Object.fromEntries(Object.entries(delegation.replies).map(([part, reply]) => [part, reply.text])), text: repliesText(delegation.replies), rounds: delegation.round, ...(unmet.length ? { unmet } : {}) },
         detail: { rounds: delegation.round, replies: replies.map((reply) => ({ name: reply.name, ok: reply.ok, text: reply.text.slice(0, 600) })) },
       };
       deps.events.ended(state.id, state.name, step, results[step.id]!);

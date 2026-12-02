@@ -3,15 +3,75 @@
 // box (spawnCli as "bot"); one on its cloud computer goes through that computer's own route; an app action goes through
 // the connectors gate (grants, read or write scope, team rules) with a capability for this turn; a page opens in the
 // bot's own browser through its route; a file is written only inside the conversation's folder.
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve as resolvePath } from "node:path";
+import { closeSync, constants, lstatSync, mkdirSync, openSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve as resolvePath, sep } from "node:path";
 
 import { appToolCall } from "../connector-app-tools.ts";
 import { toolData } from "../connected-reads.ts";
 import { killCliTree, spawnCli } from "../procs.ts";
+import { unsafeFileNameProblem } from "../skill-folder.ts";
+import { runComputerStep } from "./computer-step.ts";
+import type { DeskReach } from "./desk-caller.ts";
 import type { ExecResult, StepExecutors } from "./runner.ts";
 
 const MULTI_EXECUTE = "COMPOSIO_MULTI_EXECUTE_TOOL";
+const FILE_OUTSIDE = "a saved step writes files only inside this conversation's folder";
+const FILE_NAME = "a saved step's file name must be one the folders store as an ordinary file";
+const NO_FOLLOW = typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0;
+
+function isInside(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !rel.startsWith("../") && !isAbsolute(rel));
+}
+
+function writeInside(cwd: string, path: string, content: string): ExecResult {
+  const root = realpathSync(cwd);
+  const target = resolvePath(root, path);
+  const inside = relative(root, target);
+  if (!inside || !isInside(root, target)) return { ok: false, error: FILE_OUTSIDE };
+  // Containment alone is not enough: `NUL` opens a device and stores nothing, and `report.txt:notes` writes an NTFS
+  // alternate stream that the person's own tools do not show - both inside the folder, both reported as written.
+  for (const part of inside.split(sep)) if (unsafeFileNameProblem(part)) return { ok: false, error: FILE_NAME };
+  const dir = dirname(target);
+  // Check the deepest existing ancestor before creating folders so a symlinked directory cannot escape mkdirSync.
+  for (let cur = dir; cur !== root;) {
+    try {
+      lstatSync(cur);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return { ok: false, error: FILE_OUTSIDE };
+      const parent = dirname(cur);
+      if (parent === cur) return { ok: false, error: FILE_OUTSIDE };
+      cur = parent;
+      continue;
+    }
+    try {
+      if (!isInside(root, realpathSync(cur))) return { ok: false, error: FILE_OUTSIDE };
+    } catch {
+      return { ok: false, error: FILE_OUTSIDE };
+    }
+    break;
+  }
+  mkdirSync(dir, { recursive: true });
+  if (!isInside(root, realpathSync(dir))) return { ok: false, error: FILE_OUTSIDE };
+  try {
+    if (lstatSync(target).isSymbolicLink()) return { ok: false, error: FILE_OUTSIDE };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return { ok: false, error: FILE_OUTSIDE };
+  }
+  let fd: number;
+  try {
+    fd = openSync(target, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | NO_FOLLOW);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ELOOP") return { ok: false, error: FILE_OUTSIDE };
+    throw error;
+  }
+  try {
+    writeFileSync(fd, content);
+  } finally {
+    closeSync(fd);
+  }
+  return { ok: true, output: inside };
+}
 
 export interface ExecutorContext {
   botId: string;
@@ -24,6 +84,8 @@ export interface ExecutorContext {
   connected?: () => Promise<readonly string[] | null>;
   /** The shell a command runs in on this computer. */
   shell?: { command: string; args: (script: string) => string[] };
+  /** The computer this run's turn mounted, through the same gates the turn's own calls meet. */
+  desk?: () => DeskReach | null;
 }
 
 const tooLarge = (maxBytes: number): ExecResult => ({ ok: false, error: `the output went over ${Math.round(maxBytes / 1024)} KB`, tooLarge: true });
@@ -111,8 +173,44 @@ async function runOnVm(context: ExecutorContext, input: Parameters<StepExecutors
   if (vm.status !== 409 || vm.body.code !== "no_vm_for_turn") return { ok: false, error: String(vm.body.error ?? "the command failed") };
   const computer = await context.internal("computer", "/api/internal/computer/mcp", { jsonrpc: "2.0", id: rpcId(), method: "tools/call", params: { name: "exec", arguments: { command } } }, input.signal);
   if (!computer.ok) return { ok: false, error: String(vm.body.error ?? computer.body.error ?? "there is no cloud computer to run this on") };
-  const result = callText(computer.body);
-  return result.ok && typeof result.output === "string" && Buffer.byteLength(result.output) > input.maxBytes ? tooLarge(input.maxBytes) : result;
+  return finishCloudCommand(context, computer.body, input);
+}
+
+async function finishCloudCommand(context: ExecutorContext, first: Record<string, unknown>, input: Parameters<StepExecutors["shell"]>[0]): Promise<ExecResult> {
+  let frame = first;
+  let processId: string | undefined;
+  for (;;) {
+    input.signal.throwIfAborted();
+    const result = callText(frame);
+    if (!result.ok) return result;
+    if (Buffer.byteLength(String(result.output)) > input.maxBytes) return tooLarge(input.maxBytes);
+    const content = record(frame.result)?.content;
+    const progress = (Array.isArray(content) ? content : []).flatMap((part) => {
+      const text = record(part)?.text;
+      if (typeof text !== "string") return [];
+      try {
+        const value = record(JSON.parse(text));
+        return value && typeof value.status === "string" ? [value] : [];
+      } catch { return []; }
+    })[0];
+    if (!progress) return processId ? { ok: false, error: "The cloud computer did not return the command's status. Check it before retrying." } : result;
+    if (progress.status === "finished") {
+      if (!Number.isInteger(progress.exitCode)) return { ok: false, error: "The cloud command's exit code is unknown. Check it before retrying." };
+      return progress.exitCode === 0 ? { ok: true, output: progress } : {
+        ok: false, error: String(progress.stderr || progress.stdout || `exit code ${progress.exitCode}`),
+      };
+    }
+    if (progress.status !== "running") return { ok: false, error: String(progress.note || progress.stderr || "The cloud computer lost track of the command. Check it before retrying.") };
+    if (typeof progress.processId !== "string" || !progress.processId || (processId && progress.processId !== processId)) {
+      return { ok: false, error: "The cloud computer did not identify the running command. Check it before retrying." };
+    }
+    processId = progress.processId;
+    const status = await context.internal("computer", "/api/internal/computer/mcp", {
+      jsonrpc: "2.0", id: rpcId(), method: "tools/call", params: { name: "exec_status", arguments: { process_id: processId, wait_seconds: 20 } },
+    }, input.signal);
+    if (!status.ok) return { ok: false, error: String(status.body.error ?? "The cloud computer could not report the command's status. Check it before retrying.") };
+    frame = status.body;
+  }
 }
 
 /** Single-quoted for a POSIX shell: the value is data, never code. */
@@ -135,6 +233,7 @@ export function appFrame(tool: string, args: Record<string, unknown>, account: s
 export function createExecutors(context: ExecutorContext): StepExecutors {
   return {
     ...(context.connected ? { connected: context.connected } : {}),
+    computer: (input) => runComputerStep(input.step, { reach: context.desk?.() ?? null, fill: input.fill, action: input.action, signal: input.signal }),
     // A delegate step's hand-offs go through coordinate_bots' own route, as this turn: the same reach, limits and receipts.
     async teammates(signal) {
       const answer = await context.internal("agents", `/api/internal/agents?self=${encodeURIComponent(context.botId)}`, undefined, signal);
@@ -179,18 +278,12 @@ export function createExecutors(context: ExecutorContext): StepExecutors {
       }
     },
     async browser(input) {
-      const answer = await context.internal("browser", "/api/internal/browser/mcp", { jsonrpc: "2.0", id: rpcId(), method: "tools/call", params: { name: "agent_browser_open", arguments: { url: input.url } } }, input.signal);
-      return answer.ok ? callText(answer.body) : { ok: false, error: String(answer.body.error ?? "the browser isn't available") };
+      const cloud = input.where === "vm";
+      const answer = await context.internal(cloud ? "computer" : "browser", cloud ? "/api/internal/computer/mcp" : "/api/internal/browser/mcp", { jsonrpc: "2.0", id: rpcId(), method: "tools/call", params: { name: cloud ? "open_url" : "agent_browser_open", arguments: { url: input.url } } }, input.signal);
+      return answer.ok ? callText(answer.body) : { ok: false, error: String(answer.body.error ?? (cloud ? "the cloud computer isn't available" : "the browser isn't available")) };
     },
     async file(input) {
-      const root = realpathSync(context.cwd);
-      const target = resolvePath(root, input.path);
-      const inside = relative(root, target);
-      if (!inside || inside.startsWith("..") || isAbsolute(inside)) return { ok: false, error: "a saved step writes files only inside this conversation's folder" };
-      mkdirSync(dirname(target), { recursive: true });
-      if (relative(root, realpathSync(dirname(target))).startsWith("..")) return { ok: false, error: "a saved step writes files only inside this conversation's folder" };
-      writeFileSync(target, input.content);
-      return { ok: true, output: inside };
+      return writeInside(context.cwd, input.path, input.content);
     },
   };
 }

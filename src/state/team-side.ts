@@ -10,7 +10,7 @@ import { onTeamChats, ownChatOf, ownChatStarted, teamChats, type TeamChats } fro
 export type TeamSide = "me" | "team";
 
 type SideTask = { threadId: string; private?: unknown; shared?: unknown; sharedChat?: unknown; unread?: boolean; routineRunId?: unknown; archivedAt?: unknown };
-type SharedBot = { yourAccess?: string; access?: BotAccess; visibility?: BotVisibility; createdBy?: string; reportsTo?: string; defaultBot?: { person?: string } };
+type SharedBot = { yourAccess?: string; departmentShared?: boolean; access?: BotAccess; visibility?: BotVisibility; createdBy?: string; reportsTo?: string; defaultBot?: { person?: string } };
 type SideBot = SharedBot & { id: string; threadId: string; tasks?: SideTask[]; hidden?: boolean; messages?: unknown[] };
 type SideGroup = { id: string; unread?: boolean };
 
@@ -28,15 +28,20 @@ export function sideOfThread(bot: Pick<SideBot, "tasks" | "defaultBot">, threadI
 
 /**
  * Whether anyone but whoever looks after the bot and the admins can use it, as far as this copy of it says. Someone who
- * can edit a bot is sent its sharing; anyone else who has the bot was given it, so it is shared with them.
+ * can edit a bot is sent its sharing; anyone else who has the bot was given it, so it is shared with them. A bot whose
+ * department has people is shared with them, whatever its own sharing says.
  */
 export function sharedWithOthers(bot: SharedBot): boolean {
   if (bot.defaultBot?.person) return false;
-  if (bot.yourAccess === "view" || bot.yourAccess === "chat") return true;
+  if (bot.yourAccess === "view" || bot.yourAccess === "chat" || bot.departmentShared === true) return true;
   const access = bot.access ?? accessFromVisibility(bot.visibility);
   const owner = botOwner(bot);
   return access.everyone !== "none" || Object.keys(access.people).some((entry) => entry !== owner);
 }
+
+/** Whether the bot is on the Team map: anywhere but a Team Cloud every bot is; on one the map is the team's, so a bot
+ * nobody else can use (a person's own MausBot, one not shared yet) stays under "Just me". */
+export const onTeamMap = (bot: SharedBot, teamCloud: boolean): boolean => !teamCloud || sharedWithOthers(bot);
 
 /** The side a conversation is listed on. A bot nobody else can use is under "Just me" whole, its main chat included:
  * "Team" lists only what is shared with someone. What the conversation says of its readers stays `sideOfThread`'s. */

@@ -48,7 +48,8 @@ where they belong instead of adding new places.
   header in both modes, because starting a thread is an everyday action people
   look for at the top. With Thread tabs on, the bot's threads take the pill's
   place in the header as tabs, with the plus at their end. With it off, Simple
-  mode's pill opens a bot's threads once it has two, and the plus sits at their end.
+  mode's pill opens a bot's threads in a menu under it once it has two, with
+  New thread as the menu's last row.
 - **No count badges and no "needs you" summaries** above the sidebar list or
   in the header. A status mark on the row it belongs to is fine.
 - **Settings for one bot live in its bot panel.** App-wide settings live in
@@ -61,6 +62,10 @@ where they belong instead of adding new places.
   Simple mode can turn off one feature at a time without switching to
   Advanced. A switch goes there only when its off state is clean: the feature
   is hidden whole, and nothing the person made is lost.
+  A second, by the owner's call: two looks a bot changes when the person asks
+  (`app_settings`), in either mode. How plan usage shows beside the model (bars,
+  the default, or one ring) has a row in Appearance in Advanced mode; the order of
+  the composer's end buttons has no row. Both default to what the app drew before.
 - **No new asks.** No new permission asks, approval cards, confirm dialogs,
   nags or waits that interrupt the person, and no default below Full access.
   A bot gets on with the work; a change that needs undoing gets **Undo**.
@@ -194,15 +199,23 @@ element's job and never a pixel value:
   36px avatar; every row hovers at `bg-ink/[0.06]`. The sidebar is 280px wide
   in both modes; pinned bots are 95 × 92px tiles with a 60px avatar. Pinned
   pages never join them: a bot's pages are in its bot panel's Library tab.
-- **With Room feed on, a room is a feed of its threads.** Each row is a
+- **A room is a feed of its threads** (no switch; a home older than 0.1.181,
+  which lacks the feed's routes, keeps the single transcript). Each row is a
   thread's first line, its reply count, who replied and when; a row, a room
   thread opened from anywhere, and an Inbox line open their thread in a panel
   beside the chat (`ForkPanel`), never by moving the room's current thread,
-  which is everyone's. The feed's composer starts a new thread. A row carries
+  which is everyone's. Returning from the sidebar reopens the thread that person
+  last viewed in the room on this device. Closing the panel leaves just the feed
+  on the next visit, as does a thread that was archived or deleted.
+  The feed's composer starts a new thread; the room's
+  "+" in the sidebar brings the room up with the cursor in that composer. A row carries
   the sidebar thread row's menu behind a quiet More (hover, focus and touch),
   a pin mark when pinned, and its unread or waiting dot; the thread beside the
   feed has the same menu in its header, with its export. Archived threads come
-  back under "Show archived threads" at the top of the feed. The header is plain
+  back under "Show archived threads" at the top of the feed. A closed thread (its
+  work done; Close in the menu, or its bot closes it) folds with its closed
+  neighbours into one quiet "4 closed threads" row that opens in place, ten at a
+  time; one with news stays a row, and a new line opens it again. The header is plain
   words, so the feed is masked under it. Below 768px the room is today's single
   transcript.
 - **The sidebar stays open beside a side panel** while the chat keeps 440px:
@@ -218,6 +231,10 @@ element's job and never a pixel value:
 - **The chat header's model pill folds to its AI's mark** while a side panel
   narrows the chat, in a round button the size of the header's others; its
   label still names the model.
+- **The chat header stays one row at every width.** The bot's pill keeps clear
+  of the controls beside it and gives way first: the thread's name shortens,
+  then steps out of the pill, then the bot's name shortens. The controls never
+  wrap under it and never shrink below their tap size.
 - **Group with space before you group with lines.** Add a divider only between
   groups that space alone can't separate. Never a divider under a heading.
 - **No cards inside cards.** If a card needs sections, use spacing and a group
@@ -260,6 +277,13 @@ element's job and never a pixel value:
   steps, over the header's 60px (a mask on the scroller, so any skin's ground
   shows through). A solid band cut messages off at the header; the floating
   controls already carry their own lift. Advanced keeps its band.
+- **The composer is cut into the transcript.** Plain canvas starts at the
+  composer's middle, so a message scrolling under it runs on into the corners
+  around the composer's top half and meets its curve; the composer's lower half
+  and the strip under it sit on solid canvas, and nothing shows below it.
+  Starting that canvas at the composer's top edge cut messages off in a
+  straight line and squared off its corners. Simple's phone row, whose + stands
+  apart from the pill, keeps canvas from its top edge.
 - **Borders are 1px `hairline`.** Panes meet on a 0.5px `edge`. An element in
   the page gets a border or a tint, not both, and no shadow. Floating surfaces
   take their surface class, which already balances all three. One exception:

@@ -54,6 +54,21 @@ export function openInAppLink(origin: string, code: string): string {
   return `openmausbot://pair?address=${encodeURIComponent(origin)}${filled}`;
 }
 
+/** What to do without a code: the command on a server the CLI runs; on one the desktop app runs, which refuses that command
+ * (cli-pairing.ts desktopOwnedRefusal), a code from the app's Settings, or in the app's own window, whose Settings is the
+ * page that won't open, quitting and reopening the app. Nothing on a Cloud, whose intro says where its codes come from. */
+export function noCodeHint(environment: EnvironmentDescriptor | null, ownPage = typeof window !== "undefined" && window.ogb?.app?.ownPage === true): "command" | "app" | "reopen" | null {
+  if (environment?.capabilities.cloudHome === true || environment?.capabilities.cloudTeam === true) return null;
+  if (environment?.capabilities.selfUpdate !== "desktop-managed") return "command";
+  return ownPage ? "reopen" : "app";
+}
+
+/** The link opens the phone app, so only a phone or tablet is offered it. A tablet asking for desktop sites says
+ * Macintosh (iPad) or Linux (Android) and is told apart by its touch screen. */
+export function phoneBrowser(userAgent = typeof navigator === "undefined" ? "" : navigator.userAgent, touchPoints = typeof navigator === "undefined" ? 0 : navigator.maxTouchPoints ?? 0): boolean {
+  return /iPhone|iPad|iPod|Android/.test(userAgent) || (/Macintosh|Linux/.test(userAgent) && touchPoints > 0);
+}
+
 /** Plain http to the open internet: the session cookie and every chat would cross it readable. */
 export function unencryptedPublic(where: { protocol: string; hostname: string }): boolean {
   return where.protocol === "http:" && !isPrivateHost(where.hostname);
@@ -74,6 +89,12 @@ export function pairTitle(environment: EnvironmentDescriptor | null, mode: "emai
   if (environment?.capabilities.cloudTeam) return environment.label;
   if (environment?.capabilities.cloudHome) return t("pair.myCloud");
   return t(mode === "email" ? "pair.signInTo" : "pair.connectTo", { name: environment?.label ?? t("pair.thisOpenMausBot", { app: productName() }) });
+}
+
+/** In the app, on a saved server's page (never this computer's own): the way back to This computer, else null. */
+export function backToComputer(ogb: Window["ogb"] = typeof window === "undefined" ? undefined : window.ogb): (() => Promise<unknown>) | null {
+  const back = ogb?.workspaces?.thisComputer;
+  return ogb?.app?.ownPage === false && typeof back === "function" ? back : null;
 }
 
 /** A team's page whose session ended because its person is no longer in the team: one sentence, nothing that can't work. */
@@ -125,9 +146,10 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
   const connected = isConnected(session);
   const emailOffered = environment?.capabilities.emailSignIn === true;
   const cloudHome = environment?.capabilities.cloudHome === true;
-  const ownServer = !cloudHome && environment?.capabilities.cloudTeam !== true;
+  const hint = noCodeHint(environment);
   const problem = codeProblem(code);
   const where = typeof location !== "undefined" && typeof location.protocol === "string" ? location : null;
+  const back = backToComputer();
 
   async function submitCode(e: React.FormEvent) {
     e.preventDefault();
@@ -272,16 +294,18 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
             <button type="submit" disabled={busy || !codeReady(code)} className={button}>
               {t(busy ? "pair.connecting" : "pair.connect")}
             </button>
-            {where?.origin ? (
+            {where?.origin && phoneBrowser() ? (
               <p className="mt-3 text-[13px] text-ink-secondary">
                 {t("pair.onPhone")}{" "}
                 <a href={openInAppLink(where.origin, code)} className="text-accent underline">{t("pair.openInApp", { app: productName() })}</a>
               </p>
             ) : null}
-            {ownServer ? (
+            {hint === "command" ? (
               <p className="mt-3 text-[13px] text-ink-secondary">
                 {t("pair.noCode")} <code className="select-all rounded bg-inset px-1.5 py-0.5 text-[12px] text-ink">npx openmausbot pair</code>
               </p>
+            ) : hint ? (
+              <p className="mt-3 text-[13px] text-ink-secondary">{t(hint === "app" ? "pair.noCode.app" : "pair.noCode.reopen", { app: productName() })}</p>
             ) : null}
             {emailOffered ? (
               <p className="mt-5 border-t border-hairline/40 pt-4 text-[13px] text-ink-secondary">
@@ -293,6 +317,11 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
             ) : null}
           </form>
         )}
+        {back && !opening ? (
+          <button type="button" data-pair-this-computer onClick={() => void back().catch(() => {})} className="ui-button ui-button-md mt-5 w-full">
+            {t("pair.backTo", { place: t("place.local") })}
+          </button>
+        ) : null}
       </div>
     </main>
   );

@@ -276,6 +276,9 @@ interface PiEvent {
   usage?: PiUsage;
   isTerminal?: boolean;
   willRetry?: boolean;
+  agentInvoked?: boolean;
+  status?: string;
+  error?: { message?: string };
   id?: string;
   method?: string;
   options?: unknown[];
@@ -436,7 +439,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       let compactionObserved = false;
       const responseWaiters = new Map<string, { resolve: (data: unknown) => void; reject: (err: Error) => void; timer?: NodeJS.Timeout }>();
       // Steers correlate by a unique id, so concurrent steers never share or overwrite a waiter.
-      let steerSeq = 0;
+      let steerSeq = 0, promptAccepted = false;
       const rejectWaiters = (err: Error) => {
         for (const waiter of responseWaiters.values()) {
           clearTimeout(waiter.timer);
@@ -529,10 +532,10 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         return settle(true, "cancelled");
       };
 
-      // pi queues a steer into the running agent without aborting the step, answers success only after
-      // session.steer() accepted it, and echoes each frame's id.
+      // pi queues a steer into the running agent without aborting the step, answers success only after session.steer()
+      // accepted it and echoes each frame's id. Before this turn's prompt is accepted a steer would start its own run.
       const steerActiveTurn = async (text: string): Promise<SteerOutcome> => {
-        if (settled || child.exitCode !== null || child.signalCode !== null) return "refused";
+        if (!promptAccepted || settled || child.exitCode !== null || child.signalCode !== null) return "refused";
         let ack: Promise<unknown>;
         try {
           const id = `steer:${++steerSeq}`;
@@ -722,6 +725,13 @@ export const PiDriver: ProviderDriver<PiConfig> = {
             finishRun();
             return;
           }
+          case "prompt_result":
+            // agentInvoked false: omp failed the prompt before the agent ran, so no turn_end or agent_end follows.
+            if (evt.agentInvoked !== false) return;
+            endStopReason = evt.status;
+            endErrorMessage = evt.error?.message;
+            finishRun();
+            return;
           case "agent_settled": {
             // upstream pi's explicit fully-settled guarantee: no retry or queued continuation remains.
             if (agentEndTimer) {
@@ -859,7 +869,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       }
       try {
           // pi answers the prompt only after preflight accepts it, and rejects it while a compaction runs.
-        const accepted = awaitResponse("prompt", 120_000);
+        const accepted = awaitResponse("prompt", 120_000).then(() => { promptAccepted = true; });
         send({ type: "prompt", message, ...(images.length ? { images } : {}) });
         void accepted.then(
           () => {

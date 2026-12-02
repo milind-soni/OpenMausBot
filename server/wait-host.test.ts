@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Notification } from "../shared/notification.ts";
 import type { Message } from "./store.ts";
-import { cancelWaitFromCard, createWaitHost, waitContinuesHere, waitContinuationCheck, waitLineFields, waitRunChat, waitTurnRunId, type WaitHostDeps } from "./wait-host.ts";
+import { cancelWaitFromCard, createWaitHost, waitContinuesHere, waitContinuationCheck, waitLineFields, waitRunChat, waitSetBy, waitTurnRunId, type WaitHostDeps } from "./wait-host.ts";
 import type { WaitRecord } from "./waits.ts";
 
 const NOW = 1_700_000_000_000;
@@ -105,6 +105,36 @@ describe("the store side of waits", () => {
     expect(waitRunChat({ botId: "bot-1", resultsThreadId: "t-1" }, () => true, false)).toBe("t-1");
     expect(waitRunChat({ botId: "bot-1", resultsThreadId: "t-1" }, () => true, true)).toBeNull();
     expect(waitRunChat({ botId: "bot-1", resultsThreadId: "room" }, () => false, false)).toBeNull();
+  });
+
+  it("hands the follow-up whose turn set the wait, and nothing when no record says", () => {
+    host.followUp({ ...wait, followUp: "Deploy it.", setBy: "owner" });
+    expect(enqueue.mock.lastCall![0]).toMatchObject({ eventSource: "wait", waitSetBy: "owner" });
+    cloudHost.followUp({ ...wait, followUp: "Deploy it.", setBy: "person" });
+    expect(enqueue.mock.lastCall![0]).toMatchObject({ eventSource: "wait", waitSetBy: "person" });
+    cloudHost.followUp({ ...wait, followUp: "Deploy it." });
+    expect(enqueue.mock.lastCall![0]).not.toHaveProperty("waitSetBy");
+  });
+
+  it("takes whose turn sets a wait from the turn's own records, and keeps it wait after wait", () => {
+    const person = { personStarted: true, guest: false, outsideDriven: false, run: null, continuation: false, ownerOnly: () => true };
+    expect(waitSetBy(person)).toBe("owner");
+    expect(waitSetBy({ ...person, ownerOnly: () => false })).toBe("person");
+    // Nothing a person started: a routine's run, an outside event's run, a guest's turn, a conversation outside work reached.
+    expect(waitSetBy({ ...person, personStarted: false })).toBeUndefined();
+    expect(waitSetBy({ ...person, guest: true })).toBeUndefined();
+    expect(waitSetBy({ ...person, outsideDriven: true })).toBeUndefined();
+    expect(waitSetBy({ ...person, run: {} })).toBeUndefined();
+    expect(waitSetBy({ ...person, run: { eventSource: "app" }, continuation: true })).toBeUndefined();
+    // A wait set in a wait's follow-up keeps what the first wait had, both ways, and only as its verified follow-up.
+    for (const first of ["owner", "person", undefined] as const) {
+      const second = waitSetBy({ ...person, personStarted: false, run: { eventSource: "wait", waitSetBy: first }, continuation: true });
+      expect(second).toBe(first);
+      expect(waitSetBy({ ...person, personStarted: false, run: { eventSource: "wait", waitSetBy: second }, continuation: true })).toBe(first);
+    }
+    expect(waitSetBy({ ...person, run: { eventSource: "wait", waitSetBy: "owner" }, continuation: false })).toBeUndefined();
+    expect(waitSetBy({ ...person, run: { eventSource: "wait", waitSetBy: "owner" }, continuation: true, outsideDriven: true })).toBeUndefined();
+    expect(waitSetBy({ ...person, run: { eventSource: "wait" }, continuation: true })).toBeUndefined();
   });
 
   it("knows a deleted bot from an idle one", () => {

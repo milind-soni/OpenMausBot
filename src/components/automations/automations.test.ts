@@ -274,6 +274,187 @@ describe("the Automations list switch", () => {
     expect(container.querySelector('[data-automation="orphan-hook"]')).toBeNull();
   });
 
+  describe("Pause all / Resume all", () => {
+    const setAll = () => container.querySelector<HTMLButtonElement>("[data-automations-set-all]");
+    const undo = () => [...document.querySelectorAll<HTMLButtonElement>("[role=status] button")].find((candidate) => candidate.textContent === "Undo");
+    const writes = () => fixture.api.mock.calls.filter(([, init]) => (init as { body?: string } | undefined)?.body)
+      .map(([calledPath, init]) => [calledPath, JSON.parse((init as { body: string }).body).enabled] as [string, boolean]);
+    const sorted = (list: Array<[string, boolean]>) => [...list].sort(([left], [right]) => left.localeCompare(right));
+    /** Each write answers with the automation as now saved, as the server does. */
+    function answerWrites() {
+      fixture.api.mockImplementation(async (path: unknown, init: unknown) => {
+        const body = (init as { body?: string } | undefined)?.body;
+        if (!body) return {};
+        const { enabled } = JSON.parse(body) as { enabled: boolean };
+        const id = String(path).split("/").pop();
+        if (String(path).startsWith("/api/routines/")) return { routine: { ...(fixture.state.routines as Array<{ id: string }>).find((item) => item.id === id), enabled } };
+        return { webhook: { ...(fixture.state.webhooks as Array<{ id: string }>).find((item) => item.id === id), enabled } };
+      });
+    }
+    const evening = { ...routine, id: "routine-2", name: "Evening digest" };
+    const statuses = () => Object.fromEntries([...container.querySelectorAll<HTMLElement>("[data-automation]")].map((item) => [item.dataset.automation, item.dataset.automationStatus]));
+    afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); });
+
+    it("pauses every automation listed without asking, offers Undo, and Undo turns them back on", async () => {
+      fixture.state.routines = [routine, evening];
+      const confirm = vi.fn(() => true);
+      vi.stubGlobal("confirm", confirm);
+      mountPage();
+      answerWrites();
+      expect(setAll()!.textContent).toBe("Pause all");
+      expect(setAll()!.className).toBe("ui-button ui-button-sm");
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Resume all"));
+      expect(confirm).not.toHaveBeenCalled();
+      expect(sorted(writes())).toEqual([["/api/routines/routine-1", false], ["/api/routines/routine-2", false], ["/api/webhooks/hook-1", false]]);
+      expect(statuses()).toEqual({ "routine-1": "paused", "routine-2": "paused", "hook-1": "paused" });
+      await vi.waitFor(() => expect(document.querySelector("[role=status]")?.textContent).toContain("Paused 3 automations."));
+      flushSync(() => undo()!.click());
+      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Pause all"));
+      expect(sorted(writes().slice(3))).toEqual([["/api/routines/routine-1", true], ["/api/routines/routine-2", true], ["/api/webhooks/hook-1", true]]);
+      expect(statuses()).toEqual({ "routine-1": "working", "routine-2": "working", "hook-1": "working" });
+    });
+
+    it("resumes only what it paused: one already paused stays off", async () => {
+      fixture.state.routines = [routine, { ...evening, enabled: false, nextRunAt: null }];
+      mountPage();
+      answerWrites();
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Resume all"));
+      expect(sorted(writes())).toEqual([["/api/routines/routine-1", false], ["/api/webhooks/hook-1", false]]);
+      await vi.waitFor(() => expect(setAll()!.disabled).toBe(false));
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Pause all"));
+      expect(sorted(writes().slice(2))).toEqual([["/api/routines/routine-1", true], ["/api/webhooks/hook-1", true]]);
+      expect(statuses()["routine-2"]).toBe("paused");
+    });
+
+    it("leaves one the person switched by hand in between, and skips one deleted since", async () => {
+      fixture.state.routines = [routine, evening, { ...routine, id: "routine-3", name: "Weekly report" }];
+      mountPage();
+      answerWrites();
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Resume all"));
+      await vi.waitFor(() => expect(setAll()!.disabled).toBe(false));
+      flushSync(() => toggle("Morning summary").click());
+      await vi.waitFor(() => expect(row("routine-1").dataset.automationStatus).toBe("working"));
+      await vi.waitFor(() => expect(toggle("Morning summary").disabled).toBe(false));
+      flushSync(() => toggle("Morning summary").click());
+      await vi.waitFor(() => expect(row("routine-1").dataset.automationStatus).toBe("paused"));
+      fixture.state.webhooks = [];
+      flushSync(() => root!.render(createElement(TriggersPage, { onBack: vi.fn(), onOpenRoom: vi.fn() })));
+      const before = writes().length;
+      await vi.waitFor(() => expect(setAll()!.disabled).toBe(false));
+      expect(setAll()!.textContent).toBe("Resume all");
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Pause all"));
+      expect(sorted(writes().slice(before))).toEqual([["/api/routines/routine-2", true], ["/api/routines/routine-3", true]]);
+      expect(statuses()["routine-1"]).toBe("paused");
+    });
+
+    it("keeps Resume all after leaving the page and coming back, and never resumes what it did not pause once that is gone", async () => {
+      fixture.state.routines = [routine, evening];
+      mountPage();
+      answerWrites();
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Resume all"));
+      root!.unmount();
+      mountPage();
+      answerWrites();
+      expect(setAll()!.textContent).toBe("Resume all");
+      root!.unmount();
+      sessionStorage.clear();
+      mountPage();
+      expect(setAll()).toBeNull();
+    });
+
+    it("keeps one set per list shown: a department's Pause all is not resumed from another", async () => {
+      fixture.state.bots = [{ ...botA, section: "Social" }, { ...botB, section: "Dev" }] as unknown as Bot[];
+      fixture.state.sections = ["Dev", "Social"];
+      fixture.state.webhooks = [];
+      fixture.state.routines = [routine, evening, { ...routine, id: "dev-1", name: "Dev check", botId: "bot-b" }, { ...routine, id: "dev-2", name: "Dev deploy", botId: "bot-b" }];
+      mountPage();
+      answerWrites();
+      const department = container.querySelector<HTMLSelectElement>('select[aria-label="All departments"]')!;
+      const pick = (value: string) => { department.value = value; department.dispatchEvent(new Event("change", { bubbles: true })); };
+      flushSync(() => pick("Dev"));
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Resume all"));
+      expect(sorted(writes())).toEqual([["/api/routines/dev-1", false], ["/api/routines/dev-2", false]]);
+      flushSync(() => pick("Social"));
+      expect(setAll()!.textContent).toBe("Pause all");
+      flushSync(() => pick("all"));
+      expect(setAll()!.textContent).toBe("Pause all");
+      flushSync(() => pick("Dev"));
+      expect(setAll()!.textContent).toBe("Resume all");
+    });
+
+    it("says a refusal below the list and keeps in the set only what it did turn off", async () => {
+      fixture.state.routines = [routine, evening];
+      mountPage();
+      let written = 0;
+      fixture.api.mockImplementation(async (path: unknown, init: unknown) => {
+        const body = (init as { body?: string } | undefined)?.body;
+        if (!body) return {};
+        if (++written === 2) throw new Error("The server is restarting");
+        const id = String(path).split("/").pop();
+        if (String(path).startsWith("/api/routines/")) return { routine: { ...(fixture.state.routines as Array<{ id: string }>).find((item) => item.id === id), enabled: false } };
+        return { webhook: { ...webhook, enabled: false } };
+      });
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(container.querySelector("[role=alert]")?.textContent).toBe("The server is restarting"));
+      const pausedIds = Object.entries(statuses()).filter(([, status]) => status === "paused").map(([id]) => id);
+      expect(pausedIds).toHaveLength(1);
+      expect(setAll()!.textContent).toBe("Resume all");
+      await vi.waitFor(() => expect(document.querySelector("[role=status]")?.textContent).toContain("Paused 1 automation."));
+      answerWrites();
+      await vi.waitFor(() => expect(setAll()!.disabled).toBe(false));
+      const before = writes().length;
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Pause all"));
+      expect(writes().slice(before).map(([calledPath]) => calledPath.split("/").pop())).toEqual(pausedIds);
+    });
+
+    it("keeps every switch waiting while it writes, so a click cannot be undone by it", async () => {
+      fixture.state.routines = [routine, evening];
+      mountPage();
+      let release = () => {};
+      fixture.api.mockImplementation(async (path: unknown, init: unknown) => {
+        const body = (init as { body?: string } | undefined)?.body;
+        if (!body) return {};
+        await new Promise<void>((resolve) => { release = resolve; });
+        const id = String(path).split("/").pop();
+        return String(path).startsWith("/api/routines/")
+          ? { routine: { ...(fixture.state.routines as Array<{ id: string }>).find((item) => item.id === id), enabled: false } }
+          : { webhook: { ...webhook, enabled: false } };
+      });
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(writes()).toHaveLength(1));
+      expect(toggle("Morning summary").disabled).toBe(true);
+      expect(toggle("Sales form leads").disabled).toBe(true);
+      expect(setAll()!.disabled).toBe(true);
+      flushSync(() => toggle("Morning summary").click());
+      expect(writes()).toHaveLength(1);
+      for (let count = 1; count <= 3; count++) {
+        await vi.waitFor(() => expect(writes()).toHaveLength(count));
+        release();
+      }
+      await vi.waitFor(() => expect(toggle("Morning summary").disabled).toBe(false));
+      expect(writes().map(([, enabled]) => enabled)).toEqual([false, false, false]);
+    });
+
+    it("offers nothing when fewer than two automations have a switch, or in the calendar", () => {
+      fixture.state.routines = [{ ...routine, enabled: false, nextRunAt: null, schedule: { type: "once", at: now - 60_000 } }];
+      mountPage();
+      expect(setAll()).toBeNull();
+      root!.unmount();
+      fixture.state.routines = [routine, evening];
+      fixture.state.routinesFocus = { view: "calendar", nonce: 1 };
+      mountPage();
+      expect(setAll()).toBeNull();
+    });
+  });
+
   describe("by department", () => {
     const sectioned = [{ ...botA, section: "Social" }, { ...botB, section: "Dev" }, { ...botB, id: "bot-c", name: "Atlas", threadId: "thread-c" }] as unknown as Bot[];
     const department = () => container.querySelector<HTMLSelectElement>('select[aria-label="All departments"]');

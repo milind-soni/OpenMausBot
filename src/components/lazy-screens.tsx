@@ -105,7 +105,7 @@ export const CommandAllowlistDialog = lazyScreen("CommandAllowlistDialog", async
 // Rarely opened, so never fetched ahead. The team library is what brings the YAML parser in.
 export const CloudAddDialog = lazyScreen("CloudAddDialog", async () => (await import("./CloudAddDialog")).CloudAddDialog);
 export const PhoneAppDialog = lazyScreen("PhoneAppDialog", async () => (await import("./PhoneAppDialog")).PhoneAppDialog);
-export const ShareDepartmentDialog = lazyScreen("ShareDepartmentDialog", async () => (await import("./ShareDepartmentDialog")).ShareDepartmentDialog);
+export const ShareTemplateDialog = lazyScreen("ShareTemplateDialog", async () => (await import("./ShareTemplateDialog")).ShareTemplateDialog);
 export const ImportDialog = lazyScreen("ImportDialog", async () => (await import("./ImportDialog")).ImportDialog);
 export const GrokMoveDialog = lazyScreen("GrokMoveDialog", async () => (await import("./GrokMoveDialog")).GrokMoveDialog);
 export const TeamLibraryPanel = lazyScreen("TeamLibraryPanel", async () => (await import("./TeamLibraryPanel")).TeamLibraryPanel);
@@ -129,8 +129,13 @@ const REMOTE_PRELOAD_AFTER_MS = 5_000;
 // On this machine a first open costs 8-28 ms, and fetching every screen during launch held the first paint back by a
 // quarter, so a local page fetches each when it opens. Over a network a first open takes up to a second, so a Cloud page
 // still fetches them, once launch is over and one per idle moment.
+function meteredOrSlowConnection(): boolean {
+  const conn = (globalThis.navigator as { connection?: { saveData?: boolean; effectiveType?: string } } | undefined)?.connection;
+  return Boolean(conn?.saveData || conn?.effectiveType === "slow-2g" || conn?.effectiveType === "2g");
+}
+
 export function preloadScreens(hostname = location.hostname): () => void {
-  if (LOCAL_HOSTS.has(hostname)) return () => {};
+  if (LOCAL_HOSTS.has(hostname) || meteredOrSlowConnection()) return () => {};
   let stopped = false;
   let cancelWait = () => {};
   const whenIdle = (run: () => void) => {

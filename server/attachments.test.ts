@@ -57,15 +57,19 @@ const {
   offerAttachmentClear,
   cleanupStaleAttachmentPartials,
   deleteAttachment,
+  deleteAttachments,
   extensionForFileMime,
   extensionForMime,
   parseAudioRange,
+  attachmentExistsAsync,
   readAttachment,
+  readAttachmentAsync,
   sanitizeSharedFileName,
   saveAudio,
   saveFile,
   saveImage,
   saveImageUpload,
+  saveNamedAttachment,
   validateAttachmentUploadId,
 } = await import("./attachments.ts");
 
@@ -354,6 +358,17 @@ describe("aggregate attachment storage", () => {
     expect(existsSync(orphan)).toBe(false);
   });
 
+  it("leaves a path outside the attachments folder alone", () => {
+    mkdirSync(ATTACHMENTS_DIR, { recursive: true, mode: 0o700 });
+    const outside = join(DATA_ROOT, "notes.txt");
+    writeFileSync(outside, "keep me");
+
+    deleteAttachments([outside, `${ATTACHMENTS_DIR}/../notes.txt`]);
+
+    expect(existsSync(outside)).toBe(true);
+    expect(readFileSync(outside, "utf8")).toBe("keep me");
+  });
+
   it("frees quota after deleteAttachment, without a rescan, for a file the cache already knows about", () => {
     const first = saveImage(Buffer.from("x"), "image/png");
     truncateSync(first.path, ATTACHMENTS_MAX_BYTES - 2);
@@ -480,6 +495,27 @@ describe("readAttachment name lock", () => {
     expect(readAttachment("no-extension")).toBeNull();
     expect(readAttachment("uuid.jpeg")).toBeNull(); // saved as .jpg
     expect(readAttachment("note.wav")).toBeNull(); // only .mp3 audio is written
+  });
+
+  it("readAttachmentAsync and attachmentExistsAsync enforce the same name lock and round-trip files", async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    const saved = saveImage(png, "image/png");
+    const name = saved.path.split(/[\\/]/).pop()!;
+    expect(await attachmentExistsAsync(name)).toBe(true);
+    expect(await readAttachmentAsync(name)).toEqual({ bytes: png, mime: "image/png" });
+    expect(await attachmentExistsAsync("../config.json")).toBe(false);
+    expect(await readAttachmentAsync("..%2F..%2Fconfig.json")).toBeNull();
+    expect(await readAttachmentAsync("uuid.jpeg")).toBeNull();
+  });
+});
+
+describe("saveNamedAttachment", () => {
+  it("refuses a name that is not a bare filename, so a synced attachment cannot land outside the folder", async () => {
+    const chunks = (async function* () {
+      yield Buffer.from("x");
+    })();
+
+    await expect(saveNamedAttachment("../escape.png", chunks)).rejects.toThrow(/filename/);
   });
 });
 
