@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { DepartmentPerson } from "../../shared/departments";
-import { departmentPeopleRows, departmentPeopleToSave, leadsDepartment, personKey } from "./department-people";
+import { departmentPeopleRows, departmentPeopleToSave, leadsDepartment, onDepartmentList, personKey } from "./department-people";
 
 const MEMBERS = [{ email: "Maya@Example.com", name: "Maya Chen" }, { email: "leo@example.com", name: "Leo Okafor" }];
 const SAVED: DepartmentPerson[] = [
@@ -49,5 +49,15 @@ describe("a department's people dialog", () => {
     expect(leadsDepartment(SAVED, "sam@elsewhere.example")).toBe(false);
     expect(leadsDepartment(SAVED, null)).toBe(false);
     expect(leadsDepartment(undefined, "maya@example.com")).toBe(false);
+  });
+});
+
+describe("who is on a department's list", () => {
+  it("counts every listed address, a Lead or not, and nobody else", () => {
+    expect(onDepartmentList(SAVED, " MAYA@example.com ")).toBe(true);
+    expect(onDepartmentList(SAVED, "sam@elsewhere.example")).toBe(true);
+    expect(onDepartmentList(SAVED, "leo@example.com")).toBe(false);
+    expect(onDepartmentList(undefined, "maya@example.com")).toBe(false);
+    expect(onDepartmentList(SAVED, null)).toBe(false);
   });
 });

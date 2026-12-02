@@ -82,6 +82,15 @@ export function inDepartment(email: string | undefined | null, section: string |
   return Boolean(name && who && roster().get(name)?.has(who));
 }
 
+/** Who may open a department's own group: the owner and admins, and anyone on that department's list. A department whose
+ * list names nobody yet is opened by whoever sees its bots, as before lists existed. */
+export function mayOpenDepartmentGroup(auth: RequestAuth, section: string): boolean {
+  if (auth.kind === "loopback") return auth.trust !== "service";
+  if (auth.scopes.includes("admin")) return true;
+  if (!roster().has(sectionOf(section))) return true;
+  return auth.session.membershipAuthority === "team" && inDepartment(auth.session.email, section);
+}
+
 /** Whether the bot's department gives it to anyone but whoever looks after it: its shared chats then have readers. */
 export function departmentShares(bot: DepartmentBot & OwnedBot): boolean {
   const section = covered(bot);
