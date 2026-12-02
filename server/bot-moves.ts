@@ -102,6 +102,8 @@ export function assertBotHere(bot: Pick<BotRecord, "name"> & { movedTo?: BotMove
 
 export function createBotMoves(deps: BotMovesDeps) {
   const now = deps.now ?? Date.now;
+  let closed = false;
+  let timer: ReturnType<typeof setInterval> | null = null;
   const automations = (botId: string) => [
     ...(deps.routines()?.listRoutines() ?? []).filter((routine) => routine.botId === botId).map((routine) => ({ key: `routine:${routine.id}`, on: routine.enabled })),
     ...(deps.webhooks()?.list() ?? []).filter((hook) => hook.botId === botId).map((hook) => ({ key: `webhook:${hook.id}`, on: hook.enabled })),
@@ -124,7 +126,29 @@ export function createBotMoves(deps: BotMovesDeps) {
   const lapsing = (lapse: boolean) => (lapse ? { lapseAt: now() + HOLD_LAPSE_MS } : {});
   /** A lapsing hold past its time no longer holds, whether or not the sweep has let the bot go yet. */
   const lapsed = (held: Held | undefined) => held?.state === "moving" && held.lapseAt !== undefined && held.lapseAt <= now();
-  const set = (botId: string, movedTo: Held | undefined, more: Partial<BotRecord> = {}) => deps.store.patchBot(botId, { movedTo, ...more } as Partial<BotRecord>);
+  const hasLapsingHold = () => (deps.store.bots ?? []).some((bot) => {
+    const held = movedOf(bot);
+    return held?.state === "moving" && held.lapseAt !== undefined;
+  });
+  const syncTimer = () => {
+    if (closed || !deps.lapseCheckMs || !hasLapsingHold()) {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+      return;
+    }
+    if (timer) return;
+    timer = setInterval(() => {
+      void moves.sweep().catch((error) => deps.log?.(`bot move: ${(error as Error)?.message ?? error}`));
+    }, deps.lapseCheckMs);
+    timer.unref?.();
+  };
+  const set = (botId: string, movedTo: Held | undefined, more: Partial<BotRecord> = {}) => {
+    const patched = deps.store.patchBot(botId, { movedTo, ...more } as Partial<BotRecord>);
+    syncTimer();
+    return patched;
+  };
 
   /** A room some of whose bots stay goes on here without this one; one all of whose bots left is kept as it was. */
   const leaveRooms = (botId: string) => {
@@ -302,12 +326,15 @@ export function createBotMoves(deps: BotMovesDeps) {
         deps.log?.(`bot move: ${bot.name} was held for a move that did not go on, and goes on here`);
         gone.push(bot.id);
       }
+      syncTimer();
       return gone;
     },
-    close() { if (timer) clearInterval(timer); },
+    close() {
+      closed = true;
+      syncTimer();
+    },
   };
-  const timer = deps.lapseCheckMs ? setInterval(() => { void moves.sweep().catch((error) => deps.log?.(`bot move: ${(error as Error)?.message ?? error}`)); }, deps.lapseCheckMs) : null;
-  timer?.unref?.();
+  syncTimer();
   return moves;
 }
 

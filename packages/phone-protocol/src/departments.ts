@@ -1,0 +1,173 @@
+// Per-department people roster, default group markers, and inter-department coordination policy.
+// Pure data types & helpers shared across server, desktop/web frontend, and phone protocol.
+
+export interface DepartmentPerson {
+  /** Stable identifier: lowercased email when present, otherwise a normalized id/slug. */
+  id: string;
+  /** Display name of the person in this department. */
+  name: string;
+  /** Optional email address (matches Team Cloud people when on a Team Cloud). */
+  email?: string;
+  /** Optional role or title within the department (e.g. "Eng Lead", "PM", "Design"). */
+  role?: string;
+  /** Marks this person as a lead/point-of-contact for the department. */
+  lead?: boolean;
+}
+
+export type DepartmentCoordinationMode = "all" | "chiefs";
+
+export interface DepartmentCoordination {
+  /** When true, bots in linked departments can coordinate across department boundaries even when departments have different audiences/people. */
+  enabled: boolean;
+  /** "all": any non-personal bot in linked departments may coordinate; "chiefs": department Chiefs (or solo/lead bots) bridge departments. */
+  mode: DepartmentCoordinationMode;
+  /** Explicit department pairs allowed to coordinate. Empty or absent means all departments coordinate with each other. */
+  links?: Array<[string, string]>;
+}
+
+export interface DepartmentMetaSnapshot {
+  /** People assigned to each department, keyed by department name. */
+  members: Record<string, DepartmentPerson[]>;
+  /** Workspace-level inter-department coordination policy. */
+  coordination: DepartmentCoordination;
+}
+
+export type DefaultGroupKind = "team" | "department";
+
+export const DEFAULT_DEPARTMENT_COORDINATION: DepartmentCoordination = {
+  enabled: false,
+  mode: "all",
+};
+
+export const EMPTY_DEPARTMENT_META: DepartmentMetaSnapshot = {
+  members: {},
+  coordination: { ...DEFAULT_DEPARTMENT_COORDINATION },
+};
+
+const MAX_PEOPLE_PER_DEPARTMENT = 200;
+
+export function departmentSectionKey(section?: string | null): string {
+  return section?.trim() || "";
+}
+
+/** Stable identifier for a department person entry. */
+export function normalizeDepartmentPersonId(input: { id?: string; email?: string; name: string }): string {
+  const email = input.email?.trim().toLowerCase();
+  if (email) return email;
+  const rawId = input.id?.trim().toLowerCase();
+  if (rawId) return rawId;
+  const slug = input.name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug ? `person:${slug}` : `person:${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** Cleans, deduplicates, and caps a department's people list. */
+export function normalizeDepartmentPeople(raw: readonly Partial<DepartmentPerson>[]): DepartmentPerson[] {
+  const seen = new Set<string>();
+  const out: DepartmentPerson[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const email = typeof entry.email === "string" ? entry.email.trim().toLowerCase() : "";
+    const name = (typeof entry.name === "string" ? entry.name.trim() : "") || email;
+    if (!name) continue;
+    const id = normalizeDepartmentPersonId({ id: typeof entry.id === "string" ? entry.id : undefined, email: email || undefined, name });
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const role = typeof entry.role === "string" ? entry.role.trim().slice(0, 80) : "";
+    out.push({
+      id,
+      name: name.slice(0, 120),
+      ...(email ? { email: email.slice(0, 200) } : {}),
+      ...(role ? { role } : {}),
+      ...(entry.lead === true ? { lead: true } : {}),
+    });
+    if (out.length >= MAX_PEOPLE_PER_DEPARTMENT) break;
+  }
+  return out;
+}
+
+/** Normalizes a list of undirected department links, dropping self-links and duplicates. */
+export function normalizeDepartmentLinks(raw?: ReadonlyArray<readonly [string, string]>): Array<[string, string]> {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: Array<[string, string]> = [];
+  for (const pair of raw) {
+    if (!Array.isArray(pair) || pair.length !== 2) continue;
+    const a = departmentSectionKey(pair[0]);
+    const b = departmentSectionKey(pair[1]);
+    if (!a || !b || a === b) continue;
+    const sorted: [string, string] = a.localeCompare(b) <= 0 ? [a, b] : [b, a];
+    const key = `${sorted[0]}\u0000${sorted[1]}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(sorted);
+  }
+  return out;
+}
+
+export function normalizeDepartmentCoordination(raw?: Partial<DepartmentCoordination> | null): DepartmentCoordination {
+  const enabled = raw?.enabled === true;
+  const mode: DepartmentCoordinationMode = raw?.mode === "chiefs" ? "chiefs" : "all";
+  const links = normalizeDepartmentLinks(raw?.links);
+  return links.length > 0 ? { enabled, mode, links } : { enabled, mode };
+}
+
+/** Whether two distinct named departments are linked for inter-department coordination. */
+export function departmentsLinked(
+  coordination: DepartmentCoordination | null | undefined,
+  fromSection?: string | null,
+  toSection?: string | null,
+): boolean {
+  if (!coordination?.enabled) return false;
+  const a = departmentSectionKey(fromSection);
+  const b = departmentSectionKey(toSection);
+  if (!a || !b || a === b) return false;
+  if (!coordination.links || coordination.links.length === 0) return true;
+  return coordination.links.some(([left, right]) => (left === a && right === b) || (left === b && right === a));
+}
+
+export interface CoordinationBotLike {
+  id: string;
+  hidden?: boolean;
+  section?: string;
+  chiefOfStaff?: boolean;
+  defaultBot?: unknown;
+}
+
+/** Whether two non-personal bots in different departments may bridge across department boundaries under `coordination`. */
+export function canCoordinateAcrossDepartments(
+  from: CoordinationBotLike,
+  target: CoordinationBotLike,
+  coordination: DepartmentCoordination | null | undefined,
+): boolean {
+  if (from.id === target.id || from.hidden || target.hidden) return false;
+  if (from.defaultBot || target.defaultBot) return false;
+  if (!departmentsLinked(coordination, from.section, target.section)) return false;
+  if (coordination?.mode === "chiefs") {
+    return Boolean(from.chiefOfStaff) || Boolean(target.chiefOfStaff);
+  }
+  return true;
+}
+
+/** Filters a DepartmentMetaSnapshot down to only the sections visible to a member. */
+export function filterDepartmentMeta(
+  meta: DepartmentMetaSnapshot,
+  visibleSections: ReadonlySet<string>,
+): DepartmentMetaSnapshot {
+  const members: Record<string, DepartmentPerson[]> = {};
+  for (const [section, list] of Object.entries(meta.members)) {
+    if (visibleSections.has(section) && list.length > 0) members[section] = list;
+  }
+  const links = meta.coordination.links?.filter(([a, b]) => visibleSections.has(a) && visibleSections.has(b));
+  return {
+    members,
+    coordination: {
+      enabled: meta.coordination.enabled,
+      mode: meta.coordination.mode,
+      ...(links && links.length > 0 ? { links } : {}),
+    },
+  };
+}

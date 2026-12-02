@@ -3,6 +3,8 @@
 // the turn. The work opens in a thread private to that same person, so nothing of it reaches a shared chat, a room, the
 // team's notes, another member or an admin. It never widens what the person could do themselves: a bot they cannot see
 // is never named to it, a bot they can only view is refused, and reaching a bot grants no authority over it.
+// Separately, when an admin explicitly enables inter-department coordination (shared/departments.ts), non-personal
+// department bots may bridge across linked departments while keeping private personal bots strictly isolated.
 import { atLeast, type BotAccessLevel } from "../../shared/bot-access.ts";
 import { defaultBotPerson } from "../../shared/default-bot.ts";
 import type { HandoffView } from "../coordinator.ts";
@@ -18,6 +20,8 @@ export interface PersonalReachDeps {
   personBehind(botId: string, threadId: string): boolean;
   /** The person key this turn acts for (acting-person.ts), or null. */
   actingFor(threadId: string, generation: string): string | null;
+  /** Optional explicit inter-department coordination bridge between non-personal bots in linked departments. */
+  crossDepartment?(from: RosterMember, target: RosterMember): boolean;
 }
 
 type Placed = Pick<HandoffView, "threadId"> & Partial<Pick<HandoffView, "id" | "origin">>;
@@ -34,6 +38,9 @@ export function createPersonalReach(deps: PersonalReachDeps) {
   const usable = (from: RosterMember, target: RosterMember, email: string): boolean =>
     from.id !== target.id && !target.hidden && !target.defaultBot && atLeast(deps.level(target, email), "chat");
 
+  const crossDepartment = (from: RosterMember, target: RosterMember): boolean =>
+    Boolean(deps.crossDepartment?.(from, target));
+
   /** A bot this MausBot's person cannot see, or another person's MausBot: never named to it, in any of its chats. */
   const hides = (from: RosterMember, target: RosterMember): boolean => {
     const email = ownerOf(from);
@@ -46,7 +53,7 @@ export function createPersonalReach(deps: PersonalReachDeps) {
   const notBehind = (target: RosterMember) =>
     `Only this person's own request, asked in this chat, can hand work to ${peerName(target.name)}; a routine, an event or a line another app passed on cannot, so nothing was sent.`;
   const listed = (from: RosterMember, target: RosterMember, threadId: string): boolean =>
-    reaches(from, target, threadId) && deps.personBehind(from.id, threadId);
+    (reaches(from, target, threadId) && deps.personBehind(from.id, threadId)) || crossDepartment(from, target);
 
   /** May this hand-off answer a question waiting in `answerThreadId`: only one in the same person's own chats. */
   const mayAnswerIn = (fromThreadId: string, answerThreadId: string | undefined): boolean => {
@@ -57,18 +64,20 @@ export function createPersonalReach(deps: PersonalReachDeps) {
   return {
     hides,
     reaches,
+    crossDepartment,
     listed,
     peers<T extends RosterMember>(bots: readonly T[], from: RosterMember, threadId: string): T[] {
       return reachablePeers(bots, from, (bot) => listed(from, bot, threadId));
     },
     /** Before anything is sent: only the person's own request may hand work on this way. */
     handOnProblem(from: RosterMember, target: RosterMember, threadId: string, generation: string): string | undefined {
-      if (canReach(from, target) || !reaches(from, target, threadId) || deps.actingFor(threadId, generation) === deps.privateTo(threadId)) return undefined;
+      if (canReach(from, target) || crossDepartment(from, target) || !reaches(from, target, threadId) || deps.actingFor(threadId, generation) === deps.privateTo(threadId)) return undefined;
       return notBehind(target);
     },
     /** Checked whenever the work is sent, starts or reports back. Once placed, the work must run in a thread private to
      * the same person and trace to their request; before that it may only be offered where the person is behind it. */
     carries(from: RosterMember, target: RosterMember, fromThreadId: string, node: Placed): boolean {
+      if (crossDepartment(from, target)) return true;
       if (node.id === undefined) return listed(from, target, fromThreadId);
       return reaches(from, target, fromThreadId) && deps.privateTo(node.threadId) === deps.privateTo(fromThreadId) && node.origin?.kind === "user";
     },
@@ -88,7 +97,7 @@ export function createPersonalReach(deps: PersonalReachDeps) {
     /** A hand-off to a bot outside a room that goes by this reach must open for the person whose chat this is, and may
      * answer a question only in that person's own chats; anything else throws, so nothing is sent. */
     checkHandOn(from: RosterMember, target: RosterMember, fromThreadId: string, opener: string | undefined, answering?: { threadId?: string }): void {
-      if (canReach(from, target) || !reaches(from, target, fromThreadId)) return;
+      if (canReach(from, target) || crossDepartment(from, target) || !reaches(from, target, fromThreadId)) return;
       if (opener !== deps.privateTo(fromThreadId) || (answering && !mayAnswerIn(fromThreadId, answering.threadId))) {
         throw new Error("This stays in the person's own chats, and that is not one of them, so nothing was sent.");
       }

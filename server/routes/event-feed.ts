@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import { isSameOrigin, type RequestAuth } from "../request-auth.ts";
-import { deliverSseFrame, openSseHeartbeat, SSE_MAX_BUFFERED_BYTES } from "../sse-fanout.ts";
+import { deliverSseFrame, openSseHeartbeat, SSE_MAX_BUFFERED_BYTES, subscribeHeartbeat } from "../sse-fanout.ts";
 import type { Upgrades } from "./upgrades.ts";
 
 export interface EventWriter {
@@ -36,10 +36,11 @@ export function createEventFeed(upgrades: Upgrades, everyMs: number, sessionLive
     pending.release();
     sockets.handleUpgrade(req, pending.socket, pending.head, ws => {
       let open = true;
+      let stopHeartbeat: (() => void) | undefined;
       const close = () => {
         if (!open) return;
         open = false;
-        clearInterval(timer);
+        stopHeartbeat?.();
         onClose();
         ws.terminate();
       };
@@ -51,8 +52,10 @@ export function createEventFeed(upgrades: Upgrades, everyMs: number, sessionLive
         if (kind !== "screen" || !ws.bufferedAmount) ws.send(id === undefined ? `{"frame":${json}}` : `{"id":${JSON.stringify(id)},"frame":${json}}`);
         return true;
       };
-      const timer = setInterval(() => live() ? send("ping", '{"kind":"ping"}') : close(), everyMs);
-      timer.unref();
+      stopHeartbeat = subscribeHeartbeat(everyMs, () => {
+        if (live()) send("ping", '{"kind":"ping"}');
+        else close();
+      });
       ws.once("error", close);
       ws.once("close", close);
       ws.once("message", close);

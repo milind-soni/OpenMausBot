@@ -13,7 +13,7 @@ import { usedBefore } from "@/lib/notices";
 import type { WelcomeViewer } from "@/lib/onboarding";
 import { useStore } from "@/state/store";
 import { useDesktopNotices } from "../desktop-notices";
-import { localDesktopPage, useWelcomeViewer } from "../onboarding/WelcomeGate";
+import { localDesktopPage, useWelcomeViewer } from "../onboarding/welcome-viewer";
 
 /** An organization runs this desktop: null while main answers; false in a browser. */
 function useOrganization(): boolean | null {

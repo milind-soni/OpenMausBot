@@ -104,8 +104,20 @@ function AddAccount({ start, onDone, onBack }: { start: string; onDone: (note: s
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [browser, setBrowser] = useState(false);
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
+  const resendAt = phase.step === "code" ? phase.resendAt : 0;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!resendAt) return;
+    const current = Date.now();
+    setNow(current);
+    if (current >= resendAt) return;
+    const timer = setInterval(() => {
+      const next = Date.now();
+      setNow(next);
+      if (next >= resendAt) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendAt]);
   useEffect(() => () => { void bridge?.addCancel().catch(() => {}); }, [bridge]);
   const send = () => {
     if (busy || !bridge) return;

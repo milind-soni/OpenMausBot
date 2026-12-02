@@ -898,8 +898,9 @@ export function createHomeWindow(deps) {
 }
 
 /** The window's IPC: this computer's screen reads why the place isn't open and asks again; the place's own page, while
- * it is shown, asks for a new session; either asks this device's sign-in again (from the person's click on My Cloud). */
-export function installHomeWindowIpc({ ipcMain, homeWindow, cloudPage }) {
+ * it is shown, asks for a new session; either asks this device's sign-in again (from the person's click on My Cloud).
+ * `repairLocal`: this computer's own page, read as signed out, asks the app to sign it in again (local-sign-in-repair.mjs). */
+export function installHomeWindowIpc({ ipcMain, homeWindow, cloudPage, repairLocal = null }) {
   const from = (channel, allowed, handler) => (event, ...args) => {
     if (!allowed(event)) throw new Error(`${channel} is only available in this app's window`);
     return handler(...args);
@@ -909,7 +910,11 @@ export function installHomeWindowIpc({ ipcMain, homeWindow, cloudPage }) {
   ipcMain.handle("home:retry", from("home:retry", screenPage, (pressed) => homeWindow.retry({ pressed: pressed === true }).then(() => homeWindow.view())));
   ipcMain.handle("home:remove", from("home:remove", screenPage, () => homeWindow.remove()));
   ipcMain.handle("home:sign-in", from("home:sign-in", (event) => screenPage(event) || cloudPage(event) === "cloud" || (homeWindow.homePage(event) && homeWindow.shown()?.kind === "own"), () => homeWindow.signIn()));
-  ipcMain.handle("home:repair", from("home:repair", (event) => homeWindow.homePage(event), () => homeWindow.repair()));
+  ipcMain.handle("home:repair", (event) => {
+    if (homeWindow.homePage(event)) return homeWindow.repair();
+    if (repairLocal && screenPage(event)) return repairLocal();
+    throw new Error("home:repair is only available in this app's window");
+  });
   ipcMain.handle("home:operation", from("home:operation", (event) => homeWindow.homePage(event), () => homeWindow.operation()));
   ipcMain.on("home:page", (event) => { try { event.returnValue = homeWindow.homePage(event); } catch { event.returnValue = false; } });
   ipcMain.on("home:updating", (event) => { try { event.returnValue = homeWindow.updating(event); } catch { event.returnValue = false; } });
