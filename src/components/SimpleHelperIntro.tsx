@@ -128,9 +128,14 @@ export function SimpleHelperIntro({ botId, threadId, message, answered, followup
   const ai = thinksWith(bot, state.instances);
   const connects = whoConnectsAi(useTeamPeople());
 
-  // A first run's intro plays once: it asks for the follow-up, which then stays in the conversation.
+  // A first run's intro plays once: it asks for the follow-up, which then stays in the conversation. One the person could
+  // already see when the first run landed keeps its lines rather than vanishing to arrive again.
   const [first, setFirst] = useState(false);
   const due = !hidden && introStaged(botId);
+  const seen = useRef(false);
+  useEffect(() => {
+    if (!hidden && !first && !due && !document.querySelector("[data-welcome]")) seen.current = true;
+  });
   useEffect(() => {
     if (!due) return;
     stageIntro(null);
@@ -154,7 +159,7 @@ export function SimpleHelperIntro({ botId, threadId, message, answered, followup
     : null;
   const said = followup?.helperFollowup ?? posted ?? local;
   const facts = said && connects !== undefined ? { connects, ...said } : said;
-  const { shown, staged } = useArrival(first || due, ai !== "none", facts !== null);
+  const { shown, staged } = useArrival((first || due) && !seen.current, ai !== "none", facts !== null);
   if (hidden) return null;
 
   const bubbles = [...lines.slice(0, Math.min(shown, 3)), ...(shown >= 5 && facts ? [followupLine(facts)] : [])];
