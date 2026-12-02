@@ -58,9 +58,14 @@ export function createOpenAtLogin({ app, file, platform = process.platform, env 
       return;
     }
     if (platform === "win32") {
-      if (on) app.setLoginItemSettings({ openAtLogin: true, args: startsInTray() ? [HIDDEN_ARG] : [], name: CHOSEN_NAME });
-      else for (const item of windowsStartsApp()) app.setLoginItemSettings({ openAtLogin: false, args: item.args ?? [], name: item.name });
-      store({ declined: !on });
+      if (on) {
+        app.setLoginItemSettings({ openAtLogin: true, args: startsInTray() ? [HIDDEN_ARG] : [], name: CHOSEN_NAME });
+        store({ declined: false });
+      } else {
+        const startInTray = startsInTray();
+        for (const item of windowsStartsApp()) app.setLoginItemSettings({ openAtLogin: false, args: item.args ?? [], name: item.name });
+        store({ declined: true, startInTray });
+      }
       return;
     }
     app.setLoginItemSettings({ openAtLogin: on });

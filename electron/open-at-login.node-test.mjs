@@ -129,6 +129,16 @@ test("Windows: the person's entry starts in the tray when asked, and the choice 
   assert.equal(createOpenAtLogin({ app, file: path.join(dir, "win.json"), platform: "win32", home: dir, argv: ["OpenMausBot.exe"] }).startedHidden(), false);
 });
 
+test("Windows: the tray choice the entry showed survives turning Open at login off", async t => {
+  const dir = await temp(t);
+  const app = windowsApp([{ name: "OpenMausBot at login", args: ["--omb-hidden"] }]);
+  const login = createOpenAtLogin({ app, file: path.join(dir, "win.json"), platform: "win32", home: dir, argv: ["OpenMausBot.exe"] });
+  assert.equal(login.startsInTray(), true, "the entry says it starts hidden");
+  login.choose(false);
+  login.choose(true);
+  assert.deepEqual(app.items.get("OpenMausBot at login"), { args: ["--omb-hidden"], enabled: true });
+});
+
 test("Windows: the tray choice leaves lending's entry alone and is offered only with an entry of the person's own", async t => {
   const dir = await temp(t);
   const app = windowsApp([{ name: "electron.app.OpenMausBot", args: ["--omb-hidden"] }]);
