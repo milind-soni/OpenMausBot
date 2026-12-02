@@ -17,6 +17,20 @@ describe("buildTurnContext", () => {
     expect(out).toEqual({ turnText: "hi", resume: true, replayed: false });
   });
 
+  it("keeps a quoted message's hidden citation payload out of the text a provider reads", () => {
+    const payload = "QUJDREVGR0g";
+    const cited = `<!--omb-citation-v1:${payload}-->\n> Quoted message:\n> the answer`;
+    const out = buildTurnContext({
+      text: cited,
+      transcript: [{ role: "user" as const, text: cited }],
+      rewound: false, fresh: true, externallyUpdated: false, replaysNatively: false,
+    });
+    expect(out.turnText).not.toContain("omb-citation-v1");
+    expect(out.turnText).not.toContain(payload);
+    expect(out.turnText.match(/Quoted message/g)).toHaveLength(2);
+    expect(out.turnText.match(/the answer/g)).toHaveLength(2);
+  });
+
   it("replays inline on rewind, exactly like the existing behaviour", () => {
     const out = buildTurnContext({ text: "hi", transcript, rewound: true, fresh: false, externallyUpdated: false, replaysNatively: false });
     expect(out.resume).toBe(false);
@@ -137,6 +151,16 @@ describe("buildRecoveryText", () => {
 
   it("is undefined when there is nothing to replay", () => {
     expect(buildRecoveryText({ text: "hi", transcript: [] })).toBeUndefined();
+  });
+
+  it("keeps hidden citation payloads out of the recovered history", () => {
+    const payload = "QUJDREVGR0g";
+    const cited = `<!--omb-citation-v1:${payload}-->\n> Quoted message:\n> the answer`;
+    const text = buildRecoveryText({ text: "and now?", transcript: [{ role: "user", text: cited }] })!;
+    expect(text).not.toContain("omb-citation-v1");
+    expect(text).not.toContain(payload);
+    expect(text).toContain("Quoted message");
+    expect(text).toContain("the answer");
   });
 });
 

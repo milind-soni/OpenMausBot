@@ -27,7 +27,7 @@ import {
 import { BotAvatar } from "@/components/Avatar";
 import { useBotEditor } from "./bot-settings/BotEditorContext";
 import { pathForFile } from "@/components/ComposerAttachments";
-import { ResultsDestination, resultsOfPlace, RoutineAudience } from "@/components/routines/ResultsDestination";
+import { previousResultsThread, ResultsDestination, resultsOfPlace, RoutineAudience } from "@/components/routines/ResultsDestination";
 import { CronScheduleFields, CronSchedulePreview } from "@/components/routines/CronScheduleFields";
 import { cronChoiceFor, cronDraftFor, cronEditorValue, isCronChoice, type CronChoice } from "@/components/routines/cron-editor";
 import { partlyDone, routineRunLabel, routineRunsOn, routineRunText, routineRunTime, routineScheduleState } from "@/lib/routine-display";
@@ -72,8 +72,8 @@ import {
   type RoutineScheduleInput,
   type RoutineTarget,
 } from "@/lib/routines"; import { ROUTINE_GOAL_RUN_LIMIT_MINUTES, ROUTINE_RUN_LIMIT_MAX_MINUTES, ROUTINE_RUN_LIMIT_MINUTES } from "@/lib/routines";
-import { api, openBotThread, openThread, useStore, type Bot, type Group } from "@/state/store";
-import { useStoreDispatch } from "@/state/store-select";
+import { api, openBotThread, openThread, type Bot, type Group } from "@/state/store"; import { useStoreRef } from "@/state/store-ref";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { RoutineScheduleNote } from "./RoutineScheduleNote";
 import { statusState } from "./routines/CalendarEventCard";
 export { CalendarGrid } from "./routines/CalendarGrid";
@@ -291,7 +291,7 @@ export function EventEditor({
   onClose: () => void;
   onSavedCall: (call: CalendarCall) => void;
 }) {
-  const { state, dispatch } = useStore();
+  const state = useStoreSelector((s) => ({ config: s.config, instances: s.instances, groups: s.groups, bots: s.bots, routineRunLimits: s.routineRunLimits }), sameFields); const store = useStoreRef(); const dispatch = useStoreDispatch();
   const existingRoutine = seed.routine;
   const { request: editorRequest, draft: creatingBot } = useBotEditor();
   const existingCall = seed.call;
@@ -339,9 +339,9 @@ export function EventEditor({
     ? toLocalDateInput(schedule.endsAt)
     : toLocalDateInput(addDays(startOfDay(Math.max(Date.now(), initialAt)), 7)));
   const [botIds, setBotIds] = useState(lockedBotId ? [lockedBotId] : existingRoutine ? [existingRoutine.botId] : existingCall?.botIds ?? seed.botIds);
-  const [resultsThreadId, setResultsThreadId] = useState<string | null | undefined>(() => (existingRoutine ? existingRoutine.resultsThreadId : seed.resultsThreadId ?? resultsOfPlace(state, botIds[0])) ?? null);
+  const [resultsThreadId, setResultsThreadId] = useState<string | null | undefined>(() => (existingRoutine ? existingRoutine.resultsThreadId : seed.resultsThreadId ?? resultsOfPlace(store.state(), botIds[0])) ?? null);
   const selectBots = (ids: string[]) => {
-    if (ids[0] !== botIds[0]) setResultsThreadId(resultsOfPlace(state, ids[0]) ?? null);
+    if (ids[0] !== botIds[0]) setResultsThreadId(resultsOfPlace(store.state(), ids[0]) ?? null);
     setBotIds(ids);
   };
   const [routineTarget, setRoutineTarget] = useState<RoutineTarget>(existingRoutine?.target ?? "bot");
@@ -801,7 +801,7 @@ export function EventEditor({
           </label>
         );
   const resultsControl = kind === "routine" && !isRoomGoal && <div className={cn(advanced && "ml-8")}>
-            <ResultsDestination bot={bots.find((bot) => bot.id === botIds[0])} value={resultsThreadId} allowCurrent={Boolean(existingRoutine)} onChange={setResultsThreadId} />
+            <ResultsDestination bot={bots.find((bot) => bot.id === botIds[0])} value={resultsThreadId} allowCurrent={Boolean(existingRoutine)} lastReportedThreadId={existingRoutine?.lastReportedThreadId} onChange={setResultsThreadId} />
           </div>;
   const attachmentsRow = (
           <div className="flex items-start gap-4">
@@ -1019,14 +1019,14 @@ export function QuickComposer({
   onSavedRoutine: (routine: Routine) => void;
   onSavedCall: (call: CalendarCall) => void;
 }) {
-  const { state, dispatch } = useStore();
+  const state = useStoreSelector((s) => ({ config: s.config }), sameFields); const store = useStoreRef(); const dispatch = useStoreDispatch();
   const [kind, setKind] = useState<EventKind>(routinesOnly || seed.limitReset ? "routine" : seed.kind);
   const [name, setName] = useState(seed.name ?? "");
   const [description, setDescription] = useState(seed.description ?? "");
   const [botIds, setBotIds] = useState(seed.botIds.length ? seed.botIds : bots[0] ? [bots[0].id] : []);
-  const [resultsThreadId, setResultsThreadId] = useState<string | null>(() => seed.resultsThreadId ?? resultsOfPlace(state, botIds[0]) ?? null);
+  const [resultsThreadId, setResultsThreadId] = useState<string | null>(() => seed.resultsThreadId ?? resultsOfPlace(store.state(), botIds[0]) ?? null);
   const selectBots = (ids: string[]) => {
-    if (ids[0] !== botIds[0]) setResultsThreadId(resultsOfPlace(state, ids[0]) ?? null);
+    if (ids[0] !== botIds[0]) setResultsThreadId(resultsOfPlace(store.state(), ids[0]) ?? null);
     setBotIds(ids);
   };
   const [working, setWorking] = useState(false);
@@ -1167,7 +1167,7 @@ export function EventDetails({
   onOpenRoom: (id: string) => void;
   onOpenRun?: (run: RoutineRun) => void;
 }) {
-  const { state, dispatch } = useStore();
+  const state = useStoreSelector((s) => ({ routineRuns: s.routineRuns, groups: s.groups, bots: s.bots, config: s.config, routineRunLimits: s.routineRunLimits }), sameFields); const store = useStoreRef(); const dispatch = useStoreDispatch();
   const advanced = useAdvancedMode();
   const showThreads = useShowThreads();
   const [working, setWorking] = useState(false);
@@ -1190,7 +1190,7 @@ export function EventDetails({
   const primary = invited[0];
   const executionOwner = isRoomGoal && goalGroupId ? goalGroup : primary;
   const canOpenExecution = Boolean(executionThreadId && (executionOwner?.threadId === executionThreadId || executionOwner?.tasks?.some((task) => task.threadId === executionThreadId)));
-  const resultsThreadId = run ? run.resultsThreadId ?? run.sourceThreadId : routine?.resultsThreadId;
+  const resultsThreadId = run ? (run.report?.state === "posted" ? run.report.threadId : run.resultsThreadId ?? run.sourceThreadId) : routine?.resultsThreadId ?? previousResultsThread(primary, !state.config?.team ? routine?.lastReportedThreadId : undefined);
   const openResultsId = resultsThreadId ?? (!run && routine?.target === "bot" ? primary?.mainThreadId : undefined);
   const canOpenResults = openResultsId && [...state.bots, ...state.groups].some((owner) => owner.threadId === openResultsId || owner.tasks?.some((task) => task.threadId === openResultsId));
   const title = call?.name ?? run?.routineName ?? routine?.name ?? "Routine";
@@ -1202,7 +1202,7 @@ export function EventDetails({
   const openRunTask = () => {
     if (!executionThreadId) return;
     if (isRoomGoal && goalGroupId) {
-      openRoomThreadThen(dispatch, state, goalGroupId, executionThreadId, onOpenRoom);
+      openRoomThreadThen(dispatch, store.state(), goalGroupId, executionThreadId, onOpenRoom);
     } else if (primary) {
       openBotThread(dispatch, primary, executionThreadId, showThreads);
     }
@@ -1354,7 +1354,7 @@ export function EventDetails({
           {call && call.botIds.length > 1 && <button onClick={joinRoom} disabled={working} className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-[12px] font-semibold text-accent-ink hover:brightness-110 disabled:opacity-50"><ExternalLink size={13} />{t("routines.drawer.joinGroup")}</button>}
           {isRoomGoal && goalGroup && !executionThreadId && <button onClick={() => { onOpenRoom(goalGroup.id); onClose(); }} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] text-ink-secondary hover:bg-raised hover:text-ink"><ExternalLink size={13} />{t("routines.drawer.openGroup")}</button>}
           {canOpenExecution && <button onClick={openRunTask} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] text-ink-secondary hover:bg-raised hover:text-ink"><ExternalLink size={13} />{t(isRoomGoal && goalGroupId ? "routines.drawer.openGroupThread" : "routines.drawer.openThread")}</button>}
-          {canOpenResults && openResultsId && <button type="button" onClick={() => { openThread(dispatch, { botId: botIds[0], threadId: openResultsId }, state, showThreads); onClose(); }} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] text-ink-secondary hover:bg-raised hover:text-ink"><ExternalLink size={13} />{t("routines.results.open")}</button>}
+          {canOpenResults && openResultsId && <button type="button" onClick={() => { openThread(dispatch, { botId: botIds[0], threadId: openResultsId }, store.state(), showThreads); onClose(); }} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] text-ink-secondary hover:bg-raised hover:text-ink"><ExternalLink size={13} />{t("routines.results.open")}</button>}
           {run && ["queued", "running", "waiting"].includes(run.status) && <button onClick={() => void invoke(`/api/routine-runs/${run.id}/cancel`)} disabled={working} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] text-ink-secondary hover:bg-raised hover:text-ink disabled:opacity-40"><X size={13} />{t("routines.drawer.cancelRun")}</button>}
           <div className="ml-auto flex items-center gap-1">
             {(routine || call) && <button onClick={onEdit} className="rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-ink hover:bg-raised">{t("routines.edit")}</button>}

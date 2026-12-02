@@ -25,6 +25,7 @@ export const USER_ERROR = {
   "serverError.forkBusy": "Wait for this conversation to finish before forking it.",
   "serverError.forkNoText": "This conversation has no text message to fork from yet.",
   "serverError.emailDraft.notHere": "That draft is not in this conversation.",
+  "serverError.draftBlock.notHere": "That draft is not in this conversation.",
   "serverError.emailDraft.alreadySent": "This email was already sent.",
   "serverError.emailDraft.busy": "This draft is still being saved.",
   "serverError.emailDraft.appsOff": "Connected apps are off for this bot.",

@@ -102,6 +102,7 @@ export function fakeComposio() {
   const types: Array<Record<string, unknown>> = [
     GMAIL_TYPE,
     { slug: "GMAIL_EMAIL_SENT", name: "Email sent", description: "", type: "poll", toolkit: { slug: "gmail" }, config: {}, payload: {} },
+    { slug: "GMAIL_POLL_WITH_ENDPOINT_FLAG", name: "Gmail poll trigger", description: "", type: "poll", toolkit: { slug: "gmail" }, config: {}, payload: {}, requires_webhook_endpoint_setup: true },
     { slug: "GMAIL_OWN_ENDPOINT", name: "Needs setup", description: "", type: "webhook", toolkit: { slug: "gmail" }, requires_webhook_endpoint_setup: true },
     { slug: "SLACK_CHANNEL_MESSAGE_RECEIVED", name: "Slack message", description: "", type: "webhook", toolkit: { slug: "slack" }, config: {}, payload: {} },
   ];

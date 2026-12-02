@@ -29,6 +29,7 @@ import { vpsAliasesInPlay } from "../vps-hosts.ts";
 import type { BusyFlag, RemoteComputerProvider } from "./config.ts";
 import { createBotComputersRoute, type BotComputersHost } from "./bot-computers.ts";
 import { createCloudComputerRecoveryRoutes, type CloudComputerRecoveryRouteDeps } from "./cloud-computer-recovery.ts";
+import { createComputerBrowsingRoutes, type ComputerBrowsingRouteDeps } from "./computer-browsing.ts";
 import { createComputerFramesRoutes, createMapFrames } from "./computer-frames.ts";
 import { createComputerUsageRoutes } from "./computer-usage.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -86,6 +87,7 @@ export interface ComputerRouteDeps {
   /** Whose cloud computer a bot uses: its own id, or its team computer's key. */
   cloudComputerOwner(bot: BotRecord): string;
   botComputers: BotComputersHost;
+  browserPageUrl: ComputerBrowsingRouteDeps["browserPageUrl"];
 }
 
 export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
@@ -106,11 +108,13 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
   const frames = createComputerFramesRoutes(frameDeps, mapFrames);
   const botComputers = createBotComputersRoute({ ...deps, frames: mapFrames });
   const recovery = createCloudComputerRecoveryRoutes({ ...deps, botComputerControlKey: deps.cloudComputerOwner });
+  const browsing = createComputerBrowsingRoutes(deps);
   return async (context) => {
     if (await usage(context) !== PASS) return;
     if (await frames(context) !== PASS) return;
     if (await botComputers(context) !== PASS) return;
     if (await recovery(context) !== PASS) return;
+    if (await browsing(context) !== PASS) return;
     const { req, res, url, path, method, auth, json, readBody } = context;
     const routines = deps.routines();
     let m: RegExpMatchArray | null = null;
