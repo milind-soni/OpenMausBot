@@ -20,8 +20,8 @@ DOMAIN=installer-e2e.internal
 DIR=/opt/openmausbot
 SETTINGS=(OMB_INSTALL_SKIP_DNS=1 OMB_INSTALL_HTTPS_WAIT_S=20 "OMB_INSTALL_SOURCE=file://$ROOT")
 # The workflow's token, when it gives one, reaches the installer's lookup of the newest release (deploy/install.sh
-# newest_release): api.github.com answers few reads without one from a runner's shared address. sudo keeps it out of the
-# command line.
+# newest_release), made only when this run names no version: api.github.com answers few reads without one from a runner's
+# shared address. sudo keeps it out of the command line.
 AS_ROOT=(sudo)
 if [ -n "${OMB_INSTALL_GITHUB_TOKEN:-}" ]; then AS_ROOT=(sudo --preserve-env=OMB_INSTALL_GITHUB_TOKEN); fi
 # Without a version asked for: what a person's later run is, which must keep the version update.sh pinned.
@@ -123,7 +123,12 @@ if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then sudo sysc
 step "the checks alone, with a name that points nowhere: one thing to fix, nothing changed"
 status=0
 containers_before=$(sudo docker ps -aq | sort)
-"${AS_ROOT[@]}" sh "$ROOT/deploy/install.sh" --check --domain "$DOMAIN" >"$OUT/check.txt" 2>&1 || status=$?
+# With the version named (OMB_INSTALL_IMAGE), as every later run here names it, the checks ask api.github.com nothing:
+# a shared runner's reads there run out, token or not, and failed this step with a second FIX line. The lookup itself is
+# covered by scripts/server-installer.test.ts; without OMB_INSTALL_IMAGE this step still makes it, as a person's run does.
+CHECK=("${AS_ROOT[@]}")
+if [ -n "${OMB_INSTALL_IMAGE:-}" ]; then CHECK+=(env "OMB_INSTALL_IMAGE=$OMB_INSTALL_IMAGE"); fi
+"${CHECK[@]}" sh "$ROOT/deploy/install.sh" --check --domain "$DOMAIN" >"$OUT/check.txt" 2>&1 || status=$?
 cat "$OUT/check.txt"
 [ "$status" = 1 ] || fail "--check exited $status, not 1"
 [ "$(grep -c '^  FIX   ' "$OUT/check.txt")" = 1 ] || fail "--check found more than the DNS record to fix"
@@ -131,6 +136,7 @@ contains "$OUT/check.txt" "  FIX   $DOMAIN does not resolve yet." "--check did n
 for line in "operating system: Ubuntu $OS_VERSION" "processor: x86-64" "processor cores:" "memory:" "Docker:" "free disk:" "ports 80 and 443: free" "outbound:" "user namespaces: on" "bots' sandbox: AppArmor is on" "clock: right" "version:"; do
   contains "$OUT/check.txt" "  ok    $line" "--check did not pass: $line"
 done
+if [ -n "${OMB_INSTALL_IMAGE:-}" ]; then contains "$OUT/check.txt" "  ok    version: $OMB_INSTALL_IMAGE, as asked" "--check did not take the version asked for"; fi
 [ ! -e "$DIR" ] || fail "--check made $DIR"
 [ "$(sudo docker ps -aq | sort)" = "$containers_before" ] || fail "--check started a container"
 
