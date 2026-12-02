@@ -19,5 +19,7 @@ describe("fileTypeIcon", () => {
     expect(fileTypeIcon("Makefile")).toBe(File);
     expect(fileTypeIcon(".env")).toBe(File);
     expect(fileTypeIcon("trailing.")).toBe(File);
+    expect(fileTypeIcon("odd.constructor")).toBe(File);
+    expect(fileTypeIcon("odd.__proto__")).toBe(File);
   });
 });

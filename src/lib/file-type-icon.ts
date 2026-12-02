@@ -12,7 +12,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-const ICON_BY_EXTENSION: Record<string, LucideIcon> = {};
+const ICON_BY_EXTENSION = new Map<string, LucideIcon>();
 const kinds: Array<[LucideIcon, string]> = [
   [FileText, "pdf txt log"],
   [FileType, "doc docx odt rtf pages"],
@@ -25,12 +25,12 @@ const kinds: Array<[LucideIcon, string]> = [
   [FileArchive, "zip tar gz tgz bz2 xz 7z rar"],
 ];
 for (const [icon, extensions] of kinds) {
-  for (const extension of extensions.split(" ")) ICON_BY_EXTENSION[extension] = icon;
+  for (const extension of extensions.split(" ")) ICON_BY_EXTENSION.set(extension, icon);
 }
 
 /** The icon for a file chip, picked from the file name's extension; unknown types get a plain page. */
 export function fileTypeIcon(name: string): LucideIcon {
   const dot = name.lastIndexOf(".");
   if (dot <= 0 || dot === name.length - 1) return File;
-  return ICON_BY_EXTENSION[name.slice(dot + 1).toLowerCase()] ?? File;
+  return ICON_BY_EXTENSION.get(name.slice(dot + 1).toLowerCase()) ?? File;
 }
