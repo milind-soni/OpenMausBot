@@ -325,7 +325,7 @@ const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group
     // Admin (Olive) sees Team map, linked Sales <-> Support line, and coordination button.
     await openTeamMap(app!);
     await app!.until(`document.querySelector('[data-dept-link="Sales:Support"]')`);
-    expect(await app!.evaluate<string>(`document.querySelector('[data-dept-links]')?.textContent ?? ""`)).toContain("Chiefs linked");
+    expect(await app!.evaluate<string>(`document.querySelector('[data-dept-link-badge="Sales:Support"]')?.textContent ?? ""`)).toContain("Chiefs linked");
     await app!.browser("screenshot", join(SHOTS, "05-team-map-admin-1440-midnight.png"));
 
     // Lead (Mira) opens the Team map: sees Sales & Support + their link line, manages Sales (People & New bot defaults),
