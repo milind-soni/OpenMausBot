@@ -25,9 +25,9 @@ export function useTeamSideLists(state: Pick<AppState, "bots" | "groups" | "conf
   const { team, side } = useTeamSide();
   noteStart(state, team);
   const onTeam = state.config?.team ? team : null;
-  const last = useRef<{ inputs: readonly unknown[]; view: ReturnType<typeof teamSideView<Bot, Group>> } | null>(null);
+  const last = useRef<{ inputs: readonly unknown[]; view: ReturnType<typeof teamSideView<Bot, Group>> & { side: TeamSide } } | null>(null);
   const inputs = [state.bots, state.groups, onTeam, side] as const;
-  if (!last.current || inputs.some((input, index) => input !== last.current!.inputs[index])) last.current = { inputs, view: teamSideView(state.bots, state.groups, onTeam, side) };
+  if (!last.current || inputs.some((input, index) => input !== last.current!.inputs[index])) last.current = { inputs, view: { ...teamSideView(state.bots, state.groups, onTeam, side), side } };
   return last.current.view;
 }
 

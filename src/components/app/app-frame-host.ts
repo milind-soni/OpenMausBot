@@ -230,8 +230,8 @@ export function mountAppFrame(options: AppFrameHostOptions): AppFrameHost {
     }
     const selection = event.source === iframe.contentWindow ? readPageSelection(event.data) : undefined;
     if (selection === undefined) return bridge.handleMessage({ source: event.source, data: event.data });
-    // Only to cite in the person's own chat: never in a room, and only what they selected themselves.
-    if (!options.onSelection || !doc.can.message || doc.room || !bridge.initialized || leaving) return;
+    // Only to cite in the chat, and only what the person selected themselves. Room pages keep can.message false.
+    if (!options.onSelection || (!doc.can.message && (!doc.room || Boolean(doc.tool))) || !bridge.initialized || leaving) return;
     if (!selection) return options.onSelection(null);
     if (!engagement.engaged()) return;
     const box = iframe.getBoundingClientRect();

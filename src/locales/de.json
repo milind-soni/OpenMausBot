@@ -862,6 +862,8 @@
   "settings.updates.latest": "Du hast die neueste uns bekannte Version.",
   "settings.updates.restart": "Neu starten und installieren",
   "settings.updates.check": "Nach Updates suchen",
+  "settings.updates.automatic": "Updates automatisch installieren",
+  "settings.updates.automaticShort": "Wenn aus, wird nichts heruntergeladen oder installiert, bis du „Nach Updates suchen“ wählst.",
   "settings.diagnostics.title": "Diagnose",
   "settings.diagnostics.subtitle": "Versionen, welche Einstellungen an oder aus sind, und das Ende der App-Logs ohne Geheimnisse. Sieh die Datei durch, bevor du sie teilst.",
   "settings.diagnostics.aria": "Diagnose in eine Textdatei exportieren",
@@ -2069,7 +2071,7 @@
   "computer.preview.cantConnect": "Verbindung zum Bildschirm fehlgeschlagen.",
   "computer.preview.retry": "Vorschau erneut versuchen",
   "computer.linux.title": "Lokale Steuerung",
-  "computer.linux.meta": "Beta · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.41.3",
+  "computer.linux.meta": "Beta · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.63.3",
   "computer.linux.metaOmarchy": "Experimentell · Omarchy (Hyprland) · Wayland",
   "computer.linux.ready": "Bereit",
   "computer.linux.waylandBadge": "Auf Wayland nicht verfügbar",
@@ -3051,6 +3053,7 @@
   "question.aria.tabs": "Fragen",
   "question.submit": "Antwort senden",
   "question.submitAll": "Antworten senden",
+  "question.decline": "Ablehnen",
   "question.done": "Fertig",
   "question.progress": "{answered} von {count} beantwortet",
   "question.multiHint": "Wähle alles aus, was passt",
@@ -4647,5 +4650,9 @@
   "settings.teammateSkills.ask": "Erst fragen",
   "settings.teammateSkills.no": "Nein",
   "settings.teammateSkills.error": "Die Einstellung konnte nicht gespeichert werden. Bitte versuche es erneut.",
-  "pair.backTo": "Zurück zu {place}"
+  "pair.backTo": "Zurück zu {place}",
+  "settings.continueAfterLimit.group": "Wenn ein Nutzungslimit erreicht ist",
+  "settings.continueAfterLimit.title": "Nach dem Zurücksetzen des Limits automatisch weitermachen",
+  "settings.continueAfterLimit.desc": "Wenn ein Durchlauf am Nutzungslimit stoppt und die KI sagt, wann es zurückgesetzt wird, macht er danach dort weiter, wo er aufgehört hat – ohne Knopfdruck. Er nutzt dein Kontingent wieder, sobald das Limit zurückgesetzt ist.",
+  "settings.continueAfterLimit.error": "Diese Einstellung konnte nicht gespeichert werden. Bitte versuche es erneut."
 }

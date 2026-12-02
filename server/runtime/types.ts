@@ -90,6 +90,9 @@ export type Outcome =
 export type Level = ApprovalMode;
 export type LevelSource = "own" | "chief" | "engine_cap";
 
+/** A turn refused by its AI's usage limit: when the limit resets, when the engine said, and the engine instance it was on. */
+export interface UsageLimitStop { resetsAt?: number; engine?: string }
+
 export interface Assignment {
   id: string;
   rootId: string;
@@ -114,6 +117,8 @@ export interface Assignment {
   /** A failed turn's cause outside the work itself, read from the system's own failure words (never the bot's reply),
    * when sending the same work again would meet it again. */
   fault?: HostFault;
+  /** The assignee's turn was refused by its AI's usage limit: sent to it again before the reset, it is refused again. */
+  usageLimit?: UsageLimitStop;
   level: Level;
   levelSource: LevelSource;
   /** Turns started for it, including resumes and reruns. */
@@ -277,7 +282,7 @@ export type RunResult =
   /** statusOnly: nothing in `text` for the requester to do (status-reply.ts). */
   | { kind: "completed"; text: string; evidence?: TurnEvidence; statusOnly?: boolean }
   /** failure: the system's own words for why the turn failed and the engine's stop reason, apart from anything the bot said. */
-  | { kind: "failed"; outcome: Exclude<Outcome, "done" | "needs_input">; text: string; evidence?: TurnEvidence; failure?: { text: string; stopReason?: string | null } }
+  | { kind: "failed"; outcome: Exclude<Outcome, "done" | "needs_input">; text: string; evidence?: TurnEvidence; failure?: { text: string; stopReason?: string | null; usageLimit?: UsageLimitStop } }
   | { kind: "needs_input"; question: string; cards?: string[]; decide?: { default?: string }; evidence?: TurnEvidence }
   /** The turn stopped short (a step cap, a seat it could not get) and the
    * same node continues in place with its next execution. */

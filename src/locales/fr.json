@@ -641,6 +641,8 @@
   "settings.updates.latest": "Vous avez la version la plus récente que nous connaissons.",
   "settings.updates.restart": "Redémarrer et installer",
   "settings.updates.check": "Rechercher des mises à jour",
+  "settings.updates.automatic": "Installer les mises à jour automatiquement",
+  "settings.updates.automaticShort": "Désactivé, rien n’est téléchargé ni installé tant que vous ne choisissez pas Rechercher des mises à jour.",
   "settings.diagnostics.title": "Diagnostic",
   "settings.diagnostics.subtitle": "Versions, réglages activés ou non, et fin des journaux de l'app sans les secrets. Relisez le fichier avant de le partager.",
   "settings.diagnostics.aria": "Exporter le diagnostic dans un fichier texte",
@@ -1912,7 +1914,7 @@
   "computer.preview.cantConnect": "Impossible de se connecter à l'écran.",
   "computer.preview.retry": "Réessayer l'aperçu",
   "computer.linux.title": "Contrôle local",
-  "computer.linux.meta": "Bêta · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.41.3",
+  "computer.linux.meta": "Bêta · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.63.3",
   "computer.linux.metaOmarchy": "Expérimental · Omarchy (Hyprland) · Wayland",
   "computer.linux.ready": "Prêt",
   "computer.linux.waylandBadge": "Indisponible sur Wayland",
@@ -4241,5 +4243,9 @@
   "settings.teammateSkills.ask": "Me demander d'abord",
   "settings.teammateSkills.no": "Non",
   "settings.teammateSkills.error": "Impossible d'enregistrer ce réglage. Réessayez.",
-  "pair.backTo": "Retour à {place}"
+  "pair.backTo": "Retour à {place}",
+  "settings.continueAfterLimit.group": "Quand une limite d'utilisation est atteinte",
+  "settings.continueAfterLimit.title": "Reprendre automatiquement quand la limite est réinitialisée",
+  "settings.continueAfterLimit.desc": "Quand un tour s'arrête sur une limite d'utilisation et que l'IA indique quand elle sera réinitialisée, il reprend là où il s'était arrêté après la réinitialisation, sans bouton à presser. Il utilise de nouveau votre forfait une fois la limite réinitialisée.",
+  "settings.continueAfterLimit.error": "Impossible d'enregistrer ce réglage. Réessayez."
 }

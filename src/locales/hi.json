@@ -639,6 +639,8 @@
   "settings.updates.latest": "आपके पास हमें ज्ञात सबसे नया संस्करण है।",
   "settings.updates.restart": "पुनः आरंभ कर इंस्टॉल करें",
   "settings.updates.check": "अपडेट जाँचें",
+  "settings.updates.automatic": "अपडेट अपने-आप इंस्टॉल करें",
+  "settings.updates.automaticShort": "बंद होने पर, जब तक आप अपडेट जाँचें नहीं चुनते, कुछ भी डाउनलोड या इंस्टॉल नहीं होता।",
   "settings.diagnostics.title": "डायग्नोस्टिक्स",
   "settings.diagnostics.subtitle": "संस्करण, कौन-सी सेटिंग चालू या बंद है, और ऐप लॉग का आखिरी हिस्सा, गोपनीय जानकारी हटाकर। साझा करने से पहले फ़ाइल देख लें।",
   "settings.diagnostics.aria": "डायग्नोस्टिक्स को टेक्स्ट फ़ाइल में निर्यात करें",
@@ -1910,7 +1912,7 @@
   "computer.preview.cantConnect": "स्क्रीन से नहीं जुड़ सके।",
   "computer.preview.retry": "प्रिव्यू फिर आज़माएँ",
   "computer.linux.title": "स्थानीय नियंत्रण",
-  "computer.linux.meta": "बीटा · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.41.3",
+  "computer.linux.meta": "बीटा · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.63.3",
   "computer.linux.metaOmarchy": "प्रायोगिक · Omarchy (Hyprland) · Wayland",
   "computer.linux.ready": "तैयार",
   "computer.linux.waylandBadge": "Wayland पर उपलब्ध नहीं",
@@ -4093,5 +4095,9 @@
   "settings.teammateSkills.ask": "पहले मुझसे पूछें",
   "settings.teammateSkills.no": "नहीं",
   "settings.teammateSkills.error": "यह सेटिंग सहेजी नहीं जा सकी। कृपया फिर से कोशिश करें।",
-  "pair.backTo": "{place} पर वापस जाएँ"
+  "pair.backTo": "{place} पर वापस जाएँ",
+  "settings.continueAfterLimit.group": "जब उपयोग सीमा पूरी हो जाए",
+  "settings.continueAfterLimit.title": "सीमा रीसेट होने पर अपने आप जारी रखें",
+  "settings.continueAfterLimit.desc": "जब कोई टर्न उपयोग सीमा पर रुकता है और AI बताता है कि सीमा कब रीसेट होगी, तो रीसेट के बाद वह वहीं से आगे बढ़ता है जहाँ रुका था, किसी बटन के बिना। सीमा रीसेट होते ही यह आपके प्लान का फिर से उपयोग करता है।",
+  "settings.continueAfterLimit.error": "यह सेटिंग सहेजी नहीं जा सकी। कृपया फिर से कोशिश करें।"
 }
