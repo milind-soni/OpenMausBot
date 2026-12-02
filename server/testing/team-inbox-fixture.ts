@@ -24,7 +24,7 @@ export const session = (email: string) => ({ kind: "session", scopes: ["client"]
 type Task = { threadId: string; title: string; archivedAt?: number; activity?: string; routineRunId?: string };
 type Bot = Partial<Omit<BotRecord, "tasks">> & { id: string; name: string; threadId: string; tasks: Task[] };
 
-export function teamInbox(options: { team?: boolean; place?: boolean; named?: TeamMessagesDeps["named"]; representative?: TeamMessagesDeps["inbox"]["representative"]; noChiefFor?: string[]; handed?: Record<string, string>; confined?: string[]; departmentMembers?: Record<string, ReadonlyArray<{ email: string }>>; viewOnly?: string[] } = {}) {
+export function teamInbox(options: { team?: boolean; place?: boolean; named?: TeamMessagesDeps["named"]; representative?: TeamMessagesDeps["inbox"]["representative"]; noChiefFor?: string[]; handed?: Record<string, string>; confined?: string[]; departmentMembers?: Record<string, ReadonlyArray<{ email: string }>>; viewOnly?: string[]; roomPeople?: string[] } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "omb-team-inbox-"));
   const listeners = new Set<(change: StoreChange) => void>();
   const emit = (change: StoreChange) => { for (const listener of listeners) listener(change); };
@@ -43,7 +43,7 @@ export function teamInbox(options: { team?: boolean; place?: boolean; named?: Te
       tasks: [{ threadId: "rep-main", title: "Reporter" }, { threadId: "rep-q4", title: "Q4 report", activity: "working" }] },
   ].filter((bot) => !(options.noChiefFor ?? []).includes(bot.reportsTo ?? "") || !bot.chiefOfStaff) as Bot[];
   const groups = [{ id: "room", name: "Launch", threadId: "room-thread", memberIds: ["scout"], tasks: [{ threadId: "room-thread", title: "Pricing page" }] }];
-  const roomPeople = new Set([key(CLEO.email), key(BEN.email)]);
+  const roomPeople = new Set((options.roomPeople ?? [CLEO.email, BEN.email]).map(key));
   let made = 0, ids = 0, clock = 0;
   const tick = () => (clock = Math.max(Date.now(), clock + 1));
   const unread: string[] = [];

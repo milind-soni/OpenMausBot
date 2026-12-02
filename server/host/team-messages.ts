@@ -253,6 +253,10 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     return bot ? { bot } : null;
   }
 
+  /** Whom each room line that tagged a teammate or a department reached, until the room says which bots it woke. */
+  const reaching = new Map<string, { people: string[]; unseen: string[] }>();
+  const REACHING_MAX = 200;
+
   /** A teammate's line tags @Bob: their words reach Bob's inbox, wherever they wrote them; Bob's answer reaches theirs. */
   function personWrote(threadId: string, line: Message) {
     const writer = byKey(line.sender?.id);
@@ -261,11 +265,15 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     if (!at || !line.text) return;
     const writerName = writer?.name ?? line.sender?.name ?? "Someone";
     const notified = new Set<string>(writer ? [writer.key] : []);
+    const reached: string[] = [], unseen: string[] = [];
+    let tagged = false;
     for (const hit of teammateMentions(line.text, mentionable(), botNames())) {
       const to = byKey(hit.key);
+      tagged = true;
       if (!to || notified.has(to.key)) continue;
       notified.add(to.key);
       const shown = deps.sees(to).thread(threadId);
+      (shown ? reached : unseen).push(to.name);
       inbox.deliver(to.key, {
         kind: "message", reason: "mentioned", from: writer ? { name: writer.name, email: writer.email } : { name: writerName },
         ...(writer ? { to: "person" as const, asker: writer.key } : {}), origin: originOf(at, threadId, line.id), text: hit.excerpt,
@@ -277,20 +285,39 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
       const people = current();
       const excerpt = oneLine(line.text, 280);
       for (const dept of mentionedDepartmentNames(line.text, Object.keys(deptMap), botNames())) {
+        tagged = true;
+        let listed = 0, blind = 0;
         for (const member of deptMap[dept] ?? []) {
           const email = member.email?.trim().toLowerCase();
           if (!email) continue;
           const to = people.find((one) => !one.left && one.email.toLowerCase() === email);
-          if (!to || notified.has(to.key) || !deps.sees(to).thread(threadId)) continue;
+          if (!to || to.key === writer?.key) continue;
+          listed += 1;
+          if (!deps.sees(to).thread(threadId)) { blind += 1; continue; }
+          if (notified.has(to.key)) continue;
           notified.add(to.key);
+          reached.push(to.name);
           inbox.deliver(to.key, {
             kind: "message", reason: "mentioned", from: writer ? { name: writer.name, email: writer.email } : { name: writerName },
             ...(writer ? { to: "person" as const, asker: writer.key } : {}), origin: originOf(at, threadId, line.id), text: excerpt,
             title: `${writerName} mentioned @${dept} in ${at.group?.name ?? at.bot.name}`, notify: "mention", representable: Boolean(writer),
           });
         }
+        if (listed > 0 && blind === listed) unseen.push(dept);
       }
     }
+    if (tagged && at.group && writer) {
+      reaching.set(line.id, { people: reached, unseen });
+      if (reaching.size > REACHING_MAX) reaching.delete(reaching.keys().next().value!);
+    }
+  }
+
+  /** The room chose who answers a person's line: it carries whom it reached, when it tagged a teammate or a department. */
+  function noteReach(threadId: string, messageId: string, bots: readonly { name: string }[]): void {
+    const said = reaching.get(messageId);
+    if (!said) return;
+    reaching.delete(messageId);
+    store.patchMessage(threadId, messageId, { reach: { people: said.people, bots: bots.map((bot) => bot.name), unseen: said.unseen } });
   }
 
   /** A bot's settled reply tags @Bob where Bob can see it: it reaches his inbox, and his answer comes back to the bot. */
@@ -391,6 +418,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     pass,
     ask,
     inbox,
+    noteReach,
     /** Each teammate here and the tags that reach them ("@Ada", "@Ada Lovelace"); empty off a team. A bot sharing a tag
      * is never reached by it: a tie is the person's (shared/person-mention.ts). */
     people(): Array<{ name: string; tags: readonly string[] }> {

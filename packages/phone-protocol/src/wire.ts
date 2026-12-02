@@ -577,11 +577,17 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   reaction?: string;
   /** comm chips: "Messaged @X", linking to the bot-bot channel. */
   comm?: { groupId: string; threadId?: string; withBotId: string; withName: string; withColor: string };
+  /** A hand-off to this bot that coordinate_bots refused (it is shared with different people, say): nothing was sent. */
+  handoffRefused?: { botId: string; name: string };
   /** On a Team Cloud, a message passed between people: "told" on the chip in the asking conversation names whose inbox
    * got it, "reply" on an answer that came back names who answered, "assistant" one their assistant answered for them. */
   relay?: { kind: "told" | "reply" | "assistant"; email: string; name: string };
   /** On a Team Cloud, a line in its person's inbox: who it is from and where it came from. */
   inbox?: InboxItem;
+  /** On a Team Cloud, under a person's line in a room thread that tagged a teammate or a department: the teammates whose
+   * inbox it reached, the bots it woke, and each tagged department or teammate who can't see the thread, so it reached
+   * none of them there. Names as they were when it was sent. */
+  reach?: { people: string[]; bots: string[]; unseen: string[] };
   /** thread chips: "Opened thread #Title on @X". */
   threadRef?: { botId: string; threadId: string; title: string }; /** The quiet line recording hand-offs to this bot ("Mochi asked me: …"): who asked, how many it folds, their threads. */ askedBy?: { botId: string; name: string; count?: number; threadIds?: string[] };
   /** A "Sent to" row for work addressed into a room the bot `name` isn't in, so it went to the bot directly. `room`
