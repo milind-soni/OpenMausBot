@@ -35,12 +35,14 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
 
   const askerOf = (threadId: string, wait: Pick<PersonWait, "botId">): BotRecord | null => (wait.botId ? store.bot(wait.botId) : null) ?? store.botByThread(threadId);
 
+  const pastWindow = (wait: PersonWait): boolean => now() - wait.at >= NEEDS_YOU_WINDOW_MS;
+
   /** What this conversation rests on: a card older than the Needs you window has been left, and no longer asks. */
   const restsOn = (threadId: string): PersonWait | undefined => {
     const owner = store.botByThread(threadId);
     if (owner && store.taskByThread(owner.id, threadId)?.closedBy) return undefined;
     const wait = restingOnPerson(store.activePath(threadId), Boolean(store.groupByThread(threadId)));
-    return wait && now() - wait.at < NEEDS_YOU_WINDOW_MS ? wait : undefined;
+    return wait && !pastWindow(wait) ? wait : undefined;
   };
 
   function show(threadId: string, wait: PersonWait | undefined): void {
@@ -116,7 +118,11 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
       if (change.closedByChanged && change.threadId && withCards.has(change.threadId)) {
         refresh(change.threadId);
       }
-      for (const [threadId, wait] of resting) if (store.taskByThread(change.botId, threadId)) show(threadId, wait);
+      for (const [threadId, wait] of resting) {
+        if (!store.taskByThread(change.botId, threadId)) continue;
+        if (pastWindow(wait)) refresh(threadId);
+        else show(threadId, wait);
+      }
     }
   });
 
@@ -133,7 +139,7 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
      * and approvals a running turn waits on. */
     waiting(): Array<PersonWait & { threadId: string; botId: string }> {
       return [...resting].flatMap(([threadId, wait]) => {
-        const bot = askerOf(threadId, wait);
+        const bot = pastWindow(wait) ? null : askerOf(threadId, wait);
         return bot ? [{ ...wait, threadId, botId: bot.id }] : [];
       }).sort((a, b) => b.at - a.at);
     },
