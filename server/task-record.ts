@@ -12,9 +12,10 @@ export function threadTitleFrom(title?: string): string {
   return title?.trim().slice(0, TASK_TITLE_MAX) || UNTITLED_THREAD;
 }
 
-export function newTaskIdentity(creationKey?: string) {
+/** A new thread's first keys, in the order bots.json and groups.json have always stored them. */
+export function newTaskIdentity(title: string, creationKey?: string) {
   const createdAt = Date.now();
-  return { threadId: newId(), createdAt, updatedAt: createdAt, ...(creationKey ? { creationKey } : {}) };
+  return { threadId: newId(), title, createdAt, updatedAt: createdAt, ...(creationKey ? { creationKey } : {}) };
 }
 
 export function unreadTargetTask(bot: BotRecord, active: TaskRecord | undefined, unread: boolean | undefined): TaskRecord | undefined {
@@ -44,8 +45,7 @@ const levelFrom = (bot: BotRecord, mode: ApprovalMode) => ({ approvalMode: mode,
 export function buildTask(bot: BotRecord, title?: string, projectId?: string, openedBy?: TaskOpenedBy,
   approvalMode?: NewThreadLevel, modelSelection?: ModelSelection, cwd?: string | null, creationKey?: string): TaskRecord {
   return {
-    ...newTaskIdentity(creationKey),
-    title: threadTitleFrom(title),
+    ...newTaskIdentity(threadTitleFrom(title), creationKey),
     ...(cwd !== undefined ? { cwd } : {}),
     ...(projectId ? { projectId } : {}),
     ...(openedBy ? { openedBy: structuredClone(openedBy) } : {}),
