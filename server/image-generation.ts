@@ -221,6 +221,12 @@ const PROVIDERS: Record<ImageProvider, ImageProviderEntry> = {
   },
 };
 
+/** Gemini's image models on Google's own API (https://ai.google.dev/gemini-api/docs/image-generation, read 2026-12-02): the
+ * native generateContent, references or not. The OpenAI-compatible images route is not documented to serve them; it stays for
+ * any other model typed for Gemini (Imagen). */
+const GEMINI_IMAGE_MODELS: ImageProviderEntry = { ...PROVIDERS.gemini, native: PROVIDERS.gemini.references };
+const geminiImageModel = (model: string) => model.startsWith("gemini-");
+
 const modelgoEdits = imageEdits(`${MODELGO_API}/images/edits`);
 /** A model ModelGo offers on its OpenAI Images API rather than its unified one (https://modelgo.ai/docs/models/images/generations,
  * read 2026-12-02): OpenAI's requests on ModelGo's address, without WebP, which it refuses, and without input_fidelity. */
@@ -382,7 +388,8 @@ export async function generateImageWith(
   cancel?: AbortSignal,
 ): Promise<GeneratedImage> {
   if (!imageSlotConfigured(cfg, slot)) fail(PROVIDERS[slot.provider].missing, 409, true);
-  const provider = slot.provider === "modelgo" ? await modelgoImages(slot.model, Boolean(request.references?.length), fetchImpl) : PROVIDERS[slot.provider];
+  const provider = slot.provider === "modelgo" ? await modelgoImages(slot.model, Boolean(request.references?.length), fetchImpl)
+    : slot.provider === "gemini" && geminiImageModel(slot.model) ? GEMINI_IMAGE_MODELS : PROVIDERS[slot.provider];
   const { edit } = request;
   const references = request.references?.length ? request.references : undefined;
   const wire = provider.native ?? (references && provider.references);

@@ -37,7 +37,11 @@ export const IMAGE_MODEL_CHOICES: Record<ImageProvider, readonly ImageModelChoic
     { id: "gpt-image-1-mini", name: "GPT Image 1 Mini" },
   ],
   xai: [{ id: "grok-imagine-image-2.0", name: "Grok Imagine Image 2.0" }],
-  gemini: [{ id: "gemini-2.5-flash-image", name: "Nano Banana (Gemini 2.5 Flash Image)" }],
+  gemini: [
+    { id: "gemini-2.5-flash-image", name: "Nano Banana (Gemini 2.5 Flash Image)" },
+    { id: "gemini-3.1-flash-image", name: "Nano Banana 2 (Gemini 3.1 Flash Image)" },
+    { id: "gemini-3-pro-image", name: "Nano Banana Pro (Gemini 3 Pro Image)" },
+  ],
   openrouter: [
     { id: "google/gemini-2.5-flash-image", name: "Google: Nano Banana (Gemini 2.5 Flash Image)" },
     { id: "google/gemini-3.1-flash-image", name: "Google: Nano Banana 2 (Gemini 3.1 Flash Image)" },

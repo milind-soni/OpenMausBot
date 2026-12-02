@@ -15,6 +15,10 @@ function imageResponse(): Response {
   return new Response(JSON.stringify({ data: [{ b64_json: PNG.toString("base64") }] }), { status: 200 });
 }
 
+function geminiResponse(): Response {
+  return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: PNG.toString("base64") } }] } }] }), { status: 200 });
+}
+
 function hostOf(call: Parameters<typeof fetch>): string {
   return new URL(String(call[0])).host;
 }
@@ -52,8 +56,13 @@ describe("one connection per provider", () => {
   });
 
   it("makes Gemini images with the Gemini key saved for voices, and with the one saved for images when there is one", async () => {
-    expect(await sentKey({ tts: { geminiKey: "voice-key" } })).toBe("generativelanguage.googleapis.com Bearer voice-key");
-    expect(await sentKey({ tts: { geminiKey: "voice-key" }, imageGen: { geminiKey: "image-key" } })).toBe("generativelanguage.googleapis.com Bearer image-key");
+    const sentGeminiKey = async (cfg: Parameters<typeof generateImage>[0]) => {
+      const fetchMock = vi.fn<typeof fetch>(async () => geminiResponse());
+      await generateImage(cfg, { prompt: "owl" }, { fetchImpl: fetchMock });
+      return `${hostOf(fetchMock.mock.calls[0]!)} ${new Headers(fetchMock.mock.calls[0]![1]?.headers).get("x-goog-api-key")}`;
+    };
+    expect(await sentGeminiKey({ tts: { geminiKey: "voice-key" } })).toBe("generativelanguage.googleapis.com voice-key");
+    expect(await sentGeminiKey({ tts: { geminiKey: "voice-key" }, imageGen: { geminiKey: "image-key" } })).toBe("generativelanguage.googleapis.com image-key");
   });
 
   it("keeps xAI and OpenRouter on their connection, and Custom on its own key only", () => {
@@ -259,15 +268,23 @@ describe("reference images", () => {
 });
 
 describe("provider requests", () => {
-  it("sends a Gemini key only to Google's OpenAI-compatible image route", async () => {
-    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+  it("makes a Gemini image model's images on Google's native generateContent, references or not, with the Gemini key alone", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => geminiResponse());
     const cfg = { ...BOTH, imageGen: { ...BOTH.imageGen, geminiKey: "gemini-secret", primary: { provider: "gemini" as const } } };
     await expect(generateImage(cfg, { prompt: "owl" }, { fetchImpl: fetchMock })).resolves.toMatchObject({ provider: "gemini", model: "gemini-2.5-flash-image" });
     const [url, init] = fetchMock.mock.calls[0]!;
-    expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/openai/images/generations");
-    expect(init?.headers).toMatchObject({ authorization: "Bearer gemini-secret" });
-    expect(JSON.stringify(init)).not.toMatch(/openai-secret|xai-secret/);
-    expect(JSON.parse(String(init?.body))).toEqual({ model: "gemini-2.5-flash-image", prompt: "owl", response_format: "b64_json", size: "1024x1024", n: 1 });
+    expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent");
+    expect(init?.headers).toMatchObject({ "x-goog-api-key": "gemini-secret" });
+    expect(JSON.stringify(init)).not.toMatch(/openai-secret|xai-secret|authorization/i);
+    expect(JSON.parse(String(init?.body))).toEqual({ contents: [{ parts: [{ text: "owl" }] }], generationConfig: { responseModalities: ["TEXT", "IMAGE"], imageConfig: { aspectRatio: "1:1" } } });
+  });
+
+  it("keeps Google's OpenAI-compatible image route for a model typed for Gemini that is not one of its image models", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+    const cfg = { imageGen: { geminiKey: "gemini-secret", primary: { provider: "gemini" as const, model: "imagen-4.0-generate-001" } } };
+    await generateImage(cfg, { prompt: "owl" }, { fetchImpl: fetchMock });
+    expect(fetchMock.mock.calls[0]![0]).toBe("https://generativelanguage.googleapis.com/v1beta/openai/images/generations");
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({ model: "imagen-4.0-generate-001", size: "1024x1024" });
   });
 
   it("reuses the OpenRouter key at OpenRouter's image endpoint with the chosen model and shape", async () => {
@@ -383,11 +400,11 @@ describe("generateImage with a backup", () => {
 });
 
 describe("what the person learns when a provider fails", () => {
-  it("passes a wide Gemini request on as Google's landscape size", async () => {
-    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+  it("passes a wide Gemini request on as Google's landscape aspect", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => geminiResponse());
     const cfg = { imageGen: { geminiKey: "gemini-secret", primary: { provider: "gemini" as const } } };
     await generateImage(cfg, { prompt: "owl", aspect: "16:9" }, { fetchImpl: fetchMock });
-    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({ size: "1536x1024" });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({ generationConfig: { imageConfig: { aspectRatio: "16:9" } } });
   });
 
   it("names the model a provider refused, so a wrong model ID is visible", async () => {

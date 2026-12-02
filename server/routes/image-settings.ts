@@ -71,6 +71,16 @@ export async function testImageProvider(cfg: ImageCredentials, provider: ImagePr
   return { ok: true, check: verdict.check, ...(verdict.freeTier !== undefined ? { freeTier: verdict.freeTier } : {}) };
 }
 
+/** The image models `key` may call on ModelGo, in its order: only those offered on an API images are made with here, or all of
+ * them while the catalog cannot be read. null when ModelGo could not be asked. */
+export async function modelgoImageModels(fetchImpl: typeof fetch, key: string): Promise<string[] | null> {
+  const [listed, catalog] = await Promise.all([modelgoModels(fetchImpl, key, "image"), modelgoCatalog(fetchImpl)]);
+  return listed?.filter((id) => {
+    const listing = catalog?.get(id);
+    return !catalog || Boolean(listing && modelgoImageApi(listing));
+  }) ?? null;
+}
+
 export function createImageSettingsRoutes(deps: { config: () => ImageCredentials; fetch?: typeof fetch }): RouteHandler {
   const models = createOpenRouterModelCatalog({ fetch: deps.fetch, output: "image", curated: IMAGE_MODEL_CHOICES.openrouter });
   return async ({ req, res, path, method, json, readBody }) => {
@@ -92,13 +102,7 @@ export function createImageSettingsRoutes(deps: { config: () => ImageCredentials
     }
     if (path === "/api/images/modelgo-models" && method === "GET") {
       res.setHeader("cache-control", "no-store");
-      const fetchImpl = deps.fetch ?? fetch;
-      const [listed, catalog] = await Promise.all([modelgoModels(fetchImpl, imageProviderKey(deps.config(), "modelgo"), "image"), modelgoCatalog(fetchImpl)]);
-      // Only the models offered on an API images are made with here; all the key lists while the catalog cannot be read.
-      const usable = listed?.filter((id) => {
-        const listing = catalog?.get(id);
-        return !catalog || Boolean(listing && modelgoImageApi(listing));
-      });
+      const usable = await modelgoImageModels(deps.fetch ?? fetch, imageProviderKey(deps.config(), "modelgo"));
       return json(res, 200, usable
         ? { source: "modelgo", models: usable.map((id) => ({ id, name: id, group: id === IMAGE_DEFAULT_MODELS.modelgo ? "recommended" : "more" })) }
         : { source: "builtin", models: [] });
