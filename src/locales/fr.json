@@ -4245,5 +4245,6 @@
   "settings.teammateSkills.ask": "Me demander d'abord",
   "settings.teammateSkills.no": "Non",
   "settings.teammateSkills.error": "Impossible d'enregistrer ce réglage. Réessayez.",
-  "pair.backTo": "Retour à {place}"
+  "pair.backTo": "Retour à {place}",
+  "chat.notice.kimiSignInExpired": "La connexion à Kimi a expiré. Reconnectez-vous dans Paramètres → IA."
 }

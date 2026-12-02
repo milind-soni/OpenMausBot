@@ -6833,5 +6833,6 @@
   "botIdentity.ai.keyNeeded": "Las imágenes necesitan una clave de API de imágenes. Las suscripciones de IA como Antigravity o Gemini no pueden crearlas aquí.",
   "botIdentity.ai.getGeminiKey": "Obtener una clave de API de Gemini",
   "publishedApps.access.owner": "Solo tú",
-  "pair.backTo": "Volver a {place}"
+  "pair.backTo": "Volver a {place}",
+  "chat.notice.kimiSignInExpired": "El inicio de sesión de Kimi ha caducado. Vuelve a iniciar sesión en Ajustes → IA."
 }

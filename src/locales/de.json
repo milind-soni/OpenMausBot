@@ -4651,5 +4651,6 @@
   "settings.teammateSkills.ask": "Erst fragen",
   "settings.teammateSkills.no": "Nein",
   "settings.teammateSkills.error": "Die Einstellung konnte nicht gespeichert werden. Bitte versuche es erneut.",
-  "pair.backTo": "Zurück zu {place}"
+  "pair.backTo": "Zurück zu {place}",
+  "chat.notice.kimiSignInExpired": "Die Kimi-Anmeldung ist abgelaufen. Melde dich unter Einstellungen → KI erneut an."
 }

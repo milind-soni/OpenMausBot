@@ -4513,5 +4513,6 @@
   "settings.teammateSkills.ask": "Спершу запитати",
   "settings.teammateSkills.no": "Ні",
   "settings.teammateSkills.error": "Не вдалося зберегти налаштування. Спробуйте ще раз.",
-  "pair.backTo": "Повернутися: {place}"
+  "pair.backTo": "Повернутися: {place}",
+  "chat.notice.kimiSignInExpired": "Вхід у Kimi закінчився. Увійдіть знову в розділі «Налаштування → ШІ»."
 }

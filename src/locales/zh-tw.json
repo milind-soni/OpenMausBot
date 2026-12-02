@@ -9156,6 +9156,7 @@
   "serverError.approval.provider": "套用核准等級前，請在這個對話中使用機器人的供應商",
   "serverError.engineCheck.timeout": "{name} 未在 {seconds} 秒內回應。",
   "chat.notice.acpEmpty": "{provider} 結束了但沒有回覆。",
+  "chat.notice.kimiSignInExpired": "Kimi 的登入已過期。請在「設定 → AI」中重新登入。",
   "chat.notice.acpNoReason": "{provider} 停止了但沒有說明原因。",
   "chat.notice.stop.refusal": "{provider} 拒絕繼續處理這個請求（停止原因：{reason}）。請再試一次、換個說法，或把這個機器人切換到另一個 AI。",
   "chat.notice.stop.refusalGeneric": "AI 拒絕繼續處理這個請求（停止原因：{reason}）。請再試一次、換個說法，或把這個機器人切換到另一個 AI。",

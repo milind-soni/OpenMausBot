@@ -8055,5 +8055,6 @@
   "botIdentity.ai.keyNeeded": "그림을 만들려면 이미지 API 키가 필요합니다. Antigravity나 Gemini 같은 AI 구독으로는 여기서 그림을 만들 수 없습니다.",
   "botIdentity.ai.getGeminiKey": "Gemini API 키 받기",
   "publishedApps.access.owner": "나만",
-  "pair.backTo": "{place}(으)로 돌아가기"
+  "pair.backTo": "{place}(으)로 돌아가기",
+  "chat.notice.kimiSignInExpired": "Kimi 로그인이 만료되었습니다. 설정 → AI에서 다시 로그인하세요."
 }

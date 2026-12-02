@@ -10329,6 +10329,7 @@
   "serverError.approval.provider": "Utilizzare il fornitore del bot su questo thread prima di applicare il suo livello di approvazione",
   "serverError.engineCheck.timeout": "{name} non ha risposto all'interno {seconds} secondi.",
   "chat.notice.acpEmpty": "{provider} finito senza rispondere.",
+  "chat.notice.kimiSignInExpired": "L’accesso a Kimi è scaduto. Accedi di nuovo in Impostazioni → IA.",
   "chat.notice.acpEndedAfterTools": "{provider} pensato subito dopo l'ultimo strumento, poi finito il turno senza un'ultima risposta. Chiedilo di continuare o riassumere ciò che ha fatto.",
   "chat.notice.acpNoReason": "{provider} si è fermato senza dire perché.",
   "chat.notice.acpNodeTooOld": "{provider} esigenze Node.js {needed} o più recente, ma questo computer ha Node.js {found}. Aggiorna Node.js da nodejs.org, quindi invia il tuo messaggio di nuovo.",

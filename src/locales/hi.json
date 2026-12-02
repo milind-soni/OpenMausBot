@@ -4097,5 +4097,6 @@
   "settings.teammateSkills.ask": "पहले मुझसे पूछें",
   "settings.teammateSkills.no": "नहीं",
   "settings.teammateSkills.error": "यह सेटिंग सहेजी नहीं जा सकी। कृपया फिर से कोशिश करें।",
-  "pair.backTo": "{place} पर वापस जाएँ"
+  "pair.backTo": "{place} पर वापस जाएँ",
+  "chat.notice.kimiSignInExpired": "Kimi का साइन-इन समाप्त हो गया है। सेटिंग्स → AI में फिर से साइन इन करें।"
 }
