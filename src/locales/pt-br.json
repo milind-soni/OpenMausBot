@@ -12653,6 +12653,7 @@
   "team.coordination.badgeAll": "Ligados",
   "room.thread.owner": "Responsável: {name}",
   "room.reach.people": "Chegou a {names}",
+  "room.reach.blind": "{names} recebeu, mas não pode abrir esta conversa",
   "room.reach.bots": "Acordou {names}",
   "room.reach.unseenOne": "{names} não vê esta conversa",
   "room.reach.unseen": "{names} não veem esta conversa",

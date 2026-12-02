@@ -186,9 +186,9 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
   }
 
   /** The person of this inbox answers one of its lines: back where it came from, with a chip saying where. */
-  function answerFromInbox(threadId: string, at: Where | null, item: Item, message: string): Passed {
+  function answerFromInbox(threadId: string, at: Where | null, item: Item, message: string, typed = false): Passed {
     if (recent(threadId).length >= MESSAGE_PERSON_HOURLY) return tooMany();
-    const back = inbox.answer(item, message, "person");
+    const back = inbox.answer(item, message, "person", typed);
     if (back.status !== 200) return back;
     spend(threadId);
     chip(threadId, at, { name: item.from, ...(item.fromEmail ? { email: item.fromEmail } : {}) }, message);
@@ -421,7 +421,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     if (recent(threadId).length >= MESSAGE_PERSON_HOURLY) return { status: 429, error: tooMany().text };
     const posted = store.appendMessage(threadId, { role: "user", kind: "text", text, replyToId, ...(line.sendId ? { sendId: line.sendId } : {}),
       ...(line.sender ? { sender: line.sender } : {}), ...(line.reaction ? { reaction: line.reaction } : {}) });
-    const back = answerFromInbox(threadId, null, item, text);
+    const back = answerFromInbox(threadId, null, item, text, true);
     if (back.status !== 200) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: serverLine(conversationLanguage(threadId), "server.teammates.notPassed", { name: item.from }), ok: false, output: back.text } });
     return { status: 202, message: posted };
   }

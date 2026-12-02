@@ -37,6 +37,16 @@ describe("an answer from the inbox to a mention in a room thread", () => {
     expect(f.lines(f.inboxOf(CLEO).threadId).at(-1)).toMatchObject({ text: "Looks fine.", inbox: { reason: "replied" } });
   });
 
+  it("never posts in the thread words a bot passed on for the person", () => {
+    const f = fixture();
+    f.said("room-thread", "@Ben can you look tonight?", CLEO);
+    const inbox = f.inboxOf(BEN);
+    const before = f.lines("room-thread").length;
+    expect(f.team.pass("bens-chief", inbox.threadId, "Cleo", "Ben says he will look tonight.").status).toBe(200);
+    expect(f.lines("room-thread"), "nothing under Ben's name he did not write").toHaveLength(before);
+    expect(f.lines(f.inboxOf(CLEO).threadId).at(-1)).toMatchObject({ text: "Ben says he will look tonight.", inbox: { reason: "replied" } });
+  });
+
   it("says nothing about where it goes for a line that came from no room", () => {
     const f = fixture();
     f.team.pass("scout", "cleo-private", "Ben", "Can you review the deck?");

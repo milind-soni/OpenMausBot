@@ -6,10 +6,14 @@ const listOf = (names: readonly string[]) => new Intl.ListFormat(activeLocale(),
 /** The quiet line under a person's own room line that tagged someone: whom it reached, which bots it woke, and who can't
  * see the thread. */
 export function reachWords(reach: NonNullable<WireMessage["reach"]>): string {
+  const blind = reach.people.filter((name) => reach.unseen.includes(name));
+  const seeing = reach.people.filter((name) => !blind.includes(name));
+  const away = reach.unseen.filter((name) => !blind.includes(name));
   const parts = [
-    reach.people.length ? t("room.reach.people", { names: listOf(reach.people) }) : "",
+    seeing.length ? t("room.reach.people", { names: listOf(seeing) }) : "",
+    blind.length ? t("room.reach.blind", { names: listOf(blind) }) : "",
     reach.bots.length ? t("room.reach.bots", { names: listOf(reach.bots) }) : "",
-    reach.unseen.length ? t(reach.unseen.length === 1 ? "room.reach.unseenOne" : "room.reach.unseen", { names: listOf(reach.unseen) }) : "",
+    away.length ? t(away.length === 1 ? "room.reach.unseenOne" : "room.reach.unseen", { names: listOf(away) }) : "",
   ].filter(Boolean);
   return parts.length ? parts.join(" · ") : t("room.reach.nobody");
 }

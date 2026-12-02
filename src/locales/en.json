@@ -12653,6 +12653,7 @@
   "team.coordination.badgeAll": "Linked",
   "room.thread.owner": "Owner: {name}",
   "room.reach.people": "Reached {names}",
+  "room.reach.blind": "{names} got it but can't open this thread",
   "room.reach.bots": "Woke {names}",
   "room.reach.unseenOne": "{names} can't see this thread",
   "room.reach.unseen": "{names} can't see this thread",

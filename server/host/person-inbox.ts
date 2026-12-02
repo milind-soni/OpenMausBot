@@ -363,8 +363,10 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     } else notifyItem(item, delivery.title, delivery.notify, delivery.text);
   }
 
-  /** The person answered this line, or their assistant did: the answer goes back where it came from. */
-  function answerItem(item: Item, text: string, by: "person" | "assistant"): Passed {
+  /** The person answered this line, or their assistant did: the answer goes back where it came from. `typed`: the person
+   * wrote these very words in reply to the line, so a mention's answer is also their own line in its room thread; words
+   * a bot passed on for them never are. */
+  function answerItem(item: Item, text: string, by: "person" | "assistant", typed = false): Passed {
     const replier = deps.person(item.person);
     if (!replier) return { status: 410, text: "This inbox's person has left the team." };
     const label = (threadId: string) => serverLine(conversationLanguage(threadId), by === "assistant" ? "server.teammates.personAssistantAnswered" : "server.teammates.personReplied", { name: replier.name });
@@ -388,7 +390,7 @@ export function createPersonInbox(deps: PersonInboxDeps) {
       }
       passed = { status: 200, text: `Passed back to ${item.from}, who carries on with it.` };
     } else if (item.to === "person" && item.asker) {
-      const room = by === "person" ? replyRoom(item) : null;
+      const room = by === "person" && typed ? replyRoom(item) : null;
       if (room) {
         const quoted = item.origin?.messageId && store.messagesFor(room.threadId).some((message) => message.id === item.origin!.messageId) ? { replyToId: item.origin.messageId } : {};
         store.appendMessage(room.threadId, { role: "user", kind: "text", text, ...quoted, sender: { name: replier.name, id: item.person } });

@@ -283,7 +283,7 @@ async function openApp(token: string, session: string) {
       { key: "ship", title: "Ship the pricing page", brief: "Ship it Friday morning.", for: THEO.name },
     ] });
     expect(added.status, added.text).toBe(201);
-    const items = (await team.as(mira, "GET", "/api/board")).body.items as Array<{ title: string; forDepartment?: string; forPerson?: { name: string }; state: string }>;
+    const items = (await team.as(mira, "GET", "/api/board")).body.items as Array<{ threadId: string; title: string; forDepartment?: string; forPerson?: { name: string }; state: string }>;
     expect(items.map((item) => [item.title, item.forDepartment ?? item.forPerson?.name, item.state])).toEqual([
       ["Build the page", "Engineering", "ready"], ["Ship the pricing page", THEO.name, "ready"],
     ]);
@@ -311,5 +311,16 @@ async function openApp(token: string, session: string) {
     expect(closed.status, JSON.stringify(closed.body)).toBe(200);
     for (const token of [olive, theo]) await expect.poll(async () => (await inbox(token)).rows.some((row) => row.text.includes("closed"))).toBe(true);
     expect((await inbox(mira)).rows.length).toBe(before);
+
+    // Theo closes his piece's thread: the piece is done.
+    const ship = items.find((item) => item.forPerson)!;
+    expect((await team.as(theo, "PATCH", `/api/groups/${everyone.id}/tasks/${ship.threadId}`, { closed: true })).status).toBe(200);
+    await expect.poll(async () => ((await team.as(theo, "GET", "/api/board")).body.items as typeof items).find((item) => item.threadId === ship.threadId)?.state).toBe("done");
+
+    // Helper stops being everyone's: it leaves Everyone, which stays everyone's.
+    expect((await team.as(olive, "PUT", `/api/bots/${bots.Helper!.id}/access`, { everyone: "none", people: {} })).status).toBe(200);
+    await expect.poll(async () => (await roomsOf(olive)).find((room) => room.id === everyone.id)?.memberIds.includes(bots.Helper!.id)).toBe(false);
+    expect((await roomsOf(olive)).find((room) => room.id === everyone.id)?.audienceFloor).toBeUndefined();
+    expect((await roomsOf(sam)).map((room) => room.id)).toContain(everyone.id);
   }, hostTimeout(300_000));
 });
