@@ -179,14 +179,14 @@ describe("a conversation resting on the person", () => {
   });
 
   it("restores a routine's open question after a restart", () => {
-    const { store, waits, known, thread, task } = fixture();
+    const { store, known, thread, task } = fixture();
     report(store, thread, true);
     (store.bots as BotRecord[]).forEach((one) => one.tasks?.forEach((row) => { row.activity = "idle"; }));
     const restarted = createPersonWaits({ store, notify: () => {}, threadsWithCards: () => [...known] });
     known.add(thread);
     restarted.boot();
     expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
-    expect(waits.waiting().map((wait) => wait.kind)).toEqual(["question"]);
+    expect(restarted.waiting().map((wait) => wait.kind)).toEqual(["question"]);
   });
 });
 
