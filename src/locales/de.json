@@ -1,5 +1,7 @@
 {
-  "settings.threads.saving": "Wird gespeichert …",
+  "famulor.description": "KI-Telefonagenten: Assistenten, Anrufe, Kampagnen, Leads und Buchungen über Famulors offizielle Integration.",
+  "famulor.notice": "Mit Famulor anmelden. Kein API-Schlüssel nötig. Famulor fragt Zugriff auf Assistenten, Anrufe, Kampagnen, Leads und Einstellungen deines Workspace. Anrufe und Kampagnen können Credits kosten. Bots mit vollem Zugriff können sie ohne weitere Bestätigung starten.",
+"settings.threads.saving": "Wird gespeichert …",
   "chat.emailDraft.title": "Gmail-Entwurf",
   "chat.emailDraft.sent": "Aus Gmail gesendet",
   "chat.emailDraft.to": "An",
