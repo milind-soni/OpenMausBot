@@ -253,6 +253,15 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     return bot ? { bot } : null;
   }
 
+  /** Where a person's line was written, for what it sends on: its name and where it points. A room that seats no bot (a
+   * people-only room) points at itself. */
+  function spotOf(threadId: string): { name: string; group?: GroupRecord; origin(messageId: string): NonNullable<Delivery["origin"]> } | null {
+    const at = owner(threadId);
+    if (at) return { name: at.group?.name ?? at.bot.name, ...(at.group ? { group: at.group } : {}), origin: (messageId) => originOf(at, threadId, messageId) };
+    const group = store.groupByThread(threadId);
+    return group && !group.dm ? { name: group.name, group, origin: (messageId) => ({ botId: group.id, threadId, groupId: group.id, messageId }) } : null;
+  }
+
   /** Whom each room line that tagged a teammate or a department reached, until the room says which bots it woke. */
   const reaching = new Map<string, { people: string[]; unseen: string[] }>();
   const REACHING_MAX = 200;
@@ -261,7 +270,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
   function personWrote(threadId: string, line: Message) {
     const writer = byKey(line.sender?.id);
     if (writer) { inbox.seen(writer.key, threadId); inbox.wrote(writer.key, threadId); }
-    const at = owner(threadId);
+    const at = spotOf(threadId);
     if (!at || !line.text) return;
     const writerName = writer?.name ?? line.sender?.name ?? "Someone";
     const notified = new Set<string>(writer ? [writer.key] : []);
@@ -276,8 +285,8 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
       (shown ? reached : unseen).push(to.name);
       inbox.deliver(to.key, {
         kind: "message", reason: "mentioned", from: writer ? { name: writer.name, email: writer.email } : { name: writerName },
-        ...(writer ? { to: "person" as const, asker: writer.key } : {}), origin: originOf(at, threadId, line.id), text: hit.excerpt,
-        title: shown ? `${writerName} mentioned you in ${at.group?.name ?? at.bot.name}` : `Message from ${writerName}`, notify: "mention", representable: Boolean(writer),
+        ...(writer ? { to: "person" as const, asker: writer.key } : {}), origin: at.origin(line.id), text: hit.excerpt,
+        title: shown ? `${writerName} mentioned you in ${at.name}` : `Message from ${writerName}`, notify: "mention", representable: Boolean(writer),
       });
     }
     const deptMap = deps.departmentMembers?.();
@@ -299,8 +308,8 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
           reached.push(to.name);
           inbox.deliver(to.key, {
             kind: "message", reason: "mentioned", from: writer ? { name: writer.name, email: writer.email } : { name: writerName },
-            ...(writer ? { to: "person" as const, asker: writer.key } : {}), origin: originOf(at, threadId, line.id), text: excerpt,
-            title: `${writerName} mentioned @${dept} in ${at.group?.name ?? at.bot.name}`, notify: "mention", representable: Boolean(writer),
+            ...(writer ? { to: "person" as const, asker: writer.key } : {}), origin: at.origin(line.id), text: excerpt,
+            title: `${writerName} mentioned @${dept} in ${at.name}`, notify: "mention", representable: Boolean(writer),
           });
         }
         if (listed > 0 && blind === listed) unseen.push(dept);

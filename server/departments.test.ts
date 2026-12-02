@@ -131,13 +131,17 @@ describe("per-department people & coordination helpers", () => {
     // Enabled for all bots
     const allPolicy = writeDepartmentCoordination({ enabled: true, mode: "all" });
     expect(canCoordinateAcrossDepartments(engDev, desBot, allPolicy)).toBe(true);
-    expect(canCoordinateAcrossDepartments(engDev, engLead, allPolicy)).toBe(false); // same department
+    // A department is linked with itself: a Chief everyone sees reaches its own department's restricted bot, as it does Design's.
+    expect(canCoordinateAcrossDepartments(engDev, engLead, allPolicy)).toBe(true);
+    expect(canCoordinateAcrossDepartments(engDev, engLead, { enabled: false, mode: "all" })).toBe(false);
+    expect(canCoordinateAcrossDepartments(fakeBot({ id: "g1", name: "G1" }), fakeBot({ id: "g2", name: "G2" }), allPolicy)).toBe(false);
     expect(canCoordinateAcrossDepartments(personal, desBot, allPolicy)).toBe(false); // personal bot never bridged
 
     // Chiefs-only mode (either side being a chief bridges across departments; two non-chiefs do not)
     const chiefsPolicy = writeDepartmentCoordination({ enabled: true, mode: "chiefs" });
     expect(canCoordinateAcrossDepartments(engLead, desLead, chiefsPolicy)).toBe(true);
     expect(canCoordinateAcrossDepartments(engDev, desBot, chiefsPolicy)).toBe(false);
+    expect(canCoordinateAcrossDepartments(engLead, engDev, chiefsPolicy)).toBe(true);
 
     // Specific links only (Engineering <-> Design, not Sales)
     const linkedPolicy = writeDepartmentCoordination({
@@ -223,6 +227,53 @@ describe("default groups & cross-department sync groups", () => {
       expect(hub.group.name).toBe("Everyone");
       expect(hub.group.memberIds).toEqual(["eng-chief", "eng-dev", "des-bot", "eng-qa"]);
     }
+  });
+
+  it("seats in Everyone only bots everyone can see, whatever a department's bots are shared with", () => {
+    writeDepartmentMembers("Marketing", [{ name: "Mira", email: "mira@acme.com", lead: true }]);
+    const atlas = fakeBot({ id: "atlas", name: "Atlas", section: "Engineering", chiefOfStaff: true, visibility: "everyone" });
+    const forge = fakeBot({ id: "forge", name: "Forge", section: "Engineering", visibility: { people: ["theo@acme.com"] } });
+    const echo = fakeBot({ id: "echo", name: "Echo", section: "Marketing", visibility: "admins" });
+    const quill = fakeBot({ id: "quill", name: "Quill", section: "Marketing", visibility: "admins" });
+    const helper = fakeBot({ id: "helper", name: "Helper", section: "Support" });
+    const { store } = makeFakeStore([atlas, forge, echo, quill, helper], ["Engineering", "Marketing", "Support"]);
+    const hub = ensureTeamDefaultGroup({ store, roomAudienceConflict: () => "never asked" });
+    if (!("group" in hub)) throw new Error(hub.error);
+    expect(hub.group.memberIds).toEqual(["atlas", "helper"]);
+    expect(hub.group.audienceFloor).toBeUndefined();
+    expect(hub.group.crossDepartment).toBeFalsy();
+    expect(hub.group.defaultResponder).toEqual({ kind: "member", botId: "atlas" });
+    const sam = new VisibleSet([atlas, forge, echo, quill, helper] as never, [hub.group] as never, { kind: "member", email: "sam@acme.com" });
+    expect(sam.group(hub.group.id)).toBe(true);
+  });
+
+  it("is a room for people alone when no bot is everyone's, and everyone still sees it", () => {
+    const echo = fakeBot({ id: "echo", name: "Echo", section: "Marketing", visibility: { people: ["mira@acme.com"] } });
+    const { store } = makeFakeStore([echo], ["Marketing"]);
+    const hub = ensureTeamDefaultGroup({ store, roomAudienceConflict: () => null });
+    if (!("group" in hub)) throw new Error(hub.error);
+    expect(hub.group.memberIds).toEqual([]);
+    expect(hub.group.defaultResponder).toEqual({ kind: "mentions" });
+    const other = { ...hub.group, id: "other", defaultKind: undefined };
+    const sam = new VisibleSet([echo] as never, [hub.group, other] as never, { kind: "member", email: "sam@acme.com" });
+    expect(sam.group(hub.group.id)).toBe(true);
+    expect(sam.group("other"), "only Everyone").toBe(false);
+  });
+
+  it("heals an Everyone an older server narrowed to one department's bots, keeping its threads", () => {
+    const echo = fakeBot({ id: "echo", name: "Echo", section: "Marketing", visibility: { people: ["mira@acme.com"] } });
+    const atlas = fakeBot({ id: "atlas", name: "Atlas", section: "Engineering", chiefOfStaff: true });
+    const { store } = makeFakeStore([echo, atlas], ["Marketing", "Engineering"]);
+    const narrowed = store.createGroup("Everyone", ["echo"], false, undefined, { defaultKind: "team", defaultResponder: { kind: "member", botId: "echo" } });
+    const tasks = [{ threadId: narrowed.threadId, title: "Pricing launch", createdAt: 1, updatedAt: 1 }];
+    store.patchGroup(narrowed.id, { audienceFloor: { people: ["mira@acme.com"] }, tasks } as never);
+    syncExistingDefaultGroups({ store, roomAudienceConflict: () => null });
+    const healed = store.group(narrowed.id)!;
+    expect(healed.memberIds).toEqual(["atlas"]);
+    expect(healed.audienceFloor).toBeUndefined();
+    expect(healed.defaultResponder).toEqual({ kind: "member", botId: "atlas" });
+    expect(healed.tasks).toEqual(tasks);
+    expect(store.groups.filter((group) => group.defaultKind === "team")).toHaveLength(1);
   });
 
   it("creates cross-department sync groups with mixed audiences only when coordination is enabled", () => {
