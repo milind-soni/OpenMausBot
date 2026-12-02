@@ -688,7 +688,7 @@ function MarkdownCode({ node, children, fence }: BlockProps & { fence?: OpenFenc
   if (lang.trim().toLowerCase() === "mermaid" && !open) {
     return <MermaidDiagram code={code} />;
   }
-  return <CodeBlock code={code} lang={lang} initialWrap={wrap || startsWrapped(code)} open={open} />;
+  return <CodeBlock code={code} lang={lang} initialWrap={wrap || (!open && startsWrapped(code))} open={open} />;
 }
 
 function MarkdownImage(props: ComponentProps<"img"> & ExtraProps) {
