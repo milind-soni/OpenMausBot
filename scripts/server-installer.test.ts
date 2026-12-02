@@ -397,6 +397,11 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     expect(lookups(refused)).toEqual([WITH_TOKEN, PLAIN]);
   });
 
+  it("says GitHub's limit can take an hour to reset, and how to name a release instead, when the newest release cannot be read", () => {
+    const result = run(["--check", "--domain", "maus.example.com"], { env: { FAKE_RELEASE: "" } });
+    expect(result.fixes).toContain("The newest MausBot release could not be read from api.github.com. GitHub limits how often one address may ask, and that limit can take up to an hour to reset. To install now, name a release yourself (see github.com/milind-soni/OpenMausBot/releases): ... | sudo OMB_INSTALL_IMAGE=ghcr.io/milind-soni/openmausbot:vX.Y.Z sh -s -- <the same options>. Otherwise check this server's outbound HTTPS and run this again later.");
+  });
+
   it.each(['abc"def', "abc def", "abc\ndef", "abc\\def", "abc-def"])("never puts a token with anything but letters, digits and _ into curl's config (%j)", (bad) => {
     const result = run(["--check", "--domain", "maus.example.com"], { env: { OMB_INSTALL_GITHUB_TOKEN: bad } });
     expect(result.stdout).toContain("  ok    version: v0.1.151, the newest release");
