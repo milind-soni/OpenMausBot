@@ -68,6 +68,8 @@ export function resolveTeamThreadOwner(
   const hit = active.find((one) => one.email.toLowerCase() === email || personKey({ id: "", email: one.email }) === input.id);
   if (!hit) return null;
   const key = personKey({ id: "", email: hit.email });
-  const name = personName(key) || input.name || hit.email.split("@")[0] || hit.email;
+  const known = personName(key)?.trim();
+  const sent = input.name?.trim();
+  const name = (known && !known.includes("@") ? known : undefined) || (sent && !sent.includes("@") ? sent : undefined) || known || hit.email.split("@")[0] || hit.email;
   return { id: key, name, email: hit.email };
 }

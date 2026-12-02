@@ -12647,7 +12647,7 @@
   "team.defaults.modelLabel": "Default AI model",
   "team.defaults.soulLabel": "Default instructions",
   "team.defaults.soulPlaceholder": "Optional instructions pre-filled for new bots in this department…",
-  "team.defaults.inherit": "Use the department default",
+  "team.defaults.inherit": "No default",
   "team.defaults.appliedHint": "New bots in {department} start with its department defaults.",
   "team.defaults.saveFailed": "Could not save department defaults."
 }

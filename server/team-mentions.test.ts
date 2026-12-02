@@ -79,4 +79,10 @@ describe("team mention routing helpers", () => {
     expect(resolveTeamThreadOwner({ id: "left@acme.test" }, members, () => "Left")).toBeNull();
     expect(resolveTeamThreadOwner({ id: "stranger@other.test" }, members, () => undefined)).toBeNull();
   });
+
+  it("names a thread owner by the name sent with the pick when the host knows only the address", () => {
+    const people = [{ email: "mira@acme.test" }];
+    expect(resolveTeamThreadOwner({ id: "mira@acme.test", name: "Mira Castellanos" }, people, () => "mira@acme.test")?.name).toBe("Mira Castellanos");
+    expect(resolveTeamThreadOwner({ id: "mira@acme.test", name: "Mira Castellanos" }, people, () => "Mira C.")?.name).toBe("Mira C.");
+  });
 });

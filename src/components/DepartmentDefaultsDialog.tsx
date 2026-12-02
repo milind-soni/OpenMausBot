@@ -41,7 +41,7 @@ export function DepartmentDefaultsDialog({ section, onClose }: { section: string
 
   const modelChoices = useMemo(() => {
     const list: Array<{ value: string; label: string }> = [];
-    for (const instance of state.instances) {
+    for (const instance of state.instances.filter((one) => one.snapshot.state === "available" && one.snapshot.authenticated !== false && !one.readOnly)) {
       for (const model of instance.models?.options ?? []) {
         list.push({
           value: `${instance.instanceId}${MODEL_SEP}${model.id}`,

@@ -12647,7 +12647,7 @@
   "team.defaults.modelLabel": "Modelo de IA padrão",
   "team.defaults.soulLabel": "Instruções padrão",
   "team.defaults.soulPlaceholder": "Instruções opcionais pré-preenchidas para novos bots neste departamento…",
-  "team.defaults.inherit": "Usar o padrão da equipe",
+  "team.defaults.inherit": "Sem padrão",
   "team.defaults.appliedHint": "Novos bots em {department} começam com os padrões do departamento.",
   "team.defaults.saveFailed": "Não foi possível salvar os padrões do departamento."
 }
