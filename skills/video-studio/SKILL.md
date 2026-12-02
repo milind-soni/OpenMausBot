@@ -131,7 +131,8 @@ Replace only the JSON in its `storyboard-data` block:
 
 ## Rules
 
-- **Money.** The request for a video does not approve its price. Go does. Quote again before every re-render, new take
+- **Money.** The request for a video does not approve its price. Go does. Until the person's Go arrives, every
+  `generate_video` call has `quote: true`, including when they asked for no questions. Quote again before every re-render, new take
   or new version. Never retry a failed or refused call on your own. A call that was stopped may still bill, so say so.
   Settings cap clips per reply and dollars per day. When a cap refuses a call, tell the person and never split calls to
   get past it.
