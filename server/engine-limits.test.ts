@@ -69,6 +69,20 @@ describe("usage limits a bot reads", () => {
     ]);
   });
 
+  it("explains a direct ChatGPT plan's unavailable quota without borrowing another account's row", () => {
+    const accounts = read({
+      instances: [instance("codex", "codex", "Codex"), instance("student", "codex", "student")],
+      configs: { student: { driver: "codex", config: { authMode: "chatgpt-plan" } } },
+      status: (id) => id === "student" ? { ...ready, chatgptPlan: true } : ready,
+      report: report(row("codex", { driver: "codex" })),
+    });
+    expect(accounts[0]).toMatchObject({ account: "Codex", status: "ok" });
+    expect(accounts[1]).toEqual({
+      account: "student", engine: "codex", status: "unsupported", checkedAt: null, windows: [],
+      why: "OpenAI does not expose remaining ChatGPT plan usage to apps signed in with Continue with ChatGPT. ChatGPT shows it on its own Usage page: https://chatgpt.com/#settings/Usage",
+    });
+  });
+
   it("lists an OpenCode Go account's allowance like the other plans", () => {
     const [account] = read({
       instances: [instance("oc", "opencodeGo", "OpenCode")],
