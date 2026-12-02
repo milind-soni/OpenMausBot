@@ -24,6 +24,12 @@ export interface SideQuestionState extends SideQuestionTarget {
 
 let current: SideQuestionState | null = null;
 let sessions = 0;
+/** The answer being fetched: closing the drawer or moving to another chat stops it, so nobody pays for an answer no one reads. */
+let asked: AbortController | null = null;
+const stopAsking = () => {
+  asked?.abort();
+  asked = null;
+};
 const listeners = new Set<() => void>();
 const set = (next: SideQuestionState | null) => {
   current = next;
@@ -43,6 +49,7 @@ export const sideQuestionFor = (state: SideQuestionState | null, target: SideQue
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 function forget(state: SideQuestionState) {
+  stopAsking();
   if (!state.sideId) return;
   void api(`/api/side-question/${state.sideId}`, { method: "DELETE", body: JSON.stringify({ botId: state.botId, threadId: state.threadId }) }).catch(() => {});
 }
@@ -61,15 +68,20 @@ export async function askSideQuestion(target: SideQuestionTarget, question: stri
   if (!text || (sideQuestionFor(before, target) && before.status !== "idle")) return;
   if (before && !sideQuestionFor(before, target)) forget(before);
   const kept = sideQuestionFor(before, target) ? before : null;
-  const retrying = kept?.error?.retry === text && kept.turns.at(-1)?.role === "user";
+  // A question that failed and was not asked again is replaced by the new one, so the drawer shows what the server kept.
+  const failed = kept?.error?.retry !== undefined && kept.turns.at(-1)?.role === "user";
+  const retrying = failed && kept?.error?.retry === text;
   const asking: SideQuestionState = {
     ...target, session: kept?.session ?? ++sessions, sideId: kept?.sideId, focus: kept?.focus ?? 0, status: "asking", error: undefined,
-    turns: retrying ? kept.turns : [...(kept?.turns ?? []), { role: "user", text }],
+    turns: retrying ? kept!.turns : [...(failed ? kept!.turns.slice(0, -1) : kept?.turns ?? []), { role: "user", text }],
   };
   set(asking);
+  const controller = new AbortController();
+  asked = controller;
   try {
     const answer = await api<SideQuestionAnswer>("/api/side-question", {
       method: "POST",
+      signal: controller.signal,
       body: JSON.stringify({ ...target, text, ...(asking.sideId ? { sideId: asking.sideId } : {}) }),
     });
     const now = get();
@@ -80,7 +92,9 @@ export async function askSideQuestion(target: SideQuestionTarget, question: stri
     set({ ...now, sideId: answer.sideId, status: "idle", turns: [...now.turns, { role: "bot", text: answer.text }] });
   } catch (error) {
     const now = get();
-    if (now?.session === asking.session) set({ ...now, status: "idle", error: { message: errorText(error), retry: text } });
+    if (!controller.signal.aborted && now?.session === asking.session) set({ ...now, status: "idle", error: { message: errorText(error), retry: text } });
+  } finally {
+    if (asked === controller) asked = null;
   }
 }
 
@@ -107,11 +121,13 @@ export async function forkSideQuestion(dispatch: (action: Action) => void): Prom
     dispatch({ type: "openForkPanel", kind: "bot", ownerId: state.botId, threadId: result.task.threadId, focusComposer: true });
   } catch (error) {
     const now = get();
-    if (now?.session === state.session) set({ ...now, status: "idle", error: { message: errorText(error) } });
+    // A failed follow-up stays retryable after a refused conversion.
+    if (now?.session === state.session) set({ ...now, status: "idle", error: { message: errorText(error), ...(state.error?.retry !== undefined ? { retry: state.error.retry } : {}) } });
   }
 }
 
 /** Tests start from no side conversation. */
 export function resetSideQuestion(): void {
+  stopAsking();
   set(null);
 }

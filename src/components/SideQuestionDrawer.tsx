@@ -12,11 +12,12 @@ import { ChatMarkdown } from "./ChatMarkdown";
 import { ELEVATED_CARD } from "./elevated";
 
 /** `/btw <question>` in a bot's chat asks beside it; a bare `/btw` opens the drawer to type there. */
-export function useComposerSideQuestion({ target, text, editText, stopDictation }: {
+export function useComposerSideQuestion({ target, text, editText, stopDictation, focusComposer }: {
   target?: SideQuestionTarget;
   text: string;
   editText: (text: string) => void;
   stopDictation: () => void;
+  focusComposer: () => void;
 }) {
   const question = target ? sideQuestionFromComposer(text) : null;
 
@@ -31,13 +32,20 @@ export function useComposerSideQuestion({ target, text, editText, stopDictation 
     else openSideQuestion(target);
   }
 
-  return { available: Boolean(target), target, command: question !== null, submit };
+  return { available: Boolean(target), target, command: question !== null, submit, focusComposer };
 }
 
-export function SideQuestionDrawer({ target }: { target: SideQuestionTarget }) {
+/** `onClosed`: where focus goes once the drawer closes. */
+export function SideQuestionDrawer({ target, onClosed }: { target: SideQuestionTarget; onClosed: () => void }) {
   const state = useSideQuestion();
   const dispatch = useStoreDispatch();
   const [draft, setDraft] = useState("");
+  // A follow-up typed into a closed conversation does not come back with the next one.
+  const [draftSession, setDraftSession] = useState(state?.session);
+  if (draftSession !== state?.session) {
+    setDraftSession(state?.session);
+    setDraft("");
+  }
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
   const shown = sideQuestionFor(state, target) ? state : null;
@@ -73,7 +81,7 @@ export function SideQuestionDrawer({ target }: { target: SideQuestionTarget }) {
           {shown.status === "forking" ? t("sideQuestion.forking") : t("sideQuestion.fork")}
         </button>
         <button type="button" className="ui-icon-button shrink-0" aria-label={t("sideQuestion.close")} title={t("sideQuestion.close")}
-          onClick={dismissSideQuestion}>
+          onClick={() => { dismissSideQuestion(); onClosed(); }}>
           <X size={16} aria-hidden="true" />
         </button>
       </header>

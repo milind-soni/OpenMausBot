@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
 
-import type { SideContextRow } from "../../shared/side-question.ts";
+import { SIDE_ANSWER_MAX_TOKENS, SIDE_QUESTION_MAX_EXCHANGES, type SideContextRow } from "../../shared/side-question.ts";
 import type { TextGenerationOptions } from "../contracts.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { createSideConversations } from "../side-conversations.ts";
@@ -146,6 +146,36 @@ describe("POST /api/side-question", () => {
     const { context, sent } = request(ask("Hello"));
     await createSideQuestionRoutes(routes)(context);
     expect(sent).toMatchObject({ status: 502, body: { errorKey: "serverError.sideQuestion.failed" } });
+  });
+
+  it("caps the answer's length, and refuses a full conversation before paying for another answer", async () => {
+    const claude = engine("claude", "claudeAgent");
+    const routes = deps("claude", sideJobs([claude.instance]));
+    const route = createSideQuestionRoutes(routes);
+    const first = request(ask("Question 0"));
+    await route(first.context);
+    expect(claude.calls[0]!.options?.maxOutputTokens).toBe(SIDE_ANSWER_MAX_TOKENS);
+    const sideId = (first.sent.body as { sideId: string }).sideId;
+    for (let index = 1; index < SIDE_QUESTION_MAX_EXCHANGES; index++) await route(request(ask(`Question ${index}`, sideId)).context);
+    expect(claude.calls).toHaveLength(SIDE_QUESTION_MAX_EXCHANGES);
+    const { context, sent } = request(ask("One more", sideId));
+    await route(context);
+    expect(sent).toMatchObject({ status: 409, body: { errorKey: "serverError.sideQuestion.full" } });
+    expect(claude.calls).toHaveLength(SIDE_QUESTION_MAX_EXCHANGES);
+  });
+
+  it("ends a side conversation whose starting point an edit took off the chat, rather than reading what came after", async () => {
+    const claude = engine("claude", "claudeAgent");
+    let path = [...rows];
+    const routes = deps("claude", sideJobs([claude.instance]), { messages: () => path });
+    const route = createSideQuestionRoutes(routes);
+    const first = request(ask("What is staging?"));
+    await route(first.context);
+    path = [{ id: "u9", role: "user", kind: "text", text: "An edited question" }];
+    const { context, sent } = request(ask("And then?", (first.sent.body as { sideId: string }).sideId));
+    await route(context);
+    expect(sent).toMatchObject({ status: 404, body: { errorKey: "serverError.sideQuestion.ended" } });
+    expect(claude.calls).toHaveLength(1);
   });
 
   it("stops the call when the person goes away", async () => {

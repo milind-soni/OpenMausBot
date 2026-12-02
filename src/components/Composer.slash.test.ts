@@ -219,6 +219,18 @@ describe("the / menu in the composer", () => {
     expect(sideApi).toHaveBeenLastCalledWith("/api/side-question/side-1", expect.objectContaining({ method: "DELETE" }));
   });
 
+  it("never steers or queues a /btw question into the working turn, on the alternate send key either", async () => {
+    flushSync(() => root.render(createElement(Composer, { bot: { ...bot, busy: true } })));
+    sideApi.mockResolvedValueOnce({ sideId: "side-1", text: "Yes." });
+    const input = fill("/btw is this safe?");
+    flushSync(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, metaKey: true, bubbles: true })));
+    expect(input.value).toBe("");
+    expect(dispatch.mock.calls.map(([action]) => action.type)).not.toContain("send");
+    expect(dispatch.mock.calls.map(([action]) => action.type)).not.toContain("steer");
+    expect(sideApi).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(currentSideQuestion()?.status).toBe("idle"));
+  });
+
   it("opens an empty drawer on a bare /btw, also through /byb in the menu", () => {
     const input = fill("/byb");
     expect(labels()).toContain("/btw");

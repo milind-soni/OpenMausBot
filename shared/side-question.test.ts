@@ -25,7 +25,7 @@ describe("the context a side question reads", () => {
   it("stays at the anchor a follow-up names, even after the chat moved on", () => {
     const path = [row("u1", "user", "First"), row("b1", "bot", "Answer"), row("u2", "user", "Later message")];
     expect(sideContext(path, "b1")).toEqual({ anchorId: "b1", rows: [{ role: "user", text: "First" }, { role: "bot", text: "Answer" }] });
-    expect(sideContext(path, "gone")?.anchorId).toBe("u2");
+    expect(sideContext(path, "gone")).toBeNull();
   });
 
   it("is nothing when the chat has no text yet", () => {

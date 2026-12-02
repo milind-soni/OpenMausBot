@@ -19,10 +19,14 @@ export interface SideConversation extends SideOwner {
 
 export interface SideConversations {
   get(id: string, owner: SideOwner): SideConversation | null;
-  /** Adds one question and its answer, starting the conversation when `id` is undefined; null when it is full or gone. */
-  add(id: string | undefined, owner: SideOwner, anchorId: string, question: string, answer: string): SideConversation | null;
+  /** Adds one question and its answer, starting the conversation when `id` is undefined. */
+  add(id: string | undefined, owner: SideOwner, anchorId: string, question: string, answer: string): SideConversation | "full" | "gone";
   drop(id: string, owner: SideOwner): boolean;
+  /** A deleted bot's side conversations go with it. */
+  dropBot(botId: string): void;
 }
+
+export const sideConversationFull = (side: Pick<SideConversation, "turns">) => side.turns.length >= SIDE_QUESTION_MAX_EXCHANGES * 2;
 
 export const SIDE_CONVERSATION_IDLE_MS = 60 * 60_000;
 const MAX_CONVERSATIONS = 500;
@@ -50,7 +54,8 @@ export function createSideConversations(now: () => number = Date.now): SideConve
       const pair: SideTurn[] = [{ role: "user", text: question }, { role: "bot", text: answer }];
       if (id !== undefined) {
         const side = owned(live.get(id), owner);
-        if (!side || side.turns.length >= SIDE_QUESTION_MAX_EXCHANGES * 2) return null;
+        if (!side) return "gone";
+        if (sideConversationFull(side)) return "full";
         side.turns.push(...pair);
         side.touchedAt = now();
         return side;
@@ -65,6 +70,9 @@ export function createSideConversations(now: () => number = Date.now): SideConve
     },
     drop(id, owner) {
       return Boolean(owned(live.get(id), owner)) && live.delete(id);
+    },
+    dropBot(botId) {
+      for (const [id, side] of live) if (side.botId === botId) live.delete(id);
     },
   };
 }

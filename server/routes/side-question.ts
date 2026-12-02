@@ -1,11 +1,11 @@
 import { z } from "zod";
 
 import {
-  clippedAnswer, isSideId, sideContext, sideQuestionPrompt, SIDE_QUESTION_MAX_CHARS,
+  clippedAnswer, isSideId, sideContext, sideQuestionPrompt, SIDE_ANSWER_MAX_TOKENS, SIDE_QUESTION_MAX_CHARS,
   type SideContextRow, type SideQuestionAnswer,
 } from "../../shared/side-question.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import type { SideConversations } from "../side-conversations.ts";
+import { sideConversationFull, type SideConversations } from "../side-conversations.ts";
 import { userError } from "../user-errors.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -21,8 +21,8 @@ export interface SideQuestionDeps {
   actor(auth: RequestAuth): string;
   /** The conversation's messages on its active branch. */
   messages(threadId: string): readonly SideContextRow[];
-  /** A tool-free one-off call on the bot's engine, or null when it has none. */
-  writer(botId: string): { generateText(prompt: string, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<string> } | null;
+  /** A tool-free one-off call on this conversation's own engine, or null when it has none. */
+  writer(botId: string, threadId: string): { generateText(prompt: string, options?: { signal?: AbortSignal; timeoutMs?: number; maxOutputTokens?: number }): Promise<string> } | null;
   conversations: SideConversations;
 }
 
@@ -59,9 +59,11 @@ export function createSideQuestionRoutes(deps: SideQuestionDeps): RouteHandler {
     const owner = { botId, threadId, actor: deps.actor(auth) };
     const side = sideId === undefined ? null : deps.conversations.get(sideId, owner);
     if (sideId !== undefined && !side) return json(res, 404, userError("serverError.sideQuestion.ended"));
+    // Checked before the call, so a full conversation never pays for an answer it cannot keep.
+    if (side && sideConversationFull(side)) return json(res, 409, userError("serverError.sideQuestion.full"));
     const context = sideContext(deps.messages(threadId), side?.anchorId);
-    if (!context) return json(res, 409, userError("serverError.sideQuestion.noText"));
-    const writer = deps.writer(botId);
+    if (!context) return json(res, side ? 404 : 409, userError(side ? "serverError.sideQuestion.ended" : "serverError.sideQuestion.noText"));
+    const writer = deps.writer(botId, threadId);
     if (!writer) return json(res, 409, userError("serverError.sideQuestion.unavailable"));
     const stop = new AbortController();
     const gone = () => { if (!res.writableFinished) stop.abort(); };
@@ -70,7 +72,7 @@ export function createSideQuestionRoutes(deps: SideQuestionDeps): RouteHandler {
     try {
       answer = clippedAnswer(await writer.generateText(
         sideQuestionPrompt({ botName, context: context.rows, earlier: side?.turns ?? [], question: text }),
-        { signal: AbortSignal.any([stop.signal, AbortSignal.timeout(SIDE_QUESTION_TIMEOUT_MS)]), timeoutMs: SIDE_QUESTION_TIMEOUT_MS },
+        { signal: AbortSignal.any([stop.signal, AbortSignal.timeout(SIDE_QUESTION_TIMEOUT_MS)]), timeoutMs: SIDE_QUESTION_TIMEOUT_MS, maxOutputTokens: SIDE_ANSWER_MAX_TOKENS },
       ));
     } catch (error) {
       if (res.writableEnded || res.destroyed) return;
@@ -82,7 +84,8 @@ export function createSideQuestionRoutes(deps: SideQuestionDeps): RouteHandler {
     if (res.writableEnded || res.destroyed) return;
     if (!answer) return json(res, 502, userError("serverError.sideQuestion.failed"));
     const saved = deps.conversations.add(side?.id, owner, context.anchorId, text, answer);
-    if (!saved) return json(res, 409, userError("serverError.sideQuestion.full"));
+    if (saved === "gone") return json(res, 404, userError("serverError.sideQuestion.ended"));
+    if (saved === "full") return json(res, 409, userError("serverError.sideQuestion.full"));
     return json(res, 200, { sideId: saved.id, text: answer } satisfies SideQuestionAnswer);
   };
 }

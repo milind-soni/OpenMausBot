@@ -120,4 +120,38 @@ describe("the /btw side conversation", () => {
     expect(currentSideQuestion()?.error?.retry).toBeUndefined();
     expect(dispatch).not.toHaveBeenCalled();
   });
+
+  it("stops fetching an answer once the drawer closes", async () => {
+    const late = deferred<unknown>();
+    api.mockReturnValueOnce(late.promise);
+    const asking = askSideQuestion(target, "Quick one");
+    const signal = (api.mock.calls[0]![1] as RequestInit).signal!;
+    expect(signal.aborted).toBe(false);
+    dismissSideQuestion();
+    expect(signal.aborted).toBe(true);
+    late.reject(new DOMException("aborted", "AbortError"));
+    await asking;
+    expect(currentSideQuestion()).toBeNull();
+  });
+
+  it("replaces a failed question with a different one, so it shows what the server keeps", async () => {
+    api.mockRejectedValueOnce(new Error("Couldn't get an answer. Try again."));
+    await askSideQuestion(target, "First try");
+    api.mockResolvedValueOnce({ sideId: "side-1", text: "Answer" });
+    await askSideQuestion(target, "Something else");
+    expect(currentSideQuestion()?.turns).toEqual([{ role: "user", text: "Something else" }, { role: "bot", text: "Answer" }]);
+  });
+
+  it("keeps a failed follow-up retryable after a refused fork", async () => {
+    api.mockResolvedValueOnce({ sideId: "side-1", text: "One" });
+    await askSideQuestion(target, "First");
+    api.mockRejectedValueOnce(new Error("Couldn't get an answer. Try again."));
+    await askSideQuestion(target, "Second");
+    api.mockRejectedValueOnce(new Error("Wait for this conversation to finish before forking it."));
+    await forkSideQuestion(vi.fn());
+    expect(currentSideQuestion()?.error).toEqual({ message: "Wait for this conversation to finish before forking it.", retry: "Second" });
+    api.mockResolvedValueOnce({ sideId: "side-1", text: "Two" });
+    await askSideQuestion(target, "Second");
+    expect(currentSideQuestion()?.turns.map((turn) => turn.text)).toEqual(["First", "One", "Second", "Two"]);
+  });
 });
