@@ -314,8 +314,12 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
       || (Boolean(bridge?.offer) && offerRead === undefined) ? null : true;
   useEffect(() => {
     if (cloudOfferReady !== true || waits || cloudOfferIdle) return;
-    const timer = setTimeout(() => setCloudOfferIdle(true), CLOUD_OFFER_IDLE_MS);
-    return () => clearTimeout(timer);
+    // Quiet means the person too: a key or a click starts the wait over, so nobody typing sends a key into the popup.
+    let timer = setTimeout(() => setCloudOfferIdle(true), CLOUD_OFFER_IDLE_MS);
+    const restart = () => { clearTimeout(timer); timer = setTimeout(() => setCloudOfferIdle(true), CLOUD_OFFER_IDLE_MS); };
+    window.addEventListener("keydown", restart, true);
+    window.addEventListener("pointerdown", restart, true);
+    return () => { clearTimeout(timer); window.removeEventListener("keydown", restart, true); window.removeEventListener("pointerdown", restart, true); };
   }, [cloudOfferReady, waits, cloudOfferIdle]);
   const cloudOfferNow = cloudOfferReady === true && !cloudOfferIdle ? null : cloudOfferReady;
   const retiredPhones = phonesToTell(linkPhones, record);

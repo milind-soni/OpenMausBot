@@ -2194,6 +2194,17 @@ describe("the MausBot Cloud popup, once after the update", () => {
     expect(await relaunch().then(quiet)).toContain(TITLE);
   });
 
+  it("someone typing or clicking starts the few seconds over, so no key lands in the popup", async () => {
+    expect(await launch()).not.toContain(TITLE);
+    vi.advanceTimersByTime(3_000);
+    const typing = vi.mocked(window.addEventListener).mock.calls.filter(([type]) => type === "keydown").map(([, listener]) => listener as () => void);
+    expect(typing.length, "it listens while it waits").toBeGreaterThan(0);
+    for (const listener of typing) listener();
+    vi.advanceTimersByTime(3_000);
+    expect(await settle(), "3 s after the last key").not.toContain(TITLE);
+    expect(await quiet()).toContain(TITLE);
+  });
+
   it("keeps ModelGo's sponsor card: the popup takes its launch and ModelGo shows on the next; someone it isn't for sees ModelGo as before", async () => {
     const MODELGO = "ModelGo is now in MausBot";
     storage.delete(MODELGO_CARD_NOTICE);
