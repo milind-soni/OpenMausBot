@@ -4649,7 +4649,9 @@
       "native.dialog.settingsReload.unchanged": "0860b1bf988f62a8d87b4b0ce76b2b36c71c4dbb0a3e6929845156dcd7742cbf",
       "native.dialog.settingsReload.failed": "2e5a43d7f00d767b2fb0d579e935bf6d5c7b2c9114f3577e2627e1e662cdc749",
       "native.dialog.settingsReload.keptLast": "2eef57c6ce8ee64ebeb2e0cd070245efa97576955045674aaf9b20b0a17b3a68",
-      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329"
+      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329",
+      "canvas.browsing": "0f1a3ec05e7e49adea27744079a47abad8ad05f33dfaebe5077748f2f42d4668",
+      "canvas.browsingOpen": "ce2b41152c3ec5c7f35705900da7ca358ab7aa9b5948de7b16d8c7280bbf718f"
     },
     "es": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -40765,7 +40767,9 @@
       "native.dialog.settingsReload.unchanged": "0860b1bf988f62a8d87b4b0ce76b2b36c71c4dbb0a3e6929845156dcd7742cbf",
       "native.dialog.settingsReload.failed": "2e5a43d7f00d767b2fb0d579e935bf6d5c7b2c9114f3577e2627e1e662cdc749",
       "native.dialog.settingsReload.keptLast": "2eef57c6ce8ee64ebeb2e0cd070245efa97576955045674aaf9b20b0a17b3a68",
-      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329"
+      "native.dialog.settingsReload.notRunning": "ccaad1666e1260269190c158dc1ca840910d26989b299cc29620ebf425b39329",
+      "canvas.browsing": "0f1a3ec05e7e49adea27744079a47abad8ad05f33dfaebe5077748f2f42d4668",
+      "canvas.browsingOpen": "ce2b41152c3ec5c7f35705900da7ca358ab7aa9b5948de7b16d8c7280bbf718f"
     },
     "zh": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
