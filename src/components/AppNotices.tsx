@@ -14,8 +14,9 @@ import { modelgoOfferable, reportModelgoOffer } from "@/lib/modelgo-offer";
 import { buyOfferAllowed, cloudNoticeKind, cloudPlanView, cloudTrialNotice, cloudTrialView, offerTrialDays } from "@/lib/cloud-plan";
 import { jobRoutine, useCloudIntent } from "@/lib/cloud-intent";
 import { CLOUD_INTENT_GIVEN, cloudSetupStage } from "@/lib/cloud-setup";
+import { CLOUD_OFFER_IDLE_MS, CLOUD_OFFER_SOURCE, cloudOfferFor, cloudOfferView, reportCloudOffer } from "@/lib/cloud-offer-popup";
 import { cornerPopupWaits, firstChatQuiet, firstReplyPending } from "@/lib/corner-popup";
-import { ANNOUNCEMENT_NOTICE, CLOUD_INTRO, CLOUD_NOTICE, CLOUD_TRIAL_NOTICE, dismissNotice, dismissNotices, GROK_MOVE_NOTICE, introShown, introStage, launchNotice, markLaunchNotice, MODELGO_CARD_CAMPAIGN, MODELGO_CARD_NOTICE, nextNotice, noticeSeen, PHONE_UPDATE_NOTICE, phoneUpdateHint, PRODUCT_HUNT_NOTICE, TOGETHER_NOTICE, PRODUCT_HUNT_UNTIL, PRODUCT_HUNT_URL, SIMPLE_MODE_NOTICE, STAR_NOTICE, TEAMS_NOTICE, TWO_PLACES_NOTICE, UPDATES_CONSENT_NOTICE, usedBefore, WHATS_NEW_COVERS, WHATS_NEW_NOTICE } from "@/lib/notices";
+import { ANNOUNCEMENT_NOTICE, CLOUD_INTRO, CLOUD_NOTICE, CLOUD_OFFER_NOTICE, CLOUD_TRIAL_NOTICE, dismissNotice, dismissNotices, GROK_MOVE_NOTICE, introShown, introStage, launchNotice, markLaunchNotice, MODELGO_CARD_CAMPAIGN, MODELGO_CARD_NOTICE, nextNotice, noticeSeen, PHONE_UPDATE_NOTICE, phoneUpdateHint, PRODUCT_HUNT_NOTICE, TOGETHER_NOTICE, PRODUCT_HUNT_UNTIL, PRODUCT_HUNT_URL, SIMPLE_MODE_NOTICE, STAR_NOTICE, TEAMS_NOTICE, TWO_PLACES_NOTICE, UPDATES_CONSENT_NOTICE, usedBefore, WHATS_NEW_COVERS, WHATS_NEW_NOTICE } from "@/lib/notices";
 import { rememberNoticeSeen } from "@/lib/announcement-history";
 import { reportTeams, teamsAction } from "@/lib/teams-whats-new";
 import { useTwoPlaces } from "@/lib/two-places";
@@ -33,6 +34,7 @@ import { phonePairingSettingsAction } from "@/lib/phone-pairing";
 import { activeLocale, t } from "@/lib/i18n";
 import { AnnouncementCard, announcementPlaceAction } from "./AnnouncementCard";
 import { engineReady } from "./EngineLibrary";
+import { CloudOfferPopup } from "./CloudOfferPopup";
 import { CLOUD_NOTICE_CARD, cloudNoticeStep, CloudNoticeCard } from "./CloudNotice";
 import { CloudTrialIntroCard } from "./CloudTrialIntro";
 import { hasBotsHere } from "@/lib/move-changes";
@@ -83,7 +85,7 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
   const {
     config, connected, routines, liveCall, enginesKnown, hasReadyEngine,
     modelgoEngineReady, existing, firstChat, firstChatQuietNow, botsHere,
-    no_api_key, one_bot_only, no_routine,
+    no_api_key, one_bot_only, no_routine, awaitingYou,
   } = useStoreSelector((s) => ({
     config: s.config,
     connected: s.connected,
@@ -96,6 +98,9 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
     firstChat: firstReplyPending(s),
     firstChatQuietNow: firstChatQuiet(s),
     botsHere: hasBotsHere({ bots: s.bots, cloudHome: s.config?.cloudHome === true, desktop: Boolean(window.ogb), remote: window.ogb?.remoteClient?.active === true }),
+    // A bot or a room waiting on the person: the Cloud popup never goes over that.
+    awaitingYou: s.bots.some((bot) => bot.activity === "waiting-on-you" || bot.tasks?.some((task) => task.activity === "waiting-on-you"))
+      || s.groups.some((group) => group.tasks?.some((task) => task.activity === "waiting-on-you")),
     ...announcementConditions(s),
   }), sameFields);
   const dispatch = useStoreDispatch();
@@ -124,6 +129,10 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
   const [grokOpen, setGrokOpen] = useState(false);
   const [grokLanded, setGrokLanded] = useState(false);
   const [modelgoShown, setModelgoShown] = useState(false);
+  const [cloudOfferShown, setCloudOfferShown] = useState(false);
+  const [cloudOfferIdle, setCloudOfferIdle] = useState(false);
+  // On screen now: counted seen as it showed, it stays up until it is closed.
+  const [cloudOfferOpen, setCloudOfferOpen] = useState(false);
   const consentHere = (local || viewer?.cloudHome === true) && brandStatus().source !== "file";
   const consent = useUpdatesConsent(consentHere ? updatesConsentBridge() : undefined);
   const [consentDone, setConsentDone] = useState(false);
@@ -177,8 +186,12 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
   const whatsNewHere = !branded && !whatsNewSeen;
   const plansDue = !whatsNewHere || !bridge || !desktop || organization === true ? false : !desktopState || organization === null ? null : desktopState.cloud;
   const whatsNewFor = plansDue === false ? null : whatsNewAudience(account);
+  // The MausBot Cloud popup: once per desktop, on this computer's page, to someone with no Cloud plan (cloud-offer-popup.ts).
+  const cloudOfferSeen = noticeSeen(record, CLOUD_OFFER_NOTICE) || Boolean(desktopState?.seen.includes(CLOUD_OFFER_NOTICE));
+  const cloudOfferHere = cloudOfferOpen ? true : cloudOfferSeen ? false : cloudOfferFor({ here: Boolean(bridge), sold: !desktop ? false : desktopState ? desktopState.cloud : null,
+    branded: brandStatus().source === "file", organization, team: Boolean(config?.team), promotions, account });
   const wantOffer = promotions && Boolean(bridge?.offer) && ((introAllowed && view !== null && buyOfferAllowed(view) && stage !== "done")
-    || whatsNewFor === "none" || whatsNewFor === "own");
+    || whatsNewFor === "none" || whatsNewFor === "own" || cloudOfferHere === true);
   const offerKey = wantOffer ? `${view?.kind}:${JSON.stringify(account?.offer ?? null)}` : null;
   useEffect(() => {
     if (!offerKey || !bridge?.offer) return;
@@ -298,18 +311,39 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
   const modelgoHere = promotions && sponsorsHere && !modelgoSeen && !modelgoSetUp && modelgoOfferable(config?.managedPolicy);
   const modelgoNow = !modelgoHere || moving || afterWelcome === true ? false
     : !config || !viewer || organization === null || (desktop && !desktopState) || afterWelcome === null || mausBotFirst || moving === null || liveCall ? null : true;
+  // Never in the launch a welcome or MausBot's card took, before a first reply, over another dialog or a card asking the
+  // person something, while a bot waits on them, during a live call or a move; it waits for the offer's price to be read (or
+  // found unreadable), then for the window to be quiet a few seconds, counted again from the start after every wait.
+  const cloudOfferBlocked = useOtherDialogOpen(cloudOfferHere === true && !cloudOfferOpen, true, true) || liveCall || awaitingYou;
+  const cloudOfferReady = cloudOfferHere === false || moving === true || afterWelcome === true ? false
+    : cloudOfferHere === null || !config || !viewer || (desktop && !desktopState) || afterWelcome === null || mausBotFirst || moving === null || cloudOfferBlocked
+      || (Boolean(bridge?.offer) && offerRead === undefined) ? null : true;
+  const cloudOfferQuiet = cloudOfferReady === true && !waits;
+  useEffect(() => {
+    if (cloudOfferOpen) return;
+    if (!cloudOfferQuiet) { if (cloudOfferIdle) setCloudOfferIdle(false); return; }
+    if (cloudOfferIdle) return;
+    // Quiet means the person too: a key or a click starts the wait over, so nobody typing sends a key into the popup.
+    let timer = setTimeout(() => setCloudOfferIdle(true), CLOUD_OFFER_IDLE_MS);
+    const restart = () => { clearTimeout(timer); timer = setTimeout(() => setCloudOfferIdle(true), CLOUD_OFFER_IDLE_MS); };
+    window.addEventListener("keydown", restart, true);
+    window.addEventListener("pointerdown", restart, true);
+    return () => { clearTimeout(timer); window.removeEventListener("keydown", restart, true); window.removeEventListener("pointerdown", restart, true); };
+  }, [cloudOfferQuiet, cloudOfferIdle, cloudOfferOpen]);
+  const cloudOfferNow = cloudOfferOpen ? true : !cloudOfferQuiet ? (cloudOfferReady === false ? false : null) : cloudOfferIdle ? true : null;
   const retiredPhones = phonesToTell(linkPhones, record);
   const phoneNow = retiredPhones?.length === 0 ? false
     : retiredPhones === undefined || !viewer || mausBotFirst || liveCall ? null : true;
   const launch = launchNotice();
   // After a closed popup only the product-updates question and an announcement card may follow in this launch (nextNotice's
   // FOLLOWERS); nothing else does.
-  const notice = waits ? null
+  const notice = waits && !cloudOfferOpen ? null
     : firstChatQuietNow ? (grokNow === true && (launch === null || launch === GROK_MOVE_NOTICE) ? GROK_MOVE_NOTICE : null)
-    : teamsHere || cards || whatsNewOwed || consentHere || simpleDue || announcementNow !== false || twoFact !== false || togetherFact !== false || grokNow !== false || phoneNow !== false || modelgoNow !== false ? nextNotice({
+    : teamsHere || cards || cloudOfferNow !== false || whatsNewOwed || consentHere || simpleDue || announcementNow !== false || twoFact !== false || togetherFact !== false || grokNow !== false || phoneNow !== false || modelgoNow !== false ? nextNotice({
     [TEAMS_NOTICE]: teamsNow,
     [GROK_MOVE_NOTICE]: grokNow,
     [PHONE_UPDATE_NOTICE]: phoneNow,
+    [CLOUD_OFFER_NOTICE]: cloudOfferNow,
     [WHATS_NEW_NOTICE]: whatsNewNow,
     // Never in the launch whose welcome just finished, nor over MausBot's first-launch card.
     [SIMPLE_MODE_NOTICE]: !simpleDue || afterWelcome === true ? false : afterWelcome === null || mausBotFirst || simpleBlocked ? null : true,
@@ -325,7 +359,7 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
     [MODELGO_CARD_NOTICE]: modelgoNow,
     [ANNOUNCEMENT_NOTICE]: announcementNow,
     [STAR_NOTICE]: !promotions || !bridge || moving || brandStatus().source === "file" || !existing ? false : moving === null ? null : true,
-  }, id => id === TEAMS_NOTICE ? teamsSeen : id === MODELGO_CARD_NOTICE ? modelgoSeen : id === CLOUD_INTRO ? stage === "done" && !introOpen
+  }, id => id === TEAMS_NOTICE ? teamsSeen : id === MODELGO_CARD_NOTICE ? modelgoSeen : id === CLOUD_OFFER_NOTICE ? cloudOfferSeen && !cloudOfferOpen : id === CLOUD_INTRO ? stage === "done" && !introOpen
     : id === STAR_NOTICE || id === PRODUCT_HUNT_NOTICE ? noticeSeen(record, id) : false, launch, closed) : null;
 
   const shownKey = notice === CLOUD_TRIAL_NOTICE ? key : notice === ANNOUNCEMENT_NOTICE ? `${notice}:${announcement?.id}` : notice;
@@ -333,7 +367,8 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
     if (!shownKey || !notice) return;
     markLaunchNotice(notice);
     // The popups and the question own this launch: MausBot's first-launch card waits for a later one.
-    if (shownKey === TEAMS_NOTICE || shownKey === GROK_MOVE_NOTICE || shownKey === SIMPLE_MODE_NOTICE || shownKey === WHATS_NEW_NOTICE || shownKey === UPDATES_CONSENT_NOTICE) markLaunchDialog("notices");
+    if (shownKey === TEAMS_NOTICE || shownKey === GROK_MOVE_NOTICE || shownKey === SIMPLE_MODE_NOTICE || shownKey === WHATS_NEW_NOTICE || shownKey === UPDATES_CONSENT_NOTICE
+      || shownKey === CLOUD_OFFER_NOTICE) markLaunchDialog("notices");
     if (shownKey === CLOUD_INTRO) {
       setIntroOpen(true);
       track("cloud_card_shown", { variant: view?.kind === "signed-out" ? "signed_out" : "free" });
@@ -359,6 +394,11 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
     } else if (shownKey === MODELGO_CARD_NOTICE && !modelgoShown) {
       setModelgoShown(true);
       reportModelgoOffer("shown", "popup", MODELGO_CARD_CAMPAIGN);
+    } else if (shownKey === CLOUD_OFFER_NOTICE && !cloudOfferShown) {
+      // Shown is seen: quitting with it open never brings it back.
+      setCloudOfferShown(true); setCloudOfferOpen(true);
+      reportCloudOffer("shown");
+      rememberNoticeSeen(CLOUD_OFFER_NOTICE, record, { team, desktop, saved: config => dispatch({ type: "configStatus", config }) });
     }
   }, [shownKey]);
 
@@ -385,6 +425,14 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
   if (notice === TEAMS_NOTICE) {
     const done = () => { close(); rememberNoticeSeen(TEAMS_NOTICE, record, writer); };
     return <TeamsPopup action={teams} onStep={step => reportTeams(step, teams)} onDone={done} onStart={() => dispatch({ type: "openCloudAdd", source: WHATS_NEW_SOURCES.team })} />;
+  }
+
+  if (notice === CLOUD_OFFER_NOTICE) {
+    const done = (action: "clicked" | "dismissed") => {
+      reportCloudOffer(action); setCloudOfferOpen(false); close(); rememberNoticeSeen(CLOUD_OFFER_NOTICE, record, writer);
+      if (action === "clicked") dispatch({ type: "openCloudAdd", source: CLOUD_OFFER_SOURCE });
+    };
+    return <CloudOfferPopup view={cloudOfferView(offerRead, account)} onBuy={() => done("clicked")} onDismiss={() => done("dismissed")} />;
   }
 
   if (notice === MODELGO_CARD_NOTICE) {
