@@ -131,8 +131,8 @@ describe("per-department people & coordination helpers", () => {
     // Enabled for all bots
     const allPolicy = writeDepartmentCoordination({ enabled: true, mode: "all" });
     expect(canCoordinateAcrossDepartments(engDev, desBot, allPolicy)).toBe(true);
-    // A department is linked with itself: a Chief everyone sees reaches its own department's restricted bot, as it does Design's.
     expect(canCoordinateAcrossDepartments(engDev, engLead, allPolicy)).toBe(true);
+    expect(canCoordinateAcrossDepartments(engDev, fakeBot({ id: "eng-dev-2", name: "Eng Dev 2", section: "Engineering" }), allPolicy), "two non-Chiefs of one department").toBe(false);
     expect(canCoordinateAcrossDepartments(engDev, engLead, { enabled: false, mode: "all" })).toBe(false);
     expect(canCoordinateAcrossDepartments(fakeBot({ id: "g1", name: "G1" }), fakeBot({ id: "g2", name: "G2" }), allPolicy)).toBe(false);
     expect(canCoordinateAcrossDepartments(personal, desBot, allPolicy)).toBe(false); // personal bot never bridged
@@ -260,7 +260,7 @@ describe("default groups & cross-department sync groups", () => {
     expect(sam.group("other"), "only Everyone").toBe(false);
   });
 
-  it("heals an Everyone an older server narrowed to one department's bots, keeping its threads", () => {
+  it("never widens an Everyone an older server narrowed: it keeps its audience and threads under another name, and a new Everyone opens", () => {
     const echo = fakeBot({ id: "echo", name: "Echo", section: "Marketing", visibility: { people: ["mira@acme.com"] } });
     const atlas = fakeBot({ id: "atlas", name: "Atlas", section: "Engineering", chiefOfStaff: true });
     const { store } = makeFakeStore([echo, atlas], ["Marketing", "Engineering"]);
@@ -268,12 +268,23 @@ describe("default groups & cross-department sync groups", () => {
     const tasks = [{ threadId: narrowed.threadId, title: "Pricing launch", createdAt: 1, updatedAt: 1 }];
     store.patchGroup(narrowed.id, { audienceFloor: { people: ["mira@acme.com"] }, tasks } as never);
     syncExistingDefaultGroups({ store, roomAudienceConflict: () => null });
-    const healed = store.group(narrowed.id)!;
-    expect(healed.memberIds).toEqual(["atlas"]);
-    expect(healed.audienceFloor).toBeUndefined();
-    expect(healed.defaultResponder).toEqual({ kind: "member", botId: "atlas" });
-    expect(healed.tasks).toEqual(tasks);
-    expect(store.groups.filter((group) => group.defaultKind === "team")).toHaveLength(1);
+    const kept = store.group(narrowed.id)!;
+    expect(kept).toMatchObject({ name: "Everyone (earlier)", memberIds: ["echo"], audienceFloor: { people: ["mira@acme.com"] }, tasks });
+    expect(kept.defaultKind).toBeUndefined();
+    const fresh = store.groups.filter((group) => group.defaultKind === "team");
+    expect(fresh).toHaveLength(1);
+    expect(fresh[0]).toMatchObject({ name: "Everyone", memberIds: ["atlas"], defaultResponder: { kind: "member", botId: "atlas" } });
+    expect(fresh[0]!.audienceFloor).toBeUndefined();
+  });
+
+  it("keeps a cross-department Everyone of restricted bots to the people it had, and opens a new Everyone", () => {
+    const echo = fakeBot({ id: "echo", name: "Echo", section: "Marketing", visibility: { people: ["mira@acme.com"] } });
+    const forge = fakeBot({ id: "forge", name: "Forge", section: "Engineering", visibility: { people: ["theo@acme.com"] } });
+    const { store } = makeFakeStore([echo, forge], ["Marketing", "Engineering"]);
+    const old = store.createGroup("Everyone", ["echo", "forge"], false, undefined, { defaultKind: "team", crossDepartment: true, defaultResponder: { kind: "member", botId: "echo" } });
+    syncExistingDefaultGroups({ store, roomAudienceConflict: () => null });
+    expect(store.group(old.id)).toMatchObject({ name: "Everyone (earlier)", memberIds: ["echo", "forge"], crossDepartment: true });
+    expect(store.groups.filter((group) => group.defaultKind === "team").map((group) => [group.name, group.memberIds])).toEqual([["Everyone", []]]);
   });
 
   it("creates cross-department sync groups with mixed audiences only when coordination is enabled", () => {

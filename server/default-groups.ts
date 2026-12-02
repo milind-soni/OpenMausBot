@@ -119,15 +119,28 @@ function teamWideBots(store: Store): BotRecord[] {
   });
 }
 
+function narrowedEarlier(store: Store, group: GroupRecord): boolean {
+  if (group.audienceFloor !== undefined && group.audienceFloor !== "everyone") return true;
+  const bots = group.memberIds.map((id) => store.bot(id)).filter((bot): bot is BotRecord => Boolean(bot));
+  return Boolean(group.crossDepartment) && bots.length > 0 && !bots.some((bot) => audienceOf(bot) === "everyone");
+}
+
 /** Ensures the Organization's all-team default group ("Everyone") exists and stays everyone's: it seats only bots everyone
- * can see, none when there are none (a room for people alone), and never keeps a narrower audience. A group an older
- * server narrowed is widened again here, its threads kept. */
+ * can see, none when there are none (a room for people alone), and never keeps a narrower audience.
+ * Security invariant: a group an older server narrowed (an audience floor) is never widened, since its threads were
+ * written for that narrower audience; it stays as it is under another name and a new "Everyone" takes its place. */
 export function ensureTeamDefaultGroup(
   deps: DefaultGroupsDeps,
 ): { group: GroupRecord; created: boolean } | { error: string; status: number } {
   const seated = teamWideBots(deps.store);
   const memberIds = seated.map((bot) => bot.id);
-  const existing = deps.store.groups.find((g) => !g.dm && g.defaultKind === "team");
+  let existing = deps.store.groups.find((g) => !g.dm && g.defaultKind === "team");
+
+  if (existing && narrowedEarlier(deps.store, existing)) {
+    const retired = deps.store.patchGroup(existing.id, { defaultKind: undefined, name: uniqueRoomName(deps.store, `${existing.name} (earlier)`) });
+    if (retired) deps.afterChange?.(retired, false);
+    existing = undefined;
+  }
 
   if (existing) {
     const kept = existing.memberIds.filter((id) => {
@@ -135,12 +148,13 @@ export function ensureTeamDefaultGroup(
       return Boolean(bot && !bot.hidden && !bot.defaultBot && audienceOf(bot) === "everyone");
     });
     const desired = [...new Set([...memberIds, ...kept])];
-    const unchanged = desired.length === existing.memberIds.length && desired.every((id, idx) => existing.memberIds[idx] === id)
-      && existing.audienceFloor === undefined && !existing.crossDepartment;
+    const current = existing;
+    const unchanged = desired.length === current.memberIds.length && desired.every((id, idx) => current.memberIds[idx] === id)
+      && !current.crossDepartment;
     if (!unchanged) {
-      const responder = existing.defaultResponder.kind === "member" && !desired.includes(existing.defaultResponder.botId)
-        ? defaultResponderFor(desired.map((id) => deps.store.bot(id)).filter((bot): bot is BotRecord => Boolean(bot))) : existing.defaultResponder;
-      const updated = deps.store.patchGroup(existing.id, { memberIds: desired, audienceFloor: undefined, crossDepartment: false, defaultResponder: responder });
+      const responder = current.defaultResponder.kind === "member" && !desired.includes(current.defaultResponder.botId)
+        ? defaultResponderFor(desired.map((id) => deps.store.bot(id)).filter((bot): bot is BotRecord => Boolean(bot))) : current.defaultResponder;
+      const updated = deps.store.patchGroup(current.id, { memberIds: desired, crossDepartment: false, defaultResponder: responder });
       if (updated) {
         deps.afterChange?.(updated, false);
         return { group: updated, created: false };
