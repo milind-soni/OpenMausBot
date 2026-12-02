@@ -5,6 +5,7 @@ import { splitTranscriptCitations } from "@/lib/citations";
 import { cn } from "@/lib/cn";
 import { splitTranscriptAttachments } from "@/lib/composer-attachments";
 import { opensRowMenuFromKey } from "@/lib/bulk-select";
+import { plainPreviewText } from "@/lib/plain-preview";
 import { intlLocale, t } from "@/lib/i18n";
 import { MAUS_COLOR_NAMES } from "@/lib/mascot";
 import { WORK_INK, type WorkStatus } from "@/lib/room-work";
@@ -116,13 +117,16 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
   const titled = row.title !== undefined && row.threadId !== "" && actions ? row.title : undefined;
   const task = useMemo(() => ({ threadId: row.threadId, title: titled ?? "", pinned: row.pinned, archivedAt: row.archived ? 0 : undefined, busy: row.working, closedBy: row.closedBy }),
     [row.threadId, titled, row.pinned, row.archived, row.working, row.closedBy]);
-  const menuSheet = useThreadRowMenu({ task, displayTitle: localizedTaskTitle(task.title), ownerId: groupId, menu, setMenu, actionRef: moreRef,
+  // A name a person gave is shown as typed everywhere, the action labels included.
+  const actionTitle = row.named ? task.title : localizedTaskTitle(task.title);
+  const menuSheet = useThreadRowMenu({ task, displayTitle: actionTitle, ownerId: groupId, menu, setMenu, actionRef: moreRef,
     onStartRename: () => { setMenu(null); setRenaming(true); }, onDelete: actions?.onDelete ?? (() => {}), onPin: actions?.onPin, onArchive: actions?.onArchive, onSetClosed: actions?.onSetClosed,
     deletable: actions?.deletable !== false });
   const fromBot = "botId" in row.speaker;
   const text = useMemo(() => previewText(row, fromBot), [row, fromBot]);
-  // A name a person gave shows as typed; one equal to the first line would only repeat it.
-  const heading = row.named && row.title && row.title.trim() !== text.split("\n", 1)[0]!.trim() ? row.title : undefined;
+  // A name a person gave shows as typed; one equal to the first line as drawn would only repeat it.
+  const firstLine = text.split("\n", 1)[0]!;
+  const heading = row.named && row.title && row.title.trim() !== (fromBot ? plainPreviewText(firstLine) : firstLine).trim() ? row.title : undefined;
   const long = text.length > LONG_CHARS || text.split("\n").length > LONG_LINES;
   const repliers = useMemo(() => {
     const seen = new Set<string>();
@@ -191,7 +195,7 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
           ) : <span className="text-ink-tertiary">{t("room.feed.noReplies")}</span>}
         </div>
       </div>
-      {titled !== undefined && !renaming && <button ref={moreRef} type="button" aria-label={t("task.actions", { title: localizedTaskTitle(titled) })} aria-expanded={Boolean(menu)}
+      {titled !== undefined && !renaming && <button ref={moreRef} type="button" aria-label={t("task.actions", { title: actionTitle })} aria-expanded={Boolean(menu)}
         onClick={(event) => { if (menu) { setMenu(null); return; } const rect = event.currentTarget.getBoundingClientRect(); openMenuAt(rect.right - THREAD_MENU_WIDTH, rect.bottom); }}
         className={cn("absolute end-1.5 top-1.5 z-[2] flex size-7 items-center justify-center rounded-md text-ink-secondary opacity-0 transition-opacity duration-[120ms] hover:bg-ink/[0.06] hover:text-ink focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-70 touch:size-10 touch:opacity-70 motion-reduce:transition-none",
           menu && "opacity-100")}>
