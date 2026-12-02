@@ -4252,6 +4252,7 @@
   "settings.teammateSkills.no": "Non",
   "settings.teammateSkills.error": "Impossible d'enregistrer ce réglage. Réessayez.",
   "pair.backTo": "Retour à {place}",
+  "chat.notice.kimiSignInExpired": "La connexion à Kimi a expiré. Reconnectez-vous dans Paramètres → IA.",
   "settings.continueAfterLimit.group": "Quand une limite d'utilisation est atteinte",
   "settings.continueAfterLimit.title": "Reprendre automatiquement quand la limite est réinitialisée",
   "settings.continueAfterLimit.desc": "Quand un tour s'arrête sur une limite d'utilisation et que l'IA indique quand elle sera réinitialisée, il reprend là où il s'était arrêté après la réinitialisation, sans bouton à presser. Il utilise de nouveau votre forfait une fois la limite réinitialisée.",

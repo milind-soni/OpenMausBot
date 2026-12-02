@@ -6339,5 +6339,6 @@
   "botIdentity.ai.keyNeeded": "Görsel oluşturmak için bir görsel API anahtarı gerekir. Antigravity veya Gemini gibi yapay zekâ abonelikleri burada görsel oluşturamaz.",
   "botIdentity.ai.getGeminiKey": "Gemini API anahtarı al",
   "publishedApps.access.owner": "Yalnızca sen",
-  "pair.backTo": "Geri dön: {place}"
+  "pair.backTo": "Geri dön: {place}",
+  "chat.notice.kimiSignInExpired": "Kimi oturumunun süresi doldu. Ayarlar → AI bölümünden yeniden oturum açın."
 }

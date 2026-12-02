@@ -10279,6 +10279,7 @@
   "serverError.approval.provider": "先在对话中改用这个机器人的模型提供方，再应用它的审批级别",
   "serverError.engineCheck.timeout": "{name} 没有在 {seconds} 秒内回应。",
   "chat.notice.acpEmpty": "{provider} 结束了，但没有回复。",
+  "chat.notice.kimiSignInExpired": "Kimi 的登录已过期。请在「设置 → AI」中重新登录。",
   "chat.notice.acpEndedAfterTools": "{provider} 一路思考到最后的工具之后，却在没有最后回复的情况下结束了这一轮。可以让它继续，或让它总结做了什么。",
   "chat.notice.acpNoReason": "{provider} 停止了，没有说明原因。",
   "chat.notice.acpNodeTooOld": "{provider} 需要 Node.js {needed} 或更新版本，但这台电脑上是 Node.js {found}。请从 nodejs.org 更新 Node.js，然后重新发送你的消息。",

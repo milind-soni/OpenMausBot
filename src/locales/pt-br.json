@@ -10390,6 +10390,7 @@
   "serverError.approval.provider": "Antes de aplicar o nível de aprovação do bot, use o provedor dele nesta conversa",
   "serverError.engineCheck.timeout": "{name} não respondeu em {seconds} segundos.",
   "chat.notice.acpEmpty": "{provider} terminou sem responder.",
+  "chat.notice.kimiSignInExpired": "O login do Kimi expirou. Entre de novo em Configurações → IA.",
   "chat.notice.acpEndedAfterTools": "{provider} ficou pensando após a última ferramenta e terminou a sessão sem dar a resposta final. Peça para continuar ou resumir o que fez.",
   "chat.notice.acpToolCallFragment": "A resposta de {provider} terminou em uma chamada de ferramenta que ela nunca executou, então a sessão não foi concluída.",
   "chat.notice.acpNoReason": "{provider} parou sem informar o motivo.",

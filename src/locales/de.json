@@ -4659,6 +4659,7 @@
   "settings.teammateSkills.no": "Nein",
   "settings.teammateSkills.error": "Die Einstellung konnte nicht gespeichert werden. Bitte versuche es erneut.",
   "pair.backTo": "Zurück zu {place}",
+  "chat.notice.kimiSignInExpired": "Die Kimi-Anmeldung ist abgelaufen. Melde dich unter Einstellungen → KI erneut an.",
   "settings.continueAfterLimit.group": "Wenn ein Nutzungslimit erreicht ist",
   "settings.continueAfterLimit.title": "Nach dem Zurücksetzen des Limits automatisch weitermachen",
   "settings.continueAfterLimit.desc": "Wenn ein Durchlauf am Nutzungslimit stoppt und die KI sagt, wann es zurückgesetzt wird, macht er danach dort weiter, wo er aufgehört hat – ohne Knopfdruck. Er nutzt dein Kontingent wieder, sobald das Limit zurückgesetzt ist.",
