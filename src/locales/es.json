@@ -794,6 +794,7 @@
   "question.otherPlaceholder": "Escribe tu propia respuesta",
   "question.submit": "Enviar respuesta",
   "question.submitAll": "Enviar respuestas",
+  "question.decline": "Rechazar",
   "question.status.answered": "Respondida",
   "question.status.waiting": "Esperando tu respuesta",
   "question.status.closed": "Cerrada sin respuesta",

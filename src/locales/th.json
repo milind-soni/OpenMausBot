@@ -1203,6 +1203,7 @@
   "question.otherPlaceholder": "พิมพ์คำตอบของคุณ",
   "question.submit": "ส่งคำตอบ",
   "question.submitAll": "ส่งคำตอบทั้งหมด",
+  "question.decline": "ปฏิเสธ",
   "question.status.answered": "ตอบแล้ว",
   "question.status.waiting": "กำลังรอคำตอบจากคุณ",
   "question.status.closed": "ปิดโดยไม่มีคำตอบ",

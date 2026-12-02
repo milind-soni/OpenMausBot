@@ -1082,6 +1082,7 @@
   "question.otherPlaceholder": "輸入你的答案",
   "question.submit": "提交答案",
   "question.submitAll": "提交答案",
+  "question.decline": "拒絕",
   "question.status.answered": "已回答",
   "question.status.waiting": "等待你回答",
   "question.status.closed": "未回答即關閉",

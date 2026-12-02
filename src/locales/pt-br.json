@@ -1212,6 +1212,7 @@
   "question.otherPlaceholder": "Digite sua própria resposta",
   "question.submit": "Enviar resposta",
   "question.submitAll": "Enviar respostas",
+  "question.decline": "Recusar",
   "question.status.answered": "Respondida",
   "question.status.waiting": "Aguardando sua resposta",
   "question.status.closed": "Encerrada sem resposta",
