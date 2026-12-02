@@ -268,7 +268,7 @@ describe("the / menu in the composer", () => {
     const started: Bot = { ...bot, messages: [{ id: "visible-leaf", role: "user", kind: "text", text: "Earlier", at: 1 }] };
     flushSync(() => root.render(createElement(Composer, { bot: started })));
     fill("/");
-    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork", "/new", "/archive", "/delete", "/compact", "/context", "/fork-release", "/standup"]);
+    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork", "/btw", "/new", "/archive", "/delete", "/compact", "/context", "/fork-release", "/standup"]);
     const input = fill("/new");
     press(input, "Enter");
     expect(dispatch).toHaveBeenCalledWith({ type: "newTask", botId: bot.id });
