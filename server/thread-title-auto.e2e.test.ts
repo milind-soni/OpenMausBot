@@ -23,6 +23,8 @@ it("names a successful fixture conversation from the request and first visible r
     // The bot's first conversation is its main thread, which shows as Main rather than the generated title.
     const result = await control("bots");
     expect(result.bots.find((candidate: any) => candidate.id === bot.id)?.tasks.find((task: any) => task.taskId === bot.activeTaskId)?.title).toBe("Main");
+    const storedTitle = () => (JSON.parse(readFileSync(join(fixture.info.dataDir, "bots.json"), "utf8")) as any[]).find((candidate) => candidate.id === bot.id)?.tasks.find((task: any) => task.threadId === bot.activeTaskId)?.title;
+    await expect.poll(storedTitle, { timeout: 15_000 }).toBe("Payroll | export fix");
     const { prompt } = JSON.parse(readFileSync(dump, "utf8"));
     expect(prompt).toContain("User: Fix payroll export");
     expect(prompt).toContain("Bot: I found a mismatch in the payroll schema.");

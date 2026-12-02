@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -110,7 +110,8 @@ describe("Regenerate title", { timeout: 60_000 }, () => {
       return !current?.busy && (page?.messages ?? []).some((message: { role: string; kind: string }) => message.role === "bot" && message.kind === "text");
     }, { timeout: 20_000, interval: 150 }).toBe(true);
     // The title is generated, but the bot's main thread shows as Main until a person names it.
-    await expect.poll(() => existsSync(titleDump), { timeout: 10_000 }).toBe(true);
+    const storedTitle = () => (JSON.parse(readFileSync(join(home, ".openmausbot", "bots.json"), "utf8")) as Array<{ id: string; tasks?: Array<{ threadId: string; title?: string }> }>).find((bot) => bot.id === botId)?.tasks?.find((task) => task.threadId === threadId)?.title;
+    await expect.poll(storedTitle, { timeout: 10_000 }).toBe("Initial login investigation");
     expect(await taskTitle(botId, threadId)).toBe("Main");
     rmSync(titleDump, { force: true });
 
