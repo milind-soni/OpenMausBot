@@ -20,6 +20,8 @@ export interface CatalogProfile {
   memoryEnabled?: boolean;
   /** The section's Chief of Staff; the server refuses Chief-only tools to every other bot. */
   chief: boolean;
+  /** The server lets a Chief change its teammates' skills (skill_manage action teammates). Absent means it does. */
+  teammateSkills?: boolean;
   /** Only for Watcher's own tool. Never written into a schema: a list that names its bot can't share a prompt cache with other bots. */
   botId: string;
   /** A Team Cloud: message_person is mounted. */
@@ -57,6 +59,7 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     cloudHome: env.OMB_CLOUD_HOME === "1",
     memoryEnabled: env.OMB_MEMORY_ENABLED !== "0",
     chief: env.OMB_CHIEF_OF_STAFF === "1",
+    teammateSkills: env.OMB_TEAMMATE_SKILLS !== "0",
     botId: env.OMB_BOT_ID ?? "",
     team: env.OMB_TEAM_PEOPLE === "1",
     board: env.OMB_TEAM_BOARD === "1",

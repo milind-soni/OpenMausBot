@@ -10,7 +10,9 @@ import { cn } from "@/lib/cn";
 import { leadComposerDraft } from "@/lib/drafts";
 import { t } from "@/lib/i18n";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { openBot, openThread, useStore, type AppState, type Bot } from "@/state/store";
+import { openBot, openThread, type AppState, type Bot } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
+import { sameFields, useStoreSelector } from "@/state/store-select";
 import { openInbox } from "@/state/inbox";
 import { retryTeamPeople, useTeamPeople, useTeamPeopleStatus, type TeamPerson } from "@/state/team-people";
 import { PersonFace } from "./TeamOwner";
@@ -63,15 +65,15 @@ function PeopleStatusLine({ compact }: { compact: boolean }) {
 /** `onOpened`: a row was chosen (the phone's full-screen list closes then). */
 export function SidebarPeople({ compact, onOpened }: { compact: boolean; onOpened?: () => void }) {
   const team = useTeamPeople();
-  const { state, dispatch } = useStore();
+  const store = useStoreRef();
   const showThreads = useShowThreads();
-  if (!team) return state.config?.team ? <PeopleStatusLine compact={compact} /> : null;
-  const invite = team.admin ? teamPeoplePage(state.config?.team) : null;
+  const meEmail = team?.me?.email;
+  const { teamConfig, inbox } = useStoreSelector((state) => ({ teamConfig: state.config?.team, inbox: inboxBotOf(state.bots, meEmail) }), sameFields);
+  if (!team) return teamConfig ? <PeopleStatusLine compact={compact} /> : null;
+  const invite = team.admin ? teamPeoplePage(teamConfig) : null;
   if (team.people.length < 2 && !invite) return null;
-  const me = team.me;
   const presence = team.presence === true;
   const people = peopleInOrder(team.people);
-  const inbox = inboxBotOf(state.bots, me?.email);
   const inboxThread = inbox?.tasks?.find((task) => task.inbox)?.threadId;
   const waiting = inbox ? openAsksOf(inbox) : 0;
   const open = (person: TeamPerson) => {
@@ -80,17 +82,18 @@ export function SidebarPeople({ compact, onOpened }: { compact: boolean; onOpene
   };
   const openPerson = (person: TeamPerson) => {
     if (person.you) {
-      if (inbox) openBot(dispatch, inbox, showThreads);
+      if (inbox) openBot(store.dispatch, inbox, showThreads);
       if (inboxThread) openInbox();
       return;
     }
     const tag = `@${person.name} `;
-    const draft = openComposer(state);
+    const current = store.state();
+    const draft = openComposer(current);
     if (draft) leadComposerDraft(draft, tag);
     else if (inbox && inboxThread) {
       leadComposerDraft(`bot:${inbox.id}:${inboxThread}`, tag);
-      openThread(dispatch, { botId: inbox.id, threadId: inboxThread }, state, showThreads);
-    } else if (inbox) openBot(dispatch, inbox, showThreads);
+      openThread(store.dispatch, { botId: inbox.id, threadId: inboxThread }, current, showThreads);
+    } else if (inbox) openBot(store.dispatch, inbox, showThreads);
     focusComposer();
   };
   const face = compact ? 22 : 26;

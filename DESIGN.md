@@ -231,6 +231,10 @@ element's job and never a pixel value:
 - **The chat header's model pill folds to its AI's mark** while a side panel
   narrows the chat, in a round button the size of the header's others; its
   label still names the model.
+- **The chat header stays one row at every width.** The bot's pill keeps clear
+  of the controls beside it and gives way first: the thread's name shortens,
+  then steps out of the pill, then the bot's name shortens. The controls never
+  wrap under it and never shrink below their tap size.
 - **Group with space before you group with lines.** Add a divider only between
   groups that space alone can't separate. Never a divider under a heading.
 - **No cards inside cards.** If a card needs sections, use spacing and a group
@@ -273,6 +277,13 @@ element's job and never a pixel value:
   steps, over the header's 60px (a mask on the scroller, so any skin's ground
   shows through). A solid band cut messages off at the header; the floating
   controls already carry their own lift. Advanced keeps its band.
+- **The composer is cut into the transcript.** Plain canvas starts at the
+  composer's middle, so a message scrolling under it runs on into the corners
+  around the composer's top half and meets its curve; the composer's lower half
+  and the strip under it sit on solid canvas, and nothing shows below it.
+  Starting that canvas at the composer's top edge cut messages off in a
+  straight line and squared off its corners. Simple's phone row, whose + stands
+  apart from the pill, keeps canvas from its top edge.
 - **Borders are 1px `hairline`.** Panes meet on a 0.5px `edge`. An element in
   the page gets a border or a tint, not both, and no shadow. Floating surfaces
   take their surface class, which already balances all three. One exception:

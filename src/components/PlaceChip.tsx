@@ -2,6 +2,7 @@ import { Check } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import { useMenuMotion } from "./MenuMotion";
+import { useMenuPress } from "./menu-press";
 import { MENU_HEADING, MENU_SHEET } from "./menu-recipe";
 import { t } from "@/lib/i18n";
 import { instanceSupportsLocalComputer, localComputerDisabledReason, localComputerSelectable, pageOnRemoteServer } from "@/lib/local-computer";
@@ -118,6 +119,7 @@ export function PlaceChip({ bot, task, live, disabled = false, onPin }: {
 }) {
   const [open, setOpen] = useState(false);
   const motion = useMenuMotion(open);
+  const press = useMenuPress(() => setOpen((value) => !value));
   const wrapperRef = useRef<HTMLDivElement>(null);
   const places = usePlaceViews(bot);
   const effective = effectivePlace(bot, task);
@@ -151,7 +153,7 @@ export function PlaceChip({ bot, task, live, disabled = false, onPin }: {
         disabled={disabled || off}
         title={off || disabled ? title : `${label} — ${title}`}
         data-testid="place-chip"
-        onClick={() => setOpen((value) => !value)}
+        {...press.triggerProps}
         className={cn(
           "relative flex size-8 shrink-0 items-center justify-center rounded-full text-ink-secondary hover:bg-control hover:text-ink",
           pinned && "text-accent hover:text-accent",

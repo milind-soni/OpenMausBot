@@ -898,14 +898,17 @@ function catalogTools(profile: CatalogProfile) {
     : SHAREABLE_TOOLS.filter((tool) => !VOICE_TOOL_NAMES.has(tool.name));
   const RESEARCH_READY_TOOLS = VOICE_READY_TOOLS.filter((tool) => !RESEARCH_TOOL_NAMES.has(tool.name) ||
     (profile.xResearch === true && (profile.research === true || X_TOOL_NAMES.has(tool.name))));
+  /** skill_manage without the teammates action: for every bot but a Chief, and for a Chief where the server turned it off. */
+  const withoutTeammates = (tool: (typeof RESEARCH_READY_TOOLS)[number]) => {
+    if (tool.name !== "skill_manage") return tool;
+    const properties = Object.fromEntries(Object.entries(tool.inputSchema.properties).filter(([key]) => key !== "changes")
+      .map(([key, value]) => [key, key === "action" && Array.isArray(value.enum) ? { ...value, enum: value.enum.filter((option: string) => option !== CHIEF_SKILL_ACTION) } : value]));
+    return { ...tool, description: tool.description.replace(CHIEF_SKILLS_TARGET, ""), inputSchema: { ...tool.inputSchema, properties } };
+  };
   const ROLE_TOOLS = profile.chief
-    ? RESEARCH_READY_TOOLS
+    ? (profile.teammateSkills === false ? RESEARCH_READY_TOOLS.map(withoutTeammates) : RESEARCH_READY_TOOLS)
     : RESEARCH_READY_TOOLS.filter((tool) => !CHIEF_ONLY_TOOL_NAMES.has(tool.name)).map((tool) => {
-      if (tool.name === "skill_manage") {
-        const properties = Object.fromEntries(Object.entries(tool.inputSchema.properties).filter(([key]) => key !== "changes")
-          .map(([key, value]) => [key, key === "action" && Array.isArray(value.enum) ? { ...value, enum: value.enum.filter((option: string) => option !== CHIEF_SKILL_ACTION) } : value]));
-        return { ...tool, description: tool.description.replace(CHIEF_SKILLS_TARGET, ""), inputSchema: { ...tool.inputSchema, properties } };
-      }
+      if (tool.name === "skill_manage") return withoutTeammates(tool);
       if (!CHIEF_TARGET_TOOL_NAMES.has(tool.name)) return tool;
       const properties = Object.fromEntries(Object.entries(tool.inputSchema.properties).filter(([key]) => !CHIEF_TARGET_FIELDS.has(key)));
       return { ...tool, description: tool.description.replace(CHIEF_PROFILE_TARGET, ""), inputSchema: { ...tool.inputSchema, properties } };

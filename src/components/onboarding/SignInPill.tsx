@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useStoreActions } from "@/state/store-select";
 import { ArrowUp, Check, Copy, LoaderCircle } from "lucide-react";
 import { claudeSignInLink } from "@/components/ClaudeSignIn";
 import { chatgptPlanLink, deviceSignInProvider, type DeviceSignInStatus } from "@/components/DeviceSignIn";
@@ -11,7 +12,7 @@ import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { plainSignIn } from "@/lib/onboarding";
 import { engineSignedIn } from "@/lib/product-events";
-import { api, ApiError, useStore, type InstanceInfo } from "@/state/store";
+import { api, ApiError, type InstanceInfo } from "@/state/store";
 import { deviceSignInLink, isDeviceSignInCode } from "../../../shared/device-sign-in";
 
 const POLL_MS = 2_000;
@@ -41,7 +42,7 @@ export function pillWay(instance: InstanceInfo | undefined): "install" | "sign-i
  * page, and the code pasted or shown in the same place. A finished sign-in refreshes the AIs, where the welcome's test
  * message takes over. `place` names the first-run flow for usage analytics. */
 export function useSignInPill(instance: InstanceInfo | undefined, place: ConnectAiPlace | null = null) {
-  const { refreshInstances, refreshModels } = useStore();
+  const { refreshInstances, refreshModels } = useStoreActions();
   const [slot, setSlot] = useState<Slot>({ kind: "start" });
   const [error, setError] = useState<string | null>(null);
   const id = instance?.instanceId ?? "";
