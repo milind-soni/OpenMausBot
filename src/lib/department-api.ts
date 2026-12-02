@@ -1,5 +1,4 @@
 import type { DepartmentCoordination, DepartmentMetaSnapshot, DepartmentPerson } from "../../shared/departments";
-import type { BotAccessLevel } from "../../shared/bot-access";
 import { api } from "../state/api";
 import type { Group } from "../state/store";
 
@@ -10,16 +9,8 @@ export async function fetchDepartmentMeta(): Promise<DepartmentMetaSnapshot> {
 export async function saveDepartmentMembers(
   section: string,
   people: Array<Partial<DepartmentPerson> & { name: string }>,
-  options?: { syncBotAccess?: boolean; accessLevel?: BotAccessLevel },
 ): Promise<{ section: string; people: DepartmentPerson[]; departmentMeta: DepartmentMetaSnapshot }> {
-  return api(`/api/sidebar-sections/members?section=${encodeURIComponent(section)}`, {
-    method: "PUT",
-    body: JSON.stringify({
-      people,
-      ...(options?.syncBotAccess ? { syncBotAccess: true } : {}),
-      ...(options?.accessLevel ? { accessLevel: options.accessLevel } : {}),
-    }),
-  });
+  return api(`/api/sidebar-sections/members?section=${encodeURIComponent(section)}`, { method: "PUT", body: JSON.stringify({ people }) });
 }
 
 export async function saveDepartmentCoordination(

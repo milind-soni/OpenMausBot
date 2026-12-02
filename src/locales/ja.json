@@ -5243,7 +5243,7 @@
   "computer.preview.cantConnect": "画面に接続できませんでした。",
   "computer.preview.retry": "プレビューを再試行",
   "computer.linux.title": "ローカル操作",
-  "computer.linux.meta": "ベータ · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.41.3",
+  "computer.linux.meta": "ベータ · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.63.3",
   "computer.linux.metaOmarchy": "試験的 · Omarchy (Hyprland) · Wayland",
   "computer.linux.ready": "準備完了",
   "computer.linux.waylandBadge": "Wayland では利用できません",

@@ -1,114 +1,80 @@
-import { useEffect, useRef, useState } from "react";
+// A department's people: one list of the Organization's members, each ticked in or out, with a star for a Lead and a
+// short role on a ticked row. On a Team Cloud the list is the access itself (server/department-access.ts): whoever is
+// ticked sees and chats with the department's bots, and a Lead edits them and looks after this list. People saved here
+// before who are not members of the Organization stay on the list until someone unticks them and saves.
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, Loader2, Plus, Star, Trash2, UserPlus, Users, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Loader2, Star, Users, X } from "lucide-react";
 
-import type { GrantedLevel } from "../../shared/bot-access";
 import type { DepartmentPerson } from "../../shared/departments";
 import { cn } from "@/lib/cn";
 import { saveDepartmentMembers } from "@/lib/department-api";
+import { departmentPeopleRows, departmentPeopleToSave, personKey, type OrganizationMember, type PersonRow } from "@/lib/department-people";
 import { t } from "@/lib/i18n";
 import { imeComposing } from "@/lib/send-key";
 import { api } from "@/state/store";
-import { Select } from "./Select";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
-
-interface TeamMemberOption {
-  email: string;
-  name?: string;
-  role?: string;
-}
-
-function initialsOf(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
 
 export function DepartmentPeopleDialog({ section, onClose }: { section: string; onClose: () => void }) {
   const dispatch = useStoreDispatch();
   const state = useStoreSelector((s) => ({ departmentMeta: s.departmentMeta, config: s.config }), sameFields);
-  const initial = state.departmentMeta.members[section] ?? [];
-  const [people, setPeople] = useState<DepartmentPerson[]>(initial);
-  const [workspacePeople, setWorkspacePeople] = useState<TeamMemberOption[]>([]);
-  const [customName, setCustomName] = useState("");
-  const [customEmail, setCustomEmail] = useState("");
-  const [customRole, setCustomRole] = useState("");
-  const [customLead, setCustomLead] = useState(false);
-  const [syncBotAccess, setSyncBotAccess] = useState(Boolean(state.config?.team));
-  const [accessLevel, setAccessLevel] = useState<GrantedLevel>("chat");
+  const team = Boolean(state.config?.team);
+  const [saved] = useState<DepartmentPerson[]>(() => state.departmentMeta.members[section] ?? []);
+  const [members, setMembers] = useState<OrganizationMember[]>([]);
+  const [picked, setPicked] = useState(() => new Map(saved.map((person) => [personKey(person), { role: person.role ?? "", lead: person.lead === true }])));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [more, setMore] = useState({ above: false, below: false });
   const dialog = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialog.current?.querySelector<HTMLElement>("input")?.focus();
+    // The Organization's members arrive after the dialog opens: until a row can take it, the dialog holds the focus.
+    (dialog.current?.querySelector<HTMLElement>("[data-person-row] button") ?? dialog.current)?.focus();
     return () => { if (opener?.isConnected) opener.focus(); };
   }, []);
 
   useEffect(() => {
-    if (!state.config?.team) return;
+    if (!team) return;
     let alive = true;
-    void api<{ people?: TeamMemberOption[] }>("/api/team/people")
-      .then((res) => { if (alive && Array.isArray(res.people)) setWorkspacePeople(res.people); })
+    void api<{ people?: OrganizationMember[] }>("/api/team/people")
+      .then((res) => { if (alive && Array.isArray(res.people)) setMembers(res.people); })
       .catch(() => {});
     return () => { alive = false; };
-  }, [state.config?.team]);
+  }, [team]);
 
-  const hasEmail = (email: string) => {
-    const target = email.trim().toLowerCase();
-    return people.some((p) => (p.email ?? "").trim().toLowerCase() === target);
+  const rows = useMemo(() => departmentPeopleRows(members, saved), [members, saved]);
+
+  const measure = () => {
+    const box = list.current;
+    if (!box) return;
+    const above = box.scrollTop > 1, below = box.scrollTop + box.clientHeight < box.scrollHeight - 1;
+    setMore((now) => (now.above === above && now.below === below ? now : { above, below }));
   };
+  useEffect(measure, [rows.length, picked]);
 
-  const toggleWorkspaceMember = (member: TeamMemberOption) => {
-    const email = member.email.trim().toLowerCase();
-    if (hasEmail(email)) {
-      setPeople((prev) => prev.filter((p) => (p.email ?? "").trim().toLowerCase() !== email));
-    } else {
-      const displayName = member.name?.trim() || member.email;
-      setPeople((prev) => [
-        ...prev,
-        { id: email, name: displayName, email, role: member.role && member.role !== "member" ? member.role : undefined },
-      ]);
+  const toggle = (row: PersonRow) => setPicked((previous) => {
+    const next = new Map(previous);
+    if (next.has(row.id)) next.delete(row.id);
+    else {
+      const before = saved.find((person) => personKey(person) === row.id);
+      next.set(row.id, { role: before?.role ?? "", lead: false });
     }
-  };
-
-  const addCustomPerson = () => {
-    const name = customName.trim();
-    if (!name) return;
-    const email = customEmail.trim().toLowerCase() || undefined;
-    const role = customRole.trim() || undefined;
-    const id = email ?? `person:${name.toLowerCase().replace(/\s+/g, "-")}:${Date.now()}`;
-    setPeople((prev) => {
-      if (email && prev.some((p) => (p.email ?? "").toLowerCase() === email)) {
-        return prev.map((p) => (p.email ?? "").toLowerCase() === email ? { ...p, name, role, lead: customLead || p.lead } : p);
-      }
-      return [...prev, { id, name, ...(email ? { email } : {}), ...(role ? { role } : {}), ...(customLead ? { lead: true } : {}) }];
-    });
-    setCustomName("");
-    setCustomEmail("");
-    setCustomRole("");
-    setCustomLead(false);
-  };
-
-  const toggleLead = (id: string) => {
-    setPeople((prev) => prev.map((p) => p.id === id ? { ...p, lead: !p.lead } : p));
-  };
-
-  const removePerson = (id: string) => {
-    setPeople((prev) => prev.filter((p) => p.id !== id));
-  };
+    return next;
+  });
+  const change = (id: string, patch: Partial<{ role: string; lead: boolean }>) => setPicked((previous) => {
+    const now = previous.get(id);
+    if (!now) return previous;
+    return new Map(previous).set(id, { ...now, ...patch });
+  });
 
   const save = async () => {
     if (saving) return;
     setSaving(true);
     setError("");
     try {
-      const result = await saveDepartmentMembers(section, people, {
-        syncBotAccess: Boolean(state.config?.team) && syncBotAccess,
-        accessLevel,
-      });
+      const result = await saveDepartmentMembers(section, departmentPeopleToSave(rows, picked, saved));
       dispatch({ type: "departmentMeta", departmentMeta: result.departmentMeta });
       onClose();
     } catch (cause) {
@@ -116,8 +82,6 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
       setSaving(false);
     }
   };
-
-  const hasEmails = people.some((p) => Boolean(p.email?.includes("@")));
 
   return createPortal(
     <div
@@ -129,16 +93,17 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
         role="dialog"
         aria-modal="true"
         aria-labelledby="department-people-title"
-        className="max-h-[90vh] w-full max-w-[480px] overflow-y-auto rounded-2xl border border-hairline/50 bg-panel p-5 text-ink shadow-2xl"
+        tabIndex={-1}
+        className="flex max-h-[90vh] w-full max-w-[480px] flex-col rounded-2xl border outline-none border-hairline/50 bg-panel p-5 text-ink shadow-2xl"
         onKeyDown={(event) => {
           if (imeComposing(event.nativeEvent)) { event.stopPropagation(); return; }
           if (event.key === "Escape" && !saving) { event.stopPropagation(); onClose(); }
         }}
       >
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Users size={18} className="text-accent" />
-            <h2 id="department-people-title" className="text-[17px] font-semibold">
+        <div className="mb-2 flex items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <Users size={18} className="shrink-0 text-accent" />
+            <h2 id="department-people-title" className="truncate text-[17px] font-semibold">
               {t("team.people.title", { name: section })}
             </h2>
           </div>
@@ -147,176 +112,82 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
           </button>
         </div>
 
-        <p className="mb-4 text-[13px] leading-relaxed text-ink-secondary">
-          {t("team.people.intro", { name: section })}
+        <p className="mb-3 text-[13px] leading-relaxed text-ink-secondary">
+          {t(team ? "team.people.intro" : "team.people.introLocal", { name: section })}
         </p>
 
-        {workspacePeople.length > 0 && (
-          <div className="mb-4">
-            <div className="mb-1.5 text-[12px] font-medium text-ink-secondary">{t("team.people.workspaceMembers")}</div>
-            <div className="max-h-36 space-y-1 overflow-y-auto rounded-xl border border-hairline/40 bg-inset/60 p-1.5">
-              {workspacePeople.map((member) => {
-                const selected = hasEmail(member.email);
-                const label = member.name?.trim() || member.email;
+        {rows.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-hairline/50 px-3 py-6 text-center text-[13px] text-ink-secondary">
+            {t("team.people.empty")}
+          </div>
+        ) : (
+          <div className="relative min-h-0 overflow-hidden rounded-xl border border-hairline/50 bg-inset/60">
+            <div ref={list} onScroll={measure} data-people-list="" className="max-h-[min(52vh,420px)] overflow-y-scroll overscroll-contain p-1.5">
+              {rows.map((row) => {
+                const choice = picked.get(row.id);
                 return (
-                  <button
-                    key={member.email}
-                    type="button"
-                    disabled={saving}
-                    onClick={() => toggleWorkspaceMember(member)}
-                    className={cn(
-                      "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors",
-                      selected ? "bg-accent/12 text-ink" : "text-ink-secondary hover:bg-raised/70 hover:text-ink",
+                  <div key={row.id} data-person-row={row.id} className={cn("flex items-center gap-1 rounded-lg pr-1", choice ? "bg-accent/10" : "hover:bg-raised/70")}>
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={Boolean(choice)}
+                      disabled={saving}
+                      onClick={() => toggle(row)}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+                    >
+                      <span className={cn("flex size-4 shrink-0 items-center justify-center rounded border", choice ? "border-accent bg-accent text-white" : "border-hairline bg-panel")}>
+                        {choice && <Check size={11} aria-hidden="true" />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block break-words text-[14px] font-medium leading-5 text-ink">{row.name}</span>
+                        <span className="block truncate text-[12px] leading-4 text-ink-secondary">
+                          {row.outside ? t("team.people.outside") : row.email}
+                        </span>
+                      </span>
+                    </button>
+                    {choice && (
+                      <input
+                        value={choice.role}
+                        maxLength={80}
+                        disabled={saving}
+                        aria-label={t("team.people.roleFor", { name: row.name })}
+                        placeholder={t("team.people.rolePlaceholder")}
+                        onChange={(event) => change(row.id, { role: event.target.value })}
+                        className="h-8 w-[118px] shrink-0 rounded-lg border border-hairline/50 bg-panel px-2 text-[12px] text-ink placeholder:text-ink-tertiary"
+                      />
                     )}
-                  >
-                    <span className={cn("flex size-4 shrink-0 items-center justify-center rounded border", selected ? "border-accent bg-accent text-white" : "border-hairline")}>
-                      {selected && <Check size={11} />}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate font-medium text-ink">{label}</span>
-                    <span className="truncate text-[11px] text-ink-tertiary">{member.email}</span>
-                  </button>
+                    {choice && (
+                      <button
+                        type="button"
+                        disabled={saving}
+                        aria-pressed={choice.lead}
+                        title={t("team.people.lead")}
+                        aria-label={t("team.people.leadFor", { name: row.name })}
+                        onClick={() => change(row.id, { lead: !choice.lead })}
+                        className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-raised", choice.lead ? "text-accent" : "text-ink-tertiary hover:text-ink")}
+                      >
+                        <Star size={15} fill={choice.lead ? "currentColor" : "none"} />
+                      </button>
+                    )}
+                  </div>
                 );
               })}
             </div>
+            {more.above && <div aria-hidden="true" data-people-more="above" className="pointer-events-none absolute inset-x-0 top-0 flex h-9 items-start justify-center bg-gradient-to-b from-panel via-panel/80 to-transparent pt-0.5 text-ink-secondary"><ChevronUp size={16} /></div>}
+            {more.below && <div aria-hidden="true" data-people-more="below" className="pointer-events-none absolute inset-x-0 bottom-0 flex h-9 items-end justify-center bg-gradient-to-t from-panel via-panel/80 to-transparent pb-0.5 text-ink-secondary"><ChevronDown size={16} /></div>}
           </div>
         )}
 
-        <div className="mb-4 rounded-xl border border-hairline/40 bg-inset/50 p-3">
-          <div className="mb-2 flex items-center gap-1.5 text-[12px] font-medium text-ink-secondary">
-            <UserPlus size={13} />
-            {t("team.people.addCustom")}
-          </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <input
-              value={customName}
-              maxLength={120}
-              disabled={saving}
-              placeholder={t("team.people.namePlaceholder")}
-              onChange={(e) => setCustomName(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter" && !imeComposing(e.nativeEvent)) { e.preventDefault(); addCustomPerson(); } }}
-              className="rounded-lg border border-hairline/50 bg-panel px-2.5 py-1.5 text-[13px] text-ink placeholder:text-ink-tertiary"
-            />
-            <input
-              value={customRole}
-              maxLength={80}
-              disabled={saving}
-              placeholder={t("team.people.rolePlaceholder")}
-              onChange={(e) => setCustomRole(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter" && !imeComposing(e.nativeEvent)) { e.preventDefault(); addCustomPerson(); } }}
-              className="rounded-lg border border-hairline/50 bg-panel px-2.5 py-1.5 text-[13px] text-ink placeholder:text-ink-tertiary"
-            />
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <input
-              value={customEmail}
-              maxLength={200}
-              disabled={saving}
-              placeholder={t("team.people.emailPlaceholder")}
-              onChange={(e) => setCustomEmail(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter" && !imeComposing(e.nativeEvent)) { e.preventDefault(); addCustomPerson(); } }}
-              className="min-w-0 flex-1 rounded-lg border border-hairline/50 bg-panel px-2.5 py-1.5 text-[13px] text-ink placeholder:text-ink-tertiary"
-            />
-            <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-hairline/40 bg-panel px-2.5 py-1.5 text-[12px] text-ink-secondary">
-              <input type="checkbox" checked={customLead} disabled={saving} onChange={(e) => setCustomLead(e.target.checked)} className="accent-accent" />
-              {t("team.people.lead")}
-            </label>
-            <button
-              type="button"
-              disabled={saving || !customName.trim()}
-              onClick={addCustomPerson}
-              className="inline-flex items-center gap-1 rounded-lg bg-raised px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-control disabled:opacity-40"
-            >
-              <Plus size={13} /> {t("common.add")}
-            </button>
-          </div>
-        </div>
-
-        <div className="mb-3">
-          <div className="mb-1.5 flex items-center justify-between text-[12px] font-medium text-ink-secondary">
-            <span>{people.length === 1 ? t("team.people.countOne") : t("team.people.countMany", { count: people.length })}</span>
-          </div>
-          {people.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-hairline/50 px-3 py-4 text-center text-[12px] text-ink-tertiary">
-              {t("team.people.empty")}
-            </div>
-          ) : (
-            <div className="max-h-48 space-y-1.5 overflow-y-auto">
-              {people.map((person) => (
-                <div key={person.id} className="flex items-center gap-2.5 rounded-xl border border-hairline/40 bg-card px-3 py-2">
-                  <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent/15 text-[11px] font-semibold text-accent">
-                    {initialsOf(person.name)}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-[13px] font-medium text-ink">{person.name}</span>
-                      {person.lead && (
-                        <span className="rounded-full bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-accent">
-                          {t("team.people.lead")}
-                        </span>
-                      )}
-                    </div>
-                    {(person.role || person.email) && (
-                      <div className="truncate text-[11px] text-ink-tertiary">
-                        {[person.role, person.email].filter(Boolean).join(" · ")}
-                      </div>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={saving}
-                    title={t("team.people.lead")}
-                    onClick={() => toggleLead(person.id)}
-                    className={cn("rounded-lg p-1.5 transition-colors", person.lead ? "text-accent hover:bg-raised" : "text-ink-tertiary hover:bg-raised hover:text-ink")}
-                  >
-                    <Star size={14} fill={person.lead ? "currentColor" : "none"} />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={saving}
-                    aria-label={t("team.people.remove", { name: person.name })}
-                    onClick={() => removePerson(person.id)}
-                    className="rounded-lg p-1.5 text-ink-tertiary hover:bg-danger/10 hover:text-danger"
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {state.config?.team && hasEmails && (
-          <div className="mb-3 rounded-xl border border-hairline/40 bg-inset/50 p-3">
-            <label className="flex cursor-pointer items-start gap-2.5">
-              <input
-                type="checkbox"
-                checked={syncBotAccess}
-                disabled={saving}
-                onChange={(e) => setSyncBotAccess(e.target.checked)}
-                className="mt-0.5 accent-accent"
-              />
-              <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-medium text-ink">{t("team.people.syncAccess", { name: section })}</div>
-                <div className="text-[11px] text-ink-tertiary">{t("team.people.syncAccessHint")}</div>
-              </div>
-              {syncBotAccess && (
-                <Select
-                  size="sm"
-                  value={accessLevel}
-                  disabled={saving}
-                  onChange={(e) => setAccessLevel(e.target.value as GrantedLevel)}
-                  className="shrink-0"
-                >
-                  <option value="view">{t("team.people.levelView")}</option>
-                  <option value="chat">{t("team.people.levelChat")}</option>
-                  <option value="edit">{t("team.people.levelEdit")}</option>
-                </Select>
-              )}
-            </label>
+        {rows.length > 0 && (
+          <div className="mt-2 flex items-center gap-1.5 text-[12px] text-ink-secondary">
+            <span>{picked.size === 1 ? t("team.people.countOne") : t("team.people.countMany", { count: picked.size })}</span>
+            <span aria-hidden="true">·</span>
+            <Star size={11} fill="currentColor" className="text-accent" aria-hidden="true" />
+            <span>{t(team ? "team.people.leadHint" : "team.people.lead")}</span>
           </div>
         )}
 
-        {error && <p role="alert" className="mb-3 text-[13px] text-danger">{error}</p>}
+        {error && <p role="alert" className="mt-3 text-[13px] text-danger">{error}</p>}
 
         <div className="mt-4 flex justify-end gap-2">
           <button type="button" disabled={saving} onClick={onClose} className="rounded-lg px-3 py-2 text-[13px] text-ink-secondary hover:bg-raised">

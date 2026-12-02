@@ -1916,7 +1916,7 @@
   "computer.preview.cantConnect": "Impossible de se connecter à l'écran.",
   "computer.preview.retry": "Réessayer l'aperçu",
   "computer.linux.title": "Contrôle local",
-  "computer.linux.meta": "Bêta · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.41.3",
+  "computer.linux.meta": "Bêta · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.63.3",
   "computer.linux.metaOmarchy": "Expérimental · Omarchy (Hyprland) · Wayland",
   "computer.linux.ready": "Prêt",
   "computer.linux.waylandBadge": "Indisponible sur Wayland",

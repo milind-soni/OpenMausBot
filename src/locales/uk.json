@@ -2294,7 +2294,7 @@
   "computer.preview.cantConnect": "Не вдалося підключитися до екрана.",
   "computer.preview.retry": "Повторити перегляд",
   "computer.linux.title": "Локальне керування",
-  "computer.linux.meta": "Бета · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.41.3",
+  "computer.linux.meta": "Бета · Ubuntu 24.04 GNOME/{session} · Cua Driver 0.63.3",
   "computer.linux.metaOmarchy": "Експериментально · Omarchy (Hyprland) · Wayland",
   "computer.linux.ready": "Готово",
   "computer.linux.waylandBadge": "Недоступно на Wayland",
