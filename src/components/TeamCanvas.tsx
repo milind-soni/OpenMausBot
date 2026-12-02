@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { ArrowRight, BookOpen, Brain, Crown, MessageCircle, Minus, Monitor, MoreHorizontal, Pencil, Plus, Trash2, UserPlus, Users } from "lucide-react";
+import { ArrowRight, BookOpen, Brain, Crown, MessageCircle, Minus, Monitor, MoreHorizontal, Pencil, Plus, Trash2, SlidersHorizontal, UserPlus, Users } from "lucide-react";
 import { api, openBot, useStore, type Bot } from "@/state/store";
 import { teamBotName, useTeamPeople } from "@/state/team-people";
 import { useShowThreads } from "@/lib/thread-preferences";
@@ -9,6 +9,9 @@ import { teamMapStatus, type TeamMapEdge, type TeamMapSection } from "@/lib/team
 import { COMPUTER_DRAG_TYPE, fitTeams, layoutTeams, orderBots, parseBotOrders, parsePositions, reorderBot, teamSize, zoomAt, type Point, type View } from "@/lib/team-canvas";
 import { bestColumns, polylinePath, teamGeometry, type TeamGeometry } from "@/lib/team-canvas-computers";
 import { botCardBoxes, handoffLines } from "@/lib/team-canvas-handoffs";
+import { departmentLinkLines } from "@/lib/team-canvas-dept-links";
+import { TeamCanvasDeptLinks } from "./TeamCanvasDeptLinks";
+import type { DepartmentCoordination } from "../../shared/departments";
 import { teamComputersFor, type ShownFrame } from "@/lib/map-computers";
 import { browsingSiteOf, openBotBrowser } from "@/lib/map-browsing";
 import { activityPreview, botEngine } from "@/lib/failed-turn";
@@ -110,7 +113,7 @@ function currentActivity(bot: Bot | undefined, instances: ReturnType<typeof useS
   return bot.tasks?.find((task) => task.busy && task.threadId !== bot.threadId && task.title.trim())?.title;
 }
 
-export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemory, onEditTeam, onPeople, leads, onDeleteTeam, onComputer, onComputerDrop, onTeamComputer, teamComputers = {}, connectedBotIds = [], computers = NO_COMPUTERS, computerFrames = {}, onOpenComputer, taggedBotIds = [], browsingSites = {}, sent, bottomInset = 0, settling = false, edges = NO_EDGES }: {
+export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemory, onEditTeam, onPeople, onDefaults, leads, onDeleteTeam, onComputer, onComputerDrop, onTeamComputer, teamComputers = {}, connectedBotIds = [], computers = NO_COMPUTERS, computerFrames = {}, onOpenComputer, taggedBotIds = [], browsingSites = {}, sent, bottomInset = 0, settling = false, edges = NO_EDGES, coordination }: {
   sections: TeamMapSection<Bot>[];
   canManage: boolean;
   onMove: (bot: Bot, destination: string) => Promise<boolean | void>;
@@ -118,6 +121,7 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
   onMemory?: (key: string, label: string) => void;
   onEditTeam: (section: string, rename?: boolean) => void;
   onPeople?: (section: string) => void;
+  onDefaults?: (section: string) => void;
   /** Whether the viewer is a Lead of this department: a Lead manages its people, bots and brief, and nothing else here. */
   leads?: (section: string) => boolean;
   onDeleteTeam: (section: string) => void;
@@ -143,6 +147,7 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
   settling?: boolean;
   /** Who hands work to whom: each one is drawn as a line between the two cards. */
   edges?: TeamMapEdge[];
+  coordination?: DepartmentCoordination;
 }) {
   const { state } = useStore();
   const viewport = useRef<HTMLDivElement>(null);
@@ -180,6 +185,7 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
   }, [geometries, sections, viewportSize]);
   const tiles = useMemo(() => layoutTeams(sections, positions, columnsFor), [sections, positions, columnsFor]);
   const handoffs = useMemo(() => handoffLines(edges, botCardBoxes(sections, tiles, geometries, botOrders)), [edges, sections, tiles, geometries, botOrders]);
+  const deptLinks = useMemo(() => departmentLinkLines(sections, tiles, coordination), [sections, tiles, coordination]);
   const current = useRef({ view, positions, tiles, selectedId: state.selectedId, settingsOpen: state.settingsOpen, bottomInset });
   current.current = { view, positions, tiles, selectedId: state.selectedId, settingsOpen: state.settingsOpen, bottomInset };
 
@@ -492,6 +498,7 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
               }}>
                 <button className={menuButton} onClick={() => onEditTeam(section.key)} aria-label={t("team.moveTo", { name: section.name })}><Users size={14} />{t("team.moveTo", { name: section.name })}</button>
                 {section.key && onPeople && <button className={menuButton} onClick={() => onPeople(section.key)} aria-label={t("team.people.menu")}><UserPlus size={14} />{t("team.people.menu")}</button>}
+                {section.key && onDefaults && <button className={menuButton} onClick={() => onDefaults(section.key)} aria-label={t("team.defaults.menu")}><SlidersHorizontal size={14} />{t("team.defaults.menu")}</button>}
                 <button className={menuButton} onClick={() => onInstructions(section.key, section.name)} aria-label={t("team.instructionsEdit", { name: section.name })}><BookOpen size={14} />{t("team.instructions")}</button>
                 {canManage && onMemory && <button className={menuButton} onClick={() => onMemory(section.key, section.name)} aria-label={t("team.memoryFor", { name: section.name })}><Brain size={14} />{t("team.memory")}</button>}
                 {canManage && section.key && <button className={menuButton} onClick={() => onEditTeam(section.key, true)} aria-label={t("team.renameAria", { name: section.name })}><Pencil size={14} />{t("team.rename")}</button>}
@@ -531,6 +538,7 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
           </div>}
         </section>;
       })}
+      <TeamCanvasDeptLinks lines={deptLinks} />
       {handoffs.length > 0 && <div aria-hidden className="pointer-events-none absolute left-0 top-0">
         <svg className="absolute left-0 top-0 overflow-visible" width={1} height={1}>
           {handoffs.map((line) => <path key={line.key} data-handoff-line data-state={line.state} d={line.path} fill="none" strokeLinecap="round"
