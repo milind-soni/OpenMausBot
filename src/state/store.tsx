@@ -505,6 +505,7 @@ export interface AppState {
   groups: Group[];
   sections?: string[];
   instances: InstanceInfo[];
+  instancesLoaded: boolean;
   modelVariantSessions: Record<string, ModelVariantSession>;
   config: ConfigStatus | null;
   liveCall: LiveCallState | null;
@@ -1020,8 +1021,11 @@ function reduceApp(state: AppState, action: Action): AppState {
       const selectedId = state.selectedId === action.groupId ? (state.bots[0]?.id ?? "") : state.selectedId;
       return { ...state, groups, selectedId };
     }
-    case "instances":
-      return { ...state, instances: action.instances };
+    case "instances": {
+      const supported = new Set(action.instances.filter(instance => instance.capabilities?.modelVariants).map(instance => instance.instanceId));
+      const modelVariantSessions = Object.fromEntries(Object.entries(state.modelVariantSessions).filter(([, session]) => supported.has(session.instanceId)));
+      return { ...state, instances: action.instances, instancesLoaded: true, modelVariantSessions };
+    }
     case "configStatus":
       return sameJson(state.config, action.config) ? state : { ...state, config: action.config };
     case "liveCall":
@@ -1326,8 +1330,10 @@ function reduceApp(state: AppState, action: Action): AppState {
       const owner = state.bots.find((bot) => bot.threadId === event.threadId || bot.tasks?.some((task) => task.threadId === event.threadId));
       if (!owner) return state;
       const selection = currentTaskBot(owner, event.threadId).modelSelection;
+      const instance = state.instances.find((candidate) => candidate.instanceId === selection.instanceId);
+      // Keep early discoveries until the first instance snapshot can confirm capability.
       if (selection.instanceId !== event.providerInstanceId ||
-          !state.instances.find((instance) => instance.instanceId === selection.instanceId)?.capabilities?.modelVariants) return state;
+          ((state.instancesLoaded || instance) && !instance?.capabilities?.modelVariants)) return state;
       const previous = state.modelVariantSessions[event.threadId];
       if (event.type === "turn.started") {
         if (previous && (previous.turnId === event.turnId || Date.parse(previous.startedAt) > Date.parse(event.createdAt))) return state;
@@ -1808,6 +1814,7 @@ export const initialState: AppState = {
   groups: [],
   sections: [],
   instances: [],
+  instancesLoaded: false,
   config: null,
   liveCall: null,
   liveCallVersion: 0,
@@ -2857,7 +2864,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         key: "instances",
         request: async () => {
           const answer = await unlessRefused<{ instances: InstanceInfo[] } | null>("/api/instances", async () => snapshotArrays<{ instances: InstanceInfo[] }>(await api("/api/instances"), "instances"), null);
-          return () => { if (answer && !sameJson(store.getState().instances, answer.instances)) rawDispatch({ type: "instances", instances: answer.instances }); };
+          return () => {
+            const { instances, instancesLoaded } = store.getState();
+            if (answer && (!instancesLoaded || !sameJson(instances, answer.instances))) rawDispatch({ type: "instances", instances: answer.instances });
+          };
         },
       },
       {

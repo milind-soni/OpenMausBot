@@ -78,6 +78,29 @@ describe("chat hydration and slow peripheral requests", () => {
     expect(requests.filter(path => path.startsWith("/api/bots?"))).toHaveLength(1);
   });
 
+  it.each([true, false])("reconciles early model variants when the instance supports variants: %s", async (modelVariants) => {
+    const instances = deferred<Response>();
+    holds.set("/api/instances", instances);
+    await mount();
+    const event = { provider: "opencodeGo", providerInstanceId: "fake", threadId: bot.threadId,
+      turnId: "early-turn", createdAt: "2026-09-15T12:00:00Z" };
+    const variants = { options: [{ id: "low", label: "Low" }], currentValue: "low" };
+    FixtureSource.current.send({ kind: "runtime", event: { ...event, eventId: "started", type: "turn.started" } });
+    FixtureSource.current.send({ kind: "runtime", event: { ...event, eventId: "variants", type: "session.model-variants", model: "fake", variants } });
+    FixtureSource.current.send({ kind: "runtime", event: { ...event, eventId: "completed", type: "turn.completed" } });
+    FixtureSource.current.send({ kind: "message", threadId: bot.threadId,
+      message: { id: "live-before-instances", parentId: null, at: 2, role: "user", kind: "text", text: "Visible" } });
+    await vi.waitFor(() => expect(state.bots[0]?.messages.map(message => message.id)).toContain("live-before-instances"));
+    expect(state.instances).toEqual([]);
+    instances.resolve(json({ instances: [{ instanceId: "fake", capabilities: { modelVariants } }] }));
+    await vi.waitFor(() => expect(state.instances).toHaveLength(1));
+    if (modelVariants) {
+      expect(state.modelVariantSessions[bot.threadId]).toMatchObject({ turnId: "early-turn", variants, acceptingUpdates: false });
+    } else {
+      expect(state.modelVariantSessions[bot.threadId]).toBeUndefined();
+    }
+  });
+
   it("does not replace a live config frame with the initial late snapshot in the same paint", async () => {
     const config = deferred<Response>(); holds.set("/api/config", config);
     await mount();
