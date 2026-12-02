@@ -810,10 +810,9 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
               }
             } catch (error) {
               if (error instanceof ChatToolSessionError) fatal = error;
-              if (error instanceof UnlistedToolError && !limitNoticeShown) {
-                limitNoticeShown = true;
-                for (const message of toolLimitNotices(tools)) emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: safeText(message) });
-              }
+              const limitNotices = error instanceof UnlistedToolError && !limitNoticeShown ? toolLimitNotices(tools) : [];
+              if (limitNotices.length) limitNoticeShown = true;
+              for (const message of limitNotices) emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: safeText(message) });
               result = { ok: false, text: abort.signal.aborted
                 ? "Tool interrupted; an operation already dispatched may have taken effect. Verify its state before retrying."
                 : safeText(asError(error).message).slice(0, 2_000) };

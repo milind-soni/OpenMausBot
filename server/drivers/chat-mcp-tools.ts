@@ -46,9 +46,7 @@ export interface ChatToolCallView { title: string; /** mcp__<server>__<tool>: th
 /** A dispatched operation may already have taken effect: never retry it through a new round. */
 export class ChatToolSessionError extends Error {}
 /** The model called a tool this turn did not list, such as one the tool limit left out. */
-export class UnlistedToolError extends Error {
-  constructor() { super("The requested tool was not advertised for this turn"); }
-}
+export class UnlistedToolError extends Error { constructor() { super("The requested tool was not advertised for this turn"); } }
 export interface SkippedChatMcpServer { server: string; reason: string }
 /** Configured servers at the same address with the same sign-in as `server`, mounted once under its name. */
 export interface MergedChatMcpServers { server: string; same: string[] }
@@ -421,8 +419,7 @@ function skippedServerNotice({ server, reason }: SkippedChatMcpServer): string {
   return `MCP server "${server}" was skipped for this turn: ${reason}`;
 }
 
-/** What the person hears about a turn's MCP servers before the model runs, one line each. What the tool limit did is
- * left out: the person hears it only once the model calls a tool the limit left out (toolLimitNotices). */
+/** What the person hears about a turn's MCP servers before the model runs, one line each; the tool limit's lines wait for a blocked call. */
 export function chatToolNotices(session: Pick<ChatToolSession, "skipped"> & Partial<Pick<ChatToolSession, "merged">>): string[] {
   return [
     ...(session.merged ?? []).map(mergedServersNotice),
