@@ -219,6 +219,8 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     const report: CheckReport = { routine, at };
     const trouble: ReadTrouble[] = [];
     const read: RoutineCheck[] = [];
+    // Mail the helper models left unsorted on an engine that cannot fence: the quiet line must not say it was checked.
+    let unjudged = false;
     const items: CheckItems = { mail: [], prep: [], runs: [] };
     const pending: Omit<Pending, "at"> = { mail: [], prep: [], replies: [] };
     const held = new Set(Object.values(entry.pending ?? {}).flatMap((one) => [...one.mail, ...one.prep]));
@@ -325,6 +327,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
             if (advanced !== undefined && !heldMail) entry.mailCursor = advanced;
           } else if (helpers && plan.batch.length && !aiAllowed) {
             // The helper models did not answer this time and no fenced AI may sort: the mail waits for the next check.
+            if (!context.hold) unjudged = true;
           } else if (plan.batch.length && aiAllowed) {
             items.mail = plan.batch;
             pending.mail = [...plan.batch.map((email) => email.id), ...plan.quiet.map((email) => email.id)];
@@ -373,7 +376,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     save();
     if (brief) await deps.report(report);
     const sentence = troubleSentence(trouble);
-    return { ...(run ? { run } : {}), ...(sentence ? { trouble: sentence } : {}), ...(wakeAt !== undefined ? { wakeAt } : {}), ...(read.length && !report.unfenced ? { read } : {}) };
+    return { ...(run ? { run } : {}), ...(sentence ? { trouble: sentence } : {}), ...(wakeAt !== undefined ? { wakeAt } : {}), ...(read.length && !report.unfenced && !unjudged ? { read } : {}) };
   }
 
   function settled(run: RoutineRun): void {

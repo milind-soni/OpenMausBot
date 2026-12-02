@@ -11,7 +11,7 @@ const MINUTE = 60_000;
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; connected?: Partial<Record<ReadApp, boolean>> } = {}) {
+function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; connected?: Partial<Record<ReadApp, boolean>>; helpersAnswer?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-routine-checks-"));
   dirs.push(dir);
   let now = Date.parse("2026-10-22T08:00:00Z");
@@ -49,6 +49,7 @@ function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; con
     dataDir: dir, reads, now: () => now, mayRead: (_bot, app) => options.may?.(app) ?? true, fenced: () => options.fenced ?? true,
     timeZone: () => "UTC", runs: () => runs, dismissedFrom: () => [], report: (report) => { reports.push(report); },
     sorted: (routineId, count) => sorted.push([routineId, count]),
+    ...(options.helpersAnswer === false ? { inbox: { ready: () => true, triage: async () => null } } : {}),
   });
   const routine = (extra: Partial<Routine> = {}): Routine => ({
     id: "watch", name: "Keep an eye on my day", prompt: "Check my day.", target: "bot", botId: "chief", runOn: "maus", enabled: true,
@@ -180,6 +181,14 @@ describe("a routine's checks", () => {
     expect(result.read).toBeUndefined();
     expect(s.reports[0]).toMatchObject({ unfenced: true });
     expect(s.reports[0]!.remind!.map((event) => event.title)).toEqual(["standup"]);
+  });
+
+  it("on an engine that cannot fence, mail the helper models did not sort is not reported as read", async () => {
+    const s = setup({ fenced: false, helpersAnswer: false });
+    s.mail("a", 5);
+    const result = await s.checks.check(s.routine(), { manual: true });
+    expect(result.run).toBeUndefined();
+    expect(result.read).toBeUndefined();
   });
 
   it("reports each reminder once, and names the next time a meeting needs it", async () => {
