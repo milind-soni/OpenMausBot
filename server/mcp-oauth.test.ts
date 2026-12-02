@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import { cardOwner, McpOAuthError, McpOAuthManager, mcpCallbackOrigin, mcpOAuthR
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
 import { startFakeHttpMcp, type FakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
 import { startFakeOAuth, type FakeOAuth, type FakeOAuthOptions } from "./testing/fake-oauth-server.ts";
+import { mcpAuthFile, writeMcpAuthorization } from "./mcp-auth-files.ts";
 import { withFreeSignInPort } from "./testing/ports.ts";
 
 let dir: string;
@@ -225,6 +226,58 @@ describe("McpOAuthManager tokens", () => {
     manager.requireSignIn("docs", mcp.url);
     expect(manager.authState("docs", mcp.url)).toBe("needs-sign-in");
     expect(oauth.counts.revoke).toBe(0);
+  });
+
+  it("removes this server's Authorization files when its sign-in ends or is replaced", async () => {
+    const file = mcpAuthFile(dir, "fixture-bot", "fixture-thread", "docs");
+    const other = mcpAuthFile(dir, "fixture-bot", "fixture-thread", "notes");
+    writeMcpAuthorization(other, "Bearer other");
+    await signedIn(); writeMcpAuthorization(file, "Bearer access");
+    manager.markNeedsSignIn("docs", mcp.url);
+    expect(existsSync(file)).toBe(false);
+    await signedIn(); writeMcpAuthorization(file, "Bearer access");
+    manager.forget("docs");
+    expect(existsSync(file)).toBe(false);
+    await signedIn(); writeMcpAuthorization(file, "Bearer access");
+    await manager.signOut("docs", mcp.url);
+    expect(existsSync(file)).toBe(false);
+    await signedIn(); writeMcpAuthorization(file, "Bearer access");
+    manager.adopt("docs", mcp.url, manager.signInRecord("docs", mcp.url)!, () => true);
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(other)).toBe(true);
+  });
+
+  it("removes a member's bearer from the global auth root when their sign-in ends", async () => {
+    const person = "p_ada";
+    const file = mcpAuthFile(dir, "fixture-bot", "fixture-thread", "docs", person);
+    const other = mcpAuthFile(dir, "fixture-bot", "fixture-thread", "docs", "p_ben");
+    const personal = new McpOAuthManager({ file: join(dir, "people-connections", "mcp-oauth", `${person}.json`), authRoot: dir, owner: person });
+    writeMcpAuthorization(other, "Bearer ben");
+    for (const end of [() => personal.markNeedsSignIn("docs", "https://mcp.example.test"), () => personal.forget("docs"), () => personal.signOut("docs", "https://mcp.example.test")]) {
+      writeMcpAuthorization(file, "Bearer access");
+      await end();
+      expect(existsSync(file)).toBe(false);
+      expect(existsSync(other), "another member's bearer stays").toBe(true);
+    }
+    personal.dispose();
+  });
+
+  it("never rewrites a token fetched before sign-out", async () => {
+    await signedIn();
+    const token = await manager.accessToken("docs", mcp.url);
+    expect(token).not.toBeNull();
+    const file = mcpAuthFile(dir, "fixture-bot", "fixture-thread", "docs");
+    await manager.signOut("docs", mcp.url);
+    expect(manager.isTokenCurrent("docs", mcp.url, token!)).toBe(false);
+    writeMcpAuthorization(file, `Bearer ${token}`, () => manager.isTokenCurrent("docs", mcp.url, token!));
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it("surfaces a failed authorization cleanup", async () => {
+    await setup();
+    const file = mcpAuthFile(dir, "fixture-bot", "fixture-thread", "docs");
+    mkdirSync(file, { recursive: true });
+    expect(() => manager.forget("docs")).toThrow();
   });
 });
 

@@ -428,6 +428,21 @@ describe("encrypted full workspace backups", () => {
     }
   });
 
+  it("never lists a conversation's remote MCP Authorization file in a backup manifest", async () => {
+    const source = directory();
+    mkdirSync(join(source, "mcp-auth", "bot", "thread"), { recursive: true, mode: 0o700 });
+    writeFileSync(join(source, "mcp-auth", "bot", "thread", "server"), "Bearer SOURCE_MCP_BEARER", { mode: 0o600 });
+    mkdirSync(join(source, "attachments"));
+    writeFileSync(join(source, "attachments", "note.txt"), "ordinary user file");
+    const exported = await createWorkspaceBackup(source, { password: "disposable-backup-password" });
+    const staged = await stageWorkspaceBackup(source, exported.path, { password: "disposable-backup-password" });
+    const staging = join(source, ".backups", staged.id, "staged");
+    const paths: string[] = readJson(join(staging, "manifest.json")).entries.map((entry: { path: string }) => entry.path);
+    expect(paths).toContain("attachments/note.txt");
+    expect(paths.some((path) => path.startsWith("mcp-auth"))).toBe(false);
+    expect(existsSync(join(staging, "data", "mcp-auth"))).toBe(false);
+  });
+
   it("leaves the bot box's live sockets and filter out, so a Cloud home with the box on can still be backed up and brought home", async () => {
     // Seen in the real app on Oct 22: a Cloud that ended could not bring its chats home, because its export stopped at
     // "Cannot back up special or live runtime file: box/broker.sock" (the T0 credential broker's socket).

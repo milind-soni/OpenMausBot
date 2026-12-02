@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { spawn } from "node:child_process";
 import { createConnection, type AddressInfo } from "node:net";
@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ProviderInstance, RuntimeEvent } from "../contracts.ts";
 import { DATA_DIR, NATIVE_DIR } from "../config.ts";
+import { mcpAuthBotDir } from "../mcp-gate-config.ts";
 import { flushNativeLog } from "./native.ts";
 import { ChatGptPlanAuthController } from "./chatgpt-plan-auth.ts";
 import { chatgptAccountHome } from "./codex-account-home.ts";
@@ -227,6 +228,23 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(seen.calls.map((call: { method: string }) => call.method)).toContain("thread/resume");
     expect(seen.mcpReadyAtTurnStart).toBe(true);
   });
+
+  it("ends the turn with an error when a remote server's authorization file cannot be written", async () => {
+    const botId = "codex-auth-write", botDir = mcpAuthBotDir(botId);
+    rmSync(botDir, { recursive: true, force: true });
+    mkdirSync(dirname(botDir), { recursive: true });
+    writeFileSync(botDir, "not a directory");
+    try {
+      await create({ environment: { HOME: scratch, CODEX_HOME: join(scratch, ".codex") } });
+      const { turnId } = await instance.adapter.sendTurn({ threadId: "t-auth-write", botId, text: "Fixture",
+        integrations: { custom: { notes: { type: "http", url: "https://example.test/notes", headers: { Authorization: "Bearer disposable" } } } } });
+      await expect(recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId, 5_000)).resolves.toMatchObject({ ok: false, stopReason: "spawn_error" });
+      expect(recorder.events.filter((event) => event.type === "turn.completed" && event.turnId === turnId)).toHaveLength(1);
+      expect(recorder.events.some((event) => event.type === "runtime.error" && event.turnId === turnId)).toBe(true);
+    } finally {
+      rmSync(botDir, { recursive: true, force: true });
+    }
+  }, 20_000);
 
   it("stops a turn still waiting for its MCP servers without starting it", async () => {
     mkdirSync(NATIVE_DIR, { recursive: true });

@@ -9,7 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR, ensureDirs, instanceConfigs, NATIVE_DIR, type AppConfig } from "../config.ts";
 import { TurnAuthenticationRefusedError, type ProviderInstance, type SendTurnInput } from "../contracts.ts";
-import { UNGATED_MCP_OUTPUT_TOKENS } from "../mcp-gate-config.ts";
+import { UNGATED_MCP_OUTPUT_TOKENS, mcpAuthServerDir } from "../mcp-gate-config.ts";
+import { botBox } from "../bot-box/box.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { BACKGROUND_CALL_TIMEOUT_MS, BACKGROUND_SETTINGS, backgroundCallArgs } from "./claude-background.ts";
 import { claudeHookSettings } from "./claude-hooks.ts";
@@ -2839,6 +2840,30 @@ describe("ClaudeDriver turns (fake CLI)", () => {
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
     expect(seen.mcpConfig.mcpServers.hosted).toEqual({ type: "http", url: "https://example.test/mcp" });
+  });
+
+  it("boxes a gated project server's bearer in its own per-server folder, not the whole owner folder", async () => {
+    await create();
+    const dump = join(scratch, "scoped-project-mcp.json");
+    process.env.FAKE_CLAUDE_DUMP = dump;
+    const projectDir = join(scratch, "scoped-project");
+    mkdirSync(projectDir, { recursive: true });
+    writeFileSync(join(projectDir, ".mcp.json"), JSON.stringify({ mcpServers: { docs: { type: "http", url: "https://docs.example.test/mcp", headers: { Authorization: "Bearer project" } } } }));
+    const realSpawn = procs.spawnCli;
+    const boxes: Array<{ box?: { ro?: readonly string[] } } | undefined> = [];
+    const spawnSpy = vi.spyOn(procs, "spawnCli").mockImplementation(((cli: string, args: string[], opts: { box?: { ro?: readonly string[] } } & Record<string, unknown>, owner?: "bot") => {
+      if (owner === "bot") boxes.push(opts);
+      return realSpawn(cli, args, opts as Parameters<typeof procs.spawnCli>[2], owner);
+    }) as unknown as typeof procs.spawnCli);
+    const enabled = vi.spyOn(botBox, "enabled").mockReturnValue(true);
+    try {
+      await instance.adapter.sendTurn({ threadId: "t-scoped-project", text: "hi", cwd: projectDir, toolScope: { allow: ["native:*", "mcp:docs:read"] } });
+      await recorder.until((e) => e.type === "turn.completed");
+    } finally {
+      enabled.mockRestore();
+      spawnSpy.mockRestore();
+    }
+    expect(boxes.at(-1)?.box?.ro).toEqual([mcpAuthServerDir("t-scoped-project", undefined, "local", "docs")]);
   });
 
   it("survives a malformed or missing project .mcp.json", async () => {

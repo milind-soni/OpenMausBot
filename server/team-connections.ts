@@ -18,6 +18,7 @@ import { writeFileAtomic } from "./atomic.ts";
 import type { AppConfig } from "./config.ts";
 import { removeUserConnections } from "./composio-project.ts";
 import { keepSessionWith } from "./composio-session.ts";
+import { forgetMcpAuthorizationValue, forgetMcpOwnerAuthorization, forgetMcpServerEverywhere } from "./mcp-auth-files.ts";
 import { McpOAuthManager, type McpRefreshOutcome, type McpSignInPhase } from "./mcp-oauth.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
 
@@ -327,7 +328,9 @@ export class PeopleConnections {
   }
   deleteKey(person: string, name: string): void {
     const file = this.keys();
-    if (!file.people[person]?.servers[name]) return;
+    const key = file.people[person]?.servers[name];
+    if (!key) return;
+    forgetMcpAuthorizationValue(this.options.dataDir, name, person, key.value);
     delete file.people[person]!.servers[name];
     this.write("mcp-keys.json", file);
   }
@@ -343,7 +346,7 @@ export class PeopleConnections {
     if (!manager) {
       this.ensureDir();
       manager = new McpOAuthManager({
-        file: join(this.dir, "mcp-oauth", `${person}.json`), clients: this.options.clients, isOwnerLive: this.options.isOwnerLive,
+        file: join(this.dir, "mcp-oauth", `${person}.json`), authRoot: this.options.dataDir, owner: person, clients: this.options.clients, isOwnerLive: this.options.isOwnerLive,
         onSettled: (name: string, phase: McpSignInPhase, owner: string) => {
           if (phase === "succeeded") this.options.onChanged?.(person, "mcp", name);
           this.options.onSettled?.(name, phase, owner);
@@ -385,6 +388,7 @@ export class PeopleConnections {
   }
   /** An MCP server was removed: every person's key and sign-in for it go too. */
   forgetServer(name: string): void {
+    forgetMcpServerEverywhere(this.options.dataDir, name);
     const file = this.keys();
     let changed = false;
     for (const record of Object.values(file.people)) if (record.servers[name]) { delete record.servers[name]; changed = true; }
@@ -410,6 +414,7 @@ export class PeopleConnections {
     }
     const keys = this.keys();
     if (keys.people[person]) { delete keys.people[person]; this.write("mcp-keys.json", keys); }
+    forgetMcpOwnerAuthorization(this.options.dataDir, person);
     this.managers.get(person)?.dispose();
     this.managers.delete(person);
     rmSync(join(this.dir, "mcp-oauth", `${person}.json`), { force: true });

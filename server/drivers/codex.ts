@@ -460,8 +460,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           const hash = createHash("sha256").update(mountName).digest("hex");
           // Codex starts MCP children with only a few env names.
           const proxy = turn.toolScope === undefined && "url" in server
-            ? mcpStdioServer(server, { nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, ...(directory ? { directory: { name } } : {}), configEnvName: `OMB_REMOTE_MCP_CONFIG_${hash}`, sourceEnv: env, apps, auth: { threadId, ...(turn.botId ? { botId: turn.botId } : {}), name } })
-            : gateServer({ name, server, threadId, ...(turn.botId ? { botId: turn.botId } : {}), budget: 0, toolScope: turn.toolScope, nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, configEnvName: `OMB_GATE_CONFIG_${hash}`, directory, sourceEnv: env, apps });
+            ? mcpStdioServer(server, { nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, ...(directory ? { directory: { name } } : {}), configEnvName: `OMB_REMOTE_MCP_CONFIG_${hash}`, sourceEnv: env, apps, auth: { threadId, ...(turn.botId ? { botId: turn.botId } : {}), name, owner: turn.integrations?.customAuth?.ownerFor(name) ?? "local", current: () => turn.integrations?.customAuth?.current(name) ?? true } })
+            : gateServer({ name, server, threadId, ...(turn.botId ? { botId: turn.botId } : {}), budget: 0, toolScope: turn.toolScope, nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, configEnvName: `OMB_GATE_CONFIG_${hash}`, directory, sourceEnv: env, authOwner: turn.integrations?.customAuth?.ownerFor(name) ?? "local", authCurrent: () => turn.integrations?.customAuth?.current(name) ?? true, apps });
           if (proxy && directory) directoryMounts.add(mountName);
           if (!proxy) return null;
           const shared = { ...proxy.env };
@@ -497,12 +497,14 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         // A `-c` override merges with a same-named server in config.toml, and stdio over url is
         // "invalid configuration" that kills the turn, so such a server mounts under its own name.
         const takenMcpNames = new Set([...declaredInCodexConfig, ...selectedMcp.keys(), ...(turn.integrations?.phone ? ["openmausbot_phone"] : [])]);
-        for (const [name, server] of Object.entries(turn.integrations?.custom ?? {}).filter(([name, server]) => turn.toolScope !== undefined || !codexConfigRunsServer(codexConfig, name, server))) {
-          const mountName = mountedMcpServerName(name, takenMcpNames);
-          takenMcpNames.add(mountName);
-          if (mountName !== name) noteRenamedMcpServer(name, mountName);
-          mountSelected(name, mountName, server, "prompt", turn.toolScope === undefined && !("url" in server) ? boxProxyEnvNames() : []);
-        }
+        try {
+          for (const [name, server] of Object.entries(turn.integrations?.custom ?? {}).filter(([name, server]) => turn.toolScope !== undefined || !codexConfigRunsServer(codexConfig, name, server))) {
+            const mountName = mountedMcpServerName(name, takenMcpNames);
+            takenMcpNames.add(mountName);
+            if (mountName !== name) noteRenamedMcpServer(name, mountName);
+            mountSelected(name, mountName, server, "prompt", turn.toolScope === undefined && !("url" in server) ? boxProxyEnvNames() : []);
+          }
+        } catch (error) { authBridge?.close(); if (!announced) { announced = true; emit({ ...base(threadId, turnId), type: "turn.started" }); } emit({ ...base(threadId, turnId), type: "runtime.error", message: error instanceof Error ? error.message : String(error) }); emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: "spawn_error", cost: null, unsent: true }); return; }
         if (turn.integrations?.phone) {
           if (turn.toolScope !== undefined) {
             mountSelected("phone", "openmausbot_phone", turn.integrations.phone);
@@ -551,14 +553,11 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const connection = reused?.connection ?? new CodexConnection(spawnHoldingSlot(releaseSlot, () => spawnCli(...codexLaunch(config.cli, appServerArgs), {
           cwd: turn.cwd ?? homedir(),
           env,
-          stdio: ["pipe", "pipe", "pipe"], box: { ...customBox.box, engine: DRIVER_KIND, ...(authBridge ? { rw: [authBridge.socketPath] } : {}), ro: mcpAuthRo(turn) },
+          stdio: ["pipe", "pipe", "pipe"], box: { ...customBox.box, engine: DRIVER_KIND, ...(authBridge ? { rw: [authBridge.socketPath] } : {}), ro: mcpAuthRo([...selectedMcp.values()]) },
         }, "bot")));
         const child = connection.child;
 
-      let abandoned = false, resumedNativeThread = false, busySession = false;
-      let codexThreadId: string | null = null;
-      let codexTurnId: string | null = null;
-      let startingNativeTurn = false;
+      let abandoned = false, resumedNativeThread = false, busySession = false, codexThreadId: string | null = null, codexTurnId: string | null = null, startingNativeTurn = false;
       const earlyNotifications: any[] = [];
       const mcpStartup = reused ? null : mcpStartupTracker(child);
       let mcpFailed = false, keepable: { configDigest: string; cwd: string; identity: CodexIdentityInputs; provider: string | null; model: string | null; carried: { initialized: any; approvalParams: CodexApprovalParams; rolloutPath: unknown } } | null = null;

@@ -370,6 +370,22 @@ describe("MCP servers each person connects", () => {
     expect(host.engineMcp(BOT).mail, "with no conversation in view: the team's only").toBeUndefined();
   });
 
+  it("guards a member's OAuth bearer but leaves their saved key alone", async () => {
+    const { host, dataDir } = setup({ requester: { "ada-chat": ADA } });
+    adaConnected(host, dataDir);
+    const key = await host.turnMcp(BOT, "ada-chat", "g");
+    const keyAuth = host.customAuthFor("ada-chat", "g", key, key)!;
+    expect(keyAuth.ownerFor("mail")).toBe(ADA);
+    expect(keyAuth.current("mail"), "a saved key is not an OAuth token").toBe(true);
+    const oauth = host.people.oauth(ADA);
+    oauth.adopt("mail", "https://mail.example/mcp", { url: "https://mail.example/mcp", state: "signed-in", tokens: { access: "ada-access" } });
+    const signed = await host.turnMcp(BOT, "ada-chat", "g");
+    const auth = host.customAuthFor("ada-chat", "g", signed, signed)!;
+    expect(auth.current("mail")).toBe(true);
+    await oauth.signOut("mail", "https://mail.example/mcp");
+    expect(auth.current("mail")).toBe(false);
+  });
+
   it("pins a member's key to the server's address: re-pointed, it is not sent", async () => {
     const { host, dataDir } = setup({ servers: { mail: { type: "http", url: "https://elsewhere.example/mcp", headers: {}, enabled: true } } });
     adaConnected(host, dataDir);

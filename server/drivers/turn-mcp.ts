@@ -41,12 +41,13 @@ export function turnStdioMcpServers(turn: SendTurnInput, options: { schemaProfil
   // server's tools come ahead of composio's pack, and a tool budget's remainder reaches them first. A residual name
   // collision still keeps the built-in, the aggregation included.
   for (const [name, server] of Object.entries(turn.integrations?.custom ?? {})) {
+    if (turn.toolScope !== undefined && !canUseMcpServer(turn.toolScope, name)) continue;
     if (servers.some((existing) => existing.name === name)
       || (name === "composio" && turn.integrations?.composio)
       || (name === OWN_APPS_SERVER && turn.integrations?.composioOwn)) continue;
     const apps = appMountFor(name, turn);
     if (apps && !("url" in server)) observedCommands.set(name, apps);
-    const stdio = "url" in server ? mcpStdioServer(server, { nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, ...(apps ? { apps } : {}), auth: { threadId: turn.threadId, ...(turn.botId ? { botId: turn.botId } : {}), name } })
+    const stdio = "url" in server ? mcpStdioServer(server, { nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, ...(apps ? { apps } : {}), auth: { threadId: turn.threadId, ...(turn.botId ? { botId: turn.botId } : {}), name, owner: turn.integrations?.customAuth?.ownerFor(name) ?? "local", current: () => turn.integrations?.customAuth?.current(name) ?? true } })
       : (apps || schemaProfile) && turn.toolScope === undefined
         ? gateServer({ name, server, threadId: turn.threadId, budget: 0, nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, ...(apps ? { apps } : {}), schemaProfile })
       : server;

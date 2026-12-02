@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter, once } from "node:events";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -11,6 +11,7 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { CALL_TOOL, DESCRIBE_TOOL, INSTRUCTIONS_CHARS, SEARCH_TOOL, SIGNATURE_CHARS } from "./mcp-directory.ts";
 import { gateServer, mcpStdioServer } from "./mcp-gate-config.ts";
+import { writeMcpAuthorization } from "./mcp-auth-files.ts";
 import { SERVER_ROOT } from "./proxy-paths.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { startFakeHttpMcp, type FakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
@@ -24,7 +25,7 @@ import { TEXT_ONLY_TOOLS_ENV } from "./mcp-text-only.ts";
 const TOKEN = "disposable-remote-fixture-token";
 type Frame = { id?: string | number; method?: string; params?: Record<string, unknown> };
 
-async function remoteFixture(mode: "http" | "event-stream" | "sse", options: { strictMetaVersion?: boolean; echoProtocolVersion?: string; token?: () => string } = {}) {
+async function remoteFixture(mode: "http" | "event-stream" | "sse", options: { strictMetaVersion?: boolean; echoProtocolVersion?: string; token?: () => string; acceptAny?: boolean } = {}) {
   const calls: string[] = [];
   const frames: Frame[] = [];
   const headers: IncomingMessage["headers"][] = [];
@@ -34,7 +35,7 @@ async function remoteFixture(mode: "http" | "event-stream" | "sse", options: { s
   const closed = new Promise<void>((resolve) => { signalClosed = resolve; });
   const server = createServer((req, res) => {
     void (async () => {
-      if (req.headers.authorization !== `Bearer ${options.token?.() ?? TOKEN}`) return res.writeHead(401).end();
+      if (!options.acceptAny && req.headers.authorization !== `Bearer ${options.token?.() ?? TOKEN}`) return res.writeHead(401).end();
       if (req.method === "DELETE") { signalClosed(); return res.writeHead(204).end(); }
       if (mode === "sse" && req.method === "GET") {
         streams.add(res);
@@ -191,6 +192,23 @@ describe("scoped remote MCP subprocess", () => {
     send({ id: 3, method: "tools/call", params: { name: "read", arguments: {} } });
     expect((await answer()).result.content[0].text).toBe("read completed");
     expect(fixture.headers.at(-1)!.authorization).toBe("Bearer renewed-token-b");
+  });
+
+  it("sends no Authorization rather than its original header when the current file cannot be read", async () => {
+    fixture = await remoteFixture("http", { acceptAny: true });
+    const auth = { threadId: "fixture-missing-file", botId: "fixture-bot", name: "notes" };
+    const descriptor = mcpStdioServer({ ...fixture.spec, headers: { Authorization: "Bearer original-token" } }, { auth })!;
+    const file = descriptor.env!["OMB_REMOTE_MCP_AUTH_FILE"]!;
+    writeMcpAuthorization(file, "Bearer current-token");
+    start({ command: descriptor.command, args: descriptor.args ?? [], env: descriptor.env ?? {} });
+    await initialize();
+    send({ id: 2, method: "tools/call", params: { name: "read", arguments: {} } });
+    expect((await answer()).result.content[0].text).toBe("read completed");
+    expect(fixture.headers.at(-1)!.authorization).toBe("Bearer current-token");
+    rmSync(file);
+    send({ id: 3, method: "tools/call", params: { name: "read", arguments: {} } });
+    expect((await answer()).result.content[0].text).toBe("read completed");
+    expect(fixture.headers.at(-1)!).not.toHaveProperty("authorization");
   });
 
   it.each(["http", "sse"] as const)("cancels an in-flight %s call using its remote request ID", async (mode) => {

@@ -220,6 +220,8 @@ export interface SendTurnInput {
     mcpApps?: Record<string, { extension: boolean }>;
     /** Characters of one tool result per `custom` server; 0 = never trim, a missing name = the app default. */
     customResultBudgets?: Record<string, number>;
+    /** The owner and current-token check for `custom` URL servers: a driven per-request file must never carry a revoked token. */
+    customAuth?: CustomMcpAuthorization;
   };
   cwd?: string;
   /** Engines with no working folder (the chat drivers): where an MCP result too big for the model is saved whole; a folder attach_file can deliver from. */
@@ -254,6 +256,13 @@ export interface RemoteMcpSpec {
 }
 
 export type McpServerSpec = StdioMcpSpec | RemoteMcpSpec;
+
+export interface CustomMcpAuthorization {
+  /** The member or stable local owner whose bearer `custom[name]` carries. */
+  ownerFor(name: string): string;
+  /** Whether the bearer in `custom[name]` is still the current sign-in when a driver writes its per-request file. */
+  current(name: string): boolean;
+}
 
 export interface TurnStartResult {
   turnId: TurnId;

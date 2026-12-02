@@ -1,5 +1,4 @@
 // This client never logs a header value.
-import { readFileSync } from "node:fs";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { BlockList, isIP } from "node:net";
@@ -47,16 +46,7 @@ export const REMOTE_MCP_CONFIG_ENV = /^OMB_REMOTE_MCP_CONFIG_[a-f0-9]{64}$/;
 /** Names the file whose contents are the current Authorization value a long-lived proxy presents; empty means none. */
 export const REMOTE_MCP_AUTH_FILE_ENV = "OMB_REMOTE_MCP_AUTH_FILE";
 
-/** undefined: no file named or unreadable, so the spec's own header stands. null: the app now sends no authorization. */
-export function readAuthorizationFile(path: string | undefined): string | null | undefined {
-  if (!path) return undefined;
-  try {
-    const value = readFileSync(path, "utf8").trim();
-    return value ? value : null;
-  } catch {
-    return undefined;
-  }
-}
+export { readMcpAuthorization as readAuthorizationFile } from "./mcp-auth-files.ts";
 
 interface JsonRpcMessage {
   jsonrpc?: unknown;

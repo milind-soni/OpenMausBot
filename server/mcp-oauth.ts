@@ -2,9 +2,11 @@
 // compared in constant time, single-valued parameters, and a listener that lives only until its last sign-in settles.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import type { McpServerSpec } from "./contracts.ts";
+import { forgetMcpServerAuthorization } from "./mcp-auth-files.ts";
 import { discoverMcpAuth, isMicrosoftIdentityIssuer, type McpAuthMetadata } from "./mcp-oauth-discovery.ts";
 import { McpOAuthStore, type McpOAuthRecord, type McpOAuthTokens } from "./mcp-oauth-store.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
@@ -248,6 +250,8 @@ function registrationRefusal(response: Response, description: unknown): string {
 
 export class McpOAuthManager {
   private readonly store: McpOAuthStore;
+  private readonly authRoot: string;
+  private readonly owner: string;
   private readonly lifetimeMs: number;
   private readonly isOwnerLive: (owner: string) => boolean;
   private readonly flows = new Map<string, Flow>();
@@ -263,11 +267,13 @@ export class McpOAuthManager {
   /** `clients` is read when needed: an app's secret is never copied into this store. `onSettled` hears each sign-in end
    * once, except when the server shuts down. `onRefresh` hears how each refresh ended. */
   constructor(options: {
-    file: string; lifetimeMs?: number; clients?: (name: string, url: string) => McpOAuthClientConfig | undefined; isOwnerLive?: (owner: string) => boolean;
+    file: string; authRoot?: string; owner?: string; lifetimeMs?: number; clients?: (name: string, url: string) => McpOAuthClientConfig | undefined; isOwnerLive?: (owner: string) => boolean;
     onSettled?(name: string, phase: McpSignInPhase, owner: string): void;
     onRefresh?(name: string, outcome: McpRefreshOutcome): void;
   }) {
     this.store = new McpOAuthStore(options.file);
+    this.authRoot = options.authRoot ?? dirname(options.file);
+    this.owner = options.owner ?? "local";
     this.isOwnerLive = options.isOwnerLive ?? (() => true);
     this.onSettled = options.onSettled ?? (() => {});
     this.onRefresh = options.onRefresh ?? (() => {});
@@ -304,6 +310,7 @@ export class McpOAuthManager {
     if (current && this.authState(name, url) === "signed-in" && !replaces?.(current)) return "kept";
     this.cancel(name);
     this.store.put(name, { ...record, url, state: record.tokens ? "signed-in" : "needs-sign-in" });
+    this.forgetAuthorizationFiles(name);
     // The sign-in that was replaced brought its own token: the mark of the old one no longer means anything.
     this.store.forgetSpentRefresh(name);
     return "adopted";
@@ -312,6 +319,7 @@ export class McpOAuthManager {
   markNeedsSignIn(name: string, url: string): void {
     const { tokens: _dropped, ...rest } = this.store.get(name, url) ?? { url };
     this.store.put(name, { ...rest, url, state: "needs-sign-in" });
+    this.forgetAuthorizationFiles(name);
   }
 
   /** A probe that sent no credentials found that the server wants a sign-in this entry doesn't hold. Never touches a
@@ -411,6 +419,7 @@ export class McpOAuthManager {
     this.cancel(name);
     const record = this.store.get(name, url);
     this.store.delete(name);
+    this.forgetAuthorizationFiles(name);
     const token = record?.tokens?.refresh ?? record?.tokens?.access;
     if (record?.revocationEndpoint && token) {
       await postForm(record.revocationEndpoint, { token }, this.recordClient(name, record) ?? undefined).catch(() => undefined);
@@ -421,6 +430,18 @@ export class McpOAuthManager {
     this.cancel(name);
     this.flows.delete(name);
     this.store.delete(name);
+    this.forgetAuthorizationFiles(name);
+  }
+
+  /** A sign-in that ended leaves no per-conversation bearer behind for an open proxy. */
+  private forgetAuthorizationFiles(name: string): void {
+    forgetMcpServerAuthorization(this.authRoot, name, this.owner);
+  }
+
+  /** Whether `token` is still this manager's current access token for the entry; false after sign-out, replacement, or a refresh. */
+  isTokenCurrent(name: string, url: string, token: string): boolean {
+    const record = this.store.get(name, url);
+    return Boolean(record && record.state === "signed-in" && record.tokens && record.tokens.access === token);
   }
 
   accessToken(name: string, url: string): Promise<string | null> {

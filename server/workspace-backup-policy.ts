@@ -44,6 +44,8 @@ export function excludedWorkspaceAuthPath(path: string): boolean {
   if (inSecretFolder(path)) return true;
   if (/^command-allowlist\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   if (/^mcp-oauth\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
+  // The proxy's per-conversation bearer: the app can write it again, and a backup must never carry another device's token.
+  if (/^mcp-auth(?:\/|$)/.test(path)) return true;
   // A "Sign in with Boat" connection kept by an app run from source: like the pasted key, it never leaves this computer.
   if (/^boat-sign-in\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // Bot API keys saved for teammates on other servers stay on the server they were saved on, like any other credential.

@@ -13,6 +13,9 @@ import * as procs from "../../procs.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { createAcpDriver, type AcpSupport } from "./core.ts";
+import { mcpAuthBotDir, mcpAuthServerDir } from "../../mcp-gate-config.ts";
+import { mcpAuthFile } from "../../mcp-auth-files.ts";
+import { DATA_DIR } from "../../config.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fake-acp-cli.ts");
 
@@ -115,6 +118,39 @@ describe("ACP threads sharing one agent process", () => {
     const g = await fixture({ shareProcess: false });
     await Promise.all([g.run("thread-a"), g.run("thread-b")]);
     expect(g.spawned).toHaveLength(2);
+  });
+
+  it("gives a turn remote MCP servers its own process and only that conversation's Authorization folder", async () => {
+    const f = await fixture();
+    const custom = { notes: { type: "http" as const, url: "https://mcp.example.test/mcp", headers: { Authorization: "Bearer disposable" } } };
+    await f.run("thread-a");
+    await f.run("thread-a", { botId: "bot-auth", integrations: { custom } });
+    await f.run("thread-b", { botId: "bot-auth", integrations: { custom } });
+    expect(f.spawned).toHaveLength(3);
+    const boxes = vi.mocked(procs.spawnCli).mock.calls.filter((call) => call[3] === "bot").map((call) => (call[2] as { box?: { ro?: readonly string[] } }).box);
+    expect(boxes.at(-2)?.ro).toEqual([mcpAuthServerDir("thread-a", "bot-auth", "local", "notes")]);
+    expect(boxes.at(-1)?.ro).toEqual([mcpAuthServerDir("thread-b", "bot-auth", "local", "notes")]);
+    expect(boxes.some((box) => box?.ro?.includes(mcpAuthBotDir("bot-auth")))).toBe(false);
+  });
+
+  it("binds only the owner folder its turn names, not another member's", async () => {
+    const f = await fixture();
+    const custom = { notes: { type: "http" as const, url: "https://mcp.example.test/mcp", headers: { Authorization: "Bearer disposable" } } };
+    await f.run("thread-a", { botId: "bot-auth", integrations: { custom, customAuth: { ownerFor: () => "p_ada", current: () => true } } });
+    const call = vi.mocked(procs.spawnCli).mock.calls.filter((spawn) => spawn[3] === "bot").at(-1);
+    expect((call?.[2] as { box?: { ro?: readonly string[] } } | undefined)?.box?.ro).toEqual([mcpAuthServerDir("thread-a", "bot-auth", "p_ada", "notes")]);
+  });
+
+  it("binds only the server folders the turn keeps, so a scoped-out server's bearer stays off the box", async () => {
+    const f = await fixture();
+    const custom = {
+      notes: { type: "http" as const, url: "https://notes.example.test/mcp", headers: { Authorization: "Bearer notes" } },
+      docs: { type: "http" as const, url: "https://docs.example.test/mcp", headers: { Authorization: "Bearer docs" } },
+    };
+    await f.run("thread-scoped", { botId: "bot-auth", integrations: { custom }, toolScope: { allow: ["native:*", "mcp:notes:*"] } });
+    const call = vi.mocked(procs.spawnCli).mock.calls.filter((spawn) => spawn[3] === "bot").at(-1);
+    expect((call?.[2] as { box?: { ro?: readonly string[] } } | undefined)?.box?.ro).toEqual([mcpAuthServerDir("thread-scoped", "bot-auth", "local", "notes")]);
+    expect(existsSync(mcpAuthFile(DATA_DIR, "bot-auth", "thread-scoped", "docs"))).toBe(false);
   });
 
   it("gives each folder in a process to one thread for the process's life, since the agent keeps MCP servers per folder", async () => {

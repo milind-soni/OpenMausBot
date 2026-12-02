@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseToolScope, type ToolScope } from "../shared/tool-scope.ts";
 
@@ -9,6 +8,7 @@ import { unbridgedServer } from "./drivers/agents-bridge.ts";
 import { GATE_APPS_ENV, REMOTE_MCP_APPS_ENV, type AppMount } from "./mcp-app-observer.ts";
 import { DEFAULT_RESULT_BUDGET, QUERY_TOOL_NAME } from "./mcp-trim.ts";
 import { REMOTE_MCP_CONFIG_ENV, REMOTE_MCP_AUTH_FILE_ENV, remoteMcpSpec } from "./mcp-http.ts";
+import { mcpAuthBotFolder as authBotFolder, mcpAuthFile as authFile, mcpAuthServerFolder as authServerFolder, writeMcpAuthorization } from "./mcp-auth-files.ts";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { TOOL_SCHEMA_PROFILE_ENV, type ToolSchemaProfileId } from "./tool-schema-profile.ts";
 
@@ -134,39 +134,54 @@ export interface StdioServerOptions {
   apps?: AppMount;
   /** The conversation and server name a remote proxy belongs to, so the proxy reads the current Authorization per
    * request (issue #4196): the app rewrites the file each turn, and the engine's open session picks the new token up. */
-  auth?: { threadId: string; botId?: string; name: string };
+  auth?: { threadId: string; botId?: string; name: string; owner?: string; current?: () => boolean; dataDir?: string };
 }
 
-/** One conversation's Authorization files: the folder a box binds read-only, named so no other bot's reaches a box. */
-export function mcpAuthDir(threadId: string, botId?: string): string {
-  return join(mcpAuthBotDir(botId), createHash("sha256").update(threadId).digest("hex").slice(0, 24));
+/** One owner's Authorization folder in a conversation: a box binds only the owner folders its turn uses. */
+export function mcpAuthServerDir(threadId: string, botId: string | undefined, owner: string, name: string): string {
+  return authServerFolder(DATA_DIR, botId, threadId, owner, name);
 }
 
-/** Every conversation of one bot: what a shared engine process that serves them all may read. */
 export function mcpAuthBotDir(botId?: string): string {
-  const digest = createHash("sha256").update(botId ?? "").digest("hex").slice(0, 24);
-  return join(DATA_DIR, "mcp-auth", digest);
+  return authBotFolder(DATA_DIR, botId);
 }
 
-/** The Authorization folder a box binds read-only for this turn's remote MCP proxies (issue #4196); undefined when the
- * turn mounts no remote custom server. `shared`: the engine process serves every conversation of the bot. */
-export function mcpAuthRo(turn: Pick<SendTurnInput, "threadId" | "botId" | "integrations">, shared = false): string[] | undefined {
-  return Object.values(turn.integrations?.custom ?? {}).some((server) => "url" in server)
-    ? [shared ? mcpAuthBotDir(turn.botId) : mcpAuthDir(turn.threadId, turn.botId)] : undefined;
+function envValue(env: unknown, name: string): string | undefined {
+  if (Array.isArray(env)) {
+    const pair = env.find((item) => (item as { name?: unknown })?.name === name);
+    return typeof (pair as { value?: unknown })?.value === "string" ? (pair as { value: string }).value : undefined;
+  }
+  if (!env || typeof env !== "object") return undefined;
+  const value = (env as Record<string, unknown>)[name];
+  return typeof value === "string" ? value : undefined;
 }
 
-function mcpAuthFile(threadId: string, botId: string | undefined, name: string): string {
-  const digest = createHash("sha256").update(name).digest("hex").slice(0, 24);
-  return join(mcpAuthDir(threadId, botId), digest);
-}
-
-/** In place, so a box bound to this file's folder keeps seeing each turn's rewrite. */
-function writeAuthorization(file: string, value: string | undefined): void {
+function authFileOf(server: unknown): string | undefined {
+  if (!server || typeof server !== "object") return undefined;
+  const env = (server as { env?: unknown }).env;
+  const direct = envValue(env, REMOTE_MCP_AUTH_FILE_ENV);
+  if (direct) return direct;
+  const upstream = envValue(env, "OMB_GATE_UPSTREAM");
+  if (!upstream) return undefined;
   try {
-    if (readFileSync(file, "utf8") === (value ?? "")) return;
-  } catch {}
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  writeFileSync(file, value ?? "", { mode: 0o600 });
+    return envValue((JSON.parse(upstream) as { env?: unknown }).env, REMOTE_MCP_AUTH_FILE_ENV);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The Authorization folders a box binds read-only for the servers this turn actually runs: one folder per proxied server
+ * (issue #4196), so a tool scope that excludes a server never binds its bearer, and an atomic rewrite inside a bound
+ * folder stays visible. */
+export function mcpAuthRo(built: Record<string, unknown> | readonly unknown[]): string[] | undefined {
+  const folders = new Set<string>();
+  for (const server of Array.isArray(built) ? built : Object.values(built)) {
+    const file = authFileOf(server);
+    if (file) folders.add(dirname(file));
+  }
+  if (!folders.size) return undefined;
+  for (const folder of folders) mkdirSync(folder, { recursive: true, mode: 0o700 });
+  return [...folders];
 }
 
 export function mcpStdioServer(server: unknown, options: StdioServerOptions = {}): StdioServer | null {
@@ -190,8 +205,8 @@ export function mcpStdioServer(server: unknown, options: StdioServerOptions = {}
     ...(options.apps ? { [REMOTE_MCP_APPS_ENV]: JSON.stringify(options.apps) } : {}),
   };
   if (options.auth) {
-    const file = mcpAuthFile(options.auth.threadId, options.auth.botId, options.auth.name);
-    writeAuthorization(file, Object.entries(remote.headers).find(([key]) => key.toLowerCase() === "authorization")?.[1]);
+    const file = authFile(options.auth.dataDir ?? DATA_DIR, options.auth.botId, options.auth.threadId, options.auth.name, options.auth.owner);
+    writeMcpAuthorization(file, Object.entries(remote.headers).find(([key]) => key.toLowerCase() === "authorization")?.[1], options.auth.current);
     settings[REMOTE_MCP_AUTH_FILE_ENV] = file;
   }
   return {
@@ -219,6 +234,9 @@ export function gateServer(input: {
   directory?: boolean;
   sourceEnv?: NodeJS.ProcessEnv | Record<string, string | undefined>;
   gateRemote?: boolean;
+  authOwner?: string;
+  authCurrent?: () => boolean;
+  authDataDir?: string;
   apps?: AppMount;
   /** The engine's provider limits each listed tool schema, so the gate fits them to its profile. */
   schemaProfile?: ToolSchemaProfileId;
@@ -238,7 +256,7 @@ export function gateServer(input: {
     sourceEnv: input.sourceEnv,
     ...(directory ? { directory: { name, ...(scoped ? { toolScope: parsed.scope } : {}) } } : {}),
     ...(apps && remote ? { apps } : {}),
-    ...(remote ? { auth: { threadId: input.threadId, ...(input.botId ? { botId: input.botId } : {}), name } } : {}),
+    ...(remote ? { auth: { threadId: input.threadId, ...(input.botId ? { botId: input.botId } : {}), name, owner: input.authOwner ?? "local", ...(input.authCurrent ? { current: input.authCurrent } : {}), ...(input.authDataDir ? { dataDir: input.authDataDir } : {}) } } : {}),
   };
   if (!scoped && remote && !(input.gateRemote === true && budget > 0)) {
     if (!apps && !limitsTools) return null;

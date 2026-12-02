@@ -425,7 +425,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           return spawnCli(config.cli, childArgs, {
             stdio: ["pipe", "pipe", "pipe"],
             cwd: turn.cwd,
-            box: { rw: [sessionDir, mcpTempDir], engine: DRIVER_KIND, ro: mcpAuthRo(turn) },
+            box: { rw: [sessionDir, mcpTempDir], engine: DRIVER_KIND, ro: mcpAuthRo(mcpServers ?? {}) },
             env: piEnvironment({ ...turnEnv, OMB_MCP_CONFIG: join(mcpTempDir, "mcp.json") }),
           }, "bot");
         } catch (err) {
