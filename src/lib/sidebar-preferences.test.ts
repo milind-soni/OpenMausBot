@@ -15,6 +15,7 @@ import {
   SIDEBAR_SECTION_ORDER_KEY,
   SIMPLE_SIDEBAR_WIDTH_KEY,
   clampSidebarWidth,
+  currentSidebarSort,
   loadPinnedCircles,
   loadPinnedCircleOrder,
   loadUniversalPins,
@@ -313,6 +314,29 @@ describe("sidebar sort preference", () => {
       expect(values.get(SIDEBAR_SORT_KEY)).toBe("manual");
     } finally {
       unsubscribe();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reads back a stored choice, and keeps for this session one the browser would not store", () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => void values.set(key, value),
+    });
+    try {
+      setSidebarSort("recent");
+      // Another tab saves while no sidebar here listens for it.
+      values.set(SIDEBAR_SORT_KEY, "manual");
+      expect(currentSidebarSort()).toBe("manual");
+
+      vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => { throw new Error("quota"); } });
+      setSidebarSort("recent");
+      expect(currentSidebarSort()).toBe("recent");
+    } finally {
+      vi.unstubAllGlobals();
+      vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+      setSidebarSort("manual");
       vi.unstubAllGlobals();
     }
   });

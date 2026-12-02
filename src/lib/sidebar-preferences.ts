@@ -183,18 +183,24 @@ export function loadSidebarSort(storage?: Pick<Storage, "getItem"> | null): Side
   }
 }
 
-export function saveSidebarSort(sort: SidebarSort, storage?: Pick<Storage, "setItem"> | null): void {
+/** Whether the browser stored the choice. */
+export function saveSidebarSort(sort: SidebarSort, storage?: Pick<Storage, "setItem"> | null): boolean {
   try {
     const target = storage === undefined ? (globalThis.localStorage ?? null) : storage;
-    target?.setItem(SIDEBAR_SORT_KEY, sort);
+    if (!target) return false;
+    target.setItem(SIDEBAR_SORT_KEY, sort);
+    return true;
   } catch {
+    return false;
   }
 }
 
+/** Only a choice the browser would not store: a stored one is read back each time, so a change another tab made while
+ * no sidebar listened still shows when one mounts again. */
 let sortSessionChoice: SidebarSort | undefined;
 const sortListeners = new Set<() => void>();
 
-function currentSidebarSort(): SidebarSort {
+export function currentSidebarSort(): SidebarSort {
   return sortSessionChoice ?? loadSidebarSort();
 }
 
@@ -227,8 +233,7 @@ export function subscribeSidebarSort(listener: () => void): () => void {
 }
 
 export function setSidebarSort(sort: SidebarSort): void {
-  sortSessionChoice = sort;
-  saveSidebarSort(sort);
+  sortSessionChoice = saveSidebarSort(sort) ? undefined : sort;
   notifySort();
 }
 
