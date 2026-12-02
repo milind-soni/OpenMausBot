@@ -29,7 +29,7 @@ import { LocalComputerAutoWarning } from "./LocalComputerAutoWarning";
 import { nextRename } from "@/lib/rename";
 import { useDesktopCapabilities, windowFramed } from "./DesktopCapabilities";
 import { MIN_QUERY } from "@/lib/search-hit";
-import { DefaultGroupRow, departmentHeaderPeople, openDepartmentDefaultGroup, SidebarDepartmentDialogs, sortDefaultGroupsFirst, TeamHubDefaultRow } from "./DefaultGroupRow"; import { ImportDialog, ShareTemplateDialog, TeamDialog, TeamLibraryPanel, TeamSettingsDialog } from "./lazy-screens";
+import { useDepartmentManageCheck } from "@/lib/use-department-lead"; import { DefaultGroupRow, departmentGroupBots, SidebarDepartmentDialogs, TeamHubDefaultRow, type DefaultGroupRowDraw } from "./DefaultGroupRow"; import { ImportDialog, ShareTemplateDialog, TeamDialog, TeamLibraryPanel, TeamSettingsDialog } from "./lazy-screens";
 import { SidebarNewChatPanel } from "./SidebarNewChatPanel";
 import { openCommandPalette } from "./CommandPalette";
 import { RenameTitle } from "./RenameTitle";
@@ -138,12 +138,12 @@ export function openBotContextMenu(onMenu: (menu: MenuState) => void, botId: str
   onMenu({ botId, x: event.clientX, y: event.clientY });
 }
 
-export const GroupListItem = memo(function GroupListItem({ group, viewerEmail, density, query = "", onMenu }: {
+export const GroupListItem = memo(function GroupListItem({ group, viewerEmail, density, query = "", onMenu, onOpen }: {
   group: Group;
   viewerEmail?: string | null;
   density: SidebarDensity;
   query?: string;
-  onMenu: (menu: { groupId: string; x: number; y: number }) => void;
+  onMenu: (menu: { groupId: string; x: number; y: number }) => void; /** A default group nobody opened yet (DefaultGroupRow): what a click or New thread does. */ onOpen?: (newThread: boolean) => void;
 }) {
   const store = useStoreRef(), { dispatch } = store;
   const bots = useStoreSelector((s) => s.bots, sameDrawnBots), instances = useStoreSelector((s) => s.instances);
@@ -170,14 +170,14 @@ export const GroupListItem = memo(function GroupListItem({ group, viewerEmail, d
     <button
       data-sidebar-group-row={group.id}
       aria-current={selected && !expanded ? "page" : undefined}
-      onClick={() => openRoomRow(dispatch, group, store.state(), viewerEmail)}
+      onClick={() => (onOpen ? onOpen(false) : openRoomRow(dispatch, group, store.state(), viewerEmail))}
       onContextMenu={(e) => {
         e.preventDefault();
-        onMenu({ groupId: group.id, x: e.clientX, y: e.clientY });
+        if (!onOpen) onMenu({ groupId: group.id, x: e.clientX, y: e.clientY });
       }}
       // The ContextMenu key's native event carries no useful coordinates.
       onKeyDown={(e) => {
-        if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+        if (onOpen || (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10"))) return;
         e.preventDefault();
         const rect = e.currentTarget.getBoundingClientRect();
         onMenu({ groupId: group.id, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
@@ -214,7 +214,7 @@ export const GroupListItem = memo(function GroupListItem({ group, viewerEmail, d
       <ChevronRight aria-hidden="true" size={12} className={cn("transition-transform", expanded && "rotate-90")} />
     </button>}
     {!group.dm && density !== "icons" && <button type="button" disabled={roomBusy && !feed} aria-label={t("task.newShort")} title={t(roomBusy && !feed ? "task.newBusy" : "task.newShort")}
-      onClick={() => { setThreadsOpen(true); dispatch({ type: "newGroupTask", groupId: group.id }); }}
+      onClick={() => { if (onOpen) return onOpen(true); setThreadsOpen(true); dispatch({ type: "newGroupTask", groupId: group.id }); }}
       className="pointer-events-none absolute right-1 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded text-ink-secondary opacity-0 hover:bg-raised hover:text-ink disabled:opacity-40 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 max-md:pointer-events-auto max-md:opacity-70 touch:pointer-events-auto touch:opacity-70 touch:disabled:opacity-40"><Plus size={16} /></button>}
     </div>
     {expanded && <GroupThreadList group={group} selected={selected} query={group.name.toLowerCase().includes(query.toLowerCase()) ? "" : query} />}
@@ -939,7 +939,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
   const [newTeam, setNewTeam] = useState(false);
   const [teamMenu, setTeamMenu] = useState<{ name: string; x: number; y: number } | null>(null);
   const [teamSettings, setTeamSettings] = useState<string | null>(null);
-  const teamSettingsAllowed = useOwnerOrAdmin();
+  const teamSettingsAllowed = useOwnerOrAdmin(), canManageDepartment = useDepartmentManageCheck();
   const teamMotion = useHeldMenuMotion(teamMenu);
   const teamMenuReturn = useRef<HTMLElement | null>(null);
   const closeTeamMenu = () => {
@@ -1096,9 +1096,14 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
   const floats = () => false;
   const { primary, unsectionedChief } = saved;
   const { pinnedBots, filed, unreadBots, unreadCount, sectionChiefs, sectionedBots, unsectionedBots, inPlace } = sidebarBotRows(saved, floats, false);
-  const { botChats, sectionedRooms, unsectionedRooms } = partitionSidebarGroups(visibleGroups);
+  /** A group's row; with `open`, the row of a default group nobody opened yet (DefaultGroupRow). */
+  const groupRow = (group: Group, open?: Parameters<DefaultGroupRowDraw>[1]) => <GroupListItem key={group.id} group={group} viewerEmail={viewerEmail} density={density} query={q} onMenu={setRoomMenu} onOpen={open} />;
+  /** What is the team's (its people, group chats, a default group nobody opened yet, an empty department, a department's
+   * bots to manage) is listed under "Team" alone: never under "Just me". */
+  const onTeamSide = !sideLists.switchable || sideLists.side === "team", standIns = !q && !remoteClient && onTeamSide;
+  const everyoneGroup = visibleGroups.find((group) => !group.dm && group.defaultKind === "team"), { botChats, sectionedRooms, unsectionedRooms } = partitionSidebarGroups(everyoneGroup ? visibleGroups.filter((group) => group !== everyoneGroup) : visibleGroups);
 
-  const sectionNames = sectionsInUse([...(oneList?.sections ?? state.sections ?? []).filter((name) => !q || name.toLowerCase().includes(q.toLowerCase())), ...botDrag.pending], [...filed, ...sectionedRooms]);
+  const sectionNames = sectionsInUse([...(onTeamSide ? oneList?.sections ?? state.sections ?? [] : []).filter((name) => !q || name.toLowerCase().includes(q.toLowerCase())), ...botDrag.pending], [...filed, ...sectionedRooms]);
   const drops = botDrag.arrange({ enabled: (sections.interactive || density === "icons") && !phone, withinList: density === "icons", main: inPlace.unsectionedBots, sectioned: inPlace.sectionedBots, departments: sectionNames, bots: state.bots, taken: departmentNames(state), floats, route: oneList?.route });
   const naturalSectionIds = [
     ...(pinnedBots.length > 0 && !universalPins && !simpleDesk ? [PINNED_SECTION_ID] : []),
@@ -1341,7 +1346,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
           {matchingBots.length === 0 && visibleGroups.length === 0 && !placed.length && q && q.length < MIN_QUERY && (
             <div className="px-3 py-6 text-center text-[13px] text-ink-secondary">{t("sidebar.noMatch", { query })}</div>
           )}
-          {!q && <NeedsYouButton compact={rail} />}{!q && <SidebarPeople compact={rail} onOpened={phone ? onClose : undefined} />}{!q && !remoteClient && <TeamHubDefaultRow bots={state.bots} groups={state.groups} sections={state.sections} compact={rail} onOpened={phone ? onClose : undefined} />}
+          {!q && <NeedsYouButton compact={rail} />}{!q && onTeamSide && <SidebarPeople compact={rail} onOpened={phone ? onClose : undefined} />}{everyoneGroup ? groupRow(everyoneGroup) : standIns && !state.groups.some((group) => !group.dm && group.defaultKind === "team") && <TeamHubDefaultRow bots={state.bots} sections={state.sections} draw={groupRow} onOpened={phone ? onClose : undefined} />}
           {unsectionedChief && (phone ? (
             <PhoneHero bot={unsectionedChief} selected={botRow(unsectionedChief).selected} onOpen={() => openBotRow(dispatch, unsectionedChief, showThreads, botRow(unsectionedChief).selected)} onMenu={setMenu} />
           ) : (
@@ -1355,13 +1360,13 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
             const sectionChiefItems = sectionName
               ? sectionChiefs.filter((bot) => bot.section === sectionName)
               : [];
-            const sectionGroupItems = sortDefaultGroupsFirst(roomDrag.list(id === CHANNELS_SECTION_ID
+            const sectionGroupItems = (roomDrag.list(id === CHANNELS_SECTION_ID
                 ? unsectionedRooms
                 : id === BOT_CHATS_SECTION_ID
                   ? botChats
                   : sectionName
                     ? sectionedRooms.filter((group) => group.section === sectionName)
-                    : [])); const sectionPeople = sectionName ? (state.departmentMeta.members[sectionName] ?? []) : []; const sectionTeamBotCount = sectionName ? state.bots.filter((b) => !b.hidden && !b.defaultBot && (b.section?.trim() ?? "") === sectionName).length : 0;
+                    : [])); const departmentGroup = sectionName ? sectionGroupItems.find((group) => group.defaultKind === "department") : undefined, departmentBots = !standIns || !sectionName || oneList?.virtual(sectionName) || state.groups.some((group) => group.defaultKind === "department" && group.section === sectionName) ? [] : departmentGroupBots(state.bots, sectionName);
             const sectionBotItems =
               id === PINNED_SECTION_ID
                 ? pinnedBots
@@ -1412,7 +1417,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
                     attention={attention}
                     onToggle={layoutInteractive ? () => toggleSection(id) : undefined}
                     {...layout.header(id)} {...(id === UNREAD_SECTION_ID && { ...(unreadCount > 0 && { count: unreadCount }), reorderable: false })} naming={drops.naming(sectionName)} dropInto={drops.into(sectionName)}
-                    {...departmentHeaderPeople(sectionPeople)} onPeopleClick={!remoteClient && editable && teamSettingsAllowed !== false && !oneList?.virtual(editable) ? () => setPeopleDepartment(editable) : undefined} onDelete={!simple && !remoteClient && editable ? () => setDeletingTeam(editable) : undefined} onShare={!simple && !remoteClient && editable && !oneList?.virtual(editable) ? () => setShareTeam(editable) : undefined}
+                    onDelete={!simple && !remoteClient && teamSettingsAllowed !== false && editable ? () => setDeletingTeam(editable) : undefined} onShare={!simple && !remoteClient && teamSettingsAllowed !== false && editable && !oneList?.virtual(editable) ? () => setShareTeam(editable) : undefined}
                   />
                 )}
                 {collapsed && queued.length > 0 && <button type="button" onClick={() => toggleSection(id)}
@@ -1420,18 +1425,9 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
                   className="mx-3 mb-1 inline-flex h-7 items-center self-start rounded-full bg-raised/50 px-3 text-[13px] font-medium leading-4 text-ink-secondary hover:text-ink">{t("task.queued")} · {queued.length}</button>}
                 {!collapsed && (
                   <>
-                    {id === BOTS_SECTION_ID && drops.slot}{!q && !remoteClient && sectionName && !oneList?.virtual(sectionName) && !sectionGroupItems.some((g) => g.defaultKind === "department") && sectionTeamBotCount > 0 && <DefaultGroupRow kind="department" section={sectionName} botCount={sectionTeamBotCount} peopleCount={sectionPeople.length} compact={rail} onOpened={phone ? onClose : undefined} />}
+                    {id === BOTS_SECTION_ID && drops.slot}{departmentGroup ? roomDrag.wrap(departmentGroup.id, groupRow(departmentGroup)) : departmentBots.length > 0 && <DefaultGroupRow kind="department" section={sectionName!} memberIds={departmentBots} draw={groupRow} onOpened={phone ? onClose : undefined} />}
                     {sectionChiefItems.map((bot) => <BotListItem key={bot.id} {...botRow(bot)} />)}
-                    {sectionGroupItems.map((group) => roomDrag.wrap(group.id, (
-                      <GroupListItem
-                        key={group.id}
-                        group={group}
-                        viewerEmail={viewerEmail}
-                        density={density}
-                        query={q}
-                        onMenu={setRoomMenu}
-                      />
-                    )))}
+                    {sectionGroupItems.map((group) => group !== departmentGroup && roomDrag.wrap(group.id, groupRow(group)))}
                     {id === PINNED_SECTION_ID ? (
                       <PinnedBotRoster
                         bots={sectionBotItems}
@@ -1441,7 +1437,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
                         listItem={BotListItem}
                       />
                     ) : sectionBotItems.map((bot) => <BotListItem key={bot.id} {...botRow(bot)} />)}
-                    {!remoteClient && editable && layoutInteractive && !drops.naming(sectionName) && (!simple || sectionChiefItems.length + sectionGroupItems.length + sectionBotItems.length === 0) && (
+                    {!remoteClient && onTeamSide && editable && canManageDepartment(editable) && layoutInteractive && !drops.naming(sectionName) && (!simple || sectionChiefItems.length + sectionGroupItems.length + sectionBotItems.length === 0) && (
                       <button onClick={() => void (oneList?.realize(editable) ?? Promise.resolve()).then(() => setMoveToTeam(editable), () => {})} aria-label={t(state.bots.some(bot => !bot.hidden && bot.section?.trim() === sectionName) ? "team.manageBotsIn" : "team.addBotsTo", { name: editable })}
                         className="mx-3 my-1 flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[12px] text-ink-secondary hover:bg-raised hover:text-ink">
                         <Plus size={13} /> {t(state.bots.some(bot => !bot.hidden && bot.section?.trim() === sectionName) ? "team.manageBots" : "team.addBots")}
@@ -1514,13 +1510,13 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
             navigateThreadMenu(event);
           }}>
           <TeamMenuItems
-            department={oneList?.virtual(teamMotion.value!.name) ? undefined : teamMotion.value!.name} onRead={closeTeamMenu} onAddBots={() => { closeTeamMenu(); const name = teamMotion.value!.name; void (oneList?.realize(name) ?? Promise.resolve()).then(() => setMoveToTeam(name), () => {}); }}
-            onManagePeople={teamSettingsAllowed !== false && !oneList?.virtual(teamMotion.value!.name) ? () => { closeTeamMenu(); setPeopleDepartment(teamMotion.value!.name); } : undefined} onOpenDefaultGroup={!oneList?.virtual(teamMotion.value!.name) ? () => { const name = teamMotion.value!.name; closeTeamMenu(); openDepartmentDefaultGroup(name, dispatch, phone ? onClose : undefined, (text) => setTeamFeedback({ error: true, text })); } : undefined}
+            department={oneList?.virtual(teamMotion.value!.name) ? undefined : teamMotion.value!.name} onRead={closeTeamMenu} onAddBots={canManageDepartment(teamMotion.value!.name) ? () => { closeTeamMenu(); const name = teamMotion.value!.name; void (oneList?.realize(name) ?? Promise.resolve()).then(() => setMoveToTeam(name), () => {}); } : undefined}
+            onManagePeople={canManageDepartment(teamMotion.value!.name) && !oneList?.virtual(teamMotion.value!.name) ? () => { closeTeamMenu(); setPeopleDepartment(teamMotion.value!.name); } : undefined}
             onMoveUp={phone && sections.interactive ? () => { layout.header(userSectionId(teamMotion.value!.name)).onMove(-1); } : undefined}
             onMoveDown={phone && sections.interactive ? () => { layout.header(userSectionId(teamMotion.value!.name)).onMove(1); } : undefined}
-            onRename={() => { closeTeamMenu(); (advanced && !oneList?.virtual(teamMotion.value!.name) ? setRenameTeam : botDrag.startRename)(teamMotion.value!.name); }}
-            onShare={oneList?.virtual(teamMotion.value!.name) ? undefined : () => { closeTeamMenu(); setShareTeam(teamMotion.value!.name); }}
-            onDelete={() => { closeTeamMenu(); setDeletingTeam(teamMotion.value!.name); }}
+            onRename={teamSettingsAllowed !== false ? () => { closeTeamMenu(); (advanced && !oneList?.virtual(teamMotion.value!.name) ? setRenameTeam : botDrag.startRename)(teamMotion.value!.name); } : undefined}
+            onShare={teamSettingsAllowed !== false && !oneList?.virtual(teamMotion.value!.name) ? () => { closeTeamMenu(); setShareTeam(teamMotion.value!.name); } : undefined}
+            onDelete={teamSettingsAllowed !== false ? () => { closeTeamMenu(); setDeletingTeam(teamMotion.value!.name); } : undefined}
             onSetForAll={teamSettingsAllowed === true && !oneList?.virtual(teamMotion.value!.name) ? () => { closeTeamMenu(); setTeamSettings(teamMotion.value!.name); } : undefined}
           />
         </div>

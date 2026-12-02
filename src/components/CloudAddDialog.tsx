@@ -322,7 +322,7 @@ export function CloudAddDialog({ now = Date.now }: { now?: () => number }) {
       try {
         const result = await bridge.signInVerify!(code);
         if (result.outcome !== "signed-in") {
-          setForm({ email: form.email, code: "" });
+          if (result.outcome !== "failed") setForm({ email: form.email, code: "" });
           setSignIn({ ...phase, problem: result.outcome === "blocked" ? blockedProblem(result) : result.outcome, triesLeft: result.outcome === "wrong-code" ? result.triesLeft : null });
           return;
         }

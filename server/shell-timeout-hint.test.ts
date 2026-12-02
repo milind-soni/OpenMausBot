@@ -51,4 +51,36 @@ describe("shellTimeoutHint", () => {
     expect(shellTimeoutHint("Bash", { command: "x" }, undefined)).toBeNull();
     expect(shellTimeoutHint("Bash", undefined, TIMED_OUT)).toContain("`timeout`");
   });
+
+  it("preserves the unknown-outcome warning for compound or unfamiliar disk searches", () => {
+    for (const command of [
+      "echo done >> run.log; find / -name sample.txt",
+      "find / -name x -delete",
+      "find / -name x > results.txt",
+      "find / -name x && echo done >> run.log",
+      "find / -name x | tee results.txt",
+      "find / -name x -exec touch marker {} +",
+      "find / -name \"$(some-command)\"",
+      "find / -name \"`some-command`\"",
+      "find / -name x -execdir touch marker {} +",
+      "find / -name x -fprint results.txt",
+      "find / -name x || echo done >> run.log",
+      "find / -name x & echo done >> run.log",
+      "find / -name x\necho done >> run.log",
+      "find / -type f -name x",
+    ]) {
+      const hint = shellTimeoutHint("Bash", { command }, TIMED_OUT)!;
+      expect(hint, command).toContain("outcome is UNKNOWN");
+      expect(hint, command).toContain("Check the real state first");
+      expect(hint, command).toContain("mdfind");
+    }
+  });
+
+  it("omits the unknown-outcome warning for simple disk searches", () => {
+    for (const command of ["find /", "find / -name invoice.pdf", "find / -iname '*.pdf'", "find / -name \"my resume.pdf\""]) {
+      const hint = shellTimeoutHint("Bash", { command }, TIMED_OUT)!;
+      expect(hint, command).not.toContain("outcome is UNKNOWN");
+      expect(hint, command).toContain("mdfind");
+    }
+  });
 });

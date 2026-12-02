@@ -315,14 +315,17 @@ describe("a url server's sign-in app", () => {
     expect(parseStoredMcpServer("docs", { url, oauth: { redirectUri: "https://docs.example/mcp-oauth/callback", scopes: ["a"] } })).toMatchObject({ ok: false });
   });
 
-  it("keeps a configured redirect uri for an app registered on an https address, and refuses other addresses", () => {
+  it("keeps a configured redirect uri for an app registered on an https address or a fixed loopback port, and refuses other addresses", () => {
     expect(parseStoredMcpServer("docs", { url, oauth: { clientId: "corp-app", redirectUri: " https://docs.example/mcp-oauth/callback " } })).toEqual({
       ok: true,
       server: { type: "http", url, headers: {}, oauth: { clientId: "corp-app", redirectUri: "https://docs.example/mcp-oauth/callback" }, enabled: true },
     });
-    expect(parseStoredMcpServer("docs", { url, oauth: { clientId: "corp-app", redirectUri: "http://127.0.0.1:20000/mcp-oauth/callback" } })).toMatchObject({
-      ok: false, error: expect.stringMatching(/must be an https address/),
+    expect(parseStoredMcpServer("docs", { url, oauth: { clientId: "corp-app", redirectUri: "http://127.0.0.1:20000/mcp-oauth/callback" } })).toEqual({
+      ok: true,
+      server: { type: "http", url, headers: {}, oauth: { clientId: "corp-app", redirectUri: "http://127.0.0.1:20000/mcp-oauth/callback" }, enabled: true },
     });
+    expect(parseStoredMcpServer("docs", { url, oauth: { clientId: "corp-app", redirectUri: "http://127.0.0.1:80/mcp-oauth/callback" } })).toMatchObject({ ok: false });
+    expect(parseStoredMcpServer("docs", { url, oauth: { clientId: "corp-app", redirectUri: "http://10.0.0.5:20000/mcp-oauth/callback" } })).toMatchObject({ ok: false });
     expect(parseStoredMcpServer("docs", { url, oauth: { clientId: "corp-app", redirectUri: "https://docs.example/other" } })).toMatchObject({
       ok: false, error: expect.stringMatching(/must be an https address/),
     });

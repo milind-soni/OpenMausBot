@@ -63,6 +63,32 @@ different Codex model does not add audio input to this chat path.
    sampled frames, duration and audio levels when it has the necessary files and
    tools. Use those checks to guide the listening review.
 
+## A turn sends nothing back for a while
+
+This is the first-reply rescue, and it applies to every engine. A turn whose AI
+has sent nothing at all — no text, thinking, tool call or progress — twenty
+seconds after it started gets one quiet notice in its chat:
+
+> Maus hasn't heard back from OpenCode yet.
+
+It carries two buttons. **Switch AI** opens this bot's model picker for that
+turn, so the turn can move to another AI without retyping the message; the
+waiting turn keeps running until a pick is made. **Connect your subscription**
+opens **Settings → Agent engines**, for signing in with a plan you already pay
+for instead of an API key.
+
+The notice settles into *OpenCode answered after a slow start* once the AI says
+anything, and turns into history (*Maus didn't hear back from OpenCode*) with no
+live buttons when the turn ends without an answer. Waiting for a computer pauses
+the clock, and turns nobody watches live (a routine run) get no notice.
+
+Most silent starts are one of: the CLI is not signed in on that engine, the
+model is not in the account's plan, or the provider is slow. Check the engine in
+a terminal first (see above), then use **Switch AI** to keep working meanwhile.
+
+`OMB_FIRST_REPLY_NOTICE_MS` on the server changes the twenty seconds; `0` turns
+the notice off.
+
 ## Windows notes
 
 Use a real `.exe`, `.cmd`, or resolvable command path in the engine override. If a CLI was installed in WSL, the Windows desktop app cannot treat that Linux binary as a native Windows executable without an explicit bridge or wrapper.

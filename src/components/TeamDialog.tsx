@@ -5,6 +5,7 @@ import { api, useStore, type Bot } from "@/state/store";
 import { BotPickerList } from "./BotPickerList";
 import { t } from "@/lib/i18n";
 import { imeComposing } from "@/lib/send-key";
+import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 
 export function TeamDialog({ section, rename = false, onClose, onRenamed }: {
   section?: string;
@@ -17,7 +18,6 @@ export function TeamDialog({ section, rename = false, onClose, onRenamed }: {
   const managing = Boolean(section) && !rename;
   const initialMembers = useRef(new Set(managing ? state.bots.filter(bot => !bot.hidden && (bot.section?.trim() ?? "") === section).map(bot => bot.id) : []));
   const [picked, setPicked] = useState<Set<string>>(() => new Set(initialMembers.current));
-  const [createDefaultGroup, setCreateDefaultGroup] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const dialog = useRef<HTMLDivElement>(null);
@@ -29,9 +29,10 @@ export function TeamDialog({ section, rename = false, onClose, onRenamed }: {
     return () => { if (opener?.isConnected) opener.focus(); };
   }, []);
   const moving = section !== undefined && !rename;
-  const creating = !moving && !rename;
   const title = rename ? t("team.rename") : managing ? t(initialMembers.current.size ? "team.manageBots" : "team.addBots") : moving ? t("team.moveTo", { name: section || t("teamSettings.general") }) : t("team.create");
-  const candidates = state.bots.filter((bot) => !bot.hidden && (managing || !moving || (bot.section?.trim() ?? "") !== section));
+  // A Lead, who is no admin, moves only the bots they can edit, by the route that checks it (/api/sidebar-sections/bots).
+  const lead = useOwnerOrAdmin() === false;
+  const candidates = state.bots.filter((bot) => !bot.hidden && (managing || !moving || (bot.section?.trim() ?? "") !== section) && (!lead || !managing || bot.yourAccess === "edit"));
   const addBotIds = [...picked].filter(id => !initialMembers.current.has(id));
   const removeBotIds = [...initialMembers.current].filter(id => !picked.has(id));
   const unchanged = managing ? !addBotIds.length && !removeBotIds.length : moving && !picked.size;
@@ -48,9 +49,9 @@ export function TeamDialog({ section, rename = false, onClose, onRenamed }: {
         ? { name: name.trim() }
         : managing
           ? { addBotIds, removeBotIds }
-          : { name: name.trim(), botIds: [...picked], ...(creating && createDefaultGroup && picked.size > 0 ? { createDefaultGroup: true } : {}) };
+          : { name: name.trim(), botIds: [...picked] };
       const result: { sections: string[]; bots?: Bot[] } = await api(
-        rename || managing ? `/api/sidebar-sections?section=${encodeURIComponent(section!)}` : "/api/sidebar-sections",
+        rename ? `/api/sidebar-sections?section=${encodeURIComponent(section!)}` : managing ? `/api/sidebar-sections${lead ? "/bots" : ""}?section=${encodeURIComponent(section!)}` : "/api/sidebar-sections",
         { method: rename ? "PATCH" : managing ? "PUT" : "POST", body: JSON.stringify(body) },
       );
       dispatch({ type: "sections", sections: result.sections });
@@ -111,21 +112,6 @@ export function TeamDialog({ section, rename = false, onClose, onRenamed }: {
               return next;
             })} />
           </fieldset>
-          {creating && (
-            <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl border border-hairline/40 bg-inset/50 p-2.5">
-              <input
-                type="checkbox"
-                checked={createDefaultGroup}
-                disabled={saving}
-                onChange={(event) => setCreateDefaultGroup(event.target.checked)}
-                className="mt-0.5 accent-accent"
-              />
-              <span>
-                <span className="block text-[13px] font-medium text-ink">{t("team.defaultGroup.createCheckbox")}</span>
-                <span className="block text-[11px] text-ink-tertiary">{t("team.defaultGroup.createHint")}</span>
-              </span>
-            </label>
-          )}
         </>}
         {error && <p role="alert" className="mt-3 text-[13px] text-danger">{error}</p>}
         <div className="mt-4 flex justify-end gap-2">
