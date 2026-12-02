@@ -1489,7 +1489,6 @@
   "team.deleteAria": "Eliminar el departamento {name}",
   "team.deleteTitle": "¿Eliminar el departamento {name}?",
   "team.deleteDescription": "Esto elimina el departamento vacío y sus instrucciones compartidas. No se puede deshacer.",
-  "team.deleteKeepBotsDescription": "Los bots y los chats de grupo se mueven a General con sus conversaciones intactas. Se eliminan el departamento y sus instrucciones compartidas. No se puede deshacer.",
   "team.deleteKeepBotsSimple": "Sus bots y chats de grupo se quedan, con sus conversaciones, fuera de cualquier departamento. Se eliminan el departamento y sus instrucciones compartidas. No se puede deshacer.",
   "team.delete": "Eliminar departamento",
   "teamSettings.menu": "Ajustes para todos los bots…",

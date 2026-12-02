@@ -2121,7 +2121,6 @@
   "team.deleteAria": "Excluir a equipe {name}",
   "team.deleteTitle": "Excluir a equipe {name}?",
   "team.deleteDescription": "Isto exclui a equipe vazia e as instruções compartilhadas dela. Não dá para desfazer.",
-  "team.deleteKeepBotsDescription": "Os bots e os chats em grupo vão para “Geral” com as conversas intactas. A equipe e as instruções compartilhadas dela são excluídas. Não dá para desfazer.",
   "team.deleteKeepBotsSimple": "Os bots e os chats em grupo continuam com suas conversas, fora de qualquer equipe. A equipe e suas instruções compartilhadas são excluídas. Não é possível desfazer.",
   "team.delete": "Excluir equipe",
   "team.actions": "Ações da equipe {name}",

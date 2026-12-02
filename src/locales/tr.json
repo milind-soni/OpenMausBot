@@ -1195,7 +1195,6 @@
   "team.deleteAria": "{name} departmanını sil",
   "team.deleteTitle": "{name} departmanı silinsin mi?",
   "team.deleteDescription": "Bu işlem boş departmanı ve onun paylaşılan talimatlarını siler. Bu işlem geri alınamaz.",
-  "team.deleteKeepBotsDescription": "Botlar ve grup sohbetleri, konuşmaları bozulmadan Genel grubuna taşınır. Departman ve paylaşılan talimatları silinir. Bu işlem geri alınamaz.",
   "team.deleteKeepBotsSimple": "Botları ve grup sohbetleri, konuşmalarıyla birlikte kalır ama hiçbir departmanda olmaz. Departman ve paylaşılan talimatları silinir. Bu işlem geri alınamaz.",
   "team.delete": "Departmanı sil",
   "teamSettings.menu": "Tüm botların ayarları…",

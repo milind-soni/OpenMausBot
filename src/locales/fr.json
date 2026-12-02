@@ -3081,7 +3081,6 @@
   "team.createIntro": "Commencez vide, ou choisissez des bots existants à déplacer ici.",
   "team.delete": "Supprimer le département",
   "team.deleteAria": "Supprimer le département {name}",
-  "team.deleteKeepBotsDescription": "Les bots et les discussions de groupe passent dans Général, avec leurs conversations intactes. Le département et ses instructions partagées sont supprimés. Cette action est irréversible.",
   "team.deleteTitle": "Supprimer le département {name} ?",
   "team.duplicate": "Un département porte déjà ce nom. Utilisez « Déplacer des bots » sur sa carte de département.",
   "team.existingBots": "Bots existants",

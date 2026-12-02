@@ -1194,7 +1194,6 @@
   "team.deleteAria": "Xóa phòng ban {name}",
   "team.deleteTitle": "Xóa phòng ban {name}?",
   "team.deleteDescription": "Thao tác này sẽ xóa phòng ban trống và các hướng dẫn chia sẻ của phòng ban. Hành động này không thể hoàn tác.",
-  "team.deleteKeepBotsDescription": "Các bot và group chat sẽ chuyển sang Chung với các cuộc trò chuyện được giữ nguyên. Phòng ban và các hướng dẫn chia sẻ của phòng ban sẽ bị xóa. Hành động này không thể hoàn tác.",
   "team.deleteKeepBotsSimple": "Các bot và group chat của phòng ban vẫn được giữ cùng các cuộc trò chuyện, chỉ không thuộc phòng ban nào nữa. Phòng ban và các hướng dẫn chia sẻ của phòng ban sẽ bị xóa. Hành động này không thể hoàn tác.",
   "team.delete": "Xóa phòng ban",
   "teamSettings.menu": "Cài đặt cho tất cả bot…",

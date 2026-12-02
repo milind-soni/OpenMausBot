@@ -2299,7 +2299,6 @@
   "team.deleteAria": "Delete {name} department",
   "team.deleteTitle": "Delete {name} department?",
   "team.deleteDescription": "This deletes the empty department and its shared instructions. This cannot be undone.",
-  "team.deleteKeepBotsDescription": "Bots and group chats move to General with their conversations intact. The department and its shared instructions are deleted. This cannot be undone.",
   "team.deleteKeepBotsSimple": "Its bots and group chats stay, with their conversations, outside any department. The department and its shared instructions are deleted. This cannot be undone.",
   "team.delete": "Delete department",
   "team.actions": "Actions for {name} department",

@@ -2271,7 +2271,6 @@
   "team.deleteAria": "ลบแผนก {name}",
   "team.deleteTitle": "ลบแผนก {name} หรือไม่",
   "team.deleteDescription": "การดำเนินการนี้จะลบแผนกว่างและคำสั่งที่แชร์ กู้คืนไม่ได้",
-  "team.deleteKeepBotsDescription": "บอทและแชตกลุ่มจะย้ายไป General พร้อมบทสนทนา แผนกและคำสั่งที่แชร์จะถูกลบ กู้คืนไม่ได้",
   "team.deleteKeepBotsSimple": "บอทและแชตกลุ่มจะยังอยู่พร้อมบทสนทนา แต่นอกแผนก แผนกและคำสั่งที่แชร์จะถูกลบ กู้คืนไม่ได้",
   "team.delete": "ลบแผนก",
   "team.actions": "การทำงานสำหรับแผนก {name}",

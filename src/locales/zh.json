@@ -2269,7 +2269,6 @@
   "team.deleteAria": "删除 {name} 部门",
   "team.deleteTitle": "要删除 {name} 部门吗？",
   "team.deleteDescription": "这会删除空白部门及其共享指示，且无法复原。",
-  "team.deleteKeepBotsDescription": "机器人和群组聊天会连同对话一起移至默认分组。部门及其共享指示会被删除，且无法撤销。",
   "team.deleteKeepBotsSimple": "其中的机器人和群组聊天会连同对话一起保留，只是不再属于任何部门。部门及其共享指示会被删除，且无法复原。",
   "team.delete": "删除部门",
   "team.actions": "{name} 部门的操作",

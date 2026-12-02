@@ -3352,7 +3352,6 @@
   "team.createIntro": "Starte leer oder wähle vorhandene Bots, die hierher wechseln.",
   "team.delete": "Abteilung löschen",
   "team.deleteAria": "Abteilung {name} löschen",
-  "team.deleteKeepBotsDescription": "Bots und Gruppenchats wechseln samt Unterhaltungen nach „Allgemein“. Die Abteilung und ihre gemeinsamen Anweisungen werden gelöscht. Das lässt sich nicht rückgängig machen.",
   "team.deleteTitle": "Abteilung {name} löschen?",
   "team.duplicate": "Eine Abteilung mit diesem Namen gibt es schon. Nutze „Bots verschieben“ auf ihrer Abteilungskarte.",
   "team.existingBots": "Vorhandene Bots",

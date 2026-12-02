@@ -1867,7 +1867,6 @@
   "team.deleteAria": "部署 {name} を削除",
   "team.deleteTitle": "部署 {name} を削除しますか？",
   "team.deleteDescription": "空の部署と共有の指示を削除します。取り消せません。",
-  "team.deleteKeepBotsDescription": "ボットとグループチャットは、会話を保持したまま「一般」に移動します。部署と共有の指示は削除されます。取り消せません。",
   "team.deleteKeepBotsSimple": "ボットとグループチャットは会話を保ったまま残り、どの部署にも属さなくなります。部署と共有の指示は削除されます。取り消せません。",
   "team.delete": "部署を削除",
   "team.actions": "{name}部署の操作",
