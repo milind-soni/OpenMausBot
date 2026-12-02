@@ -6,7 +6,8 @@ import { cn } from "@/lib/cn";
 import { chiefChoices, chiefFor, createChiefPatch, DEFAULT_BOT_NAME, myDefaultBot, setWelcomingBot, stageIntro, useViewerEmail } from "@/lib/default-bot";
 import { t } from "@/lib/i18n";
 import { FLIGHT_MS, landInSidebar } from "@/lib/mausbot-landing";
-import { useStore, type Bot } from "@/state/store";
+import type { Bot, InstanceInfo } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 /** Clicks, Enter and Space wait this long after the dialog opens, so a double click on Next never presses Create. */
 export const CHIEF_GUARD_MS = 300;
@@ -25,7 +26,7 @@ function ChiefBadge() {
 }
 
 /** Whether a bot's AI can direct other bots, which a Chief of Staff needs. */
-function canLead(bot: Bot, instances: ReturnType<typeof useStore>["state"]["instances"]): boolean {
+function canLead(bot: Bot, instances: InstanceInfo[]): boolean {
   return Boolean(bot.chiefOfStaff) || instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId)?.capabilities?.agentsMcp === true;
 }
 
@@ -34,7 +35,8 @@ function canLead(bot: Bot, instances: ReturnType<typeof useStore>["state"]["inst
  * and asks for a choice, so Escape leaves only the list. Create flies MausBot onto its sidebar tile; the chat comes when
  * it lands (`onDone`), and `onLeave` fades the scrim with the dialog. */
 export function ChiefIntro({ replay, onDone, onLeave }: { replay: boolean; onDone: (botId: string | null) => void; onLeave?: () => void }) {
-  const { state, dispatch } = useStore();
+  const state = useStoreSelector((s) => ({ bots: s.bots, instances: s.instances }), sameFields);
+  const dispatch = useStoreDispatch();
   const reduced = usePrefersReducedMotion();
   const viewer = useViewerEmail();
   const maus = myDefaultBot(state.bots, viewer);

@@ -1,3 +1,4 @@
+import { withoutCitationMarkers } from "../src/lib/citations.ts";
 import type { DriverKind } from "./contracts.ts";
 import { replaysTranscriptNatively } from "./runtime/capabilities.ts";
 
@@ -52,11 +53,11 @@ export function buildRecoveryText(input: {
   return [
     RECOVERED_PREAMBLE,
     "",
-    ...input.transcript.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.text}`),
+    ...input.transcript.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${withoutCitationMarkers(m.text)}`),
     "",
     "[Now reply to the user's latest message:]",
     "",
-    input.text,
+    withoutCitationMarkers(input.text),
   ].join("\n");
 }
 
@@ -69,7 +70,9 @@ export function buildTurnContext(input: TurnContextInput): {
   resume: boolean;
   replayed: boolean;
 } {
-  const { text, transcript, rewound, externallyUpdated, replaysNatively } = input;
+  const { text: rawText, transcript: rawTranscript, rewound, externallyUpdated, replaysNatively } = input;
+  const text = withoutCitationMarkers(rawText);
+  const transcript = rawTranscript.map((m) => ({ ...m, text: withoutCitationMarkers(m.text) }));
   const resume = canResume(input);
   const continuing = !resume && input.continuingAfterFold;
   const current = continuing ? (text ? `${text}\n\n${FOLD_CONTINUATION}` : FOLD_CONTINUATION) : text;

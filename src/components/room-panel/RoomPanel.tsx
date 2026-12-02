@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRight, FileText, Folder, MessagesSquare, Users, X } from "lucide-react";
 
@@ -7,7 +7,8 @@ import { t } from "@/lib/i18n";
 import { closeRoomPanel } from "@/lib/room-panel";
 import { responderShortLabel } from "@/lib/room-responder";
 import type { LocaleKey } from "@/locales";
-import { useStore, type Bot, type Group } from "@/state/store";
+import type { Bot, Group } from "@/state/store";
+import { sameItems, useStoreSelector } from "@/state/store-select";
 import { BotAvatar } from "../Avatar";
 import { useCaptionChrome } from "../DesktopCapabilities";
 import { ManageMembersPanel } from "../ManageMembersPanel";
@@ -114,7 +115,6 @@ function InstructionsRow({ group }: { group: Group }) {
 }
 
 export function RoomPanel({ group, overlay = false }: { group: Group; overlay?: boolean }) {
-  const { state } = useStore();
   const { dragProps } = useCaptionChrome();
   const [page, setPage] = useState<RoomPage | null>(null);
   const [membersOpen, setMembersOpen] = useState(false);
@@ -122,9 +122,9 @@ export function RoomPanel({ group, overlay = false }: { group: Group; overlay?: 
   const bodyRef = useRef<HTMLDivElement>(null);
   const membersRowRef = useRef<HTMLButtonElement>(null);
   const leftPage = useRef<RoomPage | null>(null);
-  const members = useMemo(
-    () => group.memberIds.map((id) => state.bots.find((bot) => bot.id === id)).filter((bot): bot is Bot => Boolean(bot)),
-    [group.memberIds, state.bots],
+  const members = useStoreSelector(
+    (state) => group.memberIds.map((id) => state.bots.find((bot) => bot.id === id)).filter((bot): bot is Bot => Boolean(bot)),
+    sameItems,
   );
   const folder = roomWorkingFolder(group);
   const closeMembers = useCallback(() => setMembersOpen(false), []);

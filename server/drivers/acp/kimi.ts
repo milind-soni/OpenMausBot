@@ -8,6 +8,7 @@ import type { ModelCatalog } from "../../contracts.ts";
 import type { DeviceSignIn, DeviceSignInState } from "../device-auth.ts";
 import { decodeInjectId, hostApiKey, LOCAL_HOSTS, localHost, mergeLocalInject } from "../local-inject.ts";
 import { createAcpDriver, type AcpSupport } from "./core.ts";
+import { classifyKimiError, describeKimiAccountError, kimiSignInExpired } from "./kimi-expired.ts";
 import { selectAdvertisedMode } from "./session-modes.ts";
 import { currentEngineCatalog } from "../../model-manifest/manifest.ts";
 import { ENGINE_MODEL_ID } from "../../model-manifest/schema.ts";
@@ -38,6 +39,27 @@ function kimiTokenHeld(path: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Whether kimi-code marked the stored sign-in refused (its revokedTombstone) and holds no other: never a sign-in that
+ * was simply never made. */
+export function kimiSignInRefused(env: Record<string, string | undefined>): boolean {
+  const credentials = join(kimiDataRoot(env), "credentials");
+  let names: string[];
+  try {
+    names = readdirSync(credentials).filter((name) => KIMI_TOKEN_FILE.test(name));
+  } catch {
+    return false;
+  }
+  const refused = (name: string) => {
+    try {
+      const token = JSON.parse(readFileSync(join(credentials, name), "utf8")) as Record<string, unknown> | null;
+      return token?.access_token === "" && token?.refresh_token === "";
+    } catch {
+      return false;
+    }
+  };
+  return names.some(refused) && !names.some((name) => kimiTokenHeld(join(credentials, name)));
 }
 
 /** Reads the child's own data root (a custom HOME or KIMI_CODE_HOME), never the server user's. */
@@ -581,6 +603,13 @@ const support: AcpSupport = {
   pickAuthMethod: () => null,
   authFailure: "continue",
   isAuthenticated: kimiSignedIn,
+  // A refused refresh leaves the turn with no reply: say the sign-in expired. Settings reads the same stored sign-in, which
+  // kimi-code marks refused, so it shows Kimi signed out too.
+  classifyError: classifyKimiError,
+  describeAccountError: describeKimiAccountError,
+  accountErrorText: (code) => code === "invalid_credentials" ? kimiSignInExpired().text : undefined,
+  // A turn on a local model (KIMI_MODEL_BASE_URL, applyKimiLocalModelEnv) never uses the sign-in.
+  signInLost: (env) => !env.KIMI_MODEL_BASE_URL && kimiSignInRefused(env) ? kimiSignInExpired() : null,
 
   // kimi-code 2.4.1 runs a session in the `default_permission_mode` of ~/.kimi-code/config.toml ("yolo" or "auto" run
   // shell commands without a permission request) while session/new and session/load still report currentModeId

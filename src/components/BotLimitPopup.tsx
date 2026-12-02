@@ -6,7 +6,6 @@ import { botRoom, closeBotLimit, planRefusal, showBotLimit, useBotLimitReason, u
 import { cloudPlanLabel } from "@/lib/cloud-plan";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { useStore } from "@/state/store";
 import { sameFields, useStoreSelector } from "@/state/store-select";
 import { MausAvatar } from "./Avatar";
 import { AwakeBotsPicker } from "./AwakeBotsPicker";
@@ -34,8 +33,18 @@ export function BotLimitPopup() {
 }
 
 function BotLimitDialog({ reason, created, onClose }: { reason: BotLimitReason; created: string | null; onClose: () => void }) {
-  const { state } = useStore();
-  const bridge = usageBridge(state.config?.cloudHome === true);
+  const { cloudHome, limit, awake, runningTurns, noRoom, createdName } = useStoreSelector(
+    (state) => ({
+      cloudHome: state.config?.cloudHome === true,
+      limit: state.config?.botLimit,
+      awake: state.config?.awakeLimit,
+      runningTurns: state.config?.planTurns?.running ?? 2,
+      noRoom: state.config?.botLimit !== undefined && botRoom(state) === 0,
+      createdName: created ? state.bots.find((bot) => bot.id === created)?.name ?? "" : "",
+    }),
+    sameFields,
+  );
+  const bridge = usageBridge(cloudHome);
   const plan = useCloudPlanSnapshot(bridge);
   const usage = plan?.status === "paid" ? plan.usage ?? null : null;
   const [upgraded, setUpgraded] = useState<string | null>(null);
@@ -45,10 +54,7 @@ function BotLimitDialog({ reason, created, onClose }: { reason: BotLimitReason; 
   // The Admin tells this Cloud about a new plan within a minute; until then the plan page and this Cloud disagree.
   const goingThrough = plan?.tier !== undefined && plan.tier !== "starter";
   const settled = upgraded !== null || goingThrough;
-  const limit = state.config?.botLimit, awake = state.config?.awakeLimit;
-  const noRoom = limit !== undefined && botRoom(state) === 0;
   const picking = (reason === "paused" || reason === "created") && awake !== undefined && !settled;
-  const createdName = state.bots.find((bot) => bot.id === created)?.name ?? "";
 
   useEffect(() => {
     document.querySelector<HTMLElement>(`${POPUP} button`)?.focus();
@@ -76,10 +82,10 @@ function BotLimitDialog({ reason, created, onClose }: { reason: BotLimitReason; 
 
   const title = upgraded ? t("usageMeter.done", { plan: cloudPlanLabel(upgraded) })
     : goingThrough ? t("usageMeter.pending")
-      : reason === "tasks" ? t("botLimit.tasks.title", { count: state.config?.planTurns?.running ?? 2 })
+      : reason === "tasks" ? t("botLimit.tasks.title", { count: runningTurns })
         : reason === "created" ? t("botLimit.created.title", { name: createdName })
           : reason === "paused" ? t("botLimit.paused.title", { count: awake ?? limit ?? 5 })
-            : noRoom ? t("botLimit.title", { count: limit }) : t("botLimit.titleTooMany");
+            : noRoom && limit !== undefined ? t("botLimit.title", { count: limit }) : t("botLimit.titleTooMany");
   const body = reason === "tasks" ? t("botLimit.tasks.body") : reason === "paused" ? t("botLimit.paused.body", { count: awake ?? limit ?? 5 })
     : reason === "created" ? t("botLimit.created.body", { count: awake ?? 5 }) : null;
   // A person's other Cloud reads its plan but upgrades on its Plan page; a browser tab or a paired device has no bridge at all.

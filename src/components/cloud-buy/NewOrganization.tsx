@@ -1,6 +1,6 @@
 // A new organization on the Team plan the person pays for, from the rail's ＋: a name and a color, then it is added at once
 // (no checkout, nothing to pay) and its circle shows it being set up. Main asks the Admin; the page sees only what it says.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import type { CloudSwatch, OrganizationBlock } from "../../../electron/cloud-list.mjs";
 import type { AddCloudView } from "../../../electron/cloud-rail.mjs";
@@ -26,6 +26,11 @@ export function NewOrganization({ onBack, onClose }: { onBack: (() => void) | nu
   const [view, setView] = useState<AddCloudView | null>(null);
   const [name, setName] = useState(""), [color, setColor] = useState<CloudSwatch>(DEFAULT_SWATCH);
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState<LocaleKey | null>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => nameInput.current?.focus());
+    return () => cancelAnimationFrame(id);
+  }, []);
   useEffect(() => { void window.ogb?.cloudAdd?.state().then(setView, () => setView(null)); }, []);
   const facts = view?.signedIn ? view.organizations ?? null : null;
   // Closed for a reason this app doesn't know: the neutral word, never a limit it may not be at.
@@ -46,7 +51,7 @@ export function NewOrganization({ onBack, onClose }: { onBack: (() => void) | nu
     {onBack && <div><BackLink label={t("rail.back")} onClick={onBack} /></div>}
     <Heading title={t("rail.org")} sub={t("rail.orgLede")} />
     <label className="flex flex-col gap-1.5 text-[13px] font-medium text-ink">{t("rail.orgName")}
-      <input data-autofocus value={name} maxLength={CLOUD_LIST_NAME_LIMIT} placeholder={t("rail.orgPlaceholder")} disabled={busy} onChange={(event) => setName(event.target.value)} className={FIELD} />
+      <input ref={nameInput} data-autofocus value={name} maxLength={CLOUD_LIST_NAME_LIMIT} placeholder={t("rail.orgPlaceholder")} disabled={busy} onChange={(event) => setName(event.target.value)} className={FIELD} />
     </label>
     <div className="flex flex-col gap-1.5">
       <span aria-hidden="true" className="text-[13px] font-medium text-ink">{t("rail.orgColor")}</span>
