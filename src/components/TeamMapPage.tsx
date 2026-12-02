@@ -17,7 +17,9 @@ import { useShowThreads } from "@/lib/thread-preferences";
 import { useCaptionChrome } from "@/components/DesktopCapabilities";
 import { placeOffered } from "@/lib/place";
 import { TeamCanvas } from "./TeamCanvas";
+import { leadsDepartment } from "@/lib/department-people";
 import { DepartmentPeopleDialog } from "./DepartmentPeopleDialog";
+import { useViewerEmail } from "@/lib/default-bot";
 import { InterDepartmentDialog } from "./InterDepartmentDialog";
 import { TeamDialog } from "./TeamDialog";
 import { TeamMemoryDialog } from "./TeamMemoryDialog";
@@ -273,7 +275,7 @@ export function TeamMapPage() {
   const { state, dispatch } = useStore();
   const { dragProps } = useCaptionChrome();
   const remoteClient = window.ogb?.remoteClient?.active === true;
-  const admin = useOwnerOrAdmin();
+  const admin = useOwnerOrAdmin(), viewerEmail = useViewerEmail();
   const [snapshot, setSnapshot] = useState<TeamMapSnapshot>(EMPTY_TEAM_MAP_SNAPSHOT);
   const [error, setError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
@@ -411,7 +413,7 @@ export function TeamMapPage() {
         onMemory={(section, label) => setMemoryEditor({ section, label })}
         onEditTeam={(section, rename) => setTeamEditor({ section, rename })}
         onPeople={(section) => setPeopleEditor(section)}
-        peopleBySection={state.departmentMeta.members}
+        leads={remoteClient ? undefined : (section) => leadsDepartment(state.departmentMeta.members[section], viewerEmail)}
         onDeleteTeam={setDeletingTeam}
         isEmpty={(key) => ![...state.bots, ...state.groups].some((record) => record.section?.trim() === key)} />
       {bots.length > 0 && <MapComposer bots={bots} teams={composerTeams} onTagged={setTaggedBotIds} onSent={acknowledgeSent} />}

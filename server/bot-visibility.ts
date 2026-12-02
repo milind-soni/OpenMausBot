@@ -178,11 +178,23 @@ export interface VisibilityGroup {
   threadId: string;
   memberIds: readonly string[];
   section?: string;
+  /** "department": the department's own group, which that department's people see (department-access.ts). */
+  defaultKind?: string;
   tasks?: ReadonlyArray<{ threadId: string }>;
   /** The narrowest audience the room has had: a bot leaving never widens it, only an admin's explicit reset. */
   audienceFloor?: unknown;
   /** Explicitly bridges bots from multiple departments under inter-department coordination. */
   crossDepartment?: boolean;
+}
+
+/** What a department's people list gives (department-access.ts): read at check time, never stored on a bot. */
+export interface DepartmentRule {
+  /** Who sees the bot: its own sharing widened by its department's people. */
+  audience(bot: VisibilityBot): BotVisibility;
+  /** What the bot's department gives this address: none, chat, or edit for a Lead. */
+  level(bot: VisibilityBot, email: string | undefined): BotAccessLevel;
+  /** Whether this address is on the department's list. */
+  member(email: string | undefined, section: string | undefined): boolean;
 }
 
 export type ThreadOwner = { bot: string; group?: undefined } | { group: string; bot?: undefined };
@@ -194,6 +206,7 @@ export class VisibleSet {
   private readonly viewer: Viewer;
   private readonly ownerOf: (threadId: string) => ThreadOwner | undefined;
   private readonly audiences: ThreadAudiences | null;
+  private readonly department: DepartmentRule | null;
   private threads: Map<string, ThreadOwner> | null = null;
   private readonly botMemo = new Map<string, boolean>();
 
@@ -203,9 +216,11 @@ export class VisibleSet {
     viewer: Viewer,
     ownerOf?: (threadId: string) => ThreadOwner | undefined,
     audiences?: ThreadAudiences,
+    department?: DepartmentRule,
   ) {
     this.viewer = viewer;
     this.audiences = audiences ?? null;
+    this.department = department ?? null;
     // On a Team Cloud nobody's view is everything, an admin's included: each conversation has its own audience.
     this.everything = this.audiences === null && (viewer.kind === "all" ||
       (!bots.some((bot) => isRestricted(bot.visibility)) && !groups.some((group) => isRestricted(group.audienceFloor))));
@@ -226,7 +241,8 @@ export class VisibleSet {
     if (!this.bot(id)) return "none";
     if (this.viewer.kind === "all") return "edit";
     const bot = this.audiences ? this.bots.get(id) : undefined;
-    return bot ? memberLevel(bot, this.viewer.email) : "chat";
+    if (!bot) return "chat";
+    return higherLevel(memberLevel(bot, this.viewer.email), this.department?.level(bot, this.viewer.email) ?? "none");
   }
 
   bot(id: string): boolean {
@@ -234,7 +250,7 @@ export class VisibleSet {
     let seen = this.botMemo.get(id);
     if (seen === undefined) {
       const bot = this.bots.get(id);
-      seen = bot && this.someoneElsesOwn(bot) ? false : this.viewer.kind === "all" || Boolean(bot && viewerSees(this.viewer, bot.visibility));
+      seen = bot && this.someoneElsesOwn(bot) ? false : this.viewer.kind === "all" || Boolean(bot && viewerSees(this.viewer, this.department ? this.department.audience(bot) : bot.visibility));
       this.botMemo.set(id, seen);
     }
     return seen;
@@ -254,7 +270,9 @@ export class VisibleSet {
     if (!group) return false;
     const members = group.memberIds.filter((member) => this.bots.has(member));
     const memberMatch = group.crossDepartment ? members.some((member) => this.bot(member)) : members.every((member) => this.bot(member));
-    return members.length > 0 && memberMatch && viewerSees(this.viewer, group.audienceFloor);
+    if (members.length === 0 || !memberMatch) return false;
+    // A department's own group is its people's: they see every bot in it, whatever the room's older floor says.
+    return viewerSees(this.viewer, group.audienceFloor) || (group.defaultKind === "department" && this.department?.member(this.viewer.email, group.section) === true);
   }
 
   /** A conversation's unread mark and read line as this viewer read it; the task as it is where everyone reads alike. */
