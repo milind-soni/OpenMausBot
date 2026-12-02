@@ -58,6 +58,7 @@ export const CHAT_NOTICE = {
   "chat.notice.teammateWorking": "Stopped here — {name} is still working; open to stop it too",
   "chat.notice.unknownTeammateWorking": "Stopped here — A teammate is still working; open to stop it too",
   "chat.notice.approve": "Approve: {what}",
+  "chat.notice.eventsRefused": "{name} refuses new events until you answer: {question}",
   "chat.notice.exportedGoal.working": "{before}[Goal: working]{content}",
   "chat.notice.exportedGoal.completed": "{before}[Goal: completed]{content}",
   "chat.notice.exportedGoal.needs-input": "{before}[Goal: needs-input]{content}",

@@ -10428,6 +10428,7 @@
   "chat.notice.unknownTeammateWorking": "Stopped here — A teammate is still working; open to stop it too",
   "model.agentDefault": "Agent default",
   "chat.notice.approve": "Approve: {what}",
+  "chat.notice.eventsRefused": "{name} refuses new events until you answer: {question}",
   "native.decider.accountRequired": "Add your Cloudflare account ID with the token.",
   "native.decider.jevRejected": "Jev rejected this key. Check it at typesafe.ai and paste it again.",
   "native.decider.workersRejected": "Cloudflare rejected this token. Check that it has Workers AI permission and belongs to this account ID.",
