@@ -13,7 +13,7 @@ import { callTriggerTool, TRIGGER_TOOL_NAMES } from "./agents-call-triggers.ts";
 import { catalogProfileFromEnv, fullInputSchema, SHARED_COMPUTER_TOOL_NAMES } from "./agents-catalog.ts";
 import { harnessClientFromEnv } from "./agents-client.ts";
 import type { HarnessClient, Json } from "./agents-client.ts";
-import { memorySavedText, memorySearchText, threadReadText, threadsListText } from "./memory-search-text.ts";
+import { memoryMovedText, memorySavedText, memorySearchText, threadReadText, threadsListText } from "./memory-search-text.ts";
 import { apiAnswer, boundedAgentResult } from "./agents-result.ts";
 import { argumentNames, outOfBounds } from "./agents-schema.ts";
 import { dropBlankArguments } from "./agents-blank-arguments.ts";
@@ -112,7 +112,6 @@ function handoffIds(r: Json): string[] {
   const receipts = Array.isArray(r.receipts) ? r.receipts.filter(jsonRecord) : [];
   return receipts.map((receipt) => receipt.requestId).filter((id): id is string => typeof id === "string" && id.trim().length > 0);
 }
-const MOVED_ENTRIES_SHOWN = 5;
 const FORGOTTEN_SHOWN = 8;
 
 /** A preference saved once in the person's About me, which every bot reads in their work. */
@@ -755,13 +754,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     if (r.error || r.ok !== true) return { text: String(r.error ?? "Memory update was not confirmed."), isError: true };
     if (args.action === "forget") return { text: forgetText(String(args.old_text), r) };
     if (args.action === "prefer") return { text: preferText(r) };
-    const moved = Array.isArray(r.moved) ? r.moved.filter((line) => typeof line === "string") : [];
-    const shown = moved.slice(0, MOVED_ENTRIES_SHOWN).map((text) => text.split("\n")[0]);
-    const more = moved.length > shown.length ? `\n…and ${moved.length - shown.length} more` : "";
-    const movedNote = moved.length
-      ? `\nTo stay within what loads each session, moved ${moved.length === 1 ? "1 older entry" : `${moved.length} older entries`} to your archive (session_search finds them):\n${shown.join("\n")}${more}`
-      : "";
-    return { text: `${memorySavedText(r)}${movedNote}` };
+    return { text: `${memorySavedText(r)}${memoryMovedText(r)}` };
   }
   if (name === "retry_thread") {
     const botId = String(args.bot_id ?? "").trim();
