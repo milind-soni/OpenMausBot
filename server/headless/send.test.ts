@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { HeadlessIo } from "./output.ts";
-import { runHeadless } from "./main.ts";
+import { runHeadless, runHeadlessCommand } from "./main.ts";
 
 type Rec = Record<string, any>;
 
@@ -32,6 +32,14 @@ function harness() {
 }
 
 describe("send", () => {
+  it.each(["send", "run"])("%s stops before sending and identifies the conversation on an older server", async (verb) => {
+    const request = vi.fn(async () => ({ task: { threadId: "legacy-thread" } }));
+    await expect(runHeadlessCommand([verb, "--bot", "lead", "Hello", "--task", "new", "--send-id", "retry-new-task-01"], {
+      env: { OPENMAUSBOT_URL: "http://127.0.0.1:19999" }, request,
+    })).rejects.toThrow(/--task legacy-thread/);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
   it("starts a new conversation in a room with --task new, titled by the message's first line, and names it", async () => {
     const h = harness();
     const { code, out } = await h.run(["send", "Launch Room", "Plan the launch\nwith everyone", "--task", "new"]);

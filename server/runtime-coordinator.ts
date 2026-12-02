@@ -12,6 +12,7 @@ import { isStatusOnly, mayBeStatusOnly, statusReplyPrompt } from "./runtime/stat
 import { answersSender, childrenSince, clip, isTerminal, ownThread, path } from "./runtime/tree.ts";
 import type { Answerer, Assignee, Assignment, EndResult, Origin, Owner, Reply, Requester, RunInput, RunResult, StatusView, TurnRunner } from "./runtime/types.ts";
 import { STOPPED_BY_USER, TURN_CUT } from "./runtime/types.ts";
+import { resetClock } from "./limit-failover.ts";
 import { sameRequest } from "./same-request.ts";
 
 const NOT_RUNNING = "The originating room task is no longer running";
@@ -709,11 +710,19 @@ export class RuntimeCoordinator implements Coordinator {
     const settled = input.settled ?? [];
     const asked = input.asked ?? [];
     const root = a.parentId === undefined;
+    const limited = resumed ? settled.flatMap(child => child.status === "failed" && child.usageLimit ? [{ child, limit: child.usageLimit }] : []) : [];
+    // Only work a limit stopped waits here: every other turn starts in the same tick, as callers rely on.
+    const limits = limited.length === 0 ? [] : await Promise.all(limited.map(async ({ child, limit }) => ({
+      who: this.host.names(view(child, a), node).assignee,
+      ...(limit.resetsAt ? { resetsAt: resetClock(limit.resetsAt) } : {}),
+      ...(await this.host.usageLimited?.(node, view(child, a), limit) ? { wakes: true } : {}),
+    })));
     const body = resumed
       ? composeResume(a, this.host.names(node, parent && this.project(parent)),
         settled.map(child => composeReport(this.readable(child, a, node), this.host.names(view(child, a), node))),
         asked.map(child => composeQuestion(this.readable(child, a, node), this.host.names(view(child, a), node))),
-        settled.flatMap(child => child.status === "failed" && child.fault ? [{ fault: child.fault, who: this.host.names(view(child, a), node).assignee }] : []))
+        settled.flatMap(child => child.status === "failed" && child.fault ? [{ fault: child.fault, who: this.host.names(view(child, a), node).assignee }] : []),
+        limits)
       : root
         ? composeRootTurn(a, { turn: input.turn === "resume" ? "first" : input.turn, restartNote: "", ...(input.answer !== undefined ? { answer: input.answer } : {}),
           ...(input.continuation ? { continuation: input.continuation } : {}) })

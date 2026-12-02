@@ -1,5 +1,6 @@
 import { rmSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { citationAttachment, serializeCitation } from "../src/lib/citations.ts";
 
 import { DATA_DIR } from "./config.ts";
 import { closeMessageDb, recallMatchTerm, recallTerms } from "./message-db.ts";
@@ -109,6 +110,17 @@ describe("recall from memory files", () => {
     const block = buildRecall({ botId: BOT, message: "book a table, any restaurants?", threadIds: [], label: () => "", author: () => "" });
     expect(block?.text).toContain("memory/dining.md");
     expect(block?.text).toContain("Loves pasta");
+  });
+
+  it("finds a topic from the readable quote even when its citation marker fills the query budget", () => {
+    writeMemoryTopic(BOT, "orchard.md", "- Harvest starts on Tuesday.\n");
+    const quote = "orchard harvest ".repeat(16).trim();
+    const citation = citationAttachment(
+      { ownerType: "bot", ownerId: BOT, threadId: "main", messageId: "earlier" },
+      { text: quote, start: 0, end: quote.length, prefix: "", suffix: "" },
+    );
+    const result = buildRecall({ botId: BOT, message: serializeCitation(citation), threadIds: [], label: () => "", author: () => "" });
+    expect(result?.text).toContain("Harvest starts on Tuesday.");
   });
 
   it("matches singular and plural, but never turns a symbol into a prefix", () => {
