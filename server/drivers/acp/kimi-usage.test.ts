@@ -101,14 +101,17 @@ describe("watchKimiPromptTokens", () => {
     expect(await check({ stopReason: "cancelled" })).toMatchObject({ input: 10, output: 2 });
   });
 
-  it("answers null at once with no log, a bad session id or a linked log", async () => {
+  it("answers null at once with no log or a bad session id", async () => {
     const started = Date.now();
     expect(await (await watchKimiPromptTokens(join(root, "missing"), "sess-4"))({})).toBeNull();
     expect(await (await watchKimiPromptTokens(root, "../sess-4"))({})).toBeNull();
     mkdirSync(join(root, "sessions"), { recursive: true });
     expect(await (await watchKimiPromptTokens(root, "sess-4"))({})).toBeNull();
     expect(Date.now() - started).toBeLessThan(1000);
+  });
 
+  // A file link needs a privilege Windows runners lack.
+  it.skipIf(process.platform === "win32")("never reads a log through a link", async () => {
     const outside = join(root, "outside.jsonl");
     writeFileSync(outside, stepEnd(0, 1, { inputOther: 10, output: 2, inputCacheRead: 0, inputCacheCreation: 0 }) + turnEnded(0));
     mkdirSync(join(root, "sessions", "wd-abc", "sess-5", "agents", "main"), { recursive: true });
@@ -129,7 +132,7 @@ describe("Kimi turns", () => {
     instance = undefined;
   });
 
-  const run = async (environment: Record<string, string>) => {
+  const run = async (environment: Record<string, string>, answered?: (instance: ProviderInstance, recorder: ReturnType<typeof recordEvents>) => Promise<void>) => {
     const kimiHome = join(root, "kimi-home");
     mkdirSync(join(kimiHome, "credentials"), { recursive: true });
     writeFileSync(join(kimiHome, "credentials", "kimi-code.json"), JSON.stringify({ access_token: "fake", refresh_token: "fake" }));
@@ -147,6 +150,7 @@ describe("Kimi turns", () => {
     });
     const recorder = recordEvents(instance.adapter);
     await instance.adapter.sendTurn({ threadId: "t-kimi-usage", text: "hi" });
+    await answered?.(instance, recorder);
     await recorder.until((event) => event.type === "turn.completed");
     const completedAt = recorder.events.findIndex((event) => event.type === "turn.completed");
     const usage = recorder.events.filter((event) => event.type === "thread.token-usage.updated");
@@ -166,5 +170,19 @@ describe("Kimi turns", () => {
   it("falls back to the last call's size for the meter when Kimi sent no usage_update in time", async () => {
     const { usage } = await run({ FAKE_ACP_KIMI_USAGE_UPDATE: "0" });
     expect(usage.at(-1)).toMatchObject({ input: 26000, output: 150, cachedInput: 24800, contextTokens: 13290 });
+  });
+
+  it("books nothing after a turn that was stopped while its log was read", async () => {
+    const { events, completedAt } = await run({ FAKE_ACP_KIMI_TURN_ENDED: "0" }, async (kimi, recorder) => {
+      // Kimi's usage_update follows its answer, so the log is being read by now.
+      await recorder.until((event) => event.type === "thread.token-usage.updated");
+      const stoppedAt = Date.now();
+      await kimi.adapter.stopAll();
+      await recorder.until((event) => event.type === "turn.completed");
+      // The log never ends the turn, so the read runs out its whole wait after the stop.
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, 2_500 - (Date.now() - stoppedAt))));
+    });
+    expect(completedAt).toBeGreaterThan(-1);
+    expect(events.slice(completedAt).some((event) => event.type === "thread.token-usage.updated")).toBe(false);
   });
 });
