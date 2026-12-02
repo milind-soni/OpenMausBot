@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import {
-  invertMcpAccessPlan, isEmptyMcpAccessPlan, mcpAccessSnapshot, mcpAccessState, mcpPlanRefusal, mcpSelectionAllows, newBotsGetMcpServer, planMcpBotAccess, usesFixedMcpList,
+  invertMcpAccessPlan, isEmptyMcpAccessPlan, mcpAccessSnapshot, mcpAccessState, mcpPlanRefusal, mcpServerOnForBot, newBotsGetMcpServer, planMcpBotAccess, usesFixedMcpList,
   type McpAccessBot, type McpAccessLock, type McpAccessPlan, type McpAccessRefusal, type McpAccessRequest, type McpAccessState, type McpBotSelection,
 } from "../../shared/mcp-bot-access.ts";
 import { canUseMcpServer } from "../../shared/tool-scope.ts";
@@ -175,7 +175,7 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
     const template = deps.template();
     const off = new Set(deps.offFor(name));
     const rows = bots.map((bot): McpAccessRow => {
-      const selected = mcpSelectionAllows(bot, facts);
+      const selected = mcpServerOnForBot(bot, { ...facts, enabled: true });
       const reason: McpAccessReason | undefined = !selected ? undefined
         : !server.enabled ? "server-off"
           : off.has(bot.id) ? "not-starting"
@@ -347,8 +347,9 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
         const plan = invertMcpAccessPlan(snapshot.plan);
         const blocked = allowed(name, found.value, plan, caller);
         if (blocked) return blocked;
-        undos.delete(token);
-        return commit(name, found.value, plan, caller, false);
+        const result = commit(name, found.value, plan, caller, false);
+        if (result.ok || result.code !== "not_saved") undos.delete(token);
+        return result;
       });
     },
 

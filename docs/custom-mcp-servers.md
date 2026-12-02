@@ -415,15 +415,15 @@ connection on a Team Cloud.
 
 #### Moving to My Cloud and sharing
 
-A move to My Cloud sends a selected-only server with no bot chosen and switches it on
-only after My Cloud confirms that; each bot's own choice goes with the bot. A My Cloud
-that can't keep this (older, or on a Team Cloud) gets nothing for it and the move says
-it needs an update. A server that My Cloud already has open to every bot is left as it
-is and reported. A bot that was picked for selected-only servers goes only to a My Cloud
-that keeps its choice, and is refused before anything is created for it otherwise.
-Team export never carries a selected-only server, whether a bot names it in its list or
-was picked for it, and lists it as skipped: a package has no way to say which bots may
-use a server.
+When a move creates a selected-only server on My Cloud, it starts with no bots chosen.
+The move switches it on after My Cloud confirms the restriction. For an existing
+server, My Cloud checks that access is still selected-only before replacing the
+connection. Each bot's choice travels with the bot. The move reports when the
+destination cannot preserve the restriction, including when it already has the
+server open to every bot.
+
+Team exports and templates list selected-only servers as skipped. Packages have no
+way to specify which bots may use a server.
 
 #### Going back to a version without this
 

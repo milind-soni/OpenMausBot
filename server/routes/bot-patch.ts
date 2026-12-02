@@ -382,7 +382,12 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         patch.parkDirectMessages = body.parkDirectMessages;
       }
       // The bot's own page names what was ticked; the lists it becomes are worked out here, from what is saved now.
-      if (body.mcpSwitch !== undefined) {
+      const pickerSnapshot = body.mcpSwitch === undefined ? null : {
+        servers: cfg.mcpServers,
+        mcpServers: existingBot?.mcpServers,
+        mcpOptIns: existingBot?.mcpOptIns,
+      };
+      if (pickerSnapshot) {
         if (body.mcpServers !== undefined || body.mcpOptIns !== undefined) return json(res, 400, { error: "Send either mcpSwitch or the lists, not both." });
         const action = parseMcpPickerAction(body.mcpSwitch);
         if (!action.ok) return json(res, 400, { error: action.error });
@@ -780,6 +785,10 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           auth.kind === "loopback" && !DESKTOP_MANAGED && !browserOrigin &&
           store.bots.some((candidate) => candidate.busy || activeGroupTurnForBot(candidate.id))) {
         return json(res, 409, { error: "A bot is working right now, so this change has to come from the desktop app or a paired device. Try again once every bot is idle." });
+      }
+      if (pickerSnapshot && (pickerSnapshot.servers !== cfg.mcpServers ||
+        pickerSnapshot.mcpServers !== freshBrowserBot?.mcpServers || pickerSnapshot.mcpOptIns !== freshBrowserBot?.mcpOptIns)) {
+        return json(res, 409, { error: "The bot's server choices changed. Review them and try again." });
       }
       if (body.mcpServers !== undefined || body.mcpOptIns !== undefined) {
         if (auth.kind === "session" && !sessions.isLive(auth.session.id)) {

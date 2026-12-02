@@ -254,6 +254,7 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
       if (raw === undefined) return { status: 404, error: mcpServerNotFound(name) };
       const parsed = parseStoredMcpServer(name, raw);
       if (!parsed.ok) return { status: 400, error: parsed.error };
+      if (parsed.server.accessPending) return { status: 409, error: MCP_ACCESS_PENDING, code: "access_pending" };
       const { runsOn } = parsed.server;
       if (runsOn) return deps.testElsewhere ? deps.testElsewhere(name, { ...parsed.server, runsOn }, lender ?? null, signal) : { status: 409, error: runsElsewhere(runsOn) };
       if (mcpProbesInFlight >= MAX_CONCURRENT_MCP_PROBES) {

@@ -222,6 +222,8 @@ describe("planMcpBotAccess", () => {
     expect(planMcpBotAccess({ server: { name: "x", optIn: true }, bots, request: { mode: "none" }, limit: 20, scriptMustWait: true }).ok).toBe(true);
     expect(planMcpBotAccess({ server: { name: "x", optIn: true }, bots, request: { mode: "selected", bots: ["b"] }, limit: 20, scriptMustWait: true })).toMatchObject({ ok: false, refusal: { kind: "busy" } });
     expect(planMcpBotAccess({ server: { name: "x", optIn: true }, bots, request: { mode: "all" }, limit: 20, scriptMustWait: true })).toMatchObject({ ok: false, refusal: { kind: "busy" } });
+    const selected = [bot("a", { mcpOptIns: ["x"] })];
+    expect(planMcpBotAccess({ server: { name: "x", optIn: true }, bots: selected, request: { mode: "all" }, limit: 20, scriptMustWait: true })).toMatchObject({ ok: false, refusal: { kind: "busy" } });
   });
 
   it("restores the legacy state on undo: new bots inherit the server and a fixed list leaves it out", () => {
@@ -318,7 +320,7 @@ describe("saving a bot's own selection", () => {
   });
 });
 
-describe("batch 2: who may be affected, and what the bot picker keeps", () => {
+describe("who may be affected and what the bot picker keeps", () => {
   const server: McpAccessServer = { name: "vinted", optIn: true };
   const bots = (editable: Record<string, boolean> = {}, visible: Record<string, boolean> = {}): McpAccessBot[] => [
     { id: "ada", name: "Ada", editable: editable.ada ?? true, ...(visible.ada === false ? { visible: false } : {}) },
@@ -360,10 +362,10 @@ describe("batch 2: who may be affected, and what the bot picker keeps", () => {
     expect(mcpPlanRefusal({ optIn: null, patches: [], gains: ["gone"], losses: [] }, bots(), false)).toMatchObject({ kind: "unknown-bots" });
   });
 
-  it("keeps a grant for a switched-off selected-only server when an inheriting bot gets a fixed list", () => {
-    const servers = [{ name: "notes", enabled: true }, { name: "docs", enabled: true }, { name: "vinted", enabled: false, optIn: true }, { name: "mail", enabled: false, optIn: true }];
+  it("keeps selected but switched-off servers when an inheriting bot gets a fixed list", () => {
+    const servers = [{ name: "notes", enabled: true }, { name: "docs", enabled: true }, { name: "vinted", enabled: false, optIn: true }, { name: "mail", enabled: false, optIn: true }, { name: "archive", enabled: false }];
     const bot = { id: "ps", mcpOptIns: ["vinted"] };
-    expect(mcpPickerToggle(bot, servers, "docs")).toEqual({ mcpServers: ["notes", "vinted"], mcpOptIns: null });
-    expect(mcpPickerToggle(bot, servers, "notes")).toEqual({ mcpServers: ["docs", "vinted"], mcpOptIns: null });
+    expect(mcpPickerToggle(bot, servers, "docs")).toEqual({ mcpServers: ["notes", "vinted", "archive"], mcpOptIns: null });
+    expect(mcpPickerToggle(bot, servers, "notes")).toEqual({ mcpServers: ["docs", "vinted", "archive"], mcpOptIns: null });
   });
 });

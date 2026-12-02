@@ -14,7 +14,7 @@ import { instanceSupportsLocalComputer, localComputerDisabledReason, localComput
 import { placeBlocked, placeFacts, placeHasIssue, placeViewFor, usePlaceSeat, type PlaceSeat } from "@/lib/place-view";
 import { shortPath } from "@/lib/short-path";
 import { isOwnThreadFolder } from "../../../shared/thread-folder";
-import { usesFixedMcpList, type McpPickerAction } from "../../../shared/mcp-bot-access";
+import { effectiveMcpNames, usesFixedMcpList, type McpPickerAction } from "../../../shared/mcp-bot-access";
 import { useDesktopCapabilities } from "../DesktopCapabilities";
 import { CloudBackendPicker } from "../CloudBackendPicker";
 import { placeManagedBy, worksOnChoices, WorksOnGrid, worksOnHintKey, worksOnSelected, type WorksOnMode } from "../WorksOnGrid";
@@ -152,7 +152,7 @@ export function McpServersCard({ bot, patchDraft }: {
       patchDraft({ mcpServers: null });
       return;
     }
-    const list = bot.mcpServers ?? [...mounted];
+    const list = usesFixedMcpList(bot) ? bot.mcpServers : effectiveMcpNames(bot, servers.map((server) => ({ ...server, enabled: true })));
     patchDraft({
       mcpServers: action.on ? [...new Set([...list, action.name])] : list.filter((name) => name !== action.name),
     });

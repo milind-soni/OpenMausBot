@@ -201,7 +201,7 @@ export function mcpPlanRefusal(plan: McpAccessPlan, bots: readonly McpAccessBot[
   if (missing.length) return { kind: "unknown-bots", bots: missing, message: "A bot this change touches no longer exists. Read the bots again." };
   const blocked = touched.filter((id) => !byId(id).editable);
   if (blocked.length) return { kind: "not-editable", bots: blocked.filter((id) => byId(id).visible !== false), message: refusalText("You cannot change", blocked, byId, "so nothing was saved.") };
-  if (plan.gains.length && scriptMustWait) {
+  if (scriptMustWait && (plan.gains.length || plan.optIn?.to === false)) {
     return { kind: "busy", message: "A bot is working right now, so this change has to come from the desktop app or a paired device. Try again once every bot is idle." };
   }
   return null;
@@ -239,7 +239,8 @@ export function planMcpBotAccess(input: McpAccessPlanInput): McpAccessPlanResult
   const gains = bots.filter((bot, index) => !mcpSelectionAllows(bot, before) && mcpSelectionAllows(after[index]!, next)).map((bot) => bot.id);
   const losses = bots.filter((bot, index) => mcpSelectionAllows(bot, before) && !mcpSelectionAllows(after[index]!, next)).map((bot) => bot.id);
 
-  const draft: McpAccessPlan = { optIn: null, patches, gains, losses };
+  const flag = Boolean(server.optIn);
+  const draft: McpAccessPlan = { optIn: flag === optIn ? null : { from: flag, to: optIn }, patches, gains, losses };
   const denied = mcpPlanRefusal(draft, bots, false);
   if (denied) return refuse(denied);
   const crowded = [...new Set(patches.filter((patch) => patch.to && patch.to.length > limit && (patch.to.length > (patch.from?.length ?? 0))).map((patch) => patch.id))];
@@ -248,8 +249,7 @@ export function planMcpBotAccess(input: McpAccessPlanInput): McpAccessPlanResult
   if (!keepsEveryOtherServer(name, bots, after)) return refuse({ kind: "invariant", message: "This change would have touched another server's access, so nothing was saved." });
   const waiting = mcpPlanRefusal(draft, bots, input.scriptMustWait);
   if (waiting) return refuse(waiting);
-  const flag = Boolean(server.optIn);
-  return { ok: true, value: { optIn: flag === optIn ? null : { from: flag, to: optIn }, patches, gains, losses } };
+  return { ok: true, value: draft };
 }
 
 export const isEmptyMcpAccessPlan = (plan: McpAccessPlan): boolean => plan.optIn === null && plan.patches.length === 0;
@@ -269,16 +269,16 @@ export type McpAccessState =
   | { kind: "none"; bots: number };
 
 /** The row's summary, derived from stored state alone. */
-export function mcpAccessState(server: { name: string; optIn?: boolean }, bots: ReadonlyArray<McpBotSelection & { id: string }>): McpAccessState {
-  const reached = bots.filter((bot) => mcpSelectionAllows(bot, server)).length;
+export function mcpAccessState(server: McpServerSelectionFacts, bots: ReadonlyArray<McpBotSelection & { id: string }>): McpAccessState {
+  const withoutIt = bots.filter((bot) => !mcpServerOnForBot(bot, { ...server, enabled: true })).map((bot) => bot.id);
+  const reached = bots.length - withoutIt.length;
   if (server.optIn) return reached ? { kind: "selected", bots: bots.length, selected: reached } : { kind: "none", bots: bots.length };
-  const withoutIt = bots.filter((bot) => !mcpSelectionAllows(bot, server)).map((bot) => bot.id);
   return withoutIt.length ? { kind: "most", bots: bots.length, selected: reached, withoutIt } : { kind: "all", bots: bots.length };
 }
 
 /** What a bot created from the new-bot template starts with, for this server. */
 export const newBotsGetMcpServer = (template: McpBotSelection | undefined, server: McpServerSelectionFacts): boolean =>
-  mcpSelectionAllows(template ?? {}, server);
+  mcpServerOnForBot(template ?? {}, { ...server, enabled: true });
 
 /** The text hashed for a freshness check: the server's switch and flag, and every bot's two fields. */
 export function mcpAccessSnapshot(server: { enabled: boolean; optIn?: boolean; accessPending?: boolean }, bots: ReadonlyArray<McpBotSelection & { id: string }>): string {
@@ -310,8 +310,7 @@ export function mcpPickerToggle(bot: McpBotSelection & { id: string }, servers: 
   }
   const grants = bot.mcpOptIns ?? [];
   if (target?.optIn === true && !target.bot) return { mcpOptIns: toList(grants.includes(name) ? without(grants, name) : [...grants, name]) };
-  // A grant for a selected-only server that is switched off is not reachable now, but it is still the bot's.
-  const current = servers.filter((server) => mcpServerOnForBot(bot, server) || (server.optIn === true && !server.bot && grants.includes(server.name))).map((server) => server.name);
+  const current = effectiveMcpNames(bot, servers.map((server) => ({ ...server, enabled: true })));
   const list = current.includes(name) ? without(current, name) : [...current, name];
   return { mcpServers: list, ...(grants.length ? { mcpOptIns: null } : {}) };
 }

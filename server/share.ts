@@ -33,7 +33,7 @@ import {
 import { admitSkillFiles, skillFileRefusalWords } from "../shared/skill-files.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { productName } from "./brand.ts";
-import { createTeamPackageExport, TeamExportError, type ExportablePackageSkill, type TeamExportSkip } from "./package-export.ts";
+import { createTeamPackageExport, selectedOnlyServerMarkers, TeamExportError, type ExportablePackageSkill, type TeamExportSkip } from "./package-export.ts";
 import type { Routine } from "./routines.ts";
 import { publicTemplate } from "./share-allow-list.ts";
 import { COMMUNITY_MAX_BYTES, COMMUNITY_MAX_FILES, type CommunityPublisher } from "./share-publish.ts";
@@ -53,6 +53,7 @@ export interface ShareHostDeps {
   bots(): readonly BotRecord[];
   groups(): readonly GroupRecord[];
   routines(): readonly Routine[];
+  mcpServers?(): Readonly<Record<string, unknown>> | undefined;
   brief(section: string): string | undefined;
   collectTeamSkills(bots: readonly BotRecord[], selection: "all"):
     | { ok: true; skillsByBot: Map<string, ExportablePackageSkill[]>; skipped: TeamExportSkip[] }
@@ -409,7 +410,7 @@ export function createShareHost(deps: ShareHostDeps) {
         skillsByBot: skills.skillsByBot,
         skillSelection: "all",
         avatars,
-        mcpServers: {},
+        mcpServers: selectedOnlyServerMarkers(deps.mcpServers?.()),
         skipped,
         // Connections never travel in a template, so a key in one doesn't keep it from being published.
         beforeRedaction: (definition) => { credential = scrubTree({ ...definition, connections: undefined }).counts.secrets > 0; },

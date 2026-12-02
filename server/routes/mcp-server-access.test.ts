@@ -24,13 +24,12 @@ import { createMcpServerRoutes } from "./mcp-servers.ts";
 import { dispatchRoutes } from "./table.ts";
 
 const sonnet: ModelSelection = { instanceId: "claude", model: "claude-sonnet-5" };
-let listener: Server | undefined;
+const listeners: Server[] = [];
 
 beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 afterEach(async () => {
-  const active = listener;
-  listener = undefined;
-  if (active) await new Promise<void>((resolve, reject) => active.close((error) => (error ? reject(error) : resolve())));
+  await Promise.all(listeners.splice(0).map((active) =>
+    new Promise<void>((resolve, reject) => active.close((error) => (error ? reject(error) : resolve())))));
 });
 
 interface Options {
@@ -95,7 +94,7 @@ async function setup(options: Options = {}) {
     const url = new URL(req.url ?? "/", "http://localhost");
     await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth: options.auth ?? { kind: "loopback", scopes: ["admin", "client"] }, json, readBody });
   });
-  listener = active;
+  listeners.push(active);
   await new Promise<void>((ready) => active.listen(0, "127.0.0.1", ready));
   const base = `http://127.0.0.1:${(active.address() as AddressInfo).port}`;
   const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
@@ -396,6 +395,7 @@ describe("an interrupted save", () => {
       expect(failed.status, `failure ${failAt}`).toBe(500);
       expect(failed.body.view.enabled).toBe(false);
       expect([a, b, c].map(mounted), `no bot mounts it after failure ${failAt}`).toEqual([[], [], []]);
+      expect(await call("POST", "/api/mcp/servers/notes/test")).toMatchObject({ status: 409, body: { code: "access_pending" } });
       faults.persist.clear();
       faults.patch.clear();
       const stale = await call("POST", "/api/mcp/servers/notes/bots", { mode: "selected", bots: [a], fingerprint: "from-before" });
@@ -422,6 +422,17 @@ describe("an interrupted save", () => {
 });
 
 describe("undo", () => {
+  it("can retry Undo when its first write fails", async () => {
+    const { add, bot, call, choose, faults } = await setup();
+    const ada = bot("Ada");
+    await add("notes");
+    const changed = await choose("notes", { mode: "selected", bots: [ada] });
+    const token = { token: changed.body.undo };
+    faults.persist.add(faults.persists + 1);
+    expect(await call("POST", "/api/mcp/servers/notes/bots/undo", token)).toMatchObject({ status: 500, body: { code: "not_saved" } });
+    expect((await call("POST", "/api/mcp/servers/notes/bots/undo", token)).status).toBe(200);
+  });
+
   it("puts back the legacy state: new bots inherit the server and a fixed list leaves it out", async () => {
     const { choose, store, call, read, bot, add, enable } = await setup();
     const a = bot("Ada"), b = bot("Ben", { mcpServers: ["other"] });
@@ -523,7 +534,7 @@ describe("what else mounts a server agrees with the helper", () => {
   });
 });
 
-describe("batch 3: what is saved, what is believed, and how a half-finished choice is recovered", () => {
+describe("saving and recovering a bot selection", () => {
   async function world(options: Options = {}) {
     const made = await setup(options);
     const a = made.bot("Ada"), b = made.bot("Ben", { mcpServers: ["notes"] }), c = made.bot("Cy");
@@ -645,7 +656,7 @@ describe("batch 3: what is saved, what is believed, and how a half-finished choi
   });
 });
 
-describe("batch 2: a hosted caller sees and changes only what they may", () => {
+describe("hosted callers see and change only what they may", () => {
   async function hosted() {
     const levels: Record<string, "none" | "view" | "chat" | "edit"> = {};
     const made = await setup({ levels });
@@ -701,7 +712,7 @@ describe("batch 2: a hosted caller sees and changes only what they may", () => {
   });
 });
 
-describe("batch 4: removal and Undo follow the server and the permissions as they are now", () => {
+describe("removal and Undo use the current server and permissions", () => {
   async function changed(options: Options = {}) {
     const made = await setup(options);
     const a = made.bot("Ada"), b = made.bot("Ben");
@@ -761,7 +772,7 @@ describe("batch 4: removal and Undo follow the server and the permissions as the
   });
 });
 
-describe("batch 1: what a move of a restricted server finds on the receiving side", () => {
+describe("receiving a restricted server after a move", () => {
   it("keeps a guarded replacement selected-only and refuses it while the destination is open", async () => {
     const { add, call, cfg, choose } = await setup();
     await add("notes", { url: "https://one.example.test/mcp", command: undefined, args: undefined });

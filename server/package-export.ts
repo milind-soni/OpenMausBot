@@ -371,6 +371,10 @@ function selectedOnlyServer(raw: unknown): boolean {
   return Boolean(raw && typeof raw === "object" && !Array.isArray(raw) && (raw as { optIn?: unknown }).optIn === true && !(raw as { bot?: unknown }).bot);
 }
 
+export function selectedOnlyServerMarkers(servers: Readonly<Record<string, unknown>> | undefined): Record<string, { optIn: true }> {
+  return Object.fromEntries(Object.entries(servers ?? {}).filter(([, server]) => selectedOnlyServer(server)).map(([name]) => [name, { optIn: true }]));
+}
+
 function remoteServer(raw: unknown): { transport: "http" | "sse"; url: string; valueNames: string[] } | "stdio" | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const server = raw as { url?: unknown; type?: unknown; headers?: unknown; command?: unknown };
