@@ -11047,7 +11047,6 @@
   "botIdentity.ai.usingProvider": "Uses {provider}, as set in Image generation.",
   "botIdentity.ai.noProvider": "No image provider is set up yet.",
   "botIdentity.ai.openImageSettings": "Open image settings",
-  "botIdentity.ai.keyNeeded": "Pictures need an image API key. AI subscriptions such as Antigravity or Gemini can't make them here.",
   "botIdentity.ai.getGeminiKey": "Get a Gemini API key",
   "settings.ai.videos": "Video generation",
   "videoGen.intro": "Bots use this when you ask for a video clip in a chat. Each clip is paid from your account with the provider.",
@@ -12663,5 +12662,9 @@
   "imageGen.test.okModelgo": "Works: the key is accepted and ModelGo offers the chosen model for images. No image was made.",
   "imageGen.test.protocolMissing": "ModelGo has {model}, but not on an API {app} can make images with (it needs ModelGo's OpenAI Images or Gemini API). Pick another model.",
   "media.model.builtinNote": "{provider}'s model catalog could not be loaded, so this is the built-in list.",
-  "videoGen.test.protocolMissing": "ModelGo has {model}, but not on an API {app} can make clips with (it needs ModelGo's task API). Pick another model."
+  "videoGen.test.protocolMissing": "ModelGo has {model}, but not on an API {app} can make clips with (it needs ModelGo's task API). Pick another model.",
+  "imageGen.engine.codex": "Bots on {names} can make images with Codex's own image tool, counted against your ChatGPT plan. Free plans can't.",
+  "imageGen.engine.grok": "Bots on {names} can make images with Grok's own image tool if the account has SuperGrok.",
+  "imageGen.engine.none": "Bots on {names} need a provider set up here: those sign-ins can't make images in this app.",
+  "botIdentity.ai.providerNeeded": "Avatars need an image provider: an image API key or a Higgsfield sign-in. AI subscriptions can't make avatars."
 }

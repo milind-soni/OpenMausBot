@@ -2,12 +2,12 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ConfigStatus } from "@/state/store";
+import type { ConfigStatus, InstanceInfo } from "@/state/store";
 
-const fixture = vi.hoisted(() => ({ config: null as ConfigStatus | null, api: vi.fn(), dispatch: vi.fn(), go: vi.fn() }));
+const fixture = vi.hoisted(() => ({ config: null as ConfigStatus | null, instances: [] as InstanceInfo[], api: vi.fn(), dispatch: vi.fn(), go: vi.fn() }));
 vi.mock("@/state/store", () => ({
   api: fixture.api,
-  useStore: () => ({ state: { config: fixture.config }, dispatch: fixture.dispatch }),
+  useStore: () => ({ state: { config: fixture.config, instances: fixture.instances }, dispatch: fixture.dispatch }),
 }));
 const { ImageGenerationSettings: Page } = await import("./ImageGenerationSettings");
 const { SettingsShellContext } = await import("./settings/settings-shell");
@@ -62,6 +62,7 @@ const LIVE = {
 };
 
 beforeEach(() => {
+  fixture.instances = [];
   fixture.api.mockReset().mockResolvedValue({});
   fixture.dispatch.mockReset();
   fixture.go.mockReset();
@@ -257,5 +258,41 @@ describe("Image generation settings", () => {
   it("offers no Test before the provider is connected", async () => {
     const view = await mount({ configured: false, ready: false, primary: { provider: "openai", model: "gpt-image-2", configured: false }, fallback: null });
     expect([...view.querySelectorAll("button")].some((item) => item.textContent === "Test")).toBe(false);
+  });
+
+  describe("what signed-in AIs can do without a provider", () => {
+    const signedIn = (instanceId: string, driverKind: string, displayName: string, snapshot: Partial<InstanceInfo["snapshot"]> = {}): InstanceInfo =>
+      ({ instanceId, driverKind, displayName, models: { default: "", options: [] }, snapshot: { state: "available", authenticated: true, billing: "subscription", ...snapshot } }) as InstanceInfo;
+    const NONE = { configured: false, primary: { provider: "openai", model: "gpt-image-2", configured: false }, fallback: null, ready: false } as const;
+    const lines = () => [...container.querySelectorAll("[data-image-gen-engine]")].map((line) => line.textContent);
+
+    it("names the Codex and Grok sign-ins that make images with their own tool, and the sign-ins that can't", async () => {
+      fixture.instances = [
+        signedIn("codex", "codex", "Codex", { account: { method: "login" } }),
+        signedIn("chatgpt", "codex", "ChatGPT plan", { chatgptPlan: true }),
+        signedIn("grok", "grokAgent", "Grok"),
+        signedIn("claude", "claudeAgent", "Claude"),
+        signedIn("gemini", "geminiAgent", "Gemini", { authenticated: false }),
+        { ...signedIn("claudeApi", "claudeAgent", "Claude (API key)"), access: "api" },
+      ];
+      await mount(NONE);
+      expect(lines()).toEqual([
+        "Bots on Codex can make images with Codex's own image tool, counted against your ChatGPT plan. Free plans can't.",
+        "Bots on Grok can make images with Grok's own image tool if the account has SuperGrok.",
+        "Bots on ChatGPT plan and Claude need a provider set up here: those sign-ins can't make images in this app.",
+      ]);
+    });
+
+    it("drops the line about sign-ins without images once a provider is set up", async () => {
+      fixture.instances = [signedIn("codex", "codex", "Codex"), signedIn("claude", "claudeAgent", "Claude")];
+      await mount({ configured: true, primary: { provider: "openai", model: "gpt-image-2", configured: true }, fallback: null, ready: true, openaiConfigured: true });
+      expect(lines()).toEqual(["Bots on Codex can make images with Codex's own image tool, counted against your ChatGPT plan. Free plans can't."]);
+    });
+
+    it("says nothing for a Codex API key or a signed-out engine", async () => {
+      fixture.instances = [signedIn("codex", "codex", "Codex", { account: { method: "api-key" } }), signedIn("grok", "grokAgent", "Grok", { authenticated: false })];
+      await mount(NONE);
+      expect(lines()).toEqual([]);
+    });
   });
 });

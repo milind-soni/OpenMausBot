@@ -265,6 +265,7 @@ export function createImageToolRoutes(deps: ImageTurnStore & {
   const inFlight = new Map<string, number>();
   const daily = createImageDailyCap(deps.dataDir);
   return {
+    daily,
     async internal(ctx: ImageRouteContext): Promise<typeof PASS | void> {
       const editing = ctx.path === "/api/internal/images/edit";
       if (ctx.method !== "POST" || (!editing && ctx.path !== "/api/internal/images/generate")) return PASS;

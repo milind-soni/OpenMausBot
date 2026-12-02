@@ -10924,7 +10924,6 @@
   "botIdentity.ai.usingProvider": "Usi {provider}, come impostato nella generazione di immagini.",
   "botIdentity.ai.noProvider": "Nessun fornitore di immagini è ancora impostato.",
   "botIdentity.ai.openImageSettings": "Impostazioni delle immagini aperte",
-  "botIdentity.ai.keyNeeded": "Le immagini richiedono una chiave API per immagini. Gli abbonamenti IA come Antigravity o Gemini non possono crearle qui.",
   "botIdentity.ai.getGeminiKey": "Ottieni una chiave API Gemini",
   "server.voice.noNoteNoVoice": "Nessuna nota vocale con questa risposta: questo bot non ha ancora una voce impostata.",
   "server.voice.noNoteFailed": "Nessuna nota vocale con questa risposta: non è stato possibile creare la voce ({reason}).",

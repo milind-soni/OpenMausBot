@@ -10944,7 +10944,6 @@
   "botIdentity.ai.usingProvider": "Usa {provider}, conforme definido em Geração de imagens.",
   "botIdentity.ai.noProvider": "Nenhum provedor de imagens configurado ainda.",
   "botIdentity.ai.openImageSettings": "Abrir as configurações de imagem",
-  "botIdentity.ai.keyNeeded": "Imagens precisam de uma chave de API de imagens. Assinaturas de IA como Antigravity ou Gemini não conseguem criá-las aqui.",
   "botIdentity.ai.getGeminiKey": "Obter uma chave de API do Gemini",
   "settings.ai.videos": "Geração de vídeo",
   "videoGen.intro": "Os bots usam isso quando você pede um clipe de vídeo em uma conversa. Cada clipe é pago com sua conta no provedor.",
@@ -12663,5 +12662,9 @@
   "imageGen.test.okModelgo": "Funciona: a chave foi aceita e o ModelGo oferece o modelo escolhido para imagens. Nenhuma imagem foi feita.",
   "imageGen.test.protocolMissing": "O ModelGo tem o modelo {model}, mas não em uma API com que o {app} consiga fazer imagens (ele precisa da API OpenAI Images ou da API Gemini do ModelGo). Escolha outro modelo.",
   "media.model.builtinNote": "Não foi possível carregar o catálogo de modelos de {provider}. Por isso, esta é a lista que vem com o app.",
-  "videoGen.test.protocolMissing": "O ModelGo tem o modelo {model}, mas não em uma API com que o {app} consiga fazer clipes (ele precisa da API de tarefas do ModelGo). Escolha outro modelo."
+  "videoGen.test.protocolMissing": "O ModelGo tem o modelo {model}, mas não em uma API com que o {app} consiga fazer clipes (ele precisa da API de tarefas do ModelGo). Escolha outro modelo.",
+  "imageGen.engine.codex": "Bots em {names} podem criar imagens com a ferramenta de imagens do próprio Codex, contando no seu plano do ChatGPT. Planos Free não podem.",
+  "imageGen.engine.grok": "Bots em {names} podem criar imagens com a ferramenta de imagens do próprio Grok se a conta tiver SuperGrok.",
+  "imageGen.engine.none": "Bots em {names} precisam de um provedor configurado aqui: essas contas não conseguem criar imagens neste app.",
+  "botIdentity.ai.providerNeeded": "Avatares precisam de um provedor de imagens: uma chave de API de imagens ou uma conta da Higgsfield conectada. Assinaturas de IA não criam avatares."
 }
