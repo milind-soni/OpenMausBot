@@ -31,16 +31,37 @@ export interface LinkedComputer {
   used?: () => void;
 }
 
-interface Link { ws: WebSocket; mux: LinkMux; computer: LinkedComputer; since: number; heard: boolean; ping: NodeJS.Timeout; usedAt: number }
+interface Link { ws: WebSocket; mux: LinkMux; computer: LinkedComputer; since: number; heard: boolean; usedAt: number }
 
 export class DeviceLinks {
   readonly #server = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: MAX_CHUNK + 4 });
   readonly #links = new Map<string, Link>();
   readonly #pingMs: number;
+  #pingTimer: ReturnType<typeof setInterval> | null = null;
   #closed = false;
 
   constructor(options: { pingMs?: number } = {}) {
     this.#pingMs = options.pingMs ?? PING_MS;
+  }
+
+  #syncPingTimer(): void {
+    if (this.#closed || this.#links.size === 0) {
+      if (this.#pingTimer) {
+        clearInterval(this.#pingTimer);
+        this.#pingTimer = null;
+      }
+      return;
+    }
+    if (this.#pingTimer) return;
+    this.#pingTimer = setInterval(() => {
+      for (const link of Array.from(this.#links.values())) {
+        if (!link.computer.live()) { link.ws.close(LINK_ENDED, "lending ended"); continue; }
+        if (!link.heard) { link.ws.terminate(); continue; }
+        link.heard = false;
+        try { link.ws.ping(); } catch {}
+      }
+    }, this.#pingMs);
+    this.#pingTimer.unref?.();
   }
 
   /** Answers the handshake for a computer the route has authorized. A Cloud going to sleep closes it as asleep, so the
@@ -51,14 +72,9 @@ export class DeviceLinks {
       if (power?.sleeping()) { ws.close(LINK_ASLEEP, "asleep"); return; }
       this.drop(computer.key, 1000);
       const mux = createLinkMux({ send: (frame) => { if (ws.readyState === ws.OPEN) ws.send(frame); } });
-      const link: Link = { ws, mux, computer: { ...computer, seenAs: computer.seenAs && isIP(computer.seenAs) ? computer.seenAs : null }, since: Date.now(), heard: true, usedAt: 0, ping: setInterval(() => {
-        if (!link.computer.live()) { ws.close(LINK_ENDED, "lending ended"); return; }
-        if (!link.heard) { ws.terminate(); return; }
-        link.heard = false;
-        try { ws.ping(); } catch {}
-      }, this.#pingMs) };
-      link.ping.unref();
+      const link: Link = { ws, mux, computer: { ...computer, seenAs: computer.seenAs && isIP(computer.seenAs) ? computer.seenAs : null }, since: Date.now(), heard: true, usedAt: 0 };
       this.#links.set(computer.key, link);
+      this.#syncPingTimer();
       ws.send(JSON.stringify({ t: "hello", ...(link.computer.seenAs ? { seenAs: link.computer.seenAs } : {}) }));
       ws.on("pong", () => { link.heard = true; });
       ws.on("message", (data, binary) => {
@@ -74,10 +90,10 @@ export class DeviceLinks {
       const asleep = () => ws.close(LINK_ASLEEP, "asleep");
       sleep?.addEventListener("abort", asleep, { once: true });
       ws.once("close", () => {
-        clearInterval(link.ping);
         sleep?.removeEventListener("abort", asleep);
         mux.close();
         if (this.#links.get(computer.key) === link) this.#links.delete(computer.key);
+        this.#syncPingTimer();
       });
     });
   }
@@ -117,11 +133,13 @@ export class DeviceLinks {
     const link = this.#links.get(key);
     if (!link) return;
     this.#links.delete(key);
+    this.#syncPingTimer();
     link.ws.close(code, code === LINK_ENDED ? "lending ended" : "replaced");
   }
 
   close(): void {
     this.#closed = true;
+    this.#syncPingTimer();
     for (const link of this.#links.values()) link.ws.close(1001, "restarting");
     this.#links.clear();
   }

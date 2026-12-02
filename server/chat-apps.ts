@@ -548,13 +548,25 @@ export function createChatApps(deps: {
   // when it was last read, and when a failed read or store is tried again. The store is listed once, after a restart;
   // pages made since are watched as they are made.
   const live = new Map<string, { threadId: string; messageId: string; doc?: string; folder?: string; signature?: string; retryAt?: number }>();
-  let liveListed = false, refreshing: Promise<number> | null = null;
+  let liveListed = !deps.liveRows, refreshing: Promise<number> | null = null, closed = false;
+  let liveTimer: ReturnType<typeof setInterval> | null = null;
+  const disarmLive = () => {
+    if (!liveTimer) return;
+    clearInterval(liveTimer);
+    liveTimer = null;
+  };
+  const armLive = () => {
+    if (closed || deps.sweeps === false || liveTimer) return;
+    liveTimer = setInterval(() => { void refreshLive(); }, LIVE_EVERY_MS);
+    liveTimer.unref?.();
+  };
   const watch = (threadId: string, messageId: string) => {
     const key = `${threadId}\n${messageId}`;
     if (live.has(key)) return;
     live.set(key, { threadId, messageId });
     // The newest pages are kept: a Map iterates oldest first.
     for (const old of live.keys()) { if (live.size <= LIVE_PAGES_MAX) break; live.delete(old); }
+    armLive();
   };
   const watchIfLive = (threadId: string, result: AgentCardResult) => {
     if (result.ok && appRow(deps.store, threadId, result.messageId)?.app.live) watch(threadId, result.messageId);
@@ -616,11 +628,11 @@ export function createChatApps(deps: {
     }
     // The versions a live page replaced are cleared once they are past the sweep's grace.
     if (changed && deps.sweeps !== false) later(APP_DOCS_SWEEP_GRACE_MS + 1_000);
+    if (liveListed && live.size === 0) disarmLive();
     return changed;
   };
   const refreshLive = () => (refreshing ??= refreshOnce().finally(() => { refreshing = null; }));
-  const liveTimer = deps.sweeps === false ? null : setInterval(() => { void refreshLive(); }, LIVE_EVERY_MS);
-  liveTimer?.unref?.();
+  if (!liveListed) armLive();
   const apps: ChatApps = {
     docs,
     states,
@@ -649,8 +661,9 @@ export function createChatApps(deps: {
     refreshLive,
     settleLive: async () => { await refreshing?.catch(() => {}); },
     close() {
+      closed = true;
       unsubscribe?.();
-      if (liveTimer) clearInterval(liveTimer);
+      disarmLive();
       if (pending) clearTimeout(pending);
       pending = null;
     },

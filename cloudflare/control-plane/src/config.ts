@@ -94,36 +94,41 @@ function boundedIntegerVar(
   fallback: number,
   minimum: number,
   maximum: number,
+  onInvalid?: () => void,
 ): number {
   if (value === undefined || value === null || value === "") return fallback;
   const text = typeof value === "number" ? String(value) : value;
   const parsed = typeof text === "string" && /^[0-9]{1,9}$/.test(text.trim()) ? Number(text.trim()) : Number.NaN;
   if (!Number.isSafeInteger(parsed) || parsed < minimum || parsed > maximum) {
     // A tuning value must never take sign-in and pairing down: use the default.
+    onInvalid?.();
     console.error(JSON.stringify({ message: "invalid capacity setting; using the default", setting: label, minimum, maximum, fallback }));
     return fallback;
   }
   return parsed;
 }
 
-function reclaimMode(value: unknown): TunnelReclaimMode {
+function reclaimMode(value: unknown, onInvalid?: () => void): TunnelReclaimMode {
   // Unset or invalid: observe only. Reclaiming is switched on deliberately.
   if (value === "on" || value === "observe") return value;
   if (value !== undefined && value !== null && value !== "") {
+    onInvalid?.();
     console.error(JSON.stringify({ message: "invalid OMB_TUNNEL_RECLAIM; observing only", allowed: ["on", "observe"] }));
   }
   return "observe";
 }
 
-/** Optional tuning variables, each with a safe default. */
-export function readCapacityConfig(env: Partial<Record<string, unknown>>): CapacityConfig {
-  return {
+function parseCapacityConfig(env: Partial<Record<string, unknown>>): { config: CapacityConfig; valid: boolean } {
+  let valid = true;
+  const markInvalid = () => { valid = false; };
+  const config: CapacityConfig = {
     cleanupSweepLimit: boundedIntegerVar(
       env.OMB_CLEANUP_SWEEP_LIMIT,
       "OMB_CLEANUP_SWEEP_LIMIT",
       DEFAULT_CLEANUP_SWEEP_LIMIT,
       1,
       MAX_CLEANUP_SWEEP_LIMIT,
+      markInvalid,
     ),
     dnsRecordLimit: boundedIntegerVar(
       env.OMB_DNS_RECORD_LIMIT,
@@ -131,6 +136,7 @@ export function readCapacityConfig(env: Partial<Record<string, unknown>>): Capac
       DEFAULT_DNS_RECORD_LIMIT,
       1,
       10_000_000,
+      markInvalid,
     ),
     offlineReclaimMs: boundedIntegerVar(
       env.OMB_TUNNEL_OFFLINE_RECLAIM_DAYS,
@@ -138,8 +144,9 @@ export function readCapacityConfig(env: Partial<Record<string, unknown>>): Capac
       DEFAULT_OFFLINE_RECLAIM_DAYS,
       MIN_OFFLINE_RECLAIM_DAYS,
       365,
+      markInvalid,
     ) * DAY_MS,
-    reclaimMode: reclaimMode(env.OMB_TUNNEL_RECLAIM),
+    reclaimMode: reclaimMode(env.OMB_TUNNEL_RECLAIM, markInvalid),
     reclaimPreviewMs: env.OMB_TUNNEL_RECLAIM_PREVIEW_DAYS === undefined || env.OMB_TUNNEL_RECLAIM_PREVIEW_DAYS === null
       || env.OMB_TUNNEL_RECLAIM_PREVIEW_DAYS === ""
       ? null
@@ -149,6 +156,7 @@ export function readCapacityConfig(env: Partial<Record<string, unknown>>): Capac
         0,
         MIN_OFFLINE_RECLAIM_DAYS,
         365,
+        markInvalid,
       ) * DAY_MS || null,
     tunnelLimit: boundedIntegerVar(
       env.OMB_TUNNEL_LIMIT,
@@ -156,8 +164,15 @@ export function readCapacityConfig(env: Partial<Record<string, unknown>>): Capac
       DEFAULT_TUNNEL_LIMIT,
       1,
       10_000_000,
+      markInvalid,
     ),
   };
+  return { config, valid };
+}
+
+/** Optional tuning variables, each with a safe default. */
+export function readCapacityConfig(env: Partial<Record<string, unknown>>): CapacityConfig {
+  return parseCapacityConfig(env).config;
 }
 
 function exactHTTPSOrigin(value: string, label: string): string {
@@ -214,31 +229,25 @@ const endpointAccountSchema = z.strictObject({
   newEndpoints: z.boolean().optional(),
 });
 
-/**
- * CLOUDFLARE_ENDPOINT_ACCOUNTS: a JSON array (a wrangler.jsonc JSON var, or the
- * same JSON as a string or a secret) of `{ accountId, zoneId,
- * companionHostSuffix, apiTokenSecret, tunnelLimit?, dnsRecordLimit?,
- * minAppVersion?, newEndpoints? }`. A bad entry never throws: it is dropped and
- * reported as a redacted issue code, and endpoints tied to it refuse to act.
- */
-export function readEndpointAccounts(
+function parseEndpointAccounts(
   env: Partial<Record<string, unknown>>,
   primary: EndpointAccount,
-): { accounts: EndpointAccount[]; issues: string[] } {
+): { accounts: EndpointAccount[]; issues: string[]; tokenSecrets: Array<[string, string]> } {
   const raw = env.CLOUDFLARE_ENDPOINT_ACCOUNTS;
-  if (raw === undefined || raw === null || raw === "") return { accounts: [], issues: [] };
+  if (raw === undefined || raw === null || raw === "") return { accounts: [], issues: [], tokenSecrets: [] };
   let entries: unknown = raw;
   if (typeof raw === "string") {
     try {
       entries = JSON.parse(raw);
     } catch {
-      return { accounts: [], issues: ["accounts_json"] };
+      return { accounts: [], issues: ["accounts_json"], tokenSecrets: [] };
     }
   }
-  if (!Array.isArray(entries)) return { accounts: [], issues: ["accounts_json"] };
+  if (!Array.isArray(entries)) return { accounts: [], issues: ["accounts_json"], tokenSecrets: [] };
 
   const accounts: EndpointAccount[] = [];
   const issues: string[] = [];
+  const tokenSecrets: Array<[string, string]> = [];
   const used = {
     accountIds: new Set([primary.accountId]),
     suffixes: new Set([primary.companionHostSuffix]),
@@ -280,6 +289,7 @@ export function readEndpointAccounts(
     used.accountIds.add(accountId);
     used.zoneIds.add(zoneId);
     used.suffixes.add(companionHostSuffix);
+    tokenSecrets.push([parsed.data.apiTokenSecret, apiToken.data]);
     accounts.push({
       accountId,
       apiToken: apiToken.data,
@@ -291,10 +301,82 @@ export function readEndpointAccounts(
       zoneId,
     });
   }
+  return { accounts, issues, tokenSecrets };
+}
+
+/**
+ * CLOUDFLARE_ENDPOINT_ACCOUNTS: a JSON array (a wrangler.jsonc JSON var, or the
+ * same JSON as a string or a secret) of `{ accountId, zoneId,
+ * companionHostSuffix, apiTokenSecret, tunnelLimit?, dnsRecordLimit?,
+ * minAppVersion?, newEndpoints? }`. A bad entry never throws: it is dropped and
+ * reported as a redacted issue code, and endpoints tied to it refuse to act.
+ */
+export function readEndpointAccounts(
+  env: Partial<Record<string, unknown>>,
+  primary: EndpointAccount,
+): { accounts: EndpointAccount[]; issues: string[] } {
+  const { accounts, issues } = parseEndpointAccounts(env, primary);
   return { accounts, issues };
 }
 
+interface CachedConfig {
+  betterAuthSecret: unknown;
+  emailFrom: unknown;
+  betterAuthUrl: unknown;
+  allowedOrigins: unknown;
+  accountId: unknown;
+  zoneId: unknown;
+  apiToken: unknown;
+  hostSuffix: unknown;
+  cleanupSweepLimit: unknown;
+  dnsRecordLimit: unknown;
+  offlineReclaimDays: unknown;
+  reclaimMode: unknown;
+  reclaimPreviewDays: unknown;
+  tunnelLimit: unknown;
+  endpointAccountsRaw: string | null | undefined;
+  extraTokens: ReadonlyArray<readonly [string, string]>;
+  config: ControlPlaneConfig;
+}
+
+let cachedConfig: CachedConfig | null = null;
+
+function matchesCachedConfig(
+  cached: CachedConfig,
+  env: Env,
+  vars: Partial<Record<string, unknown>>,
+): boolean {
+  if (
+    cached.betterAuthSecret !== env.BETTER_AUTH_SECRET
+    || cached.emailFrom !== env.EMAIL_FROM
+    || cached.betterAuthUrl !== env.BETTER_AUTH_URL
+    || cached.allowedOrigins !== env.ALLOWED_ORIGINS
+    || cached.accountId !== env.CLOUDFLARE_ACCOUNT_ID
+    || cached.zoneId !== env.CLOUDFLARE_ZONE_ID
+    || cached.apiToken !== env.CLOUDFLARE_API_TOKEN
+    || cached.hostSuffix !== env.COMPANION_HOST_SUFFIX
+    || cached.cleanupSweepLimit !== vars.OMB_CLEANUP_SWEEP_LIMIT
+    || cached.dnsRecordLimit !== vars.OMB_DNS_RECORD_LIMIT
+    || cached.offlineReclaimDays !== vars.OMB_TUNNEL_OFFLINE_RECLAIM_DAYS
+    || cached.reclaimMode !== vars.OMB_TUNNEL_RECLAIM
+    || cached.reclaimPreviewDays !== vars.OMB_TUNNEL_RECLAIM_PREVIEW_DAYS
+    || cached.tunnelLimit !== vars.OMB_TUNNEL_LIMIT
+    || cached.endpointAccountsRaw !== vars.CLOUDFLARE_ENDPOINT_ACCOUNTS
+  ) {
+    return false;
+  }
+  for (const [name, value] of cached.extraTokens) {
+    if (vars[name] !== value) return false;
+  }
+  return true;
+}
+
 export function readConfig(env: Env): ControlPlaneConfig {
+  const vars = env as unknown as Partial<Record<string, unknown>>;
+  if (cachedConfig && matchesCachedConfig(cachedConfig, env, vars)) {
+    return cachedConfig.config;
+  }
+
   if (!secretSchema.safeParse(env.BETTER_AUTH_SECRET).success) {
     throw new Error("BETTER_AUTH_SECRET must contain at least 32 characters");
   }
@@ -328,8 +410,8 @@ export function readConfig(env: Env): ControlPlaneConfig {
     throw new Error("COMPANION_HOST_SUFFIX must be a lowercase DNS suffix");
   }
 
-  const vars = env as unknown as Partial<Record<string, unknown>>;
-  const capacity = readCapacityConfig(vars);
+  const capacityParsed = parseCapacityConfig(vars);
+  const capacity = capacityParsed.config;
   const primary: EndpointAccount = {
     accountId: env.CLOUDFLARE_ACCOUNT_ID.toLowerCase(),
     apiToken: env.CLOUDFLARE_API_TOKEN,
@@ -340,9 +422,9 @@ export function readConfig(env: Env): ControlPlaneConfig {
     tunnelLimit: capacity.tunnelLimit,
     zoneId: env.CLOUDFLARE_ZONE_ID.toLowerCase(),
   };
-  const extra = readEndpointAccounts(vars, primary);
+  const extra = parseEndpointAccounts(vars, primary);
 
-  return {
+  const config: ControlPlaneConfig = {
     authBaseURL,
     allowedOrigins,
     capacity,
@@ -351,4 +433,35 @@ export function readConfig(env: Env): ControlPlaneConfig {
     endpointAccounts: [primary, ...extra.accounts],
     endpointAccountIssues: extra.issues,
   };
+
+  // Cache only valid, issue-free configs backed by immutable primitive env vars,
+  // so invalid settings always keep logging and mutable array fixtures re-parse.
+  const rawAccounts = vars.CLOUDFLARE_ENDPOINT_ACCOUNTS;
+  if (
+    capacityParsed.valid
+    && extra.issues.length === 0
+    && (rawAccounts === undefined || rawAccounts === null || typeof rawAccounts === "string")
+  ) {
+    cachedConfig = {
+      betterAuthSecret: env.BETTER_AUTH_SECRET,
+      emailFrom: env.EMAIL_FROM,
+      betterAuthUrl: env.BETTER_AUTH_URL,
+      allowedOrigins: env.ALLOWED_ORIGINS,
+      accountId: env.CLOUDFLARE_ACCOUNT_ID,
+      zoneId: env.CLOUDFLARE_ZONE_ID,
+      apiToken: env.CLOUDFLARE_API_TOKEN,
+      hostSuffix: env.COMPANION_HOST_SUFFIX,
+      cleanupSweepLimit: vars.OMB_CLEANUP_SWEEP_LIMIT,
+      dnsRecordLimit: vars.OMB_DNS_RECORD_LIMIT,
+      offlineReclaimDays: vars.OMB_TUNNEL_OFFLINE_RECLAIM_DAYS,
+      reclaimMode: vars.OMB_TUNNEL_RECLAIM,
+      reclaimPreviewDays: vars.OMB_TUNNEL_RECLAIM_PREVIEW_DAYS,
+      tunnelLimit: vars.OMB_TUNNEL_LIMIT,
+      endpointAccountsRaw: rawAccounts,
+      extraTokens: extra.tokenSecrets,
+      config,
+    };
+  }
+
+  return config;
 }

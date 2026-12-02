@@ -143,6 +143,7 @@ export function createJobRoutes(deps: JobRouteDeps): RouteHandler {
         settleTimer = setTimeout(() => look(false), SETTLE_MS);
       });
       const recheck = setInterval(() => look(false), deps.recheckMs ?? RECHECK_MS);
+      recheck.unref?.();
       const deadline = setTimeout(() => look(true), wait);
       res.on("close", abandoned);
     });
