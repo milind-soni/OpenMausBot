@@ -2671,6 +2671,8 @@
   "accounts.title": "Akun Anda",
   "accounts.close": "Tutup",
   "accounts.failed": "Tidak berhasil. Coba lagi sebentar lagi.",
+  "sidebar.invitePeople": "Undang orang",
+  "sidebar.menu.createTeam": "Buat tim",
   "sidebar.menu.settings": "Pengaturan",
   "sidebar.menu.about": "Tentang",
   "about.version": "Versi {version}",
