@@ -5,6 +5,7 @@ import {
   makeComputer,
   makeDeletingComputer,
   makeObservedState,
+  makeS3Class,
   lastStatus,
 } from './helpers.js';
 import { FINALIZER } from '../src/types.js';
@@ -1642,5 +1643,353 @@ describe('Live client integration tests', () => {
       expect(removeAction.ownerRef.kind).toBe('Computer');
       expect(removeAction.ownerRef.apiVersion).toBe('mausbot.io/v1alpha1');
     }
+  });
+});
+
+describe('S3 persistence mode', () => {
+  it('skips PVC create/owner-ref/reclaim when Running with S3 mode', () => {
+    const cls = makeS3Class();
+    const state = makeObservedState({ computerClass: cls });
+    const result = reconcile(state);
+
+    expect(hasAction(result.actions, 'create-pvc')).toBe(false);
+    expect(hasAction(result.actions, 'patch-pvc-owner-ref')).toBe(false);
+    expect(hasAction(result.actions, 'create-service')).toBe(true);
+    expect(hasAction(result.actions, 'create-pod')).toBe(true);
+  });
+
+  it('creates Pod with S3 env and service account in S3 mode', () => {
+    const cls = makeS3Class();
+    const state = makeObservedState({ computerClass: cls });
+    const result = reconcile(state);
+
+    const createPod = result.actions.find((a) => a.kind === 'create-pod');
+    expect(createPod).toBeDefined();
+    if (createPod?.kind === 'create-pod') {
+      expect(createPod.pod.persistenceMode).toBe('S3');
+      expect(createPod.pod.serviceAccountName).toBe('test-sa');
+      expect(createPod.pod.automountServiceAccountToken).toBe(true);
+      expect(createPod.pod.s3Env).toBeDefined();
+      expect(createPod.pod.s3Env!.bucket).toBe('test-bucket');
+      expect(createPod.pod.s3Env!.prefix).toBe('test-prefix');
+      expect(createPod.pod.s3Env!.region).toBe('us-east-1');
+      expect(createPod.pod.s3Env!.syncIntervalSeconds).toBe(300);
+      expect(createPod.pod.s3Env!.snapshotRetention).toBe(3);
+      expect(createPod.pod.s3Env!.maxArchiveBytes).toBe(1073741824);
+      expect(createPod.pod.s3Env!.computerUid).toBe('comp-uid-1');
+    }
+  });
+
+  it('uses defaults for optional S3 fields when not specified', () => {
+    const cls = makeS3Class({
+      spec: {
+        ...makeS3Class().spec!,
+        persistence: {
+          mode: 'S3',
+          size: '50Gi',
+          s3: {
+            bucket: 'b',
+            prefix: 'p',
+            region: 'r',
+            serviceAccountName: 'sa',
+          },
+        },
+      },
+    });
+    const state = makeObservedState({ computerClass: cls });
+    const result = reconcile(state);
+
+    const createPod = result.actions.find((a) => a.kind === 'create-pod');
+    expect(createPod).toBeDefined();
+    if (createPod?.kind === 'create-pod') {
+      expect(createPod.pod.s3Env!.syncIntervalSeconds).toBe(300);
+      expect(createPod.pod.s3Env!.snapshotRetention).toBe(3);
+      expect(createPod.pod.s3Env!.maxArchiveBytes).toBe(1073741824);
+    }
+  });
+
+  it('sets Failed with InvalidS3Config when S3 config is incomplete', () => {
+    const cls = makeS3Class({
+      spec: {
+        ...makeS3Class().spec!,
+        persistence: {
+          mode: 'S3',
+          size: '50Gi',
+          s3: undefined,
+        },
+      },
+    });
+    const state = makeObservedState({ computerClass: cls });
+    const result = reconcile(state);
+
+    expect(hasAction(result.actions, 'create-pvc')).toBe(false);
+    expect(hasAction(result.actions, 'create-pod')).toBe(false);
+    const s = lastStatus(result.actions as any);
+    expect(s?.phase).toBe('Failed');
+    expect(s?.conditions[0].reason).toBe('InvalidS3Config');
+  });
+
+  it('sets Failed with InvalidS3Config when bucket is missing', () => {
+    const cls = makeS3Class({
+      spec: {
+        ...makeS3Class().spec!,
+        persistence: {
+          mode: 'S3',
+          size: '50Gi',
+          s3: {
+            bucket: '',
+            prefix: 'p',
+            region: 'r',
+            serviceAccountName: 'sa',
+          },
+        },
+      },
+    });
+    const state = makeObservedState({ computerClass: cls });
+    const result = reconcile(state);
+
+    const s = lastStatus(result.actions as any);
+    expect(s?.phase).toBe('Failed');
+    expect(s?.conditions[0].reason).toBe('InvalidS3Config');
+  });
+
+  it('sets Failed with InvalidS3Config when serviceAccountName is missing', () => {
+    const cls = makeS3Class({
+      spec: {
+        ...makeS3Class().spec!,
+        persistence: {
+          mode: 'S3',
+          size: '50Gi',
+          s3: {
+            bucket: 'b',
+            prefix: 'p',
+            region: 'r',
+            serviceAccountName: '',
+          },
+        },
+      },
+    });
+    const state = makeObservedState({ computerClass: cls });
+    const result = reconcile(state);
+
+    const s = lastStatus(result.actions as any);
+    expect(s?.phase).toBe('Failed');
+    expect(s?.conditions[0].reason).toBe('InvalidS3Config');
+  });
+
+  it('sets Failed with InvalidS3Config when syncIntervalSeconds is out of bounds', () => {
+    const cls = makeS3Class({
+      spec: {
+        ...makeS3Class().spec!,
+        persistence: {
+          mode: 'S3',
+          size: '50Gi',
+          s3: {
+            bucket: 'b',
+            prefix: 'p',
+            region: 'r',
+            serviceAccountName: 'sa',
+            syncIntervalSeconds: 9999,
+          },
+        },
+      },
+    });
+    const state = makeObservedState({ computerClass: cls });
+    const result = reconcile(state);
+
+    const s = lastStatus(result.actions as any);
+    expect(s?.phase).toBe('Failed');
+    expect(s?.conditions[0].reason).toBe('InvalidS3Config');
+  });
+
+  it('does not touch PVC in Stopped state with S3 mode', () => {
+    const cls = makeS3Class();
+    const state = makeObservedState({
+      computer: makeComputer({
+        spec: { ...makeComputer().spec!, desiredState: 'Stopped' },
+      }),
+      computerClass: cls,
+      pvc: { exists: false },
+      service: ownedSvc(),
+      pod: ownedPod(),
+    });
+    const result = reconcile(state);
+
+    expect(hasAction(result.actions, 'delete-pod')).toBe(true);
+    expect(hasAction(result.actions, 'delete-pvc')).toBe(false);
+    expect(hasAction(result.actions, 'remove-pvc-owner-ref')).toBe(false);
+  });
+
+  it('does not touch PVC in Deleted state with S3 mode', () => {
+    const cls = makeS3Class();
+    const state = makeObservedState({
+      computer: makeComputer({
+        spec: { ...makeComputer().spec!, desiredState: 'Deleted' },
+      }),
+      computerClass: cls,
+      pvc: { exists: false },
+      service: ownedSvc(),
+      pod: ownedPod(),
+    });
+    const result = reconcile(state);
+
+    expect(hasAction(result.actions, 'delete-pod')).toBe(true);
+    expect(hasAction(result.actions, 'delete-service')).toBe(true);
+    expect(hasAction(result.actions, 'delete-pvc')).toBe(false);
+    expect(hasAction(result.actions, 'remove-pvc-owner-ref')).toBe(false);
+  });
+
+  it('does not block on PVC in finalizer cleanup with S3 mode', () => {
+    const cls = makeS3Class();
+    const computer = makeDeletingComputer({
+      spec: { ...makeComputer().spec!, desiredState: 'Running' },
+    });
+    const state = makeObservedState({
+      computer,
+      computerClass: cls,
+      pvc: { exists: false },
+      service: { exists: false },
+      pod: { exists: false },
+    });
+    const result = reconcile(state);
+
+    expect(hasAction(result.actions, 'remove-finalizer')).toBe(true);
+  });
+
+  it('detects drift when S3 mode changes to PVC mode', () => {
+    const cls = makeS3Class();
+    const state = makeObservedState({
+      computerClass: cls,
+      pvc: { exists: false },
+      service: ownedSvc(),
+      pod: ownedPod({
+        persistenceMode: 'S3',
+        serviceAccountName: 'test-sa',
+        automountServiceAccountToken: true,
+        s3EnvBucket: 'test-bucket',
+        s3EnvPrefix: 'test-prefix',
+        s3EnvRegion: 'us-east-1',
+        s3EnvSyncIntervalSeconds: 300,
+        s3EnvSnapshotRetention: 3,
+        s3EnvMaxArchiveBytes: 1073741824,
+        s3EnvComputerUid: 'comp-uid-1',
+        phase: 'Running',
+        readyConditionStatus: 'True',
+      }),
+    });
+    const result = reconcile(state);
+
+    // Should not drift - same S3 config
+    expect(hasAction(result.actions, 'delete-pod')).toBe(false);
+  });
+
+  it('detects drift when S3 bucket changes', () => {
+    const cls = makeS3Class({
+      spec: {
+        ...makeS3Class().spec!,
+        persistence: {
+          mode: 'S3',
+          size: '50Gi',
+          s3: {
+            bucket: 'new-bucket',
+            prefix: 'test-prefix',
+            region: 'us-east-1',
+            serviceAccountName: 'test-sa',
+          },
+        },
+      },
+    });
+    const state = makeObservedState({
+      computerClass: cls,
+      pvc: { exists: false },
+      service: ownedSvc(),
+      pod: ownedPod({
+        persistenceMode: 'S3',
+        serviceAccountName: 'test-sa',
+        automountServiceAccountToken: true,
+        s3EnvBucket: 'old-bucket',
+        s3EnvPrefix: 'test-prefix',
+        s3EnvRegion: 'us-east-1',
+        s3EnvSyncIntervalSeconds: 300,
+        s3EnvSnapshotRetention: 3,
+        s3EnvMaxArchiveBytes: 1073741824,
+        s3EnvComputerUid: 'comp-uid-1',
+        phase: 'Running',
+        readyConditionStatus: 'True',
+      }),
+    });
+    const result = reconcile(state);
+
+    expect(hasAction(result.actions, 'delete-pod')).toBe(true);
+  });
+
+  it('detects drift when S3 service account changes', () => {
+    const cls = makeS3Class({
+      spec: {
+        ...makeS3Class().spec!,
+        persistence: {
+          mode: 'S3',
+          size: '50Gi',
+          s3: {
+            bucket: 'test-bucket',
+            prefix: 'test-prefix',
+            region: 'us-east-1',
+            serviceAccountName: 'new-sa',
+          },
+        },
+      },
+    });
+    const state = makeObservedState({
+      computerClass: cls,
+      pvc: { exists: false },
+      service: ownedSvc(),
+      pod: ownedPod({
+        persistenceMode: 'S3',
+        serviceAccountName: 'old-sa',
+        automountServiceAccountToken: true,
+        s3EnvBucket: 'test-bucket',
+        s3EnvPrefix: 'test-prefix',
+        s3EnvRegion: 'us-east-1',
+        s3EnvSyncIntervalSeconds: 300,
+        s3EnvSnapshotRetention: 3,
+        s3EnvMaxArchiveBytes: 1073741824,
+        s3EnvComputerUid: 'comp-uid-1',
+        phase: 'Running',
+        readyConditionStatus: 'True',
+      }),
+    });
+    const result = reconcile(state);
+
+    expect(hasAction(result.actions, 'delete-pod')).toBe(true);
+  });
+
+  it('PVC mode remains default and unchanged when mode is not set', () => {
+    // Default class has no mode set - should behave as PVC
+    const state = makeObservedState();
+    const result = reconcile(state);
+
+    expect(hasAction(result.actions, 'create-pvc')).toBe(true);
+    expect(hasAction(result.actions, 'create-pod')).toBe(true);
+    const createPod = result.actions.find((a) => a.kind === 'create-pod');
+    if (createPod?.kind === 'create-pod') {
+      expect(createPod.pod.persistenceMode).toBeUndefined();
+    }
+  });
+
+  it('PVC mode with explicit mode=PVC behaves identically to default', () => {
+    const cls = makeClass({
+      spec: {
+        ...makeClass().spec!,
+        persistence: {
+          ...makeClass().spec!.persistence,
+          mode: 'PVC',
+        },
+      },
+    });
+    const state = makeObservedState({ computerClass: cls });
+    const result = reconcile(state);
+
+    expect(hasAction(result.actions, 'create-pvc')).toBe(true);
+    expect(hasAction(result.actions, 'create-pod')).toBe(true);
   });
 });

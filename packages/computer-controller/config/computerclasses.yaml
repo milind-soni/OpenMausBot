@@ -57,6 +57,12 @@ spec:
                   required:
                     - size
                   properties:
+                    mode:
+                      type: string
+                      enum:
+                        - PVC
+                        - S3
+                      default: PVC
                     size:
                       type: string
                       minLength: 1
@@ -68,6 +74,41 @@ spec:
                         - Retain
                         - Delete
                       default: Retain
+                    s3:
+                      type: object
+                      required:
+                        - bucket
+                        - prefix
+                        - region
+                        - serviceAccountName
+                      properties:
+                        bucket:
+                          type: string
+                          minLength: 1
+                        prefix:
+                          type: string
+                          minLength: 1
+                        region:
+                          type: string
+                          minLength: 1
+                        serviceAccountName:
+                          type: string
+                          minLength: 1
+                        syncIntervalSeconds:
+                          type: integer
+                          minimum: 10
+                          maximum: 3600
+                          default: 300
+                        snapshotRetention:
+                          type: integer
+                          minimum: 1
+                          maximum: 365
+                          default: 3
+                        maxArchiveBytes:
+                          type: integer
+                          minimum: 1048576
+                          maximum: 10737418240
+                          default: 1073741824
             status:
               type: object
               x-kubernetes-preserve-unknown-fields: false

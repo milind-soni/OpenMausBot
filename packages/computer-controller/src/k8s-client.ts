@@ -83,34 +83,76 @@ export class LiveK8sClient implements K8sClient {
       labels: spec.labels,
       ownerReferences: [toOwnerRef(spec.ownerRef)],
     };
+
+    const isS3 = spec.persistenceMode === 'S3';
+
+    const env: k8s.V1EnvVar[] = [
+      { name: 'OMB_COMPUTER_GATEWAY_TOKEN_SHA256', value: spec.gatewayTokenHash },
+    ];
+
+    if (isS3 && spec.s3Env) {
+      env.push(
+        { name: 'OMB_WORKSPACE_S3_BUCKET', value: spec.s3Env.bucket },
+        { name: 'OMB_WORKSPACE_S3_PREFIX', value: spec.s3Env.prefix },
+        { name: 'OMB_WORKSPACE_S3_REGION', value: spec.s3Env.region },
+        { name: 'OMB_WORKSPACE_SYNC_INTERVAL_SECONDS', value: String(spec.s3Env.syncIntervalSeconds) },
+        { name: 'OMB_WORKSPACE_SNAPSHOT_RETENTION', value: String(spec.s3Env.snapshotRetention) },
+        { name: 'OMB_WORKSPACE_MAX_ARCHIVE_BYTES', value: String(spec.s3Env.maxArchiveBytes) },
+        {
+          name: 'OMB_COMPUTER_UID',
+          valueFrom: {
+            fieldRef: { fieldPath: 'metadata.uid' },
+          },
+        },
+      );
+    }
+
+    const volumes: k8s.V1Volume[] = isS3
+      ? [{ name: 'workspace', emptyDir: {} }]
+      : [{ name: 'workspace', persistentVolumeClaim: { claimName: spec.claimName } }];
+
+    const container: k8s.V1Container = {
+      name: 'desktop',
+      image: spec.image,
+      ports: [
+        { containerPort: 8787, name: 'http', protocol: 'TCP' },
+        { containerPort: 6901, name: 'novnc', protocol: 'TCP' },
+      ],
+      resources: spec.resources,
+      env,
+      volumeMounts: [{ name: 'workspace', mountPath: '/home/cua/workspace' }],
+    };
+
+    if (isS3) {
+      container.readinessProbe = {
+        httpGet: {
+          path: '/health',
+          port: 8787 as unknown as k8s.IntOrString,
+        },
+        initialDelaySeconds: 5,
+        periodSeconds: 10,
+        failureThreshold: 3,
+      };
+    }
+
     pod.spec = {
       restartPolicy: 'Always',
-      automountServiceAccountToken: false,
-      containers: [
-        {
-          name: 'desktop',
-          image: spec.image,
-          ports: [
-            { containerPort: 8787, name: 'http', protocol: 'TCP' },
-            { containerPort: 6901, name: 'novnc', protocol: 'TCP' },
-          ],
-          resources: spec.resources,
-          env: [
-            { name: 'OMB_COMPUTER_GATEWAY_TOKEN_SHA256', value: spec.gatewayTokenHash },
-          ],
-          volumeMounts: [{ name: 'workspace', mountPath: '/home/cua/workspace' }],
-        },
-      ],
-      volumes: [
-        {
-          name: 'workspace',
-          persistentVolumeClaim: { claimName: spec.claimName },
-        },
-      ],
+      automountServiceAccountToken: spec.automountServiceAccountToken ?? false,
+      containers: [container],
+      volumes,
     };
+
+    if (isS3) {
+      pod.spec.terminationGracePeriodSeconds = 60;
+      if (spec.serviceAccountName) {
+        pod.spec.serviceAccountName = spec.serviceAccountName;
+      }
+    }
+
     if (spec.runtimeClassName) {
       pod.spec.runtimeClassName = spec.runtimeClassName;
     }
+
     await this.core.createNamespacedPod({
       namespace: spec.namespace,
       body: pod,
