@@ -10499,6 +10499,8 @@
   "activity.tool.team.checkBack": "Ricontrolla",
   "serverError.request.bodyTimeout": "La richiesta ci ha messo troppo. Controllare la connessione e riprovare.",
   "serverError.browser.restartingUnresponsive": "Il browser ha smesso di rispondere, quindi è stato riavviato. La vista dal vivo si riconnette da sola.",
+  "serverError.browser.signedInSitesMyChrome": "Questo profilo usa il tuo Chrome. Accedi ed esci dai siti direttamente da lì.",
+  "serverError.browser.signedInSitesNewBrowser": "Il nuovo browser non elenca ancora i siti con accesso effettuato. Esci dal browser stesso oppure disattiva Nuovo browser in Impostazioni.",
   "serverError.computer.desktopOnly": "Solo OpenMausBot app su questo computer può lasciare che un robot lo usi. Aprire l'applicazione qui, o lasciare che il bot lavori nel proprio browser o su un desktop cloud invece.",
   "serverError.computer.permissionsThenRestart": "OpenMausBot non può ancora usare questo computer — assicurarsi OpenMausBot ha i permessi che chiede, poi riavvialo",
   "serverError.computer.notReadyDetail": "OpenMausBot non può ancora usare questo computer — {reason}",
