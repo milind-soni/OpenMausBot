@@ -1,5 +1,6 @@
 import type { K8sClient } from '../src/reconciler.js';
-import type { OwnerRefSpec, PodSpec, PvcSpec, ServiceSpec } from '../src/reconciler.js';
+import type { OwnerRefSpec, PodSpec, PvcSpec, ServiceSpec, S3PodEnv } from '../src/reconciler.js';
+import type { PersistenceMode } from '../src/types.js';
 
 export interface FakePvc {
   name: string;
@@ -31,6 +32,10 @@ export interface FakePod {
   phase?: string;
   readyConditionStatus?: string;
   deletionTimestamp?: string;
+  persistenceMode?: PersistenceMode;
+  s3Env?: S3PodEnv;
+  serviceAccountName?: string;
+  automountServiceAccountToken?: boolean;
 }
 
 export interface CallRecord {
@@ -85,6 +90,10 @@ export class FakeK8sClient implements K8sClient {
       labels: spec.labels,
       ownerRef: spec.ownerRef,
       gatewayTokenHash: spec.gatewayTokenHash,
+      persistenceMode: spec.persistenceMode,
+      s3Env: spec.s3Env,
+      serviceAccountName: spec.serviceAccountName,
+      automountServiceAccountToken: spec.automountServiceAccountToken,
     });
   }
 

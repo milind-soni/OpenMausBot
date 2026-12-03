@@ -1,11 +1,14 @@
 import {
   type Computer,
   type ComputerClass,
+  type ComputerClassSpec,
   type ComputerCondition,
   type ComputerStatus,
   type DesiredState,
+  type PersistenceMode,
   type Phase,
   type ReclaimPolicy,
+  type S3PersistenceSpec,
   API_VERSION,
   COMPUTER_KIND,
   COMPUTER_UID_LABEL,
@@ -58,6 +61,16 @@ export interface ServiceSpec {
   ownerRef: OwnerRefSpec;
 }
 
+export interface S3PodEnv {
+  bucket: string;
+  prefix: string;
+  region: string;
+  syncIntervalSeconds: number;
+  snapshotRetention: number;
+  maxArchiveBytes: number;
+  computerUid: string;
+}
+
 export interface PodSpec {
   name: string;
   namespace: string;
@@ -68,6 +81,11 @@ export interface PodSpec {
   labels: Record<string, string>;
   ownerRef: OwnerRefSpec;
   gatewayTokenHash: string;
+  /** S3 mode fields - set when persistence mode is S3 */
+  persistenceMode?: PersistenceMode;
+  s3Env?: S3PodEnv;
+  serviceAccountName?: string;
+  automountServiceAccountToken?: boolean;
 }
 
 export interface OwnerRefSpec {
@@ -95,6 +113,17 @@ export interface ObservedChildPod {
   runtimeClassName?: string;
   gatewayTokenHash?: string;
   claimName?: string;
+  /** S3 observed fields */
+  persistenceMode?: PersistenceMode;
+  serviceAccountName?: string;
+  automountServiceAccountToken?: boolean;
+  s3EnvBucket?: string;
+  s3EnvPrefix?: string;
+  s3EnvRegion?: string;
+  s3EnvSyncIntervalSeconds?: number;
+  s3EnvSnapshotRetention?: number;
+  s3EnvMaxArchiveBytes?: number;
+  s3EnvComputerUid?: string;
 }
 
 export interface ObservedChildService {
@@ -197,17 +226,80 @@ function isDeleted(computer: Computer): boolean {
   return computer.metadata?.deletionTimestamp !== undefined;
 }
 
+function persistenceMode(classSpec: ComputerClassSpec | undefined): PersistenceMode {
+  return classSpec?.persistence?.mode ?? 'PVC';
+}
+
+function isS3Mode(classSpec: ComputerClassSpec | undefined): boolean {
+  return persistenceMode(classSpec) === 'S3';
+}
+
+function s3Config(classSpec: ComputerClassSpec | undefined): S3PersistenceSpec | undefined {
+  return classSpec?.persistence?.s3;
+}
+
+function validateS3Config(s3: S3PersistenceSpec | undefined): string | null {
+  if (!s3) return 'S3 persistence requires spec.persistence.s3 configuration';
+  if (!s3.bucket) return 'spec.persistence.s3.bucket is required';
+  if (!s3.prefix) return 'spec.persistence.s3.prefix is required';
+  if (!s3.region) return 'spec.persistence.s3.region is required';
+  if (!s3.serviceAccountName) return 'spec.persistence.s3.serviceAccountName is required';
+  if (s3.syncIntervalSeconds !== undefined && (s3.syncIntervalSeconds < 10 || s3.syncIntervalSeconds > 3600)) {
+    return 'spec.persistence.s3.syncIntervalSeconds must be between 10 and 3600';
+  }
+  if (s3.snapshotRetention !== undefined && (s3.snapshotRetention < 1 || s3.snapshotRetention > 365)) {
+    return 'spec.persistence.s3.snapshotRetention must be between 1 and 365';
+  }
+  if (s3.maxArchiveBytes !== undefined && (s3.maxArchiveBytes < 1048576 || s3.maxArchiveBytes > 10737418240)) {
+    return 'spec.persistence.s3.maxArchiveBytes must be between 1MB and 10GB';
+  }
+  return null;
+}
+
 function desiredPodSpec(
   computer: Computer,
   computerClass: ComputerClass,
-): { image: string; resources?: { requests?: Record<string, string>; limits?: Record<string, string> }; runtimeClassName?: string; gatewayTokenHash: string; claimName: string } {
-  return {
-    image: computerClass.spec?.image ?? '',
-    resources: computerClass.spec?.resources,
-    runtimeClassName: computerClass.spec?.runtimeClassName,
+): {
+  image: string;
+  resources?: { requests?: Record<string, string>; limits?: Record<string, string> };
+  runtimeClassName?: string;
+  gatewayTokenHash: string;
+  claimName: string;
+  persistenceMode?: PersistenceMode;
+  s3Env?: S3PodEnv;
+  serviceAccountName?: string;
+  automountServiceAccountToken?: boolean;
+} {
+  const clsSpec = computerClass.spec;
+  const mode = persistenceMode(clsSpec);
+  const uid = computer.metadata?.uid ?? '';
+  const result: ReturnType<typeof desiredPodSpec> = {
+    image: clsSpec?.image ?? '',
+    resources: clsSpec?.resources,
+    runtimeClassName: clsSpec?.runtimeClassName,
     gatewayTokenHash: computer.spec?.gatewayTokenHash ?? '',
     claimName: computer.spec?.persistence?.claimName ?? '',
+    persistenceMode: mode,
   };
+
+  if (mode === 'S3') {
+    const s3 = s3Config(clsSpec);
+    if (s3) {
+      result.s3Env = {
+        bucket: s3.bucket,
+        prefix: s3.prefix,
+        region: s3.region,
+        syncIntervalSeconds: s3.syncIntervalSeconds ?? 300,
+        snapshotRetention: s3.snapshotRetention ?? 3,
+        maxArchiveBytes: s3.maxArchiveBytes ?? 1073741824,
+        computerUid: uid,
+      };
+      result.serviceAccountName = s3.serviceAccountName;
+      result.automountServiceAccountToken = true;
+    }
+  }
+
+  return result;
 }
 
 function desiredServiceSelector(uid: string): Record<string, string> {
@@ -285,33 +377,48 @@ function reconcileRunning(
   const name = childName(uid);
   const labels = commonLabels(uid);
   const or = ownerRef(state.computer);
+  const s3 = isS3Mode(clsSpec);
 
-  if (!state.pvc.exists) {
-    actions.push({
-      kind: 'create-pvc',
-      pvc: {
-        name: spec.persistence.claimName,
-        namespace,
-        size: clsSpec.persistence.size,
-        storageClassName: clsSpec.persistence.storageClassName,
-        labels,
-        ownerRef: or,
-      },
-    });
-  } else {
-    if (state.pvc.controllerOwnerUid && state.pvc.controllerOwnerUid !== uid) {
-      const cond = condition('False', 'OwnerConflict', `PVC ${spec.persistence.claimName} is owned by a different controller (UID ${state.pvc.controllerOwnerUid})`);
+  if (s3) {
+    // Validate S3 config before proceeding
+    const validationError = validateS3Config(clsSpec.persistence.s3);
+    if (validationError) {
+      const cond = condition('False', 'InvalidS3Config', validationError, gen);
       actions.push({
         kind: 'patch-status',
         status: status('Failed', cond, gen),
       });
       return actions;
     }
-    if (!state.pvc.controllerOwnerUid && !state.pvc.hasOurOwnerRef) {
+  } else {
+    // PVC mode: existing behavior unchanged
+    if (!state.pvc.exists) {
       actions.push({
-        kind: 'patch-pvc-owner-ref',
-        ownerRef: or,
+        kind: 'create-pvc',
+        pvc: {
+          name: spec.persistence.claimName,
+          namespace,
+          size: clsSpec.persistence.size,
+          storageClassName: clsSpec.persistence.storageClassName,
+          labels,
+          ownerRef: or,
+        },
       });
+    } else {
+      if (state.pvc.controllerOwnerUid && state.pvc.controllerOwnerUid !== uid) {
+        const cond = condition('False', 'OwnerConflict', `PVC ${spec.persistence.claimName} is owned by a different controller (UID ${state.pvc.controllerOwnerUid})`);
+        actions.push({
+          kind: 'patch-status',
+          status: status('Failed', cond, gen),
+        });
+        return actions;
+      }
+      if (!state.pvc.controllerOwnerUid && !state.pvc.hasOurOwnerRef) {
+        actions.push({
+          kind: 'patch-pvc-owner-ref',
+          ownerRef: or,
+        });
+      }
     }
   }
 
@@ -346,19 +453,37 @@ function reconcileRunning(
   }
 
   if (!state.pod.exists) {
+    const podSpec: PodSpec = {
+      name,
+      namespace,
+      image: clsSpec.image,
+      resources: clsSpec.resources,
+      runtimeClassName: clsSpec.runtimeClassName,
+      claimName: spec.persistence.claimName,
+      labels,
+      ownerRef: or,
+      gatewayTokenHash: spec.gatewayTokenHash,
+    };
+
+    if (s3) {
+      const s3cfg = clsSpec.persistence.s3!;
+      podSpec.persistenceMode = 'S3';
+      podSpec.s3Env = {
+        bucket: s3cfg.bucket,
+        prefix: s3cfg.prefix,
+        region: s3cfg.region,
+        syncIntervalSeconds: s3cfg.syncIntervalSeconds ?? 300,
+        snapshotRetention: s3cfg.snapshotRetention ?? 3,
+        maxArchiveBytes: s3cfg.maxArchiveBytes ?? 1073741824,
+        computerUid: uid,
+      };
+      podSpec.serviceAccountName = s3cfg.serviceAccountName;
+      podSpec.automountServiceAccountToken = true;
+    }
+
     actions.push({
       kind: 'create-pod',
-      pod: {
-        name,
-        namespace,
-        image: clsSpec.image,
-        resources: clsSpec.resources,
-        runtimeClassName: clsSpec.runtimeClassName,
-        claimName: spec.persistence.claimName,
-        labels,
-        ownerRef: or,
-        gatewayTokenHash: spec.gatewayTokenHash,
-      },
+      pod: podSpec,
     });
   } else {
     if (isForeignOrUnowned(state.pod.controllerOwnerUid, uid)) {
@@ -379,12 +504,24 @@ function reconcileRunning(
     }
     if (state.pod.controllerOwnerUid === uid) {
       const desired = desiredPodSpec(state.computer, computerClass);
+      // Treat undefined persistenceMode (old pod without the field) as PVC for drift comparison
+      const observedMode = state.pod.persistenceMode ?? 'PVC';
       const drifted =
         state.pod.image !== desired.image ||
         state.pod.runtimeClassName !== desired.runtimeClassName ||
         state.pod.gatewayTokenHash !== desired.gatewayTokenHash ||
         state.pod.claimName !== desired.claimName ||
-        JSON.stringify(state.pod.resources) !== JSON.stringify(desired.resources);
+        JSON.stringify(state.pod.resources) !== JSON.stringify(desired.resources) ||
+        observedMode !== desired.persistenceMode ||
+        state.pod.serviceAccountName !== desired.serviceAccountName ||
+        state.pod.automountServiceAccountToken !== desired.automountServiceAccountToken ||
+        state.pod.s3EnvBucket !== desired.s3Env?.bucket ||
+        state.pod.s3EnvPrefix !== desired.s3Env?.prefix ||
+        state.pod.s3EnvRegion !== desired.s3Env?.region ||
+        state.pod.s3EnvSyncIntervalSeconds !== desired.s3Env?.syncIntervalSeconds ||
+        state.pod.s3EnvSnapshotRetention !== desired.s3Env?.snapshotRetention ||
+        state.pod.s3EnvMaxArchiveBytes !== desired.s3Env?.maxArchiveBytes ||
+        state.pod.s3EnvComputerUid !== desired.s3Env?.computerUid;
 
       if (drifted) {
         actions.push({ kind: 'delete-pod' });
@@ -480,6 +617,8 @@ function reconcileStopped(
     }
   }
 
+  // S3 mode: no PVC actions in Stopped
+
   if (state.pod.exists) {
     const cond = condition('False', 'Stopped', 'Deleting pod', gen);
     actions.push({
@@ -547,6 +686,8 @@ function reconcileDeleted(
     actions.push({ kind: 'delete-service' });
   }
 
+  // S3 mode: no PVC actions in Deleted (PVC doesn't exist)
+  // PVC mode: existing behavior
   if (state.pvc.exists) {
     if (reclaimPolicy === 'Delete') {
       if (state.pvc.hasOurOwnerRef) {
@@ -601,6 +742,7 @@ function doCleanup(
     }
   }
 
+  // S3 mode: no PVC cleanup actions (PVC doesn't exist)
   if (state.pvc.exists && state.pvc.hasOurOwnerRef) {
     const reclaimPolicy: ReclaimPolicy =
       state.computerClass?.spec?.persistence?.reclaimPolicy ?? 'Retain';

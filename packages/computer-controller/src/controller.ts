@@ -8,6 +8,7 @@ import {
 import {
   type Computer,
   type ComputerClass,
+  type PersistenceMode,
   API_VERSION,
   FINALIZER,
 } from './types.js';
@@ -160,6 +161,15 @@ export class Controller {
         runtimeClassName: pod.runtimeClassName,
         gatewayTokenHash: pod.gatewayTokenHash,
         claimName: pod.claimName,
+        serviceAccountName: pod.serviceAccountName,
+        automountServiceAccountToken: pod.automountServiceAccountToken,
+        s3EnvBucket: pod.s3EnvBucket,
+        s3EnvPrefix: pod.s3EnvPrefix,
+        s3EnvRegion: pod.s3EnvRegion,
+        s3EnvSyncIntervalSeconds: pod.s3EnvSyncIntervalSeconds,
+        s3EnvSnapshotRetention: pod.s3EnvSnapshotRetention,
+        s3EnvMaxArchiveBytes: pod.s3EnvMaxArchiveBytes,
+        s3EnvComputerUid: pod.s3EnvComputerUid,
       },
       service: {
         exists: service.exists,
@@ -299,6 +309,16 @@ async function readPodOrAbsent(
   runtimeClassName?: string;
   gatewayTokenHash?: string;
   claimName?: string;
+  serviceAccountName?: string;
+  automountServiceAccountToken?: boolean;
+  s3EnvBucket?: string;
+  s3EnvPrefix?: string;
+  s3EnvRegion?: string;
+  s3EnvSyncIntervalSeconds?: number;
+  s3EnvSnapshotRetention?: number;
+  s3EnvMaxArchiveBytes?: number;
+  s3EnvComputerUid?: string;
+  persistenceMode?: PersistenceMode;
 }> {
   try {
     const resp = await core.readNamespacedPod({ name, namespace });
@@ -314,6 +334,15 @@ async function readPodOrAbsent(
     let runtimeClassName: string | undefined;
     let gatewayTokenHash: string | undefined;
     let claimName: string | undefined;
+    let serviceAccountName: string | undefined;
+    let automountServiceAccountToken: boolean | undefined;
+    let s3EnvBucket: string | undefined;
+    let s3EnvPrefix: string | undefined;
+    let s3EnvRegion: string | undefined;
+    let s3EnvSyncIntervalSeconds: number | undefined;
+    let s3EnvSnapshotRetention: number | undefined;
+    let s3EnvMaxArchiveBytes: number | undefined;
+    let s3EnvComputerUid: string | undefined;
 
     if (pod.spec?.containers && pod.spec.containers.length > 0) {
       const c = pod.spec.containers[0];
@@ -322,13 +351,37 @@ async function readPodOrAbsent(
       const env = c.env ?? [];
       const tokenEnv = env.find((e: { name: string }) => e.name === 'OMB_COMPUTER_GATEWAY_TOKEN_SHA256');
       gatewayTokenHash = tokenEnv?.value;
+
+      const bucketEnv = env.find((e: { name: string }) => e.name === 'OMB_WORKSPACE_S3_BUCKET');
+      s3EnvBucket = bucketEnv?.value;
+      const prefixEnv = env.find((e: { name: string }) => e.name === 'OMB_WORKSPACE_S3_PREFIX');
+      s3EnvPrefix = prefixEnv?.value;
+      const regionEnv = env.find((e: { name: string }) => e.name === 'OMB_WORKSPACE_S3_REGION');
+      s3EnvRegion = regionEnv?.value;
+      const syncEnv = env.find((e: { name: string }) => e.name === 'OMB_WORKSPACE_SYNC_INTERVAL_SECONDS');
+      s3EnvSyncIntervalSeconds = syncEnv?.value ? Number(syncEnv.value) : undefined;
+      const retentionEnv = env.find((e: { name: string }) => e.name === 'OMB_WORKSPACE_SNAPSHOT_RETENTION');
+      s3EnvSnapshotRetention = retentionEnv?.value ? Number(retentionEnv.value) : undefined;
+      const archiveEnv = env.find((e: { name: string }) => e.name === 'OMB_WORKSPACE_MAX_ARCHIVE_BYTES');
+      s3EnvMaxArchiveBytes = archiveEnv?.value ? Number(archiveEnv.value) : undefined;
+      const uidEnv = env.find((e: { name: string }) => e.name === 'OMB_COMPUTER_UID');
+      s3EnvComputerUid = uidEnv?.value;
     }
     runtimeClassName = pod.spec?.runtimeClassName;
+    serviceAccountName = pod.spec?.serviceAccountName;
+    automountServiceAccountToken = pod.spec?.automountServiceAccountToken;
 
     const volumes = pod.spec?.volumes ?? [];
     const wsVol = volumes.find((v: { name: string }) => v.name === 'workspace');
     if (wsVol?.persistentVolumeClaim?.claimName) {
       claimName = wsVol.persistentVolumeClaim.claimName;
+    }
+
+    let persistenceMode: PersistenceMode | undefined;
+    if (wsVol?.emptyDir) {
+      persistenceMode = 'S3';
+    } else if (wsVol?.persistentVolumeClaim) {
+      persistenceMode = 'PVC';
     }
 
     const readyCond = status?.conditions?.find(
@@ -346,6 +399,16 @@ async function readPodOrAbsent(
       runtimeClassName,
       gatewayTokenHash,
       claimName,
+      serviceAccountName,
+      automountServiceAccountToken,
+      s3EnvBucket,
+      s3EnvPrefix,
+      s3EnvRegion,
+      s3EnvSyncIntervalSeconds,
+      s3EnvSnapshotRetention,
+      s3EnvMaxArchiveBytes,
+      s3EnvComputerUid,
+      persistenceMode,
     };
   } catch (err: unknown) {
     if (is404Error(err)) {

@@ -16,6 +16,18 @@ export type Phase = 'Pending' | 'Ready' | 'Stopped' | 'Failed' | 'Terminating';
 
 export type ReclaimPolicy = 'Retain' | 'Delete';
 
+export type PersistenceMode = 'PVC' | 'S3';
+
+export interface S3PersistenceSpec {
+  bucket: string;
+  prefix: string;
+  region: string;
+  serviceAccountName: string;
+  syncIntervalSeconds?: number;
+  snapshotRetention?: number;
+  maxArchiveBytes?: number;
+}
+
 export interface ComputerClassSpec {
   image: string;
   resources?: {
@@ -23,9 +35,11 @@ export interface ComputerClassSpec {
     limits?: Record<string, string>;
   };
   persistence: {
+    mode?: PersistenceMode;
     size: string;
     storageClassName?: string;
     reclaimPolicy?: ReclaimPolicy;
+    s3?: S3PersistenceSpec;
   };
   runtimeClassName?: string;
 }
