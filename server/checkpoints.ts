@@ -686,6 +686,8 @@ async function commitAll(cwd: string, env: NodeJS.ProcessEnv, shadow: string, pr
     return { hash, advanced, compacted: advanced && head.base === null };
   } catch (e) {
     await unpin();
+    dropIndexLock(env);
+    sweepStalePackTemps(shadow, Date.now(), startedAt);
     throw e;
   }
 }

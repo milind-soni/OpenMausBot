@@ -717,6 +717,32 @@ describe("git timeout", () => {
     expect(readFileSync(earlier, "utf8")).toBe("earlier");
     expect(readFileSync(kept, "utf8")).toBe("kept");
   });
+
+  it("sweeps tmp_pack_* when writeTree recovery add times out", async () => {
+    const { bot, cwd } = workspace();
+    const shadow = shadowOf(bot, cwd);
+    writeFileSync(join(cwd, "a.txt"), "one");
+    expect(await snapshot(bot, cwd, "seed")).toMatch(/^[0-9a-f]{40}$/);
+
+    const pack = join(shadow, ".git", "objects", "pack");
+    const timedOut = join(pack, "tmp_pack_recovery_timedout");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let addCalls = 0;
+    hooks.inject = (args) => {
+      if (args[0] === "write-tree") {
+        return { error: Object.assign(new Error("Command failed"), { code: 1 }), stderr: "fatal: invalid object" };
+      }
+      if (args[0] === "add" && (addCalls += 1) === 2) {
+        writeFileSync(timedOut, "partial recovery pack");
+        return { error: timeoutError("add") };
+      }
+      return undefined;
+    };
+    writeFileSync(join(cwd, "a.txt"), "two");
+    expect(await snapshot(bot, cwd, "recovery timeout")).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(existsSync(timedOut)).toBe(false);
+  });
 });
 
 function shadowOf(bot: string, cwd: string): string {
