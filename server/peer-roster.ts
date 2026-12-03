@@ -141,6 +141,7 @@ export const peerAllowed = (
 export interface DepartmentWallRule {
   allows(from: RosterMember, target: RosterMember): boolean;
   refusal(from: RosterMember, target: RosterMember): string | null;
+  ruleRefusal(from: RosterMember, target: RosterMember): string | null;
   reach(): DepartmentReach;
 }
 let departmentWall: DepartmentWallRule | null = null;
@@ -174,6 +175,18 @@ export function reachRefusal(from: RosterMember, target: RosterMember, lookedAft
 /** Why a hand-off that rooms play no part in stops at the department rule; null when it does not. */
 export function departmentWallRefusal(from: RosterMember, target: RosterMember): string | null {
   return from.id === target.id || target.hidden ? null : departmentWall?.refusal(from, target) ?? null;
+}
+
+/** Why the team's own rules stop a hand-off, wherever it goes, a room included; null when they do not. */
+export function teamRuleRefusal(from: RosterMember, target: RosterMember): string | null {
+  return from.id === target.id || target.hidden ? null : departmentWall?.ruleRefusal(from, target) ?? null;
+}
+
+/** Why `from` could not reach `target`, for the people watching: the team's own rules, the department rule, or the bots
+ * being shared with different people. */
+export function refusalReason(from: RosterMember, target: RosterMember): "rules" | "department" | "apart" {
+  if (teamRuleRefusal(from, target)) return "rules";
+  return peerAllowed(from, target) && departmentWallRefusal(from, target) ? "department" : "apart";
 }
 
 /** What a bot is told about its team can never be wider than what the comms endpoints allow. Its own department comes

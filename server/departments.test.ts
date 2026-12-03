@@ -180,14 +180,17 @@ describe("per-department people & coordination helpers", () => {
         Finance: normalizeDepartmentPeople([{ name: "Pat" }]),
       },
       coordination: normalizeDepartmentCoordination({
+        reach: "chiefs",
         enabled: true,
         mode: "all",
         links: [["Engineering", "Finance"], ["Engineering", "Design"]],
       }),
+      ruleFloor: "closed",
     };
     const filtered = filterDepartmentMeta(meta, new Set(["Engineering", "Design"]));
     expect(Object.keys(filtered.members)).toEqual(["Engineering"]);
     expect(filtered.coordination.links).toEqual([["Design", "Engineering"]]);
+    expect([filtered.coordination.reach, filtered.ruleFloor], "someone who sees some departments sees the team's rule").toEqual(["chiefs", "closed"]);
   });
 });
 
