@@ -128,6 +128,30 @@ describe("the device list", () => {
     expect(server[1]!.route).toBe("internet");
   });
 
+  it("groups a signed-in phone by stored deviceKind when the label is only a model code", () => {
+    const handset = buildDevices({
+      here: { name: "box", kind: "server", desktop: false },
+      now: NOW,
+      sessions: {
+        current: null,
+        sessions: [{ id: "handset", label: "22081212UG", deviceKind: "phone", scopes: ["client"], lastSeenAt: NOW - 6 * 60_000 }],
+      },
+    });
+    expect(groupByKind(handset)).toEqual([{ group: "phones", devices: [expect.objectContaining({ name: "22081212UG", kind: "phone", route: "internet" })] }]);
+  });
+
+  it("keeps an arbitrary computer name in Computers when deviceKind says laptop", () => {
+    const devices = buildDevices({
+      here: { name: "box", kind: "server", desktop: false },
+      now: NOW,
+      sessions: {
+        current: null,
+        sessions: [{ id: "pc", label: "Office-PC", deviceKind: "laptop", scopes: ["admin"], lastSeenAt: NOW }],
+      },
+    });
+    expect(groupByKind(devices)).toEqual([{ group: "computers", devices: [expect.objectContaining({ kind: "laptop", name: "Office-PC" })] }]);
+  });
+
   it("reads lent computers that still lend, and servers bots reach over SSH, as computers bots can use", () => {
     const devices = buildDevices({
       here: { name: "My Cloud", kind: "cloud", desktop: true }, now: NOW,
@@ -204,7 +228,11 @@ describe("names", () => {
   it("compare without case, punctuation or a .local suffix", () => {
     expect(nameKey("Ada’s MacBook-Pro.local")).toBe(nameKey("ads macbook pro".replace("ads", "adas")));
     expect(kindFromLabel("Safari on iPhone")).toBe("phone");
+    expect(kindFromLabel("22081212UG")).toBe("phone");
+    expect(kindFromLabel("SM-S918B")).toBe("phone");
     expect(kindFromLabel("Studio Mac mini")).toBe("desktop");
+    expect(kindFromLabel("Custom-Desktop")).toBe("desktop");
+    expect(kindFromLabel("Office-PC")).toBe("laptop");
     expect(kindFromLabel("Chrome on Windows")).toBe("laptop");
   });
 });

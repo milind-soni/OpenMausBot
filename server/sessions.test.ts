@@ -309,6 +309,28 @@ describe("pairing codes", () => {
     expect(explicit.session.label).toBe("Kitchen iPad");
   });
 
+  it("records deviceKind from platform and user agent at exchange", () => {
+    const android = registry.openPairing();
+    const phone = registry.exchange({ code: android.code, label: "22081212UG", source: "s-phone", platform: "android" });
+    if (!phone.ok) throw new Error(phone.error);
+    expect(phone.session.deviceKind).toBe("phone");
+    const desktop = registry.openPairing();
+    const pc = registry.exchange({ code: desktop.code, label: "Office-PC", source: "s-pc", platform: "win32" });
+    if (!pc.ok) throw new Error(pc.error);
+    expect(pc.session.deviceKind).toBe("laptop");
+    const browser = registry.openPairing({ browser: true });
+    const ipad = registry.exchange({
+      code: browser.credential,
+      label: "",
+      source: "s-browser",
+      browser: true,
+      userAgent: "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)",
+      fallbackLabel: "Safari on iPad",
+    });
+    if (!ipad.ok) throw new Error(ipad.error);
+    expect(ipad.session.deviceKind).toBe("phone");
+  });
+
   it("drops control and bidirectional-formatting characters from a device's name", () => {
     const { code } = registry.openPairing();
     const named = registry.exchange({ code, label: "Safari\u202E on iPad\n\u0007\u2066", source: "s4" });

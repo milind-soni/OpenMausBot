@@ -3,6 +3,9 @@ import { vpsServerId, type BotComputerState } from "../../shared/bot-computers";
 import type { ServerInstall, ServerStatus } from "../../electron/server-status.mjs";
 import type { CompanionState, PhoneDevice } from "./companion-types";
 import type { PublicPhone } from "./phones";
+import { kindFromLabel, resolveSessionDeviceKind, type SessionDeviceKind } from "../../shared/session-device.ts";
+
+export { kindFromLabel };
 
 /** What a device is, for its icon and its group on the map. `vm` is a bot's cloud desktop. */
 export type DeviceKind = "laptop" | "desktop" | "server" | "cloud" | "phone" | "vm";
@@ -84,6 +87,7 @@ export interface SignedInDevice {
   email?: string;
   person?: string;
   token?: true;
+  deviceKind?: SessionDeviceKind;
 }
 
 /** A computer lent to this place (`GET /api/shared-computers`, its `known` list). */
@@ -115,7 +119,6 @@ export interface DeviceSources {
 /** A signed-in device last seen this recently counts as on now: sessions record when they were used, not presence. */
 export const SESSION_ONLINE_MS = 5 * 60_000;
 
-const PHONE_LABEL = /\b(iphone|ipad|android|pixel|galaxy|phone)\b/i;
 const MINI_LABEL = /\b(mac ?mini|mac studio|imac|desktop|nuc)\b/i;
 
 /** The name two sources would both give one machine: case, punctuation and a `.local` suffix aside. */
@@ -131,11 +134,6 @@ const hostKey = (origin: string): string | null => {
     return null;
   }
 };
-
-export function kindFromLabel(label: string): DeviceKind {
-  if (PHONE_LABEL.test(label)) return "phone";
-  return MINI_LABEL.test(label) ? "desktop" : "laptop";
-}
 
 function placeRoute(entry: SavedPlace): DeviceRoute {
   if (entry.home || entry.cloud || !entry.origin) return "cloud";
@@ -217,7 +215,7 @@ function fromPhoneApp(phone: PublicPhone): Device {
 function fromSession(session: SignedInDevice, route: DeviceRoute, now: number): Device {
   const name = session.person ? `${session.person} · ${session.label}` : session.label;
   return {
-    id: `session:${session.id}`, kind: kindFromLabel(session.label), name, status: now - session.lastSeenAt < SESSION_ONLINE_MS ? "online" : "offline",
+    id: `session:${session.id}`, kind: resolveSessionDeviceKind(session.deviceKind, session.label), name, status: now - session.lastSeenAt < SESSION_ONLINE_MS ? "online" : "offline",
     route, routes: [route], lastSeen: session.lastSeenAt, sources: [{ type: "session", id: session.id }], canRunBots: false, canHostComputer: false,
     access: session.scopes.includes("admin") ? "full" : "chat", ...(session.email && session.email !== session.person ? { email: session.email } : {}),
     actions: [{ type: "remove", source: { type: "session", id: session.id } }],
