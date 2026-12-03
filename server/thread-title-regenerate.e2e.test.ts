@@ -109,7 +109,10 @@ describe("Regenerate title", { timeout: 60_000 }, () => {
       const current = (await api("GET", "/api/bots?messages=0")).body.bots.find((candidate: { id: string }) => candidate.id === botId);
       return !current?.busy && (page?.messages ?? []).some((message: { role: string; kind: string }) => message.role === "bot" && message.kind === "text");
     }, { timeout: 20_000, interval: 150 }).toBe(true);
-    await expect.poll(() => taskTitle(botId, threadId), { timeout: 10_000 }).toBe("Initial login investigation");
+    // The title is generated, but the bot's main thread shows as Main until a person names it.
+    const storedTitle = () => (JSON.parse(readFileSync(join(home, ".openmausbot", "bots.json"), "utf8")) as Array<{ id: string; tasks?: Array<{ threadId: string; title?: string }> }>).find((bot) => bot.id === botId)?.tasks?.find((task) => task.threadId === threadId)?.title;
+    await expect.poll(storedTitle, { timeout: 10_000 }).toBe("Initial login investigation");
+    expect(await taskTitle(botId, threadId)).toBe("Main");
     rmSync(titleDump, { force: true });
 
     expect((await api("PATCH", `/api/bots/${botId}/tasks/${threadId}`, { title: "My name for it" })).status).toBe(200);

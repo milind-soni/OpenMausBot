@@ -114,6 +114,29 @@ describe("a room feed row", () => {
     expect(item().textContent).toContain("An attachment");
   });
 
+  it("shows the name a person gave the thread above its first line, so a rename stays on the row", () => {
+    render(row({ title: "Trip 109", named: true }), vi.fn(), false, roomActions());
+    expect(item().querySelector("[data-feed-title]")?.textContent).toBe("Trip 109");
+    expect(item().textContent).toContain("Plan the launch");
+    expect(item().querySelector("button")!.getAttribute("aria-label")).toBe("Trip 109, Ana, Plan the launch, No replies yet");
+    act(() => root!.unmount());
+    render(row({ title: "Plan the launch" }), vi.fn(), false, roomActions());
+    expect(item().querySelector("[data-feed-title]")).toBeNull();
+    act(() => root!.unmount());
+    render(row({ title: "Plan the launch", named: true }), vi.fn(), false, roomActions());
+    expect(item().querySelector("[data-feed-title]")).toBeNull();
+    act(() => root!.unmount());
+    render(row({ title: "Plan the launch", named: true, text: "Plan the launch\nDetails" }), vi.fn(), false, roomActions());
+    expect(item().querySelector("[data-feed-title]")).toBeNull();
+    act(() => root!.unmount());
+    render(row({ title: "Trip 109", named: true, speaker: { botId: "pip" }, text: "**Trip 109**\nDetails" }), vi.fn(), false, roomActions());
+    expect(item().querySelector("[data-feed-title]")).toBeNull();
+    act(() => root!.unmount());
+    render(row({ title: "New thread", named: true }), vi.fn(), false, roomActions());
+    expect(item().querySelector("[data-feed-title]")?.textContent).toBe("New thread");
+    expect(item().querySelector('button[aria-label="Actions for New thread"]')).not.toBeNull();
+  });
+
   it("shows the row whose thread is open beside the feed as current", () => {
     render(row(), vi.fn(), true);
     expect(item().querySelector("button")!.getAttribute("aria-current")).toBe("true");

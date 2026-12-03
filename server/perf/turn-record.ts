@@ -23,7 +23,7 @@ const STOP_CODES: ReadonlySet<string> = new Set(["ok", "interrupted", "auth_requ
 /** Why drivers say they retry (classifyError's reasons and the chat runtime's own); any other becomes "other". */
 const RETRY_CODES: ReadonlySet<string> = new Set(["rate_limited", "overloaded", "server_error", "connection_reset", "timeout", "auth", "quota",
   "unknown_model", "invalid_request", "not_found", "interrupted", "unknown", "provider_safety", "terminal_exit", "tool_limit", "request_too_large",
-  "tool_use_failed", "stream_truncated", "api_error", "max_output_tokens", "compression", "retry", "other"]);
+  "tool_use_failed", "stream_truncated", "context_full", "api_error", "max_output_tokens", "compression", "retry", "other"]);
 
 export const ID = /^[A-Za-z0-9_-]{1,64}$/;
 export const KIND = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
