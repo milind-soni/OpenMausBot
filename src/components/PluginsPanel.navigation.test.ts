@@ -294,7 +294,7 @@ describe("Apps pop-up", () => {
     fixture.overrides.set(8, { gmail: { url: "https://auth.example.test/old", createdAt: Date.now() - 600_000 } });
     vi.mocked(api).mockClear();
     vi.mocked(api).mockImplementationOnce(async (_path, request) => {
-      if (request?.body) throw new Error("That account alias is already in use");
+      if (typeof request?.body === "string" && JSON.parse(request.body).alias) throw new Error("That account alias is already in use");
       return { url: "https://auth.example.test/new" };
     });
     const page = { opener: {}, closed: false, location: { replace: vi.fn() }, close: vi.fn() };
@@ -303,7 +303,7 @@ describe("Apps pop-up", () => {
     expect(tree.some((node) => node.type === "a" && node.props.href === "https://auth.example.test/old")).toBe(false);
     const tile = tree.find((node) => node.props["data-app-tile"] === "gmail")!;
     nodes(tile).find((node) => node.type === "button")!.props.onClick!();
-    expect(api).toHaveBeenCalledWith("/api/connectors/gmail/authorize", { method: "POST" });
+    expect(api).toHaveBeenCalledWith("/api/connectors/gmail/authorize", { method: "POST", body: JSON.stringify({ grant: true }) });
     await Promise.resolve();
     expect(page.location.replace).toHaveBeenCalledWith("https://auth.example.test/new");
     const cleanup = fixture.effects.find(({ deps }) => deps?.length === 0)!.effect();
@@ -319,7 +319,7 @@ describe("Apps pop-up", () => {
     const { nodes: tree } = render();
     const tile = tree.find((node) => node.props["data-app-tile"] === "gmail")!;
     nodes(tile).find((node) => node.type === "button")!.props.onClick!();
-    expect(api).toHaveBeenCalledWith("/api/connectors/gmail/authorize", { method: "POST" });
+    expect(api).toHaveBeenCalledWith("/api/connectors/gmail/authorize", { method: "POST", body: JSON.stringify({ grant: true }) });
     await Promise.resolve();
     expect(page.location.replace).toHaveBeenCalledWith("https://auth.example.test/retry");
     const cleanup = fixture.effects.find(({ deps }) => deps?.length === 0)!.effect();

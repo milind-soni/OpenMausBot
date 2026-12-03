@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { CURATED_CONNECTOR_SLUGS } from "../shared/connector-curated.ts";
-import { knownMcpServerApp, signsInOnlyElsewhere } from "./mcp-server-app.ts";
+import { connectedMcpServerApp, knownMcpServerApp, signsInOnlyElsewhere } from "./mcp-server-app.ts";
 
 describe("the connected app an MCP server stands for", () => {
   it.each([
@@ -48,6 +48,39 @@ describe("the connected app an MCP server stands for", () => {
     for (const [name, url] of [["gmail", ""], ["gcal", ""], ["google-drive", ""], ["google-sheets", ""], ["google-docs", ""]] as const) {
       expect(CURATED_CONNECTOR_SLUGS).toContain(knownMcpServerApp(name, url)!.slug);
     }
+  });
+
+  it.each([
+    ["granola", "https://mcp.granola.ai/mcp", ["granola_mcp"], "granola_mcp", "Granola"],
+    ["meeting-notes", "https://mcp.granola.ai/mcp", ["granola_mcp"], "granola_mcp", "Granola"],
+    ["notion", "https://mcp.notion.com/mcp", ["slack", "notion"], "notion", "Notion"],
+    ["Linear-MCP", "https://tools.example/mcp", ["linear"], "linear", "Linear"],
+    ["github", "https://foo.vercel.app/mcp", ["vercel", "github"], "github", "Github"],
+    ["any name", "https://linear.app/mcp", ["linear"], "linear", "Linear"],
+    ["meeting-notes", "https://mcp.granola.co.uk/mcp", ["granola_mcp"], "granola_mcp", "Granola"],
+    ["meeting-notes", "https://granola.co.uk/mcp", ["granola_mcp"], "granola_mcp", "Granola"],
+  ])("points %s at %s to the app connected in Apps it is named for or hosted by", (name, url, connected, slug, label) => {
+    expect(connectedMcpServerApp(name, url, connected)).toEqual({ slug, label });
+  });
+
+  it.each([
+    ["granola", "https://mcp.granola.ai/mcp", []],
+    ["granola-sync", "https://sync.example/mcp", ["granola_mcp"]],
+    ["my-notion", "https://tools.example/mcp", ["notion"]],
+    ["notes", "http://127.0.0.1:3000/mcp", ["granola_mcp"]],
+    ["", "not a url", ["granola_mcp"]],
+    ["edge-tools", "https://abcd.supabase.co/functions/v1/mcp", ["supabase"]],
+    ["notes", "https://notes.vercel.app/mcp", ["vercel"]],
+    ["pages", "https://someone.github.io/mcp", ["github"]],
+    ["notes", "http://granola.localhost:3000/mcp", ["granola_mcp"]],
+    ["notes", "http://granola.local:3000/mcp", ["granola_mcp"]],
+    ["deploys", "https://mcp.vercel.app/mcp", ["vercel"]],
+    ["notes", "https://granola.vercel.app/mcp", ["granola_mcp"]],
+    ["notes", "https://mcp.granola.vercel.app/mcp", ["granola_mcp"]],
+    ["edge", "https://mcp.workers.dev/mcp", ["workers"]],
+    ["notes", "https://mcp.granola.example.test/mcp", ["granola_mcp"]],
+  ])("points %s at %s to no app when none connected matches", (name, url, connected) => {
+    expect(connectedMcpServerApp(name, url, connected)).toBeNull();
   });
 
   it("knows which servers can sign in only elsewhere, whatever app they are for", () => {

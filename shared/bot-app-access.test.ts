@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { appSwitchPatch, botAppScope, withBotApp } from "./bot-app-access";
+import { appSwitchPatch, botAppScope, withBotApp } from "./bot-app-access.ts";
 
 describe("what one bot may do with a connected app", () => {
   it("is everything while nobody has scoped the bot", () => {

@@ -1,8 +1,8 @@
-import type { ConnectorScope, ConnectorScopes } from "../../shared/connector-scopes";
-import type { ConnectorToolGrant } from "../../shared/wire";
-import { isConnectorToolsRecordShape } from "./connector-grants";
+import { isConnectorToolsRecordShape } from "./connector-grant-shape.ts";
+import type { ConnectorScope, ConnectorScopes } from "./connector-scopes.ts";
+import type { ConnectorToolGrant } from "./wire.ts";
 
-interface AccessBot {
+export interface AccessBot {
   composio?: boolean;
   connectorScopes?: ConnectorScopes;
   connectorTools?: Record<string, ConnectorToolGrant>;

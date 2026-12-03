@@ -18,7 +18,7 @@ import { advertisedGrants } from "../connector-advertisement.ts";
 import { appSandboxAllowed, serviceSlugFor } from "../connector-verdict.ts";
 import { type McpOAuthManager, type McpRefreshOutcome, type McpSignInPhase, withMcpSignIn, withoutPendingSignIn } from "../mcp-oauth.ts";
 import { isRemoteMcpServer, parseStoredMcpServer, type McpOAuthClientConfig } from "../mcp-registry.ts";
-import { knownMcpServerApp, type McpServerApp } from "../mcp-server-app.ts";
+import { connectedMcpServerApp, knownMcpServerApp, type McpServerApp } from "../mcp-server-app.ts";
 import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
 import { managedComposioBrokerOff } from "../composio-broker-access.ts";
 import { projectApiKey } from "../composio-session.ts";
@@ -283,16 +283,46 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
     mcpServerApps(bot: Bot, input: { servers: Readonly<Record<string, unknown>>; bridged: boolean; blocked(slug: string): string | undefined }): ((name: string, url: string) => McpServerApp | null) | undefined {
       if (!input.bridged || bot.composio === false || !canUseMcpServer(bot.toolScope, "composio")) return undefined;
       const urlOf = (spec: unknown) => (spec && typeof spec === "object" && "url" in spec && typeof spec.url === "string" ? spec.url : null);
-      if (!Object.entries(input.servers).some(([name, spec]) => { const url = urlOf(spec); return url !== null && knownMcpServerApp(name, url); })) return undefined;
       const connected = connectedApps.get(appsKey())?.apps ?? [], apps = personApps();
+      const paired = (name: string, url: string) => knownMcpServerApp(name, url) ?? connectedMcpServerApp(name, url, connected);
+      if (!Object.entries(input.servers).some(([name, spec]) => { const url = urlOf(spec); return url !== null && paired(name, url); })) return undefined;
       const card = allowsTool(bot.toolScope, { kind: "mcp", server: "composio", name: "COMPOSIO_MANAGE_CONNECTIONS" });
       return (name, url) => {
-        const known = knownMcpServerApp(name, url);
+        const known = paired(name, url);
         if (!known || apps.includes(known.slug) || input.blocked(known.slug)) return null;
         if ((bot.connectorScopes && !bot.connectorScopes.apps[known.slug]) || (bot.connectorTools && !bot.connectorTools[known.slug])) return null;
         const isConnected = connected.includes(known.slug);
         return isConnected || card ? { ...known, connected: isConnected } : null;
       };
+    },
+
+    /** The apps just read for this installation, after a Connect: the next turn knows them at once. A read that started
+     * before it may still land with the old list, so what it saw is applied again once that read ends, and read anew. Before
+     * the first read has the whole list, the first read is waited for, or read now after one that failed. */
+    appsSeen(states: Readonly<Record<string, { connected: boolean }>>): void {
+      const entry = connectedApps.get(appsKey()) ?? { at: -Infinity, apps: null, reading: null };
+      connectedApps.set(appsKey(), entry);
+      const merged = (apps: readonly string[]) => {
+        const next = new Set(apps);
+        for (const [slug, state] of Object.entries(states)) {
+          if (state.connected) next.add(slug);
+          else next.delete(slug);
+        }
+        return [...next];
+      };
+      if (entry.apps) {
+        const before = entry.apps, next = merged(before);
+        if (next.length === before.length && next.every((slug) => before.includes(slug))) return;
+        entry.apps = next;
+      } else if (!entry.reading) {
+        entry.at = -Infinity;
+        return void appsConnected();
+      }
+      void entry.reading?.then(() => {
+        if (entry.apps) entry.apps = merged(entry.apps);
+        entry.at = -Infinity;
+        void appsConnected();
+      });
     },
 
     /** Whose installation a relayed frame goes to: the team's (none named), or the member's own after checking the turn

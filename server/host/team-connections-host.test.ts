@@ -310,6 +310,82 @@ describe("apps each person connects", () => {
       expect(lookup("mail", "https://mail.example/mcp"), "an unknown server").toBeNull();
     });
 
+    it("points a server to an app connected in Apps that it is named for or hosted by, and only once connected", async () => {
+      const made = setup({ team: false });
+      made.composio.connectedServices.mockImplementation(async () => ({
+        granola_mcp: { connected: true, pending: false, status: "ACTIVE", accounts: [] },
+        notion: { connected: false, pending: true, status: "INITIATED", accounts: [] },
+      }) as never);
+      await made.host.appsIntegrations(SCOUT, "main-chat", "gen-1");
+      const servers = { granola: { type: "http", url: "https://mcp.granola.ai/mcp", headers: {} }, notion: { type: "http", url: "https://mcp.notion.com/mcp", headers: {} } } as Record<string, McpServerSpec>;
+      const lookup = made.host.mcpServerApps(SCOUT, { ...open, servers })!;
+      expect(lookup("granola", "https://mcp.granola.ai/mcp")).toEqual({ slug: "granola_mcp", label: "Granola", connected: true });
+      expect(lookup("meetings", "https://mcp.granola.ai/mcp")).toEqual({ slug: "granola_mcp", label: "Granola", connected: true });
+      expect(lookup("notion", "https://mcp.notion.com/mcp"), "not connected yet: the server keeps its own sign-in").toBeNull();
+      expect(made.host.mcpServerApps({ ...SCOUT, connectorTools: { googlesheets: { tools: "*" } } }, { ...open, servers })!("granola", "https://mcp.granola.ai/mcp"), "outside its grants").toBeNull();
+    });
+
+    it("knows an app the Apps page just saw connected, without waiting for the next read", async () => {
+      const host = await calendarConnected({ team: false });
+      const servers = { granola: { type: "http", url: "https://mcp.granola.ai/mcp", headers: {} } } as Record<string, McpServerSpec>;
+      expect(host.mcpServerApps(SCOUT, { ...open, servers })).toBeUndefined();
+      host.appsSeen({ granola_mcp: { connected: true } });
+      expect(host.mcpServerApps(SCOUT, { ...open, servers })!("granola", "https://mcp.granola.ai/mcp")).toEqual({ slug: "granola_mcp", label: "Granola", connected: true });
+      expect(host.mcpServerApps(SCOUT, open)!("calendar", "https://calendarmcp.googleapis.com/mcp/v1")?.connected, "the apps read before stay").toBe(true);
+      host.appsSeen({ granola_mcp: { connected: false } });
+      expect(host.mcpServerApps(SCOUT, { ...open, servers }), "disconnected again").toBeUndefined();
+    });
+
+    it("keeps what the Apps page saw when a read started before it lands with the old list, then reads again", async () => {
+      const made = setup({ team: false });
+      const calendar = { googlecalendar: { connected: true, pending: false, status: "ACTIVE", accounts: [] } };
+      made.composio.connectedServices.mockImplementation(async () => calendar as never);
+      await made.host.appsIntegrations(SCOUT, "main-chat", "gen-1");
+      const servers = { granola: { type: "http", url: "https://mcp.granola.ai/mcp", headers: {} } } as Record<string, McpServerSpec>;
+      const granola = () => made.host.mcpServerApps(SCOUT, { ...open, servers })?.("granola", "https://mcp.granola.ai/mcp")?.connected;
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+      try {
+        let landOld!: () => void;
+        made.composio.connectedServices.mockImplementationOnce(() => new Promise((resolve) => { landOld = () => resolve(calendar as never); }));
+        await made.host.appsIntegrations(SCOUT, "main-chat", "gen-2");
+        made.host.appsSeen({ granola_mcp: { connected: true } });
+        expect(granola()).toBe(true);
+        const calls = made.composio.connectedServices.mock.calls.length;
+        made.composio.connectedServices.mockImplementation(() => new Promise(() => {}));
+        landOld();
+        await vi.waitFor(() => expect(made.composio.connectedServices.mock.calls.length, "read again after the old read").toBe(calls + 1));
+        expect(granola(), "the old read did not undo it, before the new read lands").toBe(true);
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    it("keeps what the Apps page saw before the first read of the apps lands, and after a first read that failed reads at once", async () => {
+      const servers = { granola: { type: "http", url: "https://mcp.granola.ai/mcp", headers: {} } } as Record<string, McpServerSpec>;
+      const granola = (made: ReturnType<typeof setup>) => made.host.mcpServerApps(SCOUT, { ...open, servers })?.("granola", "https://mcp.granola.ai/mcp")?.connected;
+      const calendar = { googlecalendar: { connected: true, pending: false, status: "ACTIVE", accounts: [] } };
+
+      const starting = setup({ team: false });
+      let landFirst!: () => void;
+      starting.composio.connectedServices.mockImplementationOnce(() => new Promise((resolve) => { landFirst = () => resolve(calendar as never); }));
+      starting.host.primeApps();
+      starting.host.appsSeen({ granola_mcp: { connected: true } });
+      starting.composio.connectedServices.mockImplementation(() => new Promise(() => {}));
+      landFirst();
+      await vi.waitFor(() => expect(granola(starting), "the first read started before the Connect").toBe(true));
+
+      const failed = setup({ team: false });
+      failed.composio.connectedServices.mockRejectedValueOnce(new Error("Composio is down"));
+      failed.host.primeApps();
+      await vi.waitFor(() => expect(failed.composio.connectedServices).toHaveBeenCalledTimes(1));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      failed.composio.connectedServices.mockImplementation(async () => ({ ...calendar, granola_mcp: calendar.googlecalendar }) as never);
+      failed.host.appsSeen({ granola_mcp: { connected: true } });
+      await vi.waitFor(() => expect(granola(failed), "not left to the next turn's retry").toBe(true));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(failed.composio.connectedServices, "the read it started is not read again").toHaveBeenCalledTimes(2);
+    });
+
     it("reads the servers as they are saved in the settings, for the turn's connection prompt", async () => {
       const host = await calendarConnected({ team: false });
       const saved: Record<string, unknown> = { broken: "not a server", local: { command: "npx" }, drive: { type: "http", url: "https://api.cursor.com/rest-mcp/google-drive/mcp", headers: {}, enabled: true } };

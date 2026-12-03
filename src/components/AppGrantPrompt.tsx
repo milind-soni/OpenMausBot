@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { X } from "lucide-react";
 
-import { appSwitchPatch, botAppScope } from "@/lib/bot-app-access";
+import { appSwitchPatch, botAppScope } from "../../shared/bot-app-access";
 import type { ConnectorStatus } from "@/lib/connector-status";
 import { t } from "@/lib/i18n";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
@@ -112,9 +112,10 @@ export function useAppGrants({ status, emailConnected, inventoryReady }: { statu
     const patch = appSwitchPatch(bot, connectedAppSlugs(status, emailConnected), slug, on);
     if (Object.keys(patch).length > 0) dispatch({ type: "updateBot", botId: bot.id, patch });
   };
-  const latest = useRef({ admin, bots, allowed, startingBot, write });
-  latest.current = { admin, bots, allowed, startingBot, write };
+  const latest = useRef({ admin, bots, allowed, startingBot });
+  latest.current = { admin, bots, allowed, startingBot };
 
+  /** Only says so: the server gave the app to the bots as it connected. */
   const appConnected = useCallback((slug: string, app: string) => {
     const now = latest.current;
     const fromBot = now.startingBot;
@@ -122,14 +123,7 @@ export function useAppGrants({ status, emailConnected, inventoryReady }: { statu
     setStartingBot(null);
     if (now.admin !== true || !now.bots.length) return;
     if (now.allowed && !now.allowed.allowAll && !now.allowed.allowlist.includes(slug)) return;
-    let using = 0;
-    for (const bot of now.bots) {
-      if (botAppScope(bot, slug) !== null) using += 1;
-      else if (bot.composio !== false || bot.id === fromBot) {
-        now.write(bot, slug, true);
-        using += 1;
-      }
-    }
+    const using = now.bots.some((bot) => botAppScope(bot, slug) !== null || bot.composio !== false || bot.id === fromBot);
     showAppGrantNotice({ slug, text: t(using ? "apps.botsCanUse" : "apps.noBotsUse", { app }) });
   }, []);
   const dismiss = useCallback(() => setChanging(null), []);
@@ -141,7 +135,7 @@ export function useAppGrants({ status, emailConnected, inventoryReady }: { statu
     setChanging(null);
   };
 
-  return { canChange, appConnected, change: setChanging, dismiss, done, changing: canChange ? changing : null, bots };
+  return { canChange, appConnected, fromBot: startingBot, change: setChanging, dismiss, done, changing: canChange ? changing : null, bots };
 }
 
 export function AppGrantPrompt({ app, slug, bots, onDone, onDismiss }: {

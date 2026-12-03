@@ -26,8 +26,8 @@ describe("what a bot on My Cloud is told about connections that need the person"
   it("a server to sign in to, with its link, and one that runs on the person's computer, only of those the bot uses", () => {
     const prompt = createConnectionPrompt(sources({ linear: "needs-sign-in", jira: "none", off: "needs-sign-in" }), ORIGIN);
     expect(prompt({})).toBe(
-      " Not connected on My Cloud yet: linear (sign in here: https://omb-u-1.fly.dev/?connect=mcp%3Alinear); jira (sign in here: https://omb-u-1.fly.dev/?connect=mcp%3Ajira)."
-      + " When a task needs one, say in plain words that it needs the person once on My Cloud and give its link; do not try another way."
+      " Needs a sign-in on My Cloud: linear (sign in here: https://omb-u-1.fly.dev/?connect=mcp%3Alinear); jira (sign in here: https://omb-u-1.fly.dev/?connect=mcp%3Ajira)."
+      + " When a task needs one, give the person its link and say in plain words that it needs them to sign in; a move to My Cloud keeps sign-ins, so never say the move caused it, and do not try another way."
       + " Runs only on the person's computer Milind's MacBook, not on My Cloud: notes (it uses files or an address only Milind's MacBook has). It worked there before the bots moved here. If a task needs one, tell the person in plain words that it stayed on Milind's MacBook and why, not that it was never set up, and do not write your own replacement.");
     expect(prompt({ mcpServers: ["dodo", "notes"] })).toBe(" Runs only on the person's computer Milind's MacBook, not on My Cloud: notes (it uses files or an address only Milind's MacBook has). It worked there before the bots moved here. If a task needs one, tell the person in plain words that it stayed on Milind's MacBook and why, not that it was never set up, and do not write your own replacement.");
     expect(prompt({ mcpServers: ["dodo", "off"] })).toBe("");
@@ -75,7 +75,7 @@ describe("what a bot on My Cloud is told about connections that need the person"
       const prompt = createConnectionPrompt(source, ORIGIN);
       for (const appFor of [undefined, () => null]) {
         expect(prompt({}, undefined, appFor)).toBe(
-          ` Not connected on My Cloud yet: google-docs (${link("google-docs")}). When a task needs one, say in plain words that it needs the person once on My Cloud and give its link; do not try another way.`
+          ` Needs a sign-in on My Cloud: google-docs (${link("google-docs")}). When a task needs one, give the person its link and say in plain words that it needs them to sign in; a move to My Cloud keeps sign-ins, so never say the move caused it, and do not try another way.`
           + " Can't be signed in from OpenMausBot (their sign-in works only in another app): google-drive; google-sheets; google-slides." + elsewhere);
       }
     });
