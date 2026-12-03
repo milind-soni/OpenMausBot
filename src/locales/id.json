@@ -11127,7 +11127,6 @@
   "botIdentity.ai.usingProvider": "Menggunakan {provider}, sesuai pengaturan di Pembuatan gambar.",
   "botIdentity.ai.noProvider": "Belum ada penyedia gambar yang disiapkan.",
   "botIdentity.ai.openImageSettings": "Buka pengaturan gambar",
-  "botIdentity.ai.keyNeeded": "Gambar memerlukan kunci API gambar. Langganan AI seperti Antigravity atau Gemini tidak dapat membuat gambar di sini.",
   "botIdentity.ai.getGeminiKey": "Dapatkan kunci API Gemini",
   "imageGen.key.xai": "Kunci API Grok (xAI)",
   "imageGen.key.openrouter": "Kunci API OpenRouter",
