@@ -2136,6 +2136,8 @@
   "engineSetup.claude.finishing": "Vérification avec Claude Code…",
   "engineSetup.claude.connected": "Claude connecté. Vos modèles sont en cours d’actualisation.",
   "engineSetup.claude.connectedAccount": "Claude connecté",
+  "engines.ownSignIn.note": "Dans cette équipe, une connexion avec un abonnement Claude vous est propre : seuls vos propres discussions et routines l’utilisent. Pour partager Claude avec tout le monde, un admin connecte une clé API Claude.",
+  "engines.ownSignIn.signedIn": "Connecté avec votre propre compte Claude",
   "engineSetup.claude.invalidChallenge": "Claude Code n’a pas renvoyé de lien de connexion Anthropic valide. Annulez et réessayez.",
   "remote.signInAccess.title": "Qui peut se connecter par e-mail",
   "remote.signInAccess.link": "Envoyez-leur ce lien :",
@@ -4264,5 +4266,9 @@
   "settings.continueAfterLimit.group": "Quand une limite d'utilisation est atteinte",
   "settings.continueAfterLimit.title": "Reprendre automatiquement quand la limite est réinitialisée",
   "settings.continueAfterLimit.desc": "Quand un tour s'arrête sur une limite d'utilisation et que l'IA indique quand elle sera réinitialisée, il reprend là où il s'était arrêté après la réinitialisation, sans bouton à presser. Il utilise de nouveau votre forfait une fois la limite réinitialisée.",
-  "settings.continueAfterLimit.error": "Impossible d'enregistrer ce réglage. Réessayez."
+  "settings.continueAfterLimit.error": "Impossible d'enregistrer ce réglage. Réessayez.",
+  "serverError.engine.ownSignIn": "Ici, {name} fonctionne avec l’abonnement Claude de chaque personne. Connectez-vous avec votre propre compte Claude dans Paramètres → IA, ou demandez à un admin de connecter une clé API Claude.",
+  "serverError.engine.ownSignInShared": "Ici, {name} fonctionne avec l’abonnement Claude de chaque personne, et une discussion partagée ou de groupe n’appartient à personne. Utilisez-le dans votre propre discussion, ou demandez à un admin de connecter une clé API Claude.",
+  "chat.notice.engineOwnSignIn": "Ici, {name} fonctionne avec l’abonnement Claude de chaque personne. Connectez-vous avec votre propre compte Claude dans Paramètres → IA, ou demandez à un admin de connecter une clé API Claude.",
+  "chat.notice.engineOwnSignInShared": "Ici, {name} fonctionne avec l’abonnement Claude de chaque personne, et une discussion partagée ou de groupe n’appartient à personne. Utilisez-le dans votre propre discussion, ou demandez à un admin de connecter une clé API Claude."
 }

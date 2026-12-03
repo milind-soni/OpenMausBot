@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { CreditCard, LifeBuoy, Megaphone } from "lucide-react";
-import type { RailAction } from "../../electron/chrome-rail.mjs";
 
 import { FEEDBACK_URL, HELP_CENTER_URL, RELEASES_URL, openExternalLink } from "@/lib/app-links";
 import { cn } from "@/lib/cn";
@@ -74,6 +73,8 @@ function FootButtons({ view }: { view: FootView }) {
   );
 }
 
+/** What the foot asks the page beside it to open; main accepts only these (RAIL_ACTIONS, electron/chrome-rail.mjs). */
+type RailAction = "plan" | "announcements" | "shortcuts" | "about";
 const railAct = (action: RailAction) => void window.ogb?.rail?.act?.(action)?.catch(() => {});
 
 /** The window rail's foot, on the rail's own page: what it opens, it asks the page beside it to open (RailFootRelay), and
