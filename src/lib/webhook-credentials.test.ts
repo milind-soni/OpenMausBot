@@ -1,10 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   loadWebhookCredentials,
   removeWebhookCredential,
   saveWebhookCredential,
 } from "./webhook-credentials.js";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 function memoryStore() {
   const values = new Map<string, string>();
@@ -33,5 +37,19 @@ describe("webhook credential storage", () => {
     expect(loadWebhookCredentials(store)).toEqual({ "hook-1": credential });
     removeWebhookCredential(store, "hook-1");
     expect(loadWebhookCredentials(store)).toEqual({});
+  });
+
+  it("keeps the one-time secret out of localStorage and only for this page", async () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => void values.set(key, value),
+      removeItem: (key: string) => void values.delete(key),
+    });
+    vi.resetModules();
+    const page = await import("./webhook-credentials.js");
+    page.saveWebhookCredential(page.webhookCredentialStore(), "hook-1", credential);
+    expect(page.loadWebhookCredentials(page.webhookCredentialStore())).toEqual({ "hook-1": credential });
+    expect(values.size).toBe(0);
   });
 });
