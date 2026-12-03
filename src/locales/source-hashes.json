@@ -41257,7 +41257,21 @@
       "teamFiles.scopeAll": "b0ae15f0713e7c486e30324ff58e5c34803576b91b730036cc61c35969b95e22",
       "teamFiles.departmentEmpty.title": "dd818d21ae9480bc8a7df740ea3742a1a642cf5b99f5fc003bf297fe928a92c4",
       "automations.departmentEmpty": "4f97da59f0fb18049e20260ed73be0fd823854ed96c09257a6c2acca93ccb8b7",
-      "automations.filterEmpty": "205e4246f3e748b3177c35a62367ac14afbc0f1a1ab95f5deb56694d0ff4af2b"
+      "automations.filterEmpty": "205e4246f3e748b3177c35a62367ac14afbc0f1a1ab95f5deb56694d0ff4af2b",
+      "grokMove.count.pages": "9046da16aea909ba75a36cec13b56cb2144dc2ede45cde361e99a8d79802eabf",
+      "grokMove.count.files": "abc7e9892806b047b4d4786b3685285543f76ca314c4c76246d5f6544c7856c9",
+      "grokMove.pagesNamed": "9c3180a2b6e315f136509f2b9bd10f09dbc0a4da20cd2f2f3cc48fc489d09b5f",
+      "grokMove.movedWaiting": "6273410993bd992be17723128e448b5cca6043ceffc95565dac8caeb2afbca49",
+      "grokMove.noSetup": "c78b34d3d21f85ac3990a4d8ba205874d8d80e557c49a4f6d73a0920fe12f0f4",
+      "grokMove.movedBrought": "d78f27f1e09e89304cf54028f3afafb691f9654b6ff55d23bf3a262507da6753",
+      "grokMove.broughtWhere": "b17c00445aefe44fa1f6d4b852924e2e0ffd9abff018551f303908a261fe006c",
+      "grokMove.brought.skipped": "a9694a972f1dcf92f8fef7527bb4be952736ccba43c908b289778a39579857e3",
+      "grokMove.brought.failed": "ccae6233fc007d0ac3529117eb07b1a1c3ba221193ec19e6b708058024192044",
+      "grokMove.handover": "64242e0e3bd975b68d68d9ce9238e3b8b39a9f8fb87784b6cb13ca44907a2915",
+      "grokMove.movedHandover.comes": "61f44f27b42a3f823bc4dc7ffc03e53556d9244d6a64cfd369a62442f49b0d09",
+      "grokMove.movedHandover.written": "444d8aa0d541740db8fc951af653601c27676917b7832d1c594123902638fd5e",
+      "grokMove.movedHandover.failed": "194928b1639c77e702be1ddcca929de29b2389a3f7d6d96bc747c05512b995d5",
+      "grokMove.filesViaLink": "82150805b56b4b7ad44526899db743b4385787f609ff24598e222176b27bce9d"
     },
     "zh": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
