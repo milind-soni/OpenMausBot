@@ -5023,6 +5023,8 @@
   "automations.wake": "讓這台電腦保持喚醒以執行排程的自動化",
   "automations.wakeBattery": "接上電源以保持喚醒。",
   "automations.allBots": "所有機器人",
+  "automations.search": "搜尋自動化",
+  "automations.searchEmpty": "沒有符合「{query}」的自動化。",
   "automations.status.working": "開啟",
   "automations.status.paused": "已暫停",
   "automations.status.needsYou": "需要你處理",

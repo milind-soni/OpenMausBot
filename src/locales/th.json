@@ -5689,6 +5689,8 @@
   "automations.wake": "คอมพิวเตอร์เครื่องนี้ไม่พักขณะระบบอัตโนมัติตามกำหนดเวลาทำงาน",
   "automations.wakeBattery": "เสียบปลั๊กเพื่อให้เครื่องเปิดอยู่",
   "automations.allBots": "บอททั้งหมด",
+  "automations.search": "ค้นหาระบบอัตโนมัติ",
+  "automations.searchEmpty": "ไม่มีระบบอัตโนมัติที่ตรงกับ “{query}”",
   "automations.allDepartments": "ทุกแผนก",
   "automations.generalDepartment": "ทั่วไป",
   "automations.status.working": "เปิด",

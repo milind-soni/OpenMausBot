@@ -4286,6 +4286,8 @@
   "automations.wake": "Не давать этому компьютеру засыпать для запланированных автоматизаций",
   "automations.wakeBattery": "Подключите питание, чтобы бодрствование сохранялось.",
   "automations.allBots": "Все боты",
+  "automations.search": "Поиск автоматизаций",
+  "automations.searchEmpty": "Нет автоматизаций, подходящих под «{query}».",
   "automations.status.working": "Включена",
   "automations.status.paused": "Приостановлено",
   "automations.status.needsYou": "Нужно вам",

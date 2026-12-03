@@ -5698,6 +5698,8 @@
   "automations.wake": "Tieni questo computer sveglio per le automazioni pianificate",
   "automations.wakeBattery": "Collegalo alla corrente per tenerlo sveglio.",
   "automations.allBots": "Tutti i bot",
+  "automations.search": "Cerca automazioni",
+  "automations.searchEmpty": "Nessuna automazione corrisponde a “{query}”.",
   "automations.allDepartments": "Tutti gli Enti",
   "automations.generalDepartment": "Informazioni generali",
   "automations.status.working": "Attiva",

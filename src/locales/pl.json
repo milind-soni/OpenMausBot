@@ -4238,6 +4238,8 @@
   "automations.wake": "Utrzymuj ten komputer w gotowości do zaplanowanych automatyzacji",
   "automations.wakeBattery": "Podłącz zasilanie, aby utrzymać gotowość.",
   "automations.allBots": "Wszystkie boty",
+  "automations.search": "Szukaj automatyzacji",
+  "automations.searchEmpty": "Żadna automatyzacja nie pasuje do „{query}”.",
   "automations.status.working": "Włączona",
   "automations.status.paused": "Wstrzymana",
   "automations.status.needsYou": "Czeka na ciebie",

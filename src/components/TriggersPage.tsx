@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pause, Play, Plus, Zap } from "lucide-react";
+import { Pause, Play, Plus, Search, Zap } from "lucide-react";
 
 import { automationsFrom, automationSentence, automationStatus, orderAutomations, runLine, statusLine, type Automation } from "@/lib/automations";
 import { cn } from "@/lib/cn";
@@ -18,6 +18,7 @@ import { AutomationPanel } from "./automations/AutomationPanel";
 import { AutomationsCalendar } from "./automations/AutomationsCalendar";
 import { LimitWarnings } from "./automations/LimitWarnings";
 import { NewAutomation, type SetUpKind } from "./automations/NewAutomation";
+import { groupByBot, matchesSearch } from "./automations/list-groups";
 import { FixButton, StatusMark } from "./automations/parts";
 import { usePausedByAll } from "./automations/paused-by-all";
 import { RoutineEditor } from "./RoutineCalendarPage";
@@ -28,7 +29,7 @@ import { UndoToast, useUndoToast } from "./UndoToast";
 import { WebhookEditor } from "./WebhookTrigger";
 import { schedulableBots, useTeamPeople } from "@/state/team-people";
 
-/** The bot filter earns its place only on a long list shared by several bots. */
+/** The bot filter earns its place only on a long list shared by several bots; the search box only on a long list. */
 const FILTER_FROM = 9;
 const NO_BOTS: Bot[] = [];
 
@@ -47,6 +48,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
   const [openId, setOpenId] = useState<string | null>(focus?.section !== "logs" ? focus?.routineId ?? null : null);
   const [botFilter, setBotFilter] = useState(focus?.botId ?? "all");
   const [department, setDepartment] = useState("all");
+  const [search, setSearch] = useState("");
   const [newText, setNewText] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ kind: SetUpKind; id?: string; botId?: string } | null>(null);
   const routinesOnly = window.ogb?.remoteClient?.active === true;
@@ -77,11 +79,15 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
   const inDepartment = (botId: string) => botInDepartment(bots.find((bot) => bot.id === botId), activeDepartment);
   const departmentBots = visibleBots.filter((bot) => botInDepartment(bot, activeDepartment));
   const showFilter = all.length >= FILTER_FROM && new Set(all.map((automation) => automation.botId)).size > 1;
-  const listed = orderAutomations(all.filter((automation) => inDepartment(automation.botId) && (!showFilter || botFilter === "all" || automation.botId === botFilter)));
-  const emptyShown = view === "list" && listed.length === 0 && !state.routinesUnreadable && (all.length > 0 || (state.routinesLoadState !== "loading" && state.hydrated));
-  const open = all.find((automation) => automation.id === openId) ?? null;
+  const showSearch = all.length >= FILTER_FROM;
+  const query = showSearch ? search.trim() : "";
   const sentenceOf = (automation: Automation) => automationSentence(automation, botName(automation.botId));
-  const setAll = usePauseAll(view === "list" ? listed : [], JSON.stringify([activeDepartment, showFilter ? botFilter : "all"]), actions);
+  const listed = orderAutomations(all.filter((automation) => inDepartment(automation.botId) && (!showFilter || botFilter === "all" || automation.botId === botFilter)
+    && matchesSearch(query, automation.name, sentenceOf(automation), botName(automation.botId))));
+  const emptyShown = view === "list" && listed.length === 0 && !query && !state.routinesUnreadable && (all.length > 0 || (state.routinesLoadState !== "loading" && state.hydrated));
+  const groups = groupByBot(listed, botName);
+  const open = all.find((automation) => automation.id === openId) ?? null;
+  const setAll = usePauseAll(view === "list" ? listed : [], all, JSON.stringify([activeDepartment, showFilter ? botFilter : "all", query]), actions);
 
   const editRoutine = editing?.kind === "schedule" ? state.routines.find((routine) => routine.id === editing.id) : undefined;
   const editWebhook = editing?.kind === "webhook" ? state.webhooks.find((webhook) => webhook.id === editing.id) : undefined;
@@ -136,7 +142,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
                   <button type="button" onClick={() => setNewText(t("automations.empty.example"))} className="mt-3 text-[14px] text-accent-text underline-offset-2 hover:underline">{t("automations.empty.try")}</button>
                   <div><button type="button" onClick={() => setNewText("")} className="mt-6 inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-[13px] font-medium text-accent-ink hover:brightness-110"><Plus size={15} />{t("automations.new")}</button></div>
                 </section>
-              ) : listed.length === 0 ? (
+              ) : listed.length === 0 && !query ? (
                 <section data-automations-filter-empty aria-label={t("automations.empty.title")} className="rounded-2xl border border-dashed border-hairline/60 px-6 py-12 text-center">
                   <p className="text-[14px] font-medium text-ink">
                     {activeDepartment !== "all" && activeDepartment !== GENERAL_DEPARTMENT
@@ -146,8 +152,18 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
                   <button type="button" onClick={() => setNewText("")} className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-[13px] font-medium text-accent-ink hover:brightness-110"><Plus size={15} />{t("automations.new")}</button>
                 </section>
               ) : (
-                <ul aria-label={t("automations.title")} className="divide-y divide-hairline/30 overflow-hidden rounded-2xl border border-hairline/40 bg-card">
-                  {listed.map((automation) => {
+                <>
+                {showSearch && <label className="mb-3 flex h-9 items-center gap-2 rounded-lg bg-ink/[0.045] px-3 ring-[0.5px] ring-ink/[0.12] focus-within:ring-ink/30">
+                  <Search size={14} aria-hidden="true" className="shrink-0 text-ink-tertiary" />
+                  <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("automations.search")} aria-label={t("automations.search")} data-automations-search=""
+                    className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-tertiary" />
+                </label>}
+                {listed.length === 0 && query && <p className="px-1 py-6 text-center text-[13px] text-ink-secondary" data-automations-no-match="">{t("automations.searchEmpty", { query })}</p>}
+                {groups.map((group) => (
+                <section key={group.botId} data-automation-group={group.botId} className="mt-5 first-of-type:mt-0">
+                {groups.length > 1 && <h2 className="mb-2 px-1 text-[13px] font-semibold text-ink-secondary">{group.name} <span className="font-normal text-ink-tertiary">· {group.automations.length}</span></h2>}
+                <ul aria-label={groups.length > 1 ? group.name : t("automations.title")} className="divide-y divide-hairline/30 overflow-hidden rounded-2xl border border-hairline/40 bg-card">
+                  {group.automations.map((automation) => {
                     const status = automationStatus(automation);
                     const name = automation.name.trim();
                     const unseenProblem = automation.runs.find((run) => isRoutineProblemRun(run) && !run.seenAt);
@@ -177,6 +193,9 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
                     );
                   })}
                 </ul>
+                </section>
+                ))}
+                </>
               )}
               {!open && actions.error && !listed.some((automation) => actions.errorFor?.endsWith(`:${automation.id}`)) && <p role="alert" className="mt-3 text-[12px] text-danger">{actions.error}</p>}
               <RoutineWakeBar />
@@ -206,19 +225,20 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
 /** "Pause all" turns off every automation on in the list shown, with Undo; "Resume all" then turns back on only the
  * ones it turned off and that are still off. One the person switches by hand is theirs again. Shown for two or more
  * automations with a switch. */
-function usePauseAll(listed: readonly Automation[], list: string, actions: AutomationActions) {
+function usePauseAll(listed: readonly Automation[], everyAutomation: readonly Automation[], list: string, actions: AutomationActions) {
   const [pausedByAll, remember] = usePausedByAll(list);
   const [toast, showToast] = useUndoToast();
-  const latest = useRef({ listed, actions });
-  latest.current = { listed, actions };
+  const latest = useRef({ everyAutomation, actions });
+  latest.current = { everyAutomation, actions };
   const switchable = listed.filter((automation) => automationStatus(automation).state !== "done");
   const toResume = switchable.filter((automation) => !automation.enabled && pausedByAll.includes(automation.id));
   const toPause = switchable.filter((automation) => automation.enabled);
   const offer = switchable.length < 2 ? null : toResume.length ? "resume" : toPause.length ? "pause" : null;
 
-  /** Turns back on those of `ids` still off, and keeps in the list's set only the ones that could not be. */
+  /** Turns back on those of `ids` still off, and keeps in the list's set only the ones that could not be. Looks them up
+   * among all automations, so Undo still finds them after a search or filter change hid them from the list. */
   const resume = async (ids: readonly string[]) => {
-    const off = latest.current.listed.filter((automation) => !automation.enabled && ids.includes(automation.id) && automationStatus(automation).state !== "done");
+    const off = latest.current.everyAutomation.filter((automation) => !automation.enabled && ids.includes(automation.id) && automationStatus(automation).state !== "done");
     const resumed = await latest.current.actions.setAllEnabled(off, true);
     remember(off.map((automation) => automation.id).filter((id) => !resumed.includes(id)));
   };
