@@ -570,7 +570,7 @@ describe("steer-queue module", () => {
     const bot = fakeBot("bot-a", "thread-a", true);
     const store = fakeStore([bot]);
     const queued = queueSteeredMessage(bot.id, bot.threadId, "hold that thought");
-    expect(queued).toMatchObject({ id: expect.any(String) });
+    expect(queued).toMatchObject({ id: expect.any(String), queuedAt: expect.any(Number) });
     expect(store.messages).toHaveLength(0);
     expect(_queuedCount("thread-a")).toBe(1);
 
@@ -600,6 +600,7 @@ describe("steer-queue module", () => {
     expect(queuedSteeredMessage(bot.id, bot.threadId, "send_1234567890123456")).toEqual({
       id: queued.id,
       text: "retry safely",
+      queuedAt: queued.queuedAt,
       replyToId: "reply-1",
     });
     expect(queuedSteeredMessage("other-bot", bot.threadId, "send_1234567890123456")).toBeNull();
@@ -623,6 +624,7 @@ describe("steer-queue module", () => {
     expect(queuedSteeredMessage(bot.id, bot.threadId, "send_images_held_123456")).toEqual({
       id: queued.id,
       text: "see this",
+      queuedAt: queued.queuedAt,
       blockedBy: "images",
     });
   });
@@ -989,7 +991,7 @@ describe("steer-queue e2e (fake ACP fleet)", () => {
     expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "first receipt turn" })).status).toBe(202);
     const body = { threadId: bot.threadId, text: "queued replacement", sendId: "replacement_receipt_123456" };
     const queued = await api("POST", `/api/bots/${bot.id}/messages`, body);
-    expect(queued.body).toMatchObject({ queued: true, queueId: expect.any(String) });
+    expect(queued.body).toMatchObject({ queued: true, queueId: expect.any(String), at: expect.any(Number) });
     const receipt = () => {
       const database = new DatabaseSync(join(home, ".openmausbot", "messages.db"), { readOnly: true });
       try { return database.prepare("SELECT status FROM chat_followups WHERE id = ?").get(queued.body.queueId); }
