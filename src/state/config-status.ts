@@ -1,6 +1,8 @@
 // What GET /api/config tells the app about the server and its settings (re-exported by store.tsx).
 import type { EffortLevel, LiveSettings } from "../../shared/wire";
 import type { ImageComplexity, ImageProvider } from "../../shared/image-generation";
+import type { MediaConnection } from "../../shared/media-connections";
+import type { VideoProvider } from "../../shared/video-generation";
 import type { FishSynthesis, FishTtsModel } from "../../shared/fish-voice";
 import type { ToolGroup } from "../../shared/tool-groups";
 import type { VoicePlaybackRate } from "../../shared/voice-playback";
@@ -170,6 +172,8 @@ export interface ConfigStatus {
     primary?: ImageSlotStatus;
     fallback?: ImageSlotStatus | null;
     ready?: boolean;
+    /** No base chosen: each image's model is picked for it (Automatic). */
+    auto?: boolean;
     maxPerTurn?: number;
     complexity?: ImageComplexity;
     customUrl?: string;
@@ -179,7 +183,11 @@ export interface ConfigStatus {
     customKeyConfigured?: boolean;
     geminiConfigured?: boolean;
     openrouterConfigured?: boolean;
+    /** Which provider connections have a key: a media provider with none saved for itself uses its connection's. */
+    connections?: Record<MediaConnection, boolean>;
   };
+  /** Clips bots make with generate_video: ready-or-not and the limits, never the key. */
+  videoGen?: { provider: VideoProvider; model: string; ready: boolean; auto?: boolean; maxPerTurn: number; dailyUsd: number; connections?: Record<MediaConnection, boolean> };
   /** who's using the app — collected in onboarding, shown in the sidebar */
   profile?: { name: string; email: string; aboutMe?: string; avatarUrl?: string };
   /** Rules every bot follows, ahead of its department's context and its own instructions; sent to admins only. */
