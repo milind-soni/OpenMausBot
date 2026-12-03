@@ -166,6 +166,20 @@ describe("what each side of the sidebar lists", () => {
     expect(teamSideView([nowShared, mausbot()], [], ADA, "me").bots[0]!.tasks.map((task) => task.threadId)).toEqual(["ada-own"]);
   });
 
+  it("lists a bot filed in a department under Team, before anyone is on the department's list, and never a person's own MausBot", () => {
+    const filed = scout([{ threadId: "ada-own", private: true, createdAt: 2 }], { createdBy: "ada@acme.test", yourAccess: "edit", section: "Marketing", access: { everyone: "none", people: {} } });
+    expect(sharedWithOthers(filed), "its own sharing still names nobody, as Delete's rule reads it").toBe(false);
+    expect(botOnSide(filed, ADA, "team")).toBe(true);
+    expect(ids(teamSideView([filed, mausbot({ section: "Marketing" })], [], ADA, "team").bots)).toEqual(["scout"]);
+    expect(listedSide(filed, "scout-main")).toBe("team");
+    expect(listedSide(filed, "ada-own"), "its private chats stay under Just me").toBe("me");
+    expect(onTeamMap(filed, true)).toBe(true);
+    expect(onTeamMap(mausbot({ section: "Marketing" }), true)).toBe(false);
+    setTeamChats(ADA);
+    setTeamSide("team");
+    expect(teamThreadToOpen(filed, ADA)).toBe("scout-main");
+  });
+
   it("keeps a private bot under Just me whole, a conversation of it shared with someone included; what that conversation says of its readers is still the server's", () => {
     const mine = scout([{ threadId: "with-ada", shared: true, createdAt: 2 }, { threadId: "ada-own", private: true, createdAt: 3 }],
       { createdBy: "ada@acme.test", yourAccess: "edit", access: { everyone: "none", people: {} } });

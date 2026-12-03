@@ -104,6 +104,11 @@ describe("a room feed row", () => {
     expect(item().querySelector("[data-feed-work]")?.textContent).toBe("Kiwi working");
   });
 
+  it("does not clip short previews that wrap onto extra lines", () => {
+    render(row({ text: "A preview that can wrap onto several lines on a narrow screen." }));
+    expect(item().querySelector<HTMLElement>(".chat-text")!.className).not.toContain("overflow-hidden");
+  });
+
   it("fades a long line, ends a clipped one with an ellipsis, and names an attachment-only line", () => {
     render(row({ text: "word ".repeat(80), clipped: true }));
     const body = item().querySelector<HTMLElement>(".chat-text")!;

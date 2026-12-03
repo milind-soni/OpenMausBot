@@ -3,6 +3,7 @@
 import type { PersonWait } from "../../shared/person-wait.ts";
 import { chiefLevel } from "../chief-level.ts";
 import type { HandoffView } from "../coordinator.ts";
+import type { PeerDeliveryOutcome } from "../peer-delivery.ts";
 import { escapeNotes } from "../peer-provenance.ts";
 import { canManage } from "../peer-roster.ts";
 import type { BotRecord, Store } from "../store.ts";
@@ -29,8 +30,15 @@ export interface TeammatePromptDeps {
 }
 
 /** What a coordinate_bots call tells the bot to do next. */
-export function coordinateResultMessage(reply: "none" | "poll" | "resume", answeredOnly: boolean): string {
-  if (reply === "none") return "Sent one way. Nothing comes back and nothing resumes you; continue your turn.";
+export function coordinateResultMessage(reply: "none" | "poll" | "resume", answeredOnly: boolean,
+  outcomes: readonly PeerDeliveryOutcome[]): string {
+  if (reply === "none") {
+    const queued = outcomes.includes("queued");
+    if (!queued) return "Sent one way. Nothing comes back and nothing resumes you; continue your turn.";
+    return outcomes.includes("injected")
+      ? "Sent one way, and some work is queued. Nothing comes back and nothing resumes you; continue your turn."
+      : "Queued one way. Nothing comes back and nothing resumes you; continue your turn.";
+  }
   if (answeredOnly) return "Answered for the person. Nothing from this call comes back or resumes you; continue your turn and tell the person what you answered.";
   return reply === "poll"
     ? "Handed to the coordinator. Read each result with assignment_status (id: a receipt's requestId, or rootId for the whole call), long-polling with wait_ms."

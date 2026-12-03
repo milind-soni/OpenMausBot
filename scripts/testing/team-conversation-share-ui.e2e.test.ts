@@ -60,7 +60,7 @@ async function openAs(who: Who, size: readonly [string, string]) {
   await browser("open", new URL("/package.json", preview.previewUrl).href);
   await evaluate(`(() => { for (const notice of ${JSON.stringify(NOTICES)}) localStorage.setItem(notice, "1"); return true; })()`);
   await browser("open", preview.previewUrl);
-  const audience = () => evaluate<string | null>("(() => { const label = document.querySelector('[data-team-audience]'); return label ? label.dataset.teamAudience + ':' + label.textContent : null; })()");
+  const audience = () => evaluate<string | null>("(() => { const mark = document.querySelector('[data-chathead-privacy]'); return mark ? (mark.dataset.chatheadPrivacy === 'shared' ? 'team' : 'me') + ':' + mark.getAttribute('title') : null; })()");
   const clickText = (selector: string, text: string) => evaluate<boolean>(`(() => { const hit = [...document.querySelectorAll(${JSON.stringify(selector)})].find((each) => each.textContent.trim().includes(${JSON.stringify(text)})); hit?.click(); return Boolean(hit); })()`);
   const app = {
     who, evaluate, audience, clickText,

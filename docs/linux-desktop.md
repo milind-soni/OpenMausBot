@@ -150,6 +150,9 @@ The app checks for updates in the background and downloads them by itself. Nothi
   and opening a terminal, and says why. Set `OMB_UPDATE_INSTALL=terminal` to always use the terminal.
 - **AppImage.** The update replaces the AppImage when you restart; no password is needed.
 - **rpm and pacman packages** still use the terminal hand-off.
+- **A tree copied from a package built for another distribution** (an unpacked `.deb` on Arch, say) has no manager
+  that could install the update. The app says so and names the AppImage instead of copying a `sudo apt-get` command
+  this computer cannot run; install the AppImage once and it replaces itself on Restart from then on.
 
 ### Bundled bot browser on Ubuntu 24.04
 
