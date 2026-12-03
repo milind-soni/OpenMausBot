@@ -6,6 +6,7 @@ import type { SendTurnInput } from "../../contracts.ts";
 import type { ServerText } from "../../../shared/server-text.ts";
 import type { AcpConfig } from "./core.ts";
 import type { AcpHost } from "./host.ts";
+import type { PromptTokenUsage } from "./prompt-usage.ts";
 
 /** The `clientInfo` of every ACP initialize this app sends to an engine: its own name, never another editor's. */
 export const ACP_CLIENT_INFO = { name: "openmausbot", version: "0.0.0" } as const;
@@ -42,6 +43,10 @@ export interface AcpDriverHooks {
   /** Called before each session/prompt. The check it returns gets that prompt's result and names the failure the agent
    * reported as an ordinary reply, which then fails the turn. Neither may throw. */
   promptOutcome?(instanceId: string, sessionId: string): Promise<(result: unknown) => Promise<Error | undefined>>;
+  /** For an agent whose prompt result carries no usage: called before each session/prompt with the session's env. The
+   * check it returns gets that prompt's result and returns the tokens the agent recorded for it elsewhere, or null. The
+   * context count is used only when the agent sent no usage_update during the turn. Neither may throw. */
+  promptTokens?(env: Record<string, string | undefined>, sessionId: string): Promise<(result: unknown) => Promise<(PromptTokenUsage & { contextTokens?: number }) | null>>;
   /** The failure a turn's thrown error stands for, in the person's words (a usage limit with its reset), or undefined to
    * keep the error as it is. Must not throw. */
   reportedFailure?(error: unknown): Error | undefined;
