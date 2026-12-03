@@ -29,19 +29,25 @@ export function createAppConnectGrants<B extends GrantBot>(deps: AppConnectGrant
     watches.delete(slug);
     return true;
   };
+  const giveOne = (slug: string, bot: B, fromBot: string | null) => {
+    if (bot.hidden || bot.defaultBot?.person || !deps.usesApps(bot) || botAppScope(bot, slug) !== null) return;
+    if (bot.composio === false && bot.id !== fromBot) return;
+    const patch = appSwitchPatch(bot, [], slug, true);
+    if (Object.keys(patch).length) deps.give(bot.id, patch);
+  };
   const give = (slug: string, watch: Watch) => {
     if (!end(slug, watch) || deps.refusal(slug)) return;
     for (const bot of deps.bots()) {
-      if (bot.hidden || bot.defaultBot?.person || !deps.usesApps(bot) || botAppScope(bot, slug) !== null) continue;
-      if (bot.composio === false && bot.id !== watch.fromBot) continue;
-      const patch = appSwitchPatch(bot, [], slug, true);
-      if (!Object.keys(patch).length) continue;
       try {
-        deps.give(bot.id, patch);
+        giveOne(slug, bot, watch.fromBot);
       } catch (error) {
         console.warn(`[apps] could not give ${slug} to bot ${bot.id}:`, error);
       }
     }
+  };
+  const stop = (slug: string) => {
+    const watch = watches.get(slug);
+    if (watch) end(slug, watch);
   };
   const readLater = (slug: string, watch: Watch) => {
     watch.timer = setTimeout(() => {
@@ -53,19 +59,15 @@ export function createAppConnectGrants<B extends GrantBot>(deps: AppConnectGrant
   };
 
   return {
-    /** Whether a Connect about to start in Apps is the app's first, read before its sign-in page exists: not for an app
-     * connected already (a second account), nor one that could not be read. */
-    firstConnection(slug: string): Promise<boolean> {
-      return deps.connected(slug).then((on) => !on, () => false);
-    },
-    /** After an app's first Connect started: it goes to the bots once it connects. `fromBot`: the bot Apps was opened from. */
+    /** After an app's first Connect in Apps started: it goes to the bots once it connects. `fromBot`: the bot Apps was opened from. */
     watch(slug: string, fromBot: string | null): void {
-      const earlier = watches.get(slug);
-      if (earlier) end(slug, earlier);
+      stop(slug);
       const watch: Watch = { fromBot, until: Date.now() + WATCH_MS };
       watches.set(slug, watch);
       readLater(slug, watch);
     },
+    /** A later Connect of the app that asks for no grant: the one before it gives nothing. */
+    stop,
     /** What another read of these apps found (the Apps page's poll): a watched app now connected is given at once. */
     seen(states: Readonly<Record<string, { connected: boolean } | undefined>>): void {
       for (const [slug, state] of Object.entries(states)) {

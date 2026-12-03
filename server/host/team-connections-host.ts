@@ -298,7 +298,7 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
 
     /** The apps just read for this installation, after a Connect: the next turn knows them at once. A read that started
      * before it may still land with the old list, so what it saw is applied again once that read ends, and read anew. Before
-     * the first read has the whole list, the first read is waited for, or started now after one that failed. */
+     * the first read has the whole list, the first read is waited for, or read now after one that failed. */
     appsSeen(states: Readonly<Record<string, { connected: boolean }>>): void {
       const entry = connectedApps.get(appsKey()) ?? { at: -Infinity, apps: null, reading: null };
       connectedApps.set(appsKey(), entry);
@@ -316,7 +316,7 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
         entry.apps = next;
       } else if (!entry.reading) {
         entry.at = -Infinity;
-        void appsConnected();
+        return void appsConnected();
       }
       void entry.reading?.then(() => {
         if (entry.apps) entry.apps = merged(entry.apps);

@@ -210,6 +210,13 @@ export function fromPairedDevice(req: IncomingMessage, auth: RequestAuth): boole
   return (auth.kind === "loopback" && auth.companionDevice !== undefined) || req.headers?.["x-openmausbot-companion"] === "1";
 }
 
+/** Security: may ask the server to widen what bots reach later, with no request left to check (a newly connected app). Not
+ * a paired device, which may change only how a bot looks, nor an originless loopback script outside the packaged desktop. */
+export function mayGrantBotApps(req: IncomingMessage, auth: RequestAuth, desktopManaged: boolean): boolean {
+  const pageOrigin = typeof req.headers.origin === "string" && req.headers.origin.trim() !== "";
+  return !fromPairedDevice(req, auth) && (auth.kind !== "loopback" || desktopManaged || pageOrigin);
+}
+
 const LOOPBACK_PEER = /^(?:127\.|::1$|::ffff:127\.)/;
 
 /** A TCP peer other than this machine. */

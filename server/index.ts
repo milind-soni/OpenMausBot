@@ -531,6 +531,7 @@ import {
   isLoopbackHost,
   isProxied,
   labelFromUserAgent,
+  mayGrantBotApps,
   requestOrigin,
   requestSource,
   resolveLoopbackTrust,
@@ -14653,10 +14654,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     m = path.match(/^\/api\/connectors\/([\w-]+)\/authorize$/);
     if (m && method === "POST") {
       const body = await readBody(req); const refused = managedPolicy.appRefusal(m[1]); if (refused) return json(res, 403, { error: refused, code: "managed_policy" });
-      // Security: the bots get the app later with no request to check, so only a caller that may widen a bot's apps asks for it.
-      const grants = body.grant === true && (auth.kind !== "loopback" || DESKTOP_MANAGED || (typeof req.headers.origin === "string" && req.headers.origin.trim() !== "")) && await appConnectGrants.firstConnection(m[1]);
       const started = await composio.authorizeService(cfg, m[1], body.alias); void routineHolds?.connections("added"); connectionHealth.added("app", m[1], auth.kind === "session" ? auth.session.email ?? null : null);
-      if (grants) appConnectGrants.watch(m[1], typeof body.bot === "string" ? body.bot : null);
+      if (body.grant === true && mayGrantBotApps(req, auth, DESKTOP_MANAGED)) appConnectGrants.watch(m[1], typeof body.bot === "string" ? body.bot : null);
+      else appConnectGrants.stop(m[1]);
       return json(res, 200, started);
     }
     m = path.match(/^\/api\/connectors\/([\w-]+)\/accounts\/([A-Za-z0-9][A-Za-z0-9_-]{0,127})$/);
@@ -14683,7 +14683,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const alias = composio.normalizeAccountAlias(typeof body.alias === "string" ? body.alias : undefined) ?? connector.alias;
         store.patchMessage(threadId, message.id, { connector: { ...connector, alias, status: "authorizing", error: undefined, dismissed: false } });
         try {
-          const started = await composio.authorizeService(cfg, connector.slug, alias); void routineHolds?.connections("added"); connectionHealth.added("app", connector.slug, auth.kind === "session" ? auth.session.email ?? null : null); return json(res, 200, started);
+          const started = await composio.authorizeService(cfg, connector.slug, alias); appConnectGrants.stop(connector.slug); void routineHolds?.connections("added"); connectionHealth.added("app", connector.slug, auth.kind === "session" ? auth.session.email ?? null : null); return json(res, 200, started);
         } catch (error) {
           const detail = error instanceof Error ? error.message : String(error);
           store.patchMessage(threadId, message.id, {
