@@ -1165,7 +1165,7 @@ describe("task rename", () => {
       { ...initialState, groups: [group] },
       { type: "renameGroupTask", groupId: group.id, threadId: "room-task-1", title: "Renamed" },
     );
-    expect(next.groups[0]?.tasks?.find((task) => task.threadId === "room-task-1")?.title).toBe("Renamed");
+    expect(next.groups[0]?.tasks?.find((task) => task.threadId === "room-task-1")).toMatchObject({ title: "Renamed", titleMode: "manual" });
     expect(next.groups[0]?.tasks?.find((task) => task.threadId === "room-task-2")?.title).toBe("Other");
   });
 
