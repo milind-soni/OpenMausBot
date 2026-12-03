@@ -29,11 +29,20 @@ const settle = async () => { for (let i = 0; i < 5; i++) await act(async () => {
 const runIdle = async (left = 50) => { const next = idle.shift(); expect(next, "an idle period was asked for").toBeDefined(); await act(async () => { next!({ timeRemaining: () => left }); }); await settle(); };
 
 // The themes and grammars are real dynamic imports, which Vitest's module runner resolves over a varying number of
-// event-loop turns; once they are loaded, a colouring finishes within `settle`.
+// event-loop turns; once they are loaded, a colouring finishes within `settle`. The warm-up waits for the colouring
+// itself, not for a poll with vi.waitFor's one-second deadline, which a slow enough runner could miss.
 beforeAll(async () => {
+  const coloured = new Promise<void>((done) => {
+    shiki.codeToHtml.mockImplementationOnce(async (code: string) => {
+      done();
+      return `<pre class="shiki">${code}</pre>`;
+    });
+  });
   vi.stubGlobal("requestIdleCallback", (callback: (deadline?: { timeRemaining: () => number }) => void) => { callback({ timeRemaining: () => 50 }); return 0; });
   colourWhenIdle("python:warm", "warm = 0", "python");
-  await vi.waitFor(() => expect(shiki.codeToHtml).toHaveBeenCalledWith("warm = 0"));
+  await coloured;
+  // The queue empties after the colouring is cached, before the first test asks for an idle period of its own.
+  await new Promise((resolve) => setTimeout(resolve, 0));
   vi.unstubAllGlobals();
 });
 beforeEach(() => {
