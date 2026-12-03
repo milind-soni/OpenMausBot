@@ -452,6 +452,16 @@ async function register(request: Request, env: Env) {
   return json({ installationId, token }, 201);
 }
 
+/** A leaked token would otherwise only be retireable with DELETE /v1/installation, which erases the installation, its
+ * triggers and its connected accounts. One row means one token, so the old one stops working as this lands. */
+async function rotateToken(installation: InstallationRow, env: Env) {
+  const token = randomToken();
+  const rotated = await env.DB.prepare("UPDATE installations SET token_hash = ? WHERE id = ? AND disabled_at IS NULL")
+    .bind(await sha256(token), installation.id).run();
+  if (!rotated.meta.changes) return json({ error: "this installation is no longer active" }, 409);
+  return json({ token }, 201);
+}
+
 async function proxyMcp(request: Request, installation: InstallationRow, env: Env, ctx: ExecutionContext) {
   const body = await readBoundedBody(request, MAX_MCP_BODY);
   if (!body) return json({ error: "MCP request is too large" }, 413);
@@ -851,6 +861,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext) {
     return eraseInstallation(installation, env);
   }
   if (request.method === "POST" && url.pathname === "/v1/installation/share") return shareUser(request, installation, env);
+  if (request.method === "POST" && url.pathname === "/v1/installation/rotate-token") return rotateToken(installation, env);
   if (request.method === "POST" && url.pathname === "/v1/installation/adopt") {
     const adopted = await adoptSharedUser(request, installation, env);
     if (adopted.ok) forgetSession(installation.session_id ?? "");
