@@ -934,6 +934,8 @@ export interface SkillsLibrarySkillWire {
   description: string;
   source: string;
   enabled: boolean;
+  /** Approved, but its files changed after review: every bot that had it is not using it. */
+  blocked?: boolean;
   everyBot: boolean;
   tags: string[];
   version: string | null;

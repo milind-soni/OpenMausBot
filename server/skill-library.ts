@@ -175,6 +175,8 @@ export interface LibrarySkillListing {
   name: string;
   description: string;
   enabled: boolean;
+  /** Set when an approved entry failed its integrity check; `enabled` is false while it is set. */
+  blocked?: true;
   everyBot: boolean;
   editable: false;
   source: string;
@@ -285,6 +287,7 @@ function librarySkillListing(root: string, entry: SkillLibraryEntry): LibrarySki
   return {
     name: entry.name,
     description: entry.description,
+    ...(entry.reviewState === "approved" && !intact ? { blocked: true as const } : {}),
     enabled: entry.reviewState === "approved" && intact,
     everyBot: entry.everyBot === true,
     editable: false,

@@ -444,6 +444,8 @@ export interface SkillListing {
   name: string;
   description: string;
   enabled: boolean;
+  /** Set when the stored switch is on but the files no longer match the reviewed hash; `enabled` is false while it is set. */
+  blocked?: true;
   editable: boolean;
   source: string;
   sha256: string;
@@ -481,6 +483,7 @@ function skillListing(botId: string, name: string, entry: SkillManifestEntry): S
     name,
     ...visible,
     ...(mark && sharedSkills?.current(botId, mark) ? { allBots: true as const } : {}),
+    ...(entry.enabled && !intact ? { blocked: true as const } : {}),
     enabled: entry.enabled && intact,
     editable: entry.source.startsWith(LEARN_SOURCE_PREFIX) && Boolean(appliedStageId),
     warnings: intact
