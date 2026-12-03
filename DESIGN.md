@@ -66,6 +66,9 @@ where they belong instead of adding new places.
   (`app_settings`), in either mode. How plan usage shows beside the model (bars,
   the default, or one ring) has a row in Appearance in Advanced mode; the order of
   the composer's end buttons has no row. Both default to what the app drew before.
+  A third, by the owner's call: **Chat text size** in Appearance (Small, Medium
+  or Large, on this device), in either mode. Medium is the default and draws
+  today's 15 / 22px.
 - **No new asks.** No new permission asks, approval cards, confirm dialogs,
   nags or waits that interrupt the person, and no default below Full access.
   A bot gets on with the work; a change that needs undoing gets **Undo**.
@@ -129,7 +132,7 @@ are never tracked. Titles of 17px and up keep `tracking-[-0.01em]`.
 |---|---|---|---|
 | Page or dialog title | 20px, `tracking-[-0.01em]` | 600 | `ink` |
 | Sheet, section or Settings page title | 17px | 600 | `ink` |
-| Chat text, both modes | 15 / 22px | 415 | `ink` |
+| Chat text, both modes | 15 / 22px (Small 13 / 20, Large 17 / 24 by choice) | 415 | `ink` |
 | Inline code | 0.93em of its text, on ink at 4% | 415 | `ink-secondary` |
 | Menu item (`MENU_ITEM`) | 14 / 18px; the composer's menu 14 / 20px in 32px rows | 415 | `ink` |
 | Body, rows, menu rows (`MENU_ROW`) | 13 / 18px | 415 | `ink` or `ink-secondary` |

@@ -241,3 +241,18 @@ describe("the name a new device gets on the pair page", () => {
     }
   });
 });
+
+describe("a pair link whose code is not percent-encoded text", () => {
+  it("drops the code and keeps the app starting instead of throwing", () => {
+    const replaceState = vi.fn();
+    vi.stubGlobal("location", { pathname: "/pair", search: "", hash: "#code=%" });
+    vi.stubGlobal("history", { replaceState });
+    try {
+      expect(takePairingCodeFromLocation()).toBeNull();
+      // The unusable code still leaves the address bar and history before anything renders.
+      expect(replaceState).toHaveBeenCalledWith(null, "", "/pair");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
