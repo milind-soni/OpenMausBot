@@ -93,7 +93,7 @@ posixOnly("usage attribution e2e", () => {
             environment: { FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: finishGate },
             config: { cli: FAKE_CLAUDE, permissionMode: "bypassPermissions" },
           },
-          acp: { driver: "customAcp", environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "hang" }, config: { cli: FAKE_ACP, fullAuto: true } },
+          acp: { driver: "customAcp", environment: { FAKE_ACP_MODELS: "fake-model,grok-4.7", FAKE_ACP_MODE: "hang" }, config: { cli: FAKE_ACP, fullAuto: true } },
           // reports tokens (10 in, 5 out) but no price, like every engine but Claude
           acpHappy: { driver: "customAcp", environment: { FAKE_ACP_MODELS: "fake-model,grok-4.7" }, config: { cli: FAKE_ACP, fullAuto: true } },
           codexRace: {
@@ -163,7 +163,7 @@ posixOnly("usage attribution e2e", () => {
     await api("POST", `/api/bots/${bot.id}/interrupt`);
     await waitFor(() => ledger(bot.id).length === 1, "the stopped turn to be booked");
     const [row] = ledger(bot.id);
-    expect(row).toMatchObject({ driverKind: "grokAgent", model: "grok-4.7", costUsd: null });
+    expect(row).toMatchObject({ driverKind: "customAcp", model: "grok-4.7", costUsd: null });
     expect(row).not.toHaveProperty("costSource");
   });
 
