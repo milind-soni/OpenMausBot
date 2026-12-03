@@ -6860,5 +6860,21 @@
   "serverError.engine.ownSignIn": "Aquí {name} usa la suscripción de Claude de cada persona. Inicia sesión con tu propia cuenta de Claude en Ajustes → IA o pide a un administrador que conecte una clave de API de Claude.",
   "serverError.engine.ownSignInShared": "Aquí {name} usa la suscripción de Claude de cada persona, y un chat compartido o de grupo no es de nadie. Úsalo en tu propio chat o pide a un administrador que conecte una clave de API de Claude.",
   "chat.notice.engineOwnSignIn": "Aquí {name} usa la suscripción de Claude de cada persona. Inicia sesión con tu propia cuenta de Claude en Ajustes → IA o pide a un administrador que conecte una clave de API de Claude.",
-  "chat.notice.engineOwnSignInShared": "Aquí {name} usa la suscripción de Claude de cada persona, y un chat compartido o de grupo no es de nadie. Úsalo en tu propio chat o pide a un administrador que conecte una clave de API de Claude."
+  "chat.notice.engineOwnSignInShared": "Aquí {name} usa la suscripción de Claude de cada persona, y un chat compartido o de grupo no es de nadie. Úsalo en tu propio chat o pide a un administrador que conecte una clave de API de Claude.",
+  "livesOn.on.computer": "En este equipo",
+  "livesOn.on.cloud": "En My Cloud",
+  "livesOn.on.named": "En {place}",
+  "livesOn.newBotOn": "Nuevo bot en…",
+  "livesOn.newBotOnTitle": "Nuevo bot en",
+  "livesOn.where": "Donde estás",
+  "livesOn.cloud": "Sigue trabajando aunque este equipo esté apagado",
+  "livesOn.server": "Tu propio servidor",
+  "livesOn.old": "Necesita su próxima actualización para esto",
+  "livesOn.offline": "No se puede contactar ahora mismo",
+  "livesOn.failed": "{place} no se abrió. Inténtalo de nuevo en un momento.",
+  "livesOn.change": "Cambiar",
+  "livesOn.heading": "Dónde vive {name}",
+  "livesOn.hereLine": "Sus chats, memoria y rutinas están aquí",
+  "livesOn.moveLine": "Mueve a {name} con sus chats y su memoria.",
+  "livesOn.homeLine": "Mueve allí todos los bots de este equipo, no solo a {name}."
 }
