@@ -26,6 +26,11 @@ configured-or-not booleans and nothing else, which is the same rule every other
 credential follows, and it is worth more than a saved round trip. So the app
 asks the harness for audio and the harness holds the key.
 
+A provider's key is saved once. OpenAI and Grok voices use the OpenAI and
+Grok (xAI) keys under **API keys**. Gemini voices use the Gemini key
+(Google AI Studio) saved for voices and, when there is none, the Gemini key
+saved for images, so one Gemini key covers voices, images and video clips.
+
 Two states worth distinguishing, because they need different instructions:
 `configured` (a key is saved) and `ready` (a key *and* a chosen voice). Speaking
 without either throws `NoVoiceConfigured`, which the route turns into a 409 —

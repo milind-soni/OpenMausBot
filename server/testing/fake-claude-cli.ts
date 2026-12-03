@@ -110,7 +110,7 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, readFileSync, renameS
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { hookMatches, type FakeHookEvent } from "./claude-hook-matcher.ts";
-import { runRoomHandoffAgent } from "./room-handoff-agent.ts";
+import { afterReplayHistory, runRoomHandoffAgent } from "./room-handoff-agent.ts";
 import { playStreamScript, streamScript } from "./stream-script.ts";
 
 const mode = process.env.FAKE_CLAUDE_MODE ?? "happy";
@@ -263,8 +263,8 @@ const markerReplies = (() => {
  * ahead of it, so an earlier turn's words never pick this turn's script. */
 const markerText = (text: string): string => {
   if (process.env.FAKE_CLAUDE_MARKERS_LATEST !== "1") return text;
-  const at = text.lastIndexOf("[Now reply to the user's latest message:]");
-  if (at >= 0) return text.slice(at);
+  const current = afterReplayHistory(text);
+  if (current !== undefined) return current;
   const sent = text.lastIndexOf("Current time when this message was sent:");
   return sent < 0 ? text : text.slice(sent);
 };
@@ -1207,6 +1207,25 @@ const playTurn = (prompt: JsonValue, late = false) => {
     turnRunning = false;
     finishIfDone();
   };
+
+  if (mode === "interrupted-tool") {
+    const interrupted = "fixture-interrupted-tool";
+    if (promptText(prompt).includes("Follow up on the interrupted tool")) {
+      out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: interrupted, content: "late result" }] } });
+      out({ type: "assistant", message: { content: [
+        { type: "tool_use", id: defaultToolId, name: "Read", input: { file_path: "second.txt" } },
+        { type: "text", text: "The next tool finished." },
+      ] } });
+      out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: defaultToolId, content: "second result" }] } });
+      finish();
+    } else {
+      out({ type: "assistant", message: { content: [{ type: "tool_use", id: interrupted, name: "Read", input: { file_path: "first.txt" } }] } });
+      out({ type: "result", is_error: true, stop_reason: "interrupted", result: "Tool was interrupted." });
+      turnRunning = false;
+      finishIfDone();
+    }
+    return;
+  }
 
   const script = streamScript(promptText(prompt));
   if (script) {

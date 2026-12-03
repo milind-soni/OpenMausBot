@@ -113,3 +113,19 @@ it("marks the displayed room thread and clears the previous selection while draf
   } });
   expect(rows().find((row) => row.dataset.sidebarRecentThread === "launch-plan")?.getAttribute("aria-current")).toBe("page");
 });
+
+it("marks each recent conversation working, waiting or finished, the way the Inbox's Active Threads do", async () => {
+  const scout = bot("Scout", "Research", 10);
+  scout.tasks!.push(
+    { threadId: "busy", title: "Busy", createdAt: 1, lastThreadOrderAt: 50, busy: true },
+    { threadId: "asks", title: "Asks", createdAt: 1, lastThreadOrderAt: 40, activity: "waiting-on-you" },
+    { threadId: "queued", title: "Queued", createdAt: 1, lastThreadOrderAt: 35 },
+  );
+  const workingRoom: Group = { ...room, tasks: [{ threadId: "launch-plan", title: "Launch plan", createdAt: 2, updatedAt: 20, working: true }] };
+  await render([scout], { groups: [workingRoom], pendingQueued: { queued: [{ queueId: "q", text: "Next" }] } });
+  const status = Object.fromEntries(rows().map((row) => [row.dataset.sidebarRecentThread, row.dataset.sidebarRecentStatus]));
+  expect(status).toEqual({ busy: "working", asks: "waiting", queued: "working", "launch-plan": "working", "Scout-main": "finished" });
+  const busyRow = rows().find((row) => row.dataset.sidebarRecentThread === "busy")!;
+  expect(busyRow.title).toBe("Busy · Scout · Working");
+  expect(rows().find((row) => row.dataset.sidebarRecentThread === "Scout-main")!.title).toBe("Scout main · Scout · Finished");
+});

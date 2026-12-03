@@ -128,7 +128,7 @@ export function rehomeThemeCss(css: string, fromId: string, toId: string): strin
  */
 export const THEME_HOOKS = [
   { selector: '[data-look="app"]', what: "the whole window, behind everything" },
-  { selector: '[data-look="window"]', what: "the desktop app's rounded card holding the sidebar and chat (not in the web app)" },
+  { selector: '[data-look="window"]', what: "the desktop app's rounded card holding the chat, beside the sidebar (not in the web app)" },
   { selector: '[data-look="rail"]', what: "the rail of places down the side (desktop app)" },
   { selector: '[data-look="sidebar"]', what: "the sidebar" },
   { selector: '[data-look="sidebar-bot"]', what: "a bot's row in the sidebar" },

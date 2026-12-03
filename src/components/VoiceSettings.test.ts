@@ -8,7 +8,18 @@ const fixture = vi.hoisted(() => ({
   api: vi.fn(),
   advanced: true,
   config: { tts: { configured: true, provider: "elevenlabs", voice: "" } } as Record<string, unknown>,
+  platform: null as "win32" | "linux" | null,
 }));
+vi.mock("./DesktopCapabilities", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./DesktopCapabilities")>();
+  return {
+    ...real,
+    useDesktopCapabilities: () => {
+      const detected = real.useDesktopCapabilities();
+      return fixture.platform ? { ...detected, capabilities: { ...detected.capabilities, host: { ...detected.capabilities.host, platform: fixture.platform } } } : detected;
+    },
+  };
+});
 vi.mock("@/state/store", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/state/store")>(),
   api: fixture.api,
@@ -35,6 +46,7 @@ let root: Root;
 beforeEach(() => {
   fixture.config = { tts: { configured: true, provider: "elevenlabs", voice: "" } };
   fixture.advanced = true;
+  fixture.platform = null;
   document.documentElement.dataset.reducedMotion = "true";
   host = document.createElement("div");
   document.body.append(host);
@@ -111,6 +123,33 @@ describe("VoiceSettings", () => {
     expect(radios.map((radio) => radio.className.match(/col-span-\d/)?.[0])).toEqual([
       "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1",
     ]);
+  });
+
+  it("offers Windows' own voices on Windows, with no key to add, in Simple mode too", async () => {
+    fixture.platform = "win32";
+    fixture.advanced = false;
+    fixture.config = { tts: { configured: true, ready: true, provider: "system", voice: "" } };
+    fixture.api.mockResolvedValue({ voices: [{ id: "Microsoft Zira Desktop", label: "Microsoft Zira Desktop" }] });
+    await render(bot("pepper"), vi.fn());
+    const builtIn = [...host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"] [role="radio"]')].find((radio) => radio.textContent === "Built-in Windows voices");
+    expect(builtIn?.disabled).toBe(false);
+    expect(builtIn?.getAttribute("aria-checked")).toBe("true");
+    expect(host.textContent).toContain("the voices are the ones already installed on this Windows computer.");
+    expect(host.textContent).not.toContain("Mac");
+    expect(host.querySelector('input[type="password"]')).toBeNull();
+    const sample = [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === "Try");
+    expect(sample?.disabled).toBe(false);
+  });
+
+  it("keeps built-in voices off on Linux, saying where they exist", async () => {
+    fixture.platform = "linux";
+    fixture.config = { tts: { configured: true, provider: "system", voice: "" } };
+    fixture.api.mockResolvedValue({ voices: [] });
+    await render(bot("pepper"), vi.fn());
+    const builtIn = [...host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"] [role="radio"]')].find((radio) => radio.textContent?.startsWith("Built-in"));
+    expect(builtIn?.textContent).toBe("Built-in Mac voices");
+    expect(builtIn?.disabled).toBe(true);
+    expect(builtIn?.title).toBe("Built-in voices are available only on macOS and Windows");
   });
 });
 
