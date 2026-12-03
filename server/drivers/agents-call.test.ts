@@ -222,7 +222,7 @@ describe("skill_manage", () => {
     const sent: unknown[] = [];
     const ctx = context({ client: { api: async (path) => { sent.push(path); return {}; }, apiResponse: async () => ({ ok: true, status: 200, body: {} }) } });
     expect(await callTool("skill_manage", { action: "save" }, ctx)).toEqual({
-      text: 'skill_manage action must be "create", "update", "import", "enable", "disable", "delete" or "teammates". It takes action, skill_name, skill_md, references, gist, base_revision, source, all_bots, changes.',
+      text: 'skill_manage action must be "create", "update", "patch", "import", "enable", "disable", "delete" or "teammates". It takes action, skill_name, skill_md, old_string, new_string, person_rules, references, gist, base_revision, source, all_bots, changes.',
       isError: true,
     });
     expect((await callTool("skill_manage", { action: "create", source: "conversation" }, ctx)).text).toContain("---\\nname: file-expense\\ndescription:");
@@ -240,7 +240,7 @@ describe("skill_manage", () => {
 
   it("tells bots they can import a skill from GitHub or skills.sh", () => {
     const tool = availableTools({ ...catalogProfileFromEnv({}), skillAuthoring: true }).find((entry) => entry.name === "skill_manage");
-    expect(tool?.description).toContain("import one from GitHub or skills.sh");
+    expect(tool?.description).toContain("Also import from GitHub or skills.sh (source; reviewed like create)");
     expect(tool?.inputSchema.properties).toMatchObject({ action: { enum: expect.arrayContaining(["import"]) } });
   });
 });
