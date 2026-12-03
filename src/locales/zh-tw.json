@@ -4248,6 +4248,7 @@
   "botPanel.library.allBots": "所有機器人的資料庫",
   "botPanel.library.allBotsFilter": "顯示資料庫的機器人",
   "botPanel.library.allBotsEvery": "所有機器人",
+  "botPanel.library.allBotsEmpty": "你的機器人建立的頁面、檔案和應用程式會顯示在這裡",
   "botPanel.thisConversation": "在這個對話中",
   "botPanel.acts.customHint": "在進階模式中變更",
   "botPanel.section.settings": "設定",

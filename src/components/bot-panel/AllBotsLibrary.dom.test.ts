@@ -25,7 +25,10 @@ const makeBot = (id: string, name: string, over: Partial<Bot> = {}): Bot => ({
 
 const libraries: Record<string, BotLibrary> = {
   scout: { pages: [{ threadId: "scout-main", messageId: "p1", at: 90, title: "Price sheet", url: "https://bbbbbbbbbbbbbbbbbbbb.mausbot.page/" }], apps: [], files: [] },
-  writer: { pages: [], apps: [{ threadId: "writer-main", messageId: "a1", at: 80, title: "Quote calculator" }], files: [] },
+  writer: { pages: [], apps: [
+    { threadId: "writer-main", messageId: "a1", at: 80, title: "Quote calculator" },
+    { threadId: "writer-old", messageId: "a0", at: 70, title: "Old calculator" },
+  ], files: [] },
   quiet: { pages: [], apps: [], files: [] },
 };
 let host: HTMLDivElement;
@@ -34,7 +37,7 @@ let root: Root;
 beforeEach(() => {
   fixture.dispatch.mockReset();
   fixture.opened.length = 0;
-  fixture.bots = [makeBot("scout", "Scout"), makeBot("writer", "Writer"), makeBot("quiet", "Quiet"), makeBot("gone", "Gone", { hidden: true })];
+  fixture.bots = [makeBot("scout", "Scout"), makeBot("writer", "Writer", { tasks: [{ threadId: "writer-old", title: "Older chat" }] as Bot["tasks"] }), makeBot("quiet", "Quiet"), makeBot("gone", "Gone", { hidden: true })];
   vi.stubGlobal("fetch", vi.fn(async (input: string) => {
     const id = /^\/api\/bots\/([\w-]+)\/library$/.exec(new URL(input, "http://x").pathname)?.[1];
     const body = id ? libraries[id] : undefined;
@@ -71,6 +74,8 @@ it("shows every bot's Library under its name, leaving archived bots out and hidi
   expect(quiet!.querySelector("[data-panel-empty]")).not.toBeNull();
   expect(quiet!.className).toContain("has-[[data-panel-empty]]:hidden");
   expect(scout!.querySelector("[data-panel-empty]")).toBeNull();
+  // The window's own empty line follows the sections, hidden by its class while any of them shows something.
+  expect(document.querySelector("[data-all-bots-library-empty]")?.className).toContain("[section:not(:has([data-panel-empty]))~&]:hidden");
 });
 
 it("filters to one bot, and opening something there opens that bot's chat and closes the window", async () => {
@@ -89,14 +94,39 @@ it("filters to one bot, and opening something there opens that bot's chat and cl
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
   await settle();
+  expect(document.querySelector("[data-all-bots-library-empty]")).toBeNull();
   const app = document.querySelector<HTMLElement>('[data-panel-row="app"]')!;
   await act(async () => (app.querySelector("button") ?? app).click());
+  // The bot's open chat only needs the bot selected: switching the task again would reload its messages.
   expect(fixture.dispatch.mock.calls).toEqual([
     [{ type: "select", id: "writer" }],
-    [{ type: "switchTask", botId: "writer", threadId: "writer-main" }],
     [{ type: "focusMessage", threadId: "writer-main", messageId: "a1" }],
   ]);
   expect(dialog()).toBeNull();
+});
+
+it("opens an item from another of the bot's chats in that chat", async () => {
+  await open();
+  const app = [...document.querySelectorAll<HTMLElement>('[data-panel-row="app"]')].find((row) => row.textContent?.includes("Old calculator"))!;
+  await act(async () => (app.querySelector("button") ?? app).click());
+  expect(fixture.dispatch.mock.calls).toContainEqual([{ type: "switchTask", botId: "writer", threadId: "writer-old" }]);
+  expect(fixture.dispatch.mock.calls.at(-1)).toEqual([{ type: "focusMessage", threadId: "writer-old", messageId: "a0" }]);
+  expect(dialog()).toBeNull();
+});
+
+it("goes back to every bot when the picked bot is no longer offered", async () => {
+  await open();
+  const select = dialog()!.querySelector("select")!;
+  await act(async () => {
+    select.value = "quiet";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await settle();
+  fixture.bots = fixture.bots.filter((bot) => bot.id !== "quiet");
+  await act(async () => root.render(createElement(AllBotsButton)));
+  await settle();
+  expect(dialog()!.querySelector("select")!.value).toBe("");
+  expect(sections().map((section) => section.dataset.allBotsLibraryBot)).toEqual(["scout", "writer"]);
 });
 
 it("opens a page from another bot and closes the window", async () => {

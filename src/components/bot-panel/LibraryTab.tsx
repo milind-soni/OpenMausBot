@@ -41,7 +41,10 @@ export function LibraryTab({ bot, onOpened }: { bot: Bot; onOpened?: () => void 
   const more = (group: string, items: readonly unknown[]): ReactNode => !open.has(group) && items.length > LIBRARY_SHOWN
     ? <ShowAll group={group} onClick={() => setOpen((groups) => new Set(groups).add(group))} /> : null;
   const showInChat = (threadId: string, messageId: string) => {
-    if (onOpened || threadId !== bot.threadId) openBotThread(dispatch, bot, threadId, showThreads);
+    // The window over every bot's Library may belong to another bot: its own open chat only needs the bot selected,
+    // which keeps the loaded messages, so the focus below finds the item.
+    if (threadId !== bot.threadId) openBotThread(dispatch, bot, threadId, showThreads);
+    else if (onOpened) dispatch({ type: "select", id: bot.id });
     dispatch({ type: "focusMessage", threadId, messageId });
     if (phone) dispatch({ type: "toggleSettings", open: false });
     onOpened?.();

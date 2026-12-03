@@ -4867,6 +4867,7 @@
   "botPanel.library.allBots": "Biblioteca di tutti i bot",
   "botPanel.library.allBotsFilter": "Mostra la Biblioteca di",
   "botPanel.library.allBotsEvery": "Tutti i bot",
+  "botPanel.library.allBotsEmpty": "Pagine, file e app creati dai tuoi bot appaiono qui",
   "botPanel.thisConversation": "In questa conversazione",
   "botPanel.advanced.title": "Più in modalità avanzata",
   "botPanel.advanced.hint": "L'invio per tuo conto e l'accesso alle app si impostano lì.",
