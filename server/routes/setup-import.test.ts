@@ -302,7 +302,7 @@ describe("a moved Bot's pages and files, sent through the link", () => {
     return { link, send, move };
   }
   const tree = (folder: string): string[] => readdirSync(folder, { withFileTypes: true, recursive: true })
-    .filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name).slice(folder.length + 1)).sort();
+    .filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name).slice(folder.length + 1).replaceAll("\\", "/")).sort();
   const cards = (store: Store, botId: string) => (store.bot(botId)?.tasks ?? []).filter((task) => task.title === TITLE)
     .flatMap((task) => store.messagesFor(task.threadId)).map((row) => ({ kind: row.kind, title: row.app?.title, live: row.app?.live, rev: row.app?.rev }));
 

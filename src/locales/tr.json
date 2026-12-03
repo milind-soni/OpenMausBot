@@ -2107,6 +2107,7 @@
   "task.chip": "Konu",
   "task.newShort": "Yeni konu",
   "task.sharedChat": "Paylaşılan sohbet",
+  "task.mainThread": "Ana",
   "task.matching": "{count} eşleşen konu",
   "task.list": "Konular",
   "task.namedList": "{name} konuları",

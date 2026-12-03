@@ -2106,6 +2106,7 @@
   "task.chip": "Luồng",
   "task.newShort": "Luồng mới",
   "task.sharedChat": "Trò chuyện chung",
+  "task.mainThread": "Chính",
   "task.matching": "{count} luồng phù hợp",
   "task.list": "Luồng",
   "task.namedList": "Luồng của {name}",
