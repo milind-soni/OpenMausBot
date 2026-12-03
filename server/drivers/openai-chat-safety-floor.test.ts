@@ -177,34 +177,33 @@ describe("the safety floor in the chat runtime", () => {
     ]);
   });
 
-  it("says a turn's only failure was a block after its answer came back, and nothing else", async () => {
+  it("marks a turn stopped on a tool error as partly done only when the reply came first", async () => {
     bindSafetyFloor(() => ({ safetyFloor: { enabled: true } }), undefined, HOST);
     const REPORT = "Here is the weekly report.";
-    // The answer came first, then the floor blocked the clean-up: the turn stops on it, marked as blocked after the reply.
+    // The answer came first, then the floor blocked the clean-up: the turn stops on it, marked partly done.
     const after = await fixture([{ say: REPORT, command: WIPE }]);
     await after.start({ approvalMode: "full" });
     expect(await after.completed()).toMatchObject({ ok: false, stopReason: "tool_error", denials: ["shell_exec"] });
     expect(after.handed()).toEqual([]);
-    expect(after.errors()).toEqual([expect.objectContaining({ partial: true, blockedAfterReply: true })]);
-    // Blocked before the bot said anything: partly done at most, never blocked after the reply.
+    expect(after.errors()).toEqual([expect.objectContaining({ partial: true })]);
+    // Blocked before the bot said anything: still a tool-error stop, but no reply stands as a result.
     const before = await fixture([WIPE]);
     await before.start({ approvalMode: "full" });
     expect(await before.completed()).toMatchObject({ ok: false, stopReason: "tool_error" });
-    expect(before.errors()).toEqual([expect.objectContaining({ partial: true })]);
-    expect(before.errors()[0]).not.toHaveProperty("blockedAfterReply");
-    // A step that broke beside the block: not only a block.
+    expect(before.errors()[0]).not.toHaveProperty("partial");
+    // A step that broke beside the block.
     const broke = await fixture([{ say: REPORT, command: WIPE }, "false"]);
     await broke.start({ approvalMode: "full" });
     expect(await broke.completed()).toMatchObject({ ok: false, stopReason: "tool_error" });
     expect(broke.handed()).toEqual(["false"]);
-    expect(broke.errors()[0]).not.toHaveProperty("blockedAfterReply");
-    // A person's no on a card, after the answer: not the floor.
+    expect(broke.errors()).toEqual([expect.objectContaining({ partial: true })]);
+    // A person's no on a card, after the answer.
     const denied = await fixture([{ say: REPORT, command: WIPE }]);
     await denied.start({ approvalMode: "ask" });
     const card = await denied.recorder.until((event) => event.type === "request.opened");
     await denied.instance.adapter.respondToRequest(denied.threadId, card.requestId!, { behavior: "deny" });
     expect(await denied.completed()).toMatchObject({ ok: false, stopReason: "tool_error", denials: ["shell_exec"] });
-    expect(denied.errors()[0]).not.toHaveProperty("blockedAfterReply");
+    expect(denied.errors()).toEqual([expect.objectContaining({ partial: true })]);
   });
 
   it("refuses a command the floor cannot read, because this gate has no card to show at Full access", async () => {

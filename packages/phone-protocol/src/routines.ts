@@ -244,7 +244,8 @@ export interface RoutineRun {
   attentionCode?: string;
   attentionParams?: ServerTextParams;
   error?: string;
-  /** A failed run whose reply still came back: only a step it ran failed or wasn't allowed. */
+  /** The reply came back before a step it ran failed or wasn't allowed: a completed run with this is partly done, and
+   * a failed one keeps the reply it delivered. */
   partial?: boolean;
   /** Set when the run used its one automatic second start, and why. */
   retried?: RoutineRetryCause;

@@ -36,11 +36,9 @@ export interface RoutineFailureFacts {
   /** The next run a recurring routine's schedule starts, for a run that schedule started, and one interval of that schedule. */
   nextScheduled?: { at: number; interval: number };
   text?: ServerText;
-  /** The turn's reply came back; only a step it ran failed or wasn't allowed (the runtime error's `partial`). */
+  /** The turn stopped on a tool error after the bot had replied (the runtime error's `partial`). Such a run completes,
+   * partly done, with the failed step kept in its error line; a tool error before any reply still fails it. */
   partial?: boolean;
-  /** With `partial`: the only failed calls were blocked by the safety floor after the reply came back (the runtime
-   * error's `blockedAfterReply`). Such a run completes, partly done; any other failed step still fails it. */
-  blockedAfterReply?: boolean;
 }
 
 /** On a failed run that only the owner's AI account could have let through: it spent nothing, so it does not count
@@ -138,8 +136,8 @@ export function retriesTeammateThread(failure: string, facts: RoutineFailureFact
   return classifyRoutineFailure(failure, facts).kind === "retry";
 }
 
-export function engineFacts({ setup, stalled, trialCredit, limitResetsAt, limit, partial, blockedAfterReply, text }: RuntimeEvent & { type: "runtime.error" }): RoutineFailureFacts {
-  return { setup, stalled, trialCredit, limitResetsAt, limit, partial, blockedAfterReply, text };
+export function engineFacts({ setup, stalled, trialCredit, limitResetsAt, limit, partial, text }: RuntimeEvent & { type: "runtime.error" }): RoutineFailureFacts {
+  return { setup, stalled, trialCredit, limitResetsAt, limit, partial, text };
 }
 
 /** Host-local, with its zone: on a Cloud home the host's zone need not be the reader's. */
