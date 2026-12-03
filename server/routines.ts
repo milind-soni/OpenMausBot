@@ -375,6 +375,8 @@ export class RoutineManager {
       startupLaunchId: this.startupLaunchId, noStartOffsChecked: this.noStartOffsChecked } = read);
     this.disk.loaded(read.text);
     const cut = settleRestored(this.routines, this.runs, this.ledger.restoredThrough, this.now(), (routine, past) => this.advancePastOccurrence(routine, past, past)).map(cloneRun); this.ledger.restoredThrough = null;
+    const undatedWaits = this.runs.filter((run) => run.status === "waiting" && roomGoalAwaitsPerson(run) && run.waitingSince === undefined);
+    for (const run of undatedWaits) this.wait(run, run.attention);
     let restarts = 0;
     for (const run of this.runs.filter((candidate) => (candidate.status === "running" || candidate.status === "waiting") && !roomGoalAwaitsPerson(candidate))) {
       const turnRan = run.status === "running"; settleAsk(run, undefined, this.now());
@@ -392,7 +394,7 @@ export class RoutineManager {
     const back = look ? turnBackOn(this.routines, this.runs, this.holds[0], this.now(), (schedule, now) => this.initialOccurrence(schedule, now)) : [];
     // The look is noted with the next save: reading a file in which nothing changes writes nothing.
     if (look) { this.noStartOffsChecked = true; this.turnedBackOn = back.filter((routine) => routine.enabled); } this.ledger.observe(this.routines, this.runs, false)();
-    if (cut.length > 0 || back.length > 0) this.saveLater();
+    if (cut.length > 0 || back.length > 0 || undatedWaits.length > 0) this.saveLater();
     for (const run of cut) {
       if (run.threadId) this.options.onRunCut?.(run);
       this.notifyRunChanged(run);
@@ -1273,13 +1275,9 @@ export class RoutineManager {
     if (!run || (run.target === "bot" && run.status === "waiting" && !run.asked && this.options.routineTurn?.(event.threadId) === false)) return null;
     if (event.type === "turn.started" || event.type === "turn.completed") settleAsk(run, undefined, this.now());
     // A room goal's orchestrator owns its result (finishGoalRun); a member's completion is intermediate.
-    if (
-      run.target === "room-goal" &&
-      (
-        roomGoalAwaitsPerson(run) ||
-        event.type === "turn.completed" || (event.type === "item.completed" && event.itemType === "assistant_text")
-      )
-    ) return null;
+    if (roomGoalAwaitsPerson(run)) return null;
+    if (run.target === "room-goal" && (event.type === "turn.completed" ||
+        (event.type === "item.completed" && event.itemType === "assistant_text"))) return null;
     if (event.type === "turn.started") {
       this.clock.work(run, this.now());
     } else if (event.type === "request.opened") {
