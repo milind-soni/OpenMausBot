@@ -45,6 +45,19 @@ export function applyHolds<R extends HeldRoutine, Run extends HeldRun>(routines:
   return { ...shift, cancelled };
 }
 
+/** How long before a held routine's time the engines are read again: a just-woken Cloud reads them slowly. */
+export const HELD_READ_LEAD_MS = 5 * 60_000;
+
+/** Shortly before the first routine held because no AI could run would have run after `from`: a Cloud home wakes then, as
+ * it would have for the run, and the engines are read again in time for it, so the hold ends by itself once one can, with
+ * nobody opening the app. No other cause wakes it: an owner who left is not. */
+export function heldWakeAt<R extends Pick<HeldRoutine, "heldFor" | "schedule">>(routines: readonly R[], from: number,
+  occurrence: (schedule: R["schedule"], from: number) => number | null): number | null {
+  const times = routines.filter((routine) => routine.heldFor === "no_engine").map((routine) => occurrence(routine.schedule, from))
+    .filter((at): at is number => at !== null && at >= from);
+  return times.length ? Math.min(...times) - HELD_READ_LEAD_MS : null;
+}
+
 /** Stamps the routines a change from `before` to `after` holds or frees. A routine held for a cause that ended takes the
  * first cause still holding; one that is on is held for the first cause that began. */
 export function shiftHolds<T extends { enabled: boolean; heldFor?: RoutineHoldCause }>(routines: readonly T[], before: readonly RoutineHoldCause[], after: readonly RoutineHoldCause[]): HoldShift<T> {
