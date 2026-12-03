@@ -352,12 +352,10 @@ describe("custom ACP engine with a discovered catalog", () => {
   ]);
   const devinSelection: ModelSelection = { instanceId: "devin", model: "swe-2-high", variant: "high" };
 
-  it("lists discovered catalog models alongside hand-added ones", () => {
+  it("shows the selected catalog model as current and lists the other models", () => {
     const built = menu([devin], { selection: devinSelection, bot: { name: "Pepper", selection: devinSelection } });
-    const labels = rows(built);
-    expect(labels).toContain("SWE-2");
-    expect(labels).toContain("DeepSeek V4.1 Flash");
-    expect(labels).toContain("Agent default");
+    expect(built.current?.label).toBe("SWE-2");
+    expect(rows(built)).toEqual(["DeepSeek V4.1 Flash", "Agent default"]);
   });
 });
 
