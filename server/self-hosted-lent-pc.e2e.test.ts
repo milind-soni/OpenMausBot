@@ -119,3 +119,20 @@ it("tells a conversation a routine started why it can't use the lent PC, instead
   expect(listed.unavailable).toContain("This conversation can't use their PC (OFFICE-PC): it is lent, and not offline");
   expect(listed.say).toBe("Only a conversation you start yourself can use your PC. Ask for it in a new conversation with this bot.");
 }, 60_000);
+
+it("lets a routine the person saved with the opt-in use the lent PC on their own server", async () => {
+  const bot = (await api("POST", "/api/bots", { name: "Lender" }, asOwner)).body.bot as { id: string };
+  const turn = await turnFor(async () => {
+    const created = await api("POST", "/api/routines", {
+      name: "Nightly click", prompt: "Open Notepad on my PC.", botId: bot.id, enabled: true, useLentComputer: true,
+      schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 },
+    }, asOwner);
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(created.body.routine.useLentComputer).toBe(true);
+    expect((await api("POST", `/api/routines/${created.body.routine.id}/run`, undefined, asOwner)).status).toBe(201);
+  });
+  const tools = await agentTools(turn);
+  const listed = JSON.parse((await tools.call("list_shared_computers")).content[0]!.text);
+  expect(listed.computers).toEqual([expect.objectContaining({ id: PC.id, name: "OFFICE-PC", computer: true })]);
+  expect(listed.unavailable).toBeUndefined();
+}, 60_000);

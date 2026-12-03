@@ -65,7 +65,7 @@ describe("new-bot templates", () => {
   });
 
   it("rejects malformed routines before saving a reusable template", () => {
-    const routine = { name: "Check", prompt: "Review status", schedule: { type: "daily", time: "09:00", weekdays: [1, 2, 3] }, enabled: false };
+    const routine = { name: "Check", prompt: "Review status", schedule: { type: "daily", time: "09:00", weekdays: [1, 2, 3] }, enabled: false, useLentComputer: true };
     expect(newBotDefaultsSchema.parse({ routines: [routine] }).routines).toEqual([routine]);
     for (const change of [
       { botId: "some-existing-bot" }, { prompt: "" }, { schedule: { type: "daily", time: "25:99", weekdays: [1] } },

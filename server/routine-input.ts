@@ -57,6 +57,8 @@ export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine,
   if (!botId) throw new Error("Choose a bot");
   const target = input.target ?? "bot";
   if (target !== "bot" && target !== "room-goal") throw new Error("Choose a valid routine target");
+  // Security: a room goal is a team's, so only a bot routine may opt in to borrowing one person's computer.
+  const useLentComputer = input.useLentComputer === true && target === "bot";
   const groupId = typeof input.groupId === "string" ? input.groupId.trim() : "";
   const runOn = input.runOn ?? "maus";
   if (runOn !== "maus" && runOn !== "cloud") throw new Error("Choose where this routine runs");
@@ -101,6 +103,7 @@ export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine,
     botId,
     groupId: target === "room-goal" && groupId ? groupId : undefined,
     runOn,
+    ...(useLentComputer ? { useLentComputer: true as const } : {}),
     enabled: input.enabled !== false,
     schedule,
     durationMinutes: Math.min(240, Math.max(5, Math.round(Number(input.durationMinutes) || 30))),
