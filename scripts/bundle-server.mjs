@@ -1,4 +1,4 @@
-// Bundles each harness-server entry point into a self-contained ESM file: the
+// Bundles the harness-server entry points into ESM under dist-server: the
 // packaged app ships no node_modules. Entry points keep their exact relative
 // paths under dist-server, where the server locates each proxy by path.
 import { build } from "esbuild";
@@ -11,8 +11,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const server = join(root, "server");
 const outdir = join(root, "dist-server");
 
-// Clear stale bundles or intermediate files from earlier builds so Docker and
-// desktop packages only ship the current self-contained entry points.
+// Clear stale bundles and hashed chunks from earlier builds so Docker and
+// desktop packages only ship the current entry points and chunks.
 rmSync(outdir, { recursive: true, force: true });
 
 // yaml's Node export is CommonJS with dynamic requires that cannot run once
@@ -33,7 +33,15 @@ const NODE_REQUIRE = {
   js: 'import { createRequire as __ombCreateRequire } from "node:module";\nconst require = __ombCreateRequire(import.meta.url);',
 };
 
-// Every file run as its own process.
+// Function names stay in stack traces. Node prints a whole source line with an uncaught error, so no line may be long.
+const MINIFY_OPTIONS = {
+  minifyWhitespace: true,
+  minifySyntax: true,
+  lineLimit: 500,
+};
+
+// Co-located entry points under dist-server that share ESM chunks and defer
+// dynamic imports (vega/vega-lite, imapflow/nodemailer, undici) until needed.
 const ENTRY_POINTS = [
   "index.ts",
   "message-search.worker.ts",
@@ -44,8 +52,6 @@ const ENTRY_POINTS = [
   "workspace-backup.worker.ts",
   // the stall watch's thread (perf/stall-watch.ts)
   "stall-watch.worker.ts",
-  // the OMB Cloud Pro home image's entry point
-  "cloud-home-start.ts",
   // a Cloud server's backup runs it in the home before it packs the volume (cloud-backup-stage.ts)
   "cloud-backup-db-snapshot.ts",
   // the container image's entry point
@@ -67,26 +73,51 @@ const ENTRY_POINTS = [
   "drivers/dweb-proxy.ts",
   "drivers/phone-proxy.ts",
   "drivers/chatgpt-plan-token-command.ts",
-  // the bot box (server/bot-box): the in-box bridge, the probe the self-check runs inside a box, and the check by hand
+  // the bot box self-check run by hand or installer
+  "bot-box/box-check.ts",
+];
+
+// Single-file standalone entry points: copied to remote hosts (meetbot),
+// executed inside isolated sandboxes (box-bridge/box-probe), or run as root
+// with file-level trust checks (cloud-home-start).
+const STANDALONE_ENTRIES = [
+  // the OMB Cloud Pro home image's entry point
+  "cloud-home-start.ts",
+  // the bot box (server/bot-box): the in-box bridge and the probe run inside a box
   "bot-box/box-bridge.ts",
   "bot-box/box-probe.ts",
-  "bot-box/box-check.ts",
   // the meeting bot, copied to a cloud computer and run there with its own Node
   "meetings/meetbot.ts",
 ];
 
+// Keep chunks at the root of dist-server so every import.meta.url lookup
+// inside shared modules resolves at the same directory depth as dist-server/index.js.
 await build({
   entryPoints: ENTRY_POINTS.map((entry) => join(server, entry)),
+  bundle: true,
+  splitting: true,
+  chunkNames: "[name]-[hash]",
+  platform: "node",
+  target: "node20",
+  format: "esm",
+  outbase: server,
+  outdir,
+  ...MINIFY_OPTIONS,
+  allowOverwrite: true,
+  logLevel: "info",
+  plugins: [yamlEsmPlugin, serverLocalePlugin],
+  banner: NODE_REQUIRE,
+});
+
+await build({
+  entryPoints: STANDALONE_ENTRIES.map((entry) => join(server, entry)),
   bundle: true,
   platform: "node",
   target: "node20",
   format: "esm",
   outbase: server,
   outdir,
-  // Function names stay in stack traces. Node prints a whole source line with an uncaught error, so no line may be long.
-  minifyWhitespace: true,
-  minifySyntax: true,
-  lineLimit: 500,
+  ...MINIFY_OPTIONS,
   allowOverwrite: true,
   logLevel: "info",
   plugins: [yamlEsmPlugin, serverLocalePlugin],
@@ -102,6 +133,7 @@ await build({
   target: "node20",
   format: "esm",
   outfile: join(outdir, "mcp-server.js"),
+  ...MINIFY_OPTIONS,
   allowOverwrite: true,
   logLevel: "info",
   plugins: [serverLocalePlugin],
@@ -116,6 +148,7 @@ await build({
   target: "node20",
   format: "esm",
   outfile: join(outdir, "tunnel-guardian.js"),
+  ...MINIFY_OPTIONS,
   allowOverwrite: true,
   logLevel: "info",
 });
@@ -129,6 +162,7 @@ await build({
   target: "node20",
   format: "esm",
   outfile: join(outdir, "prepare-cloudflared.js"),
+  ...MINIFY_OPTIONS,
   allowOverwrite: true,
   logLevel: "info",
 });
@@ -144,6 +178,7 @@ if (existsSync(join(root, "enterprise", "server", "index.ts"))) {
     target: "node20",
     format: "esm",
     outfile: join(outdir, "enterprise", "server", "index.js"),
+    ...MINIFY_OPTIONS,
     allowOverwrite: true,
     logLevel: "info",
     plugins: [serverLocalePlugin],

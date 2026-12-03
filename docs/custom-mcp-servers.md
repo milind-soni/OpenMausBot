@@ -143,7 +143,10 @@ server marks read-only and not destructive, and that requires arguments, so it
 has nothing to work on. Background checks never do this.
 
 - **Which servers work.** The authorization server must support PKCE with
-  S256. If it lets apps register themselves (dynamic client registration),
+  S256. Microsoft Entra ID (`login.microsoftonline.com`, `.us`,
+  `login.chinacloudapi.cn`) is taken as supporting it although its metadata
+  does not say so, and gets no `resource` parameter: the scopes name its API.
+  If it lets apps register themselves (dynamic client registration),
   OpenMausBot registers a fresh app for each sign-in. If it only accepts an
   app registered in advance, add that app as described below. A 401 without
   sign-in details keeps the old message: check the address and headers.

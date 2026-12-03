@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type TextareaHTMLAttributes } from "react";
+import { useStoreActions } from "@/state/store-select";
 
 import { BOT_PROFILE_LIMITS } from "../../shared/bot-profile";
 import { cn } from "@/lib/cn";
 import { firstSentence, soulPatchFor, utf8Bytes } from "@/lib/soul";
-import { useStore, type Bot } from "@/state/store";
+import { type Bot } from "@/state/store";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { Layer } from "./Layer";
@@ -22,7 +23,7 @@ export function SoulField({
   onPatch: (patch: { soul?: string; description?: string }) => void;
   simple?: { label: string; placeholder: string };
 }) {
-  const { dispatch, flushBotPatches } = useStore();
+  const { dispatch, flushBotPatches } = useStoreActions();
   const { request: api } = useBotEditor();
   const limit = BOT_PROFILE_LIMITS.soul;
   const [draft, setDraft] = useState(bot.soul ?? "");

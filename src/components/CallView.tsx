@@ -5,7 +5,9 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AudioLines, Check, ChevronDown, Loader2, Phone, PhoneOff, X } from "lucide-react";
 
 import { useShowThreads } from "@/lib/thread-preferences";
-import { openBot, useStore, visibleMessages, type Bot } from "@/state/store"; import { isNewChatThread } from "@/state/new-chat";
+import { openBot, visibleMessages, type Bot } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
+import { sameFields, useStoreActions, useStoreDispatch, useStoreSelector } from "@/state/store-select"; import { isNewChatThread } from "@/state/new-chat";
 import { cn } from "@/lib/cn";
 import { useMenuMotion } from "./MenuMotion";
 import { currentCall, deferCallCleanup, endCall, startCall, useOnCall } from "@/lib/call";
@@ -27,11 +29,13 @@ import { callStarted } from "@/lib/product-events";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
 import { callCapabilityHelp, type CallCapabilityHelp } from "@/lib/call-capability";
 import { onCallStartRequest } from "@/lib/call-start-request";
-import { CALL_ENDPOINT_MS, callSpeechEndNote, listensHere, missingListenKey, speechBridge } from "@/lib/speech";
+import { CALL_ENDPOINT_MS, callSpeechEndFix, callSpeechEndNote, listenKeyId, missingListenKey, speechBridge } from "@/lib/speech";
+import { openKeySettings } from "./keys/key-focus";
 import { VoiceSetupDialog } from "./lazy-screens";
 import { openBotSettings } from "./bot-panel/panel-link";
 import { MENU_SHEET } from "./menu-recipe";
-import { DismissWarning } from "./DismissWarning";
+import { CallNote } from "./CallNote";
+import type { KeyId } from "./keys/key-catalog";
 
 type Phase = "listening" | "sending" | "working" | "speaking";
 
@@ -53,7 +57,7 @@ function liveStartOf(botId: string): { request: number; waiting: number } {
 /** `inverse` (phone composer): a round ink-coloured button with an app-coloured glyph: white on Midnight, dark on Meadow. */
 /** `modeMenu: false` drops the call-mode chevron beside the button, for a composer whose + menu offers the modes. */
 export function CallButton({ bot, placement = "header", fill, ink, inverse, modeMenu }: { bot: Bot; placement?: CallButtonPlacement; fill?: string; ink?: string; inverse?: boolean; modeMenu?: boolean }) {
-  const { state } = useStore();
+  const store = useStoreRef();
   return (
     <CallTargetButton
       placement={placement}
@@ -69,7 +73,7 @@ export function CallButton({ bot, placement = "header", fill, ink, inverse, mode
       setupBotId={bot.id}
       requireExplicitVoices={false}
       liveCapable
-      onStart={(mode) => callStarted(state.instances, bot.modelSelection?.instanceId, mode)}
+      onStart={(mode) => callStarted(store.state().instances, bot.modelSelection?.instanceId, mode)}
     />
   );
 }
@@ -105,7 +109,8 @@ export function CallTargetButton({
   liveCapable?: boolean;
   onStart: (mode: CallMode) => void;
 }) {
-  const { state, dispatch, flushBotPatches } = useStore();
+  const { config, liveCall } = useStoreSelector((state) => ({ config: state.config, liveCall: state.liveCall }), sameFields);
+  const { dispatch, flushBotPatches } = useStoreActions();
   const showThreads = useShowThreads();
   const { capabilities, ready: capabilitiesReady } = useDesktopCapabilities();
   const media = useLiveMedia();
@@ -118,30 +123,35 @@ export function CallTargetButton({
   const onCall = useOnCall() === targetId;
   const active = onCall || onLiveCall;
   const remoteClient = globalThis.window?.ogb?.remoteClient?.active === true;
+  const missingKey = capabilitiesReady ? missingListenKey(capabilities, config) : null;
   const capabilityHelp = capabilitiesReady
-    ? callCapabilityHelp(capabilities, Boolean(speechBridge(state.config)?.speechStart), missingListenKey(capabilities, state.config))
+    ? callCapabilityHelp(capabilities, Boolean(speechBridge(config)?.speechStart), missingKey)
     : null;
   const supported = capabilitiesReady && !capabilityHelp;
   const localVoice = localSystemVoiceActive();
-  const configured = localVoice || Boolean(state.config?.tts?.configured);
+  const configured = localVoice || Boolean(config?.tts?.configured);
   const everyTargetHasVoice = voices.length > 0 && voices.every((voice) => Boolean(voice));
   const voiceReady =
     localVoice ||
-    (configured && (requireExplicitVoices ? everyTargetHasVoice : Boolean(state.config?.tts?.ready || everyTargetHasVoice)));
-  const turnsHere = !capabilitiesReady || listensHere(capabilities, state.config);
-  const mode = effectiveCallMode(useCallMode(), { turnsHere, canLive });
+    (configured && (requireExplicitVoices ? everyTargetHasVoice : Boolean(config?.tts?.ready || everyTargetHasVoice)));
+  const turnsCanRun = !capabilitiesReady || capabilities.dictation.available;
+  const mode = effectiveCallMode(useCallMode(), { turnsCanRun, canLive });
   const liveMode = canLive && mode === "live";
   const turnsReady = capabilitiesReady && supported && voiceReady;
   const unavailable = !active && !liveElsewhere && !liveMode && !turnsReady;
-  const lineHeldElsewhere = liveMode && !onCall && liveLineHeldElsewhere(media, state.liveCall);
+  const lineHeldElsewhere = liveMode && !onCall && liveLineHeldElsewhere(media, liveCall);
   const voiceSetupRequired = capabilitiesReady && supported && !voiceReady;
-  const cloudHome = state.config?.cloudHome === true;
+  const cloudHome = config?.cloudHome === true;
   const [helpOpen, setHelpOpen] = useState(false);
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
   const [voiceSetupBotId, setVoiceSetupBotId] = useState(setupBotId);
   if (voiceSetupRequired && setupBotId !== voiceSetupBotId) setVoiceSetupBotId(setupBotId);
   const shownSetupBotId = voiceSetupRequired ? setupBotId : voiceSetupBotId;
-  const setupBot = shownSetupBotId ? state.bots.find((candidate) => candidate.id === shownSetupBotId) : undefined;
+  const needSetupBot = Boolean((voiceSetupRequired || voiceSetupOpen) && shownSetupBotId);
+  const { setupBot, elsewhereName } = useStoreSelector((state) => ({
+    setupBot: needSetupBot ? state.bots.find((candidate) => candidate.id === shownSetupBotId) : undefined,
+    elsewhereName: liveElsewhere ? state.bots.find((candidate) => candidate.id === media.botId)?.name : undefined,
+  }), sameFields);
   const helpMotion = useMenuMotion(Boolean(unavailable && helpOpen));
   const [menuOpen, setMenuOpen] = useState(false);
   const startPrompt = canLive && !active && media.needsKey && media.botId === targetId;
@@ -152,7 +162,6 @@ export function CallTargetButton({
   const helpId = useId();
   const menuId = useId();
   const keyId = useId();
-  const elsewhereName = liveElsewhere ? state.bots.find((candidate) => candidate.id === media.botId)?.name : undefined;
   const composer = placement === "composer";
   const round = Boolean(fill) || Boolean(inverse) || placement === "panel" || !modeMenu;
   const label = active
@@ -176,7 +185,7 @@ export function CallTargetButton({
     : capabilityHelp
       ? capabilityHelp.reason
         : !configured
-          ? t("call.turns.setUpVoiceReason")
+          ? t(capabilities.host.platform === "win32" ? "call.turns.setUpVoiceReasonWindows" : "call.turns.setUpVoiceReason")
           : !voiceReady
             ? voices.length > 1
               ? t("call.turns.groupVoicesReason")
@@ -211,7 +220,7 @@ export function CallTargetButton({
       const live = async (thread: string) => {
         const saved = await flushBotPatches?.(targetId);
         if (pending.waiting === request) pending.waiting = 0;
-        const provider = (saved ? saved.liveOverride?.provider : liveOverride) ?? state.config?.live?.provider;
+        const provider = (saved ? saved.liveOverride?.provider : liveOverride) ?? config?.live?.provider;
         if (pending.request === request) void startLiveCall({ botId: targetId, threadId: thread, provider });
       };
       pending.waiting = request;
@@ -354,7 +363,7 @@ export function CallTargetButton({
         <CallModeMenu
           id={menuId}
           mode={mode}
-          turnsUnavailable={turnsHere ? null : capabilityHelp}
+          turnsUnavailable={turnsCanRun ? null : capabilityHelp}
           placement={placement}
           cloudHome={cloudHome}
           onClose={closePopovers}
@@ -369,7 +378,7 @@ export function CallTargetButton({
         <div
           ref={keyRef}
           id={keyId}
-          className={cn("animate-pop-in absolute right-0 z-30 max-h-[calc(100dvh-80px)] w-[340px] max-w-[90vw] overflow-y-auto overscroll-contain rounded-xl shadow-2xl", composer ? "bottom-full mb-1.5" : "top-full mt-1.5")}
+          className={cn("animate-menu-in absolute right-0 z-30 max-h-[calc(100dvh-80px)] w-[340px] max-w-[90vw] overflow-y-auto overscroll-contain rounded-xl shadow-2xl", composer ? "bottom-full mb-1.5" : "top-full mt-1.5")}
         >
           <LiveKeyNeeded override={liveOverride} />
         </div>
@@ -384,7 +393,19 @@ export function CallTargetButton({
         >
           <div className="text-[13px] font-medium text-ink">{t("call.turns.unavailable")}</div>
           <div className="mt-1 text-[12px] leading-[1.45] text-ink-secondary">{reason}</div>
-          {canLive && (
+          {missingKey ? (
+            <button
+              type="button"
+              data-call-add-key={missingKey}
+              onClick={() => {
+                closePopovers();
+                dispatch(openKeySettings(listenKeyId(missingKey)));
+              }}
+              className="mt-2.5 rounded-lg bg-accent px-3 py-1.5 text-[12px] font-medium text-accent-ink hover:brightness-110"
+            >
+              {t("call.turns.addListenKey")}
+            </button>
+          ) : canLive && !(voiceSetupRequired && setupBot) && (
             <button
               type="button"
               onClick={() => {
@@ -392,7 +413,7 @@ export function CallTargetButton({
                 start("live");
               }}
               className="mt-2.5 mr-2 rounded-lg border border-hairline px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-raised"
-              title={callModeHint("live", { cloudHome, config: state.config })}
+              title={callModeHint("live", { cloudHome, config })}
             >
               {t("call.live.startInstead")}
             </button>
@@ -445,7 +466,7 @@ export function CallModeMenu({ id, mode, onChoose, onClose, placement = "header"
   onChoose: (mode: CallMode) => void;
   onClose: () => void;
 }) {
-  const { state } = useStore();
+  const config = useStoreSelector((state) => state.config);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     ref.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
@@ -460,7 +481,7 @@ export function CallModeMenu({ id, mode, onChoose, onClose, placement = "header"
         if (event.key === "Tab") onClose();
         else navigateThreadMenu(event);
       }}
-      className={cn("animate-pop-in absolute right-0 z-30 w-[280px] text-left", MENU_SHEET, placement === "composer" ? "bottom-full mb-1.5" : "top-full mt-1.5")}
+      className={cn("animate-menu-in absolute right-0 z-30 w-[280px] text-left", MENU_SHEET, placement === "composer" ? "bottom-full mb-1.5" : "top-full mt-1.5")}
     >
       {CALL_MODES.map((entry) => {
         const unavailable = entry.id === "turns" ? turnsUnavailable : null;
@@ -483,7 +504,7 @@ export function CallModeMenu({ id, mode, onChoose, onClose, placement = "header"
             <span className="min-w-0 flex-1">
               <span className={cn("block text-[14px] leading-[18px]", unavailable ? "text-ink-tertiary" : "text-ink")}>{t(entry.label)}</span>
               <span className="mt-0.5 block text-[12px] leading-[1.4] text-ink-secondary">
-                {unavailable ? `${unavailable.label}. ${unavailable.reason}` : callModeHint(entry.id, { cloudHome, config: state.config })}
+                {unavailable ? `${unavailable.label}. ${unavailable.reason}` : callModeHint(entry.id, { cloudHome, config })}
               </span>
             </span>
             {mode === entry.id && <Check size={14} className="mt-0.5 shrink-0 text-accent" aria-hidden="true" />}
@@ -507,16 +528,16 @@ export function CallOverlay({ bot }: { bot: Bot }) {
 }
 
 function Call({ bot }: { bot: Bot }) {
-  const { state, dispatch } = useStore();
+  const config = useStoreSelector((state) => state.config);
+  const dispatch = useStoreDispatch();
   // One bridge for the whole call: a voice change mid-call must not stop or hear through another.
-  const [bridge] = useState(() => speechBridge(state.config));
+  const [bridge] = useState(() => speechBridge(config));
   const speech = useSpeech();
   const initialPhase: Phase = bot.busy ? "working" : "listening";
   const [phase, setPhase] = useState<Phase>(initialPhase);
   const [heard, setHeard] = useState("");
   const [note, setNote] = useState<string | null>(null);
-  // The × hides this note's words only; "Try microphone" stays, since the call has stopped listening.
-  const [dismissedNote, setDismissedNote] = useState<string | null>(null);
+  const [noteFix, setNoteFix] = useState<{ note: string; key: KeyId } | null>(null);
   const pushToTalk = usePushToTalk(bot.id, bridge, phase === "listening", () => {
     setNote(t("call.turns.pushToTalkFailed"));
   });
@@ -572,8 +593,8 @@ function Call({ bot }: { bot: Bot }) {
     });
   }, [bridge, bot.id, move]);
 
-  const playbackRate = useRef(bot.voicePlaybackRate ?? state.config?.tts?.playbackRate ?? 1);
-  playbackRate.current = bot.voicePlaybackRate ?? state.config?.tts?.playbackRate ?? 1;
+  const playbackRate = useRef(bot.voicePlaybackRate ?? config?.tts?.playbackRate ?? 1);
+  playbackRate.current = bot.voicePlaybackRate ?? config?.tts?.playbackRate ?? 1;
   const say = useCallback(
     async (text: string) => {
       if (!alive.current || currentCall() !== bot.id) return false;
@@ -688,9 +709,10 @@ function Call({ bot }: { bot: Bot }) {
         return;
       }
       if (code === 1) {
-        setNote(
-          message ?? t(callSpeechEndNote(reason)),
-        );
+        const said = message ?? t(callSpeechEndNote(reason));
+        const key = callSpeechEndFix(reason);
+        setNote(said);
+        setNoteFix(key && { note: said, key });
         return;
       }
       if (phaseRef.current === "listening") listen();
@@ -847,17 +869,7 @@ function Call({ bot }: { bot: Bot }) {
         )}
       </div>
 
-      {note && (
-        <div className="flex max-w-[460px] flex-col items-center gap-2 text-center text-[13px] text-warning">
-          {note !== dismissedNote && <span className="flex items-start gap-1.5"><span className="min-w-0 break-words">{note}</span><DismissWarning onDismiss={() => setDismissedNote(note)} /></span>}
-          <button
-            onClick={listen}
-            className="rounded-full border border-warning/40 px-3 py-1.5 text-[12px] hover:bg-warning/10"
-          >
-            {t("call.turns.tryMicrophone")}
-          </button>
-        </div>
-      )}
+      {note && <CallNote callId={bot.id} note={note} fix={noteFix?.note === note ? noteFix.key : null} onRetry={listen} className="max-w-[460px]" />}
       {speech.error && <div className="max-w-[420px] text-center text-[13px] text-danger">{speech.error}</div>}
 
       <div className="flex items-center gap-3">

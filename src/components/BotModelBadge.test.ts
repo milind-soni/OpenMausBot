@@ -17,7 +17,7 @@ vi.mock("@/state/store", async (importOriginal) => {
   return { ...original, useStore: () => ({ state: { ...original.initialState, ...fixture.state }, dispatch: vi.fn() }) };
 });
 
-import { BotModelBadge, botModel } from "./BotModelBadge";
+import { BotEngineMark, BotModelBadge, botModel, botTooltip } from "./BotModelBadge";
 import { BotListItem, botRowProps, type BotRowProps } from "./Sidebar";
 
 const claude = {
@@ -42,18 +42,61 @@ describe("botModel", () => {
     expect(botModel(bot("claude", "claude-custom-7"), [claude])?.label).toBe("claude-custom-7");
   });
 
+  it("carries the catalog's provider for the chosen model", () => {
+    expect(botModel(bot("gateway", "google/gemini-3"), [gateway])).toEqual({ instance: gateway, label: "Gemini 3", provider: "google" });
+    expect(botModel(bot("gateway", "plain"), [gateway])).not.toHaveProperty("provider");
+  });
+
   it("finds nothing for an engine that is not installed", () => {
     expect(botModel(bot("gone", "opus"), [claude])).toBeNull();
   });
 });
 
+const gateway = {
+  instanceId: "gateway", driverKind: "codex", displayName: "Work gateway", snapshot: { state: "available" },
+  models: { default: "openai/gpt-5.6", options: [
+    { id: "openai/gpt-5.6", label: "GPT-5.6", custom: true, provider: "openai" },
+    { id: "google/gemini-3", label: "Gemini 3", custom: true, provider: "google" },
+    { id: "acme/one", label: "Acme One", custom: true, provider: "acme" },
+    { id: "plain", label: "Plain" },
+  ] },
+} as InstanceInfo;
+const GEMINI_PATH = 'fill="#8E75B2"';
+const markOf = (markup: string) => /data-provider-mark="(\w+)"/.exec(markup)?.[1];
+const badge = (model: string) => renderToStaticMarkup(createElement(BotModelBadge, { bot: bot("gateway", model), instances: [gateway], avatarSize: 44 }));
+
 describe("BotModelBadge", () => {
-  it("draws the engine mark, names only the model on hover and the engine too for screen readers", () => {
+  it("draws the connection's mark and names the model and its connection apart", () => {
     const markup = renderToStaticMarkup(createElement(BotModelBadge, { bot: bot("claude", "opus"), instances: [claude], avatarSize: 44 }));
     expect(markup).toContain('data-testid="model-badge"');
     expect(markup).toContain('aria-label="Model: Opus 4.1 (Claude)"');
-    expect(markup).toContain('title="Opus 4.1"');
+    expect(markup).toContain('title="Model: Opus 4.1 (Claude)"');
     expect(markup).toContain("<svg");
+  });
+
+  it("draws the model's own provider for a connection that serves several", () => {
+    const markup = badge("google/gemini-3");
+    expect(markup).toContain(GEMINI_PATH);
+    expect(markOf(markup)).toBe("brand");
+    expect(markup).toContain('title="Model: Gemini 3 (Google Gemini) · Connection: Work gateway"');
+    expect(markup).toContain('aria-label="Model: Gemini 3 (Google Gemini) · Connection: Work gateway"');
+  });
+
+  it("keeps the connection's mark when the provider has no mark of its own, and still names it", () => {
+    const known = badge("openai/gpt-5.6"), unknown = badge("acme/one"), connection = badge("plain");
+    expect(unknown).not.toContain(GEMINI_PATH);
+    expect(unknown.replace(/title="[^"]*"|aria-label="[^"]*"/g, "")).toBe(connection.replace(/title="[^"]*"|aria-label="[^"]*"/g, ""));
+    expect(unknown).toContain('title="Model: Acme One (acme) · Connection: Work gateway"');
+    expect(connection).toContain('title="Model: Plain (Work gateway)"');
+    expect(known).toContain('title="Model: GPT-5.6 (OpenAI) · Connection: Work gateway"');
+  });
+
+  it("gives the Simple row's mark and the row tooltip the same model and connection", () => {
+    const mark = renderToStaticMarkup(createElement(BotEngineMark, { bot: bot("gateway", "google/gemini-3"), instances: [gateway] }));
+    expect(mark).toContain(GEMINI_PATH);
+    expect(mark).toContain('aria-label="Model: Gemini 3 (Google Gemini) · Connection: Work gateway"');
+    expect(botTooltip({ ...bot("gateway", "google/gemini-3"), title: " Research ", chiefOfStaff: true }, [gateway]))
+      .toBe("Atlas · Research · Chief of Staff · Model: Gemini 3 (Google Gemini) · Connection: Work gateway");
   });
 
   it("draws nothing for an engine that is not installed", () => {

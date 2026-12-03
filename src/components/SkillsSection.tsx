@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { intlLocale, t } from "@/lib/i18n";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { useAdvancedMode } from "@/lib/interface-mode";
-import { useStore } from "@/state/store";
+import { sameItems, useStoreSelector } from "@/state/store-select";
 import { Card, Switch } from "./SettingsPrimitives";
 import { isSkillName } from "../../shared/skill-md";
 import type { SkillsLibrarySkillWire } from "../../shared/wire";
@@ -40,7 +40,6 @@ export function LibrarySkillMeta({ skill }: { skill: SkillsLibrarySkillWire }) {
 }
 
 export function SkillsSection() {
-  const { state } = useStore();
   const [skills, setSkills] = useState<SkillsLibrarySkillWire[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -62,7 +61,7 @@ export function SkillsSection() {
   const fileInput = useRef<HTMLInputElement>(null);
   const advanced = useAdvancedMode();
 
-  const bots = state.bots.filter((bot) => !bot.hidden);
+  const bots = useStoreSelector((state) => state.bots.filter((bot) => !bot.hidden), sameItems);
   const tags = useMemo(
     () => [...new Set(skills.flatMap((skill) => skill.tags))].sort((a, b) => a.localeCompare(b)),
     [skills],

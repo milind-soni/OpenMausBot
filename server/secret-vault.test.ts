@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { NOT_A_REF_TEXT, SECRET_FILE_TTL_MS, SECRET_FOLDER, SECRET_REF_TTL_MS, SecretVault } from "./secret-vault.ts";
+import { HELD_SECRET_MASK } from "./redact.ts";
 
 const ATLAS = { botId: "atlas", threadId: "thread-1" };
 const MCP = (path: readonly string[]) => path.length === 2 && (path[0] === "env" || path[0] === "headers");
@@ -184,5 +185,17 @@ posix("secret files", () => {
     expect(lstatSync(base).isDirectory()).toBe(true);
     expect(existsSync(join(base, "thread-1"))).toBe(false);
     expect(readFileSync(join(keep, "important"), "utf8")).toBe("x");
+  });
+});
+
+describe("held-secret redaction when many secrets are live", () => {
+  it("still masks a secret that has not expired once the list is full", () => {
+    const vault = new SecretVault(clock);
+    const oldest = "FIRST-secret-value";
+    vault.saveRef(ATLAS, "card-0", "first", oldest);
+    for (let index = 1; index <= 200; index += 1) {
+      vault.saveRef(ATLAS, `card-${index}`, `later ${index}`, `VALUE-${index}-padding`);
+    }
+    expect(vault.scrub(`token ${oldest}`)).toBe(`token ${HELD_SECRET_MASK}`);
   });
 });

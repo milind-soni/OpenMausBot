@@ -664,6 +664,7 @@ describe("agents-proxy MCP surface", () => {
       "vm_exec",
       "attach_file",
       "show_widget",
+      "show_draft",
       "show_html",
       "publish_page",
       "unpublish_page",

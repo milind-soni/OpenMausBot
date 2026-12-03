@@ -73,6 +73,8 @@ function profiles(): Record<string, Profile> {
   all["default+room+board"] = { env: { ...all["default+room"]!.env, OMB_TEAM_PEOPLE: "1", OMB_TEAM_BOARD: "1" } };
   // A bot whose person turned groups off; the fullest profile has every group on.
   all["default+tools-off"] = { env: { ...all.default!.env, OMB_TOOLS_OFF: "pages,meetings" } };
+  // A server whose teammateSkills is "off": a Chief keeps its tools but skill_manage loses the teammates action.
+  all["skills+teammates-off"] = { env: { ...all.skills!.env, OMB_TEAMMATE_SKILLS: "0" } };
   return all;
 }
 
@@ -94,39 +96,40 @@ const FULL = "skills+shared+voice+x+team+images+hosting";
 
 /** Bytes when the budget was last set; a profile may move at most 2% either way (lower it to lock in a win). */
 const BUDGET_BASELINE: Record<string, number> = {
-  "default": 62124,
-  "voice": 62905,
-  "shared": 64389,
-  "shared+voice": 65170,
-  "skills": 66241,
-  "skills+voice": 67022,
-  "skills+shared": 68506,
-  "skills+shared+voice": 69287,
-  "non-chief": 53751,
-  "voice+non-chief": 54532,
-  "shared+non-chief": 56016,
-  "shared+voice+non-chief": 56797,
-  "skills+non-chief": 57305,
-  "skills+voice+non-chief": 58086,
-  "skills+shared+non-chief": 59570,
-  "skills+shared+voice+non-chief": 60351,
-  "skills+shared+voice+cloud-home": 69043,
-  "skills+shared+voice+non-chief+cloud-home": 60107,
-  "default+legacy-switches": 62124,
-  "default+mausbot": 62775,
-  "skills+shared+voice+mausbot": 69938,
-  "skills+shared+voice+x": 73126,
-  "skills+shared+voice+x+team": 73126,
-  "default+no-computer-pick": 60912,
-  "default+room": 56857,
-  "non-chief+room": 48309,
-  "skills+shared+voice+x+team+images": 75073,
-  "default+images": 64071,
-  "skills+shared+voice+x+team+images+hosting": 76997,
-  "default+hosting": 63987,
-  "default+tools-off": 57807,
-  "skills+shared+voice+x+team+board": 75166,
+  "default": 63964,
+  "voice": 64745,
+  "shared": 66229,
+  "shared+voice": 67010,
+  "skills": 66053,
+  "skills+voice": 66834,
+  "skills+shared": 68318,
+  "skills+shared+voice": 69099,
+  "non-chief": 55416,
+  "voice+non-chief": 56197,
+  "shared+non-chief": 57681,
+  "shared+voice+non-chief": 58462,
+  "skills+non-chief": 57839,
+  "skills+voice+non-chief": 58620,
+  "skills+shared+non-chief": 60104,
+  "skills+shared+voice+non-chief": 60885,
+  "skills+shared+voice+cloud-home": 68855,
+  "skills+shared+voice+non-chief+cloud-home": 60641,
+  "default+legacy-switches": 63964,
+  "default+mausbot": 64615,
+  "skills+shared+voice+mausbot": 69750,
+  "skills+shared+voice+x": 72938,
+  "skills+shared+voice+x+team": 72938,
+  "default+no-computer-pick": 62752,
+  "default+room": 58145,
+  "non-chief+room": 49597,
+  "skills+shared+voice+x+team+images": 74885,
+  "default+images": 65911,
+  "skills+shared+voice+x+team+images+hosting": 76809,
+  "default+hosting": 65888,
+  "default+tools-off": 59335,
+  "skills+shared+voice+x+team+board": 75700,
   "default+room+board": 59189,
+  "skills+teammates-off": 65722,
 };
 
 const RPC_PREFIX = '{"jsonrpc":"2.0","id":1,"result":';
@@ -230,6 +233,7 @@ describe("agents proxy tools/list golden", () => {
         if (profile.env.OMB_CLOUD_HOME === "1" && (tool.name === "select_computer" || OWN_CLOUD_TOOLS.includes(tool.name))) continue;
         if (profile.env.OMB_CHIEF_OF_STAFF === "0" && (CHIEF_TARGET_TOOLS.includes(tool.name) || tool.name === "skill_manage")) continue;
         if (profile.env.OMB_MAUSBOT === "1" && MAUSBOT_TOOLS.includes(tool.name)) continue;
+        if (profile.env.OMB_TEAMMATE_SKILLS === "0" && tool.name === "skill_manage") continue;
         if (profile.env.OMB_TEAM_BOARD === "1" && BOARD_TOOLS.includes(tool.name)) continue;
         expect(JSON.stringify(tool), `${name}: ${tool.name}`).toBe(full.get(tool.name));
       }
@@ -383,6 +387,20 @@ describe("agents proxy tools/list golden", () => {
       for (const trigger of ["trigger_info", "trigger", "delete_trigger"]) {
         expect(tools.get(trigger)!.inputSchema.properties, `${name}: ${trigger}`).toHaveProperty("for_bot_id");
       }
+    }
+  });
+
+  it("keeps a Chief's tools where the server turned teammates' skills off, leaving out only skill_manage's teammates action", () => {
+    type SchemaTool = Tool & { inputSchema: { properties: Record<string, { enum?: string[] }> } };
+    const off = toolsOf(wires["skills+teammates-off"]!) as SchemaTool[];
+    const chief = toolsOf(wires.skills!) as SchemaTool[];
+    expect(off.map((tool) => tool.name)).toEqual(chief.map((tool) => tool.name));
+    const skillManage = off.find((tool) => tool.name === "skill_manage")!;
+    expect(skillManage.inputSchema.properties.action!.enum).not.toContain("teammates");
+    expect(skillManage.inputSchema.properties).not.toHaveProperty("changes");
+    expect(JSON.stringify(skillManage)).toBe(JSON.stringify((toolsOf(wires["skills+non-chief"]!) as SchemaTool[]).find((tool) => tool.name === "skill_manage")));
+    for (const tool of off.filter((one) => one.name !== "skill_manage")) {
+      expect(JSON.stringify(tool), tool.name).toBe(JSON.stringify(chief.find((one) => one.name === tool.name)));
     }
   });
 

@@ -1,3 +1,4 @@
+import { optimisticMessageId } from "@/state/optimistic-send";
 import type { Message } from "@/state/store";
 
 /** Whether the mascot and its status line show under the transcript. They stay for the whole turn: a bot's text in the
@@ -16,6 +17,12 @@ export function showWorkingDots(
   if (!settledReply) return true;
   if (speakerBotId !== undefined && lastMessage.from?.botId !== speakerBotId) return true;
   return !turnEnded;
+}
+
+/** Whether the newest row is the person's send the server has not yet taken: its optimistic stand-in. A send it refuses
+ * is taken back. (hooks/use-awaiting-turn carries the wait on to the frame that says the bot is busy.) */
+export function awaitingTurn(lastMessage: Message | undefined): boolean {
+  return lastMessage?.role === "user" && lastMessage.sendId !== undefined && lastMessage.id === optimisticMessageId(lastMessage.sendId);
 }
 
 export function awaitedMemberId(

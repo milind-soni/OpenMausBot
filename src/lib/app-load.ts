@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { track } from "@/lib/analytics";
 import { allow, APP_LOAD_WAITING } from "@/lib/analytics-allowlist";
 import { LIVE_PHASES, livePhase } from "@/lib/live-events";
-import { useStore } from "@/state/store";
+import { sameFields, useStoreSelector } from "@/state/store-select";
 
 export const SLOW_LOAD_MS = 30_000;
 
@@ -19,10 +19,14 @@ const sincePageStart = () => Math.round(performance.now() / 100) / 10;
 /** Once per page: when the app has its server, its data and its settings (`ready`), or that it still waits for one of
  * them SLOW_LOAD_MS after the page started (`slow`), with what its live connection is doing then (`phase`). */
 export function useAppLoadSignal(): void {
-  const { state } = useStore();
-  const waiting = loadWaitingFor(state);
+  const { waiting, onboarded } = useStoreSelector(
+    (state) => ({
+      waiting: loadWaitingFor(state),
+      onboarded: Boolean(state.config?.onboarding?.completedAt),
+    }),
+    sameFields,
+  );
   const sent = useRef<{ ready?: true; slow?: true }>({});
-  const onboarded = Boolean(state.config?.onboarding?.completedAt);
   useEffect(() => {
     if (waiting !== null || sent.current.ready) return;
     sent.current.ready = true;
