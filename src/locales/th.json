@@ -8621,6 +8621,8 @@
   "grokMove.connect.linkLabel": "ลิงก์สำหรับ Grok Bot",
   "grokMove.connect.copy": "คัดลอกลิงก์",
   "grokMove.connect.where": "ใน Grok Bot เปิดเชื่อมต่อแอป เลือกเพิ่มตัวเชื่อมต่อแบบกำหนดเองด้านล่าง ตั้งชื่อ MausBot วางลิงก์นี้เป็น URL เซิร์ฟเวอร์ แล้วเลือกเพิ่มปลั๊กอิน จากนั้นเพิ่มบอท MausBot แล้วขอให้ย้ายบอทของคุณ",
+  "grokMove.connect.private": "ลิงก์ใช้ได้หนึ่งชั่วโมงขณะที่ MausBot เปิดอยู่ โดยส่งผ่าน Cloudflare มายังคอมพิวเตอร์เครื่องนี้ และไม่เก็บไว้ที่อื่น ใครมีลิงก์ก็ส่งบอทมาที่นี่ได้ เก็บไว้เป็นส่วนตัว",
+  "grokMove.connect.stopped": "ลิงก์หยุดทำงานแล้ว สร้างลิงก์ใหม่แล้ววางใน Grok Bot แทนลิงก์เดิม",
   "grokMove.connect.addBot": "เพิ่มบอท MausBot ใน Grok Bot",
   "grokMove.connect.arrived": "ได้รับจาก Grok Bot แล้ว: {names}",
   "grokMove.connect.failed": "สร้างลิงก์ไม่ได้ ตรวจสอบว่าออนไลน์แล้วลองอีกครั้ง",

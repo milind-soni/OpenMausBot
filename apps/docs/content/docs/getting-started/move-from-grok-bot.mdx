@@ -89,16 +89,16 @@ Choose **Move another Bot** for the next one, or **Done**.
 
 ## Pages and files
 
-Pages and files are not on your computer, so the Bot's written setup can't carry them. The Grok Bot connector can: it is a link you add to Grok Bot once, which the MausBot bot there sends things through. This works on the desktop app, with your bots on this computer.
+Pages and files are not on your computer, so the Bot's written setup can't carry them. The Grok Bot connector can: it is a link you add to Grok Bot as a custom connector, which the MausBot bot there sends things through. This works on the desktop app, with your bots on this computer. The link works for an hour while MausBot is open, and ends when you close Move from Grok Bot or once what came through it is imported.
 
 1. In **Move from Grok Bot**, under **Connect Grok Bot**, choose **Get the link**, and add it in Grok Bot as the dialog says. Then choose **Add the MausBot bot in Grok Bot**.
 2. Ask that bot to move your Bots with their pages and files. For each Bot it sends the setup first, then each page, then each file.
 3. MausBot shows *Arrived from Grok Bot* with the Bots' names. Choose **Use these**. *What would come over* names each Bot's pages and counts its files.
 4. Choose **Import**. The report counts the pages and files that came over, and names any that could not be brought.
 
-If you imported a Bot's setup before its pages arrived, choose **Use these** again when they do: the Bot is listed as already here, and **Import** brings its pages and files into the bot you have.
+If you imported a Bot's setup before its pages arrived, get a new link and have them sent again: the Bot is listed as already here, and **Import** brings its pages and files into the bot you have.
 
-Nothing a Bot sends is saved to disk or shown to a bot until you choose **Import**. Grok Bot can add to what is waiting and see how much there is, and can never read any of it back. A link holds up to 1,000 pages and files, 64 MB in all, until you import them. A page or file that holds a key is refused.
+Nothing a Bot sends is saved to disk or shown to a bot until you choose **Import**. Grok Bot can add to what is waiting and see how much there is, and can never read any of it back. A link holds up to 1,000 pages and files, 64 MB in all. A page over 1 MB, a file over 3 MB, and a page or file that holds a key are refused.
 
 ## After you import
 
@@ -146,7 +146,7 @@ It never opens Grok Bot's sign-in files or cookies, or the chat of a Bot you are
 | *No chat came over: the Grok Bot app has none saved for this Bot.* | The Grok Bot app keeps no copy of that chat here. Open the Bot's chat in the Grok Bot app, then delete the moved bot and move it again. |
 | *Pages or files arrived for …, but not the setup.* | Ask the MausBot bot in Grok Bot to send that Bot's setup too. Its pages and files wait until then. |
 | *Couldn't be brought over: …* | That page could not be shown, or that file's folder could not be written. Ask the MausBot bot in Grok Bot to send it again. |
-| *Its pages and files couldn't be brought over. They are still waiting.* | Choose **Import** again. |
+| *Its pages and files couldn't be brought over. They are still waiting.* | Choose **Import** again before you close Move from Grok Bot. |
 
 ## Not the same as Backups
 

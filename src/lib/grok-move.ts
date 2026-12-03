@@ -24,56 +24,35 @@ export function lookForGrokBot(): Promise<GrokLook> {
 /** The MausBot bot in Grok Bot: it sends each Bot's setup to the link below. */
 export const MAUSBOT_GROK_TEMPLATE_URL = "https://x.ai/bot/3i4Tvjckmdk05UwntFeNo";
 
-/** A task Grok Bot handed off through the link, as the app shows it. */
-export interface GrokHandoff {
-  title: string;
-  state: "working" | "needs_you" | "done" | "failed" | "stopped";
-  botId: string;
-  threadId: string;
-  at: number;
-}
-
-/** `elsewhere`: another copy of the app took the link, and this one stays away until asked to take it back. */
-export type GrokReach = "connecting" | "connected" | "elsewhere";
-
-/** The link Grok Bot sends Bots and tasks to, when this app can have one, what arrived through it and the last handoffs. */
+/** The link Grok Bot sends Bots, pages and files to, when this app can make one, and what arrived through it. */
 export interface GrokConnector {
   available: boolean;
-  /** While the connector is on: its link, the same for as long as it stays on. */
   connectorUrl?: string;
-  /** While the connector is on: whether Grok Bot's calls reach this app now. */
-  reach?: GrokReach;
+  /** The link was made and no longer works; what arrived through it is still here. */
+  stopped: boolean;
   arrived: GrokLook["files"];
   /** Every page and file waiting to be imported: whose it is and its title or path, never its content. */
   assets: GrokAsset[];
   /** The last arrival's number: the next look asks for what came after it. */
   seq: number;
-  handoffs: GrokHandoff[];
 }
 
 export interface GrokAsset { kind: "page" | "file"; bot: string; name: string }
 
-/** A look that asks for no arrivals. */
-export const NO_ARRIVALS = Number.MAX_SAFE_INTEGER;
-
-const REACHES: readonly string[] = ["connecting", "connected", "elsewhere"] satisfies GrokReach[];
-
-/** POST turns the link on (or gives the one already on, or takes it back from another copy of the app) or, with `taken`,
- * lets go of what was imported up to that number; GET looks for what arrived after `after`; DELETE turns the link off. */
-export async function grokConnector(method: "GET" | "POST" | "DELETE", after = 0, taken?: number): Promise<GrokConnector> {
-  const answer = await api<{ available?: boolean; link?: { url?: unknown; reach?: unknown }; arrived?: Array<{ seq: number; at: number; text: string }>; assets?: GrokAsset[]; handoffs?: GrokHandoff[] } | null>(
+/** POST opens the link (or gives the one already open; a new one takes a few seconds), GET looks for what arrived after `after`, DELETE ends it. */
+export async function grokConnector(method: "GET" | "POST" | "DELETE", after = 0): Promise<GrokConnector> {
+  const answer = await api<{ available?: boolean; connectorUrl?: string; stopped?: boolean; arrived?: Array<{ seq: number; at: number; text: string }>; assets?: GrokAsset[] } | null>(
     `/api/setup-import/grok/connector${method === "GET" && after ? `?after=${after}` : ""}`,
-    { method, timeoutMs: 60_000, ...(method === "POST" ? { body: JSON.stringify(taken === undefined ? {} : { taken }) } : {}) },
+    { method, timeoutMs: 60_000, ...(method === "POST" ? { body: "{}" } : {}) },
   );
   const arrived = Array.isArray(answer?.arrived) ? answer.arrived : [];
-  const link = answer?.link;
   return {
     available: answer?.available === true,
-    ...(typeof link?.url === "string" && typeof link.reach === "string" && REACHES.includes(link.reach) ? { connectorUrl: link.url, reach: link.reach as GrokReach } : {}),
+    ...(typeof answer?.connectorUrl === "string" ? { connectorUrl: answer.connectorUrl } : {}),
+    stopped: answer?.stopped === true,
     arrived: arrived.map((item) => ({ name: String(item.seq), modifiedAt: item.at, text: item.text })),
     assets: Array.isArray(answer?.assets) ? answer.assets.map(({ kind, bot, name }) => ({ kind, bot, name })) : [],
-    seq: arrived.reduce((last, item) => Math.max(last, item.seq), taken ?? after),
-    handoffs: Array.isArray(answer?.handoffs) ? answer.handoffs : [],
+    seq: arrived.reduce((last, item) => Math.max(last, item.seq), after),
   };
 }
 
