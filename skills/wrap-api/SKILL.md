@@ -1,12 +1,12 @@
 ---
 name: wrap-api
-description: "Turn an HTTP API into tools you can call: a small MCP server in your shared bot folder that you add to yourself with mcp_server, prove with a real call, and back with a short skill. Use when the person asks you to wrap an API, make tools or an MCP server for a service, or use a service's API that no connected app or MCP server already covers."
+description: "Turn an HTTP API into tools you can call: a small MCP server in your shared bot folder that you connect with mcp_server, prove with a real call, and back with a short skill. Use when the person asks you to wrap an API, make tools or an MCP server for a service, or use a service's API that no connected app or MCP server already covers."
 ---
 
 # Wrap an API
 
-You turn an HTTP API into an MCP server that runs on the computer MausBot runs on, connect it to yourself, prove a real
-call works, and write a skill that says when to use it. The person gets tools that last across chats. Keys stay in the
+You turn an HTTP API into an MCP server that runs on the computer MausBot runs on, connect it with `mcp_server`, prove a
+real call works, and write a skill that says when to use it. The person gets tools that last across chats. Keys stay in the
 app: never in a file, a command or the chat.
 
 Before you build, check that nothing covers it already: `mcp_server` list, your connected apps, and whether the service
@@ -28,14 +28,16 @@ Ask the person only when the jobs are unclear. Otherwise go.
 
 ## 2. Build it
 
-`node --version` must say 18 or later. If Node is missing or older, tell the person they need it from nodejs.org and stop.
+`<root>` is the folder named by this skill's `root`; it holds the files below. `sharedBotFolder` is in your file
+locations. `node --version` must say 18 or later. If Node is missing or older, tell the person they need it from
+nodejs.org and stop.
 
 1. Make `<sharedBotFolder>/apis/<name>/`. `<name>` is short: lowercase letters, digits and hyphens, starting with a
    letter, at most 32 characters. It is also the MCP server's name.
-2. Copy `<root>/mcp-stdio.mjs` into it unchanged. It speaks MCP, sends the key, goes through the proxy your commands use,
-   and cuts answers over 20,000 characters.
+2. Copy `<root>/mcp-stdio.mjs` into it unchanged. It speaks MCP, sends the key, goes through the proxy your commands
+   use, keeps the key on the API's own host and out of every answer, and cuts answers over 100,000 characters.
 3. Copy `<root>/server.example.mjs` to `server.mjs` there and replace the example with your tools:
-   - `name`, `baseUrl`, and `auth` when there is a key: `{ env: "ACME_API_KEY", header: "Authorization", prefix:
+   - `name`, `baseUrl` (https), and `auth` when there is a key: `{ env: "ACME_API_KEY", header: "Authorization", prefix:
      "Bearer " }` or `{ env: "ACME_API_KEY", query: "api_key" }`. Name the variable after the service. Never use
      `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` or `GOOGLE_API_KEY`: the app swaps those.
    - Each tool: a `snake_case` name, a description that says when to use it and what comes back (with units), an
@@ -51,24 +53,34 @@ Ask the person only when the jobs are unclear. Otherwise go.
 
 ## 3. Connect it
 
-1. With a key: `request_credential` with `label` "<Service> API key", a `reason` that says where to find it, and
-   `delivery` "ref". End the turn; you resume when the person saves it.
-2. `mcp_server` add: `name`, `command` "node", `args` [the absolute path of `server.mjs`], and with a key `env`
-   {"ACME_API_KEY": "<the secretRef>"}.
-3. `mcp_server` test. On a failure, read it, fix `server.mjs`, `mcp_server` restart, test again.
+`mcp_server` add with `name`, `command` "node" and `args` [the absolute path of `server.mjs`]. Leave `env` out even
+when it needs a key; the key comes last (step 5).
 
-The new tools reach you from your next turn, not this one.
+- At Full access, add turns it on and tests it. If the test fails, fix `server.mjs`, `mcp_server` restart, then test.
+- Below Full access, it is saved switched off and the person gets a card to turn it on. Do steps 4 to 6, then end the
+  turn.
+
+`mcp_server` says when its tools reach you. As soon as you have them, call one read-only tool for real.
 
 ## 4. Write its skill
 
-`skill_manage` create `<name>-api`, under 40 lines. Its description names the service and the jobs, so it comes up when
-they are asked for. The body holds what the tool descriptions cannot: which tool to call first, how to get an id
-another tool needs, limits and units, and what the API cannot do. Name the folder it lives in.
+`skill_manage` create with a `skill_md` whose frontmatter `name` is `<name>-api`, under 40 lines. Its description names
+the service and the jobs, so it comes up when they are asked for. The body holds what the tool descriptions cannot:
+which tool to call first, how to get an id another tool needs, limits and units, and what the API cannot do. Name the
+folder it lives in.
 
-## 5. Tell the person
+## 5. The key, last
+
+Skip this without a key. Otherwise this guide may not be with you when the person saves it, so say in your message
+what comes next: once it is saved, you add it to the server and try a call. Then `request_credential` with `label`
+"<Service> API key", a `reason` that says where to find it, and `delivery` "ref", and end the turn. When you resume,
+`mcp_server` update the server with `env` {"ACME_API_KEY": "<the secretRef>"} and call one read-only tool once you
+have its tools. A tool that answers "ACME_API_KEY is not set" says the same.
+
+## 6. Tell the person
 
 One short message: the tools you made, one line each; that they run on this computer while MausBot is open; that the
-key, if any, stays in the app; and one thing to ask you to try it. If a key is still missing, say what to paste.
+key, if any, stays in the app; and one thing to ask you to try it.
 
 ## Later
 

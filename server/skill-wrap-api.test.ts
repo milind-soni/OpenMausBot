@@ -44,11 +44,16 @@ describe("wrap-api skill guide", () => {
       "here's their OpenAPI spec, give yourself tools for it",
       "Wrap the Frankfurter currency API so you can convert money for me",
       "can you make the Stripe API into tools for yourself?",
+      "wrap the Frankfurter API for me",
     ]) expect(ids(text), text).toContain("wrap-api");
     for (const text of [
       "let's wrap this up for today",
       "wrap the text in quotes",
       "wrap the fetch call in a try/catch",
+      "turn these notes into a tool comparison table",
+      "update the openapi spec in our repo",
+      "fix the swagger docs",
+      "the mcp server from yesterday keeps crashing",
       "why does the API return 500 on login?",
       "what's the weather in Paris?",
       "summarize this email",
@@ -75,6 +80,14 @@ describe("wrap-api server, end to end against a stand-in API on loopback", () =>
       if (url.pathname === "/v1/items") {
         response.statusCode = 401;
         return response.end("bad key");
+      }
+      if (url.pathname === "/v1/echo") {
+        response.setHeader("content-type", "application/json");
+        return response.end(JSON.stringify({ next: `${base}/echo?page=2&api_key=${url.searchParams.get("api_key")}` }));
+      }
+      if (url.pathname === "/v1/refuse") {
+        response.statusCode = 401;
+        return response.end(`invalid key ${url.searchParams.get("api_key")}`);
       }
       if (url.pathname === "/v1/big") {
         response.setHeader("content-type", "application/json");
@@ -107,6 +120,8 @@ serve({
     { name: "big", description: "A huge answer.", inputSchema: { type: "object", properties: {} }, run: (_, api) => api.get("/big") },
     { name: "missing", description: "A 404.", inputSchema: { type: "object", properties: {} }, run: (_, api) => api.get("/missing") },
     { name: "elsewhere", description: "Another host.", inputSchema: { type: "object", properties: {} }, run: (_, api) => api.get("http://127.0.0.2:9/steal") },
+    { name: "echo", description: "Echoes the key.", inputSchema: { type: "object", properties: {} }, run: (_, api) => api.get("/echo") },
+    { name: "refuse", description: "Repeats the key in a 401.", inputSchema: { type: "object", properties: {} }, run: (_, api) => api.get("/refuse") },
   ],
 });
 `;
@@ -125,7 +140,7 @@ serve({
   it("passes MausBot's own MCP server test, the one mcp_server test runs", async () => {
     const probed = await probeMcpServer({ command: process.execPath, args: [join(folder, "server.mjs")], env: { STAND_IN_KEY: "key-1" }, enabled: true }, 15_000);
     expect(probed).toMatchObject({ ok: true });
-    expect(probed.ok && probed.tools.map((tool) => tool.name)).toEqual(["search_items", "big", "missing", "elsewhere"]);
+    expect(probed.ok && probed.tools.map((tool) => tool.name)).toEqual(["search_items", "big", "missing", "elsewhere", "echo", "refuse"]);
   });
 
   it("lists each tool with its schema and annotations", async () => {
@@ -151,17 +166,30 @@ serve({
     expect(text(missing)).toBe("GET /v1/missing answered HTTP 404: no such thing");
     const big = await tryServer(join(folder, "server.mjs"), "big", {}, env());
     expect(big.isError).toBeUndefined();
-    expect(text(big).length).toBeLessThan(20_200);
+    expect(text(big).length).toBeGreaterThan(100_000);
+    expect(text(big).length).toBeLessThan(100_200);
     expect(text(big)).toMatch(/\[Cut: \d+ more characters\. Ask for fewer results or fewer fields\.\]$/);
   });
 
-  it("never sends the key to another host, and never repeats a key from the address in an error", async () => {
+  it("never sends the key to another host, and never lets an answer or an error carry it back to the model", async () => {
     seen.length = 0;
     const elsewhere = await tryServer(join(folder, "server.mjs"), "elsewhere", {}, env());
     expect(text(elsewhere)).toMatch(/http:\/\/127\.0\.0\.2:9 is not this API's address/);
     const inQuery = await tryServer(join(folder, "query-key.mjs"), "missing", {}, env());
     expect(text(inQuery)).toBe("GET /v1/missing answered HTTP 404: no such thing");
     expect(seen).toEqual([{ url: "/v1/missing?api_key=key-1", authorization: undefined }]);
+    const keyEnv = env({ STAND_IN_KEY: "k3y/with+odd=chars" });
+    const echoed = text(await tryServer(join(folder, "query-key.mjs"), "echo", {}, keyEnv));
+    expect(echoed).toContain("api_key=[key]");
+    const refused = text(await tryServer(join(folder, "query-key.mjs"), "refuse", {}, keyEnv));
+    expect(refused).toBe("GET /v1/refuse answered HTTP 401: invalid key [key]");
+    expect(`${echoed}${refused}`).not.toMatch(/k3y/);
+  });
+
+  it("refuses to send a key to a plain http address that is not this computer", async () => {
+    const plain = join(folder, "plain-http.mjs");
+    writeFileSync(plain, readFileSync(join(folder, "server.mjs"), "utf8").replace(JSON.stringify(base), JSON.stringify("http://api.example.test/v1")));
+    await expect(tryServer(plain, undefined, {}, env())).rejects.toThrow(/a key goes only to an https address, not http:\/\/api\.example\.test/);
   });
 
   it("reaches an https API through the CONNECT proxy a boxed bot's commands must use", async () => {

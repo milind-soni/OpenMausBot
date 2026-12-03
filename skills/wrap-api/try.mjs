@@ -2,10 +2,12 @@
 //   node try.mjs <server.mjs>                     lists its tools
 //   node try.mjs <server.mjs> <tool> '<json args>'  calls one and prints the answer (exit 1 if the tool failed)
 import { spawn } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
-const TIMEOUT_MS = 45_000;
+// Longer than one proxied call can take: 30 s to connect plus 30 s for the answer.
+const TIMEOUT_MS = 70_000;
 
 export function tryServer(server, tool, args = {}, env = process.env) {
   return new Promise((done, fail) => {
@@ -47,7 +49,14 @@ export function tryServer(server, tool, args = {}, env = process.env) {
   });
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+const startedAs = (() => {
+  try {
+    return realpathSync(process.argv[1] ?? "");
+  } catch {
+    return "";
+  }
+})();
+if (startedAs === realpathSync(fileURLToPath(import.meta.url))) {
   const [server, tool, json] = process.argv.slice(2);
   if (!server) {
     console.error("usage: node try.mjs <server.mjs> [tool] ['<json args>']");

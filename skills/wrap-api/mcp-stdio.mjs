@@ -8,9 +8,10 @@ import tls from "node:tls";
 const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_ANSWER_BYTES = 5_000_000;
-/** A tool's answer is cut past this many characters, so one call cannot fill the model's context. */
-export const MAX_RESULT_CHARS = 20_000;
+/** A backstop past the harness's own trim (8,000 characters, JSON-aware, the rest kept in a file), which some engines lack. */
+export const MAX_RESULT_CHARS = 100_000;
 const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 export function proxyFor(url, env) {
   if (url.protocol !== "https:") return null;
@@ -74,6 +75,7 @@ async function send(url, { method, headers, body }, env) {
 export function createApi({ baseUrl, auth = null, userAgent = "OpenMausBot wrap-api" }, env = process.env) {
   const base = new URL(baseUrl);
   if (auth && (typeof auth.env !== "string" || !auth.env || !(auth.header || auth.query))) throw new Error("auth needs env and either header or query");
+  if (auth && base.protocol !== "https:" && !LOOPBACK.has(base.hostname)) throw new Error(`a key goes only to an https address, not ${base.origin}`);
   async function request(method, path, { query, body, headers } = {}) {
     // A full address (a next-page link) must stay on the API's own host, so the key never goes anywhere else.
     const url = /^https?:\/\//i.test(path) ? new URL(path) : new URL(`${base.href.replace(/\/$/, "")}/${String(path).replace(/^\//, "")}`);
@@ -84,7 +86,7 @@ export function createApi({ baseUrl, auth = null, userAgent = "OpenMausBot wrap-
     const sent = { Accept: "application/json", "User-Agent": userAgent, ...headers };
     if (auth) {
       const key = env[auth.env];
-      if (!key) throw new Error(`${auth.env} is not set. Add the key to this MCP server's env with mcp_server update.`);
+      if (!key) throw new Error(`${auth.env} is not set. Ask the person for the key with request_credential (delivery "ref"), then mcp_server update this server with env {"${auth.env}": "<the secretRef>"}.`);
       if (auth.query) url.searchParams.set(auth.query, key);
       else sent[auth.header] = `${auth.prefix ?? ""}${key}`;
     }
@@ -139,6 +141,12 @@ export function serve({ name, version = "0.1.0", baseUrl, auth = null, tools, us
   checkTools(tools);
   const api = createApi({ baseUrl, auth, userAgent: userAgent ?? `${name} (OpenMausBot wrap-api)` });
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
+  // APIs echo keys back (next-page links, "invalid key ..." errors); none may reach the model.
+  const redact = (text) => {
+    const key = auth ? process.env[auth.env] : "";
+    if (!key || key.length < 4) return text;
+    return [key, encodeURIComponent(key)].reduce((out, secret) => out.split(secret).join("[key]"), text);
+  };
   // stdout carries only protocol messages: a stray console.log in a tool would break the connection.
   console.log = console.info = console.debug = console.error;
   const write = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -150,9 +158,9 @@ export function serve({ name, version = "0.1.0", baseUrl, auth = null, tools, us
     const missing = (tool.inputSchema.required ?? []).filter((key) => args[key] === undefined || args[key] === null || args[key] === "");
     if (missing.length) return { content: [{ type: "text", text: `Missing ${missing.join(", ")}.` }], isError: true };
     try {
-      return { content: [{ type: "text", text: resultText(await tool.run(args, api)) }] };
+      return { content: [{ type: "text", text: redact(resultText(await tool.run(args, api))) }] };
     } catch (error) {
-      return { content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }], isError: true };
+      return { content: [{ type: "text", text: redact(error instanceof Error ? error.message : String(error)) }], isError: true };
     }
   }
 

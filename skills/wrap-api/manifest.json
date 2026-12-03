@@ -29,7 +29,6 @@
     "tools for their api",
     "tools for this api",
     "mcp server for",
-    "mcp server from",
     "mcp for the",
     "mcp for this",
     "mcp for their",
@@ -45,21 +44,18 @@
     "use their api",
     "use its api",
     "connect to their api",
-    "openapi spec",
-    "swagger",
     "api so you",
     "api so that you",
     "api for yourself",
     "api you can use",
-    "into a tool",
-    "into tools",
     "into an mcp",
     "as an mcp",
     "tools for yourself",
     "tool for yourself",
     "yourself tools",
     "yourself a tool",
-    "yourself an mcp"
+    "yourself an mcp",
+    "api for me"
   ],
   "requiredCapabilities": []
 }
