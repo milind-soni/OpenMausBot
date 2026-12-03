@@ -56,6 +56,7 @@ export const RENDERER_TESTS_ELSEWHERE = [
   "server/cancelled-turn.e2e.test.ts",
   "server/cloud-team-gateway-mcp.e2e.test.ts",
   "server/drafts.test.ts",
+  "server/host/grok-handoff.test.ts",
   "server/index.test.ts",
   "server/model-providers-docs.test.ts",
   "server/task-timeline.test.ts",
