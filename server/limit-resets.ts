@@ -19,7 +19,7 @@ const SOON_AFTER_REFUSAL_MS = 5_000;
 type Driver = EngineLimit["driver"];
 
 /** The drivers whose plan usage gives a limit to show. */
-const REPORTED_DRIVERS: ReadonlySet<string> = new Set(["claude", "codex", "grokBuild", "opencode"]);
+const REPORTED_DRIVERS: ReadonlySet<string> = new Set(["claude", "codex", "opencode"]);
 
 function windowLine(name: LimitWindowName, window: PlanWindow): { window: LimitWindowName; used: number; resetsAt: number | null } | null {
   if (!window.available || window.usedPercent === null) return null;

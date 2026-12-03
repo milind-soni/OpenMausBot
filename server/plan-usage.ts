@@ -10,11 +10,8 @@ import { codexHome } from "./drivers/codex-identity.ts"; import { chatgptAccount
 import { codexHasCredits } from "./codex-credits.ts";
 import { claudeExtraLabel, claudeModelWindow, claudeScopedWeekly } from "./claude-usage-models.ts";
 import { sealedFixture } from "./env-path.ts";
-import { DATA_DIR } from "./config.ts";
-import { GROK_BUILD_BACKEND_URL } from "./drivers/grok-build/account.ts";
-import { grokBuildDirectory, GrokBuildCredentials } from "./drivers/grok-build/credentials.ts";
 
-export type PlanDriver = "claude" | "codex" | "grokBuild" | "opencode";
+export type PlanDriver = "claude" | "codex" | "opencode";
 
 export interface PlanWindow {
   available: boolean;
@@ -110,8 +107,6 @@ export interface CredentialSource {
   env?: NodeJS.ProcessEnv;
   now?: () => number;
   readClaudeKeychain?: (service: string) => string | null | Promise<string | null>;
-  /** Where Grok Build instances keep their sign-ins; the server's data folder unless a test names another. */
-  grokBuildDataDir?: string;
 }
 
 const PROVIDER_TIMEOUT_MS = 8_000;
@@ -125,8 +120,6 @@ const EXTRA_USAGE = "Extra Usage";
 
 const CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 const CODEX_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
-const GROK_BUILD_EXCHANGE_URL = `${GROK_BUILD_BACKEND_URL}/auth/exchange_user_api_key`;
-const GROK_BUILD_USAGE_URL = `${GROK_BUILD_BACKEND_URL}/aiserver.v1.DashboardService/GetCurrentPeriodUsage`;
 // OpenCode Go's own allowance: the rolling window, the weekly one and the month's, as the CLI reads them.
 const OPENCODE_GO_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
 
@@ -135,12 +128,11 @@ const FIVE_HOUR_MAX_SECONDS = 8 * 3600;
 const WEEK_MIN_SECONDS = 5 * 86400;
 const WEEK_MAX_SECONDS = 9 * 86400;
 
-const DRIVER_OF: Record<string, PlanDriver> = { claudeAgent: "claude", codex: "codex", grokBuild: "grokBuild", opencodeGo: "opencode" };
+const DRIVER_OF: Record<string, PlanDriver> = { claudeAgent: "claude", codex: "codex", opencodeGo: "opencode" };
 
 const PRODUCT_NAME: Record<PlanDriver, string> = {
   claude: "Claude",
   codex: "Codex",
-  grokBuild: "Grok Build",
   opencode: "OpenCode",
 };
 
@@ -223,26 +215,6 @@ export function parseOpenCodeUsage(body: unknown): PlanWindows {
   };
 }
 
-/** The dashboard's meters for this billing period, as monthly lines: the whole plan, the agent's own models, and the
- * API-priced ones. A percent can pass 100 with bonus usage; the bar stops at full. */
-const GROK_BUILD_METERS = [["totalPercentUsed", "This month"], ["autoPercentUsed", "Auto and Composer"], ["apiPercentUsed", "Other models"]] as const;
-
-export function parseGrokBuildUsage(body: unknown): PlanWindows {
-  const root = asRecord(body);
-  const meters = asRecord(root?.planUsage);
-  const resetsAt = isoOrNull(root?.billingCycleEnd);
-  const extra = GROK_BUILD_METERS.flatMap(([key, label]) => {
-    const used = finiteNumber(meters?.[key]);
-    return used == null ? [] : [extraLine(label, openWindow(used, resetsAt))];
-  });
-  return { plan: null, fiveHour: closedWindow(), weekly: closedWindow(), extra, models: [] };
-}
-
-function readGrokBuildCredential(account: PlanAccount, env: NodeJS.ProcessEnv, dataDir: string): PlanCredential {
-  const current = new GrokBuildCredentials(grokBuildDirectory(account.id, dataDir), () => env).current();
-  return current ? { token: current.apiKey, accountId: null, expired: false } : missingCredential();
-}
-
 /** One meter of Go's allowance: `percent` is what it has used, and `resetsAt` comes as an ISO stamp. */
 function openCodeMeter(value: unknown): PlanWindow | null {
   const record = asRecord(value);
@@ -260,8 +232,7 @@ export function fileCredentialReader(source: CredentialSource): CredentialReader
       const at = now();
       if (account.driver === "claude") return readClaudeCredential(account, merged, source, at);
       if (account.driver === "codex") return readCodexCredential(merged, source.readText, at);
-      if (account.driver === "opencode") return readOpenCodeCredential(merged, source.readText, at);
-      return readGrokBuildCredential(account, merged, source.grokBuildDataDir ?? DATA_DIR);
+      return readOpenCodeCredential(merged, source.readText, at);
     },
   };
 }
@@ -791,8 +762,7 @@ async function fetchProvider(account: PlanAccount, deps: PlanUsageDeps): Promise
   try {
     if (account.driver === "claude") return await fetchClaude(account, credential.token, deps);
     if (account.driver === "codex") return await fetchCodex(account, credential.token, credential.accountId, deps);
-    if (account.driver === "opencode") return await fetchOpenCode(account, credential.token, deps);
-    return await fetchGrokBuild(account, credential.token, deps);
+    return await fetchOpenCode(account, credential.token, deps);
   } catch {
     return errorRow(account, couldNotReach(account.driver));
   }
@@ -826,18 +796,6 @@ async function fetchJson(
         body = null;
       }
     }
-    return { status: response.status, ok: response.ok, body };
-  } catch {
-    return { status: 0, ok: false, body: null };
-  }
-}
-
-async function postJson(fetchImpl: PlanFetch, url: string, headers: Record<string, string>, timeoutMs: number): Promise<HttpResult> {
-  try {
-    const response = await fetchImpl(url, { method: "POST", headers, body: "{}", redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
-    const text = await response.text().catch(() => "");
-    let body: unknown = null;
-    try { body = text.trim() ? JSON.parse(text) as unknown : null; } catch { body = null; }
     return { status: response.status, ok: response.ok, body };
   } catch {
     return { status: 0, ok: false, body: null };
@@ -878,21 +836,6 @@ async function fetchCodex(
     return errorRow(account, result.status === 0 || result.status >= 500 ? couldNotReach("codex") : unexpectedUsage("codex"));
   }
   return okRow(account, parseCodexUsage(result.body));
-}
-
-/** The billing period's usage of a Grok Build account: the dashboard's percentages of the plan, which include bonus
- * usage, each resetting when the period ends. The key is traded for a short-lived token, as the SDK does. */
-async function fetchGrokBuild(account: PlanAccount, apiKey: string, deps: PlanUsageDeps): Promise<PlanProviderRow> {
-  const timeout = deps.timeoutMs ?? PROVIDER_TIMEOUT_MS;
-  const exchange = await postJson(deps.fetch, GROK_BUILD_EXCHANGE_URL, { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" }, timeout);
-  if (authRejected(exchange.status)) return errorRow(account, signInAgain("grokBuild"));
-  const token = secretString(asRecord(exchange.body)?.accessToken);
-  if (!exchange.ok || !token) return errorRow(account, exchange.status === 0 || exchange.status >= 500 ? couldNotReach("grokBuild") : unexpectedUsage("grokBuild"));
-  const usage = await postJson(deps.fetch, GROK_BUILD_USAGE_URL, { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "connect-protocol-version": "1" }, timeout);
-  if (authRejected(usage.status)) return errorRow(account, signInAgain("grokBuild"));
-  if (!usage.ok || asRecord(usage.body) === null) return errorRow(account, usage.status === 0 || usage.status >= 500 ? couldNotReach("grokBuild") : unexpectedUsage("grokBuild"));
-  const windows = parseGrokBuildUsage(usage.body);
-  return windows.extra.length ? okRow(account, windows) : errorRow(account, unexpectedUsage("grokBuild"));
 }
 
 /** Go's allowance, read with the account's own key or login. A key without a Go subscription answers 403. */

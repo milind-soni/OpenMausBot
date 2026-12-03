@@ -20,7 +20,7 @@ person's MCP servers all apply. The server starts it with its own executable
 | `acp-updates.ts` | Turns the SDK's stream (text, reasoning, tool calls, to-do lists, token usage) into ACP `session/update`s. |
 | `driver.ts` | The ACP support entry and the `ProviderDriver`: spawn arguments, policy per approval level, model list, error kinds, sign-in and sign-out. |
 | `credentials.ts` | Where an instance's key is kept, and which key a turn uses. |
-| `account.ts` | Account reads over HTTP with the key (models, email, usage), so no engine has to start. |
+| `account.ts` | Account reads over HTTP with the key (models, email), so no engine has to start. |
 
 ## Sign-in and keys
 
@@ -64,9 +64,17 @@ The driver reports the engine unavailable when the SDK is missing.
 
 ## Usage
 
-`server/plan-usage.ts` trades the key for a short-lived token and reads the
-billing period's usage. Settings → Usage shows three lines: "This month",
-"Auto and Composer" and "Other models".
+MausBot does not read Grok Build's usage: nothing trades the key for a
+dashboard token. `server/plan-usage.ts` lists no Grok Build account, the
+limit tools call it `unsupported` with a pointer to Cursor's dashboard
+(`server/engine-limits.ts`), and Settings → Usage shows a signed-in Grok Build
+account as unavailable with a link to https://cursor.com/dashboard
+(`src/components/EngineUsage.tsx`).
+
+## Telemetry
+
+`@cursor/sdk` sends its own telemetry (Statsig), which MausBot cannot turn off.
+The SDK is proprietary and used under Cursor's Terms of Service; see `NOTICE`.
 
 ## Saved Grok and Cursor engines
 

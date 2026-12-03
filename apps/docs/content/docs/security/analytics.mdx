@@ -42,6 +42,12 @@ each browser you use) keeps its own switch in that page's storage. With the swit
 that the app's window shows, My Cloud's included, starts with it off too once that server runs this version; turning it
 on there lasts until that page reloads. In a browser, switch it off on each server's page.
 
+## Engines' own telemetry
+
+This switch covers MausBot's own analytics. An engine you connect may send telemetry of its own, which this switch
+does not control. The Grok Build engine runs Cursor's `@cursor/sdk`, which sends its own telemetry (to Statsig), and
+MausBot cannot turn that off.
+
 ## Never sent
 
 - API keys, tokens or passwords, or anything derived from them: no length, prefix, hash or last characters.

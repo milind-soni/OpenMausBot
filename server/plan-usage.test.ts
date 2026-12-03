@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, normalize } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +9,6 @@ import {
   loadPlanUsage,
   parseClaudeUsage,
   parseCodexUsage,
-  parseGrokBuildUsage,
   parseOpenCodeUsage,
   planAccountsFromInstances,
   type PlanAccount,
@@ -18,7 +16,6 @@ import {
   type PlanResponse,
 } from "./plan-usage.ts";
 import { chatgptAccountHome } from "./drivers/codex-account-home.ts";
-import { grokBuildDirectory } from "./drivers/grok-build/credentials.ts";
 
 const SECRET = "plan-usage-fixture-secret";
 const NOW = 1_800_000_000_000;
@@ -37,7 +34,7 @@ function jsonResponse(body: unknown, status = 200): PlanResponse {
 
 /** A plan account for one driver, named as the panel names it. */
 function account(driver: PlanAccount["driver"], extras: Partial<PlanAccount> = {}): PlanAccount {
-  const name = driver === "claude" ? "Claude" : driver === "codex" ? "Codex" : driver === "opencode" ? "OpenCode" : "Grok Build";
+  const name = driver === "claude" ? "Claude" : driver === "codex" ? "Codex" : "OpenCode";
   return {
     id: driver,
     name,
@@ -269,23 +266,6 @@ describe("plan usage parsers", () => {
       },
     ]);
   });
-
-  it("reports a Grok Build billing period as monthly lines, without inventing a 5-hour or weekly window", () => {
-    const parsed = parseGrokBuildUsage({
-      billingCycleStart: "1764547200000",
-      billingCycleEnd: "1767225600000",
-      planUsage: { totalPercentUsed: 42.5, autoPercentUsed: 120, apiPercentUsed: 10 },
-      accessToken: SECRET,
-    });
-    expect(parsed.fiveHour).toEqual({ available: false, remainingPercent: null, usedPercent: null, resetsAt: null });
-    expect(parsed.weekly.available).toBe(false);
-    expect(parsed.extra).toEqual([
-      { label: "This month", usedPercent: 42.5, remainingPercent: 57.5, resetsAt: "2026-01-01T00:00:00.000Z" },
-      { label: "Auto and Composer", usedPercent: 100, remainingPercent: 0, resetsAt: "2026-01-01T00:00:00.000Z" },
-      { label: "Other models", usedPercent: 10, remainingPercent: 90, resetsAt: "2026-01-01T00:00:00.000Z" },
-    ]);
-    expect(JSON.stringify(parsed)).not.toContain(SECRET);
-  });
 });
 
 /** OpenCode Go's meters as the panel shows them: the running window, the week and the month. */
@@ -456,43 +436,6 @@ describe("plan usage fetcher", () => {
     expect(JSON.stringify(report)).not.toContain(SECRET);
   });
 
-  it("reads Grok Build usage with the key this instance signed in with, and never returns the key", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "omb-plan-grok-build-"));
-    const key = "key_grok_build_fixture";
-    const directory = grokBuildDirectory("grokBuild", dataDir);
-    mkdirSync(directory, { recursive: true });
-    writeFileSync(join(directory, "credentials.json"), JSON.stringify({ version: 1, apiKey: key, apiKeyExpiresAtMs: NOW + 60_000, backendUrl: "x", createdAtMs: 1 }));
-    const fetchImpl = vi.fn<PlanFetch>(async (url, init) => {
-      if (url.endsWith("/auth/exchange_user_api_key")) return init.headers.Authorization === `Bearer ${key}` ? jsonResponse({ accessToken: SECRET }) : jsonResponse({}, 401);
-      return jsonResponse({ billingCycleEnd: "1767225600000", planUsage: { totalPercentUsed: 30 } });
-    });
-    const report = await fetchPlanUsage([account("grokBuild", { id: "grokBuild" })], {
-      fetch: fetchImpl,
-      now: () => NOW,
-      credentials: fileCredentialReader({ now: () => NOW, env: { HOME: tmpdir() }, readText: () => null, grokBuildDataDir: dataDir }),
-    });
-    expect(fetchImpl.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
-      ["https://api2.cursor.sh/auth/exchange_user_api_key", "POST"],
-      ["https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage", "POST"],
-    ]);
-    expect(fetchImpl.mock.calls[1]?.[1].headers.Authorization).toBe(`Bearer ${SECRET}`);
-    expect(report.providers[0]).toMatchObject({ ok: true, error: null, extra: [expect.objectContaining({ label: "This month", usedPercent: 30 })] });
-    expect(JSON.stringify(report)).not.toContain(key);
-    expect(JSON.stringify(report)).not.toContain(SECRET);
-    rmSync(dataDir, { recursive: true, force: true });
-  });
-
-  it("asks a Grok Build account with no sign-in to sign in, and reads nothing", async () => {
-    const fetchImpl = vi.fn<PlanFetch>(async () => jsonResponse({}));
-    const report = await fetchPlanUsage([account("grokBuild", { id: "never-signed-in" })], {
-      fetch: fetchImpl,
-      now: () => NOW,
-      credentials: fileCredentialReader({ now: () => NOW, env: {}, readText: () => null, grokBuildDataDir: mkdtempSync(join(tmpdir(), "omb-plan-none-")) }),
-    });
-    expect(fetchImpl).not.toHaveBeenCalled();
-    expect(report.providers[0]).toMatchObject({ ok: false, error: "Sign in again in Grok Build" });
-  });
-
   it("caches a report for 45 seconds unless refresh is set", async () => {
     const fetchImpl = vi.fn<PlanFetch>(async () => jsonResponse({
       five_hour: { utilization: 25, resets_at: "2026-09-26T12:00:00.000Z" },
@@ -550,7 +493,7 @@ describe("plan usage fetcher", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
-  it("lists configured Claude, Codex, and Grok Build accounts and skips other engines", () => {
+  it("lists configured Claude and Codex accounts and skips other engines, Grok Build among them", () => {
     expect(planAccountsFromInstances({
       claude: { driver: "claudeAgent", displayName: "  Personal Claude  ", config: { configDir: "/tmp/claude" } },
       codex: { driver: "codex" },
@@ -559,7 +502,6 @@ describe("plan usage fetcher", () => {
     })).toEqual([
       { id: "claude", name: "Personal Claude", driver: "claude", environment: {}, configDir: "/tmp/claude" },
       { id: "codex", name: "Codex", driver: "codex", environment: {} },
-      { id: "grokBuild", name: "Grok Build", driver: "grokBuild", environment: {} },
     ]);
   });
 

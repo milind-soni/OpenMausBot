@@ -5823,6 +5823,8 @@
   "limits.unavailable": "quota unavailable",
   "limits.chatGptPlanUnavailable": "OpenAI doesn't provide remaining usage to apps signed in with Continue with ChatGPT.",
   "limits.chatGptPlanUsageLink": "Open Usage in ChatGPT",
+  "limits.grokBuildUnavailable": "Grok Build doesn't provide remaining usage to MausBot. Cursor shows it on your account's dashboard.",
+  "limits.grokBuildUsageLink": "Open the Cursor dashboard",
   "limits.windowAtLimit": "At its limit",
   "limits.meterName": "{engine} ({meter})",
   "limits.meterFiveHour": "{meter} 5-hour",

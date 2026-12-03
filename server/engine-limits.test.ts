@@ -83,6 +83,14 @@ describe("usage limits a bot reads", () => {
     });
   });
 
+  it("calls a Grok Build account unsupported and points to Cursor's dashboard, reading nothing", () => {
+    const [account] = read({ instances: [instance("grokBuild", "grokBuild", "Grok Build")], report: report() });
+    expect(account).toEqual({
+      account: "Grok Build", engine: "grokBuild", status: "unsupported", checkedAt: null, windows: [],
+      why: "Grok Build does not report usage limits to this app. Cursor shows the account's usage on its own dashboard: https://cursor.com/dashboard",
+    });
+  });
+
   it("lists an OpenCode Go account's allowance like the other plans", () => {
     const [account] = read({
       instances: [instance("oc", "opencodeGo", "OpenCode")],

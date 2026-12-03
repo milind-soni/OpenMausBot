@@ -5494,6 +5494,8 @@
   "limits.unavailable": "cota indisponível",
   "limits.chatGptPlanUnavailable": "A OpenAI não informa o uso restante para apps conectados com “Continuar com o ChatGPT”.",
   "limits.chatGptPlanUsageLink": "Abrir Uso no ChatGPT",
+  "limits.grokBuildUnavailable": "O Grok Build não informa o uso restante ao MausBot. O Cursor mostra isso no painel da sua conta.",
+  "limits.grokBuildUsageLink": "Abrir o painel do Cursor",
   "limits.dueOne": "1 automação roda antes disso",
   "limits.dueMany": "{count} automações rodam antes disso",
   "limits.moveAfterReset": "Mover para depois da renovação",

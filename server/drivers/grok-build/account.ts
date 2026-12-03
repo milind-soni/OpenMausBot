@@ -1,11 +1,9 @@
 // Account reads for a Grok Build key, on the same HTTP routes `@cursor/sdk` 1.5.3 uses, so no engine has to start:
-// the model list and identity (`Cursor.models.list()`, `Cursor.me()`), and the billing period's usage, which the SDK
-// reads by trading the key for a short-lived access token. The key and token only ever ride in request headers, and
-// no redirect is followed with them.
+// the model list and identity (`Cursor.models.list()`, `Cursor.me()`). The key only ever rides in request headers,
+// and no redirect is followed with it. MausBot does not read the account's usage: Cursor's dashboard shows it.
 import type { ModelCatalog } from "../../contracts.ts";
 
 export const GROK_BUILD_API_URL = "https://api.cursor.com";
-export const GROK_BUILD_BACKEND_URL = "https://api2.cursor.sh";
 
 export type AccountFetch = (url: string, init: { method?: "GET" | "POST"; headers: Record<string, string>; body?: string; signal: AbortSignal; redirect: "error" }) =>
   Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
@@ -80,20 +78,4 @@ export function catalogFromModels(models: readonly GrokBuildModel[], fallback: M
 export async function readGrokBuildEmail(apiKey: string, fetchImpl: AccountFetch = defaultFetch): Promise<string | undefined> {
   const body = record(await json(fetchImpl, `${GROK_BUILD_API_URL}/v1/me`, { headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" } }));
   return typeof body?.userEmail === "string" && body.userEmail ? body.userEmail : undefined;
-}
-
-/** This billing period's usage, as the account's dashboard reports it. */
-export async function readGrokBuildUsage(apiKey: string, fetchImpl: AccountFetch = defaultFetch): Promise<unknown> {
-  const exchanged = record(await json(fetchImpl, `${GROK_BUILD_BACKEND_URL}/auth/exchange_user_api_key`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: "{}",
-  }));
-  const token = typeof exchanged?.accessToken === "string" ? exchanged.accessToken : "";
-  if (!token) throw new GrokBuildAccountError(0, "Grok Build did not accept the saved sign-in.");
-  return json(fetchImpl, `${GROK_BUILD_BACKEND_URL}/aiserver.v1.DashboardService/GetCurrentPeriodUsage`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "connect-protocol-version": "1" },
-    body: "{}",
-  });
 }
