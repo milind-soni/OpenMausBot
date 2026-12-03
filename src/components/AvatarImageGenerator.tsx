@@ -45,7 +45,7 @@ export function AvatarImageGenerator({
       </p>
       {!usable && (
         <p className="mt-1 text-[11px] leading-relaxed text-ink-secondary">
-          {t("botIdentity.ai.keyNeeded")}{" "}
+          {t("botIdentity.ai.providerNeeded")}{" "}
           <a href={GEMINI_KEY_URL} target="_blank" rel="noreferrer" className="text-accent-text hover:underline focus-visible:underline">
             {t("botIdentity.ai.getGeminiKey")}
           </a>
