@@ -91,15 +91,17 @@ export function createInternalThreadRoutes(deps: {
     // rename_thread names only the conversation the turn speaks in. A room's thread is the room's, except for the bot that
     // opened it there; an automation's chat keeps the name its runs find it by.
     if (method === "POST" && path === "/api/internal/thread-title") {
+      const room = store.groupByThread(fromThreadId);
+      const roomTask = room && !room.dm ? store.groupTaskByThread(room.id, fromThreadId) : undefined;
+      const goneFromRoom = roomTask?.openedByBotId === from.id && !room!.memberIds.includes(from.id);
+      if (goneFromRoom) return json(res, 404, { error: "this room thread is gone, or you are no longer in its room" });
       if (!deps.ownsThread(from.id, fromThreadId)) {
         return json(res, 403, { error: "source conversation does not belong to sender" });
       }
       const body = await deps.readBody() as { title?: unknown } | null;
       const title = typeof body?.title === "string" ? body.title.replace(/\s+/g, " ").trim() : "";
       if (!title) return json(res, 400, { error: "rename_thread needs a title: one short line" });
-      const room = store.groupByThread(fromThreadId);
       if (room && !room.dm) {
-        const roomTask = store.groupTaskByThread(room.id, fromThreadId);
         if (!roomTask || !room.memberIds.includes(from.id)) return json(res, 404, { error: "this room thread is gone, or you are no longer in its room" });
         if (roomTask.openedByBotId !== from.id) {
           return json(res, 403, { error: `#${roomTask.title} keeps its name: only the bot that opened a room thread may rename it, and the person can rename it in the room` });

@@ -195,7 +195,7 @@ describe("rename_thread on the conversation the turn speaks in", () => {
         patchGroupTask: (groupId: string, threadId: string, patch: { title: string }) => { renamed.push([groupId, threadId, patch.title]); return Object.assign(roomThread, { title: patch.title }); },
       } as never,
       coordinator: {} as never,
-      from: lead, fromThreadId: "t-own", ownsThread: () => opts.owns ?? true, shown: () => true, mainThreadTasks: () => [],
+      from: lead, fromThreadId: "t-own", ownsThread: (botId: string) => opts.room ? opts.room.memberIds.includes(botId) : opts.owns ?? true, shown: () => true, mainThreadTasks: () => [],
       threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "",
       readBody: async () => body,
     });
@@ -240,6 +240,9 @@ describe("rename_thread on the conversation the turn speaks in", () => {
     const left = await rename({ title: "New name" }, { room: { memberIds: [ops.id], openedByBotId: lead.id } });
     expect(left.status).toBe(404);
     expect(left.renamed).toEqual([]);
+    const stranger = await rename({ title: "New name" }, { room: { memberIds: [ops.id], openedByBotId: ops.id } });
+    expect(stranger.status).toBe(403);
+    expect(stranger.renamed).toEqual([]);
   });
 });
 
