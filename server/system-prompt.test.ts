@@ -630,7 +630,7 @@ describe("how every bot replies", () => {
       "no \"let me know if…\", no \"hope this helps\", no offers or questions out of habit",
       "at most one concrete next step, only when it clearly helps.",
       "check what you can reach",
-      "Ask only when a missing decision of theirs would materially change the result: plainly, with the reason, all in one ask",
+      "Ask only when a missing decision of theirs would materially change the result, plainly, with the reason",
       "do the parts that do not depend on it now",
       "never name tools, functions, files holding your notes or settings, MCP",
       "state the money facts you found: price, fees, deposit, cancellation terms",
