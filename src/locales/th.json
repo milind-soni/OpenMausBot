@@ -3509,6 +3509,7 @@
   "model.local.noTools": "ไม่มีเครื่องมือ",
   "model.favorite.add": "เพิ่ม {name} ในรายการโปรด",
   "model.favorite.remove": "นำ {name} ออกจากรายการโปรด",
+  "model.favorites": "รายการโปรด",
   "model.localHint": "รันเอเจนต์นี้ด้วยโมเดลที่อยู่ในเครื่องของคุณแล้ว",
   "model.apiKeyHint": "ใช้ API key ของคุณ ผู้ให้บริการจะเรียกเก็บเงินตามการใช้งาน",
   "model.chooseHint": "เลือกโมเดลสำหรับบอทนี้",

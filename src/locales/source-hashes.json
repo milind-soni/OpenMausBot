@@ -11554,7 +11554,15 @@
       "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
       "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e",
       "automations.search": "bdff71b20b9cf3920ec6dbe9eca2690f7d2f9c08808cf3d4dc2fb90c446e00d6",
-      "automations.searchEmpty": "30c4fc7c5dddfbfe7fd3023f16f5048d43f414c22f53d25f6b0fd64c3b6e9766"
+      "automations.searchEmpty": "30c4fc7c5dddfbfe7fd3023f16f5048d43f414c22f53d25f6b0fd64c3b6e9766",
+      "chat.emailDraft.sending": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
+      "serverError.emailDraft.sendBusy": "444ffcf157f902e15f639c44c1fc31a59fdec0fa4f07dea0c8a2b0b418d4c4cb",
+      "serverError.emailDraft.sendOwnGmail": "376f1c8c52c70b7670d589bbbbe3a9ac2abe1bd24a00c451b315f325611c781b",
+      "serverError.emailDraft.sendNotAllowed": "07c5b8520ef2695baed9740d4a788b0f5c5ccb4ce3a5860102f079740349e301",
+      "serverError.emailDraft.sendChanged": "c849944766763bfd8c1ec08839ba526246ceb9633ac80abc665db9218ec0da5e",
+      "serverError.emailDraft.sendUnreadable": "0678cf5f2ea01769e1293a1849f6dece5b99d0425090bc880ba25c45fab00230",
+      "serverError.emailDraft.sendUnknown": "1a60d3126322e9c838a9aa22cc86c619ffdff7908bb76f261d9c653dc2c4174a",
+      "serverError.emailDraft.htmlUnsendable": "1ee2e5eda0e71b2cd2fd9776bce1f05cb51216622d98ad3e27d36d27b9d960bf"
     },
     "fr": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -15824,7 +15832,15 @@
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
       "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
-      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e"
+      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e",
+      "chat.emailDraft.sending": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
+      "serverError.emailDraft.sendBusy": "444ffcf157f902e15f639c44c1fc31a59fdec0fa4f07dea0c8a2b0b418d4c4cb",
+      "serverError.emailDraft.sendOwnGmail": "376f1c8c52c70b7670d589bbbbe3a9ac2abe1bd24a00c451b315f325611c781b",
+      "serverError.emailDraft.sendNotAllowed": "07c5b8520ef2695baed9740d4a788b0f5c5ccb4ce3a5860102f079740349e301",
+      "serverError.emailDraft.sendChanged": "c849944766763bfd8c1ec08839ba526246ceb9633ac80abc665db9218ec0da5e",
+      "serverError.emailDraft.sendUnreadable": "0678cf5f2ea01769e1293a1849f6dece5b99d0425090bc880ba25c45fab00230",
+      "serverError.emailDraft.sendUnknown": "1a60d3126322e9c838a9aa22cc86c619ffdff7908bb76f261d9c653dc2c4174a",
+      "serverError.emailDraft.htmlUnsendable": "1ee2e5eda0e71b2cd2fd9776bce1f05cb51216622d98ad3e27d36d27b9d960bf"
     },
     "hi": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -19947,7 +19963,15 @@
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
       "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
-      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e"
+      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e",
+      "chat.emailDraft.sending": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
+      "serverError.emailDraft.sendBusy": "444ffcf157f902e15f639c44c1fc31a59fdec0fa4f07dea0c8a2b0b418d4c4cb",
+      "serverError.emailDraft.sendOwnGmail": "376f1c8c52c70b7670d589bbbbe3a9ac2abe1bd24a00c451b315f325611c781b",
+      "serverError.emailDraft.sendNotAllowed": "07c5b8520ef2695baed9740d4a788b0f5c5ccb4ce3a5860102f079740349e301",
+      "serverError.emailDraft.sendChanged": "c849944766763bfd8c1ec08839ba526246ceb9633ac80abc665db9218ec0da5e",
+      "serverError.emailDraft.sendUnreadable": "0678cf5f2ea01769e1293a1849f6dece5b99d0425090bc880ba25c45fab00230",
+      "serverError.emailDraft.sendUnknown": "1a60d3126322e9c838a9aa22cc86c619ffdff7908bb76f261d9c653dc2c4174a",
+      "serverError.emailDraft.htmlUnsendable": "1ee2e5eda0e71b2cd2fd9776bce1f05cb51216622d98ad3e27d36d27b9d960bf"
     },
     "ja": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -28340,7 +28364,15 @@
       "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
       "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e",
       "automations.search": "bdff71b20b9cf3920ec6dbe9eca2690f7d2f9c08808cf3d4dc2fb90c446e00d6",
-      "automations.searchEmpty": "30c4fc7c5dddfbfe7fd3023f16f5048d43f414c22f53d25f6b0fd64c3b6e9766"
+      "automations.searchEmpty": "30c4fc7c5dddfbfe7fd3023f16f5048d43f414c22f53d25f6b0fd64c3b6e9766",
+      "chat.emailDraft.sending": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
+      "serverError.emailDraft.sendBusy": "444ffcf157f902e15f639c44c1fc31a59fdec0fa4f07dea0c8a2b0b418d4c4cb",
+      "serverError.emailDraft.sendOwnGmail": "376f1c8c52c70b7670d589bbbbe3a9ac2abe1bd24a00c451b315f325611c781b",
+      "serverError.emailDraft.sendNotAllowed": "07c5b8520ef2695baed9740d4a788b0f5c5ccb4ce3a5860102f079740349e301",
+      "serverError.emailDraft.sendChanged": "c849944766763bfd8c1ec08839ba526246ceb9633ac80abc665db9218ec0da5e",
+      "serverError.emailDraft.sendUnreadable": "0678cf5f2ea01769e1293a1849f6dece5b99d0425090bc880ba25c45fab00230",
+      "serverError.emailDraft.sendUnknown": "1a60d3126322e9c838a9aa22cc86c619ffdff7908bb76f261d9c653dc2c4174a",
+      "serverError.emailDraft.htmlUnsendable": "1ee2e5eda0e71b2cd2fd9776bce1f05cb51216622d98ad3e27d36d27b9d960bf"
     },
     "pt-br": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -41159,7 +41191,8 @@
       "call.turns.speaking": "ef98b35ae322faa5f950cf366642f65d4bb5d958d6ed014949da23926137d98d",
       "call.turns.stopReading": "78be99f18a5ca21d397668fa2ec4159239eb2460cc4e1135ace8f68cc69d27ec",
       "chat.notice.acpQuietConnectionOpen": "82a15ab88ba93e4a18cb581dadcee6e17d1e56dcbb7293cd63dff7f066bba5a6",
-      "chat.notice.acpQuietConnectionOpenStop": "f1a4fb3ba09245eded3a8c49c47c4d3b3760f0fdc2d23332e8ae7d74b3f720f4"
+      "chat.notice.acpQuietConnectionOpenStop": "f1a4fb3ba09245eded3a8c49c47c4d3b3760f0fdc2d23332e8ae7d74b3f720f4",
+      "model.favorites": "7a1f2a83aca9a0819f244d5b4a7a0e7f6b779eb709dd4744136b22e724dbb10b"
     },
     "zh": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -53539,7 +53572,16 @@
       "call.turns.with": "a868839a786566d78921275693270226aef9e585dacd5620297f111af1f0accb",
       "call.turns.muted": "2346f214ad56b180a07802e162dd7c9c8f9c77ad344ee37050a1a57488d67fc1",
       "call.turns.speaking": "ef98b35ae322faa5f950cf366642f65d4bb5d958d6ed014949da23926137d98d",
-      "call.turns.stopReading": "78be99f18a5ca21d397668fa2ec4159239eb2460cc4e1135ace8f68cc69d27ec"
+      "call.turns.stopReading": "78be99f18a5ca21d397668fa2ec4159239eb2460cc4e1135ace8f68cc69d27ec",
+      "chat.emailDraft.sending": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
+      "serverError.emailDraft.sendBusy": "444ffcf157f902e15f639c44c1fc31a59fdec0fa4f07dea0c8a2b0b418d4c4cb",
+      "serverError.emailDraft.sendOwnGmail": "376f1c8c52c70b7670d589bbbbe3a9ac2abe1bd24a00c451b315f325611c781b",
+      "serverError.emailDraft.sendNotAllowed": "07c5b8520ef2695baed9740d4a788b0f5c5ccb4ce3a5860102f079740349e301",
+      "serverError.emailDraft.sendChanged": "c849944766763bfd8c1ec08839ba526246ceb9633ac80abc665db9218ec0da5e",
+      "serverError.emailDraft.sendUnreadable": "0678cf5f2ea01769e1293a1849f6dece5b99d0425090bc880ba25c45fab00230",
+      "serverError.emailDraft.sendUnknown": "1a60d3126322e9c838a9aa22cc86c619ffdff7908bb76f261d9c653dc2c4174a",
+      "serverError.emailDraft.htmlUnsendable": "1ee2e5eda0e71b2cd2fd9776bce1f05cb51216622d98ad3e27d36d27b9d960bf",
+      "model.favorites": "7a1f2a83aca9a0819f244d5b4a7a0e7f6b779eb709dd4744136b22e724dbb10b"
     },
     "zh-tw": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -66033,7 +66075,16 @@
       "call.turns.with": "a868839a786566d78921275693270226aef9e585dacd5620297f111af1f0accb",
       "call.turns.muted": "2346f214ad56b180a07802e162dd7c9c8f9c77ad344ee37050a1a57488d67fc1",
       "call.turns.speaking": "ef98b35ae322faa5f950cf366642f65d4bb5d958d6ed014949da23926137d98d",
-      "call.turns.stopReading": "78be99f18a5ca21d397668fa2ec4159239eb2460cc4e1135ace8f68cc69d27ec"
+      "call.turns.stopReading": "78be99f18a5ca21d397668fa2ec4159239eb2460cc4e1135ace8f68cc69d27ec",
+      "chat.emailDraft.sending": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
+      "serverError.emailDraft.sendBusy": "444ffcf157f902e15f639c44c1fc31a59fdec0fa4f07dea0c8a2b0b418d4c4cb",
+      "serverError.emailDraft.sendOwnGmail": "376f1c8c52c70b7670d589bbbbe3a9ac2abe1bd24a00c451b315f325611c781b",
+      "serverError.emailDraft.sendNotAllowed": "07c5b8520ef2695baed9740d4a788b0f5c5ccb4ce3a5860102f079740349e301",
+      "serverError.emailDraft.sendChanged": "c849944766763bfd8c1ec08839ba526246ceb9633ac80abc665db9218ec0da5e",
+      "serverError.emailDraft.sendUnreadable": "0678cf5f2ea01769e1293a1849f6dece5b99d0425090bc880ba25c45fab00230",
+      "serverError.emailDraft.sendUnknown": "1a60d3126322e9c838a9aa22cc86c619ffdff7908bb76f261d9c653dc2c4174a",
+      "serverError.emailDraft.htmlUnsendable": "1ee2e5eda0e71b2cd2fd9776bce1f05cb51216622d98ad3e27d36d27b9d960bf",
+      "model.favorites": "7a1f2a83aca9a0819f244d5b4a7a0e7f6b779eb709dd4744136b22e724dbb10b"
     },
     "uk": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -70573,7 +70624,15 @@
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
       "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
-      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e"
+      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e",
+      "chat.emailDraft.sending": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
+      "serverError.emailDraft.sendBusy": "444ffcf157f902e15f639c44c1fc31a59fdec0fa4f07dea0c8a2b0b418d4c4cb",
+      "serverError.emailDraft.sendOwnGmail": "376f1c8c52c70b7670d589bbbbe3a9ac2abe1bd24a00c451b315f325611c781b",
+      "serverError.emailDraft.sendNotAllowed": "07c5b8520ef2695baed9740d4a788b0f5c5ccb4ce3a5860102f079740349e301",
+      "serverError.emailDraft.sendChanged": "c849944766763bfd8c1ec08839ba526246ceb9633ac80abc665db9218ec0da5e",
+      "serverError.emailDraft.sendUnreadable": "0678cf5f2ea01769e1293a1849f6dece5b99d0425090bc880ba25c45fab00230",
+      "serverError.emailDraft.sendUnknown": "1a60d3126322e9c838a9aa22cc86c619ffdff7908bb76f261d9c653dc2c4174a",
+      "serverError.emailDraft.htmlUnsendable": "1ee2e5eda0e71b2cd2fd9776bce1f05cb51216622d98ad3e27d36d27b9d960bf"
     },
     "vi": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -77108,7 +77167,15 @@
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
       "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
-      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e"
+      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e",
+      "chat.emailDraft.sending": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
+      "serverError.emailDraft.sendBusy": "444ffcf157f902e15f639c44c1fc31a59fdec0fa4f07dea0c8a2b0b418d4c4cb",
+      "serverError.emailDraft.sendOwnGmail": "376f1c8c52c70b7670d589bbbbe3a9ac2abe1bd24a00c451b315f325611c781b",
+      "serverError.emailDraft.sendNotAllowed": "07c5b8520ef2695baed9740d4a788b0f5c5ccb4ce3a5860102f079740349e301",
+      "serverError.emailDraft.sendChanged": "c849944766763bfd8c1ec08839ba526246ceb9633ac80abc665db9218ec0da5e",
+      "serverError.emailDraft.sendUnreadable": "0678cf5f2ea01769e1293a1849f6dece5b99d0425090bc880ba25c45fab00230",
+      "serverError.emailDraft.sendUnknown": "1a60d3126322e9c838a9aa22cc86c619ffdff7908bb76f261d9c653dc2c4174a",
+      "serverError.emailDraft.htmlUnsendable": "1ee2e5eda0e71b2cd2fd9776bce1f05cb51216622d98ad3e27d36d27b9d960bf"
     },
     "tr": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -83463,7 +83530,15 @@
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
       "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
-      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e"
+      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e",
+      "chat.emailDraft.sending": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
+      "serverError.emailDraft.sendBusy": "444ffcf157f902e15f639c44c1fc31a59fdec0fa4f07dea0c8a2b0b418d4c4cb",
+      "serverError.emailDraft.sendOwnGmail": "376f1c8c52c70b7670d589bbbbe3a9ac2abe1bd24a00c451b315f325611c781b",
+      "serverError.emailDraft.sendNotAllowed": "07c5b8520ef2695baed9740d4a788b0f5c5ccb4ce3a5860102f079740349e301",
+      "serverError.emailDraft.sendChanged": "c849944766763bfd8c1ec08839ba526246ceb9633ac80abc665db9218ec0da5e",
+      "serverError.emailDraft.sendUnreadable": "0678cf5f2ea01769e1293a1849f6dece5b99d0425090bc880ba25c45fab00230",
+      "serverError.emailDraft.sendUnknown": "1a60d3126322e9c838a9aa22cc86c619ffdff7908bb76f261d9c653dc2c4174a",
+      "serverError.emailDraft.htmlUnsendable": "1ee2e5eda0e71b2cd2fd9776bce1f05cb51216622d98ad3e27d36d27b9d960bf"
     },
     "pl": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -91017,7 +91092,15 @@
       "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
       "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e",
       "automations.search": "bdff71b20b9cf3920ec6dbe9eca2690f7d2f9c08808cf3d4dc2fb90c446e00d6",
-      "automations.searchEmpty": "30c4fc7c5dddfbfe7fd3023f16f5048d43f414c22f53d25f6b0fd64c3b6e9766"
+      "automations.searchEmpty": "30c4fc7c5dddfbfe7fd3023f16f5048d43f414c22f53d25f6b0fd64c3b6e9766",
+      "chat.emailDraft.sending": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
+      "serverError.emailDraft.sendBusy": "444ffcf157f902e15f639c44c1fc31a59fdec0fa4f07dea0c8a2b0b418d4c4cb",
+      "serverError.emailDraft.sendOwnGmail": "376f1c8c52c70b7670d589bbbbe3a9ac2abe1bd24a00c451b315f325611c781b",
+      "serverError.emailDraft.sendNotAllowed": "07c5b8520ef2695baed9740d4a788b0f5c5ccb4ce3a5860102f079740349e301",
+      "serverError.emailDraft.sendChanged": "c849944766763bfd8c1ec08839ba526246ceb9633ac80abc665db9218ec0da5e",
+      "serverError.emailDraft.sendUnreadable": "0678cf5f2ea01769e1293a1849f6dece5b99d0425090bc880ba25c45fab00230",
+      "serverError.emailDraft.sendUnknown": "1a60d3126322e9c838a9aa22cc86c619ffdff7908bb76f261d9c653dc2c4174a",
+      "serverError.emailDraft.htmlUnsendable": "1ee2e5eda0e71b2cd2fd9776bce1f05cb51216622d98ad3e27d36d27b9d960bf"
     },
     "ru": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -98625,7 +98708,15 @@
       "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
       "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e",
       "automations.search": "bdff71b20b9cf3920ec6dbe9eca2690f7d2f9c08808cf3d4dc2fb90c446e00d6",
-      "automations.searchEmpty": "30c4fc7c5dddfbfe7fd3023f16f5048d43f414c22f53d25f6b0fd64c3b6e9766"
+      "automations.searchEmpty": "30c4fc7c5dddfbfe7fd3023f16f5048d43f414c22f53d25f6b0fd64c3b6e9766",
+      "chat.emailDraft.sending": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
+      "serverError.emailDraft.sendBusy": "444ffcf157f902e15f639c44c1fc31a59fdec0fa4f07dea0c8a2b0b418d4c4cb",
+      "serverError.emailDraft.sendOwnGmail": "376f1c8c52c70b7670d589bbbbe3a9ac2abe1bd24a00c451b315f325611c781b",
+      "serverError.emailDraft.sendNotAllowed": "07c5b8520ef2695baed9740d4a788b0f5c5ccb4ce3a5860102f079740349e301",
+      "serverError.emailDraft.sendChanged": "c849944766763bfd8c1ec08839ba526246ceb9633ac80abc665db9218ec0da5e",
+      "serverError.emailDraft.sendUnreadable": "0678cf5f2ea01769e1293a1849f6dece5b99d0425090bc880ba25c45fab00230",
+      "serverError.emailDraft.sendUnknown": "1a60d3126322e9c838a9aa22cc86c619ffdff7908bb76f261d9c653dc2c4174a",
+      "serverError.emailDraft.htmlUnsendable": "1ee2e5eda0e71b2cd2fd9776bce1f05cb51216622d98ad3e27d36d27b9d960bf"
     },
     "it": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -111281,7 +111372,16 @@
       "call.turns.with": "a868839a786566d78921275693270226aef9e585dacd5620297f111af1f0accb",
       "call.turns.muted": "2346f214ad56b180a07802e162dd7c9c8f9c77ad344ee37050a1a57488d67fc1",
       "call.turns.speaking": "ef98b35ae322faa5f950cf366642f65d4bb5d958d6ed014949da23926137d98d",
-      "call.turns.stopReading": "78be99f18a5ca21d397668fa2ec4159239eb2460cc4e1135ace8f68cc69d27ec"
+      "call.turns.stopReading": "78be99f18a5ca21d397668fa2ec4159239eb2460cc4e1135ace8f68cc69d27ec",
+      "chat.emailDraft.sending": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
+      "serverError.emailDraft.sendBusy": "444ffcf157f902e15f639c44c1fc31a59fdec0fa4f07dea0c8a2b0b418d4c4cb",
+      "serverError.emailDraft.sendOwnGmail": "376f1c8c52c70b7670d589bbbbe3a9ac2abe1bd24a00c451b315f325611c781b",
+      "serverError.emailDraft.sendNotAllowed": "07c5b8520ef2695baed9740d4a788b0f5c5ccb4ce3a5860102f079740349e301",
+      "serverError.emailDraft.sendChanged": "c849944766763bfd8c1ec08839ba526246ceb9633ac80abc665db9218ec0da5e",
+      "serverError.emailDraft.sendUnreadable": "0678cf5f2ea01769e1293a1849f6dece5b99d0425090bc880ba25c45fab00230",
+      "serverError.emailDraft.sendUnknown": "1a60d3126322e9c838a9aa22cc86c619ffdff7908bb76f261d9c653dc2c4174a",
+      "serverError.emailDraft.htmlUnsendable": "1ee2e5eda0e71b2cd2fd9776bce1f05cb51216622d98ad3e27d36d27b9d960bf",
+      "model.favorites": "7a1f2a83aca9a0819f244d5b4a7a0e7f6b779eb709dd4744136b22e724dbb10b"
     },
     "ko": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -119366,7 +119466,15 @@
       "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
       "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e",
       "automations.search": "bdff71b20b9cf3920ec6dbe9eca2690f7d2f9c08808cf3d4dc2fb90c446e00d6",
-      "automations.searchEmpty": "30c4fc7c5dddfbfe7fd3023f16f5048d43f414c22f53d25f6b0fd64c3b6e9766"
+      "automations.searchEmpty": "30c4fc7c5dddfbfe7fd3023f16f5048d43f414c22f53d25f6b0fd64c3b6e9766",
+      "chat.emailDraft.sending": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
+      "serverError.emailDraft.sendBusy": "444ffcf157f902e15f639c44c1fc31a59fdec0fa4f07dea0c8a2b0b418d4c4cb",
+      "serverError.emailDraft.sendOwnGmail": "376f1c8c52c70b7670d589bbbbe3a9ac2abe1bd24a00c451b315f325611c781b",
+      "serverError.emailDraft.sendNotAllowed": "07c5b8520ef2695baed9740d4a788b0f5c5ccb4ce3a5860102f079740349e301",
+      "serverError.emailDraft.sendChanged": "c849944766763bfd8c1ec08839ba526246ceb9633ac80abc665db9218ec0da5e",
+      "serverError.emailDraft.sendUnreadable": "0678cf5f2ea01769e1293a1849f6dece5b99d0425090bc880ba25c45fab00230",
+      "serverError.emailDraft.sendUnknown": "1a60d3126322e9c838a9aa22cc86c619ffdff7908bb76f261d9c653dc2c4174a",
+      "serverError.emailDraft.htmlUnsendable": "1ee2e5eda0e71b2cd2fd9776bce1f05cb51216622d98ad3e27d36d27b9d960bf"
     },
     "th": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -131807,7 +131915,8 @@
       "call.turns.with": "a868839a786566d78921275693270226aef9e585dacd5620297f111af1f0accb",
       "call.turns.muted": "2346f214ad56b180a07802e162dd7c9c8f9c77ad344ee37050a1a57488d67fc1",
       "call.turns.speaking": "ef98b35ae322faa5f950cf366642f65d4bb5d958d6ed014949da23926137d98d",
-      "call.turns.stopReading": "78be99f18a5ca21d397668fa2ec4159239eb2460cc4e1135ace8f68cc69d27ec"
+      "call.turns.stopReading": "78be99f18a5ca21d397668fa2ec4159239eb2460cc4e1135ace8f68cc69d27ec",
+      "model.favorites": "7a1f2a83aca9a0819f244d5b4a7a0e7f6b779eb709dd4744136b22e724dbb10b"
     }
   }
 }
