@@ -185,7 +185,9 @@ export interface CoordinationBotLike {
   defaultBot?: unknown;
 }
 
-/** Whether two non-personal bots in different departments may bridge across department boundaries under `coordination`. */
+/** Whether two non-personal bots shared with different people may still reach each other under `coordination`: in
+ * linked departments, or a Chief of Staff and a bot of its own department. Two other bots of one department shared with
+ * different people stay apart. */
 export function canCoordinateAcrossDepartments(
   from: CoordinationBotLike,
   target: CoordinationBotLike,
@@ -193,7 +195,9 @@ export function canCoordinateAcrossDepartments(
 ): boolean {
   if (from.id === target.id || from.hidden || target.hidden) return false;
   if (from.defaultBot || target.defaultBot) return false;
-  if (!departmentsLinked(coordination, from.section, target.section)) return false;
+  const own = departmentSectionKey(from.section);
+  const sameDepartment = Boolean(coordination?.enabled && own && own === departmentSectionKey(target.section) && (from.chiefOfStaff || target.chiefOfStaff));
+  if (!sameDepartment && !departmentsLinked(coordination, from.section, target.section)) return false;
   if (coordination?.mode === "chiefs") {
     return Boolean(from.chiefOfStaff) || Boolean(target.chiefOfStaff);
   }
