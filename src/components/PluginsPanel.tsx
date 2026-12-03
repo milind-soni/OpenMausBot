@@ -13,7 +13,7 @@ import { mcpSignInLink } from "@/lib/mcp-sign-in";
 import { pollConnector } from "@/lib/connector-poll";
 import { connectorConnect } from "@/lib/product-events";
 import { managedConnectorUnavailableReason } from "../../shared/connector-availability";
-import { isConnectorToolGrantShape } from "@/lib/connector-grants";
+import { isConnectorToolGrantShape } from "../../shared/connector-grant-shape";
 import {
   accountAliasTaken,
   connectedInventoryCopy,
@@ -41,7 +41,7 @@ import { openBotSettings } from "./bot-panel/panel-link";
 import { openKeySettings } from "./keys/key-focus";
 import { lacksAdminScope } from "@/lib/admin-scope";
 import { SavedKeysReset } from "./SavedKeysReset";
-import { botAppScope } from "@/lib/bot-app-access";
+import { botAppScope } from "../../shared/bot-app-access";
 import { AppGrantPrompt, botsForApps, useAppGrants } from "./AppGrantPrompt";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ServiceIcon, type ToolkitCard } from "./ServiceIcon"; import { AppsSection } from "./AppsSection";

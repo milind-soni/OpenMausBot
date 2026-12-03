@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { X } from "lucide-react";
 
-import { appSwitchPatch, botAppScope } from "@/lib/bot-app-access";
+import { appSwitchPatch, botAppScope } from "../../shared/bot-app-access";
 import type { ConnectorStatus } from "@/lib/connector-status";
 import { t } from "@/lib/i18n";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";

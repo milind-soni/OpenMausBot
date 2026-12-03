@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, Copy, Loader2, RefreshCw, X } from "lucide-react";
 
 import type { ComputerHelpRef } from "../../shared/wire";
-import { appSwitchPatch, botAppScope } from "@/lib/bot-app-access";
+import { appSwitchPatch, botAppScope } from "../../shared/bot-app-access";
 import { loadAppCatalog } from "@/lib/app-catalog-cache";
 import { cn } from "@/lib/cn";
 import { copyText } from "@/lib/copy-text";

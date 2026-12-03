@@ -4,9 +4,9 @@ import {
   classifyConnectorTool,
   connectorGrantsState,
   connectorServiceAccess,
-  isConnectorToolGrantShape,
   withServiceGrant,
 } from "./connector-grants";
+import { isConnectorToolGrantShape } from "../../shared/connector-grant-shape";
 
 describe("connector grant shapes", () => {
   it("accepts the wildcard and explicit well-formed name lists only", () => {

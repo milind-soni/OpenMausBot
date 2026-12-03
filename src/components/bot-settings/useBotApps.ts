@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { botAppScope } from "@/lib/bot-app-access";
+import { botAppScope } from "../../../shared/bot-app-access";
 import { t } from "@/lib/i18n";
 import { api, type Bot } from "@/state/store";
 import type { ConnectorScope } from "../../../shared/connector-scopes";

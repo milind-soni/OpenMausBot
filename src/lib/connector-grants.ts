@@ -1,3 +1,4 @@
+import { isConnectorToolGrantShape, isConnectorToolsRecordShape } from "../../shared/connector-grant-shape";
 import { CONNECTOR_TOOL_NAME_PATTERN, type ConnectorToolGrant } from "../../shared/wire";
 
 /** Preset hints, not a security boundary: the grant always stores the expanded explicit list. */
@@ -22,20 +23,6 @@ export function classifyConnectorTool(name: string): ConnectorVerb | null {
 }
 
 /** A newer server may widen the shape: render unknown grants read-only, never round-trip a guess through a PATCH. */
-export function isConnectorToolGrantShape(value: unknown): value is ConnectorToolGrant {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const tools = (value as { tools?: unknown }).tools;
-  if (tools === "*") return true;
-  return Array.isArray(tools)
-    && tools.length > 0
-    && tools.every((tool): tool is string => typeof tool === "string" && CONNECTOR_TOOL_NAME_PATTERN.test(tool));
-}
-
-export function isConnectorToolsRecordShape(value: unknown): value is Record<string, ConnectorToolGrant> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  return Object.values(value).every((grant) => isConnectorToolGrantShape(grant));
-}
-
 export type ConnectorAccessLevel = "all" | "partial" | "none";
 
 export interface ConnectorServiceAccess {
