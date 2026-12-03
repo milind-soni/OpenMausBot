@@ -393,7 +393,8 @@ export function fitToolSchema(schema: Json, profile: ToolSchemaProfile, options:
  * applied to every tool's schema until the list fits: fewer words deep in, then fewer words, then deep fields collapsed
  * into typed placeholders, then only the top-level fields. Every tool keeps its name and its `required` fields, and its
  * own description unless the list is still over with every schema at its smallest: then a tool that declares a short
- * form (SHORT_DESCRIPTIONS, only the app's own media tools) uses it, one at a time, until the list fits. The server
+ * form (SHORT_DESCRIPTIONS, only the app's own media tools) uses it, one at a time, until the list fits; still over,
+ * the top-level `additionalProperties: true` each minimal schema spells out is left out, one tool at a time. The server
  * still validates every call against the tool's own full schema. */
 export function fitToolListForBudget<Tool extends { name: string; inputSchema?: unknown }>(
   tools: readonly Tool[],
@@ -439,6 +440,17 @@ export function fitToolListForBudget<Tool extends { name: string; inputSchema?: 
     const short = SHORT_DESCRIPTIONS.get(tool.name);
     if (!short || (tool as { description?: unknown }).description !== short.full) continue;
     words.set(tool, short.short);
+    const bytes = bytesOf(tool);
+    total += bytes - sizes.get(tool)!;
+    sizes.set(tool, bytes);
+    if (total <= budget) break;
+  }
+  // Last: every schema is at its smallest, so each lists all its top-level fields, and a top-level
+  // `additionalProperties: true` says only what JSON Schema assumes anyway. Never `false`, never a nested one.
+  for (const tool of total > budget ? list : []) {
+    const schema = schemas.get(tool);
+    if (!schema || schema.additionalProperties !== true) continue;
+    delete schema.additionalProperties;
     const bytes = bytesOf(tool);
     total += bytes - sizes.get(tool)!;
     sizes.set(tool, bytes);

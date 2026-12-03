@@ -190,6 +190,35 @@ describe("fitting a tool list to Gemini's list budget", () => {
     expect(names(fitted)).toEqual(names(tools));
   });
 
+  it("leaves out a minimal schema's top-level additionalProperties: true only as the last step, one tool at a time, never a nested one", () => {
+    const schema = () => ({ type: "object", additionalProperties: false, properties: {
+      text: { type: "string", description: "w ".repeat(200) },
+      nested: { type: "object", properties: { deep: { type: "string", description: "d ".repeat(100) } } },
+    }, required: ["text"] }) as Json;
+    const tools = [{ name: "one", description: "x".repeat(300), inputSchema: schema() }, { name: "two", description: "y".repeat(300), inputSchema: schema() }];
+    const top = (list: Array<{ inputSchema?: unknown }>) => list.map((tool) => (tool.inputSchema as Json).additionalProperties);
+    const nested = (list: Array<{ inputSchema?: unknown }>) => list.map((tool) => ((tool.inputSchema as { properties: Json }).properties.nested as Json).additionalProperties);
+
+    // Over any budget: every top-level one is left out; the nested placeholders keep theirs.
+    const smallest = fitToolListForBudget(tools, { ...GEMINI, maxListBytes: 1 });
+    expect(top(smallest)).toEqual([undefined, undefined]);
+    expect(nested(smallest)).toEqual([true, true]);
+    expect((smallest[0]!.inputSchema as Json).required).toEqual(["text"]);
+    // Room for the minimal schemas as they are: each keeps its top-level additionalProperties: true.
+    const minimal = bytes(smallest) + 2 * Buffer.byteLength(',"additionalProperties":true');
+    const fits = fitToolListForBudget(tools, { ...GEMINI, maxListBytes: minimal });
+    expect(top(fits)).toEqual([true, true]);
+    expect(bytes(fits)).toBe(minimal);
+    // A byte short: the first tool's goes, and the list fits.
+    const short = fitToolListForBudget(tools, { ...GEMINI, maxListBytes: minimal - 1 });
+    expect(top(short)).toEqual([undefined, true]);
+    expect(bytes(short)).toBeLessThanOrEqual(minimal - 1);
+    // A list under the budget goes out byte for byte as it came, false included.
+    const roomy = fitToolListForBudget(tools, { ...GEMINI, maxListBytes: bytes(tools) });
+    expect(JSON.stringify(roomy)).toBe(JSON.stringify(tools));
+    expect(top(roomy)).toEqual([false, false]);
+  });
+
   it("shortens only a media tool's own description, and only when every schema at its smallest is still over", () => {
     const video = VIDEO_TOOL_DEFINITIONS[0]!;
     const other = { name: "other", description: "x".repeat(400), inputSchema: { type: "object", properties: { id: { type: "string" } } } as Json };
