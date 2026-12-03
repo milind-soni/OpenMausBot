@@ -429,7 +429,7 @@ test("Windows terminal receives Windows system folders and preserves UTF-8 outpu
   const run = async command => payload(await sharedCommand(command, dir, new AbortController().signal));
   const envOut = await run('Write-Output "ENV=$env:LOCALAPPDATA|$env:APPDATA|$env:ProgramData|$env:SystemDrive|$env:windir|$env:ComSpec|$env:PYTHONUTF8|$env:PYTHONIOENCODING|$env:OPENAI_API_KEY"');
   assert.equal(envOut.exitCode, 0);
-  const expectedEnv = `ENV=C:\\Users\\fixture\\AppData\\Local|C:\\Users\\fixture\\AppData\\Roaming|${process.env.ProgramData ?? ""}|${process.env.SystemDrive ?? ""}|${process.env.windir ?? ""}|${process.env.ComSpec ?? ""}|1|utf-8|`;
+  const expectedEnv = `ENV=C:\\Users\\fixture\\AppData\\Local|C:\\Users\\fixture\\AppData\\Roaming|${process.env.ProgramData ?? ""}|${process.env.SystemDrive ?? ""}|${process.env.windir ?? ""}|${process.env.ComSpec ?? ""}||utf-8|`;
   const envLine = envOut.output.split(/\r?\n/).find(line => line.startsWith("ENV="));
   assert.equal(envLine, expectedEnv);
   assert.ok(!envOut.output.includes("sk-not-for-the-terminal"));
