@@ -177,8 +177,8 @@ describe("the bots' browser host with browserEngine.engine set to chrome", () =>
     expect(host.browserSystemPrompt(undefined)).toBe(CHROME_BROWSER_SYSTEM_PROMPT);
     expect(host.browserSystemPrompt("work")).toBe(CHROME_BROWSER_SYSTEM_PROMPT);
     expect(host.browserSystemPrompt("mine")).toBe(BUILT_IN_BROWSER_SYSTEM_PROMPT);
-    expect(host.signedInSitesRefusal("mine")).toContain("your own Chrome");
-    expect(host.signedInSitesRefusal("work")).toContain("does not list signed-in sites yet");
+    expect(host.signedInSitesRefusal("mine")).toMatchObject({ errorKey: "serverError.browser.signedInSitesMyChrome" });
+    expect(host.signedInSitesRefusal("work")).toMatchObject({ errorKey: "serverError.browser.signedInSitesNewBrowser" });
   });
 
   it("reports saved and active proxy status for both built-in browser engines", () => {

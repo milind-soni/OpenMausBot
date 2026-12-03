@@ -5,10 +5,12 @@ import { isIP, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
 
 import { IDLE_HTTP_SERVER } from "./due-timer.ts";
-import { bareAddress, inTailscaleRange, isTailnetName, tailnetHosts, tailnetInterfaceAddresses, tailnetOrigin } from "../electron/tailnet.mjs";
+import { bareAddress, inTailscaleRange, isNodeName, isTailnetName, tailnetHosts, tailnetInterfaceAddresses, tailnetOrigin } from "../electron/tailnet.mjs";
 
-/** `addresses: "interface"` follows whatever Tailscale's own interface carries. */
-export type TailnetShareConfig = { name: string; served: string } | { name: string; addresses: string[] | "interface" };
+/** `addresses: "interface"` follows whatever Tailscale's own interface carries. `customDomain` marks a Headscale / custom MagicDNS suffix. */
+export type TailnetShareConfig =
+  | { name: string; served: string; customDomain?: boolean }
+  | { name: string; addresses: string[] | "interface"; customDomain?: boolean };
 
 export interface TailnetShareState {
   origin: string | null;
@@ -32,28 +34,43 @@ function servedOrigin(name: string, value: unknown): string | null {
 }
 
 /** Fails closed: anything malformed is no share at all, and an address must be Tailscale's. `standIn` is a test rig's own
- * address playing a tailnet one, where CI has no Tailscale. */
-export function readTailnetShare(input: unknown, standIn = process.env.OMB_TEST_TAILNET_STAND_IN): TailnetShareConfig | null {
+ * address playing a tailnet one, where CI has no Tailscale. Pass `allowCustomDomain: true` (or `customDomain: true` in
+ * `input` when opted in) for Headscale / custom MagicDNS suffixes. */
+export function readTailnetShare(
+  input: unknown,
+  standIn = process.env.OMB_TEST_TAILNET_STAND_IN,
+  options: { allowCustomDomain?: boolean } = {},
+): TailnetShareConfig | null {
   if (!input || typeof input !== "object") return null;
   const raw = input as Record<string, unknown>;
   const name = typeof raw.name === "string" ? raw.name.trim().toLowerCase().replace(/\.$/, "") : "";
-  if (!isTailnetName(name)) return null;
+  const customDomain = options.allowCustomDomain === true && !isTailnetName(name) && isNodeName(name);
+  if (!isTailnetName(name) && !customDomain) return null;
+  const domainTag = customDomain ? { customDomain: true as const } : {};
   if (raw.served !== undefined) {
     const served = servedOrigin(name, raw.served);
-    return served ? { name, served } : null;
+    return served ? { name, served, ...domainTag } : null;
   }
-  if (raw.addresses === undefined || raw.addresses === "interface") return { name, addresses: "interface" };
+  if (raw.addresses === undefined || raw.addresses === "interface") return { name, addresses: "interface", ...domainTag };
   if (!Array.isArray(raw.addresses) || raw.addresses.length === 0 || raw.addresses.length > 8) return null;
   const addresses = raw.addresses.map((address) => bareAddress(String(address)));
-  return addresses.every((address) => isIP(address) !== 0 && (inTailscaleRange(address) || address === standIn)) ? { name, addresses: [...new Set(addresses)] } : null;
+  return addresses.every((address) => isIP(address) !== 0 && (inTailscaleRange(address) || address === standIn))
+    ? { name, addresses: [...new Set(addresses)], ...domainTag }
+    : null;
 }
 
 /** `OMB_TAILNET_NAME`, set by `openmausbot serve --tailscale`, follows Tailscale's interface. With `OMB_TAILNET_SERVED`
- * (the HTTPS origin `tailscale serve` gives it) nothing is bound; `OMB_TAILNET_ADDRESSES` (a comma list) pins the addresses. */
+ * (the HTTPS origin `tailscale serve` gives it) nothing is bound; `OMB_TAILNET_ADDRESSES` (a comma list) pins the addresses.
+ * Set `OMB_TAILNET_CUSTOM_DOMAIN=1` to allow Headscale / custom MagicDNS suffixes. */
 export function tailnetShareFromEnv(env: NodeJS.ProcessEnv): TailnetShareConfig | null {
   if (!env.OMB_TAILNET_NAME) return null;
   const addresses = env.OMB_TAILNET_ADDRESSES?.split(",").map((part) => part.trim()).filter(Boolean);
-  return readTailnetShare({ name: env.OMB_TAILNET_NAME, ...(env.OMB_TAILNET_SERVED ? { served: env.OMB_TAILNET_SERVED } : {}), ...(addresses?.length ? { addresses } : {}) });
+  const allowCustomDomain = env.OMB_TAILNET_CUSTOM_DOMAIN === "1" || env.OMB_TAILNET_CUSTOM_DOMAIN === "true";
+  return readTailnetShare(
+    { name: env.OMB_TAILNET_NAME, ...(env.OMB_TAILNET_SERVED ? { served: env.OMB_TAILNET_SERVED } : {}), ...(addresses?.length ? { addresses } : {}) },
+    env.OMB_TEST_TAILNET_STAND_IN ?? process.env.OMB_TEST_TAILNET_STAND_IN,
+    { allowCustomDomain },
+  );
 }
 
 /**
@@ -170,7 +187,9 @@ export function createTailnetShare(options: TailnetShareOptions) {
         failures.push(`${address}: ${(failure as NodeJS.ErrnoException).code ?? (failure as Error).message}`);
       }
     }
-    allowed = config ? tailnetHosts({ name: config.name, addresses: listening(), port: options.port }) : new Set();
+    allowed = config
+      ? tailnetHosts({ name: config.name, addresses: listening(), port: options.port, allowCustomDomain: config.customDomain === true })
+      : new Set();
     error = config && "addresses" in config && listening().length === 0
       ? failures.length ? `could not listen on the tailnet (${failures.join("; ")})` : "Tailscale's interface has no address on this computer"
       : failures.length ? `could not listen on ${failures.join("; ")}` : null;

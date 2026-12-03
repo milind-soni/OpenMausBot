@@ -67,6 +67,10 @@ const isLocalPage = !localOrigin || location.origin === localOrigin;
 // The skin of the page beside the window's rail, kept for the rail's page if it listens after main told it.
 let railSkin = null;
 if (isLocalPage) ipcRenderer.on("rail:skin", (_event, skin) => { railSkin = String(skin); });
+// Likewise the page beside's news dot, for the rail's foot: null until that page says (main, electron/chrome-rail.mjs).
+const railNews = (unread) => (typeof unread === "boolean" ? unread : null);
+let railUnread = null;
+if (isLocalPage) ipcRenderer.on("rail:unread", (_event, unread) => { railUnread = railNews(unread); });
 
 // The window's own rail of places stands at its left edge (electron/chrome-rail.mjs): main says how wide, and every page
 // beside it, whatever server it comes from, moves over by that much, at any zoom (a zoom change resizes the page). The
@@ -81,6 +85,7 @@ function leaveRailRoom() {
   railRoom.textContent = `html { box-sizing: border-box !important; padding-left: ${room} !important; --rail-beside: ${room}; }`;
   if (!railRoom.isConnected) (document.head ?? document.documentElement).append(railRoom);
 }
+const RAIL_ACTIONS = new Set(["plan", "announcements", "shortcuts", "about"]);
 const railState = (state) => ({ available: state?.available === true, hidden: state?.hidden === true });
 ipcRenderer.on("rail:beside", (_event, width) => { railBeside = Math.max(0, Math.min(200, Number(width) || 0)); leaveRailRoom(); });
 // The rail's own page keeps its size whatever the zoom of this app's page: Chromium gives every page of a host the same
@@ -180,6 +185,7 @@ const bridge = {
     add: (choice, link, code) => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("workspaces:add", String(choice), ...(typeof link === "string" ? [link, ...(typeof code === "string" ? [code] : [])] : [])) : Promise.reject(new Error("Choose what to add.")),
     probe: (address, code) => ipcRenderer.invoke("workspaces:probe", String(address ?? ""), String(code ?? "")),
+    tailscalePeers: () => ipcRenderer.invoke("workspaces:tailscale-peers"),
     // Back to This computer, from a saved server's sign-in page: one fixed place, only from the person's click.
     thisComputer: () => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("workspaces:this-computer") : Promise.reject(new Error("Choose This computer.")),
@@ -245,7 +251,22 @@ const bridge = {
     openComputer: (page) => navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("rail:open-computer", typeof page === "string" && /^[a-z-]{1,32}$/.test(page) ? page : "")
       : Promise.reject(new Error("Choose Switch to This computer.")),
+    onAct: (cb) => {
+      const handler = (_event, action) => { if (RAIL_ACTIONS.has(action)) cb(action); };
+      ipcRenderer.on("rail:act", handler);
+      return () => ipcRenderer.removeListener("rail:act", handler);
+    },
+    setUnread: (unread) => ipcRenderer.invoke("rail:unread", unread === true),
     ...(isLocalPage ? {
+      act: (action) => navigator.userActivation?.isActive === true && RAIL_ACTIONS.has(action)
+        ? ipcRenderer.invoke("rail:act", action) : Promise.reject(new Error("Choose what to open.")),
+      onUnread: (cb) => {
+        const handler = (_event, unread) => cb(railNews(unread));
+        ipcRenderer.on("rail:unread", handler);
+        // The foot loads after the rail's page, and main may have told it already.
+        if (railUnread !== null) cb(railUnread);
+        return () => ipcRenderer.removeListener("rail:unread", handler);
+      },
       expand: (on) => ipcRenderer.invoke("rail:expand", on === true),
       onSkin: (cb) => {
         const handler = (_event, skin) => cb(String(skin));

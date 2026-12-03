@@ -131,6 +131,10 @@ describe("which engine a Cloud home's bots run on while it has the trial credit"
     expect(later.away([credit(), claude(false), codex(false)])).toBe(true);
     // A sign-in that can't be read yet might be back, and a credit-only engine is never the person's own.
     expect(later.away([credit(), claude(undefined), codex(false)])).toBe(false);
+    // So might one whose status check could not finish (found installed, or status unknown), unless it is turned off.
+    expect(later.away([credit(), { ...claude(undefined), snapshot: { state: "available", unverified: true } }, codex(false)])).toBe(false);
+    expect(later.away([credit(), { ...claude(undefined), snapshot: { state: "unavailable", busy: true } }, codex(false)])).toBe(false);
+    expect(later.away([credit(), { ...claude(undefined), enabled: false, snapshot: { state: "available", unverified: true } }, codex(false)])).toBe(true);
   });
 
   it("someone who never had an AI of their own here is never away, and a send that only reads the engines remembers no sign-in", () => {

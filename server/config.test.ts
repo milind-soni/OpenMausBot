@@ -932,6 +932,23 @@ describe("saving the image providers", () => {
   });
 });
 
+describe("Automatic in Settings", () => {
+  it("clears a chosen image base and a chosen video provider and model, keeping the rest", () => {
+    const path = join(DATA_DIR, "config.json");
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(path, JSON.stringify({ imageGen: { key: "openai-fixture", provider: "openai", primary: { provider: "gemini", model: "gemini-2.5-flash-image" }, maxPerTurn: 3 },
+      videoGen: { provider: "openrouter", model: "google/veo-3.1-lite", dailyUsd: 7 } }));
+    try {
+      saveConfig(parseConfigPatch({ imageGen: { primary: null, provider: null }, videoGen: { provider: null, model: null } }));
+      const disk = JSON.parse(readFileSync(path, "utf8"));
+      expect(disk.imageGen).toEqual({ key: "openai-fixture", maxPerTurn: 3 });
+      expect(disk.videoGen).toEqual({ dailyUsd: 7 });
+    } finally {
+      rmSync(path, { force: true });
+    }
+  });
+});
+
 describe("saving the newer sections", () => {
   it("persists the Anthropic key, the spend limit and the price list, section by section", () => {
     const path = join(DATA_DIR, "config.json");

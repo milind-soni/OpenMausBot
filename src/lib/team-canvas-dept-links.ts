@@ -1,3 +1,4 @@
+import { departmentHasChief, type ReachBot } from "../../shared/department-reach";
 import { departmentsLinked, type DepartmentCoordination } from "../../shared/departments";
 import type { Point, Tile } from "./team-canvas";
 import type { TeamMapSection } from "./team-map";
@@ -11,13 +12,21 @@ export interface DepartmentLinkLine {
   start: Point;
   end: Point;
   label: Point;
+  /** Spots along the link for its label, nearest the middle first. */
+  along: Point[];
 }
+
+type Box = Pick<Tile, "x" | "y" | "width" | "height">;
 
 interface Curve { start: Point; first: Point; second: Point; end: Point }
 
 const DETOUR = 56;
 const SAMPLES = 24;
 const round = (n: number) => Math.round(n * 100) / 100;
+const ALONG = [0.5, 0.42, 0.58, 0.34, 0.66];
+/** Room kept clear around a label, and how far beside its link a label steps when the link itself is crowded. */
+const LABEL_MARGIN = 4;
+const LABEL_STEP = 14;
 
 const curvePoint = ({ start, first, second, end }: Curve, t: number): Point => {
   const u = 1 - t;
@@ -28,7 +37,7 @@ const curvePoint = ({ start, first, second, end }: Curve, t: number): Point => {
 };
 
 /** Whether the open segment (a, b) intersects the strict interior of `tile` (Liang-Barsky). */
-function segmentCrossesTile(a: Point, b: Point, tile: Tile): boolean {
+function segmentCrossesTile(a: Point, b: Point, tile: Box): boolean {
   const xMin = tile.x, xMax = tile.x + tile.width;
   const yMin = tile.y, yMax = tile.y + tile.height;
   const dx = b.x - a.x, dy = b.y - a.y;
@@ -138,13 +147,25 @@ function svgPath({ start, first, second, end }: Curve): string {
   return `M ${round(start.x)} ${round(start.y)} C ${round(first.x)} ${round(first.y)}, ${round(second.x)} ${round(second.y)}, ${round(end.x)} ${round(end.y)}`;
 }
 
-/** Curved lines connecting linked named departments on the Team Map when inter-department coordination is on. */
+/** Which departments' bots reach each other on their own, and how: through their Chiefs under that rule (two departments
+ * with no Chief between them don't meet), each pair the
+ * different-people bridge links while departments are open, and none while they are closed. */
+function linkOf(coordination: DepartmentCoordination | null | undefined, bots: readonly ReachBot[]): ((a: string, b: string) => DepartmentCoordination["mode"] | null) | null {
+  const reach = coordination?.reach ?? "open";
+  if (!coordination || reach === "closed") return null;
+  if (reach === "chiefs") return (a, b) => (departmentHasChief(bots, a) || departmentHasChief(bots, b) ? "chiefs" : null);
+  return coordination.enabled ? (a, b) => (departmentsLinked(coordination, a, b) ? coordination.mode : null) : null;
+}
+
+/** Curved lines connecting named departments whose bots reach each other, on the Team Map. */
 export function departmentLinkLines(
   sections: ReadonlyArray<Pick<TeamMapSection, "key">>,
   tiles: readonly Tile[],
   coordination?: DepartmentCoordination | null,
+  bots: readonly ReachBot[] = [],
 ): DepartmentLinkLine[] {
-  if (!coordination?.enabled) return [];
+  const linked = linkOf(coordination, bots);
+  if (!linked) return [];
   const named: Array<{ key: string; tile: Tile }> = [];
   sections.forEach((section, index) => {
     const tile = tiles[index];
@@ -156,7 +177,8 @@ export function departmentLinkLines(
   for (let i = 0; i < named.length; i++) {
     for (let j = i + 1; j < named.length; j++) {
       const a = named[i], b = named[j];
-      if (!departmentsLinked(coordination, a.key, b.key)) continue;
+      const mode = linked(a.key, b.key);
+      if (!mode) continue;
       const others = allTiles.filter((tile) => tile !== a.tile && tile !== b.tile);
       const direct = directCurve(a.tile, b.tile);
       let curve: Curve;
@@ -177,13 +199,38 @@ export function departmentLinkLines(
         key: `${a.key}::${b.key}`,
         from: a.key,
         to: b.key,
-        mode: coordination.mode,
+        mode,
         path: svgPath(curve),
         start: curve.start,
         end: curve.end,
         label: curvePoint(curve, 0.5),
+        along: ALONG.map((t) => curvePoint(curve, t)),
       });
     }
   }
   return lines;
+}
+
+/** The points of an SVG cubic `M x y C x1 y1 x2 y2 x y`, sampled along it. */
+function pathPoints(path: string): Point[] {
+  const n = path.match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+  if (n.length !== 8) return [];
+  const curve: Curve = { start: { x: n[0]!, y: n[1]! }, first: { x: n[2]!, y: n[3]! }, second: { x: n[4]!, y: n[5]! }, end: { x: n[6]!, y: n[7]! } };
+  return Array.from({ length: SAMPLES * 2 + 1 }, (_, step) => curvePoint(curve, step / (SAMPLES * 2)));
+}
+
+const overlaps = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+/** Where a link's label goes: the spot nearest the link's middle, on it or just beside it, where the label covers no
+ * other line and no frame. The middle when nowhere is clear. */
+export function linkLabelSpot(line: Pick<DepartmentLinkLine, "label" | "along">, size: { width: number; height: number }, paths: readonly string[], frames: readonly Box[]): Point {
+  const crossing = paths.map(pathPoints).filter((points) => points.length > 0);
+  const clear = (spot: Point) => {
+    const box = { x: spot.x - size.width / 2 - LABEL_MARGIN, y: spot.y - size.height / 2 - LABEL_MARGIN, width: size.width + LABEL_MARGIN * 2, height: size.height + LABEL_MARGIN * 2 };
+    if (frames.some((frame) => overlaps(box, frame))) return false;
+    return !crossing.some((points) => points.some((point, index) => index > 0 && segmentCrossesTile(points[index - 1]!, point, box)));
+  };
+  const beside = size.width / 2 + LABEL_STEP;
+  const spots = [...line.along, ...line.along.flatMap((spot) => [{ x: spot.x - beside, y: spot.y }, { x: spot.x + beside, y: spot.y }])];
+  return spots.find(clear) ?? line.label;
 }

@@ -253,6 +253,16 @@ const api = async (method: string, path: string, body?: unknown): Promise<{ stat
   return { status: res.status, body: await res.json() };
 };
 
+/** A conversation's saved title: a bot's main thread shows as Main on the wire until a person names it. */
+const storedTitle = (botId: string, threadId: string): string | undefined => {
+  try {
+    const bots = JSON.parse(readFileSync(join(home, ".openmausbot", "bots.json"), "utf8")) as Array<{ id: string; tasks?: Array<{ threadId: string; title?: string }> }>;
+    return bots.find((bot) => bot.id === botId)?.tasks?.find((task) => task.threadId === threadId)?.title;
+  } catch {
+    return undefined;
+  }
+};
+
 const releaseTurn = async (botId: string) => {
   writeFileSync(fakeClaudeRelease, "release");
   try {
@@ -2281,12 +2291,9 @@ describe("harness HTTP API", () => {
       });
       expect(sent.status).toBe(202);
       await releaseTurn(bot.id);
-      await expect.poll(async () => {
-        const state = (await api("GET", "/api/bots?messages=0")).body.bots.find(
-          (candidate: { id: string }) => candidate.id === bot.id,
-        );
-        return state?.tasks?.find((task: { threadId: string }) => task.threadId === sent.body.threadId)?.title;
-      }, { timeout: 5_000 }).toBe("Fix login timeout");
+      await expect.poll(() => storedTitle(bot.id, sent.body.threadId), { timeout: 5_000 }).toBe("Fix login timeout");
+      const state = (await api("GET", "/api/bots?messages=0")).body.bots.find((candidate: { id: string }) => candidate.id === bot.id);
+      expect(state.tasks.find((task: { threadId: string }) => task.threadId === sent.body.threadId).title).toBe("Main");
       const { prompt } = JSON.parse(readFileSync(oneShotTextDump, "utf8"));
       expect(prompt).toContain("every login hangs after the session expires");
       expect(prompt).toContain("Bot: released");
@@ -2317,8 +2324,7 @@ describe("harness HTTP API", () => {
     const created = await api("POST", "/api/bots", { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" }, requireAvailableModel: true });
     expect(created.status).toBe(201);
     const bot = created.body.bot;
-    const title = async () => (await api("GET", "/api/bots?messages=0")).body.bots.find((candidate: { id: string }) => candidate.id === bot.id)
-      .tasks.find((task: { threadId: string }) => task.threadId === bot.threadId).title;
+    const title = async () => storedTitle(bot.id, bot.threadId);
     try {
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Fix the login timeout" })).status).toBe(202);
       await releaseTurn(bot.id);
@@ -2343,6 +2349,8 @@ describe("harness HTTP API", () => {
       await releaseTurn(bot.id);
       expect(existsSync(oneShotTextDump)).toBe(false);
       expect(await title()).toBe("Billing | tax export");
+      const named = (await api("GET", "/api/bots?messages=0")).body.bots.find((candidate: { id: string }) => candidate.id === bot.id);
+      expect(named.tasks.find((task: { threadId: string }) => task.threadId === bot.threadId).title).toBe("Billing | tax export");
     } finally {
       await api("PATCH", "/api/config", { threadTitles: { followUp: false } }).catch(() => undefined);
       await api("POST", `/api/bots/${bot.id}/interrupt`).catch(() => undefined);
@@ -2373,11 +2381,7 @@ describe("harness HTTP API", () => {
       expect(seen.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS).toBe("512");
       expect(seen.prompt).toContain("Name the conversation");
       await new Promise((resolve) => setTimeout(resolve, 150));
-      const state = (await api("GET", "/api/bots?messages=0")).body.bots.find(
-        (candidate: { id: string }) => candidate.id === bot.id,
-      );
-      expect(state.tasks.find((task: { threadId: string }) => task.threadId === sent.body.threadId).title)
-        .toBe(firstMessage);
+      await expect.poll(() => storedTitle(bot.id, sent.body.threadId), { timeout: 5_000 }).toBe(firstMessage);
     } finally {
       await api("POST", `/api/bots/${bot.id}/interrupt`).catch(() => undefined);
       await api("DELETE", `/api/bots/${bot.id}`);
@@ -7705,10 +7709,10 @@ describe("harness HTTP API", () => {
         expect(finished.status).toBe(201);
         expect(current.tasks).toHaveLength(2);
       } else {
-        expect(finished.status).toBe(409);
-        expect(finished.body.error).toMatch(/running/i);
+        // A person may rename a thread while its turn runs; the turn's own titles leave that name alone.
+        expect(finished.status).toBe(200);
         expect(current.tasks).toHaveLength(1);
-        expect(running.title).not.toBe("Delayed task");
+        expect(running).toMatchObject({ title: "Delayed task", titleMode: "manual" });
       }
     } finally {
       held.close();
@@ -11516,7 +11520,7 @@ describe("harness HTTP API", () => {
 
       const immediate = (await api("GET", "/api/bots?messages=0")).body;
       expect(immediate.groups.find((group: { id: string }) => group.id === room.id)?.working).toBe(true);
-      expect((await api("PATCH", `/api/groups/${room.id}/tasks/${room.threadId}`, { title: "Too soon" })).status).toBe(409);
+      expect((await api("PATCH", `/api/groups/${room.id}/tasks/${room.threadId}`, { title: "Mid turn" })).status).toBe(200);
       expect((await api("PATCH", `/api/groups/${room.id}`, { memberIds: [first.id] })).status).toBe(409);
 
       const interrupted = await api("POST", `/api/groups/${room.id}/interrupt`, {
@@ -13447,9 +13451,10 @@ describe("harness HTTP API", () => {
       });
       expect(saved.status).toBe(200);
       expect(saved.body.imageGen).toEqual({ provider: "custom", configured: true, model: "local/image",
-        primary: { provider: "custom", model: "local/image", configured: true }, fallback: null, ready: true, maxPerTurn: 4,
+        primary: { provider: "custom", model: "local/image", configured: true }, fallback: null, ready: true, auto: false, maxPerTurn: 4,
         customUrl: "http://127.0.0.1:4321/v1", customModel: "local/image",
-        openaiConfigured: true, xaiConfigured: false, customKeyConfigured: true, geminiConfigured: false, openrouterConfigured: false });
+        openaiConfigured: true, xaiConfigured: false, customKeyConfigured: true, geminiConfigured: false, openrouterConfigured: false,
+        connections: { openai: false, gemini: false, openrouter: false, xai: false, modelgo: false } });
       for (const secret of ["openai-avatar-fixture", "custom-avatar-fixture"]) {
         expect(JSON.stringify(saved.body)).not.toContain(secret);
         expect(readFileSync(join(home, ".openmausbot", "config.json"), "utf8")).not.toContain(secret);

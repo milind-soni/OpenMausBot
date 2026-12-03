@@ -8,6 +8,7 @@ import { z } from "zod";
 import { reorderNamesIfMoved } from "../shared/bot-order.ts";
 import {
   DEFAULT_DEPARTMENT_COORDINATION,
+  DEPARTMENT_REACHES,
   canCoordinateAcrossDepartments,
   departmentsLinked,
   filterDepartmentMeta,
@@ -18,10 +19,12 @@ import {
   type DepartmentCoordination,
   type DepartmentMetaSnapshot,
   type DepartmentPerson,
+  type DepartmentReach,
 } from "../shared/departments.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
 import { renamePublishedTeam } from "./published-teams.ts";
+import { teamCoordinationRules } from "./team-coordination-rules.ts";
 
 export const SECTION_CONTEXT_MAX_BYTES = 24_000;
 export const SECTION_CONTEXTS_FILE = join(DATA_DIR, "section-contexts.json");
@@ -56,6 +59,7 @@ const departmentPersonSchema = z.object({
   lead: z.boolean().optional(),
 });
 const departmentCoordinationSchema = z.object({
+  reach: z.enum(DEPARTMENT_REACHES as [DepartmentReach, ...DepartmentReach[]]).optional(),
   enabled: z.boolean(),
   mode: z.enum(["all", "chiefs"]).optional(),
   links: z.array(z.tuple([z.string().min(1), z.string().min(1)])).optional(),
@@ -382,6 +386,8 @@ export function readDepartmentMeta(visibleSections?: readonly string[]): Departm
       : { ...DEFAULT_DEPARTMENT_COORDINATION },
     ...(Object.keys(defaults).length > 0 ? { defaults } : {}),
   };
+  const floor = teamCoordinationRules()?.reach;
+  if (floor) snapshot.ruleFloor = floor;
   return visibleSections ? filterDepartmentMeta(snapshot, new Set(visibleSections)) : snapshot;
 }
 
@@ -405,6 +411,7 @@ export function departmentDirectoryPrompt(
   bot: { id: string; section?: string; chiefOfStaff?: boolean; defaultBot?: unknown },
   reachableBots: ReadonlyArray<{ id: string; name: string; title?: string; section?: string; chiefOfStaff?: boolean; hidden?: boolean; defaultBot?: unknown }>,
   allSections: readonly string[],
+  departmentRule = "",
 ): string {
   const meta = readDepartmentMeta();
   const ownSection = sectionContextKey(bot.section);
@@ -458,6 +465,7 @@ export function departmentDirectoryPrompt(
     }
   }
 
+  if (departmentRule) lines.push(departmentRule);
   if (lines.length === 0) return "";
   return `\n\nDepartment & inter-department directory (user-managed reference):\n${lines.join("\n")}`;
 }

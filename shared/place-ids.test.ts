@@ -21,6 +21,13 @@ describe("ids and files cross the boundary, words never do", () => {
     expect(sent).toEqual({ threadId: "t1", widget: { botId: "cloud:keep" } });
   });
 
+  it("names the working file a media card keeps under the page's names too, without where it came from", () => {
+    const line = { messages: [{ id: "m1", media: { status: "done", savedAs: "board/1.png", attachments: [{ kind: "image", path: "/data/attachments/one.png", mime: "image/png", source: "/Users/someone/board/1.png" }] } }] };
+    const placed = intoPlace(line) as { messages: Array<{ media: { savedAs: string; attachments: unknown[] } }> };
+    expect(placed.messages[0]!.media.attachments).toEqual([{ kind: "image", path: "cloud--one.png", mime: "image/png" }]);
+    expect(placed.messages[0]!.media.savedAs).toBe("board/1.png");
+  });
+
   it("names a message's files and a bot's avatar under the page's names, and never shows where a file came from on My Cloud", () => {
     const kept = new Map<string, string>();
     const bot = { bot: { id: "scout", avatarUrl: "/api/attachments/face.png", messages: [{ id: "m1", attachments: [{ kind: "file", path: "/data/out/report.pdf", name: "report.pdf", source: "/Users/someone/report.pdf" }] }] } };

@@ -35,6 +35,7 @@ vi.mock("node:fs", async (original) => {
   };
 });
 vi.mock("./tailscale.ts", () => ({
+  DEFAULT_HTTPS_SERVE_PORTS: [443, 8443, 10000],
   tailscaleStatus: mocks.tailscaleStatus, tailscaleServe: mocks.tailscaleServe, tailnetListenFallback: mocks.tailnetListenFallback,
   clearLeftoverTailscaleServe: mocks.clearLeftoverTailscaleServe, explainTailscaleFailure: (failure: string) => failure,
 }));
@@ -146,6 +147,15 @@ describe("CLI startup lifecycle", () => {
     mocks.tailscaleServe.mockResolvedValue({ failure: "unknown" });
     await expect(runServe({ ...options, tailscale: true }, vi.fn())).rejects.toThrow("--tailscale: ");
     expect(mocks.spawn).not.toHaveBeenCalled();
+  });
+
+  it("passes HTTPS fallback ports to tailscaleServe and logs the chosen fallback origin", async () => {
+    const log = vi.fn();
+    mocks.tailscaleServe.mockResolvedValue({ origin: "https://fixture.tail.test:8443", stop: mocks.tailscaleStop });
+    mocks.spawn.mockImplementation(() => { throw new Error("Fixture spawn failure"); });
+    await expect(runServe({ ...options, tailscale: true }, log)).rejects.toThrow("Fixture spawn failure");
+    expect(mocks.tailscaleServe).toHaveBeenCalledWith(expect.anything(), options.port, expect.objectContaining({ fallbackPorts: [443, 8443, 10000] }));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("https://fixture.tail.test:8443"));
   });
 
   it.each([
