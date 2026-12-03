@@ -63,6 +63,14 @@ export function parseMemoryEntries(text: string): MemoryEntryLine[] {
   return out;
 }
 
+/** Hand-written lines outside every dated entry: the size rule can never move them. */
+export function undatedLines(text: string): string[] {
+  const inEntry = new Set<number>();
+  for (const entry of parseMemoryEntries(text)) for (let line = entry.line; line < entry.end; line += 1) inEntry.add(line);
+  return text.split("\n").map((line) => line.replace(/\r$/, "").trim())
+    .filter((line, index) => line && !inEntry.has(index) && !line.startsWith("#"));
+}
+
 export function isExpired(entry: Pick<MemoryEntryLine, "until" | "struck">, today: string): boolean {
   return !entry.struck && entry.until !== null && entry.until < today;
 }
