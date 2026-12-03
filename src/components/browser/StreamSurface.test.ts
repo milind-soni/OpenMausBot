@@ -323,6 +323,111 @@ describe("a host that cannot run the browser yet", () => {
   });
 });
 
+describe("a phone's keyboard", () => {
+  const SENTINEL = "​";
+  const touch = (canvas: HTMLCanvasElement, type: string, x: number, y: number) => act(async () => {
+    canvas.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 7, pointerType: "touch", isPrimary: true, bubbles: true }));
+  });
+  /** The page input's focus at the end of the pointerup handler, while the tap is still a user gesture. */
+  const tap = async (canvas: HTMLCanvasElement, page: HTMLTextAreaElement, x: number, y: number) => {
+    let focusedInGesture = false;
+    const onUp = () => { focusedInGesture = document.activeElement === page; };
+    await touch(canvas, "pointerdown", x, y);
+    document.addEventListener("pointerup", onUp);
+    await touch(canvas, "pointerup", x, y);
+    document.removeEventListener("pointerup", onUp);
+    return focusedInGesture;
+  };
+  const sent = (input: ReturnType<typeof vi.fn>) => input.mock.calls.map(([message]) => message as PreviewStreamInput).filter((message) => message.type === "text" || message.type === "key");
+  /** What an Android keyboard does for one keystroke: a keydown it cannot name, then the input's new text. */
+  const keystroke = (page: HTMLTextAreaElement, text: string, inputType: string, isComposing: boolean) => act(async () => {
+    page.dispatchEvent(new KeyboardEvent("keydown", { key: "Unidentified", keyCode: 229, bubbles: true, isComposing } as KeyboardEventInit));
+    page.value = SENTINEL + text;
+    page.dispatchEvent(new InputEvent("input", { inputType, data: text, isComposing, bubbles: true }));
+    page.dispatchEvent(new KeyboardEvent("keyup", { key: "Unidentified", keyCode: 229, bubbles: true, isComposing } as KeyboardEventInit));
+  });
+  const composition = (page: HTMLTextAreaElement, type: "compositionstart" | "compositionend", data: string) => act(async () => {
+    const event = new Event(type, { bubbles: true });
+    Object.defineProperty(event, "data", { value: data });
+    page.dispatchEvent(event);
+  });
+
+  it("raises the keyboard inside the tap before the page answers whether the point takes text, and lowers it on a late no", async () => {
+    const { input, canvas, page, show, events } = await mount();
+    await show(control("you"));
+    expect(await tap(canvas, page, 400, 250)).toBe(true);
+    expect(input).toHaveBeenCalledWith({ type: "probe", x: 400, y: 250 });
+    await act(async () => events().onProbe?.({ x: 400, y: 250, editable: false }));
+    expect(document.activeElement).not.toBe(page);
+  });
+
+  it("keeps the keyboard up on a late yes, and down for a tap where the page just answered no", async () => {
+    const { canvas, page, show, events } = await mount();
+    await show(control("you"));
+    expect(await tap(canvas, page, 400, 250)).toBe(true);
+    await act(async () => events().onProbe?.({ x: 400, y: 250, editable: true }));
+    expect(document.activeElement).toBe(page);
+    expect(await tap(canvas, page, 800, 600)).toBe(true);
+    await act(async () => events().onProbe?.({ x: 800, y: 600, editable: false }));
+    expect(await tap(canvas, page, 805, 600)).toBe(false);
+    expect(document.activeElement).not.toBe(page);
+  });
+
+  it("keeps the keyboard down for a drag that scrolls the page", async () => {
+    const { canvas, page, show } = await mount();
+    await show(control("you"));
+    await touch(canvas, "pointerdown", 400, 250);
+    await touch(canvas, "pointermove", 400, 150);
+    await touch(canvas, "pointerup", 400, 150);
+    expect(document.activeElement).not.toBe(page);
+  });
+
+  it("sends a soft keyboard's text once per keystroke, never as key presses", async () => {
+    const { input, canvas, page, show } = await mount();
+    await show(control("you"));
+    await tap(canvas, page, 400, 250);
+    await keystroke(page, "a", "insertText", false);
+    await keystroke(page, "b", "insertText", false);
+    expect(sent(input)).toEqual([{ type: "text", text: "a" }, { type: "text", text: "b" }]);
+  });
+
+  it("types a word the keyboard is still composing as it grows, and follows its corrections", async () => {
+    const { input, canvas, page, show } = await mount();
+    await show(control("you"));
+    await tap(canvas, page, 400, 250);
+    await composition(page, "compositionstart", "");
+    for (const word of ["t", "te", "teh"]) await keystroke(page, word, "insertCompositionText", true);
+    expect(sent(input)).toEqual([{ type: "text", text: "t" }, { type: "text", text: "e" }, { type: "text", text: "h" }]);
+    input.mockClear();
+    await keystroke(page, "te", "deleteCompositionText", true);
+    await composition(page, "compositionend", "the");
+    const backspace = [
+      { type: "key", action: "down", key: "Backspace", code: "Backspace", keyCode: 8, modifiers: 0 },
+      { type: "key", action: "up", key: "Backspace", code: "Backspace", keyCode: 8, modifiers: 0 },
+    ];
+    // "teh", less its "h", then "te" corrected to "the": the page ends with "the".
+    expect(sent(input)).toEqual([...backspace, ...backspace, { type: "text", text: "he" }]);
+    expect(page.value).toBe(SENTINEL);
+    input.mockClear();
+    await composition(page, "compositionstart", "");
+    await keystroke(page, "ok", "insertCompositionText", true);
+    await composition(page, "compositionend", "ok");
+    expect(sent(input)).toEqual([{ type: "text", text: "ok" }]);
+  });
+
+  it("leaves a desktop input method's composition whole until it is chosen", async () => {
+    const { input, canvas, page, show } = await mount();
+    await show(control("you"));
+    await pointer(canvas, "pointerdown", 400, 250);
+    await pointer(canvas, "pointerup", 400, 250);
+    await composition(page, "compositionstart", "");
+    for (const word of ["n", "ni", "にほ"]) await keystroke(page, word, "insertCompositionText", true);
+    expect(sent(input)).toEqual([]);
+    await composition(page, "compositionend", "日本");
+    expect(sent(input)).toEqual([{ type: "text", text: "日本" }]);
+  });
+});
+
 describe("a press before the view can place it", () => {
   /** The view's first frame, page size and control, in the order a slow start delivers them. */
   const ready = (events: PreviewStreamEvents, controller: PreviewStreamControl["controller"] = "agent") => act(async () => {
