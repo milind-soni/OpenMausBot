@@ -701,8 +701,8 @@ describe("git timeout", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const later: Array<{ run: () => void; ms: number }> = [];
     const realSetTimeout = globalThis.setTimeout;
-    const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number, ...rest: unknown[]) => {
-      if ((ms ?? 0) < STALE_PACK_TEMP_MS) return realSetTimeout(run, ms, ...rest);
+    const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
+      if ((ms ?? 0) < STALE_PACK_TEMP_MS) return realSetTimeout(run, ms);
       later.push({ run, ms: ms! });
       return { unref() { return this; } } as unknown as NodeJS.Timeout;
     }) as typeof setTimeout);
