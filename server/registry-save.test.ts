@@ -1,6 +1,7 @@
 import { rmSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { OwnedFile } from "./atomic.ts";
 import { RegistrySaveError } from "./registry-save.ts";
 import { DATA_DIR } from "./config.ts";
 import type { ModelSelection } from "./contracts.ts";
@@ -194,6 +195,23 @@ describe("bots.json save failures", () => {
       });
     }
   }
+
+  it("puts back the whole bot when the disk write itself fails under a one-thread change", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    const inactive = store.createTask(bot.id)!;
+    store.createTask(bot.id);
+    const before = structuredClone(bot), threads = [...bot.tasks!];
+    const write = vi.spyOn(OwnedFile.prototype, "write").mockImplementationOnce(() => { throw Object.assign(new Error("disk full"), { code: "ENOSPC" }); });
+    try {
+      expect(() => store.switchTask(bot.id, inactive.threadId)).toThrow(RegistrySaveError);
+    } finally {
+      write.mockRestore();
+    }
+    expect(structuredClone(bot)).toStrictEqual(before);
+    threads.forEach((task, index) => expect(bot.tasks![index]).toBe(task));
+    expect(new Store(selection).bot(bot.id)?.threadId).toBe(before.threadId);
+  });
 });
 
 function failNextGroupSave(store: Store) {
