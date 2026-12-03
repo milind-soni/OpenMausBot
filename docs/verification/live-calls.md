@@ -53,9 +53,9 @@ start answer 409 `needsKey`; after the OpenAI key is saved through
 `PUT /api/config`, a phone's call starts with that key; a separate Live key
 then wins; neither key appears in the config or the log.
 
-## Codex sign-in on macOS
+## Codex sign-in on macOS and Windows
 
-The local macOS desktop app offers **Codex (ChatGPT sign-in)** in its existing
+The local desktop app on macOS and Windows offers **Codex (ChatGPT sign-in)** in its existing
 **Service** picker. The server accepts this service from the authenticated
 desktop only. The saved setting leaves the previous service and its key in the
 existing configuration fields so an earlier release can read them.
@@ -74,6 +74,15 @@ shutdown or cancellation. Progress reaches the current Codex peer through
 its WebRTC commentary channel, which accepts quiet context. Replies still
 use the Codex speech RPC. These checks use a disposable home and synthetic
 SDP.
+
+The call's audio is the page's own WebRTC, the same as an OpenAI call's; the
+CLI only negotiates the SDP over its app-server. `localLiveCodex` accepts
+`darwin` and `win32` and never the in-app ChatGPT plan sign-in
+(`authMode: "chatgpt-plan"`), whose terms do not cover audio. Whether a
+Windows build of Codex CLI answers `thread/realtime/start` has not been
+checked on Windows; if it does not, the start answers 502 with
+"Codex could not start Live calls. Update Codex CLI and check its ChatGPT
+sign-in." and no call opens.
 
 ## Azure OpenAI as the Live provider
 
@@ -231,6 +240,44 @@ the delegate result, End and Fish's own end), `server/routes/live.test.ts`
 `src/lib/live-call-fish.test.ts` (client relay with a fake SDK session) and
 `src/components/keys/KeysPage.dom.test.ts`. No call has been placed against
 Fish Audio's live service.
+
+## Verbatim Gemini calls and the bot's own updates
+
+A desktop or web client starting a Gemini call sends `verbatim: true` on
+`POST /api/live/session` unless `live.freeTalk` is on. The harness grants it
+(`transport.verbatim: true`) only when `liveCallSettings` finds the bot's
+read-aloud voice ready (`voiceReady`); a phone never gets it. A verbatim
+session's locked setup is `geminiHearingSetup`: no tool, no bot instructions,
+no chat history. The client (`earsOnly`) never plays, captions or answers
+Gemini's output; Gemini starting to answer, or 2 s without words, ends the
+person's utterance, and each one is relayed as `heard` plus a `delegate` the
+client makes itself. The controller then sends no reply and no `thinking`;
+its own lines go out as `speech` commands worded to be read as they stand
+(`server/live-call-copy.ts`). The page speaks those and every bot reply in the
+call's chat through `CallVoice` (`src/lib/live-call-voice.ts`): one queue, the
+read-aloud voice, streamed replies through `SpokenReplyStream`, nothing new
+while the person talks, and talking over it stops it and mutes the rest of
+that message. A reply that has said all it has so far releases the queue
+(the speaker stream's `onDrained`), so a prompt or update can be said while
+the bot works, and speech during that silence is not a barge-in. On these
+calls every bot reply in the chat is read, whoever it answers.
+
+The bot's own updates on a call (main's `Started` / `returned` model in the
+controller) go out as commentary outside any delegation; on relayed calls the
+client holds such words while the person is mid-sentence
+(`HOLD_WHILE_HEARD_MS` at most). On a verbatim call the controller sends none:
+the read-aloud queue says them like any other reply.
+
+```sh
+pnpm exec vitest run server/live-call-controller.test.ts server/live-gemini.test.ts server/live-session-wiring.test.ts server/live-settings.test.ts server/live-fish.test.ts server/routes/live.test.ts
+pnpm exec vitest run src/lib/live-call-voice.test.ts src/lib/spoken-reply-stream.test.ts src/lib/live-call-gemini.test.ts src/lib/live-call-fish.test.ts src/components/LiveCallSettings.verbatim.dom.test.ts src/components/CallView.start-request.test.ts
+```
+
+Fakes only. Not checked against Gemini: whether it obeys the instruction not
+to answer (its output is dropped either way, but it is still generated and
+billed), the timing of its transcription against its answer, and whether the
+microphone's echo cancellation keeps the read-aloud voice from being heard as
+the person talking over it.
 
 ## GPT-Live standby
 

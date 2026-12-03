@@ -63,6 +63,7 @@ import { providerOps } from "../cloud-browser/remote.ts";
 import { boatAccount, boatConfigured } from "../boat.ts";
 import { addressGuard, localSchemeRefusal } from "../cloud-browser/guards.ts";
 import { backupSignIns, readSignIns, restoreSignIns, signInBackups, writeSignIns } from "../browser-sites.ts";
+import { userError, type UserError } from "../user-errors.ts";
 import { createSignInBackupRoutes } from "../routes/browser-sign-in-backups.ts";
 import { browserSessionsDirectory } from "../browser-engine.ts";
 import { BrowserUploadRefusal } from "../browser-upload.ts";
@@ -710,9 +711,9 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     return onChrome(profile) ? CHROME_BROWSER_SYSTEM_PROMPT : BUILT_IN_BROWSER_SYSTEM_PROMPT;
   }
   /** The signed-in sites list reads agent-browser's saved state, which My Chrome and the new browser do not keep. */
-  function signedInSitesRefusal(profile: string | undefined): string | null {
-    if (usesMyChrome(profile)) return "This profile uses your own Chrome. Sign in and out of sites there.";
-    return onChrome(profile) ? "The new browser does not list signed-in sites yet. Sign out in the browser itself, or turn off New browser in Settings." : null;
+  function signedInSitesRefusal(profile: string | undefined): UserError | null {
+    if (usesMyChrome(profile)) return userError("serverError.browser.signedInSitesMyChrome");
+    return onChrome(profile) ? userError("serverError.browser.signedInSitesNewBrowser") : null;
   }
   async function closeBrowser(session: string, spec: Spec): Promise<boolean> {
     if (!chromeTarget(session, spec)) return closeBrowserSession(spec.command, browserRuntimeEnv({ ...spec.env, AGENT_BROWSER_SESSION: session }));
@@ -916,7 +917,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
       profile = bot.browserProfile;
     }
     const refusal = signedInSitesRefusal(profile);
-    if (refusal) return { status: 409, error: refusal };
+    if (refusal) return { status: 409, ...refusal };
     return { binaryPath: engine.binaryPath, session, env: browserSessionSpec(engine.binaryPath, session, profile, await browserEgress.open(session)).env, encryptionKey: browserEngineEncryptionKey() };
   }
   /** What Settings shows of the engine that runs bots' browsers here; My Chrome stays on agent-browser. */
