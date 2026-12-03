@@ -438,6 +438,12 @@ describe("a model the organization turned off", () => {
       expect(row().disabled).toBe(true);
       expect(row().textContent).toContain("Sonnet 5.5");
       expect(row().textContent).toContain("Turned off by your organization");
+      const starred = () => [...document.querySelectorAll<HTMLButtonElement>("[data-model-favorite]")]
+        .find((star) => star.dataset.favoriteKey === "claude\nclaude-sonnet-5-5")!;
+      expect(starred().getAttribute("aria-pressed")).toBe("false");
+      flushSync(() => starred().click());
+      expect(starred().getAttribute("aria-pressed")).toBe("true");
+      expect(document.querySelector("[data-model-favorites]")).toBeNull();
       flushSync(() => row().click());
       await settle();
       expect(fixture.dispatch).not.toHaveBeenCalled();
@@ -576,6 +582,28 @@ describe("starring a model", () => {
     expect(names[0]).toContain("Model 7");
     expect(starFor("Model 7")!.getAttribute("aria-pressed")).toBe("true");
     expect(document.querySelector("[data-model-picker-content]")!.textContent).toContain("Cloud");
+  });
+
+  it("keeps the keyboard on a custom model's star after the row moves into Favorites", async () => {
+    const options: Option[] = [
+      { id: "model-0", label: "Model 0" },
+      { id: "qwen", label: "Qwen 3", custom: true },
+      { id: "mistral", label: "Mistral Small", custom: true },
+    ];
+    fixture.advanced = true;
+    fixture.instances = [claude(options)];
+    render(scout("model-0"));
+    await openWith("click");
+    flushSync(() => document.querySelector<HTMLElement>("[data-model-local-entry]")!.click());
+    const star = starFor("Mistral Small")!;
+    star.focus();
+    flushSync(() => star.click());
+    await Promise.resolve();
+    const kept = starFor("Mistral Small")!;
+    expect(kept.getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(kept);
+    const names = [...document.querySelectorAll("[data-model-list] [data-menu-row]")].map((row) => row.textContent ?? "");
+    expect(names[0]).toContain("Mistral Small");
   });
 
   it("pins it above its provider in the open Simple list", async () => {

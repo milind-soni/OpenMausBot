@@ -204,6 +204,7 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
         if (currentSelection && choiceIsSelected(option, currentSelection)) continue;
         if (botSelection && choiceIsSelected(option, botSelection)) continue;
         const built = row(option);
+        if (built.blocked) continue;
         const rowWithProvider = built.route || listed.length < 2 ? built : { ...built, route: label };
         pinned.push({ instance, row: rowWithProvider });
       }

@@ -76,7 +76,7 @@ function MenuModel({ instance, row, onPick }: { instance: InstanceInfo; row: Men
       </RowLines>
       {row.current && <Check size={14} className="shrink-0 text-ink" aria-hidden="true" />}
     </button>
-    {!row.blocked && <FavoriteStar instanceId={instance.instanceId} model={option.id} name={modelOptionLabel(option)} />}
+    <FavoriteStar instanceId={instance.instanceId} model={option.id} name={modelOptionLabel(option)} />
     </div>
   );
 }

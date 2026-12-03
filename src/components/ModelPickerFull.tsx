@@ -27,7 +27,7 @@ export function ModelRow({ option, current, defaultId, botModel = false, instanc
   current: boolean;
   defaultId: string;
   botModel?: boolean;
-  /** Set on a row the person can star. Blocked rows leave it off. */
+  /** Set when the row belongs to an account, so its star can change a favorite even when the model cannot be picked. */
   instanceId?: string;
   onPick: () => void;
 }) {
@@ -35,7 +35,7 @@ export function ModelRow({ option, current, defaultId, botModel = false, instanc
   const blocked = option.orgBlocked === true || needsUpdate;
   const reason = needsUpdate ? t("chat.claudeUpdate.offer") : t("model.orgBlocked");
   const meta = needsUpdate ? t("engines.updateClaude") : blocked ? reason : [option.provider, option.id === defaultId ? t("model.effort.default") : undefined].filter(Boolean).join(" · ");
-  const star = instanceId !== undefined && !blocked;
+  const star = instanceId !== undefined;
   const button = (
     <button
       type="button"
