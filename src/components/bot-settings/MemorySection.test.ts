@@ -43,16 +43,6 @@ describe("MemoryGauge", () => {
     expect(markup).toContain("Only the first 200 lines load each turn");
     expect(markup).toContain("bg-danger");
     expect(markup).toContain('aria-valuenow="100"');
-    expect(markup).not.toContain("Ask Ada to fix this");
-  });
-
-  it("offers a button that asks the bot to trim an over-limit file", () => {
-    const markup = render(createElement(MemoryGauge, {
-      index: index({ lines: 260, loadedLines: 200, truncated: true }),
-      askName: "Ada",
-      onAsk: () => {},
-    }));
-    expect(markup).toContain("Ask Ada to fix this");
   });
 });
 

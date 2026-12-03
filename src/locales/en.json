@@ -8208,8 +8208,6 @@
   "memory.upkeep.tidyNow": "Tidy up now",
   "memory.upkeep.notTidied": "Not tidied yet.",
   "memory.capacity.title": "How much of MEMORY.md loads",
-  "memory.capacity.askBot": "Ask {name} to fix this",
-  "memory.capacity.askPrompt": "MEMORY.md is over its load limit ({lines} of {maxLines} lines, {bytes} of {maxBytes}). Trim this file or move older notes into topic files so every conversation loads the facts that still matter. Keep what I still need.",
   "memory.capacity.lines": "Lines",
   "memory.capacity.size": "Size",
   "memory.capacity.used": "{label} used",
