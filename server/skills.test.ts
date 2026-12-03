@@ -33,13 +33,13 @@ import {
   removeSkill,
   scanSkillText,
   setSkillEnabled,
-  skillsSystemPrompt,
   stageSkillWrite,
   syncSkillLinks,
   undoSkillWrite,
 } from "./skills.ts";
 import { skillIndexSources } from "./skill-router/index-sources.ts";
 import { parseSkillSource } from "./skill-fetch.ts";
+import { skillsSystemPrompt } from "./skills-index.ts";
 import { ensureTaskWorkspaceWithSkills, syncTaskSkillLinks } from "./skill-task-links.ts";
 import { buildSystemPrompt } from "./system-prompt.ts";
 import { ensureTaskWorkspace, TASK_WORKSPACES_DIR, workspaceDir } from "./workspace.ts";

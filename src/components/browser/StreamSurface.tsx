@@ -57,6 +57,7 @@ const RESIZE_THROTTLE_MS = 150;
 // A recent probe answer near a new tap stands in for that tap's own answer, which on a slow link arrives after the tap ends.
 const PROBE_REUSE_PX = 24;
 const PROBE_REUSE_MS = 10_000;
+const PROBE_ANSWER_MS = 1_500;
 // Kept in the input so soft keyboards have something to delete: Android reports Backspace only as a deletion of
 // text, not as a key.
 const INPUT_SENTINEL = "​";
@@ -237,6 +238,11 @@ export function StreamSurface(props: {
   const earlyPressRef = useRef<EarlyPress | null>(null);
   const probeRef = useRef<TouchProbe | null>(null);
   const lastProbeRef = useRef<{ x: number; y: number; editable: boolean; at: number } | null>(null);
+  const probeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const typedRef = useRef(0);
+  const touchTypingRef = useRef(false);
+  /** What the page already has of the word a soft keyboard is composing. */
+  const composedRef = useRef("");
   // Frame cap in device px. It grows with the surface and never shrinks; the stream opens once the first one is known.
   const capRef = useRef<{ width: number; height: number } | null>(null);
   const [capKnown, setCapKnown] = useState(false);
@@ -253,7 +259,8 @@ export function StreamSurface(props: {
 
   const clearInput = useCallback(() => {
     if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
-    inputFrameRef.current = null;
+    if (probeTimerRef.current !== null) clearTimeout(probeTimerRef.current);
+    inputFrameRef.current = probeTimerRef.current = null;
     pendingMoveRef.current = pendingWheelRef.current = null;
     mouseButtonsRef.current = 0;
     mouseClicksRef.current = { left: 1, middle: 1, right: 1, none: 1 };
@@ -261,6 +268,7 @@ export function StreamSurface(props: {
     touchRef.current = probeRef.current = lastProbeRef.current = null;
     earlyPressRef.current = null;
     keySentRef.current = false;
+    composedRef.current = "";
     if (inputRef.current) inputRef.current.value = INPUT_SENTINEL;
   }, []);
 
@@ -301,6 +309,16 @@ export function StreamSurface(props: {
   };
 
   const focusInput = () => inputRef.current?.focus({ preventScroll: true });
+
+  /** Lowers a keyboard raised before the page answered, if no answer comes and nothing was typed meanwhile. */
+  const awaitAnswer = (probe: TouchProbe) => {
+    if (probeTimerRef.current !== null) clearTimeout(probeTimerRef.current);
+    const typed = typedRef.current;
+    probeTimerRef.current = setTimeout(() => {
+      probeTimerRef.current = null;
+      if (probeRef.current === probe && !probe.answered && typedRef.current === typed) inputRef.current?.blur();
+    }, PROBE_ANSWER_MS);
+  };
 
   /** Sends the press made before the view could place it, once it can: if it is recent and lands on the picture, as a
    * click (or a held button) there; a press on the bands beside the picture, or one too old, is dropped. */
@@ -421,7 +439,6 @@ export function StreamSurface(props: {
           probe.editable = result.editable;
           probe.answered = true;
           if (!probe.tapped) return;
-          // Late answer: Android still raises the keyboard; iOS waits for the next tap.
           probeRef.current = null;
           if (result.editable) inputRef.current?.focus({ preventScroll: true });
           else inputRef.current?.blur();
@@ -504,9 +521,11 @@ export function StreamSurface(props: {
 
   useEffect(() => () => {
     if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
+    if (probeTimerRef.current !== null) clearTimeout(probeTimerRef.current);
   }, []);
 
   const handlePointer = (event: PointerEvent<HTMLCanvasElement>) => {
+    if (event.type === "pointerdown") touchTypingRef.current = event.pointerType === "touch";
     if (!hasFrameRef.current || !viewportRef.current || controlRef.current === null) {
       keepEarlyPress(event);
       return;
@@ -546,9 +565,13 @@ export function StreamSurface(props: {
         return;
       }
       if (!point) return;
-      // iOS requires focus during the tap; late probe replies only raise Android's keyboard.
-      if (probe?.editable === true) focusInput();
-      else if (probe?.editable === false) inputRef.current?.blur();
+      if (probe?.editable === false) inputRef.current?.blur();
+      else if (probe?.editable === true) focusInput();
+      else if (probe && clientRef.current?.answersProbes) {
+        // iOS raises its keyboard only for a focus made during the tap, and the answer seldom arrives that soon.
+        focusInput();
+        awaitAnswer(probe);
+      }
       if (probe && !probe.answered) probe.tapped = true;
       else probeRef.current = null;
       flushInput();
@@ -622,6 +645,7 @@ export function StreamSurface(props: {
 
   const handleKey = (action: "down" | "up", event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (!operable(controlRef.current)) return;
+    typedRef.current++;
     keySentRef.current = false;
     // IME and soft keyboards deliver text through composition and input events.
     if (event.nativeEvent.isComposing || event.keyCode === 229 || event.key === "Process" || event.key === "Unidentified") return;
@@ -651,9 +675,27 @@ export function StreamSurface(props: {
     event.stopPropagation();
   };
 
+  /** Brings the page's copy of the composing word to `word`: Backspaces for what changed, then the new tail as text. */
+  const sendComposed = (word: string) => {
+    const before = [...composedRef.current];
+    const after = [...word];
+    let same = 0;
+    while (same < before.length && same < after.length && before[same] === after[same]) same++;
+    for (let index = same; index < before.length; index++) sendKeyPress(BACKSPACE);
+    const added = after.slice(same).join("");
+    if (added) send({ type: "text", text: added });
+    composedRef.current = word;
+  };
+
   const handleInput = (event: FormEvent<HTMLTextAreaElement>) => {
+    typedRef.current++;
     const native = event.nativeEvent;
-    if (native instanceof InputEvent && native.isComposing) return;
+    if (native instanceof InputEvent && native.isComposing) {
+      // Android keyboards compose each word until it is committed. A desktop input method's composition is a
+      // candidate still being chosen, so it waits for compositionend.
+      if (touchTypingRef.current) sendComposed(event.currentTarget.value.replace(/^​/, ""));
+      return;
+    }
     const textarea = event.currentTarget;
     const inputType = native instanceof InputEvent ? native.inputType : "";
     if (keySentRef.current) keySentRef.current = false;
@@ -717,9 +759,12 @@ export function StreamSurface(props: {
           onKeyDown={(event) => handleKey("down", event)}
           onKeyUp={(event) => handleKey("up", event)}
           onInput={handleInput}
+          onCompositionStart={() => { composedRef.current = ""; }}
           onCompositionEnd={(event) => {
             const text = event.data.replace(/^​/, "");
-            if (text) send({ type: "text", text });
+            if (touchTypingRef.current) sendComposed(text);
+            else if (text) send({ type: "text", text });
+            composedRef.current = "";
             resetInput(event.currentTarget);
           }}
           // Copying the input would put its sentinel on this device's clipboard.
@@ -727,6 +772,7 @@ export function StreamSurface(props: {
           onCut={(event) => event.preventDefault()}
           onPaste={(event) => {
             event.preventDefault();
+            typedRef.current++;
             const text = event.clipboardData.getData("text/plain");
             if (text) send({ type: "text", text });
           }}

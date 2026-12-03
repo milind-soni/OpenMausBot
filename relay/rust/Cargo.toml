@@ -1,0 +1,32 @@
+[package]
+name = "omb-relay"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "omb-relay"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+bytes = "1"
+ed25519-dalek = { version = "2", default-features = false, features = ["fast"] }
+futures-util = "0.3"
+httparse = "1"
+libc = "0.2"
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+sha2 = "0.10"
+subtle = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "signal"] }
+tokio-tungstenite = "0.26"
+url = "2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
