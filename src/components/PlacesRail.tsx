@@ -1,5 +1,6 @@
-// The rail at the window's left edge once a person has two places or more: one tile per Cloud, team's Cloud or server,
-// the place on screen marked, ⋯ for the rest past eight, ＋ last. A Cloud's tile has a small cloud at its corner, a server of
+// The rail at the window's left edge, for everyone: one tile per Cloud, team's Cloud, server or This computer,
+// the place on screen marked, ⋯ for the rest past eight, then ＋; at its foot, Plan & billing, Announcements and Help
+// (RailFoot). A Cloud's tile has a small cloud at its corner, a server of
 // the person's own a server and a workspace of this computer's own with a name of its own a laptop, so each reads at a
 // glance. Main lists the places and opens one by its id; the rail never names an address. A right-click on a tile (or its
 // row past eight) opens that place's menu: a workspace of this computer's own is renamed, recoloured or removed there (asked
@@ -24,6 +25,7 @@ import { AccountsSheet, switchNote } from "./AccountMenu";
 import { useDesktopCapabilities, windowFramed } from "./DesktopCapabilities";
 import { MENU_ROW, MENU_SHEET } from "./menu-recipe";
 import { PlaceAddSheet } from "./PlaceAddSheet";
+import { RailFoot } from "./lazy-views";
 import { SwatchRadios } from "./SwatchRadios";
 
 /** Tiles before ⋯ opens the searchable list of every place. */
@@ -423,6 +425,7 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   const [connecting, setConnecting] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ place: RailPlace; top: number } | null>(null);
   const [accounts, setAccounts] = useState<{ adding: string | null; note: string | null } | null>(null);
+  const [footMenu, setFootMenu] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   // The place last clicked and the one on screen when it was, from the click until main is done with it: another click
@@ -446,7 +449,7 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   }, [more, menu]);
   const going = clicked && clicked.id !== clicked.from ? state.places.find((place) => place.id === clicked.id) ?? null : null;
   const veil = chrome && going?.settling === undefined ? going : null;
-  const covering = more || adding || connecting !== null || menu !== null || accounts !== null || veil !== null;
+  const covering = more || adding || connecting !== null || menu !== null || accounts !== null || veil !== null || footMenu;
   useEffect(() => { if (chrome) void window.ogb?.rail?.expand?.(covering)?.catch(() => {}); }, [chrome, covering]);
   if (!state.places.length) return null;
   const bridge = window.ogb?.workspaces;
@@ -507,6 +510,7 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
         <Plus size={13} aria-hidden="true" />
       </button>}
     </div>
+    {chrome && <div data-rail-foot className="mt-auto flex flex-col items-center pb-3 pt-2" style={noDrag}><RailFoot onMenu={setFootMenu} /></div>}
     {/* The list is read again while it is open: the menu shows the place as main lists it now. */}
     {menu && <div ref={menuRef} style={noDrag}>
       <PlaceMenu key={menu.place.id} place={state.places.find((entry) => entry.id === menu.place.id) ?? menu.place} top={menu.top} onClose={() => setMenu(null)} />

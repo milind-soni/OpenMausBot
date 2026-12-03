@@ -15,7 +15,6 @@ import { machineSetup } from "./cloud-home.mjs";
 import { listedLook, placeLook, railPaint, SIGNED_IN } from "./place-look.mjs";
 import { withAccounts } from "./rail-accounts.mjs";
 
-export const RAIL_MIN_PLACES = 2;
 const PENDING = "pending:";
 /** A circle for a workspace of this computer's own (a profile, clean-workspace.mjs), by the profile's id. */
 export const PROFILE_PLACE = "profile:";
@@ -61,8 +60,8 @@ const unlisted = (entry, { clouds, home, mine }) => Array.isArray(clouds) && (en
  * or not), one not connected to this app yet shows how to connect it, and one only reachable on its own network has
  * nothing to open. A Cloud of theirs the Admin is still making (no address yet) is there too: it opens its own screen (its
  * checkout or its setup), never an address. My Cloud's saved place leaves once the session's list doesn't have it (removed
- * from the list). Fewer than RAIL_MIN_PLACES places in all, This computer counted while it is one: no rail at all, the window
- * as it was, unless the person has a Cloud of their own: then its one circle is the rail, for the ＋ that buys another.
+ * from the list). Everyone gets the rail, This computer's one circle included: its ＋ adds a Cloud or a server, and its foot
+ * holds Plan & billing, Announcements and Help.
  * `offers(entry)`: a server connected by hand whose menu offers Make … my home (own-home-main.mjs). `waiting(id)`: inbox lines
  * wait in that place, and the window shows another (place-inbox-watch.mjs). `accounts`: the other accounts signed in on this
  * device, each with its places as they were kept: grouped by account after these (withAccounts). `profiles`: the workspaces
@@ -100,7 +99,7 @@ export function railPlaces({ saved, home = null, mine = null, state = null, offe
     ...(saved.activeId === environments.LOCAL_ID && !profileShown ? { active: true } : {}), ...(waiting(computer.id) ? { attention: true } : {}),
     ...(typeof computerSettling === "string" ? { settling: computerSettling } : {}), ...(together ? { together: together.on } : {}) }, ...own, ...places];
   if (accounts.length) return withAccounts(all, { saved, accounts, email: state?.account?.email ?? null });
-  return all.length < (clouds.some(ownCloud) ? 1 : RAIL_MIN_PLACES) ? [] : all;
+  return all;
 }
 
 /** What buying another Cloud looks like from a page: no account, address or checkout page, only what the sheet says. */
@@ -263,6 +262,10 @@ export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, bes
   handle("workspaces:probe", (_event, address, code) => {
     if (!add.choices().link || !add.probe) throw new Error(t("native.places.cannotAdd"));
     return add.probe(plain(address).trim().slice(0, 4096), plain(code).trim().slice(0, 256));
+  });
+  handle("workspaces:tailscale-peers", () => {
+    if (!add.choices().link || !add.tailscalePeers) return { tailnet: null, peers: [] };
+    return add.tailscalePeers();
   });
   handle("cloud-add:state", () => view());
   handle("cloud-add:start", async (_event, tier, name, color, source) => {

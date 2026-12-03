@@ -15,6 +15,7 @@ export interface TurnContextInput {
   externallyUpdated: boolean;
   replaysNatively: boolean;
   continuingAfterFold?: boolean;
+  continuation?: boolean;
 }
 
 export function engineIsFresh(input: {
@@ -45,9 +46,13 @@ const FOLD_CONTINUATION =
 const RECOVERED_PREAMBLE =
   "[Your previous session for this conversation could not be resumed, so this is a new session. The conversation so far:]";
 
+export const USER_MESSAGE_HEADER = "[Now reply to the user's latest message:]";
+export const CONTINUATION_HEADER = "[Current continuation:]";
+
 export function buildRecoveryText(input: {
   text: string;
   transcript: Array<{ role: "user" | "assistant"; text: string }>;
+  continuation?: boolean;
 }): string | undefined {
   if (input.transcript.length === 0) return undefined;
   return [
@@ -55,7 +60,7 @@ export function buildRecoveryText(input: {
     "",
     ...input.transcript.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${withoutCitationMarkers(m.text)}`),
     "",
-    "[Now reply to the user's latest message:]",
+    input.continuation ? CONTINUATION_HEADER : USER_MESSAGE_HEADER,
     "",
     withoutCitationMarkers(input.text),
   ].join("\n");
@@ -74,17 +79,17 @@ export function buildTurnContext(input: TurnContextInput): {
   const text = withoutCitationMarkers(rawText);
   const transcript = rawTranscript.map((m) => ({ ...m, text: withoutCitationMarkers(m.text) }));
   const resume = canResume(input);
-  const continuing = !resume && input.continuingAfterFold;
-  const current = continuing ? (text ? `${text}\n\n${FOLD_CONTINUATION}` : FOLD_CONTINUATION) : text;
+  const postFold = !resume && input.continuingAfterFold;
+  const current = postFold ? (text ? `${text}\n\n${FOLD_CONTINUATION}` : FOLD_CONTINUATION) : text;
   const replayed = !resume && !replaysNatively && transcript.length > 0;
   if (!replayed) return { turnText: current, resume, replayed };
   return {
     turnText: [
-      continuing ? FOLD_PREAMBLE : rewound ? REWOUND_PREAMBLE : externallyUpdated ? EXTERNAL_UPDATE_PREAMBLE : FRESH_PREAMBLE,
+      postFold ? FOLD_PREAMBLE : rewound ? REWOUND_PREAMBLE : externallyUpdated ? EXTERNAL_UPDATE_PREAMBLE : FRESH_PREAMBLE,
       "",
       ...transcript.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.text}`),
       "",
-      continuing ? "[Current continuation:]" : "[Now reply to the user's latest message:]",
+      input.continuation || postFold ? CONTINUATION_HEADER : USER_MESSAGE_HEADER,
       "",
       current,
     ].join("\n"),

@@ -197,6 +197,8 @@ export interface DepartmentRule {
   member(email: string | undefined, section: string | undefined): boolean;
   /** Whether the bot's department gives it to anyone but whoever looks after it. */
   shares(bot: VisibilityBot): boolean;
+  /** Whether individual people outside the bot's department were also added to it. */
+  extraPeople?(bot: VisibilityBot): boolean;
 }
 
 export type ThreadOwner = { bot: string; group?: undefined } | { group: string; bot?: undefined };
@@ -253,6 +255,12 @@ export class VisibleSet {
     return Boolean(bot && this.department?.shares(bot));
   }
 
+  /** Besides its department, individual people outside that department were also added to the bot. */
+  departmentPlusPeople(id: string): boolean {
+    const bot = this.bots.get(id);
+    return Boolean(bot && this.department?.extraPeople?.(bot));
+  }
+
   bot(id: string): boolean {
     if (this.everything) return true;
     let seen = this.botMemo.get(id);
@@ -278,7 +286,8 @@ export class VisibleSet {
     if (!group) return false;
     const members = group.memberIds.filter((member) => this.bots.has(member));
     const memberMatch = group.crossDepartment ? members.some((member) => this.bot(member)) : members.every((member) => this.bot(member));
-    if (members.length === 0 || !memberMatch) return false;
+    // "Everyone" with no bot everyone sees is a room for people alone; any other room without a bot it knows stays hidden.
+    if (members.length === 0 ? group.defaultKind !== "team" || group.memberIds.length > 0 : !memberMatch) return false;
     // A department's own group is its people's: they see every bot in it, whatever the room's older floor says.
     return viewerSees(this.viewer, group.audienceFloor) || (group.defaultKind === "department" && this.department?.member(this.viewer.email, group.section) === true);
   }
@@ -460,7 +469,7 @@ function withLevel<T extends object>(bot: T, visible: VisibleSet): T {
   if (typeof record.id !== "string") return bot;
   const yourAccess = visible.level(record.id);
   const { access: _access, ...rest } = record;
-  const audience = { ...(isRestricted(record.visibility) ? { onlyPeopleAdded: true as const } : {}), ...(visible.departmentShared(record.id) ? { departmentShared: true as const } : {}) };
+  const audience = { ...(isRestricted(record.visibility) ? { onlyPeopleAdded: true as const } : {}), ...(visible.departmentShared(record.id) ? { departmentShared: true as const } : {}), ...(visible.departmentPlusPeople(record.id) ? { departmentPlusPeople: true as const } : {}) };
   return (yourAccess === "edit" ? { ...rest, access: accessOf(record), yourAccess, ...audience } : { ...rest, yourAccess, ...audience }) as T;
 }
 

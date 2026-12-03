@@ -77,6 +77,21 @@ describe("buildTurnContext", () => {
     expect(out).toEqual({ turnText: "hi", resume: false, replayed: false });
   });
 
+  it("labels a specialist result as continuation after replaying an answered question", () => {
+    const result = "A teammate reports that migration verification passed.";
+    const out = buildTurnContext({
+      text: result,
+      transcript: [
+        { role: "user", text: "Is it done?" },
+        { role: "assistant", text: "Migration verification is still pending." },
+      ],
+      rewound: false, fresh: false, externallyUpdated: true, replaysNatively: false, continuation: true,
+    });
+    expect(out.turnText).toContain("Assistant: Migration verification is still pending.");
+    expect(out.turnText).toContain(`[Current continuation:]\n\n${result}`);
+    expect(out.turnText).not.toContain("Now reply to the user's latest message");
+  });
+
   it("replays an out-of-band teammate result before the next user turn", () => {
     const updated = [
       ...transcript,
@@ -147,6 +162,12 @@ describe("buildRecoveryText", () => {
     expect(text).toContain("Assistant: Noted.");
     expect(text?.endsWith("what now?")).toBe(true);
     expect(text?.match(/what now\?/g)).toHaveLength(1);
+  });
+
+  it("does not invite an answer to old history when recovering a continuation", () => {
+    const text = buildRecoveryText({ text: "Verification passed.", transcript, continuation: true });
+    expect(text).toContain("[Current continuation:]\n\nVerification passed.");
+    expect(text).not.toContain("Now reply to the user's latest message");
   });
 
   it("is undefined when there is nothing to replay", () => {

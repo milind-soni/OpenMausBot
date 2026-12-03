@@ -1,9 +1,10 @@
+import { groupDisplayName } from "@/lib/group-name";
 // Half-duplex like CallView: the native recognizer has no echo cancellation. Replies are queued so a fast second member
 // never cuts off the first.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, PhoneOff, X } from "lucide-react";
 
-import { currentCall, deferCallCleanup, endCall } from "@/lib/call";
+import { callKey, currentCall, deferCallCleanup, endCall, newSince } from "@/lib/call";
+import { useCallLevel } from "@/lib/call-level";
 import { routeSpokenGroupMessage } from "@/lib/group-call";
 import { normalizeState } from "@/lib/mascot";
 import { speaker } from "@/lib/tts";
@@ -12,13 +13,13 @@ import { pushToTalkKeys, usePushToTalk } from "@/lib/push-to-talk";
 import type { Bot, Group, Message } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
-import { cn } from "@/lib/cn";
 import { BotAvatar } from "./Avatar";
-import { CALL_ENDPOINT_MS, callSpeechEndNote, speechBridge } from "@/lib/speech";
+import { CALL_ENDPOINT_MS, callSpeechEndFix, callSpeechEndNote, speechBridge } from "@/lib/speech";
 import { isRoutineApproval, isSkillApproval, pendingApprovals, spokenApprovalPrompt } from "./PendingApproval";
 import { titledCard } from "./ApprovalCard";
 import { chineseConsent, NO, YES } from "../../shared/call-consent";
-import { DismissWarning } from "./DismissWarning";
+import { TurnsCallBar } from "./TurnsCallBar";
+import type { KeyId } from "./keys/key-catalog";
 
 type Phase = "listening" | "sending" | "working" | "speaking";
 
@@ -43,12 +44,14 @@ export default function GroupCall({ group, members }: { group: Group; members: B
   const [phase, setPhase] = useState<Phase>(initialPhase);
   const [heard, setHeard] = useState("");
   const [note, setNote] = useState<string | null>(null);
-  // The × hides this note's words only; "Try microphone" stays, since the call has stopped listening.
-  const [dismissedNote, setDismissedNote] = useState<string | null>(null);
+  const [noteFix, setNoteFix] = useState<{ note: string; key: KeyId } | null>(null);
   const [speakingMemberId, setSpeakingMemberId] = useState<string | null>(null);
-  const pushToTalk = usePushToTalk(group.id, bridge, phase === "listening", () => {
+  const [muted, setMuted] = useState(false);
+  const mutedRef = useRef(false);
+  const pushToTalk = usePushToTalk(group.id, bridge, phase === "listening" && !muted, () => {
     setNote(t("call.turns.pushToTalkFailed"));
   });
+  const level = useCallLevel(bridge, heard, phase === "listening" && !muted);
 
   const messages = group.messages;
   const approval = pendingApprovals(messages)[0];
@@ -101,6 +104,7 @@ export default function GroupCall({ group, members }: { group: Group; members: B
     setSpeakingMemberId(null);
     setHeard("");
     setNote(null);
+    if (mutedRef.current) return;
     void bridge?.speechStart({ endpointMs: CALL_ENDPOINT_MS }).catch(() => {
       if (alive.current && currentCall() === group.id) {
         setNote(t("call.turns.micFailed"));
@@ -291,9 +295,10 @@ export default function GroupCall({ group, members }: { group: Group; members: B
         return;
       }
       if (code === 1) {
-        setNote(
-          message ?? t(callSpeechEndNote(reason)),
-        );
+        const said = message ?? t(callSpeechEndNote(reason));
+        const key = callSpeechEndFix(reason);
+        setNote(said);
+        setNoteFix(key && { note: said, key });
         return;
       }
       if (phaseRef.current === "listening") listen();
@@ -358,7 +363,7 @@ export default function GroupCall({ group, members }: { group: Group; members: B
       );
     }
 
-    const fresh = messages.filter((message) => !spokenIds.current.has(message.id));
+    const fresh = newSince(messages, spokenIds.current);
     if (!fresh.length) return;
     for (const message of fresh) spokenIds.current.add(message.id);
 
@@ -405,10 +410,11 @@ export default function GroupCall({ group, members }: { group: Group; members: B
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      const key = callKey(event);
+      if (key === "hang-up") {
         event.preventDefault();
         endCall(group.id);
-      } else if (event.code === "Space" && speaker.isSpeaking()) {
+      } else if (key === "stop-reading" && speaker.isSpeaking()) {
         event.preventDefault();
         interruptSpeech();
       }
@@ -419,7 +425,6 @@ export default function GroupCall({ group, members }: { group: Group; members: B
 
   const speakingMember = members.find((member) => member.id === speakingMemberId);
   const workingMember = members.find((member) => member.id === group.busyBotId);
-  const focusId = speakingMember?.id ?? workingMember?.id;
   const status =
     phase === "listening"
       ? pushToTalk
@@ -433,110 +438,44 @@ export default function GroupCall({ group, members }: { group: Group; members: B
             ? t("call.group.working", { name: workingMember.name })
             : t("chat.activity.working");
 
+  const toggleMute = () => {
+    const next = !mutedRef.current;
+    mutedRef.current = next;
+    setMuted(next);
+    if (next) {
+      hush();
+      setHeard("");
+    } else if (phaseRef.current === "listening") {
+      listen();
+    }
+  };
+  const face = speakingMember ?? workingMember ?? members[0];
+  const faceState =
+    speakingMember ? "sending" : workingMember ? "working" : phase === "listening" ? "listening" : normalizeState(face?.mascotExpression) ?? "happy";
+  const prompt = muted ? "" : pushToTalk ? t("call.turns.releaseToSend", { keys: pushToTalkKeys() }) : t("call.group.sayPrompt");
+  const words = phase === "listening" ? heard || prompt : phase === "speaking" ? speech.caption ?? "" : workingMember ? t("call.group.inTurn") : "";
+
   return (
-    <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-6 bg-app/95 px-8 backdrop-blur-sm">
-      <button
-        onClick={() => endCall(group.id)}
-        aria-label={t("call.live.hangUp")}
-        className="absolute right-5 top-5 rounded-md p-2 text-ink-secondary hover:bg-raised hover:text-ink"
-      >
-        <X size={18} />
-      </button>
-
-      <div className="max-w-full overflow-x-auto px-4 py-3">
-        <div className="flex min-w-max items-end justify-center gap-3">
-          {members.map((member) => {
-            const focused = member.id === focusId;
-            const state =
-              speakingMember?.id === member.id
-                ? "sending"
-                : workingMember?.id === member.id
-                  ? "working"
-                  : phase === "listening"
-                    ? "listening"
-                    : normalizeState(member.mascotExpression) ?? "happy";
-            return (
-              <div
-                key={member.id}
-                className={cn(
-                  "flex w-[124px] flex-col items-center gap-2 rounded-2xl px-2 py-3 transition-all duration-200",
-                  focused ? "scale-105 bg-raised/70 shadow-lg" : "opacity-75",
-                )}
-              >
-                <BotAvatar
-                  bot={member}
-                  state={state}
-                  size={94}
-                  animated
-                  motion={workingMember?.id === member.id ? "working" : "none"}
-                  motionKey={workingMember?.id === member.id ? 1 : 0}
-                />
-                <span className={cn("text-[13px] font-medium", focused ? "text-ink" : "text-ink-secondary")}>
-                  {member.name}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="flex flex-col items-center gap-1.5 text-center">
-        <div className="text-[20px] font-medium text-ink">{group.name}</div>
-        <div className="flex items-center gap-2 text-[14px] text-ink-secondary">
-          {(phase === "working" || phase === "sending") && <Loader2 size={13} className="animate-spin" />}
-          {status}
-        </div>
-      </div>
-
-      <div className="min-h-[3.5rem] max-w-[620px] text-center text-[15px] leading-relaxed text-ink">
-        {phase === "listening" ? (
-          heard || (
-            <span className="text-ink-secondary">
-              {pushToTalk
-                ? t("call.turns.releaseToSend", { keys: pushToTalkKeys() })
-                : t("call.group.sayPrompt")}
-            </span>
-          )
-        ) : phase === "speaking" ? (
-          speech.caption
-        ) : (
-          <span className="text-ink-secondary">{workingMember ? t("call.group.inTurn") : ""}</span>
-        )}
-      </div>
-
-      {note && (
-        <div className="flex max-w-[520px] flex-col items-center gap-2 text-center text-[13px] text-warning">
-          {note !== dismissedNote && <span className="flex items-start gap-1.5"><span className="min-w-0 break-words">{note}</span><DismissWarning onDismiss={() => setDismissedNote(note)} /></span>}
-          <button
-            onClick={listen}
-            className="rounded-full border border-warning/40 px-3 py-1.5 text-[12px] hover:bg-warning/10"
-          >
-            {t("call.turns.tryMicrophone")}
-          </button>
-        </div>
-      )}
-      {speech.error && <div className="max-w-[460px] text-center text-[13px] text-danger">{speech.error}</div>}
-
-      <div className="flex items-center gap-3">
-        {speaker.isSpeaking() && (
-          <button
-            onClick={interruptSpeech}
-            className="rounded-full border border-hairline/50 px-4 py-2 text-[14px] text-ink hover:bg-raised"
-          >
-            {t("call.turns.interrupt")}
-          </button>
-        )}
-        <button
-          onClick={() => endCall(group.id)}
-          className="flex items-center gap-2 rounded-full bg-danger px-5 py-2.5 text-[14px] font-medium text-white hover:brightness-110"
-        >
-          <PhoneOff size={16} /> {t("call.live.hangUp")}
-        </button>
-      </div>
-
-      <div className="text-[12px] text-ink-tertiary">
-        {t("call.group.keysHint", { keys: pushToTalkKeys() })}
-      </div>
-    </div>
+    <TurnsCallBar
+      callId={group.id}
+      label={t("call.turns.with", { name: groupDisplayName(group) })}
+      keysHint={t("call.group.keysHint", { keys: pushToTalkKeys() })}
+      avatar={face ? <BotAvatar bot={face} state={faceState} size={24} /> : null}
+      name={groupDisplayName(group)}
+      phase={phase}
+      status={phase === "listening" && muted ? t("call.turns.muted") : status}
+      words={words}
+      wordsQuiet={!heard}
+      level={level}
+      muted={muted}
+      reading={speaker.isSpeaking()}
+      note={note}
+      noteFix={noteFix?.note === note ? noteFix.key : null}
+      error={speech.error}
+      onMute={toggleMute}
+      onEnd={() => endCall(group.id)}
+      onStopReading={interruptSpeech}
+      onRetry={listen}
+    />
   );
 }

@@ -35,6 +35,12 @@ describe("cron words on a routine request", () => {
     expect(schedule.expression).toBe(expression);
   });
 
+  it("says a fixed-offset zone on the side of UTC it is on", () => {
+    const schedule = { type: "cron" as const, expression: "0 9 * * *", timeZone: "Etc/GMT+5" };
+    expect(routineCronText(schedule)).toBe("Every day at 9:00 UTC-5");
+    expect(routineCronText(schedule, "pt-br")).toBe("Todo dia às 09:00 UTC-5");
+  });
+
   it.each(["0 9 * * 1-5", "0 9 * * MON-FRI"])("names Monday through Friday explicitly in German for %s", (expression) => {
     const schedule = { type: "cron" as const, expression, timeZone: "UTC" };
     expect(routineCronText(schedule, "de")).toBe("Montag bis Freitag um 09:00 UTC");
