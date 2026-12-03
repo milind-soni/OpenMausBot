@@ -12894,7 +12894,7 @@
   "team.coordination.reachClosed": "Not at all",
   "team.coordination.reachClosedHint": "Each department works on its own. A Chief in charge of several departments still reaches each of them.",
   "team.coordination.reachNote": "Bots outside any department, everyone's own MausBot and the rooms people make aren't limited by this.",
-  "team.coordination.floorNote": "Your team's admin portal turns off choices looser than {choice}.",
+  "team.coordination.floorNote": "Your organization's admin portal turns off choices looser than {choice}.",
   "team.coordination.bridge": "Also between departments shared with different people",
   "team.coordination.bridgeHint": "Otherwise a bot only works with bots the same people can see. Everyone's own MausBot stays private.",
   "team.sharedHeaderDepartment": "Shared · {department} and admins can see",
