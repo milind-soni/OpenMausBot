@@ -50,6 +50,7 @@ function toRow(group: Group, { task, summary }: FeedThread, bots: readonly Bot[]
     working: roomThreadWorking(group, task.threadId),
     workingBotId: roomThreadSpeakerId(group, task.threadId),
     title: task.title,
+    named: task.titleMode === "manual",
     pinned: task.pinned === true,
     archived: isArchived(task),
     closedBy: threadRowCloser(task),

@@ -10,6 +10,7 @@ process.env.OMB_DATA_DIR = mkdtempSync(join(tmpdir(), "omb-skills-migration-"));
 
 const library = await import("./skill-library.ts");
 const skills = await import("./skills.ts");
+const { skillsSystemPrompt } = await import("./skills-index.ts");
 const migration = await import("./skills-library-migration.ts");
 const { workspaceDir } = await import("./workspace.ts");
 
@@ -231,13 +232,13 @@ describe("skills library migration", () => {
     skills.setSkillEnabled(botA, "own-skill", true);
 
     const listingBefore = skills.listSkills(botA);
-    const promptBefore = skills.skillsSystemPrompt(botA);
+    const promptBefore = skillsSystemPrompt(botA);
 
     library.installLibrarySkill({ name: "flag-off-skill", instructions: content, source: "lib", reviewState: "approved" });
     library.installLibrarySkill({ name: "own-skill", instructions: SKILL("own-skill", "Library impostor."), source: "lib", reviewState: "approved" });
 
     expect(skills.listSkills(botA)).toEqual(listingBefore);
-    expect(skills.skillsSystemPrompt(botA)).toBe(promptBefore);
+    expect(skillsSystemPrompt(botA)).toBe(promptBefore);
     expect(skills.resolveBotSkills(botA, undefined)).toEqual(listingBefore);
   });
 });
