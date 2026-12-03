@@ -39,6 +39,7 @@ import * as antigravityTemp from "./antigravity-temp.ts";
 import { VERIFICATION_TEMP_KEY, antigravityTempDir, sweepAntigravityTemp } from "./antigravity-temp.ts";
 import {
   AntigravityDriver,
+  ANTIGRAVITY_WAIT_NOTE,
   STATIC_ANTIGRAVITY_MODELS,
   antigravityPermissionMode,
   normalizeAntigravityTurn,
@@ -925,6 +926,7 @@ describe("Antigravity driver over shared ACP", () => {
     expect(events.some((event) => event.type === "item.completed" && event.itemType === "assistant_text")).toBe(true);
     expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: true });
     const prompt = JSON.parse(readFileSync(`${dump}.prompt.json`, "utf8"));
+    expect(prompt.at(-1)).toEqual({ type: "text", text: ANTIGRAVITY_WAIT_NOTE });
     const stagedFile = JSON.parse(prompt[0].text.slice(5)) as string;
     expect(stagedFile.startsWith(join(realpathSync.native(antigravityProfileDirectory(instanceId)), "omb-skills") + (process.platform === "win32" ? "\\" : "/"))).toBe(true);
     expect(readFileSync(stagedFile, "utf8")).toBe("Read references/guide.md.");
