@@ -46,6 +46,20 @@ export function geminiLiveSetup(model: string, instructions: string, voice: stri
   };
 }
 
+export const GEMINI_HEARING_INSTRUCTIONS = "You only listen on this call; another assistant answers the user. Do not answer, greet or comment. If you must reply, say only: okay.";
+
+/** The setup of a verbatim call, where Gemini only hears: the client never plays or shows what it says, so it gets neither
+ * the bot's instructions, the chat so far, nor a tool. Gemini Live answers every turn it hears, so it is asked not to. */
+export function geminiHearingSetup(model: string): Record<string, unknown> {
+  return {
+    model: `models/${model}`,
+    generationConfig: { responseModalities: ["AUDIO"] },
+    systemInstruction: { parts: [{ text: GEMINI_HEARING_INSTRUCTIONS }] },
+    inputAudioTranscription: {},
+    contextWindowCompression: { slidingWindow: {} },
+  };
+}
+
 /** The locked fields, as @google/genai's `getFieldMasks` writes them. Session resumption is left out, so the client can
  * reconnect the call with its handle when Gemini ends a connection (about every 10 minutes). */
 export function geminiFieldMask(setup: Record<string, unknown>): string {
@@ -63,6 +77,8 @@ export interface CreateGeminiSessionInput {
   history: LiveHistoryMessage[];
   cloudHome: boolean;
   historyLimits?: Partial<LiveHistoryLimits>;
+  /** The session only hears (`geminiHearingSetup`). */
+  verbatim?: boolean;
   fetchImpl?: typeof fetch;
   now?: () => number;
 }
@@ -73,12 +89,11 @@ export async function createGeminiLiveSession(input: CreateGeminiSessionInput): 
   const key = input.key.trim();
   if (!key) throw new LiveSessionError("Add a Gemini API key in Settings → AI → Other services to use Live calls.", 409);
   const now = (input.now ?? Date.now)();
-  const instructions = fishInstructions(input.bot, input.history, {
+  const setup = input.verbatim ? geminiHearingSetup(input.endpoint.model) : geminiLiveSetup(input.endpoint.model, fishInstructions(input.bot, input.history, {
     cloudHome: input.cloudHome,
     historyLimits: input.historyLimits,
     provider: "gemini",
-  });
-  const setup = geminiLiveSetup(input.endpoint.model, instructions, input.voice);
+  }), input.voice);
   const expiresAt = new Date(now + CONNECT_WITHIN_MS).toISOString();
   let response: Response;
   try {

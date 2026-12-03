@@ -25,6 +25,15 @@ describe("a tailnet share's configuration", () => {
     ]) expect(readTailnetShare(input), JSON.stringify(input)).toBeNull();
   });
 
+  it("accepts a Headscale / custom MagicDNS suffix only when explicitly opted in", () => {
+    expect(readTailnetShare({ name: "mini.example.internal" })).toBeNull();
+    expect(readTailnetShare({ name: "mini.example.internal" }, undefined, { allowCustomDomain: true }))
+      .toEqual({ name: "mini.example.internal", addresses: "interface", customDomain: true });
+    expect(tailnetShareFromEnv({ OMB_TAILNET_NAME: "mini.example.internal" })).toBeNull();
+    expect(tailnetShareFromEnv({ OMB_TAILNET_NAME: "mini.example.internal", OMB_TAILNET_CUSTOM_DOMAIN: "1" }))
+      .toEqual({ name: "mini.example.internal", addresses: "interface", customDomain: true });
+  });
+
   it("takes a test rig's stand-in address only when named exactly", () => {
     expect(readTailnetShare({ name: NAME, addresses: ["192.168.1.20"] }, "192.168.1.20")).toEqual({ name: NAME, addresses: ["192.168.1.20"] });
     expect(readTailnetShare({ name: NAME, addresses: ["192.168.1.21"] }, "192.168.1.20")).toBeNull();
