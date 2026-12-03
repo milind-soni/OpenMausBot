@@ -1,11 +1,38 @@
 // Never log Tailscale's raw stderr (it can contain auth keys and node names): failures are classified into a closed set.
 import { execFile, spawn } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
-import { networkInterfaces } from "node:os";
+import { homedir, networkInterfaces } from "node:os";
 import { join } from "node:path";
 
-import { tailscaleCandidates, tailscaleEnvironment } from "../companion/src/listener.ts";
-import { readTailscaleStatusJson, tailnetInterfaceAddresses, tailnetOrigin } from "../electron/tailnet.mjs";
+import {
+  DEFAULT_HTTPS_SERVE_PORTS,
+  parseTailscaleProfiles,
+  pickAvailableServePort,
+  readTailscaleNetworkJson,
+  readTailscaleStatusJson,
+  tailnetInterfaceAddresses,
+  tailnetOrigin,
+  tailscaleEnvironment,
+  type TailscaleNetworkJson,
+  type TailscaleProfile,
+} from "../electron/tailnet.mjs";
+
+export { DEFAULT_HTTPS_SERVE_PORTS };
+
+
+function tailscaleCandidates(home = homedir()): string[] {
+  return [
+    "/opt/homebrew/bin/tailscale",
+    "/usr/local/bin/tailscale",
+    "/usr/bin/tailscale",
+    "/run/current-system/sw/bin/tailscale",
+    "C:\\Program Files\\Tailscale\\tailscale.exe",
+    "C:\\Program Files (x86)\\Tailscale\\tailscale.exe",
+    "tailscale",
+    "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+    join(home, "Applications", "Tailscale.app", "Contents", "MacOS", "Tailscale"),
+  ];
+}
 
 export interface TailscaleStatus {
   cli: string;
@@ -19,6 +46,7 @@ export interface TailscaleStatus {
 export type TailscaleFailure =
   | "not-installed"
   | "not-logged-in"
+  | "needs-approval"
   | "not-running"
   | "no-magicdns"
   | "needs-operator"
@@ -29,6 +57,7 @@ export type TailscaleFailure =
 export function classifyTailscaleStderr(text: string): TailscaleFailure {
   const t = text.toLowerCase();
   if (/not logged in|logged out|needs login|please log in/.test(t)) return "not-logged-in";
+  if (/needs machine auth|machine approval|awaiting approval/.test(t)) return "needs-approval";
   if (/is tailscale running|tailscaled is not running|connection refused|failed to connect to local tailscaled/.test(t)) return "not-running";
   if (/access denied|permission denied|operator|must be root|not permitted/.test(t)) return "needs-operator";
   if (/https is not enabled|enable https|cert|tls certs/.test(t)) return "https-not-enabled";
@@ -42,6 +71,8 @@ export function explainTailscaleFailure(reason: TailscaleFailure): string {
       return "Tailscale is not installed: https://tailscale.com/download";
     case "not-logged-in":
       return "Tailscale is installed but not signed in: run `tailscale up` (or sign in from the Tailscale app)";
+    case "needs-approval":
+      return "this machine is waiting for approval in your tailnet admin console before it can connect";
     case "not-running":
       return "Tailscale is not running: start it, then try again";
     case "no-magicdns":
@@ -100,12 +131,27 @@ export async function tailscaleStatus(): Promise<{ status: TailscaleStatus } | {
     const status = parseTailscaleStatus(cli, result.stdout);
     if (status) {
       if (status.backendState === "NeedsLogin") return { failure: "not-logged-in" };
+      if (status.backendState === "NeedsMachineAuth") return { failure: "needs-approval" };
       if (status.backendState !== "Running") return { failure: "not-running" };
       return { status };
     }
     if (result.stderr) return { failure: classifyTailscaleStderr(result.stderr) };
   }
   return { failure: sawCli ? "unknown" : "not-installed" };
+}
+
+/** Reads the active tailnet identity, peers, and available Tailscale profiles (`tailscale switch --list`) for headless multi-tailnet workflows. */
+export async function tailscaleNetwork(): Promise<{ cli: string; network: TailscaleNetworkJson; profiles: TailscaleProfile[] } | null> {
+  for (const cli of tailscaleCandidates()) {
+    const result = await run(cli, ["status", "--json"], 5_000);
+    if (!result.ok && !result.stdout && result.code === null) continue;
+    const network = readTailscaleNetworkJson(result.stdout);
+    if (!network) return null;
+    const profileResult = await run(cli, ["switch", "--list"], 5_000);
+    const profiles = profileResult.ok ? parseTailscaleProfiles(profileResult.stdout) : [];
+    return { cli, network, profiles };
+  }
+  return null;
 }
 
 /** What keeps `tailscale serve` from fronting this server, while the tailnet itself still reaches it. */
@@ -140,17 +186,36 @@ export const tailscaleMarker = (dataDir: string) => join(dataDir, "tailscale-ser
 /**
  * `tailscale serve` in the foreground: the share ends with this process. Before serving, the tailnet must have HTTPS
  * certificates (`CertDomains`), or serve waits on an enablement link forever; and the name must not already front a
- * different MausBot server. Resolves once serve has run for `settleMs` without exiting.
+ * different MausBot server. Pass `fallbackPorts` (and optionally `serveStatus`) to automatically choose
+ * a free HTTPS port (e.g. 8443) when port 443 is already taken. Resolves once serve has run for `settleMs` without exiting.
  */
 export async function tailscaleServe(
   status: TailscaleStatus,
   localPort: number,
-  options: { dataDir: string; httpsPort?: number; settleMs?: number; spawnImpl?: typeof spawn; otherServer?: (origin: string) => Promise<boolean> },
-): Promise<{ origin: string; stop(): Promise<void> } | { failure: TailscaleFailure }> {
-  const httpsPort = options.httpsPort ?? 443;
+  options: {
+    dataDir: string;
+    httpsPort?: number;
+    fallbackPorts?: readonly number[];
+    serveStatus?: (cli: string) => Promise<string>;
+    settleMs?: number;
+    spawnImpl?: typeof spawn;
+    otherServer?: (origin: string) => Promise<boolean>;
+  },
+): Promise<{ origin: string; httpsPort: number; stop(): Promise<void> } | { failure: TailscaleFailure }> {
   if (!status.dnsName) return { failure: "no-magicdns" };
   if (!status.httpsEnabled) return { failure: "https-not-enabled" };
-  const origin = httpsPort === 443 ? `https://${status.dnsName}` : `https://${status.dnsName}:${httpsPort}`;
+  let httpsPort = options.httpsPort ?? 443;
+  if (options.fallbackPorts?.length) {
+    const readServe = options.serveStatus ?? (async (cli: string) => {
+      const res = await run(cli, ["serve", "status", "--json"], 5_000);
+      return res.ok ? res.stdout : "";
+    });
+    const candidates = [...new Set(options.httpsPort ? [options.httpsPort, ...options.fallbackPorts] : options.fallbackPorts)];
+    const freePort = pickAvailableServePort(await readServe(status.cli), candidates);
+    if (!freePort) return { failure: "other-server" };
+    httpsPort = freePort;
+  }
+  const origin = tailnetOrigin(status.dnsName, httpsPort, true);
   if (await (options.otherServer ?? (() => Promise.resolve(false)))(origin)) return { failure: "other-server" };
   const child = (options.spawnImpl ?? spawn)(status.cli, ["serve", `--https=${httpsPort}`, `http://127.0.0.1:${localPort}`], { stdio: ["ignore", "ignore", "pipe"], env: tailscaleEnvironment(), windowsHide: true });
   let stderr = "";
@@ -161,6 +226,7 @@ export async function tailscaleServe(
   writeFileSync(tailscaleMarker(options.dataDir), JSON.stringify({ cli: status.cli, httpsPort, localPort }), { mode: 0o600 });
   return {
     origin,
+    httpsPort,
     async stop() {
       child.kill("SIGTERM");
       const timer = setTimeout(() => child.kill("SIGKILL"), 3_000);

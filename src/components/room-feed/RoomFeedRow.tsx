@@ -174,8 +174,8 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
         </div>
         {renaming && titled !== undefined ? <ThreadRenameField title={titled} onDone={rename} className="mt-1 w-full" /> : (<>
           {heading && <div dir="auto" data-feed-title="" className="mt-0.5 truncate text-[15px] font-semibold leading-[22px] text-ink">{heading}</div>}
-          <div dir="auto" className={cn("chat-text mt-0.5 max-h-[110px] overflow-hidden text-[15px] leading-[22px] text-ink [overflow-wrap:anywhere]",
-            long && "[mask-image:linear-gradient(to_bottom,black_60%,transparent)]", !text && "text-ink-secondary", quiet && "text-ink-secondary")}>
+          <div dir="auto" className={cn("chat-text mt-0.5 text-[15px] leading-[22px] text-ink [overflow-wrap:anywhere]",
+            long && "max-h-[calc(5*var(--chat-text-line-height,22px))] overflow-hidden [mask-image:linear-gradient(to_bottom,black_60%,transparent)]", !text && "text-ink-secondary", quiet && "text-ink-secondary")}>
             {!text ? t("room.feed.attachment")
               : fromBot ? <ChatMarkdown text={text} mentionPeers={bots} everyone />
                 : <div className="whitespace-pre-wrap"><ThreadRefText text={text} peers={bots} everyone /></div>}

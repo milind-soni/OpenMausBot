@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { spawn } from "node:child_process";
 import { createConnection, type AddressInfo } from "node:net";
@@ -877,6 +877,55 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(turnText(fourth)).toContain("fourth");
   });
 
+  it("delivers team roster updates in-turn without injecting developer blocks or resetting the session", async () => {
+    await create({ mode: "resume" });
+    const baseRules = "x".repeat(35_000);
+    const send = async (dumpName: string, text: string, roster: string, cursor?: string) => {
+      process.env.FAKE_CODEX_DUMP = join(scratch, dumpName);
+      const stable = `${baseRules}${roster}`;
+      const { turnId } = await instance.adapter.sendTurn({
+        threadId: "t-roster-split",
+        text,
+        system: stable,
+        systemStable: stable,
+        systemVolatile: "",
+        systemRoster: roster,
+        ...(cursor ? { resumeCursor: cursor, recoveryText: `History\nUser: ${text}` } : {}),
+      });
+      await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+      return JSON.parse(readFileSync(join(scratch, dumpName), "utf8")).calls as Array<{
+        method: string;
+        params: Record<string, unknown>;
+      }>;
+    };
+    const turnText = (calls: Array<{ method: string; params: Record<string, unknown> }>) =>
+      (calls.find((c) => c.method === "turn/start")?.params?.input as Array<{ text?: string }> | undefined)?.[0]?.text;
+
+    const r1 = "\n[TEAM ROSTER]\nBot A [id: a]\n[/TEAM ROSTER]";
+    const r2 = "\n[TEAM ROSTER]\nBot A [id: a]\nBot B [id: b]\n[/TEAM ROSTER]";
+    const r3 = "\n[TEAM ROSTER]\nBot A [id: a]\nBot B [id: b]\nBot C [id: c]\n[/TEAM ROSTER]";
+    const r4 = "\n[TEAM ROSTER]\nBot A [id: a]\nBot B [id: b]\nBot C [id: c]\nBot D [id: d]\n[/TEAM ROSTER]";
+
+    const first = await send("roster-1.json", "one", r1);
+    const second = await send("roster-2.json", "two", r1, "codex-thread-1");
+    const third = await send("roster-3.json", "three", r2, "codex-thread-1");
+    const fourth = await send("roster-4.json", "four", r3, "codex-thread-1");
+    const fifth = await send("roster-5.json", "five", r4, "codex-thread-1");
+    const cleared = await send("roster-6.json", "six", "", "codex-thread-1");
+
+    for (const calls of [first, second, third, fourth, fifth, cleared]) {
+      expect(calls.some((c) => c.method === "thread/inject_items")).toBe(false);
+    }
+    expect(recorder.events.filter((e) => e.type === "turn.retrying" && e.reason === "instruction_overflow")).toEqual([]);
+    expect(recorder.events.filter((e) => e.type === "runtime.notice")).toEqual([]);
+    expect(turnText(first)).toBe("one");
+    expect(turnText(second)).toBe("two");
+    expect(turnText(third)).toBe(`The team roster changed since this session started. It replaces the roster in your instructions:\n\n${r2.trim()}\n\nthree`);
+    expect(turnText(fourth)).toContain("Bot C [id: c]");
+    expect(turnText(fifth)).toContain("Bot D [id: d]");
+    expect(turnText(cleared)).toBe("The team roster in your instructions is out of date: it has no members now.\n\nsix");
+  });
+
   it("replaces a resumed thread whose accumulated instruction blocks pass the provider cap with a fresh session", async () => {
     await create({ mode: "resume" });
     process.env.FAKE_CODEX_RETRY_SCALE = "0.001";
@@ -1344,6 +1393,18 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(image && "data" in image ? image.data : "").toMatch(/^iVBOR/);
     expect(JSON.stringify(image)).not.toContain("provider-owned-path");
     expect(image).not.toHaveProperty("fromTool");
+  });
+
+  it("starts Codex with its own image tool off only for a turn that may not make pictures", async () => {
+    await create({ environment: { HOME: scratch, CODEX_HOME: join(scratch, ".codex") } });
+    const argv = async (threadId: string, noEngineImages?: true) => {
+      const dump = join(scratch, `${threadId}.json`); process.env.FAKE_CODEX_DUMP = dump;
+      const { turnId } = await instance.adapter.sendTurn({ threadId, text: "make an image", ...(noEngineImages ? { noEngineImages } : {}) });
+      await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+      return (JSON.parse(readFileSync(dump, "utf8")) as { argv: string[] }).argv;
+    };
+    expect(await argv("t-person-image")).not.toContain("features.image_generation=false");
+    expect(await argv("t-routine-image", true)).toContain("features.image_generation=false");
   });
 
   it("marks an image a custom MCP tool's result returned as the tool's, and drops the app's own computer screenshot", async () => {
@@ -2470,6 +2531,77 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(instance.adapter.capabilities.nativeCompaction).toBe(true);
   });
 
+  it("retains the post-compaction receipt state and finishes the turn if updating the receipt fails during compaction", async () => {
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    process.env.FAKE_CODEX_COMPACTION = "1";
+    try {
+      await create();
+      const threadId = "t-compaction-receipt";
+      const stable = "Stable rules.\n[TEAM ROSTER]\nBot A [id: a]\n[/TEAM ROSTER]";
+      const roster = "\n[TEAM ROSTER]\nBot A [id: a]\n[/TEAM ROSTER]";
+      const { turnId } = await instance.adapter.sendTurn({
+        threadId,
+        text: "carry on",
+        system: stable,
+        systemStable: stable,
+        systemVolatile: "Memory: keep quiet.",
+        systemRoster: roster,
+      });
+      await expect(recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId)).resolves.toMatchObject({ ok: true });
+      expect(recorder.events.filter((e) => e.type === "context.compacted" && e.turnId === turnId)).toHaveLength(1);
+      const started = recorder.events.find((e) => e.type === "session.started" && e.turnId === turnId) as { sessionId: string } | undefined;
+      const receiptPath = join(DATA_DIR, "codex-instructions", `${createHash("sha256").update(JSON.stringify([threadId, started!.sessionId])).digest("hex")}.sha256`);
+      const receipt = JSON.parse(readFileSync(receiptPath, "utf8"));
+      expect(receipt.volatile).toBeUndefined();
+      expect(receipt.injected).toBe(`${stable}${codexSandboxSuffix}`.length);
+
+      // Replacing the receipt file with a directory right before turn/start makes noteCodexCompaction throw EISDIR;
+      // the driver must log it, still emit context.compacted, and finish the turn cleanly.
+      const brokenThread = "t-compaction-write-error";
+      const brokenReceiptPath = join(DATA_DIR, "codex-instructions", `${createHash("sha256").update(JSON.stringify([brokenThread, "codex-thread-1"])).digest("hex")}.sha256`);
+      rmSync(brokenReceiptPath, { recursive: true, force: true });
+      await create({ mode: "resume" });
+      let corruptOnStart = false;
+      const off = instance.adapter.onEvent((event) => {
+        if (corruptOnStart && event.type === "session.started" && event.threadId === brokenThread) {
+          corruptOnStart = false;
+          rmSync(brokenReceiptPath, { force: true });
+          mkdirSync(brokenReceiptPath, { recursive: true });
+        }
+      });
+      try {
+        delete process.env.FAKE_CODEX_COMPACTION;
+        const { turnId: secondTurnId } = await instance.adapter.sendTurn({
+          threadId: brokenThread,
+          text: "seed receipt",
+          system: "Rules.",
+          systemStable: "Rules.",
+          systemVolatile: "",
+        });
+        await expect(recorder.until((e) => e.type === "turn.completed" && e.turnId === secondTurnId)).resolves.toMatchObject({ ok: true });
+        process.env.FAKE_CODEX_COMPACTION = "1";
+        corruptOnStart = true;
+        const { turnId: thirdTurnId } = await instance.adapter.sendTurn({
+          threadId: brokenThread,
+          text: "compact with broken receipt",
+          system: "Rules.",
+          systemStable: "Rules.",
+          systemVolatile: "",
+          resumeCursor: "codex-thread-1",
+        });
+        await expect(recorder.until((e) => e.type === "turn.completed" && e.turnId === thirdTurnId)).resolves.toMatchObject({ ok: true });
+        expect(recorder.events.filter((e) => e.type === "context.compacted" && e.turnId === thirdTurnId)).toHaveLength(1);
+        expect(errorLog).toHaveBeenCalledWith(expect.stringContaining("could not update instruction receipt after compaction"));
+      } finally {
+        off();
+        rmSync(brokenReceiptPath, { recursive: true, force: true });
+      }
+    } finally {
+      errorLog.mockRestore();
+      delete process.env.FAKE_CODEX_COMPACTION;
+    }
+  });
+
   it("streams a running command's output to the bus, and names its app-server while the turn runs", async () => {
     const gate = join(scratch, "command-done");
     Object.assign(process.env, { FAKE_CODEX_COMMAND: "/bin/zsh -lc 'pnpm test'", FAKE_CODEX_COMMAND_OUTPUT: JSON.stringify(["RUN v3\n", " ✓ a.test.ts\n"]), FAKE_CODEX_COMMAND_GATE: gate });
@@ -2585,6 +2717,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       expect(seen.env.OPENAI_API_KEY).toBeUndefined();
       expect(seen.env.OPENMAUSBOT_CHATGPT_TOKEN).toBe(plan ? "synthetic-chatgpt-token" : undefined);
       expect(JSON.stringify({ argv: seen.argv, calls: seen.calls })).not.toContain("synthetic-chatgpt-token");
+      expect(seen.argv.includes("features.image_generation=false")).toBe(plan);
       if (plan) {
         expect(seen.env.CODEX_HOME.startsWith(join(DATA_DIR, "providers", "chatgpt-plan") + sep)).toBe(true);
         expect(seen.env.CODEX_HOME).not.toBe(join(scratch, ".codex"));

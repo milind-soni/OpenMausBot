@@ -1420,4 +1420,22 @@ describe("the map above the list", () => {
     expect($("[data-map-node]")).toBeNull();
     expect($("[data-device-node='place:vps']")).not.toBeNull();
   });
+
+  it("surfaces a tailnet mismatch on a saved Tailscale device in status and details", async () => {
+    companion = { ...companion, routes: { ...companion.routes!, tailscale: { on: true, since: NOW, name: "home-mac.tail9999.ts.net" } } };
+    saved = [
+      { id: "local", kind: "local", name: "This computer" },
+      { id: "work", kind: "remote", name: "Work Mac", origin: "https://work-mac.tail1234.ts.net" },
+    ];
+    environments.status.mockResolvedValue([{ id: "work", state: "cantReach", since: NOW, version: "0.1.180", behind: false }]);
+    await render();
+    const row = $("[data-device-node='place:work']")!;
+    expect(row.querySelector("[data-device-state]")?.getAttribute("data-device-state")).toBe("attention");
+    expect(row.textContent).toContain("On tail1234.ts.net");
+    await click("[data-device-node='place:work']");
+    const note = $("[data-device-tailnet-mismatch]");
+    expect(note?.textContent).toContain("tail1234.ts.net");
+    expect(note?.textContent).toContain("tail9999.ts.net");
+    expect($("[data-device-unreachable]")).toBeNull();
+  });
 });

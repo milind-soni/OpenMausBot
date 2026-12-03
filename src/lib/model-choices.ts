@@ -22,7 +22,8 @@ export function modelChoices(instance: InstanceInfo, options: readonly ModelOpti
 }
 
 export function choiceIsSelected(choice: ModelChoice, selection: ModelSelection): boolean {
-  return (choice.nativeModel ?? choice.id) === selection.model && choice.variant === selection.variant;
+  return (choice.nativeModel ?? choice.id) === selection.model
+    && (choice.variant === undefined || choice.variant === selection.variant);
 }
 
 export function modelSelectionForPick(selection: ModelSelection, instance: InstanceInfo, model: string): ModelSelection {

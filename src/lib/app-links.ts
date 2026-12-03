@@ -17,6 +17,10 @@ export const TEAM_PEOPLE_PAGES = { invite: "people?do=invite", seats: "people?do
 export function teamPeoplePage(team: { id: string; cloudPage?: string } | null | undefined, open: keyof typeof TEAM_PEOPLE_PAGES = "invite"): string | null {
   return team?.cloudPage ? `${team.cloudPage}/team/${encodeURIComponent(team.id)}/${TEAM_PEOPLE_PAGES[open]}` : null;
 }
+/** The team's admin pages on MausBot Cloud: people, apps, usage, rules and settings. */
+export function teamAdminPage(team: { id: string; cloudPage?: string } | null | undefined): string | null {
+  return team?.cloudPage ? `${team.cloudPage}/team/${encodeURIComponent(team.id)}` : null;
+}
 export function withSource(url: string, source: string): string {
   const target = new URL(url);
   target.searchParams.set("src", source);

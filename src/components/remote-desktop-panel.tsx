@@ -263,7 +263,7 @@ export function RemoteDesktopPanel({ bot }: { bot: Bot }) {
       </div>
 
       {view === "browser" ? (
-        <div className="flex min-h-0 flex-1 flex-col px-4 pb-4 pt-1">
+        <div className="flex min-h-0 flex-1 flex-col px-4 pb-4 pt-4">
           {help?.place === "browser" && <div className="-mt-2 mb-3"><SignInBanner help={help} askerName={asker} onError={setError} /></div>}
           <BrowserPanel bot={bot} signIn={signIn} />
           {error && <div role="alert" className="mt-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[12px] text-danger">{error}</div>}

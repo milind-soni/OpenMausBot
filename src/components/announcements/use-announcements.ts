@@ -56,6 +56,8 @@ export interface Announcements {
   cloudBridge: boolean;
   /** A branded build: no release notes, nor a downloaded update's row. */
   branded: boolean;
+  /** An organization runs this desktop: null while main answers; false in a browser. */
+  organization: boolean | null;
 }
 
 /** Every announcement this person could have had here, and whether one is new to them. */
@@ -99,7 +101,7 @@ export function useAnnouncements(now: () => number = Date.now): Announcements {
   const ready = viewer !== null && organization !== null && (!desktop || desktopState !== null) && config !== null;
   const writer: RecordWriter = { team, desktop, saved: config => dispatch({ type: "configStatus", config }) };
   return {
-    items, unread: ready && announcementsUnread(items, person), person, writer, viewer, account, cloudBridge: Boolean(bridge), branded,
+    items, unread: ready && announcementsUnread(items, person), person, writer, viewer, account, cloudBridge: Boolean(bridge), branded, organization,
     markRead: () => markAnnouncementsRead(now(), record, writer),
   };
 }
