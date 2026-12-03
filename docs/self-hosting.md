@@ -7,7 +7,7 @@ bot’s remote desktop, see [Bring Your Own VPS](byo-vps.md) and the
 Run the server on a machine you control (a VPS, a home server, a Mac mini in a
 closet). Then connect the desktop app, browsers and phones to it. Every path
 below ends the same way: the server prints **one link**, and you paste it into
-MausBot under **＋ → Connect to a server**.
+MausBot under **＋ → Connect to another computer**.
 
 > **Security first:** the server listens on `127.0.0.1:8799`, and a program on
 > that machine counts as its owner. Never forward that port yourself. Let one
@@ -56,7 +56,7 @@ Reach    https://maus.example.com   ✓ answers as this server (11:04)
 Pairing code   7KQ2-M9XD-H4TP   works once, until 11:14 · everything
 Link           https://maus.example.com/pair#code=7KQ2-M9XD-H4TP
 
-  Desktop app   ＋ → Connect to a server, paste the link
+  Desktop app   ＋ → Connect to another computer, paste the link
   Phone         scan with your camera or the MausBot app
 
   ▄▄▄▄▄▄▄ ▄ ▄▄ ▄▄▄▄▄▄▄   (QR of the link)
@@ -71,7 +71,7 @@ Each way in has its own Reach line:
 - `--tailscale`: `… · your tailnet`
 - `--tunnel`: `… · MausBot web address`
 
-Paste the link into MausBot: **＋ → Connect to a server**. The sheet names the
+Paste the link into MausBot: **＋ → Connect to another computer**. The sheet names the
 server it found ("✓ hetzner-1 · MausBot 0.1.147 · HTTPS"), and **Connect to
 hetzner-1** finishes. You can also type the address (`maus.example.com`,
 `192.168.1.20:8799`) and the pairing code in their own fields.
@@ -134,6 +134,28 @@ Add `--check` to only check the server. Running it again repairs;
 `--uninstall` stops the server and keeps your data. The checks, the files it
 writes and what it contacts are in
 [Deploy on a VPS](deploy-vps.md#quick-start-one-command-on-your-own-domain).
+
+A licence goes in with the install, as `OMB_LICENSE_KEY` after `sudo` (it is
+kept in `/opt/openmausbot/.env`). Save the licence in a file first, so it does
+not end up in your shell history; the installer says whether it was accepted:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/deploy/install.sh | sudo OMB_LICENSE_KEY="$(cat licence.txt)" sh -s -- --domain maus.example.com
+```
+
+Or put it in later, with no restart: the server also reads `license.key` in
+its data folder, checks it once a minute and takes a newer licence at once:
+
+```sh
+cd /opt/openmausbot && sudo docker compose exec -T omb sh -c 'umask 077; cat > "$OMB_DATA_DIR/license.key"' < licence.txt
+```
+
+When several licences are on offer (`license.key`, `OMB_LICENSE_KEY`, and the
+copy the server keeps of the last one it accepted, `license.last-good`), the
+one issued last wins. A file that is broken, missing or older never takes away
+the licence in force, not even across a restart: it is logged once, and the
+licence stays until its 14-day grace ends. To remove a licence, delete
+`license.key` and `license.last-good`, unset `OMB_LICENSE_KEY`, and restart.
 
 By hand, on any system with Docker:
 
@@ -500,7 +522,7 @@ docker compose exec omb openmausbot pair             # prints a code, a link and
 ```
 
 Paste the link (`https://<DOMAIN>/pair#code=…`) into MausBot under **＋ →
-Connect to a server**, or open it in a browser, and it is paired; see "Using it from your computer" for what a session is. Webhook
+Connect to another computer**, or open it in a browser, and it is paired; see "Using it from your computer" for what a session is. Webhook
 URLs (`https://<DOMAIN>/hooks/wh_…`) work without a session, and that is the
 base the app prints on new hooks because the stack sets
 `OMB_WEBHOOK_PUBLIC_URL`.
@@ -905,7 +927,7 @@ days, renewed on use up to 180 days from pairing, revocable) and the app
 loads. `npx openmausbot devices` lists the paired devices and
 `devices revoke ID` signs one out.
 
-From the **desktop app**, choose **＋ → Connect to a server** and paste the
+From the **desktop app**, choose **＋ → Connect to another computer** and paste the
 link. You can also type the address (`maus.example.com`,
 `192.168.1.20:8799`, a `*.ts.net` name) and the pairing code in its own
 field. The sheet looks the address up and names what it found, for example
@@ -924,18 +946,23 @@ chats. A link copied elsewhere also works from the **Server** menu's **Add
 Server from Copied Pairing Link…** (on Windows and Linux, press Alt to show
 the menu bar).
 
-**Let your server use this computer.** When the desktop pairs with a code for
-everything (the server's owner), it asks once: **Let <server> use this
-computer?** with **Allow** or **Not now**. Allow lets the server's bots see and
-use the apps on this computer's screen, and run the MCP servers you keep for
-it, while the app is open. Folders and the terminal are added in **Settings →
-Servers**, where each server of yours has a **Share this computer** switch and
+**Let your server use this computer** (Windows x64, macOS 13 or later, Linux).
+When the desktop is paired with a code for everything (the server's owner), one
+switch, **Let <server>'s bots use this computer**, lets the server's bots see
+and use the apps on this computer's screen, and run the MCP servers you keep
+for it, while the app is open. It is in the add form (**Connect to another computer**),
+on the server's row in **Settings → This app → Your computers**, on its card in
+**Settings → Devices**, and in the Screen panel on the server's own page (which
+asks once more in a native window, since that page comes from the server). On
+a Mac, macOS asks for Accessibility and Screen Recording the first time; on
+Windows there is nothing more. Folders and the terminal are added with
 **Choose what it can use**; the switch turns it off at once, and the menu bar's
-OpenMausBot item pauses it with your Clouds. The server needs nothing turned on:
+or tray's MausBot item pauses it with your Clouds. See
+`apps/docs/content/docs/computers/lend-to-your-server.mdx`. The server needs nothing turned on:
 it takes a computer from its owner's pairings only, and a phone code or another
 person's pairing is never asked. Set `features.sharedComputers` to `false` in the
 server's config to turn this off, or to `true` to let every paired session lend
-its computer. Nothing is shared without that Allow, unless you make the server
+its computer. Nothing is shared until you turn that switch on, unless you make the server
 your bots' home (below). In **Settings → Servers → Computer
 access**, choose read-only folders and optionally allow edits. Unrestricted
 terminal and screen/app control are separate opt-ins, confirmed in a native
@@ -1356,6 +1383,13 @@ using Tailscale Serve. Viewer requests require an admin session. Logging out
 or revoking that session closes open viewers. Client-only pairing does not
 grant desktop control.
 
+Managed VPS desktops stop after 480 idle minutes by default. Set
+`vpsIdle.timeoutMinutes` in `config.json` to a whole number from 5 to 1440.
+Private desktops have their own `localVm.idleTimeoutMinutes` setting. With
+`localVm.mode: "per-bot"`, a bot's own `localVm.keepDesktopRunning: true`
+keeps its desktop up through idle; it still counts toward `localVm.maxInstances`
+and the setting is cleared when the bot is deleted.
+
 An open Local VM viewer keeps that VM's idle timer active. Remote VPS viewers
 share a tunnel; it closes 30 seconds after the last viewer leaves, allowing
 reconnects during that interval. **Hand control back**, closing the panel or
@@ -1455,14 +1489,17 @@ chosen backup that can carry on, the bot waits for the reset and the
 notification says so ("…no backup you chose can take over"); no other AI is
 picked for it. Nobody is asked.
 
-- **Which AI.** For one model's own limit, the same AI's default model first;
-  then the backups chosen for the bot or in Automatic recovery, in that order.
+- **Which AI.** The backups chosen for the bot or in Automatic recovery, in
+  that order; for one model's own limit or its credits, the same AI's default
+  model after them.
   Only an AI that can run a turn now (installed, signed in,
   allowed by your organisation, not limited itself) with the tools and the
   working folder the current one has, and one the conversation's approval level
   can move to without asking (Auto-accept edits stays on an AI that has it).
   Never another sign-in to the same subscription, which would rotate accounts
-  around the provider's limit; a pay-per-use API key on the same AI is fine.
+  around the provider's limit; a pay-per-use API key on the same AI is fine,
+  either as the backup or as the AI that hit its limit (a key's spend limit
+  can then fall back to a subscription sign-in).
 - **What moves.** The person's message that met the limit is sent again on that
   AI, in that conversation alone; the bot's own model and its other
   conversations stay where they are. While the limit lasts, every new turn and
@@ -1795,6 +1832,53 @@ the bot then answered. With the loop guard on, set `loopGuard.correctiveRounds`
 that many times first; the turn counts as done only if the tools it runs after
 that succeed. A tool call that was denied is never sent back.
 
+## Tool calls in one turn
+
+A bot on an API model (xAI, Mistral, Groq, Greenference, ModelGo, Cerebras,
+Meta, MiniMax or an OpenAI-compatible endpoint) may make at most 200 tool calls
+in one turn. A turn that reaches the limit stops with "Stopped after 200 tool
+calls without a final answer", and work nobody is watching continues from where
+it stopped, as for any spent budget.
+
+Set `maxTurnToolCalls` in `config.json` to change it, from 10 to 1000:
+
+```json
+{ "maxTurnToolCalls": 60 }
+```
+
+A number outside that range is held to the nearest end, and anything that is
+not a number leaves the default of 200; either way the server logs one line
+saying so. The setting is read at the start of each turn, so a change applies
+from the next turn without a restart. The person can also ask a bot to change
+it (the bot's settings tool calls it `bots.maxTurnToolCalls`); there is no row
+for it in Settings. Engines that run their own agent (Claude Code, Codex, Pi,
+Muse Code and the ACP agents) keep their own limits, which this does not change.
+
+## Lead bots and teammates' skills
+
+A lead bot (Chief of Staff) can turn its teammates' skills on or off in one
+call. Set `teammateSkills` in `config.json` to decide how:
+
+- `"apply"` (the default): the change applies as the lead bot's approval level
+  allows, as for its own skills. In a room it always waits on a card.
+- `"ask"`: every such change waits on an approval card for the person, in a
+  chat or a room, at every approval level, Full access included.
+- `"off"`: the lead bot is refused with "Changing other bots' skills is turned
+  off on this server", which it passes on, and is not offered the action. The
+  person still changes any bot's skills in that bot's settings.
+
+```json
+{ "teammateSkills": "ask" }
+```
+
+Any other value leaves `"apply"`, with one line in the log. The refusal and
+the card apply from the lead bot's next call, without a restart; the lead bot's
+list of tools drops the action from its next conversation or engine restart.
+In Advanced mode, the owner or an admin also finds it as "Lead bot can change
+teammates' skills" under Settings → You and your bots → Limits, and can ask a
+bot to change it (`bots.teammateSkills`). On a Team Cloud the same team admin
+rules apply as for every other server setting.
+
 ## A turn that goes silent
 
 The server stops a turn that has sent it nothing for 20 minutes
@@ -1854,6 +1938,12 @@ routine's run row, or in the Chief's "Problems to look at" chat.
 | `OMB_STARTUP_ROUTINE_GAP_MS` | `1800000` (30 minutes) | On a server not started by the desktop app, how soon after the start that last ran them routines set to "Also run when OpenMausBot starts" may run again. A start within that time leaves one row per routine: "Not run at 4 starts because OpenMausBot started again soon after the start that last ran it". `0` runs them at every start. |
 | `OMB_ROUTINE_RESTART_STAGGER_MS` | `30000` (30 seconds) | The time between the runs a restart cut off as each starts again, so they do not all start at once. From `0`. |
 | `OMB_BURST_PART_MAX_RESTARTS` | `2` | The times a burst's part, or its merge, starts again after a restart cut it off. Past that the part fails with "Not started again: OpenMausBot restarted while this part ran 3 times.", and the parts are posted as they came instead of merged. From `0`. |
+| `OMB_ROUTINE_RUN_LIMIT_HOURS` | `3` | The hours of work a routine run may do when its routine sets no limit of its own. From `1` to `24`. |
+| `OMB_ROUTINE_GOAL_RUN_LIMIT_HOURS` | `12` | The same for a room goal's run, which stays running across every member's turn. From `1` to `24`. |
+
+A run stops when it has worked for its limit, and names it: "Stopped: this run
+ran longer than the 3-hour limit". A routine that sets a limit of its own keeps
+it, whatever the server's environment says.
 
 A routine every minute (`* * * * *`) is still accepted and is spaced out the
 same way. Identical failures are told to you and to the Chief once: two
@@ -1966,9 +2056,9 @@ is newer than the one it reports), and asks before it puts back data from an
 update an earlier run left unfinished.
 [Every step, the rollback and the exit codes](deploy-vps.md#update).
 
-For the npm service there is no one-command updater yet:
-[do the same steps by hand](deploy-vps.md#paths-a-and-c-npm-with-the-service-above-the-same-steps-by-hand),
-as the service user while the server is stopped. For a foreground invocation,
+For the [fixed-prefix Linux npm service](deploy-vps.md#paths-a-and-c-npm-with-the-service-above),
+run `sudo ./deploy/update-npm.sh` from a trusted checkout on the server. The
+[manual steps](deploy-vps.md#manual-update) cover custom units. For a foreground invocation,
 `npx --yes openmausbot@X.Y.Z serve --tunnel` selects a particular published
 release; replace `X.Y.Z` with that version.
 

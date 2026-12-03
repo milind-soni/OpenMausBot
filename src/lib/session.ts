@@ -1,6 +1,8 @@
+import { productName } from "./brand";
 import { t } from "./i18n";
 import { serverErrorText } from "./server-error";
 import { forgetSharedSession } from "./session-reuse";
+import { serverFetch } from "./relay-server";
 
 export interface EnvironmentDescriptor {
   environmentId: string;
@@ -16,7 +18,7 @@ export interface TeamSession { id: string; name: string; role: string }
 export type SessionState =
   | { kind: "loopback"; trust?: "service" }
   | { kind: "session"; id: string; label: string; email?: string; scopes: string[]; expiresAt: number; cloudGuest?: true; openedThreads?: string[]; reactor?: string; team?: TeamSession; teamSignIn?: string }
-  | { kind: "unauthenticated"; error: string }
+  | { kind: "unauthenticated"; error: string; errorKey?: string }
   | { kind: "unreachable"; error: string };
 
 type SessionProfile = { name?: string; email?: string; avatarUrl?: string };
@@ -42,7 +44,7 @@ export function rememberedTeamSignIn(): string | null {
   try { return globalThis.localStorage?.getItem(TEAM_SIGN_IN_KEY) ?? null; } catch { return null; }
 }
 
-export async function readSessionState(fetchImpl: typeof fetch = fetch): Promise<SessionState> {
+export async function readSessionState(fetchImpl: typeof serverFetch = serverFetch): Promise<SessionState> {
   let res: Response;
   try {
     res = await fetchImpl("/api/auth/session", { credentials: "same-origin" });
@@ -52,7 +54,9 @@ export async function readSessionState(fetchImpl: typeof fetch = fetch): Promise
   const body: unknown = await res.json().catch(() => ({}));
   const record = Object(body) as Record<string, unknown>;
   if (res.status === 401 || res.status === 403) {
-    return { kind: "unauthenticated", error: typeof record.error === "string" ? record.error : `${res.status}` };
+    const fallback = typeof record.error === "string" ? record.error : `${res.status}`;
+    const errorKey = typeof record.errorKey === "string" && record.errorKey.startsWith("serverError.") ? record.errorKey : undefined;
+    return { kind: "unauthenticated", error: serverErrorText(body, fallback), ...(errorKey ? { errorKey } : {}) };
   }
   if (!res.ok) return { kind: "unreachable", error: `${res.status} ${res.statusText}` };
   if (record.kind === "session" && typeof record.id === "string") {
@@ -94,7 +98,7 @@ export function isOwnerOrAdmin(state: SessionState | null): boolean {
 export function takePairingCodeFromLocation(): string | null {
   const m = /[#&]code=([^&]+)/.exec(location.hash);
   if (!m) return null;
-  history.replaceState(null, "", location.pathname + location.search);
+  history.replaceState(history.state ?? null, "", location.pathname + location.search);
   return decodeURIComponent(m[1]);
 }
 
@@ -102,7 +106,7 @@ export function takePairingCodeFromLocation(): string | null {
 export function takeBrowserSignInFromLocation(): string | null {
   if (!/[#&]signin=/.test(location.hash)) return null;
   const m = /[#&]signin=(omb_pair_[A-Za-z0-9_-]{43})(?:&|$)/.exec(location.hash);
-  history.replaceState(null, "", location.pathname + location.search);
+  history.replaceState(history.state ?? null, "", location.pathname + location.search);
   return m ? m[1] : null;
 }
 
@@ -115,14 +119,36 @@ export function takeInvitedEmailFromLocation(): string | null {
   if (!email) return null;
   params.delete("email");
   const search = params.toString();
-  history.replaceState(null, "", location.pathname + (search ? `?${search}` : "") + location.hash);
+  history.replaceState(history.state ?? null, "", location.pathname + (search ? `?${search}` : "") + location.hash);
   return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) ? email : null;
 }
 
-export function defaultDeviceLabel(userAgent: string = navigator.userAgent): string {
-  const browser = /Edg\//.test(userAgent) ? "Edge" : /OPR\//.test(userAgent) ? "Opera" : /Chrome\//.test(userAgent) ? "Chrome" : /Firefox\//.test(userAgent) ? "Firefox" : /Safari\//.test(userAgent) ? "Safari" : "Browser";
-  const os = /iPhone/.test(userAgent) ? "iPhone" : /iPad/.test(userAgent) ? "iPad" : /Android/.test(userAgent) ? "Android" : /Mac OS X/.test(userAgent) ? "Mac" : /Windows/.test(userAgent) ? "Windows" : /Linux/.test(userAgent) ? "Linux" : "";
-  return os ? `${browser} on ${os}` : browser;
+type DeviceBrowser = "edge" | "opera" | "chrome" | "firefox" | "safari" | "browser";
+type DeviceOs = "iphone" | "ipad" | "android" | "mac" | "windows" | "linux";
+
+function deviceFromUserAgent(userAgent: string): { browser: DeviceBrowser; os?: DeviceOs } {
+  const browser: DeviceBrowser = /Edg\//.test(userAgent) ? "edge"
+    : /OPR\//.test(userAgent) ? "opera"
+    : /Chrome\//.test(userAgent) ? "chrome"
+    : /Firefox\//.test(userAgent) ? "firefox"
+    : /Safari\//.test(userAgent) ? "safari"
+    : "browser";
+  const os: DeviceOs | undefined = /iPhone/.test(userAgent) ? "iphone"
+    : /iPad/.test(userAgent) ? "ipad"
+    : /Android/.test(userAgent) ? "android"
+    : /Mac OS X/.test(userAgent) ? "mac"
+    : /Windows/.test(userAgent) ? "windows"
+    : /Linux/.test(userAgent) ? "linux"
+    : undefined;
+  return os ? { browser, os } : { browser };
+}
+
+/** The desktop app's window is Chromium too, so its user agent alone would name it Chrome. */
+export function defaultDeviceLabel(userAgent: string = navigator.userAgent, desktopApp = typeof window !== "undefined" && Boolean(window.ogb?.workspaces)): string {
+  const { browser, os } = deviceFromUserAgent(userAgent);
+  const browserName = desktopApp ? productName() : t(`pair.deviceBrowser.${browser}`);
+  if (!os) return browserName;
+  return t("pair.deviceOnOs", { browser: browserName, os: t(`pair.deviceOs.${os}`) });
 }
 
 /** A retry with the same id returns the same session, and nobody who merely shares this address can guess it. */
@@ -137,7 +163,7 @@ function refusalText(body: unknown, res: Response): string {
 
 export async function pairWithCode(
   input: { code: string; label: string; attemptId?: string; browser?: boolean },
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof serverFetch = serverFetch,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   let res: Response;
   try {
@@ -157,7 +183,7 @@ export async function pairWithCode(
   return { ok: false, error: refusalText(body, res) };
 }
 
-export async function previewBrowserSignIn(credential: string, fetchImpl: typeof fetch = fetch): Promise<{ owner: string; team?: string } | null> {
+export async function previewBrowserSignIn(credential: string, fetchImpl: typeof serverFetch = serverFetch): Promise<{ owner: string; team?: string } | null> {
   try {
     const res = await fetchImpl("/api/auth/pair", {
       method: "POST",
@@ -173,7 +199,7 @@ export async function previewBrowserSignIn(credential: string, fetchImpl: typeof
   }
 }
 
-export function signInWithBrowserGrant(credential: string, attemptId: string, fetchImpl: typeof fetch = fetch): Promise<{ ok: true } | { ok: false; error: string }> {
+export function signInWithBrowserGrant(credential: string, attemptId: string, fetchImpl: typeof serverFetch = serverFetch): Promise<{ ok: true } | { ok: false; error: string }> {
   return pairWithCode({ code: credential, label: defaultDeviceLabel(), attemptId, browser: true }, fetchImpl);
 }
 
@@ -182,7 +208,7 @@ export function cloudOwnerOf(session: unknown): string | null {
   return record.cloudHome === true && typeof record.owner === "string" && record.owner ? record.owner : null;
 }
 
-async function postAuth(path: string, body: Record<string, unknown>, fetchImpl: typeof fetch): Promise<{ ok: true } | { ok: false; error: string }> {
+async function postAuth(path: string, body: Record<string, unknown>, fetchImpl: typeof serverFetch): Promise<{ ok: true } | { ok: false; error: string }> {
   let res: Response;
   try {
     res = await fetchImpl(path, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -196,16 +222,23 @@ async function postAuth(path: string, body: Record<string, unknown>, fetchImpl: 
   return { ok: false, error: refusalText(parsed, res) };
 }
 
-export function startEmailSignIn(email: string, fetchImpl: typeof fetch = fetch): Promise<{ ok: true } | { ok: false; error: string }> {
+export function startEmailSignIn(email: string, fetchImpl: typeof serverFetch = serverFetch): Promise<{ ok: true } | { ok: false; error: string }> {
   return postAuth("/api/auth/email/start", { email }, fetchImpl);
 }
 
-export function verifyEmailSignIn(input: { email: string; code: string; label: string }, fetchImpl: typeof fetch = fetch): Promise<{ ok: true } | { ok: false; error: string }> {
+export function verifyEmailSignIn(input: { email: string; code: string; label: string }, fetchImpl: typeof serverFetch = serverFetch): Promise<{ ok: true } | { ok: false; error: string }> {
   return postAuth("/api/auth/email/verify", { email: input.email, code: input.code, label: input.label }, fetchImpl);
 }
 
-export function reasonWorthShowing(reason: string | undefined): string | null {
+const QUIET_PAIR_AUTH_ERRORS = new Set([
+  "serverError.auth.proxyPair",
+  "serverError.auth.loopbackPair",
+  "serverError.auth.crossOrigin",
+]);
+
+export function reasonWorthShowing(reason: string | undefined, errorKey?: string): string | null {
   if (!reason) return null;
-  if (/through a proxy|loopback host required|cross-origin request|^40[13]$/i.test(reason)) return null;
+  if (errorKey && QUIET_PAIR_AUTH_ERRORS.has(errorKey)) return null;
+  if (/through a proxy|loopback host required|cross-origin request|passata da un proxy|host loopback|richiesta cross-origin|^40[13]$/i.test(reason)) return null;
   return reason;
 }

@@ -85,6 +85,13 @@ describe("live routes", () => {
     expect((await request(d, "POST", "/api/live/session", { botId: "bot1", sdp: "v=0\r\n", client: "web" })).status).toBe(201);
     expect(d.calls.start).toHaveBeenCalledWith(expect.objectContaining({ client: "web" }));
   });
+  it("passes on the relayed sessions a phone app runs itself, and nothing else", async () => {
+    const d = deps();
+    expect((await request(d, "POST", "/api/live/session", { botId: "bot1", relays: ["gemini"], client: "android" })).status).toBe(201);
+    expect(d.calls.start).toHaveBeenCalledWith(expect.objectContaining({ client: "android", relays: ["gemini"] }));
+    expect(d.calls.start).not.toHaveBeenCalledWith(expect.objectContaining({ sdp: expect.anything() }));
+    expect((await request(deps(), "POST", "/api/live/session", { botId: "bot1", relays: ["fish"], client: "android" })).status).toBe(400);
+  });
   it("keeps the SDP byte for byte", async () => {
     const d = deps();
     await request(d, "POST", "/api/live/session", { botId: "bot1", sdp: "v=0\r\na=x \r\n", client: "desktop" });
@@ -132,6 +139,15 @@ describe("live routes", () => {
     expect(await request(deps(), "GET", "/api/live/call")).toMatchObject({ status: 200, body: { call: { callId: "c1" } } });
     expect(await request(deps({ calls: { ...deps().calls, current: () => null } }), "GET", "/api/live/call")).toEqual({ status: 200, body: { call: null } });
   });
+  it("allows the Codex service only through the eligible desktop call controller", async () => {
+    const refused = deps();
+    expect((await request(refused, "PATCH", "/api/live/settings", { provider: "codex" })).status).toBe(403);
+    expect(refused.saved).toEqual([]);
+    const desktop = deps({ calls: { ...deps().calls, codexRefusal: () => null } });
+    expect(await request(desktop, "PATCH", "/api/live/settings", { provider: "codex" })).toMatchObject({ status: 200, body: { live: { provider: "codex" } } });
+    expect(desktop.saved).toEqual([{ provider: "codex" }]);
+  });
+
   it("saves non-secret settings and refuses the key", async () => {
     const d = deps();
     expect(await request(d, "PATCH", "/api/live/settings", { idleMinutes: 10, readTypedReplies: false })).toMatchObject({ status: 200, body: { live: { idleMinutes: 10, readTypedReplies: false } } });
@@ -142,7 +158,19 @@ describe("live routes", () => {
     expect((await request(d, "PATCH", "/api/live/settings", { geminiVoice: "marin" })).status).toBe(400);
     expect((await request(d, "PATCH", "/api/live/settings", { geminiVoice: "Kore" })).status).toBe(200);
     expect((await request(d, "PATCH", "/api/live/settings", { geminiVoice: "" })).status).toBe(200);
-    expect(d.saved).toEqual([{ idleMinutes: 10, readTypedReplies: false }, { geminiVoice: "Kore" }, { geminiVoice: "" }]);
+    expect(await request(d, "PATCH", "/api/live/settings", { standby: true, standbyIdleSeconds: 15 })).toMatchObject({ status: 200, body: { live: { standby: true, standbyIdleSeconds: 15 } } });
+    for (const standbyIdleSeconds of [4, 61, 10.5]) expect((await request(d, "PATCH", "/api/live/settings", { standbyIdleSeconds })).status).toBe(400);
+    expect((await request(d, "PATCH", "/api/live/settings", { geminiModel: "../bad" })).status).toBe(400);
+    expect((await request(d, "PATCH", "/api/live/settings", { geminiModel: "models/gemini-3.1-flash-live-preview" })).status).toBe(200);
+    expect((await request(d, "PATCH", "/api/live/settings", { geminiModel: "" })).status).toBe(200);
+    expect(d.saved).toEqual([
+      { idleMinutes: 10, readTypedReplies: false },
+      { geminiVoice: "Kore" },
+      { geminiVoice: "" },
+      { standby: true, standbyIdleSeconds: 15 },
+      { geminiModel: "gemini-3.1-flash-live-preview" },
+      { geminiModel: "" },
+    ]);
   });
   it("saves an Azure provider, endpoint and deployment, refusing a host the key must not reach", async () => {
     const d = deps();
@@ -301,5 +329,19 @@ describe("a Fish Audio call", () => {
       expect((await request(d, "POST", "/api/live/relay", bad)).status, JSON.stringify(bad)).toBe(400);
     }
     expect(fishRelay).not.toHaveBeenCalled();
+  });
+});
+
+describe("live history limit route validation", () => {
+  it("accepts history limits within the provider's cap and rejects exceeding or out-of-range values", async () => {
+    const d = deps();
+    expect(await request(d, "PATCH", "/api/live/settings", { historyMessages: 32, historyMessageChars: 2_000, historyTotalChars: 4_000 }))
+      .toMatchObject({ status: 200, body: { live: { historyMessages: 32, historyMessageChars: 2_000, historyTotalChars: 4_000 } } });
+    expect((await request(d, "PATCH", "/api/live/settings", { historyTotalChars: 12_000 })).status).toBe(400);
+    expect((await request(d, "PATCH", "/api/live/settings", { historyMessages: 200 })).status).toBe(400);
+    expect((await request(d, "PATCH", "/api/live/settings", { historyMessageChars: 99 })).status).toBe(400);
+    expect((await request(d, "PATCH", "/api/live/settings", { historyTotalChars: 499 })).status).toBe(400);
+    expect(await request(d, "PATCH", "/api/live/settings", { provider: "gemini", historyMessages: 200 }))
+      .toMatchObject({ status: 200, body: { live: { provider: "gemini", historyMessages: 200 } } });
   });
 });

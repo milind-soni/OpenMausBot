@@ -20,6 +20,11 @@ export interface DataRouteDeps {
 
 const ROUTE = /^\/api\/bots\/([\w-]+)\/data(?:\/(.+))?$/;
 const CARD_ID = /^c_\d+$/;
+const TABLE_NAME_UNREADABLE = "That table name is not valid percent-encoding.";
+/** A path segment's own value, or null when it is not valid percent-encoding: url.pathname keeps the escapes. */
+function tableNameFrom(segment: string): string | null {
+  try { return decodeURIComponent(segment); } catch { return null; }
+}
 const identifier = z.string().min(1).max(300);
 const cardId = z.string().regex(CARD_ID);
 const chartSpec = z.object({
@@ -176,14 +181,18 @@ export function createDataRoutes(deps: DataRouteDeps): RouteHandler {
         }
       }
       if (head === "tables" && second && third === "stats" && method === "GET") {
-        const table = await database.resolveTable(decodeURIComponent(second));
+        const name = tableNameFrom(second);
+        if (name === null) return replyError(ctx, invalid(TABLE_NAME_UNREADABLE));
+        const table = await database.resolveTable(name);
         return ctx.json(res, 200, await database.stats(table, { signal: abort.signal }));
       }
       if (head === "tables" && second && third === "histogram" && method === "GET") {
         const column = ctx.url.searchParams.get("column");
         if (!column) return replyError(ctx, invalid("column is required."));
         const bins = Number(ctx.url.searchParams.get("bins"));
-        const table = await database.resolveTable(decodeURIComponent(second));
+        const name = tableNameFrom(second);
+        if (name === null) return replyError(ctx, invalid(TABLE_NAME_UNREADABLE));
+        const table = await database.resolveTable(name);
         return ctx.json(res, 200, await database.histogram(table, column, { bins: Number.isInteger(bins) && bins >= 2 && bins <= 200 ? bins : undefined, signal: abort.signal }));
       }
       if (rest === "export" && method === "POST") {

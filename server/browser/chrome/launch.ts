@@ -1,4 +1,5 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { readFileSync } from "node:fs";
 import type { Readable, Writable } from "node:stream";
 
 import { spawnBotWork } from "../../oom-score.ts";
@@ -15,6 +16,8 @@ export interface LaunchOptions extends ChromeFlagsInput, Omit<ChromeEnvInput, "h
   /** A first launch on a fresh machine can take half a minute (font caches, a virus scan of the binary). */
   handshakeTimeoutMs?: number;
   registry?: ProcessRegistry | null;
+  /** A command Chrome starts under, its own command line following, such as a private mount namespace. */
+  wrap?: { command: string; args: readonly string[] } | null;
 }
 
 export interface BrowserVersion {
@@ -97,6 +100,18 @@ function handshake(transport: CdpTransport, exited: Promise<ChromeExit>, timeout
   });
 }
 
+function linuxStartTime(pid: number): string | null {
+  if (process.platform !== "linux") return null;
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const afterComm = stat.lastIndexOf(")");
+    if (afterComm < 0) return null;
+    return stat.slice(afterComm + 2).split(" ")[19] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** Starts Chrome on --remote-debugging-pipe (fd 3 to Chrome, fd 4 back) and waits until it answers. */
 export async function launchChrome(options: LaunchOptions): Promise<ChromeProcess> {
   const argv = chromeArgs({ ...options, smallShm: options.smallShm ?? devShmIsSmall() });
@@ -106,7 +121,8 @@ export async function launchChrome(options: LaunchOptions): Promise<ChromeProces
     sandboxHelper: options.sandboxHelper ?? null,
     profileMarker: options.profileMarker ?? null,
   });
-  const child = spawnBotWork(() => spawn(options.executablePath, argv, { stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"], env, windowsHide: true }));
+  const [command, args] = options.wrap ? [options.wrap.command, [...options.wrap.args, options.executablePath, ...argv]] : [options.executablePath, argv];
+  const child = spawnBotWork(() => spawn(command, args, { stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"], env, windowsHide: true }));
   let output = "";
   const keep = (chunk: Buffer) => {
     output = (output + chunk.toString("utf8")).slice(-OUTPUT_LIMIT);
@@ -125,7 +141,7 @@ export async function launchChrome(options: LaunchOptions): Promise<ChromeProces
   const transport = pipeTransport(child.stdio[3] as Writable, child.stdio[4] as Readable);
   let version: BrowserVersion;
   try {
-    if (pid !== undefined) options.registry?.add({ pid, startTime: null, userDataDir: options.userDataDir, ownerPid: process.pid, launchedAt: new Date().toISOString() });
+    if (pid !== undefined) options.registry?.add({ pid, startTime: linuxStartTime(pid), userDataDir: options.userDataDir, ownerPid: process.pid, launchedAt: new Date().toISOString() });
     version = await handshake(transport, exited, options.handshakeTimeoutMs ?? 60_000);
   } catch (error) {
     killTree(child, "SIGKILL");

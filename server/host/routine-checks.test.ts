@@ -11,19 +11,21 @@ const MINUTE = 60_000;
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean } = {}) {
+function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; connected?: Partial<Record<ReadApp, boolean>>; helpersAnswer?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-routine-checks-"));
   dirs.push(dir);
   let now = Date.parse("2026-10-22T08:00:00Z");
   const inbox: EmailHeader[] = [];
+  const outlookInbox: EmailHeader[] = [];
   const events: CalendarEvent[] = [];
   const failing: Partial<Record<ReadApp, string>> = {};
   const several = new Set<ReadApp>();
   const calls: string[] = [];
   const runs: RoutineRun[] = [];
   const reports: CheckReport[] = [];
+  const connected: Partial<Record<ReadApp, boolean>> = options.connected ?? { gmail: true, googlecalendar: true };
   const reads: ConnectedReads = {
-    connected: async () => ({ gmail: true, googlecalendar: true }),
+    connected: async () => connected,
     session: () => ({
       async address() { calls.push("address"); if (failing.gmail) throw new SourceError("gmail", failing.gmail, several.has("gmail")); return "me@x.test"; },
       async events() { calls.push("events"); if (failing.googlecalendar) throw new SourceError("googlecalendar", failing.googlecalendar, several.has("googlecalendar")); return events; },
@@ -32,6 +34,11 @@ function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean } = 
         if (failing.gmail) throw new SourceError("gmail", failing.gmail, several.has("gmail"));
         const found = inbox.filter((email) => email.at >= since).sort((a, b) => b.at - a.at);
         return { emails: found.slice(0, limit), more: found.length > limit };
+      },
+      async outlookEmails(since, limit) {
+        calls.push("outlookEmails");
+        if (failing.outlook) throw new SourceError("outlook", failing.outlook, several.has("outlook"));
+        return outlookInbox.filter((email) => email.at >= since).sort((a, b) => b.at - a.at).slice(0, limit);
       },
       async message() { return null; },
       async thread() { return []; },
@@ -42,6 +49,7 @@ function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean } = 
     dataDir: dir, reads, now: () => now, mayRead: (_bot, app) => options.may?.(app) ?? true, fenced: () => options.fenced ?? true,
     timeZone: () => "UTC", runs: () => runs, dismissedFrom: () => [], report: (report) => { reports.push(report); },
     sorted: (routineId, count) => sorted.push([routineId, count]),
+    ...(options.helpersAnswer === false ? { inbox: { ready: () => true, triage: async () => null } } : {}),
   });
   const routine = (extra: Partial<Routine> = {}): Routine => ({
     id: "watch", name: "Keep an eye on my day", prompt: "Check my day.", target: "bot", botId: "chief", runOn: "maus", enabled: true,
@@ -53,13 +61,18 @@ function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean } = 
     inbox.push(email);
     return email;
   };
+  const outlookMail = (id: string, agoMinutes: number): EmailHeader => {
+    const email: EmailHeader = { id, threadId: `conv-${id}`, at: now - agoMinutes * MINUTE, from: `Sender ${id} <${id}@outlook.test>`, subject: `Outlook ${id}`, preview: "hello", app: "outlook" };
+    outlookInbox.push(email);
+    return email;
+  };
   const meeting = (id: string, startsInMinutes: number): CalendarEvent => {
     const event: CalendarEvent = { id, title: id, start: now + startsInMinutes * MINUTE, end: now + (startsInMinutes + 30) * MINUTE, allDay: false, status: "confirmed", selfDeclined: false,
       attendees: [{ email: "me@x.test", self: true, organizer: true }, { email: "ada@x.test", self: false, organizer: false }], ownedCalendar: true };
     events.push(event);
     return event;
   };
-  return { checks, routine, mail, meeting, failing, several, calls, runs, reports, inbox, sorted, advance: (ms: number) => { now += ms; }, now: () => now, file: join(dir, CHECKS_FILE) };
+  return { checks, routine, mail, outlookMail, meeting, failing, several, calls, runs, reports, inbox, outlookInbox, sorted, advance: (ms: number) => { now += ms; }, now: () => now, file: join(dir, CHECKS_FILE) };
 }
 
 const run = (key: string, status: RoutineRun["status"], deliver?: "brief"): RoutineRun => ({
@@ -71,9 +84,18 @@ describe("a routine's checks", () => {
   it("nothing new means no run, and the brief still hears what needs no AI", async () => {
     const s = setup();
     const result = await s.checks.check(s.routine(), { manual: false });
-    expect(result).toEqual({});
+    expect(result).toEqual({ read: ["calendar", "mail", "runs"] });
     expect(s.reports).toHaveLength(1);
     expect(s.reports[0]).toMatchObject({ meetings: [], clashes: [], remind: [], runs: [] });
+  });
+
+  it("reports only the sources it read: a calendar that is not connected or not allowed is left out", async () => {
+    const off = setup({ connected: { gmail: true, googlecalendar: false } });
+    expect(await off.checks.check(off.routine(), { manual: true })).toEqual({ read: ["mail", "runs"] });
+    const barred = setup({ may: (app) => app !== "googlecalendar" });
+    expect(await barred.checks.check(barred.routine({ checks: ["calendar", "mail"] }), { manual: true })).toEqual({ read: ["mail"] });
+    const none = setup({ connected: {} });
+    expect(await none.checks.check(none.routine({ checks: ["calendar", "mail"] }), { manual: true })).toEqual({});
   });
 
   it("new mail and a meeting to prepare become one run; its answer being kept moves the cursor", async () => {
@@ -86,7 +108,7 @@ describe("a routine's checks", () => {
     expect(result.run!.prompt).toContain("id a · from Sender a <a@x.test>");
     expect(result.run!.prompt).toContain("title planning");
     expect(s.checks.items(result.run!.key)?.mail.map((email) => email.id)).toEqual(["b", "a"]);
-    expect(await s.checks.check(s.routine(), { manual: false, hold: "running" })).toEqual({ wakeAt: expect.any(Number) });
+    expect(await s.checks.check(s.routine(), { manual: false, hold: "running" })).toEqual({ wakeAt: expect.any(Number), read: ["calendar", "mail", "runs"] });
     s.checks.commit(result.run!.key);
     s.advance(15 * MINUTE);
     expect((await s.checks.check(s.routine(), { manual: false })).run).toBeUndefined();
@@ -156,8 +178,17 @@ describe("a routine's checks", () => {
     s.meeting("standup", 8);
     const result = await s.checks.check(s.routine(), { manual: false });
     expect(result.run).toBeUndefined();
+    expect(result.read).toBeUndefined();
     expect(s.reports[0]).toMatchObject({ unfenced: true });
     expect(s.reports[0]!.remind!.map((event) => event.title)).toEqual(["standup"]);
+  });
+
+  it("on an engine that cannot fence, mail the helper models did not sort is not reported as read", async () => {
+    const s = setup({ fenced: false, helpersAnswer: false });
+    s.mail("a", 5);
+    const result = await s.checks.check(s.routine(), { manual: true });
+    expect(result.run).toBeUndefined();
+    expect(result.read).toBeUndefined();
   });
 
   it("reports each reminder once, and names the next time a meeting needs it", async () => {
@@ -218,5 +249,39 @@ describe("a routine's checks", () => {
     s.advance(15 * MINUTE);
     expect((await s.checks.check(own, { manual: false })).run).toBeUndefined();
     expect(s.reports).toEqual([]);
+  });
+
+  it("reads Outlook emails when Outlook is connected without Gmail, and settles them once committed", async () => {
+    const s = setup({ connected: { gmail: false, outlook: true, googlecalendar: false } });
+    s.outlookMail("o1", 5);
+    s.outlookMail("o2", 2);
+    const result = await s.checks.check(s.routine(), { manual: true });
+    expect(s.calls).toEqual(["outlookEmails"]);
+    expect(result.run?.key).toMatch(/^chk-/);
+    expect(result.run!.prompt).toContain("[Records from Outlook.");
+    expect(result.run!.prompt).toContain("id o2 · from Sender o2 <o2@outlook.test>");
+    expect(s.checks.items(result.run!.key)?.mail.map((email) => email.id)).toEqual(["o2", "o1"]);
+    // A fenced run drafts only in Gmail, so an Outlook conversation is never a draft it may write.
+    expect(s.checks.mayDraft(result.run!.key, "conv-o2", "o2@outlook.test")).toBe(false);
+    s.checks.commit(result.run!.key);
+    s.advance(15 * MINUTE);
+    expect((await s.checks.check(s.routine(), { manual: true })).run).toBeUndefined();
+  });
+
+  it("reads both Gmail and Outlook when both are connected, and keeps the cursor back if one fails", async () => {
+    const s = setup({ connected: { gmail: true, outlook: true, googlecalendar: false } });
+    s.mail("g1", 5);
+    s.failing.outlook = "Connected account is not ACTIVE";
+    const first = await s.checks.check(s.routine({ checks: ["mail"] }), { manual: false });
+    expect(first.run).toBeDefined();
+    expect(first.trouble).toBe("Couldn't read Outlook. Reconnect it in Connected apps.");
+    expect(s.reports.at(-1)!.trouble).toEqual([{ app: "outlook", signedOut: true }]);
+    s.checks.commit(first.run!.key);
+    // Outlook recovers on the next manual run; an email that arrived before the previous check is still read because the cursor stayed back.
+    delete s.failing.outlook;
+    s.outlookMail("o1", 4);
+    s.advance(15 * MINUTE);
+    const second = await s.checks.check(s.routine({ checks: ["mail"] }), { manual: true });
+    expect(s.checks.items(second.run!.key)?.mail.map((email) => email.id)).toEqual(["o1"]);
   });
 });

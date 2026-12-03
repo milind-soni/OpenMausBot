@@ -109,6 +109,13 @@ export type RoutineRetryCause = "stalled" | "restarted" | "rate_limited" | "prov
  * not been acknowledged. */
 export const ROUTINE_PROBLEM_STATUSES: readonly RoutineRunStatus[] = ["failed", "missed"];
 
+/** The limits the server applies to the runs that set none of their own: the minutes of work a bot's run may do,
+ * and the same for a room goal's run, which stays running across every member's turn. */
+export interface RoutineRunLimits {
+  runMinutes: number;
+  goalMinutes: number;
+}
+
 /** Minutes of work a run may do when its routine sets no limit of its own: a bot's run, and a room goal's run, which
  * stays running across every member's turn. */
 export const ROUTINE_RUN_LIMIT_MINUTES = 180;
@@ -133,6 +140,10 @@ export function isCountedSkip(run: Pick<RoutineRun, "skipped">): boolean {
 /** The logs view's status filter: every run, the composite problem set the
  * indicators count, or one exact status. */
 export type RoutineRunStatusFilter = "all" | "problems" | RoutineRunStatus;
+
+/** A computer a routine's runs can be kept on: the person's own, the Local VM, the cloud computer, or the built-in browser only. */
+export type RoutineComputer = "local" | "vm" | "cloud" | "browser";
+export const ROUTINE_COMPUTERS: readonly RoutineComputer[] = ["local", "vm", "cloud", "browser"];
 
 export interface Routine {
   id: string;
@@ -182,7 +193,11 @@ export interface Routine {
   heldFor?: RoutineHoldCause;
   attachments?: RoutineContextAttachment[];
   sourceThreadId?: string;
+  /** The computer each run works on, kept from the chat the routine was made in when that chat was set to one.
+   * Missing means the bot's own Works on setting. */
+  computer?: RoutineComputer;
   resultsThreadId?: string;
+  lastReportedThreadId?: string;
   nextRunAt: number | null;
   createdAt: number;
   updatedAt: number;
@@ -212,13 +227,16 @@ export interface RoutineRun {
   /** Room task created for a team-goal run. */
   executionThreadId?: string;
   sourceThreadId?: string;
+  /** The routine's own computer when the run started (Routine.computer). */
+  computer?: RoutineComputer;
   resultsThreadId?: string;
   threadId?: string;
   startedAt?: number;
   finishedAt?: number;
   output?: string;
-  /** Catalog key for `output` when it is one of the server's fixed lines; `output` keeps the English. */
+  /** Catalog key and params for `output` when it is one of the server's fixed lines; `output` keeps the English. */
   outputCode?: string;
+  outputParams?: ServerTextParams;
   /** Catalog key and params for `error` and for `attention` when the server wrote them from a fixed line. A client words
    * one only while its field still reads as that line's English; the field always keeps the English. */
   errorCode?: string;
@@ -276,6 +294,8 @@ export interface RoutineInput {
   /** Omission preserves routing; null resets it to the bot's main thread (on a Team Cloud, a results chat everyone who
    * sees the bot reads); RESULTS_JUST_ME, on a Team Cloud only, the person's own private chat with the bot. */
   resultsThreadId?: string | null;
+  /** Omission preserves it on updates; null clears it, so runs follow the bot's Works on setting again. */
+  computer?: RoutineComputer | null;
 }
 
 /** On a Team Cloud, "Just me": the routine reports into the person's own private chat with the bot, theirs alone. */

@@ -19,6 +19,7 @@ import {
   MessageSquare,
   Sparkles,
   FolderTree,
+  Hamburger,
   RefreshCw,
   Rocket,
   Settings as SettingsIcon,
@@ -34,8 +35,7 @@ import { usePhonePlaceState, type PhonePlaceState } from "./settings/phone-statu
 import { useSettingsPlace } from "./settings/settings-place";
 import { AccountMoveStatus, useAccountMove, type AccountMoveKind } from "./AccountMove";
 import { InitialsAvatar } from "./Avatar";
-import { SignOutConfirm } from "./settings/SignOutConfirm";
-import { AboutDialog } from "./AboutDialog";
+import { AboutDialog, SignOutConfirm } from "./lazy-views";
 import { CloudTile } from "./cloud-buy/parts";
 import { usageBridge } from "./CloudUsageMeter";
 import { useCloudPlanSnapshot } from "./CloudTrialNotice";
@@ -45,7 +45,8 @@ import { useAdvancedMode } from "@/lib/interface-mode";
 import { useAutomationsNeedYou } from "./SidebarFooterNav";
 import { useCloudFilesReady } from "@/lib/cloud-files";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
-import { api, useStore, type Action, type AppSettingsSection } from "@/state/store";
+import { api, type Action, type AppSettingsSection } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { serverCheckPhase, serverUpdateRow, type ServerUpdateCheck, type ServerUpdatePhase } from "@/lib/server-update";
 import type { CloudAccountBridge, CloudAccountState } from "../../electron/cloud-account.mjs";
 import { updaterMessage, useUpdaterState, type UpdaterState } from "@/lib/updater";
@@ -60,7 +61,7 @@ import { pageIsThisComputer } from "@/lib/companion-bridge";
 import { cloudPlanLabel } from "@/lib/cloud-plan";
 import { shortcutLabel } from "./ShortcutHint";
 import { useAnnouncements } from "./announcements/use-announcements";
-import { useOtherServerName } from "@/lib/other-server";
+import { useOtherServerName } from "@/lib/other-server"; import { useFeature } from "@/lib/use-feature";
 import { isOwnerOrAdmin, profileForSession, readSessionState, type SessionState } from "@/lib/session";
 import {
   cloudPhoneDestination,
@@ -254,7 +255,7 @@ export function useServerUpdateItem(enabled: boolean): UpdateEntry | null {
         if (phase === "available" && check?.releaseUrl) return void openExternalLink(check.releaseUrl);
         if (phase === "reload") return window.location.reload();
         setPhase("checking");
-        void api<ServerUpdateCheck>("/api/updates/check", { timeoutMs: 20_000 })
+        void api<ServerUpdateCheck>("/api/updates/check?fresh=1", { timeoutMs: 20_000 })
           .then((next) => {
             setCheck(next);
             setPhase(serverCheckPhase(next));
@@ -286,7 +287,7 @@ export function selectPhoneDestination(destination: PhoneDestination, { bridge, 
   void bridge.connectHomeForPhone().catch(() => dispatch({ type: "toggleAppSettings", open: true, section: "cloudAccount" }));
 }
 
-/** The menu row's line under Phone & devices: where a phone goes and how it is doing there, in a few words. */
+/** The menu row's line under Devices: where a phone goes and how it is doing there, in a few words. */
 export function phoneDevicesSubtitle(state: PhonePlaceState, place: string): string {
   switch (state.kind) {
     case "paired": return t("sidebar.menu.phoneDevices.paired", { count: state.count, place });
@@ -302,7 +303,7 @@ export function phoneDevicesItem(state: PhonePlaceState, place: string, onSelect
   const dot = state.kind === "paired" && state.connected ? "bg-success" : state.kind === "attention" ? "bg-warning" : null;
   return {
     key: "phone-devices",
-    label: t("settings.section.phoneDevices"),
+    label: t("settings.page.devices"),
     subtitle: phoneDevicesSubtitle(state, place),
     icon: <Smartphone size={16} />,
     trailing: dot ? <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", dot)} /> : undefined,
@@ -310,7 +311,7 @@ export function phoneDevicesItem(state: PhonePlaceState, place: string, onSelect
   };
 }
 
-export function toolMenuItems({ activeView, automationsNeedYou, onAutomations, onTeamMap, onFiles, onPublishedApps, onTeamFiles, archived }: {
+export function toolMenuItems({ activeView, automationsNeedYou, onAutomations, onTeamMap, onFiles, onPublishedApps, onSkillBurgers, onTeamFiles, archived }: {
   activeView: string;
   automationsNeedYou: boolean;
   onAutomations: () => void;
@@ -318,6 +319,7 @@ export function toolMenuItems({ activeView, automationsNeedYou, onAutomations, o
   /** set once My Cloud's files are ready to open */
   onFiles?: () => void;
   onPublishedApps?: () => void;
+  onSkillBurgers?: () => void;
   /** set only on a Team Cloud: its shared folder */
   onTeamFiles?: () => void;
   archived?: ArchivedBots;
@@ -327,6 +329,7 @@ export function toolMenuItems({ activeView, automationsNeedYou, onAutomations, o
     { key: "team-map", label: t("sidebar.nav.teamMap"), icon: <UsersRound size={16} />, active: activeView === "team-map", onSelect: onTeamMap },
     ...(onFiles ? [{ key: "files", label: t("sidebar.nav.files"), icon: <FolderOpen size={16} />, active: activeView === "files", onSelect: onFiles }] : []),
     ...(onPublishedApps ? [{ key: "published-apps", label: t("sidebar.nav.publishedApps"), icon: <Rocket size={16} />, active: activeView === "published-apps", onSelect: onPublishedApps }] : []),
+    ...(onSkillBurgers ? [{ key: "skill-burgers", label: t("skillBurger.list.title"), icon: <Hamburger size={16} />, active: activeView === "skill-burgers", onSelect: onSkillBurgers }] : []),
     ...(onTeamFiles ? [{ key: "team-files", label: t("sidebar.nav.teamFiles"), icon: <FolderTree size={16} />, active: activeView === "team-files", onSelect: onTeamFiles }] : []),
     ...(archived?.count ? [{ key: "archived", label: t("sidebar.archived.title"), icon: <Archive size={16} />, value: String(archived.count), onSelect: archived.open }] : []),
   ];
@@ -434,7 +437,7 @@ export interface AccountHeader {
   onOpen: () => void;
 }
 
-/** One menu for Simple, Advanced and phone width: your account, Phone & devices and Settings, Simple's own places to go,
+/** One menu for Simple, Advanced and phone width: your account, Devices and Settings, Simple's own places to go,
  * then Plan & billing and Help, with any other accounts and Sign out last. A ready update is raised to the top. */
 export function profileMenuItems({
   phone,
@@ -536,12 +539,13 @@ export function useSimpleAccount(place: WorkspacePlace, owner: string | null, ar
 export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = false, simple: account }: {
   iconOnly?: boolean; rail?: boolean; circle?: boolean; simple?: SimpleAccount;
 } = {}) {
-  const { state, dispatch } = useStore();
+  const { cloudHome, configProfile, hasTeam, activeView } = useStoreSelector((state) => ({ cloudHome: state.config?.cloudHome === true, configProfile: state.config?.profile, hasTeam: Boolean(state.config?.team), activeView: state.activeView }), sameFields);
+  const dispatch = useStoreDispatch();
   const simple = account !== undefined;
   const [menuOpen, setMenuOpen] = useState(false);
-  const advancedMode = useAdvancedMode();
+  const advancedMode = useAdvancedMode(), skillBurger = useFeature("skillBurger");
   const automationsNeedYou = useAutomationsNeedYou();
-  const planSnapshot = useCloudPlanSnapshot(usageBridge(state.config?.cloudHome === true) ?? (window.ogb?.remoteClient?.active ? undefined : window.ogb?.cloudPlan));
+  const planSnapshot = useCloudPlanSnapshot(usageBridge(cloudHome) ?? (window.ogb?.remoteClient?.active ? undefined : window.ogb?.cloudPlan));
   const cloudUsage = cloudUsageSummary(planSnapshot);
   const phoneState = usePhonePlaceState(menuOpen);
   const place = useSettingsPlace();
@@ -551,7 +555,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
   const here = pageIsThisComputer();
   const openComputer = window.ogb?.rail?.openComputer;
   // A Cloud's page in the desktop window can't update the app: the row says where that happens, and goes there.
-  const elsewhereUpdate: UpdateEntry | null = !desktopUpdate && !here && Boolean(window.ogb) && state.config?.cloudHome === true && openComputer ? {
+  const elsewhereUpdate: UpdateEntry | null = !desktopUpdate && !here && Boolean(window.ogb) && cloudHome && openComputer ? {
     phase: "idle", pending: false, label: t("settings.updates.checkFrom", { place: t("rail.thisComputer") }),
     item: { key: "update", label: t("settings.updates.checkFrom", { place: t("rail.thisComputer") }), wrap: true, icon: <RefreshCw size={16} />, trailing: <ArrowUpRight size={12} aria-hidden="true" className="text-ink-tertiary" />, onSelect: () => void openComputer("app").catch(() => {}) },
   } : null;
@@ -569,16 +573,16 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
     return () => { active = false; };
   }, []);
 
-  const profile = profileForSession(state.config?.profile, session);
+  const profile = profileForSession(configProfile, session);
   const name = profileLabel(profile);
   const remote = window.ogb?.remoteClient?.active === true;
   const besideRail = railShown(usePlaces());
   const filesReady = useCloudFilesReady();
   const desktop = Boolean(window.ogb);
-  const planHere = !remote && (desktop ? Boolean(window.ogb?.cloudAccount || (window.ogb?.cloudPlan && state.config?.cloudHome === true))
-    : state.config?.cloudHome === true && !state.config?.team && isOwnerOrAdmin(session));
+  const planHere = !remote && (desktop ? Boolean(window.ogb?.cloudAccount || (window.ogb?.cloudPlan && cloudHome))
+    : cloudHome && !hasTeam && isOwnerOrAdmin(session));
   const openSettings = (section: AppSettingsSection) => dispatch({ type: "toggleAppSettings", open: true, section });
-  const move = useAccountMove(state.config?.cloudHome === true, { onOpen: () => openSettings("plan"), onPairPhone: () => dispatch(phonePairingSettingsAction()) });
+  const move = useAccountMove(cloudHome, { onOpen: () => openSettings("plan"), onPairPhone: () => dispatch(phonePairingSettingsAction()) });
   const accounts = useAccounts();
   const news = useAnnouncements();
   const openSource = desktop && !window.ogb?.cloudAccount && !window.ogb?.cloudPlan;
@@ -603,13 +607,14 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
     // Simple's own places to go, at every width: the phone's round avatar has them too.
     ...(account || (circle && !advancedMode) ? { simple: {
       tools: toolMenuItems({
-        activeView: state.activeView,
+        activeView: activeView,
         automationsNeedYou: account?.automationsNeedYou ?? automationsNeedYou,
         onAutomations: () => dispatch({ type: "showRoutines", view: "list" }),
         onTeamMap: () => dispatch({ type: "showTeamMap" }),
         onFiles: filesReady ? () => dispatch({ type: "showFiles" }) : undefined,
         onPublishedApps: () => dispatch({ type: "showPublishedApps" }),
-        onTeamFiles: state.config?.team ? () => dispatch({ type: "showTeamFiles" }) : undefined,
+        onSkillBurgers: skillBurger ? () => dispatch({ type: "showSkillBurgers" }) : undefined,
+        onTeamFiles: hasTeam ? () => dispatch({ type: "showTeamFiles" }) : undefined,
         archived: account?.archived,
       }),
     } } : {}),
@@ -622,7 +627,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
     onHelp: () => void openExternalLink(HELP_CENTER_URL),
     onFeedback: () => void openExternalLink(FEEDBACK_URL),
     onWhatsNew: () => void openExternalLink(RELEASES_URL),
-    announcements: { unread: news.unread, active: state.activeView === "announcements", onSelect: () => dispatch({ type: "showAnnouncements" }) },
+    announcements: { unread: news.unread, active: activeView === "announcements", onSelect: () => dispatch({ type: "showAnnouncements" }) },
     // Every Sign out asks first: "Sign out of MausBot?" and what keeps running.
     signOut: accounts.view?.active ? null
       : !desktop && session?.kind === "session" ? () => setSigningOut("browser")
@@ -704,7 +709,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
           </span>
         )}
       />
-      <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />
+      {aboutOpen && <AboutDialog open onClose={() => setAboutOpen(false)} />}
       {signingOut && <SignOutConfirm browser={signingOut === "browser"} here={signingOut === "browser" ? place.name : t("rail.thisComputer")}
         cloud={signingOut === "desktop" && summary.plan ? t("cloudSetup.myCloud") : null} onClose={() => setSigningOut(null)}
         onConfirm={() => signingOut === "browser"

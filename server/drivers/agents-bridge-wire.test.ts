@@ -72,7 +72,10 @@ function profiles(): Record<string, Record<string, string>> {
   all["default+images"] = { ...all.default!, OMB_IMAGE_GENERATION: "1" };
   all["skills+shared+voice+x+team+images+hosting"] = { ...all["skills+shared+voice+x+team+images"]!, OMB_APP_HOSTING: "1" };
   all["default+hosting"] = { ...all.default!, OMB_APP_HOSTING: "1" };
+  all["skills+shared+voice+x+team+board"] = { ...all["skills+shared+voice+x+team"]!, OMB_TEAM_BOARD: "1" };
+  all["default+room+board"] = { ...all["default+room"]!, OMB_TEAM_PEOPLE: "1", OMB_TEAM_BOARD: "1" };
   all["default+tools-off"] = { ...all.default!, OMB_TOOLS_OFF: "pages,meetings" };
+  all["skills+teammates-off"] = { ...all.skills!, OMB_TEAMMATE_SKILLS: "0" };
   return all;
 }
 
@@ -87,37 +90,40 @@ const FULL = "skills+shared+voice+x+team+images+hosting";
  * either: lock a saving in by lowering the number. A Chief's list is longer
  * than another bot's only by the Chief-only names in find_tool's description. */
 const BUDGET_BASELINE: Record<string, number> = {
-  "default": 17726,
-  "voice": 18507,
-  "shared": 17766,
-  "shared+voice": 18547,
-  "skills": 17753,
-  "skills+voice": 18534,
-  "skills+shared": 17793,
-  "skills+shared+voice": 18574,
-  "non-chief": 17609,
-  "voice+non-chief": 18390,
-  "shared+non-chief": 17649,
-  "shared+voice+non-chief": 18430,
-  "skills+non-chief": 17636,
-  "skills+voice+non-chief": 18417,
-  "skills+shared+non-chief": 17676,
-  "skills+shared+voice+non-chief": 18457,
-  "skills+shared+voice+cloud-home": 18590,
-  "skills+shared+voice+non-chief+cloud-home": 18473,
-  "skills+shared+voice+x": 18635,
-  "skills+shared+voice+x+team": 18635,
-  "default+legacy-switches": 17726,
-  "default+mausbot": 17778,
-  "skills+shared+voice+mausbot": 18626,
-  "default+no-computer-pick": 16514,
-  "default+room": 16455,
-  "non-chief+room": 16338,
-  "skills+shared+voice+x+team+images": 18651,
-  "default+images": 17742,
-  "skills+shared+voice+x+team+images+hosting": 19853,
-  "default+hosting": 18928,
-  "default+tools-off": 16087,
+  "default": 18602,
+  "voice": 19383,
+  "shared": 18642,
+  "shared+voice": 19423,
+  "skills": 18629,
+  "skills+voice": 19410,
+  "skills+shared": 18669,
+  "skills+shared+voice": 19450,
+  "non-chief": 18485,
+  "voice+non-chief": 19266,
+  "shared+non-chief": 18525,
+  "shared+voice+non-chief": 19306,
+  "skills+non-chief": 18512,
+  "skills+voice+non-chief": 19293,
+  "skills+shared+non-chief": 18552,
+  "skills+shared+voice+non-chief": 19333,
+  "skills+shared+voice+cloud-home": 19466,
+  "skills+shared+voice+non-chief+cloud-home": 19349,
+  "skills+shared+voice+x": 19511,
+  "skills+shared+voice+x+team": 19511,
+  "default+legacy-switches": 18602,
+  "default+mausbot": 18654,
+  "skills+shared+voice+mausbot": 19502,
+  "default+no-computer-pick": 17390,
+  "default+room": 17302,
+  "non-chief+room": 17185,
+  "skills+shared+voice+x+team+images": 19539,
+  "default+images": 18630,
+  "skills+shared+voice+x+team+images+hosting": 20802,
+  "default+hosting": 19865,
+  "default+tools-off": 16419,
+  "skills+shared+voice+x+team+board": 19548,
+  "default+room+board": 17339,
+  "skills+teammates-off": 18360,
 };
 
 type RpcAnswer = { id: number; result?: { tools?: unknown[]; content?: Array<{ text: string }>; isError?: boolean }; error?: { code: number; message: string } };

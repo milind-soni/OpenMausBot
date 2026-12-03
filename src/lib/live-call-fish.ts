@@ -1,5 +1,6 @@
 // A Fish Audio or Gemini Live call: the provider's session holds the microphone and the agent's audio; the harness hears
 // the call only through what this relays to POST /api/live/relay, and the bot's replies come back the same way.
+import type { AgentSessionCallbacks } from "@fishaudio/agent-client";
 import type { LiveFishRelayCommand, LiveFishRelayEvent, LiveFishSessionToken } from "../../shared/wire";
 
 /** The client tool the Fish agent calls to delegate; set up on the agent as a client tool with `expects_response`. */
@@ -33,6 +34,7 @@ export interface FishSessionOptions<S extends RelaySession = LiveFishSessionToke
     onModeChange(mode: string): void;
     onUserTranscript(event: { segmentId: string; text: string; final: boolean }): void;
     onAgentResponseDelta(event: { segmentId: string; text: string }): void;
+    onNotice?(text: string | null): void;
     onError(error: { code?: string }): void;
   };
 }
@@ -40,10 +42,22 @@ export interface FishSessionOptions<S extends RelaySession = LiveFishSessionToke
 export type FishSessionStarter<S extends RelaySession = LiveFishSessionToken> = (options: FishSessionOptions<S>) => Promise<FishAgentSession>;
 
 /** Loaded on the first Fish call only. */
-export const startFishAgentSession: FishSessionStarter = async (options) => {
+export const startFishAgentSession: FishSessionStarter = async ({ callbacks, ...options }) => {
   const { AgentSession } = await import("@fishaudio/agent-client");
-  return AgentSession.start(options);
+  return AgentSession.start({ ...options, callbacks: fishCallbacks(callbacks) });
 };
+
+/** `@fishaudio/agent-client` 1.0.0 rejects the whole session on a callback key that is not one of its events. */
+export function fishCallbacks(callbacks: FishSessionOptions["callbacks"]): Partial<AgentSessionCallbacks> {
+  return {
+    onConnect: callbacks.onConnect,
+    onDisconnect: callbacks.onDisconnect,
+    onModeChange: callbacks.onModeChange,
+    onUserTranscript: callbacks.onUserTranscript,
+    onAgentResponseDelta: callbacks.onAgentResponseDelta,
+    onError: callbacks.onError,
+  };
+}
 
 export function isFishMicDenied(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "mic_permission_denied";
@@ -56,6 +70,8 @@ export interface FishCallHooks {
   heard(text: string): void;
   /** What the agent is saying, for the caption. */
   said(text: string): void;
+  /** Live call notice shown while the call is active, or null to clear it. */
+  notice?(text: string | null): void;
   /** The provider ended the session. */
   ended(reason: string): void;
   now(): number;
@@ -104,6 +120,7 @@ export class FishCall<S extends RelaySession = LiveFishSessionToken> {
         onModeChange: (mode) => this.onMode(mode),
         onUserTranscript: (event) => this.onTranscript(event),
         onAgentResponseDelta: (event) => this.hooks.said(event.text),
+        onNotice: (text) => this.hooks.notice?.(text),
         onError: (error) => this.relay({ type: "error", code: /^[\w.-]{1,40}$/.test(error.code ?? "") ? error.code! : "error" }),
       },
     });

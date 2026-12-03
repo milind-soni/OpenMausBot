@@ -116,6 +116,20 @@ inspect() { docker inspect -f "$1" "$2" 2>/dev/null; }
 image_id() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null; }
 published_ref() { docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$1" 2>/dev/null | grep "^$REPO@" | head -n 1; }
 # The released version an image is labelled with; nothing for a build of main, whose label is the branch.
+# The bots' sandbox (deploy/install.sh): an image that has it says OMB_SERVER_IMAGE=1 (OMB_IMAGE=server in builds from
+# before the rename), as the installer's image_has_sandbox reads it; scripts/server-installer.test.ts holds them equal.
+image_has_sandbox() {
+  case "$(docker image inspect -f '{{json .Config.Env}}' "$1" 2>/dev/null || true)" in
+    *'"OMB_SERVER_IMAGE=1"'* | *'"OMB_IMAGE=server"'*) return 0 ;;
+  esac
+  return 1
+}
+# An install the installer set up with the sandbox: its Compose files include compose.box.yaml, which runs the server
+# under the host's sandbox profiles and requires the sandbox.
+install_has_sandbox() {
+  case ":${COMPOSE_FILE:-$(sed -n 's/^COMPOSE_FILE=//p' .env 2>/dev/null | tail -n 1)}:" in *:compose.box.yaml:*) return 0 ;; esac
+  return 1
+}
 image_version() { docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$1" 2>/dev/null | sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p'; }
 if [ -n "$UNIT" ]; then
   # The unit's name is its container's: openmausbot.container runs openmausbot.service, container openmausbot.
@@ -386,6 +400,19 @@ pin_image() { # writes OMB_IMAGE=<ref> into .env, keeping every other line and t
   if [ -f .env ]; then cp -p .env "$tmp" && grep -v '^OMB_IMAGE=' .env >"$tmp"; else : >"$tmp" && chmod 600 "$tmp"; fi
   printf 'OMB_IMAGE=%s\n' "$1" >>"$tmp" && mv "$tmp" .env
 }
+# SECURITY: a version without the bots' sandbox, put back by a rollback, ignores compose.box.yaml's OMB_BOT_BOX=required
+# and would run every bot unconfined under its profiles (made for the sandbox, so looser than Docker's own). The rollback
+# takes compose.box.yaml out of .env's COMPOSE_FILE then, and says so; the installer run again puts it back.
+drop_sandbox_settings() {
+  local files kept tmp="$DIR/.env.update.tmp"
+  install_has_sandbox && ! image_has_sandbox "$J_previous_id" || return 0
+  files=$(sed -n 's/^COMPOSE_FILE=//p' .env | tail -n 1)
+  kept=$(printf '%s\n' "$files" | tr ':' '\n' | { grep -vx 'compose.box.yaml' || true; } | paste -sd: -)
+  cp -p .env "$tmp" && { grep -v '^COMPOSE_FILE=' .env || true; } >"$tmp" || return 1
+  if [ -n "$kept" ]; then printf 'COMPOSE_FILE=%s\n' "$kept" >>"$tmp"; fi
+  mv "$tmp" .env
+  say "$(old_name) has no bots' sandbox, so its settings (compose.box.yaml) were taken out of .env: its bots run beside the server, as they did before. Run the install command again once you update to a version with the sandbox."
+}
 keep_env() {
   rm -f "$STATE/env.before" "$STATE/env.absent" "$STATE/compose.yaml.before" "$STATE/Caddyfile.before"
   if [ -f .env ]; then cp -p .env "$STATE/env.before" && chmod 600 "$STATE/env.before"; else : >"$STATE/env.absent"; fi
@@ -449,6 +476,8 @@ services:
       OMB_SIGNIN_SMTP_FROM:
       # "1": phones pair by QR through MausBot Relay. Sign in once: docker compose exec omb openmausbot login --relay
       OMB_PHONE_RELAY:
+      # The licence, when .env sets it. A license.key in the data folder is read first, and again while the server runs.
+      OMB_LICENSE_KEY:
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q openmausbot"]
       interval: 30s
@@ -551,14 +580,29 @@ last_words() { compose logs --no-color --no-log-prefix --tail 40 "$SERVICE" 2>/d
 
 # The server runs image $1, answers /api/health three times in a row, and (with $2) says it is version $2. Sets WHY.
 wait_healthy() {
-  local want=$1 version=${2:-} deadline=$(($(date +%s) + WAIT_S)) streak=0 cid state status restarts image said
+  local want=$1 version=${2:-} deadline=$(($(date +%s) + WAIT_S)) streak=0 cid last_cid="" state status restarts image said
   WHY=""
   while :; do
     cid=$(container)
     # A Podman install's container goes with the process it ran (systemd starts a new one): gone is stopped.
     if [ -z "$cid" ] && [ -n "$UNIT" ]; then WHY="it stopped as it started ($(last_words))"; return 1; fi
     if [ -z "$cid" ]; then WHY="its container is gone"; return 1; fi
+    # Three answers in a row count only from one container: a new one (systemd starts another) begins the count again.
+    if [ "$cid" != "$last_cid" ]; then streak=0; last_cid=$cid; fi
     state=$(inspect '{{.State.Status}} {{.RestartCount}} {{.Image}}' "$cid")
+    # Gone between the two reads: Podman removes a container that exits as it starts, so the next read says what became
+    # of it. An empty answer is never taken for a container on another image.
+    if [ -z "$state" ]; then
+      streak=0
+      if [ "$(date +%s)" -ge "$deadline" ]; then
+        if [ -n "$UNIT" ]; then WHY="it stopped as it started ($(last_words))"
+        elif [ -n "$(container)" ]; then WHY="its container could not be inspected ($STORE answered nothing about $cid)"
+        else WHY="its container is gone"; fi
+        return 1
+      fi
+      sleep "$POLL_S"
+      continue
+    fi
     status=${state%% *}
     restarts=$(printf '%s' "$state" | cut -d' ' -f2)
     image=${state##* }
@@ -638,6 +682,7 @@ roll_back() { # why, exit code when the old version is back
   fi
   if ! docker volume inspect "$J_backup" >/dev/null 2>&1; then
     restore_env
+    drop_sandbox_settings
     pin_previous
     compose up -d --no-build >>"$LOG" 2>&1
     rm -f "$JOURNAL" "$LAST"
@@ -651,6 +696,7 @@ roll_back() { # why, exit code when the old version is back
     exit 2
   fi
   restore_env
+  drop_sandbox_settings
   pin_previous
   compose up -d --no-build >>"$LOG" 2>&1
   if [ "$(inspect '{{.Image}}' "$(container)")" != "$J_previous_id" ]; then
@@ -920,6 +966,12 @@ if [ "$J_target_id" = "$J_previous_id" ]; then
   abandon
   say "This server already runs $(new_name). Nothing to do."
   exit 0
+fi
+# SECURITY: an image without the sandbox ignores OMB_BOT_BOX=required, and under compose.box.yaml's profiles (made for the
+# sandbox, so looser than Docker's own) it would run every bot unconfined. --allow-older does not lift this.
+if install_has_sandbox && ! image_has_sandbox "$J_target_id"; then
+  abandon
+  refuse "This install runs its bots in the sandbox, and $(new_name) has none, so it would run them without it. Nothing was changed. To move to it anyway, first take the sandbox away: run the install command again with --no-sandbox (only on a server you alone sign in to), then run this again."
 fi
 if [ "$ALLOW_OLDER" != yes ] && [ -n "$(older_reason)" ]; then
   abandon

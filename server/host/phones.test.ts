@@ -7,10 +7,13 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { CloudLendingTurn } from "../cloud-lending.ts";
+import { splitSessionPrompt, type PromptSplitReceipt } from "../drivers/prompt-split.ts";
 import { PHONE_PLACE_PROMPT } from "../phones/instructions.ts";
+import type { PhoneToolsList } from "../phones/rpc.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { SessionRecord } from "../sessions.ts";
 import type { BotRecord } from "../store.ts";
+import { buildSystemPrompt } from "../system-prompt.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { createPhones, type PhonesDeps } from "./phones.ts";
 
@@ -104,43 +107,100 @@ describe("where the person is", () => {
     ]);
     expect(phones.promptParts(chief, { mounted: false, offered: false, turn: TURN, place: "phone" })).toEqual([{ id: "device", label: "Phone", text: "" }]);
   });
+
+  it("keeps the phone section's sender-dependent text out of the stable half, so alternating senders do not resend the prompt", () => {
+    const { phones, send } = world();
+    let hook = 0;
+    // What index.ts hands buildSystemPrompt for one turn: the device server is mounted on both, and the "device" part
+    // carries phoneSystemPrompt on the owner's own turn and phoneWithheldPrompt on a webhook's.
+    const promptFor = (sender: "person" | "webhook") => {
+      if (sender === "person") send(phones.sendIdFor(loopback));
+      else send(`webhook-send-${++hook}`, { automation: "webhook", origin: { kind: "outside" } });
+      const mounted = Boolean(phones.integration(chief, TURN));
+      return buildSystemPrompt("You are Kiwi.", "", phones.promptParts(chief, {
+        mounted, offered: true, turn: TURN, place: phones.place(THREAD, sender === "person"),
+      }));
+    };
+    let receipt: PromptSplitReceipt | null = null;
+    const full: boolean[] = [];
+    const firstTwo: { stable: string; volatile: string }[] = [];
+    for (let turn = 0; turn < 12; turn++) {
+      const built = promptFor(turn % 2 === 0 ? "person" : "webhook");
+      if (turn < 2) firstTwo.push({ stable: built.stable, volatile: built.volatile });
+      const split = splitSessionPrompt(built.stable, built.volatile, receipt, built.text, `turn ${turn}`, false, 8);
+      receipt = split.receipt;
+      full.push(split.text.startsWith(built.text));
+    }
+    expect(full.map((sent) => (sent ? "F" : ".")).join("")).toBe("F........F..");
+    expect(firstTwo[0]!.volatile).not.toBe(firstTwo[1]!.volatile);
+    expect(firstTwo[0]!.stable).toBe(firstTwo[1]!.stable);
+  });
 });
 
 describe("whose phones", () => {
-  it("only the owner's own requests and turns reach the desktop owner's phones", () => {
+  it("only the owner's own requests and turns may use the desktop owner's phones", async () => {
     const { phones, send } = world();
     expect(phones.fromPhone(session(PHONE_SESSION))).toBe(true);
     expect(phones.fromPhone(session(DESK_SESSION))).toBe(false);
     expect(phones.fromPhone(loopback)).toBe(false);
-    // No request this turn can prove: no phone.
+    // No request this turn can prove: the server is mounted, but this turn may not call it.
     expect(phones.turnOwner(TURN)).toBeNull();
+    expect(phones.turnOwnerRefusal(TURN)).toBe("unproven");
+    expect(phones.integration(chief, TURN)).not.toBeNull();
+    expect(await phones.handle({ method: "tools/call", params: { name: "PHONE_GET_LOCATION", arguments: {} } }, TURN, () => {}))
+      .toMatchObject({ isError: true, structuredContent: { error: "This conversation can't use a phone: only the owner's own turns can." } });
     send(phones.sendIdFor(loopback));
     expect(phones.turnOwner(TURN)).toBe("owner");
+    expect(phones.turnOwnerRefusal(TURN)).toBeNull();
     expect(phones.integration(chief, TURN)).toMatchObject({ env: { OMB_MCP_TOKEN_DEVICE: "turn-token", OMB_HARNESS_URL: "http://127.0.0.1:1" } });
     // A line from a person who holds no admin session here is not the owner's, nor is anything after it.
     send("guest-send-0000000001", { origin: { kind: "user" } }, "p_guest");
     expect(phones.turnOwner(TURN)).toBeNull();
-    expect(phones.integration(chief, TURN)).toBeNull();
+    expect(phones.turnOwnerRefusal(TURN)).not.toBeNull();
+    expect(phones.integration(chief, TURN)).not.toBeNull();
+  });
+
+  it("keeps the device server and tool list when a following turn may not use the phone", async () => {
+    const { phones, send } = world();
+    const listed = async () => (await phones.handle({ method: "tools/list" }, TURN, () => {}) as PhoneToolsList).tools.map((tool) => tool.name);
+    send(phones.sendIdFor(loopback));
+    const person = phones.integration(chief, TURN);
+    const ownerTools = await listed();
+    expect(person).not.toBeNull();
+    expect(ownerTools.length).toBeGreaterThan(0);
+    send("webhook-send-0000000001", { automation: "webhook", origin: { kind: "outside" } });
+    expect(phones.turnOwner(TURN)).toBeNull();
+    // One command, args and env for both turns: the engine stays warm. What the non-owner turn may do is per call.
+    expect(phones.integration(chief, TURN)).toEqual(person);
+    expect(await listed()).toEqual(ownerTools);
+    expect(await phones.handle({ method: "tools/call", params: { name: "PHONE_GET_LOCATION", arguments: {} } }, TURN, () => {}))
+      .toMatchObject({ isError: true, structuredContent: { error: "This conversation can't use a phone: only the owner's own turns can." } });
   });
 
   it("a Team Cloud or hosted workspace, a server several people sign in to, and a service-trust machine get no phone", () => {
-    for (const overrides of [{ shared: true }, { sharedMembership: () => true }, { loopbackTrust: "service" as const }]) {
+    for (const [overrides, why] of [[{ shared: true }, "shared"], [{ sharedMembership: () => true }, "shared"], [{ loopbackTrust: "service" as const }, "service"]] as const) {
       const { phones, send } = world(overrides);
       send(phones.sendIdFor(loopback));
       expect(phones.fromPhone(session(PHONE_SESSION))).toBe(true);
       expect(phones.turnOwner(TURN)).toBeNull();
+      expect(phones.turnOwnerRefusal(TURN)).toBe(why);
       expect(phones.integration(chief, TURN)).toBeNull();
       expect(phones.previewParts(chief, true)).toEqual([]);
       expect(phones.promptParts(chief, { mounted: false, offered: true, turn: TURN, place: "computer" })).toEqual([{ id: "device", label: "Phone", text: "" }]);
     }
   });
 
-  it("on a Cloud home only the owner's session holds a phone, and only a turn the lent Mac would allow reaches it", () => {
-    let refusal: string | null = null;
+  it("on a Cloud home only the owner's session holds a phone, and the lent Mac decides which turns may call it", () => {
+    let refusal: ReturnType<PhonesDeps["cloudLendingRefusal"]> = null;
     const { phones } = world({ cloudHome: true, cloudOwnerKey: "owner", cloudOwnerSession: (auth) => auth.kind === "session" && auth.session.id === PHONE_SESSION.id, cloudLendingRefusal: () => refusal });
     expect(phones.turnOwner(TURN)).toBe("owner");
     refusal = "someone-else";
     expect(phones.turnOwner(TURN)).toBeNull();
-    expect(phones.integration(chief, TURN)).toBeNull();
+    expect(phones.turnOwnerRefusal(TURN)).toBe("someone-else");
+    // Mounted; the refused turn is told the phone is not its to use.
+    expect(phones.integration(chief, TURN)).not.toBeNull();
+    expect(phones.promptParts(chief, { mounted: true, offered: true, turn: TURN, place: "unattended" })).toEqual([
+      { id: "device", label: "Phone", text: expect.stringContaining("Paired: Omkar's iPhone.") },
+    ]);
   });
 });

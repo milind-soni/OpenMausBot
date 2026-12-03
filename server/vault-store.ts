@@ -8,11 +8,12 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { HELD_SECRET_MASK } from "../shared/redact.ts";
-import { LOGIN_FIELD_MAX, LOGIN_HOSTS_MAX, loginMatchesHost, loginPlace, loginSite, loginUsableBy, type BitwardenCredentials, type LoginBots, type LoginPlace, type LoginSummary } from "../shared/logins.ts";
-import { SECRET_VALUE_MAX_BYTES, VAULT_SECRET_NAME_MAX, vaultNameKey, type VaultSecret } from "../shared/vault.ts";
+import { LOGIN_FIELD_MAX, LOGIN_HOSTS_MAX, loginMatchesHost, loginPlace, loginSite, loginUsableBy, type BitwardenCredentials, type BitwardenSecretsCredentials, type LoginBots, type LoginPlace, type LoginSummary } from "../shared/logins.ts";
+import { VAULT_SECRET_NAME_MAX, vaultNameKey, type VaultSecret } from "../shared/vault.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { decryptBrowserState, encryptBrowserState } from "./browser-sites.ts";
 import type { TotpKey } from "./totp.ts";
+import { STORED_VAULT_VALUE_MAX_BYTES, VAULT_VALUE_MAX_BYTES } from "./vault/value-limits.ts";
 
 export const LOGINS_FILE = "logins.json.enc";
 export const LOGINS_KEY_FILE = "logins-key";
@@ -28,6 +29,12 @@ const totpSchema = z.object({
 });
 
 const botsSchema = z.union([z.literal("all"), z.array(z.string())]);
+
+function checkNewSecretValue(value: string): void {
+  if (Buffer.byteLength(value) > VAULT_VALUE_MAX_BYTES) {
+    throw new RangeError(`A new Vault secret value can be at most ${VAULT_VALUE_MAX_BYTES} bytes.`);
+  }
+}
 
 // The previous release reads `version: 1` records by `host` alone and replaces a file it cannot parse, so every record
 // keeps `host` (its first sign-in host) and the version stays 1: going back a release never loses a saved login.
@@ -50,7 +57,7 @@ const diskLoginSchema = z.object({
 const diskSecretSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1).max(VAULT_SECRET_NAME_MAX),
-  value: z.string().min(1).max(SECRET_VALUE_MAX_BYTES),
+  value: z.string().min(1).refine((value) => Buffer.byteLength(value) <= STORED_VAULT_VALUE_MAX_BYTES),
   source: z.enum(["card", "settings"]),
   bots: botsSchema,
   refOnly: z.literal(true).optional(),
@@ -67,6 +74,8 @@ const fileSchema = z.object({
   onePassword: z.object({ token: z.string().min(1), connectedAt: z.number() }).optional(),
   /** Bitwarden's server address, API key and master password, read only by its command line tool's environment. */
   bitwarden: z.object({ serverUrl: z.string().min(1), clientId: z.string().min(1), clientSecret: z.string().min(1), password: z.string().min(1), connectedAt: z.number() }).optional(),
+  /** Bitwarden Secrets Manager's server address and a machine account's access token. */
+  bitwardenSecrets: z.object({ serverUrl: z.string().min(1), accessToken: z.string().min(1), connectedAt: z.number() }).optional(),
   /** Vault id → the bots that may use its logins; a vault not named here is for every bot. Kept across reconnects. */
   onePasswordGrants: z.record(z.string(), botsSchema).optional(),
   /** 1Password item (`<vault id>:<item id>`) → the bots that may use it, ahead of its vault's choice. Kept across reconnects. */
@@ -74,6 +83,9 @@ const fileSchema = z.object({
   /** Security: MCP server name → the items whose `vault:<id>` that server may read. Written only when a bot's secretRef
    * is redeemed into the server (or a move carries the server), so a pointer planted in config.json reads nothing. */
   mcpKeys: z.record(z.string(), z.array(z.string().min(1))).optional(),
+  /** A pasted GitHub token per sign-in (`owner`, or a Team Cloud member's person key): server-side git and GitHub calls
+   * only (server/github/sign-in.ts), never a bot's, never listed with the saved secrets. */
+  github: z.record(z.string(), z.object({ token: z.string().min(1), login: z.string(), savedAt: z.number() })).optional(),
 });
 
 const memberSecretsSchema = z.object({
@@ -180,6 +192,8 @@ export class VaultStore {
   private readonly secretChanged: (id: string) => void;
   private cache: StoreFile | null = null;
   private unreadableWarned = false;
+  /** The file that exists but could not be opened, so a save refuses rather than writing over it. */
+  private unreadable: string | null = null;
   version = 0;
 
   /** `secretChanged`: a saved secret's value or who may use it changed, or it is gone. */
@@ -206,6 +220,7 @@ export class VaultStore {
 
   private read(): StoreFile {
     if (this.cache) return this.cache;
+    this.unreadable = null;
     let data: StoreFile = EMPTY;
     if (existsSync(this.file)) {
       const key = this.key(false);
@@ -215,13 +230,16 @@ export class VaultStore {
         data = { ...disk, logins: disk.logins.map(fromDisk) };
       } catch {
         // Never log an unreadable file's contents.
-        if (!this.unreadableWarned) console.warn("saved logins: the saved logins file could not be opened; it will be replaced on the next save");
+        this.unreadable = LOGINS_FILE;
+        if (!this.unreadableWarned) console.warn("saved logins: the saved logins file could not be opened; nothing is written over it until it is repaired");
         this.unreadableWarned = true;
         data = EMPTY;
       }
     }
     const members = this.readMembers();
     if (members.length) data = { ...data, secrets: [...data.secrets ?? [], ...members] };
+    // A file that could not be opened is read again next time, so a repaired or moved-aside one is picked up without a restart.
+    if (this.unreadable) return data;
     this.cache = data;
     this.version++;
     return data;
@@ -234,13 +252,19 @@ export class VaultStore {
       if (!key) throw new Error("missing key");
       return memberSecretsSchema.parse(JSON.parse(decryptBrowserState(readFileSync(this.memberFile), key))).secrets;
     } catch {
-      if (!this.unreadableWarned) console.warn("saved logins: the members' secrets file could not be opened; it will be replaced on the next save");
+      this.unreadable ??= MEMBER_SECRETS_FILE;
+      if (!this.unreadableWarned) console.warn("saved logins: the members' secrets file could not be opened; nothing is written over it until it is repaired");
       this.unreadableWarned = true;
       return [];
     }
   }
 
   private write(data: StoreFile): void {
+    // Security: read() answers EMPTY for a file it could not open, so saving over it would replace every login,
+    // secret and 2FA key with whatever this one save holds. Refusing keeps the file for a person to repair.
+    if (this.unreadable) {
+      throw new Error(`The saved logins file (${this.unreadable}) exists but could not be opened, so nothing was written over it. Restore it, or move it aside, then try again.`);
+    }
     const members = (data.secrets ?? []).filter((secret) => secret.person);
     const team = data.secrets?.filter((secret) => !secret.person);
     const parsed = fileSchema.parse({ ...data, logins: data.logins.map(toDisk), ...(team ? { secrets: team } : {}) });
@@ -336,6 +360,8 @@ export class VaultStore {
 
   markUsed(id: string): void {
     const data = this.read();
+    // Only bookkeeping: while a file can't be opened, a use is not worth a refused save.
+    if (this.unreadable) return;
     const at = this.now();
     if (data.logins.some((login) => login.id === id)) {
       this.write({ ...data, logins: data.logins.map((login) => login.id === id ? { ...login, lastUsedAt: at } : login) });
@@ -371,6 +397,7 @@ export class VaultStore {
 
   /** The same name saved again for the same bots and the same person replaces its value; otherwise it is a new secret. */
   saveSecret(input: NewSecret): VaultSecret {
+    checkNewSecretValue(input.value);
     const data = this.read();
     const secrets = data.secrets ?? [];
     const at = this.now();
@@ -398,6 +425,7 @@ export class VaultStore {
     const at = this.now();
     const current = secrets.find((secret) => secret.id === input.id);
     if (current?.person) return null;
+    checkNewSecretValue(input.value);
     const received: StoredSecret = {
       id: input.id, name: input.name, value: input.value, source: input.source, bots: input.bots, ...(input.refOnly ? { refOnly: true } : {}),
       createdAt: current?.createdAt ?? at, updatedAt: at, ...(current?.lastUsedAt === undefined ? {} : { lastUsedAt: current.lastUsedAt }),
@@ -411,6 +439,7 @@ export class VaultStore {
     const data = this.read();
     const current = data.secrets?.find((secret) => secret.id === id);
     if (!data.secrets || !current) return null;
+    if (patch.value !== undefined) checkNewSecretValue(patch.value);
     const next: StoredSecret = {
       ...current,
       ...(patch.name === undefined ? {} : { name: patch.name }),
@@ -435,8 +464,9 @@ export class VaultStore {
   forgetPerson(person: string): number {
     const data = this.read();
     const gone = (data.secrets ?? []).filter((secret) => secret.person === person).map((secret) => secret.id);
+    if (data.github?.[person]) this.setGithubToken(person, null);
     if (!gone.length) return 0;
-    this.write({ ...data, secrets: data.secrets!.filter((secret) => secret.person !== person) });
+    this.write({ ...this.read(), secrets: data.secrets!.filter((secret) => secret.person !== person) });
     for (const id of gone) this.secretChanged(id);
     return gone.length;
   }
@@ -504,6 +534,16 @@ export class VaultStore {
     this.write(credentials ? { ...rest, bitwarden: { ...credentials, connectedAt: this.now() } } : rest);
   }
 
+  bitwardenSecretsCredentials(): BitwardenSecretsCredentials | null {
+    const saved = this.read().bitwardenSecrets;
+    return saved ? { serverUrl: saved.serverUrl, accessToken: saved.accessToken } : null;
+  }
+
+  setBitwardenSecretsCredentials(credentials: BitwardenSecretsCredentials | null): void {
+    const { bitwardenSecrets: _previous, ...rest } = this.read();
+    this.write(credentials ? { ...rest, bitwardenSecrets: { ...credentials, connectedAt: this.now() } } : rest);
+  }
+
   onePasswordGrants(): Record<string, LoginBots> {
     return this.read().onePasswordGrants ?? {};
   }
@@ -533,12 +573,27 @@ export class VaultStore {
     this.write(Object.keys(grants).length ? { ...rest, onePasswordItemGrants: grants } : rest);
   }
 
+  /** The GitHub token pasted for one sign-in (sign-in.ts): never a route's answer, never a bot's. */
+  githubToken(audience: string): { token: string; login: string } | null {
+    const saved = this.read().github?.[audience];
+    return saved ? { token: saved.token, login: saved.login } : null;
+  }
+
+  setGithubToken(audience: string, saved: { token: string; login: string } | null): void {
+    const { github, ...rest } = this.read();
+    const { [audience]: _previous, ...others } = github ?? {};
+    const next = saved ? { ...others, [audience]: { ...saved, savedAt: this.now() } } : others;
+    this.write(Object.keys(next).length ? { ...rest, github: next } : rest);
+  }
+
   secretValues(): string[] {
     const data = this.read();
     return [
+      ...Object.values(data.github ?? {}).map((saved) => saved.token),
       ...data.logins.flatMap((login) => [login.password, ...(login.totp ? [login.totp.secret] : [])]),
       ...(data.onePassword ? [data.onePassword.token] : []),
       ...(data.bitwarden ? [data.bitwarden.clientSecret, data.bitwarden.password] : []),
+      ...(data.bitwardenSecrets ? [data.bitwardenSecrets.accessToken] : []),
       ...(data.secrets ?? []).map((secret) => secret.value),
     ];
   }

@@ -4,6 +4,7 @@
 import { WINDOW_PREFS, type WindowPrefFrame, type WindowPrefId, type WindowPrefValue } from "../../shared/app-settings";
 import { analyticsEnabled, setAnalyticsEnabled } from "./analytics";
 import { applyChatWidth, readChatWidth } from "./chat-width";
+import { readComposerOrder, readUsageIndicator, setComposerOrder, setUsageIndicator } from "./composer-layout";
 import { companionBridge, pageIsThisComputer } from "./companion-bridge";
 import type { CompanionRoute } from "./companion-types";
 import { applyFont, readFont } from "./fonts";
@@ -12,15 +13,15 @@ import { readAdvancedMode, setAdvancedMode } from "./interface-mode";
 import { finishedNotificationsEnabled, notificationFeedEnabled, notificationSoundsEnabled, setFinishedNotifications, setNotificationFeed, setNotificationSounds } from "./notification-preferences";
 import { requestNotificationPermission } from "./notify";
 import { choosePlaceColor } from "./place-look";
-import { setShowRunCard, showRunCard } from "./run-card-preferences";
 import { readSendKey, setSendKey } from "./send-key";
 import { loadPinnedCircles, loadSidebarToolsLayout, loadUniversalPins, setPinnedCircles, setSidebarToolsLayout, setUniversalPins } from "./sidebar-preferences";
 import { applySkinChoice, readSkinChoice } from "./skins";
-import { setShowThreads, showThreads } from "./thread-preferences";
+import { setShowThreads, showThreads, threadsChosenOn } from "./thread-preferences";
 import { readColorUserBubbles, setColorUserBubbles } from "./user-bubble-preference";
 import { latestWebPanels, setWebPanels } from "./web-panel-preferences";
 import { newWebPanelId, validateWebPanel, type WebPanel } from "./web-panels";
 import { onWindowPrefChanged } from "./window-pref-changes";
+import { serverFetch } from "./relay-server";
 
 type Pref<I extends WindowPrefId> = { read(): unknown; write(value: WindowPrefValue<I>): unknown };
 const ogb = () => (typeof window === "undefined" ? undefined : window.ogb);
@@ -44,10 +45,11 @@ const PREFS: { [I in WindowPrefId]: Pref<I> } = {
   "general.sendKey": { read: () => readSendKey(), write: (key) => setSendKey(key) },
   "general.notificationSounds": { read: () => notificationSoundsEnabled(), write: (on) => setNotificationSounds(on) },
   "appearance.userBubbles": { read: () => readColorUserBubbles(), write: (on) => setColorUserBubbles(on) },
-  "appearance.runCard": { read: () => showRunCard(), write: (on) => setShowRunCard(on) },
-  "appearance.showThreads": { read: () => showThreads(), write: (on) => setShowThreads(on) },
+  "appearance.showThreads": { read: () => (readAdvancedMode() ? showThreads() : threadsChosenOn()), write: (on) => setShowThreads(on) },
   "appearance.toolsLayout": { read: () => loadSidebarToolsLayout(), write: (layout) => setSidebarToolsLayout(layout) },
   "appearance.pinnedCircles": { read: () => loadPinnedCircles(), write: (on) => setPinnedCircles(on) },
+  "appearance.usageIndicator": { read: () => readUsageIndicator(), write: (choice) => setUsageIndicator(choice) },
+  "appearance.composerOrder": { read: () => readComposerOrder(), write: (order) => setComposerOrder(order) },
   "appearance.universalPins": { read: () => loadUniversalPins(), write: (on) => setUniversalPins(on) },
   "appearance.pinnedPages": {
     read: () => latestWebPanels().flatMap((panel) => (panel.url === undefined ? [] : [{ name: panel.name, url: panel.url }])),
@@ -118,7 +120,7 @@ export function reportWindowPrefs(): void {
   report = setTimeout(() => {
     report = null;
     void windowPrefValues()
-      .then((values) => fetch("/api/window-prefs", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ values }) }))
+      .then((values) => serverFetch("/api/window-prefs", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ values }) }))
       .catch(() => undefined);
   }, 200);
 }

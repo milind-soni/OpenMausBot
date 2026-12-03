@@ -98,10 +98,17 @@ beforeAll(async () => {
         const input = JSON.parse(raw) as { text: string };
         if (input.text.includes("refuse")) return reply(429, { error: input.text });
         res.writeHead(200, { "content-type": "audio/wav" });
-        res.end(pcmWav(0.25, 24_000));
+        const streaming = pcmWav(0.25, 24_000);
+        streaming.writeUInt32LE(0xffffffff, 4);
+        streaming.writeUInt32LE(0xffffffff, 40);
+        res.end(streaming);
         return;
       }
       return reply(200, { text: "hello from deepseek", request_id: "fixture", duration_ms: 1000 });
+    }
+    if (url.startsWith("/cartesia/voices")) {
+      if (!req.headers.authorization?.startsWith("Bearer fx-cartesiaTts-") || !req.headers["cartesia-version"]) return reply(401, {});
+      return reply(200, { data: [], has_more: false });
     }
     if (url.startsWith("/eleven/voices")) return reply(200, { voices: [] });
     if (url.startsWith("/fish/model")) return reply(200, { items: [], total: 0 });
@@ -122,7 +129,14 @@ beforeAll(async () => {
     OMB_ELEVENLABS_API: `${origin}/eleven`, OMB_FISH_AUDIO_API: `${origin}/fish`, OMB_POSTIZ_CLOUD_URL: `${origin}/postiz`,
   };
   const log = openSync(fixture.info.logPath, "a", 0o600);
-  server = spawn(process.execPath, verificationServerArgs(env), { cwd: fileURLToPath(ROOT), env, stdio: ["ignore", log, log] });
+  const cartesiaStub = `data:text/javascript,${encodeURIComponent(`
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (input, init) => {
+      const url = new URL(String(input));
+      if (url.origin === "https://api.cartesia.ai") return realFetch(${JSON.stringify(`${origin}/cartesia`)} + url.pathname + url.search, init);
+      return realFetch(input, init);
+    };`)}`;
+  server = spawn(process.execPath, ["--import", cartesiaStub, ...verificationServerArgs(env)], { cwd: fileURLToPath(ROOT), env, stdio: ["ignore", log, log] });
   closeSync(log);
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
@@ -143,8 +157,8 @@ const saveds = KEY_CATALOG.filter((entry) => entry.target || EXTRA_PATCH[entry.i
 it("saves every kind of credential, reads it back and shows it masked to its last four, then removes it", async () => {
   setLocale("en");
   expect(saveds.map((entry) => entry.id)).toEqual([
-    "openai", "anthropic", "xai", "openrouter", "mistral", "cerebras", "groq", "greenference", "modelgo", "meta", "deepseek", "opencodeGo", "openaiCompat",
-    "liveKey", "elevenlabs", "geminiTts", "fishAudio", "box", "composio", "treg", "postiz", "jev", "openrouterHelper", "workersAi", "imageOpenai", "imageCustom",
+    "openai", "anthropic", "xai", "openrouter", "mistral", "minimax", "cerebras", "groq", "greenference", "modelgo", "meta", "deepseek", "opencodeGo", "openaiCompat",
+    "liveKey", "elevenlabs", "geminiTts", "fishAudio", "cartesiaTts", "box", "composio", "treg", "postiz", "jev", "openrouterHelper", "workersAi", "imageOpenai", "imageCustom",
   ]);
   for (const storage of ["", "?secretStorage=external"]) {
     for (const entry of saveds) {
@@ -172,7 +186,7 @@ it("saves every kind of credential, reads it back and shows it masked to its las
     }
   }
   expect(stubCalls).toEqual(expect.arrayContaining([
-    "GET /sandboxes", "POST /composio/tool_router/session", "GET /eleven/voices", "GET /fish/model", "POST /jev/v1/systemone", "POST /alpha/decisions", "POST /postiz/mcp",
+    "GET /sandboxes", "POST /composio/tool_router/session", "GET /eleven/voices", "GET /fish/model", "GET /cartesia/voices", "POST /jev/v1/systemone", "POST /alpha/decisions", "POST /postiz/mcp",
   ]));
 }, hostTimeout(180_000));
 

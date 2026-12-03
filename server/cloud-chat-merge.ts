@@ -26,9 +26,9 @@ export interface ChatMergeResult { conversations: number; messages: number; into
 export interface ChatMergePlan extends ChatMergeResult { threads: ThreadMerge[] }
 export type ChatStore = Pick<Store, "bots" | "groups" | "bot" | "group" | "messagesFor" | "activeLeaf" | "importTranscript" | "patchBot" | "patchGroup" | "createGroup">;
 
-const BOT_TASK_KEYS = ["threadId", "title", "createdAt", "titleFromFirstMessage", "openedBy", "closedBy", "archivedAt", "pinned", "link", "linkAuto",
+const BOT_TASK_KEYS = ["threadId", "title", "createdAt", "titleFromFirstMessage", "titleMode", "openedBy", "closedBy", "archivedAt", "pinned", "link", "linkAuto",
   "lastReadMessageId", "pinnedMessageId", "routineRunId", "askedAt", "snoozedUntil", "outside"] as const;
-const GROUP_TASK_KEYS = ["threadId", "title", "createdAt", "titleFromFirstMessage", "pinned", "pinnedMessageId", "turnTimeoutMinutes"] as const;
+const GROUP_TASK_KEYS = ["threadId", "title", "createdAt", "titleFromFirstMessage", "titleMode", "pinned", "pinnedMessageId", "turnTimeoutMinutes"] as const;
 export const ATTACHMENT_NAME = /^[A-Za-z0-9-]{1,80}\.[A-Za-z0-9]{1,10}$/;
 
 const ownerKey = (owner: Owner) => `${owner.kind}:${owner.id}`;
@@ -229,7 +229,12 @@ function carryAttachment(data: string, dataDir: string, name: string): boolean {
 /** Owners first, so a conversation's rows never exist without its entry in the list. */
 export function applyChatMerge(store: ChatStore, plan: ChatMergePlan): void {
   const tasks = new Map<string, Array<TaskRecord | GroupTaskRecord>>();
-  for (const thread of plan.threads) if (thread.task) tasks.set(ownerKey(thread.owner), [...tasks.get(ownerKey(thread.owner)) ?? [], thread.task]);
+  for (const thread of plan.threads) {
+    if (!thread.task) continue;
+    const key = ownerKey(thread.owner), added = tasks.get(key);
+    if (added) added.push(thread.task);
+    else tasks.set(key, [thread.task]);
+  }
   for (const bot of store.bots) {
     const added = tasks.get(`bot:${bot.id}`);
     if (added) store.patchBot(bot.id, { tasks: [...bot.tasks ?? [], ...added as TaskRecord[]] });

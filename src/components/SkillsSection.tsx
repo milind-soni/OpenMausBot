@@ -3,11 +3,14 @@ import { Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { intlLocale, t } from "@/lib/i18n";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
-import { useStore } from "@/state/store";
+import { useAdvancedMode } from "@/lib/interface-mode";
+import { sameItems, useStoreSelector } from "@/state/store-select";
 import { Card, Switch } from "./SettingsPrimitives";
 import type { SkillsLibrarySkillWire } from "../../shared/wire";
 import { Layer } from "./Layer";
 import { Select } from "./Select";
+import { serverFetch } from "@/lib/relay-server";
+import { SKILL_FILE_ACCEPT, skillFilesOf } from "@/lib/skill-files";
 
 export function filterLibrarySkills(
   skills: readonly SkillsLibrarySkillWire[],
@@ -36,7 +39,6 @@ export function LibrarySkillMeta({ skill }: { skill: SkillsLibrarySkillWire }) {
 }
 
 export function SkillsSection() {
-  const { state } = useStore();
   const [skills, setSkills] = useState<SkillsLibrarySkillWire[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -49,8 +51,10 @@ export function SkillsSection() {
   const [importMessage, setImportMessage] = useState("");
   const [assignBot, setAssignBot] = useState("");
   const busy = useRef(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const advanced = useAdvancedMode();
 
-  const bots = state.bots.filter((bot) => !bot.hidden);
+  const bots = useStoreSelector((state) => state.bots.filter((bot) => !bot.hidden), sameItems);
   const tags = useMemo(
     () => [...new Set(skills.flatMap((skill) => skill.tags))].sort((a, b) => a.localeCompare(b)),
     [skills],
@@ -59,7 +63,7 @@ export function SkillsSection() {
 
   const refresh = async (cancelled?: () => boolean) => {
     try {
-      const response = await fetch("/api/skills-library");
+      const response = await serverFetch("/api/skills-library");
       const body = (await response.json()) as { skills?: SkillsLibrarySkillWire[]; error?: string };
       if (!response.ok) throw new Error(body.error ?? t("skills.library.loadError"));
       if (cancelled?.()) return;
@@ -90,12 +94,12 @@ export function SkillsSection() {
     try {
       // Read the complete current list while mutations are serialized, so a second row never overwrites an earlier
       // assignment.
-      const listing = await fetch("/api/skills-library");
+      const listing = await serverFetch("/api/skills-library");
       const listed = (await listing.json()) as { skills?: SkillsLibrarySkillWire[]; error?: string };
       if (!listing.ok) throw new Error(listed.error ?? t("skills.library.loadError"));
       const current = (listed.skills ?? []).filter((skill) => skill.assignedBots.some((bot) => bot.id === botId)).map((skill) => skill.name);
       const next = remove ? current.filter((skill) => skill !== name) : [...new Set([...current, name])];
-      const response = await fetch(`/api/bots/${encodeURIComponent(botId)}/skills-library`, {
+      const response = await serverFetch(`/api/bots/${encodeURIComponent(botId)}/skills-library`, {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ skills: next }),
@@ -127,7 +131,7 @@ export function SkillsSection() {
     setWorking(skill.name);
     setError("");
     try {
-      const response = await fetch(`/api/skills-library/${encodeURIComponent(skill.name)}`, {
+      const response = await serverFetch(`/api/skills-library/${encodeURIComponent(skill.name)}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ enabled: !skill.enabled }),
@@ -150,7 +154,7 @@ export function SkillsSection() {
     setWorking(skill.name);
     setError("");
     try {
-      const response = await fetch(`/api/skills-library/${encodeURIComponent(skill.name)}`, {
+      const response = await serverFetch(`/api/skills-library/${encodeURIComponent(skill.name)}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ everyBot: !skill.everyBot }),
@@ -169,7 +173,7 @@ export function SkillsSection() {
   const view = async (skill: SkillsLibrarySkillWire, review = false) => {
     setError("");
     try {
-      const response = await fetch(`/api/skills-library/${encodeURIComponent(skill.name)}`);
+      const response = await serverFetch(`/api/skills-library/${encodeURIComponent(skill.name)}`);
       const body = (await response.json()) as { text?: string; error?: string };
       if (!response.ok) throw new Error(body.error ?? t("skills.error.load"));
       if (!body.text) throw new Error(t("skills.error.contentsImport"));
@@ -179,6 +183,17 @@ export function SkillsSection() {
     }
   };
 
+  const importOne = async (text: string): Promise<string> => {
+    const response = await serverFetch("/api/skills-library", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    const body = (await response.json()) as { skill?: { name: string }; error?: string };
+    if (!response.ok) throw new Error(body.error ?? t("skills.error.import"));
+    return body.skill?.name ?? "";
+  };
+
   const importSkill = async () => {
     const text = importText.trim();
     if (!text) return;
@@ -186,20 +201,46 @@ export function SkillsSection() {
     setError("");
     setImportMessage("");
     try {
-      const response = await fetch("/api/skills-library", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text }),
-      });
-      const body = (await response.json()) as { skill?: { name: string }; error?: string };
-      if (!response.ok) throw new Error(body.error ?? t("skills.error.import"));
-      setImportMessage(t("skills.library.imported", { name: body.skill?.name ?? "" }));
+      const name = await importOne(text);
+      setImportMessage(t("skills.library.imported", { name }));
       setImportText("");
       await refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("skills.error.import"));
     } finally {
       setImporting(false);
+    }
+  };
+
+  /** Each chosen SKILL.md goes through the same local import as a paste: no URL is read, and the bytes are the file's. */
+  const importFiles = async (list: FileList | null) => {
+    const files = skillFilesOf(list);
+    if (!files.length) return;
+    setImporting(true);
+    setError("");
+    setImportMessage("");
+    const failed: Array<{ name: string; reason: string }> = [];
+    let imported = 0;
+    try {
+      for (const file of files) {
+        try {
+          await importOne((await file.text()).trim());
+          imported++;
+        } catch (cause) {
+          failed.push({ name: file.name, reason: cause instanceof Error ? cause.message : t("skills.error.import") });
+        }
+      }
+      if (imported) {
+        setImportMessage(imported === 1 ? t("skills.library.importFileDone") : t("skills.library.importFilesDone", { count: imported }));
+        await refresh();
+      }
+      if (failed.length) {
+        const named = failed.slice(0, 3).map((file) => `${file.name} (${file.reason})`).join(", ") + (failed.length > 3 ? "…" : "");
+        setError(failed.length === 1 ? t("skills.library.importFileFailed", { names: named }) : t("skills.library.importFilesFailed", { count: failed.length, names: named }));
+      }
+    } finally {
+      setImporting(false);
+      if (fileInput.current) fileInput.current.value = "";
     }
   };
 
@@ -359,13 +400,28 @@ export function SkillsSection() {
           />
           <div className="flex items-center justify-between gap-2">
             {importMessage ? <div className="text-[12px] text-ink-secondary">{importMessage}</div> : <span />}
-            <button
-              type="submit"
-              disabled={importing || Boolean(working) || !importText.trim()}
-              className="shrink-0 rounded-lg bg-control px-3 py-2 text-[13px] text-ink hover:bg-raised-hover disabled:opacity-50"
-            >
-              {importing ? t("skills.library.importing") : t("skills.library.importButton")}
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              {advanced && <input
+                ref={fileInput}
+                type="file"
+                accept={SKILL_FILE_ACCEPT}
+                multiple
+                className="hidden"
+                aria-hidden="true"
+                tabIndex={-1}
+                onChange={(e) => void importFiles(e.target.files)}
+              />}
+              {advanced && <button type="button" onClick={() => fileInput.current?.click()} disabled={importing || Boolean(working)} className="ui-button ui-button-md">
+                {t("skills.library.importFiles")}
+              </button>}
+              <button
+                type="submit"
+                disabled={importing || Boolean(working) || !importText.trim()}
+                className="rounded-lg bg-control px-3 py-2 text-[13px] text-ink hover:bg-raised-hover disabled:opacity-50"
+              >
+                {importing ? t("skills.library.importing") : t("skills.library.importButton")}
+              </button>
+            </div>
           </div>
         </form>
       </Card>

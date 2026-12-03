@@ -8,6 +8,7 @@ import {
   BEFORE_CAP,
   DIFF_CAP,
   JOURNAL_DIR,
+  JOURNAL_MAX_BYTES,
   beginMemoryTurn,
   endMemoryTurn,
   forgetBotMemoryJournal,
@@ -20,6 +21,7 @@ import {
   recordMemoryChange,
   resetMemoryJournalState,
   revertMemoryChange,
+  trimMemoryJournal,
   unifiedDiff,
 } from "./memory-journal.ts";
 import { MEMORY_INDEX, hashMemoryText, readMemoryDoc } from "./memory-store.ts";
@@ -192,6 +194,44 @@ describe("journalMemoryWrite / readMemoryJournal", () => {
     await flushMemoryJournal(bot);
     expect(readFileSync(journalFile(bot), "utf8")).not.toContain("AAAABBBB");
     expect(revertMemoryChange(bot, secret!.id)).toMatchObject({ ok: false, status: 400 });
+  });
+
+  it("keeps the journal bounded: the oldest rows go once the file passes its cap", async () => {
+    const bot = freshBot();
+    for (let i = 0; i < 60; i++) journalMemoryWrite(bot, `memory/${i}.md`, `entry ${i}\n`, { actor: "person", via: "ui" });
+    await flushMemoryJournal(bot);
+    const before = statSync(journalFile(bot)).size;
+    expect(before).toBeGreaterThan(2048);
+    expect(trimMemoryJournal(bot, 2048)).toBe(true);
+    expect(statSync(journalFile(bot)).size).toBeLessThan(before);
+    const rows = readMemoryJournal(bot, 500);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows[0].path).toBe("memory/59.md");
+    expect(rows.some((row) => row.path === "memory/0.md")).toBe(false);
+    for (const line of readFileSync(journalFile(bot), "utf8").trimEnd().split("\n")) expect(() => JSON.parse(line)).not.toThrow();
+    if (process.platform !== "win32") expect(statSync(journalFile(bot)).mode & 0o777).toBe(0o600);
+  });
+
+  it("keeps the journal bounded when one entry alone is larger than the cap", async () => {
+    const bot = freshBot();
+    journalMemoryWrite(bot, "memory/huge.md", `${"x".repeat(64_000)}\n`, { actor: "bot", via: "turn" });
+    await flushMemoryJournal(bot);
+    expect(trimMemoryJournal(bot, 1024)).toBe(true);
+    expect(statSync(journalFile(bot)).size).toBe(0);
+    journalMemoryWrite(bot, "memory/small.md", "small\n", { actor: "bot", via: "turn" });
+    await flushMemoryJournal(bot);
+    expect(trimMemoryJournal(bot, 1024)).toBe(false);
+    expect(readMemoryJournal(bot, 1)[0].path).toBe("memory/small.md");
+  });
+
+  it("leaves a journal under its cap alone after a write", async () => {
+    const bot = freshBot();
+    journalMemoryWrite(bot, "memory/one.md", "one\n", { actor: "bot", via: "turn" });
+    await flushMemoryJournal(bot);
+    const before = readFileSync(journalFile(bot), "utf8");
+    expect(statSync(journalFile(bot)).size).toBeLessThan(JOURNAL_MAX_BYTES);
+    expect(trimMemoryJournal(bot)).toBe(false);
+    expect(readFileSync(journalFile(bot), "utf8")).toBe(before);
   });
 
   it("skips a torn last line rather than failing the read", async () => {

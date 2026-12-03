@@ -1,94 +1,113 @@
-import { rmSync } from "node:fs";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 
-import { SEES_EVERYTHING, VisibleSet } from "../bot-visibility.ts";
-import { createChatApps, type ChatApps } from "../chat-apps.ts";
-import { DATA_DIR } from "../config.ts";
-import type { ModelSelection } from "../contracts.ts";
-import { closeMessageDb } from "../message-db.ts";
+import type { BotLibrary } from "../../shared/bot-library.ts";
+import type { BotLibraryRows } from "../bot-library.ts";
+import { json, readBody } from "../harness/http.ts";
 import type { PublishedPageRecord } from "../pages/store.ts";
-import { Store } from "../store.ts";
+import { requiredScope, type RequestAuth } from "../request-auth.ts";
 import { createBotLibraryRoutes } from "./bot-library.ts";
-import type { RouteContext } from "./table.ts";
+import { dispatchRoutes } from "./table.ts";
 
-const sonnet: ModelSelection = { instanceId: "claude", model: "claude-sonnet-5" };
-const opened: ChatApps[] = [];
-
-beforeEach(() => {
-  closeMessageDb();
-  rmSync(DATA_DIR, { recursive: true, force: true });
-  vi.useFakeTimers({ toFake: ["Date"] });
-});
-afterEach(() => {
-  vi.useRealTimers();
-  for (const apps of opened.splice(0)) apps.close();
+const servers: Server[] = [];
+const folders: string[] = [];
+afterEach(async () => {
+  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+  await Promise.all(servers.splice(0).map((server) => new Promise((done) => server.close(done))));
 });
 
-function fixture() {
-  const store = new Store(() => sonnet);
-  const scout = store.createBot({ name: "Scout" });
-  const other = store.createBot({ name: "Other" });
-  const firstChat = scout.threadId;
-  const secondChat = store.createTask(scout.id, "Weekly numbers")!.threadId;
-  const apps = createChatApps({ store, dataDir: DATA_DIR, sweeps: false });
-  opened.push(apps);
-  let clock = 1_000;
-  const show = (bot: typeof scout, threadId: string, input: Record<string, unknown>) => {
-    vi.setSystemTime(clock += 1_000);
-    const result = apps.createAppCard({ bot, threadId, input });
-    if (result instanceof Promise || !result.ok) throw new Error("not shown");
-    return result.messageId;
+const ADA = { kind: "session", scopes: ["client"], session: { id: "s1", email: "ada@acme.test" } } as unknown as RequestAuth;
+const BOT = { id: "scout", threadId: "open", tasks: [{ threadId: "open" }, { threadId: "archived", archivedAt: 5 }, { threadId: "rui-private" }] };
+const PAGE: PublishedPageRecord = { pageId: "aaaaaaaaaaaaaaaaaaaa", url: "https://aaaaaaaaaaaaaaaaaaaa.mausbot.page/", title: "Menu", botId: "scout", source: "/w/menu",
+  cards: [{ threadId: "rui-private", messageId: "p1" }], createdAt: 1, updatedAt: 1 };
+
+async function fixture(seen: { bot: boolean; hidden: readonly string[] }) {
+  const asked: string[][] = [];
+  const root = mkdtempSync(join(tmpdir(), "omb-bot-library-"));
+  folders.push(root);
+  for (const threadId of BOT.tasks.map((task) => task.threadId)) {
+    mkdirSync(join(root, threadId));
+    writeFileSync(join(root, threadId, `${threadId}.txt`), threadId);
+  }
+  const rows: BotLibraryRows = {
+    apps: (threadIds) => {
+      asked.push([...threadIds]);
+      return threadIds.map((threadId, index) => ({ threadId, messageId: `app-${threadId}`, at: 10 - index, title: `App in ${threadId}` }));
+    },
+    fileReplies: () => [],
   };
-  return { store, scout, other, firstChat, secondChat, show };
+  const routes = [createBotLibraryRoutes({
+    bot: (id) => (id === BOT.id ? BOT : null),
+    visibleFor: (auth) => {
+      expect(auth).toBe(ADA);
+      return { bot: () => seen.bot, thread: (threadId: string) => !seen.hidden.includes(threadId) };
+    },
+    pages: () => [PAGE],
+    rows,
+    folder: (botId, threadId) => join(root, botId === BOT.id ? threadId : "wrong bot"),
+  })];
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    void dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth: ADA, json, readBody })
+      .then((answered) => { if (!answered) json(res, 404, { error: "not routed" }); });
+  });
+  servers.push(server);
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = async (method: string, path: string) => {
+    const response = await fetch(`${base}${path}`, { method });
+    return { status: response.status, body: await response.json() as BotLibrary & { error?: string } };
+  };
+  return { call, asked, root };
 }
-
-async function library(deps: Parameters<typeof createBotLibraryRoutes>[0], botId: string) {
-  let answer: { status: number; body: unknown } | undefined;
-  const json = ((_res: unknown, status: number, body: unknown) => { answer = { status, body }; }) as unknown as RouteContext["json"];
-  await createBotLibraryRoutes(deps)({ path: `/api/bots/${botId}/library`, method: "GET", auth: { kind: "loopback" }, json } as unknown as RouteContext);
-  return answer!;
-}
-
-const record = (page: Partial<PublishedPageRecord>): PublishedPageRecord =>
-  ({ pageId: "p1", url: "https://p1.mausbot.page/", title: "Launch", botId: "", source: "/tmp/launch", cards: [], createdAt: 1, updatedAt: 1, ...page });
 
 describe("GET /api/bots/:id/library", () => {
-  it("lists the bot's pages from every one of its conversations, newest first, each at its latest version, and no other bot's", async () => {
-    const { store, scout, other, firstChat, secondChat, show } = fixture();
-    const sales = show(scout, firstChat, { tool: "show_html", html: "<p>Sales</p>", title: "Sales" });
-    show(other, other.threadId, { tool: "show_html", html: "<p>Theirs</p>", title: "Theirs" });
-    const board = show(scout, secondChat, { tool: "show_html", html: "<p>v1</p>", title: "Board" });
-    show(scout, secondChat, { tool: "update_html", app_id: board, html: "<p>v2</p>", title: "Board v2" });
-    show(scout, secondChat, { tool: "update_html", app_id: board, html: "<p>v3</p>", title: "Board v3" });
-    const notes = show(scout, firstChat, { tool: "show_html", html: "<p>Notes</p>", title: "Notes" });
-
-    const answer = await library({ store, visibleFor: () => new VisibleSet(store.bots, [], SEES_EVERYTHING), pages: () => [] }, scout.id);
-
-    expect(answer).toEqual({ status: 200, body: { pages: [], apps: [
-      { threadId: firstChat, messageId: notes, title: "Notes" },
-      { threadId: secondChat, messageId: board, title: "Board v3" },
-      { threadId: firstChat, messageId: sales, title: "Sales" },
-    ] } });
+  it("is open to a client session, as the conversations' messages are", () => {
+    expect(requiredScope("GET", "/api/bots/scout/library")).toBe("client");
+    expect(requiredScope("POST", "/api/bots/scout/library")).toBe("admin");
   });
 
-  it("names only what the caller can read: their conversations' pages, and the bot's links shown in one of them", async () => {
-    const { store, scout, other, firstChat, secondChat, show } = fixture();
-    show(scout, firstChat, { tool: "show_html", html: "<p>Mine</p>", title: "Mine" });
-    show(scout, secondChat, { tool: "show_html", html: "<p>Private</p>", title: "Private" });
-    const pages = () => [
-      record({ pageId: "a", url: "https://a.mausbot.page/", title: "Older", botId: scout.id, cards: [{ threadId: firstChat, messageId: "m" }], updatedAt: 5 }),
-      record({ pageId: "b", url: "https://b.mausbot.page/", title: "Hidden", botId: scout.id, cards: [{ threadId: secondChat, messageId: "m" }], updatedAt: 9 }),
-      record({ pageId: "c", url: "https://c.mausbot.page/", title: "Theirs", botId: other.id, cards: [{ threadId: firstChat, messageId: "m" }], updatedAt: 9 }),
-      record({ pageId: "d", url: "https://d.mausbot.page/", title: "Newer", botId: scout.id, cards: [{ threadId: firstChat, messageId: "m" }], updatedAt: 7 }),
-    ];
-    const member = { bot: (id: string) => id === scout.id, thread: (threadId: string) => threadId !== secondChat } as unknown as VisibleSet;
+  it("lists what the bot made in all of its conversations, the archived one included", async () => {
+    const { call, asked } = await fixture({ bot: true, hidden: [] });
+    const answer = await call("GET", "/api/bots/scout/library");
+    expect(answer.status).toBe(200);
+    expect(asked).toEqual([["open", "archived", "rui-private"]]);
+    expect(answer.body.apps.map((app) => app.threadId)).toEqual(["open", "archived", "rui-private"]);
+    expect(answer.body.pages.map((page) => page.title)).toEqual(["Menu"]);
+  });
 
-    const answer = await library({ store, visibleFor: () => member, pages }, scout.id);
+  it("lists the files in each of the bot's conversation folders, by path", async () => {
+    const { call, root } = await fixture({ bot: true, hidden: [] });
+    const answer = await call("GET", "/api/bots/scout/library");
+    expect(answer.body.folderFiles?.map((file) => [file.threadId, file.path]).sort()).toEqual([
+      ["archived", join(root, "archived", "archived.txt")],
+      ["open", join(root, "open", "open.txt")],
+      ["rui-private", join(root, "rui-private", "rui-private.txt")],
+    ]);
+  });
 
-    expect(answer.body).toMatchObject({
-      apps: [{ threadId: firstChat, title: "Mine" }],
-      pages: [{ url: "https://d.mausbot.page/", title: "Newer" }, { url: "https://a.mausbot.page/", title: "Older" }],
-    });
-    expect(await library({ store, visibleFor: () => member, pages }, other.id)).toEqual({ status: 404, body: { error: "no such bot" } });
+  it("never names anything from a conversation this viewer cannot read", async () => {
+    const { call, asked } = await fixture({ bot: true, hidden: ["rui-private"] });
+    const answer = await call("GET", "/api/bots/scout/library");
+    expect(asked).toEqual([["open", "archived"]]);
+    expect({ ...answer.body, folderFiles: undefined }).toEqual({ pages: [], apps: [
+      { threadId: "open", messageId: "app-open", at: 10, title: "App in open" },
+      { threadId: "archived", messageId: "app-archived", at: 9, title: "App in archived" },
+    ], files: [], folderFiles: undefined });
+    expect(answer.body.folderFiles?.map((file) => file.threadId).sort()).toEqual(["archived", "open"]);
+  });
+
+  it("answers a bot the viewer cannot see, or one that does not exist, as not found, and leaves other paths alone", async () => {
+    const hidden = await fixture({ bot: false, hidden: [] });
+    expect(await hidden.call("GET", "/api/bots/scout/library")).toEqual({ status: 404, body: { error: "no such bot" } });
+    expect(hidden.asked).toEqual([]);
+    const shown = await fixture({ bot: true, hidden: [] });
+    expect((await shown.call("GET", "/api/bots/nobody/library")).status).toBe(404);
+    expect(await shown.call("POST", "/api/bots/scout/library")).toEqual({ status: 404, body: { error: "not routed" } });
+    expect(await shown.call("GET", "/api/bots/scout/library/extra")).toEqual({ status: 404, body: { error: "not routed" } });
   });
 });

@@ -141,7 +141,10 @@ it("while nothing is lent, the bot-facing route hides behind the unknown-endpoin
 it("on a server only its owner signs in to, only the owner's pairing hears what it takes and may lend; a narrower pairing is refused", async () => {
   const member = await paired(["client"]);
   expect((await api("GET", "/api/auth/session", undefined, bearer(member.token))).body).not.toHaveProperty("lending");
-  expect(await connectAs(member.token)).toEqual({ status: 403, body: { error: "forbidden: this session lacks the admin scope" } });
+  expect(await connectAs(member.token)).toEqual({
+    status: 403,
+    body: { error: "forbidden: this session lacks the admin scope", errorKey: "serverError.auth.lacksScope", errorParams: { scope: "admin" } },
+  });
   const owner = await paired(["admin", "client"]);
   expect((await api("GET", "/api/auth/session", undefined, bearer(owner.token))).body).toMatchObject({ own: true, lending: { sharedComputers: true, lentMcp: true } });
   expect((await connectAs(owner.token)).status).toBe(200);
@@ -189,8 +192,14 @@ it("features.sharedComputers true brings the whole surface back, for every paire
 
   const listed = await internal("GET", "/api/internal/shared-computers");
   expect(listed.status).toBe(200);
-  // A bot not on This computer is told it is never in this list.
-  expect(listed.body).toEqual({ computers: [], thisComputer: expect.stringContaining("This computer itself is never in this list") });
+  // A bot not on This computer is told it is never in this list. The fixture's Mac is lent, but this conversation was not
+  // started by the person, so the bot gets the reason and a line to pass on instead of an empty list that reads as offline.
+  expect(listed.body).toEqual({
+    computers: [],
+    thisComputer: expect.stringContaining("This computer itself is never in this list"),
+    unavailable: expect.stringContaining("only a conversation the person started themselves"),
+    say: expect.stringContaining("Only a conversation you start yourself"),
+  });
   expect(await api("GET", "/api/shared-computers")).toEqual({ status: 200, body: { computers: [], known: [] } });
 
   expect(await descriptorCapabilities()).toMatchObject({ sharedComputers: true });
@@ -226,4 +235,16 @@ it("with it off, the bot-facing route hides behind the same unknown-endpoint ans
   const used = await internal("POST", "/api/internal/shared-computers", { computer_id: "x", action: "list_files" });
   expect(used.status).toBe(404);
   expect(used.body).toEqual({ error: "unknown internal endpoint" });
+});
+
+it("with it off, the owner's pairing hears that its owner turned lending off, and the desktop says so instead of asking for an update", async () => {
+  const owner = await paired(["admin", "client"]);
+  const session = (await api("GET", "/api/auth/session", undefined, bearer(owner.token))).body;
+  expect(session).toMatchObject({ own: true, lendingOff: true });
+  expect(session).not.toHaveProperty("lending");
+  const { env, sharing } = desktop(owner.token);
+  try {
+    expect(await sharing.ownRefusal(env)).toBe("off");
+    await expect(sharing.lendOwn(env, { computer: true })).rejects.toThrow(/turned off/);
+  } finally { sharing.close(); }
 });

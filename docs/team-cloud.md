@@ -26,7 +26,7 @@ keeps people apart on it. The bot box ([bot-box.md](bot-box.md)) is what makes t
   line, and a read reaches only their own streams. A private chat keeps its one mark. A notification everyone who sees
   a conversation gets (a "done", a mention) is one entry with each person's own read mark (`read_by` on the feed's
   row, never sent): reading it, Read all and opening its conversation mark it read for that person alone and tell only
-  their own apps (`notifications.read`). A mark made before marks were each person's stays read for everyone. A person's read marks go when they leave the team. A bot's shared chats say who can read them, *"Shared · everyone in Acme can see"* or, on a bot set to Only people added (`onlyPeopleAdded` on everyone's copy of it), *"Shared · only people added and admins can see"*. Every private chat says so in its header, *"Private · only you"*, and the first one on a
+  their own apps (`notifications.read`). A mark made before marks were each person's stays read for everyone. A person's read marks go when they leave the team. A bot's shared chats say who can read them, *"Shared · everyone in Acme can see"* or, on a bot shared via its department (`departmentShared` on everyone's copy of it), *"Shared · <Department> and admins can see"*, or on a bot set to Only people added (`onlyPeopleAdded`), *"Shared · only people added and admins can see"*. Every private chat says so in its header, *"Private · only you"*, and the first one on a
   device also says it as a sentence: *"Your chats in Acme are private. Only you can see them: not other members, not
   Acme's admins."* The server marks such a conversation `private: true` on the wire (`WireTask.private`). When you leave
   the team (or are removed), your private chats and everything only yours there are deleted, never handed to an admin
@@ -34,6 +34,19 @@ keeps people apart on it. The bot box ([bot-box.md](bot-box.md)) is what makes t
   (`server/workspace-backup-team-private.ts`): no private conversation, none of its work folders or files only it used, no
   routine that lives in one nor any run that names one, no member's memory layer, no member's own MausBot, their inbox
   or anything under `people/`. Restoring such an export gives a team back everything but those.
+- **A department's people.** *Manage people* on a department's menu ticks members of the Organization into it, each
+  with an optional role and a star for a Lead (`members` in `section-contexts.json`). The list is the access itself
+  (`server/department-access.ts`), read at each check and written onto no bot: a ticked member sees and chats with every
+  bot of the department, one added later included, and the department's own group; a Lead can also edit those bots, and
+  change the department's people and brief, and move bots they can edit into and out of it
+  (`PUT /api/sidebar-sections/bots`), without being an Admin, and nothing wider. Unticking someone takes it away
+  at once. A person's own MausBot is never covered, a bot open to everyone stays as open as it was, and a bot's own
+  sharing still counts: a person gets the higher of the two. People are matched by address, as sharing is, and a saved
+  person who is not a member of the Organization gets nothing. Bots still reach each other only with the same audience,
+  and that audience counts the department's people, so nobody reads through a bot they see the words of one they cannot.
+  Such a bot's copy says `departmentShared`, which lists it under *Team*. Its chat header names the department (*Shared · Sales and admins can see*). A department's Lead or an Admin can also set per-department new-bot defaults (`PUT /api/sidebar-sections/defaults`) that new bots in that department inherit automatically, and linked departments show connector lines on the Team map. In rooms and shared bot chats, `@person` mentions (without tagging a bot) and `@department` mentions notify teammates without waking bots, and room threads support an assigned thread owner (`PATCH /api/groups/:id/tasks/:threadId`). What is the team's (the people row, group
+  chats, an empty department, a department's bots to manage) is listed under *Team* alone, and the Team map leaves out
+  a bot nobody else can use.
 - **The order of bots.** Each User's list of bots is in their own order (`bot-orders.json`): their reorder (`PUT
   /api/bots/order`, any level, Can view included) changes only their list and reaches only their streams. Whoever has
   never ordered theirs sees the team's order, which an Owner's or Admin's reorder sets: an admin's order is the team's,
@@ -737,7 +750,10 @@ person's MausBot from outside it: no other bot is told of it.
 other bot on the team, in any department, someone's Chief included, with nothing to set up (`canReach` in
 `server/peer-roster.ts`). Each bot's roster lists them all, its own department first; a Chief's lists its own team
 first and everyone else as reachable. Reaching a bot gives no authority over it: supervision, incidents, the inbox,
-setup changes and automations follow ownership and departments as above (`hasAuthority`, `canManage`). Only two
+setup changes and automations follow ownership and departments as above (`hasAuthority`, `canManage`). A Chief's setup
+change (profile, model, skills, team setup or deletion) to a bot that not everyone who can see the Chief can see waits
+on the person's card, at Full access too, and `list_team_setup` lists such a bot without its name, title or model
+(`setupChangeCovered`). Only two
 things narrow reach: archived bots, and the audience rule below (a bot shared with different people; a person's own MausBot is the
 one exception, above). A turn in someone's
 private chat may ask any bot, and the work it hands on stays in that person's audience; it never hands work into a room
@@ -974,9 +990,16 @@ count: the browser tab's title and the app's icon.
 `shared/inbox.ts`), newest first, each line in one tab: **Needs you** while it waits on them (an ask, by the rule above;
 their count is the badge), **For your info** for news until they answer it or mark it done, and **Done** once it is
 settled or marked done. `POST /api/inbox/<line>/done` marks news done (an open ask refuses, 409: only its answer settles
-it) and `POST /api/inbox/<line>/read` marks one line read; each answers with the list as it is now. The app shows the
-list in the right panel, opened from the card, the badge or the person's own row under People: dense rows with each
-line's quick answers, a reading view with the reply, and a sheet at phone width. Answering from a row answers the copy's
+it), `POST /api/inbox/<line>/read` marks one line read and `/unread` makes it new again; each answers with the list as it
+is now. Each line says first why it is there (`shared/inbox-reason.ts`): "Asked you", "Needs your OK", "Mentioned you",
+"Replied to you", "Messaged you", "Needs a look", "Finished" or "Shared with you". Most follow from the line itself; a
+mention, a reply to the person, a share and a board item's question carry `InboxItem.reason`, because only the server
+can tell them apart. The app lists the lines in two groups: **For you** (what waits on the person or names them, the
+only lines the Inbox's number counts) and **Activity** (finished work and shares, which make the Inbox row bold and are
+never counted). The app shows the list in the right panel, opened from the card, the badge or the person's own row under
+People: rows with each line's quick answers, a reading view with the reply, and a sheet at phone width. An opened line is
+read after two seconds on screen with the window focused, or at once when the person answers it, with "Marked as read ·
+Undo"; it keeps its place in the list, read or settled, until the person picks another. Answering from a row answers the copy's
 card or replies to the line, through the same routes as in the chat. In the inbox conversation one card sits under the
 newest line that needed the person (`InboxView.anchor`) and updates in place. The inbox's task carries
 `inboxChangedAt`, which moves whenever the list changes; a client showing the list reads it again then.

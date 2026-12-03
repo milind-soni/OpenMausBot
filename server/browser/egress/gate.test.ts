@@ -7,7 +7,7 @@ import type { NetworkInterfaceInfo } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { LinkOpened } from "../../../electron/device-link-protocol.mjs";
-import { gateChromeFlags, openGate, resolveTarget, type EgressGate, type GateTarget } from "./gate.ts";
+import { familiesInTurn, gateChromeFlags, openGate, resolveTarget, type EgressGate, type GateTarget } from "./gate.ts";
 import { ownAddresses, refusalFor, type EgressRules, type Refusal } from "./policy.ts";
 
 // A public IPv4 address this machine holds, which no private range covers.
@@ -596,5 +596,14 @@ describe("egress gate with the person's own computer as the way out", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     answer({ join: () => { throw new Error("joined a connection that left"); }, cancel: cancelled });
     await vi.waitFor(() => expect(cancelled).toHaveBeenCalledOnce());
+  });
+});
+
+describe("the order addresses are tried in", () => {
+  it("lets the families take turns, the first listed family first, and keeps every address", () => {
+    const six = (n: number) => ({ address: `2001:db8::${n}`, family: 6 }), four = (n: number) => ({ address: `203.0.113.${n}`, family: 4 });
+    expect(familiesInTurn([six(1), six(2), six(3), four(1), four(2)])).toEqual([six(1), four(1), six(2), four(2), six(3)]);
+    expect(familiesInTurn([four(1), four(2)])).toEqual([four(1), four(2)]);
+    expect(familiesInTurn([])).toEqual([]);
   });
 });

@@ -7,7 +7,7 @@ import type { TeamFilesListing } from "../../../shared/team-files";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const fixture = vi.hoisted(() => ({ state: { config: { team: { id: "team-acme", name: "Acme" } } }, dispatch: vi.fn(), api: vi.fn() }));
+const fixture = vi.hoisted(() => ({ state: { config: { team: { id: "team-acme", name: "Acme" } }, bots: [] as Array<{ id: string; section?: string }>, sections: [] as string[] }, dispatch: vi.fn(), api: vi.fn() }));
 class FakeApiError extends Error {
   status: number; body?: Record<string, unknown>;
   constructor(message: string, status: number, body?: Record<string, unknown>) { super(message); this.status = status; this.body = body; }
@@ -15,7 +15,7 @@ class FakeApiError extends Error {
 vi.mock("@/state/store", () => ({ useStore: () => ({ state: fixture.state, dispatch: fixture.dispatch }) }));
 vi.mock("@/state/api", () => ({ api: fixture.api, ApiError: FakeApiError }));
 
-const { TeamFilesPage, changedLine, formatSize, refusalText } = await import("./TeamFilesPage");
+const { TeamFilesPage, changedLine, formatSize, refusalText, uploadFile } = await import("./TeamFilesPage");
 
 const NOW = Date.parse("2026-11-17T12:00:00Z");
 const GB = 1024 ** 3;
@@ -48,7 +48,7 @@ beforeEach(() => {
   fixture.api.mockImplementation(async (path: string, init?: { method?: string; body?: string }) => {
     calls.push({ path, method: init?.method ?? "GET", ...(init?.body ? { body: init.body } : {}) });
     const listed = /^\/api\/team-files\?path=(.*)$/.exec(path);
-    if (listed) return listings[decodeURIComponent(listed[1]!)];
+    if (listed) return listings[decodeURIComponent(listed[1]!)] ?? { ...listings[""], path: decodeURIComponent(listed[1]!), entries: [] };
     return { ok: true };
   });
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { method?: string }) => {
@@ -81,6 +81,27 @@ describe("the Team files page", () => {
     expect(rows[1]!.querySelector("[aria-label='Delete']")).not.toBeNull();
     expect(rows[2]!.querySelector("[aria-label='Delete']"), "not theirs").toBeNull();
     expect(rows[1]!.querySelector("a[download]")?.getAttribute("href")).toBe("/api/team-files/file?path=handbook.md&download=1");
+  });
+
+  it("shows a department's own files without the Organization's intro, space or a breadcrumb that repeats it", async () => {
+    fixture.state = { ...fixture.state, bots: [{ id: "b1", section: "Engineering" }], sections: ["Engineering"] };
+    try {
+      await render();
+      expect(host.textContent).toContain("One folder for everyone on Acme");
+      expect(host.querySelector("nav"), "no breadcrumb at the top of a folder").toBeNull();
+      const scope = host.querySelector<HTMLSelectElement>("select[aria-label='Files scope']")!;
+      await act(async () => { scope.value = "Engineering"; scope.dispatchEvent(new Event("change", { bubbles: true })); });
+      await act(async () => {});
+      expect(host.textContent).not.toContain("One folder for everyone");
+      expect(host.querySelector("[data-team-files-used]")).toBeNull();
+      expect(host.querySelector("nav")).toBeNull();
+      const empty = host.querySelector<HTMLElement>("[data-team-files-empty]")!;
+      expect(empty.querySelector("p")?.textContent).toBe("No files in Engineering yet");
+      expect([...empty.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Upload"]);
+      expect([...host.querySelectorAll("button")].filter((one) => one.textContent === "Upload"), "one Upload while it is empty").toHaveLength(1);
+    } finally {
+      fixture.state = { ...fixture.state, bots: [], sections: [] };
+    }
   });
 
   it("opens a folder with breadcrumbs back, and previews text", async () => {
@@ -139,5 +160,14 @@ describe("its words", () => {
     expect(refusalText(new FakeApiError("x", 413, { code: "too_large" }), limits)).toBe("A file may be at most 100 MB.");
     expect(refusalText(new FakeApiError("x", 403, { code: "forbidden" }), limits)).toBe("Only an admin, or whoever uploaded it, can do that.");
     expect(refusalText(new Error("offline"), limits)).toBe("That didn't work. Try again.");
+  });
+
+  it("refuses a file over the upload limit before sending it, with the server's too-large words", async () => {
+    const send = vi.spyOn(globalThis, "fetch");
+    const big = new File(["x".repeat(11)], "big.bin");
+    const refused = await uploadFile("", big, 10).catch((error: unknown) => error);
+    expect(send).not.toHaveBeenCalled();
+    expect(refusalText(refused, { uploadMax: 10 * 1024 ** 2, cap: 5 * GB })).toBe("A file may be at most 10 MB.");
+    send.mockRestore();
   });
 });

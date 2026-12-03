@@ -243,7 +243,7 @@ describe("receiving", () => {
     expect(readFileSync(landed, "utf8")).toBe("original");
   });
 
-  it("gives a picture to a direct turn as a person's upload arrives, and to a room turn by path", async () => {
+  it("gives a picture to direct and room turns as native image input", async () => {
     const files = setup();
     const { to, staged } = await handed(files, [write("chart.png", PNG)]);
     const text = (await files.forTurn(to, false, "first")).text;
@@ -253,10 +253,14 @@ describe("receiving", () => {
     expect(extracted.text).toContain(join(folderOf("ben", "t-ben"), "inbox", "ana", "a1", "chart.png"));
     const inRoom = node("a3", "ben", "t-room", { parentId: "root", groupId: "g1" });
     files.sent("a3", ANA, staged.files);
-    expect((await files.forTurn(inRoom, false, "first")).text).not.toContain("<attached-");
+    const room = extractTurnImages((await files.forTurn(inRoom, false, "first")).text);
+    expect(room.images).toHaveLength(1);
+    expect(room.images[0]!.path).toBe(staged.files[0]!.path);
+    expect(room.text).toContain(join(folderOf("ben", "t-room"), "inbox", "ana", "a3", "chart.png"));
     const many = Array.from({ length: 7 }, (_, i) => ({ ...staged.files[0]!, name: `p${i}.png` }));
     files.sent("a4", ANA, many);
-    expect(extractTurnImages((await files.forTurn(node("a4", "ben", "t-many", { parentId: "root" }), false, "first")).text).images).toHaveLength(5);
+    const roomMany = extractTurnImages((await files.forTurn(node("a4", "ben", "t-many", { parentId: "root", groupId: "g1" }), false, "first")).text);
+    expect(roomMany.images).toHaveLength(5);
   });
 
   it("keeps file names from writing outside the inbox or into the note", async () => {
@@ -347,7 +351,7 @@ describe("receiving", () => {
     expect(targets).toContain(cwd);
     expect(targets.some((target) => target === work || target === folderOf("ana", "t-ana") || target === ATTACHMENTS_DIR)).toBe(false);
     expect(text).toContain(join(cwd, "inbox", "ana", "a1", "report.pdf"));
-    const boxed = attachmentsForBox(text, cwd, true, DATA, ATTACHMENTS_DIR);
+    const boxed = attachmentsForBox(text, cwd, undefined, true, DATA, ATTACHMENTS_DIR);
     const shown = join(boxUploadsDir(DATA, "ben", "t-ben"), basename(staged.files[0]!.path));
     expect(boxed).toContain(`<attached-image path="${shown}" name="chart.png" />`);
     expect(readFileSync(shown).equals(PNG)).toBe(true);
@@ -616,6 +620,29 @@ describe("one coordinate_bots call", () => {
       send: async () => ({ status: 200, body: { receipts: [{ botId: "ben", botName: "Ben", outcome: "injected", requestId: "a1", detail: "already sent: it is under way and its result will resume you" }] } }) });
     expect(result.body.files).toBe("Not passed to @Ben: the same work is already with them and was not sent again, so these files did not go. Pass them in a message of its own, or with rework true once that work has finished.");
     expect(files.reserveDay("ana", HANDOFF_FILES_PER_DAY, 0)).toBeNull();
+  });
+
+  it("says the record of the files could not be saved, so nobody is promised a notice that will not come", async () => {
+    const files = setup();
+    write("report.pdf");
+    // A full disk, a quota, a read-only data dir: the ledger cannot be replaced. A folder in its place refuses the rename
+    // on every platform without needing to take permissions away from the test's own user.
+    const ledger = join(DATA, "handoff-files.json");
+    rmSync(ledger, { recursive: true, force: true });
+    mkdirSync(ledger, { recursive: true });
+    try {
+      const result = await files.coordinate({
+        paths: ["report.pdf"], senderId: "ana", recipients: 1, saveOne: saver(),
+        send: async (passed) => {
+          files.sent("a1", ANA, passed!);
+          return { status: 200, body: { receipts: [{ botId: "ben", botName: "Ben", outcome: "queued", requestId: "a1" }] } };
+        },
+      });
+      expect(result.body.files).toContain("Passed report.pdf to @Ben");
+      expect(result.body.files).toContain("could not be saved");
+    } finally {
+      rmSync(ledger, { recursive: true, force: true });
+    }
   });
 
   it("stores nothing for a call that is refused or reaches nobody", async () => {

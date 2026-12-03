@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 
 import type { AppConfig } from "../config.ts";
 import * as elevenlabs from "./elevenlabs.ts";
+import { retryAfterDelayMs } from "./chatterbox.ts";
 
 // tsconfig.server.json targets ES2023: Promise.withResolvers is ES2024.
 function withResolvers<T>() {
@@ -15,6 +16,8 @@ function withResolvers<T>() {
 let server: Server;
 const seen: Array<{ method: string; url: string; headers: Record<string, string>; body: string }> = [];
 let refuse: { status: number; body: unknown } | null = null;
+// A self-hosted speech server that is still generating another clip: it answers `status` this many more times.
+let speechBusy: { times: number; status: number; retryAfter?: string } | null = null;
 
 const SHARED_VOICE = "SharedVoiceId0000001";
 const FISH_LONG_TAIL = "0327fdb5da9e4fd782899a8058c8ae2b";
@@ -137,6 +140,14 @@ beforeAll(async () => {
         return res.end(MP3);
       }
       if (path === "/v1/audio/speech") {
+        if (speechBusy && speechBusy.times > 0) {
+          speechBusy.times -= 1;
+          res.writeHead(speechBusy.status, {
+            "content-type": "application/json",
+            ...(speechBusy.retryAfter === undefined ? {} : { "retry-after": speechBusy.retryAfter }),
+          });
+          return res.end(JSON.stringify({ error: { message: "server busy: queue full", type: "invalid_request_error", code: speechBusy.status } }));
+        }
         res.writeHead(200, { "content-type": "audio/wav" });
         return res.end(WAV);
       }
@@ -192,6 +203,7 @@ describe("configuration", () => {
     const described = describeVoice(cfg({ key: "sk-secret", voice: "v-1" }));
     expect(described).toEqual({ configured: true, ready: true, voice: "v-1", provider: "elevenlabs", baseUrl: "", model: "" });
     expect(JSON.stringify(described)).not.toContain("sk-secret");
+    expect(describeVoice(cfg({ key: "sk-secret", voice: "v-1", baseUrl: "http://127.0.0.1:4123" })).baseUrl).toBe("http://127.0.0.1:4123");
   });
 
   it("distinguishes 'no key' from 'no voice picked'", async () => {
@@ -465,6 +477,20 @@ describe("Fish Audio", () => {
       .not.toHaveProperty("fishModel");
   });
 
+  it("sends the selected Drama 3 model and optional synthesis settings", async () => {
+    const { describeVoice, speak } = await voice();
+    const fishSynthesis = { temperature: 0, topP: 0.9, speed: 1.25, mp3Bitrate: 128 } as const;
+    const tuned = cfg({ ...ready, fishModel: "drama-3", fishSynthesis });
+    expect(describeVoice(tuned)).toMatchObject({ fishModel: "drama-3", fishSynthesis });
+    await speak(tuned, "hello there");
+    const call = seen.at(-1)!;
+    expect(call.headers.model).toBe("drama-3");
+    expect(JSON.parse(call.body)).toEqual({
+      text: "hello there", reference_id: "fish-1", format: "mp3", sample_rate: 44_100,
+      mp3_bitrate: 128, latency: "normal", temperature: 0, top_p: 0.9, prosody: { speed: 1.25 },
+    });
+  });
+
   it("returns a useful bounded error without echoing arbitrary response bodies", async () => {
     refuse = { status: 422, body: { detail: "x".repeat(500) } };
     const { synthesize } = await fish();
@@ -483,6 +509,45 @@ describe("Fish Audio", () => {
       expect(result.message).toMatch(/rejected|access/i);
       expect(result.message).not.toContain("not-a-real-key");
     }
+  });
+});
+
+describe("the Windows app with no voice chosen", () => {
+  const platform = process.platform;
+  const asWindowsApp = () => {
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    vi.stubEnv("OMB_DESKTOP_PARENT", "1");
+  };
+  afterEach(() => {
+    Object.defineProperty(process, "platform", { value: platform, configurable: true });
+    vi.unstubAllEnvs();
+  });
+
+  it("reads replies in Windows' own default voice, with no key and no pick", async () => {
+    const { describeVoice, voiceReady, speak } = await voice();
+    asWindowsApp();
+    expect(describeVoice({})).toMatchObject({ provider: "system", configured: true, ready: true, voice: "" });
+    expect(voiceReady({}, "a-bot-voice-from-another-provider")).toBe(true);
+    let request: { text: string; voice: string } | undefined;
+    const run = async (file: string, args: string[]) => {
+      expect(file).toMatch(/powershell\.exe$/);
+      const { readFile, writeFile } = await import("node:fs/promises");
+      request = JSON.parse(await readFile(args[args.indexOf("-Request") + 1], "utf8"));
+      await writeFile((request as unknown as { out: string }).out, "RIFF");
+      return { stdout: "" };
+    };
+    const audio = await speak({}, "hello there", undefined, run);
+    expect(request).toMatchObject({ text: "hello there", voice: "" });
+    expect(audio.mime).toBe("audio/wav");
+  });
+
+  it("keeps a voice key or a picked engine the person has", async () => {
+    const { describeVoice } = await voice();
+    asWindowsApp();
+    expect(describeVoice(cfg({ key: "sk-own", voice: "v-1" })).provider).toBe("elevenlabs");
+    expect(describeVoice(cfg({ provider: "fish" })).provider).toBe("fish");
+    vi.stubEnv("OMB_DESKTOP_PARENT", "");
+    expect(describeVoice({})).toMatchObject({ provider: "elevenlabs", ready: false });
   });
 });
 
@@ -508,17 +573,18 @@ describe("built-in macOS voices", () => {
   };
 
   const system = { provider: "system" as const, voice: "Albert" };
-  const onMac = process.platform === "darwin";
+  const builtIn = process.platform === "darwin" || process.platform === "win32";
+  const sayHere = process.platform !== "win32";
 
   it("needs no key — only a picked voice — once selected", async () => {
     const { voiceConfigured, voiceReady, describeVoice } = await voice();
-    expect(voiceConfigured(cfg(system))).toBe(onMac);
-    expect(voiceReady(cfg({ provider: "system" }), "Albert")).toBe(onMac);
-    expect(voiceReady(cfg(system))).toBe(onMac);
+    expect(voiceConfigured(cfg(system))).toBe(builtIn);
+    expect(voiceReady(cfg({ provider: "system" }), "Albert")).toBe(builtIn);
+    expect(voiceReady(cfg(system))).toBe(builtIn);
     const described = describeVoice(cfg(system));
     expect(described).toEqual({
-      configured: onMac,
-      ready: onMac,
+      configured: builtIn,
+      ready: builtIn,
       voice: "Albert",
       provider: "system",
       baseUrl: "",
@@ -526,7 +592,7 @@ describe("built-in macOS voices", () => {
     });
   });
 
-  it("parses the say voice table, header junk and all", async () => {
+  it.runIf(sayHere)("parses the say voice table, header junk and all", async () => {
     const { listVoices } = await voice();
     const record: string[][] = [];
     expect(await listVoices(cfg({ provider: "system" }), fakeSay(record))).toEqual([
@@ -537,7 +603,7 @@ describe("built-in macOS voices", () => {
     expect(record[0].slice(0, 2)).toEqual(["-v", "?"]);
   });
 
-  it("synthesizes to a WAV without any key or network", async () => {
+  it.runIf(sayHere)("synthesizes to a WAV without any key or network", async () => {
     const { speak } = await voice();
     const record: string[][] = [];
     const audio = await speak(cfg({ provider: "system" }), "hello there", "Albert", fakeSay(record));
@@ -625,6 +691,96 @@ describe("Chatterbox (local server)", () => {
     expect(message).toContain("not loaded");
   });
 
+  describe("while the server is busy with another clip", () => {
+    const speechPosts = () => seen.filter((c) => c.url === "/v1/audio/speech");
+    afterEach(() => { speechBusy = null; });
+
+    it("waits its turn and returns the clip, sending the same request again", async () => {
+      refuse = null;
+      seen.length = 0;
+      speechBusy = { times: 1, status: 429 };
+      const { speak } = await voice();
+      const audio = await speak(cfg(chatCfg({ baseUrl: stubBase, voice: "alex" })), "xin chào");
+      expect(Buffer.from(audio.bytes)).toEqual(WAV);
+      const posts = speechPosts();
+      expect(posts).toHaveLength(2);
+      expect(posts[1]!.body).toBe(posts[0]!.body);
+    });
+
+    it("honours Retry-After instead of its own backoff", async () => {
+      refuse = null;
+      seen.length = 0;
+      speechBusy = { times: 2, status: 429, retryAfter: "0" };
+      const { speak } = await voice();
+      const started = Date.now();
+      await speak(cfg(chatCfg({ baseUrl: stubBase, voice: "alex" })), "xin chào");
+      expect(Date.now() - started).toBeLessThan(200);
+      expect(speechPosts()).toHaveLength(3);
+    });
+
+    it("parses Retry-After HTTP-date values", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-12-02T07:29:55.000Z"));
+      const res = new Response(null, {
+        status: 429,
+        headers: { "retry-after": "Wed, 02 Dec 2026 07:30:00 GMT" },
+      });
+      expect(retryAfterDelayMs(res, 0)).toBe(5_000);
+      vi.useRealTimers();
+    });
+
+    it("caps an oversized Retry-After delay", () => {
+      const res = new Response(null, { status: 429, headers: { "retry-after": "2147484" } });
+      expect(retryAfterDelayMs(res, 0)).toBe(60_000);
+    });
+
+    it("treats 503 as busy too", async () => {
+      refuse = null;
+      seen.length = 0;
+      speechBusy = { times: 1, status: 503, retryAfter: "0" };
+      const { speak } = await voice();
+      const audio = await speak(cfg(chatCfg({ baseUrl: stubBase, voice: "alex" })), "xin chào");
+      expect(Buffer.from(audio.bytes)).toEqual(WAV);
+      expect(speechPosts()).toHaveLength(2);
+    });
+
+    it("stops waiting the moment the caller gives up", async () => {
+      refuse = null;
+      seen.length = 0;
+      speechBusy = { times: Infinity, status: 429 };
+      const { speak } = await voice();
+      const stop = new AbortController();
+      const pending = speak(cfg(chatCfg({ baseUrl: stubBase, voice: "alex" })), "xin chào", undefined, undefined, stop.signal);
+      await vi.waitFor(() => expect(speechPosts()).toHaveLength(1));
+      stop.abort();
+      await expect(pending).rejects.toThrow();
+      const sent = speechPosts().length;
+      await new Promise((r) => setTimeout(r, 600));
+      expect(speechPosts()).toHaveLength(sent);
+    });
+
+    it("says the server stayed busy once the time runs out", async () => {
+      refuse = null;
+      seen.length = 0;
+      speechBusy = { times: Infinity, status: 429 };
+      const { speak } = await voice();
+      const message = await speak(cfg(chatCfg({ baseUrl: stubBase, voice: "alex" })), "xin chào", undefined, undefined, AbortSignal.timeout(400))
+        .catch((e: Error) => e.message);
+      expect(message).toMatch(/timed out/i);
+      expect(message).toMatch(/busy/i);
+    });
+
+    it("does not retry a refusal, and reads the OpenAI error shape", async () => {
+      refuse = { status: 400, body: { error: { message: "bad voice", type: "invalid_request_error" } } };
+      seen.length = 0;
+      const { speak } = await voice();
+      const message = await speak(cfg(chatCfg({ baseUrl: stubBase, voice: "alex" })), "hi").catch((e: Error) => e.message);
+      refuse = null;
+      expect(message).toContain("bad voice");
+      expect(speechPosts()).toHaveLength(1);
+    });
+  });
+
   it("says when the server is unreachable, instead of hanging", async () => {
     // a port that was just closed: nothing listens, so connect fails fast
     const gone = createServer();
@@ -639,30 +795,27 @@ describe("Chatterbox (local server)", () => {
     expect(message).toMatch(/couldn't reach the Chatterbox server/i);
   });
 
-  it("lists the server's models as voices, with audio/voices and Default as fallbacks", async () => {
+  it("lists the server's audio/voices first, with models and Default as fallbacks", async () => {
     refuse = null;
     modelsFail = false;
     modelsDrop = false;
     audioVoicesFail = false;
     const { listVoices } = await voice();
     expect(await listVoices(cfg(chatCfg({ baseUrl: stubBase })))).toEqual([
+      { id: "Emily.wav", label: "Emily" },
+      { id: "Gianna.wav", label: "Gianna" },
+    ]);
+    audioVoicesFail = true;
+    expect(await listVoices(cfg(chatCfg({ baseUrl: stubBase })))).toEqual([
       { id: "alex", label: "alex" },
       { id: "turbo-en", label: "turbo-en" },
     ]);
-    modelsFail = true;
-    expect(await listVoices(cfg(chatCfg({ baseUrl: stubBase })))).toEqual([
-      { id: "Emily.wav", label: "Emily" },
-      { id: "Gianna.wav", label: "Gianna" },
-    ]);
-    modelsFail = false;
     modelsDrop = true;
     expect(await listVoices(cfg(chatCfg({ baseUrl: stubBase })))).toEqual([
-      { id: "Emily.wav", label: "Emily" },
-      { id: "Gianna.wav", label: "Gianna" },
+      { id: "default", label: "Default", description: "the server's built-in Chatterbox voice" },
     ]);
     modelsDrop = false;
     modelsFail = true;
-    audioVoicesFail = true;
     expect(await listVoices(cfg(chatCfg({ baseUrl: stubBase })))).toEqual([
       { id: "default", label: "Default", description: "the server's built-in Chatterbox voice" },
     ]);
@@ -749,6 +902,7 @@ describe("included voice", () => {
     const { describeVoice } = await voice();
     const described = describeVoice(cfg({ voice: "v-1" }));
     expect(described).toEqual({ configured: true, ready: true, voice: "v-1", provider: "elevenlabs", baseUrl: "", model: "", included: true });
+    expect(describeVoice(cfg({ voice: "v-1", playbackRate: 1.5 }))).toHaveProperty("playbackRate", 1.5);
     expect(JSON.stringify(described)).not.toContain(INCLUDED);
     expect(describeVoice(cfg({ key: "sk-own", voice: "v-1" }))).not.toHaveProperty("included");
     expect(describeVoice(cfg({ provider: "fish", voice: "v-1" }))).toMatchObject({ configured: false });

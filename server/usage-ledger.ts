@@ -1,6 +1,6 @@
 // Append-only usage rows under <data>/usage/ (0600): bookkeeping never fails the turn, and rows never carry message text.
 import { personOf } from "./usage-attribution.ts";
-import { closeSync, fstatSync, openSync, readFileSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { TraceParent, TraceStatus, TraceUsageStatus } from "../shared/usage-trace.ts";
@@ -8,6 +8,8 @@ import type { ResolvedSender } from "../shared/wire.ts";
 import type { CostSource } from "./model-prices.ts";
 import { billableFor, type PriceList } from "./prices.ts";
 import type { RequestAuth } from "./request-auth.ts";
+
+export type UsageBilling = "subscription" | "metered";
 
 /** `helper`: a job the helper model wrote for `botId`, kept apart from `bot` so its cost reads on its own. */
 /** `email` on an owner, routine, bot or helper row: the person it was spent for (`usage-attribution.ts`), such as the
@@ -33,6 +35,8 @@ export interface UsageRow {
   promptBytes?: { stable: number; volatile: number };
   costUsd: number | null;
   costSource?: CostSource;
+  /** Whether this turn ran under a flat subscription or metered billing when booked. */
+  billing?: UsageBilling;
   trigger: UsageTrigger;
   /** The bot's department when the row was booked. */
   section?: string;
@@ -126,6 +130,8 @@ export function appendUsage(dataDir: string, row: Omit<UsageRow, "at"> & { at?: 
   };
   if (record.costUsd === null) delete record.costSource;
   else record.costSource = row.costSource === "estimated" ? "estimated" : "reported";
+  if (row.billing === "subscription" || row.billing === "metered") record.billing = row.billing;
+  else delete record.billing;
   const previous = writeQueues.get(dataDir) ?? Promise.resolve();
   const attempt = previous.then(() => write(dataDir, record));
   const queued = attempt.then(
@@ -200,12 +206,13 @@ function parseMonth(text: string): ParsedFile["rows"] {
 
 /** The file's valid rows in file order, parsed again only when its size, times or identity changed. Callers share the
  * row objects and must not change them. */
-function monthRows(file: string): ParsedFile["rows"] {
+function monthRows(file: string, requireReadable: boolean): ParsedFile["rows"] {
   let fd: number;
   try {
     fd = openSync(file, "r");
-  } catch {
+  } catch (error) {
     parsedFiles.delete(file);
+    if (requireReadable && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     return [];
   }
   try {
@@ -219,24 +226,50 @@ function monthRows(file: string): ParsedFile["rows"] {
     parsedFiles.set(file, { stamp, rows });
     if (parsedFiles.size > PARSED_FILES_KEPT) parsedFiles.delete(parsedFiles.keys().next().value!);
     return rows;
-  } catch {
+  } catch (error) {
     parsedFiles.delete(file);
+    if (requireReadable) throw error;
     return [];
   } finally {
     closeSync(fd);
   }
 }
 
-export function readUsage(dataDir: string, range: { from: Date; to: Date }): UsageRow[] {
+export function readUsage(dataDir: string, range: { from: Date; to: Date }, { requireReadable = false } = {}): UsageRow[] {
   const rows: UsageRow[] = [];
   const from = range.from.getTime();
   const to = range.to.getTime();
   for (const key of monthsBetween(range.from, range.to)) {
-    for (const { at, row } of monthRows(join(dataDir, DIR, `${key}.jsonl`))) {
+    for (const { at, row } of monthRows(join(dataDir, DIR, `${key}.jsonl`), requireReadable)) {
       if (at >= from && at <= to) rows.push(row);
     }
   }
   return rows;
+}
+
+export function readLatestUsage(dataDir: string, now: Date, matches: (row: UsageRow) => boolean): UsageRow | undefined {
+  const directory = join(dataDir, DIR);
+  const current = `${monthKey(now)}.jsonl`;
+  const before = now.getTime();
+  const latestIn = (file: string) => {
+    let latestAt = -Infinity;
+    let latest: UsageRow | undefined;
+    for (const { at, row } of monthRows(join(directory, file), false)) {
+      if (at <= before && at >= latestAt && matches(row)) {
+        latestAt = at;
+        latest = row;
+      }
+    }
+    return latest;
+  };
+  const latest = latestIn(current);
+  if (latest) return latest;
+  let files: string[];
+  try { files = readdirSync(directory); } catch { return undefined; }
+  for (const file of files.filter((name) => /^\d{4}-\d{2}\.jsonl$/.test(name) && name < current).sort().reverse()) {
+    const row = latestIn(file);
+    if (row) return row;
+  }
 }
 
 export function parseUsageRange(from: string | null | undefined, to: string | null | undefined, now = new Date()): { from: Date; to: Date } | null {
@@ -334,6 +367,19 @@ function emptyGroup(key: string, label: string): UsageGroup {
 export function costSourceOf(row: Pick<UsageRow, "costUsd" | "costSource">): CostSource | null {
   if (finiteOrNull(row.costUsd) === null) return null;
   return row.costSource === "estimated" ? "estimated" : "reported";
+}
+
+/** Whether a row ran under a subscription rather than metered billing; recorded row billing wins over live engine state. */
+export function isOnPlanRow(
+  row: Pick<UsageRow, "instanceId" | "billing">,
+  onPlan: (instanceId: string) => boolean,
+  cache?: Map<string, boolean>,
+): boolean {
+  if (row.billing === "subscription") return true;
+  if (row.billing === "metered") return false;
+  if (!cache) return onPlan(row.instanceId);
+  if (!cache.has(row.instanceId)) cache.set(row.instanceId, onPlan(row.instanceId));
+  return cache.get(row.instanceId)!;
 }
 
 /** Books one row into a group, keeping its raw aggregates and its additive bar total. */

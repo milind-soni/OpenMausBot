@@ -137,6 +137,51 @@ describe.skipIf(!posix)("deploy/update.sh", () => {
     expect(calls.slice(calls.indexOf("compose stop"), calls.findIndex((call) => call.includes("--entrypoint cp"))).some((call) => call.includes("{{.State.Running}}"))).toBe(true);
   });
 
+  it("never moves an install whose bots run in the sandbox to an image without it, --allow-older or not", () => {
+    const boxed = "DOMAIN=maus.example.test\nCOMPOSE_FILE=docker-compose.yml:compose.box.yaml\n";
+    const refused = install();
+    writeFileSync(join(refused.deploy, ".env"), boxed);
+    for (const args of [[], ["--image", NEW.refs[1]!, "--allow-older"]]) {
+      const run = refused.run(args);
+      expect(run.status, run.stdout + run.stderr).toBe(4);
+      expect(run.said.at(-1)).toBe("This install runs its bots in the sandbox, and 0.1.151 has none, so it would run them without it. Nothing was changed. To move to it anyway, first take the sandbox away: run the install command again with --no-sandbox (only on a server you alone sign in to), then run this again.");
+    }
+    expect(refused.env()).toBe(boxed);
+    expect(refused.copies()).toEqual([]);
+    expect(refused.calls()).not.toContain("compose stop");
+    expect(refused.state().containers.omb).toMatchObject({ image: OLD.id, status: "running" });
+    expect(refused.journal()).toBe(false);
+    // An image with the sandbox goes ahead, and so does any image where the install has no sandbox to lose.
+    const sandboxed = install({ env: ["PATH=/usr/bin", "OMB_SERVER_IMAGE=1"] });
+    writeFileSync(join(sandboxed.deploy, ".env"), boxed);
+    const updated = sandboxed.run();
+    expect(updated.status, updated.stdout + updated.stderr).toBe(0);
+    expect(sandboxed.state().containers.omb).toMatchObject({ image: NEW.id, status: "running" });
+    const plain = install();
+    expect(plain.run().status).toBe(0);
+  });
+
+  it("takes the sandbox's settings out of .env when a rollback puts back a version without the sandbox", () => {
+    const box = install({ env: ["PATH=/usr/bin", "OMB_SERVER_IMAGE=1"] });
+    writeFileSync(join(box.deploy, ".env"), "DOMAIN=maus.example.test\nCOMPOSE_FILE=docker-compose.yml:compose.box.yaml\n");
+    expect(box.run().status).toBe(0);
+    const back = box.run(["--rollback", "--yes"]);
+    expect(back.status, back.stdout + back.stderr).toBe(0);
+    expect(back.said).toContain("0.1.150 has no bots' sandbox, so its settings (compose.box.yaml) were taken out of .env: its bots run beside the server, as they did before. Run the install command again once you update to a version with the sandbox.");
+    expect(box.env()).not.toContain("compose.box.yaml");
+    expect(box.env()).toContain("COMPOSE_FILE=docker-compose.yml\n");
+    expect(box.state().containers.omb).toMatchObject({ image: OLD.id, status: "running" });
+    // A version with the sandbox keeps its settings when it is the one put back.
+    const kept = install({ env: ["PATH=/usr/bin", "OMB_SERVER_IMAGE=1"] }, {});
+    const state = kept.state();
+    state.images[0].env = ["PATH=/usr/bin", "OMB_SERVER_IMAGE=1"];
+    writeFileSync(join(kept.fake, "state.json"), JSON.stringify(state));
+    writeFileSync(join(kept.deploy, ".env"), "DOMAIN=maus.example.test\nCOMPOSE_FILE=docker-compose.yml:compose.box.yaml\n");
+    expect(kept.run().status).toBe(0);
+    expect(kept.run(["--rollback", "--yes"]).status).toBe(0);
+    expect(kept.env()).toContain("COMPOSE_FILE=docker-compose.yml:compose.box.yaml\n");
+  });
+
   it("changes nothing when it is run again", () => {
     const box = install();
     expect(box.run().status).toBe(0);
@@ -163,6 +208,29 @@ describe.skipIf(!posix)("deploy/update.sh", () => {
     expect(box.state().containers.omb).toMatchObject({ image: OLD.id, status: "running" });
     expect(box.state().containers.caddy.status).toBe("running");
     expect(box.journal()).toBe(false);
+  });
+
+  it("reads a container's state again when a read answers nothing, and the update goes on", () => {
+    const box = install({ behaviour: "inspect-fails-once" });
+    const done = box.run();
+    expect(done.status, done.stdout + done.stderr).toBe(0);
+    expect(done.said).toContain("Updated from 0.1.150 to 0.1.151.");
+  });
+
+  it("says a container that never answers a read could not be inspected, never that it is gone", () => {
+    const box = install({ behaviour: "uninspectable" });
+    const failed = box.run([], { env: { OMB_UPDATE_WAIT_S: "2" } });
+    expect(failed.status).toBe(1);
+    expect(failed.said.at(-3)).toMatch(/^The update to 0\.1\.151 did not work: its container could not be inspected \(Docker answered nothing about omb-\d+\)\.$/);
+    expect(failed.said.at(-1)).toBe("Your server runs 0.1.150 again, with its data as it was before the update.");
+  });
+
+  it("counts three answers in a row only from one container", () => {
+    // Each read finds another container that answers: no one of them has answered three times.
+    const box = install({ behaviour: "replaced" });
+    const failed = box.run([], { env: { OMB_UPDATE_WAIT_S: "2" } });
+    expect(failed.status).toBe(1);
+    expect(failed.said.at(-3)).toBe("The update to 0.1.151 did not work: it did not answer within 2 seconds.");
   });
 
   it("says why in the server's own last words when the new version stops as it starts", () => {

@@ -8,7 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BotEditorStore, type Message, type useStore } from "@/state/store";
 import { ROOM_VIEW_ONLY, type AppDocument, type AppPayload } from "../../../shared/app";
 import { APP_SAMPLES, MCP_APP_SAMPLES } from "../../../shared/app-samples";
-import { botHtmlDocument, mcpAppDocument } from "../../../shared/app-frame/document";
+import { botHtmlDocument, mcpAppDocument, ROOM_CAN } from "../../../shared/app-frame/document";
+import { getDraft, getDraftAttachments, setDraft, setDraftAttachments } from "@/lib/drafts";
 import { createAppPool, type AppPool } from "./app-pool";
 import { AppMessage, forgetAppRows } from "./AppMessage";
 
@@ -47,12 +48,12 @@ let host: HTMLDivElement;
 let root: Root;
 let pool: AppPool;
 
-const view = (message: Message, room?: boolean) => createElement(BotEditorStore, {
+const view = (message: Message, room?: boolean, groupId?: string) => createElement(BotEditorStore, {
   value: store,
-  children: createElement(AppMessage, { botId: "pepper", botName: "Pepper", threadId: "t1", message, pool, ...(room ? { room } : {}) }),
+  children: createElement(AppMessage, { botId: "pepper", botName: "Pepper", threadId: "t1", message, pool, ...(room ? { room } : {}), ...(groupId ? { groupId } : {}) }),
 });
-const mount = async (message: Message, room?: boolean) => {
-  await act(async () => { root.render(view(message, room)); });
+const mount = async (message: Message, room?: boolean, groupId?: string) => {
+  await act(async () => { root.render(view(message, room, groupId)); });
   await settle();
 };
 /** Let fetches, pool grants and effects run. */
@@ -186,19 +187,30 @@ describe("a bot's page", () => {
     expect(button("About this app")!.getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("sends mausbot.send as the person's message from this app, only while they use it", async () => {
-    await mount(row(htmlPayload()));
-    await handshake();
-    const ask = { jsonrpc: "2.0", id: "m1", method: "ui/message", params: { role: "user", content: [{ type: "text", text: "I have had 3 cups." }] } };
-    await fromView(ask);
-    expect(toView.find((message) => message.id === "m1")).toMatchObject({ error: { code: -32000 } });
-    expect(posts("/messages")).toEqual([]);
-    await engage();
-    await fromView({ ...ask, id: "m2" });
-    await settle();
-    expect(flushBotPatches).toHaveBeenCalledWith("pepper");
-    expect(posts("/api/bots/pepper/messages")).toEqual([{ threadId: "t1", sendId: expect.any(String), appMessage: { messageId: "a1", text: "I have had 3 cups." } }]);
-    expect(toView.find((message) => message.id === "m2")).toEqual({ jsonrpc: "2.0", id: "m2", result: {} });
+  it("puts mausbot.send in the person's message box as a draft, only while they use it, and sends nothing itself", async () => {
+    const composer = document.createElement("div");
+    composer.dataset.tour = "composer";
+    composer.appendChild(document.createElement("textarea"));
+    document.body.appendChild(composer);
+    try {
+      await mount(row(htmlPayload()));
+      await handshake();
+      const ask = { jsonrpc: "2.0", id: "m1", method: "ui/message", params: { role: "user", content: [{ type: "text", text: "I have had 3 cups." }] } };
+      await fromView(ask);
+      expect(toView.find((message) => message.id === "m1")).toMatchObject({ error: { code: -32000 } });
+      expect(getDraft(localStorage, "bot:pepper:t1")).toBe("");
+      await engage();
+      await fromView({ ...ask, id: "m2" });
+      await settle();
+      expect(posts("/messages")).toEqual([]);
+      expect(flushBotPatches).not.toHaveBeenCalled();
+      expect(getDraft(localStorage, "bot:pepper:t1")).toBe("I have had 3 cups.");
+      expect(document.activeElement).toBe(composer.querySelector("textarea"));
+      expect(toView.find((message) => message.id === "m2")).toEqual({ jsonrpc: "2.0", id: "m2", result: {} });
+    } finally {
+      composer.remove();
+      setDraft(localStorage, "bot:pepper:t1", "");
+    }
   });
 
   it("keeps what the page says it shows for the model, and follows its height", async () => {
@@ -233,6 +245,59 @@ describe("a bot's page", () => {
     expect(opened).toContain("Point");
     expect(opened).toContain("Close full screen");
     expect(opened).not.toContain("Share");
+  });
+
+  it("in a room, lets the person cite text selected in a full-screen page above the dialog and saves to the room draft", async () => {
+    setDraftAttachments(localStorage, "group:g1:t1", []);
+    try {
+      fetchMock.mockImplementation(async (path) => /\/app(\?|$)/.test(path) ? json(200, botHtmlDocument({ messageId: "a1", rev: 0, html: counter.html, room: true })) : json(202, { ok: true }));
+      await mount(row(htmlPayload()), true, "g1");
+      await handshake();
+      await act(async () => { button("Open page")!.click(); });
+      const wideFrame = document.body.querySelector<HTMLIFrameElement>("[role=dialog][data-page-fullscreen] iframe")!;
+      expect(wideFrame).toBeTruthy();
+      const sendFromWide = (data: unknown) => act(async () => {
+        window.dispatchEvent(new MessageEvent("message", { data, source: wideFrame.contentWindow as unknown as MessageEventSource }));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      await sendFromWide({ jsonrpc: "2.0", id: "w-init", method: "ui/initialize", params: {} });
+      await sendFromWide({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
+      await act(async () => {
+        wideFrame.dispatchEvent(new Event("pointerenter"));
+        wideFrame.focus();
+        window.dispatchEvent(new Event("blur"));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      await sendFromWide({ jsonrpc: "2.0", method: "mausbot/notifications/selection", params: { text: "Cups of coffee", left: 10, bottom: 20 } });
+      const citeBtn = document.body.querySelector<HTMLButtonElement>('button[aria-label="Cite selected text"]')!;
+      expect(citeBtn).toBeTruthy();
+      expect(citeBtn.className).toContain("z-[60]");
+      await act(async () => { citeBtn.click(); });
+      const editor = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Comment on citation"]')!;
+      expect(editor).toBeTruthy();
+      expect(editor.className).toContain("z-[60]");
+      const saveBtn = Array.from(editor.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === "Save")!;
+      await act(async () => { saveBtn.click(); });
+      const saved = getDraftAttachments(localStorage, "group:g1:t1");
+      expect(saved).toHaveLength(1);
+      expect(saved[0]).toMatchObject({
+        kind: "citation",
+        quote: "Cups of coffee",
+        source: { ownerType: "group", ownerId: "g1", threadId: "t1", messageId: "a1" },
+      });
+      expect(document.body.querySelector("[role=dialog][data-page-fullscreen]")).toBeNull();
+    } finally {
+      setDraftAttachments(localStorage, "group:g1:t1", []);
+    }
+  });
+
+  it("does not offer Cite for an MCP app shown in a room", async () => {
+    fetchMock.mockImplementation(async () => json(200, mcpDoc({ can: ROOM_CAN, room: true })));
+    await mount(row(mcpPayload()), true, "g1");
+    await handshake();
+    await engage();
+    await fromView({ jsonrpc: "2.0", method: "mausbot/notifications/selection", params: { text: "Excalidraw", left: 10, bottom: 20 } });
+    expect(document.body.querySelector('button[aria-label="Cite selected text"]')).toBeNull();
   });
 
   it("opens a link the person clicked through the desktop's browser", async () => {
@@ -338,6 +403,18 @@ describe("an MCP app", () => {
     await mount(row(mcpPayload()));
     expect(find("[data-app]")!.getAttribute("data-app-state")).toBe("live");
     expect(find("[data-app-strip]")!.textContent).toContain("Excalidraw is no longer connected");
+  });
+
+  it("sends what the view asks to say as the person's message, as MCP apps do", async () => {
+    fetchMock.mockImplementation(async (path) => /\/app(\?|$)/.test(path) ? json(200, mcpDoc()) : json(202, { ok: true }));
+    await mount(row(mcpPayload()));
+    await handshake();
+    await engage();
+    await fromView({ jsonrpc: "2.0", id: "m1", method: "ui/message", params: { role: "user", content: [{ type: "text", text: "Draw a cat." }] } });
+    await settle();
+    expect(flushBotPatches).toHaveBeenCalledWith("pepper");
+    expect(posts("/api/bots/pepper/messages")).toEqual([{ threadId: "t1", sendId: expect.any(String), appMessage: { messageId: "a1", text: "Draw a cat." } }]);
+    expect(getDraft(localStorage, "bot:pepper:t1")).toBe("");
   });
 
   it("draws no card around a view that asked for none", async () => {

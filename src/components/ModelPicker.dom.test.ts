@@ -491,16 +491,15 @@ describe("while the bot is working", () => {
     const panel = menu()!.querySelector<HTMLElement>("[data-model-busy]")!;
     expect(panel.textContent).toContain("Reasoning level applies from the next message");
     expect(panel.textContent).toContain("Stop this thread's turn before changing its model");
-    expect(panel.textContent).toContain("The bot's model: this thread, groups, and every thread that uses the bot's model.");
     expect(menu()!.querySelector("[data-simple-models]")).toBeNull();
     for (const option of three) expect(menu()!.textContent).not.toContain(option.label);
     const effort = panel.querySelector<HTMLSelectElement>("select")!;
     effort.value = "high";
     flushSync(() => effort.dispatchEvent(new Event("change", { bubbles: true })));
-    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({
-      type: "setModel", botId: "scout", threadId: "thread-scout", updateBotDefault: true,
+    expect(fixture.dispatch).toHaveBeenLastCalledWith({
+      type: "setModel", botId: "scout", threadId: "thread-scout",
       selection: { instanceId: "claude", model: "claude-opus-5-5", effort: "high" },
-    }));
+    });
   });
 
   it("keeps a reasoning pick on a thread with its own model to that thread, so the bot's model is not overwritten", async () => {
@@ -509,7 +508,6 @@ describe("while the bot is working", () => {
     render(busy);
     await openWith("click");
     const panel = menu()!.querySelector<HTMLElement>("[data-model-busy]")!;
-    expect(panel.textContent).toContain("This thread only. It keeps this model when the bot's model changes.");
     const effort = panel.querySelector<HTMLSelectElement>("select")!;
     effort.value = "high";
     flushSync(() => effort.dispatchEvent(new Event("change", { bubbles: true })));
@@ -525,5 +523,34 @@ describe("while the bot is working", () => {
     fixture.bots = [busy];
     render(busy);
     expect(chip().disabled).toBe(true);
+  });
+});
+
+describe("the header pill beside an open side panel", () => {
+  const renderFolded = (folded: boolean) => flushSync(() => root.render(createElement(ModelPicker, { bot: scout(), threadId: "thread-scout", folded })));
+  const pill = () => host.querySelector<HTMLButtonElement>("[data-model-pill]")!;
+
+  it("folds to its AI's mark, still names the model and its reasoning, and opens the same menu", async () => {
+    renderFolded(true);
+    expect(pill().hasAttribute("data-folded")).toBe(true);
+    expect(pill().getAttribute("aria-label")).toContain("Claude Opus 5.5");
+    expect(pill().getAttribute("aria-label")).toBe(pill().title.split("\n")[0]);
+    await openWith("click");
+    expect(menu()).not.toBeNull();
+    expect(chip().getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("opens back out to the full pill, named by its words again, when the panel closes", () => {
+    renderFolded(true);
+    renderFolded(false);
+    expect(pill().hasAttribute("data-folded")).toBe(false);
+    expect(pill().hasAttribute("aria-label")).toBe(false);
+    expect(pill().textContent).toContain("Claude Opus 5.5");
+  });
+
+  it("never folds the picker that sits inside a row", () => {
+    flushSync(() => root.render(createElement(ModelPicker, { bot: scout(), threadId: "thread-scout", contained: true, folded: true })));
+    expect(host.querySelector("[data-model-pill]")).toBeNull();
+    expect(chip().hasAttribute("aria-label")).toBe(false);
   });
 });
