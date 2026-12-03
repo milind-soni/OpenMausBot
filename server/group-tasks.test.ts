@@ -106,6 +106,30 @@ describe("channel tasks", () => {
     expect(reloaded.groupTaskByThread(channel.id, opened.threadId)?.openedByBotId).toBe(bot.id);
   });
 
+  it("lets only the bot that opened a room thread with new_thread rename it", async () => {
+    const { store } = await freshStore();
+    const [chief, member] = [store.createBot(), store.createBot()];
+    const room = store.createGroup("Product", [chief.id, member.id]);
+    const { openRoomThread } = await import("./host/room-new-thread.ts");
+    const { createInternalThreadRoutes } = await import("./routes/internal-threads.ts");
+    const opened = openRoomThread({ store, turn: {}, room, name: "Launch plan", savingCredential: false, openerId: chief.id });
+    const threadId = opened.body.threadId as string;
+    const rename = async (from: typeof chief) => {
+      let status = 0;
+      const route = createInternalThreadRoutes({
+        store, coordinator: {} as never, from, fromThreadId: threadId, ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
+        threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => ({ title: "Launch plan · waiting on design" }),
+      });
+      await route({ res: {}, path: "/api/internal/thread-title", method: "POST", json: (_res: unknown, code: number) => { status = code; } } as never);
+      return status;
+    };
+
+    expect(await rename(member)).toBe(403);
+    expect(store.groupTaskByThread(room.id, threadId)?.title).toBe("Launch plan");
+    expect(await rename(chief)).toBe(200);
+    expect(store.groupTaskByThread(room.id, threadId)?.title).toBe("Launch plan · waiting on design");
+  });
+
   it("can create a background task without changing the active conversation", async () => {
     const { store } = await freshStore();
     const bot = store.createBot();
