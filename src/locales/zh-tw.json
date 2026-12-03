@@ -3365,7 +3365,7 @@
   "onboarding.import.nothingAdded": "沒有新增任何新項目。",
   "onboarding.import.review": "{names}：在你於機器人的「技能」設定中確認掃描結果之前，會保持關閉。",
   "onboarding.import.conflict": "已略過 {names}：這裡已有另一個同名的技能。",
-  "onboarding.import.conflictStale": "已略過 {names}：這裡仍有同名的舊副本，但它原本的資料夾已不存在。請在 Bot 的技能設定中移除該副本，再重新匯入這個技能。",
+  "onboarding.import.conflictStale": "已略過 {names}：這裡仍有同名的舊副本，但原本的位置已找不到這個技能。請在 Bot 的技能設定中移除該副本，再重新匯入這個技能。",
   "onboarding.import.toolConflict": "已略過 {names}：這裡已有另一個同名的 MCP 伺服器。",
   "onboarding.import.failed": "無法匯入 {names}。請稍後從「設定 → 匯入與匯出 → 匯入內容 → 從你的 AI 應用程式匯入」再試一次。",
   "onboarding.import.filesLeftOut": "技能資料夾中的大型或非文字檔案已被排除。",

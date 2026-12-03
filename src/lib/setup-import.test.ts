@@ -119,7 +119,7 @@ describe("what the step says", () => {
     expect(importOutcome({ skills: { added: [], present: [], skipped: [{ name: "review", reason: "conflict-stale" }], filesLeftOut: 0, review: [] } })).toEqual({
       line: "Nothing new was added.",
       done: false,
-      notes: ["Skipped review: an older copy with that name is still here, but the folder it came from is gone. Remove that copy in a bot's Skills settings, then bring the skill in again."],
+      notes: ["Skipped review: an older copy with that name is still here, but the skill is no longer where it came from. Remove that copy in a bot's Skills settings, then bring the skill in again."],
     });
   });
 
