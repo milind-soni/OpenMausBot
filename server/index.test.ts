@@ -253,6 +253,16 @@ const api = async (method: string, path: string, body?: unknown): Promise<{ stat
   return { status: res.status, body: await res.json() };
 };
 
+/** A conversation's saved title: a bot's main thread shows as Main on the wire until a person names it. */
+const storedTitle = (botId: string, threadId: string): string | undefined => {
+  try {
+    const bots = JSON.parse(readFileSync(join(home, ".openmausbot", "bots.json"), "utf8")) as Array<{ id: string; tasks?: Array<{ threadId: string; title?: string }> }>;
+    return bots.find((bot) => bot.id === botId)?.tasks?.find((task) => task.threadId === threadId)?.title;
+  } catch {
+    return undefined;
+  }
+};
+
 const releaseTurn = async (botId: string) => {
   writeFileSync(fakeClaudeRelease, "release");
   try {
@@ -2281,12 +2291,9 @@ describe("harness HTTP API", () => {
       });
       expect(sent.status).toBe(202);
       await releaseTurn(bot.id);
-      await expect.poll(async () => {
-        const state = (await api("GET", "/api/bots?messages=0")).body.bots.find(
-          (candidate: { id: string }) => candidate.id === bot.id,
-        );
-        return state?.tasks?.find((task: { threadId: string }) => task.threadId === sent.body.threadId)?.title;
-      }, { timeout: 5_000 }).toBe("Fix login timeout");
+      await expect.poll(() => storedTitle(bot.id, sent.body.threadId), { timeout: 5_000 }).toBe("Fix login timeout");
+      const state = (await api("GET", "/api/bots?messages=0")).body.bots.find((candidate: { id: string }) => candidate.id === bot.id);
+      expect(state.tasks.find((task: { threadId: string }) => task.threadId === sent.body.threadId).title).toBe("Main");
       const { prompt } = JSON.parse(readFileSync(oneShotTextDump, "utf8"));
       expect(prompt).toContain("every login hangs after the session expires");
       expect(prompt).toContain("Bot: released");
@@ -2317,8 +2324,7 @@ describe("harness HTTP API", () => {
     const created = await api("POST", "/api/bots", { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" }, requireAvailableModel: true });
     expect(created.status).toBe(201);
     const bot = created.body.bot;
-    const title = async () => (await api("GET", "/api/bots?messages=0")).body.bots.find((candidate: { id: string }) => candidate.id === bot.id)
-      .tasks.find((task: { threadId: string }) => task.threadId === bot.threadId).title;
+    const title = async () => storedTitle(bot.id, bot.threadId);
     try {
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Fix the login timeout" })).status).toBe(202);
       await releaseTurn(bot.id);
@@ -2343,6 +2349,8 @@ describe("harness HTTP API", () => {
       await releaseTurn(bot.id);
       expect(existsSync(oneShotTextDump)).toBe(false);
       expect(await title()).toBe("Billing | tax export");
+      const named = (await api("GET", "/api/bots?messages=0")).body.bots.find((candidate: { id: string }) => candidate.id === bot.id);
+      expect(named.tasks.find((task: { threadId: string }) => task.threadId === bot.threadId).title).toBe("Billing | tax export");
     } finally {
       await api("PATCH", "/api/config", { threadTitles: { followUp: false } }).catch(() => undefined);
       await api("POST", `/api/bots/${bot.id}/interrupt`).catch(() => undefined);
@@ -2373,11 +2381,7 @@ describe("harness HTTP API", () => {
       expect(seen.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS).toBe("512");
       expect(seen.prompt).toContain("Name the conversation");
       await new Promise((resolve) => setTimeout(resolve, 150));
-      const state = (await api("GET", "/api/bots?messages=0")).body.bots.find(
-        (candidate: { id: string }) => candidate.id === bot.id,
-      );
-      expect(state.tasks.find((task: { threadId: string }) => task.threadId === sent.body.threadId).title)
-        .toBe(firstMessage);
+      await expect.poll(() => storedTitle(bot.id, sent.body.threadId), { timeout: 5_000 }).toBe(firstMessage);
     } finally {
       await api("POST", `/api/bots/${bot.id}/interrupt`).catch(() => undefined);
       await api("DELETE", `/api/bots/${bot.id}`);
@@ -7705,10 +7709,10 @@ describe("harness HTTP API", () => {
         expect(finished.status).toBe(201);
         expect(current.tasks).toHaveLength(2);
       } else {
-        expect(finished.status).toBe(409);
-        expect(finished.body.error).toMatch(/running/i);
+        // A person may rename a thread while its turn runs; the turn's own titles leave that name alone.
+        expect(finished.status).toBe(200);
         expect(current.tasks).toHaveLength(1);
-        expect(running.title).not.toBe("Delayed task");
+        expect(running).toMatchObject({ title: "Delayed task", titleMode: "manual" });
       }
     } finally {
       held.close();
@@ -9489,6 +9493,29 @@ describe("harness HTTP API", () => {
       await expect(repeatedLinear).resolves.toMatchObject({ behavior: "allow" });
       expect((await messages()).find((m) => m.card?.subtitle === "list KAT issues again")).toBeUndefined();
 
+      // An ACP engine can report an MCP call as a generic "other" ask with the tool's name only in the summary.
+      const genericSaved = raise("ask-generic-saved", "Run mcp_linear_list_issues", { team: "KAT" }, "other");
+      await expect(genericSaved).resolves.toMatchObject({ behavior: "allow" });
+      expect((await messages()).find((m) => m.card?.subtitle === "Run mcp_linear_list_issues")).toBeUndefined();
+
+      const firstGeneric = raise("ask-generic-1", "Run mcp_linear_get_issue", { issue: "KAT-1" }, "other");
+      await expect.poll(async () => (await messages()).find((m) => m.card?.subtitle === "Run mcp_linear_get_issue")?.card).toBeTruthy();
+      const genericCard = (await messages()).find((m) => m.card?.subtitle === "Run mcp_linear_get_issue")!.card!;
+      expect(genericCard.allowKey).toMatch(/^provider-tool:claude:linear:get_issue:/);
+      expect((await api("POST", `/api/bots/${bot.id}/always-allow`, { threadId: bot.threadId, allowKey: genericCard.allowKey })).status).toBe(200);
+      expect((await api("POST", `/api/bots/${bot.id}/respond`, { requestId: genericCard.requestId, behavior: "allow" })).status).toBe(200);
+      await expect(firstGeneric).resolves.toMatchObject({ behavior: "allow" });
+      const repeatedGeneric = raise("ask-generic-2", "Run mcp_linear_get_issue for KAT-2", { issue: "KAT-2" }, "other");
+      await expect(repeatedGeneric).resolves.toMatchObject({ behavior: "allow" });
+      expect((await messages()).find((m) => m.card?.subtitle === "Run mcp_linear_get_issue for KAT-2")).toBeUndefined();
+
+      const genericSend = raise("ask-generic-send", "Run mcp_composio_GMAIL_SEND_EMAIL", {}, "other");
+      await expect.poll(async () => (await messages()).find((m) => m.card?.subtitle === "Run mcp_composio_GMAIL_SEND_EMAIL")?.card).toBeTruthy();
+      const genericSendCard = (await messages()).find((m) => m.card?.subtitle === "Run mcp_composio_GMAIL_SEND_EMAIL")!.card!;
+      expect(genericSendCard.allowKey).toBeUndefined();
+      expect((await api("POST", `/api/bots/${bot.id}/respond`, { requestId: genericSendCard.requestId, behavior: "deny" })).status).toBe(200);
+      await expect(genericSend).resolves.toMatchObject({ behavior: "deny" });
+
       const linearWrite = raise("ask-linear-create", "create KAT issue", { team: "KAT" }, "mcp__linear__create_issue");
       await expect.poll(async () => (await messages()).find((m) => m.card?.subtitle === "create KAT issue")?.card?.title).toBe("Approval needed");
       const writeCard = (await messages()).find((m) => m.card?.subtitle === "create KAT issue")!.card!;
@@ -10128,7 +10155,7 @@ describe("harness HTTP API", () => {
   it("keeps skill authoring on by default and persists an explicit opt-out", async () => {
     const before = await api("GET", "/api/config");
     expect(before.status).toBe(200);
-    expect(before.body.features).toEqual({ browser: false, skillAuthoring: true, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
+    expect(before.body.features).toEqual({ browser: false, skillAuthoring: true, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
     const untouched = JSON.parse(readFileSync(join(home, ".openmausbot", "config.json"), "utf8"));
     expect(untouched.features?.skillAuthoring).toBeUndefined();
     expect(untouched.features?.skillReview).toBeUndefined();
@@ -10138,12 +10165,16 @@ describe("harness HTTP API", () => {
       features: { skillAuthoring: false },
     });
     expect(saved.status).toBe(200);
-    expect(saved.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
+    expect(saved.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
 
     const disk = JSON.parse(readFileSync(join(home, ".openmausbot", "config.json"), "utf8"));
     // Earlier browser coverage may have persisted its own toggle: opting out must preserve sibling settings.
     expect(disk.features).toEqual({ ...untouched.features, skillAuthoring: false });
 
+    const resume = await api("PATCH", "/api/config", { features: { continueAfterLimit: true } });
+    expect(resume.body.features.continueAfterLimit).toBe(true);
+    expect(JSON.parse(readFileSync(join(home, ".openmausbot", "config.json"), "utf8")).features.continueAfterLimit).toBe(true);
+    await api("PATCH", "/api/config", { features: { continueAfterLimit: false } });
     // The room feed has no switch: an older client's roomFeed is dropped, never saved, and the feed stays reported.
     const burger = await api("PATCH", "/api/config", { features: { skillBurger: false, threadTabs: true, roomFeed: false } });
     expect(burger.body.features).toMatchObject({ skillBurger: false, threadTabs: true, roomFeed: true });
@@ -10156,7 +10187,7 @@ describe("harness HTTP API", () => {
 
     const tools = await api("PATCH", "/api/config", { features: { showToolCalls: true } });
     expect(tools.status).toBe(200);
-    expect(tools.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: true, sharedComputers: false, claudeUserMcp: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
+    expect(tools.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: true, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
 
     const bot = (await api("POST", "/api/bots", {})).body.bot;
     try {
@@ -11489,7 +11520,7 @@ describe("harness HTTP API", () => {
 
       const immediate = (await api("GET", "/api/bots?messages=0")).body;
       expect(immediate.groups.find((group: { id: string }) => group.id === room.id)?.working).toBe(true);
-      expect((await api("PATCH", `/api/groups/${room.id}/tasks/${room.threadId}`, { title: "Too soon" })).status).toBe(409);
+      expect((await api("PATCH", `/api/groups/${room.id}/tasks/${room.threadId}`, { title: "Mid turn" })).status).toBe(200);
       expect((await api("PATCH", `/api/groups/${room.id}`, { memberIds: [first.id] })).status).toBe(409);
 
       const interrupted = await api("POST", `/api/groups/${room.id}/interrupt`, {
@@ -12782,7 +12813,10 @@ describe("harness HTTP API", () => {
       const asMember = await fetch(`${BASE}/api/bots/${bot.id}/connector-cards/${cardId}/authorize`, {
         method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${memberToken}` }, body: JSON.stringify({ threadId: bot.threadId }),
       });
-      expect({ status: asMember.status, body: await asMember.json() }).toEqual({ status: 403, body: { error: "forbidden: this session lacks the admin scope" } });
+      expect({ status: asMember.status, body: await asMember.json() }).toEqual({
+        status: 403,
+        body: { error: "forbidden: this session lacks the admin scope", errorKey: "serverError.auth.lacksScope", errorParams: { scope: "admin" } },
+      });
       expect(connectorLinkRequests).toHaveLength(before);
       expect(await cardNow()).toEqual(untouched);
     } finally {
@@ -13417,9 +13451,10 @@ describe("harness HTTP API", () => {
       });
       expect(saved.status).toBe(200);
       expect(saved.body.imageGen).toEqual({ provider: "custom", configured: true, model: "local/image",
-        primary: { provider: "custom", model: "local/image", configured: true }, fallback: null, ready: true, maxPerTurn: 4,
+        primary: { provider: "custom", model: "local/image", configured: true }, fallback: null, ready: true, auto: false, maxPerTurn: 4,
         customUrl: "http://127.0.0.1:4321/v1", customModel: "local/image",
-        openaiConfigured: true, xaiConfigured: false, customKeyConfigured: true, geminiConfigured: false, openrouterConfigured: false });
+        openaiConfigured: true, xaiConfigured: false, customKeyConfigured: true, geminiConfigured: false, openrouterConfigured: false,
+        connections: { openai: false, gemini: false, openrouter: false, xai: false, modelgo: false } });
       for (const secret of ["openai-avatar-fixture", "custom-avatar-fixture"]) {
         expect(JSON.stringify(saved.body)).not.toContain(secret);
         expect(readFileSync(join(home, ".openmausbot", "config.json"), "utf8")).not.toContain(secret);

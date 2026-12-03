@@ -135,7 +135,10 @@ function AddAccount({ start, onDone, onBack }: { start: string; onDone: (note: s
       if (result.outcome === "switched") onDone(null);
       else if (result.outcome === "added") onDone(t("accounts.added", { email: result.email ?? email }));
       else if (result.outcome === "already") onDone(t("accounts.already", { email: result.email ?? email }));
-      else { setCode(""); setPhase({ ...at, problem: result.outcome === "blocked" ? blockedProblem(result) : result.outcome, triesLeft: result.outcome === "wrong-code" ? result.triesLeft : null }); }
+      else {
+        if (result.outcome !== "failed") setCode("");
+        setPhase({ ...at, problem: result.outcome === "blocked" ? blockedProblem(result) : result.outcome, triesLeft: result.outcome === "wrong-code" ? result.triesLeft : null });
+      }
     }, () => setPhase({ ...at, problem: "failed", triesLeft: null })).finally(() => setBusy(false));
   };
   // The browser's way ends in main, which says how once the list changes: the account in use now, kept for after a move, or the

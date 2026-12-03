@@ -10,7 +10,7 @@ import { useAdvancedMode } from "@/lib/interface-mode";
 import { KEY_FIELD } from "./keys/KeyRow";
 import { OpenAiCompatCustomHeaders } from "./OpenAiCompatCustomHeaders";
 import { Select } from "./Select";
-import { useAddServer } from "./OpenAiCompatServers";
+import { useAddServer } from "./GlmServer";
 
 export function modelIds(text: string): string[] {
   return [...new Set(text.split(/[,，、\s]+/).map((id) => id.trim()).filter(Boolean))];

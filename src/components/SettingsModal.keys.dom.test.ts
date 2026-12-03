@@ -24,7 +24,7 @@ vi.mock("@/state/store", async (original) => {
   const read = () => snapshot.section === fx.section && snapshot.config === fx.config ? snapshot : (snapshot = { section: fx.section, config: fx.config });
   return {
     ...actual,
-    api: (...args: unknown[]) => fx.api(...args),
+    api: async (...args: unknown[]) => fx.api(...args),
     useStore: () => {
       const { section, config } = useSyncExternalStore(subscribe, read);
       return { state: { ...actual.initialState, appSettingsSection: section, config, instances: [], bots: [] }, dispatch: fx.dispatch };

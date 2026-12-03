@@ -24,7 +24,7 @@ const HYPRLAND = {
 function activeStatus(overrides = {}) {
   return {
     name: "cua-hyprland-plugin",
-    plugin_version: "0.41.3",
+    plugin_version: "0.63.3",
     state: "input_v3_candidate",
     protocol: { major: 1, minor: 0, max_frame_bytes: 65536 },
     compositor_epoch: 1,
@@ -104,8 +104,8 @@ describe("systemDriverPackageVersion", () => {
   const owned = (stdout, exitCode = 0) => vi.fn(async () => ({ exitCode, stdout }));
 
   it("returns the version only when cua-driver-bin owns exactly that file", async () => {
-    const run = owned("/usr/bin/cua-driver is owned by cua-driver-bin 0.41.3-1\n");
-    await expect(systemDriverPackageVersion("/usr/bin/cua-driver", { run, exists: () => true })).resolves.toBe("0.41.3-1");
+    const run = owned("/usr/bin/cua-driver is owned by cua-driver-bin 0.63.3-1\n");
+    await expect(systemDriverPackageVersion("/usr/bin/cua-driver", { run, exists: () => true })).resolves.toBe("0.63.3-1");
     const [command, args, options] = run.mock.calls[0];
     expect(command).toBe(PACMAN);
     expect(args).toEqual(["-Qo", "/usr/bin/cua-driver"]);
@@ -115,9 +115,9 @@ describe("systemDriverPackageVersion", () => {
   it("refuses another owner, another file, a failed query or a relative path", async () => {
     const exists = () => true;
     await expect(systemDriverPackageVersion("/usr/bin/cua-driver", { run: owned("/usr/bin/cua-driver is owned by cua-driver-git 9.9.9-1"), exists })).resolves.toBeNull();
-    await expect(systemDriverPackageVersion("/usr/bin/cua-driver", { run: owned("/usr/bin/cua-driverx is owned by cua-driver-bin 0.41.3-1"), exists })).resolves.toBeNull();
+    await expect(systemDriverPackageVersion("/usr/bin/cua-driver", { run: owned("/usr/bin/cua-driverx is owned by cua-driver-bin 0.63.3-1"), exists })).resolves.toBeNull();
     await expect(systemDriverPackageVersion("/usr/bin/cua-driver", { run: owned("error: No package owns /usr/bin/cua-driver", 1), exists })).resolves.toBeNull();
-    await expect(systemDriverPackageVersion("/usr/bin/cua-driver", { run: owned("/usr/bin/cua-driver is owned by cua-driver-bin 0.41.3-1\nextra"), exists })).resolves.toBeNull();
+    await expect(systemDriverPackageVersion("/usr/bin/cua-driver", { run: owned("/usr/bin/cua-driver is owned by cua-driver-bin 0.63.3-1\nextra"), exists })).resolves.toBeNull();
     const never = vi.fn();
     await expect(systemDriverPackageVersion("usr/bin/cua-driver", { run: never, exists })).resolves.toBeNull();
     await expect(systemDriverPackageVersion("/usr/bin/cua-driver", { run: never, exists: () => false })).resolves.toBeNull();

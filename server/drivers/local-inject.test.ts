@@ -462,6 +462,13 @@ describe("applyClaudeInject", () => {
     expect(env.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:8080");
     expect(env.ANTHROPIC_AUTH_TOKEN).toBe("omlx");
     expect(env.ANTHROPIC_MODEL).toBe("MiniMax-M3-4bit");
+    expect(env.CLAUDE_CODE_ATTRIBUTION_HEADER).toBe("0");
+  });
+
+  it("keeps the attribution header for Anthropic itself", () => {
+    const env: Record<string, string | undefined> = {};
+    applyClaudeInject(env, "claude-sonnet-5-5");
+    expect(env.CLAUDE_CODE_ATTRIBUTION_HEADER).toBeUndefined();
   });
 });
 

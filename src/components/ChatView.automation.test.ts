@@ -193,6 +193,21 @@ describe("an automation's line in the chat", () => {
     expect(caption("run-1")?.textContent).not.toContain(t("chat.automation.needsYou"));
   });
 
+  it("puts one header over a report and the widget its run showed, and a header over a widget shown alone", async () => {
+    const card = (id: string, parentId: string): Message => ({
+      id, parentId, role: "bot", kind: "widget", text: "Pick a time", at: at(4), automation: line("run-1", { copyOf: "shown-1" }),
+      widget: { v: 1, root: { type: "Card", id: "n1", children: [{ type: "Text", id: "n2", value: "Pick a time" }] } },
+    });
+    const headers = () => document.querySelectorAll('[data-automation-caption="run-1"]');
+    await draw(transcript([{ id: "r1", parentId: "m2", role: "bot", kind: "text", text: "Two tables are free.", at: at(3), automation: line("run-1") }, card("w1", "r1")]));
+    expect(headers()).toHaveLength(1);
+    expect(document.querySelector('[data-mid="r1"]')?.contains(headers()[0]!)).toBe(true);
+    await vi.waitFor(() => expect(document.querySelector('[data-mid="w1"]')?.textContent).toContain("Pick a time"));
+    await draw(transcript([card("w1", "m2")]));
+    expect(headers()).toHaveLength(1);
+    expect(document.querySelector('[data-mid="w1"]')?.contains(headers()[0]!)).toBe(true);
+  });
+
   it("labels a copy of a card the run waits on the same way", async () => {
     await draw(transcript([{
       id: "c1", parentId: "m2", role: "bot", kind: "options", at: at(3), automation: line("run-1", { needsYou: true }),

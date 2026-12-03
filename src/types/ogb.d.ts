@@ -215,6 +215,10 @@ const __APP_VERSION__: string;
         add?: (choice: "cloud" | "link" | "address", link?: string, code?: string) => Promise<import("../../electron/server-probe.mjs").ConnectOutcome | boolean | void>;
         /** Finds the MausBot server at what the Connect sheet holds, without connecting. Absent on an older app. */
         probe?: (address: string, code?: string) => Promise<import("../../electron/server-probe.mjs").ServerProbe>;
+      tailscalePeers?: () => Promise<{
+        tailnet: { name: string | null; magicDnsSuffix: string | null } | null;
+        peers: Array<{ id: string; hostName: string; dnsName: string | null; tailnet: string | null; addresses: string[]; os: string | null; online: boolean; active: boolean }>;
+      }>;
         /** The colour of the place this page is (This computer's too), and whether it can be changed here. Absent on an
          * older app. */
         look?: () => Promise<import("../../electron/place-look.mjs").PlaceLook | null>;
@@ -532,7 +536,7 @@ const __APP_VERSION__: string;
       credentialStore?: { unreadable(): Promise<boolean>; reset(): Promise<"reset" | "cancelled" | "quitting" | "failed" | "readable"> };
       /** Save a provider credential through Electron's OS-backed store. */
       setCredential?(
-        name: "openaiApiKey" | "anthropicApiKey" | "openrouterApiKey" | "mistralApiKey" | "cerebrasApiKey" | "groqApiKey" | "greenferenceApiKey" | "modelgoApiKey" | "metaApiKey" | "deepseekApiKey" | "openaiCompatApiKey" | "composioApiKey" | "xaiApiKey" | "boxToken" | "opencodeGoApiKey" | "ttsKey" | "fishAudioKey" | "geminiTtsKey" | "cartesiaTtsKey" | "jevApiKey" | "openrouterDeciderKey" | "workersAiToken" | "customDeciderKey" | "openaiImageApiKey" | "customImageApiKey" | "openaiLiveKey" | "tregApiKey" | "postizApiKey" | "geminiImageApiKey",
+        name: "openaiApiKey" | "anthropicApiKey" | "openrouterApiKey" | "mistralApiKey" | "minimaxApiKey" | "cerebrasApiKey" | "groqApiKey" | "greenferenceApiKey" | "modelgoApiKey" | "metaApiKey" | "deepseekApiKey" | "openaiCompatApiKey" | "composioApiKey" | "xaiApiKey" | "boxToken" | "opencodeGoApiKey" | "ttsKey" | "fishAudioKey" | "geminiTtsKey" | "cartesiaTtsKey" | "jevApiKey" | "openrouterDeciderKey" | "workersAiToken" | "customDeciderKey" | "openaiImageApiKey" | "customImageApiKey" | "openaiLiveKey" | "tregApiKey" | "postizApiKey" | "geminiImageApiKey",
         value: string,
         options?: { everyClaudeBot?: false },
       ): Promise<ConfigStatus>;
@@ -547,6 +551,8 @@ const __APP_VERSION__: string;
         install(): Promise<void>;
         /** The person saw the line that the app updated itself: it is not shown again. */
         seen?(): Promise<void>;
+        /** Settings → Updates: whether the app fetches and installs updates by itself. Answers the new state. */
+        setAutomatic?(on: boolean): Promise<UpdaterState>;
         onState(cb: (s: UpdaterState) => void): () => void;
       };
       /** Update all on Settings → Devices, this computer's own page only (electron/update-all.mjs). `survey(fresh)`: each
@@ -644,6 +650,8 @@ export interface UpdaterState {
   installsByItself?: boolean;
   /** the version the app updated itself to while the person was away, until they have seen it said */
   updated?: string;
+  /** false once the person turned automatic updates off: nothing is checked, downloaded or installed until they ask */
+  automatic?: boolean;
 }
 
 export interface CompanionAccountState {
@@ -665,7 +673,7 @@ export interface CompanionAccountState {
 export type AndroidUsbDevice = {
   serial: string;
   state: string;
-  connection: "usb";
+  connection: "usb" | "network";
   model: string;
   product?: string;
   transportId?: string;

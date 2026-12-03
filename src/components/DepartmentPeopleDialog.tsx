@@ -1,337 +1,282 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, Loader2, Plus, Star, Trash2, UserPlus, Users, X } from "lucide-react";
+import { MoreHorizontal, X } from "lucide-react";
 
-import type { GrantedLevel } from "../../shared/bot-access";
 import type { DepartmentPerson } from "../../shared/departments";
+import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { cn } from "@/lib/cn";
 import { saveDepartmentMembers } from "@/lib/department-api";
+import { personForEmail, personKey, suggestPeople, withChange, withoutPerson, withPerson, type OrganizationMember } from "@/lib/department-people";
 import { t } from "@/lib/i18n";
 import { imeComposing } from "@/lib/send-key";
 import { api } from "@/state/store";
-import { Select } from "./Select";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { MENU_ROW, MENU_SHEET } from "./menu-recipe";
+import { SidebarPopoverMenu } from "./SidebarPopoverMenu";
+import { PersonFace } from "./TeamOwner";
 
-interface TeamMemberOption {
-  email: string;
-  name?: string;
-  role?: string;
-}
+const NOBODY: DepartmentPerson[] = [];
 
-function initialsOf(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
+const face = (name: string, email: string, size: number) => <PersonFace person={{ name, email, role: "" }} size={size} />;
 
+type Choice = { kind: "member"; member: OrganizationMember } | { kind: "invite"; person: DepartmentPerson };
+
+/** A department's people, changed one at a time and saved as each change is made. On a Team Cloud the list is the
+ * access itself: its people see and chat with the department's bots, and a Lead edits them and looks after this list.
+ * Someone added by an address that nobody in the Organization has gets that access once they sign in. */
 export function DepartmentPeopleDialog({ section, onClose }: { section: string; onClose: () => void }) {
   const dispatch = useStoreDispatch();
-  const state = useStoreSelector((s) => ({ departmentMeta: s.departmentMeta, config: s.config }), sameFields);
-  const initial = state.departmentMeta.members[section] ?? [];
-  const [people, setPeople] = useState<DepartmentPerson[]>(initial);
-  const [workspacePeople, setWorkspacePeople] = useState<TeamMemberOption[]>([]);
-  const [customName, setCustomName] = useState("");
-  const [customEmail, setCustomEmail] = useState("");
-  const [customRole, setCustomRole] = useState("");
-  const [customLead, setCustomLead] = useState(false);
-  const [syncBotAccess, setSyncBotAccess] = useState(Boolean(state.config?.team));
-  const [accessLevel, setAccessLevel] = useState<GrantedLevel>("chat");
-  const [saving, setSaving] = useState(false);
+  const { stored, team } = useStoreSelector((s) => ({ stored: s.departmentMeta.members[section] ?? NOBODY, team: Boolean(s.config?.team) }), sameFields);
+  const [pending, setPending] = useState<DepartmentPerson[] | null>(null);
+  const [members, setMembers] = useState<OrganizationMember[] | null>(null);
+  const [query, setQuery] = useState("");
+  const [highlight, setHighlight] = useState(0);
   const [error, setError] = useState("");
+  const [editing, setEditing] = useState<{ key: string; title: string } | null>(null);
+  const latest = useRef<DepartmentPerson[] | null>(null);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const alive = useRef(true);
   const dialog = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const id = useId();
+  const people = pending ?? stored;
+
+  const titling = useRef<{ key: string; title: string } | null>(null);
+  const editTitle = (next: { key: string; title: string } | null) => {
+    titling.current = next;
+    setEditing(next);
+  };
+
+  useModalDialog(dialog, () => {
+    if (titling.current) return editTitle(null);
+    onClose();
+  });
 
   useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialog.current?.querySelector<HTMLElement>("input")?.focus();
-    return () => { if (opener?.isConnected) opener.focus(); };
+    field.current?.focus();
+    return () => { alive.current = false; };
   }, []);
 
   useEffect(() => {
-    if (!state.config?.team) return;
-    let alive = true;
-    void api<{ people?: TeamMemberOption[] }>("/api/team/people")
-      .then((res) => { if (alive && Array.isArray(res.people)) setWorkspacePeople(res.people); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [state.config?.team]);
+    if (!team) return;
+    void api<{ people?: OrganizationMember[] }>("/api/team/people")
+      .then((res) => { if (alive.current) setMembers(Array.isArray(res.people) ? res.people : []); })
+      .catch(() => { if (alive.current) setMembers([]); });
+  }, [team]);
 
-  const hasEmail = (email: string) => {
-    const target = email.trim().toLowerCase();
-    return people.some((p) => (p.email ?? "").trim().toLowerCase() === target);
-  };
+  const names = useMemo(() => new Map((members ?? []).map((member) => [member.email.trim().toLowerCase(), member.name?.trim() ?? ""])), [members]);
+  const nameOf = (person: DepartmentPerson) => names.get(personKey(person)) || person.name;
 
-  const toggleWorkspaceMember = (member: TeamMemberOption) => {
-    const email = member.email.trim().toLowerCase();
-    if (hasEmail(email)) {
-      setPeople((prev) => prev.filter((p) => (p.email ?? "").trim().toLowerCase() !== email));
-    } else {
-      const displayName = member.name?.trim() || member.email;
-      setPeople((prev) => [
-        ...prev,
-        { id: email, name: displayName, email, role: member.role && member.role !== "member" ? member.role : undefined },
-      ]);
-    }
-  };
+  const choices = useMemo<Choice[]>(() => {
+    const found: Choice[] = suggestPeople(members ?? [], people, query).map((member) => ({ kind: "member", member }));
+    if (found.length > 0) return found;
+    const typed = personForEmail(members ?? [], query);
+    return typed && !people.some((person) => personKey(person) === personKey(typed)) ? [{ kind: "invite", person: typed }] : [];
+  }, [members, people, query]);
+  const active = Math.min(highlight, Math.max(choices.length - 1, 0));
 
-  const addCustomPerson = () => {
-    const name = customName.trim();
-    if (!name) return;
-    const email = customEmail.trim().toLowerCase() || undefined;
-    const role = customRole.trim() || undefined;
-    const id = email ?? `person:${name.toLowerCase().replace(/\s+/g, "-")}:${Date.now()}`;
-    setPeople((prev) => {
-      if (email && prev.some((p) => (p.email ?? "").toLowerCase() === email)) {
-        return prev.map((p) => (p.email ?? "").toLowerCase() === email ? { ...p, name, role, lead: customLead || p.lead } : p);
-      }
-      return [...prev, { id, name, ...(email ? { email } : {}), ...(role ? { role } : {}), ...(customLead ? { lead: true } : {}) }];
-    });
-    setCustomName("");
-    setCustomEmail("");
-    setCustomRole("");
-    setCustomLead(false);
-  };
-
-  const toggleLead = (id: string) => {
-    setPeople((prev) => prev.map((p) => p.id === id ? { ...p, lead: !p.lead } : p));
-  };
-
-  const removePerson = (id: string) => {
-    setPeople((prev) => prev.filter((p) => p.id !== id));
-  };
-
-  const save = async () => {
-    if (saving) return;
-    setSaving(true);
+  /** Shows the change at once, then saves the whole list. Saves run one after another, and one that a newer change
+   * has overtaken is skipped. A save that fails puts back what the server last kept. */
+  const change = (edit: (now: DepartmentPerson[]) => DepartmentPerson[]) => {
+    const next = edit(latest.current ?? stored);
+    latest.current = next;
+    setPending(next);
     setError("");
-    try {
-      const result = await saveDepartmentMembers(section, people, {
-        syncBotAccess: Boolean(state.config?.team) && syncBotAccess,
-        accessLevel,
-      });
-      dispatch({ type: "departmentMeta", departmentMeta: result.departmentMeta });
-      onClose();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-      setSaving(false);
-    }
+    queue.current = queue.current.then(async () => {
+      if (latest.current !== next) return;
+      try {
+        const result = await saveDepartmentMembers(section, next.map((person) => ({ ...person, name: nameOf(person) })));
+        dispatch({ type: "departmentMeta", departmentMeta: result.departmentMeta });
+        if (latest.current === next) {
+          latest.current = null;
+          if (alive.current) setPending(null);
+        }
+      } catch {
+        latest.current = null;
+        if (!alive.current) return;
+        setPending(null);
+        setError(t("team.people.saveFailed"));
+      }
+    });
   };
 
-  const hasEmails = people.some((p) => Boolean(p.email?.includes("@")));
+  const add = (choice: Choice) => {
+    const person = choice.kind === "member"
+      ? { id: choice.member.email, name: choice.member.name || choice.member.email, email: choice.member.email }
+      : choice.person;
+    change((now) => withPerson(now, person));
+    setQuery("");
+    setHighlight(0);
+    field.current?.focus();
+  };
+
+  const submit = () => {
+    const choice = choices[active];
+    if (choice) return add(choice);
+    if (!query.trim()) return;
+    setError(t(team ? "team.people.noMatch" : "team.people.invalidEmail"));
+  };
+
+  const saveTitle = () => {
+    const edit = titling.current;
+    if (!edit) return;
+    const now = people.find((person) => personKey(person) === edit.key);
+    if (now && (now.role ?? "") !== edit.title.trim()) change((list) => withChange(list, edit.key, { role: edit.title }));
+    editTitle(null);
+  };
+
+  const listId = `${id}-choices`;
+  const optionId = (index: number) => `${id}-choice-${index}`;
+  const open = choices.length > 0;
 
   return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}
-    >
+    <div className="ui-scrim fixed inset-0 z-50 flex items-center justify-center p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div
         ref={dialog}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="department-people-title"
-        className="max-h-[90vh] w-full max-w-[480px] overflow-y-auto rounded-2xl border border-hairline/50 bg-panel p-5 text-ink shadow-2xl"
-        onKeyDown={(event) => {
-          if (imeComposing(event.nativeEvent)) { event.stopPropagation(); return; }
-          if (event.key === "Escape" && !saving) { event.stopPropagation(); onClose(); }
-        }}
+        aria-labelledby={`${id}-title`}
+        tabIndex={-1}
+        data-department-people={section}
+        className="ui-modal flex max-h-[min(40rem,calc(100dvh-2rem))] w-full max-w-[440px] flex-col text-ink outline-none"
       >
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Users size={18} className="text-accent" />
-            <h2 id="department-people-title" className="text-[17px] font-semibold">
-              {t("team.people.title", { name: section })}
-            </h2>
+        <div className="flex items-start gap-3 px-5 pb-3 pt-5">
+          <div className="min-w-0 flex-1">
+            <h2 id={`${id}-title`} className="truncate text-[20px] font-semibold leading-7 tracking-[-0.01em]">{t("team.people.title", { name: section })}</h2>
+            <p data-people-count className="text-[12px] leading-4 tabular-nums text-ink-tertiary">
+              {people.length === 1 ? t("team.people.countOne") : t("team.people.countMany", { count: people.length })}
+            </p>
           </div>
-          <button aria-label={t("team.closeDialog")} disabled={saving} onClick={onClose} className="rounded-lg p-1.5 text-ink-secondary hover:bg-raised">
-            <X size={18} />
+          <button type="button" aria-label={t("common.close")} title={t("common.close")} onClick={onClose} className="ui-icon-button -me-1.5 -mt-1 hover:bg-ink/[0.06]">
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
 
-        <p className="mb-4 text-[13px] leading-relaxed text-ink-secondary">
-          {t("team.people.intro", { name: section })}
-        </p>
-
-        {workspacePeople.length > 0 && (
-          <div className="mb-4">
-            <div className="mb-1.5 text-[12px] font-medium text-ink-secondary">{t("team.people.workspaceMembers")}</div>
-            <div className="max-h-36 space-y-1 overflow-y-auto rounded-xl border border-hairline/40 bg-inset/60 p-1.5">
-              {workspacePeople.map((member) => {
-                const selected = hasEmail(member.email);
-                const label = member.name?.trim() || member.email;
-                return (
-                  <button
-                    key={member.email}
-                    type="button"
-                    disabled={saving}
-                    onClick={() => toggleWorkspaceMember(member)}
-                    className={cn(
-                      "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors",
-                      selected ? "bg-accent/12 text-ink" : "text-ink-secondary hover:bg-raised/70 hover:text-ink",
-                    )}
-                  >
-                    <span className={cn("flex size-4 shrink-0 items-center justify-center rounded border", selected ? "border-accent bg-accent text-white" : "border-hairline")}>
-                      {selected && <Check size={11} />}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate font-medium text-ink">{label}</span>
-                    <span className="truncate text-[11px] text-ink-tertiary">{member.email}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        <div className="mb-4 rounded-xl border border-hairline/40 bg-inset/50 p-3">
-          <div className="mb-2 flex items-center gap-1.5 text-[12px] font-medium text-ink-secondary">
-            <UserPlus size={13} />
-            {t("team.people.addCustom")}
-          </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="px-5">
+          <div className="relative">
             <input
-              value={customName}
-              maxLength={120}
-              disabled={saving}
-              placeholder={t("team.people.namePlaceholder")}
-              onChange={(e) => setCustomName(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter" && !imeComposing(e.nativeEvent)) { e.preventDefault(); addCustomPerson(); } }}
-              className="rounded-lg border border-hairline/50 bg-panel px-2.5 py-1.5 text-[13px] text-ink placeholder:text-ink-tertiary"
+              ref={field}
+              type="text"
+              role="combobox"
+              dir="auto"
+              autoComplete="off"
+              spellCheck={false}
+              value={query}
+              data-people-add
+              aria-label={t(team ? "team.people.addLabel" : "team.people.addLabelLocal")}
+              placeholder={t(team ? "team.people.addLabel" : "team.people.addLabelLocal")}
+              aria-expanded={open}
+              aria-controls={open ? listId : undefined}
+              aria-activedescendant={open ? optionId(active) : undefined}
+              aria-autocomplete="list"
+              aria-describedby={error ? `${id}-error` : undefined}
+              onChange={(event) => { setQuery(event.target.value); setHighlight(0); if (error) setError(""); }}
+              onKeyDown={(event) => {
+                if (imeComposing(event.nativeEvent)) return;
+                if (event.key === "Enter") { event.preventDefault(); submit(); }
+              else if (event.key === "Escape" && query) { event.preventDefault(); setQuery(""); }
+                else if (event.key === "ArrowDown" && open) { event.preventDefault(); setHighlight((active + 1) % choices.length); }
+                else if (event.key === "ArrowUp" && open) { event.preventDefault(); setHighlight((active - 1 + choices.length) % choices.length); }
+              }}
+              className="h-9 w-full rounded-lg border border-hairline bg-inset px-3 text-[13px] text-ink outline-none placeholder:text-ink-tertiary focus:border-focus"
             />
-            <input
-              value={customRole}
-              maxLength={80}
-              disabled={saving}
-              placeholder={t("team.people.rolePlaceholder")}
-              onChange={(e) => setCustomRole(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter" && !imeComposing(e.nativeEvent)) { e.preventDefault(); addCustomPerson(); } }}
-              className="rounded-lg border border-hairline/50 bg-panel px-2.5 py-1.5 text-[13px] text-ink placeholder:text-ink-tertiary"
-            />
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <input
-              value={customEmail}
-              maxLength={200}
-              disabled={saving}
-              placeholder={t("team.people.emailPlaceholder")}
-              onChange={(e) => setCustomEmail(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter" && !imeComposing(e.nativeEvent)) { e.preventDefault(); addCustomPerson(); } }}
-              className="min-w-0 flex-1 rounded-lg border border-hairline/50 bg-panel px-2.5 py-1.5 text-[13px] text-ink placeholder:text-ink-tertiary"
-            />
-            <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-hairline/40 bg-panel px-2.5 py-1.5 text-[12px] text-ink-secondary">
-              <input type="checkbox" checked={customLead} disabled={saving} onChange={(e) => setCustomLead(e.target.checked)} className="accent-accent" />
-              {t("team.people.lead")}
-            </label>
-            <button
-              type="button"
-              disabled={saving || !customName.trim()}
-              onClick={addCustomPerson}
-              className="inline-flex items-center gap-1 rounded-lg bg-raised px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-control disabled:opacity-40"
-            >
-              <Plus size={13} /> {t("common.add")}
-            </button>
-          </div>
-        </div>
-
-        <div className="mb-3">
-          <div className="mb-1.5 flex items-center justify-between text-[12px] font-medium text-ink-secondary">
-            <span>{people.length === 1 ? t("team.people.countOne") : t("team.people.countMany", { count: people.length })}</span>
-          </div>
-          {people.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-hairline/50 px-3 py-4 text-center text-[12px] text-ink-tertiary">
-              {t("team.people.empty")}
-            </div>
-          ) : (
-            <div className="max-h-48 space-y-1.5 overflow-y-auto">
-              {people.map((person) => (
-                <div key={person.id} className="flex items-center gap-2.5 rounded-xl border border-hairline/40 bg-card px-3 py-2">
-                  <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent/15 text-[11px] font-semibold text-accent">
-                    {initialsOf(person.name)}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-[13px] font-medium text-ink">{person.name}</span>
-                      {person.lead && (
-                        <span className="rounded-full bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-accent">
-                          {t("team.people.lead")}
+            {open && (
+              <ul id={listId} role="listbox" data-people-choices aria-label={t(team ? "team.people.addLabel" : "team.people.addLabelLocal")}
+                className={cn(MENU_SHEET, "absolute inset-x-0 top-full z-10 mt-1")}>
+                {choices.map((choice, index) => {
+                  const email = choice.kind === "member" ? choice.member.email : choice.person.email ?? "";
+                  const name = choice.kind === "member" ? choice.member.name || email : choice.person.name;
+                  return (
+                    <li
+                      key={email}
+                      id={optionId(index)}
+                      role="option"
+                      aria-selected={index === active}
+                      data-people-choice={email}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onMouseEnter={() => setHighlight(index)}
+                      onClick={() => add(choice)}
+                      className={cn(MENU_ROW, "h-auto min-h-[30px] cursor-default gap-2.5 py-1.5", index === active && "bg-ink/[0.06]")}
+                    >
+                      {face(name, email, 20)}
+                      {choice.kind === "member" ? (
+                        <span className="flex min-w-0 flex-1 items-baseline gap-2">
+                          <span className="truncate font-medium">{name}</span>
+                          <span className="min-w-0 truncate text-[12px] text-ink-tertiary">{email}</span>
                         </span>
+                      ) : (
+                        <span className="min-w-0 flex-1 truncate">{t("team.people.invite", { email })}</span>
                       )}
-                    </div>
-                    {(person.role || person.email) && (
-                      <div className="truncate text-[11px] text-ink-tertiary">
-                        {[person.role, person.email].filter(Boolean).join(" · ")}
-                      </div>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={saving}
-                    title={t("team.people.lead")}
-                    onClick={() => toggleLead(person.id)}
-                    className={cn("rounded-lg p-1.5 transition-colors", person.lead ? "text-accent hover:bg-raised" : "text-ink-tertiary hover:bg-raised hover:text-ink")}
-                  >
-                    <Star size={14} fill={person.lead ? "currentColor" : "none"} />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={saving}
-                    aria-label={t("team.people.remove", { name: person.name })}
-                    onClick={() => removePerson(person.id)}
-                    className="rounded-lg p-1.5 text-ink-tertiary hover:bg-danger/10 hover:text-danger"
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {state.config?.team && hasEmails && (
-          <div className="mb-3 rounded-xl border border-hairline/40 bg-inset/50 p-3">
-            <label className="flex cursor-pointer items-start gap-2.5">
-              <input
-                type="checkbox"
-                checked={syncBotAccess}
-                disabled={saving}
-                onChange={(e) => setSyncBotAccess(e.target.checked)}
-                className="mt-0.5 accent-accent"
-              />
-              <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-medium text-ink">{t("team.people.syncAccess", { name: section })}</div>
-                <div className="text-[11px] text-ink-tertiary">{t("team.people.syncAccessHint")}</div>
-              </div>
-              {syncBotAccess && (
-                <Select
-                  size="sm"
-                  value={accessLevel}
-                  disabled={saving}
-                  onChange={(e) => setAccessLevel(e.target.value as GrantedLevel)}
-                  className="shrink-0"
-                >
-                  <option value="view">{t("team.people.levelView")}</option>
-                  <option value="chat">{t("team.people.levelChat")}</option>
-                  <option value="edit">{t("team.people.levelEdit")}</option>
-                </Select>
-              )}
-            </label>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
-        )}
-
-        {error && <p role="alert" className="mb-3 text-[13px] text-danger">{error}</p>}
-
-        <div className="mt-4 flex justify-end gap-2">
-          <button type="button" disabled={saving} onClick={onClose} className="rounded-lg px-3 py-2 text-[13px] text-ink-secondary hover:bg-raised">
-            {t("common.cancel")}
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void save()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-[13px] font-medium text-white hover:brightness-110 disabled:opacity-40"
-          >
-            {saving && <Loader2 size={14} className="animate-spin" />}
-            {saving ? t("team.saving") : t("common.save")}
-          </button>
+          {error ? (
+            <p id={`${id}-error`} role="alert" className="mt-1.5 text-[12px] leading-4 text-danger">{error}</p>
+          ) : team ? (
+            <p className={cn("mt-1.5 text-[12px] leading-4 text-ink-tertiary", open && "invisible")}>{t("team.people.addHint", { name: section })}</p>
+          ) : null}
         </div>
+
+        <ul data-people-list aria-label={t("team.people.title", { name: section })} className="mt-3 min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+          {people.length === 0 && <li className="px-2 py-6 text-center text-[13px] text-ink-secondary">{t("team.people.none", { name: section })}</li>}
+          {people.map((person) => {
+            const key = personKey(person);
+            const name = nameOf(person);
+            const invited = team && members !== null && Boolean(person.email) && !names.has(key);
+            const outside = team && members !== null && !person.email;
+            const lead = person.lead === true;
+            return (
+              <li key={key} data-person-row={key} data-person-invited={invited ? "true" : undefined} data-person-lead={lead ? "true" : undefined}
+                className="flex min-h-12 items-center gap-3 rounded-lg px-2 py-1.5">
+                {face(name, person.email ?? key, 32)}
+                <div className="min-w-0 flex-1">
+                  {editing?.key === key ? (
+                    <input
+                      autoFocus
+                      dir="auto"
+                      maxLength={80}
+                      value={editing.title}
+                      data-person-title-field
+                      aria-label={t("team.people.titleFor", { name })}
+                      placeholder={t("team.people.titlePlaceholder")}
+                      onChange={(event) => editTitle({ key, title: event.target.value })}
+                      onKeyDown={(event) => { if (event.key === "Enter" && !imeComposing(event.nativeEvent)) { event.preventDefault(); saveTitle(); } }}
+                      onBlur={saveTitle}
+                      className="h-7 w-full rounded-lg border border-hairline bg-inset px-2 text-[13px] text-ink outline-none placeholder:text-ink-tertiary focus:border-focus"
+                    />
+                  ) : (
+                    <p className="flex min-w-0 items-baseline gap-1.5 text-[13px] leading-[18px]">
+                      <span className="truncate font-medium text-ink" title={name}>{name}</span>
+                      {person.role && <span data-person-title className="min-w-0 shrink-[2] truncate text-ink-tertiary" title={person.role}>· {person.role}</span>}
+                    </p>
+                  )}
+                  <p className="truncate text-[12px] leading-4 text-ink-tertiary" title={person.email}>{outside ? t("team.people.outside") : person.email}</p>
+                </div>
+                {lead && <span data-person-lead-label className="shrink-0 text-[12px] leading-4 text-ink-secondary">{t("team.people.lead")}</span>}
+                {invited && <span data-person-invited-label className="shrink-0 text-[12px] leading-4 text-ink-tertiary">{t("team.people.invited")}</span>}
+                <SidebarPopoverMenu
+                  ariaLabel={t("team.people.actionsFor", { name })}
+                  align="end"
+                  triggerClassName="shrink-0 rounded-lg"
+                  triggerTitle={t("team.people.actionsFor", { name })}
+                  items={[
+                    { key: "lead", label: t(lead ? "team.people.removeLead" : "team.people.makeLead"), onSelect: () => change((now) => withChange(now, key, { lead: !lead })) },
+                    { key: "title", label: t("team.people.setTitle"), onSelect: () => editTitle({ key, title: person.role ?? "" }) },
+                    { key: "remove", label: t("team.people.removeFrom", { name: section }), separatorBefore: true, onSelect: () => change((now) => withoutPerson(now, key)) },
+                  ]}
+                  renderTrigger={({ open: shown }) => (
+                    <span data-person-menu className={cn("flex size-8 items-center justify-center rounded-lg text-ink-secondary hover:bg-ink/[0.06] hover:text-ink", shown && "bg-ink/[0.06] text-ink")}>
+                      <MoreHorizontal size={16} aria-hidden="true" />
+                    </span>
+                  )}
+                />
+              </li>
+            );
+          })}
+        </ul>
       </div>
     </div>,
     document.body,

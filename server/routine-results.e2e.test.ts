@@ -81,6 +81,9 @@ it("reports every run into the bot's main thread while fresh executions, approva
     expect((await currentBot()).mainThreadId, "writing in another thread leaves the main one alone").toBe(originalThread);
     await api("PATCH", `/api/bots/${bot.id}`, { mainThreadChoice: live });
     expect((await currentBot()).mainThreadId).toBe(live);
+    const { run: sticky } = await api("POST", `/api/routines/${routine.id}/run`, undefined, 201);
+    expect(sticky.resultsThreadId).toBe(originalThread);
+    await expect.poll(async () => (await messages(originalThread)).some((message) => message.automation?.runId === sticky.id), { timeout: 15_000 }).toBe(true);
     const { task: chosenTask } = await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Chosen reports" }, 201);
     const dedicated = chosenTask.threadId as string;
     await api("PATCH", `/api/routines/${routine.id}`, { resultsThreadId: dedicated });
@@ -89,12 +92,12 @@ it("reports every run into the bot's main thread while fresh executions, approva
     const { task: legacy } = await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Retained destination · Results" }, 201);
     await api("PATCH", `/api/routines/${routine.id}`, { resultsThreadId: legacy.threadId });
     const { run: moved } = await api("POST", `/api/routines/${routine.id}/run`, undefined, 201);
-    expect(moved.resultsThreadId).toBe(live);
+    expect(moved.resultsThreadId).toBe(legacy.threadId);
     await expect.poll(async () => (await runState(moved.id))?.status, { timeout: 15_000 }).toBe("completed");
-    expect((await api("GET", "/api/routines")).routines.find((candidate: any) => candidate.id === routine.id).resultsThreadId).toBeUndefined();
+    expect((await api("GET", "/api/routines")).routines.find((candidate: any) => candidate.id === routine.id).resultsThreadId).toBe(legacy.threadId);
     expect((await currentBot()).tasks.some((task: any) => task.threadId === legacy.threadId)).toBe(true);
-    expect((await messages(live)).filter((message) => message.automation)).toHaveLength(1);
-    expect((await messages(originalThread)).filter((message) => message.automation)).toHaveLength(2);
+    expect((await messages(legacy.threadId)).filter((message) => message.automation)).toHaveLength(1);
+    expect((await messages(originalThread)).filter((message) => message.automation)).toHaveLength(3);
     await api("PATCH", `/api/routines/${routine.id}`, { resultsThreadId: dedicated });
 
     const gate = join(fixture.info.dataDir, "results-finish");

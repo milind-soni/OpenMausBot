@@ -154,9 +154,9 @@ export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, e
   const storedMode = useCallMode();
   const onCall = useOnCall();
   const media = useLiveMedia();
-  const turnsHere = !ready || listensHere(capabilities, config);
-  const callMode = effectiveCallMode(storedMode, { turnsHere, canLive: true });
-  const turnsHelp = turnsHere ? null : callCapabilityHelp(capabilities, Boolean(speechBridge(config)?.speechStart), missingListenKey(capabilities, config));
+  const turnsCanRun = !ready || capabilities.dictation.available;
+  const callMode = effectiveCallMode(storedMode, { turnsCanRun, canLive: true });
+  const turnsHelp = !ready || listensHere(capabilities, config) ? null : callCapabilityHelp(capabilities, Boolean(speechBridge(config)?.speechStart), missingListenKey(capabilities, config));
   // As the call button, which hides while Live is the mode and its line is held on another device.
   const lineHeldElsewhere = callMode === "live" && liveLineHeldElsewhere(media, liveCall);
   const calling = callBotId !== undefined && (onCall === callBotId || isLiveCallRunning(media.phase) || lineHeldElsewhere);
@@ -185,7 +185,7 @@ export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, e
         note: unavailable ? `${unavailable.label}. ${unavailable.reason}` : undefined,
         icon: entry.id === "live" ? <Phone size={16} /> : <AudioLines size={16} />,
         trailing: callMode === entry.id ? check : undefined,
-        disabled: calling || Boolean(unavailable),
+        disabled: calling || (Boolean(unavailable) && !turnsCanRun),
         onSelect: () => requestCallStart(callBotId, entry.id),
       };
     })),

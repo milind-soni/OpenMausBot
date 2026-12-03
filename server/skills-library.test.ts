@@ -10,6 +10,7 @@ process.env.OMB_DATA_DIR = mkdtempSync(join(tmpdir(), "omb-skills-library-"));
 
 const library = await import("./skill-library.ts");
 const skills = await import("./skills.ts");
+const { skillsSystemPrompt } = await import("./skills-index.ts");
 const config = await import("./config.ts");
 
 const SKILL = (name: string, body = "Do the thing.") =>
@@ -251,9 +252,9 @@ describe("assignment resolution", () => {
     skills.setSkillEnabled(bot, "own-skill", true);
     library.installLibrarySkill({ name: "library-skill", instructions: SKILL("library-skill"), source: "lib", reviewState: "approved" });
 
-    const without = skills.skillsSystemPrompt(bot);
+    const without = skillsSystemPrompt(bot);
     expect(without).not.toContain("library-skill");
-    const withLibrary = skills.skillsSystemPrompt(bot, ["library-skill"]);
+    const withLibrary = skillsSystemPrompt(bot, ["library-skill"]);
     expect(withLibrary).toContain("library-skill");
     expect(withLibrary).toContain(JSON.stringify(join(library.skillsLibraryRoot(), "skills", "library-skill", "SKILL.md")));
     expect(withLibrary).toContain("own-skill");

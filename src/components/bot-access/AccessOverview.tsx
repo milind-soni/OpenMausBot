@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronLeft, Search } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, Search, UserPlus } from "lucide-react";
 
 import { sharedLevel, type BotAccess } from "../../../shared/bot-access";
 import { botOwner } from "../../../shared/bot-owner";
+import { openExternalLink } from "@/lib/app-links";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { type Bot } from "@/state/store";
 import { ownerOf, useTeamPeople, type TeamPeople, type TeamPerson } from "@/state/team-people";
 import { BotAvatar } from "../Avatar";
+import { useTeamInviteLink } from "../InvitePeople";
 import { PersonFace } from "../TeamOwner";
 import { accessOfBot, saveAccess, withPerson } from "./access";
 import { UndoToast, useTeamName } from "./ShareBotButton";
@@ -137,8 +139,23 @@ function BotList({ bots, anyBots, team, onOpen }: { bots: Bot[]; anyBots: boolea
   );
 }
 
+/** A team of admins alone: who could be here, and the way to bring them in. */
+function NoPeople() {
+  const invite = useTeamInviteLink();
+  return (
+    <div data-access-no-people="" className="flex flex-col items-start gap-3">
+      <p className="text-[13px] text-ink-secondary">{t("botAccess.overview.noPeople")}</p>
+      {invite && (
+        <button type="button" data-access-invite="" onClick={() => void openExternalLink(invite)} className="ui-button gap-1.5">
+          <UserPlus size={16} aria-hidden="true" />{t("sidebar.invitePeople")}<ArrowUpRight size={12} aria-hidden="true" className="text-ink-tertiary" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 function PeopleList({ people, anyPeople, bots, onOpen }: { people: TeamPerson[]; anyPeople: boolean; bots: Bot[]; onOpen: (email: string) => void }) {
-  if (!anyPeople) return <p className="text-[13px] text-ink-secondary">{t("botAccess.overview.noPeople")}</p>;
+  if (!anyPeople) return <NoPeople />;
   if (!people.length) return <p className="text-[13px] text-ink-secondary">{t("botAccess.noMatch")}</p>;
   return (
     <ul className={LIST}>
