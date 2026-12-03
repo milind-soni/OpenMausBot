@@ -10049,6 +10049,7 @@
   "serverError.chat.ownerOrAdmin": "Só o dono ou um admin pode fazer isso.",
   "serverError.routine.checks": "Escolha o que verificar: agenda, e-mail e execuções.",
   "serverError.routine.checksRepeat": "As verificações precisam de uma rotina de bot que se repita.",
+  "serverError.routine.severalBots": "Só uma rotina de bot sem verificações, resumo ou conversa mantida pode rodar para vários bots",
   "serverError.routine.access": "Escolha acesso para ler e criar rascunhos ou nenhum acesso.",
   "serverError.routine.deliver": "Só uma rotina de bot pode enviar para o Resumo.",
   "serverError.department.chiefOnlyExtra": "Só um chefe de gabinete pode coordenar outras equipes que já existem.",

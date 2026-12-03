@@ -1,0 +1,113 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { cleanRoutineBots, MAX_ROUTINE_BOTS, occurrenceRoutineId, routineBots } from "./routine-lanes.ts";
+import { loadRoutine } from "./routine-load.ts";
+import { RoutineManager, type RoutineInput, type RoutineManagerOptions } from "./routines.ts";
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const START = Date.parse("2026-12-01T08:00:00Z");
+const base: RoutineInput = {
+  name: "Morning sweep", prompt: "Sweep your inbox", botId: "bot-a", botIds: ["bot-a", "bot-b"],
+  schedule: { type: "interval", everyMinutes: 5, anchorAt: START },
+};
+
+function harness() {
+  const dir = mkdtempSync(join(tmpdir(), "omb-routine-bots-"));
+  dirs.push(dir);
+  let now = START;
+  let thread = 0;
+  const started: Array<{ botId: string; threadId: string }> = [];
+  const options: RoutineManagerOptions = {
+    file: join(dir, "routines.json"),
+    now: () => now,
+    botState: () => "ready",
+    createTask: () => ({ threadId: `thread-${++thread}` }),
+    startTurn: async (botId, threadId) => { started.push({ botId, threadId }); },
+  };
+  const manager = new RoutineManager(options);
+  const finish = (threadId: string) => manager.handleRuntimeEvent({
+    eventId: `done-${threadId}`, provider: "fake", threadId, createdAt: new Date(now).toISOString(), type: "turn.completed", ok: true,
+  });
+  return { manager, options, started, finish, setNow: (value: number) => (now = value) };
+}
+
+describe("routine bots", () => {
+  it("keeps the routine's own bot first, drops repeats and stays unset for one bot", () => {
+    expect(cleanRoutineBots("bot-a", ["bot-b", " bot-a ", "bot-b", "", 7])).toEqual(["bot-a", "bot-b"]);
+    expect(cleanRoutineBots("bot-a", ["bot-a"])).toBeUndefined();
+    expect(cleanRoutineBots("bot-a", undefined)).toBeUndefined();
+    expect(cleanRoutineBots("bot-a", Array.from({ length: 20 }, (_, i) => `bot-${i}`))).toHaveLength(MAX_ROUTINE_BOTS);
+    expect(routineBots({ botId: "bot-a" })).toEqual(["bot-a"]);
+    expect(routineBots({ botId: "bot-a", botIds: ["bot-b", "bot-a"] })).toEqual(["bot-a", "bot-b"]);
+  });
+
+  it("keeps the routine's own bot on the old occurrence id and gives other bots a short one", () => {
+    const routine = { botId: "bot-a", botIds: ["bot-a", "8f2b6c1e-4d3a-4b5c-9e7f-0a1b2c3d4e5f"] };
+    expect(occurrenceRoutineId(routine, "r1", "bot-a")).toBe("r1");
+    expect(occurrenceRoutineId(routine, "r1", routine.botIds[1])).toBe("r1:8f2b6c1e-4d3a-4b");
+    expect(occurrenceRoutineId({ botId: "bot-a" }, "r1", "bot-z")).toBe("r1");
+  });
+
+  it("starts one run per bot when a routine is due, each in its own chat", async () => {
+    const h = harness();
+    h.manager.create(base);
+    h.setNow(START + 5 * 60_000); await h.manager.tick();
+    await expect.poll(() => h.started.map((start) => start.botId).sort()).toEqual(["bot-a", "bot-b"]);
+    const runs = h.manager.listRuns().filter((run) => !run.skipped);
+    expect(runs.map((run) => run.botId).sort()).toEqual(["bot-a", "bot-b"]);
+    expect(new Set(runs.map((run) => run.threadId)).size).toBe(2);
+  });
+
+  it("does not let one bot's running turn skip another bot's occurrence", async () => {
+    const h = harness();
+    h.manager.create(base);
+    h.setNow(START + 5 * 60_000); await h.manager.tick();
+    await expect.poll(() => h.started.length).toBe(2);
+    const b = h.started.find((start) => start.botId === "bot-b")!;
+    h.finish(b.threadId);
+    h.setNow(START + 10 * 60_000); await h.manager.tick();
+    // bot-a is still on its first run, so only its own second occurrence is skipped.
+    await expect.poll(() => h.started.filter((start) => start.botId === "bot-b").length).toBe(2);
+    expect(h.started.filter((start) => start.botId === "bot-a")).toHaveLength(1);
+    expect(h.manager.listRoutines()[0].skippedRuns).toBe(1);
+  });
+
+  it("runs every bot on Run now", async () => {
+    const h = harness();
+    const routine = h.manager.create(base);
+    h.manager.runNow(routine.id);
+    await expect.poll(() => h.started.map((start) => start.botId).sort()).toEqual(["bot-a", "bot-b"]);
+  });
+
+  it("keeps a single-bot routine to one run", async () => {
+    const h = harness();
+    h.manager.create({ ...base, botIds: undefined });
+    h.setNow(START + 5 * 60_000); await h.manager.tick();
+    await expect.poll(() => h.started.length).toBe(1);
+    expect(h.started[0].botId).toBe("bot-a");
+    expect(h.manager.listRoutines()[0].botIds).toBeUndefined();
+  });
+
+  it("saves the bots, reloads them, and swaps the routine's own bot on update", () => {
+    const h = harness();
+    const routine = h.manager.create(base);
+    expect(routine.botIds).toEqual(["bot-a", "bot-b"]);
+    expect(new RoutineManager(h.options).listRoutines()[0].botIds).toEqual(["bot-a", "bot-b"]);
+    expect(loadRoutine({ ...routine, botIds: ["bot-a"] }, START)?.botIds).toBeUndefined();
+    expect(h.manager.update(routine.id, { botId: "bot-c" }).botIds).toEqual(["bot-c", "bot-b"]);
+    expect(h.manager.update(routine.id, { botIds: null }).botIds).toBeUndefined();
+  });
+
+  it("refuses several bots where one shared conversation is needed", () => {
+    const h = harness();
+    expect(() => h.manager.create({ ...base, sameConversation: true })).toThrow();
+    expect(h.manager.listRoutines()).toHaveLength(0);
+  });
+});

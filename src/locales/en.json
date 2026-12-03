@@ -10154,6 +10154,7 @@
   "serverError.chat.ownerOrAdmin": "Only the owner or an admin can do that.",
   "serverError.routine.checks": "Choose checks from calendar, mail and runs",
   "serverError.routine.checksRepeat": "Checks need a bot routine that repeats",
+  "serverError.routine.severalBots": "Only a bot routine without checks, a brief or one kept conversation can run for several bots",
   "serverError.routine.access": "Choose read-and-draft access or none",
   "serverError.routine.deliver": "Only a bot routine can deliver to the brief",
   "serverError.department.chiefOnlyExtra": "Only a Chief may manage existing additional departments",
