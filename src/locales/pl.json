@@ -5226,7 +5226,6 @@
   "canvas.addToMap": "Dodaj do mapy zespołu",
   "canvas.cloudComputer": "Pulpit w chmurze",
   "canvas.localVm": "Prywatny pulpit…",
-  "canvas.edge.running": "Działa",
   "canvas.edge.queued": "W kolejce",
   "canvas.edge.connected": "Połączono",
   "canvas.moveConfirmTitle": "Przenieść {name} do zespołu {team}?",
