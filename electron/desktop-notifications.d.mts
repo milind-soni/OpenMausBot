@@ -21,6 +21,8 @@ export interface DesktopNotificationStatus {
 export interface DesktopNotificationTest extends DesktopNotificationStatus {
   /** What the system did with the test banner; `unknown` when it said nothing in time. */
   tested: "shown" | "failed" | "unknown";
+  /** The system's own words for a failure, to copy into a bug report. */
+  detail?: string;
 }
 
 export interface DesktopNotificationsBridge {

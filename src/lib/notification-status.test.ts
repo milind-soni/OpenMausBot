@@ -21,7 +21,7 @@ describe("what the notifications row says", () => {
   it("in the desktop app, what the system said, never the page's own permission, which the app always grants", () => {
     expect(desktop("on")).toEqual({ kind: "on", system: "mac", settings: true });
     expect(desktop("blocked")).toEqual({ kind: "blocked", system: "mac", settings: true });
-    expect(desktop("unasked")).toEqual({ kind: "ask", system: "mac", settings: true });
+    expect(desktop("unasked"), "no banner yet: an app updated from before this knew nothing, so only a test can tell").toEqual({ kind: "check", system: "mac", settings: true });
     expect(desktop("asking")).toEqual({ kind: "asking", system: "mac", settings: true });
     expect(desktop("unsupported", "linux", false)).toEqual({ kind: "unavailable", system: "computer", settings: false });
     expect(desktop("blocked", "win32")).toEqual({ kind: "blocked", system: "windows", settings: true });

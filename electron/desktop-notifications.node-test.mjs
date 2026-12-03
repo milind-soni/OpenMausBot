@@ -5,18 +5,18 @@ import { createRequire } from "node:module";
 import test from "node:test";
 
 import {
-  installDesktopNotifications, parseNotificationOutcome, readWindowsNotificationsOff, SETTINGS_URL, systemNotificationState,
+  installDesktopNotifications, parseNotificationOutcome, readWindowsNotificationsOff, refusedBySystem, SETTINGS_URL, systemNotificationState,
 } from "./desktop-notifications.mjs";
 
 const CLOUD = "https://studio.example.com", COMPUTER = "http://127.0.0.1:8799";
 const NOTE = { title: "Scout resumed", body: "Results in", tag: "openmausbot:scout", botId: "scout", threadId: "work-thread" };
 
-function world({ shown = CLOUD, supported = true, mayNotify = true, picture = async () => null, platform = "darwin", saved = null, windowsOff = async () => null, answer = "show" } = {}) {
+function world({ shown = CLOUD, supported = true, mayNotify = true, picture = async () => null, platform = "darwin", saved = null, windowsOff = async () => null, answer = "show", error = "refused" } = {}) {
   const banners = [], log = [];
   class Banner extends EventEmitter {
     closed = false;
     constructor(options) { super(); this.options = options; banners.push(this); }
-    show() { log.push("show"); if (this.options.title === "Test" && answer) this.emit(answer, ...(answer === "failed" ? [{}, "refused"] : [])); }
+    show() { log.push("show"); if (this.options.title === "Test" && answer) this.emit(answer, ...(answer === "failed" ? [{}, error] : [])); }
     close() { this.closed = true; this.emit("close"); }
     static isSupported() { return supported; }
   }
@@ -258,9 +258,9 @@ test("a test the system showed turns the status on and is kept for the next laun
 
 test("on macOS a first refusal may be its question still open; a second one is blocked, and kept", async () => {
   const w = world({ answer: "failed" });
-  assert.deepEqual(await w.test(), { state: "asking", settings: true, tested: "failed" });
+  assert.deepEqual(await w.test(), { state: "asking", settings: true, tested: "failed", detail: "refused" });
   assert.equal(w.files.has("state.json"), false);
-  assert.deepEqual(await w.test(), { state: "blocked", settings: true, tested: "failed" });
+  assert.deepEqual(await w.test(), { state: "blocked", settings: true, tested: "failed", detail: "refused" });
   assert.equal(w.files.get("state.json"), '{"v":1,"last":"failed"}');
   assert.equal((await world({ answer: "failed", saved: '{"v":1,"last":"shown"}' }).test()).state, "blocked", "turned off after it worked");
 });
@@ -275,9 +275,28 @@ test("a bot's own banner counts as much as a test, either way", async () => {
   assert.equal((await w.status()).state, "on");
 });
 
-test("Windows reads its own switch; a test the system said nothing about leaves the state as it was", async () => {
-  const off = world({ platform: "win32", windowsOff: async () => true });
+test("on Windows only a toast its settings refused counts as blocked; another failure is passed on as it is", async () => {
+  const SETTINGS = "Notification failed - Settings prevent the notification from being delivered. (HRESULT: -2143420143)";
+  assert.equal(refusedBySystem("win32", SETTINGS), true);
+  assert.equal(refusedBySystem("win32", "Notification failed -  (HRESULT: -2143420140)"), true);
+  assert.equal(refusedBySystem("win32", "XML: Invalid XML, ERROR  (HRESULT: -2147024809)"), false);
+  assert.equal(refusedBySystem("darwin", "Notifications are not allowed for this application"), true);
+  const refused = world({ platform: "win32", answer: "failed", error: SETTINGS });
+  assert.deepEqual(await refused.test(), { state: "blocked", settings: true, tested: "failed", detail: SETTINGS });
+  const broken = world({ platform: "win32", answer: "failed", error: "WinAPI: Show failed, ERROR  (HRESULT: -2147024809)" });
+  assert.equal((await broken.test()).state, "on");
+  assert.equal(broken.files.has("state.json"), false);
+});
+
+test("Windows reads its own switch, at most every half minute; a test the system said nothing about leaves the state as it was", async () => {
+  let reads = 0;
+  const off = world({ platform: "win32", windowsOff: async () => { reads++; return true; } });
   assert.deepEqual(await off.status(), { state: "blocked", settings: true });
+  await off.status();
+  assert.equal(reads, 1);
+  off.at.now += 31_000;
+  await off.status();
+  assert.equal(reads, 2);
   const quiet = world({ platform: "linux", answer: null });
   quiet.at.now = 0;
   const timers = [];

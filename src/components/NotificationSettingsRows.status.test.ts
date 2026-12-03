@@ -3,7 +3,9 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
-import type { DesktopNotificationStatus, DesktopNotificationTest } from "../../electron/desktop-notifications.mjs";
+import type { DesktopNotificationStatus } from "@/lib/notification-status";
+
+type DesktopNotificationTest = DesktopNotificationStatus & { tested: "shown" | "failed" | "unknown"; detail?: string };
 
 const prefs = vi.hoisted(() => ({ setFinishedNotifications: vi.fn() }));
 vi.mock("@/lib/notification-preferences", () => ({
@@ -123,19 +125,22 @@ it("in the desktop app, reads what macOS said without showing anything, and open
   expect(container.textContent).toContain("Notifications are on");
 });
 
-it("in the desktop app, a test the system showed turns the row on, and one it refused turns it blocked", async () => {
+it("in the desktop app, a test the system showed turns the row on, and one it refused turns it blocked, with its words", async () => {
   const bridge = desktopBridge({ state: "unasked", settings: true }, { state: "on", settings: true, tested: "shown" });
   permission = "granted";
   await mount();
-  expect(container.textContent).toContain("Notifications aren't on yet");
-  await click("Allow notifications");
+  expect(container.textContent).toContain("Check that notifications reach you");
+  expect(container.textContent).not.toContain("aren't on yet");
+  await click("Send a test");
   expect(bridge.test).toHaveBeenCalledWith({ title: "MausBot can notify you", body: expect.any(String), silent: false });
+  expect(prefs.setFinishedNotifications, "a test never turns a switch the person set").not.toHaveBeenCalled();
   expect(container.textContent).toContain("Notifications are on");
   expect(container.textContent).toContain("Test sent.");
 
-  bridge.test.mockResolvedValueOnce({ state: "blocked", settings: true, tested: "failed" });
+  bridge.test.mockResolvedValueOnce({ state: "blocked", settings: true, tested: "failed", detail: "Notifications are not allowed for this application" });
   await click("Send a test");
   expect(container.textContent).toContain("macOS isn't showing MausBot's notifications");
+  expect(container.querySelector("[data-notification-detail]")?.textContent).toBe("Notifications are not allowed for this application");
   expect(button("Open System Settings")).toBeDefined();
 });
 

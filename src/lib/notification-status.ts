@@ -1,11 +1,15 @@
 import { useSyncExternalStore } from "react";
-import type { DesktopNotificationStatus, DesktopNotificationTest } from "../../electron/desktop-notifications.mjs";
 import { requestNotificationPermission } from "./notify";
+
+type DesktopBridge = NonNullable<NonNullable<Window["ogb"]>["desktopNotifications"]>;
+export type DesktopNotificationStatus = NonNullable<Awaited<ReturnType<NonNullable<DesktopBridge["status"]>>>>;
+type DesktopNotificationTest = NonNullable<Awaited<ReturnType<NonNullable<DesktopBridge["test"]>>>>;
 
 export type BrowserNotificationPermission = NotificationPermission | "unsupported";
 
-/** `ask`: nothing asked yet, and asking is one click. `asking`: macOS may still be waiting on its question. */
-export type NotificationStatusKind = "on" | "blocked" | "ask" | "asking" | "unavailable";
+/** `ask`: the browser has not asked yet, and asking is one click. `check`: the desktop app has shown nothing yet, so only a
+ * test can tell (on macOS the first one is what makes macOS ask). `asking`: macOS may still be waiting on its question. */
+export type NotificationStatusKind = "on" | "blocked" | "ask" | "check" | "asking" | "unavailable";
 
 /** Whose settings decide: the desktop app's system, or the browser's site settings. */
 export type NotificationSystem = "mac" | "windows" | "computer" | "browser";
@@ -38,7 +42,7 @@ export function notificationStatus({ browser, desktop, platform, browserTestFail
     switch (desktop.state) {
       case "on": return { kind: "on", system, settings: desktop.settings };
       case "blocked": return { kind: "blocked", system, settings: desktop.settings };
-      case "unasked": return { kind: "ask", system, settings: desktop.settings };
+      case "unasked": return { kind: "check", system, settings: desktop.settings };
       case "asking": return { kind: "asking", system, settings: desktop.settings };
       default: return { kind: "unavailable", system, settings: false };
     }
@@ -51,7 +55,7 @@ export function notificationStatus({ browser, desktop, platform, browserTestFail
 
 /** Whether MausBot's intro offers to turn notifications on: only when they are known to be off and one click can help. */
 export const offersNotificationChip = (status: NotificationStatus | null): boolean =>
-  status !== null && (status.kind === "ask" || status.kind === "asking" || (status.kind === "blocked" && status.settings));
+  status !== null && (status.kind === "ask" || status.kind === "check" || status.kind === "asking" || (status.kind === "blocked" && status.settings));
 
 export type TestOutcome = DesktopNotificationTest["tested"];
 
@@ -59,6 +63,8 @@ interface Snapshot {
   status: NotificationStatus | null;
   testing: boolean;
   tested: TestOutcome | null;
+  /** The system's own words when it refused the last test. */
+  detail: string | null;
 }
 
 const bridge = () => (typeof window === "undefined" ? undefined : window.ogb?.desktopNotifications);
@@ -67,7 +73,7 @@ const platform = () => (typeof window === "undefined" ? undefined : window.ogb?.
 
 let desktop: DesktopNotificationStatus | null | undefined;
 let browserTestFailed = false;
-let snapshot: Snapshot = { status: null, testing: false, tested: null };
+let snapshot: Snapshot = { status: null, testing: false, tested: null, detail: null };
 const listeners = new Set<() => void>();
 
 function publish(next: Partial<Snapshot>) {
@@ -106,7 +112,7 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-const EMPTY: Snapshot = { status: null, testing: false, tested: null };
+const EMPTY: Snapshot = { status: null, testing: false, tested: null, detail: null };
 
 export function useNotificationStatus(): Snapshot {
   return useSyncExternalStore(subscribe, () => snapshot, () => EMPTY);
@@ -139,14 +145,16 @@ function showInBrowser(note: TestNote): Promise<TestOutcome> {
 /** Shows a test banner now, from a click: on macOS the first one is what makes macOS ask. */
 export async function sendTestNotification(note: TestNote): Promise<void> {
   if (snapshot.testing) return;
-  publish({ testing: true, tested: null });
+  publish({ testing: true, tested: null, detail: null });
   let tested: TestOutcome = "unknown";
+  let detail: string | null = null;
   try {
     const test = bridge()?.test;
     const answer = test ? await test(note) : null;
     if (answer) {
       desktop = { state: answer.state, settings: answer.settings };
       tested = answer.tested;
+      detail = answer.detail || null;
     } else if (browserPermission() === "granted") {
       tested = await showInBrowser(note);
       browserTestFailed = tested === "failed";
@@ -154,18 +162,15 @@ export async function sendTestNotification(note: TestNote): Promise<void> {
   } catch {
     tested = "failed";
   }
-  publish({ testing: false, tested });
+  publish({ testing: false, tested, detail });
 }
 
-/** The browser's own question, from a click; the desktop app has none of its own, so there it is the first test. */
-export async function allowNotifications(note: TestNote): Promise<NotificationPermission | null> {
-  if (desktop) {
-    await sendTestNotification(note);
-    return browserPermission() === "unsupported" ? null : Notification.permission;
-  }
+/** The browser's own question, from a click. Resolves to the permission it moved to, null when nothing changed. */
+export async function allowNotifications(): Promise<NotificationPermission | null> {
+  if (browserPermission() !== "default") return null;
   const permission = await requestNotificationPermission();
   publish({});
-  return permission;
+  return permission === "default" ? null : permission;
 }
 
 export async function openNotificationSettings(): Promise<boolean> {

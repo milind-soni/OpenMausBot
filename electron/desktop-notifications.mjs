@@ -36,6 +36,13 @@ export function systemNotificationState({ supported, platform, last, refusedThis
   return "on";
 }
 
+/** The HRESULTs of a Windows toast its settings refused ("Settings prevent the notification [type] from being delivered",
+ * Electron 43 shell/browser/notifications/win/windows_toast_notification.cc); any other failure is not about settings. */
+const WINDOWS_REFUSED = /\(HRESULT: (?:-2143420143|-2143420140)\)/;
+/** Whether a banner's failure means the system refuses this app's notifications. macOS says why only in localized words. */
+export const refusedBySystem = (platform, error) => platform !== "win32" || WINDOWS_REFUSED.test(String(error));
+const WINDOWS_READ_FOR_MS = 30_000;
+
 /** The last outcome, kept as `{ v: 1, last }`. */
 export function parseNotificationOutcome(text) {
   try {
@@ -100,13 +107,16 @@ export function installDesktopNotifications({
   };
   const watch = (banner) => {
     banner.once("show", () => record("shown"));
-    banner.once("failed", () => record("failed"));
+    banner.once("failed", (_event, error) => { if (refusedBySystem(platform, error)) record("failed"); });
+  };
+  let windowsRead = null;
+  const readWindows = () => {
+    if (platform !== "win32") return null;
+    if (!windowsRead || now() - windowsRead.at > WINDOWS_READ_FOR_MS) windowsRead = { at: now(), off: windowsOff().catch(() => null) };
+    return windowsRead.off;
   };
   const status = async () => ({
-    state: systemNotificationState({
-      supported: Notification.isSupported(), platform, last: lastOutcome(), refusedThisRun,
-      windowsOff: platform === "win32" ? await windowsOff().catch(() => null) : null,
-    }),
+    state: systemNotificationState({ supported: Notification.isSupported(), platform, last: lastOutcome(), refusedThisRun, windowsOff: await readWindows() }),
     settings: Object.hasOwn(SETTINGS_URL, platform),
   });
 
@@ -165,16 +175,15 @@ export function installDesktopNotifications({
     if (!Notification.isSupported() || !note || typeof note !== "object" || !text(note.title)) return status();
     const banner = new Notification({ title: text(note.title), body: text(note.body), silent: note.silent === true });
     const outcome = await new Promise((resolve) => {
-      const timer = setTimeout(() => resolve(null), TEST_WAIT_MS);
-      const settle = (value) => () => { clearTimeout(timer); resolve(value); };
-      banner.once("show", settle("shown"));
-      banner.once("failed", settle("failed"));
+      const timer = setTimeout(() => resolve({ tested: "unknown" }), TEST_WAIT_MS);
+      banner.once("show", () => { clearTimeout(timer); resolve({ tested: "shown" }); });
+      banner.once("failed", (_event, error) => { clearTimeout(timer); resolve({ tested: "failed", detail: text(error).slice(0, 300) }); });
       live.set("test", banner);
       banner.on("click", () => reveal());
       watch(banner);
       banner.show();
     });
-    return { ...(await status()), tested: outcome ?? "unknown" };
+    return { ...(await status()), ...outcome };
   });
 
   ipcMain.handle("desktop-notifications:open-settings", (event) => {

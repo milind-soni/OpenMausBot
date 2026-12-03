@@ -47,6 +47,7 @@ export function statusWords(status: NotificationStatus, tested: TestOutcome | nu
     case "on": return { title: "settings.notificationStatus.on", line: tested ? "settings.notificationStatus.tested" : "settings.notificationStatus.onLine" };
     case "blocked": return BLOCKED[status.system];
     case "ask": return { title: "settings.notificationStatus.off", line: "settings.notificationStatus.offLine" };
+    case "check": return { title: "settings.notificationStatus.check", line: "settings.notificationStatus.checkLine" };
     case "asking": return { title: "settings.notificationStatus.asking", line: "settings.notificationStatus.askingLine" };
     case "unavailable": return { title: "settings.notificationStatus.unavailable" };
   }
@@ -66,7 +67,7 @@ export function statusControl(status: NotificationStatus, settingsOpened: boolea
 
 /** Whether this app can notify here, and a test that shows one now; on the desktop app what the system itself said. */
 export function NotificationStatusRow() {
-  const { status, testing, tested } = useNotificationStatus();
+  const { status, testing, tested, detail } = useNotificationStatus();
   const [, setPermission] = useNotificationPermission();
   const sounds = useNotificationSounds();
   const [settingsOpened, setSettingsOpened] = useState(false);
@@ -77,14 +78,15 @@ export function NotificationStatusRow() {
   const control = statusControl(status, settingsOpened);
   const settingsLabel = t(status.system === "mac" ? "settings.notificationStatus.openSystemSettings" : "settings.notificationStatus.openSettings");
   const allow = async () => {
-    const permission = await allowNotifications(note);
+    const permission = await allowNotifications();
     if (!permission) return;
     setPermission(permission);
     if (permission === "granted") setFinishedNotifications(true);
   };
   return (
     <div data-settings-block="notification-status" className="contents">
-      <SettingRow title={t(words.title, { app })} subtitle={words.line && t(words.line, { app })}>
+      <SettingRow title={t(words.title, { app })} subtitle={words.line && t(words.line, { app })}
+        message={detail && status.kind !== "on" && <span data-notification-detail="" className="select-text break-words">{detail}</span>}>
         {control === "settings" && (
           <button type="button" className="ui-button" onClick={() => void openNotificationSettings().then(setSettingsOpened)}>{settingsLabel}</button>
         )}
