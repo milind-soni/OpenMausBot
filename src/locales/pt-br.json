@@ -8291,6 +8291,8 @@
   "apps.x.remove": "Remover a chave",
   "botPanel.conversations.title": "Conversas",
   "botPanel.conversations.search": "Buscar conversas",
+  "botPanel.conversations.folderFilter": "Filtrar por pasta",
+  "botPanel.conversations.allFolders": "Todas as pastas",
   "botPanel.conversations.searchPlaceholder": "Buscar nas conversas com {name}",
   "botPanel.conversations.new": "Nova conversa",
   "botPanel.conversations.showMore": "Mostrar mais {count}",
