@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { Gauge, RotateCcw, Shrink } from "lucide-react";
 
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
@@ -202,7 +202,6 @@ function RoomContext({ group, members, detailed }: { group: Group; members: read
 
 export function ComposerContextMenu({ bot, group, members, className, handle }: { bot?: Bot; group?: Group; members?: readonly Bot[]; className?: string; handle?: Ref<{ open: () => void }> }) {
   const [open, setOpen] = useState(false);
-  const [panelShift, setPanelShift] = useState(0);
   useImperativeHandle(handle, () => ({ open: () => setOpen(true) }), []);
   const root = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -213,20 +212,6 @@ export function ComposerContextMenu({ bot, group, members, className, handle }: 
   useEffect(() => {
     if (open) panel.current?.focus();
   }, [open]);
-  useLayoutEffect(() => {
-    if (!open) {
-      setPanelShift(0);
-      return;
-    }
-    const sheet = panel.current;
-    if (!sheet) return;
-    const margin = 12;
-    const { left, right } = sheet.getBoundingClientRect();
-    let shift = 0;
-    if (right > window.innerWidth - margin) shift = window.innerWidth - margin - right;
-    if (left + shift < margin) shift += margin - (left + shift);
-    setPanelShift(shift);
-  }, [open, bot?.id, bot?.threadId, group?.id, members?.length, advanced]);
   const breakdown = useContextBreakdown(group || !advanced ? undefined : bot, open);
   if (!bot && !group) return null;
   const context = bot && currentContext(bot, visibleMessages(bot));
@@ -243,7 +228,6 @@ export function ComposerContextMenu({ bot, group, members, className, handle }: 
       </button>
       {open && (
         <div ref={panel} role="dialog" tabIndex={-1} aria-label={t("contextMenu.title")} data-context-panel
-          style={panelShift ? { transform: `translateX(${panelShift}px)` } : undefined}
           className={cn("animate-menu-in absolute bottom-full end-0 z-50 mb-2 max-h-[min(28rem,calc(100dvh-8rem))] w-72 min-w-0 max-w-[calc(100vw-1.5rem)] outline-none", PANEL_WRAP, MENU_SHEET)}>
           {group ? <RoomContext group={group} members={members ?? []} detailed={advanced} /> : bot && <ChatContext bot={bot} reading={fullest ?? null} breakdown={breakdown} detailed={advanced} onDone={close} />}
         </div>
