@@ -864,6 +864,7 @@
   "approval.applied.teamUpdated": "zaktualizowano: {names}",
   "approval.applied.botDeleted": "{name} usuwa: {target}",
   "approval.applied.teamMemory": "{name} zapisuje w pamięci działu: {title}",
+  "approval.applied.teamMemoryForgotten": "{name} usuwa z pamięci działu: {title}",
   "approval.applied.field.name": "nazwa",
   "approval.applied.field.title": "tytuł",
   "approval.applied.field.description": "opis",

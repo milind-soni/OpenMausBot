@@ -971,6 +971,7 @@
   "approval.applied.waitExpired": "{name} は {title} を待つのをやめました",
   "approval.applied.waitCancelled": "{name} による {title} の待機はキャンセルされました",
   "approval.applied.teamMemory": "{name}が部署メモリーに保存しました：{title}",
+  "approval.applied.teamMemoryForgotten": "{name}が部署メモリーから削除しました：{title}",
   "approval.applied.field.name": "名前",
   "approval.applied.field.title": "タイトル",
   "approval.applied.field.description": "説明",

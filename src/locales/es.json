@@ -785,6 +785,7 @@
   "approval.applied.teamUpdated": "actualizó a {names}",
   "approval.applied.botDeleted": "{name} eliminó a {target}",
   "approval.applied.teamMemory": "{name} guardó en la memoria del departamento: {title}",
+  "approval.applied.teamMemoryForgotten": "{name} eliminó de la memoria del departamento: {title}",
   "approval.applied.field.name": "nombre",
   "approval.applied.field.title": "título",
   "approval.applied.field.description": "descripción",
