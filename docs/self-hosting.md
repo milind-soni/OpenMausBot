@@ -43,14 +43,15 @@ the server up for you: **Settings → Devices → Add a device → Your own serv
    macOS. On Linux the app also tries `loginctl enable-linger`; when your
    distribution needs an administrator for that, the last screen shows the one
    command to run (`sudo loginctl enable-linger <you>`), because without
-   linger the server stops when you sign out of that machine.
+   linger the server runs only while you (or this app's tunnel) are signed in
+   to that machine.
 5. **It connects this app through SSH.** The app keeps an `ssh -N -L` tunnel
    from a fixed port on this computer's `127.0.0.1` to the server's port, so
    nothing on that machine is opened to the network and no account, domain or
    pairing code is needed: the app makes a code through the tunnel and pairs
    itself. The tunnel opens again when the app starts and after a dropped
-   connection; the server's row in Devices says when SSH is down and offers
-   **Reconnect**.
+   connection; while it's down the server's row in Devices says it can't
+   reach it and offers **Reconnect**.
 
 Every step is safe to run again: setting the same machine up again repairs it,
 and **Update** on its row installs this app's version beside the old one,

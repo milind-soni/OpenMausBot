@@ -4311,7 +4311,7 @@
   "serverSetup.change": "Choisir une autre machine",
   "serverSetup.ready": "{name} est prêt",
   "serverSetup.readyLine": "Il fonctionne seul et reste connecté à cette app. Ouvrez-le pour y connecter une IA et ajouter votre téléphone.",
-  "serverSetup.lingerLine": "{name} s'arrête quand vous vous déconnectez de la machine. Pour qu'il continue de tourner, exécutez ceci une fois sur la machine :",
+  "serverSetup.lingerLine": "{name} ne tourne que tant que cette app y est connectée ou que vous êtes connecté sur la machine. Pour qu'il tourne de façon autonome, exécutez ceci une fois sur la machine :",
   "serverSetup.open": "Ouvrir {name}",
   "serverSetup.makeHome": "En faire ma maison",
   "serverSetup.fail.auth": "{host} n'a pas accepté la clé SSH de cet ordinateur.",

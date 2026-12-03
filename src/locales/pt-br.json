@@ -12980,7 +12980,7 @@
   "serverSetup.change": "Escolher outra máquina",
   "serverSetup.ready": "Tudo pronto com {name}",
   "serverSetup.readyLine": "Roda por conta própria e continua conectado a este app. Abra para conectar uma IA lá e adicionar seu celular.",
-  "serverSetup.lingerLine": "{name} para quando você sai da sessão naquela máquina. Para que continue rodando, execute isto lá uma vez:",
+  "serverSetup.lingerLine": "{name} só continua rodando enquanto este app está conectado a essa máquina ou você está com a sessão aberta lá. Para que continue rodando por conta própria, execute isto lá uma vez:",
   "serverSetup.open": "Abrir {name}",
   "serverSetup.makeHome": "Definir como base dos meus bots",
   "serverSetup.fail.auth": "{host} não aceitou a chave SSH deste computador.",

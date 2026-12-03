@@ -131,6 +131,13 @@ try {
   for (let i = 0; i < 90 && tunnels.view()["e2e-id"]?.state !== "up"; i++) await sleep(1000);
   assert.equal(tunnels.view()["e2e-id"]?.state, "up");
 
+  console.log("4b. an app version npm doesn't have yet installs the newest one there");
+  install = installer("0.1.999");
+  view = await run({ target: "e2e-box" });
+  assert.equal(view.status, "done", JSON.stringify(view.failure));
+  const newest = execFileSync("npm", ["view", "openmausbot", "version"], { encoding: "utf8" }).trim();
+  assert.equal(docker("exec", "-u", "maus", NAME, "readlink", "/home/maus/.openmausbot-server/current").trim(), `app/${newest}`);
+
   console.log("5. uninstall keeps the data");
   const removed = await install.uninstall("e2e-id");
   assert.deepEqual(removed, { ok: true });

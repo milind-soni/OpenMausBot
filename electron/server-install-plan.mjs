@@ -210,6 +210,11 @@ export function installScript({ folder = DEFAULT_INSTALL_FOLDER, version, platfo
     `  rm -rf "$NODE_DIR"; mv "$T/${name}" "$NODE_DIR" && rm -rf "$T" || fail unpack "Couldn't unpack Node.js"`,
     "fi",
     "PATH=\"$NODE_DIR/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin\"; export PATH",
+    // An app version not on npm yet (a release still publishing) installs the newest one there instead.
+    "if [ ! -f \"$ROOT/app/$VERSION/node_modules/openmausbot/dist-server/openmausbot.js\" ] && ! npm view \"openmausbot@$VERSION\" version 2>/dev/null | grep -q .; then",
+    "  V=$(npm view openmausbot version 2>/dev/null)",
+    "  case \"$V\" in ''|*[!0-9.]*) ;; *) VERSION=$V;; esac",
+    "fi",
     "APP=\"$ROOT/app/$VERSION\"",
     "if [ ! -f \"$APP/node_modules/openmausbot/dist-server/openmausbot.js\" ]; then",
     "  say step package",

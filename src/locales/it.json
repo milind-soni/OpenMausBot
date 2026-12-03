@@ -12678,7 +12678,7 @@
   "serverSetup.change": "Scegli un'altra macchina",
   "serverSetup.ready": "{name} è pronto",
   "serverSetup.readyLine": "Funziona da solo e resta connesso a questa app. Aprilo per accedere lì a un'IA e aggiungere il tuo telefono.",
-  "serverSetup.lingerLine": "{name} si ferma quando esci dalla sessione su quella macchina. Per tenerlo attivo, esegui lì una volta questo comando:",
+  "serverSetup.lingerLine": "{name} resta attivo solo finché questa app è connessa o hai una sessione aperta su quella macchina. Per tenerlo attivo da solo, esegui lì una volta questo comando:",
   "serverSetup.open": "Apri {name}",
   "serverSetup.makeHome": "Usalo come base",
   "serverSetup.fail.auth": "{host} non ha accettato la chiave SSH di questo computer.",

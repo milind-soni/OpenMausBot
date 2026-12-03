@@ -12510,7 +12510,7 @@
   "serverSetup.change": "選擇另一台機器",
   "serverSetup.ready": "{name} 已就緒",
   "serverSetup.readyLine": "它會獨立運作，並與這個 App 保持連線。開啟它，在那裡登入一個 AI 並加入你的手機。",
-  "serverSetup.lingerLine": "你從那台機器登出後，{name} 就會停止。若要讓它持續運作，請在那裡執行一次以下指令：",
+  "serverSetup.lingerLine": "只有在這個 App 連線到 {name}，或你登入那台機器時，它才會持續運作。若要讓它獨立運作，請在那裡執行一次以下指令：",
   "serverSetup.open": "開啟 {name}",
   "serverSetup.makeHome": "設為我的主要位置",
   "serverSetup.fail.auth": "{host} 沒有接受這台電腦的 SSH 金鑰。",

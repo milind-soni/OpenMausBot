@@ -12980,7 +12980,7 @@
   "serverSetup.change": "Choose another machine",
   "serverSetup.ready": "{name} is ready",
   "serverSetup.readyLine": "It runs on its own and stays connected to this app. Open it to sign in an AI there and add your phone.",
-  "serverSetup.lingerLine": "{name} stops when you sign out of it. To keep it running, run this there once:",
+  "serverSetup.lingerLine": "{name} keeps running only while this app is connected to it or you're signed in there. To keep it running on its own, run this there once:",
   "serverSetup.open": "Open {name}",
   "serverSetup.makeHome": "Make it my home",
   "serverSetup.fail.auth": "{host} didn't accept this computer's SSH key.",

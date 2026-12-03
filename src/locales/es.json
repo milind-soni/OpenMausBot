@@ -6901,7 +6901,7 @@
   "serverSetup.change": "Elegir otra máquina",
   "serverSetup.ready": "{name} ya está listo",
   "serverSetup.readyLine": "Funciona por su cuenta y sigue conectado a esta app. Ábrelo para iniciar sesión en una IA allí y añadir tu teléfono.",
-  "serverSetup.lingerLine": "{name} se detiene cuando cierras sesión en esa máquina. Para que siga funcionando, ejecuta esto allí una vez:",
+  "serverSetup.lingerLine": "{name} solo sigue funcionando mientras esta app está conectada a él o tienes la sesión iniciada allí. Para que siga funcionando por su cuenta, ejecuta esto allí una vez:",
   "serverSetup.open": "Abrir {name}",
   "serverSetup.makeHome": "Convertirlo en mi casa",
   "serverSetup.fail.auth": "{host} no aceptó la clave SSH de este ordenador.",

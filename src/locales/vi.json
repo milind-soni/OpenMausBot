@@ -6574,7 +6574,7 @@
   "serverSetup.change": "Chọn máy khác",
   "serverSetup.ready": "{name} đã sẵn sàng",
   "serverSetup.readyLine": "Máy đó tự chạy và luôn kết nối với ứng dụng này. Hãy mở để đăng nhập AI ở đó và thêm điện thoại của bạn.",
-  "serverSetup.lingerLine": "{name} sẽ dừng khi bạn đăng xuất khỏi máy đó. Để máy tiếp tục chạy, hãy chạy lệnh này ở đó một lần:",
+  "serverSetup.lingerLine": "{name} chỉ tiếp tục chạy khi ứng dụng này đang kết nối với máy đó hoặc bạn đang đăng nhập ở đó. Để máy tự chạy, hãy chạy lệnh này ở đó một lần:",
   "serverSetup.open": "Mở {name}",
   "serverSetup.makeHome": "Đặt làm nhà của tôi",
   "serverSetup.fail.auth": "{host} không chấp nhận khóa SSH của máy tính này.",

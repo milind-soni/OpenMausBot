@@ -17,7 +17,7 @@ If this computer can already sign in to a Mac or Linux machine with SSH (a Mac m
 3. keeps it running as you: a systemd user unit on Linux, a LaunchAgent on macOS;
 4. connects through an SSH tunnel it keeps open, and pairs itself, so nothing on that machine is opened to the network.
 
-Running it again repairs the install. The server's row in **Devices** has **Update** (goes back to the old version if the new one doesn't start), **Uninstall** (your data stays) and **Reconnect**. On Linux, if the last screen asks for it, run `sudo loginctl enable-linger <you>` once on that machine so the server keeps running after you sign out. [Self-hosting in the repository](https://github.com/milind-soni/OpenMausBot/blob/main/docs/self-hosting.md#from-the-desktop-app-with-no-terminal) lists every file it writes.
+Running it again repairs the install. The server's row in **Devices** has **Update** (goes back to the old version if the new one doesn't start), **Uninstall** (your data stays) and **Reconnect**. On Linux, if the last screen asks for it, run `sudo loginctl enable-linger <you>` once on that machine so the server keeps running when neither you nor this app is signed in there. [Self-hosting in the repository](https://github.com/milind-soni/OpenMausBot/blob/main/docs/self-hosting.md#from-the-desktop-app-with-no-terminal) lists every file it writes.
 
 ## On a server, with one command
 

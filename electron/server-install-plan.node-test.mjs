@@ -47,7 +47,9 @@ test("a target is a Host name or user@host, never something ssh reads as an opti
   for (const bad of ["../x", "/abs", "a/../b", "a b", "$HOME", "a;b", "", "./a"]) assert.equal(validFolder(bad), false, bad);
 });
 
-test("shellQuote survives a real shell", () => {
+const posix = { skip: process.platform === "win32" ? "needs a POSIX sh" : false };
+
+test("shellQuote survives a real shell", posix, () => {
   for (const value of ["plain", "it's", "$(id) `id` ${HOME}", "a\nb", "'\"'\"'", "\\"]) {
     assert.equal(execFileSync("sh", ["-c", `printf %s ${shellQuote(value)}`], { encoding: "utf8" }), value);
   }
@@ -73,10 +75,10 @@ test("preflight facts and the verdict", () => {
   assert.equal(preflightVerdict({ ...facts, disk_mb: "700", installed: "0.1.190" }).ok, true);
 });
 
-test("the preflight runs in a plain shell and reads this machine", () => {
+test("the preflight runs in a plain shell and reads this machine", posix, () => {
   const home = mkdtempSync(join(tmpdir(), "omb-preflight-"));
   try {
-    const out = execFileSync("sh", ["-s"], { input: preflightScript(), env: { HOME: home, PATH: process.env.PATH }, encoding: "utf8" });
+    const out = execFileSync("sh", ["-s"], { input: preflightScript({ port: 64_999 }), env: { HOME: home, PATH: process.env.PATH }, encoding: "utf8" });
     const facts = parseFacts(out);
     assert.equal(facts.home, home);
     assert.equal(facts.installed, "none");

@@ -7,7 +7,7 @@ import { createSshTunnels } from "./ssh-tunnels.mjs";
 const LINUX = ["os=Linux", "arch=x86_64", "home=/home/maus", "user=maus", "libc=glibc", "disk_mb=50000", "node=none", "docker=no", "fetch=curl", "sha=sha256sum", "tar=yes", "systemd_user=yes", "linger=no", "tailscale=no", "installed=none", "port=none", "running=no"];
 
 /** An ssh client whose scripts answer by what they are: the connect check, the preflight, install, start. */
-function fakeClient({ connect = { code: 0, stderr: "" }, facts = LINUX, install = ["@@step node", "@@step package", "@@fact port=8799", "@@done"], start = ["@@step wait", "@@fact linger=no", "@@done"] } = {}) {
+function fakeClient({ connect = { code: 0, stderr: "" }, facts = LINUX, install = ["@@step node", "@@step package", "@@fact port=8799", "@@fact version=0.1.193", "@@done"], start = ["@@step wait", "@@fact linger=no", "@@done"] } = {}) {
   const runs = [];
   return {
     runs,
@@ -107,7 +107,7 @@ test("a fresh Linux machine: install, start, tunnel, pair, then saved with its s
 test("running it again on a server already up to date skips the restart and keeps the saved entry and port", async () => {
   const environments = [{ id: "kept", name: "Box", origin: "http://127.0.0.1:47555", ssh: { target: "box", remotePort: 8801, localPort: 47_555, folder: ".openmausbot-server" } }];
   const facts = LINUX.map((fact) => (fact === "installed=none" ? "installed=0.1.193" : fact === "running=no" ? "running=yes" : fact === "port=none" ? "port=8801" : fact));
-  const { install, client, saved, net, settled } = setup({ environments, net: fakeFetch({ signedIn: true }), client: fakeClient({ facts, install: ["@@fact port=8801", "@@done"] }) });
+  const { install, client, saved, net, settled } = setup({ environments, net: fakeFetch({ signedIn: true }), client: fakeClient({ facts, install: ["@@fact port=8801", "@@fact version=0.1.193", "@@done"] }) });
   install.start({ target: "box" });
   const view = await settled();
   assert.equal(view.status, "done");
@@ -118,13 +118,14 @@ test("running it again on a server already up to date skips the restart and keep
   assert.equal(net.calls.some((call) => call.url.endsWith("/api/auth/pairing")), false, "still signed in: no new sign-in there");
 });
 
-test("a MausBot already running there that this app didn't set up is connected to as it is", async () => {
+test("a MausBot already answering there that this app didn't set up is left alone: installed beside it", async () => {
   const facts = LINUX.map((fact) => (fact === "running=no" ? "running=yes" : fact));
-  const { install, client, settled } = setup({ client: fakeClient({ facts }) });
+  const { install, client, saved, settled } = setup({ client: fakeClient({ facts, install: ["@@fact port=8801", "@@fact version=0.1.193", "@@done"] }) });
   install.start({ target: "box" });
   const view = await settled();
   assert.equal(view.status, "done");
-  assert.equal(client.runs.length, 2);
+  assert.equal(client.runs.length, 4, "installed and started its own");
+  assert.equal(saved[0].ssh.remotePort, 8801);
 });
 
 test("failures name their step and what stopped them", async (t) => {

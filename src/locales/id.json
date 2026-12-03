@@ -12778,7 +12778,7 @@
   "serverSetup.change": "Pilih mesin lain",
   "serverSetup.ready": "{name} siap",
   "serverSetup.readyLine": "Server ini berjalan sendiri dan tetap terhubung ke aplikasi ini. Buka untuk masuk ke AI di sana dan menambahkan ponsel Anda.",
-  "serverSetup.lingerLine": "{name} berhenti saat Anda keluar dari sesinya. Agar tetap berjalan, jalankan perintah ini sekali di sana:",
+  "serverSetup.lingerLine": "{name} hanya tetap berjalan selama aplikasi ini terhubung dengannya atau Anda masuk di sana. Agar tetap berjalan sendiri, jalankan perintah ini sekali di sana:",
   "serverSetup.open": "Buka {name}",
   "serverSetup.makeHome": "Jadikan rumah saya",
   "serverSetup.fail.auth": "{host} tidak menerima kunci SSH komputer ini.",

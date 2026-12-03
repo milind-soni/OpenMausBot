@@ -127,23 +127,17 @@ export function createServerInstall({ client, tunnels, environments, save, fetch
     const verdict = preflightVerdict(facts);
     if (!verdict.ok) throw new Stop(`machine-${verdict.blocker}`);
     for (const note of verdict.notes) emit({ type: "note", note });
-    // Another MausBot already answers there, not one this app set up: connect to it as it is.
-    const adopt = facts.running === "yes" && facts.installed === "none" && facts.port === "none";
-    let remotePort = facts.port !== "none" ? Number(facts.port) : port;
-    if (adopt) {
-      emit({ type: "skip", step: "install" });
-      emit({ type: "skip", step: "start" });
-    } else {
-      emit({ type: "step", step: "install" });
-      const installed = await script(target, installScript({ folder, version, platform: verdict.platform, port }), { sshPort, step: "install", signal });
-      remotePort = Number(installed.port);
-      if (!validPort(remotePort)) throw new Stop("port");
-      emit({ type: "step", step: "start" });
-      const upToDate = facts.running === "yes" && facts.installed === version;
-      if (!upToDate) {
-        const started = await script(target, startScript({ keep: verdict.keep, layout: serviceLayout({ home: facts.home, folder, port: remotePort }), port: remotePort }), { sshPort, step: "start", signal });
-        if (started.linger === "yes") view = { ...view, notes: view.notes.filter((note) => note !== "linger") };
-      }
+    emit({ type: "step", step: "install" });
+    // A server that answers on the port but isn't this install's (the desktop app on that Mac, one started by hand) is
+    // left alone: the install takes the next free port.
+    const installed = await script(target, installScript({ folder, version, platform: verdict.platform, port }), { sshPort, step: "install", signal });
+    const remotePort = Number(installed.port);
+    if (!validPort(remotePort)) throw new Stop("port");
+    emit({ type: "step", step: "start" });
+    const upToDate = facts.port !== "none" && facts.running === "yes" && facts.installed === installed.version;
+    if (!upToDate) {
+      const started = await script(target, startScript({ keep: verdict.keep, layout: serviceLayout({ home: facts.home, folder, port: remotePort }), port: remotePort }), { sshPort, step: "start", signal });
+      if (started.linger === "yes") view = { ...view, notes: view.notes.filter((note) => note !== "linger") };
     }
     emit({ type: "step", step: "pair" });
     return pair({ id: newId(), target, sshPort, remotePort, folder, name });
