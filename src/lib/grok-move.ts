@@ -68,18 +68,19 @@ export interface FoundExports {
  * why and costs the others nothing. Oldest first, so the newest copy wins. */
 export function foundExports(files: GrokLook["files"]): FoundExports {
   const refused: FoundExports["refused"] = [];
-  const conflicts: GrokMergeConflict[] = [];
-  const bots = [...files].sort((a, b) => a.modifiedAt - b.modifiedAt).flatMap((file) => {
+  const reads = [...files].sort((a, b) => a.modifiedAt - b.modifiedAt).flatMap((file) => {
     try {
-      const read = parseGrokExportWithConflicts(file.text);
-      conflicts.push(...read.conflicts);
-      return read.bots;
+      return [parseGrokExportWithConflicts(file.text)];
     } catch (cause) {
       refused.push({ file: file.name, error: grokErrorText(cause) });
       return [];
     }
   });
-  return { bots: mergeGrokBots(bots, { newest: true }).bots, refused, conflicts };
+  // A disagreement inside a file counts only while no newer file replaces that field of the Bot.
+  const replaced = (conflict: GrokMergeConflict, later: typeof reads) =>
+    later.some((read) => read.bots.some((bot) => bot.name.toLowerCase() === conflict.bot.toLowerCase() && bot[conflict.field].trim() !== ""));
+  const conflicts = reads.flatMap((read, at) => read.conflicts.filter((conflict) => !replaced(conflict, reads.slice(at + 1))));
+  return { bots: mergeGrokBots(reads.flatMap((read) => read.bots), { newest: true }).bots, refused, conflicts };
 }
 
 export interface GrokPreview {

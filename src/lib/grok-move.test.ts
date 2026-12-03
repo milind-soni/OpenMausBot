@@ -170,5 +170,9 @@ describe("files found on this computer", () => {
     const here = previewGrokMove(found.bots, facts({ bots: [{ id: "here-Desk", name: "Desk", installedPackage: { id: first.packageId, name: "Desk" } as never }] }), found.conflicts);
     expect(here.plans).toEqual([]);
     expect(here.merged).toEqual([]);
+    const newer = file("grok-bot-export-desk-2.json", [{ name: "desk", title: "Desk lead" }], 2);
+    const replaced = foundExports([parts, newer]);
+    expect(replaced.bots.map((bot) => bot.title)).toEqual(["Desk lead"]);
+    expect(replaced.conflicts, "a newer file's title replaced the one the parts disagreed on").toEqual([]);
   });
 });
