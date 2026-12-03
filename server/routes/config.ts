@@ -2,6 +2,8 @@ import { liveSavePatch } from "../live-config.ts";
 import { signInEnvRefusal } from "../sign-in-env.ts";
 import { seatInviteRefusal } from "../license-seats.ts";
 import * as boat from "../boat.ts";
+import { BOAT_SIGN_IN_MARK } from "../../shared/boat-sign-in.ts";
+import { boatSignIn } from "../boat-sign-in-use.ts";
 import { boatCreateRecoverySnapshot, retireDeletedBoatCreate } from "../boat-create-idempotency.ts";
 import { boatDeletionSnapshot } from "../boat-delete-journal.ts";
 import { browserEngineStatus, browserSessionId } from "../browser-engine.ts";
@@ -12,6 +14,7 @@ import type { BrowserLive } from "../browser-live.ts";
 import type { BrowserRuntime } from "../browser-runtime.ts";
 import { boatAccountResourceChangeError, vpsAliasLeftBehindNotice, vpsAliasResourceChangeError } from "../cloud-backend.ts";
 import * as composio from "../composio.ts";
+import { personalKeyRefusal, userForSavedKey } from "../composio-users.ts";
 import {
   browserProfilePartitionTarget,
   browserProfileReplacementConflict,
@@ -123,6 +126,16 @@ export interface ConfigRouteDeps {
   postiz?: Pick<Postiz, "configCheck" | "configSaved">;
 }
 
+/** True when `body` is exactly `{ profile: { avatarUrl: string } }`: the owner's own photo, the one setting besides keys a paired phone may change. */
+function isPhoneProfilePhotoPatch(body: unknown): boolean {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return false;
+  const keys = Object.keys(body);
+  if (keys.length !== 1 || keys[0] !== "profile") return false;
+  const profile = (body as { profile: unknown }).profile;
+  return typeof profile === "object" && profile !== null && !Array.isArray(profile)
+    && Object.keys(profile).length === 1 && typeof (profile as { avatarUrl?: unknown }).avatarUrl === "string";
+}
+
 /** The label that lists only this installation's VPS computers, or null when its ID can't be read. */
 function vpsEnvironmentFilter(): string | null {
   try { return `label=${vps.VPS_ENVIRONMENT_LABEL}=${vps.vpsEnvironmentId()}`; } catch { return null; }
@@ -145,8 +158,8 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
     if ((method === "PUT" || method === "PATCH") && path === "/api/config") {
       const body = await readBody(req);
       const pairedDevice = fromPairedDevice(req, auth);
-      if (pairedDevice && !isPhoneKeyPatch(body)) {
-        return json(res, 403, { error: "From a phone, only API keys can be changed. Change other settings on your computer." });
+      if (pairedDevice && !isPhoneKeyPatch(body) && !isPhoneProfilePhotoPatch(body)) {
+        return json(res, 403, { error: "From a phone, only API keys and your profile photo can be changed. Change other settings on your computer." });
       }
       if (hostedModels && ["instances", "anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "cerebras", "groq", "greenference", "modelgo", "meta", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
       const patch = parseConfigPatchForPerson(body);
@@ -290,9 +303,18 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         }
       }
       if (patch.box?.token !== undefined) patch.box.token = patch.box.token.trim();
-      const currentBoatToken = cfg.box?.token?.trim() ?? "";
-      const nextBoatToken = patch.box?.token === undefined ? currentBoatToken : patch.box.token;
+      if (patch.box?.token === BOAT_SIGN_IN_MARK) return json(res, 400, { error: "That doesn't look like a Boat API key: they start with boat_.", code: "key_rejected" });
+      // "Sign in with Boat" may be the credential in use, with or without a saved key: it is named by its mark, so a key
+      // saved over it, or removed from beside it, is checked as the change of account it is.
+      const currentBoatToken = cfg.box?.signIn ? BOAT_SIGN_IN_MARK : cfg.box?.token?.trim() ?? "";
+      const nextBoatToken = patch.box?.token === undefined ? currentBoatToken : patch.box.token || (boatSignIn()?.connected() ? BOAT_SIGN_IN_MARK : "");
       const changingBoatToken = patch.box?.token !== undefined && nextBoatToken !== currentBoatToken;
+      // The checks below call Boat with the sign-in. A token due for renewal must be saved before it is used, and the
+      // packaged app's save waits for this very request: renew it outside the request and ask for the save again.
+      if (changingBoatToken && [currentBoatToken, nextBoatToken].includes(BOAT_SIGN_IN_MARK) && url.searchParams.get("secretStorage") === "external" && boatSignIn()?.renewalDue()) {
+        void boatSignIn()?.accessToken().catch(() => undefined);
+        return json(res, 503, { error: "Your Boat account sign-in is being renewed. Save the key again in a moment." });
+      }
       const currentVpsAlias = vpsSshAlias(cfg);
       const nextVpsAlias = patch.vps === undefined
         ? currentVpsAlias
@@ -425,7 +447,11 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       if (requestedComposioKey !== undefined) {
         if (requestedComposioKey.trim()) {
           try {
-            const prepared = await composio.prepareProjectSession(requestedComposioKey, cfg.composio, undefined, { reuseEarlierUser: !sharedMembership() });
+            const personal = personalKeyRefusal(requestedComposioKey);
+            if (personal) return json(res, 400, { error: personal, code: "composio_personal_key" });
+            // Security: on a server several people share, the project's other users hold other people's apps.
+            const chosen = sharedMembership() ? { current: cfg.composio, discovered: false } : await userForSavedKey(requestedComposioKey, cfg.composio);
+            const prepared = await composio.prepareProjectSession(requestedComposioKey, chosen.current, undefined, { reuseEarlierUser: !sharedMembership() && !chosen.discovered });
             patch.composio = { ...patch.composio, ...prepared };
           } catch (error) {
             return json(res, 400, { error: error instanceof Error ? error.message : String(error) });
@@ -656,7 +682,15 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         }
         throw error;
       }
+      if (patch.box?.token) {
+        // The key was set last, so it is the one used from now on. Never awaited: the packaged app saves this key and the
+        // sign-in through one queue, and this request is inside that queue's turn.
+        void boatSignIn()?.preferKey().catch(() => undefined);
+        Object.assign(cfg, loadConfig());
+      }
       for (const key of resetKeys) if (key) forgetKey(key);
+      // null took the key out of the file; Object.assign above cannot take it out of the running config.
+      for (const key of ["teammateSkills", "maxTurnToolCalls"] as const) if (patch[key] === null) delete cfg[key];
       localVmModeChanged?.();
       postiz?.configSaved(patch);
       // A saved key reaches an engine through the environment its status read uses, often with no reload.

@@ -352,8 +352,9 @@ function geminiSafeSchema(schema: Json): Json {
   return inlined && !JSON.stringify(inlined).includes('"$ref"') ? inlined : clean;
 }
 
-/** Least loss first, stopping at the first form that fits. */
-export function fitToolSchema(schema: Json, profile: ToolSchemaProfile): SchemaFit {
+/** Least loss first, stopping at the first form that fits. `keep`: the tool is still listed when no form fits, at its
+ * top-level fields, because a list without it cannot do its job (an entry tool, or a bot's only way to a secret). */
+export function fitToolSchema(schema: Json, profile: ToolSchemaProfile, options: { keep?: boolean } = {}): SchemaFit {
   const typed = profile.id === "moonshot" ? withTypedMixedEnums(schema) : profile.id === "gemini" ? withArrayItems(geminiSafeSchema(schema)) : schema;
   const measured = profile.measureInlined ? inlineRefs(typed) : typed;
   const from = schemaBytes(measured ?? typed);
@@ -379,7 +380,11 @@ export function fitToolSchema(schema: Json, profile: ToolSchemaProfile): SchemaF
     const top = topLevelOnly(working, chars);
     if (fits(top, profile)) return fitted("minimal", top);
   }
-  return { outcome: "dropped", bytes: schemaBytes(topLevelOnly(working, 0)), from };
+  const top = topLevelOnly(working, 0);
+  // A profile with a hard per-tool limit refuses the whole request over it, so a kept tool still has to fit; a soft
+  // list budget can carry it and decide per list.
+  const kept = options.keep === true && (profile.maxListBytes !== undefined || fits(top, profile));
+  return kept ? { outcome: "minimal", schema: top, bytes: schemaBytes(top), from } : { outcome: "dropped", bytes: schemaBytes(top), from };
 }
 
 /** A whole tool list fitted under `profile.maxListBytes`, undefined when the profile sets no budget. Least loss first,

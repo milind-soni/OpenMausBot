@@ -82,6 +82,18 @@ export function UpdatesRow({ title = t("settings.updates.title") }: { title?: st
   );
 }
 
+export function AutoUpdatesRow() {
+  const s = useUpdaterState();
+  const setAutomatic = window.ogb?.updater?.setAutomatic;
+  if (!s || !setAutomatic) return null;
+  const on = s.automatic !== false;
+  return (
+    <SettingRow title={t("settings.updates.automatic")} subtitle={t("settings.updates.automaticShort")}>
+      <Switch checked={on} aria-label={t("settings.updates.automatic")} onClick={() => void setAutomatic(!on)} />
+    </SettingRow>
+  );
+}
+
 function useNewBotEffort() {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
   const current = state.config?.newBots?.effort ?? "";

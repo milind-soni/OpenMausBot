@@ -39,7 +39,8 @@ const deepseekVoice = (cfg: AppConfig, voiceId?: string) => (deepseek.isDeepSeek
  */
 export function voiceProvider(cfg: AppConfig): VoiceProvider {
   const provider = cfg.tts?.provider;
-  return provider && voiceProviders.includes(provider) ? provider : "elevenlabs";
+  if (provider && voiceProviders.includes(provider)) return provider;
+  return systemVoices.speaksWithoutPick() && !elevenLabs(cfg) ? "system" : "elevenlabs";
 }
 
 /**
@@ -73,7 +74,7 @@ export function voiceConfigured(cfg: AppConfig): boolean {
   if (provider === "deepseek") return Boolean(cfg.deepseek?.key && deepseek.isDeepSeekVoice(cfg.tts?.voice));
   if (provider === "xai") return Boolean(cfg.xai?.key && cfg.tts?.voice);
   if (provider === "system") {
-    return systemVoices.systemVoicesAvailable() && Boolean(cfg.tts?.voice);
+    return systemVoices.systemVoicesAvailable() && (Boolean(cfg.tts?.voice) || systemVoices.speaksWithoutPick());
   }
   if (provider === "chatterbox") return Boolean(cfg.tts?.baseUrl?.trim() && cfg.tts?.voice);
   if (provider === "fish") return Boolean(cfg.tts?.fishKey && cfg.tts?.voice);
@@ -94,7 +95,7 @@ export function voiceReady(cfg: AppConfig, voiceId?: string): boolean {
   if (provider === "deepseek") return Boolean(cfg.deepseek?.key && deepseek.isDeepSeekVoice(deepseekVoice(cfg, voiceId)));
   if (provider === "xai") return Boolean(cfg.xai?.key && (voiceId || cfg.tts?.voice));
   if (provider === "system") {
-    return systemVoices.systemVoicesAvailable() && Boolean(voiceId || cfg.tts?.voice);
+    return systemVoices.systemVoicesAvailable() && (Boolean(voiceId || cfg.tts?.voice) || systemVoices.speaksWithoutPick());
   }
   if (provider === "chatterbox") return Boolean(cfg.tts?.baseUrl?.trim() && (voiceId || cfg.tts?.voice));
   if (provider === "fish") return Boolean(cfg.tts?.fishKey && (voiceId || cfg.tts?.voice));
@@ -224,7 +225,7 @@ export function speak(cfg: AppConfig, text: string, voiceId?: string, run?: syst
   if (provider === "system") {
     const voice = voiceId || cfg.tts?.voice;
     if (!systemVoices.systemVoicesAvailable() && !run) throw new NoVoiceConfigured("key");
-    if (!voice) throw new NoVoiceConfigured("voice");
+    if (!voice && !systemVoices.speaksWithoutPick()) throw new NoVoiceConfigured("voice");
     return systemVoices.synthesizeSystem(text, voice, run);
   }
   if (provider === "chatterbox") {
