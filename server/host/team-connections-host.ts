@@ -280,18 +280,6 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
      * could not use that app: no connected-apps bridge in the turn or none its tool selection allows, a `person` app, one
      * its scopes or grants leave out, or one `blocked` refuses; a card only where it may call COMPOSIO_MANAGE_CONNECTIONS.
      * Undefined when no server stands for an app. Never waits: the apps connected are the ones read last. */
-    /** The apps the Apps page just read for this installation, after a Connect: the next turn knows them at once. */
-    appsSeen(states: Readonly<Record<string, { connected: boolean }>>): void {
-      const entry = connectedApps.get(appsKey());
-      if (!entry?.apps) return;
-      const apps = new Set(entry.apps);
-      for (const [slug, state] of Object.entries(states)) {
-        if (state.connected) apps.add(slug);
-        else apps.delete(slug);
-      }
-      entry.apps = [...apps];
-    },
-
     mcpServerApps(bot: Bot, input: { servers: Readonly<Record<string, unknown>>; bridged: boolean; blocked(slug: string): string | undefined }): ((name: string, url: string) => McpServerApp | null) | undefined {
       if (!input.bridged || bot.composio === false || !canUseMcpServer(bot.toolScope, "composio")) return undefined;
       const urlOf = (spec: unknown) => (spec && typeof spec === "object" && "url" in spec && typeof spec.url === "string" ? spec.url : null);
@@ -306,6 +294,29 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
         const isConnected = connected.includes(known.slug);
         return isConnected || card ? { ...known, connected: isConnected } : null;
       };
+    },
+
+    /** The apps the Apps page just read for this installation, after a Connect: the next turn knows them at once. A read that
+     * started before it may still land with the old list, so what it saw is applied again once that read ends, and read anew. */
+    appsSeen(states: Readonly<Record<string, { connected: boolean }>>): void {
+      const entry = connectedApps.get(appsKey());
+      if (!entry?.apps) return;
+      const merged = (apps: readonly string[]) => {
+        const next = new Set(apps);
+        for (const [slug, state] of Object.entries(states)) {
+          if (state.connected) next.add(slug);
+          else next.delete(slug);
+        }
+        return [...next];
+      };
+      const before = entry.apps, next = merged(before);
+      if (next.length === before.length && next.every((slug) => before.includes(slug))) return;
+      entry.apps = next;
+      void entry.reading?.then(() => {
+        if (entry.apps) entry.apps = merged(entry.apps);
+        entry.at = -Infinity;
+        void appsConnected();
+      });
     },
 
     /** Whose installation a relayed frame goes to: the team's (none named), or the member's own after checking the turn

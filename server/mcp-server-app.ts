@@ -50,17 +50,19 @@ export function signsInOnlyElsewhere(url: string): boolean {
 /** A name as an app's own: "Linear-MCP", "linear" and Composio's "linear_mcp" are all "linear". */
 const ownName = (value: string) => value.toLowerCase().replace(/[-_\s]*mcp$/, "").replace(/[-_\s.]/g, "");
 
-/** The name a host is registered under: mcp.granola.ai is granola's. None for an IP address or a one-label host. */
+/** The app whose own host this is: granola.ai or mcp.granola.ai. A subdomain of anyone's (abcd.supabase.co, notes.vercel.app,
+ * someone.github.io) is a tenant's, not the app's, so it names none; nor does an IP address or a localhost name. */
 function hostName(url: string): string {
   if (!URL.canParse(url)) return "";
   const labels = new URL(url).hostname.toLowerCase().split(".");
-  return labels.length >= 2 && !/^\d+$/.test(labels.at(-1)!) ? ownName(labels.at(-2)!) : "";
+  const own = labels.length === 2 || (labels.length === 3 && labels[0] === "mcp");
+  return own && /^[a-z]{2,}$/.test(labels.at(-1)!) && labels.at(-1) !== "localhost" ? ownName(labels.at(-2)!) : "";
 }
 
-/** The app connected in Apps that a server is named for or hosted by ("granola" or mcp.granola.ai for granola_mcp). */
+/** The app connected in Apps that a server is named for ("granola" for granola_mcp) or else hosted by (mcp.granola.ai). */
 export function connectedMcpServerApp(name: string, url: string, connected: readonly string[]): { slug: string; label: string } | null {
-  const names = [ownName(name), hostName(url)].filter(Boolean);
-  const slug = connected.find((app) => names.includes(ownName(app)));
+  const named = (own: string) => (own ? connected.find((app) => ownName(app) === own) : undefined);
+  const slug = named(ownName(name)) ?? named(hostName(url));
   if (!slug) return null;
   const own = ownName(slug);
   return { slug, label: own[0]!.toUpperCase() + own.slice(1) };
