@@ -1225,10 +1225,15 @@ export async function provisionManagedEndpoint(
   requestId: string,
 ): Promise<Response> {
   const installation = await requireAuthenticatedInstallation(request, env);
-  // Parse before the check-in. A rejected body is not a sighting, and the
-  // release shares the last_seen_at write so a failed update leaves both.
-  const { appVersion: reportedVersion, kind: reportedKind, legacyDevices } = await provisionRequest(request);
   const now = Date.now();
+  // Parse before the check-in so a reported release shares the last_seen_at
+  // write, and a failed update leaves both. A rejected body still checks in,
+  // as on the relay-token route, but stores no release.
+  const { appVersion: reportedVersion, kind: reportedKind, legacyDevices } = await provisionRequest(request)
+    .catch(async (error: unknown) => {
+      await env.DB.batch(checkInStatements(env, installation, now));
+      throw error;
+    });
   const reportedRelease = reportedVersion !== null && reportedVersion !== installation.app_version
     ? reportedVersion
     : undefined;

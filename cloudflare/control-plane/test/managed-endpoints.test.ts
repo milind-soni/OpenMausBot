@@ -3062,8 +3062,11 @@ describe("managed endpoints in several Cloudflare accounts", () => {
     expect(fixture.second.calls).toEqual([]);
     expect(await env.DB.prepare("SELECT 1 FROM installation_endpoints WHERE installation_id = ?")
       .bind(installation.installation.id).first()).toBeNull();
-    expect(await env.DB.prepare("SELECT app_version, last_seen_at FROM installations WHERE id = ?")
-      .bind(installation.installation.id).first()).toEqual({ app_version: "0.1.102", last_seen_at: seenAt });
+    // A rejected body is still a sighting, as on the relay-token route, but it never stores a release.
+    const stored = await env.DB.prepare("SELECT app_version, last_seen_at FROM installations WHERE id = ?")
+      .bind(installation.installation.id).first<{ app_version: string; last_seen_at: number }>();
+    expect(stored?.app_version).toBe("0.1.102");
+    expect(stored?.last_seen_at).toBeGreaterThan(seenAt);
   });
 
   it("gives a new account no endpoints until its first capacity scan", async () => {
@@ -4557,7 +4560,7 @@ describe("an endpoint request that does not store the running release", () => {
       .toEqual({ status: "ready" });
   }
 
-  it("does not count a rejected body as a sighting, so the version cutoff keeps the tunnel", async () => {
+  it("checks in for a rejected body without storing a release", async () => {
     const { worker, computer, seenAt } = await quietOldComputer();
     const response = await call(worker, "/v1/installations/self/endpoint", {
       body: { appVersion: 103 },
@@ -4567,8 +4570,9 @@ describe("an endpoint request that does not store the running release", () => {
     });
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: "invalid_request" });
-    expect(await storedRelease(computer.id)).toEqual({ app_version: "0.1.140", last_seen_at: seenAt });
-    await cutoffLeavesReady(computer.id);
+    const stored = await storedRelease(computer.id) as { app_version: string; last_seen_at: number } | null;
+    expect(stored?.app_version).toBe("0.1.140");
+    expect(stored?.last_seen_at).toBeGreaterThan(seenAt);
   });
 
   it("does not count the computer as recently seen when the release write fails", async () => {
