@@ -61,7 +61,7 @@ export function SidebarSectionHeader({
   const reorderable = canReorder && !naming;
   const Chevron = collapsed ? ChevronRight : ChevronDown;
   const Mark = collapsed ? Folder : FolderOpen;
-  const nameType = department ? "text-[17px] leading-[22px] font-semibold tracking-[-0.01em] text-ink" : "text-[13px] leading-[18px] text-ink-secondary";
+  const nameType = department ? "text-[15px] leading-5 font-semibold text-ink" : "text-[13px] leading-[18px] text-ink-secondary";
   const attentionLabel = attention ? sidebarAttentionLabel(attention) : "";
   const onHeaderKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (!reorderable || !event.altKey) return;
@@ -87,7 +87,7 @@ export function SidebarSectionHeader({
 
   if (line) {
     const mark = department && (
-      <span data-section-mark-icon="" className="me-1 flex w-9 shrink-0 justify-center text-ink-secondary"><Mark size={20} aria-hidden="true" /></span>
+      <span data-section-mark-icon="" className="me-1 flex w-9 shrink-0 justify-center text-ink-secondary"><Mark size={18} aria-hidden="true" /></span>
     );
     const tail = onToggle && (
       <Chevron size={12} aria-hidden="true" className="shrink-0 text-ink-secondary opacity-0 transition-opacity group-hover/section:opacity-100 group-focus-within/section:opacity-100 touch:opacity-100" />
@@ -151,7 +151,7 @@ export function SidebarSectionHeader({
     );
   }
 
-  const mark = department && <Mark size={20} aria-hidden="true" data-section-mark-icon="" className="shrink-0 text-ink-secondary" />;
+  const mark = department && <Mark size={18} aria-hidden="true" data-section-mark-icon="" className="shrink-0 text-ink-secondary" />;
   return (
     <div className={cn("flex items-center gap-1 rounded-md px-2 pb-1", dropMark)} data-section={name} data-section-drop={dropInto ? "" : undefined} tabIndex={onContextMenu ? -1 : undefined} onContextMenu={naming ? undefined : onContextMenu}>
       {naming ? <>{mark}<SectionNameField {...naming} /></> : onToggle ? (
@@ -257,7 +257,7 @@ function SectionNameField({ value, label, onCommit, onCancel }: SectionNaming) {
           settle(false);
         }
       }}
-      className="-ms-1.5 h-8 min-w-0 flex-1 rounded-md bg-ink/[0.05] px-1.5 text-[17px] font-semibold leading-[22px] tracking-[-0.01em] text-ink outline-none ring-1 ring-accent/60"
+      className="-ms-1.5 h-8 min-w-0 flex-1 rounded-md bg-ink/[0.05] px-1.5 text-[15px] font-semibold leading-5 text-ink outline-none ring-1 ring-accent/60"
     />
   );
 }

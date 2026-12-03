@@ -32,7 +32,7 @@ describe("SidebarSectionHeader", () => {
     );
     const department = heading({ department: true });
     expect(department.indexOf("lucide-folder-open")).toBeLessThan(department.indexOf(">Work</span>"));
-    expect(department).toContain("text-[17px] leading-[22px] font-semibold tracking-[-0.01em] text-ink");
+    expect(department).toContain("text-[15px] leading-5 font-semibold text-ink");
     expect(heading({ department: true, collapsed: true })).not.toContain("lucide-folder-open");
     expect(heading()).not.toContain("lucide-folder");
     expect(heading()).toContain("text-[13px] leading-[18px] text-ink-secondary");
@@ -147,9 +147,9 @@ describe("SidebarSectionHeader as a Simple-mode line", () => {
     expect(renderToStaticMarkup(line())).not.toContain("Actions for Work department");
   });
 
-  it("reads a department as a heading: a 17px semibold name in ink, on a 36px line set off from the rows above", () => {
+  it("reads a department as a heading: a 15px semibold name in ink, on a 36px line set off from the rows above", () => {
     const html = renderToStaticMarkup(line({ department: true }));
-    expect(html).toContain("text-[17px] leading-[22px] font-semibold tracking-[-0.01em] text-ink");
+    expect(html).toContain("text-[15px] leading-5 font-semibold text-ink");
     expect(html).not.toContain("text-[13px]");
     expect(String(line({ department: true }).props.className).split(" ")).toEqual(expect.arrayContaining(["mt-3", "h-9", "rounded-xl", "touch:h-10"]));
     expect(renderToStaticMarkup(line())).not.toContain("font-semibold");
