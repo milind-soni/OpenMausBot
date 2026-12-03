@@ -7705,10 +7705,10 @@ describe("harness HTTP API", () => {
         expect(finished.status).toBe(201);
         expect(current.tasks).toHaveLength(2);
       } else {
-        expect(finished.status).toBe(409);
-        expect(finished.body.error).toMatch(/running/i);
+        // A person may rename a thread while its turn runs; the turn's own titles leave that name alone.
+        expect(finished.status).toBe(200);
         expect(current.tasks).toHaveLength(1);
-        expect(running.title).not.toBe("Delayed task");
+        expect(running).toMatchObject({ title: "Delayed task", titleMode: "manual" });
       }
     } finally {
       held.close();
@@ -11516,7 +11516,7 @@ describe("harness HTTP API", () => {
 
       const immediate = (await api("GET", "/api/bots?messages=0")).body;
       expect(immediate.groups.find((group: { id: string }) => group.id === room.id)?.working).toBe(true);
-      expect((await api("PATCH", `/api/groups/${room.id}/tasks/${room.threadId}`, { title: "Too soon" })).status).toBe(409);
+      expect((await api("PATCH", `/api/groups/${room.id}/tasks/${room.threadId}`, { title: "Mid turn" })).status).toBe(200);
       expect((await api("PATCH", `/api/groups/${room.id}`, { memberIds: [first.id] })).status).toBe(409);
 
       const interrupted = await api("POST", `/api/groups/${room.id}/interrupt`, {
