@@ -5647,7 +5647,6 @@
   "canvas.addToMap": "팀 맵에 추가",
   "canvas.cloudComputer": "클라우드 데스크톱",
   "canvas.localVm": "비공개 데스크톱…",
-  "canvas.edge.running": "실행 중",
   "canvas.edge.queued": "대기 중",
   "canvas.edge.connected": "연결됨",
   "canvas.moveConfirmTitle": "{name}을(를) {team}(으)로 옮길까요?",
