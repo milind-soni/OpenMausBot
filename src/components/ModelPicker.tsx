@@ -24,7 +24,7 @@ import { cn } from "@/lib/cn";
 import { useMenuMotion } from "./MenuMotion";
 import { returnMenuFocus, useMenuPress } from "./menu-press";
 import { SimpleModelMenu, type SimpleThinking } from "./SimpleModelMenu";
-import { apiKeysLabel, ClaudeAccountSelect, engineStatus, FollowBotModelRow, ModelEngineRail, ModelProviderHideButton, ModelRow, ModelSearch, providerUsedBy, useProviderHides } from "./ModelPickerFull";
+import { apiKeysLabel, ClaudeAccountSelect, engineStatus, FollowBotModelRow, ModelEngineRail, ModelProviderHideButton, ModelRow, ModelSearch, useProviderHides } from "./ModelPickerFull";
 import { MENU_LABEL, MENU_LINE, MENU_ROW, MENU_SEPARATOR, MENU_TRAILING } from "./menu-recipe";
 import { modelMenuKey, modelMenuPointerMove } from "./model-menu-keys";
 import { lockedWhileBusy, offersReasoning, useRefocusAfterPick, variantChoices, variantLabel } from "./model-picker-reasoning";
@@ -63,7 +63,7 @@ export function ModelPicker({
   size?: "sm" | "md"; quiet?: boolean; /** The header's pill folds to its mark while a side panel narrows the chat. */ folded?: boolean;
 }) {
   const { dispatch: storeDispatch, refreshInstances, refreshModels: refreshInstanceModels } = useStoreActions(), state = useStoreSelector((s) => ({
-    instances: s.instances, bots: s.bots, modelVariantSessions: s.modelVariantSessions, profile: s.bots.find((candidate) => candidate.id === shown.id),
+    instances: s.instances, modelVariantSessions: s.modelVariantSessions, profile: s.bots.find((candidate) => candidate.id === shown.id),
   }), sameFields);
   const [open, setOpen] = useState(false);
   const { bot, dispatch } = useAiSwitch({ bot: shown, threadId, contained, dispatch: storeDispatch, setOpen: (next) => (next ? openMenu() : setOpen(false)) });
@@ -546,8 +546,7 @@ export function ModelPicker({
                     {!remote && ownerOrAdmin === true && !railInstance.readOnly && (
                       <ModelProviderHideButton
                         instance={railInstance}
-                        usedBy={providerUsedBy(state.bots, railInstance.instanceId)}
-                        hides={hides}
+                                                hides={hides}
                         onHidden={afterProviderHidden}
                       />
                     )}

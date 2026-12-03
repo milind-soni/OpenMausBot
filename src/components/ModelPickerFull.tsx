@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Check, KeyRound, Loader2, Plus, Search } from "lucide-react";
 import { api, type Bot, type InstanceInfo } from "@/state/store";
+import { useStoreSelector } from "@/state/store-select";
 import { useShowInstances } from "@/state/use-show-instances";
 import { engineDisplayName, isClaudeAccount, SIGN_IN_FAMILY_LABEL, signInFamily, splitEngineRail, type SignInFamily } from "@/lib/engine-rail";
 import { modelOptionLabel } from "@/lib/model-label";
@@ -221,14 +222,15 @@ export function useProviderHides() {
   return { busy, errors, mark, report };
 }
 
-export function ModelProviderHideButton({ instance, usedBy, hides, onHidden }: {
+export function ModelProviderHideButton({ instance, hides, onHidden }: {
   instance: InstanceInfo;
-  usedBy: number;
   hides: ReturnType<typeof useProviderHides>;
   onHidden: (hiddenId: string, instances: InstanceInfo[]) => void;
 }) {
   const showInstances = useShowInstances();
   const id = instance.instanceId;
+  // Subscribes to the count alone, so another bot's turn does not redraw the picker.
+  const usedBy = useStoreSelector((s) => providerUsedBy(s.bots, id));
   const busy = hides.busy.has(id);
   const hide = () => {
     if (busy || usedBy > 0) return;
