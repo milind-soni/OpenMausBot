@@ -4,12 +4,14 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   cloudUsageSummary,
+  helpMenuItems,
   phoneDevicesItem,
   phoneDevicesSubtitle,
   placeMenuItems,
   planUsageSummary,
   profileInitials,
   profileMenuItems,
+  railFootBeside,
   resetsIn,
   simpleUpdateTop,
   accountDot,
@@ -360,6 +362,34 @@ describe("Announcements in the profile menu", () => {
       announcements: { unread: false, active: true, onSelect: noop } });
     expect(simple.map((item) => item.key)).toEqual(["account", "phone-devices", "settings", "automations", "team-map", "plan", "announcements", "support"]);
     expect(simple.find((item) => item.key === "announcements")).toMatchObject({ attention: false, active: true, separatorBefore: true });
+  });
+
+  it("leaves Plan & billing, Announcements and Help to the sidebar's own buttons beside the account", () => {
+    const update = { key: "update", label: "Check for updates", onSelect: noop };
+    const items = build({ sidebarShortcuts: true, update, announcements: { unread: true, active: false, onSelect: noop },
+      simple: { tools: toolMenuItems({ activeView: "chat", automationsNeedYou: false, onAutomations: noop, onTeamMap: noop }) } });
+    expect(items.map((item) => item.key)).toEqual(["account", "phone-devices", "settings", "automations", "team-map"]);
+    expect(build({ sidebarShortcuts: true }).map((item) => item.key)).toEqual(["account", "phone-devices", "settings"]);
+  });
+
+  it("leaves them to the rail's foot only beside a rail whose app has one, and never on a phone's avatar", () => {
+    const beside = (rail: Record<string, unknown> | undefined, besideRail = true, circle = false) => {
+      vi.stubGlobal("window", { ogb: rail ? { rail } : {} });
+      try { return railFootBeside(besideRail, circle); } finally { vi.unstubAllGlobals(); }
+    };
+    expect(beside({ onAct: noop })).toBe(true);
+    expect(beside({ state: noop }), "an older app's rail has no foot: a newer Cloud's page keeps them in its menu").toBe(false);
+    expect(beside(undefined)).toBe(false);
+    expect(beside({ onAct: noop }, false), "no rail, or one the person hid").toBe(false);
+    expect(beside({ onAct: noop }, true, true), "the phone's avatar").toBe(false);
+  });
+
+  it("gives the sidebar's Help button the same rows as the menu's Help, with the update row when it isn't raised", () => {
+    const actions = { onShortcuts: noop, onAbout: noop, onHelp: noop, onFeedback: noop, onWhatsNew: noop };
+    expect(helpMenuItems({ update: null, ...actions }).map((item) => item.key)).toEqual(["help", "whats-new", "shortcuts", "feedback", "about"]);
+    const rows = helpMenuItems({ update: { key: "update", label: "Check for updates", onSelect: noop }, ...actions });
+    expect(rows.map((item) => item.key)).toEqual(["help", "whats-new", "shortcuts", "feedback", "update", "about"]);
+    expect(rows.filter((item) => item.separatorBefore).map((item) => item.key)).toEqual(["update"]);
   });
 
   it("raises the avatar's dot red, and names it on the button, while an announcement is new", () => {
