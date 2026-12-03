@@ -47,9 +47,9 @@ afterEach(() => {
 const control = (controller: PreviewStreamControl["controller"], more: Partial<PreviewStreamControl> = {}): PreviewStreamControl => ({ canOperate: true, controller, generation: 1, dialog: null, ...more });
 const flush = () => act(async () => { for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0)); });
 
-async function mount(props: Partial<Parameters<typeof StreamSurface>[0]> = {}) {
+async function mount(props: Partial<Parameters<typeof StreamSurface>[0]> = {}, { answersProbes = true } = {}) {
   const input = vi.fn<(message: PreviewStreamInput) => void>();
-  const client = { send: vi.fn<(message: PreviewStreamInput) => boolean>(() => true), stop: vi.fn() };
+  const client = { send: vi.fn<(message: PreviewStreamInput) => boolean>(() => true), stop: vi.fn(), answersProbes };
   let events!: PreviewStreamEvents;
   const connect = vi.fn((_target: unknown, handlers: PreviewStreamEvents) => { events = handlers; return client; });
   const onLeave = vi.fn();
@@ -370,6 +370,37 @@ describe("a phone's keyboard", () => {
     expect(await tap(canvas, page, 800, 600)).toBe(true);
     await act(async () => events().onProbe?.({ x: 800, y: 600, editable: false }));
     expect(await tap(canvas, page, 805, 600)).toBe(false);
+    expect(document.activeElement).not.toBe(page);
+  });
+
+  it("lowers a keyboard raised before an answer that never comes, unless the person has typed meanwhile", async () => {
+    const { canvas, page, show, events } = await mount();
+    await show(control("you"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      expect(await tap(canvas, page, 400, 250)).toBe(true);
+      await act(async () => { vi.advanceTimersByTime(1_499); });
+      expect(document.activeElement).toBe(page);
+      await act(async () => { vi.advanceTimersByTime(1); });
+      expect(document.activeElement).not.toBe(page);
+      expect(await tap(canvas, page, 600, 250)).toBe(true);
+      await keystroke(page, "a", "insertText", false);
+      await act(async () => { vi.advanceTimersByTime(2_000); });
+      expect(document.activeElement).toBe(page);
+      expect(await tap(canvas, page, 800, 250)).toBe(true);
+      await act(async () => events().onProbe?.({ x: 800, y: 250, editable: true }));
+      await act(async () => { vi.advanceTimersByTime(2_000); });
+      expect(document.activeElement).toBe(page);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("raises no keyboard before an answer on a view that never answers, as before", async () => {
+    const { input, canvas, page, show } = await mount({}, { answersProbes: false });
+    await show(control("you"));
+    expect(await tap(canvas, page, 400, 250)).toBe(false);
+    expect(input).toHaveBeenCalledWith({ type: "probe", x: 400, y: 250 });
     expect(document.activeElement).not.toBe(page);
   });
 
