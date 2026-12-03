@@ -5274,7 +5274,6 @@
   "canvas.addToMap": "Добавить на карту команд",
   "canvas.cloudComputer": "Облачный рабочий стол",
   "canvas.localVm": "Локальный рабочий стол…",
-  "canvas.edge.running": "Выполняется",
   "canvas.edge.queued": "В очереди",
   "canvas.edge.connected": "Подключён",
   "canvas.moveConfirmTitle": "Переместить {name} в {team}?",

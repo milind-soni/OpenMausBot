@@ -5877,7 +5877,6 @@
   "canvas.addToMap": "チームマップに追加",
   "canvas.cloudComputer": "クラウドデスクトップ",
   "canvas.localVm": "専用デスクトップ…",
-  "canvas.edge.running": "実行中",
   "canvas.edge.queued": "待機中",
   "canvas.edge.connected": "接続済み",
   "canvas.moveConfirmTitle": "{name}を{team}に移動しますか？",
