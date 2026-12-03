@@ -1,11 +1,15 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { FolderDown, Github, Library, Loader2 } from "lucide-react";
 
 import type { TemplateCard } from "../../shared/share-card";
 import { t } from "@/lib/i18n";
 import { exportTemplate } from "@/lib/template-share";
+import { ASK_CHIP, ASK_CHIP_IDLE } from "./AskCard";
+import { cn } from "@/lib/cn";
 import type { PublishAction } from "./publish-template";
 import { TemplateButtons, TemplateCardBody, TemplateModal, TemplateNotes, TemplateRepoPublishDialog, useRepoPublishOffered, useTeamTemplatesOwner, useTemplateActions } from "./TemplateCard";
+
+const deptActionChip = cn(ASK_CHIP, ASK_CHIP_IDLE);
 
 /** The template's card and its buttons. `action` is the one chosen from a bot's Publish menu, run once the card is here;
  * Publish waits for the name Published by starts with, and never runs for a card that can't be published. */
@@ -35,13 +39,15 @@ function Shared({ card, action }: { card: TemplateCard; action?: PublishAction }
     <TemplateButtons actions={actions} primary={t("template.publishToCommunity")}
       view={{ label: t("template.viewPullRequest"), url: actions.card.prUrl ?? actions.card.link }}
       extra={actions.card.status === "gone" ? null : <>
-        {repoOffered && <button type="button" data-template-repo onClick={() => setRepo(true)} disabled={actions.busy !== null} className="ui-button ui-button-md">
-          {t("template.publishToRepo")}
+        {repoOffered && <button type="button" data-template-repo onClick={() => setRepo(true)} disabled={actions.busy !== null} className={deptActionChip}>
+          <Github size={14} aria-hidden="true" />{t("template.publishToRepo")}
         </button>}
-        {team && <button type="button" data-template-team onClick={() => void actions.addToTeam(team)} disabled={actions.busy !== null} className="ui-button ui-button-md">
-          {actions.busy === "team" && <Loader2 size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}{t("template.addToTeam", { team })}
+        {team && <button type="button" data-template-team onClick={() => void actions.addToTeam(team)} disabled={actions.busy !== null} className={deptActionChip}>
+          {actions.busy === "team" ? <Loader2 size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <Library size={14} aria-hidden="true" />}
+          {t("template.addToTeam", { team })}
         </button>}
-        {!actions.card.fallback && <button type="button" data-template-save onClick={() => void actions.save()} disabled={actions.busy !== null} className="ui-button ui-button-md">
+        {!actions.card.fallback && <button type="button" data-template-save onClick={() => void actions.save()} disabled={actions.busy !== null} className={deptActionChip}>
+          {actions.busy === "save" ? <Loader2 size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <FolderDown size={14} aria-hidden="true" />}
           {t("template.saveFolder")}
         </button>}
       </>} />
