@@ -331,6 +331,18 @@ describe("pairing codes", () => {
     expect(ipad.session.deviceKind).toBe("phone");
   });
 
+  it("keeps every session when a saved device kind is one this version doesn't know", () => {
+    const { code } = registry.openPairing();
+    const paired = registry.exchange({ code, label: "Tab", source: "s-tab", platform: "android" });
+    if (!paired.ok) throw new Error(paired.error);
+    const saved = JSON.parse(readFileSync(file(), "utf8")) as { sessions: Array<Record<string, unknown>> };
+    saved.sessions[0]!.deviceKind = "tablet";
+    writeFileSync(file(), JSON.stringify(saved));
+    const reloaded = new SessionRegistry({ file: file(), now: () => clock });
+    expect(reloaded.authenticate(paired.token)).toBeTruthy();
+    expect(reloaded.list()[0]).not.toHaveProperty("deviceKind");
+  });
+
   it("drops control and bidirectional-formatting characters from a device's name", () => {
     const { code } = registry.openPairing();
     const named = registry.exchange({ code, label: "Safari\u202E on iPad\n\u0007\u2066", source: "s4" });

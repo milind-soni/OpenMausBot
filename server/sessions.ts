@@ -90,8 +90,9 @@ const sessionSchema = z.object({
   moveIn: z.string().regex(/^[\w-]{1,128}$/).optional(),
   /** An access token for a script (`openmausbot token create`): it ends at expiresAt and never renews. */
   token: z.literal(true).optional(),
-  /** Chosen at pairing from platform, user agent, or label heuristics — not from an arbitrary display name alone. */
-  deviceKind: z.enum(["phone", "laptop", "desktop"]).optional(),
+  /** Chosen at pairing from platform, user agent, or label heuristics — not from an arbitrary display name alone. Display
+   * only (the device list's icon and group): a kind this version doesn't know reads as none, so the file still loads. */
+  deviceKind: z.enum(["phone", "laptop", "desktop"]).optional().catch(undefined),
 });
 
 const fileSchema = z.object({ version: z.literal(1), sessions: z.array(sessionSchema) });
