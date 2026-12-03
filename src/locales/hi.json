@@ -1164,6 +1164,7 @@
   "task.chip": "थ्रेड",
   "task.newShort": "नया थ्रेड",
   "task.sharedChat": "साझा चैट",
+  "task.mainThread": "मुख्य",
   "task.matching": "{count} मिलते-जुलते थ्रेड",
   "task.list": "थ्रेड",
   "task.noMatch": "“{query}” से कुछ मेल नहीं खाता",
