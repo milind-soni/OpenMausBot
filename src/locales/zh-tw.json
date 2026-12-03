@@ -11837,8 +11837,6 @@
   "grokMove.connect.linkLabel": "給 Grok Bot 的連結",
   "grokMove.connect.copy": "複製連結",
   "grokMove.connect.where": "在 Grok Bot 中開啟 Connect apps，選擇底部的 Add a custom connector，命名為 MausBot，將此連結貼入 Server URL，然後選擇 Add plugin。接著新增 MausBot 機器人並請它移動你的 Bots。",
-  "grokMove.connect.private": "此連結在 MausBot 保持開啟期間有效（限時 1 小時）。連線經由 Cloudflare 通道直達這台電腦，不會儲存在其他任何地方。任何取得此連結的人皆可將 Bots 傳送至此，請妥善保管。",
-  "grokMove.connect.stopped": "連結已失效，請取得新連結並替換 Grok Bot 中的舊連結。",
   "grokMove.connect.addBot": "在 Grok Bot 中新增 MausBot 機器人",
   "grokMove.connect.arrived": "已從 Grok Bot 匯入：{names}",
   "grokMove.connect.failed": "無法產生連結，請確認網路已連線後再試一次。",
