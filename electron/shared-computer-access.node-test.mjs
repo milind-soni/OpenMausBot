@@ -427,9 +427,9 @@ test("Windows terminal receives Windows system folders and preserves UTF-8 outpu
     t.after(() => { if (before === undefined) delete process.env[key]; else process.env[key] = before; });
   }
   const run = async command => payload(await sharedCommand(command, dir, new AbortController().signal));
-  const envOut = await run('Write-Output "ENV=$env:LOCALAPPDATA|$env:APPDATA|$env:ProgramData|$env:SystemDrive|$env:windir|$env:ComSpec|$env:OPENAI_API_KEY"');
+  const envOut = await run('Write-Output "ENV=$env:LOCALAPPDATA|$env:APPDATA|$env:ProgramData|$env:SystemDrive|$env:windir|$env:ComSpec|$env:PYTHONUTF8|$env:PYTHONIOENCODING|$env:OPENAI_API_KEY"');
   assert.equal(envOut.exitCode, 0);
-  const expectedEnv = `ENV=C:\\Users\\fixture\\AppData\\Local|C:\\Users\\fixture\\AppData\\Roaming|${process.env.ProgramData ?? ""}|${process.env.SystemDrive ?? ""}|${process.env.windir ?? ""}|${process.env.ComSpec ?? ""}|`;
+  const expectedEnv = `ENV=C:\\Users\\fixture\\AppData\\Local|C:\\Users\\fixture\\AppData\\Roaming|${process.env.ProgramData ?? ""}|${process.env.SystemDrive ?? ""}|${process.env.windir ?? ""}|${process.env.ComSpec ?? ""}|1|utf-8|`;
   assert.ok(envOut.output.includes(expectedEnv), `expected ${JSON.stringify(expectedEnv)} in ${JSON.stringify(envOut.output)}`);
 
   const utf8Out = await run('Write-Output "한국어 테스트 🚀"; [Console]::Error.WriteLine("오류"); exit 7');
@@ -440,6 +440,10 @@ test("Windows terminal receives Windows system folders and preserves UTF-8 outpu
   const cmdOut = await run("cmd.exe /c echo 한국어");
   assert.equal(cmdOut.exitCode, 0);
   assert.match(cmdOut.output, /한국어/);
+
+  const pyOut = await run('if (Get-Command python -ErrorAction SilentlyContinue) { python -c "import sys; sys.exit(0)" 2>$null; if ($LASTEXITCODE -eq 0) { python -c "print(\'한국어 \' + chr(0x1f680))" } else { Write-Output "PYTHON_SKIP" } } else { Write-Output "PYTHON_SKIP" }');
+  assert.equal(pyOut.exitCode, 0);
+  if (!pyOut.output.includes("PYTHON_SKIP")) assert.match(pyOut.output, /한국어 🚀/);
 });
 
 test("Windows terminal cancellation stops the running inner shell", { skip: process.platform !== "win32", timeout: 35_000 }, async t => {

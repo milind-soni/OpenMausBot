@@ -207,8 +207,8 @@ export async function sharedCommand(command, cwd, signal, seconds = COMMAND_SECO
       : command;
     const child = spawn(windows ? "powershell.exe" : "/bin/sh", windows ? ["-NoProfile", "-NonInteractive", "-Command", script] : ["-c", script], {
       cwd, detached: !windows, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
-      // Without PATHEXT, PowerShell treats even .exe files as documents.
-      env: { ...hostEnvironment(), ...(PATH ? { PATH } : {}) },
+      // Without PATHEXT, PowerShell treats even .exe files as documents; PYTHONUTF8/PYTHONIOENCODING keep redirected Python I/O in UTF-8.
+      env: { ...hostEnvironment(), ...(PATH ? { PATH } : {}), ...(windows ? { PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" } : {}) },
     });
     const chunks = []; let bytes = 0; let reason; let keepOutput = false; let settled = false;
     const graces = [];
