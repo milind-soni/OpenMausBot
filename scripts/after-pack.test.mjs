@@ -5,6 +5,9 @@ import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import afterPack from "./after-pack.mjs";
 import { LICENSE_FILES } from "./cua-linux-release.mjs";
+import { CLOUDFLARED_ASSETS, releaseBytes } from "./prepare-cloudflared.mjs";
+import { duckdbInstall } from "./testing/duckdb-fixture.mjs";
+import { stageBrowserTarget } from "./prepare-browser.mjs";
 
 const temporaryDirectories = [];
 
@@ -91,6 +94,44 @@ describe("desktop browser package gate", () => {
       .rejects.toThrow(/Unsupported desktop browser package architecture/);
   });
 });
+
+describe.skipIf(process.platform !== "linux")("Linux arm64 package resources", () => {
+  it("requires every supported resource but not the unavailable CUA driver", async () => {
+    const { appOutDir, resources, cua } = fixture();
+    fs.rmSync(cua, { recursive: true });
+    const context = { electronPlatformName: "linux", arch: 3, appOutDir, packager: { getResourcesDir: () => resources } };
+    await expect(afterPack(context)).rejects.toThrow(/cloudflared/);
+
+    const cloudflared = path.join(resources, "cloudflared");
+    fs.mkdirSync(cloudflared);
+    const executable = path.join(cloudflared, "cloudflared");
+    const binary = Buffer.alloc(128);
+    Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1]).copy(binary);
+    binary.writeUInt16LE(62, 18);
+    fs.writeFileSync(executable, binary);
+    fs.mkdirSync(path.join(resources, "licenses"));
+    fs.copyFileSync(new URL("../LICENSE", import.meta.url), path.join(resources, "licenses", "cloudflared-LICENSE.txt"));
+    fs.copyFileSync(new URL("../third_party/cloudflared/README.md", import.meta.url), path.join(resources, "licenses", "cloudflared-README.md"));
+    await expect(afterPack(context)).rejects.toThrow(/wrong cloudflared target/);
+
+    fs.writeFileSync(executable, await releaseBytes(CLOUDFLARED_ASSETS["linux-arm64"]));
+    await expect(afterPack(context)).rejects.toThrow(/browser-engine/);
+
+    const browserStage = fs.mkdtempSync(path.join(os.tmpdir(), "omb-arm64-browser-stage-"));
+    temporaryDirectories.push(browserStage);
+    await stageBrowserTarget(browserStage, "linux-arm64", { cacheDirectory: joinTemporary(browserStage, "cache") });
+    fs.cpSync(path.join(browserStage, "dist-native", "browser", "linux-arm64"), path.join(resources, "browser-engine"), { recursive: true });
+    await expect(afterPack(context)).rejects.toThrow(/duckdb/);
+
+    const duckdbRoot = fs.mkdtempSync(path.join(os.tmpdir(), "omb-arm64-duckdb-"));
+    temporaryDirectories.push(duckdbRoot);
+    const nodeModules = duckdbInstall(duckdbRoot, { version: "1.5.6-r.1", platform: "linux", arch: "arm64", resvgVersion: "2.6.2", onePasswordVersion: "0.5.0" });
+    fs.cpSync(nodeModules, path.join(resources, "duckdb", "node_modules"), { recursive: true });
+    await expect(afterPack(context)).resolves.toBeUndefined();
+  });
+});
+
+function joinTemporary(root, name) { return path.join(root, name); }
 
 // Real Mach-O fixtures: /usr/bin binaries are arm64e, not arm64, so compile.
 const canBuildMachO = process.platform === "darwin" && fs.existsSync("/usr/bin/lipo") &&
