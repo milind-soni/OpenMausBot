@@ -1586,6 +1586,8 @@
   "sidebar.cloudOwner": "Cloud {email}",
   "sidebar.archived.title": "ربات‌های بایگانی‌شده",
   "sidebar.nav.teamMap": "نقشه تیم",
+  "sidebar.menu.createTeam": "ساختن تیم",
+  "sidebar.invitePeople": "دعوت از افراد",
   "sidebar.nav.automations": "خودکارسازی‌ها",
   "sidebar.profile.you": "شما",
   "sidebar.account.automationsNeedYou": "خودکارسازی‌ها به شما نیاز دارند",
