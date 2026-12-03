@@ -171,7 +171,7 @@ function NewBotEditor({ defaultsMode = false, onClose, onCreated, readyBotId }: 
           className="flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-secondary hover:bg-control hover:text-ink disabled:opacity-40"><X size={18} className="pointer-events-none" /></button>
       </div>
         {ready && checkerModel !== undefined && <CheckerModelLine bot={bot} {...checkerModel} instances={parent.state.instances} />}
-        {team && !defaultsMode && teamName && <WhoCanUse team={teamName} everyone={everyone} disabled={saving} onChange={setEveryone} />}
+        {team && !defaultsMode && teamName && <WhoCanUse team={teamName} department={bot.section?.trim() || undefined} everyone={everyone} disabled={saving} onChange={setEveryone} />}
         {choosesVisibility && (
           <div className="flex flex-wrap items-center gap-2 px-5 pt-3 text-[13px] text-ink-secondary" data-new-bot-visibility>
             <label className="flex items-center gap-2">
@@ -237,12 +237,13 @@ export function CheckerModelLine({ bot, other, start, instances }: { bot: Bot; o
   </p>;
 }
 
-/** A team bot is its maker's until they share it; this is the one place to share it with everyone from the start. */
-function WhoCanUse({ team, everyone, disabled, onChange }: { team: string; everyone: boolean; disabled: boolean; onChange(everyone: boolean): void }) {
-  return <label data-new-bot-shared={everyone ? "everyone" : "me"} className="flex flex-wrap items-center gap-2 border-b border-hairline/40 bg-raised/30 px-5 py-2.5 text-[13px] text-ink-secondary">
-    {t("botAccess.general")}
+/** A team bot is its maker's until they share it, and its department's people's once it is filed in one; this is the one
+ * place to share it with everyone from the start. */
+function WhoCanUse({ team, department, everyone, disabled, onChange }: { team: string; department?: string; everyone: boolean; disabled: boolean; onChange(everyone: boolean): void }) {
+  return <label data-new-bot-shared={everyone ? "everyone" : department ? "department" : "me"} className="flex flex-wrap items-center gap-2 border-b border-hairline/40 bg-raised/30 px-5 py-2.5 text-[13px] text-ink-secondary">
+    {t("newBot.whoCanUse")}
     <Select size="sm" value={everyone ? "everyone" : "me"} disabled={disabled} onChange={(event) => onChange(event.target.value === "everyone")}>
-      <option value="me">{t("teamSide.me")}</option>
+      <option value="me">{department ? t("newBot.audience.department", { department }) : t("newBot.audience.me")}</option>
       <option value="everyone">{t("teamSettings.everyone", { team })}</option>
     </Select>
   </label>;
@@ -276,7 +277,7 @@ function DraftSection({ active, draft, defaultsMode, owner }: { active: Section;
           ...(nextSoul !== undefined ? { soul: nextSoul } : {}),
         });
       }}>
-        <option value="">{t("teamSettings.general")}</option>{[...new Set([...(state.sections ?? []), ...state.bots.map(bot => bot.section ?? "")])].filter(Boolean).map(name => <option key={name}>{name}</option>)}
+        <option value="">{t("team.noDepartment")}</option>{[...new Set([...(state.sections ?? []), ...state.bots.map(bot => bot.section ?? "")])].filter(Boolean).map(name => <option key={name}>{name}</option>)}
       </Select>
       {!defaultsMode && bot.section && state.departmentMeta.defaults?.[bot.section] && (
         <span data-dept-defaults-note={bot.section} className="mt-1 block text-[12px] text-ink-secondary">

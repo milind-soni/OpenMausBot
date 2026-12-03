@@ -53,6 +53,7 @@ export function restoreChannelMessages(): void {
 
 export interface QueuedChannelMessage {
   id: string;
+  queuedAt: number;
 }
 
 export function queueChannelMessage(
@@ -90,7 +91,7 @@ export function queueChannelMessage(
   saveChatFollowup({ id: item.id, kind: "channel", ownerId: groupId, threadId, payload: item });
   entry.items.push(item);
   queues.set(threadId, entry);
-  return { id: item.id };
+  return { id: item.id, queuedAt: item.queuedAt };
 }
 
 export function queuedChannelMessage(

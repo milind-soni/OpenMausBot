@@ -35,6 +35,7 @@ import { AttachmentGallery, MessageAttachmentGallery, replyAttachmentGroup } fro
 import { VoiceNoteBubble, type VoiceNoteAttachment } from "./VoiceNoteBubble";
 import { UserLineNote } from "./RichMessageRow";
 import { RoutedByLine } from "./RoomQueueList";
+import { reachWords } from "@/lib/message-reach";
 
 const USER_COLLAPSE_CHARS = 600;
 const USER_COLLAPSE_LINES = 8;
@@ -242,6 +243,7 @@ export const RoomTextMessage = memo(function RoomTextMessage({
       <ReactionChips threadId={threadId} message={m} bots={members} align={user ? "end" : "start"} canReact={canReact} />
       <ForkLinks kind="group" ownerId={groupId} threadId={threadId} messageId={m.id} phone={phone} />
       {!user && m.routedBy && <RoutedByLine routedBy={m.routedBy} />}
+      {user && !speaker && m.reach && <div data-message-reach className="mt-1 px-1 text-end text-[11px] text-ink-secondary">{reachWords(m.reach)}</div>}
     </div>
   );
 }, sameRow);
