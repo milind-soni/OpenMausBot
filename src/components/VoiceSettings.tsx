@@ -361,7 +361,7 @@ export function VoiceSettings({
                 role="radio"
                 aria-checked={provider === option.value}
                 disabled={switching || !option.available}
-                title={!option.available ? t("voice.macOnly") : undefined}
+                title={!option.available ? t("voice.builtInPlatforms") : undefined}
                 onClick={() => setProvider(option.value)}
                 className={cn(
                   "min-w-0 rounded-lg px-2 py-1.5 text-[13px] leading-tight transition-colors disabled:opacity-50",

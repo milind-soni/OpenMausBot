@@ -271,12 +271,14 @@ describe("the relay of a Fish call", () => {
     const waiting = relay.poll(10_000);
     relay.send(JSON.stringify({ type: "session.instructions.append", delegation_id: "call_1", content: "Booked for 7pm." }));
     relay.send(JSON.stringify({ type: "session.thinking.append", content: "Checking the calendar" }));
+    relay.send(JSON.stringify({ type: "session.speech.append", delegation_id: null, content: "Goodbye." }));
     relay.send(JSON.stringify({ type: "session.instructions.append", content: "" }));
     relay.send(JSON.stringify({ type: "session.update", session: {} }));
     relay.send("not json");
     expect(await waiting).toEqual({ commands: [
       { type: "append", kind: "instructions", content: "Booked for 7pm.", delegationId: "call_1" },
       { type: "append", kind: "thinking", content: "Checking the calendar", delegationId: null },
+      { type: "append", kind: "speech", content: "Goodbye.", delegationId: null },
     ], closed: false });
     expect(await relay.poll(0)).toEqual({ commands: [], closed: false });
   });
