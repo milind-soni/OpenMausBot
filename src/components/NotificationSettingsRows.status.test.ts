@@ -101,6 +101,7 @@ it("in a browser that blocks the site, says so with no button that can't help", 
   permission = "denied";
   await mount();
   expect(container.textContent).toContain("This browser is blocking MausBot's notifications");
+  expect(container.textContent, "said once, by the status").not.toContain("Notifications are blocked for this site");
   expect(button("Send a test")).toBeUndefined();
   expect(button("Allow notifications")).toBeUndefined();
 });

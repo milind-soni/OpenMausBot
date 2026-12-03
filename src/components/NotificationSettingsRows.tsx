@@ -24,7 +24,7 @@ export function NotificationRows({ simple = false, advanced = false }: { simple?
   return (
     <>
       <NotificationStatusRow />
-      <DeviceNotificationsRow simple={simple} />
+      <DeviceNotificationsRow simple={simple} besideStatus />
       {advanced && <ReportNotificationsRow simple={simple} />}
       <NotificationSoundsRow simple={simple} />
       {advanced && <NotificationFeedRow simple={simple} />}
@@ -130,7 +130,8 @@ function useNotificationPermission() {
 }
 
 /** A browser shows nothing until it is asked from a click. */
-export function DeviceNotificationsRow({ simple = false }: { simple?: boolean }) {
+/** `besideStatus`: the status row above already says the browser blocks notifications. */
+export function DeviceNotificationsRow({ simple = false, besideStatus = false }: { simple?: boolean; besideStatus?: boolean }) {
   const [permission, setPermission] = useNotificationPermission();
   const enabled = useFinishedNotifications();
   if (typeof Notification === "undefined") return null;
@@ -147,7 +148,7 @@ export function DeviceNotificationsRow({ simple = false }: { simple?: boolean })
   return (
     <SettingRow
       title={t("settings.deviceNotifications.title")}
-      subtitle={t(blocked ? "settings.deviceNotifications.blocked" : simple ? "settings.simple.deviceNotifications" : "settings.deviceNotifications.subtitle")}
+      subtitle={t(blocked && !besideStatus ? "settings.deviceNotifications.blocked" : simple ? "settings.simple.deviceNotifications" : "settings.deviceNotifications.subtitle")}
     >
       <Switch
         checked={permission === "granted" && enabled}
