@@ -426,6 +426,32 @@
       }
     },
     {
+      "name": "list_chat_attachments",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "get_chat_attachment",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "attachment_ref": {
+            "type": "string"
+          },
+          "destination_dir": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "attachment_ref"
+        ]
+      }
+    },
+    {
       "name": "attach_file",
       "inputSchema": {
         "type": "object",

@@ -9972,6 +9972,8 @@
   "activity.tool.team.askBot": "Ask bot",
   "activity.tool.team.assignmentStatus": "Assignment status",
   "activity.tool.team.attachFile": "Attach file",
+  "activity.tool.team.listChatAttachments": "List chat attachments",
+  "activity.tool.team.getChatAttachment": "Get chat attachment",
   "activity.tool.team.closeThread": "Close thread",
   "activity.tool.team.renameThread": "Rename thread",
   "activity.tool.team.setMainThread": "Set main thread",

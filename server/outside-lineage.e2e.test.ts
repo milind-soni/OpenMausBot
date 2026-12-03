@@ -341,7 +341,8 @@ describe("a Team Cloud", () => {
     const chief = await newChief("Fence chief");
     const { thread } = await webhookTurn(chief.id, "Fence hook", "marker-fence");
     const capability = await team.capability(chief.id, thread);
-    for (const route of ["vm-exec", "fill-login", "create-room", "people/message", "request-credential"]) {
+    expect(await internal(chief.id, thread, "/api/internal/chat-attachments/list", {}, capability)).toMatchObject({ status: 200, body: { attachments: [] } });
+    for (const route of ["vm-exec", "fill-login", "create-room", "people/message", "request-credential", "chat-attachments/get"]) {
       expect(await internal(chief.id, thread, `/api/internal/${route}`, { name: "x", command: "true", to: "a@acme.test", message: "x" }, capability), route).toMatchObject({ status: 403, body: { error: OUTSIDE_REFUSAL } });
     }
     await finish(chief.id);

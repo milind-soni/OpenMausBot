@@ -9896,6 +9896,8 @@
   "activity.tool.team.askBot": "Perguntar a um bot",
   "activity.tool.team.assignmentStatus": "Status da tarefa",
   "activity.tool.team.attachFile": "Anexar arquivo",
+  "activity.tool.team.listChatAttachments": "Listar anexos da conversa",
+  "activity.tool.team.getChatAttachment": "Obter anexo da conversa",
   "activity.tool.team.closeThread": "Fechar conversa",
   "activity.tool.team.renameThread": "Renomear conversa",
   "activity.tool.team.setMainThread": "Definir conversa principal",

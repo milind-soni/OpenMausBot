@@ -118,7 +118,11 @@ posixOnly("a replayed respond for a settled card", () => {
     expect(replay.status, JSON.stringify(replay.body)).toBe(200);
     expect(replay.body.outcome).toBe("unavailable");
     expect(await undelivered(bot.threadId)).toHaveLength(0);
-    expect(await userDecisionsFor(requestId)).toHaveLength(1);
+    const decisions = await waitFor(async () => {
+      const rows = await userDecisionsFor(requestId);
+      return rows.length ? rows : null;
+    });
+    expect(decisions).toHaveLength(1);
 
     // Control: a requestId that was never issued is a genuine miss, and the message still says so.
     const unknown = await api("POST", `/api/threads/${bot.threadId}/respond`, { requestId: "req-never-issued", behavior: "allow" });

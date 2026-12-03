@@ -1,5 +1,6 @@
 // Import first: it reads a Cloud home's secrets off the launcher's pipe before any module can start a process.
 import { BOOT_CLOUD_SECRETS } from "./cloud-secrets-boot.ts";
+import { createChatAttachmentRoutes, resolveAttachmentVm } from "./routes/chat-attachments.ts";
 import { startFailureText } from "./start-failure-text.ts";
 import { reserveGmailDrafts } from "./gmail-draft-policy.ts"; import { createDraftGuard, createEmailDraftRoutes, draftIdsIn, showDraftAnswer } from "./email-draft-card.ts"; import { createDraftBlockRoutes } from "./draft-block.ts"; import { createDraftConnection } from "./host/email-draft-host.ts";
 import { createGmailDrafts } from "./host/gmail-drafts.ts";
@@ -87,7 +88,7 @@ import { emailSignInRoute } from "./routes/email-sign-in.ts";
 import { createPersonStop } from "./host/person-stop.ts";
 import { createTurnOrder } from "./host/turn-order.ts";
 import { createQueuedNotes, createWaitWords } from "./host/wait-words.ts";
-import { landTurnFiles, parkedFilesKey, settleParkedFiles, takeParkedFiles, type ParkedTurnAttachment } from "./host/turn-attachments.ts";
+import { landTurnFiles, parkedFilesKey, parkTurnFile, settleParkedFiles, takeParkedFiles, type ParkedTurnAttachment } from "./host/turn-attachments.ts";
 import { createReplyVoiceNotes } from "./host/reply-voice-notes.ts";
 import { runtimeRequestCardFields } from "./request-card.ts";
 import type { DirectSendInput, DirectSendReceipt } from "./direct-send.ts";
@@ -6369,10 +6370,7 @@ bus.subscribe((event: RuntimeEvent) => {
         try {
           const decoded = decodeGeneratedImage(event.data);
           const saved = saveImage(decoded.bytes, decoded.mime);
-          const key = turnAttachmentKey(event.threadId, event.turnId);
-          const current = turnAttachmentsByTurn.get(key) ?? [];
-          current.push({ kind: "image", path: saved.path, mime: saved.mime, ...(event.fromTool ? { fromTool: true as const } : {}) });
-          turnAttachmentsByTurn.set(key, current);
+          parkTurnFile(turnAttachmentsByTurn, event, liveTurnId, { kind: "image", path: saved.path, mime: saved.mime, ...(event.fromTool ? { fromTool: true as const } : {}) });
         } catch (error) {
           pushMessage({
             role: "bot",
@@ -10933,15 +10931,10 @@ function saveTurnFile(capability: InternalCapability, botId: string, vm: LocalVm
 
 async function attachmentVmForTurn(capability: InternalCapability): Promise<LocalVmTarget | undefined> {
   const slot = autoVmClaims.get(capability.threadId);
-  if (!localVmThreadTargets.has(capability.threadId) &&
-      !(slot?.localVm && slot.owner.generation === capability.generation)) return undefined;
-  const gate = await computerCallGate(capability);
-  if (gate.held) throw Object.assign(new Error(controlRefusal(gate)), { status: 409 });
-  const vm = localVmThreadTargets.get(capability.threadId);
-  if (!vm || !internalCapabilityIsActive({ ...capability, localVmTarget: vm })) {
-    throw Object.assign(new Error("This turn no longer owns the Local VM."), { status: 409 });
-  }
-  return vm;
+  return resolveAttachmentVm({ claimed: localVmThreadTargets.has(capability.threadId) || Boolean(slot?.localVm && slot.owner.generation === capability.generation),
+    gate: async () => { const gate = await computerCallGate(capability); return gate.held ? controlRefusal(gate) : null; },
+    current: () => localVmThreadTargets.get(capability.threadId), active: (vm) => internalCapabilityIsActive({ ...capability, localVmTarget: vm }),
+  });
 }
 
 function connectorThread(botId: string, threadId: string) {
@@ -12990,7 +12983,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), mainThreadTasks,
         shown: (id) => !proactive.fence.confines(id) && !botApiThread(id) && (CLOUD_TEAM ? teamHost.readableFrom(internalCapability.threadId)(id) : cloudLendingView(internalCapability) ? cloudOwnerOnlyThread(id) : true),
         threadBusy, queuedThreadPosition, queuedReason: queuedStatus, readBody: readInternalBody,
-      }), createToolTimingRoute(usageTrace, internalCapability.threadId)], { req, res, url, path, method, auth, json, readBody })) return;
+      }), createToolTimingRoute(usageTrace, internalCapability.threadId), createChatAttachmentRoutes({ attachmentStore: ATTACHMENTS_DIR, guestRoot: VM_WORKSPACE_GUEST, botId: internalSender.id, threadId: internalCapability.threadId,
+        sourceExists: () => Boolean(connectorThread(internalSender.id, internalCapability.threadId)), messages: () => store.messagesFor(internalCapability.threadId),
+        parked: () => turnAttachmentsByTurn.get(turnAttachmentKey(internalCapability.threadId, liveTurnByThread.get(internalCapability.threadId))) ?? [],
+        vmForTurn: () => attachmentVmForTurn(internalCapability), active: (vm) => internalCapabilityIsActive({ ...internalCapability, localVmTarget: vm }), readBody: readInternalBody,
+      })], { req, res, url, path, method, auth, json, readBody })) return;
       if (method === "POST" && path === "/api/internal/attach-file") {
         const from = internalSender;
         const threadId = internalCapability.threadId;
