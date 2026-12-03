@@ -83,9 +83,23 @@ export function OwnServerLink({ onBack, onConnected, connect = null, start = nul
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [failureKind, setFailureKind] = useState<string | null>(null);
+  const [peers, setPeers] = useState<Array<{ id: string; hostName: string; address: string }>>([]);
   const codeField = useRef<HTMLInputElement>(null);
   const workspaces = window.ogb?.workspaces;
   const canProbe = typeof workspaces?.probe === "function";
+  useEffect(() => {
+    if (start?.locked || typeof workspaces?.tailscalePeers !== "function") return;
+    let current = true;
+    void workspaces.tailscalePeers().then((result) => {
+      if (!current || !result?.peers?.length) return;
+      const list = result.peers
+        .filter((peer) => peer.online && peer.os !== "ios" && peer.os !== "android" && (peer.dnsName || peer.addresses[0]))
+        .slice(0, 8)
+        .map((peer) => ({ id: peer.id, hostName: peer.hostName, address: peer.dnsName ?? peer.addresses[0]! }));
+      setPeers(list);
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [start?.locked, workspaces]);
   const parsed = parseServerInput(address, code);
   const linkHasCode = parsed.ok && !code.trim() && (parsed.code !== null || parsed.credential !== null);
   const codeAsked = movedCode || (address.trim() !== "" && !linkHasCode && !(parsed.ok === false && parsed.problem === "codeOnly"));
@@ -150,6 +164,16 @@ export function OwnServerLink({ onBack, onConnected, connect = null, start = nul
         aria-describedby={inline && shownProblem && !codeProblem ? problemId : undefined}
         className={inline ? cn(SETTINGS_INPUT, "font-normal") : "w-full rounded-lg border border-hairline/40 bg-inset px-3 py-2 text-[14px] font-normal text-ink outline-none focus:border-accent/50"} />
     </label>
+    {!start?.locked && peers.length > 0 && <div data-tailscale-peers="" className="-mt-2 flex flex-col gap-1.5">
+      <span className="text-[12px] text-ink-secondary">{t("connect.tailscalePeersLabel")}</span>
+      <div className="flex flex-wrap gap-1.5">{peers.map((peer) => {
+        const selected = address.trim().toLowerCase() === peer.address.toLowerCase();
+        return <button key={peer.id} type="button" data-tailscale-peer={peer.address} disabled={busy} onClick={() => typeAddress(peer.address, false)}
+          className={cn("rounded-md border px-2.5 py-1 text-[12px] transition", selected ? "border-accent/60 bg-accent/10 text-ink" : "border-hairline/40 bg-inset text-ink-secondary hover:border-hairline/70 hover:text-ink")}>
+          {peer.hostName}
+        </button>;
+      })}</div>
+    </div>}
     {shownProblem && inline && !codeProblem && <p ref={problemLine} id={problemId} role="alert" data-connect-problem="address" className="-mt-2 text-[13px] leading-[18px] text-danger">{shownProblem}
     </p>}
     {shownProblem && inline && !failure && !codeProblem && <div className="-mt-2"><button type="button" data-connect-retry="" className="ui-button ui-button-sm" disabled={probing} onClick={() => setAsks((n) => n + 1)}>{probing ? t("common.checking") : t("remote.checkAgain")}</button></div>}
