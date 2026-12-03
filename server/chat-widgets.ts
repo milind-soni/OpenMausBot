@@ -7,6 +7,7 @@ import {
 import type { MausColor } from "../shared/wire.ts";
 import type { ChatApps } from "./chat-apps.ts";
 import type { BotFolders } from "./pages/bundle.ts";
+import { createDraftBlock } from "./draft-block.ts";
 import { createOptionsCard } from "./options-card.ts";
 import { isSecretName, mask, redactSecretsInText } from "./redact.ts";
 import type { Message } from "./store.ts";
@@ -142,6 +143,7 @@ export function createAgentCard(args: AgentCardArgs): AgentCardResult | Promise<
     if (!args.apps) return { ok: false, status: 400, error: "Pages are not available on this computer." };
     return args.apps.createAppCard({ bot, threadId, input, ...(args.authored ? { authored: args.authored } : {}), ...(args.folders ? { folders: args.folders } : {}) });
   }
+  if (input.tool === "show_draft") return createDraftBlock({ ...args, input });
   if (input.tool !== "show_widget" && input.tool !== "update_widget") {
     return { ok: false, status: 400, error: "tool: must be show_widget or update_widget." };
   }

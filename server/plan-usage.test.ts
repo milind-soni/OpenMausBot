@@ -747,6 +747,22 @@ describe("plan usage fetcher", () => {
     expect(JSON.stringify(report)).not.toContain(SECRET);
   });
 
+  it("keeps a Claude (API key) instance off the Claude Code login's plan windows", async () => {
+    const accounts = planAccountsFromInstances({
+      claude: { driver: "claudeAgent" },
+      api: { driver: "claudeAgent", displayName: "Claude (API key)", config: { requireApiKey: true } },
+    });
+    expect(accounts).toEqual([
+      { id: "claude", name: "Claude", driver: "claude", environment: {} },
+      { id: "api", name: "Claude (API key)", driver: "claude", environment: {}, noUsage: true },
+    ]);
+    const read = vi.fn((_account: PlanAccount) => ({ token: SECRET, accountId: null, expired: false }));
+    const fetchImpl = vi.fn<PlanFetch>(async () => jsonResponse({ seven_day: { utilization: 100, resets_at: "2026-10-19T15:40:00Z" } }));
+    const report = await fetchPlanUsage(accounts, { fetch: fetchImpl, now: () => NOW, credentials: { read } });
+    expect(read.mock.calls.map(([account]) => account.id)).toEqual(["claude"]);
+    expect(report.providers.map((row) => row.id)).toEqual(["claude"]);
+  });
+
   it("never serves a cached report across a usageMeter change", async () => {
     const read = vi.fn((_account: PlanAccount) => ({ token: SECRET, accountId: null, expired: false }));
     const fetchImpl = vi.fn<PlanFetch>(async () => jsonResponse({}));
