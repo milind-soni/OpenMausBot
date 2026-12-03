@@ -450,16 +450,42 @@ describe("a model the organization turned off", () => {
       expect(menu()).not.toBeNull();
     });
 
-    it(`${name}: the arrows go past it`, async () => {
+    it(`${name}: the arrows go past the row and land on its star`, async () => {
       fixture.advanced = advanced;
       fixture.instances = [claude(blockedThree)];
       render();
       await openWith("ArrowDown");
       press("ArrowDown");
       expect(focused()?.hasAttribute("data-org-blocked")).toBe(false);
+      expect(focused()?.matches("[data-model-favorite]")).toBe(true);
+      expect(focused()?.getAttribute("aria-label")).toContain("Sonnet 5.5");
+      press("ArrowDown");
       expect(focused()?.textContent).toContain("Haiku 5.5");
     });
   }
+
+  it("the Simple menu unstars a blocked model from the keyboard without picking it", async () => {
+    fixture.instances = [claude(blockedThree)];
+    render();
+    await openWith("ArrowDown");
+    const star = () => [...document.querySelectorAll<HTMLButtonElement>("[data-model-favorite]")]
+      .find((button) => button.dataset.favoriteKey === "claude\nclaude-sonnet-5-5")!;
+    flushSync(() => star().click());
+    await Promise.resolve();
+    document.querySelector<HTMLElement>("[data-current-model]")!.focus();
+    press("ArrowDown");
+    expect(focused()).toBe(star());
+    expect(star().getAttribute("aria-pressed")).toBe("true");
+    press("Enter");
+    await Promise.resolve();
+    expect(star().getAttribute("aria-pressed")).toBe("false");
+    press(" ");
+    await Promise.resolve();
+    expect(star().getAttribute("aria-pressed")).toBe("true");
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+    expect(row().disabled).toBe(true);
+    expect(menu()).not.toBeNull();
+  });
 
   it("a selection the organization turned off shows on the chip and the current row", async () => {
     fixture.instances = [claude(blockedThree)];
