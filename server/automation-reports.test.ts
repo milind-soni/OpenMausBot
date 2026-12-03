@@ -183,6 +183,73 @@ describe("automation reports", () => {
     expect(f.notified).toEqual([]);
   });
 
+  it("posts no second copy in the chat of a run that already posted its report into a room or another thread", () => {
+    const f = fixture();
+    const run = f.finished("Posted today's plan in #family.", "Keep an eye on my day", { status: "running" });
+    f.reports.postedElsewhere({ ...run });
+    f.runs.get(run.id)!.status = "completed";
+    f.store.patchTask(f.bot.id, f.main, { unread: false });
+    f.reports.runSettled({ ...f.runs.get(run.id)! }, `turn-${run.id}`);
+    expect(f.added()).toEqual([]);
+    expect(f.runs.get(run.id)!.report).toEqual({ state: "quiet" });
+    expect(f.notified).toEqual([]);
+    expect(f.store.taskByThread(f.bot.id, f.main)?.unread).toBe(false);
+    const next = f.finished("Nothing posted anywhere: here is the plan.", "Keep an eye on my day");
+    f.reports.runSettled(next, `turn-${next.id}`);
+    expect(f.lines().map((line) => line.text), "a later run that posted nowhere reports as before").toEqual(["Nothing posted anywhere: here is the plan."]);
+  });
+
+  it("still asks the person, and writes a report held behind a busy chat quietly, for a run that posted elsewhere", () => {
+    const f = fixture();
+    const asks = f.finished("Posted the plan in #family.\nNEEDS INPUT: Book the dentist?", "Keep an eye on my day", { status: "running" });
+    f.reports.postedElsewhere({ ...asks });
+    f.runs.get(asks.id)!.status = "completed";
+    f.reports.runSettled({ ...f.runs.get(asks.id)! }, `turn-${asks.id}`);
+    expect(f.lines().map((line) => line.text)).toEqual(["Posted the plan in #family.\nBook the dentist?"]);
+    const done = f.finished("Posted the plan in #family.", "Keep an eye on my day", { status: "running" });
+    f.reports.postedElsewhere({ ...done });
+    f.runs.get(done.id)!.status = "completed";
+    f.busy.add(f.main);
+    f.reports.runSettled({ ...f.runs.get(done.id)! }, `turn-${done.id}`);
+    expect(f.lines()).toHaveLength(1);
+    f.busy.delete(f.main);
+    f.reports.flush();
+    expect(f.lines(), "nothing new is written once the chat frees up").toHaveLength(1);
+    expect(f.runs.get(done.id)!.report).toEqual({ state: "quiet" });
+  });
+
+  it("ignores a post from a conversation that is not a running automation run", () => {
+    const f = fixture();
+    const run = f.finished("Acme replied about the order.");
+    f.reports.postedElsewhere({ ...run });
+    f.reports.postedElsewhere(null);
+    f.reports.runSettled(run, `turn-${run.id}`);
+    expect(f.lines().map((line) => line.text)).toEqual(["Acme replied about the order."]);
+  });
+
+  it("marks only the run that made the post, not a newer run on the same conversation", () => {
+    const f = fixture();
+    const poster = f.finished("Posted the plan in #family.", "Keep an eye on my day", { status: "running" });
+    const caller = { ...poster };
+    f.runs.get(poster.id)!.status = "completed";
+    const newer = f.finished("Here is today's plan.", "Keep an eye on my day", { status: "running" });
+    f.reports.postedElsewhere(caller);
+    f.runs.get(newer.id)!.status = "completed";
+    f.reports.runSettled({ ...f.runs.get(newer.id)! }, `turn-${newer.id}`);
+    expect(f.lines().map((line) => line.text), "the newer run posted nowhere, so it reports").toEqual(["Here is today's plan."]);
+  });
+
+  it("posts the run's own reply when a later room post was refused and it was told to say it in its reply", () => {
+    const f = fixture();
+    const run = f.finished("Posted the short plan in #family. The full detail: dentist at 4, groceries after.", "Keep an eye on my day", { status: "running" });
+    f.reports.postedElsewhere({ ...run });
+    f.reports.keepReply({ ...run });
+    f.reports.postedElsewhere({ ...run });
+    f.runs.get(run.id)!.status = "completed";
+    f.reports.runSettled({ ...f.runs.get(run.id)! }, `turn-${run.id}`);
+    expect(f.lines().map((line) => line.text)).toEqual(["Posted the short plan in #family. The full detail: dentist at 4, groceries after."]);
+  });
+
   it("asks the person in the chat, as a normal line they can answer, when the run needs them", () => {
     const f = fixture();
     const run = f.finished("I drafted a reply to Acme.\nNEEDS INPUT: Should I send it?");
@@ -445,6 +512,85 @@ describe("automation reports", () => {
     f.store.appendMessage(run.threadId!, { role: "bot", kind: "options", card: { ...card, requestId: "ask-2", answered: "allow" } });
     f.store.appendMessage(run.threadId!, { role: "bot", kind: "options", card: { ...card, requestId: "ask-3", autoApplied: true } });
     expect(f.store.messagesFor(f.main).filter((message) => message.kind === "options")).toHaveLength(1);
+  });
+
+  describe("widgets a run showed", () => {
+    const widget = (name = "Pick a time") => ({ v: 1 as const, root: { type: "Card", title: name, children: [{ type: "Button", label: "8 PM", onClickAction: { type: "time", payload: {} } }] } as never });
+    const show = (f: ReturnType<typeof fixture>, run: RoutineRun, title = "Pick a time", at?: number) =>
+      f.store.appendMessage(run.threadId!, { role: "bot", kind: "widget", text: title, widget: widget(title), ...(at === undefined ? {} : { at }) });
+
+    it("copies the card under the reply line, linked back to the original", () => {
+      const f = fixture();
+      const run = f.finished("Two new orders.");
+      const original = show(f, run);
+      f.reports.runSettled(run, `turn-${run.id}`);
+      expect(f.added().map((message) => [message.kind, message.text])).toEqual([["text", "Two new orders."], ["widget", "Pick a time"]]);
+      const copy = f.added()[1]!;
+      expect(copy).toMatchObject({ role: "bot", widget: original.widget, automation: { runId: run.id, copyOf: original.id, name: "Inbox brief" } });
+      expect(copy.automation?.needsYou).toBeUndefined();
+      expect(f.runs.get(run.id)!.report).toEqual({ state: "posted", threadId: f.main, messageId: f.added()[0]!.id });
+      expect(f.wrote).toEqual([f.main]);
+    });
+
+    it("reports a run that only showed a card with no empty text line", () => {
+      const f = fixture();
+      const run = f.finished(null);
+      show(f, run);
+      f.runs.get(run.id)!.status = "completed";
+      f.reports.runSettled(run);
+      expect(f.added().map((message) => message.kind)).toEqual(["widget"]);
+      expect(f.runs.get(run.id)!.report).toEqual({ state: "posted", threadId: f.main, messageId: f.added()[0]!.id });
+      expect(f.notified).toEqual([{ kind: "done", threadId: f.main, detail: "Inbox brief: Pick a time" }]);
+    });
+
+    it("leaves out a card an earlier run showed in a reused conversation", () => {
+      const f = fixture();
+      const run = f.finished("Fresh news.", "Inbox brief", { startedAt: Date.now() });
+      show(f, run, "Old card", Date.now() - 60_000);
+      show(f, run, "New card", Date.now() + 1);
+      f.reports.runSettled(run, `turn-${run.id}`);
+      expect(f.added().map((message) => message.text)).toEqual(["Fresh news.", "New card"]);
+    });
+
+    it("posts nothing twice when a pending report is written again after a restart", () => {
+      const f = fixture();
+      const run = f.finished(null);
+      show(f, run);
+      f.reports.runSettled(run);
+      f.runs.get(run.id)!.report = { state: "pending" };
+      f.create().flush();
+      expect(f.added()).toHaveLength(1);
+      const texted = f.finished("Done.");
+      show(f, texted);
+      f.reports.runSettled(texted, `turn-${texted.id}`);
+      f.runs.get(texted.id)!.report = { state: "pending" };
+      f.create().flush();
+      expect(f.added().map((message) => message.kind)).toEqual(["widget", "text", "widget"]);
+    });
+
+    it("keeps an unpressed copy in step with the original, and leaves a pressed one alone", () => {
+      const f = fixture();
+      const run = f.finished("Done.");
+      const original = show(f, run);
+      f.reports.runSettled(run, `turn-${run.id}`);
+      const copyId = f.added()[1]!.id;
+      const copy = () => f.store.messagesFor(f.main).find((message) => message.id === copyId)!;
+      f.store.patchMessage(run.threadId!, original.id, { text: "Pick a day", widget: { ...widget("Pick a day"), rev: 1 } });
+      expect(copy()).toMatchObject({ text: "Pick a day", widget: { rev: 1 } });
+      const settled = { ref: "a", label: "8 PM", tone: "neutral", at: 1 } as never;
+      f.store.patchMessage(f.main, copyId, { widget: { ...copy().widget!, settled } });
+      f.store.patchMessage(run.threadId!, original.id, { text: "Pick later", widget: { ...widget("Pick later"), rev: 2 } });
+      expect(copy()).toMatchObject({ text: "Pick a day", widget: { settled: { label: "8 PM" } } });
+    });
+
+    it("keeps a run quiet that ends on NOTHING NEW even when it showed a card", () => {
+      const f = fixture();
+      const run = f.finished("NOTHING NEW");
+      show(f, run);
+      f.reports.runSettled(run, `turn-${run.id}`);
+      expect(f.added()).toEqual([]);
+      expect(f.runs.get(run.id)!.report).toEqual({ state: "quiet" });
+    });
   });
 
   it("names a sign-in, connection or credential card the run waits on, and stops saying it needs the person once that card settles", () => {

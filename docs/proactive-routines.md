@@ -68,7 +68,10 @@ there is no brief at all. Its row says
    routines' finished runs). They are plain code over one connected-apps
    session per tick, as the default account of each app, and only for apps the
    bot's own app switches let it read. Nothing new starts no turn and leaves no
-   run, only "checked at". Reminders, clashes and Your day need no AI. Email
+   run, only "checked at"; a Run now with nothing new completes with a line
+   naming what it checked and, for a brief watch, that its findings go to the
+   brief (when work was held back because the engine cannot fence the run, it
+   keeps the plain "Nothing new" line). Reminders, clashes and Your day need no AI. Email
    triage and meeting prep go to **one** batched run, each item in a records
    block. The cursor moves only once that run's answer is kept, and items are
    deduplicated by id. A failed or misshapen read is never "nothing new": it

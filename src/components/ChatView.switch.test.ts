@@ -72,6 +72,9 @@ const answers: Record<string, unknown> = {
 const { StoreProvider, useStore } = await import("@/state/store");
 const { useStoreSelector } = await import("@/state/store-select");
 const { ChatView } = await import("./ChatView");
+const { SkillBurgerSlot } = await import("./lazy-views");
+// Loaded before the chat mounts: a chunk that arrives during a switch draws in a commit of its own.
+await SkillBurgerSlot.preload();
 
 let dispatch!: ReturnType<typeof useStore>["dispatch"];
 function Shown() {

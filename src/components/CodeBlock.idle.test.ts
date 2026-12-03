@@ -3,7 +3,7 @@
 // swaps in markup already made: no highlighter load or tokenizing on the scroll.
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -21,13 +21,21 @@ class FarObserver {
   unobserve(target: Element) { this.watched.delete(target); }
 }
 const idle: ((deadline?: { timeRemaining: () => number }) => void)[] = [];
-const { CodeBlock } = await import("./CodeBlock");
+const { CodeBlock, colourWhenIdle } = await import("./CodeBlock");
 
 let host: HTMLDivElement;
 let root: Root;
 const settle = async () => { for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve(); }); };
 const runIdle = async (left = 50) => { const next = idle.shift(); expect(next, "an idle period was asked for").toBeDefined(); await act(async () => { next!({ timeRemaining: () => left }); }); await settle(); };
 
+// The themes and grammars are real dynamic imports, which Vitest's module runner resolves over a varying number of
+// event-loop turns; once they are loaded, a colouring finishes within `settle`.
+beforeAll(async () => {
+  vi.stubGlobal("requestIdleCallback", (callback: (deadline?: { timeRemaining: () => number }) => void) => { callback({ timeRemaining: () => 50 }); return 0; });
+  colourWhenIdle("python:warm", "warm = 0", "python");
+  await vi.waitFor(() => expect(shiki.codeToHtml).toHaveBeenCalledWith("warm = 0"));
+  vi.unstubAllGlobals();
+});
 beforeEach(() => {
   vi.stubGlobal("IntersectionObserver", FarObserver);
   vi.stubGlobal("requestIdleCallback", (callback: (deadline?: { timeRemaining: () => number }) => void) => { idle.push(callback); return idle.length; });

@@ -60,6 +60,11 @@ export function stripWorkspaceCredentialEnv(env: Record<string, string | undefin
   stripControlPlaneEnv(env);
 }
 
+/** Provider keys, whatever their spelling: for a process that may hold none of them (a configured MCP server). */
+export function stripProviderCredentialEnv(env: Record<string, string | undefined>): void {
+  stripCredentialEnv(env, PROVIDER_CREDENTIAL_ENV);
+}
+
 /** Deletes every spelling of the named secrets: a copied Windows environment keeps a variable's own casing
  * (`openai_api_key`), which an exact-name delete misses and the child still reads. A name in `keep` survives
  * only in exactly that spelling. */

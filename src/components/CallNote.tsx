@@ -1,0 +1,35 @@
+import { useState } from "react";
+
+import { endCall } from "@/lib/call";
+import { t } from "@/lib/i18n";
+import { useStoreDispatch } from "@/state/store-select";
+import { DismissWarning } from "./DismissWarning";
+import type { KeyId } from "./keys/key-catalog";
+import { openKeySettings } from "./keys/key-focus";
+
+/** Why a call stopped listening, with one way on: try the microphone again, or, when this computer has no recognizer
+ * a call can use, end the call and open the key's row in Settings. */
+export function CallNote({ callId, note, fix, onRetry, className }: {
+  callId: string;
+  note: string;
+  fix: KeyId | null;
+  onRetry: () => void;
+  className: string;
+}) {
+  const dispatch = useStoreDispatch();
+  // The × hides this note's words only; its button stays, since the call has stopped listening.
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  return (
+    <div className={`flex flex-col items-center gap-2 text-center text-[13px] text-warning ${className}`}>
+      {note !== dismissed && <span className="flex items-start gap-1.5"><span className="min-w-0 break-words">{note}</span><DismissWarning onDismiss={() => setDismissed(note)} /></span>}
+      <button
+        type="button"
+        data-call-note-fix={fix ?? undefined}
+        onClick={fix ? () => { endCall(callId); dispatch(openKeySettings(fix)); } : onRetry}
+        className="rounded-full border border-warning/40 px-3 py-1.5 text-[12px] hover:bg-warning/10"
+      >
+        {t(fix ? "call.turns.addListenKey" : "call.turns.tryMicrophone")}
+      </button>
+    </div>
+  );
+}
