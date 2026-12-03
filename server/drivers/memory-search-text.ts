@@ -49,3 +49,23 @@ export function memorySavedText(r: Json): string {
     : "\nSaved, but the lines that never move out of MEMORY.md (hand-written ones, health and safety facts) fill what loads each session, so the newest entries do not load. Tell the person their saved notes are full, and that they can remove ones they no longer need under What it remembers in your panel.";
   return `${thread ? "Saved to this conversation's notes, which load only here." : "Memory updated."}${entry}${full}`;
 }
+
+const MOVED_ENTRIES_SHOWN = 5;
+const strings = (value: unknown) => (Array.isArray(value) ? value.filter((line): line is string => typeof line === "string") : []);
+const firstFew = (lines: string[]) => {
+  const shown = lines.slice(0, MOVED_ENTRIES_SHOWN).map((text) => text.split("\n")[0]);
+  return `${shown.join("\n")}${lines.length > shown.length ? `\n…and ${lines.length - shown.length} more` : ""}`;
+};
+
+/** What a MEMORY.md write moved to the archive, and the undated lines that stayed because they never move. */
+export function memoryMovedText(r: Json): string {
+  const moved = strings(r.moved);
+  const undated = strings(r.undated);
+  const movedNote = moved.length
+    ? `\nTo stay within what loads each session, moved ${moved.length === 1 ? "1 older entry" : `${moved.length} older entries`} to your archive (session_search finds them):\n${firstFew(moved)}`
+    : "";
+  const undatedNote = undated.length
+    ? `\n${undated.length === 1 ? "1 line has" : `${undated.length} lines have`} no date, so the size rule never moves ${undated.length === 1 ? "it" : "them"} and dated entries go first, even new ones:\n${firstFew(undated)}\nTo let one move like the rest, remove it and append it again (that dates it), or just remove it if it no longer holds.`
+    : "";
+  return `${movedNote}${undatedNote}`;
+}
