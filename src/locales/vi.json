@@ -6614,5 +6614,8 @@
   "pair.joined": "Đã kết nối với {name}",
   "pair.joinedDesktop": "{name} giờ ở bên trái cửa sổ này. Bot và cuộc trò chuyện của nó mở ở đây, còn máy tính này chỉ cách một cú nhấp. Gỡ bỏ bất cứ lúc nào trong Cài đặt → Thiết bị.",
   "pair.joinedBrowser": "Trình duyệt này giờ có thể dùng các bot này. Để dừng, hãy gỡ trình duyệt này trong Cài đặt → Thiết bị trên máy tính đó.",
-  "pair.openNow": "Mở ngay"
+  "pair.openNow": "Mở ngay",
+  "remote.diagnosis.copy": "Sao chép chẩn đoán",
+  "remote.diagnosis.copied": "Đã sao chép",
+  "remote.diagnosis.copyNote": "Không chứa email, địa chỉ, mã hay khóa."
 }

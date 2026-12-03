@@ -4782,5 +4782,8 @@
   "pair.joined": "Verbunden mit {name}",
   "pair.joinedDesktop": "{name} ist jetzt links in diesem Fenster. Seine Bots und Chats öffnen sich hier, und dieser Computer bleibt einen Klick entfernt. Entferne ihn jederzeit unter Einstellungen → Geräte.",
   "pair.joinedBrowser": "Dieser Browser kann diese Bots jetzt nutzen. Um das zu beenden, entferne diesen Browser unter Einstellungen → Geräte auf jenem Computer.",
-  "pair.openNow": "Jetzt öffnen"
+  "pair.openNow": "Jetzt öffnen",
+  "remote.diagnosis.copy": "Diagnose kopieren",
+  "remote.diagnosis.copied": "Kopiert",
+  "remote.diagnosis.copyNote": "Enthält keine E-Mail, Adresse, keinen Code und keinen Schlüssel."
 }

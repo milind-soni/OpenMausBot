@@ -7632,5 +7632,8 @@
   "pair.joined": "Połączono z {name}",
   "pair.joinedDesktop": "{name} jest teraz po lewej stronie tego okna. Jego boty i czaty otwierają się tutaj, a ten komputer jest o jedno kliknięcie. Usuń go w każdej chwili w Ustawienia → Urządzenia.",
   "pair.joinedBrowser": "Ta przeglądarka może teraz korzystać z tych botów. Aby to zakończyć, usuń tę przeglądarkę w Ustawienia → Urządzenia na tamtym komputerze.",
-  "pair.openNow": "Otwórz teraz"
+  "pair.openNow": "Otwórz teraz",
+  "remote.diagnosis.copy": "Kopiuj diagnostykę",
+  "remote.diagnosis.copied": "Skopiowano",
+  "remote.diagnosis.copyNote": "Nie zawiera e-maila, adresu, kodu ani klucza."
 }

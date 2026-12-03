@@ -6941,5 +6941,8 @@
   "pair.joined": "Conectado a {name}",
   "pair.joinedDesktop": "{name} está ahora a la izquierda de esta ventana. Sus bots y chats se abren aquí, y este equipo queda a un clic. Quítalo cuando quieras en Ajustes → Dispositivos.",
   "pair.joinedBrowser": "Este navegador ya puede usar estos bots. Para terminar, quita este navegador en Ajustes → Dispositivos de ese equipo.",
-  "pair.openNow": "Abrir ahora"
+  "pair.openNow": "Abrir ahora",
+  "remote.diagnosis.copy": "Copiar diagnóstico",
+  "remote.diagnosis.copied": "Copiado",
+  "remote.diagnosis.copyNote": "No incluye correo, dirección, código ni clave."
 }

@@ -8152,5 +8152,8 @@
   "pair.joined": "{name}에 연결됨",
   "pair.joinedDesktop": "{name}이(가) 이제 이 창의 왼쪽에 있습니다. 봇과 채팅은 여기서 열리고, 이 컴퓨터는 클릭 한 번이면 돌아갈 수 있습니다. 설정 → 기기에서 언제든 삭제하세요.",
   "pair.joinedBrowser": "이제 이 브라우저에서 이 봇들을 사용할 수 있습니다. 끝내려면 그 컴퓨터의 설정 → 기기에서 이 브라우저를 삭제하세요.",
-  "pair.openNow": "지금 열기"
+  "pair.openNow": "지금 열기",
+  "remote.diagnosis.copy": "진단 정보 복사",
+  "remote.diagnosis.copied": "복사됨",
+  "remote.diagnosis.copyNote": "이메일, 주소, 코드, 키는 포함되지 않습니다."
 }

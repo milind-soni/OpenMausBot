@@ -6434,5 +6434,8 @@
   "pair.joined": "{name} cihazına bağlandı",
   "pair.joinedDesktop": "{name} artık bu pencerenin solunda. Botları ve sohbetleri burada açılır, bu bilgisayar ise bir tık uzakta kalır. İstediğiniz zaman Ayarlar → Cihazlar'dan kaldırın.",
   "pair.joinedBrowser": "Bu tarayıcı artık bu botları kullanabilir. Bitirmek için o bilgisayarda Ayarlar → Cihazlar'dan bu tarayıcıyı kaldırın.",
-  "pair.openNow": "Şimdi aç"
+  "pair.openNow": "Şimdi aç",
+  "remote.diagnosis.copy": "Tanılamayı kopyala",
+  "remote.diagnosis.copied": "Kopyalandı",
+  "remote.diagnosis.copyNote": "E-posta, adres, kod veya anahtar içermez."
 }

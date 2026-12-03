@@ -4351,5 +4351,8 @@
   "pair.joined": "Connecté à {name}",
   "pair.joinedDesktop": "{name} est maintenant à gauche de cette fenêtre. Ses bots et discussions s’ouvrent ici, et cet ordinateur reste à un clic. Supprimez-le à tout moment dans Paramètres → Appareils.",
   "pair.joinedBrowser": "Ce navigateur peut maintenant utiliser ces bots. Pour arrêter, supprimez ce navigateur dans Paramètres → Appareils sur cet ordinateur-là.",
-  "pair.openNow": "Ouvrir maintenant"
+  "pair.openNow": "Ouvrir maintenant",
+  "remote.diagnosis.copy": "Copier le diagnostic",
+  "remote.diagnosis.copied": "Copié",
+  "remote.diagnosis.copyNote": "Ne contient ni e-mail, ni adresse, ni code, ni clé."
 }
