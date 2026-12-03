@@ -4690,7 +4690,8 @@
       "serverError.auth.lacksScope": "7fb5169dac79dbf0adc306aff88c8e174007e26b39e5bfb0314484d7e74d342e",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e"
     },
     "es": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -11548,7 +11549,10 @@
       "chat.notice.kimiSignInExpired": "9b114ef4699e93d7a9561e4b278836d04072338d963f71759f3d159dfdb856d4",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e",
+      "automations.search": "bdff71b20b9cf3920ec6dbe9eca2690f7d2f9c08808cf3d4dc2fb90c446e00d6",
+      "automations.searchEmpty": "30c4fc7c5dddfbfe7fd3023f16f5048d43f414c22f53d25f6b0fd64c3b6e9766"
     },
     "fr": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -15816,7 +15820,8 @@
       "chat.notice.kimiSignInExpired": "9b114ef4699e93d7a9561e4b278836d04072338d963f71759f3d159dfdb856d4",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e"
     },
     "hi": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -19937,7 +19942,8 @@
       "chat.notice.kimiSignInExpired": "9b114ef4699e93d7a9561e4b278836d04072338d963f71759f3d159dfdb856d4",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e"
     },
     "ja": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -28326,7 +28332,10 @@
       "voice.windowsBuiltIn": "a53294dd7111cb645d54815926e1a98fe07133022cd708519c37cb1ca7058ee3",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e",
+      "automations.search": "bdff71b20b9cf3920ec6dbe9eca2690f7d2f9c08808cf3d4dc2fb90c446e00d6",
+      "automations.searchEmpty": "30c4fc7c5dddfbfe7fd3023f16f5048d43f414c22f53d25f6b0fd64c3b6e9766"
     },
     "pt-br": {
       "imageGen.engine.codex": "6c46eec2badaccc361d33c47e7bf439f3f18fc7446f376dc9c8dce41ee3a665e",
@@ -36174,7 +36183,6 @@
       "call.turns.releaseToSend": "455dc9eaa8cabbec24df52e19f826cf38e24e11bce70fe86072c175761b950b2",
       "call.turns.saySomething": "fd8c1cd4ac21da8c6a8f8f1934a6c44cf7be770b11b7df22ed455fb169c2ed54",
       "call.turns.tryMicrophone": "ab8814a58caf78535500833740f619a8deaa3d76aa5d629d4c9fc5d90afdc7aa",
-      "call.turns.interrupt": "b62523141249e0f2b5370aa7b791e71304e64eb4de37108905b9e2bea71c49f6",
       "call.turns.keysHint": "22f769f0c8c39130bafeb7319c918b4ac115788e313f1c4cdfd19d343ff0e459",
       "call.group.sayNameOf": "94d0882bc3f4fa5c34abe22e576a378e7fc900fd2ce9fa57fca8ead075d4ae6e",
       "call.group.sayName": "5b71c8d4dc91c56b82451710d7a89c980522fbae26e9b0209a732d815b09cec1",
@@ -41126,7 +41134,30 @@
       "teamFiles.scopeAll": "b0ae15f0713e7c486e30324ff58e5c34803576b91b730036cc61c35969b95e22",
       "teamFiles.departmentEmpty.title": "dd818d21ae9480bc8a7df740ea3742a1a642cf5b99f5fc003bf297fe928a92c4",
       "automations.departmentEmpty": "4f97da59f0fb18049e20260ed73be0fd823854ed96c09257a6c2acca93ccb8b7",
-      "automations.filterEmpty": "205e4246f3e748b3177c35a62367ac14afbc0f1a1ab95f5deb56694d0ff4af2b"
+      "automations.filterEmpty": "205e4246f3e748b3177c35a62367ac14afbc0f1a1ab95f5deb56694d0ff4af2b",
+      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e",
+      "automations.search": "bdff71b20b9cf3920ec6dbe9eca2690f7d2f9c08808cf3d4dc2fb90c446e00d6",
+      "automations.searchEmpty": "30c4fc7c5dddfbfe7fd3023f16f5048d43f414c22f53d25f6b0fd64c3b6e9766",
+      "grokMove.count.pages": "9046da16aea909ba75a36cec13b56cb2144dc2ede45cde361e99a8d79802eabf",
+      "grokMove.count.files": "abc7e9892806b047b4d4786b3685285543f76ca314c4c76246d5f6544c7856c9",
+      "grokMove.pagesNamed": "9c3180a2b6e315f136509f2b9bd10f09dbc0a4da20cd2f2f3cc48fc489d09b5f",
+      "grokMove.movedWaiting": "6273410993bd992be17723128e448b5cca6043ceffc95565dac8caeb2afbca49",
+      "grokMove.noSetup": "c78b34d3d21f85ac3990a4d8ba205874d8d80e557c49a4f6d73a0920fe12f0f4",
+      "grokMove.movedBrought": "d78f27f1e09e89304cf54028f3afafb691f9654b6ff55d23bf3a262507da6753",
+      "grokMove.broughtWhere": "b17c00445aefe44fa1f6d4b852924e2e0ffd9abff018551f303908a261fe006c",
+      "grokMove.brought.skipped": "a9694a972f1dcf92f8fef7527bb4be952736ccba43c908b289778a39579857e3",
+      "grokMove.brought.failed": "ccae6233fc007d0ac3529117eb07b1a1c3ba221193ec19e6b708058024192044",
+      "grokMove.handover": "64242e0e3bd975b68d68d9ce9238e3b8b39a9f8fb87784b6cb13ca44907a2915",
+      "grokMove.movedHandover.comes": "61f44f27b42a3f823bc4dc7ffc03e53556d9244d6a64cfd369a62442f49b0d09",
+      "grokMove.movedHandover.written": "444d8aa0d541740db8fc951af653601c27676917b7832d1c594123902638fd5e",
+      "grokMove.movedHandover.failed": "194928b1639c77e702be1ddcca929de29b2389a3f7d6d96bc747c05512b995d5",
+      "grokMove.filesViaLink": "82150805b56b4b7ad44526899db743b4385787f609ff24598e222176b27bce9d",
+      "call.turns.with": "a868839a786566d78921275693270226aef9e585dacd5620297f111af1f0accb",
+      "call.turns.muted": "2346f214ad56b180a07802e162dd7c9c8f9c77ad344ee37050a1a57488d67fc1",
+      "call.turns.speaking": "ef98b35ae322faa5f950cf366642f65d4bb5d958d6ed014949da23926137d98d",
+      "call.turns.stopReading": "78be99f18a5ca21d397668fa2ec4159239eb2460cc4e1135ace8f68cc69d27ec",
+      "chat.notice.acpQuietConnectionOpen": "82a15ab88ba93e4a18cb581dadcee6e17d1e56dcbb7293cd63dff7f066bba5a6",
+      "chat.notice.acpQuietConnectionOpenStop": "f1a4fb3ba09245eded3a8c49c47c4d3b3760f0fdc2d23332e8ae7d74b3f720f4"
     },
     "zh": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -49577,7 +49608,6 @@
       "call.turns.releaseToSend": "455dc9eaa8cabbec24df52e19f826cf38e24e11bce70fe86072c175761b950b2",
       "call.turns.saySomething": "fd8c1cd4ac21da8c6a8f8f1934a6c44cf7be770b11b7df22ed455fb169c2ed54",
       "call.turns.tryMicrophone": "ab8814a58caf78535500833740f619a8deaa3d76aa5d629d4c9fc5d90afdc7aa",
-      "call.turns.interrupt": "b62523141249e0f2b5370aa7b791e71304e64eb4de37108905b9e2bea71c49f6",
       "call.turns.keysHint": "22f769f0c8c39130bafeb7319c918b4ac115788e313f1c4cdfd19d343ff0e459",
       "call.group.sayNameOf": "94d0882bc3f4fa5c34abe22e576a378e7fc900fd2ce9fa57fca8ead075d4ae6e",
       "call.group.sayName": "5b71c8d4dc91c56b82451710d7a89c980522fbae26e9b0209a732d815b09cec1",
@@ -53499,7 +53529,14 @@
       "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
       "call.turns.setUpVoiceReasonWindows": "45c4df07f2ba470ee8e7f5ebdbf32e655e96dec18da72e4e12d7baad6e5481b6",
       "call.turns.recognizerMissing": "bd8276894da8ebd5360454fa58bf72bc2ddfef10046144e837cdcb9f6b324e00",
-      "call.turns.addListenKey": "2feab16f91f2793839fe8bf6f8d8c4573359c9901209d44b8858aaff7853aeec"
+      "call.turns.addListenKey": "2feab16f91f2793839fe8bf6f8d8c4573359c9901209d44b8858aaff7853aeec",
+      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e",
+      "automations.search": "bdff71b20b9cf3920ec6dbe9eca2690f7d2f9c08808cf3d4dc2fb90c446e00d6",
+      "automations.searchEmpty": "30c4fc7c5dddfbfe7fd3023f16f5048d43f414c22f53d25f6b0fd64c3b6e9766",
+      "call.turns.with": "a868839a786566d78921275693270226aef9e585dacd5620297f111af1f0accb",
+      "call.turns.muted": "2346f214ad56b180a07802e162dd7c9c8f9c77ad344ee37050a1a57488d67fc1",
+      "call.turns.speaking": "ef98b35ae322faa5f950cf366642f65d4bb5d958d6ed014949da23926137d98d",
+      "call.turns.stopReading": "78be99f18a5ca21d397668fa2ec4159239eb2460cc4e1135ace8f68cc69d27ec"
     },
     "zh-tw": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -61416,7 +61453,6 @@
       "call.turns.releaseToSend": "455dc9eaa8cabbec24df52e19f826cf38e24e11bce70fe86072c175761b950b2",
       "call.turns.saySomething": "fd8c1cd4ac21da8c6a8f8f1934a6c44cf7be770b11b7df22ed455fb169c2ed54",
       "call.turns.tryMicrophone": "ab8814a58caf78535500833740f619a8deaa3d76aa5d629d4c9fc5d90afdc7aa",
-      "call.turns.interrupt": "b62523141249e0f2b5370aa7b791e71304e64eb4de37108905b9e2bea71c49f6",
       "call.turns.keysHint": "22f769f0c8c39130bafeb7319c918b4ac115788e313f1c4cdfd19d343ff0e459",
       "call.group.sayNameOf": "94d0882bc3f4fa5c34abe22e576a378e7fc900fd2ce9fa57fca8ead075d4ae6e",
       "call.group.sayName": "5b71c8d4dc91c56b82451710d7a89c980522fbae26e9b0209a732d815b09cec1",
@@ -65986,7 +66022,14 @@
       "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
       "call.turns.setUpVoiceReasonWindows": "45c4df07f2ba470ee8e7f5ebdbf32e655e96dec18da72e4e12d7baad6e5481b6",
       "call.turns.recognizerMissing": "bd8276894da8ebd5360454fa58bf72bc2ddfef10046144e837cdcb9f6b324e00",
-      "call.turns.addListenKey": "2feab16f91f2793839fe8bf6f8d8c4573359c9901209d44b8858aaff7853aeec"
+      "call.turns.addListenKey": "2feab16f91f2793839fe8bf6f8d8c4573359c9901209d44b8858aaff7853aeec",
+      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e",
+      "automations.search": "bdff71b20b9cf3920ec6dbe9eca2690f7d2f9c08808cf3d4dc2fb90c446e00d6",
+      "automations.searchEmpty": "30c4fc7c5dddfbfe7fd3023f16f5048d43f414c22f53d25f6b0fd64c3b6e9766",
+      "call.turns.with": "a868839a786566d78921275693270226aef9e585dacd5620297f111af1f0accb",
+      "call.turns.muted": "2346f214ad56b180a07802e162dd7c9c8f9c77ad344ee37050a1a57488d67fc1",
+      "call.turns.speaking": "ef98b35ae322faa5f950cf366642f65d4bb5d958d6ed014949da23926137d98d",
+      "call.turns.stopReading": "78be99f18a5ca21d397668fa2ec4159239eb2460cc4e1135ace8f68cc69d27ec"
     },
     "uk": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -70524,7 +70567,8 @@
       "chat.notice.kimiSignInExpired": "9b114ef4699e93d7a9561e4b278836d04072338d963f71759f3d159dfdb856d4",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e"
     },
     "vi": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -77057,7 +77101,8 @@
       "chat.notice.kimiSignInExpired": "9b114ef4699e93d7a9561e4b278836d04072338d963f71759f3d159dfdb856d4",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e"
     },
     "tr": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -83410,7 +83455,8 @@
       "chat.notice.kimiSignInExpired": "9b114ef4699e93d7a9561e4b278836d04072338d963f71759f3d159dfdb856d4",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e"
     },
     "pl": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -90960,7 +91006,10 @@
       "voice.windowsBuiltIn": "a53294dd7111cb645d54815926e1a98fe07133022cd708519c37cb1ca7058ee3",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e",
+      "automations.search": "bdff71b20b9cf3920ec6dbe9eca2690f7d2f9c08808cf3d4dc2fb90c446e00d6",
+      "automations.searchEmpty": "30c4fc7c5dddfbfe7fd3023f16f5048d43f414c22f53d25f6b0fd64c3b6e9766"
     },
     "ru": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -98564,7 +98613,10 @@
       "voice.windowsBuiltIn": "a53294dd7111cb645d54815926e1a98fe07133022cd708519c37cb1ca7058ee3",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e",
+      "automations.search": "bdff71b20b9cf3920ec6dbe9eca2690f7d2f9c08808cf3d4dc2fb90c446e00d6",
+      "automations.searchEmpty": "30c4fc7c5dddfbfe7fd3023f16f5048d43f414c22f53d25f6b0fd64c3b6e9766"
     },
     "it": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -107955,7 +108007,6 @@
       "call.turns.releaseToSend": "455dc9eaa8cabbec24df52e19f826cf38e24e11bce70fe86072c175761b950b2",
       "call.turns.saySomething": "fd8c1cd4ac21da8c6a8f8f1934a6c44cf7be770b11b7df22ed455fb169c2ed54",
       "call.turns.tryMicrophone": "ab8814a58caf78535500833740f619a8deaa3d76aa5d629d4c9fc5d90afdc7aa",
-      "call.turns.interrupt": "b62523141249e0f2b5370aa7b791e71304e64eb4de37108905b9e2bea71c49f6",
       "call.turns.keysHint": "22f769f0c8c39130bafeb7319c918b4ac115788e313f1c4cdfd19d343ff0e459",
       "call.group.sayNameOf": "94d0882bc3f4fa5c34abe22e576a378e7fc900fd2ce9fa57fca8ead075d4ae6e",
       "call.group.sayName": "5b71c8d4dc91c56b82451710d7a89c980522fbae26e9b0209a732d815b09cec1",
@@ -111213,7 +111264,14 @@
       "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
       "call.turns.setUpVoiceReasonWindows": "45c4df07f2ba470ee8e7f5ebdbf32e655e96dec18da72e4e12d7baad6e5481b6",
       "call.turns.recognizerMissing": "bd8276894da8ebd5360454fa58bf72bc2ddfef10046144e837cdcb9f6b324e00",
-      "call.turns.addListenKey": "2feab16f91f2793839fe8bf6f8d8c4573359c9901209d44b8858aaff7853aeec"
+      "call.turns.addListenKey": "2feab16f91f2793839fe8bf6f8d8c4573359c9901209d44b8858aaff7853aeec",
+      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e",
+      "automations.search": "bdff71b20b9cf3920ec6dbe9eca2690f7d2f9c08808cf3d4dc2fb90c446e00d6",
+      "automations.searchEmpty": "30c4fc7c5dddfbfe7fd3023f16f5048d43f414c22f53d25f6b0fd64c3b6e9766",
+      "call.turns.with": "a868839a786566d78921275693270226aef9e585dacd5620297f111af1f0accb",
+      "call.turns.muted": "2346f214ad56b180a07802e162dd7c9c8f9c77ad344ee37050a1a57488d67fc1",
+      "call.turns.speaking": "ef98b35ae322faa5f950cf366642f65d4bb5d958d6ed014949da23926137d98d",
+      "call.turns.stopReading": "78be99f18a5ca21d397668fa2ec4159239eb2460cc4e1135ace8f68cc69d27ec"
     },
     "ko": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -119294,7 +119352,10 @@
       "voice.windowsBuiltIn": "a53294dd7111cb645d54815926e1a98fe07133022cd708519c37cb1ca7058ee3",
       "limits.unavailable": "9a26657d4cdfaf83c2746ed25b3bce91275db1eed1291cea31bd79bc6186bc02",
       "limits.chatGptPlanUnavailable": "7d8b077941fb1b11d0b8a7b685e1966de2b864be030200ed68bfa3994057b2b4",
-      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755"
+      "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
+      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e",
+      "automations.search": "bdff71b20b9cf3920ec6dbe9eca2690f7d2f9c08808cf3d4dc2fb90c446e00d6",
+      "automations.searchEmpty": "30c4fc7c5dddfbfe7fd3023f16f5048d43f414c22f53d25f6b0fd64c3b6e9766"
     },
     "th": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -128463,7 +128524,6 @@
       "call.turns.releaseToSend": "455dc9eaa8cabbec24df52e19f826cf38e24e11bce70fe86072c175761b950b2",
       "call.turns.saySomething": "fd8c1cd4ac21da8c6a8f8f1934a6c44cf7be770b11b7df22ed455fb169c2ed54",
       "call.turns.tryMicrophone": "ab8814a58caf78535500833740f619a8deaa3d76aa5d629d4c9fc5d90afdc7aa",
-      "call.turns.interrupt": "b62523141249e0f2b5370aa7b791e71304e64eb4de37108905b9e2bea71c49f6",
       "call.turns.keysHint": "22f769f0c8c39130bafeb7319c918b4ac115788e313f1c4cdfd19d343ff0e459",
       "call.group.sayNameOf": "94d0882bc3f4fa5c34abe22e576a378e7fc900fd2ce9fa57fca8ead075d4ae6e",
       "call.group.sayName": "5b71c8d4dc91c56b82451710d7a89c980522fbae26e9b0209a732d815b09cec1",
@@ -131729,7 +131789,14 @@
       "limits.chatGptPlanUsageLink": "b253cefe1e12cf55a273a010177fd46c9126e7fca874ebf6a22d205aa0224755",
       "call.turns.setUpVoiceReasonWindows": "45c4df07f2ba470ee8e7f5ebdbf32e655e96dec18da72e4e12d7baad6e5481b6",
       "call.turns.recognizerMissing": "bd8276894da8ebd5360454fa58bf72bc2ddfef10046144e837cdcb9f6b324e00",
-      "call.turns.addListenKey": "2feab16f91f2793839fe8bf6f8d8c4573359c9901209d44b8858aaff7853aeec"
+      "call.turns.addListenKey": "2feab16f91f2793839fe8bf6f8d8c4573359c9901209d44b8858aaff7853aeec",
+      "task.mainThread": "eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e",
+      "automations.search": "bdff71b20b9cf3920ec6dbe9eca2690f7d2f9c08808cf3d4dc2fb90c446e00d6",
+      "automations.searchEmpty": "30c4fc7c5dddfbfe7fd3023f16f5048d43f414c22f53d25f6b0fd64c3b6e9766",
+      "call.turns.with": "a868839a786566d78921275693270226aef9e585dacd5620297f111af1f0accb",
+      "call.turns.muted": "2346f214ad56b180a07802e162dd7c9c8f9c77ad344ee37050a1a57488d67fc1",
+      "call.turns.speaking": "ef98b35ae322faa5f950cf366642f65d4bb5d958d6ed014949da23926137d98d",
+      "call.turns.stopReading": "78be99f18a5ca21d397668fa2ec4159239eb2460cc4e1135ace8f68cc69d27ec"
     }
   }
 }
