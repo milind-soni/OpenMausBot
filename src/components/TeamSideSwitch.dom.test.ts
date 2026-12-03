@@ -22,7 +22,7 @@ const { initialState } = await import("@/state/store");
 const { setTeamChats } = await import("@/state/team-chats");
 const { savedTeamSide, setTeamSide, teamSide, teamSideView } = await import("@/state/team-side");
 const { botShowsUnread } = await import("@/lib/bot-unread");
-const { forgetShownConversations, TeamAudienceLabel, TeamSideSwitch } = await import("./TeamSideSwitch");
+const { forgetShownConversations, FollowConversationSide, TeamSideSwitch } = await import("./TeamSideSwitch");
 const { BotConversations, forgetConversationLines } = await import("./bot-panel/Conversations");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -170,55 +170,23 @@ describe("the Just me / Team switch at the top of a team's sidebar", () => {
     expect(host.querySelector("[data-team-side-hint]")).toBeNull();
   });
 
-  it("explains the switch in one line the first time it is seen on this device, and never again", () => {
-    sidebar();
-    expect(host.querySelector("[data-team-side-hint]")?.textContent).toBe("Just me is private, even from admins. Team is shared.");
-    act(() => root.unmount());
-    root = createRoot(host);
+  it("explains the switch in its tooltip, never as a line in the sidebar, and counts that as the private chats' sentence said", () => {
     sidebar();
     expect(host.querySelector("[data-team-side-hint]")).toBeNull();
+    expect(host.querySelector('[role="radiogroup"]')?.getAttribute("title")).toBe("Just me is private, even from admins. Team is shared.");
+    expect(stored.has("omb.team-private-chats.team-acme")).toBe(true);
   });
 });
 
-describe("who can see it, by the message box", () => {
-  const label = () => host.querySelector("[data-team-audience]");
-  const box = (state: AppState, props: { bot?: Bot; group?: Group }) => draw(state, createElement(TeamSideSwitch, { compact: false }), createElement(TeamAudienceLabel, { key: props.group?.threadId ?? props.bot?.threadId, ...props }));
+describe("the switch follows the conversation by the message box", () => {
+  const box = (state: AppState, props: { bot?: Bot; group?: Group }) => draw(state, createElement(TeamSideSwitch, { compact: false }), createElement(FollowConversationSide, { key: props.group?.threadId ?? props.bot?.threadId, ...props }));
 
-  it("says Private on a private chat and Shared on a shared one, from the conversation itself", () => {
+  it("draws nothing by the message box: who can read a conversation is said once, by its title", () => {
     box(acme(), { bot: bot({ threadId: "ada-own" }) });
-    expect(label()?.getAttribute("data-team-audience")).toBe("me");
-    expect(label()?.textContent).toBe("Private · only you");
-    box(acme(), { bot: bot({ threadId: "scout-main" }) });
-    expect(label()?.textContent).toBe("Shared · everyone in Acme can see");
-    box(acme(), { bot: bot({ threadId: "scout-main", onlyPeopleAdded: true }) });
-    expect(label()?.textContent).toBe("Shared · only people added and admins can see");
     box(acme(), { group: ROOM });
-    expect(label()?.textContent).toBe("Shared · everyone in this group chat can see");
-    box(acme(), { bot: MINE });
-    expect(label()?.textContent, "the person's own MausBot").toBe("Private · only you");
-  });
-
-  it("names the one other reader of a conversation shared with one person, and says a conversation shared with the team is the team's", () => {
-    box(acme(), { bot: bot({ threadId: "handed", tasks: [MAIN, task("handed", "Kumquat launch", { shared: true, sharedWith: { name: "Marta", byYou: true } })] }) });
-    expect(label()?.getAttribute("data-team-audience")).toBe("team");
-    expect(label()?.textContent).toBe("Shared · only you and Marta can see");
-    box(acme(), { bot: bot({ threadId: "widened", tasks: [MAIN, task("widened", "Launch", { shared: true })] }) });
-    expect(label()?.textContent).toBe("Shared · everyone in Acme can see");
-  });
-
-  it("never follows the switch: with Just me chosen, a shared chat on screen still says Shared", () => {
-    setTeamSide("me");
-    forgetShownConversations();
-    draw(acme(), createElement(TeamAudienceLabel, { bot: bot({ threadId: "scout-main", switchingTo: "ada-own" }) }));
-    expect(label()?.textContent).toBe("Shared · everyone in Acme can see");
-    draw(acme(), createElement(TeamAudienceLabel, { bot: bot({ threadId: "never-heard-of", tasks: [MAIN] }) }));
-    expect(label()?.getAttribute("data-team-audience"), "a conversation this page knows nothing of is never called private").toBe("team");
-  });
-
-  it("shows nothing off a team", () => {
-    setTeamChats(null);
-    draw({ ...initialState, bots: [bot()] } as AppState, createElement(TeamAudienceLabel, { bot: bot() }));
-    expect(host.innerHTML).toBe("<div></div>");
+    expect(host.querySelector("[data-team-audience]")).toBeNull();
+    expect(host.textContent).not.toContain("Shared ·");
+    expect(host.textContent).not.toContain("Private ·");
   });
 
   it("moves the switch to a conversation the person asked for by name, from a notification or a link, and keeps that as their choice", () => {
@@ -250,7 +218,6 @@ describe("who can see it, by the message box", () => {
     const made = bot({ threadId: "ada-new", tasks: [MAIN, task("ada-new", "New chat", { private: true })] });
     box(acme({ bots: [made, MINE] }), { bot: made });
     expect(checked()).toBe("me");
-    expect(label()?.textContent).toBe("Private · only you");
     expect(fixture.dispatch).not.toHaveBeenCalled();
   });
 
@@ -260,7 +227,6 @@ describe("who can see it, by the message box", () => {
     expect(checked(), "the switch does not move for it").toBe("me");
     expect(savedTeamSide()).toBe("me");
     expect(stored.get("omb.team-side.team-acme.ada@acme.test")).not.toBe("team");
-    expect(label()?.textContent, "and until their chat is on screen the label says what is").toBe("Shared · everyone in Acme can see");
   });
 
   it("goes back to the person's own chat when the bot's own pick puts its shared chat on screen under them, and keeps their choice", () => {
@@ -292,7 +258,6 @@ describe("who can see it, by the message box", () => {
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "scout", threadId: "scout-main" });
     expect(teamSide()).toBe("team");
     expect(savedTeamSide()).toBe("team");
-    expect(label()?.textContent, "and the label still says what is on screen").toBe("Private · only you");
   });
 
   it("waits while a conversation is on its way, and takes no notice of a message box that is not the chat on screen", () => {

@@ -584,9 +584,9 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   /** On a Team Cloud, a message passed between people: "told" on the chip in the asking conversation names whose inbox
    * got it, "reply" on an answer that came back names who answered, "assistant" one their assistant answered for them. */
   relay?: { kind: "told" | "reply" | "assistant"; email: string; name: string };
-  /** On a Team Cloud, a line in its person's inbox: who it is from and where it came from. */
-  inbox?: InboxItem;
-  /** thread chips: "Opened thread #Title on @X". */
+  /** On a Team Cloud, a line in its person's inbox: who it is from and where it came from. */ inbox?: InboxItem;
+  /** On a Team Cloud, under a person's room line that tagged a teammate or a department: whose inbox it reached, the bots it woke, and each tagged department or teammate who can't see the thread. */ reach?: { people: string[]; bots: string[]; unseen: string[] };
+  /** A hand-off to this bot that coordinate_bots refused (shared with different people): nothing was sent. */ handoffRefused?: { botId: string; name: string }; /** thread chips: "Opened thread #Title on @X". */
   threadRef?: { botId: string; threadId: string; title: string }; /** The quiet line recording hand-offs to this bot ("Mochi asked me: …"): who asked, how many it folds, their threads. */ askedBy?: { botId: string; name: string; count?: number; threadIds?: string[] };
   /** A "Sent to" row for work addressed into a room the bot `name` isn't in, so it went to the bot directly. `room`
    * names that room when this row is not in it. Clients say it in their own words; `tool.name` is the English. */
