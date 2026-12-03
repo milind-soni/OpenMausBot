@@ -5063,6 +5063,8 @@
   "engineSetup.claude.finishing": "Проверка через Claude Code…",
   "engineSetup.claude.connected": "Claude подключён. Ваши модели обновляются.",
   "engineSetup.claude.connectedAccount": "Claude подключён",
+  "engines.ownSignIn.note": "В этой команде вход по подписке Claude — только ваш: им пользуются лишь ваши собственные чаты и рутины. Чтобы Claude был у всех, администратор подключает API-ключ Claude.",
+  "engines.ownSignIn.signedIn": "Вход выполнен с вашим аккаунтом Claude",
   "engineSetup.claude.invalidChallenge": "Claude Code не вернул действительную ссылку для входа Anthropic. Отмените и повторите попытку.",
   "remote.signInAccess.title": "Кто может входить по электронной почте",
   "remote.signInAccess.subtitle": "Люди из этого списка входят через /pair с одноразовым кодом, отправленным на их почту. Полный доступ — всё, что может делать владелец; чат и подтверждения — для тех, кто только общается с ботами.",
@@ -7600,5 +7602,9 @@
   "botIdentity.ai.getGeminiKey": "Получить API-ключ Gemini",
   "publishedApps.access.owner": "Только вы",
   "pair.backTo": "Вернуться: {place}",
-  "chat.notice.kimiSignInExpired": "Вход в Kimi истёк. Войдите снова в разделе «Настройки → AI»."
+  "chat.notice.kimiSignInExpired": "Вход в Kimi истёк. Войдите снова в разделе «Настройки → AI».",
+  "serverError.engine.ownSignIn": "Здесь {name} работает на собственной подписке Claude каждого человека. Войдите со своим аккаунтом Claude в «Настройки» → ИИ или попросите администратора подключить API-ключ Claude.",
+  "serverError.engine.ownSignInShared": "Здесь {name} работает на собственной подписке Claude каждого человека, а общий или групповой чат не принадлежит никому лично. Используйте его в своём чате или попросите администратора подключить API-ключ Claude.",
+  "chat.notice.engineOwnSignIn": "Здесь {name} работает на собственной подписке Claude каждого человека. Войдите со своим аккаунтом Claude в «Настройки» → ИИ или попросите администратора подключить API-ключ Claude.",
+  "chat.notice.engineOwnSignInShared": "Здесь {name} работает на собственной подписке Claude каждого человека, а общий или групповой чат не принадлежит никому лично. Используйте его в своём чате или попросите администратора подключить API-ключ Claude."
 }

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { ArrowLeftRight, Check, Loader2, MessageSquarePlus, Network, Users, X } from "lucide-react";
 
 import { DEPARTMENT_REACHES, normalizeDepartmentLinks, type DepartmentCoordination, type DepartmentReach } from "../../shared/departments";
+import { stricterReach } from "../../shared/department-reach";
 import type { LocaleKey } from "@/locales";
 
 export const REACH_LABEL: Record<DepartmentReach, LocaleKey> = { open: "team.coordination.reachOpen", chiefs: "team.coordination.reachChiefs", closed: "team.coordination.reachClosed" };
@@ -19,7 +20,8 @@ export function InterDepartmentDialog({ onClose }: { onClose: () => void }) {
   const state = useStoreSelector((s) => ({ departmentMeta: s.departmentMeta, sections: s.sections, bots: s.bots }), sameFields);
   const isAdmin = useOwnerOrAdmin() !== false;
   const current = state.departmentMeta.coordination;
-  const reach = current.reach ?? "open";
+  const floor = state.departmentMeta.ruleFloor;
+  const reach = stricterReach(current.reach, floor);
 
   const departments = useMemo(() => {
     const names = new Set<string>([
@@ -150,7 +152,7 @@ export function InterDepartmentDialog({ onClose }: { onClose: () => void }) {
           <div id="inter-dept-reach" className="mb-2 text-[13px] font-semibold text-ink">{t("team.coordination.reachLabel")}</div>
           <div role="radiogroup" aria-labelledby="inter-dept-reach" className="space-y-1.5">
             {DEPARTMENT_REACHES.map((option) => {
-              const picked = reach === option;
+              const picked = reach === option, looser = stricterReach(option, floor) !== option;
               return (
                 <button
                   key={option}
@@ -158,10 +160,11 @@ export function InterDepartmentDialog({ onClose }: { onClose: () => void }) {
                   role="radio"
                   aria-checked={picked}
                   data-department-reach={option}
-                  disabled={!isAdmin || saving !== null}
+                  disabled={!isAdmin || saving !== null || looser}
                   onClick={() => { if (!picked) void save({ reach: option }, option); }}
                   className={cn(
                     "flex w-full items-start gap-2.5 rounded-xl border p-2.5 text-left transition-colors disabled:cursor-default",
+                    looser && "opacity-50",
                     picked ? "border-accent bg-accent/10" : "border-hairline/50 bg-panel hover:bg-raised/60",
                   )}
                 >
@@ -176,6 +179,7 @@ export function InterDepartmentDialog({ onClose }: { onClose: () => void }) {
               );
             })}
           </div>
+          {floor && <p data-department-floor className="mt-2.5 text-[12px] text-ink-secondary">{t("team.coordination.floorNote", { choice: t(REACH_LABEL[floor]) })}</p>}
           <p className="mt-2.5 text-[12px] text-ink-tertiary">{t("team.coordination.reachNote")}</p>
 
           {(

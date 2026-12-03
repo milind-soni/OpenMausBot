@@ -4012,6 +4012,8 @@
   "engineSetup.claude.finishing": "Đang kiểm tra với Claude Code…",
   "engineSetup.claude.connected": "Đã kết nối Claude. Các mô hình của bạn đang được làm mới.",
   "engineSetup.claude.connectedAccount": "Đã kết nối Claude",
+  "engines.ownSignIn.note": "Trong nhóm này, đăng nhập bằng gói Claude là của riêng bạn: chỉ các cuộc trò chuyện và quy trình của bạn dùng nó. Để chia sẻ Claude với mọi người, quản trị viên kết nối khóa API Claude.",
+  "engines.ownSignIn.signedIn": "Đã đăng nhập bằng tài khoản Claude của riêng bạn",
   "engineSetup.claude.invalidChallenge": "Claude Code không trả về liên kết đăng nhập Anthropic hợp lệ. Hãy hủy và thử lại.",
   "remote.signInAccess.title": "Ai có thể đăng nhập bằng email",
   "remote.signInAccess.subtitle": "Những người trong danh sách này đăng nhập tại /pair bằng mã một lần được gửi đến email của họ. Toàn quyền truy cập bao gồm mọi việc chủ sở hữu có thể làm; trò chuyện và phê duyệt dành cho những người chỉ trò chuyện với bot.",
@@ -6528,5 +6530,9 @@
   "botIdentity.ai.getGeminiKey": "Lấy khóa API Gemini",
   "publishedApps.access.owner": "Chỉ bạn",
   "pair.backTo": "Quay lại {place}",
-  "chat.notice.kimiSignInExpired": "Phiên đăng nhập Kimi đã hết hạn. Hãy đăng nhập lại trong Cài đặt → AI."
+  "chat.notice.kimiSignInExpired": "Phiên đăng nhập Kimi đã hết hạn. Hãy đăng nhập lại trong Cài đặt → AI.",
+  "serverError.engine.ownSignIn": "Ở đây {name} chạy trên gói Claude riêng của từng người. Đăng nhập bằng tài khoản Claude của bạn trong Cài đặt → AI, hoặc nhờ quản trị viên kết nối khóa API Claude.",
+  "serverError.engine.ownSignInShared": "Ở đây {name} chạy trên gói Claude riêng của từng người, và cuộc trò chuyện chung hay nhóm không thuộc riêng ai. Hãy dùng nó trong cuộc trò chuyện của riêng bạn, hoặc nhờ quản trị viên kết nối khóa API Claude.",
+  "chat.notice.engineOwnSignIn": "Ở đây {name} chạy trên gói Claude riêng của từng người. Đăng nhập bằng tài khoản Claude của bạn trong Cài đặt → AI, hoặc nhờ quản trị viên kết nối khóa API Claude.",
+  "chat.notice.engineOwnSignInShared": "Ở đây {name} chạy trên gói Claude riêng của từng người, và cuộc trò chuyện chung hay nhóm không thuộc riêng ai. Hãy dùng nó trong cuộc trò chuyện của riêng bạn, hoặc nhờ quản trị viên kết nối khóa API Claude."
 }
