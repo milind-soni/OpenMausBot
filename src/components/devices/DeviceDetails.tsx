@@ -8,6 +8,7 @@ import { vpsServerId } from "../../../shared/bot-computers";
 import { VpsServerEditor } from "../keys/VpsServerEditor";
 import { LendComputerSwitch } from "../LendComputerSwitch";
 import { OwnServerLink } from "../PlaceAddSheet";
+import { PlaceConnectionCheck } from "../RemoteAccessCheck";
 import { updateCommand } from "../ServerList";
 import { needOf, useBotsOn } from "./device-parts";
 import { CommandRow } from "./PairCodePanel";
@@ -143,7 +144,9 @@ export function DeviceDetails({ device, onAction, onRemoved, now, pairing, onPai
         <Detail label={t("devicesPage.detail.bots")}><BotsDetail device={device} /></Detail>
       </dl>
       {device.tailnetMismatch && <p data-device-tailnet-mismatch="" className="text-[13px] leading-[18px] text-warning">{t("devicesPage.detail.tailnetMismatchLine", { name: device.name, target: device.tailnetMismatch.targetTailnet, active: device.tailnetMismatch.activeTailnet })}</p>}
-      {device.note === "unreachable" && !device.tailnetMismatch && <p data-device-unreachable="" className="text-[13px] leading-[18px] text-ink-secondary">{t("devicesPage.detail.unreachableLine", { name: device.name })}</p>}
+      {device.reach && device.reach !== "needs-update" && !device.tailnetMismatch
+        ? <PlaceConnectionCheck device={device} />
+        : device.note === "unreachable" && !device.tailnetMismatch && <p data-device-unreachable="" className="text-[13px] leading-[18px] text-ink-secondary">{t("devicesPage.detail.unreachableLine", { name: device.name })}</p>}
       {extra?.controls}
       {update?.type === "copy-update" && (
         <div data-device-update="" className="flex flex-col gap-1.5">

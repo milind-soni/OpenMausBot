@@ -18,6 +18,8 @@ import { usePairAccess } from "../../devices/PairCodePanel";
 import { ComputerNameMore, OtherPlacesSection, PairWithCloudRow, PhoneAppFacts, ServerPhoneNotes } from "../../devices/PhoneSections";
 import { needsFirst, needsPerson } from "../../devices/device-parts";
 import { useUpdateAllOnPage } from "../../devices/UpdateAll";
+import { ShareComputerPanel, ShareRow } from "../../devices/ShareComputer";
+import { AccessList } from "../../devices/AccessList";
 import { networkLine, sshAliasOfAnchor } from "../../devices/device-words";
 import { AlwaysOnHomeSection } from "../../AlwaysOnHomeSection";
 import { PhoneControls } from "../../PairedPhones";
@@ -76,6 +78,9 @@ export function DevicesPage() {
   const [open, setOpen] = useState<string | null>(null);
   const [pairing, setPairing] = useState(false);
   const [adding, setAdding] = useState<Adding | null>(null);
+  const [sharing, setSharing] = useState(false);
+  const [accessVersion, setAccessVersion] = useState(0);
+  const accessChanged = useCallback(() => setAccessVersion((n) => n + 1), []);
   const [problem, setProblem] = useState<CompanionState["tailscaleProblem"] | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; group: DeviceGroup | null } | null>(null);
@@ -182,7 +187,7 @@ export function DevicesPage() {
   const olderPhones = ctx.here && c.state && showTunnelRetiredNotice(c.account, c.state) ? olderAppPhones(c.state).map((phone) => phone.id) : NO_PHONES;
   const updateAll = useUpdateAllOnPage({ enabled: ctx.here, devices, olderPhones });
   const updateButton = updateAll.button;
-  const isAdding = adding !== null;
+  const isAdding = adding !== null || sharing;
   const addButton = useMemo(() => <span data-settings-block="add" className="flex scroll-mt-4 items-center gap-2">
     {updateButton}
     <button type="button" data-add-device="" onClick={() => startAdding(null, "[data-add-device]")} className="ui-button ui-button-primary ui-button-sm shrink-0">{t("devicesPage.add")}</button>
@@ -194,6 +199,7 @@ export function DevicesPage() {
   }, [setHeaderAction, isAdding, addButton]);
 
   const environments = ctx.here ? window.ogb?.environments : undefined;
+  const canShare = Boolean(environments) && !ctx.cloud && !policy;
   const workspaces = ctx.here ? window.ogb?.workspaces : undefined;
 
   const act = async (device: Device, action: DeviceAction) => {
@@ -287,6 +293,11 @@ export function DevicesPage() {
       onGetCloud={workspaces?.add ? () => { setAdding(null); dispatch({ type: "toggleAppSettings", open: false }); void workspaces.add?.("cloud"); } : null} />;
   }
 
+  if (sharing) {
+    return <ShareComputerPanel network={network} advanced={ctx.advanced} setSub={setSub} onChanged={() => { accessChanged(); refresh(); }}
+      onShareTailnet={check} onBack={() => { setSharing(false); refresh(); window.requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-share-open]")?.focus()); }} />;
+  }
+
   const here = devices.find((device) => device.here)!;
   const mark = place.kind === "computer" ? <SettingsMark><Laptop /></SettingsMark> : <PlaceBadge place={place} size={28} />;
   const now = Date.now();
@@ -329,7 +340,11 @@ export function DevicesPage() {
     {mapShown && <DeviceMap devices={devices} mark={mark} network={network} loaded={loaded} onOpen={openRow} now={now} />}
     <HereSection device={here} mark={mark} opened={opened} onAction={onAction} now={now} titled={!mapShown}
       network={network && { network, line: blocked ?? (network.state === "ready" && !network.shared ? null : networkLine(network)), action: network.state === "ready" ? null : networkAction, secondary, share }} pending={ctx.here}
-      more={ctx.advanced && !ctx.cloud && (ctx.here || access.pairingCodes === true) && canPairDevices(access.session) ? <ComputerNameMore /> : null} />
+      more={<>
+        {canShare && <ShareRow onShare={() => { setNotice(null); setFailure(null); setSharing(true); }} />}
+        {ctx.advanced && !ctx.cloud && (ctx.here || access.pairingCodes === true) && canPairDevices(access.session) ? <ComputerNameMore /> : null}
+      </>} />
+    {canShare && <AccessList version={accessVersion} onChanged={() => { accessChanged(); refresh(); }} />}
     {groups.map((entry) => {
       const phones = entry.group === "phones";
       return <div key={entry.group} className="contents">

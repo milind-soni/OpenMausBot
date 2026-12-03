@@ -35,8 +35,13 @@ const fetchFrom = (routes) => async (url) => {
 test("a check sorts a server into connected, a passing problem, or one that needs the person", async () => {
   const ok = await checkServer("https://maus.example.com", fetchFrom({ "/.well-known/openmausbot/environment": () => descriptor(), "/api/auth/session": () => new Response("{}") }));
   assert.deepEqual(ok, { kind: "ok", version: "0.1.140", install: "docker" });
-  assert.deepEqual(await checkServer("https://maus.example.com", fetchFrom({})), { kind: "transient" });
-  assert.deepEqual(await checkServer("https://maus.example.com", fetchFrom({ "/.well-known/openmausbot/environment": () => new Response("", { status: 502 }) })), { kind: "transient" });
+  assert.deepEqual(await checkServer("https://maus.example.com", fetchFrom({})), { kind: "transient", cause: "refused" });
+  assert.deepEqual(await checkServer("https://maus.example.com", fetchFrom({ "/.well-known/openmausbot/environment": () => new Response("", { status: 502 }) })), { kind: "transient", cause: "proxy" });
+  assert.deepEqual(await checkServer("https://maus.example.com", fetchFrom({ "/.well-known/openmausbot/environment": () => new Response("<html>", { status: 200 }) })), { kind: "transient", cause: "notMausBot" });
+  const failing = (error) => async () => { throw error; };
+  assert.deepEqual(await checkServer("http://studio.tail4c2e.ts.net:8799", failing(new Error("net::ERR_NAME_NOT_RESOLVED"))), { kind: "transient", cause: "dns" });
+  assert.deepEqual(await checkServer("http://192.168.1.20:8799", failing(Object.assign(new Error("timed out"), { name: "TimeoutError" }))), { kind: "transient", cause: "timeout" });
+  assert.deepEqual(await checkServer("http://192.168.1.20:8799", failing(new Error("net::ERR_ADDRESS_UNREACHABLE"))), { kind: "transient", cause: "noRoute" });
   assert.deepEqual(await checkServer("https://maus.example.com", fetchFrom({ "/.well-known/openmausbot/environment": () => descriptor(), "/api/auth/session": () => new Response("", { status: 401 }) })),
     { kind: "blocked", reason: "signedOut" });
   let asked = 0;
@@ -94,6 +99,18 @@ test("a passing problem retries on a growing, capped schedule and says Can't rea
   const row = h.status.list()[0];
   assert.equal(row.state, "cantReach");
   assert.equal(row.since, 0);
+  assert.equal(row.cause, "unreachable", "a failure that names no cause still says it couldn't be reached");
+});
+
+test("a server that can't be reached keeps why, and drops it once it answers", async () => {
+  const h = harness([{ kind: "transient", cause: "refused" }, { kind: "ok", version: "0.1.140", install: "npx" }]);
+  h.status.sync();
+  await settle();
+  assert.equal(h.status.list()[0].cause, "refused");
+  await h.c.advance(h.c.pending()[0]);
+  await settle();
+  assert.equal(h.status.list()[0].state, "connected");
+  assert.equal("cause" in h.status.list()[0], false);
 });
 
 test("a blocked problem never retries by itself; Try now or Pair again checks once", async () => {

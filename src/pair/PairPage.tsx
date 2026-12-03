@@ -104,6 +104,9 @@ export function TeamLeftPage({ team }: { team: string | null }) {
   </main>;
 }
 
+/** How long the page says what changed before it opens the place. */
+const JOINED_MS = 1_600;
+
 export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }: { initialCode: string | null; initialEmail?: string | null; reason?: string; reasonKey?: string }) {
   const [code, setCode] = useState(initialCode ?? "");
   const [label, setLabel] = useState(defaultDeviceLabel());
@@ -117,13 +120,20 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
   const [otp, setOtp] = useState("");
   const [sent, setSent] = useState(false);
   const [opening, setOpening] = useState(() => pairsAutomatically(initialCode));
+  const [joined, setJoined] = useState<string | null>(null);
+  // Signed in: a moment to say what changed, then the place itself. Open now goes at once.
+  const finish = () => {
+    const next = pairedDestination(location.search);
+    setJoined(next);
+    window.setTimeout(() => location.replace(next), JOINED_MS);
+  };
 
   useEffect(() => {
     if (!opening || !initialCode) return;
     let active = true;
     void pairWithCode({ code: initialCode, label, attemptId }).then((result) => {
       if (!active) return;
-      if (result.ok) { location.replace(pairedDestination(location.search)); return; }
+      if (result.ok) { finish(); return; }
       setOpening(false);
       setError(result.error);
     });
@@ -158,7 +168,7 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
     const result = await pairWithCode({ code, label, attemptId });
     setBusy(false);
     if (result.ok) {
-      location.replace(pairedDestination(location.search));
+      finish();
       return;
     }
     setError(result.error);
@@ -191,7 +201,15 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
       <div className="absolute left-3 top-12 max-w-[280px]"><DesktopWorkspaceSwitcher /></div>
       <div className="w-full max-w-[420px]">
         {where && unencryptedPublic(where) ? <p role="alert" className="mb-4 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-[13px] text-warning">{t("pair.notEncrypted")}</p> : null}
-        {opening ? (
+        {joined !== null ? (
+          <div role="status" data-pair-joined="">
+            <p className="text-[20px] font-semibold">{t("pair.joined", { name: environment?.label ?? t("pair.thisOpenMausBot", { app: productName() }) })}</p>
+            <p className="mt-1.5 text-[14px] leading-relaxed text-ink-secondary">{window.ogb?.workspaces
+              ? t("pair.joinedDesktop", { name: environment?.label ?? t("pair.thisOpenMausBot", { app: productName() }) })
+              : t("pair.joinedBrowser")}</p>
+            <a href={joined} className="mt-4 inline-block text-[14px] text-accent underline">{t("pair.openNow")}</a>
+          </div>
+        ) : opening ? (
           <p role="status" className="text-[20px] font-semibold">{cloudHome ? t("pair.openingCloud") : t("pair.connectingTo", { name: environment?.label ?? t("pair.thisOpenMausBot") })}</p>
         ) : <>
         <h1 className="text-[20px] font-semibold">{pairTitle(environment, mode)}</h1>
@@ -206,7 +224,7 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
           <p className="text-[13px] text-ink-secondary">{t("pair.team.openHint")}</p>
         </div> : null}
         </>}
-        {opening ? null : connected ? (
+        {opening || joined !== null ? null : connected ? (
           <p className="mt-4 text-[14px]">
             {t("pair.alreadyConnected")}{" "}
             <a href="/" className="text-accent underline">

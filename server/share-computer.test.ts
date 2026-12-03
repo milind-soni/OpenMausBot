@@ -1,0 +1,170 @@
+import { request, type IncomingMessage, type Server } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { createLanShare, type LanShare } from "./lan-share.ts";
+import { isProxied, resolveRequestAuth } from "./request-auth.ts";
+import { linkOrigin, shareAddresses, type ShareAddress, type ShareComputerDeps } from "./routes/share-computer.ts";
+import { PAIRING_CODE_TTL_MS, SessionRegistry } from "./sessions.ts";
+
+let dir: string;
+let clock: number;
+let sessions: SessionRegistry;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "omb-share-"));
+  clock = 1_700_000_000_000;
+  sessions = new SessionRegistry({ file: join(dir, "sessions.json"), now: () => clock });
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("a link made for the home network", () => {
+  it("keeps the home network shared while it is open, then while the device it paired can sign in", () => {
+    expect(sessions.sharedOn("lan")).toBe(false);
+    const opened = sessions.openPairing({ reach: "lan", audience: "computer" });
+    expect(sessions.sharedOn("lan")).toBe(true);
+    expect(sessions.openPairings()[0]).toMatchObject({ reach: "lan", audience: "computer" });
+    const paired = sessions.exchange({ code: opened.code, label: "MausBot on Mac", source: "192.168.1.30" });
+    if (!paired.ok) throw new Error("pairing failed");
+    expect(paired.session).toMatchObject({ reach: "lan", audience: "computer" });
+    expect(sessions.openPairings()).toEqual([]);
+    expect(sessions.sharedOn("lan")).toBe(true);
+    sessions.revoke(paired.session.id);
+    expect(sessions.sharedOn("lan")).toBe(false);
+  });
+
+  it("closes once an unused link expires", () => {
+    sessions.openPairing({ reach: "lan" });
+    clock += PAIRING_CODE_TTL_MS + 1;
+    expect(sessions.sharedOn("lan")).toBe(false);
+  });
+
+  it("is never opened by a link made for another address", () => {
+    const opened = sessions.openPairing({ audience: "browser" });
+    sessions.exchange({ code: opened.code, label: "Chrome on Windows", source: "100.80.1.2" });
+    expect(sessions.sharedOn("lan")).toBe(false);
+  });
+});
+
+describe("the same device paired again", () => {
+  it("ends its previous session and marks the new one, so the list keeps one row", () => {
+    const first = sessions.exchange({ code: sessions.openPairing().code, label: "MausBot on Mac", source: "a" });
+    if (!first.ok) throw new Error("first pairing failed");
+    clock += 60_000;
+    const again = sessions.exchange({ code: sessions.openPairing().code, label: "MausBot on Mac", source: "a" });
+    if (!again.ok) throw new Error("second pairing failed");
+    sessions.pairedAgain(first.session.id, again.session.id);
+    const listed = sessions.list();
+    expect(listed.map((one) => one.id)).toEqual([again.session.id]);
+    expect(listed[0]!.pairedAgainAt).toBe(clock);
+    expect(sessions.authenticate(first.token)).toBeNull();
+  });
+
+  it("changes nothing when the cookie was already this session's", () => {
+    const only = sessions.exchange({ code: sessions.openPairing().code, label: "MausBot on Mac", source: "a" });
+    if (!only.ok) throw new Error("pairing failed");
+    sessions.pairedAgain(only.session.id, only.session.id);
+    expect(sessions.list()).toHaveLength(1);
+    expect(sessions.list()[0]!.pairedAgainAt).toBeUndefined();
+  });
+});
+
+const LISTED: ShareAddress[] = [
+  { kind: "tailnet", origin: "http://ada-macbook.tail4c2e.ts.net:8799", open: true },
+  { kind: "lan", origin: "http://192.168.1.23:8799", open: false },
+];
+
+describe("the address a link names", () => {
+  it("takes an address this computer listed, and says which one opens the home network", () => {
+    expect(linkOrigin("http://192.168.1.23:8799", LISTED)).toEqual({ origin: "http://192.168.1.23:8799", lan: true });
+    expect(linkOrigin("http://ada-macbook.tail4c2e.ts.net:8799/", LISTED)).toEqual({ origin: "http://ada-macbook.tail4c2e.ts.net:8799", lan: false });
+  });
+
+  it("takes a typed https address, or http on a private network, never this machine's own or one with more than an origin", () => {
+    expect(linkOrigin("https://maus.example.com", LISTED)).toEqual({ origin: "https://maus.example.com", lan: false });
+    expect(linkOrigin("http://10.0.0.8:9000", LISTED)).toEqual({ origin: "http://10.0.0.8:9000", lan: false });
+    for (const refused of ["http://127.0.0.1:8799", "http://localhost:8799", "http://[::1]:8799", "http://maus.example.com", "https://a@maus.example.com",
+      "https://maus.example.com/pair", "https://maus.example.com/?x=1", "ftp://maus.example.com", "not an address", 42, null]) {
+      expect(linkOrigin(refused, LISTED)).toBeNull();
+    }
+  });
+});
+
+const deps = (over: Partial<ShareComputerDeps> = {}): ShareComputerDeps => ({
+  port: 8799, sessions, lan: { sync: async () => {}, state: () => ({ on: false, listening: [], error: null }) },
+  tailnetOrigin: () => "http://ada-macbook.tail4c2e.ts.net:8799", lanAddresses: () => ["192.168.1.23"], lanAllowed: true, remoteRefusal: () => null, ...over,
+});
+
+describe("where this computer can be reached", () => {
+  it("lists the private network first, then the home network; only this computer's own app may open the home network", () => {
+    const owner = shareAddresses(deps(), { kind: "loopback", scopes: ["admin", "client"] });
+    expect(owner.addresses.map((address) => address.kind)).toEqual(["tailnet", "lan"]);
+    expect(owner.lanAllowed).toBe(true);
+    const paired = shareAddresses(deps(), { kind: "session", via: "cookie", scopes: ["admin", "client"], session: {} as never });
+    expect(paired.lanAllowed).toBe(false);
+    const service = shareAddresses(deps(), { kind: "loopback", scopes: ["admin", "client"], trust: "service" });
+    expect(service.lanAllowed).toBe(false);
+  });
+
+  it("lists no home network address on a Cloud or a team", () => {
+    expect(shareAddresses(deps({ lanAllowed: false }), { kind: "loopback", scopes: ["admin", "client"] }).addresses.map((address) => address.kind)).toEqual(["tailnet"]);
+  });
+});
+
+describe("the home network listener", () => {
+  let share: LanShare | null = null;
+  let wanted = false;
+  afterEach(async () => { await share?.close(); share = null; wanted = false; });
+
+  const ask = (port: number, host: string) => new Promise<{ status: number; body: string }>((resolve, reject) => {
+    const call = request({ host: "127.0.0.1", port, headers: { host } }, (res) => {
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk) => { body += chunk; });
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+    });
+    call.on("error", reject);
+    call.end();
+  });
+
+  const free = async () => {
+    const { createServer } = await import("node:net");
+    const probe = createServer();
+    await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+    const port = (probe.address() as { port: number }).port;
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
+    return port;
+  };
+
+  it("opens only while wanted and answers only its own address", async () => {
+    const port = await free();
+    let handled = 0;
+    share = createLanShare({
+      port, wanted: () => wanted, addresses: () => ["127.0.0.1"], attach: (_server: Server) => {},
+      handle: async (_req, res) => { handled++; res.end("handled"); },
+    });
+    await share.start();
+    await expect(ask(port, `127.0.0.1:${port}`)).rejects.toThrow();
+    wanted = true;
+    await share.sync();
+    expect(share.state()).toMatchObject({ on: true, listening: ["127.0.0.1"] });
+    expect(await ask(port, "evil.example:80")).toMatchObject({ status: 421 });
+    expect(await ask(port, `127.0.0.1:${port}`)).toMatchObject({ status: 200, body: "handled" });
+    wanted = false;
+    await share.sync();
+    expect(share.state().listening).toEqual([]);
+    await expect(ask(port, `127.0.0.1:${port}`)).rejects.toThrow();
+    expect(handled).toBe(1);
+  });
+
+  it("gives a request from another device on the home network no owner trust, whatever Host it sends", () => {
+    for (const host of ["192.168.1.23:8799", "127.0.0.1:8799", "localhost:8799"]) {
+      const req = { method: "GET", url: "/api/config", headers: { host }, socket: { remoteAddress: "192.168.1.30", remoteFamily: "IPv4" } } as unknown as IncomingMessage;
+      expect(isProxied(req)).toBe(true);
+      const gate = resolveRequestAuth(req, { sessions, cookieName: "omb_session", streamPath: "/api/events", url: new URL("http://x/api/config") });
+      expect(gate.auth?.kind).not.toBe("loopback");
+    }
+  });
+});
