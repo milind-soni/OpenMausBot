@@ -67,7 +67,7 @@ it("hides working exchanges in transcript history and restores them at the lates
     scroller.scrollTop = top;
     scroller.dispatchEvent(new Event("scroll"));
   };
-  const workingExchange = () => host.querySelector<HTMLButtonElement>('button[data-bot-exchange="handoff"][data-state="working"]');
+  const workingExchange = () => host.querySelector<HTMLButtonElement>('[data-bot-exchange-slot]:not(.invisible) button[data-bot-exchange="handoff"][data-state="working"]');
   await act(async () => scrollTo(bottom));
   expect(workingExchange()).not.toBeNull();
 
@@ -82,10 +82,18 @@ it("hides working exchanges in transcript history and restores them at the lates
     scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -500, bubbles: true }));
     scrollTo(300);
   });
-  expect(host.querySelector("[data-bot-exchange-line]")).toBeNull();
+  // Hidden but still laid out, so the dock (and the transcript end padding) keeps its height.
+  const slot = host.querySelector<HTMLElement>("[data-bot-exchange-slot]")!;
+  expect(slot.querySelector("[data-bot-exchange-line]")).not.toBeNull();
+  expect(slot.classList.contains("invisible")).toBe(true);
+  expect(slot.getAttribute("aria-hidden")).toBe("true");
+  expect(slot.inert).toBe(true);
 
   await act(async () => scrollTo(bottom));
   expect(workingExchange()).not.toBeNull();
+  expect(slot.classList.contains("invisible")).toBe(false);
+  expect(slot.hasAttribute("aria-hidden")).toBe(false);
+  expect(slot.inert).toBe(false);
   workingExchange()!.click();
   expect(openExchange).toHaveBeenCalledWith(expect.objectContaining({ id: "handoff", threadId: "work-thread" }));
 });
