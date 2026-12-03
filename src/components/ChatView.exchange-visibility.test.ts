@@ -71,6 +71,13 @@ it("hides working exchanges in transcript history and restores them at the lates
   await act(async () => scrollTo(bottom));
   expect(workingExchange()).not.toBeNull();
 
+  // A nudge up that stays within the follow threshold is still the latest message.
+  await act(async () => {
+    scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -2, bubbles: true }));
+    scrollTo(bottom - 2);
+  });
+  expect(workingExchange()).not.toBeNull();
+
   await act(async () => {
     scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -500, bubbles: true }));
     scrollTo(300);
