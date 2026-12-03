@@ -74,7 +74,7 @@ export function EmailDraftCard({ threadId, message, viewOnly }: { threadId?: str
     setEditing(null);
   }
 
-  type PressBody = { action: "send" } | { action: "save"; base: EmailDraftEdit; draft: EmailDraftEdit };
+  type PressBody = { action: "send"; draftId: string; base: EmailDraftEdit } | { action: "save"; base: EmailDraftEdit; draft: EmailDraftEdit };
 
   const press = async (body: PressBody): Promise<boolean> => {
     setSaving(true);
@@ -92,7 +92,7 @@ export function EmailDraftCard({ threadId, message, viewOnly }: { threadId?: str
     }
   };
 
-  const send = (): Promise<boolean> => press({ action: "send" });
+  const send = (): Promise<boolean> => press({ action: "send", draftId: card.draftId, base: baseOf(card) });
   const save = (draft: EmailDraftEdit, base: EmailDraftEdit): Promise<boolean> => press({ action: "save", base, draft });
 
   const button = "ui-button ui-button-sm";

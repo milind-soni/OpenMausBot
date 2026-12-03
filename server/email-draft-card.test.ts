@@ -200,6 +200,7 @@ const edit = { to: ["ana@example.com"], cc: [], bcc: ["boss@example.com"], subje
 /** The draft as the card shows it. */
 const shownDraft = { to: ["ana@example.com", "ben@example.com"], cc: ["cy@example.com"], bcc: [], subject: "Launch", body: "Hi both,\nready." };
 const save = { action: "save", base: shownDraft, draft: edit };
+const send = { action: "send", draftId: "r-123", base: shownDraft };
 const READ = { slug: "GMAIL_GET_DRAFT", account: "ca_work", arguments: { user_id: "me", draft_id: "r-123", format: "full" } };
 const errorKey = (sent: { body?: unknown }) => (sent.body as { errorKey?: string }).errorKey;
 type Relay = Extract<DraftConnection, { ok: true }>;
@@ -223,7 +224,7 @@ describe("POST /api/email-draft", () => {
   it("sends the draft the card shows, then marks the card sent with the sent text", async () => {
     const { connection, ran } = relayed(() => ({ successful: true, data: { id: "m-1" } }));
     const { store, row, route, checked } = setup({}, connection);
-    const { context, sent } = request({ threadId: "t1", messageId: row.id, action: "send" });
+    const { context, sent } = request({ threadId: "t1", messageId: row.id, ...send });
     await route(context);
     expect(sent.status).toBe(200);
     expect(ran).toEqual([READ, { slug: "GMAIL_SEND_DRAFT", account: "ca_work", arguments: { user_id: "me", draft_id: "r-123" } }]);
@@ -236,10 +237,10 @@ describe("POST /api/email-draft", () => {
     let open!: () => void;
     const { connection, ran, calling } = relayed(() => ({ successful: true, data: { id: "m-1" } }), new Promise((resolve) => { open = resolve; }));
     const { row, route } = setup({}, connection);
-    const first = request({ threadId: "t1", messageId: row.id, action: "send" });
+    const first = request({ threadId: "t1", messageId: row.id, ...send });
     const running = route(first.context);
     await calling;
-    const second = request({ threadId: "t1", messageId: row.id, action: "send" });
+    const second = request({ threadId: "t1", messageId: row.id, ...send });
     await route(second.context);
     expect(second.sent.status).toBe(409);
     expect(errorKey(second.sent)).toBe("serverError.emailDraft.sendBusy");
@@ -253,7 +254,7 @@ describe("POST /api/email-draft", () => {
     let open!: () => void;
     const { connection, calling } = relayed(() => ({ successful: true, data: { id: "m-1" } }), new Promise((resolve) => { open = resolve; }));
     const { row, route } = setup({}, connection);
-    const first = request({ threadId: "t1", messageId: row.id, action: "send" });
+    const first = request({ threadId: "t1", messageId: row.id, ...send });
     const running = route(first.context);
     await calling;
     const second = request({ threadId: "t1", messageId: row.id, ...save });
@@ -277,7 +278,7 @@ describe("POST /api/email-draft", () => {
       },
     };
     const { row, route, store } = setup({}, connection);
-    const { context, sent } = request({ threadId: "t1", messageId: row.id, action: "send" });
+    const { context, sent } = request({ threadId: "t1", messageId: row.id, ...send });
     await route(context);
     expect(sent.status).toBe(502);
     expect(errorKey(sent)).toBe("serverError.emailDraft.sendUnknown");
@@ -294,7 +295,7 @@ describe("POST /api/email-draft", () => {
       gmail.subject = "From the bot";
       showDraftAnswer(store, "t1", "bot-1", [update], new TextEncoder().encode(JSON.stringify(answer("GMAIL_UPDATE_DRAFT", { successful: true, data: { id: "r-123" } }))), 7);
     });
-    const { context, sent } = request({ threadId: "t1", messageId: row.id, action: "send" });
+    const { context, sent } = request({ threadId: "t1", messageId: row.id, ...send });
     const pressing = route(context);
     await Promise.resolve();
     expect(ran).toHaveLength(0);
@@ -305,6 +306,14 @@ describe("POST /api/email-draft", () => {
     expect(errorKey(sent)).toBe("serverError.emailDraft.sendChanged");
     expect(ran.map((one) => one.slug)).toEqual(["GMAIL_GET_DRAFT"]);
     expect(gmail.subject).toBe("From the bot");
+  });
+
+  it("sends nothing when the client shows a different draft", async () => {
+    const { row, route } = setup();
+    const { context, sent } = request({ threadId: "t1", messageId: row.id, action: "send", draftId: "r-other", base: shownDraft });
+    await route(context);
+    expect(sent.status).toBe(409);
+    expect(errorKey(sent)).toBe("serverError.emailDraft.sendChanged");
   });
 
   it("sends nothing when Gmail no longer has the draft", async () => {
@@ -320,7 +329,7 @@ describe("POST /api/email-draft", () => {
       },
     };
     const { store, row, route } = setup({}, connection);
-    const { context, sent } = request({ threadId: "t1", messageId: row.id, action: "send" });
+    const { context, sent } = request({ threadId: "t1", messageId: row.id, ...send });
     await route(context);
     expect(sent.status).toBe(502);
     expect((sent.body as { error: string }).error).toContain("Requested entity was not found.");
@@ -332,7 +341,7 @@ describe("POST /api/email-draft", () => {
     const changed = { ...shownDraft, to: ["ana@example.com", "Zoe Z <zoe@example.com>"], body: "Changed in Gmail." };
     const { connection, ran, gmail } = relayed(() => ({ successful: true, data: { id: "m-1" } }), undefined, { ...changed });
     const { store, row, route } = setup({}, connection);
-    const { context, sent } = request({ threadId: "t1", messageId: row.id, action: "send" });
+    const { context, sent } = request({ threadId: "t1", messageId: row.id, ...send });
     await route(context);
     expect(sent.status).toBe(409);
     expect(errorKey(sent)).toBe("serverError.emailDraft.sendChanged");
@@ -348,7 +357,7 @@ describe("POST /api/email-draft", () => {
     const { store, row, route } = setup({}, connection);
     showDraftAnswer(store, "t1", "bot-1", [{ slug: "GMAIL_SEND_DRAFT", arguments: { user_id: "me", draft_id: "r-123" } }],
       new TextEncoder().encode(JSON.stringify(answer("GMAIL_SEND_DRAFT", { successful: true, data: { id: "m-1" } }))), 7);
-    const { context, sent } = request({ threadId: "t1", messageId: row.id, action: "send" });
+    const { context, sent } = request({ threadId: "t1", messageId: row.id, ...send });
     await route(context);
     expect(sent.status).toBe(409);
     expect(errorKey(sent)).toBe("serverError.emailDraft.alreadySent");
@@ -358,7 +367,7 @@ describe("POST /api/email-draft", () => {
   it("sends nothing for someone who can't see the conversation, or in a room", async () => {
     for (const over of [{ sees: () => false }, { mayChat: () => false }, { inRoom: () => true }]) {
       const { store, row, route, checked } = setup(over);
-      const { context, sent } = request({ threadId: "t1", messageId: row.id, action: "send" });
+      const { context, sent } = request({ threadId: "t1", messageId: row.id, ...send });
       await route(context);
       expect(sent.status).toBe(404);
       expect(checked).toHaveLength(0);
@@ -368,7 +377,7 @@ describe("POST /api/email-draft", () => {
 
   it("sends nothing when the Rules or the bot's app permissions refuse", async () => {
     const { store, row, route, checked } = setup({}, { ok: false, refusal: { error: "Your team's Rules don't allow Gmail." } });
-    const { context, sent } = request({ threadId: "t1", messageId: row.id, action: "send" });
+    const { context, sent } = request({ threadId: "t1", messageId: row.id, ...send });
     await route(context);
     expect(sent).toEqual({ status: 403, body: { error: "Your team's Rules don't allow Gmail." } });
     expect(checked[0]!.map((call) => call.slug)).toEqual(["GMAIL_GET_DRAFT", "GMAIL_SEND_DRAFT"]);
@@ -379,7 +388,7 @@ describe("POST /api/email-draft", () => {
   it("leaves the card unsent when Gmail refuses the send", async () => {
     const { connection } = relayed(() => ({ successful: false, error: "Requested entity was not found." }));
     const { store, row, route } = setup({}, connection);
-    const { context, sent } = request({ threadId: "t1", messageId: row.id, action: "send" });
+    const { context, sent } = request({ threadId: "t1", messageId: row.id, ...send });
     await route(context);
     expect(sent.status).toBe(502);
     expect((sent.body as { error: string }).error).toContain("Requested entity was not found.");

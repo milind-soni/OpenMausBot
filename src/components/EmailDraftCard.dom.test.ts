@@ -55,7 +55,9 @@ describe("the Gmail draft card", () => {
   it("sends the draft as the card shows it", async () => {
     await shown();
     await click("Send");
-    expect(posted).toEqual([{ path: "/api/email-draft", body: { threadId: "t1", messageId: "card-1", action: "send" } }]);
+    expect(posted).toEqual([{ path: "/api/email-draft", body: { threadId: "t1", messageId: "card-1", action: "send", draftId: "r-123", base: {
+      to: ["ana@example.com"], cc: ["cy@example.com"], bcc: [], subject: "Launch", body: "Ready to go.",
+    } } }]);
   });
 
   it("shows the sent state once the message carries it", async () => {

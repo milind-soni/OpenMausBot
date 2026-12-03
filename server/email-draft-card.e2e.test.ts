@@ -68,6 +68,7 @@ const cardsIn = async (thread = threadId) =>
 const draftCard = async (thread = threadId) => (await cardsIn(thread)).at(-1);
 const fieldsOf = (card: any): Draft => ({ to: card.emailDraft.to, cc: card.emailDraft.cc, bcc: card.emailDraft.bcc, subject: card.emailDraft.subject, body: card.emailDraft.body });
 const save = (card: any, base: Draft, draft: Draft, thread = threadId) => api("POST", "/api/email-draft", { threadId: thread, messageId: card.id, action: "save", base, draft });
+const send = (card: any, thread = threadId) => api("POST", "/api/email-draft", { threadId: thread, messageId: card.id, action: "send", draftId: card.emailDraft.draftId, base: fieldsOf(card) });
 
 beforeAll(async () => {
   broker = createServer(async (req, res) => {
@@ -237,7 +238,7 @@ it("sends nothing when the bot may only read Gmail", async () => {
   const card = await draftCard();
   expect((await api("PATCH", `/api/bots/${botId}`, { connectorScopes: { apps: { gmail: "read" } } })).status).toBe(200);
   const before = reached.length, sentBefore = sent.length;
-  const refused = await api("POST", "/api/email-draft", { threadId, messageId: card.id, action: "send" });
+  const refused = await send(card);
   expect(refused.status).toBe(403);
   expect(refused.body.errorKey).toBe("serverError.emailDraft.sendNotAllowed");
   expect(reached.slice(before)).toEqual([]);
@@ -283,7 +284,7 @@ it("sends the Gmail draft after checking it still matches the card, and the card
   await botCall("GMAIL_CREATE_EMAIL_DRAFT", { user_id: "me", recipient_email: "ana@example.test", cc: ["cy@example.test"], subject: "Send me", body: "Ready to go." });
   const card = await draftCard();
   const before = reached.length;
-  expect((await api("POST", "/api/email-draft", { threadId, messageId: card.id, action: "send" })).status).toBe(200);
+  expect((await send(card)).status).toBe(200);
   expect(reached.slice(before)).toEqual(["GMAIL_GET_DRAFT", "GMAIL_SEND_DRAFT"]);
   expect(sent.at(-1)).toEqual({ id: card.emailDraft.draftId, to: ["ana@example.test"], cc: ["cy@example.test"], bcc: [], subject: "Send me", body: "Ready to go." });
   expect(gmail.has(card.emailDraft.draftId)).toBe(false);
@@ -291,7 +292,7 @@ it("sends the Gmail draft after checking it still matches the card, and the card
   expect(after.emailDraft.sentAt).toBeTruthy();
   expect(after.text).toContain("Email sent");
   // A second press cannot send it again.
-  const again = await api("POST", "/api/email-draft", { threadId, messageId: card.id, action: "send" });
+  const again = await send(card);
   expect(again.status).toBe(409);
   expect(again.body.errorKey).toBe("serverError.emailDraft.alreadySent");
 });
@@ -301,7 +302,7 @@ it("sends nothing when Gmail changed since the card, and shows Gmail's version",
   const card = await draftCard();
   gmail.set(card.emailDraft.draftId, { ...fieldsOf(card), subject: "Changed in Gmail" });
   const before = reached.length;
-  const refused = await api("POST", "/api/email-draft", { threadId, messageId: card.id, action: "send" });
+  const refused = await send(card);
   expect(refused.status).toBe(409);
   expect(refused.body.errorKey).toBe("serverError.emailDraft.sendChanged");
   expect(reached.slice(before)).toEqual(["GMAIL_GET_DRAFT"]);
@@ -314,7 +315,7 @@ it("refuses to send an HTML draft whose body the card cannot compare, and makes 
   const card = await draftCard();
   expect(card.emailDraft.html).toBe(true);
   const before = reached.length;
-  const refused = await api("POST", "/api/email-draft", { threadId, messageId: card.id, action: "send" });
+  const refused = await send(card);
   expect(refused.status).toBe(409);
   expect(refused.body.errorKey).toBe("serverError.emailDraft.htmlUnsendable");
   expect(reached.slice(before)).toEqual([]);

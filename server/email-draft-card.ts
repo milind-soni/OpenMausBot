@@ -256,12 +256,8 @@ export function draftUnchanged(base: EmailDraftEdit, gmail: NonNullable<ReturnTy
 const where = { threadId: z.string().min(1).max(200), messageId: z.string().min(1).max(200) };
 // `base`: the draft as the card showed it when the person started editing, so Save can tell whether Gmail changed since.
 const savePress = z.object({ ...where, action: z.literal("save"), base: edit, draft: edit }).strict();
-const sendPress = z.object({ ...where, action: z.literal("send") }).strict();
+const sendPress = z.object({ ...where, action: z.literal("send"), draftId: z.string().min(1).max(200), base: edit }).strict();
 const press = z.discriminatedUnion("action", [savePress, sendPress]);
-
-/** The card as an edit: what Send compares with the draft Gmail holds. */
-const cardEdit = (card: EmailDraftCardData): EmailDraftEdit =>
-  ({ to: card.to, cc: card.cc, bcc: card.bcc, subject: card.subject, body: card.body });
 
 /** The Composio call Send makes: Gmail sends the draft it holds, checked against the card first, so only its id goes out. */
 const sendCall = (card: EmailDraftCardData): ConnectorCall => ({
@@ -344,7 +340,7 @@ export function createEmailDraftRoutes(deps: EmailDraftRouteDeps): RouteHandler 
         // An HTML body is not compared with Gmail's, so Send cannot tell whether the draft the card holds is the one
         // Gmail would send.
         if (asked.action === "send" && (seen.html || now.html)) return json(res, 409, userError("serverError.emailDraft.htmlUnsendable"));
-        if (asked.action === "send" && seen.draftId !== now.draftId) return json(res, 409, userError(copy.changed));
+        if (asked.action === "send" && asked.draftId !== now.draftId) return json(res, 409, userError(copy.changed));
         const skipBody = asked.action === "save" && now.html === true;
         const call = asked.action === "send" ? sendCall(now) : draftCall(now, asked.draft);
         const read: ConnectorCall = { slug: GMAIL_GET_DRAFT, arguments: { user_id: "me", draft_id: now.draftId, format: "full" }, ...(now.account ? { account: now.account } : {}) };
@@ -365,7 +361,7 @@ export function createEmailDraftRoutes(deps: EmailDraftRouteDeps): RouteHandler 
           // saving or sending every field would undo that change. Then the card shows what Gmail holds, and nothing goes out.
           const held = gmailDraftOf(await run(read, stillHere));
           if (!held || (held.body === undefined && !skipBody)) return json(res, 502, userError(copy.unreadable));
-          if (!draftUnchanged(asked.action === "send" ? cardEdit(seen) : asked.base, held, skipBody)) {
+          if (!draftUnchanged(asked.base, held, skipBody)) {
             const latest = card();
             if (latest) show({ ...latest, to: held.to, cc: held.cc, bcc: held.bcc, subject: held.subject, ...(held.body !== undefined && !latest.html ? { body: held.body } : {}) });
             return json(res, 409, userError(copy.changed));
