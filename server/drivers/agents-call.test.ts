@@ -222,7 +222,7 @@ describe("skill_manage", () => {
     const sent: unknown[] = [];
     const ctx = context({ client: { api: async (path) => { sent.push(path); return {}; }, apiResponse: async () => ({ ok: true, status: 200, body: {} }) } });
     expect(await callTool("skill_manage", { action: "save" }, ctx)).toEqual({
-      text: 'skill_manage action must be "create", "update", "rename", "import", "enable", "disable", "delete" or "teammates". It takes action, skill_name, new_name, skill_md, references, gist, base_revision, source, all_bots, changes.',
+      text: 'skill_manage action must be "create", "update", "patch", "rename", "import", "enable", "disable", "delete" or "teammates". It takes action, skill_name, new_name, skill_md, old_string, new_string, person_rules, references, gist, base_revision, source, all_bots, changes.',
       isError: true,
     });
     expect((await callTool("skill_manage", { action: "create", source: "conversation" }, ctx)).text).toContain("---\\nname: file-expense\\ndescription:");
@@ -240,7 +240,7 @@ describe("skill_manage", () => {
 
   it("tells bots they can import a skill from GitHub or skills.sh", () => {
     const tool = availableTools({ ...catalogProfileFromEnv({}), skillAuthoring: true }).find((entry) => entry.name === "skill_manage");
-    expect(tool?.description).toContain("import one from GitHub or skills.sh");
+    expect(tool?.description).toContain("Also import from GitHub or skills.sh (source; reviewed like create)");
     expect(tool?.inputSchema.properties).toMatchObject({ action: { enum: expect.arrayContaining(["import"]) } });
   });
 
@@ -369,6 +369,19 @@ describe("memory_update", () => {
       "- 2026-08-01 · Deploy command:\n- 2026-09-01 · old 1\n- 2026-09-01 · old 2\n- 2026-09-01 · old 3\n- 2026-09-01 · old 4\n…and 396 more",
     );
     expect(readMemoryTopic(bot, "archive.md")).toContain("- 2026-08-01 · Deploy command: · moved");
+  });
+
+  it("names the undated lines that stayed, and how to let one move, when dated entries moved instead", async () => {
+    const bot = "bot-memory-undated";
+    const hand = Array.from({ length: MEMORY_MAX_LINES - 1 }, (_, i) => `- old run note ${i}`);
+    writeMemoryFile(bot, `${hand.join("\n")}\n- 2026-09-01 · current fact\n`);
+    const result = await callTool("memory_update", { action: "append", text: "newest" }, context({ botId: bot, client: harness(bot) }));
+    expect(result.isError).toBeFalsy();
+    expect(result.text.split("current fact")[1]).toBe(
+      `\n${MEMORY_MAX_LINES - 1} lines have no date, so the size rule never moves them and dated entries go first, even new ones:\n`
+      + "- old run note 0\n- old run note 1\n- old run note 2\n- old run note 3\n- old run note 4\n"
+      + `…and ${MEMORY_MAX_LINES - 6} more\nTo let one move like the rest, remove it and append it again (that dates it), or just remove it if it no longer holds.`,
+    );
   });
 
   it("tells the bot plainly when hand-written lines fill what loads", async () => {
