@@ -400,7 +400,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
 
       // The MCP config carries credentials: a 0600 temp file removed at settle, never argv.
       // Written on every turn: the extension also carries ask_user.
-      const mcpServers = buildMcpServers(turn);
+      const authMounts = new Set<string>(), mcpServers = buildMcpServers(turn, authMounts);
       const askUser = toolScope === undefined || allowsTool(toolScope, { kind: "native", name: ASK_USER_TOOL });
       const sessionDir = piSessionDir(turn, input.instanceId);
       const sessionPath = piSessionPath(turn, sessionDir);
@@ -425,7 +425,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           return spawnCli(config.cli, childArgs, {
             stdio: ["pipe", "pipe", "pipe"],
             cwd: turn.cwd,
-            box: { rw: [sessionDir, mcpTempDir], engine: DRIVER_KIND, ro: mcpAuthRo(mcpServers ?? {}) },
+            box: { rw: [sessionDir, mcpTempDir], engine: DRIVER_KIND, ro: mcpAuthRo(authMounts) },
             env: piEnvironment({ ...turnEnv, OMB_MCP_CONFIG: join(mcpTempDir, "mcp.json") }),
           }, "bot");
         } catch (err) {

@@ -543,7 +543,8 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
 
     const ensureSession = async (state: ThreadState, turn: SendTurnInput, turnId: string): Promise<{ text: string; rebuilt: boolean; started: boolean }> => {
       const cwd = turn.cwd ?? process.cwd();
-      const servers = turnStdioMcpServers(turn);
+      const authMounts = new Set<string>();
+      const servers = turnStdioMcpServers(turn, { authMounts });
       const mcpServers = Object.fromEntries(servers.map(server => [server.name,
         { transport: "stdio", command: server.command, args: server.args, env: server.env, mode: "optional" }]));
       const approvalMode = museApprovalMode(turn.approvalMode);
@@ -561,7 +562,7 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
         return { text: turn.text, rebuilt: false, started: false };
       }
       await closeHost(state);
-      const host = await startHost(museServeArgs(turn.approvalMode), cwd, key, servers.length > 0, "bot", mcpAuthRo(mcpServers));
+      const host = await startHost(museServeArgs(turn.approvalMode), cwd, key, servers.length > 0, "bot", mcpAuthRo(authMounts));
       if (state.active?.turnId !== turnId) {
         await host.close().catch(() => {});
         throw new Error("Muse Code was stopped while it was starting.");

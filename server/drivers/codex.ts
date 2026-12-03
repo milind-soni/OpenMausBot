@@ -444,6 +444,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const baseEnv = new Map(Object.entries(env).filter(([, value]) => value !== undefined));
         const mountedNames = new Set<string>();
         const selectedMcp = new Map<string, StdioMcpSpec>();
+        const authMounts = new Set<string>();
         const selectedApprovals = new Map<string, McpApprovalMode>();
         const directoryMounts = new Set<string>();
         const directMounts: string[] = [];
@@ -460,8 +461,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           const hash = createHash("sha256").update(mountName).digest("hex");
           // Codex starts MCP children with only a few env names.
           const proxy = turn.toolScope === undefined && "url" in server
-            ? mcpStdioServer(server, { nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, ...(directory ? { directory: { name } } : {}), configEnvName: `OMB_REMOTE_MCP_CONFIG_${hash}`, sourceEnv: env, apps, auth: { threadId, ...(turn.botId ? { botId: turn.botId } : {}), name, owner: turn.integrations?.customAuth?.ownerFor(name) ?? "local", current: () => turn.integrations?.customAuth?.current(name) ?? true } })
-            : gateServer({ name, server, threadId, ...(turn.botId ? { botId: turn.botId } : {}), budget: 0, toolScope: turn.toolScope, nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, configEnvName: `OMB_GATE_CONFIG_${hash}`, directory, sourceEnv: env, authOwner: turn.integrations?.customAuth?.ownerFor(name) ?? "local", authCurrent: () => turn.integrations?.customAuth?.current(name) ?? true, apps });
+            ? mcpStdioServer(server, { nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, ...(directory ? { directory: { name } } : {}), configEnvName: `OMB_REMOTE_MCP_CONFIG_${hash}`, sourceEnv: env, apps, auth: { threadId, ...(turn.botId ? { botId: turn.botId } : {}), name, owner: turn.integrations?.customAuth?.ownerFor(name) ?? "local", current: () => turn.integrations?.customAuth?.current(name) ?? true, mounts: authMounts } })
+            : gateServer({ name, server, threadId, ...(turn.botId ? { botId: turn.botId } : {}), budget: 0, toolScope: turn.toolScope, nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, configEnvName: `OMB_GATE_CONFIG_${hash}`, directory, sourceEnv: env, authOwner: turn.integrations?.customAuth?.ownerFor(name) ?? "local", authCurrent: () => turn.integrations?.customAuth?.current(name) ?? true, authMounts, apps });
           if (proxy && directory) directoryMounts.add(mountName);
           if (!proxy) return null;
           const shared = { ...proxy.env };
@@ -553,7 +554,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const connection = reused?.connection ?? new CodexConnection(spawnHoldingSlot(releaseSlot, () => spawnCli(...codexLaunch(config.cli, appServerArgs), {
           cwd: turn.cwd ?? homedir(),
           env,
-          stdio: ["pipe", "pipe", "pipe"], box: { ...customBox.box, engine: DRIVER_KIND, ...(authBridge ? { rw: [authBridge.socketPath] } : {}), ro: mcpAuthRo([...selectedMcp.values()]) },
+          stdio: ["pipe", "pipe", "pipe"], box: { ...customBox.box, engine: DRIVER_KIND, ...(authBridge ? { rw: [authBridge.socketPath] } : {}), ro: mcpAuthRo(authMounts) },
         }, "bot")));
         const child = connection.child;
 

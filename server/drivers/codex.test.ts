@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ProviderInstance, RuntimeEvent } from "../contracts.ts";
 import { DATA_DIR, NATIVE_DIR } from "../config.ts";
-import { mcpAuthBotDir } from "../mcp-gate-config.ts";
+import { mcpAuthBotDir, mcpAuthServerDir } from "../mcp-gate-config.ts";
 import { flushNativeLog } from "./native.ts";
 import { ChatGptPlanAuthController } from "./chatgpt-plan-auth.ts";
 import { chatgptAccountHome } from "./codex-account-home.ts";
@@ -227,6 +227,25 @@ describe("CodexDriver turns (fake app-server)", () => {
     const seen = JSON.parse(readFileSync(dump, "utf8"));
     expect(seen.calls.map((call: { method: string }) => call.method)).toContain("thread/resume");
     expect(seen.mcpReadyAtTurnStart).toBe(true);
+  });
+
+  it.each([false, true])("binds only selected remote credentials with private configuration (scoped: %s)", async (scoped) => {
+    const boxes: Array<readonly string[] | undefined> = [];
+    const realSpawn = procs.spawnCli;
+    const spy = vi.spyOn(procs, "spawnCli").mockImplementation(((cli: string, args: string[], opts: Parameters<typeof procs.spawnCli>[2], owner?: "bot") => {
+      if (owner === "bot") boxes.push(typeof opts.box === "object" ? opts.box.ro : undefined);
+      return realSpawn(cli, args, opts, owner);
+    }) as typeof procs.spawnCli);
+    try {
+      await create({ environment: { HOME: scratch, CODEX_HOME: join(scratch, ".codex"), FAKE_CODEX_MCP_OVERRIDES: "1" } });
+      const threadId = `auth-private-${scoped}`;
+      const custom = { notes: { type: "http" as const, url: "https://example.test/notes", headers: { Authorization: "Bearer fixture" } } };
+      await instance.adapter.sendTurn({ threadId, botId: "auth-codex", text: "Fixture", integrations: { custom }, ...(scoped ? { toolScope: { allow: ["native:*", "mcp:notes:read"] } } : {}) });
+      await recorder.until((event) => event.type === "turn.completed");
+      expect(boxes.at(-1)).toEqual([mcpAuthServerDir(threadId, "auth-codex", "local", "notes")]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("ends the turn with an error when a remote server's authorization file cannot be written", async () => {

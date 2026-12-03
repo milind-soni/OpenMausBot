@@ -141,6 +141,19 @@ describe("ACP threads sharing one agent process", () => {
     expect((call?.[2] as { box?: { ro?: readonly string[] } } | undefined)?.box?.ro).toEqual([mcpAuthServerDir("thread-a", "bot-auth", "p_ada", "notes")]);
   });
 
+  it("restarts the session when the same thread changes credential owner", async () => {
+    const f = await fixture();
+    const custom = { notes: { type: "http" as const, url: "https://mcp.example.test/mcp", headers: { Authorization: "Bearer disposable" } } };
+    for (const owner of ["p_ada", "p_ben"]) {
+      await f.run("thread-owner", { botId: "bot-auth", integrations: { custom, customAuth: { ownerFor: () => owner, current: () => true } } });
+    }
+    const boxes = vi.mocked(procs.spawnCli).mock.calls.filter((call) => call[3] === "bot").map((call) => (call[2] as { box?: { ro?: readonly string[] } }).box?.ro);
+    expect(boxes).toEqual([
+      [mcpAuthServerDir("thread-owner", "bot-auth", "p_ada", "notes")],
+      [mcpAuthServerDir("thread-owner", "bot-auth", "p_ben", "notes")],
+    ]);
+  });
+
   it("binds only the server folders the turn keeps, so a scoped-out server's bearer stays off the box", async () => {
     const f = await fixture();
     const custom = {

@@ -134,7 +134,7 @@ export interface StdioServerOptions {
   apps?: AppMount;
   /** The conversation and server name a remote proxy belongs to, so the proxy reads the current Authorization per
    * request (issue #4196): the app rewrites the file each turn, and the engine's open session picks the new token up. */
-  auth?: { threadId: string; botId?: string; name: string; owner?: string; current?: () => boolean; dataDir?: string };
+  auth?: { threadId: string; botId?: string; name: string; owner?: string; current?: () => boolean; dataDir?: string; mounts?: Set<string> };
 }
 
 /** One owner's Authorization folder in a conversation: a box binds only the owner folders its turn uses. */
@@ -146,42 +146,10 @@ export function mcpAuthBotDir(botId?: string): string {
   return authBotFolder(DATA_DIR, botId);
 }
 
-function envValue(env: unknown, name: string): string | undefined {
-  if (Array.isArray(env)) {
-    const pair = env.find((item) => (item as { name?: unknown })?.name === name);
-    return typeof (pair as { value?: unknown })?.value === "string" ? (pair as { value: string }).value : undefined;
-  }
-  if (!env || typeof env !== "object") return undefined;
-  const value = (env as Record<string, unknown>)[name];
-  return typeof value === "string" ? value : undefined;
-}
-
-function authFileOf(server: unknown): string | undefined {
-  if (!server || typeof server !== "object") return undefined;
-  const env = (server as { env?: unknown }).env;
-  const direct = envValue(env, REMOTE_MCP_AUTH_FILE_ENV);
-  if (direct) return direct;
-  const upstream = envValue(env, "OMB_GATE_UPSTREAM");
-  if (!upstream) return undefined;
-  try {
-    return envValue((JSON.parse(upstream) as { env?: unknown }).env, REMOTE_MCP_AUTH_FILE_ENV);
-  } catch {
-    return undefined;
-  }
-}
-
-/** The Authorization folders a box binds read-only for the servers this turn actually runs: one folder per proxied server
- * (issue #4196), so a tool scope that excludes a server never binds its bearer, and an atomic rewrite inside a bound
- * folder stays visible. */
-export function mcpAuthRo(built: Record<string, unknown> | readonly unknown[]): string[] | undefined {
-  const folders = new Set<string>();
-  for (const server of Array.isArray(built) ? built : Object.values(built)) {
-    const file = authFileOf(server);
-    if (file) folders.add(dirname(file));
-  }
-  if (!folders.size) return undefined;
+export function mcpAuthRo(files: ReadonlySet<string>): string[] | undefined {
+  const folders = [...new Set([...files].map(dirname))];
   for (const folder of folders) mkdirSync(folder, { recursive: true, mode: 0o700 });
-  return [...folders];
+  return folders.length ? folders : undefined;
 }
 
 export function mcpStdioServer(server: unknown, options: StdioServerOptions = {}): StdioServer | null {
@@ -207,6 +175,7 @@ export function mcpStdioServer(server: unknown, options: StdioServerOptions = {}
   if (options.auth) {
     const file = authFile(options.auth.dataDir ?? DATA_DIR, options.auth.botId, options.auth.threadId, options.auth.name, options.auth.owner);
     writeMcpAuthorization(file, Object.entries(remote.headers).find(([key]) => key.toLowerCase() === "authorization")?.[1], options.auth.current);
+    if (!options.auth.dataDir || options.auth.dataDir === DATA_DIR) options.auth.mounts?.add(file);
     settings[REMOTE_MCP_AUTH_FILE_ENV] = file;
   }
   return {
@@ -237,6 +206,7 @@ export function gateServer(input: {
   authOwner?: string;
   authCurrent?: () => boolean;
   authDataDir?: string;
+  authMounts?: Set<string>;
   apps?: AppMount;
   /** The engine's provider limits each listed tool schema, so the gate fits them to its profile. */
   schemaProfile?: ToolSchemaProfileId;
@@ -256,7 +226,7 @@ export function gateServer(input: {
     sourceEnv: input.sourceEnv,
     ...(directory ? { directory: { name, ...(scoped ? { toolScope: parsed.scope } : {}) } } : {}),
     ...(apps && remote ? { apps } : {}),
-    ...(remote ? { auth: { threadId: input.threadId, ...(input.botId ? { botId: input.botId } : {}), name, owner: input.authOwner ?? "local", ...(input.authCurrent ? { current: input.authCurrent } : {}), ...(input.authDataDir ? { dataDir: input.authDataDir } : {}) } } : {}),
+    ...(remote ? { auth: { threadId: input.threadId, ...(input.botId ? { botId: input.botId } : {}), name, owner: input.authOwner ?? "local", ...(input.authCurrent ? { current: input.authCurrent } : {}), ...(input.authDataDir ? { dataDir: input.authDataDir } : {}), ...(input.authMounts ? { mounts: input.authMounts } : {}) } } : {}),
   };
   if (!scoped && remote && !(input.gateRemote === true && budget > 0)) {
     if (!apps && !limitsTools) return null;
