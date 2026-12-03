@@ -924,8 +924,6 @@
   "voice.grok.sharedKey": "Grok از کلید xAI موجود این نصب استفاده می‌کند.",
   "voice.gemini.keyPlaceholder": "کلید API Google AI Studio خود را بچسبانید",
   "voice.gemini.model": "مدل گفتار Gemini",
-  "keys.label.geminiTts": "کلید API گفتار Gemini",
-  "keys.purpose.geminiTts": "صداهای Gemini برای پاسخ‌های صوتی، یادداشت‌های صوتی و تماس‌ها",
   "voice.fish.label": "Fish Audio",
   "voice.host": "صدای میزبان",
   "voice.hostLabel": "میزبان · {provider}",
