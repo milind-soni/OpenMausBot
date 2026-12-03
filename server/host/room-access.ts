@@ -1,6 +1,6 @@
 import { isLinkedId } from "../bot-link/protocol.ts";
 import type { HandoffView, RoomAddress } from "../coordinator.ts";
-import { departmentWallRefusal, peerAllowed, reachRefusal, type LookedAfterBy } from "../peer-roster.ts";
+import { departmentWallRefusal, peerAllowed, reachRefusal, teamRuleRefusal, type LookedAfterBy } from "../peer-roster.ts";
 import type { BotRecord, GroupRecord, Store } from "../store.ts";
 import type { PersonalReach } from "./personal-reach.ts";
 
@@ -30,7 +30,10 @@ const LEFT_THE_ROOM = "The addressed agent is no longer a member of this room, s
 
 export function createRoomAccess({ store, privateTo = () => null, lookedAfterBy, personalReach }: RoomAccessDeps) {
   // Security: the department rule limits a bot's own hand-offs, except to a fellow member of a room people put them both in.
+  // The team's own rules from its admin portal hold in a room too.
   function reachProblem(from: BotRecord, bot: BotRecord, parent: Pick<HandoffView, "threadId">, node: Pick<HandoffView, "threadId"> & Partial<Pick<HandoffView, "id" | "origin" | "groupId">>): string | undefined {
+    const ruled = teamRuleRefusal(from, bot);
+    if (ruled) return ruled;
     const together = node.groupId ? store.group(node.groupId)?.memberIds.includes(from.id) === true : false;
     if (peerAllowed(from, bot)) return together ? undefined : departmentWallRefusal(from, bot) ?? undefined;
     const personal = personalReach?.();
