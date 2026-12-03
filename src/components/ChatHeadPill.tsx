@@ -7,7 +7,7 @@ import { t } from "@/lib/i18n";
 import type { Bot } from "@/state/store"; import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { awayFromMainThread } from "@/state/thread-navigation";
 import { useComposerFocused } from "@/lib/composer-focus";
-import { BotSettingsDialog, meteredOrSlowConnection } from "./lazy-screens";
+import { BotSettingsDialog, preloadOverNetwork } from "./lazy-screens";
 import { BotAvatar } from "./Avatar";
 import { ELEVATED_FLOAT, ELEVATED_HOVER } from "./elevated";
 import { sidebarBotActivityTasks } from "./SidebarBotActivity";
@@ -59,12 +59,9 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false 
   const label = t("chat.openProfileAria", { name: bot.name });
   const tabs = useMemo(() => (switcher ? threadTabs(bot) : []), [switcher, bot.id, bot.threadId, bot.switchingTo, bot.mainThreadId, bot.tasks, bot.busy]);
   const dispatch = useStoreDispatch();
-  // The panel chunk otherwise waits for the idle preload sweep, which starts 5 s after load over a network —
-  // exactly the window where an early chip tap freezes while it fetches. The chip is the panel's main
-  // entry, so fetch as soon as it shows (skipped on metered links, like the sweep).
-  useEffect(() => {
-    if (!meteredOrSlowConnection()) void BotSettingsDialog.preload().catch(() => {});
-  }, []);
+  // Over a network the idle sweep starts 5 s after load, and a chip tap before it reaches the panel froze while the
+  // chunk came. The chip is the panel's main way in, so its chunk comes as soon as the chip shows.
+  useEffect(() => preloadOverNetwork(BotSettingsDialog), []);
   // Held here, not in the switcher: archiving the second-last thread folds the switcher away, and Undo must outlive it.
   const [toast, setToast] = useUndoToast();
   const archive = (threadId: string) => {
