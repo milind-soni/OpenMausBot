@@ -43,19 +43,18 @@ test("the rail: My Cloud, the person's Clouds and teams' Clouds in the session's
     "once My Cloud is home, this computer is no circle, whatever its colour");
 });
 
-test("a Cloud of your own is a rail even alone, for its ＋; otherwise one place, or none: no rail, the window as it was", () => {
+test("everyone gets a rail, one place alone included, for its ＋ and its foot", () => {
   const alone = { activeId: "home", environments: [{ id: "home", kind: "remote", name: "My Cloud", origin: HOME, home: true }] };
   assert.deepEqual(railPlaces({ saved: alone, home: HOME, mine: HOME, state: session({ teams: [], clouds: parseCloudList([PRIMARY]) }) }).map(place => place.id), ["home"],
     "My Cloud alone, after the move: its circle, so the ＋ that buys another is there");
-  assert.deepEqual(railPlaces({ saved: alone, home: HOME, mine: HOME, state: null }), [], "signed out of Cloud: one saved place is no rail");
+  assert.deepEqual(railPlaces({ saved: alone, home: HOME, mine: HOME, state: null }).map(place => place.id), ["home"], "signed out of Cloud: its one saved place is still the rail");
   assert.deepEqual(railPlaces({ saved: alone, home: null, mine: HOME, state: session({ teams: [], clouds: parseCloudList([PRIMARY]) }) }).map(place => place.id), ["local", "home"],
     "before the move, This computer and My Cloud are two places: two circles");
-  assert.deepEqual(railPlaces({ saved: { activeId: "local", environments: [] }, state: null }), []);
   const two = railPlaces({ saved: { activeId: "home", environments: [alone.environments[0], { id: "vps", kind: "remote", name: "Office", origin: VPS }] }, home: HOME, mine: HOME, state: null });
   assert.deepEqual(two.map(place => place.id), ["home", "vps"], "a server saved by hand is a place");
   const typed = { activeId: "local", environments: [{ id: "vps", kind: "remote", name: "Office", origin: VPS }] };
   assert.deepEqual(railPlaces({ saved: typed, home: null, state: null }).map(place => place.id), ["local", "vps"], "This computer and one server: two circles");
-  assert.deepEqual(railPlaces({ saved: { activeId: "local", environments: [] }, home: null, state: null }), [], "This computer alone: no rail");
+  assert.deepEqual(railPlaces({ saved: { activeId: "local", environments: [] }, home: null, state: null }).map(place => place.id), ["local"], "This computer alone: its one circle");
 });
 
 test("a Cloud being set up shows how far it is, one at checkout waits, one the Admin is still making opens its own screen, and a payment problem needs its owner", () => {
@@ -462,7 +461,7 @@ test("once My Cloud is home, This Mac is a circle of its own, first, by its prof
     ["profile:default", "home"], "My Cloud and This Mac: a rail of two");
   assert.deepEqual(railPlaces({ saved: alone, home: null, mine: HOME, state: session({ teams: [], clouds: parseCloudList([PRIMARY]) }), profiles: [] }).map(place => place.id), ["local", "home"],
     "before the move nothing changes: This computer is the place it always was");
-  assert.deepEqual(railPlaces({ saved: { activeId: "local", environments: [] }, home: null, state: null }), [], "no Cloud: no rail, as before");
+  assert.deepEqual(railPlaces({ saved: { activeId: "local", environments: [] }, home: null, state: null }).map(place => place.id), ["local"], "no Cloud: This computer's circle");
 });
 
 test("a profile's circle opens it by main's own word for it: only one main listed, and never through the switch to the frozen copy", async () => {
@@ -486,7 +485,7 @@ test("workspaces of this computer's own with names: first after My Cloud is home
     { id: "profile:lab", name: "Lab", color: null, kind: "computer", profile: "lab", named: true, opens: true, paint: { swatch: null }, settling: "Scout" },
   ]);
   const local = { activeId: "local", environments: [] };
-  assert.deepEqual(railPlaces({ saved: local, home: null, state: null, profiles: [] }), [], "This computer alone: no rail, as ever");
+  assert.deepEqual(railPlaces({ saved: local, home: null, state: null, profiles: [] }).map(place => place.id), ["local"], "This computer alone: its one circle");
   const two = railPlaces({ saved: local, home: null, state: null, profiles: [{ id: "work", name: "Work", color: null, swatch: null }] });
   assert.deepEqual(two.map(place => [place.id, place.active ?? false]), [["local", true], ["profile:work", false]], "This computer and Work: a rail of two, This computer on screen");
   const inWork = railPlaces({ saved: local, home: null, state: null, profiles: [{ id: "work", name: "Work", color: null, swatch: null, active: true }], computerSettling: "Juno" });
