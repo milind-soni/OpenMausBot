@@ -54,6 +54,8 @@ describe("the pages", () => {
     expect(resolveSettingsTarget("import", simple)).toEqual({ page: "transfer", anchor: "bring-in" });
     expect(resolveSettingsTarget("decisionModel", simple)).toEqual({ page: "ai", anchor: "routing", advanced: true });
     expect(resolveSettingsTarget("phone", simple)).toEqual({ page: "devices", anchor: "phones" });
+    expect(resolveSettingsTarget("notifications", simple), "the notifications status, where each mode shows it").toEqual({ page: "app", anchor: "notification-status" });
+    expect(resolveSettingsTarget("notifications", fullContext())).toEqual({ page: "general", anchor: "notification-status" });
     expect(needsAdvanced({ page: "general" }, fullContext())).toBe(false);
   });
 
