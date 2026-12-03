@@ -9,10 +9,12 @@ import { LocalVmWorld } from "./local-vm-world.ts";
 /** Runs one scenario against a freshly booted real server and returns the
  * frozen evidence plus every assertion verdict. The world is torn down even
  * when a step fails, so a failing run still reports the steps that passed. */
-export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
+export async function runScenario(
+  scenario: Scenario,
+  world: BaseWorld = scenario.world === "coordination" ? new CoordinationWorld() : new LocalVmWorld(),
+): Promise<ScenarioResult> {
   const startedAt = new Date().toISOString();
   const start = Date.now();
-  const world: BaseWorld = scenario.world === "coordination" ? new CoordinationWorld() : new LocalVmWorld();
   const ctx: WorldContext = { sends: [] as SendReceipt[], observations: {} };
   const steps: StepResult[] = [];
   let snapshot: WorldSnapshot | undefined;
