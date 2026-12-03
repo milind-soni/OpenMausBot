@@ -113,7 +113,6 @@ Thumbs.db
 *.rpm
 *.AppImage
 *.AppDir
-*.snap
 *.flatpak
 *.sqlite
 *.sqlite3
@@ -146,8 +145,8 @@ function disableFolder(shadow: string, botId: string, worktree: string, message:
   disabledFolders.add(shadow);
   console.warn(`workspace checkpoints disabled for bot ${botId} in ${worktree} this session: ${message}`);
   // A disabled folder never snapshots again, so no later sweep would run there: schedule one for the pack temps the git
-  // that was stopped left behind, once no git could still be writing them.
-  setTimeout(() => sweepStalePackTemps(shadow), STALE_PACK_TEMP_MS).unref();
+  // that was stopped left behind, a minute past the age at which no git could still be writing them.
+  setTimeout(() => sweepStalePackTemps(shadow), STALE_PACK_TEMP_MS + 60_000).unref();
 }
 
 /** Snapshots of a folder that failed one after another. One failure costs that turn its checkpoint and nothing else; this
