@@ -1,4 +1,5 @@
 {
+  "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Taslak",
   "chat.draftBlock.edited": "Düzenlendi",
   "chat.draftBlock.copy": "Kopyala",
@@ -2096,6 +2097,7 @@
   "task.chip": "Konu",
   "task.newShort": "Yeni konu",
   "task.sharedChat": "Paylaşılan sohbet",
+  "task.mainThread": "Ana",
   "task.matching": "{count} eşleşen konu",
   "task.list": "Konular",
   "task.namedList": "{name} konuları",

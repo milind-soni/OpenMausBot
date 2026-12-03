@@ -1,6 +1,7 @@
 import type { Assertion } from "../types.ts";
 import type { WorldSnapshot } from "./snapshot.ts";
 import { TURN_CLOCK_LEAD } from "../../server/turn-clock.ts";
+import { scoreLearnedSkill } from "./learned-skill.ts";
 
 /** Pure scorers: each assertion is evaluated against the world snapshot
  * the runner collected after the scenario steps finished. The snapshot is
@@ -194,6 +195,12 @@ function score(assertion: Assertion, world: WorldSnapshot): { pass: boolean; det
         ? { pass: true, detail: "no activity with prefix \"" + assertion.prefix + "\"" }
         : { pass: false, detail: "unexpected activities: " + offenders.join(", ") };
     }
+    case "toolCallIncludes":
+    case "toolAbsent":
+    case "toolListed":
+    case "stateIncludes":
+    case "replyFormat":
+      return scoreLearnedSkill(assertion, world);
     case "activityCount": {
       const matches = world.activities(assertion.bot).filter((name) => name.startsWith(assertion.prefix));
       return matches.length === assertion.count

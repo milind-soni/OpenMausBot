@@ -1,4 +1,5 @@
 {
+  "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Borrador",
   "chat.draftBlock.edited": "Editado",
   "chat.draftBlock.copy": "Copiar",
@@ -2394,6 +2395,7 @@
   "task.chip": "Hilo",
   "task.newShort": "Nuevo hilo",
   "task.sharedChat": "Chat compartido",
+  "task.mainThread": "Principal",
   "task.matching": "{count} hilos coincidentes",
   "task.list": "Hilos",
   "task.namedList": "Hilos de {name}",
@@ -3872,6 +3874,8 @@
   "automations.wake": "Mantener este equipo despierto para las automatizaciones programadas",
   "automations.wakeBattery": "Conéctalo para mantenerlo despierto.",
   "automations.allBots": "Todos los bots",
+  "automations.search": "Buscar automatizaciones",
+  "automations.searchEmpty": "Ninguna automatización coincide con “{query}”.",
   "automations.status.working": "Activa",
   "automations.status.paused": "En pausa",
   "automations.status.needsYou": "Te necesita",

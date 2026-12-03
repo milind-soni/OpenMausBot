@@ -1,4 +1,5 @@
 {
+  "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Szkic",
   "chat.draftBlock.edited": "Edytowano",
   "chat.draftBlock.copy": "Kopiuj",
@@ -2562,6 +2563,7 @@
   "task.chip": "Wątek",
   "task.newShort": "Nowy wątek",
   "task.sharedChat": "Czat wspólny",
+  "task.mainThread": "Główny",
   "task.matching": "Pasujące wątki: {count}",
   "task.list": "Wątki",
   "task.namedList": "Wątki: {name}",
@@ -4227,6 +4229,8 @@
   "automations.wake": "Utrzymuj ten komputer w gotowości do zaplanowanych automatyzacji",
   "automations.wakeBattery": "Podłącz zasilanie, aby utrzymać gotowość.",
   "automations.allBots": "Wszystkie boty",
+  "automations.search": "Szukaj automatyzacji",
+  "automations.searchEmpty": "Żadna automatyzacja nie pasuje do „{query}”.",
   "automations.status.working": "Włączona",
   "automations.status.paused": "Wstrzymana",
   "automations.status.needsYou": "Czeka na ciebie",

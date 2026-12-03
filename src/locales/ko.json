@@ -1,4 +1,5 @@
 {
+  "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "초안",
   "chat.draftBlock.edited": "수정됨",
   "chat.draftBlock.copy": "복사",
@@ -2760,6 +2761,7 @@
   "task.chip": "스레드",
   "task.newShort": "새 스레드",
   "task.sharedChat": "공유 채팅",
+  "task.mainThread": "메인",
   "task.untitledConversation": "새 대화",
   "task.matching": "일치하는 스레드 {count}개",
   "task.list": "스레드",
@@ -4634,6 +4636,8 @@
   "automations.wake": "예약된 자동화를 위해 이 컴퓨터 깨어 있게 하기",
   "automations.wakeBattery": "깨어 있게 하려면 전원을 연결하세요.",
   "automations.allBots": "모든 봇",
+  "automations.search": "자동화 검색",
+  "automations.searchEmpty": "“{query}”와 일치하는 자동화가 없습니다.",
   "automations.status.working": "켜짐",
   "automations.status.paused": "일시 중지됨",
   "automations.status.needsYou": "확인 필요",

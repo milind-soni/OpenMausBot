@@ -1,4 +1,5 @@
 {
+  "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Черновик",
   "chat.draftBlock.edited": "Изменено",
   "chat.draftBlock.copy": "Копировать",
@@ -2595,6 +2596,7 @@
   "task.chip": "Ветка",
   "task.newShort": "Новая ветка",
   "task.sharedChat": "Общий чат",
+  "task.mainThread": "Основной",
   "task.matching": "{count} подходящих веток",
   "task.list": "Ветки",
   "task.namedList": "Ветки: {name}",
@@ -4275,6 +4277,8 @@
   "automations.wake": "Не давать этому компьютеру засыпать для запланированных автоматизаций",
   "automations.wakeBattery": "Подключите питание, чтобы бодрствование сохранялось.",
   "automations.allBots": "Все боты",
+  "automations.search": "Поиск автоматизаций",
+  "automations.searchEmpty": "Нет автоматизаций, подходящих под «{query}».",
   "automations.status.working": "Включена",
   "automations.status.paused": "Приостановлено",
   "automations.status.needsYou": "Нужно вам",
