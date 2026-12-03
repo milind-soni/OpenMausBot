@@ -100,6 +100,19 @@ The skill bench measures one fixture skill against its own prompts through the s
 
 The alpha report gives per-arm pass rates, duration and estimated tokens (chars/4 over evidence turns; the scripted provider makes no API calls) with mean and standard deviation, a delta-per-assertion table, and two flags: non-discriminating assertions (identical verdicts in both arms — controls, not effects) and high-variance assertions (verdicts that flip across replicates of the same prompt and arm, assessable from two replicates on). `evals/skill-bench/fixtures/` holds bench fixtures; `evals/skill-bench/triggers/` holds the trigger-eval sets (should-trigger / should-not-trigger with train and held-out splits, plus near misses) that a later router slice validates against — data only, no router code.
 
+## Learned-skill bench — a rule given mid-task becomes a skill the bot follows
+
+`evals/skill-bench/learned/` holds scripts where the person gives a rule for a kind of task in the middle of one ("from now on, structure meeting recaps in this order: decisions first, then next steps, who is doing what, a due date on every action item"), corrects it once ("also put risks last"), then asks for that task in fresh chats. The runner checks that the rule went into a skill in that same turn with every rule word for word and nothing into memory, that the correction patched the same skill, that the skill and MEMORY.md read back from the server still hold the rules in order after the fresh chats, and that every fresh chat's reply has the headings in order, an owner and a due date on each action item, and Risks last.
+
+    node --experimental-strip-types evals/runners/run-learned-skill-bench.ts [--out <dir>]
+
+By default it runs the scripted engine through a real server, like tier 1. The replies are canned, so a pass says the harness works (the bot is told the rule goes in a skill, `skill_manage` is listed and its create and patch land, a fresh chat's system prompt lists the learned skill and `skills_list` finds it); it says nothing about a model. In that mode the checks that need the scripted engine's own evidence (the system prompt, the listed tools, exact tool arguments) run too.
+
+`--live` runs the same script against a real engine, with the state and reply checks only; the replies are then the model's, so the fresh-chat count (`kept/15`) is a real score. It is closed unless `OMB_EVAL_LIVE=1`, never runs in CI, and takes the live tier's instance (`OMB_EVAL_LIVE_INSTANCE` or `OMB_EVAL_LIVE_CONFIG`, credentials forwarded with `OMB_EVAL_LIVE_PASS_ENV`). It spends 17 real turns per run on that account; run it several times before trusting a rate.
+
+    OMB_EVAL_LIVE=1 OMB_EVAL_LIVE_INSTANCE='{"instanceId":"claude","driver":"claudeAgent","model":"claude-sonnet-5","config":{"cli":"/path/to/claude"},"environmentFrom":["HOME","USER"]}' \
+      node --experimental-strip-types evals/runners/run-learned-skill-bench.ts --live
+
 ## Turn routing — which turns can a quick model take
 
 `evals/turn-routing` runs `classifyTurn` (`server/turn-route.ts`) over labelled messages. Each case says the tier a person would pick: `simple` when a quick model answers as well as the full one. A miss is `cautious` (the full model for a simple turn, which costs only money) or `eager` (the quick model for a turn that needed the full one, which costs the answer). The cases lean towards the hard ones: short weighty decisions, tool requests whose verb is not in the action list, and other languages. So the counts are a baseline for a router to beat, not an accuracy rate. The test pins today's misses; a router change updates them in the same PR.

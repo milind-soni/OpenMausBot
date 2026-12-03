@@ -23,6 +23,8 @@ export abstract class BaseWorld {
    * becomes "Computer free"), so a freeze-time read alone would lose the
    * waiting half of that history. */
   private activityFacts = new Map<string, Set<string>>();
+  /** Chats newThread steps opened, by name. */
+  protected namedThreads = new Map<string, { bot: string; threadId: string }>();
 
   protected initBase(url: string, evidencePath: string, gatesDir: string): Promise<void> {
     this.evidencePath = evidencePath;
@@ -98,7 +100,9 @@ export abstract class BaseWorld {
       case "send": {
         const bot = this.bots.get(this.botKey(step.bot));
         if (bot === undefined) throw new Error("unknown bot " + step.bot);
-        const response = await this.api.post("/api/bots/" + bot.id + "/messages", { text: step.text, threadId: bot.threadId });
+        const named = step.thread === undefined ? undefined : this.namedThreads.get(step.thread);
+        if (step.thread !== undefined && named === undefined) throw new Error("unknown thread " + step.thread);
+        const response = await this.api.post("/api/bots/" + bot.id + "/messages", { text: step.text, threadId: named?.threadId ?? bot.threadId });
         if (response.status >= 300) throw new Error("send failed: " + JSON.stringify(response.body));
         ctx.sends.push({ bot: step.bot, text: step.text, queued: response.body.queued });
         return "receipt " + (response.body.queued === true ? "queued" : "immediate");
@@ -134,6 +138,20 @@ export abstract class BaseWorld {
         facts.add(step.namePrefix);
         this.activityFacts.set(key, facts);
         return "activity seen";
+      }
+      case "newThread": {
+        const response = await this.api.post("/api/bots/" + this.botId(step.bot) + "/tasks", { title: step.thread });
+        const threadId = response.body?.task?.threadId;
+        if (response.status >= 300 || typeof threadId !== "string") throw new Error("new chat failed: " + JSON.stringify(response.body));
+        this.namedThreads.set(step.thread, { bot: this.botKey(step.bot), threadId });
+        return "chat " + step.thread + " opened";
+      }
+      case "readSkillState": {
+        const id = this.botId(step.bot);
+        const skill = await this.api.get("/api/bots/" + id + "/skills/" + step.skill);
+        const memory = await this.api.get("/api/bots/" + id + "/memory/file");
+        ctx.observations[step.saveAs] = { skill: skill.status === 200 ? skill.body.text : null, memory: memory.body?.text ?? "" };
+        return "skill " + step.skill + (skill.status === 200 ? " read" : " missing");
       }
       case "writeGate": {
         writeFileSync(this.gatePath(step.gate), "open\n");
@@ -176,6 +194,9 @@ export abstract class BaseWorld {
           arguments: entry.step.arguments ?? {},
           errored: Boolean(entry.response?.error || entry.response?.result?.isError),
         })),
+      listedTools: ((turn.evidence ?? []) as Array<any>)
+        .flatMap((entry) => (Array.isArray(entry?.result?.tools) ? entry.result.tools : []))
+        .map((tool: { name?: unknown }) => String(tool.name ?? "")),
     }));
     const handoffs = this.readHandoffs().map((node) => ({
       bot: this.botKeyOf(node.botId),
@@ -185,8 +206,10 @@ export abstract class BaseWorld {
     }));
     const activeThreads: Record<string, string> = {};
     for (const [key, bot] of this.bots) activeThreads[key] = bot.threadId;
+    const namedThreads: Record<string, string> = {};
+    for (const [name, thread] of this.namedThreads) namedThreads[name] = thread.threadId;
     const threads: WorldSnapshot["threads"] = {};
-    const threadIds = new Set<string>(Object.values(activeThreads));
+    const threadIds = new Set<string>([...Object.values(activeThreads), ...Object.values(namedThreads)]);
     for (const node of handoffs) if (node.threadId) threadIds.add(node.threadId);
     for (const threadId of threadIds) threads[threadId] = await this.threadMessages(threadId);
     const capturedActivities = await this.captureActivities();
@@ -194,6 +217,7 @@ export abstract class BaseWorld {
       turns,
       handoffs,
       activeThreads,
+      namedThreads,
       threads,
       sends: ctx.sends,
       observations: ctx.observations,
