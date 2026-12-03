@@ -1634,8 +1634,6 @@
   "approvalMode.threadTrustedNotice": "دسترسی کامل و سفارشی در تنظیمات ربات در برنامه دسکتاپ مدیریت می‌شوند.",
   "onboarding.tour.error": "ذخیره پیشرفت شما ممکن نشد. دوباره تلاش کنید، یا تور را رد کنید.",
   "settings.welcome.appTour": "پخش دوباره تور برنامه",
-  "settings.welcome.subtitleShort": "دوباره با برنامه و رئیس دفترتان آشنا شوید و یک هوش مصنوعی متصل کنید.",
-  "settings.welcome.replay": "پخش دوباره تور خوش‌آمدگویی",
   "settings.experimental.title": "ویژگی‌های زودهنگام",
   "settings.experimental.error": "ذخیره تنظیم ویژگی آزمایشی ممکن نشد.",
   "settings.experimental.skillAuthoring": "ربات‌ها می‌توانند مهارت‌های خودشان را بنویسند",
