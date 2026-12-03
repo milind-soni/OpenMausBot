@@ -7724,11 +7724,13 @@ async function beginTurn(
         const resumeCursor = resume ? task.resumeCursors[instanceId] : undefined;
         // The driver may fall back to one fresh session when the provider no longer honours the cursor; this is what it sends there.
         const recoveryIsReplay = resumeCursor !== undefined && externalUpdate && transcript.length > 0;
-        const recoveryText = resumeCursor === undefined ? undefined : recoveryIsReplay
+        const windowIds = selection.representedIds;
+        const recoveryBlock = renderUnseen((unseen ?? []).filter((message) => placed.includes(message.id) && !windowIds.includes(message.id))).block;
+        const recovery = resumeCursor === undefined ? undefined : recoveryIsReplay
           ? buildTurnContext({ text: userTurnText, transcript: selection.inline, rewound: false, fresh: false, externallyUpdated: true, replaysNatively: false }).turnText
           : buildRecoveryText({ text: userTurnText, transcript: selection.inline });
+        const recoveryText = recovery === undefined ? undefined : withUnseenMessages(recoveryBlock, recovery);
         const carried = [...skipTranscript];
-        const windowIds = selection.representedIds;
         return {
           turnText: withUnseenMessages(unseenBlock, contextTurnText),
           images: replayed ? [...replay.images, ...turnImages] : turnImages, videos: turnVideos,
@@ -7737,7 +7739,7 @@ async function beginTurn(
             botId: bot.id, instanceId, config, resumeCursor: typeof resumeCursor === "string" ? resumeCursor : undefined,
             ...(instance.driverKind === "codex" ? { effort: effort ?? null } : {}),
             started: sessionStart(contextOrder, replayed ? windowIds : [], carried),
-            recovery: sessionStart(contextOrder, recoveryText !== undefined ? windowIds : [], carried),
+            recovery: sessionStart(contextOrder, recoveryText !== undefined ? contextOrder.filter((id) => windowIds.includes(id) || placed.includes(id)) : [], carried),
             resumed: sessionStart(contextOrder, [], [...placed, ...carried]),
             placed, carried, own: [userMessage.id, ...(opts?.excludeMessageIds ?? [])],
           } : undefined,

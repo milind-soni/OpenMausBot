@@ -314,7 +314,7 @@ export function createRoomSessions(deps: RoomSessionsDeps): RoomSessions {
     return {
       mode: "resume",
       text: input.wrap(renderRoomDelta(delta.lines) + input.tail),
-      send: { resumeCursor: delta.session, recoveryText: full, resumeRefreshesPrompt: true },
+      send: { resumeCursor: delta.session, recoveryText: full, resumeRefreshesPrompt: instance.driverKind === "claudeAgent" },
     };
   }
 
