@@ -201,9 +201,12 @@ install_browser_apparmor_profile() {
 CUA_ROOT=$APP_ROOT/resources/cua-linux-x64
 repair_directory "$APP_ROOT"
 repair_directory "$APP_ROOT/resources"
-repair_directory "$CUA_ROOT"
-repair_executable "$CUA_ROOT/cua-driver"
-repair_executable "$CUA_ROOT/cua-cursor-theme"
+machine=$(od -An -tu2 -j18 -N2 -- "$APP_ROOT/openmausbot")
+if [ "$(printf '%s' "$machine" | tr -d ' ')" != 183 ]; then
+  repair_directory "$CUA_ROOT"
+  repair_executable "$CUA_ROOT/cua-driver"
+  repair_executable "$CUA_ROOT/cua-cursor-theme"
+fi
 repair_chromium_sandbox "$APP_ROOT/chrome-sandbox"
 BROWSER_ROOT=$APP_ROOT/resources/browser-engine
 repair_directory "$BROWSER_ROOT"

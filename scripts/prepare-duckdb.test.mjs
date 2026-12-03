@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { installedPackage, pinnedDuckdbVersion, pinnedOnePasswordVersion, pinnedResvgVersion, platformPackage, resvgPlatformPackage, stageDuckdb, targetsFor, verifyDuckdbTree } from "./prepare-duckdb.mjs";
+import { installedPackage, pinnedDuckdbVersion, pinnedOnePasswordVersion, pinnedResvgVersion, platformPackage, stageDuckdb, targetsFor, verifyDuckdbTree } from "./prepare-duckdb.mjs";
+import { duckdbInstall, writeDuckdbPackage as writePackage } from "./testing/duckdb-fixture.mjs";
 
 const PIN = "9.9.9-r.9";
 const RESVG_PIN = "8.8.8";
@@ -16,35 +17,12 @@ function temporary(prefix) {
   return directory;
 }
 
-function writePackage(directory, name, version, files, scope = "@duckdb") {
-  fs.mkdirSync(directory, { recursive: true });
-  fs.writeFileSync(path.join(directory, "package.json"), JSON.stringify({ name: `${scope}/${name}`, version }));
-  for (const [file, content] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(directory, file)), { recursive: true });
-    if (Buffer.isBuffer(content)) fs.writeFileSync(path.join(directory, file), content);
-    else fs.writeFileSync(path.join(directory, file), content);
-  }
-}
-
 /** A flat node_modules (npm's layout) holding the DuckDB, resvg and 1Password packages for one target. */
 function flatInstall({ version = PIN, platform = "linux", arch = "x64", nativeFiles, resvgBinary = "node", onePasswordCore = OP_PIN } = {}) {
   const root = temporary("omb-duckdb-root-");
-  fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ dependencies: { "@duckdb/node-api": PIN, "@resvg/resvg-js": RESVG_PIN, "@1password/sdk": OP_PIN } }));
-  const nodeModules = path.join(root, "node_modules");
-  const scope = path.join(nodeModules, "@duckdb");
-  writePackage(path.join(scope, "node-api"), "node-api", version, { "lib/index.js": "module.exports = {};" });
-  writePackage(path.join(scope, "node-bindings"), "node-bindings", version, { "duckdb.js": "module.exports = require('./x');" });
-  const native = platformPackage(platform, arch);
-  writePackage(path.join(scope, native), native, version, nativeFiles ?? { "duckdb.node": "node", [platform === "win32" ? "duckdb.dll" : platform === "darwin" ? "libduckdb.dylib" : "libduckdb.so"]: "lib" });
-  const resvg = path.join(nodeModules, "@resvg");
-  const resvgNative = resvgPlatformPackage(platform, arch);
-  writePackage(path.join(resvg, "resvg-js"), "resvg-js", RESVG_PIN, { "index.js": "module.exports = require('./js-binding.js');" }, "@resvg");
-  writePackage(path.join(resvg, resvgNative.name), resvgNative.name, RESVG_PIN, { [resvgNative.binary]: resvgBinary }, "@resvg");
-  const onePassword = path.join(nodeModules, "@1password");
-  writePackage(path.join(onePassword, "sdk"), "sdk", OP_PIN, { "dist/sdk.js": "module.exports = require('@1password/sdk-core');" }, "@1password");
-  fs.writeFileSync(path.join(onePassword, "sdk", "package.json"), JSON.stringify({ name: "@1password/sdk", version: OP_PIN, dependencies: { "@1password/sdk-core": OP_PIN } }));
-  writePackage(path.join(onePassword, "sdk-core"), "sdk-core", onePasswordCore, { "nodejs/core.js": "module.exports = {};", "nodejs/core_bg.wasm": Buffer.from([0, 97, 115, 109]) }, "@1password");
-  return { root, nodeModules, scope, resvg, onePassword };
+  const nodeModules = duckdbInstall(root, { version, rootVersion: PIN, platform, arch, resvgVersion: RESVG_PIN, onePasswordVersion: OP_PIN, rootOnePasswordVersion: OP_PIN, nativeFiles, resvgBinary });
+  if (onePasswordCore !== OP_PIN) writePackage(path.join(nodeModules, "@1password", "sdk-core"), "sdk-core", onePasswordCore, { "nodejs/core.js": "module.exports = {};", "nodejs/core_bg.wasm": Buffer.from([0, 97, 115, 109]) }, "@1password");
+  return { root, nodeModules, scope: path.join(nodeModules, "@duckdb"), resvg: path.join(nodeModules, "@resvg"), onePassword: path.join(nodeModules, "@1password") };
 }
 
 afterEach(() => {

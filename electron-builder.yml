@@ -211,6 +211,9 @@ nsis:
 
 linux:
   target:
+    # CI's x64 job stages natives for the host arch only (prepare-cloudflared.mjs), so the
+    # target list must stay single-arch; arm64 packages come from `electron-builder --linux
+    # --arm64` on an arm64 host, whose CLI arch overrides this list.
     - target: AppImage
       arch: x64
     - target: deb
@@ -230,13 +233,13 @@ linux:
   # The reviewed x64 CLI runtime is staged before packaging and remains
   # outside ASAR so executable modes and adjacent sidecars are preserved.
   extraResources:
-    - from: dist-native/cua-linux-x64
-      to: cua-linux-x64
-    - from: dist-native/cloudflared/linux-x64/cloudflared
+    - from: dist-native/cua-linux-${arch}
+      to: cua-linux-${arch}
+    - from: dist-native/cloudflared/linux-${arch}/cloudflared
       to: cloudflared/cloudflared
-    - from: dist-native/browser/linux-x64
+    - from: dist-native/browser/linux-${arch}
       to: browser-engine
-    - from: dist-native/duckdb/linux-x64/node_modules
+    - from: dist-native/duckdb/linux-${arch}/node_modules
       to: duckdb/node_modules
     - from: build/linux-openmausbot-browser.apparmor
       to: openmausbot-browser.apparmor
