@@ -4,7 +4,7 @@ import { t } from "@/lib/i18n";
 import { parseRoomTurnTimeoutMinutes } from "@/lib/room-turn-timeout";
 import type { Group } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
-import { Select } from "./Select";
+import { PopoverSelect } from "./PopoverSelect";
 
 export const PRESET_TURN_LIMITS = [30, 60, 120] as const;
 
@@ -86,34 +86,29 @@ export function ConversationTurnLimit({ group }: { group: Group }) {
   }
 
   const value = saved == null ? "default" : isPresetTurnLimit(saved) ? String(saved) : "current";
+  const options = [
+    { value: "default", label: t("room.turnLimit.default", { minutes: globalMinutes }) },
+    ...PRESET_TURN_LIMITS.map((minutes) => ({ value: String(minutes), label: t("room.turnLimit.minutes", { minutes }) })),
+    ...(saved != null && !isPresetTurnLimit(saved)
+      ? [{ value: "current", label: t("room.turnLimit.minutes", { minutes: saved }) }]
+      : []),
+    { value: "custom", label: t("room.turnLimit.custom") },
+  ];
   return (
-    <Select
-      variant="pill"
-      size="sm"
+    <PopoverSelect
       className="shrink-0 max-w-[168px]"
       title={t("room.turnLimit.help")}
       aria-label={t("room.turnLimit.aria")}
       data-testid="conversation-turn-limit"
       value={value}
-      onChange={(event) => {
-        const next = event.target.value;
+      onValueChange={(next) => {
         if (next === "default") save(null);
         else if (next === "custom") {
           setDraft(saved == null ? "30" : String(saved));
           setCustom(true);
-        } else save(Number(next));
+        } else if (next !== "current") save(Number(next));
       }}
-    >
-      <option value="default">{t("room.turnLimit.default", { minutes: globalMinutes })}</option>
-      {PRESET_TURN_LIMITS.map((minutes) => (
-        <option key={minutes} value={String(minutes)}>
-          {t("room.turnLimit.minutes", { minutes })}
-        </option>
-      ))}
-      {saved != null && !isPresetTurnLimit(saved) ? (
-        <option value="current">{t("room.turnLimit.minutes", { minutes: saved })}</option>
-      ) : null}
-      <option value="custom">{t("room.turnLimit.custom")}</option>
-    </Select>
+      sections={[{ options }]}
+    />
   );
 }
