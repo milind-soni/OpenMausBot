@@ -29,11 +29,13 @@ import { callStarted } from "@/lib/product-events";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
 import { callCapabilityHelp, type CallCapabilityHelp } from "@/lib/call-capability";
 import { onCallStartRequest } from "@/lib/call-start-request";
-import { CALL_ENDPOINT_MS, callSpeechEndNote, listensHere, missingListenKey, speechBridge } from "@/lib/speech";
+import { CALL_ENDPOINT_MS, callSpeechEndFix, callSpeechEndNote, listenKeyId, missingListenKey, speechBridge } from "@/lib/speech";
+import { openKeySettings } from "./keys/key-focus";
 import { VoiceSetupDialog } from "./lazy-screens";
 import { openBotSettings } from "./bot-panel/panel-link";
 import { MENU_SHEET } from "./menu-recipe";
-import { DismissWarning } from "./DismissWarning";
+import { CallNote } from "./CallNote";
+import type { KeyId } from "./keys/key-catalog";
 
 type Phase = "listening" | "sending" | "working" | "speaking";
 
@@ -121,8 +123,9 @@ export function CallTargetButton({
   const onCall = useOnCall() === targetId;
   const active = onCall || onLiveCall;
   const remoteClient = globalThis.window?.ogb?.remoteClient?.active === true;
+  const missingKey = capabilitiesReady ? missingListenKey(capabilities, config) : null;
   const capabilityHelp = capabilitiesReady
-    ? callCapabilityHelp(capabilities, Boolean(speechBridge(config)?.speechStart), missingListenKey(capabilities, config))
+    ? callCapabilityHelp(capabilities, Boolean(speechBridge(config)?.speechStart), missingKey)
     : null;
   const supported = capabilitiesReady && !capabilityHelp;
   const localVoice = localSystemVoiceActive();
@@ -131,8 +134,8 @@ export function CallTargetButton({
   const voiceReady =
     localVoice ||
     (configured && (requireExplicitVoices ? everyTargetHasVoice : Boolean(config?.tts?.ready || everyTargetHasVoice)));
-  const turnsHere = !capabilitiesReady || listensHere(capabilities, config);
-  const mode = effectiveCallMode(useCallMode(), { turnsHere, canLive });
+  const turnsCanRun = !capabilitiesReady || capabilities.dictation.available;
+  const mode = effectiveCallMode(useCallMode(), { turnsCanRun, canLive });
   const liveMode = canLive && mode === "live";
   const turnsReady = capabilitiesReady && supported && voiceReady;
   const unavailable = !active && !liveElsewhere && !liveMode && !turnsReady;
@@ -182,7 +185,7 @@ export function CallTargetButton({
     : capabilityHelp
       ? capabilityHelp.reason
         : !configured
-          ? t("call.turns.setUpVoiceReason")
+          ? t(capabilities.host.platform === "win32" ? "call.turns.setUpVoiceReasonWindows" : "call.turns.setUpVoiceReason")
           : !voiceReady
             ? voices.length > 1
               ? t("call.turns.groupVoicesReason")
@@ -360,7 +363,7 @@ export function CallTargetButton({
         <CallModeMenu
           id={menuId}
           mode={mode}
-          turnsUnavailable={turnsHere ? null : capabilityHelp}
+          turnsUnavailable={turnsCanRun ? null : capabilityHelp}
           placement={placement}
           cloudHome={cloudHome}
           onClose={closePopovers}
@@ -390,7 +393,19 @@ export function CallTargetButton({
         >
           <div className="text-[13px] font-medium text-ink">{t("call.turns.unavailable")}</div>
           <div className="mt-1 text-[12px] leading-[1.45] text-ink-secondary">{reason}</div>
-          {canLive && (
+          {missingKey ? (
+            <button
+              type="button"
+              data-call-add-key={missingKey}
+              onClick={() => {
+                closePopovers();
+                dispatch(openKeySettings(listenKeyId(missingKey)));
+              }}
+              className="mt-2.5 rounded-lg bg-accent px-3 py-1.5 text-[12px] font-medium text-accent-ink hover:brightness-110"
+            >
+              {t("call.turns.addListenKey")}
+            </button>
+          ) : canLive && !(voiceSetupRequired && setupBot) && (
             <button
               type="button"
               onClick={() => {
@@ -522,8 +537,7 @@ function Call({ bot }: { bot: Bot }) {
   const [phase, setPhase] = useState<Phase>(initialPhase);
   const [heard, setHeard] = useState("");
   const [note, setNote] = useState<string | null>(null);
-  // The × hides this note's words only; "Try microphone" stays, since the call has stopped listening.
-  const [dismissedNote, setDismissedNote] = useState<string | null>(null);
+  const [noteFix, setNoteFix] = useState<{ note: string; key: KeyId } | null>(null);
   const pushToTalk = usePushToTalk(bot.id, bridge, phase === "listening", () => {
     setNote(t("call.turns.pushToTalkFailed"));
   });
@@ -695,9 +709,10 @@ function Call({ bot }: { bot: Bot }) {
         return;
       }
       if (code === 1) {
-        setNote(
-          message ?? t(callSpeechEndNote(reason)),
-        );
+        const said = message ?? t(callSpeechEndNote(reason));
+        const key = callSpeechEndFix(reason);
+        setNote(said);
+        setNoteFix(key && { note: said, key });
         return;
       }
       if (phaseRef.current === "listening") listen();
@@ -854,17 +869,7 @@ function Call({ bot }: { bot: Bot }) {
         )}
       </div>
 
-      {note && (
-        <div className="flex max-w-[460px] flex-col items-center gap-2 text-center text-[13px] text-warning">
-          {note !== dismissedNote && <span className="flex items-start gap-1.5"><span className="min-w-0 break-words">{note}</span><DismissWarning onDismiss={() => setDismissedNote(note)} /></span>}
-          <button
-            onClick={listen}
-            className="rounded-full border border-warning/40 px-3 py-1.5 text-[12px] hover:bg-warning/10"
-          >
-            {t("call.turns.tryMicrophone")}
-          </button>
-        </div>
-      )}
+      {note && <CallNote callId={bot.id} note={note} fix={noteFix?.note === note ? noteFix.key : null} onRetry={listen} className="max-w-[460px]" />}
       {speech.error && <div className="max-w-[420px] text-center text-[13px] text-danger">{speech.error}</div>}
 
       <div className="flex items-center gap-3">
