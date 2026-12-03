@@ -877,6 +877,55 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(turnText(fourth)).toContain("fourth");
   });
 
+  it("delivers team roster updates in-turn without injecting developer blocks or resetting the session", async () => {
+    await create({ mode: "resume" });
+    const baseRules = "x".repeat(35_000);
+    const send = async (dumpName: string, text: string, roster: string, cursor?: string) => {
+      process.env.FAKE_CODEX_DUMP = join(scratch, dumpName);
+      const stable = `${baseRules}${roster}`;
+      const { turnId } = await instance.adapter.sendTurn({
+        threadId: "t-roster-split",
+        text,
+        system: stable,
+        systemStable: stable,
+        systemVolatile: "",
+        systemRoster: roster,
+        ...(cursor ? { resumeCursor: cursor, recoveryText: `History\nUser: ${text}` } : {}),
+      });
+      await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+      return JSON.parse(readFileSync(join(scratch, dumpName), "utf8")).calls as Array<{
+        method: string;
+        params: Record<string, unknown>;
+      }>;
+    };
+    const turnText = (calls: Array<{ method: string; params: Record<string, unknown> }>) =>
+      (calls.find((c) => c.method === "turn/start")?.params?.input as Array<{ text?: string }> | undefined)?.[0]?.text;
+
+    const r1 = "\n[TEAM ROSTER]\nBot A [id: a]\n[/TEAM ROSTER]";
+    const r2 = "\n[TEAM ROSTER]\nBot A [id: a]\nBot B [id: b]\n[/TEAM ROSTER]";
+    const r3 = "\n[TEAM ROSTER]\nBot A [id: a]\nBot B [id: b]\nBot C [id: c]\n[/TEAM ROSTER]";
+    const r4 = "\n[TEAM ROSTER]\nBot A [id: a]\nBot B [id: b]\nBot C [id: c]\nBot D [id: d]\n[/TEAM ROSTER]";
+
+    const first = await send("roster-1.json", "one", r1);
+    const second = await send("roster-2.json", "two", r1, "codex-thread-1");
+    const third = await send("roster-3.json", "three", r2, "codex-thread-1");
+    const fourth = await send("roster-4.json", "four", r3, "codex-thread-1");
+    const fifth = await send("roster-5.json", "five", r4, "codex-thread-1");
+    const cleared = await send("roster-6.json", "six", "", "codex-thread-1");
+
+    for (const calls of [first, second, third, fourth, fifth, cleared]) {
+      expect(calls.some((c) => c.method === "thread/inject_items")).toBe(false);
+    }
+    expect(recorder.events.filter((e) => e.type === "turn.retrying" && e.reason === "instruction_overflow")).toEqual([]);
+    expect(recorder.events.filter((e) => e.type === "runtime.notice")).toEqual([]);
+    expect(turnText(first)).toBe("one");
+    expect(turnText(second)).toBe("two");
+    expect(turnText(third)).toBe(`The team roster changed since this session started. It replaces the roster in your instructions:\n\n${r2.trim()}\n\nthree`);
+    expect(turnText(fourth)).toContain("Bot C [id: c]");
+    expect(turnText(fifth)).toContain("Bot D [id: d]");
+    expect(turnText(cleared)).toBe("The team roster in your instructions is out of date: it has no members now.\n\nsix");
+  });
+
   it("replaces a resumed thread whose accumulated instruction blocks pass the provider cap with a fresh session", async () => {
     await create({ mode: "resume" });
     process.env.FAKE_CODEX_RETRY_SCALE = "0.001";
