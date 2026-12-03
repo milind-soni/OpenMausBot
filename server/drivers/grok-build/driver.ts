@@ -129,6 +129,7 @@ export const GROK_BUILD_SUPPORT: AcpSupport = {
   nativeSource: "grokBuild.acp",
   images: true,
   loginNote: LOGIN_NOTE,
+  install: { docsUrl: "https://cursor.com/docs/api/sdk/typescript" },
   ownMcpOverHttp: "advertised",
   shareProcess: true,
   coldStartCost: "expensive",
@@ -215,7 +216,6 @@ export const GrokBuildDriver: ProviderDriver<AcpConfig> = {
       get modelsUnconfirmed() { return base.modelsUnconfirmed; },
       get modelsUnreadable() { return base.modelsUnreadable; },
       get startupModelRefresh() { return base.startupModelRefresh; },
-      authenticationMethod: "browser",
       startAuthentication: async () => {
         dropPending();
         return signIn.start();

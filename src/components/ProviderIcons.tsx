@@ -178,7 +178,7 @@ export function ModelgoMark({ size = 16, className }: IconProps) {
 export function ProviderMark({ driverKind, size, className }: IconProps & { driverKind: string }) {
   switch (driverKind) {
     case "grok":
-    case "grokAgent":
+    case "grokBuild":
       return <GrokMark size={size} className={className} />;
     case "claudeAgent":
       return <ClaudeMark size={size} className={className} />;
@@ -194,8 +194,6 @@ export function ProviderMark({ driverKind, size, className }: IconProps & { driv
       return <KimiMark size={size} className={className} />;
     case "droidAgent":
       return <DroidMark size={size} className={className} />;
-    case "cursorAgent":
-      return <CursorMark size={size} className={className} />;
     case "antigravityAgent":
       return <AntigravityMark size={size} className={className} />;
     case "opencodeGo":

@@ -1,12 +1,12 @@
 // Where a person enters the one-time code that signs an engine's CLI in on
-// the machine running OpenMausBot (`codex login --device-auth`, `grok login
-// --device-auth`, `kimi login`), or, for a CLI that prints no code (`cursor-agent
-// login`), the one link that finishes its sign-in. The server reads the page and
+// the machine running OpenMausBot (`codex login --device-auth`, `kimi login`),
+// or, for a sign-in that shows no code (Grok Build's SDK login), the one link
+// that finishes it. The server reads the page and
 // the code from the CLI's output with these rules, and the app checks them again
 // before it shows a link. Neither ever turns arbitrary output into a link, or lets
 // a token ride along in one.
 
-export type DeviceSignInProvider = "codex" | "grok" | "kimi" | "cursor" | "grokBuild";
+export type DeviceSignInProvider = "codex" | "kimi" | "grokBuild";
 
 const CODEX_PAGE = "https://auth.openai.com/codex/device";
 
@@ -18,7 +18,7 @@ function providerPage(value: string, hosts: RegExp): URL | null {
   return url.username || url.password || url.port || !hosts.test(url.hostname) ? null : url;
 }
 
-/** Cursor's browser sign-in page ("Open a browser and navigate to this link: https://cursor.com/loginDeepControl?…").
+/** The SDK's browser sign-in page ("Open a browser and navigate to this link: https://cursor.com/loginDeepControl?…").
  * Its query names the sign-in request (a PKCE challenge and a request id) the login then collects, never a token;
  * only those and Cursor's own flags may ride in it. */
 function cursorLoginPage(value: string): string | null {
@@ -41,15 +41,6 @@ const RULES: Record<DeviceSignInProvider, {
     page: (value) => (/^https:\/\/auth\.openai\.com\/codex\/device\/?$/.test(value) ? CODEX_PAGE : null),
     code: /^[A-Z0-9]{4,8}-[A-Z0-9]{4,8}$/,
   },
-  grok: {
-    // xAI's own sign-in hosts. The page may carry the code itself (the
-    // provider's "complete" link); nothing else may ride in its query.
-    page: (value) => {
-      const url = providerPage(value, /(^|\.)(x\.ai|grok\.com)$/);
-      return url && [...url.searchParams.keys()].every((key) => key === "user_code") ? url.href : null;
-    },
-    code: /^[A-Z0-9]{4,12}(?:-[A-Z0-9]{2,12}){0,3}$/,
-  },
   kimi: {
     // Moonshot's hosts for both Kimi Code regions (kimi.com, kimi.ai). Its
     // OAuth server writes the "complete" link, so only the code is kept of
@@ -66,8 +57,7 @@ const RULES: Record<DeviceSignInProvider, {
     code: /^[A-Z0-9]{4,12}(?:-[A-Z0-9]{2,12}){0,3}$/,
     label: /^[^:]*\b(?:login|code):\s+/i,
   },
-  cursor: { page: cursorLoginPage, code: null, label: /^[^:]*\blink:\s+/i },
-  // `@cursor/sdk` 1.5.3's login prints the same page with `mode=login&redirectTarget=sdk`.
+  // `@cursor/sdk` 1.5.3's login, as Grok Build's engine prints it.
   grokBuild: { page: cursorLoginPage, code: null, label: /^[^:]*\blink:\s+/i },
 };
 

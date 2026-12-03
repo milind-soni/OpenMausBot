@@ -32,12 +32,12 @@ const text = (tree: ReactNode): string => Children.toArray(tree).map((child) =>
 function render() {
   fixture.index = 0;
   fixture.effects = [];
-  return nodes(DeviceSignIn({ instanceId: "grok", provider: "grok" }));
+  return nodes(DeviceSignIn({ instanceId: "grokBuild", provider: "grokBuild" }));
 }
 const button = () => render().find((node) => node.type === "button")!;
 const flush = async () => { for (let i = 0; i < 15; i++) await Promise.resolve(); };
 const waiting = {
-  phase: "waiting", flowId: "grok-flow", authorizationUrl: "https://accounts.x.ai/device", userCode: "WDJB-MJHT",
+  phase: "waiting", flowId: "grok-flow", authorizationUrl: "https://cursor.com/loginDeepControl?challenge=Jx1fQ3-Vq8kP0Yb_5rT2aWm7nC4dE6gH9iL0oS1uZ2y&uuid=3f2b8c1d-4e5a-4b6c-8d7e-9f0a1b2c3d4e&mode=login&redirectTarget=sdk",
   expiresAt: "2030-01-01T00:15:00.000Z",
 };
 
@@ -51,23 +51,23 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-it("starts only on request on Grok's own route, and never opens a page on the person's behalf", async () => {
-  expect(render()[0]!.props["data-device-sign-in"]).toBe("grok");
-  expect(text(button())).toContain("Sign in to Grok");
+it("starts only on request on Grok Build's own route, and never opens a page on the person's behalf", async () => {
+  expect(render()[0]!.props["data-device-sign-in"]).toBe("grokBuild");
+  expect(text(button())).toContain("Sign in to Grok Build");
   expect(fixture.api).not.toHaveBeenCalled();
   fixture.api.mockResolvedValueOnce({ auth: waiting }).mockResolvedValueOnce({ auth: { ...waiting, phase: "succeeded" } });
   await button().props.onClick!();
   await flush();
-  expect(fixture.api).toHaveBeenCalledWith("/api/instances/grok/auth/start", { method: "POST" });
+  expect(fixture.api).toHaveBeenCalledWith("/api/instances/grokBuild/auth/start", { method: "POST" });
   expect(fixture.openExternal).not.toHaveBeenCalled();
-  expect(fixture.values[0]).toMatchObject({ phase: "waiting", userCode: "WDJB-MJHT" });
+  expect(fixture.values[0]).toMatchObject({ phase: "waiting", flowId: "grok-flow" });
   render();
   const cleanup = fixture.effects[0]!();
   await vi.advanceTimersByTimeAsync(2_000);
-  expect(fixture.api).toHaveBeenCalledWith("/api/instances/grok/auth/status?flowId=grok-flow", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+  expect(fixture.api).toHaveBeenCalledWith("/api/instances/grokBuild/auth/status?flowId=grok-flow", expect.objectContaining({ signal: expect.any(AbortSignal) }));
   expect(fixture.refreshInstances).toHaveBeenCalledOnce();
-  expect(fixture.refreshModels).toHaveBeenCalledWith("grok");
-  expect(fixture.track.mock.calls).toEqual([["engine_signed_in", { engine: "grok", method: "device_code" }]]);
+  expect(fixture.refreshModels).toHaveBeenCalledWith("grokBuild");
+  expect(fixture.track.mock.calls).toEqual([["engine_signed_in", { engine: "grok_build", method: "device_code" }]]);
   cleanup?.();
 });
 
@@ -78,7 +78,7 @@ it("cancels the same flow, then offers one action: try again", async () => {
   expect(text(button())).toContain("Cancel sign-in");
   await button().props.onClick!();
   await flush();
-  expect(fixture.api).toHaveBeenLastCalledWith("/api/instances/grok/auth/cancel", { method: "POST", body: JSON.stringify({ flowId: "grok-flow" }) });
+  expect(fixture.api).toHaveBeenLastCalledWith("/api/instances/grokBuild/auth/cancel", { method: "POST", body: JSON.stringify({ flowId: "grok-flow" }) });
   expect(fixture.values[0]).toMatchObject({ phase: "cancelled", flowId: null });
   const buttons = render().filter((node) => node.type === "button");
   expect(buttons).toHaveLength(1);
@@ -87,21 +87,21 @@ it("cancels the same flow, then offers one action: try again", async () => {
 });
 
 it("shows a failed start in one line and offers to try again", async () => {
-  fixture.api.mockRejectedValueOnce(new Error("Grok is not installed on this server. Install it with xAI's installer (https://x.ai/cli), then try again."));
+  fixture.api.mockRejectedValueOnce(new Error("Grok Build's engine files are missing from this install. Reinstall OpenMausBot, then try again."));
   await button().props.onClick!();
   await flush();
   const tree = render();
   expect(tree.filter((node) => node.type === "button").map(text)).toEqual([expect.stringContaining("Try again")]);
-  expect(text(tree.find((node) => (node.props as { role?: string }).role === "alert"))).toContain("Grok is not installed on this server.");
+  expect(text(tree.find((node) => (node.props as { role?: string }).role === "alert"))).toContain("Grok Build's engine files are missing");
   fixture.api.mockResolvedValueOnce({ auth: waiting });
   await button().props.onClick!();
   await flush();
   expect(fixture.api).toHaveBeenCalledTimes(2);
-  expect(fixture.api).toHaveBeenLastCalledWith("/api/instances/grok/auth/start", { method: "POST" });
+  expect(fixture.api).toHaveBeenLastCalledWith("/api/instances/grokBuild/auth/start", { method: "POST" });
   expect(fixture.track).not.toHaveBeenCalled();
 });
 
-it("reports no sign-in when the code expires before it is used", async () => {
+it("reports no sign-in when the link expires before it is used", async () => {
   fixture.api.mockResolvedValue({ auth: { ...waiting, expiresAt: "2030-01-01T00:00:05.000Z" } });
   await button().props.onClick!();
   await flush();

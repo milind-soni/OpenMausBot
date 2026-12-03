@@ -196,7 +196,7 @@ describe("Grok Build sign-in", () => {
   it("signs in with the SDK's login, keeps the key in this instance's private folder, and signs out", async () => {
     const instanceId = "grok-build-sign-in";
     await start({}, instanceId);
-    expect(instance!.authenticationMethod).toBe("browser");
+    expect(instance!.authenticationMethod).toBeUndefined();
     const started = await instance!.startAuthentication!();
     expect(started.phase).toBe("waiting");
     expect(started.authorizationUrl).toMatch(/^https:\/\/cursor\.com\/loginDeepControl\?challenge=/);
