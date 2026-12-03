@@ -3918,7 +3918,7 @@
   "botPanel.library.allBots": "모든 봇의 라이브러리",
   "botPanel.library.allBotsFilter": "라이브러리를 볼 봇",
   "botPanel.library.allBotsEvery": "모든 봇",
-  "botPanel.library.allBotsEmpty": "봇이 만든 페이지, 파일, 앱이 여기에 표시돼요",
+  "botPanel.library.allBotsEmpty": "봇에게 페이지, 파일, 앱을 만들어 달라고 하면 여기에 표시돼요",
   "botPanel.thisConversation": "이 대화에서",
   "botPanel.acts.customHint": "고급 모드에서 바꾸세요",
   "botPanel.section.settings": "설정",

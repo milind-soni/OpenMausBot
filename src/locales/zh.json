@@ -4856,7 +4856,7 @@
   "botPanel.library.allBots": "所有机器人的资料库",
   "botPanel.library.allBotsFilter": "显示资料库的机器人",
   "botPanel.library.allBotsEvery": "所有机器人",
-  "botPanel.library.allBotsEmpty": "你的机器人创建的页面、文件和应用会显示在这里",
+  "botPanel.library.allBotsEmpty": "让机器人创建页面、文件或应用，就会显示在这里",
   "botPanel.thisConversation": "在这个对话中",
   "botPanel.advanced.title": "更多设置在高级模式中",
   "botPanel.advanced.hint": "「代你发送内容」和应用访问权限都在那里设置。",

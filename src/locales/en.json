@@ -4926,7 +4926,7 @@
   "botPanel.library.allBots": "Every bot's Library",
   "botPanel.library.allBotsFilter": "Show the Library of",
   "botPanel.library.allBotsEvery": "Every bot",
-  "botPanel.library.allBotsEmpty": "Pages, files, and apps your bots make show up here",
+  "botPanel.library.allBotsEmpty": "Ask a bot to make a page, file, or app, and it shows up here",
   "botPanel.thisConversation": "In this conversation",
   "botPanel.advanced.title": "More in Advanced mode",
   "botPanel.advanced.hint": "Sending on your behalf and app access are set there.",

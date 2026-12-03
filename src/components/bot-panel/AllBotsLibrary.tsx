@@ -26,7 +26,7 @@ export function AllBotsLibrary({ bots, onClose }: { bots: readonly Bot[]; onClos
     <div className="ui-scrim fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6"
       onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="all-bots-library-title" tabIndex={-1} data-all-bots-library=""
-        className="ui-modal animate-pop-in flex max-h-[min(720px,calc(100dvh-2rem))] w-full max-w-[640px] flex-col overflow-hidden text-ink shadow-2xl outline-none">
+        className="ui-modal animate-pop-in flex max-h-[min(720px,calc(100dvh-2rem))] w-full max-w-[640px] flex-col overflow-hidden text-ink outline-none">
         <div className="flex items-center gap-3 px-5 py-3.5">
           <h2 id="all-bots-library-title" className="min-w-0 flex-1 truncate text-[15px] font-semibold text-ink">{t("botPanel.library.allBots")}</h2>
           <Select size="sm" aria-label={t("botPanel.library.allBotsFilter")} value={only} onChange={(event) => setOnly(event.target.value)}
@@ -73,7 +73,7 @@ export function AllBotsButton() {
     <>
       <div className="flex justify-end px-1 pt-2">
         <button type="button" data-library-all-bots="" onClick={() => setOpen(true)}
-          className="ui-button ui-button-md border-transparent bg-transparent text-ink-secondary">
+          className="ui-button ui-button-md">
           <Library size={14} aria-hidden="true" />
           {t("botPanel.library.allBots")}
         </button>
