@@ -56,7 +56,7 @@ export const FINAL_ACTIONS: Readonly<Record<string, LanguageWords>> = {
     "kosongkan tempat sampah", "kosongkan tong sampah", "kosongkan sampah", "pindahkan ke tempat sampah", "pindah ke tempat sampah",
     "pindahkan ke sampah", "pindah ke sampah", "jangan simpan",
     "jangan menyimpan", "beli", "belilah", "belikan", "membeli", "membelikan", "beli sekarang", "checkout", "bayar*", "membayar*", "pembayaran*",
-    "buat pesanan", "membuat pesanan", "=pesan", "pesan sekarang", "lakukan pemesanan", "berlangganan", "berhenti berlangganan", "batalkan langganan",
+    "buat pesanan", "membuat pesanan", "=pesan", "pesan sekarang", "lakukan pemesanan", "selesaikan pembelian", "selesaikan pesanan", "berlangganan", "berhenti berlangganan", "batalkan langganan",
     "posting", "unggah*", "mengunggah*", "publikasikan", "menerbitkan", "terbitkan", "bagikan", "membagikan", "balas", "membalas", "komentar",
     "mengomentari", "ajukan", "mengajukan", "setuju*", "menyetujui", "konfirmasi*", "mengonfirmasi*", "transfer*", "mentransfer*", "tarik dana",
     "tarik uang", "tarik saldo", "tarik tunai", "penarikan", "menarik dana", "menarik uang", "menarik saldo", "copot pemasangan", "hapus pemasangan", "atur ulang", "reset",
