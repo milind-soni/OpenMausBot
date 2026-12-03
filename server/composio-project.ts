@@ -147,7 +147,7 @@ const listingReads = new Map<string, Promise<ListingEntry>>();
 const loggedChoices = new Map<string, string>();
 
 /** Separates per-project state without keeping another plaintext copy of the key. */
-function projectFingerprint(apiKey: string): string {
+export function projectFingerprint(apiKey: string): string {
   return createHash("sha256").update("composio-project\0").update(apiKey.trim()).digest("hex");
 }
 
@@ -291,6 +291,7 @@ const connectedAccountResponseSchema = z.object({
   status: z.string().optional(),
   updated_at: z.string().optional(),
   toolkit: z.object({ slug: z.string().optional() }).optional(),
+  auth_config: z.object({ id: z.string().optional(), is_composio_managed: z.boolean().optional() }).nullable().optional(),
 });
 export type ConnectedAccountResponse = z.infer<typeof connectedAccountResponseSchema>;
 
