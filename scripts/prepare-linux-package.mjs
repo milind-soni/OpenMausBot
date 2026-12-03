@@ -4,9 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { packageLinuxArch } from "./prepare-browser.mjs";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-
-export function prepareLinuxPackage({ platform = process.platform, arch = process.arch, env = process.env, spawn = spawnSync } = {}) {
+export function prepareLinuxPackage({ platform = process.platform, arch = process.arch, env = process.env, spawn = spawnSync, root = join(dirname(fileURLToPath(import.meta.url)), "..") } = {}) {
   // Electron, browser and native modules are selected from the host architecture.
   // Cross-building from x64 would silently omit the target's staged resources.
   packageLinuxArch(platform, arch, { ...env, OMB_PACKAGE_LINUX_ARCH: "arm64" });
