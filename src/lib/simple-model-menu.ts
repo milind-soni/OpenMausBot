@@ -103,7 +103,7 @@ export function providerName(instance: InstanceInfo): string {
 export function variantSuffix(instance: InstanceInfo | undefined, model: string, variant?: string): string {
   const option = instance?.models.options.find((candidate) => candidate.id === model);
   if (!instance || !option || variant === undefined) return "";
-  const listed = modelChoices(instance, [option]).some((choice) => choiceIsSelected(choice, { instanceId: instance.instanceId, model, variant }));
+  const listed = modelChoices(instance, [option]).some((choice) => choice.variant === variant);
   const label = listed ? option.variants?.find((candidate) => candidate.id === variant)?.label : undefined;
   return label ? ` · ${label}` : "";
 }
