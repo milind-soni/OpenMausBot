@@ -525,6 +525,29 @@ const bridge = {
     },
   },
 
+  /** Add a server over ssh, on Settings → Devices: this app's own page only (never REMOTE_SAFE; main checks the sender
+   * again). `start({ target, name?, sshPort?, port?, folder? })`; `onState` and `onTunnels` call back at once and on each
+   * change. */
+  serverInstall: {
+    hosts: () => ipcRenderer.invoke("server-install:hosts"),
+    start: (input) => ipcRenderer.invoke("server-install:start", input),
+    cancel: () => ipcRenderer.invoke("server-install:cancel"),
+    reconnect: (id) => ipcRenderer.invoke("server-install:reconnect", String(id)),
+    uninstall: (id, removeData) => ipcRenderer.invoke("server-install:uninstall", String(id), removeData === true),
+    onState: (cb) => {
+      ipcRenderer.invoke("server-install:state").then((view) => cb(view)).catch(() => {});
+      const handler = (_event, view) => cb(view);
+      ipcRenderer.on("server-install:state", handler);
+      return () => ipcRenderer.removeListener("server-install:state", handler);
+    },
+    onTunnels: (cb) => {
+      ipcRenderer.invoke("server-install:tunnels").then((view) => cb(view)).catch(() => {});
+      const handler = (_event, view) => cb(view);
+      ipcRenderer.on("server-install:tunnels", handler);
+      return () => ipcRenderer.removeListener("server-install:tunnels", handler);
+    },
+  },
+
   /** Saved apps as launchers on this computer: this app's own page only (never REMOTE_SAFE; main checks the sender
    * again). `install({ id, name, iconPng?, desktopShortcut? })`, `uninstall(id)`, `addToDesktop(id)`, `removeFromDesktop(id)`,
    * `list()`, `cleanup(ids)` (every saved app's id). */

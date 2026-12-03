@@ -291,6 +291,8 @@ const __APP_VERSION__: string;
             home?: boolean;
             /** Another Cloud of the person's own, as the verified session lists it. */
             cloud?: { id: string; role: string };
+            /** A server this app set up over ssh: its origin is this computer's end of the tunnel to it. */
+            ssh?: { target: string; sshPort?: number; remotePort: number; localPort: number; folder: string };
           }>;
         }>;
         /** Local targets answer {ok, error?} (error strings are an open set); remote ones answer nothing. */
@@ -563,6 +565,18 @@ const __APP_VERSION__: string;
         start(ids: string[], withApp: boolean): Promise<import("../../electron/update-all-run.mjs").UpdateAllView>;
         retry(id: string): Promise<import("../../electron/update-all-run.mjs").UpdateAllView>;
         onState(cb: (view: import("../../electron/update-all-run.mjs").UpdateAllView) => void): () => void;
+      };
+      /** Add a server over ssh (electron/server-install.mjs), this computer's own page only: the Host names in the
+       * person's ssh config, the install's progress, and the tunnels to servers set up this way, by saved-entry id.
+       * Absent in older desktop builds and on any other page. */
+      serverInstall?: {
+        hosts(): Promise<import("../../electron/server-install.mjs").SshHost[]>;
+        start(input: import("../../electron/server-install.mjs").InstallInput): Promise<import("../../electron/server-install.mjs").InstallView>;
+        cancel(): Promise<import("../../electron/server-install.mjs").InstallView>;
+        reconnect(id: string): Promise<boolean>;
+        uninstall(id: string, removeData?: boolean): Promise<{ ok: true } | { ok: false; problem: string }>;
+        onState(cb: (view: import("../../electron/server-install.mjs").InstallView) => void): () => void;
+        onTunnels(cb: (view: Record<string, import("../../electron/server-install.mjs").TunnelState>) => void): () => void;
       };
       /** Saved apps as launchers on this computer (electron/app-install/), this computer's own page only: a bundle in
        * ~/Applications/MausBot Apps (macOS), a Start menu shortcut (Windows), a desktop entry (Linux), each opening
