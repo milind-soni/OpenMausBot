@@ -172,3 +172,22 @@ export function parseSkillScanWarning(stored: string): ParsedSkillScanWarning {
   if (isSkillScanWarningCode(stored)) return { code: stored };
   return { legacy: stored };
 }
+
+const SKILL_SCAN_WARNING_EN: Record<SkillScanWarningCode, string> = {
+  "base64-blob": "contains a long base64-looking blob — a common wrapper for hidden instructions or payloads",
+  "curl-pipe-sh": "pipes a download straight into a shell (curl|sh) — never enable without understanding why",
+  "invisible-unicode": "contains invisible Unicode characters (zero-width or bidi controls) — text you cannot see",
+};
+
+/** English phrasing for model-facing tool results and logs; UI should use i18n instead. */
+export function describeSkillScanWarning(stored: string): string {
+  const parsed = parseSkillScanWarning(stored);
+  if ("legacy" in parsed) return parsed.legacy;
+  const text = SKILL_SCAN_WARNING_EN[parsed.code];
+  return parsed.path ? `${parsed.path}: ${text}` : text;
+}
+
+export function describeSkillScanWarnings(stored: readonly string[]): string {
+  if (!stored.length) return "";
+  return `\n\nScan warnings:\n- ${stored.map(describeSkillScanWarning).join("\n- ")}`;
+}

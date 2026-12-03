@@ -8378,6 +8378,7 @@
   "chat.secret.whereToGet": "哪裡可以取得這個金鑰",
   "skills.request.legacyUpdate": "這項提案由舊版建立，無法安全套用。請拒絕它，然後請機器人重新提出更新。",
   "skills.request.legacyCreate": "這項提案由舊版建立，無法安全套用。請拒絕它，然後請機器人重新建立技能。",
+    "skills.request.scanWarningsTitle": "Safety scan warnings",
   "skills.request.reviewEnable": "啟用前請檢閱完整的 SKILL.md",
   "skills.request.reviewEnableRefs": "啟用前請檢閱完整的 SKILL.md 及其參考檔案",
   "skills.request.reviewReplace": "取代目前版本前請檢閱完整的 SKILL.md",

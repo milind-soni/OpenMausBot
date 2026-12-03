@@ -9471,6 +9471,7 @@
   "vault.choices.error": "Non potrei usarlo. Prova di nuovo, o digitalo di seguito.",
   "skills.request.legacyUpdate": "Questa proposta è stata creata da una versione precedente e non può essere applicata in sicurezza. Rifiutala, poi chiedi al bot di proporre di nuovo l'aggiornamento.",
   "skills.request.legacyCreate": "Questa proposta è stata creata da una versione precedente e non può essere applicata in sicurezza. Rifiutala, poi chiedi al bot di creare di nuovo l'abilità.",
+  "skills.request.scanWarningsTitle": "Avvisi del controllo di sicurezza",
   "skills.request.reviewEnable": "Leggi il SKILL.md completo prima di attivarla",
   "skills.request.reviewEnableRefs": "Leggi il SKILL.md completo e i file di riferimento prima di attivarla",
   "skills.request.reviewReplace": "Leggi il SKILL.md completo prima di sostituire la versione attuale",

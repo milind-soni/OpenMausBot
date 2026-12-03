@@ -626,7 +626,7 @@ function SkillSourceDialog({ viewing, error, working, onClose, onEnable }: {
               </button>
             </div>
             {viewing.review && <LibrarySkillMeta skill={viewing.skill} />}
-            {viewing.skill.warnings.length > 0 && <div className="mt-2 text-[12px] text-warning">{viewing.joinSkillScanWarnings(skill.warnings)}</div>}
+            {viewing.skill.warnings.length > 0 && <div className="mt-2 text-[12px] text-warning">{joinSkillScanWarnings(viewing.skill.warnings)}</div>}
             <pre
               tabIndex={0}
               aria-label={`${t("skills.library.view", { skill: viewing.skill.name })}`}

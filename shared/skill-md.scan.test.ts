@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { formatSkillScanWarning, parseSkillScanWarning, scanSkillText } from "./skill-md.ts";
+import {
+  describeSkillScanWarning, formatSkillScanWarning, parseSkillScanWarning, scanSkillText,
+} from "./skill-md.ts";
 
 describe("skill scan warning wire format", () => {
   it("formats path and code for storage", () => {
@@ -14,6 +16,11 @@ describe("skill scan warning wire format", () => {
     expect(parseSkillScanWarning("pipes a download straight into a shell (curl|sh)")).toEqual({
       legacy: "pipes a download straight into a shell (curl|sh)",
     });
+  });
+
+  it("keeps English prose for tool-facing describe", () => {
+    expect(describeSkillScanWarning("curl-pipe-sh")).toMatch(/shell \(curl\|sh\)/);
+    expect(describeSkillScanWarning("references/a.md:base64-blob")).toMatch(/^references\/a\.md: contains a long base64/);
   });
 
   it("round-trips scan results", () => {

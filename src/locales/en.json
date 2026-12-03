@@ -9757,6 +9757,7 @@
   "vault.choices.error": "Couldn't use that one. Try again, or type it below.",
   "skills.request.legacyUpdate": "This proposal was created by an older build and cannot be safely applied. Deny it, then ask the bot to propose the update again.",
   "skills.request.legacyCreate": "This proposal was created by an older build and cannot be safely applied. Deny it, then ask the bot to create the skill again.",
+  "skills.request.scanWarningsTitle": "Safety scan warnings",
   "skills.request.reviewEnable": "Review the complete SKILL.md before enabling",
   "skills.request.reviewEnableRefs": "Review the complete SKILL.md and its reference files before enabling",
   "skills.request.reviewReplace": "Review the complete SKILL.md before replacing the current version",

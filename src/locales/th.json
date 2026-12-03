@@ -9441,6 +9441,7 @@
   "vault.choices.error": "ใช้รายการนั้นไม่สำเร็จ ลองอีกครั้งหรือพิมพ์ด้านล่าง",
   "skills.request.legacyUpdate": "ข้อเสนอนี้สร้างจากบิลด์รุ่นเก่าและนำมาใช้โดยปลอดภัยไม่ได้ ปฏิเสธข้อเสนอก่อน แล้วขอให้บอทเสนอการอัปเดตอีกครั้ง",
   "skills.request.legacyCreate": "ข้อเสนอนี้สร้างจากบิลด์รุ่นเก่าและนำมาใช้โดยปลอดภัยไม่ได้ ปฏิเสธข้อเสนอก่อน แล้วขอให้บอทสร้าง skill อีกครั้ง",
+    "skills.request.scanWarningsTitle": "Safety scan warnings",
   "skills.request.reviewEnable": "ตรวจสอบ SKILL.md ฉบับเต็มก่อนเปิดใช้",
   "skills.request.reviewEnableRefs": "ตรวจสอบ SKILL.md ฉบับเต็มและไฟล์อ้างอิงก่อนเปิดใช้",
   "skills.request.reviewReplace": "ตรวจสอบ SKILL.md ฉบับเต็มก่อนแทนที่เวอร์ชันปัจจุบัน",

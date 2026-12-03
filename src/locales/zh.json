@@ -9424,6 +9424,7 @@
   "vault.choices.error": "无法使用那一项。请重试，或在下方手动输入。",
   "skills.request.legacyUpdate": "这个提议由旧版本创建，无法安全应用。请拒绝它，然后让机器人重新提议这次更新。",
   "skills.request.legacyCreate": "这个提议由旧版本创建，无法安全应用。请拒绝它，然后让机器人重新创建这个技能。",
+  "skills.request.scanWarningsTitle": "Safety scan warnings",
   "skills.request.reviewEnable": "启用前请查看完整的 SKILL.md",
   "skills.request.reviewEnableRefs": "启用前请查看完整的 SKILL.md 及其引用文件",
   "skills.request.reviewReplace": "替换当前版本之前请查看完整的 SKILL.md",
