@@ -11409,6 +11409,7 @@
   "settings.advancedMode.tooltip": "Alat lainnya di bilah samping dan setiap pengaturan di sini.",
   "settings.ai.backupModel": "Model cadangan",
   "settings.ai.images": "Gambar",
+  "settings.ai.videos": "Pembuatan video",
   "settings.ai.keysLine": "Kunci untuk penyedia AI dan layanan lainnya.",
   "settings.ai.providers": "Penyedia",
   "settings.ai.routing": "Routing dan ekstraksi",
