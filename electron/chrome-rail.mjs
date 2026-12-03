@@ -20,6 +20,8 @@ import { TRAFFIC_LIGHTS } from "./window-chrome.mjs";
 
 export const CHROME_RAIL_WIDTH = 36;
 export const CHROME_RAIL_PATH = "/rail";
+/** What the rail's foot asks the page beside it to open: Plan & billing, Announcements, the keyboard shortcuts, About. */
+export const RAIL_ACTIONS = Object.freeze(["plan", "announcements", "shortcuts", "about"]);
 /** How long a rail the person hid stays hidden, and a framed window stays framed, for the page's next document. */
 export const RAIL_OFFER_GRACE_MS = 5_000;
 
@@ -51,6 +53,8 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
   let offered = false, grace = null, hung = false, told = "";
   // The skin the page beside wears, told again to a rail's page that loads after that page said it.
   let skin = null;
+  // Whether the page beside has announcements new to the person, for the dot on the rail's Announcements button.
+  let unread = false;
   const alive = () => Boolean(win && !win.isDestroyed());
   const layout = () => {
     if (!view || !shown || !alive()) return;
@@ -93,6 +97,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
   const nextDocument = () => {
     const keep = hidden();
     offered = false; hung = false; told = "";
+    if (unread) { unread = false; rail.send("rail:unread", false); }
     if (keep) startGrace(); else stopGrace();
     awaitFrame();
     rail.refresh();
@@ -110,7 +115,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
     contents.on("will-navigate", stay);
     contents.on("will-redirect", stay);
     contents.on("render-process-gone", () => { log("chrome rail: its page went away; loading it again"); void contents.loadURL(url()).catch(() => {}); });
-    contents.on("did-finish-load", () => { contents.send("rail:framed", framed); if (skin) contents.send("rail:skin", skin); });
+    contents.on("did-finish-load", () => { contents.send("rail:framed", framed); if (skin) contents.send("rail:skin", skin); contents.send("rail:unread", unread); });
     // Only a load's failing says so: the error page that replaces it finishes loading too.
     contents.on("did-fail-load", (_event, code, _description, _url, mainFrame) => { if (mainFrame && code !== ABORTED) unloaded = true; });
     load(contents);
@@ -206,6 +211,18 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
         if (!pageBeside(event)) throw new Error("rail:open-computer is only available to the page beside the window's rail");
         if (!openComputer) throw new Error("rail:open-computer is not available");
         return openComputer(typeof page === "string" && /^[a-z-]{1,32}$/.test(page) ? page : "");
+      });
+      // Security: the rail's page names one of a fixed few things for the page beside it to open; it never reaches into that page.
+      ipcMain.handle("rail:act", (event, action) => {
+        if (!rail.owns(event)) throw new Error("rail:act is only available to the window's rail");
+        if (!RAIL_ACTIONS.includes(action)) throw new Error(`rail:act opens only ${RAIL_ACTIONS.join(", ")}`);
+        page()?.send("rail:act", action);
+        page()?.focus?.();
+      });
+      ipcMain.handle("rail:unread", (event, on) => {
+        if (!pageBeside(event)) throw new Error("rail:unread is only available to the page beside the window's rail");
+        unread = on === true;
+        rail.send("rail:unread", unread);
       });
       ipcMain.handle("rail:draws-frame", (event, drawn) => {
         if (!pageBeside(event)) throw new Error("rail:draws-frame is only available to the page beside the window's rail");
