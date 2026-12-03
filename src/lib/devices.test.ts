@@ -258,3 +258,36 @@ describe("the private network", () => {
     expect(networkLine(network)).toContain("Pair the device over Same Wi-Fi instead.");
   });
 });
+
+describe("canonical device identity and multi-tailnet detection", () => {
+  it("merges a saved place and a lent computer by shared environment ID even when display names differ, and keeps disjoint IDs separate", () => {
+    const devices = build({
+      places: places([
+        { id: "env-a", kind: "remote", name: "Studio Box", origin: "http://studio.tail1234.ts.net:8799" },
+        { id: "env-b", kind: "remote", name: "MacBook Pro", origin: "http://mbp.tail1234.ts.net:8799" },
+      ]),
+      lent: [
+        { id: "lent-1", name: "Renamed Studio", platform: "darwin", online: true, lent: true, lastSeenAt: NOW, environments: ["env-a"] },
+        { id: "lent-2", name: "MacBook Pro", platform: "darwin", online: true, lent: true, lastSeenAt: NOW, environments: ["env-c"] },
+      ],
+    });
+    expect(devices.map((d) => d.id)).toEqual(["here", "place:env-a", "place:env-b", "lent:lent-2"]);
+    expect(devices[1]!.sources).toEqual([{ type: "place", id: "env-a" }, { type: "lent", id: "lent-1" }]);
+  });
+
+  it("annotates MagicDNS tailnet and flags tailnetMismatch when the active tailnet differs", () => {
+    const devices = build({
+      places: places([
+        { id: "work", kind: "remote", name: "Work Mini", origin: "https://mini.tail1234.ts.net" },
+        { id: "home", kind: "remote", name: "Home Mini", origin: "https://home.tail9999.ts.net" },
+      ]),
+      activeTailnet: "tail9999.ts.net",
+    });
+    const work = devices.find((d) => d.id === "place:work")!;
+    const home = devices.find((d) => d.id === "place:home")!;
+    expect(work.tailnet).toBe("tail1234.ts.net");
+    expect(work.tailnetMismatch).toEqual({ targetTailnet: "tail1234.ts.net", activeTailnet: "tail9999.ts.net" });
+    expect(home.tailnet).toBe("tail9999.ts.net");
+    expect(home.tailnetMismatch).toBeUndefined();
+  });
+});
