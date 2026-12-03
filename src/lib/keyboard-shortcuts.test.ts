@@ -247,7 +247,7 @@ describe("isFocusComposerShortcut", () => {
     const item = SHORTCUT_GROUPS.flatMap((group) => group.items).find((entry) => entry.id === "focus-composer")!;
     expect(shortcutKeysForPlatform(item, true)).toEqual(["⌘", "L"]);
     expect(shortcutKeysForPlatform(item, false)).toEqual(["Ctrl", "L"]);
-    expect(shortcutDescription(item)).toBe("Return focus to the chat composer");
+    expect(shortcutDescription(item)).toBe("Focus chat input");
   });
 
   it("ignores plain L, extra modifiers, composition, handled keys, and dialogs", () => {

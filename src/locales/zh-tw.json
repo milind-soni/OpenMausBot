@@ -8362,6 +8362,7 @@
   "shortcuts.send-message": "傳送訊息",
   "shortcuts.new-line": "換行但不傳送",
   "shortcuts.edit-last-message": "編輯上一則訊息（輸入框為空時）",
+  "shortcuts.focus-composer": "聚焦聊天輸入框",
   "shortcuts.dictation-toggle": "開始或停止聽寫",
   "shortcuts.close-panel": "關閉目前的抽屜、對話框或尋找列",
   "shortcuts.shortcuts-cheat-sheet": "顯示鍵盤快速鍵速查表",

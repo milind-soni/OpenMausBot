@@ -8078,5 +8078,6 @@
   "botIdentity.ai.getGeminiKey": "Gemini API 키 받기",
   "publishedApps.access.owner": "나만",
   "pair.backTo": "{place}(으)로 돌아가기",
-  "chat.notice.kimiSignInExpired": "Kimi 로그인이 만료되었습니다. 설정 → AI에서 다시 로그인하세요."
+  "chat.notice.kimiSignInExpired": "Kimi 로그인이 만료되었습니다. 설정 → AI에서 다시 로그인하세요.",
+  "shortcuts.focus-composer": "채팅 입력란으로 이동"
 }

@@ -9547,6 +9547,7 @@
   "shortcuts.send-message": "Enviar mensagem",
   "shortcuts.new-line": "Inserir uma nova linha sem enviar",
   "shortcuts.edit-last-message": "Editar a última mensagem (com o campo de mensagem vazio)",
+  "shortcuts.focus-composer": "Focar a entrada do chat",
   "shortcuts.dictation-toggle": "Iniciar ou parar o ditado",
   "shortcuts.close-panel": "Fechar o painel, a janela ou a barra de busca ativa",
   "shortcuts.shortcuts-cheat-sheet": "Mostrar a lista de atalhos de teclado",

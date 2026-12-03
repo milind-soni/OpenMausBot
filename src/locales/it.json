@@ -9453,6 +9453,7 @@
   "shortcuts.send-message": "Invia messaggio",
   "shortcuts.new-line": "Inserire una nuova linea senza inviare",
   "shortcuts.edit-last-message": "Modifica ultimo messaggio (quando il compositore è vuoto)",
+  "shortcuts.focus-composer": "Vai al campo di input della chat",
   "shortcuts.dictation-toggle": "Avvia o interrompi la dettatura",
   "shortcuts.close-panel": "Chiudere cassetto attivo, modale, o trovare bar",
   "shortcuts.shortcuts-cheat-sheet": "Mostra le scorciatoie della tastiera",

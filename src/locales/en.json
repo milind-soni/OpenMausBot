@@ -9590,6 +9590,7 @@
   "shortcuts.send-message": "Send message",
   "shortcuts.new-line": "Insert new line without sending",
   "shortcuts.edit-last-message": "Edit last message (when composer is empty)",
+  "shortcuts.focus-composer": "Focus chat input",
   "shortcuts.dictation-toggle": "Start or stop dictation",
   "shortcuts.close-panel": "Close active drawer, modal, or find bar",
   "shortcuts.shortcuts-cheat-sheet": "Show keyboard shortcuts cheat sheet",

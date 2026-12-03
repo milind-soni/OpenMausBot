@@ -251,9 +251,9 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         return;
       }
       if (isFocusComposerShortcut(e)) {
-        e.preventDefault();
-        // The same selector the rest of the app uses to hand focus back to the composer.
-        requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-tour="composer"] textarea:not([disabled])')?.focus());
+        // Only when there is a composer to go to: anywhere else the key stays the browser's.
+        const composer = document.querySelector<HTMLTextAreaElement>('[data-tour="composer"] textarea:not([disabled])');
+        if (composer) { e.preventDefault(); requestAnimationFrame(() => composer.focus()); }
         return;
       }
 

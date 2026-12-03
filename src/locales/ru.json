@@ -7601,5 +7601,6 @@
   "botIdentity.ai.getGeminiKey": "Получить API-ключ Gemini",
   "publishedApps.access.owner": "Только вы",
   "pair.backTo": "Вернуться: {place}",
-  "chat.notice.kimiSignInExpired": "Вход в Kimi истёк. Войдите снова в разделе «Настройки → AI»."
+  "chat.notice.kimiSignInExpired": "Вход в Kimi истёк. Войдите снова в разделе «Настройки → AI».",
+  "shortcuts.focus-composer": "Перейти к полю ввода чата"
 }

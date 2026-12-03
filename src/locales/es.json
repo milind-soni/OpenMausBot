@@ -6855,5 +6855,6 @@
   "botIdentity.ai.getGeminiKey": "Obtener una clave de API de Gemini",
   "publishedApps.access.owner": "Solo tú",
   "pair.backTo": "Volver a {place}",
-  "chat.notice.kimiSignInExpired": "El inicio de sesión de Kimi ha caducado. Vuelve a iniciar sesión en Ajustes → IA."
+  "chat.notice.kimiSignInExpired": "El inicio de sesión de Kimi ha caducado. Vuelve a iniciar sesión en Ajustes → IA.",
+  "shortcuts.focus-composer": "Enfocar la entrada del chat"
 }

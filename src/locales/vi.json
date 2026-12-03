@@ -6530,5 +6530,6 @@
   "botIdentity.ai.getGeminiKey": "Lấy khóa API Gemini",
   "publishedApps.access.owner": "Chỉ bạn",
   "pair.backTo": "Quay lại {place}",
-  "chat.notice.kimiSignInExpired": "Phiên đăng nhập Kimi đã hết hạn. Hãy đăng nhập lại trong Cài đặt → AI."
+  "chat.notice.kimiSignInExpired": "Phiên đăng nhập Kimi đã hết hạn. Hãy đăng nhập lại trong Cài đặt → AI.",
+  "shortcuts.focus-composer": "Chuyển đến ô nhập trò chuyện"
 }

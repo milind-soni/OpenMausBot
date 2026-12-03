@@ -4688,5 +4688,6 @@
   "settings.continueAfterLimit.group": "Wenn ein Nutzungslimit erreicht ist",
   "settings.continueAfterLimit.title": "Nach dem Zurücksetzen des Limits automatisch weitermachen",
   "settings.continueAfterLimit.desc": "Wenn ein Durchlauf am Nutzungslimit stoppt und die KI sagt, wann es zurückgesetzt wird, macht er danach dort weiter, wo er aufgehört hat – ohne Knopfdruck. Er nutzt dein Kontingent wieder, sobald das Limit zurückgesetzt ist.",
-  "settings.continueAfterLimit.error": "Diese Einstellung konnte nicht gespeichert werden. Bitte versuche es erneut."
+  "settings.continueAfterLimit.error": "Diese Einstellung konnte nicht gespeichert werden. Bitte versuche es erneut.",
+  "shortcuts.focus-composer": "Chat-Eingabe fokussieren"
 }

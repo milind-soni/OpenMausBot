@@ -92,7 +92,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
       },
       {
         id: "focus-composer",
-        description: "Return focus to the chat composer",
+        description: "Focus chat input",
         macKeys: ["⌘", "L"],
         winKeys: ["Ctrl", "L"],
       },
