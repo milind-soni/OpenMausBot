@@ -51,4 +51,4 @@ MausBot's command allowlist and its never-run list apply to MausBot's own tools,
 
 ## Privacy
 
-The Grok Build SDK sends its own telemetry (to Statsig), which MausBot cannot turn off. MausBot's Usage analytics switch does not cover it.
+The Grok Build SDK sends basic usage events to Cursor with your Grok Build key (a run started and finished, answer time, the engine's start, errors, and a pull request opened from a run) and checks Cursor's feature flags (Statsig). SDK 1.5.3 has no setting to turn this off, so MausBot's Usage analytics switch does not cover it; to avoid it, don't use Grok Build.
