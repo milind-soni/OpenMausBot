@@ -400,6 +400,11 @@ test("every page beside the rail, from any server, gets the button's bridge, lea
   unheard();
   local.hear("rail:framed", true);
   assert.deepEqual(framed, [false, false], "only true is framed");
+  const early = pageWithPreload("http://127.0.0.1:8799", "/rail");
+  early.hear("rail:unread", false);
+  const heardEarly = [];
+  early.bridge.rail.onUnread((value) => heardEarly.push(value));
+  assert.deepEqual(heardEarly, [false], "the foot subscribes after main said the page beside answers: it still hears it");
   const news = [];
   const unheardNews = local.bridge.rail.onUnread((value) => news.push(value));
   for (const value of [null, false, true, "yes", 1, { unread: true }]) local.hear("rail:unread", value);
