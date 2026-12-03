@@ -48,7 +48,7 @@ export function LibraryTab({ bot }: { bot: Bot }) {
   if (pages.length + apps.length + shared.length + unshared.length === 0) {
     return (
       <div data-panel-tabpanel="library" className={panelTabStackCls}>
-        <p data-panel-empty="library" className="px-3 py-7 text-center text-[13px] leading-4.5 text-ink-tertiary">
+        <p data-panel-empty="library" className="px-3 py-7 text-center text-[13px] leading-[18px] text-ink-tertiary">
           {t("botPanel.library.empty")}
         </p>
       </div>
