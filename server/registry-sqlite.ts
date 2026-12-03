@@ -18,7 +18,7 @@ import {
   type RegistryStore,
 } from "./registry-store.ts";
 import { batchSaves, saveLater, saveSoon, supersedeLaterSave } from "./save-batch.ts";
-import type { BotRecord, GroupRecord, TaskRecord } from "./store.ts";
+import type { BotRecord, GroupRecord, GroupTaskRecord, TaskRecord } from "./store.ts";
 
 export const REGISTRY_DB_FILE = join(DATA_DIR, "registry.db");
 /** Set to "sqlite" to store bots, rooms, and threads as rows in registry.db instead of rewriting bots.json whole. */
@@ -66,7 +66,7 @@ function persistedGroupShell(group: GroupRecord): Record<string, unknown> {
   return shell;
 }
 
-function persistedGroupTask(task: TaskRecord): TaskRecord {
+function persistedGroupTask(task: GroupTaskRecord): GroupTaskRecord {
   return persistedPin(task);
 }
 
