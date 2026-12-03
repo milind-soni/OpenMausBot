@@ -1,6 +1,8 @@
 // The bots one routine runs for. A routine names its own bot in `botId`; `botIds`, when it runs for more than one,
 // lists them all with that bot first. Each bot is a lane: one run per bot per occurrence, and a run waits or is skipped
 // only behind a run on its own lane. A routine for one bot has one lane, whichever bot its older runs had.
+import { createHash } from "node:crypto";
+
 import type { Routine, RoutineRun } from "./routines.ts";
 
 /** At most this many bots run one routine. */
@@ -30,7 +32,17 @@ export const onLane = (run: Pick<RoutineRun, "routineId" | "botId">, routineId: 
   run.routineId === routineId && (bot === undefined || run.botId === bot);
 
 /** The id its scheduled occurrences are recorded under in the occurrence ledger: the routine's own id for its own bot,
- * so a routine for one bot keeps the records it always had, and a short per-bot id for each other bot. */
+ * so a routine for one bot keeps the records it always had, and a short id from each other bot's id. */
 export function occurrenceRoutineId(routine: Lanes & Pick<Routine, "id"> | undefined, routineId: string, botId: string): string {
-  return routine && botId !== routine.botId && laneBot(routine, botId) ? `${routineId}:${botId.replace(/[^\w-]/g, "").slice(0, 16)}` : routineId;
+  return routine && botId !== routine.botId && laneBot(routine, botId) ? `${routineId}:${createHash("sha256").update(botId).digest("hex").slice(0, 16)}` : routineId;
+}
+
+/** Takes a deleted bot out of every routine that runs for it besides its own bot, and returns the routines it changed. */
+export function dropRoutineBot(routines: Routine[], botId: string): Routine[] {
+  const changed = routines.filter((routine) => routine.botId !== botId && routine.botIds?.includes(botId));
+  for (const routine of changed) {
+    const botIds = cleanRoutineBots(routine.botId, routine.botIds!.filter((id) => id !== botId));
+    if (botIds) routine.botIds = botIds; else delete routine.botIds;
+  }
+  return changed;
 }

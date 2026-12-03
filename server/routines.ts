@@ -37,7 +37,7 @@ import { attachmentPathsOf, cloneAttachments } from "./routine-attachments.ts";
 import { loadInstalledPackage, matchingRequestReceipt, rememberRequest } from "./routine-load.ts";
 import { applyHolds, holdCauses, type AppliedHolds } from "./routine-holds.ts";
 import { cancelUnfinishedRuns, interruptRunTurns } from "./routine-stops.ts"; import { refuseKeptComputer } from "./routine-computer.ts";
-import { sanitizeInput } from "./routine-input.ts"; import { laneBot, occurrenceRoutineId, onLane, routineBots } from "./routine-lanes.ts";
+import { sanitizeInput } from "./routine-input.ts"; import { dropRoutineBot, laneBot, occurrenceRoutineId, onLane, routineBots } from "./routine-lanes.ts";
 import { applyCheckResult, codedLine, keptRunOutput, nothingNewLine, routineLine, runLineFields, type RoutineLine, type RoutineLineCodes, type RoutineTroubleCode } from "./routine-lines.ts";
 import { checkHold, CHECK_BOOT_HOLD_MS, type CheckHold } from "./routine-check-pacing.ts";
 import { applyResultsInput, resolveRoutineResultsThread, routineRunDefinition, type ResultsThreadAllocation } from "./routine-run-definition.ts";
@@ -581,7 +581,7 @@ export class RoutineManager {
     const at = this.now();
     const clean = sanitizeInput(input, at);
     clean.schedule = this.timedSchedule(clean.schedule);
-    if (routineBots(clean).some((botId) => this.targetState({ ...clean, botId }) === "missing")) throw new Error(this.missingTargetMessage(clean.target)); refuseKeptComputer(clean, this.options.teamComputer);
+    if (routineBots(clean).some((botId) => this.targetState({ ...clean, botId }) === "missing")) throw new Error(this.missingTargetMessage(clean.target)); for (const botId of routineBots(clean)) refuseKeptComputer({ ...clean, botId }, this.options.teamComputer);
     const nextRunAt = clean.enabled ? this.initialOccurrence(clean.schedule, at) : null;
     if (clean.schedule.type === "interval" && clean.enabled && nextRunAt === null) {
       throw new Error("This interval has no future runs. Choose a later end date or turn it off.");
@@ -628,8 +628,9 @@ export class RoutineManager {
       prompt: patch.prompt ?? routine.prompt,
       target: patch.target ?? routine.target,
       botId: patch.botId ?? routine.botId,
-      // A new bot named alone takes its old bot's place among the bots it runs for.
-      botIds: Object.hasOwn(patch, "botIds") ? patch.botIds : routine.botIds?.map((botId) => botId === routine.botId ? patch.botId ?? botId : botId),
+      // A new bot named alone takes its old bot's place among the bots it runs for, unless it is one of them already.
+      botIds: Object.hasOwn(patch, "botIds") ? patch.botIds : patch.botId && routine.botIds?.includes(patch.botId) ? routine.botIds
+        : routine.botIds?.map((botId) => botId === routine.botId ? patch.botId ?? botId : botId),
       groupId: Object.hasOwn(patch, "groupId") ? patch.groupId : routine.groupId,
       runOn: patch.runOn ?? routine.runOn,
       enabled: patch.enabled ?? routine.enabled,
@@ -646,7 +647,7 @@ export class RoutineManager {
       deliver: Object.hasOwn(patch, "deliver") ? patch.deliver : routine.deliver, computer: Object.hasOwn(patch, "computer") ? patch.computer : routine.computer,
     }, now);
     clean.schedule = this.timedSchedule(clean.schedule, routine.id);
-    if (routineBots(clean).some((botId) => this.targetState({ ...clean, botId }) === "missing")) throw new Error(this.missingTargetMessage(clean.target)); if (patch.computer || clean.botId !== routine.botId) refuseKeptComputer(clean, this.options.teamComputer);
+    if (routineBots(clean).some((botId) => this.targetState({ ...clean, botId }) === "missing")) throw new Error(this.missingTargetMessage(clean.target)); if (patch.computer || clean.botId !== routine.botId || patch.botIds) for (const botId of routineBots(clean)) refuseKeptComputer({ ...clean, botId }, this.options.teamComputer);
     const scheduleChanged = JSON.stringify(clean.schedule) !== JSON.stringify(routine.schedule);
     const enabledChanged = clean.enabled !== routine.enabled;
     if (enabledChanged && clean.enabled && clean.schedule.type === "once" && clean.schedule.at <= now) throw new RoutineScheduleError("Its time has passed. Edit it to pick a new time.");
@@ -709,6 +710,11 @@ export class RoutineManager {
   /** A deleted bot's schedules go with it, or with `routineId` that one only (one person's alone, gone as they leave a team): each is removed, its unfinished runs stop, and its run history is dropped. */
   removeForBot(botId: string, routineId?: string) {
     for (const routine of this.routines.filter((candidate) => candidate.botId === botId && (routineId === undefined || candidate.id === routineId))) this.remove(routine.id);
+    if (routineId === undefined && this.routines.some((routine) => routine.botId !== botId && routine.botIds?.includes(botId))) {
+      let dropped: Routine[] = [];
+      this.commitMutation(() => { dropped = dropRoutineBot(this.routines, botId); });
+      for (const routine of dropped) this.emitRoutine(routine);
+    }
     for (const run of this.runs) {
       if (run.botId !== botId || (routineId !== undefined && run.routineId !== routineId) || !["queued", "running", "waiting"].includes(run.status)) continue;
       run.status = "cancelled";
@@ -1093,7 +1099,7 @@ export class RoutineManager {
                 const skip = recordSkip(runs, () => this.newRun(routine, plan.through, false, allocations, undefined, botId), skipFor, plan.through, now, plan.count > 1 ? { count: plan.count - 1, scheduledFor: plan.first } : undefined);
                 (skip.tell ? scheduledRuns : countedSkips).push(skip.row);
                 if (!capped) { if (!counted) { routine.skippedRuns = Math.min(Number.MAX_SAFE_INTEGER, (routine.skippedRuns ?? 0) + plan.count); routine.lastSkippedAt = plan.through; counted = true; } }
-                else if (once && !lane) { if (routine.schedule.type === "once") routine.schedule = { type: "once", at: capped.resetsAt }; routine.nextRunAt = capped.resetsAt; kept = true; } // a capped once-only run is not used up: it runs when the cap resets
+                else if (once) { if (routine.schedule.type === "once") routine.schedule = { type: "once", at: capped.resetsAt }; routine.nextRunAt = capped.resetsAt; kept = true; } // a capped once-only run is not used up: it runs when the cap resets
               }
             }
             if (!kept) this.advancePastOccurrence(routine, now, plan.through);

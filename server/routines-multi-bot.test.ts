@@ -49,9 +49,11 @@ describe("routine bots", () => {
   });
 
   it("keeps the routine's own bot on the old occurrence id and gives other bots a short one", () => {
-    const routine = { botId: "bot-a", botIds: ["bot-a", "8f2b6c1e-4d3a-4b5c-9e7f-0a1b2c3d4e5f"] };
+    const routine = { botId: "bot-a", botIds: ["bot-a", "team-support-bot-eu", "team-support-bot-us"] };
     expect(occurrenceRoutineId(routine, "r1", "bot-a")).toBe("r1");
-    expect(occurrenceRoutineId(routine, "r1", routine.botIds[1])).toBe("r1:8f2b6c1e-4d3a-4b");
+    const eu = occurrenceRoutineId(routine, "r1", "team-support-bot-eu"), us = occurrenceRoutineId(routine, "r1", "team-support-bot-us");
+    expect(eu).toMatch(/^r1:[0-9a-f]{16}$/);
+    expect(eu).not.toBe(us);
     expect(occurrenceRoutineId({ botId: "bot-a" }, "r1", "bot-z")).toBe("r1");
   });
 
@@ -73,7 +75,6 @@ describe("routine bots", () => {
     const b = h.started.find((start) => start.botId === "bot-b")!;
     h.finish(b.threadId);
     h.setNow(START + 10 * 60_000); await h.manager.tick();
-    // bot-a is still on its first run, so only its own second occurrence is skipped.
     await expect.poll(() => h.started.filter((start) => start.botId === "bot-b").length).toBe(2);
     expect(h.started.filter((start) => start.botId === "bot-a")).toHaveLength(1);
     expect(h.manager.listRoutines()[0].skippedRuns).toBe(1);
@@ -101,13 +102,35 @@ describe("routine bots", () => {
     expect(routine.botIds).toEqual(["bot-a", "bot-b"]);
     expect(new RoutineManager(h.options).listRoutines()[0].botIds).toEqual(["bot-a", "bot-b"]);
     expect(loadRoutine({ ...routine, botIds: ["bot-a"] }, START)?.botIds).toBeUndefined();
-    expect(h.manager.update(routine.id, { botId: "bot-c" }).botIds).toEqual(["bot-c", "bot-b"]);
+    expect(h.manager.update(routine.id, { botId: "bot-b" }).botIds).toEqual(["bot-b", "bot-a"]);
+    expect(h.manager.update(routine.id, { botId: "bot-c" }).botIds).toEqual(["bot-c", "bot-a"]);
     expect(h.manager.update(routine.id, { botIds: null }).botIds).toBeUndefined();
   });
 
-  it("refuses several bots where one shared conversation is needed", () => {
+  it("refuses several bots for a kept conversation, a chosen model or a routine that runs once", () => {
     const h = harness();
-    expect(() => h.manager.create({ ...base, sameConversation: true })).toThrow();
+    expect(() => h.manager.create({ ...base, sameConversation: true })).toThrow(/several bots/);
+    expect(() => h.manager.create({ ...base, schedule: { type: "once", at: START + 60_000 } })).toThrow(/several bots/);
+    expect(() => h.manager.create({ ...base, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).toThrow(/several bots/);
     expect(h.manager.listRoutines()).toHaveLength(0);
+  });
+
+  it("refuses a kept computer when any of its bots works on its team's computer", () => {
+    const h = harness();
+    h.options.teamComputer = (botId) => botId === "bot-b";
+    expect(() => new RoutineManager(h.options).create({ ...base, computer: "local" })).toThrow();
+    const routine = new RoutineManager(h.options).create({ ...base, botIds: undefined, computer: "local" });
+    expect(routine.computer).toBe("local");
+  });
+
+  it("takes a deleted bot out of the routines it ran for", () => {
+    const h = harness();
+    const routine = h.manager.create({ ...base, botIds: ["bot-a", "bot-b", "bot-c"] });
+    h.manager.removeForBot("bot-b");
+    expect(h.manager.listRoutines()[0].botIds).toEqual(["bot-a", "bot-c"]);
+    h.manager.removeForBot("bot-c");
+    expect(h.manager.listRoutines()[0].botIds).toBeUndefined();
+    expect(h.manager.update(routine.id, { enabled: false }).enabled).toBe(false);
+    expect(new RoutineManager(h.options).listRoutines()[0].botIds).toBeUndefined();
   });
 });

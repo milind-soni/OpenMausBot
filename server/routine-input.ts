@@ -96,7 +96,7 @@ export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine,
   if (input.computer != null && !routineComputer(input.computer, { target: "bot", runOn: "maus" })) throw new Error("Choose a computer for this routine");
   const computer = routineComputer(input.computer, { target, runOn });
   const botIds = cleanRoutineBots(botId, input.botIds);
-  if (botIds && (target !== "bot" || checks || input.deliver != null || sameConversation || schedule.type === "limit_reset")) throw userErrorThrown("serverError.routine.severalBots");
+  if (botIds && (target !== "bot" || checks || input.deliver != null || sameConversation || input.modelSelection != null || runsOnce(schedule) || schedule.type === "limit_reset")) throw userErrorThrown("serverError.routine.severalBots");
   return {
     name,
     prompt,
