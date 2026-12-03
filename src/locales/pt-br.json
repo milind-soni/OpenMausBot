@@ -12833,7 +12833,7 @@
   "team.coordination.reachClosed": "Não trabalham juntos",
   "team.coordination.reachClosedHint": "Cada departamento trabalha sozinho. Um Chefe responsável por vários departamentos ainda alcança cada um deles.",
   "team.coordination.reachNote": "Bots fora de qualquer departamento, o MausBot de cada pessoa e as salas que as pessoas criam não são limitados por isso.",
-  "team.coordination.floorNote": "O portal de administração da sua equipe exige pelo menos {choice}, então as opções mais abertas estão desativadas.",
+  "team.coordination.floorNote": "O portal de administração da sua equipe desativa as opções mais abertas que {choice}.",
   "team.coordination.bridge": "Também entre departamentos compartilhados com pessoas diferentes",
   "team.coordination.bridgeHint": "Caso contrário, um bot só trabalha com bots que as mesmas pessoas podem ver. O MausBot de cada pessoa continua privado.",
   "team.sharedHeaderDepartment": "Compartilhada · {department} e os administradores podem ver",
