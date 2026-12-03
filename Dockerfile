@@ -151,10 +151,11 @@ FROM runtime AS cloud-home
 # uv and uvx, so a connector someone runs with uvx comes along when they move here
 # (server/cloud-connections.ts) as an npx one does: about 32 MB, on every user's
 # PATH and out of the volume. What it downloads lives in the volume's cache.
+# ffmpeg, which the video-studio skill cuts, mixes, captions and checks videos with.
 ARG UV_VERSION=0.13.4
 ARG TARGETARCH
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends python3 poppler-utils unzip bubblewrap socat tigervnc-standalone-server \
+  && apt-get install -y --no-install-recommends python3 poppler-utils unzip bubblewrap socat tigervnc-standalone-server ffmpeg \
   && rm -rf /var/lib/apt/lists/* \
   && HOME=/tmp/omb-build-home npm install -g pnpm@10.33.0 --no-audit --no-fund \
   && uv_arch=x86_64 && if [ "$TARGETARCH" = arm64 ]; then uv_arch=aarch64; fi \

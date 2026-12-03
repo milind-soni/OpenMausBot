@@ -32852,6 +32852,10 @@
       "automations.filterEmpty": "205e4246f3e748b3177c35a62367ac14afbc0f1a1ab95f5deb56694d0ff4af2b"
     },
     "pt-br": {
+      "imageGen.engine.codex": "6c46eec2badaccc361d33c47e7bf439f3f18fc7446f376dc9c8dce41ee3a665e",
+      "imageGen.engine.grok": "d0dd532ae856d55a1a1fbccdfd38c9bc016656bc6ef26e5e320f79a2c29ac37e",
+      "imageGen.engine.none": "13a5a73cbf1f8bb569955569e34d605c0a32ace4f8449632929d721fbe1a1e8a",
+      "botIdentity.ai.providerNeeded": "e2daf1369fd56124eb1749d812d9a131c08df1d088f8af5359de5e1fe4fc3cac",
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
       "decider.jobs.turnEffortDetail": "20820ee37cc90028aa740d874e2051aa4cf15b2e62c62da6333bb31fc3d4109b",
       "voice.gemini.keyPlaceholder": "8c87ba2043a4a89d63c90cae8a6dafd5cbd193652e923b97988e381a74773e10",
@@ -45708,10 +45712,6 @@
       "inbox.settled.readTitle": "9b9a8d05a7ec353bda84f9c1bb3178c299de3001b5e970508ddc889c487f92ca",
       "inbox.settled.closed": "c21ead0614e7e1b70edb3759e1d19ca1e12e6036980d10bfb73052fb1a018efa",
       "inbox.filter.read": "9b9a8d05a7ec353bda84f9c1bb3178c299de3001b5e970508ddc889c487f92ca",
-      "imageGen.engine.codex": "6c46eec2badaccc361d33c47e7bf439f3f18fc7446f376dc9c8dce41ee3a665e",
-      "imageGen.engine.grok": "d0dd532ae856d55a1a1fbccdfd38c9bc016656bc6ef26e5e320f79a2c29ac37e",
-      "imageGen.engine.none": "13a5a73cbf1f8bb569955569e34d605c0a32ace4f8449632929d721fbe1a1e8a",
-      "botIdentity.ai.providerNeeded": "e2daf1369fd56124eb1749d812d9a131c08df1d088f8af5359de5e1fe4fc3cac",
       "team.coordination.buttonChoice": "0dc861e8c9d41f70c9915dfc99e0816c38b6ee7cfea1cd8161df2a2ebcd722f4",
       "team.coordination.reachLabel": "8b1b348a7c12655986d538524f9ddef4330634d4af9021af951a80f1a74c99f7",
       "team.coordination.reachOpen": "0d18b2ead0e123481c308f431c1da969f06d7dfbe6e8eea863a0f2aeeece94f7",
@@ -45732,7 +45732,14 @@
       "voice.builtInPlatforms": "3b59519cf5cd2940b2956adc32f8cfb7e4a6fe6ccb4969b6d05bf49eee1c62ec",
       "call.live.verbatim": "a2e426cd60f3cbf375a5d93058b91c79cffad792b1a3031a53516661fb2e4a37",
       "call.live.verbatimHint": "95fc36c304a37a110c75ab5acb4427ec580466325adf2e17102e35fe1d9f9ab9",
-      "call.live.verbatimNeedsVoice": "b8d8ce2a9ab75a7a0e401d2cdc5d9b52002586b6b5102fc41b18e85011fda00b"
+      "call.live.verbatimNeedsVoice": "b8d8ce2a9ab75a7a0e401d2cdc5d9b52002586b6b5102fc41b18e85011fda00b",
+      "chat.activity.stepsOne": "3ce6013c3da88dd7d4644690732fbbce32b083b7fd9efa6e3dac54b1500c07e4",
+      "chat.activity.stepsMany": "7b859bb9f07beb60d0589d1bfa4784dacd8850e5b7f5bb5bf9908c095ba4d46e",
+      "team.coordination.floorNote": "76a5fd0a85bf210a7bebc6cdeb7e4c9f4463595c2fe523b0fafe05df1fe42900",
+      "chat.handoffRefusedHintDepartment": "84ab46cc50c2d70c11cdca97650ee11c69194440308b406614922a19dfd9ba0a",
+      "chat.handoffRefusedHintRules": "b4fea27230f1648b07ed38ab2f17ffeee5bed2e69563dd88285b0e05ab134f5f",
+      "server.runs.handoffWalled": "dc445339533efd49dfa648da00e7e4d31421b0d021c4fd2e972fd50e6ac2d8bd",
+      "cloudAccount.teamAdminOpen": "c77cc0965df1a4e51f012b80a3a1d9e2bd676eb8531ed63e63152d7562b74d05"
     },
     "zh": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -115804,7 +115811,9 @@
       "sidebar.menu.role.member": "7c968fb71f50e335442b35062a35620a508bbd0bd3ee7888deff2490636a5311",
       "onboarding.welcome.title": "3634d3bfa629bbdc0b31a664c51f5294af7bbbc17124b5570e8e6a763a1d11d5",
       "onboarding.welcome.connect": "91a7ef04976ed44997d65064f8be2fb62b59a288e97a7c7922d589770de45ba1",
-      "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217"
+      "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
+      "chat.activity.stepsOne": "3ce6013c3da88dd7d4644690732fbbce32b083b7fd9efa6e3dac54b1500c07e4",
+      "chat.activity.stepsMany": "7b859bb9f07beb60d0589d1bfa4784dacd8850e5b7f5bb5bf9908c095ba4d46e"
     },
     "ko": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",

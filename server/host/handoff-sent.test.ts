@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { createDepartmentWall } from "../department-wall.ts";
+import { setDepartmentWall } from "../peer-roster.ts";
 import { outsideRoomNote, refusedRow, sentRow } from "./handoff-sent.ts";
 
 const sender = { id: "chief", name: "Chief", color: "blue" };
@@ -60,5 +62,14 @@ describe("a refused hand-off's row", () => {
       role: "bot", kind: "activity", from: { botId: "atlas", name: "Atlas", color: "green" },
       tool: { name: "Couldn't reach Forge", ok: false }, handoffRefused: { botId: "forge", name: "Forge" },
     });
+  });
+
+  it("says when the team's department rule or its own rules refused it, rather than the bots being shared apart", () => {
+    const atlas = { id: "atlas", name: "Atlas", color: "green", section: "Engineering" }, finder = { id: "finder", name: "Finder", section: "Research" };
+    setDepartmentWall(createDepartmentWall({ bots: () => [atlas, finder], coordination: () => ({ reach: "closed", enabled: false, mode: "all" }) }));
+    expect(refusedRow(undefined, atlas, finder).handoffRefused).toEqual({ botId: "finder", name: "Finder", reason: "department" });
+    setDepartmentWall(createDepartmentWall({ bots: () => [atlas, finder], coordination: () => ({ enabled: false, mode: "all" }), rules: () => ({ bots: { atlas: { never: ["finder"] } } }) }));
+    expect(refusedRow(undefined, atlas, finder).handoffRefused).toEqual({ botId: "finder", name: "Finder", reason: "rules" });
+    setDepartmentWall(null);
   });
 });
