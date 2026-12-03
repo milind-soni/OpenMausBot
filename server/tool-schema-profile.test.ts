@@ -224,8 +224,9 @@ describe("fitting a tool list to Gemini's list budget", () => {
     const other = { name: "other", description: "x".repeat(400), inputSchema: { type: "object", properties: { id: { type: "string" } } } as Json };
     const smallest = fitToolListForBudget([other, video], { ...GEMINI, maxListBytes: 1 });
     expect(smallest.map((tool) => tool.description)).toEqual([other.description, SHORT_DESCRIPTIONS.get("generate_video")!.short]);
-    // Room for every full description once the schemas are at their smallest: nothing is shortened.
-    const roomy = bytes(smallest) - SHORT_DESCRIPTIONS.get("generate_video")!.short.length + video.description.length;
+    // Room for every full description once the schemas are at their smallest (each still with its top-level
+    // additionalProperties, which the smallest list also left out): nothing is shortened.
+    const roomy = bytes(smallest) - SHORT_DESCRIPTIONS.get("generate_video")!.short.length + video.description.length + 2 * Buffer.byteLength(',"additionalProperties":true');
     expect(fitToolListForBudget([other, video], { ...GEMINI, maxListBytes: roomy }).map((tool) => tool.description)).toEqual([other.description, video.description]);
     // Just short of that, the video tool takes its short form and the list fits; the other tool keeps its words.
     const fitted = fitToolListForBudget([other, video], { ...GEMINI, maxListBytes: roomy - 1 });
