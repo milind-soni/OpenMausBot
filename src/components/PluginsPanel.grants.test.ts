@@ -139,7 +139,7 @@ describe("after connecting an app", () => {
     ];
     await open();
     await connectApollo();
-    expect(fixture.authorized).toEqual([{ slug: "apollo", body: { alias: "work" } }]);
+    expect(fixture.authorized).toEqual([{ slug: "apollo", body: { alias: "work", grant: true } }]);
     expect(writes()).toEqual([]);
     expect(toast()?.textContent).toContain("Your bots can now use Apollo.");
   });
@@ -150,7 +150,7 @@ describe("after connecting an app", () => {
     fixture.dispatch.mockClear();
     await open();
     await connectApollo();
-    expect(fixture.authorized).toEqual([{ slug: "apollo", body: { alias: "work", bot: "ada" } }]);
+    expect(fixture.authorized).toEqual([{ slug: "apollo", body: { alias: "work", grant: true, bot: "ada" } }]);
     expect(writes()).toEqual([]);
     expect(toast()?.textContent).toContain("Your bots can now use Apollo.");
   });
@@ -161,14 +161,14 @@ describe("after connecting an app", () => {
     connectAppFromBot(fixture.dispatch, "ada");
     await flush();
     await connectApollo();
-    expect(fixture.authorized.map((ask) => ask.body)).toEqual([{ alias: "work", bot: "ada" }]);
+    expect(fixture.authorized.map((ask) => ask.body)).toEqual([{ alias: "work", grant: true, bot: "ada" }]);
 
     await act(async () => root.unmount());
     root = createRoot(host);
     fixture.authorized = [];
     await open();
     await connectApollo();
-    expect(fixture.authorized.map((ask) => ask.body)).toEqual([{ alias: "work" }]);
+    expect(fixture.authorized.map((ask) => ask.body)).toEqual([{ alias: "work", grant: true }]);
   });
 
   it("gives only the next connection to the bot it was started from, not a later one in the same pop-up", async () => {
@@ -178,7 +178,7 @@ describe("after connecting an app", () => {
     await open();
     await connectApollo();
     await connectApp("bolt");
-    expect(fixture.authorized).toEqual([{ slug: "apollo", body: { alias: "work", bot: "ada" } }, { slug: "bolt", body: { alias: "work" } }]);
+    expect(fixture.authorized).toEqual([{ slug: "apollo", body: { alias: "work", grant: true, bot: "ada" } }, { slug: "bolt", body: { alias: "work", grant: true } }]);
   });
 
   it("says plainly when every bot's apps are off, and Change opens the switches", async () => {
@@ -256,7 +256,7 @@ describe("after connecting an app", () => {
     expect(toast()).toBeNull();
   });
 
-  it("tells the server it is a reconnect, so the bots keep what they had, and says nothing", async () => {
+  it("asks the server for no grant on a reconnect, so the bots keep what they had, and says nothing", async () => {
     fixture.state.bots = [bot("scout", { connectorScopes: { apps: {} } }), bot("ada")];
     fixture.services = { apollo: { connected: false, accounts: [{ id: "ca_old", status: "EXPIRED", alias: "work" }] } };
     connectAppFromBot(fixture.dispatch, "ada");
@@ -264,7 +264,7 @@ describe("after connecting an app", () => {
     await click(button(tile(), "Reconnect"));
     await flush();
     await settlePoll();
-    expect(fixture.authorized.map((ask) => ask.body)).toEqual([{ alias: "work", reconnect: true }]);
+    expect(fixture.authorized.map((ask) => ask.body)).toEqual([{ alias: "work" }]);
     expect(writes()).toEqual([]);
     expect(toast()).toBeNull();
   });
@@ -279,6 +279,7 @@ describe("after connecting an app", () => {
     await act(async () => { tile().querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
     await flush();
     await settlePoll();
+    expect(fixture.authorized.map((ask) => ask.body), "no grant asked for").toEqual([{ alias: "second" }]);
     expect(writes()).toEqual([]);
     expect(toast()).toBeNull();
   });
@@ -369,12 +370,12 @@ describe("on a Team Cloud", () => {
     expect(toast()).toBeNull();
   });
 
-  it("gives an admin's team app to the team's bots without asking, never to a person's own helper", async () => {
+  it("says an admin's team app reaches the team's bots without asking; the server gives it, never to a person's own helper", async () => {
     fixture.state.bots = [bot("scout", { connectorScopes: { apps: {} } }), bot("maus", { connectorScopes: { apps: {} }, defaultBot: { person: "ada@acme.test" } } as Partial<Bot>)];
     await open();
     await connectApollo();
     expect(prompt()).toBeNull();
-    expect(writes()).toEqual([{ type: "updateBot", botId: "scout", patch: { connectorScopes: { apps: { apollo: "write" } } } }]);
+    expect(writes()).toEqual([]);
     expect(toast()?.textContent).toContain("Your bots can now use Apollo.");
   });
 

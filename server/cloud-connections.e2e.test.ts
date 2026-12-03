@@ -230,7 +230,7 @@ it("an app connected in Apps reaches My Cloud's bots with no page watching: a bo
     expect(await turnPrompt(bot, "Any new Granola meetings?")).toContain(" Needs a sign-in on My Cloud: granola (sign in here: ");
 
     // Connect in Apps and close it: nothing reads the connection afterwards but the server itself.
-    expect((await fresh.onCloud("POST", "/api/connectors/granola_mcp/authorize", {})).status).toBe(200);
+    expect((await fresh.onCloud("POST", "/api/connectors/granola_mcp/authorize", { grant: true })).status).toBe(200);
     broker.account(broker.userFor(cloudInstallation), "granola_mcp");
     await expect.poll(scopes, { timeout: 30_000, interval: 500 }).toEqual({ gmail: "write", granola_mcp: "write" });
 

@@ -8,7 +8,7 @@ let connected: boolean | Error;
 let reads: number;
 let bots: TestBot[];
 let given: Array<[string, unknown]>;
-let refusal: string | null;
+let refusal: string | undefined;
 
 const grants = () => createAppConnectGrants<TestBot>({
   bots: () => bots,
@@ -21,7 +21,11 @@ const grants = () => createAppConnectGrants<TestBot>({
   give: (botId, patch) => { given.push([botId, patch]); },
   refusal: () => refusal,
 });
-/** Lets the first read land, then `ms` of the server's own reads. */
+/** What the Apps page's Connect does on the server: the first-connection read, then the watch once the sign-in page opened. */
+const connect = async (watch: ReturnType<typeof grants>, bot: string | null = null) => {
+  if (await watch.firstConnection("apollo")) watch.watch("apollo", bot);
+};
+/** `ms` of the server's own reads. */
 const after = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
 beforeEach(() => {
@@ -30,7 +34,7 @@ beforeEach(() => {
   reads = 0;
   bots = [];
   given = [];
-  refusal = null;
+  refusal = undefined;
 });
 afterEach(() => { vi.useRealTimers(); });
 
@@ -42,7 +46,7 @@ describe("an app connected in Apps for the first time", () => {
       { id: "free" },
     ];
     const watch = grants();
-    watch.started("apollo", { bot: null, reconnect: false });
+    await connect(watch);
     await after(20_000);
     expect(given).toEqual([]);
     connected = true;
@@ -59,7 +63,7 @@ describe("an app connected in Apps for the first time", () => {
   it("leaves a bot whose apps are off alone, except the bot the Apps page was opened from", async () => {
     bots = [{ id: "scout", composio: false }, { id: "ada", composio: false }, { id: "free" }];
     const watch = grants();
-    watch.started("apollo", { bot: "ada", reconnect: false });
+    await connect(watch, "ada");
     await after();
     connected = true;
     await after(5_000);
@@ -73,7 +77,7 @@ describe("an app connected in Apps for the first time", () => {
       { id: "grok", engine: "grok", connectorScopes: { apps: {} } },
     ];
     const watch = grants();
-    watch.started("apollo", { bot: null, reconnect: false });
+    await connect(watch);
     await after();
     connected = true;
     await after(5_000);
@@ -83,7 +87,7 @@ describe("an app connected in Apps for the first time", () => {
   it("is given at once when the Apps page's own read finds it connected, and only once", async () => {
     bots = [{ id: "scout", connectorScopes: { apps: {} } }];
     const watch = grants();
-    watch.started("apollo", { bot: null, reconnect: false });
+    await connect(watch);
     await after();
     watch.seen({ apollo: { connected: true }, slack: { connected: true } });
     expect(given).toEqual([["scout", { connectorScopes: { apps: { apollo: "write" } } }]]);
@@ -93,10 +97,25 @@ describe("an app connected in Apps for the first time", () => {
     expect(given).toHaveLength(1);
   });
 
+  it("still gives it to the other bots when one bot's save fails", async () => {
+    bots = [{ id: "broken", connectorScopes: { apps: {} } }, { id: "scout", connectorScopes: { apps: {} } }];
+    const watch = createAppConnectGrants<TestBot>({
+      bots: () => bots, usesApps: () => true, connected: async () => connected === true, refusal: () => undefined,
+      give: (botId, patch) => { if (botId === "broken") throw new Error("disk full"); given.push([botId, patch]); },
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    if (await watch.firstConnection("apollo")) watch.watch("apollo", null);
+    connected = true;
+    await after(5_000);
+    expect(given).toEqual([["scout", { connectorScopes: { apps: { apollo: "write" } } }]]);
+    expect(warn).toHaveBeenCalledOnce();
+    warn.mockRestore();
+  });
+
   it("gives nothing for an app the organization's rules refuse by the time it connects", async () => {
     bots = [{ id: "scout", connectorScopes: { apps: {} } }];
     const watch = grants();
-    watch.started("apollo", { bot: null, reconnect: false });
+    await connect(watch);
     await after();
     refusal = "Acme does not allow Apollo";
     connected = true;
@@ -108,20 +127,10 @@ describe("an app connected in Apps for the first time", () => {
 describe("a Connect that gives nothing", () => {
   beforeEach(() => { bots = [{ id: "scout", connectorScopes: { apps: {} } }, { id: "off", composio: false }]; });
 
-  it("a reconnect: the bots keep what they had", async () => {
-    const watch = grants();
-    watch.started("apollo", { bot: "off", reconnect: true });
-    connected = true;
-    await after(10_000);
-    watch.seen({ apollo: { connected: true } });
-    expect(given).toEqual([]);
-    expect(reads).toBe(0);
-  });
-
   it("a second account of an app connected already", async () => {
     connected = true;
     const watch = grants();
-    watch.started("apollo", { bot: null, reconnect: false });
+    await connect(watch);
     await after(10_000);
     watch.seen({ apollo: { connected: true } });
     expect(given).toEqual([]);
@@ -131,7 +140,7 @@ describe("a Connect that gives nothing", () => {
   it("one whose app could not be read as it started", async () => {
     connected = new Error("Composio is down");
     const watch = grants();
-    watch.started("apollo", { bot: null, reconnect: false });
+    await connect(watch);
     await after();
     connected = true;
     await after(10_000);
@@ -141,7 +150,7 @@ describe("a Connect that gives nothing", () => {
 
   it("a sign-in left open past the watch: reading stops, and a later connection gives nothing", async () => {
     const watch = grants();
-    watch.started("apollo", { bot: null, reconnect: false });
+    await connect(watch);
     await after(15 * 60_000 + 5_000);
     const done = reads;
     connected = true;
@@ -153,9 +162,9 @@ describe("a Connect that gives nothing", () => {
 
   it("a later Connect of the same app replaces the earlier one's bot", async () => {
     const watch = grants();
-    watch.started("apollo", { bot: "off", reconnect: false });
+    await connect(watch, "off");
     await after();
-    watch.started("apollo", { bot: null, reconnect: false });
+    await connect(watch);
     await after();
     connected = true;
     await after(5_000);

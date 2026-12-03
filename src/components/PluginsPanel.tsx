@@ -350,8 +350,8 @@ export function PluginsPanel() {
     try {
       const createdAt = Date.now();
       if (replacing) await api(`/api/connectors/${slug}/accounts/${encodeURIComponent(replacing.id)}`, { method: "DELETE" });
-      const request: RequestInit = { method: "POST" };
-      if (alias) request.body = JSON.stringify({ alias });
+      const grant = firstConnection ? { grant: true, bot: appGrants.fromBot ?? undefined } : {};
+      const request: RequestInit = { method: "POST", body: JSON.stringify({ alias, ...grant }) };
       const result = await api(`/api/connectors/${slug}/authorize`, request);
       if (opening.current !== launch) return;
       const url = mcpSignInLink(typeof result.url === "string" ? result.url : null);
