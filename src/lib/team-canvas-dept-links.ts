@@ -1,3 +1,4 @@
+import { departmentHasChief, type ReachBot } from "../../shared/department-reach";
 import { departmentsLinked, type DepartmentCoordination } from "../../shared/departments";
 import type { Point, Tile } from "./team-canvas";
 import type { TeamMapSection } from "./team-map";
@@ -146,12 +147,13 @@ function svgPath({ start, first, second, end }: Curve): string {
   return `M ${round(start.x)} ${round(start.y)} C ${round(first.x)} ${round(first.y)}, ${round(second.x)} ${round(second.y)}, ${round(end.x)} ${round(end.y)}`;
 }
 
-/** Which departments' bots reach each other on their own, and how: through their Chiefs under that rule, each pair the
+/** Which departments' bots reach each other on their own, and how: through their Chiefs under that rule (two departments
+ * with no Chief between them don't meet), each pair the
  * different-people bridge links while departments are open, and none while they are closed. */
-function linkOf(coordination: DepartmentCoordination | null | undefined): ((a: string, b: string) => DepartmentCoordination["mode"] | null) | null {
+function linkOf(coordination: DepartmentCoordination | null | undefined, bots: readonly ReachBot[]): ((a: string, b: string) => DepartmentCoordination["mode"] | null) | null {
   const reach = coordination?.reach ?? "open";
   if (!coordination || reach === "closed") return null;
-  if (reach === "chiefs") return () => "chiefs";
+  if (reach === "chiefs") return (a, b) => (departmentHasChief(bots, a) || departmentHasChief(bots, b) ? "chiefs" : null);
   return coordination.enabled ? (a, b) => (departmentsLinked(coordination, a, b) ? coordination.mode : null) : null;
 }
 
@@ -160,8 +162,9 @@ export function departmentLinkLines(
   sections: ReadonlyArray<Pick<TeamMapSection, "key">>,
   tiles: readonly Tile[],
   coordination?: DepartmentCoordination | null,
+  bots: readonly ReachBot[] = [],
 ): DepartmentLinkLine[] {
-  const linked = linkOf(coordination);
+  const linked = linkOf(coordination, bots);
   if (!linked) return [];
   const named: Array<{ key: string; tile: Tile }> = [];
   sections.forEach((section, index) => {

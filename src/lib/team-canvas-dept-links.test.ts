@@ -13,8 +13,9 @@ describe("departmentLinkLines", () => {
   });
 
   it("links every pair of departments through their Chiefs under that rule, and none while departments are closed", () => {
-    const chiefs = departmentLinkLines(sections, tiles, { reach: "chiefs", enabled: false, mode: "all" });
-    expect(chiefs.map((line) => [line.from, line.to, line.mode])).toEqual([["Sales", "Support", "chiefs"], ["Sales", "Legal", "chiefs"], ["Support", "Legal", "chiefs"]]);
+    const bots = [{ id: "a", section: "Sales", chiefOfStaff: true }, { id: "b", section: "Support" }, { id: "c", section: "Legal" }];
+    const chiefs = departmentLinkLines(sections, tiles, { reach: "chiefs", enabled: false, mode: "all" }, bots);
+    expect(chiefs.map((line) => [line.from, line.to, line.mode])).toEqual([["Sales", "Support", "chiefs"], ["Sales", "Legal", "chiefs"]]);
     expect(departmentLinkLines(sections, tiles, { reach: "closed", enabled: true, mode: "all" })).toEqual([]);
     expect(departmentLinkLines(sections, tiles, { reach: "open", enabled: false, mode: "all" })).toEqual([]);
   });

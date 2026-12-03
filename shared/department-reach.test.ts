@@ -29,8 +29,15 @@ describe("the department rule", () => {
     const loose = [atlas, scout, ledger, { id: "till", section: "Business" }];
     expect(speaksForDepartment(ledger, loose)).toBe(true);
     expect(departmentWall(ledger, atlas, "chiefs", loose)).toBeNull();
+    expect(departmentWall(atlas, ledger, "chiefs", loose)).toBeNull();
     expect(departmentWall(ledger, scout, "chiefs", loose)).toBe("through-their-chief");
     expect(departmentWall(scout, ledger, "chiefs", loose)).toBe("through-own-chief");
+  });
+
+  it("keeps two departments with no Chief apart: they meet only through one", () => {
+    const chiefless = [ledger, { id: "till", section: "Business" }, { id: "pen", section: "Design" }];
+    expect(departmentWall(ledger, chiefless[2]!, "chiefs", chiefless)).toBe("no-chief");
+    expect(departmentWall(chiefless[2]!, ledger, "chiefs", chiefless)).toBe("no-chief");
   });
 
   it("never walls the Chief of Staff, bots outside any department, or a person's own MausBot", () => {
@@ -61,5 +68,19 @@ describe("the department rule", () => {
     const archived = [{ ...atlas, hidden: true }, scout, sage];
     expect(speaksForDepartment(scout, archived)).toBe(true);
     expect(departmentWall(scout, sage, "chiefs", archived)).toBeNull();
+  });
+
+  it("on a team its owner built by hand, routes specialists through the team's Chief of Staff, and the owner's own Chief through every department", () => {
+    const olive = "olive@acme.test";
+    const seedling: ReachBot = { id: "seedling", chiefOfStaff: true, managedSections: ["Engineering", "Research"] };
+    const own: ReachBot = { id: "own", section: "Engineering", chiefOfStaff: true, createdBy: olive };
+    const coder: ReachBot = { id: "coder", section: "Engineering", createdBy: olive };
+    const reader: ReachBot = { id: "reader", section: "Research", createdBy: olive };
+    const built = [seedling, own, coder, reader];
+    expect(departmentChiefs(built, "Engineering").map((bot) => bot.id)).toEqual(["seedling"]);
+    expect(departmentWall(coder, reader, "chiefs", built)).toBe("through-own-chief");
+    expect(departmentWall(coder, seedling, "chiefs", built)).toBeNull();
+    expect(departmentWall(own, reader, "chiefs", built)).toBeNull();
+    expect(departmentWall(reader, own, "chiefs", built)).toBeNull();
   });
 });

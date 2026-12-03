@@ -70,7 +70,8 @@ it("shows one choice, Only through Chiefs picked, and saves another at once with
   await act(async () => radio("closed").click());
   expect(save).toHaveBeenCalledWith({ reach: "closed", enabled: false, mode: "all" });
   expect(radio("closed").getAttribute("aria-checked")).toBe("true");
-  expect(bridge()).toBeNull();
+  expect(bridge()!.disabled).toBe(true);
+  expect(bridge()!.checked).toBe(false);
 });
 
 it("reads a team that never chose as All bots, and keeps the different-people bridge and its pairs as they were", async () => {

@@ -1,4 +1,5 @@
 import { departmentChiefs, departmentWall, speaksForDepartment, type ReachBot } from "../shared/department-reach.ts";
+import { botOwner } from "../shared/bot-owner.ts";
 import type { DepartmentCoordination, DepartmentReach } from "../shared/departments.ts";
 import { peerName, reachablePeers, setDepartmentWall } from "./peer-roster.ts";
 
@@ -19,6 +20,11 @@ export function createDepartmentWall<T extends WallBot>(deps: DepartmentWallDeps
     const chief = departmentChiefs(deps.bots(), department)[0];
     return chief ? peerName(chief.name) : null;
   };
+  /** The team's own Chief of Staff outside any department, nobody's: where two departments without a Chief meet. */
+  const teamChief = (): string | null => {
+    const hub = deps.bots().find((bot) => !bot.hidden && bot.chiefOfStaff === true && !bot.section?.trim() && !botOwner(bot));
+    return hub ? peerName(hub.name) : null;
+  };
   return {
     reach,
     allows(from: WallBot, target: WallBot): boolean {
@@ -32,8 +38,14 @@ export function createDepartmentWall<T extends WallBot>(deps: DepartmentWallDeps
       if (wall === "closed") {
         return `${name} is in ${theirs}, and this team's departments don't hand work to each other, so nothing was sent. Tell the person in one plain sentence: "${name} is in ${theirs}, which ${mine}'s bots can't reach; an admin can change that in the Team map."`;
       }
-      const chief = wall === "through-own-chief" ? chiefOf(from.section?.trim() || "") : chiefOf(target.section?.trim() || "");
-      const instead = chief ? ` Hand it to ${chief} instead, ${wall === "through-own-chief" ? `${mine}'s` : `${theirs}'s`} Chief, and say what you need from ${theirs}.` : "";
+      if (wall === "no-chief") {
+        const hub = teamChief();
+        return `${name} is in ${theirs}, and departments on this team reach each other through their Chiefs, but neither ${mine} nor ${theirs} has one, so nothing was sent.` +
+          (hub ? ` Hand it to ${hub} instead, the Chief of Staff, and say what you need from ${theirs}.` : ` Tell the person in one plain sentence: "${theirs} has no Chief, so ${mine}'s bots can't hand it work; an admin can make one in the Team map."`);
+      }
+      const via = wall === "through-own-chief" ? mine : theirs;
+      const chief = chiefOf(via === mine ? from.section?.trim() || "" : target.section?.trim() || "");
+      const instead = chief ? ` Hand it to ${chief} instead, who is in charge of ${via}, and say what you need from ${theirs}.` : "";
       return `${name} is in ${theirs}, and departments on this team reach each other through their Chiefs, so nothing was sent.${instead}`;
     },
     /** What a bot's overview says about its reach while a rule limits it; undefined while nothing does. */
@@ -50,7 +62,7 @@ export function createDepartmentWall<T extends WallBot>(deps: DepartmentWallDeps
       if (rule === "closed") return `This team's departments don't hand work to each other: work with the bots in ${departmentName(bot)}, and tell the person when something needs another department.`;
       if (speaksForDepartment(bot, deps.bots())) return `Departments on this team reach each other through their Chiefs: you speak for ${departmentName(bot)}, so hand work for another department to its Chief.`;
       const chief = chiefOf(department);
-      return `Departments on this team reach each other through their Chiefs: hand work for another department to ${chief ?? "your department's Chief"}, ${departmentName(bot)}'s Chief, and say what you need.`;
+      return `Departments on this team reach each other through their Chiefs: hand work for another department to ${chief ?? "your department's Chief"}, who is in charge of ${departmentName(bot)}, and say what you need.`;
     },
   };
 }

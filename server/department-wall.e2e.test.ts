@@ -39,11 +39,11 @@ it("hands work across departments only through their Chiefs, refuses the rest by
     expect(saved.coordination.reach).toBe("chiefs");
 
     const specialist = await handTo(scout, finder, false);
-    expect(specialist.text).toBe("Finder is in Research, and departments on this team reach each other through their Chiefs, so nothing was sent. Hand it to Atlas instead, Engineering's Chief, and say what you need from Research.");
-    expect(specialist.system).toContain("hand work for another department to Atlas, Engineering's Chief");
+    expect(specialist.text).toBe("Finder is in Research, and departments on this team reach each other through their Chiefs, so nothing was sent. Hand it to Atlas instead, who is in charge of Engineering, and say what you need from Research.");
+    expect(specialist.system).toContain("hand work for another department to Atlas, who is in charge of Engineering");
     expect(reached(finder)).toBe(false);
 
-    expect((await handTo(atlas, finder, false)).text).toContain("Hand it to Sage instead, Research's Chief");
+    expect((await handTo(atlas, finder, false)).text).toContain("Hand it to Sage instead, who is in charge of Research");
     await handTo(atlas, sage, true);
     expect(reached(sage)).toBe(true);
 

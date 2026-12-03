@@ -5,7 +5,7 @@ import { ArrowLeftRight, Check, Loader2, MessageSquarePlus, Network, Users, X } 
 import { DEPARTMENT_REACHES, normalizeDepartmentLinks, type DepartmentCoordination, type DepartmentReach } from "../../shared/departments";
 import type { LocaleKey } from "@/locales";
 
-const REACH_LABEL: Record<DepartmentReach, LocaleKey> = { open: "team.coordination.reachOpen", chiefs: "team.coordination.reachChiefs", closed: "team.coordination.reachClosed" };
+export const REACH_LABEL: Record<DepartmentReach, LocaleKey> = { open: "team.coordination.reachOpen", chiefs: "team.coordination.reachChiefs", closed: "team.coordination.reachClosed" };
 const REACH_HINT: Record<DepartmentReach, LocaleKey> = { open: "team.coordination.reachOpenHint", chiefs: "team.coordination.reachChiefsHint", closed: "team.coordination.reachClosedHint" };
 import { cn } from "@/lib/cn";
 import { createCrossDepartmentRoom, ensureDefaultGroup, saveDepartmentCoordination } from "@/lib/department-api";
@@ -178,13 +178,14 @@ export function InterDepartmentDialog({ onClose }: { onClose: () => void }) {
           </div>
           <p className="mt-2.5 text-[12px] text-ink-tertiary">{t("team.coordination.reachNote")}</p>
 
-          {reach !== "closed" && (
+          {(
             <div className="mt-3 border-t border-hairline/40 pt-3">
-              <label className="flex cursor-pointer items-start gap-2.5">
+              <label className={cn("flex items-start gap-2.5", reach === "closed" ? "opacity-50" : "cursor-pointer")}>
                 <input
                   type="checkbox"
-                  checked={current.enabled}
-                  disabled={!isAdmin || saving !== null}
+                  data-department-bridge
+                  checked={current.enabled && reach !== "closed"}
+                  disabled={!isAdmin || saving !== null || reach === "closed"}
                   onChange={(event) => void save({ enabled: event.target.checked }, "bridge")}
                   className="mt-0.5 size-4 shrink-0 accent-[var(--color-accent)]"
                 />
@@ -193,7 +194,7 @@ export function InterDepartmentDialog({ onClose }: { onClose: () => void }) {
                   <span className="mt-0.5 block text-[12px] text-ink-secondary">{t("team.coordination.bridgeHint")}</span>
                 </span>
               </label>
-              {current.enabled && allPairs.length > 1 && (
+              {current.enabled && reach !== "closed" && allPairs.length > 1 && (
                 <div className="mt-2.5 pl-6.5">
                   <div className="mb-1.5 text-[12px] text-ink-secondary">{t(links.length > 0 ? "team.coordination.linksCustom" : "team.coordination.linksAll")}</div>
                   <div className="flex flex-wrap gap-1.5">

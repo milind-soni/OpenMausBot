@@ -42,7 +42,7 @@ describe("reach under the department rule", () => {
     expect(reachablePeers(bots, scout).map((bot) => bot.name)).toEqual(["Atlas", "Helper"]);
     expect(reachablePeers(bots, atlas).map((bot) => bot.name)).toEqual(["Scout", "Helper", "Sage"]);
     expect(canReach(scout, finder)).toBe(false);
-    expect(reachRefusal(scout, finder)).toContain("Hand it to Atlas instead, Engineering's Chief");
+    expect(reachRefusal(scout, finder)).toContain("Hand it to Atlas instead, who is in charge of Engineering");
     expect(resolveTeammate(bots, scout, "Finder")).toEqual({ error: expect.stringContaining("Hand it to Atlas instead") });
   });
 

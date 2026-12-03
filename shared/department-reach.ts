@@ -23,14 +23,19 @@ export function departmentChiefs<T extends ReachBot>(bots: readonly T[], departm
     .sort((a, b) => Number(departmentOf(b) === department) - Number(departmentOf(a) === department));
 }
 
+/** Whether anyone is in charge of `department`. */
+export const departmentHasChief = (bots: readonly ReachBot[], department: string): boolean =>
+  bots.some((bot) => !bot.hidden && inChargeOf(bot, department));
+
 /** Who speaks for a department across the wall: its Chiefs, or every bot in it while nobody is in charge of it. */
 export function speaksForDepartment(bot: ReachBot, bots: readonly ReachBot[]): boolean {
   const department = departmentOf(bot);
-  return inChargeOf(bot, department) || !bots.some((other) => other.id !== bot.id && !other.hidden && inChargeOf(other, department));
+  return inChargeOf(bot, department) || !departmentHasChief(bots.filter((other) => other.id !== bot.id), department);
 }
 
-/** Why a department rule stops `from` reaching `target` on its own, or null when it does not. */
-export type DepartmentWall = "closed" | "through-own-chief" | "through-their-chief";
+/** Why a department rule stops `from` reaching `target` on its own, or null when it does not. `no-chief`: neither
+ * department has a Chief, and two departments only meet through one. */
+export type DepartmentWall = "closed" | "through-own-chief" | "through-their-chief" | "no-chief";
 
 /** The department rule alone, for two bots the rest of the reach rules already allow. Bots outside any department, two bots
  * in one department, a person's own MausBot and a Chief someone owns with that person's bots are never walled; a Chief in
@@ -44,5 +49,6 @@ export function departmentWall(from: ReachBot, target: ReachBot, reach: Departme
   if (inChargeOf(from, theirs) || inChargeOf(target, mine)) return null;
   if (reach === "closed") return "closed";
   if (!speaksForDepartment(from, bots)) return "through-own-chief";
-  return speaksForDepartment(target, bots) ? null : "through-their-chief";
+  if (!speaksForDepartment(target, bots)) return "through-their-chief";
+  return inChargeOf(from, mine) || inChargeOf(target, theirs) ? null : "no-chief";
 }
