@@ -5,6 +5,7 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { IMAGE_COMPLEXITIES, IMAGE_DEFAULT_MODELS, IMAGE_MAX_PER_TURN_DEFAULT, IMAGE_MODEL_CHOICES, IMAGE_PROVIDERS, normalizeImageGenerationUrl, supportsImageComplexity, type ImageComplexity, type ImageProvider, type ImageProviderTest } from "../../shared/image-generation";
+import { imageEngineLines } from "./image-engine-lines";
 import { saveCredential } from "./keys/key-save";
 import { LearnMore, SETTINGS_INLINE_INPUT, SETTINGS_INPUT, SettingRow, SettingsField, SettingsGroup, SettingsRows, StatusDot } from "./SettingsPrimitives";
 import { Select } from "./Select";
@@ -59,7 +60,7 @@ function keyConfigured(status: ImageGenStatus | undefined, provider: ImageProvid
 }
 
 export function ImageGenerationSettings() {
-  const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
+  const state = useStoreSelector((s) => ({ config: s.config, instances: s.instances }), sameFields), dispatch = useStoreDispatch();
   const status = state.config?.imageGen;
   const primary = status?.primary ?? { provider: status?.provider ?? "openai", model: status?.model ?? IMAGE_DEFAULT_MODELS.openai, configured: status?.configured === true };
   const fallback = status?.fallback ?? null;
@@ -115,6 +116,7 @@ export function ImageGenerationSettings() {
           {statusText}
         </span>}>
         {more && <p data-image-gen-more="" className="px-4 text-[12px] leading-4 text-ink-secondary">{t("imageGen.intro")}</p>}
+        {imageEngineLines(state.instances, status?.ready === true).map((line) => <p key={line} data-image-gen-engine="" className="px-4 text-[12px] leading-4 text-ink-secondary">{line}</p>)}
         <SettingsRows selectWidth={200}>
           <SlotRow
             slot="primary" provider={primary.provider} model={primary.model} configured={primary.configured} openrouterModels={openrouterModels}
