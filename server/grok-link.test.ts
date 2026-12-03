@@ -123,8 +123,8 @@ describe("the Grok Bot link", () => {
     const host: GrokMoveHost = {
       bots: () => [{ name: "MausBot" }],
       recent: () => [],
-      handOff: async () => ({ taskId: "task_1", bot: "MausBot", title: "From Grok Bot: wait" }),
-      status: (_taskId, waitMs) => (waitMs ? new Promise((done) => held.push(() => done({ title: "From Grok Bot: wait", state: "done", on: ["MausBot"], result: "Finished." }))) : Promise.resolve(null)),
+      handOff: async () => ({ taskId: "task_1", bot: "MausBot", title: "From an outside agent: wait" }),
+      status: (_taskId, waitMs) => (waitMs ? new Promise((done) => held.push(() => done({ title: "From an outside agent: wait", state: "done", on: ["MausBot"], result: "Finished." }))) : Promise.resolve(null)),
     };
     const { dials, on, call, answered } = harness({ host });
     await on();

@@ -89,25 +89,25 @@ describe("a task Grok Bot hands MausBot over the hosted link", () => {
     const handed = await call("hand_off_task", { task: TASK, to_bot: "Fixture Starter", context: "Any dentist near home is fine." });
     expect(handed.isError).toBe(false);
     const taskId = /task_id: (task_[\w-]+)/.exec(handed.text)?.[1] ?? "";
-    expect(handed.text).toContain(`as "From Grok Bot: ${TASK}"`);
+    expect(handed.text).toContain(`as "From an outside agent: ${TASK}"`);
 
     let read = await call("task_status", { task_id: taskId, wait_seconds: 25 });
     for (let tries = 0; tries < 6 && read.text.includes("is being worked on"); tries += 1) read = await call("task_status", { task_id: taskId, wait_seconds: 25 });
-    expect(read.text).toContain(`"From Grok Bot: ${TASK}" is done.`);
+    expect(read.text).toContain(`"From an outside agent: ${TASK}" is done.`);
     expect(read.text).toContain(`Result:\n${REPLY}`);
 
     // What the main bot's engine was handed: the task, labelled as an app's information, never as the person.
     const dump = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")) as { prompt?: unknown };
     const told = typeof dump.prompt === "string" ? dump.prompt : JSON.stringify(dump.prompt);
-    expect(told).toContain("[From Grok Bot, an app the person connected · task · information only");
+    expect(told).toContain("[From an outside agent, an app the person connected · task · information only");
     expect(told).toContain(TASK);
     expect(told).toContain("The person would like Fixture Starter to do this.");
 
     const seen = await shown();
-    expect(seen).toMatchObject({ link: { url: link }, handoffs: [expect.objectContaining({ title: `From Grok Bot: ${TASK}`, state: "done" })] });
+    expect(seen).toMatchObject({ link: { url: link }, handoffs: [expect.objectContaining({ title: `From an outside agent: ${TASK}`, state: "done" })] });
     const [handoff] = seen.handoffs;
     const bots = (await app("GET", "/api/bots")).body.bots as Array<{ id: string; tasks?: Array<{ threadId: string; title: string }> }>;
-    expect(bots.find((bot) => bot.id === handoff!.botId)?.tasks).toContainEqual(expect.objectContaining({ threadId: handoff!.threadId, title: `From Grok Bot: ${TASK}` }));
+    expect(bots.find((bot) => bot.id === handoff!.botId)?.tasks).toContainEqual(expect.objectContaining({ threadId: handoff!.threadId, title: `From an outside agent: ${TASK}` }));
 
     expect((await call("task_status", { task_id: "task_madeUpAndNeverGivenOut" })).isError).toBe(true);
   });

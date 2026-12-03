@@ -1,4 +1,4 @@
-// The Grok Bot connector: the MCP a Bot in Grok Bot talks to. Grok Bot calls it from its own cloud computer, so every
+// The connector: the MCP an outside agent (Claude Code, Codex, Cursor, a Bot in Grok Bot) talks to. It is called from outside this computer, so every
 // message here is untrusted internet input, and holding the link's key is all a caller has.
 // Security: a caller can add exports, pages and files and read counts, never read any of them back. An export is kept
 // as the importer reads it: refused whole when it holds credential-looking fields, token-shaped text redacted, anything
@@ -16,6 +16,7 @@ import { holdsCredential } from "../shared/redact.ts";
 import { skillFilePathProblem, skillFileText, type SkillFileRefusal } from "../shared/skill-files.ts";
 import { productName } from "./brand.ts";
 import { compileJsxPage } from "./jsx-compile.ts";
+import { clean } from "./records-block.ts";
 
 export const MOVE_MAX_DOCUMENTS = 100;
 export const MOVE_MAX_BYTES = 16 * 1024 * 1024;
@@ -104,6 +105,7 @@ const HOUR_MS = 60 * 60 * 1000;
 const RESULT_MAX = 4_000;
 const ROSTER_MAX = 30;
 const TO_BOT_MAX = 100;
+const FROM_MAX = 60;
 
 export type HandoffState = "working" | "needs_you" | "done" | "failed" | "stopped";
 
@@ -119,7 +121,8 @@ export interface HandoffStatus {
   result?: string;
 }
 
-export interface HandoffAsk { task: string; toBot?: string; context?: string }
+/** `from` is the app the caller says it runs in: a claim to show, never proof of who called. */
+export interface HandoffAsk { task: string; from?: string; toBot?: string; context?: string }
 
 /** A refusal whose message the caller reads as it is. */
 export class HandoffRefused extends Error {}
@@ -191,11 +194,12 @@ const tools = (app = productName()) => [
   },
   {
     name: "hand_off_task",
-    description: `Hand a task to ${app}. Use it when the person asks ${app}, or one of ${app}'s bots by name, to do something. \`task\` says what to do, in full and in plain words: ${app} has not seen this conversation. \`context\` is any background the task needs. \`to_bot\` is the bot the person named, if they named one (move_status lists them). The task goes to ${app}'s main bot, which does it or hands it to the right bot. This returns a task_id at once and does not wait for the work: read the result with task_status. ${app} asks the person directly, in ${app}, when it needs an approval or an answer; you cannot approve anything for them. Never include passwords, API keys or tokens.`,
+    description: `Hand a task to ${app}. Use it when the person asks ${app}, or one of ${app}'s bots by name, to do something. \`task\` says what to do, in full and in plain words: ${app} has not seen this conversation. \`context\` is any background the task needs. \`from\` is the app or agent you are running in. \`to_bot\` is the bot the person named, if they named one (move_status lists them). The task goes to ${app}'s main bot, which does it or hands it to the right bot. This returns a task_id at once and does not wait for the work: read the result with task_status. ${app} asks the person directly, in ${app}, when it needs an approval or an answer; you cannot approve anything for them. Never include passwords, API keys or tokens.`,
     inputSchema: {
       type: "object",
       properties: {
         task: { type: "string", description: `What to do, at most ${HANDOFF_TASK_MAX.toLocaleString("en-US")} characters.` },
+        from: { type: "string", description: `The app or agent you are running in, like Claude Code, Codex, Cursor or Grok Bot. ${app} shows it on the task. Not your own Bot or persona name.` },
         to_bot: { type: "string", description: `The name of the ${app} bot the person asked for, if any.` },
         context: { type: "string", description: `Background the task needs, at most ${HANDOFF_CONTEXT_MAX.toLocaleString("en-US")} characters.` },
       },
@@ -349,6 +353,7 @@ async function handOffTask(args: unknown, link: MoveLink, now: number): Promise<
   const task = words(asked.task).trim();
   const context = words(asked.context).trim();
   const toBot = words(asked.to_bot).replace(/\s+/g, " ").trim().slice(0, TO_BOT_MAX);
+  const from = clean(words(asked.from), FROM_MAX);
   if (!task) return refused("Nothing was handed off: say what to do as `task`, in plain words.");
   if (task.length > HANDOFF_TASK_MAX) return refused(over("task", HANDOFF_TASK_MAX, "Say what to do in fewer words and put the background in `context`."));
   if (context.length > HANDOFF_CONTEXT_MAX) return refused(over("context", HANDOFF_CONTEXT_MAX, "Send only the background the task needs."));
@@ -360,7 +365,7 @@ async function handOffTask(args: unknown, link: MoveLink, now: number): Promise<
   link.handoffs.push(now);
   const app = productName();
   try {
-    const made = await link.host.handOff({ task, ...(toBot ? { toBot } : {}), ...(context ? { context } : {}) });
+    const made = await link.host.handOff({ task, ...(from ? { from } : {}), ...(toBot ? { toBot } : {}), ...(context ? { context } : {}) });
     link.tasks.add(made.taskId);
     return said(`Handed to ${made.bot} in ${app} as "${made.title}". task_id: ${made.taskId}. Read the result with task_status and this task_id. ${app} asks the person directly, in ${app}, if it needs an approval or an answer.`);
   } catch (error) {
@@ -402,7 +407,7 @@ const initializeResult = (app = productName()) => ({
   protocolVersion: PROTOCOL_VERSIONS[0],
   capabilities: { tools: {} },
   serverInfo: { name: app, version: "1.2.0" },
-  instructions: `Connects Grok Bot to ${app}. Call move_status first. To move a Bot, call send_export once per Bot, then send_page once per page it made, then send_file once per file it needs. To have ${app} do something, call hand_off_task, then task_status for the result. The work runs in ${app} on the person's computer: when a tool says ${app} isn't open, ask the person to open it, then call the tool again.`,
+  instructions: `Connects your agent to ${app}. To have ${app} do something, call hand_off_task, then task_status for the result. For moving Bots from Grok Bot only: call move_status first, then send_export once per Bot, then send_page once per page it made, then send_file once per file it needs. The work runs in ${app} on the person's computer: when a tool says ${app} isn't open, ask the person to open it, then call the tool again.`,
 });
 
 /** What the hosted address answers without this app: the handshake and tool list as moveMcp gives them, and the two
