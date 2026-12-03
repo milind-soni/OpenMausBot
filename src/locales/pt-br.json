@@ -1400,6 +1400,7 @@
   "cloudAccount.teamPeopleAsk": "Peça a um administrador da equipe para convidar pessoas para {team}.",
   "cloudAccount.teamPeopleInvite": "Convidar pessoas",
   "cloudAccount.teamPeopleSeats": "Adicionar vagas",
+  "cloudAccount.teamAdminOpen": "Abrir administração da equipe",
   "cloudAccount.onCloudNoneHome": "Você gerencia seu plano na página do Plano.",
   "cloudAccount.onCloudSignIn": "Este computador precisa entrar no MausBot Cloud de novo: escolha “Entrar novamente”. Seu plano não é afetado.",
   "cloudAccount.signOut": "Sair do MausBot Cloud",
