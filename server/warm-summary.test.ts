@@ -259,6 +259,18 @@ describe("warm summary scheduling", () => {
     expect(warm.state("t1")?.last?.outcome).toBe("failed: the summary failed: overloaded");
   });
 
+  it("drops a normal no-op quietly: the conversation not needing a summary yet is not a failure (issue #8460)", async () => {
+    const lines: string[] = [];
+    const { time, warm, runs } = setup({ log: (line) => lines.push(line) });
+    warm.turnCompleted(target, { ok: true, contextTokens: 150_000 });
+    await time.advance(WARM_SUMMARY_IDLE_MS);
+    expect(runs).toHaveLength(1);
+    runs[0]!.finish({ ok: false, reason: "the conversation does not need a summary yet", noop: true });
+    await time.advance(0);
+    expect(lines.every((line) => !line.includes("failed:"))).toBe(true);
+    expect(warm.state("t1")?.last?.outcome).toBeUndefined();
+  });
+
   it("runs its delays faster under a time scale, for fixtures", async () => {
     const { time, warm, runs } = setup({ timeScale: 0.01 });
     warm.turnCompleted(target, { ok: true, contextTokens: 150_000 });

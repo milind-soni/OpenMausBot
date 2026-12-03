@@ -43,7 +43,7 @@ export interface WarmSummaryPlan {
   ahead?: boolean;
 }
 
-export type WarmSummaryOutcome = { ok: true } | { ok: false; reason: string; retry?: boolean };
+export type WarmSummaryOutcome = { ok: true } | { ok: false; reason: string; retry?: boolean; noop?: boolean };
 
 export interface WarmSummaryDeps {
   now(): number;
@@ -148,6 +148,9 @@ export function createWarmSummary(deps: WarmSummaryDeps) {
       if (p.run === run) p.run = null;
       if (pending.get(p.target.threadId) !== p) return;
       if (outcome.ok) { overtaken.delete(p.target.threadId); return drop(p, "summarized"); }
+      // A normal no-op (`noop`: the conversation does not need a summary yet) is not a failure: drop it quietly
+      // instead of logging it as `failed:`, where it would bury real failures.
+      if (outcome.noop) return drop(p);
       if (outcome.retry && !controller.signal.aborted && deps.now() + retryMs - p.turnEndedAt < giveUpMs) {
         note(p.target.threadId, `waiting: ${outcome.reason}`);
         return schedule(p, retryMs);
