@@ -14036,7 +14036,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           return json(res, proposed.status, proposed.body);
         }
         if (action === "new_thread") {
-          const opened = openRoomThread({ store, turn: internalCapability, room, name, savingCredential: phoneSecretSubmissions.hasGroup(room.id) });
+          const opened = openRoomThread({ store, turn: internalCapability, room, name, savingCredential: phoneSecretSubmissions.hasGroup(room.id), openerId: chief.id });
           return json(res, opened.status, opened.body);
         }
         const patch: Record<string, unknown> = {};

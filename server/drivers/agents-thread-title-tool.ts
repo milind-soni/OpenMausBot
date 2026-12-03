@@ -1,5 +1,6 @@
 // The agents catalog's rename_thread tool: a bot names the thread it is working in. The internal route
-// (server/routes/internal-threads.ts) renames only that thread; a room's thread and an automation's chat keep their names.
+// (server/routes/internal-threads.ts) renames only that thread; a room's thread keeps its name unless this bot opened it,
+// and an automation's chat keeps its name.
 import type { Json } from "./agents-client.ts";
 import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 
@@ -19,7 +20,7 @@ export async function callRenameThreadTool(args: Json, context: ToolCallContext)
 export const RENAME_THREAD_TOOL_DEFINITION = {
   name: RENAME_THREAD_TOOL,
   description:
-    "Rename the thread you are in so the sidebar says what it is about (\"Acme: carousel design\"): when the person asks, or when the title is only the cut start of the first message. Never rename a thread the person named unless asked. Rooms and automation chats keep their names.",
+    "Rename the thread you are in so the sidebar says what it is about (\"Acme: carousel design\"): when the person asks, or when the title is only the cut start of the first message. Never rename a thread the person named unless asked. In a room, only a thread you opened there can be renamed (to show its latest status, say); automation chats keep their names.",
   inputSchema: {
     type: "object",
     additionalProperties: false,
