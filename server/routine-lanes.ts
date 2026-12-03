@@ -46,3 +46,22 @@ export function dropRoutineBot(routines: Routine[], botId: string): Routine[] {
   }
   return changed;
 }
+
+/** The run as the occurrence ledger records it: under its own bot's id when its routine runs for several bots. */
+export function occurrenceRow(run: RoutineRun, routine: Lanes | undefined): RoutineRun {
+  const routineId = occurrenceRoutineId(routine, run.routineId, run.botId);
+  return routineId === run.routineId ? run : { ...run, routineId };
+}
+
+/** Every run as the occurrence ledger records it. */
+export function occurrenceRows(routines: readonly Routine[], runs: readonly RoutineRun[]): RoutineRun[] {
+  const byId = new Map(routines.map((routine) => [routine.id, routine]));
+  return runs.map((run) => occurrenceRow(run, byId.get(run.routineId)));
+}
+
+/** The bots an update keeps: a new bot named alone takes its old bot's place, unless it is one of them already. */
+export function updatedRoutineBots(routine: Lanes, patch: { botId?: string; botIds?: string[] | null }): string[] | null | undefined {
+  if (Object.hasOwn(patch, "botIds")) return patch.botIds;
+  return patch.botId && routine.botIds?.includes(patch.botId) ? routine.botIds
+    : routine.botIds?.map((botId) => (botId === routine.botId ? patch.botId ?? botId : botId));
+}
