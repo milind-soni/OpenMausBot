@@ -9,8 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const shapes = process.argv.slice(2).filter((arg) => !arg.startsWith("--")).map((shape) => shape.split("x").map(Number)).filter((shape) => shape.length === 2 && shape.every((n) => n > 0));
 const TURNS_TOGETHER = 34;
-const storage = process.env.OMB_REGISTRY_STORAGE?.trim().toLowerCase() === "sqlite" ? "sqlite" : "json";
-console.log(JSON.stringify({ benchmark: "bots-save", storage, node: process.version, platform: platform(), arch: arch(),
+console.log(JSON.stringify({ benchmark: "bots-save", node: process.version, platform: platform(), arch: arch(),
   scope: "Real Store and bots.json with fsync, synthetic bots and threads. A round is what 34 later turns (engine and session already named) write to bots.json, one turn per pass of the event loop, batched as the server batches it." }));
 for (const [bots, threads] of shapes.length ? shapes : [[34, 200], [100, 200], [200, 200]]) {
   const directory = mkdtempSync(join(tmpdir(), "omb-bots-save-"));
