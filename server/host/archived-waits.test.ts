@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { HandoffView } from "../coordinator.ts";
-import { archivedThread, releaseArchivedWaits, WAIT_THREAD_ENDED_REASON } from "./archived-waits.ts";
+import type { StoreChange } from "../store.ts";
+import { archivedThread, releaseArchivedWaits, WAIT_THREAD_ENDED_REASON, watchArchivedWaits } from "./archived-waits.ts";
 
 const tasks: Record<string, { threadId: string; archivedAt?: number }[]> = {
   ops: [{ threadId: "t-archived", archivedAt: 5 }, { threadId: "t-open" }],
@@ -44,5 +45,23 @@ describe("questions parked in an archived thread", () => {
     };
     releaseArchivedWaits(store, coordinator);
     expect(released).toEqual(["t-archived"]);
+  });
+
+  it("watches archive writes: a bot thread's change checks that thread, a room's change checks every waiting thread", () => {
+    const released: string[] = [];
+    let listener: ((change: StoreChange) => void) | undefined;
+    const coordinator = {
+      active: () => [node("t-room-archived", "waiting"), node("t-open", "waiting")],
+      releaseParkedIn: (threadId: string) => { released.push(threadId); },
+    };
+    const stop = watchArchivedWaits({ ...store, onChange: (next) => { listener = next; return () => { listener = undefined; }; } }, coordinator);
+    listener!({ type: "bot", botId: "ops" });
+    listener!({ type: "bot", botId: "ops", threadId: "t-open" });
+    expect(released).toEqual([]);
+    listener!({ type: "bot", botId: "ops", threadId: "t-archived" });
+    listener!({ type: "group", groupId: "room" });
+    expect(released).toEqual(["t-archived", "t-room-archived"]);
+    stop();
+    expect(listener).toBeUndefined();
   });
 });
