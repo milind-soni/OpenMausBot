@@ -765,7 +765,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
     transcriptRef,
     topSentinelRef,
     transcriptKey,
-    following, showJumpToLatest,
+    following, showJumpToLatest, atLatest,
     windowedMessages, drawFrom,
     hiddenCount,
     laterCount,
@@ -1147,7 +1147,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       <div ref={composerDockRef} className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] chat-column-dock">
       {skillBurger && <SkillBurgerSlot botId={bot.id} threadId={bot.threadId} busy={Boolean(bot.busy)} canWrite={mayWrite} messages={messages} liveTools={liveTools} transcriptKey={transcriptKey} />}
       {showJumpToLatest && <div className="relative"><JumpToLatestButton onClick={jumpToLatest} className="pointer-events-auto bottom-2" /></div>}
-      <BotExchangeLine />
+      {atLatest && <BotExchangeLine />}
       <LiveCallBar bot={bot} /><CallOverlay bot={bot} />
       {canWrite === false ? (
         <NewConversationInstead bot={bot} onNew={() => dispatch({ type: "newTask", botId: bot.id })} />
