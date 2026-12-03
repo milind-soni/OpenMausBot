@@ -41,11 +41,13 @@ export function claudeCliSupports(version: ClaudeCliVersion | null, flag: keyof 
   return version === null || versionAtLeast(version, CLAUDE_FLAG_FLOORS[flag]);
 }
 
-export function claudeCliUpdate(version: string | null, cli: string): ProviderSnapshot["update"] | undefined {
+/** `toolSearch` is false when the person turned Claude Code's tool search off: every tool then loads on any CLI. */
+export function claudeCliUpdate(version: string | null, cli: string, toolSearch = true): ProviderSnapshot["update"] | undefined {
   const parsed = parseClaudeCliVersion(version);
   if (!parsed || versionAtLeast(parsed, CLAUDE_TOOL_DEFER_FLOOR)) return undefined;
   const command = cli === "claude" ? "claude update" : `${cli} update`;
   if (versionAtLeast(parsed, CLAUDE_CONTEXT_CONTROL_MIN_VERSION)) {
+    if (!toolSearch) return undefined;
     return {
       title: "Update Claude Code for smaller turns",
       message:

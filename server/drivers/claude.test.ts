@@ -2626,6 +2626,13 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(snapshot.warning).toBeUndefined();
   });
 
+  it("asks a CLI before the tool-defer floor to update only while tool search is on", async () => {
+    await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.281" });
+    expect((await instance.snapshot()).update?.title).toBe("Update Claude Code for smaller turns");
+    await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.281", ENABLE_TOOL_SEARCH: "false" });
+    expect((await instance.snapshot()).update).toBeUndefined();
+  });
+
   it("warns on the Engines page while the escape hatch is set", async () => {
     await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.267", OMB_CLAUDE_INHERIT_USER_CONFIG: "1" });
     expect(await instance.snapshot()).toMatchObject({
@@ -2699,6 +2706,8 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       command: "/opt/bin/claude update",
     });
     expect(claudeCliUpdate("2.1.267 (Claude Code)", "claude")?.title).toBe("Update Claude Code for smaller turns");
+    expect(claudeCliUpdate("2.1.281 (Claude Code)", "claude", false)).toBeUndefined();
+    expect(claudeCliUpdate("2.1.232 (Claude Code)", "claude", false)?.title).toBe("Update Claude Code for context controls");
     expect(claudeCliUpdate(null, "claude")).toBeUndefined();
     const olderSnapshot = claudeCliUpdate("2.1.232 (Claude Code)", "claude");
     expect(olderSnapshot?.message).toContain("--system-prompt-snapshot");
