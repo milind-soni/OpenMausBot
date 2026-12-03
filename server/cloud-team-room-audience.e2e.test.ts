@@ -142,6 +142,12 @@ it("keeps lane-initiated explicit work out of team-visible threads", () => withT
     const all = bots.body.bots as Array<{ id: string; tasks?: Array<{ threadId: string; openedBy?: { roomLane?: boolean } }> }>;
     const laneTask = all.find(bot => bot.id === lane.body.bot.id)?.tasks?.find(task => task.openedBy?.roomLane);
     expect(laneTask).toBeDefined();
+    // The shared wait above settles on whichever lane's nested call refused first; this lane's own row must settle too.
+    await expect.poll(async () => {
+      const laneMessages = await f.messages(f.ada, laneTask!.threadId);
+      if (laneMessages.status !== 200) return undefined;
+      return (laneMessages.body.messages as Array<{ tool?: { name: string; ok?: boolean } }>).find(row => row.tool?.name === "coordinate_bots")?.tool?.ok;
+    }, { timeout: 30_000 }).toBe(false);
     const laneMessages = await f.messages(f.ada, laneTask!.threadId);
     expect(laneMessages.status).toBe(200);
     expect(JSON.stringify(laneMessages.body)).toContain("lane-secret-5786");
@@ -154,6 +160,62 @@ it("keeps lane-initiated explicit work out of team-visible threads", () => withT
     for (const task of target?.tasks ?? []) expect(JSON.stringify((await f.messages(f.cleo, task.threadId)).body)).not.toContain("lane-secret-5786");
   } finally { events.close(); }
 }), hostTimeout(120_000));
+
+it("refuses a lane posting into another restricted room's lane", () => withTeam(async f => {
+  const worker = await f.team.as(f.owner, "POST", "/api/bots", { name: "DestinationWorker", visibility: "everyone" });
+  const parallel = await f.team.as(f.owner, "POST", "/api/bots", { name: "ParallelWorker", visibility: "everyone" });
+  const narrower = await f.team.as(f.owner, "POST", "/api/bots", { name: "NarrowMember", visibility: "everyone" });
+  expect(worker.status).toBe(201);
+  expect(parallel.status).toBe(201);
+  expect(narrower.status).toBe(201);
+  // A room's floor narrows to the narrowest member it ever had and stays there, so a member shared with Cleo alone
+  // restricts the room even after it leaves; the coordinate targets themselves stay shared with Scout.
+  const second = await f.team.as(f.owner, "POST", "/api/groups", { name: "Other private room", memberIds: [f.sender.id, worker.body.bot.id, parallel.body.bot.id, narrower.body.bot.id], setup: { bulletin: "", defaultResponder: { kind: "everyone" } } });
+  expect(second.status).toBe(201);
+  const otherRoom = second.body.group as { id: string; threadId: string };
+  expect((await f.team.as(f.owner, "PATCH", `/api/bots/${narrower.body.bot.id}`, { visibility: { people: [CLEO.email] } })).status).toBe(200);
+  expect((await f.team.as(f.owner, "PATCH", `/api/groups/${otherRoom.id}`, { memberIds: [f.sender.id, worker.body.bot.id, parallel.body.bot.id] })).status).toBe(200);
+  expect((await f.messages(f.ada, otherRoom.threadId)).status).toBe(404);
+  const ownerEvents = await openSse(`${f.team.base}/api/events`, { ...f.fx.edge, authorization: `Bearer ${f.owner}` });
+  f.script([{ name: "coordinate_bots", server: "agents", input: { bot_ids: [worker.body.bot.id, parallel.body.bot.id], message: "Create destination lanes" } }]);
+  const events = await f.events();
+  try {
+    const snap = async (label: string) => { // TEMP DEBUG: diagnosis, revert after
+      try {
+        const allBots = await f.team.as(f.owner, "GET", "/api/bots");
+        const lanes: unknown[] = [];
+        for (const bot of (allBots.body?.bots ?? []) as Array<{ id: string; name?: string; tasks?: Array<{ threadId: string; openedBy?: { roomLane?: boolean } }> }>) {
+          for (const task of bot.tasks ?? []) {
+            if (!task.openedBy?.roomLane) continue;
+            lanes.push({ bot: bot.name ?? bot.id, threadId: task.threadId, messages: await f.messages(f.owner, task.threadId).catch((e: unknown) => ({ status: String(e) })) });
+          }
+        }
+        writeFileSync(`/tmp/omb-5786-lane-dump-${label}.json`, JSON.stringify({ at: new Date().toISOString(), lanes, room: await f.messages(f.owner, f.room.threadId).catch((e: unknown) => ({ status: String(e) })), otherRoom: await f.messages(f.owner, otherRoom.threadId).catch((e: unknown) => ({ status: String(e) })) }, null, 1));
+      } catch (debugError) { writeFileSync(`/tmp/omb-5786-lane-dump-${label}.json`, String(debugError)); }
+    };
+    const done = ownerEvents.until(frame => frame.kind === "message" && frame.threadId === otherRoom.threadId && frame.message?.roomRequest?.phase === "result" && JSON.stringify(frame.message).includes(worker.body.bot.id), 60_000).catch(async (error: unknown) => { await snap("done"); throw error; });
+    expect((await f.team.as(f.owner, "POST", `/api/groups/${otherRoom.id}/messages`, { text: "@Scout create destination lanes", threadId: otherRoom.threadId })).status).toBe(202);
+    await done;
+    const bots = await f.team.as(f.owner, "GET", "/api/bots");
+    const tasks = (bots.body.bots as Array<{ id: string; tasks?: Array<{ threadId: string; openedBy?: { roomLane?: boolean } }> }>).find(bot => bot.id === worker.body.bot.id)?.tasks ?? [];
+    const destination = tasks.find(task => task.openedBy?.roomLane);
+    expect(destination).toBeDefined();
+    const before = await f.messages(f.owner, destination!.threadId);
+    expect(before.status).toBe(200);
+    expect((await f.team.as(f.owner, "PATCH", `/api/groups/${f.room.id}`, { memberIds: [f.sender.id, parallel.body.bot.id, f.target.id] })).status).toBe(200);
+    writeFileSync(join(f.team.home, "calls.json"), JSON.stringify({
+      "cross-room-lane": [{ name: "post_to_thread", server: "agents", input: { thread_id: destination!.threadId, message: "cross-room-secret-5786" } }],
+      "start-source-lanes": [{ name: "coordinate_bots", server: "agents", input: { bot_ids: [parallel.body.bot.id, f.target.id], message: "cross-room-lane" } }],
+    }));
+    const refused = events.until(frame => frame.kind === "message.patch" && frame.message?.tool?.name === "post_to_thread" && frame.message.tool.ok === false && JSON.stringify(frame.message.tool.input).includes("cross-room-secret-5786"), 60_000).catch(async (error: unknown) => { await snap("refused"); throw error; }); // TEMP DEBUG: diagnosis, revert after
+    expect((await f.team.as(f.ada, "POST", `/api/groups/${f.room.id}/messages`, { text: "@Scout start-source-lanes", threadId: f.room.threadId })).status).toBe(202);
+    await refused;
+    const after = await f.messages(f.owner, destination!.threadId);
+    expect(after.status).toBe(200);
+    expect(after.body.messages.map((row: { id: string }) => row.id)).toEqual(before.body.messages.map((row: { id: string }) => row.id));
+    expect(JSON.stringify(after.body)).not.toContain("cross-room-secret-5786");
+  } finally { events.close(); ownerEvents.close(); }
+}), hostTimeout(180_000));
 
 it("keeps work in a retained lane private after its room is deleted", () => withTeam(async f => {
   const lane = await f.team.as(f.owner, "POST", "/api/bots", { name: "RetainedLane", visibility: "everyone" });
@@ -183,7 +245,8 @@ it("keeps work in a retained lane private after its room is deleted", () => with
       const paused = ownerEvents.until(frame => frame.threadId === laneTask!.threadId && frame.message?.tool?.name === "fixture_pause", 60_000);
       expect((await f.team.as(f.owner, "POST", `/api/bots/${lane.body.bot.id}/messages`, { text: "continue-retained-lane", threadId: laneTask!.threadId })).status).toBe(202);
       await paused;
-      expect((await f.team.as(f.owner, "DELETE", `/api/groups/${f.room.id}`)).status).toBe(200);
+      // The lane engine idle-exits a moment after the pause row appears; the room stays "working" until then.
+      await expect.poll(async () => (await f.team.as(f.owner, "DELETE", `/api/groups/${f.room.id}`)).status, { timeout: 30_000 }).toBe(200);
       expect((await f.messages(f.owner, laneTask!.threadId)).status).toBe(200);
       expect((await f.messages(f.cleo, laneTask!.threadId)).status).toBe(404);
       const results = ["coordinate_bots", "start_thread"].map(name => ownerEvents.until(frame => frame.kind === "message.patch" && frame.threadId === laneTask!.threadId && frame.message?.tool?.name === name && typeof frame.message.tool.ok === "boolean", 60_000));
