@@ -132,6 +132,7 @@
   "postiz.error.testFailed": "已登入，但無法載入 Postiz 的工具：{reason} 請重新連結。",
   "table.title": "表格",
   "table.search": "搜尋所有列…",
+  "table.searchShort": "搜尋…",
   "table.wrap": "儲存格文字自動換行",
   "table.copy": "將結果複製為 CSV",
   "table.copyPlain": "複製表格",

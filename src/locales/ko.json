@@ -98,6 +98,7 @@
   "postiz.error.testFailed": "로그인은 됐지만 Postiz 도구를 불러오지 못했어요: {reason} 다시 연결하세요.",
   "table.title": "표",
   "table.search": "모든 행 검색…",
+  "table.searchShort": "검색…",
   "table.wrap": "셀 텍스트 줄바꿈",
   "table.copy": "결과를 CSV로 복사",
   "table.copyPlain": "표 복사",

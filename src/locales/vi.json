@@ -78,6 +78,7 @@
   "apps.category.social": "Mạng xã hội",
   "table.title": "Bảng",
   "table.search": "Tìm kiếm tất cả các hàng…",
+  "table.searchShort": "Tìm kiếm…",
   "table.wrap": "Tự động xuống dòng",
   "table.copy": "Sao chép kết quả dưới dạng CSV",
   "table.download": "Tải xuống kết quả dưới dạng CSV",

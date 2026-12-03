@@ -149,6 +149,7 @@
   "postiz.error.testFailed": "已登录，但无法加载 Postiz 的工具：{reason} 请重新连接。",
   "table.title": "表格",
   "table.search": "搜索所有行…",
+  "table.searchShort": "搜索…",
   "table.wrap": "单元格文字自动换行",
   "table.copy": "将结果复制为 CSV",
   "table.copyPlain": "复制表格",

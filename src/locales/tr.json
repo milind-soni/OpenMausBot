@@ -78,6 +78,7 @@
   "apps.category.social": "Sosyal medya",
   "table.title": "Tablo",
   "table.search": "Tüm satırlarda ara…",
+  "table.searchShort": "Ara…",
   "table.wrap": "Hücre metnini kaydır",
   "table.copy": "Sonuçları CSV olarak kopyala",
   "table.download": "Sonuçları CSV olarak indir",

@@ -77,6 +77,7 @@
   "postiz.error.testFailed": "Zalogowano, ale nie udało się wczytać narzędzi Postiz: {reason} Połącz ponownie.",
   "table.title": "Tabela",
   "table.search": "Szukaj we wszystkich wierszach…",
+  "table.searchShort": "Szukaj…",
   "table.wrap": "Zawijaj tekst w komórkach",
   "table.copy": "Kopiuj wyniki jako CSV",
   "table.download": "Pobierz wyniki jako CSV",
