@@ -66,6 +66,10 @@ export const FINAL_ACTIONS: Readonly<Record<string, LanguageWords>> = {
   th: { unspaced: true, words: ["ส่ง", "ลบ", "นำออก", "ล้าง", "ทิ้ง", "ถังขยะ", "ไม่บันทึก", "ซื้อ", "ชำระเงิน", "จ่ายเงิน", "สั่งซื้อ", "ชำระ", "จอง",
     "บริจาค", "สมัครสมาชิก", "ยกเลิกการสมัคร", "โพสต์", "เผยแพร่", "แชร์", "ตอบกลับ", "แสดงความคิดเห็น", "ความคิดเห็น", "ยืนยัน", "โอนเงิน", "ถอนเงิน", "อัปโหลด",
     "อนุมัติ", "ถอนการติดตั้ง", "รีเซ็ต", "ปิดเครื่อง", "รีสตาร์ท", "เริ่มระบบใหม่", "ส่งต่อ"] },
+  fa: { words: ["ارسال", "بفرست", "فرستادن", "باز ارسال", "فوروارد", "حذف", "پاک کردن", "پاک کن", "دور انداختن", "دور بینداز", "سطل زباله", "ذخیره نکن",
+    "ذخیره نشود", "ذخیره نکردن", "خرید", "بخر", "پرداخت", "تسویه حساب", "ثبت سفارش", "سفارش دهید", "سفارش بده", "رزرو", "اهدا", "کمک مالی", "اشتراک*",
+    "انتشار", "منتشر کن", "منتشر شود", "=پست", "پست کن", "پست کردن", "پاسخ", "ثبت نظر", "ارسال نظر", "ثبت", "تأیید", "تایید", "انتقال", "واریز",
+    "برداشت", "بارگذاری", "آپلود", "تصویب", "موافقت", "بازنشانی", "ریست", "خاموش کردن", "خاموش کن", "راه اندازی مجدد", "ری استارت"] },
 };
 
 /** Security invariant: a field labelled with one of these holds a secret, and a step on it is never saved. */
@@ -89,13 +93,17 @@ export const SECRET_FIELDS: Readonly<Record<string, LanguageWords>> = {
   zh: { unspaced: true, words: ["密码", "口令", "安全码", "验证码", "卡号", "信用卡"] },
   "zh-tw": { unspaced: true, words: ["密碼", "安全碼", "驗證碼", "卡號", "信用卡"] },
   th: { unspaced: true, words: ["รหัสผ่าน", "รหัส PIN", "รหัสพิน", "รหัสลับ", "รหัสความปลอดภัย", "รหัสยืนยัน", "รหัส OTP", "หมายเลขบัตร", "เลขบัตร", "บัตรเครดิต"] },
+  fa: { words: ["رمز*", "گذرواژه", "کلمه عبور", "پین", "کد امنیتی", "کد تأیید", "کد تایید", "کد یکبار مصرف", "کد یک بار مصرف", "شماره کارت", "کارت اعتباری",
+    "cvv2"] },
 };
 
 const QUOTES = /[‘’ʼ`´]/g;
 
-/** Case, Unicode forms, Turkish dots, curly apostrophes, dashes and spacing evened out, the same way for words and labels. */
+/** Case, Unicode forms, Turkish dots, curly apostrophes, dashes and spacing evened out, the same way for words and labels.
+ * Persian is also typed with the Arabic yeh and kaf, and joins a word's parts with a zero-width non-joiner or a space. */
 function fold(text: string): string {
-  return text.normalize("NFKC").toLowerCase().replace(/̇/g, "").replace(/ı/g, "i").replace(QUOTES, "'").replace(/\p{Pd}/gu, "-").replace(/\s+/g, " ").trim();
+  return text.normalize("NFKC").toLowerCase().replace(/̇/g, "").replace(/ı/g, "i").replace(QUOTES, "'").replace(/\p{Pd}/gu, "-")
+    .replace(/[يى]/g, "ی").replace(/ك/g, "ک").replace(/\u200c/g, " ").replace(/\s+/g, " ").trim();
 }
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

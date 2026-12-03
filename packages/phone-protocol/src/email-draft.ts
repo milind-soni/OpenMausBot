@@ -1,16 +1,17 @@
-/** A Gmail draft a bot saved, drawn in chat as a card: the person reads it, edits and saves it, or opens it in Gmail to
- * send it. The server writes it after the bot's draft call succeeds; only the server edits it. */
+/** A Gmail draft a bot saved, drawn in chat as a card: the person reads it, edits and saves it, presses Send, or opens it
+ * in Gmail. The server writes it after the bot's draft call succeeds; only the server edits it. */
 export interface EmailDraftCardData {
   app: "gmail";
   draftId: string;
-  /** The bot whose connected apps saved it, and so run its Save. */
+  /** The bot whose connected apps saved it, and so run its Save and Send. */
   botId: string;
   to: string[];
   cc: string[];
   bcc: string[];
   subject: string;
   body: string;
-  /** The body is HTML, drawn as text and saved back as HTML. */
+  /** The body is HTML, drawn as text and saved back as HTML. The card offers no Send: an HTML body is not compared with
+   * Gmail's. */
   html?: true;
   /** The Gmail thread a reply draft belongs to. */
   threadId?: string;
@@ -18,12 +19,12 @@ export interface EmailDraftCardData {
   account?: string;
   /** Gmail's own https link to the draft. */
   url?: string;
-  /** Set once the bot sent it: the card then only shows what was sent. */
+  /** Set once the card's Send or the bot's own send succeeds: the card then only shows what was sent. */
   sentAt?: number;
 }
 
 export interface EmailDraftField {
-  /** The draft drawn as a card the person can edit or open in Gmail; `text` is the line every other client shows. */
+  /** The draft drawn as a card the person can edit, send, or open in Gmail; `text` is the line every other client shows. */
   emailDraft?: EmailDraftCardData;
 }
 

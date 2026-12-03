@@ -44,6 +44,15 @@ export function sentRow(input: { sender: Who; recipient: Who; threadId: string; 
   };
 }
 
+/** The row a sender's conversation shows when coordinate_bots refused a teammate it may not reach: nothing was sent. */
+export function refusedRow(language: string | undefined, sender: Who, target: { id: string; name: string }): Omit<Message, "id" | "at"> {
+  return {
+    role: "bot", kind: "activity", from: { botId: sender.id, name: sender.name, color: sender.color },
+    tool: { name: serverLine(language, "server.teammates.refused", { bot: target.name }), ok: false },
+    handoffRefused: { botId: target.id, name: target.name },
+  };
+}
+
 /** The row a requester's conversation shows when a teammate's work comes back, in that conversation's language. */
 export function teammateResultRow(language: string | undefined, child: { status: string; result: string; groupId?: string }, botName: string | undefined,
   problem: string | null | undefined, roomName: string | undefined): string {
