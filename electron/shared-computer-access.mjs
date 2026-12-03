@@ -200,10 +200,11 @@ export async function sharedCommand(command, cwd, signal, seconds = COMMAND_SECO
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const windows = process.platform === "win32";
-    // PowerShell searches third-party modules before its own cmdlets, so a cold `echo` can exhaust the deadline: prefer built-ins.
-    // A ScriptBlock wrapper would lose native failure status, so a child CLI runs the original text under a UTF-8 console code page.
+    // PowerShell searches third-party modules before its own cmdlets, so a cold `echo` can exhaust the deadline: prefer built-ins
+    // first and avoid cmdlets in the outer wrapper. A ScriptBlock wrapper would lose native failure status, so a child CLI runs
+    // the original text under a UTF-8 console code page.
     const script = windows
-      ? `$chcp = if ($env:SystemRoot) { Join-Path $env:SystemRoot 'System32\\chcp.com' }; if ($chcp -and (Test-Path -LiteralPath $chcp)) { $null = & $chcp 65001 2>$null }; $env:PSModulePath = "$PSHOME\\Modules;$env:PSModulePath"; & "$PSHOME\\powershell.exe" -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand '${Buffer.from(command, "utf16le").toString("base64")}'; exit $LASTEXITCODE`
+      ? `$env:PSModulePath = "$PSHOME\\Modules;$env:PSModulePath"; if ($env:SystemRoot -and [IO.File]::Exists("$env:SystemRoot\\System32\\chcp.com")) { $null = & "$env:SystemRoot\\System32\\chcp.com" 65001 2>$null }; & "$PSHOME\\powershell.exe" -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand '${Buffer.from(command, "utf16le").toString("base64")}'; exit $LASTEXITCODE`
       : command;
     const child = spawn(windows ? "powershell.exe" : "/bin/sh", windows ? ["-NoProfile", "-NonInteractive", "-Command", script] : ["-c", script], {
       cwd, detached: !windows, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
