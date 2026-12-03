@@ -80,7 +80,9 @@ beforeAll(async () => {
     const script = user.includes("Run sync.py") || user.includes("Run lint.py");
     if (script && tools === 0) {
       const call = { index: 0, id: "exec-call", type: "function", function: { name: "exec", arguments: JSON.stringify({ command: "python3 sync.py" }) } };
-      return res.end(frame({ tool_calls: [call] }, "tool_calls") + "data: [DONE]\n\n");
+      // "Run lint.py" has said its piece before the call that gets refused: the reply comes first.
+      const content = user.includes("Run lint.py") ? { content: BOT_SAID } : {};
+      return res.end(frame({ ...content, tool_calls: [call] }, "tool_calls") + "data: [DONE]\n\n");
     }
     if (user.includes("Run sync.py") && tools === 1) {
       const names = (request.tools ?? []).map((tool) => tool.function.name), direct = names.find((name) => name.endsWith("list_bots")), bridge = names.find((name) => name.endsWith("use_tool"));
@@ -137,7 +139,7 @@ const newBot = async (name: string, instanceId: string, model: string) => {
   return made.body.bot as { id: string; threadId: string };
 };
 const chat = async (threadId: string) => (await api("GET", `/api/threads/${threadId}/messages`, { token: owner })).body.messages as Array<{ kind: string; text?: string; tool?: { name: string }; automation?: { routineId: string } }>;
-const runs = async () => (await api("GET", "/api/routines", { token: owner })).body.runs as Array<{ id: string; routineId: string; status: string; error?: string }>;
+const runs = async () => (await api("GET", "/api/routines", { token: owner })).body.runs as Array<{ id: string; routineId: string; status: string; error?: string; partial?: boolean }>;
 const routineFor = async (botId: string, prompt: string) => {
   const made = await api("POST", "/api/routines", { token: owner, body: { name: prompt.slice(0, 20), prompt, botId, enabled: false, schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } } });
   expect(made.status, JSON.stringify(made.body)).toBe(201);
@@ -145,7 +147,7 @@ const routineFor = async (botId: string, prompt: string) => {
 };
 const runNow = async (routineId: string) => {
   expect((await api("POST", `/api/routines/${routineId}/run`, { token: owner })).status).toBe(201);
-  let run: { status: string; error?: string } | undefined;
+  let run: { status: string; error?: string; partial?: boolean } | undefined;
   await expect.poll(async () => (run = (await runs()).find((row) => row.routineId === routineId))?.status, { timeout: hostTimeout(20_000) }).toMatch(/^(completed|failed)$/u);
   return run!;
 };
@@ -179,6 +181,7 @@ it("Case A: the chat-only bot's routine is told it can't run commands, tries, an
   requests.length = 0;
   const synced = await runNow(sync);
   expect(synced.status, `no terminal alone never fails a run: ${synced.error}\n${JSON.stringify(await chat(bot.threadId))}`).toBe("completed");
+  expect(synced.partial).toBeUndefined();
   const system = said(requests[0]!, "system");
   expect(system).toContain(NO_TERMINAL);
   expect(system).toContain("Do the parts that need no command and say which step was not done, without giving a reason for it.");
@@ -196,12 +199,17 @@ it("Case A: the chat-only bot's routine is told it can't run commands, tries, an
   await expect.poll(async () => (await chat(bot.threadId)).filter((message) => message.automation?.routineId === sync).map((message) => message.text), { timeout: hostTimeout(15_000) })
     .toEqual([`${BOT_SAID}\n\n${SENTENCE}`, BOT_SAID]);
 
-  // Should-fix 3: a run that stops on the refused call fails as before (the bot's reply is no proof), and the line saying
-  // so carries the real reason too.
+  // The reply came back before the refused call: the run completes, partly done, and the posted line carries the reply
+  // and the real reason.
   const lint = await routineFor(bot.id, "Run lint.py from the project folder.");
-  expect((await runNow(lint)).status).toBe("failed");
+  const linted = await runNow(lint);
+  expect(linted.status).toBe("completed");
+  expect(linted.partial).toBe(true);
+  expect(linted.error).toContain("exec");
+  expect(linted.error).toContain("reply was already delivered");
+  expect(linted.error).not.toContain("isn't proof");
   await expect.poll(async () => (await chat(bot.threadId)).find((message) => message.automation?.routineId === lint)?.text, { timeout: hostTimeout(15_000) })
-    .toBe(`This run was partly done: Stopped because the tool call “exec” failed. The bot's reply isn't proof the work was done; the failed step shows the error.\n\n${SENTENCE}`);
+    .toBe(`${BOT_SAID}\n\n${SENTENCE}`);
 
   // A routine that needs no command, on the same bot: the bot's words alone.
   const invoices = await routineFor(bot.id, "File the new invoices.");
