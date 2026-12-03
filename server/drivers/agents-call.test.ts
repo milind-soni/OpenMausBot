@@ -353,6 +353,19 @@ describe("memory_update", () => {
     expect(readMemoryTopic(bot, "archive.md")).toContain("- 2026-08-01 · Deploy command: · moved");
   });
 
+  it("names the undated lines that stayed, and how to let one move, when dated entries moved instead", async () => {
+    const bot = "bot-memory-undated";
+    const hand = Array.from({ length: MEMORY_MAX_LINES - 1 }, (_, i) => `- old run note ${i}`);
+    writeMemoryFile(bot, `${hand.join("\n")}\n- 2026-09-01 · current fact\n`);
+    const result = await callTool("memory_update", { action: "append", text: "newest" }, context({ botId: bot, client: harness(bot) }));
+    expect(result.isError).toBeFalsy();
+    expect(result.text.split("current fact")[1]).toBe(
+      `\n${MEMORY_MAX_LINES - 1} lines have no date, so the size rule never moves them and dated entries go first, even new ones:\n`
+      + "- old run note 0\n- old run note 1\n- old run note 2\n- old run note 3\n- old run note 4\n"
+      + `…and ${MEMORY_MAX_LINES - 6} more\nTo let one move like the rest, remove it and append it again (that dates it), or just remove it if it no longer holds.`,
+    );
+  });
+
   it("tells the bot plainly when hand-written lines fill what loads", async () => {
     const bot = "bot-memory-hand";
     writeMemoryFile(bot, Array.from({ length: MEMORY_MAX_LINES }, (_, i) => `- note ${i}\n`).join(""));

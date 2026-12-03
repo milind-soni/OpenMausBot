@@ -372,6 +372,16 @@ describe("workspace", () => {
     expect(withinBudget(readMemoryFile(BOT).text)).toBe(true);
   });
 
+  it("names the undated lines that stayed when a write had to move dated entries", () => {
+    const now = new Date(2026, 9, 3, 12);
+    const hand = Array.from({ length: MEMORY_MAX_LINES - 2 }, (_, i) => `- old run note ${i}`);
+    writeMemoryFile(BOT, `# Memory\n${hand.join("\n")}\n- 2026-10-01 · current fact\n`);
+    const saved = updateMemory(BOT, { action: "append", text: "newest fact" }, { now });
+    expect(saved).toMatchObject({ ok: true, truncated: false, moved: ["- 2026-10-01 · current fact"], undated: hand });
+    writeMemoryFile(BOT, "# Memory\n- 2026-10-01 · current fact\n");
+    expect(updateMemory(BOT, { action: "append", text: "room left" }, { now })).not.toHaveProperty("undated");
+  });
+
   it("saves the entry even when hand-written lines alone fill what loads, and says so", () => {
     const now = new Date(2026, 9, 3, 12);
     const hand = Array.from({ length: MEMORY_MAX_LINES }, (_, i) => `- note ${i}`);
