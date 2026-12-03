@@ -377,7 +377,7 @@ export function TeamMapPage() {
         {!remoteClient && <div className="flex items-center gap-2">
           <button onClick={() => setCoordinationOpen(true)} className={cn("flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[12px] font-medium transition-colors", state.departmentMeta.coordination.enabled ? "border-accent/40 bg-accent/10 text-accent" : "border-hairline/60 bg-panel text-ink-secondary hover:bg-control hover:text-ink")}>
             <Network size={14} />
-            {t(state.departmentMeta.coordination.enabled ? "team.coordination.buttonActive" : "team.coordination.button")}
+            {t(state.departmentMeta.coordination.enabled || (state.departmentMeta.coordination.reach ?? "open") !== "open" ? "team.coordination.buttonActive" : "team.coordination.button")}
           </button>
           <button onClick={() => setShowComputers(!showComputers)} aria-pressed={showComputers} title={t("canvas.showComputersHint")}
             className={cn("flex items-center gap-2 rounded-lg border px-3 py-2 text-[12px] font-medium transition-colors", showComputers ? "border-accent/40 bg-accent/10 text-ink" : "border-hairline/60 bg-panel text-ink-secondary hover:bg-control hover:text-ink")}>

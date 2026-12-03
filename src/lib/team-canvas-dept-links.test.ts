@@ -12,6 +12,13 @@ describe("departmentLinkLines", () => {
     expect(departmentLinkLines(sections, tiles, undefined)).toEqual([]);
   });
 
+  it("links every pair of departments through their Chiefs under that rule, and none while departments are closed", () => {
+    const chiefs = departmentLinkLines(sections, tiles, { reach: "chiefs", enabled: false, mode: "all" });
+    expect(chiefs.map((line) => [line.from, line.to, line.mode])).toEqual([["Sales", "Support", "chiefs"], ["Sales", "Legal", "chiefs"], ["Support", "Legal", "chiefs"]]);
+    expect(departmentLinkLines(sections, tiles, { reach: "closed", enabled: true, mode: "all" })).toEqual([]);
+    expect(departmentLinkLines(sections, tiles, { reach: "open", enabled: false, mode: "all" })).toEqual([]);
+  });
+
   it("connects only explicitly linked named departments when links are set", () => {
     const lines = departmentLinkLines(sections, tiles, {
       enabled: true,
