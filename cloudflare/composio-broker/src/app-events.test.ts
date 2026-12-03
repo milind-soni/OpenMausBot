@@ -610,12 +610,20 @@ describe("trigger bindings", () => {
     ]);
   });
 
+  it("creates a poll trigger even when its toolkit marks types as needing a webhook endpoint, since Composio polls it", async () => {
+    const owner = await h.install();
+    const accountId = h.account(owner);
+    const { response, body } = await h.createTrigger(owner, accountId, {}, "GMAIL_POLL_WITH_ENDPOINT_FLAG");
+    expect(response.status).toBe(201);
+    expect(body).toMatchObject({ slug: "GMAIL_POLL_WITH_ENDPOINT_FLAG", toolkit: "gmail", connectedAccountId: accountId });
+  });
+
   it("refuses another toolkit's event, an unknown one and one that needs its own endpoint before any upsert", async () => {
     const owner = await h.install();
     const accountId = h.account(owner);
     expect((await h.createTrigger(owner, accountId, {}, "SLACK_CHANNEL_MESSAGE_RECEIVED")).response.status).toBe(400);
     expect((await h.createTrigger(owner, accountId, {}, "GMAIL_NOT_A_THING")).response.status).toBe(404);
-    expect((await h.createTrigger(owner, accountId, {}, "GMAIL_OWN_ENDPOINT")).response.status).toBe(404);
+    expect((await h.createTrigger(owner, accountId, {}, "GMAIL_OWN_ENDPOINT")).response.status).toBe(422);
     expect(h.composio.callsTo("/trigger_instances")).toEqual([]);
     h.composio.fail(400, (call) => call.path.endsWith("/upsert"));
     const rejected = await h.createTrigger(owner, accountId, { interval: "often" });
@@ -710,9 +718,10 @@ describe("event types", () => {
     const owner = await h.install();
     h.account(owner, "gmail");
     h.account(owner, "slack", "EXPIRED");
-    const body = await (await h.call(owner, "/v1/trigger-types")).json() as { toolkits: Record<string, { types: Array<{ slug: string }> }>; notLoaded: string[] };
+    const body = await (await h.call(owner, "/v1/trigger-types")).json() as { toolkits: Record<string, { types: Array<{ slug: string }>; skipped: Array<{ slug: string; reason: string }> }>; notLoaded: string[] };
     expect(Object.keys(body.toolkits)).toEqual(["gmail"]);
-    expect(body.toolkits.gmail.types.map((type) => type.slug)).toEqual(["GMAIL_NEW_GMAIL_MESSAGE", "GMAIL_EMAIL_SENT"]);
+    expect(body.toolkits.gmail.types.map((type) => type.slug)).toEqual(["GMAIL_NEW_GMAIL_MESSAGE", "GMAIL_EMAIL_SENT", "GMAIL_POLL_WITH_ENDPOINT_FLAG"]);
+    expect(body.toolkits.gmail.skipped).toEqual([{ slug: "GMAIL_OWN_ENDPOINT", reason: "needs_webhook_endpoint_setup" }]);
     expect(body.toolkits.gmail.types[0]).toEqual({
       slug: GMAIL_TYPE.slug, toolkit: "gmail", name: GMAIL_TYPE.name, description: GMAIL_TYPE.description, type: "poll",
       config: GMAIL_TYPE.config, payload: GMAIL_TYPE.payload, version: GMAIL_TYPE.version,

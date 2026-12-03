@@ -1,11 +1,10 @@
 import { z } from "zod";
 
-import type { GrantedLevel } from "../../shared/bot-access.ts";
-import { departmentSectionKey, normalizeDepartmentPeople, type DepartmentCoordination, type DepartmentMetaSnapshot, type DepartmentPerson } from "../../shared/departments.ts";
+import { departmentSectionKey, normalizeDepartmentPeople, type DepartmentCoordination, type DepartmentMetaSnapshot } from "../../shared/departments.ts";
 import type { WireBot } from "../../shared/wire.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import { readDepartmentMembers, readDepartmentMeta, writeDepartmentCoordination, writeDepartmentMembers } from "../section-context.ts";
+import { readDepartmentMeta, writeDepartmentCoordination, writeDepartmentDefaults, writeDepartmentMembers } from "../section-context.ts";
 import type { BotRecord, Store } from "../store.ts";
 import type { TeamComputers } from "../team-computers.ts";
 import { USER_ERROR, userError, type UserErrorKey } from "../user-errors.ts";
@@ -26,6 +25,7 @@ const personSchema = z.object({
 
 const membersBodySchema = z.object({
   people: z.array(personSchema).max(200),
+  // Sent by an app from before the list itself gave access; accepted and ignored.
   syncBotAccess: z.boolean().optional(),
   accessLevel: z.enum(["view", "chat", "edit"]).optional(),
 }).strict();
@@ -34,6 +34,17 @@ const coordinationBodySchema = z.object({
   enabled: z.boolean(),
   mode: z.enum(["all", "chiefs"]).optional(),
   links: z.array(z.tuple([z.string().min(1), z.string().min(1)])).optional(),
+}).strict();
+
+const defaultsBodySchema = z.object({
+  modelSelection: z.object({
+    instanceId: z.string().min(1).max(120),
+    model: z.string().min(1).max(120),
+    effort: z.enum(["low", "medium", "high", "max", "xhigh"]).optional(),
+  }).strict().nullable().optional(),
+  approvalMode: z.enum(["ask", "auto"]).nullable().optional(),
+  mcpServers: z.array(z.string().min(1).max(80)).max(50).nullable().optional(),
+  soul: z.string().max(12_000).nullable().optional(),
 }).strict();
 
 export function storeRefusal(error: string): { error: string; errorKey?: UserErrorKey } {
@@ -53,10 +64,15 @@ export interface SidebarSectionRouteDeps {
   renamed?(from: string, to: string | null): void;
   /** Broadcasts updated department people & coordination metadata to live sessions. */
   broadcastDepartmentMeta?(): void;
-  /** Optional hook to sync Team Cloud bot access when department people are saved with `syncBotAccess: true`. */
-  syncDepartmentBotAccess?(section: string, people: DepartmentPerson[], level: GrantedLevel): void;
-  /** Keeps existing default groups synced after department changes, or creates one when requested. */
-  syncDefaultGroups?(section?: string, createIfMissing?: boolean): void;
+  /** Whether this session may change the department's people: the owner, an admin, or a Lead of that department
+   * (department-access.ts). The route is client-scoped, so this is its gate. */
+  mayManage(auth: RequestAuth, section: string): boolean;
+  /** Whether this session may change the bot's setup: the owner and admins every bot, anyone else by its level. */
+  mayEditBot(auth: RequestAuth, botId: string): boolean;
+  /** A department's people list changed: who sees its bots follows at once (department-access.ts). */
+  peopleChanged?(section: string): void;
+  /** Keeps existing default groups synced after department changes; one is made only when somebody opens it. */
+  syncDefaultGroups?(section?: string): void;
   /** Optional hook notified when inter-department coordination policy changes. */
   coordinationChanged?(coordination: DepartmentCoordination): void;
 }
@@ -75,6 +91,7 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
     name: z.string(),
     botIds: z.array(z.string().regex(/^[\w-]+$/)).max(MAX_WORKSPACE_BOTS).default([]),
     people: z.array(personSchema).max(200).optional(),
+    // Sent by an app from before the group row was always there; accepted and ignored.
     createDefaultGroup: z.boolean().optional(),
   }).strict();
 
@@ -88,15 +105,30 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
     if (path === "/api/sidebar-sections/members" && method === "PUT") {
       const section = departmentSectionKey(url.searchParams.get("section"));
       if (!section) return json(res, 400, { error: "Choose a named department" });
-      if (!store.sections.includes(section)) return json(res, 404, userError("serverError.department.notFound"));
+      // Someone who may not manage the department gets what a missing one answers, so the route cannot probe names.
+      if (!store.sections.includes(section) || !deps.mayManage(auth, section)) return json(res, 404, userError("serverError.department.notFound"));
       const parsed = membersBodySchema.safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "people must be a list of department members" });
       const people = writeDepartmentMembers(section, parsed.data.people);
-      if (parsed.data.syncBotAccess) {
-        deps.syncDepartmentBotAccess?.(section, people, parsed.data.accessLevel ?? "chat");
-      }
+      deps.peopleChanged?.(section);
       deps.broadcastDepartmentMeta?.();
-      return json(res, 200, { section, people, departmentMeta: readDepartmentMeta() });
+      return json(res, 200, { section, people, departmentMeta: departmentMetaFor(deps, auth) });
+    }
+    if (path === "/api/sidebar-sections/defaults" && method === "PUT") {
+      const section = departmentSectionKey(url.searchParams.get("section"));
+      if (!section) return json(res, 400, { error: "Choose a named department" });
+      if (!store.sections.includes(section) || !deps.mayManage(auth, section)) return json(res, 404, userError("serverError.department.notFound"));
+      const parsed = defaultsBodySchema.safeParse(await readBody(req));
+      if (!parsed.success) return json(res, 400, { error: "invalid department defaults" });
+      const raw = parsed.data;
+      const defaults = writeDepartmentDefaults(section, {
+        ...(raw.modelSelection ? { modelSelection: raw.modelSelection } : {}),
+        ...(raw.approvalMode ? { approvalMode: raw.approvalMode } : {}),
+        ...(raw.mcpServers ? { mcpServers: raw.mcpServers } : {}),
+        ...(raw.soul ? { soul: raw.soul } : {}),
+      });
+      deps.broadcastDepartmentMeta?.();
+      return json(res, 200, { section, defaults, departmentMeta: departmentMetaFor(deps, auth) });
     }
     if (path === "/api/sidebar-sections/coordination" && method === "PUT") {
       const parsed = coordinationBodySchema.safeParse(await readBody(req));
@@ -139,12 +171,18 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
       if (nextName) deps.syncDefaultGroups?.(nextName);
       return json(res, 200, { sections: store.sections });
     }
-    if (method === "PUT" && path === "/api/sidebar-sections") {
+    // A department's bots. `/api/sidebar-sections` is admin-scoped; `/bots` is the same change for a Lead, who is a
+    // client session: their own department only, and only bots they can edit, in or out.
+    const leadMove = path === "/api/sidebar-sections/bots";
+    if (method === "PUT" && (path === "/api/sidebar-sections" || leadMove)) {
       const section = url.searchParams.get("section")?.trim();
-      if (!section || !store.sections.includes(section)) return json(res, 404, userError("serverError.department.notFound"));
+      if (!section || !store.sections.includes(section) || (leadMove && !deps.mayManage(auth, section))) return json(res, 404, userError("serverError.department.notFound"));
       const ids = z.array(z.string().regex(/^[\w-]+$/)).max(MAX_WORKSPACE_BOTS);
       const parsed = z.object({ addBotIds: ids, removeBotIds: ids }).strict().safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "Provide addBotIds and removeBotIds" });
+      if (leadMove && [...parsed.data.addBotIds, ...parsed.data.removeBotIds].some((id) => !deps.mayEditBot(auth, id))) {
+        return json(res, 403, { error: "Only people who can edit a bot can move it into or out of this department." });
+      }
       for (const [botIds, destination] of [[parsed.data.addBotIds, section], [parsed.data.removeBotIds, undefined]] as const) {
         for (const id of botIds) {
           const bot = store.bot(id);
@@ -155,14 +193,9 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
       if (!result.ok) return json(res, result.reason === "unavailable" ? 404 : 409, result.reason === "chief-conflict" ? userError("serverError.department.moveChiefConflict")
           : result.reason === "membership-changed" ? userError("serverError.department.membershipChanged")
           : { error: "One or more bots are unavailable" });
-      if (parsed.data.addBotIds.length > 0) {
-        const deptPeople = readDepartmentMembers(section);
-        if (deptPeople.some((p) => p.email?.includes("@"))) {
-          deps.syncDepartmentBotAccess?.(section, deptPeople, "chat");
-        }
-      }
       deps.syncDefaultGroups?.(section);
-      return json(res, 200, { sections: store.sections, bots: result.bots.map(wireBot) });
+      const visible = deps.visibleFor(auth);
+      return json(res, 200, { sections: visible.everything || !visible.member ? store.sections : visible.sections(store.sections), bots: result.bots.map(wireBot) });
     }
     if (method === "POST" && path === "/api/sidebar-sections") {
       const parsed = createSidebarSectionSchema.safeParse(await readBody(req));
@@ -189,13 +222,11 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
         return json(res, 404, { error: "one or more bots are unavailable" });
       }
       if (name && parsed.data.people?.length) {
-        const people = writeDepartmentMembers(name, normalizeDepartmentPeople(parsed.data.people));
-        if (people.some((p) => p.email?.includes("@"))) {
-          deps.syncDepartmentBotAccess?.(name, people, "chat");
-        }
+        writeDepartmentMembers(name, normalizeDepartmentPeople(parsed.data.people));
+        deps.peopleChanged?.(name);
         deps.broadcastDepartmentMeta?.();
       }
-      if (name) deps.syncDefaultGroups?.(name, Boolean(parsed.data.createDefaultGroup));
+      if (name) deps.syncDefaultGroups?.(name);
       return json(res, 200, { section: name, sections: store.sections, bots: result.bots.map(wireBot) });
     }
     return PASS;

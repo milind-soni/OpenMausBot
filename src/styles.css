@@ -1297,7 +1297,9 @@
 .chat-md :is(strong, b) {
   font-weight: 600;
 }
-[data-chat-bubble="simple"] .chat-md > * + * {
+/* Not `* + *`: a rule ending in "any element after a sibling" restyles all of a parent's children when one is put in front
+   of them (see the settings rows' hairlines below). */
+[data-chat-bubble="simple"] .chat-md > :where(:not(:first-child)) {
   margin-top: 10px;
 }
 /* No lone last word in a bubble or a reply's paragraphs. */
@@ -1939,23 +1941,26 @@ body {
 [data-settings-look] .settings-quiet[data-danger]:enabled:hover { color: var(--color-danger); }
 /* Rows in a card part with a hairline that starts where their text starts: 16 in, 60 in a card whose rows lead with an icon. */
 /* A row wrapped in a `display: contents` element (for a data hook) parts from the one above all the same. */
-[data-settings-rows] > :not([hidden]) ~ :not([hidden], .contents),
-[data-settings-rows] > :not([hidden]) ~ .contents > :first-child {
+/* "After a shown row" is :nth-child(n + 2 of shown), not `shown ~ *`: a rule whose last part is any element after a
+   sibling makes the browser restyle every child of any parent, the whole chat included, whenever one child is put in
+   front of others, as a chat's older rows are. The :where() keeps each rule's weight as before. */
+[data-settings-rows] > :nth-child(n + 2 of :where(:not([hidden]))):not(.contents),
+[data-settings-rows] > .contents:nth-child(n + 2 of :where(:not([hidden]))) > :first-child {
   background-image: linear-gradient(var(--settings-edge), var(--settings-edge));
   background-repeat: no-repeat;
   background-size: calc(100% - 32px) 0.5px;
   background-position: 16px 0;
 }
 /* Rows kept together in a `display: contents` wrapper (a group with a data hook) part from each other the same way. */
-[data-settings-rows] > .contents > :not([hidden]) ~ :not([hidden], .contents) {
+[data-settings-rows] > .contents > :nth-child(n + 2 of :where(:not([hidden]))):not(.contents) {
   background-image: linear-gradient(var(--settings-edge), var(--settings-edge));
   background-repeat: no-repeat;
   background-size: calc(100% - 32px) 0.5px;
   background-position: 16px 0;
 }
-[data-settings-rows][data-settings-icons] > :not([hidden]) ~ :not([hidden], .contents),
-[data-settings-rows][data-settings-icons] > :not([hidden]) ~ .contents > :first-child,
-[data-settings-rows][data-settings-icons] > .contents > :not([hidden]) ~ :not([hidden], .contents) {
+[data-settings-rows][data-settings-icons] > :nth-child(n + 2 of :where(:not([hidden]))):not(.contents),
+[data-settings-rows][data-settings-icons] > .contents:nth-child(n + 2 of :where(:not([hidden]))) > :first-child,
+[data-settings-rows][data-settings-icons] > .contents > :nth-child(n + 2 of :where(:not([hidden]))):not(.contents) {
   background-size: calc(100% - 76px) 0.5px;
   background-position: 60px 0;
 }
@@ -3795,6 +3800,11 @@ button:disabled.bg-danger {
   color: var(--color-ink);
   background: color-mix(in srgb, var(--mention-color) 22%, var(--color-inset));
   text-decoration-color: var(--color-ink);
+}
+/* The tone's quiet ink only just clears AA on the bare fill, so the reply quote
+   sits on the tone's darker quote surface instead of the light ink veil. */
+.user-bubble-colored [data-reply-quote] {
+  background-color: var(--bubble-quote);
 }
 .user-bubble-colored::selection,
 .user-bubble-colored *::selection {

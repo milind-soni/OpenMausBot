@@ -14,6 +14,7 @@ import type { BrowserLive } from "../browser-live.ts";
 import type { BrowserRuntime } from "../browser-runtime.ts";
 import { boatAccountResourceChangeError, vpsAliasLeftBehindNotice, vpsAliasResourceChangeError } from "../cloud-backend.ts";
 import * as composio from "../composio.ts";
+import { personalKeyRefusal, userForSavedKey } from "../composio-users.ts";
 import {
   browserProfilePartitionTarget,
   browserProfileReplacementConflict,
@@ -125,6 +126,16 @@ export interface ConfigRouteDeps {
   postiz?: Pick<Postiz, "configCheck" | "configSaved">;
 }
 
+/** True when `body` is exactly `{ profile: { avatarUrl: string } }`: the owner's own photo, the one setting besides keys a paired phone may change. */
+function isPhoneProfilePhotoPatch(body: unknown): boolean {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return false;
+  const keys = Object.keys(body);
+  if (keys.length !== 1 || keys[0] !== "profile") return false;
+  const profile = (body as { profile: unknown }).profile;
+  return typeof profile === "object" && profile !== null && !Array.isArray(profile)
+    && Object.keys(profile).length === 1 && typeof (profile as { avatarUrl?: unknown }).avatarUrl === "string";
+}
+
 /** The label that lists only this installation's VPS computers, or null when its ID can't be read. */
 function vpsEnvironmentFilter(): string | null {
   try { return `label=${vps.VPS_ENVIRONMENT_LABEL}=${vps.vpsEnvironmentId()}`; } catch { return null; }
@@ -147,8 +158,8 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
     if ((method === "PUT" || method === "PATCH") && path === "/api/config") {
       const body = await readBody(req);
       const pairedDevice = fromPairedDevice(req, auth);
-      if (pairedDevice && !isPhoneKeyPatch(body)) {
-        return json(res, 403, { error: "From a phone, only API keys can be changed. Change other settings on your computer." });
+      if (pairedDevice && !isPhoneKeyPatch(body) && !isPhoneProfilePhotoPatch(body)) {
+        return json(res, 403, { error: "From a phone, only API keys and your profile photo can be changed. Change other settings on your computer." });
       }
       if (hostedModels && ["instances", "anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "cerebras", "groq", "greenference", "modelgo", "meta", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
       const patch = parseConfigPatchForPerson(body);
@@ -436,7 +447,11 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       if (requestedComposioKey !== undefined) {
         if (requestedComposioKey.trim()) {
           try {
-            const prepared = await composio.prepareProjectSession(requestedComposioKey, cfg.composio, undefined, { reuseEarlierUser: !sharedMembership() });
+            const personal = personalKeyRefusal(requestedComposioKey);
+            if (personal) return json(res, 400, { error: personal, code: "composio_personal_key" });
+            // Security: on a server several people share, the project's other users hold other people's apps.
+            const chosen = sharedMembership() ? { current: cfg.composio, discovered: false } : await userForSavedKey(requestedComposioKey, cfg.composio);
+            const prepared = await composio.prepareProjectSession(requestedComposioKey, chosen.current, undefined, { reuseEarlierUser: !sharedMembership() && !chosen.discovered });
             patch.composio = { ...patch.composio, ...prepared };
           } catch (error) {
             return json(res, 400, { error: error instanceof Error ? error.message : String(error) });

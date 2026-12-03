@@ -395,10 +395,11 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       const unseen = group.filter((candidate) => !seen.has(factIdentity(candidate.text)));
       const lines = unseen.map((candidate) => memoryEntry(candidate.text, { source, now: now(), ...(candidate.until ? { until: candidate.until } : {}) }));
       if (!lines.length) continue;
-      const title = name.replace(/\.md$/, "").replace(/-/g, " ");
+      const title = group.find((candidate) => candidate.topicTitle)?.topicTitle || name.replace(/\.md$/, "").replace(/-/g, " ");
+      const description = group.find((candidate) => candidate.topicDescription)?.topicDescription;
       const aliases = [...new Set(group.flatMap((candidate) => candidate.topicAliases ?? []))];
       try {
-        writeMemoryTopic(botId, name, mergeTopicText(current, { title, aliases, lines }));
+        writeMemoryTopic(botId, name, mergeTopicText(current, { title, ...(description ? { description } : {}), aliases, lines }));
       } catch {
         continue;
       }
