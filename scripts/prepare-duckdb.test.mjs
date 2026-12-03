@@ -145,7 +145,7 @@ describe("staging from an install", () => {
     expect(fs.existsSync(path.join(tree, "node_modules", "zod", "package.json"))).toBe(true);
     await verifyDuckdbTree(tree, "linux", "x64", PIN, RESVG_PIN, OP_PIN, SDK_PIN);
     fs.rmSync(path.join(tree, "node_modules", "@cursor", "sdk-linux-x64", "bin", "rg"));
-    await expect(verifyDuckdbTree(tree, "linux", "x64", PIN, RESVG_PIN, OP_PIN, SDK_PIN)).rejects.toThrow(/bin\/rg/);
+    await expect(verifyDuckdbTree(tree, "linux", "x64", PIN, RESVG_PIN, OP_PIN, SDK_PIN)).rejects.toThrow(/bin[\\/]rg/);
     fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ dependencies: { "@cursor/sdk": "^6.6.6" } }));
     expect(() => pinnedCursorSdkVersion(root)).toThrow(/exact x\.y\.z version/);
   });
