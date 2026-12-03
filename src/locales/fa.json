@@ -1764,6 +1764,7 @@
   "settings.account.signedIn": "وارد شده‌اید",
   "settings.account.signedInTo": "وارد {place} شده‌اید",
   "settings.advancedMode.tooltip": "ابزارهای بیشتر در نوار کناری و همه تنظیمات در اینجا.",
+  "settings.ai.videos": "تولید ویدیو",
   "settings.ai.backupModel": "مدل پشتیبان",
   "settings.ai.images": "تصاویر",
   "settings.ai.providers": "ارائه‌دهندگان",
