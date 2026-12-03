@@ -8,6 +8,7 @@ import { StringDecoder } from "node:string_decoder";
 import { Buffer } from "node:buffer";
 import { jsonError, jsonOk, httpStatusFromCode } from "./response.ts";
 import { isValidBase64, validatePng, validateJpeg } from "./image.ts";
+import { parseS3Config, createS3SnapshotManager, type S3SnapshotManager } from "./s3-snapshot.ts";
 
 export interface ProcessSpawner {
   spawn(command: string, args: string[], options: { cwd: string; env: Record<string, string>; detached: boolean; signal: AbortSignal }): ChildProcess;
@@ -308,6 +309,7 @@ export interface GatewayConfig {
   cuaSocket: string;
   processSpawner?: ProcessSpawner;
   cuaSpawner?: CuaSpawner;
+  s3SnapshotManager?: S3SnapshotManager;
 }
 
 export interface GatewayHandle {
@@ -322,6 +324,7 @@ export function createGateway(config: GatewayConfig): GatewayHandle {
   const cuaSocket = config.cuaSocket;
   const processSpawner = config.processSpawner ?? realProcessSpawner;
   const cuaSpawner = config.cuaSpawner ?? realCuaSpawner;
+  const s3Manager: S3SnapshotManager | null = config.s3SnapshotManager ?? null;
 
   const mcpState = createMcpState();
 
@@ -391,21 +394,35 @@ export function createGateway(config: GatewayConfig): GatewayHandle {
       res.end(jsonError("method_not_allowed", "method not allowed"));
       return;
     }
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(jsonOk({ ok: true, protocolVersion: 1 }));
+    const healthData: Record<string, unknown> = { ok: true, protocolVersion: 1 };
+    if (s3Manager) {
+      const s3Health = s3Manager.healthInfo();
+      Object.assign(healthData, s3Health);
+      if (s3Manager.isConflict()) {
+        healthData.ok = false;
+      }
+    }
+    const statusCode = s3Manager?.isConflict() ? 503 : 200;
+    res.writeHead(statusCode, { "content-type": "application/json" });
+    res.end(jsonOk(healthData));
   }
 
   function handleCapabilities(req: IncomingMessage, res: ServerResponse): void {
     if (!requireAuth(req, res, tokenSha256)) return;
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(jsonOk({
+    const caps: Record<string, unknown> = {
       protocolVersion: 1,
       workspace: ".",
       exec: { defaultTimeoutSeconds: 60, maxTimeoutSeconds: 300, maxOutputBytes: 20000 },
       files: { maxBytes: 16777216 },
       screenshot: { maxBytes: 16777216 },
       mcp: { transport: "streamable-http", maxFrameBytes: 33554432 },
-    }));
+    };
+    if (s3Manager) {
+      const s3Caps = s3Manager.capabilitiesAdditions();
+      Object.assign(caps, s3Caps);
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(jsonOk(caps));
   }
 
   async function handleExec(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -413,6 +430,11 @@ export function createGateway(config: GatewayConfig): GatewayHandle {
     if (req.method !== "POST") {
       res.writeHead(405, { "content-type": "application/json" });
       res.end(jsonError("method_not_allowed", "method not allowed"));
+      return;
+    }
+    if (s3Manager?.isConflict()) {
+      res.writeHead(503, { "content-type": "application/json" });
+      res.end(jsonError("service_unavailable", "workspace conflict: another instance holds the lease"));
       return;
     }
     const ct = (req.headers["content-type"] ?? "").toLowerCase();
@@ -988,6 +1010,11 @@ export function createGateway(config: GatewayConfig): GatewayHandle {
         }
       }
       execChildren.clear();
+      if (s3Manager) {
+        s3Manager.stopPeriodicSync();
+        await s3Manager.finalSync(30000);
+        await s3Manager.releaseLease();
+      }
       return new Promise((resolve) => {
         server.close(() => resolve());
         setTimeout(() => resolve(), 5000).unref();
@@ -995,5 +1022,12 @@ export function createGateway(config: GatewayConfig): GatewayHandle {
     },
   };
 
+  if (s3Manager) {
+    s3Manager.startPeriodicSync();
+  }
+
   return handle;
 }
+
+export { parseS3Config, createS3SnapshotManager };
+export type { S3SnapshotManager };

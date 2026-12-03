@@ -1,12 +1,13 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { request as httpRequest, type IncomingMessage } from "node:http";
-import { mkdtempSync, writeFileSync, symlinkSync, mkdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, symlinkSync, mkdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createGateway, type GatewayHandle, type ProcessSpawner, type CuaSpawner } from "./server.ts";
+import { createGateway, type GatewayHandle, type ProcessSpawner, type CuaSpawner, createS3SnapshotManager } from "./server.ts";
+import type { S3SnapshotConfig, Clock, WorkspaceArchiver } from "./s3-snapshot.ts";
 
 const TOKEN = "a".repeat(32);
 const TOKEN_SHA256 = createHash("sha256").update(TOKEN, "utf8").digest("hex");
@@ -816,6 +817,444 @@ describe("computer-gateway", () => {
     it("returns 405 for DELETE on /v1/exec", async () => {
       const res = await httpDelete(`${baseUrl}/v1/exec`, TOKEN);
       assert.equal(res.status, 405);
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// S3 snapshot integration tests (via createGateway wiring)
+// ---------------------------------------------------------------------------
+
+describe("S3 snapshot integration", () => {
+  // In-memory fake S3 for integration tests
+  class FakeS3 {
+    objects = new Map<string, { body: Buffer; etag: string }>();
+    private etagCounter = 0;
+
+    nextEtag(): string {
+      this.etagCounter++;
+      return `"etag-${this.etagCounter}"`;
+    }
+
+    reset(): void {
+      this.objects.clear();
+      this.etagCounter = 0;
+    }
+
+    putObject(key: string, body: Buffer, _contentType: string, ifMatch?: string, ifNoneMatch?: string): { etag: string } | { preconditionFailed: true } {
+      const existing = this.objects.get(key);
+      if (ifMatch !== undefined) {
+        if (!existing || existing.etag !== ifMatch) return { preconditionFailed: true };
+      }
+      if (ifNoneMatch === "*") {
+        if (existing) return { preconditionFailed: true };
+      }
+      const etag = this.nextEtag();
+      this.objects.set(key, { body: Buffer.from(body), etag });
+      return { etag };
+    }
+
+    getObject(key: string): { body: Buffer; etag: string } | null {
+      const obj = this.objects.get(key);
+      if (!obj) return null;
+      return { body: Buffer.from(obj.body), etag: obj.etag };
+    }
+
+    listObjects(prefix: string): Array<{ key: string; etag?: string }> {
+      const results: Array<{ key: string; etag?: string }> = [];
+      for (const [key, obj] of this.objects) {
+        if (key.startsWith(prefix)) results.push({ key, etag: obj.etag });
+      }
+      return results;
+    }
+
+    deleteObject(key: string): void {
+      this.objects.delete(key);
+    }
+  }
+
+  function createFakeS3Client(fake: FakeS3): any {
+    return {
+      send: async (cmd: any) => {
+        const input = cmd.input;
+        if (cmd.constructor.name === "PutObjectCommand") {
+          const result = fake.putObject(input.Key, Buffer.from(input.Body), input.ContentType ?? "application/octet-stream", input.IfMatch, input.IfNoneMatch);
+          if ("preconditionFailed" in result) {
+            const err = new Error("PreconditionFailed") as any;
+            err.name = "PreconditionFailed";
+            err.$metadata = { httpStatusCode: 412 };
+            throw err;
+          }
+          return { ETag: result.etag };
+        }
+        if (cmd.constructor.name === "GetObjectCommand") {
+          const obj = fake.getObject(input.Key);
+          if (!obj) {
+            const err = new Error("NoSuchKey") as any;
+            err.name = "NoSuchKey";
+            err.$metadata = { httpStatusCode: 404 };
+            throw err;
+          }
+          return { Body: { transformToByteArray: async () => new Uint8Array(obj.body) }, ETag: obj.etag };
+        }
+        if (cmd.constructor.name === "ListObjectsV2Command") {
+          const objects = fake.listObjects(input.Prefix);
+          return { Contents: objects.map((o) => ({ Key: o.key, ETag: o.etag })), IsTruncated: false };
+        }
+        if (cmd.constructor.name === "DeleteObjectCommand") {
+          fake.deleteObject(input.Key);
+          return {};
+        }
+        throw new Error(`Unknown command: ${cmd.constructor.name}`);
+      },
+    };
+  }
+
+  const EXCLUDE_PATTERNS = ["node_modules", ".cache", "Cache", "Code Cache", "GPUCache", ".npm", ".pnpm", "__pycache__", ".git", ".svn", ".hg"];
+
+  function shouldExclude(entryPath: string): boolean {
+    const parts = entryPath.split("/");
+    for (const part of parts) {
+      if (EXCLUDE_PATTERNS.includes(part)) return true;
+    }
+    return false;
+  }
+
+  async function createFakeArchive(sourceDir: string, destPath: string, maxBytes: number): Promise<void> {
+    const { create } = await import("tar");
+    const tmpPath = destPath + ".tmp";
+    await create({ file: tmpPath, cwd: sourceDir, portable: true, gzip: true, filter: (path: string) => !shouldExclude(path) }, ["."]);
+    const st = await import("node:fs/promises").then((m) => m.stat(tmpPath));
+    if (st.size > maxBytes) {
+      await import("node:fs/promises").then((m) => m.unlink(tmpPath).catch(() => {}));
+      throw new Error(`Archive size ${st.size} exceeds max ${maxBytes} bytes`);
+    }
+    await import("node:fs/promises").then((m) => m.rename(tmpPath, destPath).catch(() => {}));
+  }
+
+  async function extractFakeArchive(srcPath: string, targetDir: string): Promise<void> {
+    const { extract } = await import("tar");
+    await extract({ file: srcPath, cwd: targetDir, portable: true });
+  }
+
+  const fakeArchiver: WorkspaceArchiver = {
+    createArchive: createFakeArchive,
+    extractArchive: extractFakeArchive,
+  };
+
+  function makeS3Config(overrides?: Partial<S3SnapshotConfig>): S3SnapshotConfig {
+    return {
+      bucket: "test-bucket",
+      prefix: "test-prefix",
+      region: "us-east-1",
+      computerUid: "test-computer",
+      syncIntervalSeconds: 30,
+      snapshotRetention: 3,
+      maxArchiveBytes: 1073741824,
+      ...overrides,
+    } as S3SnapshotConfig;
+  }
+
+  function makeWorkspace(): string {
+    const dir = mkdtempSync(join(tmpdir(), "cg-s3-int-"));
+    writeFileSync(join(dir, "hello.txt"), "hello world");
+    return dir;
+  }
+
+  describe("no-S3 mode (no manager passed)", () => {
+    it("health returns ok without s3Snapshot field", async () => {
+      const ws = makeWorkspace();
+      const h = createGateway({
+        tokenSha256: TOKEN_SHA256,
+        port: 0,
+        workspace: ws,
+        cuaExecutable: "node",
+        cuaSocket: "/tmp/test.sock",
+        processSpawner: new FakeProcessSpawner(),
+        cuaSpawner: new FakeCuaSpawner(cuaResponderScript),
+      });
+      await new Promise<void>((resolve) => h.server.listen(0, "127.0.0.1", resolve));
+      const addr = h.server.address();
+      const p = addr && typeof addr === "object" ? addr.port : 0;
+      const res = await httpGet(`http://127.0.0.1:${p}/health`);
+      assert.equal(res.status, 200);
+      const body = JSON.parse(res.body);
+      assert.equal(body.ok, true);
+      assert.equal(body.s3Snapshot, undefined);
+      await h.close();
+    });
+
+    it("capabilities does not include s3Snapshot", async () => {
+      const ws = makeWorkspace();
+      const h = createGateway({
+        tokenSha256: TOKEN_SHA256,
+        port: 0,
+        workspace: ws,
+        cuaExecutable: "node",
+        cuaSocket: "/tmp/test.sock",
+        processSpawner: new FakeProcessSpawner(),
+        cuaSpawner: new FakeCuaSpawner(cuaResponderScript),
+      });
+      await new Promise<void>((resolve) => h.server.listen(0, "127.0.0.1", resolve));
+      const addr = h.server.address();
+      const p = addr && typeof addr === "object" ? addr.port : 0;
+      const res = await httpGet(`http://127.0.0.1:${p}/v1/capabilities`, TOKEN);
+      assert.equal(res.status, 200);
+      const body = JSON.parse(res.body);
+      assert.equal(body.s3Snapshot, undefined);
+      await h.close();
+    });
+  });
+
+  describe("S3 mode with manager", () => {
+    it("health includes s3Snapshot state after restore", async () => {
+      const fake = new FakeS3();
+      const fakeClient = createFakeS3Client(fake);
+      const ws = makeWorkspace();
+      const config = makeS3Config();
+      let now = 1000000;
+      const clock: Clock = { now: () => now };
+
+      const manager = createS3SnapshotManager(config, ws, {
+        clock,
+        s3Client: fakeClient,
+        archiver: fakeArchiver,
+        timer: (_cb, _ms) => ({ clear: () => {} }),
+      });
+      await manager.restore();
+
+      const h = createGateway({
+        tokenSha256: TOKEN_SHA256,
+        port: 0,
+        workspace: ws,
+        cuaExecutable: "node",
+        cuaSocket: "/tmp/test.sock",
+        processSpawner: new FakeProcessSpawner(),
+        cuaSpawner: new FakeCuaSpawner(cuaResponderScript),
+        s3SnapshotManager: manager,
+      });
+      await new Promise<void>((resolve) => h.server.listen(0, "127.0.0.1", resolve));
+      const addr = h.server.address();
+      const p = addr && typeof addr === "object" ? addr.port : 0;
+
+      const res = await httpGet(`http://127.0.0.1:${p}/health`);
+      assert.equal(res.status, 200);
+      const body = JSON.parse(res.body);
+      assert.equal(body.ok, true);
+      assert(body.s3Snapshot);
+      assert.equal(body.s3Snapshot.enabled, true);
+      assert.equal(body.s3Snapshot.conflict, false);
+      assert.equal(body.s3Snapshot.generation, 0);
+
+      await h.close();
+    });
+
+    it("capabilities includes s3Snapshot", async () => {
+      const fake = new FakeS3();
+      const fakeClient = createFakeS3Client(fake);
+      const ws = makeWorkspace();
+      const config = makeS3Config();
+      let now = 1000000;
+      const clock: Clock = { now: () => now };
+
+      const manager = createS3SnapshotManager(config, ws, {
+        clock,
+        s3Client: fakeClient,
+        archiver: fakeArchiver,
+        timer: (_cb, _ms) => ({ clear: () => {} }),
+      });
+      await manager.restore();
+
+      const h = createGateway({
+        tokenSha256: TOKEN_SHA256,
+        port: 0,
+        workspace: ws,
+        cuaExecutable: "node",
+        cuaSocket: "/tmp/test.sock",
+        processSpawner: new FakeProcessSpawner(),
+        cuaSpawner: new FakeCuaSpawner(cuaResponderScript),
+        s3SnapshotManager: manager,
+      });
+      await new Promise<void>((resolve) => h.server.listen(0, "127.0.0.1", resolve));
+      const addr = h.server.address();
+      const p = addr && typeof addr === "object" ? addr.port : 0;
+
+      const res = await httpGet(`http://127.0.0.1:${p}/v1/capabilities`, TOKEN);
+      assert.equal(res.status, 200);
+      const body = JSON.parse(res.body);
+      assert(body.s3Snapshot);
+      assert.equal(body.s3Snapshot.enabled, true);
+
+      await h.close();
+    });
+
+    it("exec is refused when in conflict (503)", async () => {
+      const fake = new FakeS3();
+      const fakeClient = createFakeS3Client(fake);
+      const ws = makeWorkspace();
+      const config = makeS3Config();
+      let now = 1000000;
+      const clock: Clock = { now: () => now };
+
+      const manager = createS3SnapshotManager(config, ws, {
+        clock,
+        s3Client: fakeClient,
+        archiver: fakeArchiver,
+        timer: (_cb, _ms) => ({ clear: () => {} }),
+      });
+      await manager.restore();
+
+      // Force conflict by writing a sync then having another writer change the manifest
+      writeFileSync(join(ws, "f1.txt"), "v1");
+      await manager.sync();
+
+      // Another writer changes the manifest (different ETag)
+      const manifestObj = fake.getObject("test-prefix/workspaces/test-computer/manifest.json");
+      const manifest = JSON.parse(manifestObj!.body.toString("utf8"));
+      manifest.generation = 99;
+      fake.putObject("test-prefix/workspaces/test-computer/manifest.json", Buffer.from(JSON.stringify(manifest), "utf8"), "application/json");
+
+      writeFileSync(join(ws, "f2.txt"), "v2");
+      await manager.sync();
+      assert(manager.isConflict());
+
+      const h = createGateway({
+        tokenSha256: TOKEN_SHA256,
+        port: 0,
+        workspace: ws,
+        cuaExecutable: "node",
+        cuaSocket: "/tmp/test.sock",
+        processSpawner: new FakeProcessSpawner(),
+        cuaSpawner: new FakeCuaSpawner(cuaResponderScript),
+        s3SnapshotManager: manager,
+      });
+      await new Promise<void>((resolve) => h.server.listen(0, "127.0.0.1", resolve));
+      const addr = h.server.address();
+      const p = addr && typeof addr === "object" ? addr.port : 0;
+
+      // Health should report not-ok
+      const healthRes = await httpGet(`http://127.0.0.1:${p}/health`);
+      assert.equal(healthRes.status, 503);
+      const healthBody = JSON.parse(healthRes.body);
+      assert.equal(healthBody.ok, false);
+      assert.equal(healthBody.s3Snapshot.conflict, true);
+
+      // Exec should be refused
+      const execRes = await httpPost(`http://127.0.0.1:${p}/v1/exec`, JSON.stringify({ command: "echo hi" }), "application/json", TOKEN);
+      assert.equal(execRes.status, 503);
+      const execBody = JSON.parse(execRes.body);
+      assert.equal(execBody.error.code, "service_unavailable");
+
+      await h.close();
+    });
+
+    it("restore-then-sync roundtrip through gateway close", async () => {
+      const fake = new FakeS3();
+      const fakeClient = createFakeS3Client(fake);
+      const ws = makeWorkspace();
+      const config = makeS3Config();
+      let now = 1000000;
+      const clock: Clock = { now: () => now };
+
+      const manager = createS3SnapshotManager(config, ws, {
+        clock,
+        s3Client: fakeClient,
+        archiver: fakeArchiver,
+        timer: (_cb, _ms) => ({ clear: () => {} }),
+      });
+      await manager.restore();
+
+      // Write some content and sync
+      writeFileSync(join(ws, "data.txt"), "test data");
+      await manager.sync();
+      assert.equal(manager.getState().generation, 1);
+
+      const h = createGateway({
+        tokenSha256: TOKEN_SHA256,
+        port: 0,
+        workspace: ws,
+        cuaExecutable: "node",
+        cuaSocket: "/tmp/test.sock",
+        processSpawner: new FakeProcessSpawner(),
+        cuaSpawner: new FakeCuaSpawner(cuaResponderScript),
+        s3SnapshotManager: manager,
+      });
+      await new Promise<void>((resolve) => h.server.listen(0, "127.0.0.1", resolve));
+
+      // Close should trigger final sync and release lease
+      await h.close();
+
+      // Lease should be released
+      const leaseObj = fake.getObject("test-prefix/workspaces/test-computer/lease");
+      assert(!leaseObj);
+
+      // Verify we can restore into a fresh workspace
+      const restoreDir = mkdtempSync(join(tmpdir(), "cg-s3-restore-"));
+      const restoreManager = createS3SnapshotManager(config, restoreDir, {
+        clock,
+        s3Client: fakeClient,
+        archiver: fakeArchiver,
+        timer: (_cb, _ms) => ({ clear: () => {} }),
+      });
+      await restoreManager.restore();
+
+      assert(existsSync(join(restoreDir, "data.txt")));
+      assert.equal(readFileSync(join(restoreDir, "data.txt"), "utf8"), "test data");
+      assert(existsSync(join(restoreDir, "hello.txt")));
+      assert.equal(readFileSync(join(restoreDir, "hello.txt"), "utf8"), "hello world");
+
+      await restoreManager.releaseLease();
+    });
+
+    it("close with conflict skips final sync and releases lease", async () => {
+      const fake = new FakeS3();
+      const fakeClient = createFakeS3Client(fake);
+      const ws = makeWorkspace();
+      const config = makeS3Config();
+      let now = 1000000;
+      const clock: Clock = { now: () => now };
+
+      const manager = createS3SnapshotManager(config, ws, {
+        clock,
+        s3Client: fakeClient,
+        archiver: fakeArchiver,
+        timer: (_cb, _ms) => ({ clear: () => {} }),
+      });
+      await manager.restore();
+
+      // Force conflict
+      writeFileSync(join(ws, "f1.txt"), "v1");
+      await manager.sync();
+
+      const manifestObj = fake.getObject("test-prefix/workspaces/test-computer/manifest.json");
+      const manifest = JSON.parse(manifestObj!.body.toString("utf8"));
+      manifest.generation = 99;
+      fake.putObject("test-prefix/workspaces/test-computer/manifest.json", Buffer.from(JSON.stringify(manifest), "utf8"), "application/json");
+
+      writeFileSync(join(ws, "f2.txt"), "v2");
+      await manager.sync();
+      assert(manager.isConflict());
+
+      const h = createGateway({
+        tokenSha256: TOKEN_SHA256,
+        port: 0,
+        workspace: ws,
+        cuaExecutable: "node",
+        cuaSocket: "/tmp/test.sock",
+        processSpawner: new FakeProcessSpawner(),
+        cuaSpawner: new FakeCuaSpawner(cuaResponderScript),
+        s3SnapshotManager: manager,
+      });
+      await new Promise<void>((resolve) => h.server.listen(0, "127.0.0.1", resolve));
+
+      await h.close();
+
+      // Lease should be released
+      const leaseObj = fake.getObject("test-prefix/workspaces/test-computer/lease");
+      assert(!leaseObj);
+
+      // Generation should still be 1 (no final sync write)
+      assert.equal(manager.getState().generation, 1);
     });
   });
 });
