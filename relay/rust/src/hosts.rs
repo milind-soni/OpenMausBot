@@ -1,9 +1,9 @@
 use crate::limits::TokenBucket;
-use crate::log::{hid8, LogEvent};
+use crate::log::{LogEvent, hid8};
 use crate::metrics::{CounterName, PeakName};
 use crate::server::{
-    close_ws, read_first_message, send_text_ws, FirstMessage, RelayCtx, ServerWs, SocketCmd,
-    SocketGuard, SplicedData,
+    FirstMessage, RelayCtx, ServerWs, SocketCmd, SocketGuard, SplicedData, close_ws,
+    read_first_message, send_text_ws,
 };
 use crate::splice::run_spliced_session;
 use crate::token::verify_token;
@@ -103,10 +103,11 @@ impl Hosts {
     }
 
     pub fn release_if_empty(&mut self, hid_text: &str) {
-        if let Some(entry) = self.by_hid.get(hid_text) {
-            if entry.control_id.is_none() && entry.sessions.is_empty() {
-                self.by_hid.remove(hid_text);
-            }
+        if let Some(entry) = self.by_hid.get(hid_text)
+            && entry.control_id.is_none()
+            && entry.sessions.is_empty()
+        {
+            self.by_hid.remove(hid_text);
         }
     }
 
@@ -130,7 +131,10 @@ impl Hosts {
     }
 
     pub fn connected_count(&self) -> usize {
-        self.by_hid.values().filter(|e| e.control_id.is_some()).count()
+        self.by_hid
+            .values()
+            .filter(|e| e.control_id.is_some())
+            .count()
     }
 
     pub fn pending_count(&self) -> usize {
@@ -251,16 +255,14 @@ pub async fn handle_control(
         return;
     };
 
-    let claims = match verify_token(
-        &token_str,
-        &ctx.config.token_keys,
-        ctx.wall_seconds(),
-        None,
-    ) {
+    let claims = match verify_token(&token_str, &ctx.config.token_keys, ctx.wall_seconds(), None) {
         Ok(c) => c,
         Err(reason) => {
-            ctx.metrics
-                .inc(CounterName::RelayTokenRejectedTotal, Some(reason.as_str()), 1);
+            ctx.metrics.inc(
+                CounterName::RelayTokenRejectedTotal,
+                Some(reason.as_str()),
+                1,
+            );
             close_ws(&mut ws, &ctx, close::TOKEN_INVALID, "").await;
             return;
         }
@@ -322,10 +324,8 @@ pub async fn handle_control(
 
     let ping_interval = Duration::from_millis(ctx.config.limits.ping_interval_ms);
     let pong_timeout = Duration::from_millis(ctx.config.limits.pong_timeout_ms);
-    let mut ping_ticker = tokio::time::interval_at(
-        tokio::time::Instant::now() + ping_interval,
-        ping_interval,
-    );
+    let mut ping_ticker =
+        tokio::time::interval_at(tokio::time::Instant::now() + ping_interval, ping_interval);
     let mut awaiting_pong = false;
     let pong_sleep = tokio::time::sleep(Duration::from_secs(86_400 * 365));
     tokio::pin!(pong_sleep);
@@ -431,8 +431,8 @@ pub async fn handle_control(
                             let to_close = {
                                 let mut hosts = ctx.hosts.lock().unwrap();
                                 let mut revoked = Vec::new();
-                                if let Some(entry) = hosts.get_mut(&hid_text) {
-                                    if entry.control_id == Some(socket_id) {
+                                if let Some(entry) = hosts.get_mut(&hid_text)
+                                    && entry.control_id == Some(socket_id) {
                                         entry.admission = set;
                                         for slot in entry.sessions.values() {
                                             if !contains_hash(&entry.admission, slot.adm_hash()) {
@@ -440,7 +440,6 @@ pub async fn handle_control(
                                             }
                                         }
                                     }
-                                }
                                 revoked
                             };
                             for tx in to_close {
@@ -502,12 +501,12 @@ fn cleanup_control(
 ) {
     {
         let mut hosts = ctx.hosts.lock().unwrap();
-        if let Some(entry) = hosts.get_mut(hid_text) {
-            if entry.control_id == Some(socket_id) {
-                entry.control_id = None;
-                entry.control_tx = None;
-                entry.admission.clear();
-            }
+        if let Some(entry) = hosts.get_mut(hid_text)
+            && entry.control_id == Some(socket_id)
+        {
+            entry.control_id = None;
+            entry.control_tx = None;
+            entry.admission.clear();
         }
         hosts.release_if_empty(hid_text);
     }
@@ -738,8 +737,11 @@ pub async fn handle_data(
     ) {
         Ok(c) => c,
         Err(reason) => {
-            ctx.metrics
-                .inc(CounterName::RelayTokenRejectedTotal, Some(reason.as_str()), 1);
+            ctx.metrics.inc(
+                CounterName::RelayTokenRejectedTotal,
+                Some(reason.as_str()),
+                1,
+            );
             close_ws(&mut ws, &ctx, close::TOKEN_INVALID, "").await;
             return;
         }
@@ -748,25 +750,22 @@ pub async fn handle_data(
     let splice_tx = {
         let mut hosts = ctx.hosts.lock().unwrap();
         let mut tx_out = None;
-        if let Some(entry) = hosts.get_mut(&claims.hid_text) {
-            if let Some(slot) = entry.sessions.get_mut(&claim.sid) {
-                if let SessionSlot::Pending {
-                    adm_hash,
-                    splice_tx,
-                    cmd_tx,
-                } = slot
-                {
-                    if let Some(tx) = splice_tx.take() {
-                        let hash = *adm_hash;
-                        let cmd = cmd_tx.clone();
-                        *slot = SessionSlot::Spliced {
-                            adm_hash: hash,
-                            cmd_tx: cmd,
-                        };
-                        tx_out = Some(tx);
-                    }
-                }
-            }
+        if let Some(entry) = hosts.get_mut(&claims.hid_text)
+            && let Some(slot) = entry.sessions.get_mut(&claim.sid)
+            && let SessionSlot::Pending {
+                adm_hash,
+                splice_tx,
+                cmd_tx,
+            } = slot
+            && let Some(tx) = splice_tx.take()
+        {
+            let hash = *adm_hash;
+            let cmd = cmd_tx.clone();
+            *slot = SessionSlot::Spliced {
+                adm_hash: hash,
+                cmd_tx: cmd,
+            };
+            tx_out = Some(tx);
         }
         tx_out
     };
