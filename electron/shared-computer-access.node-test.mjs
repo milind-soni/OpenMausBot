@@ -430,7 +430,9 @@ test("Windows terminal receives Windows system folders and preserves UTF-8 outpu
   const envOut = await run('Write-Output "ENV=$env:LOCALAPPDATA|$env:APPDATA|$env:ProgramData|$env:SystemDrive|$env:windir|$env:ComSpec|$env:PYTHONUTF8|$env:PYTHONIOENCODING|$env:OPENAI_API_KEY"');
   assert.equal(envOut.exitCode, 0);
   const expectedEnv = `ENV=C:\\Users\\fixture\\AppData\\Local|C:\\Users\\fixture\\AppData\\Roaming|${process.env.ProgramData ?? ""}|${process.env.SystemDrive ?? ""}|${process.env.windir ?? ""}|${process.env.ComSpec ?? ""}|1|utf-8|`;
-  assert.ok(envOut.output.includes(expectedEnv), `expected ${JSON.stringify(expectedEnv)} in ${JSON.stringify(envOut.output)}`);
+  const envLine = envOut.output.split(/\r?\n/).find(line => line.startsWith("ENV="));
+  assert.equal(envLine, expectedEnv);
+  assert.ok(!envOut.output.includes("sk-not-for-the-terminal"));
 
   const utf8Out = await run('Write-Output "한국어 테스트 🚀"; [Console]::Error.WriteLine("오류"); exit 7');
   assert.equal(utf8Out.exitCode, 7);
