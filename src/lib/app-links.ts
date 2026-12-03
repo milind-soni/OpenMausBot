@@ -42,6 +42,17 @@ export function platformLabel(platform?: string): string | null {
   return (platform && PLATFORM_NAMES[platform]) ?? null;
 }
 
+/** A server-supplied link the page may follow: web addresses only, so a `javascript:` or `data:` value cannot run here. */
+export function safeHttpUrl(value: string | null | undefined): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function openExternalLink(url: string): Promise<void> {
   if (window.ogb?.openExternal) {
     await window.ogb.openExternal(ownerPageId(url) ? await ownerPageOnce(url) : url);
