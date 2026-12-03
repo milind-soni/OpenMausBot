@@ -30,7 +30,7 @@ const runIdle = async (left = 50) => { const next = idle.shift(); expect(next, "
 
 // The themes and grammars are real dynamic imports, which Vitest's module runner resolves over a varying number of
 // event-loop turns; once they are loaded, a colouring finishes within `settle`. The warm-up waits for the colouring
-// itself, not for a poll with a deadline: a loaded runner took longer than vi.waitFor's one second to load them.
+// itself, not for a poll with vi.waitFor's one-second deadline, which a slow enough runner could miss.
 beforeAll(async () => {
   const coloured = new Promise<void>((done) => {
     shiki.codeToHtml.mockImplementationOnce(async (code: string) => {
