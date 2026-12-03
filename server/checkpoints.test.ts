@@ -21,8 +21,8 @@ function workspace() {
   seq += 1;
   return { bot: `ckpt-test-bot-${seq}`, cwd };
 }
-function shadowOf(bot: string, cwd: string): string {
-  return join(CHECKPOINTS_DIR, bot, createHash("sha256").update(realpathSync(cwd)).digest("hex").slice(0, 16));
+function shadowOf(_bot: string, cwd: string): string {
+  return join(CHECKPOINTS_DIR, "_shared", createHash("sha256").update(realpathSync(cwd)).digest("hex").slice(0, 16));
 }
 
 function snapshotsIn(bot: string, cwd: string): { hash: string; label: string }[] {
@@ -69,6 +69,34 @@ function userGit(cwd: string, ...args: string[]): string {
 }
 
 describe("snapshot", () => {
+  it("shares one object store across bots while retaining both active restore points", async () => {
+    const { bot, cwd } = workspace();
+    const otherBot = `${bot}-other`;
+    writeFileSync(join(cwd, "a.txt"), "first");
+    const first = await snapshot(bot, cwd, "first bot", undefined, { pin: "first-pin" });
+    writeFileSync(join(cwd, "a.txt"), "second");
+    const second = await snapshot(otherBot, cwd, "second bot", undefined, { pin: "second-pin" });
+    const shadow = shadowOf(bot, cwd);
+    expect(shadowOf(otherBot, cwd)).toBe(shadow);
+    expect(existsSync(join(CHECKPOINTS_DIR, bot))).toBe(false);
+    expect(existsSync(join(CHECKPOINTS_DIR, otherBot))).toBe(false);
+    expect(userGit(shadow, "show", `${first}:a.txt`)).toBe("first");
+    expect(userGit(shadow, "show", `${second}:a.txt`)).toBe("second");
+    expect(await diffWorkingTree(bot, cwd, first!)).toEqual({ changed: ["a.txt"], added: [], deleted: [] });
+    await release(bot, cwd, "first-pin");
+    await release(otherBot, cwd, "second-pin");
+  });
+
+  it("keeps another bot's pinned restore point through shared garbage collection", async () => {
+    const { bot, cwd } = workspace();
+    const otherBot = `${bot}-other`;
+    writeFileSync(join(cwd, "a.txt"), "first bot's turn");
+    const first = await snapshot(bot, cwd, "first bot", undefined, { pin: "first-pin" });
+    await churnUntilCollected(otherBot, cwd);
+    expect(userGit(shadowOf(bot, cwd), "show", `${first}:a.txt`)).toBe("first bot's turn");
+    await release(bot, cwd, "first-pin");
+  });
+
   it("cancels optional digest capture without disabling later checkpoints", async () => {
     const { bot, cwd } = workspace();
     writeFileSync(join(cwd, "a.txt"), "one");
@@ -265,8 +293,7 @@ describe("snapshot", () => {
     await snapshot(bot, cwd, "before cache tag");
     writeFileSync(join(cache, "CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55\n");
     const latest = await snapshot(bot, cwd, "tagged cache");
-    const shadow = join(CHECKPOINTS_DIR, bot,
-      createHash("sha256").update(realpathSync(cwd)).digest("hex").slice(0, 16));
+    const shadow = shadowOf(bot, cwd);
     expect(userGit(shadow, "ls-tree", "-r", "--name-only", latest!).trim()).toBe("a.txt");
   });
 
@@ -289,8 +316,7 @@ describe("snapshot", () => {
     const { bot, cwd } = workspace();
     writeFileSync(join(cwd, "a.txt"), "old");
     await snapshot(bot, cwd, "original");
-    const shadow = join(CHECKPOINTS_DIR, bot,
-      createHash("sha256").update(realpathSync(cwd)).digest("hex").slice(0, 16));
+    const shadow = shadowOf(bot, cwd);
     for (const text of ["middle", "latest"]) {
       writeFileSync(join(cwd, "a.txt"), text);
       userGit(shadow, "--work-tree", cwd, "add", "-A");

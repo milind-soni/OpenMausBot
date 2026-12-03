@@ -1,4 +1,4 @@
-// Per-turn workspace checkpoints: a shadow git repository per bot+folder.
+// Per-turn workspace checkpoints: a shadow git repository per folder.
 // The user's own .git is never read, written or locked: every git call sets GIT_DIR to the shadow repo and GIT_WORK_TREE to the folder.
 // Best-effort: nothing here throws into the turn path; a git failure turns checkpoints off for that bot, a timeout for that folder.
 //
@@ -190,9 +190,9 @@ export function refusalReason(cwd: string): string | null {
   return null;
 }
 
-function shadowDir(botId: string, cwd: string): string {
+function shadowDir(_botId: string, cwd: string): string {
   const key = createHash("sha256").update(resolve(cwd)).digest("hex").slice(0, 16);
-  return join(CHECKPOINTS_DIR, botId, key);
+  return join(CHECKPOINTS_DIR, "_shared", key);
 }
 
 // The index file a shadow's git calls use: `index`, or the one leaveLockedIndex() moved it to.
@@ -865,12 +865,11 @@ export async function prime(botId: string, cwd: string, signal?: AbortSignal): P
   });
 }
 
-/** Resolves once no git of this process is running or waiting on any of the bot's shadows: its folder can then be removed.
- * A collection queued or running there is stopped first. */
+/** Waits for a deleted bot's legacy shadows before that bot's checkpoint folder is removed. Shared shadows are retained. */
 export async function quiet(botId: string): Promise<void> {
-  const mine = (shadow: string) => shadow.startsWith(join(CHECKPOINTS_DIR, botId) + sep);
-  for (const [shadow, stop] of collecting) if (mine(shadow)) stop.abort();
-  await Promise.all([...chains].filter(([shadow]) => mine(shadow)).map(([, tail]) => tail));
+  const legacy = (shadow: string) => shadow.startsWith(join(CHECKPOINTS_DIR, botId) + sep);
+  for (const [shadow, stop] of collecting) if (legacy(shadow)) stop.abort();
+  await Promise.all([...chains].filter(([shadow]) => legacy(shadow)).map(([, tail]) => tail));
 }
 
 /** At shutdown: no collection is left running behind the server. */

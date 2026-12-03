@@ -210,7 +210,10 @@ export class EventBus {
 
   private enqueue(event: RuntimeEvent) {
     // People paste this log into bug reports: scrub credential-shaped content as the native tee does.
-    const line = JSON.stringify(redactSecrets(event));
+    const logged = event.type === "item.completed" && event.itemType === "assistant_image"
+      ? { ...event, data: `[image data omitted: ${event.data.length} chars]` }
+      : event;
+    const line = JSON.stringify(redactSecrets(logged));
     const bytes = Buffer.byteLength(line);
     const overCount = this.queued.length >= this.limits.queueEvents;
     const overBytes = this.queued.length > 0 && this.queuedBytes + bytes > this.limits.queueBytes;

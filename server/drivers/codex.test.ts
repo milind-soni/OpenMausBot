@@ -102,6 +102,22 @@ describe("CodexDriver.decodeConfig", () => {
 });
 
 describe("Codex native diagnostic sanitization", () => {
+  it("keeps resume metadata without copying the whole conversation into the native log", () => {
+    const response = {
+      jsonrpc: "2.0",
+      id: 18,
+      result: { thread: { id: "thread-1", turns: [{ id: "turn-1", text: "private conversation" }] }, model: "gpt" },
+    };
+    const logged = codexNativeIncomingLogMessage(response, new Set());
+    expect(logged).toEqual({
+      jsonrpc: "2.0",
+      id: 18,
+      result: { thread: { id: "thread-1", turnsOmitted: 1 }, model: "gpt" },
+    });
+    expect(response.result.thread.turns).toEqual([{ id: "turn-1", text: "private conversation" }]);
+    expect(JSON.stringify(logged)).not.toContain("private conversation");
+  });
+
   it("omits a late config/read response even after its pending promise timed out", () => {
     const late = {
       jsonrpc: "2.0",
@@ -226,6 +242,22 @@ describe("CodexDriver turns (fake app-server)", () => {
     const seen = JSON.parse(readFileSync(dump, "utf8"));
     expect(seen.calls.map((call: { method: string }) => call.method)).toContain("thread/resume");
     expect(seen.mcpReadyAtTurnStart).toBe(true);
+  });
+
+  it("resumes a conversation whose native response contains old turns without logging those turns", async () => {
+    const privateText = "private earlier conversation sentinel";
+    mkdirSync(NATIVE_DIR, { recursive: true });
+    await create({ mode: "resume", environment: {
+      HOME: scratch,
+      CODEX_HOME: join(scratch, ".codex"),
+      FAKE_CODEX_RESUME_TURNS: JSON.stringify([{ id: "old-turn", text: privateText }]),
+    } });
+    await instance.adapter.sendTurn({ threadId: "resume-with-history", text: "Continue", resumeCursor: "codex-thread-1" });
+    await expect(recorder.until((event) => event.type === "turn.completed")).resolves.toMatchObject({ ok: true });
+    flushNativeLog("resume-with-history");
+    const nativeLog = readFileSync(join(NATIVE_DIR, "resume-with-history.ndjson"), "utf8");
+    expect(nativeLog).toContain('"turnsOmitted":1');
+    expect(nativeLog).not.toContain(privateText);
   });
 
   it("stops a turn still waiting for its MCP servers without starting it", async () => {

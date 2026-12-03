@@ -95,8 +95,8 @@ function workspace() {
 
 /** Plain git on the folder's shadow repo; drain() first so no queued GC is
  * running. */
-function shadowGit(bot: string, cwd: string, ...args: string[]): string {
-  const shadow = join(CHECKPOINTS_DIR, bot, createHash("sha256").update(realpathSync(cwd)).digest("hex").slice(0, 16));
+function shadowGit(_bot: string, cwd: string, ...args: string[]): string {
+  const shadow = join(CHECKPOINTS_DIR, "_shared", createHash("sha256").update(realpathSync(cwd)).digest("hex").slice(0, 16));
   return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, GIT_DIR: join(shadow, ".git") } });
 }
 
@@ -689,8 +689,8 @@ describe("git timeout", () => {
   });
 });
 
-function shadowOf(bot: string, cwd: string): string {
-  return join(CHECKPOINTS_DIR, bot, createHash("sha256").update(realpathSync(cwd)).digest("hex").slice(0, 16));
+function shadowOf(_bot: string, cwd: string): string {
+  return join(CHECKPOINTS_DIR, "_shared", createHash("sha256").update(realpathSync(cwd)).digest("hex").slice(0, 16));
 }
 
 describe("a shadow's first use", () => {
@@ -857,7 +857,7 @@ describe("collections", () => {
 });
 
 describe("quiet", () => {
-  it("resolves once no git is running or waiting on the bot's shadows", async () => {
+  it("does not block or interrupt another bot's work in a retained shared shadow", async () => {
     const { bot, cwd } = workspace();
     writeFileSync(join(cwd, "a.txt"), "one");
     await snapshot(bot, cwd, "first");
@@ -868,13 +868,10 @@ describe("quiet", () => {
     const stopped = new AbortController();
     const reading = prime(bot, cwd, stopped.signal);
     await vi.waitFor(() => expect(subcommands()).toContain("add"));
-    let isQuiet = false;
-    const waiting = quiet(bot).then(() => { isQuiet = true; });
-    await new Promise((turn) => setImmediate(turn));
-    expect(isQuiet).toBe(false);
-    stopped.abort();
-    await waiting;
-    expect(await reading).toBe(false);
+    await quiet(bot);
+    expect(subcommands()).toContain("add");
     open();
+    expect(await reading).toBe(true);
+    stopped.abort();
   });
 });

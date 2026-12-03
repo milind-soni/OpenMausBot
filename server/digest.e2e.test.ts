@@ -1,5 +1,6 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -172,10 +173,11 @@ posixOnly("work digest e2e (every fake engine)", () => {
     expect((await api("PATCH", `/api/bots/${created.id}`, { cwd: project })).status).toBe(200);
 
     // no message yet: the folder is read into the bot's checkpoint, and no snapshot is taken
-    const shadows = join(home, ".openmausbot", "checkpoints", created.id);
+    const key = createHash("sha256").update(realpathSync(project)).digest("hex").slice(0, 16);
+    const shadowDir = join(home, ".openmausbot", "checkpoints", "_shared", key, ".git");
     // A shadow is made as <name>.<pid>.new and renamed into place, and the read-ahead stages the folder after that: wait for
     // the staged folder in the shadow itself, not for the first index that appears (the draft's, before the rename).
-    const shadow = () => (existsSync(shadows) ? readdirSync(shadows) : []).filter((name) => !name.endsWith(".new")).map((name) => join(shadows, name, ".git")).find((dir) => existsSync(join(dir, "index")));
+    const shadow = () => existsSync(join(shadowDir, "index")) ? shadowDir : undefined;
     const shadowGit = (...args: string[]) => execFileSync("git", args, { encoding: "utf8", env: { ...process.env, GIT_DIR: shadow()! } }).trim();
     // The shadow can still be moving into place as it is read: a git that finds no repository there is "not yet".
     const staged = () => { try { return shadowGit("ls-files") !== ""; } catch { return false; } };

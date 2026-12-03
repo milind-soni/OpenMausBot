@@ -38,6 +38,23 @@ describe("EventBus", () => {
     ensureDirs();
   });
 
+  it("keeps image bytes in the live event while writing only metadata to the event log", async () => {
+    const bus = new EventBus();
+    const seen: RuntimeEvent[] = [];
+    bus.subscribe((event) => seen.push(event));
+    const image = testEvent({ type: "item.completed", itemType: "assistant_image", data: "private-image-base64" } as Partial<RuntimeEvent>);
+    bus.publish(image);
+    await bus.flush();
+    expect(seen[0]).toEqual(image);
+    const logged = readFileSync(join(EVENTS_DIR, "thread-1.ndjson"), "utf8");
+    expect(logged).not.toContain("private-image-base64");
+    expect(JSON.parse(logged)).toMatchObject({
+      type: "item.completed",
+      itemType: "assistant_image",
+      data: "[image data omitted: 20 chars]",
+    });
+  });
+
   it("stamps events from an attached adapter with the instanceId", async () => {
     const { instance, emit } = await liveInstance();
     const bus = new EventBus();
