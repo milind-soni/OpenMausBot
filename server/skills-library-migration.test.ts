@@ -382,6 +382,20 @@ describe("skills library rollback", () => {
     }
   });
 
+  it("puts a copy back again after the library is switched on and off a second time", () => {
+    const name = unique("again");
+    const content = SKILL(name, "Second round.");
+    skills.installSkill(botA, "private:test", [{ path: "SKILL.md", content }]);
+    skills.setSkillEnabled(botA, name, true);
+    const bot = { id: botA, assignedSkills: [name] };
+    migration.migrateBotSkillsToLibrary(botA);
+    expect(migration.runSkillsLibraryRollbackSweep({ bots: [bot] }).outcomes).toEqual([expect.objectContaining({ name, outcome: "restored" })]);
+    migration.migrateBotSkillsToLibrary(botA);
+    expect(skills.listSkills(botA).map((skill) => skill.name)).not.toContain(name);
+    expect(migration.runSkillsLibraryRollbackSweep({ bots: [bot] }).outcomes).toEqual([expect.objectContaining({ name, outcome: "restored" })]);
+    expect(skills.readSkillFile(botA, name)).toBe(content);
+  });
+
   it("is idempotent: a second rollback adds no copy, entry or archive slot", () => {
     const name = unique("twice");
     skills.installSkill(botA, "private:test", [{ path: "SKILL.md", content: SKILL(name) }]);

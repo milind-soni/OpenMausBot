@@ -1,7 +1,7 @@
 // Per-bot skill copies move into the shared library; originals are archived write-once, and a manifest entry is dropped only after its archive and assignment are durable.
 import { createHash, randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
 import { skillFolderDigest } from "./skill-folder.ts";
@@ -245,8 +245,36 @@ export interface SkillsRollbackReport {
 /** The extra slots archiveSkillDirectory makes when a bot archives the same name twice. */
 const ARCHIVE_SLOT_SUFFIX = /\.[a-f0-9]{64}(?:\.\d+)?$/;
 
+/** Archive slots a rollback already put back, by bot. The slots stay where they are (write-once); a skill the person
+ * deletes after it was put back must not come back at the next boot. A later migration archives into a new slot. */
+const RESTORED_SLOTS_FILE = "restored-archive-slots.json";
+
+function restoredSlots(root: string): Record<string, string[]> {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(join(root, RESTORED_SLOTS_FILE), "utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, string[]] =>
+      Array.isArray(entry[1]) && entry[1].every((slot) => typeof slot === "string")));
+  } catch {
+    return {};
+  }
+}
+
+function markSlotsRestored(root: string, botId: string, slots: readonly string[]): void {
+  const all = restoredSlots(root);
+  const done = new Set(all[botId] ?? []);
+  if (slots.every((slot) => done.has(basename(slot)))) return;
+  for (const slot of slots) done.add(basename(slot));
+  try {
+    writeFileAtomic(join(root, RESTORED_SLOTS_FILE), `${JSON.stringify({ ...all, [botId]: [...done].sort() }, null, 2)}\n`, { mode: 0o600 });
+  } catch (error) {
+    console.error(`[skills-library] could not record restored archive slots: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 function archivedCopies(root: string, botId: string): Map<string, string[]> {
   const copies = new Map<string, string[]>();
+  const restored = new Set(restoredSlots(root)[botId] ?? []);
   let slots: string[];
   try {
     slots = readdirSync(join(root, "archive", botId), { withFileTypes: true })
@@ -256,6 +284,7 @@ function archivedCopies(root: string, botId: string): Map<string, string[]> {
     return copies;
   }
   for (const slot of slots.sort()) {
+    if (restored.has(slot)) continue;
     const name = slot.replace(ARCHIVE_SLOT_SUFFIX, "");
     if (!isSkillName(name)) continue;
     copies.set(name, [...(copies.get(name) ?? []), join(root, "archive", botId, slot)]);
@@ -351,13 +380,14 @@ export function restoreBotSkillsFromLibrary(
       const skillState = readManifest(bot.id)[name];
       if (skillState) {
         // A crash between archiving and dropping the manifest entry: the directory is the only thing missing.
-        if (entryExistsWithoutFollowing(join(skillsRoot, name))) continue;
+        if (entryExistsWithoutFollowing(join(skillsRoot, name))) { markSlotsRestored(root, bot.id, slots); continue; }
         const slot = slots.find((candidate) => copyMatches(candidate, skillState));
         if (!slot) {
           skip(name, "the archived copy no longer matches this bot's entry");
           continue;
         }
         restore(name, slot, skillState);
+        markSlotsRestored(root, bot.id, slots);
         continue;
       }
       const library = index[name];
@@ -376,6 +406,7 @@ export function restoreBotSkillsFromLibrary(
       const slot = slots.find((candidate) => copyMatches(candidate, library));
       if (slot) {
         restore(name, slot, libraryManifestEntry(library));
+        markSlotsRestored(root, bot.id, slots);
         continue;
       }
       if (library.reviewState !== "approved") {
@@ -387,6 +418,7 @@ export function restoreBotSkillsFromLibrary(
         continue;
       }
       restore(name, librarySkillDirectory(root, name), libraryManifestEntry(library));
+      markSlotsRestored(root, bot.id, slots);
     } catch (error) {
       skip(name, error instanceof Error ? error.message : String(error));
     }
