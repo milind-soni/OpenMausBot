@@ -41221,7 +41221,11 @@
       "room.reach.bots": "0bc80a0b73912267a4b4aa29821a839272ccfb9125fb44d89b084e9aa45e8a80",
       "room.reach.unseenOne": "c4ade5e763f1f9ccf00b9b332ee1eca1dff7bf49b46068b572e8193ae7fd23d5",
       "room.reach.unseen": "c4ade5e763f1f9ccf00b9b332ee1eca1dff7bf49b46068b572e8193ae7fd23d5",
-      "room.reach.nobody": "86fdbef2ac7e4848cf8fbb252c4b1281f585dc073d33b695d6753ea7c8158181"
+      "room.reach.nobody": "86fdbef2ac7e4848cf8fbb252c4b1281f585dc073d33b695d6753ea7c8158181",
+      "voice.builtInPlatforms": "3b59519cf5cd2940b2956adc32f8cfb7e4a6fe6ccb4969b6d05bf49eee1c62ec",
+      "call.live.verbatim": "a2e426cd60f3cbf375a5d93058b91c79cffad792b1a3031a53516661fb2e4a37",
+      "call.live.verbatimHint": "95fc36c304a37a110c75ab5acb4427ec580466325adf2e17102e35fe1d9f9ab9",
+      "call.live.verbatimNeedsVoice": "b8d8ce2a9ab75a7a0e401d2cdc5d9b52002586b6b5102fc41b18e85011fda00b"
     },
     "zh": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
