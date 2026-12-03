@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { outsideRoomNote, sentRow } from "./handoff-sent.ts";
+import { outsideRoomNote, refusedRow, sentRow } from "./handoff-sent.ts";
 
 const sender = { id: "chief", name: "Chief", color: "blue" };
 const recipient = { id: "buyer", name: "Buyer Research", color: "green" };
@@ -51,5 +51,14 @@ describe("outsideRoomNote", () => {
     expect(outsideRoomNote({ ...sales, here: false }, "direct")).toBe("it isn't in Sales, so it got this directly: ");
     expect(outsideRoomNote(sales, "room")).toBe("");
     expect(outsideRoomNote(undefined, "direct")).toBe("");
+  });
+});
+
+describe("a refused hand-off's row", () => {
+  it("is its own failed chip naming the teammate, from the bot that tried", () => {
+    expect(refusedRow(undefined, { id: "atlas", name: "Atlas", color: "green" }, { id: "forge", name: "Forge" })).toEqual({
+      role: "bot", kind: "activity", from: { botId: "atlas", name: "Atlas", color: "green" },
+      tool: { name: "Couldn't reach Forge", ok: false }, handoffRefused: { botId: "forge", name: "Forge" },
+    });
   });
 });

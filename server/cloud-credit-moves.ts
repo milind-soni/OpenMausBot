@@ -160,7 +160,9 @@ export function createCreditMoves(options: CreditMovesOptions) {
     /** The person had an AI of their own here and none of theirs can run now, for sure (one whose sign-in can't be read
      * yet might): the credit takes none of their bots, so their routines wait. */
     away(instances: readonly SelectableInstance[]): boolean {
-      return everOwn() && !instances.some(instance => !context.company?.(instance.instanceId) && readyToRun(instance, context));
+      const unread = (instance: SelectableInstance) => instance.enabled !== false && context.refusal?.(instance) === undefined
+        && (instance.snapshot.unverified === true || instance.snapshot.busy === true);
+      return everOwn() && !instances.some(instance => !context.company?.(instance.instanceId) && (readyToRun(instance, context) || unread(instance)));
     },
     /** The credit's default model changed (the Admin's list): bots and defaults on the old default follow it. */
     followDefault(from: string, to: string): void {
