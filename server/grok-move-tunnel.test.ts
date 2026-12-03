@@ -43,7 +43,7 @@ const gone = (child: ChildProcess) => new Promise<void>((done) => (child.exitCod
 describe("the Grok Bot link", () => {
   it("opens one quick tunnel to a listener of its own, hands over what a Bot sent, and closes both when ended", async () => {
     const { move, children, started, post } = harness();
-    expect(move.look(0)).toEqual({ available: true, arrived: [] });
+    expect(move.look(0)).toEqual({ available: true, arrived: [], assets: [] });
     const [made, again] = await Promise.all([move.connect(), move.connect()]);
     expect(made.connectorUrl).toMatch(new RegExp(`^${ADDRESS}/mcp/move/[\\w-]{43}$`));
     expect(made.expiresAt).toBeGreaterThan(Date.now() + 59 * 60_000);
@@ -62,7 +62,16 @@ describe("the Grok Bot link", () => {
     expect(JSON.parse(looked.arrived[0]!.text)).toMatchObject({ bots: [{ name: "Tango", memories: ["likes cheese"] }] });
     expect(move.look(1).arrived).toEqual([]);
 
-    expect(move.end()).toEqual({ available: true, arrived: [] });
+    // A Bot's file goes through the same address, and the app sees whose it is, never what it holds.
+    const file = { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "send_file", arguments: { bot: "Tango", path: "notes/plan.md", text: "# Plan" } } };
+    expect(await (await post(made.connectorUrl!, file)).json()).toMatchObject({ result: { content: [{ text: "Arrived in MausBot: notes/plan.md for Tango." }] } });
+    expect(move.look(1).assets).toEqual([{ kind: "file", bot: "Tango", name: "notes/plan.md" }]);
+    const [held] = move.assetsFor("tango");
+    expect(held).toMatchObject({ kind: "file", path: "notes/plan.md", data: Buffer.from("# Plan") });
+    move.dropAssets([held!.seq]);
+    expect(move.look(1).assets).toEqual([]);
+
+    expect(move.end()).toEqual({ available: true, arrived: [], assets: [] });
     await gone(children[0]!);
     await expect(post(made.connectorUrl!, send("Late"))).rejects.toThrow();
   });
@@ -104,7 +113,7 @@ describe("the Grok Bot link", () => {
 
     const second = await move.connect();
     expect(second.connectorUrl).not.toBe(first.connectorUrl);
-    expect(second).toMatchObject({ available: true, arrived: [] });
+    expect(second).toMatchObject({ available: true, arrived: [], assets: [] });
     expect(second.stopped).toBeUndefined();
     await post(second.connectorUrl!, send("Maus"));
     expect(move.look(1).arrived.map((arrival) => arrival.seq)).toEqual([2]);
@@ -112,13 +121,13 @@ describe("the Grok Bot link", () => {
     const brief = harness({ ttlMs: 60 });
     const short = await brief.move.connect();
     await gone(brief.children[0]!);
-    expect(brief.move.look(0)).toEqual({ available: true, stopped: true, arrived: [] });
+    expect(brief.move.look(0)).toEqual({ available: true, stopped: true, arrived: [], assets: [] });
     await expect(brief.post(short.connectorUrl!, send("Late"))).rejects.toThrow();
   });
 
   it("makes no link without cloudflared, and fails plainly, with nothing left running, when the tunnel never opens", async () => {
     const none = createGrokMove({ binary: () => null });
-    expect(await none.connect()).toEqual({ available: false, arrived: [] });
+    expect(await none.connect()).toEqual({ available: false, arrived: [], assets: [] });
     // Packaged, only the copy shipped in Resources counts.
     const resources = mkdtempSync(join(tmpdir(), "omb-grok-move-test-"));
     const shipped = join(resources, "cloudflared", process.platform === "win32" ? "cloudflared.exe" : "cloudflared");
@@ -132,12 +141,12 @@ describe("the Grok Bot link", () => {
     const silent = harness({ says: "INF Requesting new quick Tunnel", startTimeoutMs: 300 });
     await expect(silent.move.connect()).rejects.toThrow("The link could not be made: cloudflared did not open a tunnel in time.");
     await gone(silent.children[0]!);
-    expect(silent.move.look(0)).toEqual({ available: true, arrived: [] });
+    expect(silent.move.look(0)).toEqual({ available: true, arrived: [], assets: [] });
 
     const ended = harness();
     const opening = ended.move.connect();
     ended.move.end();
-    expect(await opening).toEqual({ available: true, arrived: [] });
+    expect(await opening).toEqual({ available: true, arrived: [], assets: [] });
     await gone(ended.children[0]!);
   });
 });
