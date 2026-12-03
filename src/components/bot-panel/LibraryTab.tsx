@@ -56,25 +56,30 @@ export function LibraryTab({ bot }: { bot: Bot }) {
   }
   return (
     <div data-panel-tabpanel="library" className={panelTabStackCls}>
+      {/* A card and its Show all are one item of the stack, so the button stays right under its card. */}
       {pages.length > 0 && (
-        <Card label={t("botPanel.library.pages")} anchor="pages">
-          {shown("pages", pages).map((page) => (
-            <NavRow key={page.url} data-panel-row="page" icon={Globe} title={<span className="block truncate">{page.title}</span>}
-              hint={<span className="block truncate">{threadLabel(bot, page.threadId, showThreads) ?? page.url}</span>} onClick={() => openPage(page.url)} />
-          ))}
-        </Card>
+        <div>
+          <Card label={t("botPanel.library.pages")} anchor="pages">
+            {shown("pages", pages).map((page) => (
+              <NavRow key={page.url} data-panel-row="page" icon={Globe} title={<span className="block truncate">{page.title}</span>}
+                hint={<span className="block truncate">{threadLabel(bot, page.threadId, showThreads) ?? page.url}</span>} onClick={() => openPage(page.url)} />
+            ))}
+          </Card>
+          {more("pages", pages)}
+        </div>
       )}
-      {more("pages", pages)}
       {apps.length > 0 && (
-        <Card label={t("botPanel.library.apps")} anchor="apps">
-          {shown("apps", apps).map((app) => {
-            const label = threadLabel(bot, app.threadId, showThreads);
-            return <NavRow key={`${app.threadId}:${app.messageId}`} data-panel-row="app" icon={AppWindow} title={<span className="block truncate">{app.title}</span>}
-              hint={label && <span className="block truncate">{label}</span>} onClick={() => showInChat(app.threadId, app.messageId)} />;
-          })}
-        </Card>
+        <div>
+          <Card label={t("botPanel.library.apps")} anchor="apps">
+            {shown("apps", apps).map((app) => {
+              const label = threadLabel(bot, app.threadId, showThreads);
+              return <NavRow key={`${app.threadId}:${app.messageId}`} data-panel-row="app" icon={AppWindow} title={<span className="block truncate">{app.title}</span>}
+                hint={label && <span className="block truncate">{label}</span>} onClick={() => showInChat(app.threadId, app.messageId)} />;
+            })}
+          </Card>
+          {more("apps", apps)}
+        </div>
       )}
-      {more("apps", apps)}
       {shared.length + unshared.length > 0 && (
         <section data-panel-card="files">
           <CardLabel>{t("botPanel.library.files")}</CardLabel>
