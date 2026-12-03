@@ -177,8 +177,14 @@ function usePlanUsage() {
   }, [load]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
+    const tick = () => { if (typeof document === "undefined" || document.visibilityState !== "hidden") setNow(Date.now()); };
+    const timer = window.setInterval(tick, 30_000);
+    const onVisibility = () => { if (document.visibilityState === "visible") setNow(Date.now()); };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, []);
 
   useEffect(() => {

@@ -16,9 +16,19 @@ function scopedSource(value: StoreValue): StoreSource {
   return source;
 }
 
+/** Reads `StoreSourceContext` when rendered by React, returning `null` if invoked directly outside React (e.g. unit
+ * tests that mock `useStore` and call a component function without a React dispatcher). */
+function readStoreSourceContext(): StoreSource | null {
+  try {
+    return useContext(StoreSourceContext);
+  } catch {
+    return null;
+  }
+}
+
 /** useStore only reads a context, and a component stays on one side of this branch, so calling it here is safe. */
 function useStoreSource(): StoreSource {
-  return useContext(StoreSourceContext) ?? scopedSource(useStore());
+  return readStoreSourceContext() ?? scopedSource(useStore());
 }
 
 interface Selection<T> {

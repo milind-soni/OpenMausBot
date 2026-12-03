@@ -61,7 +61,9 @@ const {
   extensionForFileMime,
   extensionForMime,
   parseAudioRange,
+  attachmentExistsAsync,
   readAttachment,
+  readAttachmentAsync,
   sanitizeSharedFileName,
   saveAudio,
   saveFile,
@@ -493,6 +495,17 @@ describe("readAttachment name lock", () => {
     expect(readAttachment("no-extension")).toBeNull();
     expect(readAttachment("uuid.jpeg")).toBeNull(); // saved as .jpg
     expect(readAttachment("note.wav")).toBeNull(); // only .mp3 audio is written
+  });
+
+  it("readAttachmentAsync and attachmentExistsAsync enforce the same name lock and round-trip files", async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    const saved = saveImage(png, "image/png");
+    const name = saved.path.split(/[\\/]/).pop()!;
+    expect(await attachmentExistsAsync(name)).toBe(true);
+    expect(await readAttachmentAsync(name)).toEqual({ bytes: png, mime: "image/png" });
+    expect(await attachmentExistsAsync("../config.json")).toBe(false);
+    expect(await readAttachmentAsync("..%2F..%2Fconfig.json")).toBeNull();
+    expect(await readAttachmentAsync("uuid.jpeg")).toBeNull();
   });
 });
 
