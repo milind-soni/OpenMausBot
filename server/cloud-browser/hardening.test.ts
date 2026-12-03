@@ -544,7 +544,11 @@ describe("files of a sandbox that takes no direct connections", () => {
     await vi.waitFor(() => expect(existsSync(join(folder, "downloads", "report.pdf"))).toBe(true));
     expect(readFileSync(join(folder, "downloads", "report.pdf"))).toEqual(bytes);
     await vi.waitFor(() => expect(fake.files.has(downloadPath("0f3e2a1b-guid"))).toBe(false));
-    expect(cloud.takeNotes("bot-scout")).toEqual([`Downloaded "report.pdf" into your working folder as ${join("downloads", "report.pdf")} (${bytes.length} bytes).`]);
+    const notes: string[] = [];
+    await vi.waitFor(() => {
+      notes.push(...cloud.takeNotes("bot-scout"));
+      expect(notes).toEqual([`Downloaded "report.pdf" into your working folder as ${join("downloads", "report.pdf")} (${bytes.length} bytes).`]);
+    });
     expect(fileCalls()).toEqual(["GET"]);
   });
 
