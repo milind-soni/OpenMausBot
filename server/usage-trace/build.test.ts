@@ -146,6 +146,12 @@ describe("trace service", () => {
     expect(page.roots).toHaveLength(50);
     expect(page.next).toBe(50);
     expect(page.totals.tools).toBe(250);
+    // A bot filter narrows the roots before paging, so the totals describe the same set the person sees.
+    const nobody = await service.list(range, { offset: 0, limit: 50 }, () => true, "nobody");
+    expect(nobody.roots).toEqual([]);
+    expect(nobody.totals.tools).toBe(0);
+    const workerOnly = await service.list(range, { offset: 0, limit: 50 }, () => true, "worker");
+    expect(workerOnly.roots).toHaveLength(1);
     const begin = performance.now();
     const detail = await service.detail("worker~w1", T0, () => true);
     const ms = performance.now() - begin;
