@@ -292,7 +292,7 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
           if (renewed) result = await probe({ ...renewed, enabled: target.enabled } as typeof target);
           const refusedAgain = !result.ok && result.auth === "required";
           if (!sentSignIn) oauth.requireSignIn(name, target.url);
-          else if (refusedAgain && (renewed || refusal === "again")) oauth.markNeedsSignIn(name, target.url);
+          else if (refusedAgain && renewed) oauth.markNeedsSignIn(name, target.url);
         }
         return { status: 200, body: result };
       } finally {
