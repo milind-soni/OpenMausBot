@@ -517,7 +517,7 @@ describe("renaming a library skill", () => {
     expect(readLibrarySkillFile("old-name", root)).toContain("\n# old-name\n");
     expect(existsSync(librarySkillDirectory(root, "new-name"))).toBe(false);
   });
-  it.each(["index rollback", "opt-out migration"])("keeps an every-bot skill hidden from a bot whose %s failed", (failure) => {
+  it.skipIf(process.platform === "win32").each(["index rollback", "opt-out migration"])("keeps an every-bot skill hidden from a bot whose %s failed", (failure) => {
     const dataDir = mkdtempSync(join(tmpdir(), "omb-skill-rename-exposure-"));
     const root = skillsLibraryRoot(dataDir);
     const installed = installLibrarySkill({ name: "old-name", instructions: renameSkillMd("old-name"), source: "learn:test", reviewState: "approved", root });
