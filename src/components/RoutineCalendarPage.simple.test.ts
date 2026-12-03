@@ -215,6 +215,7 @@ describe("Automations page", () => {
     const html = markup(createElement(RoutinesPage, { onBack: vi.fn(), onOpenRoom: vi.fn() }));
     expect(html).toContain("Your bots can do things on their own.");
     expect(html).toContain("Try: every morning, summarize my inbox");
+    expect(html.match(/>New<\/button>/g), "the empty list's own New is the only one").toHaveLength(1);
     click(buttons(page()).get("Try: every morning, summarize my inbox"));
     expect(page().find(named("NewAutomation"))!.props.initialText).toBe("every morning, summarize my inbox");
   });
@@ -378,11 +379,11 @@ describe("routine editor", () => {
     expect(await save({ ...routine, enabled: false })).not.toHaveProperty("enabled");
   });
 
-  it("shows a routine with no thread of its own reporting into the bot's main thread", () => {
+  it("shows a routine with no thread of its own reporting into the thread it last posted in", () => {
     fixture.advanced = true;
     const { resultsThreadId: _chosen, ...unchosen } = routine;
     const destination = (html: string) => html.slice(html.indexOf("Post results to")).match(/^[\s\S]*?<\/select>/)![0];
-    expect(destination(editor(unchosen))).toContain('<option value="new" selected="">The bot&#x27;s main thread</option>');
+    expect(destination(editor(unchosen))).toContain('<option value="new" selected="">Same thread as last time</option>');
     expect(destination(editor(routine))).toContain('<option value="brief-thread" selected="">Morning briefs</option>');
   });
 

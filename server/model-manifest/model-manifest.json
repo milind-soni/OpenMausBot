@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "updatedAt": "2026-11-24T06:00:00Z",
+  "updatedAt": "2026-12-01T04:00:00Z",
   "engines": {
     "claude": {
-      "default": "claude-sonnet-5",
+      "default": "claude-sonnet-5-5",
       "models": [
         {
           "id": "claude-fable-5-2",

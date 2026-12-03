@@ -1,12 +1,13 @@
 import { blankCode } from "../../shared/skill-command.ts";
 
+const QUOTED_TEXT = /“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu;
 const CHINESE_WAIT = /(?:确认|確認|授权|授權|批准|同意|许可|許可)之?[后後]|(?:等(?:待)?|待)[你您]|(?:需要|请|請|须|須)[你您]先?(?:确认|確認|授权|授權|批准|同意)/u;
 
 function announcesChineseAction(prose: string): boolean {
   const paragraph = prose.trim().split(/\n\s*\n/).at(-1)!.trim();
   if (paragraph.length > 400) return false;
   if (/^\s*>/mu.test(paragraph)) return false;
-  const unquoted = paragraph.replace(/\s*\n\s*/gu, "").replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu, "…");
+  const unquoted = paragraph.replace(/\s*\n\s*/gu, "").replace(QUOTED_TEXT, "…");
   const tail = unquoted.replace(/[。！]+$/u, "").split(/[。！]/u).at(-1)!.trim();
   const opening = /^(?:(?:好的|收到)[，,。]\s*)?(?:(?:接下[来來]|下一步)[，,]?\s*)?(?:我(?:[会會将將]|先|去|[现現]在|[马馬]上|立刻|切(?:[换換])?到[^，,。！？\n]{1,40}[，,]\s*先)|[让讓]我)(?:[会會将將]|先|立即|直接|就|去|[来來]|[开開]始){0,3}\s*/u.exec(tail);
   if (!opening) return false;
@@ -33,7 +34,7 @@ export function announcesAction(text: string): boolean {
   if (!reply || reply.length > 4_000 || reply.includes("?")) return false;
   if (/[？\p{Script=Han}]/u.test(reply)) {
     const prose = blankCode(text);
-    if (prose.includes("？") || CHINESE_WAIT.test(prose)) return false;
+    if (prose.includes("？") || CHINESE_WAIT.test(prose.replace(QUOTED_TEXT, "…"))) return false;
     if (announcesChineseAction(prose)) return true;
   }
   if (reply.length > 400) {

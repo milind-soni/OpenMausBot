@@ -2,14 +2,22 @@ import { useEffect, useState } from "react";
 import { emailGateDone } from "@/lib/analytics";
 import { clearWelcomeDraft } from "@/lib/welcome-draft";
 import { hostedMember, welcomeDue, type WelcomeViewer } from "@/lib/onboarding";
-import { useStore } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { SharedWorkspaceHint } from "./SharedWorkspaceHint";
 import { WelcomeFlow } from "./WelcomeFlow";
 
 export { localDesktopPage, useWelcomeViewer } from "./welcome-viewer";
 
 export function WelcomeGate({ viewer }: { viewer: WelcomeViewer | null }) {
-  const { state, dispatch } = useStore();
+  const state = useStoreSelector((s) => ({
+    config: s.config,
+    welcomeOpen: s.welcomeOpen,
+    appSettingsOpen: s.appSettingsOpen,
+    appSettingsSection: s.appSettingsSection,
+    appSettingsCloudLink: s.appSettingsCloudLink,
+    fallbackId: (s.bots.find((b) => !b.hidden && b.chiefOfStaff) ?? s.bots.find((b) => !b.hidden) ?? null)?.id ?? null,
+  }), sameFields);
+  const dispatch = useStoreDispatch();
   const [dismissed, setDismissed] = useState(false);
   const remoteClient = window.ogb?.remoteClient?.active === true;
   // A welcome finished elsewhere (another window, an older version's record) leaves no draft behind to resume later.
@@ -42,7 +50,7 @@ export function WelcomeGate({ viewer }: { viewer: WelcomeViewer | null }) {
   if (state.appSettingsOpen && (["desktopWorkspaces", "organization"].includes(state.appSettingsSection) ||
     (state.appSettingsSection === "cloudAccount" && state.appSettingsCloudLink > 0))) return null;
   if (!state.welcomeOpen && !due) return null;
-  const fallback = state.bots.find((b) => !b.hidden && b.chiefOfStaff) ?? state.bots.find((b) => !b.hidden) ?? null;
+  const fallbackId = state.fallbackId;
   const replay = state.welcomeOpen && !due;
   return (
     <WelcomeFlow
@@ -52,7 +60,7 @@ export function WelcomeGate({ viewer }: { viewer: WelcomeViewer | null }) {
         setDismissed(true);
         dispatch({ type: "toggleWelcome", open: false });
         // A first run ends in the chat with the bot it chose, else its Chief; the app tour starts only from Settings.
-        const target = botId ?? (replay ? null : fallback?.id);
+        const target = botId ?? (replay ? null : fallbackId);
         if (target) dispatch({ type: "select", id: target });
       }}
     />

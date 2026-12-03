@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 process.env.OMB_DATA_DIR = mkdtempSync(join(tmpdir(), "omb-all-bots-"));
 
 const skills = await import("./skills.ts");
+const { skillsSystemPrompt } = await import("./skills-index.ts");
 const library = await import("./skill-library.ts");
 const everywhere = await import("./skills-for-all-bots.ts");
 const ops = await import("./skills-for-all-bots-ops.ts");
@@ -46,7 +47,7 @@ function learn(botId: string, name: string, body?: string) {
 }
 const on = (botId: string) => skills.listSkills(botId).filter((skill) => skill.enabled).map((skill) => skill.name);
 const shared = (botId: string) => skills.listSkills(botId).filter((skill) => skill.allBots).map((skill) => skill.name);
-const indexLines = (botId: string, name: string) => skills.skillsSystemPrompt(botId).split("\n").filter((line) => line.startsWith(`- ${name}:`));
+const indexLines = (botId: string, name: string) => skillsSystemPrompt(botId).split("\n").filter((line) => line.startsWith(`- ${name}:`));
 function putFrom(botId: string, name: string) {
   const copy = ops.ownCopy(botId, name);
   if (!copy) throw new Error("no own copy");

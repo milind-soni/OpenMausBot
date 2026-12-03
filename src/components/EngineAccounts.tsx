@@ -12,7 +12,6 @@ import { DeviceSignIn, deviceSignInProvider } from "./DeviceSignIn";
 import { ChatGptPlanStatus } from "./ChatGptPlanStatus";
 import { EngineCard, engineReady, providerName, type EngineCardSummary } from "./EngineLibrary";
 import { AntigravitySignIn, CommandRow, EngineSetup, EngineUpdateNotice, EngineWarningNotice } from "./EngineSetup";
-import { AntigravitySwitchCli } from "./AntigravitySwitchCli";
 import { AntigravityFreeSpace } from "./AntigravityFreeSpace";
 import { MENU_SHEET } from "./menu-recipe";
 
@@ -285,10 +284,7 @@ function AccountRow({ group, instance, several, signingIn, onSignIn, onSignInDon
       {group === "chatgpt" && state === "signedIn" && instance.snapshot.chatgptPlan && (
         <div className="pl-9"><ChatGptPlanStatus instanceId={instance.instanceId} welcome={false} /></div>
       )}
-      {group === "antigravity" && <div className="pl-9">
-        <AntigravitySwitchCli instance={instance} />
-        {instance.freeUpSpace && <AntigravityFreeSpace instance={instance} />}
-      </div>}
+      {group === "antigravity" && instance.freeUpSpace && <div className="pl-9"><AntigravityFreeSpace instance={instance} /></div>}
     </li>
   );
 }

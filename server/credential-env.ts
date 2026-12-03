@@ -5,6 +5,7 @@
 export const WORKSPACE_CREDENTIAL_ENV = [
   "XAI_API_KEY",
   "MISTRAL_API_KEY",
+  "OMB_MINIMAX_API_KEY",
   "CEREBRAS_API_KEY",
   "OMB_GROQ_API_KEY",
   "OMB_GREENFERENCE_API_KEY",
@@ -56,8 +57,21 @@ export function stripControlPlaneEnv(env: Record<string, string | undefined>): v
 }
 
 export function stripWorkspaceCredentialEnv(env: Record<string, string | undefined>): void {
-  for (const key of WORKSPACE_CREDENTIAL_ENV) delete env[key];
+  stripCredentialEnv(env, WORKSPACE_CREDENTIAL_ENV);
   stripControlPlaneEnv(env);
+}
+
+/** Provider keys, whatever their spelling: for a process that may hold none of them (a configured MCP server). */
+export function stripProviderCredentialEnv(env: Record<string, string | undefined>): void {
+  stripCredentialEnv(env, PROVIDER_CREDENTIAL_ENV);
+}
+
+/** Deletes every spelling of the named secrets: a copied Windows environment keeps a variable's own casing
+ * (`openai_api_key`), which an exact-name delete misses and the child still reads. A name in `keep` survives
+ * only in exactly that spelling. */
+export function stripCredentialEnv(env: Record<string, string | undefined>, names: readonly string[], keep: ReadonlySet<string> = new Set()): void {
+  const secret = new Set(names.map((name) => name.toUpperCase()));
+  for (const key of Object.keys(env)) if (secret.has(key.toUpperCase()) && !keep.has(key)) delete env[key];
 }
 
 const DESKTOP_STORE_KEY_ENV: ReadonlySet<string> = new Set(["MISTRAL_API_KEY", "CEREBRAS_API_KEY", "OPENAI_COMPAT_API_KEY", "OMB_OPENAI_API_KEY", "OMB_OPENROUTER_API_KEY"]);

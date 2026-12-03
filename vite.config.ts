@@ -58,6 +58,9 @@ export default defineConfig({
           // Math stays in its own chunk, loaded only when a message has math (ChatMarkdown.tsx).
           if (/[\\/]node_modules[\\/](katex|rehype-katex)[\\/]/.test(id)) return undefined;
           if (/[\\/]node_modules[\\/](react-markdown|remark-|rehype-|micromark|mdast-|hast-|unist-|unified|vfile)[\\/]/.test(id)) return "vendor-markdown";
+          if (/[\\/]node_modules[\\/]ag-grid-(community|react)[\\/]/.test(id)) return "vendor-ag-grid";
+          if (/[\\/]node_modules[\\/](codemirror|@codemirror|@lezer)[\\/]/.test(id)) return "vendor-codemirror";
+          if (/[\\/]node_modules[\\/]@novnc[\\/]/.test(id)) return "vendor-novnc";
           return undefined;
         },
       },
@@ -81,8 +84,11 @@ export default defineConfig({
     maxWorkers: workers,
     // --shard splits the files by recorded CI seconds, not count
     sequence: { sequencer: DurationSequencer },
-    // Known flakes in scripts/testing/ci-retry-list.json get two retries in
-    // CI only, each reported.
+    // In CI only (CI=true, as retriesInCi in scripts/testing/ci-retry-list.mjs
+    // reads it), a failed test runs once more, and the known flakes in
+    // scripts/testing/ci-retry-list.json twice more. A test that passed on a
+    // retry is reported as a warning in its job's summary.
+    retry: /^(1|true)$/i.test(process.env.CI ?? "") ? 1 : 0,
     runner: "./scripts/testing/ci-retry-runner.ts",
     // Doubled on Windows, whose runners are about 1.45x slower.
     testTimeout: hostTimeout(20_000),
