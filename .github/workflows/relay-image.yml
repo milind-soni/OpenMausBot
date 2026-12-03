@@ -47,6 +47,7 @@ jobs:
             -p 127.0.0.1:18080:8080 \
             -e RELAY_HOST=0.0.0.0 \
             -e RELAY_PORT=8080 \
+            -e RELAY_NODE=relay1 \
             -e "RELAY_TOKEN_KEYS={\"k1\":\"${KEY_B64U}\"}" \
             omb-relay:ci
           trap 'docker rm -f omb-relay-smoke >/dev/null 2>&1 || true' EXIT
