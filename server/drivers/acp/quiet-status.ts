@@ -401,6 +401,14 @@ const minutes = (ms: number): string => {
  * timers and background commands hold connections too, as Antigravity's do). */
 export type QuietConnection = "model" | "unknown";
 
+/** What an ACP engine adds so a quiet turn of it reads right. */
+export interface QuietHints {
+  /** Sent as the last text block of every session/prompt: guidance only this engine needs. */
+  promptNote?: string;
+  /** What an open connection of a quiet agent means; "unknown" for an agent whose own timers hold connections. */
+  quietConnection?: QuietConnection;
+}
+
 /** One sentence for the notice row: what a quiet turn is doing, and what ends it. */
 export function describeQuiet(name: string, state: QuietState, quietMs: number, stopAfterMs: number, connection: QuietConnection = "model"): string {
   const quiet = minutes(quietMs);
