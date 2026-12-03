@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 
-it("gives a Grok turn OpenMausBot's own tools by URL, no proxy process each, every one listed and callable", async () => {
-  const fixture = await launchVerificationServer({}, undefined, undefined, undefined, undefined, undefined, ["grok"]);
+it("gives an engine that takes MCP servers by URL OpenMausBot's own tools as endpoints, no proxy process each, every one listed and callable", async () => {
+  const fixture = await launchVerificationServer({}, undefined, undefined, undefined, undefined, undefined, ["customAcp", "omp"]);
   const { url, dataDir, logPath } = fixture.info;
   const evidence: unknown[] = [{ fixture: fixture.info }];
   const api = async (method: string, path: string, body?: unknown) => {
@@ -14,15 +14,19 @@ it("gives a Grok turn OpenMausBot's own tools by URL, no proxy process each, eve
     expect(response.status, `${method} ${path}: ${JSON.stringify(result)}`).toBe(200);
     return result;
   };
+  let bot!: { id: string; threadId: string; activeTaskId?: string };
   const cli = async (...args: string[]) => {
     const result = await runControlOmb([...args, "--url", url]) as any;
     evidence.push({ command: args, result });
     return result;
   };
-  const dump = join(dataDir, "grok-launch.json");
-  const calls = join(dataDir, "grok-calls.json");
-  const engine = (mode: string, http = true) => {
-    const wrapper = join(dataDir, `grok-${mode}-${http ? "http" : "stdio"}.mjs`);
+  const dump = join(dataDir, "engine-launch.json");
+  const calls = join(dataDir, "engine-calls.json");
+  // customAcp keeps OpenMausBot's own servers as stdio proxies; OMP reaches MCP servers by URL.
+  const engines = { stdio: { instanceId: "myAgent", model: "fixture-fast" }, http: { instanceId: "omp", model: "fake-model" } };
+  const engine = async (mode: string, http = true) => {
+    const selection = http ? engines.http : engines.stdio;
+    const wrapper = join(dataDir, `engine-${mode}-${http ? "http" : "stdio"}.mjs`);
     writeFileSync(wrapper, [
       "#!/usr/bin/env node",
       `process.env.FAKE_ACP_MODE = ${JSON.stringify(mode)};`,
@@ -31,13 +35,13 @@ it("gives a Grok turn OpenMausBot's own tools by URL, no proxy process each, eve
       `process.env.FAKE_ACP_MCP_CALLS_FILE = ${JSON.stringify(calls)};`,
       `await import(${JSON.stringify(new URL("./testing/fake-acp-cli.ts", import.meta.url).href)});`,
     ].join("\n"), { mode: 0o700 });
-    return api("PATCH", "/api/instances/grok", { cli: wrapper });
+    await api("PATCH", `/api/instances/${selection.instanceId}`, { cli: wrapper });
+    await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: selection });
   };
   try {
     expect((await cli("doctor")).ok).toBe(true);
-    const bot = (await cli("new-bot", "--name", "Grok tools")).bot;
+    bot = (await cli("new-bot", "--name", "Own tools")).bot;
     const threadId = bot.activeTaskId ?? bot.threadId;
-    await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "grok", model: "fake-model" } });
     const turn = async (text: string) => {
       await cli("send", "--bot", bot.id, "--task", threadId, "--text", text);
       expect((await cli("wait", "--bot", bot.id, "--task", threadId, "--timeout", "40")).status).toBe("settled");
@@ -83,7 +87,7 @@ it("gives a Grok turn OpenMausBot's own tools by URL, no proxy process each, eve
     expect((JSON.parse(readFileSync(`${dump}.mcp.json`, "utf8")) as Sent).filter(ownProxy)).toEqual([]);
     evidence.push({ called });
   } finally {
-    const evidencePath = `${logPath}.grok-own-mcp.json`;
+    const evidencePath = `${logPath}.own-mcp.json`;
     writeFileSync(evidencePath, JSON.stringify(evidence, null, 2));
     console.info(JSON.stringify({ logPath, evidencePath }));
     await fixture.close();

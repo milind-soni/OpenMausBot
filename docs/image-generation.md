@@ -57,7 +57,7 @@ reply and the daily cap like `generate_image`.
 | Custom | optional, in this section | none: enter one | `<base URL>/images/generations` |
 
 Each key goes only to its own provider; a missing key is never borrowed from
-another one. Signing in to a ChatGPT, Claude, Gemini, Grok or Copilot
+another one. Signing in to a ChatGPT, Claude, Gemini, Grok Build or Copilot
 subscription does not give API access, so it does not configure any of these.
 Bots on Codex can also use Codex's own image tool, which bills the ChatGPT
 plan; it does not use these providers, but its images count toward

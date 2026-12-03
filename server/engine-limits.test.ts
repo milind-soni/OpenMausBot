@@ -53,7 +53,7 @@ describe("usage limits a bot reads", () => {
 
   it("tells unknown from unsupported", () => {
     const accounts = read({
-      instances: [instance("signed-out", "claudeAgent", "Signed out"), instance("quiet", "codex", "Quiet"), instance("cursor", "cursorAgent", "Cursor"), instance("key", "claudeAgent", "Key")],
+      instances: [instance("signed-out", "claudeAgent", "Signed out"), instance("quiet", "codex", "Quiet"), instance("kimi", "kimiAgent", "Kimi"), instance("key", "claudeAgent", "Key")],
       status: (id) => id === "key" ? { ...ready, billing: "metered" } : ready,
       report: report(
         row("signed-out", { ok: false, error: "Sign in again in Claude", fiveHour: closed, weekly: closed }),
@@ -64,7 +64,7 @@ describe("usage limits a bot reads", () => {
     expect(accounts.map(({ account, status, checkedAt, windows, why }) => ({ account, status, checkedAt, windows: windows.length, why }))).toEqual([
       { account: "Signed out", status: "unknown", checkedAt: AT, windows: 0, why: "Sign in again in Claude" },
       { account: "Quiet", status: "unknown", checkedAt: AT, windows: 0, why: "The account answered but reported no usage windows." },
-      { account: "Cursor", status: "unsupported", checkedAt: null, windows: 0, why: "This AI does not report usage limits to this app." },
+      { account: "Kimi", status: "unsupported", checkedAt: null, windows: 0, why: "This AI does not report usage limits to this app." },
       { account: "Key", status: "unsupported", checkedAt: null, windows: 0, why: "This AI does not report usage limits to this app." },
     ]);
   });
@@ -93,13 +93,13 @@ describe("usage limits a bot reads", () => {
   });
 
   it("says unknown, not unsupported, when the read itself failed", () => {
-    expect(read({ instances: [instance("claude"), instance("cursor", "cursorAgent", "Cursor")], report: null }).map((account) => account.status)).toEqual(["unknown", "unsupported"]);
+    expect(read({ instances: [instance("claude"), instance("kimi", "kimiAgent", "Kimi")], report: null }).map((account) => account.status)).toEqual(["unknown", "unsupported"]);
   });
 
   it("leaves out an engine that is off, not installed, or a signed-out one that reports nothing", () => {
     const accounts = read({
-      instances: [instance("off", "claudeAgent", "Off", false), instance("missing"), instance("cursor", "cursorAgent", "Cursor")],
-      status: (id) => id === "missing" ? { state: "unavailable", reason: "no CLI" } : id === "cursor" ? { ...ready, authenticated: false } : ready,
+      instances: [instance("off", "claudeAgent", "Off", false), instance("missing"), instance("kimi", "kimiAgent", "Kimi")],
+      status: (id) => id === "missing" ? { state: "unavailable", reason: "no CLI" } : id === "kimi" ? { ...ready, authenticated: false } : ready,
       report: report(row("off"), row("missing")),
     });
     expect(accounts).toEqual([]);

@@ -514,14 +514,14 @@ The engines keep each conversation's transcript and session files in their HOME 
 characters of the room id's or person key's SHA-256). Every engine a turn starts runs with HOME set to its
 conversation's home (`server/engine-homes`): the drivers' spawns know their conversation (each adapter's `sendTurn` and
 keep-warm ping run inside it), and an engine folder the environment names (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
-`GROK_HOME`, the XDG folders, a ChatGPT plan's or a hosted model's folder) moves into that home too. Engines that share
+the XDG folders, a ChatGPT plan's or a hosted model's folder) moves into that home too. Engines that share
 one process between conversations (OpenCode) never share it across audiences.
 
 In the bot box the turn's engine home is bound read-write **in place of** the server's HOME, after the data folder is
 emptied: a shell in that turn finds its own audience's transcripts, and neither the server's HOME nor another audience's
 home exists for it, by any path. Only the engines' sign-ins are the team's: each sign-in file (Claude's
-`.credentials.json`, Codex's and Grok's `auth.json` and `config.toml`, and the other engines' named in
-`engine-homes/layout.ts`) is kept in the home as a copy of the server's, and inside a box the server's own file is bound
+`.credentials.json`, Codex's `auth.json` and `config.toml`, and the other engines' named in
+`engine-homes/layout.ts`; Grok Build's key is not among them, as it stays in the server's data folder) is kept in the home as a copy of the server's, and inside a box the server's own file is bound
 over that copy read-write, so a token an engine refreshes there lands in the team's file (Claude Code 2.1.294 renames a
 temp file over its credentials and, refused on a bind, writes in place; Codex writes in place). Outside a box an
 engine writes its copy, and the next spawn in any audience takes the newest settled copy back for the team. Signing in
