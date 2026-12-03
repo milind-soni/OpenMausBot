@@ -55,6 +55,8 @@ describe("the connected app an MCP server stands for", () => {
     ["meeting-notes", "https://mcp.granola.ai/mcp", ["granola_mcp"], "granola_mcp", "Granola"],
     ["notion", "https://mcp.notion.com/mcp", ["slack", "notion"], "notion", "Notion"],
     ["Linear-MCP", "https://tools.example/mcp", ["linear"], "linear", "Linear"],
+    ["github", "https://foo.vercel.app/mcp", ["vercel", "github"], "github", "Github"],
+    ["any name", "https://linear.app/mcp", ["linear"], "linear", "Linear"],
   ])("points %s at %s to the app connected in Apps it is named for or hosted by", (name, url, connected, slug, label) => {
     expect(connectedMcpServerApp(name, url, connected)).toEqual({ slug, label });
   });
@@ -65,6 +67,10 @@ describe("the connected app an MCP server stands for", () => {
     ["my-notion", "https://tools.example/mcp", ["notion"]],
     ["notes", "http://127.0.0.1:3000/mcp", ["granola_mcp"]],
     ["", "not a url", ["granola_mcp"]],
+    ["edge-tools", "https://abcd.supabase.co/functions/v1/mcp", ["supabase"]],
+    ["notes", "https://notes.vercel.app/mcp", ["vercel"]],
+    ["pages", "https://someone.github.io/mcp", ["github"]],
+    ["notes", "http://granola.localhost:3000/mcp", ["granola_mcp"]],
   ])("points %s at %s to no app when none connected matches", (name, url, connected) => {
     expect(connectedMcpServerApp(name, url, connected)).toBeNull();
   });

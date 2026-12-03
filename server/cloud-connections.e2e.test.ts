@@ -202,7 +202,7 @@ it("a My Cloud with connected apps of its own keeps them, and a bot there is tol
   }
 }, hostTimeout(120_000));
 
-it("a bot on My Cloud uses an app connected in Apps instead of sending the person to sign in to the same app's MCP server", async () => {
+it("a bot's turn on My Cloud is told to use an app connected in Apps, not to send the person to sign in to the same app's MCP server", async () => {
   const dumps = mkdtempSync(join(tmpdir(), "apps-granola-"));
   const dump = join(dumps, "turn.json");
   const fresh = await launchCloudSendFixture({ onePasswordToken: TOKEN, broker, cloudEngine: `process.env.FAKE_CLAUDE_DUMP = ${JSON.stringify(dump)};` });
