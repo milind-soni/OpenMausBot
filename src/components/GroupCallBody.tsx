@@ -1,3 +1,4 @@
+import { groupDisplayName } from "@/lib/group-name";
 // Half-duplex like CallView: the native recognizer has no echo cancellation. Replies are queued so a fast second member
 // never cuts off the first.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -14,11 +15,12 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import { BotAvatar } from "./Avatar";
-import { CALL_ENDPOINT_MS, callSpeechEndNote, speechBridge } from "@/lib/speech";
+import { CALL_ENDPOINT_MS, callSpeechEndFix, callSpeechEndNote, speechBridge } from "@/lib/speech";
 import { isRoutineApproval, isSkillApproval, pendingApprovals, spokenApprovalPrompt } from "./PendingApproval";
 import { titledCard } from "./ApprovalCard";
 import { chineseConsent, NO, YES } from "../../shared/call-consent";
-import { DismissWarning } from "./DismissWarning";
+import { CallNote } from "./CallNote";
+import type { KeyId } from "./keys/key-catalog";
 
 type Phase = "listening" | "sending" | "working" | "speaking";
 
@@ -43,8 +45,7 @@ export default function GroupCall({ group, members }: { group: Group; members: B
   const [phase, setPhase] = useState<Phase>(initialPhase);
   const [heard, setHeard] = useState("");
   const [note, setNote] = useState<string | null>(null);
-  // The × hides this note's words only; "Try microphone" stays, since the call has stopped listening.
-  const [dismissedNote, setDismissedNote] = useState<string | null>(null);
+  const [noteFix, setNoteFix] = useState<{ note: string; key: KeyId } | null>(null);
   const [speakingMemberId, setSpeakingMemberId] = useState<string | null>(null);
   const pushToTalk = usePushToTalk(group.id, bridge, phase === "listening", () => {
     setNote(t("call.turns.pushToTalkFailed"));
@@ -291,9 +292,10 @@ export default function GroupCall({ group, members }: { group: Group; members: B
         return;
       }
       if (code === 1) {
-        setNote(
-          message ?? t(callSpeechEndNote(reason)),
-        );
+        const said = message ?? t(callSpeechEndNote(reason));
+        const key = callSpeechEndFix(reason);
+        setNote(said);
+        setNoteFix(key && { note: said, key });
         return;
       }
       if (phaseRef.current === "listening") listen();
@@ -481,7 +483,7 @@ export default function GroupCall({ group, members }: { group: Group; members: B
       </div>
 
       <div className="flex flex-col items-center gap-1.5 text-center">
-        <div className="text-[20px] font-medium text-ink">{group.name}</div>
+        <div className="text-[20px] font-medium text-ink">{groupDisplayName(group)}</div>
         <div className="flex items-center gap-2 text-[14px] text-ink-secondary">
           {(phase === "working" || phase === "sending") && <Loader2 size={13} className="animate-spin" />}
           {status}
@@ -504,17 +506,7 @@ export default function GroupCall({ group, members }: { group: Group; members: B
         )}
       </div>
 
-      {note && (
-        <div className="flex max-w-[520px] flex-col items-center gap-2 text-center text-[13px] text-warning">
-          {note !== dismissedNote && <span className="flex items-start gap-1.5"><span className="min-w-0 break-words">{note}</span><DismissWarning onDismiss={() => setDismissedNote(note)} /></span>}
-          <button
-            onClick={listen}
-            className="rounded-full border border-warning/40 px-3 py-1.5 text-[12px] hover:bg-warning/10"
-          >
-            {t("call.turns.tryMicrophone")}
-          </button>
-        </div>
-      )}
+      {note && <CallNote callId={group.id} note={note} fix={noteFix?.note === note ? noteFix.key : null} onRetry={listen} className="max-w-[520px]" />}
       {speech.error && <div className="max-w-[460px] text-center text-[13px] text-danger">{speech.error}</div>}
 
       <div className="flex items-center gap-3">

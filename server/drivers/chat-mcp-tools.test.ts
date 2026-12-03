@@ -58,6 +58,20 @@ describe("configured MCP environment", () => {
       rmSync(cache, { recursive: true, force: true });
     }
   });
+
+  it("strips the workspace, provider and control-plane secrets, and lets the server set its own", () => {
+    const inherited = {
+      PATH: "/bin", ORDINARY_SETTING: "kept",
+      OPENAI_COMPAT_API_KEY: "workspace-key", omb_composio_broker_token: "broker-token",
+      openai_api_key: "provider-key", ANTHROPIC_API_KEY: "provider-key", OMB_CLOUD_AI_TOKEN: "cloud-token",
+    };
+    const env = chatMcpEnvironment({ MCP_TOKEN: "its own", ANTHROPIC_API_KEY: "explicitly given" }, inherited);
+    expect(env).toMatchObject({ ORDINARY_SETTING: "kept", MCP_TOKEN: "its own", ANTHROPIC_API_KEY: "explicitly given" });
+    expect(env.OPENAI_COMPAT_API_KEY).toBeUndefined();
+    expect(env.omb_composio_broker_token).toBeUndefined();
+    expect(env.openai_api_key).toBeUndefined();
+    expect(env.OMB_CLOUD_AI_TOKEN).toBeUndefined();
+  });
 });
 
 function fixture(body = "", toolSchema: Record<string, unknown> = schema, annotations?: Record<string, unknown>) {

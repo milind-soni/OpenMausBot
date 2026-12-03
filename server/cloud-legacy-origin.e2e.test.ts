@@ -113,7 +113,7 @@ it("takes a browser on the old address as its own, and refuses every other Origi
   expect((await call("GET", "/api/bots", `https://${NEW_HOST}`)).status).toBe(200);
   for (const origin of ["https://evil.example", "https://omb-u-other.fly.dev", OLD.replace("https:", "http:")]) {
     const refused = await call("POST", "/api/notifications/read-all", origin);
-    expect(refused, origin).toEqual({ status: 403, body: { error: "forbidden: cross-origin request" } });
+    expect(refused, origin).toEqual({ status: 403, body: { error: "forbidden: cross-origin request", errorKey: "serverError.auth.crossOrigin" } });
   }
 }, 60_000);
 

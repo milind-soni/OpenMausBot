@@ -47,7 +47,9 @@ async function openApp(token: string, session = "d0") {
   // agent-browser 0.37 refuses a socket path over 103 bytes, and it lives under this home.
   const home = join(fx.root, `b-${session}`);
   mkdirSync(join(home, "tmp"), { recursive: true });
-  const env = sessionEnv({ home, session, chrome: tools.chrome });
+  const socketDir = process.env.AGENT_BROWSER_SOCKET_DIR || (process.platform === "win32" ? undefined : `/tmp/omb-dept-${process.pid}-${session}`);
+  if (socketDir) mkdirSync(socketDir, { recursive: true });
+  const env = { ...sessionEnv({ home, session, chrome: tools.chrome }), ...(socketDir ? { AGENT_BROWSER_SOCKET_DIR: socketDir } : {}) };
   const browser = (...args: string[]) => agentBrowser(tools.binary, env, args, 120_000);
   await browser("set", "viewport", "1440", "900");
   const evaluate = async <T>(js: string) => (await browser("eval", js)).result as T;
@@ -287,5 +289,92 @@ const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group
     await hers.evaluate(`document.querySelector('[data-section="Support"] button[aria-haspopup]').click(); true`);
     await hers.until(`document.querySelector('[role="menu"]')`);
     expect(await hers.evaluate<boolean>(`Boolean(document.querySelector('[data-team-people]'))`)).toBe(false);
+  }, hostTimeout(300_000));
+
+  it("shows the department in a shared bot header, linked departments on the Team map, what a Lead sees there, department defaults, and thread owners", async () => {
+    // 1. Chat header on a department-shared bot names the department (Gap 1).
+    await app!.evaluate(`document.querySelector('[data-sidebar-bot-row="${sales[0]!.id}"]').click(); true`);
+    await app!.until(`document.body.innerText.includes("Sales and admins can see")`);
+    expect(await app!.evaluate<string>(`document.querySelector('[data-chathead-privacy="shared"]')?.getAttribute("title") ?? ""`)).toContain("Sales and admins can see");
+
+    // 2. Inter-department coordination link between Sales and Support renders on the Team map (Item 5 & Gap 3).
+    expect((await team.as(olive, "PUT", "/api/sidebar-sections/coordination", {
+      enabled: true,
+      mode: "chiefs",
+      links: [["Sales", "Support"]],
+    })).status).toBe(200);
+
+    const openTeamMap = async (client: NonNullable<typeof app>) => {
+      const openedDirect = await client.evaluate<boolean>(`(() => {
+        const direct = document.querySelector('[data-tour="team-tools"]');
+        if (direct) { direct.click(); return true; }
+        document.querySelector('[data-sidebar-account]')?.click();
+        return false;
+      })()`);
+      if (!openedDirect) {
+        await client.until(`[...document.querySelectorAll("button, [role='menuitem']")].some((el) => el.textContent?.trim() === "Team map")`);
+        await client.evaluate(`[...document.querySelectorAll("button, [role='menuitem']")].find((el) => el.textContent?.trim() === "Team map")?.click(); true`);
+      }
+      await client.until(`document.querySelector('[data-team-canvas]') && document.querySelector('[data-team-key="Sales"]')`);
+    };
+
+    // Admin (Olive) sees Team map, linked Sales <-> Support line, and coordination button.
+    await openTeamMap(app!);
+    await app!.until(`document.querySelector('[data-dept-link="Sales:Support"]')`);
+    expect(await app!.evaluate<string>(`document.querySelector('[data-dept-links]')?.textContent ?? ""`)).toContain("Chiefs linked");
+    await app!.browser("screenshot", join(SHOTS, "05-team-map-admin-1440-midnight.png"));
+
+    // Lead (Mira) opens the Team map: sees Sales & Support + their link line, manages Sales (People & New bot defaults),
+    // sees NO admin-only Rename/Delete on Sales, and sees NO management menu on Support.
+    await openTeamMap(hers!);
+    await hers!.until(`document.querySelector('[data-dept-link="Sales:Support"]')`);
+    expect(await hers!.evaluate<boolean>(`Boolean(document.querySelector('[data-team-key="Support"] details > summary'))`), "Lead cannot manage Support").toBe(false);
+    await hers!.evaluate(`document.querySelector('[data-team-key="Sales"] details > summary').click(); true`);
+    await hers!.until(`document.querySelector('[data-team-key="Sales"] details[open]')`);
+    const salesMenu = await hers!.evaluate<string[]>(`[...document.querySelectorAll('[data-team-key="Sales"] details button')].map((b) => b.textContent.trim())`);
+    expect(salesMenu).toContain("Manage people");
+    expect(salesMenu).toContain("New bot defaults");
+    expect(salesMenu).not.toContain("Rename");
+    expect(salesMenu).not.toContain("Delete");
+    await hers!.browser("screenshot", join(SHOTS, "06-team-map-lead-1440-midnight.png"));
+
+    // 3. Lead saves New bot defaults for Sales via the real UI dialog, and a new Sales bot inherits them (Item 6).
+    await hers!.evaluate(`[...document.querySelectorAll('[data-team-key="Sales"] details button')].find((b) => b.textContent.trim() === "New bot defaults").click(); true`);
+    await hers!.until(`document.querySelector('[data-department-defaults-dialog="Sales"]')`);
+    await hers!.evaluate(`(() => {
+      const dialog = document.querySelector('[data-department-defaults-dialog="Sales"]');
+      const select = dialog.querySelector("select");
+      const setSelect = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set;
+      setSelect.call(select, "auto");
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      const area = dialog.querySelector("textarea");
+      const setArea = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+      setArea.call(area, "Always quote in euros.");
+      area.dispatchEvent(new Event("input", { bubbles: true }));
+      return true;
+    })()`);
+    await hers!.evaluate(`document.querySelector('[data-department-defaults-save]').click(); true`);
+    await hers!.until(`!document.querySelector('[data-department-defaults-dialog="Sales"]')`);
+    // Leo (not a Lead) cannot change department defaults; Mira cannot change Support defaults.
+    expect((await team.as(leo, "PUT", "/api/sidebar-sections/defaults?section=Sales", { approvalMode: "ask" })).status).toBe(404);
+    expect((await team.as(mira, "PUT", "/api/sidebar-sections/defaults?section=Support", { approvalMode: "ask" })).status).toBe(404);
+    const dealDesk = await team.as(olive, "POST", "/api/bots", { name: "DealDesk", section: "Sales" });
+    expect(dealDesk.status, JSON.stringify(dealDesk.body)).toBe(201);
+    expect((dealDesk.body.bot as { approvalMode?: string; soul?: string }).approvalMode).toBe("auto");
+    expect((dealDesk.body.bot as { soul?: string }).soul).toContain("Always quote in euros.");
+
+    // 4. Thread owner and @person without waking a bot in the Sales room (Item 4).
+    const opened = await team.as(mira, "POST", "/api/groups/default", { kind: "department", section: "Sales" });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(200);
+    const salesRoom = opened.body.group as { id: string; threadId: string };
+    const setOwner = await team.as(mira, "PATCH", `/api/groups/${salesRoom.id}/tasks/${salesRoom.threadId}`, { owner: { id: MIRA.email } });
+    expect(setOwner.status, JSON.stringify(setOwner.body)).toBe(200);
+    expect((setOwner.body.task as { owner?: { email?: string } }).owner?.email).toBe(MIRA.email);
+    const humanOnly = await team.as(mira, "POST", `/api/groups/${salesRoom.id}/messages`, {
+      text: "@Leo quick check before we bring in a bot?",
+      threadId: salesRoom.threadId,
+    });
+    expect(humanOnly.status, JSON.stringify(humanOnly.body)).toBe(202);
+    expect((humanOnly.body as { targets?: unknown[] }).targets).toBeUndefined();
   }, hostTimeout(300_000));
 });

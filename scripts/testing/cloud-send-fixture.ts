@@ -18,6 +18,7 @@ import { installOneHome } from "../../electron/one-home-main.mjs";
 import type { OneHomeView } from "../../electron/one-home.mjs";
 import { cloudPairingSignature, cloudRequestSignature } from "../../server/cloud-home.ts";
 import type { TeamMember } from "../../server/cloud-team.ts";
+import { hostTimeout } from "../../server/testing/host-timeout.ts";
 import { bitwardenCliPath } from "../../server/host/bitwarden-cli.ts";
 import { removeTempDir, waitForExit } from "../../server/testing/cleanup.ts";
 import type { FakeBwAccount } from "../../server/testing/fake-bw.ts";
@@ -256,7 +257,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     child.on("close", () => children.delete(child));
     child.stdout?.on("data", (chunk) => { logs += chunk; });
     child.stderr?.on("data", (chunk) => { logs += chunk; });
-    const deadline = Date.now() + 30_000;
+    const deadline = Date.now() + hostTimeout(30_000);
     for (;;) {
       if (child.exitCode !== null) throw new Error(`${name} exited:\n${logs}`);
       try { if ((await fetch(`http://127.0.0.1:${port}/api/health`)).ok) return child; } catch {}

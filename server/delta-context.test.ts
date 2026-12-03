@@ -164,6 +164,14 @@ describe("renderUnseen", () => {
     expect(text.slice(text.lastIndexOf(UNSEEN_END) + UNSEEN_END.length).trim()).toBe("Book the flight for Tuesday.");
   });
 
+  it("keeps earlier unseen messages distinct from a coordination continuation", () => {
+    const { block } = renderUnseen([msg("m1", "Has it shipped?", { role: "user" })]);
+    const text = withUnseenMessages(block, "The staging verification passed.", true);
+    expect(text).toContain("User: Has it shipped?");
+    expect(text).not.toContain("Now reply to the user's latest message");
+    expect(text).toContain("[End of those messages. Current continuation follows.]\n\nThe staging verification passed.");
+  });
+
   it("never defers the person's own messages, however many are unseen", () => {
     const many = Array.from({ length: UNSEEN_MAX_MESSAGES + 3 }, (_, i) => msg(`u${i}`, `line ${i}`, { role: "user" }));
     const { block, placed } = renderUnseen(many);
