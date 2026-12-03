@@ -18,7 +18,7 @@ too) into areas, and runs only the jobs some area can affect:
 | --- | --- | --- |
 | docs | `*.md` at the root, everything under `docs/` and `apps/docs/`, `.github/FUNDING.yml` | lint, the docs tests (the three vitest files that read the docs) on Linux |
 | locales | `src/locales/*.json` except `en.json`, `src/locales/*.test.ts` | the build, the locale tests: every `src/` test and `scripts/generate-locale.test.mjs` in two Linux shards, with the Electron node tests |
-| web | the rest of `src/`, `public/`, the root `*-preview.html` pages | the build, the renderer tests (every `src/`, `scripts/` and `electron/` test, and the tests elsewhere that load or read a renderer file, `RENDERER_TESTS_ELSEWHERE`) in two Linux shards with the Electron node tests, the renderer smoke |
+| web | the rest of `src/`, `public/`, the root `*-preview.html` pages | the build, the renderer tests (every `src/`, `scripts/` and `electron/` test, the `*.ui.e2e` journeys, and the tests elsewhere that load or read a renderer file, `RENDERER_TESTS_ELSEWHERE`) in two Linux shards with the Electron node tests, the renderer smoke |
 | web shared | `src/locales/en.json`, `src/locales/index.ts`, `src/testing/all-locales.ts` | the build, the eight Linux shards, the renderer smoke |
 | script tests | `scripts/**/*.test.*` | the Linux shards (and Windows', see Windows), and a job that runs the changed test itself (`JOB_TESTS`: the renderer smoke, browser identity) |
 | server | `server/`, `shared/`, `enterprise/`, `companion/`, `evals/`, `skills/`, `deploy/`, the composio broker, the Dockerfile, and the renderer files the server or a smoke loads | the build, Linux shards (and Windows', see Windows), packaged server, open-source edition, the macOS smokes, renderer smoke, Linux package; behavior evals, browser identity and the browser driver only when the change touches a file their tests load (below) |
@@ -44,15 +44,21 @@ run the union of their jobs. Why the mapping is what it is:
 - A renderer change runs no Windows or macOS shard: the renderer's tests read
   the platform from the desktop bridge, never the host. The full lane still
   runs both.
-- Behavior evals, browser identity and the browser driver never start the
-  whole server; their tests load about a third of it. `jobReach` in
+- Behavior evals, browser identity and the browser driver run on a server
+  change only when it touches a file their tests load. `jobReach` in
   `scripts/ci-scope.mjs` follows the import graph from each job's test files
-  (and every test's setup) at the PR's commit: a change runs the job when it
-  touches a file they load, a file other than code beside one (something read
-  by its path), `evals/` for the evals, or the Dockerfile for the driver's
-  container leg. A test file a job runs selects that job whatever its area.
-  The packaged Linux app, the macOS smokes, the open-source edition and the
-  renderer smoke start the whole server, so every server change runs them.
+  (and every test's setup) at the PR's commit, with the paths code names
+  beside it (`new URL("./x", import.meta.url)`, `join(ROOT, ...)`): a change
+  runs the job when it touches a file they load, a file other than code beside
+  one (something read by its path), `evals/` for the evals, or the Dockerfile
+  for the driver's container leg. The browser driver loads about a fifth of
+  the server; browser identity's fixture and the evals start the server, so
+  they skip only a server change outside the server's own graph.
+  `scripts/ci-scope.test.ts` fails when the driver's code starts a new Node
+  process the graph has not been checked to follow. A test file a job runs
+  selects that job whatever its area. The packaged Linux app, the macOS smokes,
+  the open-source edition and the renderer smoke start the whole server, so
+  every server change runs them.
 - A renderer change runs the renderer's tests on two shards instead of the
   whole suite on eight. Every test loads `src/testing/all-locales.ts` and
   `src/locales/index.ts` (vite.config.ts's setup), and tests across the server

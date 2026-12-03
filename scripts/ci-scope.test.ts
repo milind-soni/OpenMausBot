@@ -642,11 +642,14 @@ describe("jobs that load only part of the server", () => {
     expect(reached("evals/README.md")).toEqual(["behavior-evals"]);
     expect(reached("Dockerfile")).toEqual(["browser-driver"]);
     expect(reached("server/testing/setup.ts")).toEqual(["browser-driver", "browser-identity", "behavior-evals"]);
-    // The server's entry point: none of them starts the server, so a change there leaves them out.
-    expect(reached("server/index.ts")).toEqual([]);
+    // Browser identity's fixture and the evals start the server by its path (join(ROOT, "server", "index.ts")); the
+    // browser driver does not.
+    expect(reached("server/index.ts")).toEqual(["browser-identity", "behavior-evals"]);
     const scope = selectCiScope(["server/index.ts"], { reach });
-    for (const job of ["browser-driver", "browser-identity", "behavior-evals"]) expect(scope.checks, job).not.toContain(job);
-    for (const job of ["build", "linux-tests", "packaged-server", "electron-smokes", "foss", "ui-smoke", "package-linux"]) expect(scope.checks, job).toContain(job);
+    expect(scope.checks).not.toContain("browser-driver");
+    for (const job of ["build", "linux-tests", "packaged-server", "electron-smokes", "foss", "ui-smoke", "package-linux", "browser-identity", "behavior-evals"]) {
+      expect(scope.checks, job).toContain(job);
+    }
   });
 
   it("counts a file beside one a job loads, other than code, as read by it", () => {
@@ -661,17 +664,24 @@ describe("jobs that load only part of the server", () => {
     for (const job of Object.keys(IMPORT_SCOPED_JOBS)) expect(fallback[job]("server/index.ts"), job).toBe(true);
   });
 
-  it("finds each job's tests and more than a handful of files they load, but far fewer than the server's", () => {
+  it("finds each job's tests, and every Node process the browser driver's code starts is one the graph follows", () => {
     const { closure } = importGraph(ROOT);
-    const server = closure(["server/index.ts"]).length;
     const tests = tracked.filter((file) => /\.test\.[cm]?[jt]sx?$/.test(file));
+    const entriesOf = (job: string) => JOB_TESTS[job as keyof typeof JOB_TESTS].flatMap((filter) => (filter.endsWith("/") ? tracked : tests).filter((file) => file.includes(filter)));
     for (const job of Object.keys(IMPORT_SCOPED_JOBS)) {
-      const entries = JOB_TESTS[job as keyof typeof JOB_TESTS].flatMap((filter) => (filter.endsWith("/") ? tracked : tests).filter((file) => file.includes(filter)));
-      expect(entries.length, job).toBeGreaterThan(0);
-      const loads = tracked.filter((file) => /\.[cm]?[jt]sx?$/.test(file) && reach[job](file)).length;
-      expect(loads, job).toBeGreaterThan(100);
-      expect(loads, job).toBeLessThan(server);
+      expect(entriesOf(job).length, job).toBeGreaterThan(0);
+      expect(tracked.filter((file) => /\.[cm]?[jt]sx?$/.test(file) && reach[job](file)).length, job).toBeGreaterThan(100);
     }
+    // A process started from a path the graph cannot read (a variable) could load anything. Each start in the driver's
+    // code was read by hand: its script is a `new URL(..., import.meta.url)` the graph follows. A new one fails here
+    // until it is read too (and, if the graph cannot follow it, the driver goes back to running for every server change).
+    const loaded = closure([...entriesOf("browser-driver"), "server/testing/setup.ts", "src/testing/all-locales.ts"]);
+    const starts = loaded.filter((file) => /\.[cm]?[jt]sx?$/.test(file)
+      && /\b(?:spawn|spawnSync|fork|execFile|execFileSync)\(\s*process\.execPath|\bnew Worker\(/.test(readFileSync(join(ROOT, file), "utf8")));
+    expect(starts.sort()).toEqual(["server/browser/cdp/s4-identity.e2e.test.ts", "server/message-search-worker.ts"]);
+    expect(loaded).toContain("server/browser/cdp/testing/hold-chrome.ts");
+    expect(loaded).toContain("server/message-search.worker.ts");
+    expect(reach["browser-driver"]("server/index.ts")).toBe(false);
   });
 
   it("names the very test files ci.yml's jobs run", () => {
@@ -713,6 +723,11 @@ describe("the renderer's tests on a renderer change", () => {
     const seen = new Set([...code.filter((file) => !/^(?:src|public)\//.test(file) && reads(file)), ...[...loadedBy.keys()].filter(renderer)]);
     for (const pending = [...seen]; pending.length > 0;) {
       for (const loader of loadedBy.get(pending.pop()!) ?? []) if (!seen.has(loader)) { seen.add(loader); pending.push(loader); }
+    }
+    // A test that mounts a renderer page by its entry's path ("/scripts/testing/x-preview.tsx") or a vite build.
+    const mounts = (file: string) => /mountPreview\(|["'`]\/(?:src|scripts)\/[^"'`]+\.tsx["'`]|OMB_UI_DIST/.test(readFileSync(join(ROOT, file), "utf8"));
+    for (const test of tests.filter(mounts)) {
+      expect(VITEST_SUBSETS["web-tests"].files.some((filter) => test.includes(filter)), `${test} mounts the renderer`).toBe(true);
     }
     const affected = tests.filter((test) => seen.has(test));
     expect(affected).toContain("server/drafts.test.ts");

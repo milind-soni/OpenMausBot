@@ -3,9 +3,11 @@ import { dirname, join, relative, resolve } from "node:path";
 
 // The repository's own import graph, read from the source text with no dependencies (ci-scope runs it before
 // `pnpm install`). Relative imports, `@/` (the renderer's alias) included, that load code when run; `import type` loads
-// nothing. `new URL("./file", import.meta.url)` counts too: a worker, a script started by path or an asset read beside
-// the code.
+// nothing. A path written beside the code counts too: `new URL("./file", import.meta.url)` and `join(ROOT, "server",
+// "index.ts")` (ROOT the repository's root), a worker, a script started by path (a fixture that starts the server) or
+// a file read.
 const IMPORT = /(?:^|[^\w$.])(?:import|export)\s+(?!type\b)(?:[^"'`;]*?\sfrom\s*)?["']([^"']+)["']|(?:^|[^\w$.])(?:import|require)\s*\(\s*["']([^"']+)["']\s*\)|new URL\(\s*["'](\.{1,2}\/[^"']+)["']\s*,\s*import\.meta\.url\s*\)/gm;
+const ROOT_PATH = /\b(?:join|resolve)\(\s*ROOT\s*,\s*((?:["'][^"'\n]+["']\s*,?\s*)+)\)/g;
 export const CODE = /\.[cm]?[jt]sx?$/;
 
 /** The import graph of the repository at `root`; every path in and out is relative to it, with forward slashes. */
@@ -27,12 +29,16 @@ export function importGraph(root) {
   function imports(file) {
     const path = join(root, file);
     if (!importsOf.has(file)) {
-      importsOf.set(file, CODE.test(file) && isFile(path)
-        ? [...readFileSync(path, "utf8").matchAll(IMPORT)].flatMap((match) => {
-          const target = resolveImport(path, match[1] ?? match[2] ?? match[3]);
-          return target ? [toRelative(target)] : [];
-        })
-        : []);
+      const text = CODE.test(file) && isFile(path) ? readFileSync(path, "utf8") : "";
+      const imported = [...text.matchAll(IMPORT)].flatMap((match) => {
+        const target = resolveImport(path, match[1] ?? match[2] ?? match[3]);
+        return target ? [toRelative(target)] : [];
+      });
+      const named = [...text.matchAll(ROOT_PATH)].flatMap((match) => {
+        const target = join(root, ...[...match[1].matchAll(/["']([^"']+)["']/g)].map((segment) => segment[1]));
+        return isFile(target) ? [toRelative(target)] : [];
+      });
+      importsOf.set(file, [...new Set([...imported, ...named])]);
     }
     return importsOf.get(file);
   }

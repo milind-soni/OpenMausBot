@@ -240,6 +240,8 @@ export const VITEST_SUBSETS = {
       "electron/",
       // Tests elsewhere that load a renderer file or read one (ci-scope.test.ts holds this list to the repository).
       ...RENDERER_TESTS_ELSEWHERE,
+      // The journeys in a real browser against a vite build (server/*.ui.e2e.test.ts); they skip unless a browser is named.
+      ".ui.e2e.test.",
     ],
     shards: 2,
     // The Electron node tests read the renderer's notices and catalogs.
@@ -334,9 +336,11 @@ export const JOB_TESTS = {
   "behavior-evals": ["evals/"],
 };
 
-/** Jobs that load only part of the server: a change selects one only when it touches a file the job's tests load
- * (`reaches`, from the import graph), not for any server change. The other jobs that run on a server change (the
- * packaged app, the macOS smokes, the open-source edition, the renderer smoke) start the whole server. */
+/** Jobs a change selects only when it touches a file the job's tests load (`reach`, from the import graph), not for any
+ * server change. The browser driver loads about a fifth of the server. Browser identity and the evals start the server
+ * (scripts/control-omb.ts, evals/live/live-server.ts), so the graph reaches nearly all of it; they skip only the rest.
+ * The other jobs that run on a server change (the packaged app, the macOS smokes, the open-source edition, the
+ * renderer smoke) start the whole server. */
 export const IMPORT_SCOPED_JOBS = {
   // `docker build --target runtime`: the runtime stage copies nothing from the repository but these.
   "browser-driver": { paths: ["Dockerfile", ".dockerignore"] },
