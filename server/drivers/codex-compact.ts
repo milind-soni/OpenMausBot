@@ -122,11 +122,7 @@ export function codexCompactSession<Carried>(deps: CodexCompactDeps<Carried>) {
       const status = await race(completion);
       if (status !== "completed" || !turn.compacted) throw new Refused(`the compaction turn ended ${status === "completed" ? "without compacting" : status}`);
       if (lease.invalidated) throw new Refused("the Codex process was closed during compaction");
-      try {
-        noteCodexCompaction(threadId, nativeThreadId);
-      } catch (error) {
-        console.error(`codex: could not update instruction receipt after compaction: ${error instanceof Error ? error.message : String(error)}`);
-      }
+      noteCodexCompaction(threadId, nativeThreadId);
 
       const now = connection.usageTotal ?? baseline;
       const usage = { input: Math.max(0, now.input - baseline.input), output: Math.max(0, now.output - baseline.output), cachedInput: Math.max(0, now.cachedInput - baseline.cachedInput) };

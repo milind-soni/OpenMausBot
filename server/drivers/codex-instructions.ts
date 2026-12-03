@@ -126,21 +126,26 @@ export function codexDeveloperInstructions(config: unknown, botInstructions: str
     : botInstructions;
 }
 
-/** Codex compaction drops superseded developer blocks and summarizes user turns, keeping only the thread's configured developerInstructions. */
+/** Codex compaction drops superseded developer blocks and summarizes user turns, keeping only the thread's configured
+ * developerInstructions. Never throws: a receipt it can't rewrite is logged, and the turn goes on. */
 export function noteCodexCompaction(key: string, nativeThreadId: string): void {
   const path = receiptPath(key, nativeThreadId);
   bumpCompactionEpoch(path);
-  const previous = readReceipt(path);
-  if (!previous) return;
-  const compacted: CodexInstructionReceipt = {
-    instructions: previous.launchedInstructions ?? previous.instructions,
-    injected: previous.launchedLength ?? 0,
-    ...(previous.launchedRoster !== undefined ? { roster: previous.launchedRoster, launchedRoster: previous.launchedRoster } : {}),
-    ...(previous.launchedInstructions !== undefined ? { launchedInstructions: previous.launchedInstructions } : {}),
-    ...(previous.launchedLength !== undefined ? { launchedLength: previous.launchedLength } : {}),
-  };
-  mkdirSync(join(DATA_DIR, "codex-instructions"), { recursive: true });
-  writeFileAtomic(path, JSON.stringify(compacted), { mode: 0o600 });
+  try {
+    const previous = readReceipt(path);
+    if (!previous) return;
+    const compacted: CodexInstructionReceipt = {
+      instructions: previous.launchedInstructions ?? previous.instructions,
+      injected: previous.launchedLength ?? 0,
+      ...(previous.launchedRoster !== undefined ? { roster: previous.launchedRoster, launchedRoster: previous.launchedRoster } : {}),
+      ...(previous.launchedInstructions !== undefined ? { launchedInstructions: previous.launchedInstructions } : {}),
+      ...(previous.launchedLength !== undefined ? { launchedLength: previous.launchedLength } : {}),
+    };
+    mkdirSync(join(DATA_DIR, "codex-instructions"), { recursive: true });
+    writeFileAtomic(path, JSON.stringify(compacted), { mode: 0o600 });
+  } catch (error) {
+    console.error(`codex: could not update instruction receipt after compaction: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 export async function syncCodexInstructions(
