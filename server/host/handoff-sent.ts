@@ -1,5 +1,6 @@
 import { isServerLine, serverLine } from "../server-lines.ts";
 import type { Message } from "../store.ts";
+import { refusalReason, type RosterMember } from "../peer-roster.ts";
 
 export const WAIT_CARD_CLOSED_REASON = "The card it waited on was replaced or closed";
 
@@ -45,11 +46,12 @@ export function sentRow(input: { sender: Who; recipient: Who; threadId: string; 
 }
 
 /** The row a sender's conversation shows when coordinate_bots refused a teammate it may not reach: nothing was sent. */
-export function refusedRow(language: string | undefined, sender: Who, target: { id: string; name: string }): Omit<Message, "id" | "at"> {
+export function refusedRow(language: string | undefined, sender: Who & RosterMember, target: RosterMember): Omit<Message, "id" | "at"> {
+  const reason = refusalReason(sender, target);
   return {
     role: "bot", kind: "activity", from: { botId: sender.id, name: sender.name, color: sender.color },
     tool: { name: serverLine(language, "server.teammates.refused", { bot: target.name }), ok: false },
-    handoffRefused: { botId: target.id, name: target.name },
+    handoffRefused: { botId: target.id, name: target.name, ...(reason === "apart" ? {} : { reason }) },
   };
 }
 

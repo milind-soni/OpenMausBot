@@ -6647,6 +6647,8 @@
   "engineSetup.claude.finishing": "Claude Code で確認中…",
   "engineSetup.claude.connected": "Claude に接続しました。モデルを更新しています。",
   "engineSetup.claude.connectedAccount": "Claude に接続済み",
+  "engines.ownSignIn.note": "このチームでは、Claude サブスクリプションでのサインインはあなた専用です。使うのはあなた自身のチャットとルーティンだけです。Claude を全員で使うには、管理者が Claude API キーを接続します。",
+  "engines.ownSignIn.signedIn": "自分の Claude アカウントでサインイン済み",
   "engineSetup.claude.invalidChallenge": "Claude Code が有効な Anthropic のサインインリンクを返しませんでした。キャンセルしてやり直してください。",
   "remote.signInAccess.title": "メールでサインインできる人",
   "remote.signInAccess.subtitle": "このリストの利用者は、メールに届く使い捨てコードで /pair にサインインします。フルアクセスではオーナーと同じことができ、「チャットと承認」はボットと話すだけの利用者向けです。",
@@ -12871,5 +12873,13 @@
   "teamFiles.scopeAll": "組織全体",
   "teamFiles.departmentEmpty.title": "{department} にはまだファイルがありません",
   "automations.departmentEmpty": "{department} にはまだ自動化がありません。",
-  "automations.filterEmpty": "このフィルターに一致する自動化はありません。"
+  "automations.filterEmpty": "このフィルターに一致する自動化はありません。",
+  "githubSignIn.title": "GitHub サインイン",
+  "githubSignIn.tokenPlaceholder": "github_pat_…",
+  "botIdentity.ai.getGeminiKey": "Gemini の API キーを取得",
+  "publishedApps.access.owner": "自分のみ",
+  "serverError.engine.ownSignIn": "ここでは {name} は各自の Claude サブスクリプションで動きます。「設定 → AI」で自分の Claude アカウントでサインインするか、管理者に Claude API キーの接続を依頼してください。",
+  "serverError.engine.ownSignInShared": "ここでは {name} は各自の Claude サブスクリプションで動きますが、共有チャットやグループチャットは誰か一人のものではありません。自分のチャットで使うか、管理者に Claude API キーの接続を依頼してください。",
+  "chat.notice.engineOwnSignIn": "ここでは {name} は各自の Claude サブスクリプションで動きます。「設定 → AI」で自分の Claude アカウントでサインインするか、管理者に Claude API キーの接続を依頼してください。",
+  "chat.notice.engineOwnSignInShared": "ここでは {name} は各自の Claude サブスクリプションで動きますが、共有チャットやグループチャットは誰か一人のものではありません。自分のチャットで使うか、管理者に Claude API キーの接続を依頼してください。"
 }

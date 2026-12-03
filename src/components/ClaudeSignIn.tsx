@@ -37,8 +37,10 @@ export function looksLikeEmailedCode(value: string): boolean {
 }
 
 /** `autoStart` begins at once and opens Anthropic's page; `onDone` hears the outcome so an account list can close it. */
-export function ClaudeSignIn({ instanceId, autoStart = false, onDone, onStart }: {
+export function ClaudeSignIn({ instanceId, own = false, autoStart = false, onDone, onStart }: {
   instanceId: string;
+  /** The person's own sign-in on a Team Cloud, never the team's. */
+  own?: boolean;
   autoStart?: boolean;
   onDone?: (signedIn: boolean) => void;
   /** A sign-in is starting. */
@@ -50,7 +52,7 @@ export function ClaudeSignIn({ instanceId, autoStart = false, onDone, onStart }:
   const [busy, setBusy] = useState<"start" | "finish" | "cancel" | null>(autoStart ? "start" : null);
   const [error, setError] = useState<string | null>(null);
   const started = useRef(false);
-  const base = `/api/instances/${encodeURIComponent(instanceId)}/auth`;
+  const base = `/api/instances/${encodeURIComponent(instanceId)}/${own ? "own-auth" : "auth"}`;
   const link = claudeSignInLink(auth?.authorizationUrl);
 
   const succeeded = async () => {
