@@ -12960,7 +12960,7 @@
   "serverSetup.fail.port": "No free port on {host}.",
   "serverSetup.next.port": "Choose another server port in Advanced mode, then try again.",
   "serverSetup.fail.start": "{app} didn't start on {host}.",
-  "serverSetup.next.retry": "Try again. If it keeps happening, copy the details and send them to us.",
+  "serverSetup.next.retry": "Try again. If it keeps happening, copy the details to get help.",
   "serverSetup.fail.tunnel": "Couldn't connect this app to {host}.",
   "serverSetup.fail.protected": "{app} on {host} asks for a sign-in code.",
   "serverSetup.fail.target": "That doesn't look like a machine's address.",

@@ -2,7 +2,7 @@
 // server in their home folder, keep it running as their user, open a tunnel to it and pair this app through that tunnel.
 // Each step is safe to run again, so running the whole thing again repairs or updates what is there.
 import {
-  DEFAULT_INSTALL_FOLDER, DEFAULT_REMOTE_PORT, installScript, parseFacts, parseLine, preflightScript, preflightVerdict, redact,
+  DEFAULT_INSTALL_FOLDER, DEFAULT_REMOTE_PORT, installScript, parseLine, preflightScript, preflightVerdict, redact,
   serviceLayout, sshProblem, sshTarget, startScript, uninstallScript, validFolder, validPort,
 } from "./server-install-plan.mjs";
 

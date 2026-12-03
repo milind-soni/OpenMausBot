@@ -115,7 +115,7 @@ export function createSshTunnels({ client, fetch: fetchImpl = fetch, onChange = 
     /** Opens a tunnel for each saved entry with `ssh` and closes the rest. */
     sync(environments) {
       const wanted = new Map((environments ?? []).filter((entry) => entry?.ssh).map((entry) => [entry.id, entry.ssh]));
-      for (const [id, tunnel] of [...tunnels]) if (!wanted.has(id) && !tunnel.held) stop(id);
+      for (const [id, tunnel] of tunnels) if (!wanted.has(id) && !tunnel.held) stop(id);
       for (const [id, ssh] of wanted) ensure(id, ssh, false);
     },
     /** Opens one for an entry about to be saved. */
@@ -145,7 +145,7 @@ export function createSshTunnels({ client, fetch: fetchImpl = fetch, onChange = 
       });
     },
     stopAll() {
-      for (const id of [...tunnels.keys()]) stop(id);
+      for (const id of tunnels.keys()) stop(id);
     },
   };
 }

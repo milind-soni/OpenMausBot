@@ -13,7 +13,7 @@ function fakeClient({ connect = { code: 0, stderr: "" }, facts = LINUX, install 
     runs,
     async run(target, script, { onLine } = {}) {
       runs.push({ target, script });
-      const kind = /^printf '@@done/.test(script) ? "connect" : /fact os/.test(script) ? "check" : /npm install/.test(script) ? "install" : /systemctl --user restart|launchctl bootstrap/.test(script) ? "start" : "other";
+      const kind = script.startsWith("printf '@@done") ? "connect" : /fact os/.test(script) ? "check" : /npm install/.test(script) ? "install" : /systemctl --user restart|launchctl bootstrap/.test(script) ? "start" : "other";
       if (kind === "connect") { if (connect.code === 0) onLine?.("@@done"); return connect; }
       const lines = kind === "check" ? [...facts.map((fact) => `@@fact ${fact}`), "@@done"] : kind === "install" ? install : kind === "start" ? start : ["@@done"];
       for (const line of lines) onLine?.(line);
