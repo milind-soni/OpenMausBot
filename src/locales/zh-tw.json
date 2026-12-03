@@ -9603,6 +9603,7 @@
   "server.outside.engineRefusal": "這個機器人的 AI 無法以這種方式執行。{why}",
   "server.outside.engineRefusalOldConversation": "這個對話建立於 Cloud 只屬於你之前，這個機器人的 AI 無法在其中工作。請開始新的對話。",
   "server.memory.movedNote": "這則筆記是從機器人先前保存的位置搬過來的，因此無法在這裡還原。",
+  "server.email.moved": "已將 {address} 中的 {count} 封郵件移至 {mailbox}",
   "server.email.sent": "已從 {address} 寄給 {count} 位收件者",
   "serverError.secret.mailboxAlreadyConnected": "這個信箱已經連接",
   "serverError.secret.emailAndPassword": "請輸入你的電子郵件地址和密碼。",

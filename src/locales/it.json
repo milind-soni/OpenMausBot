@@ -10889,6 +10889,7 @@
   "server.outside.engineRefusal": "L'AI di questo bot non può funzionare in questo modo. {why}",
   "server.outside.engineRefusalOldConversation": "Questa conversazione viene da prima che il Cloud fosse solo tuo, e l'intelligenza artificiale di questo robot non può funzionare. Inizia una nuova conversazione.",
   "server.memory.movedNote": "Questa nota si è spostata qui da dove il bot l'ha tenuto prima, quindi non può essere ritorto qui.",
+  "server.email.moved": "{count} messaggio(i) di {address} spostato(i) in {mailbox}",
   "server.email.sent": "Inviato da {address} a {count} destinatario(i)",
   "serverError.secret.mailboxAlreadyConnected": "questa casella di posta era già collegata",
   "serverError.secret.emailAndPassword": "Inserisci il tuo indirizzo email e la sua password.",
