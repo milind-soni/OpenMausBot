@@ -108,14 +108,9 @@ export const MinimaxDriver: ProviderDriver<MinimaxConfig> = {
   metadata: { displayName: "MiniMax (API)", supportsMultipleInstances: true, access: "custom" },
   models: MODELS,
   install: {
-    docsUrl: "https://platform.minimax.io/docs/token-plan/minimax-cli",
-    command: {
-      darwin: "npm install -g mmx-cli",
-      linux: "npm install -g mmx-cli",
-      win32: "npm install -g mmx-cli",
-    },
-    signInCommand: "mmx auth login --api-key YOUR_MINIMAX_API_KEY",
-    needsNode: true,
+    docsUrl: "https://platform.minimax.io/api-key",
+    settings: "connections",
+    signInCommand: "Save a MiniMax API key in Settings → AI → Providers, or set MINIMAX_API_KEY on the server.",
   },
   decodeConfig: decodeMinimaxConfig,
   defaultConfig: () => decodeMinimaxConfig({}),
@@ -151,8 +146,8 @@ export const MinimaxDriver: ProviderDriver<MinimaxConfig> = {
       // MiniMax-M3.1-Flash, which always thinks, there is nothing to send.
       reasoningOffBody: (model) => (model === M3_MODEL ? { thinking: { type: "disabled" } } : {}),
       httpErrorLabel: "MiniMax",
-      missingKeyError: `no MiniMax key — set ${API_KEY_ENV} or run mmx auth login --api-key …`,
-      unavailableReason: `no MiniMax API key — run mmx auth login --api-key … or set ${API_KEY_ENV}`,
+      missingKeyError: `no MiniMax key — save one in Settings → AI → Providers, or set ${API_KEY_ENV}`,
+      unavailableReason: `no MiniMax API key — save one in Settings → AI → Providers, or set ${API_KEY_ENV}`,
       timeoutMs: 180_000,
       reasoning: true,
       billing: "metered",
