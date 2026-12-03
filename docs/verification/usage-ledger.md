@@ -137,8 +137,10 @@ scope on both routes.
   in the CSV's `cost_source` column. A model with no known price stays
   unpriced; the summary counts those turns separately instead of treating them
   as free.
-- DeepSeek Harness (`dsh`) must report tokens in the ACP prompt result for
-  the ledger to show token usage and estimate the turn's cost.
+- The DeepSeek Harness (`dsh`) ACP prompt result carries no usage. The driver
+  reads the tokens for each model call, including subagent calls, from dsh's
+  session logs. The cost is estimated from the model name after the provider,
+  with any trailing tag removed.
 - Claude's `total_cost_usd` is a running total, not a turn's figure: it grows
   across the turns of one CLI process and, on `--resume`, starts from a cost
   the CLI restored. The driver books each turn's growth. For a resumed
