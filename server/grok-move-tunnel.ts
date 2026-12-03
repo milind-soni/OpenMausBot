@@ -16,13 +16,13 @@ import { fileURLToPath } from "node:url";
 import { minimalCloudflaredEnvironment } from "../electron/managed-companion-guardian.mjs";
 import { resolveCloudflaredBinary } from "../electron/managed-companion-tunnel.mjs";
 import { GROK_EXPORT_MAX_CHARS } from "../shared/grok-import.ts";
-import { createMoveInbox, moveMcp, moveRpcError, type MoveInbox, type MoveMcpAnswer } from "./grok-move-mcp.ts";
+import { createMoveInbox, moveAssetsFor, moveMcp, moveRpcError, type MoveAsset, type MoveInbox, type MoveMcpAnswer } from "./grok-move-mcp.ts";
 import { readBody } from "./harness/http.ts";
 
 export const MOVE_TTL_MS = 60 * 60 * 1000;
 export const MOVE_PATH_PREFIX = "/mcp/move/";
-/** A document at the importer's cap inside a JSON-RPC envelope. */
-const BODY_MAX = GROK_EXPORT_MAX_CHARS + 64 * 1024;
+/** A document at the importer's cap, or a 3 MB file in base64, inside a JSON-RPC envelope. */
+export const GROK_MOVE_BODY_MAX = GROK_EXPORT_MAX_CHARS + 64 * 1024;
 const START_TIMEOUT_MS = 45_000;
 
 export interface GrokConnector {
@@ -34,6 +34,8 @@ export interface GrokConnector {
   stopped?: true;
   /** What arrived after the asked-for `seq`, oldest first, each as the text of one export. */
   arrived: Array<{ seq: number; at: number; text: string }>;
+  /** Every page and file waiting to be imported: whose it is and its title or path. Security: never its content. */
+  assets: Array<{ kind: MoveAsset["kind"]; bot: string; name: string }>;
 }
 
 export interface GrokMove {
@@ -41,6 +43,10 @@ export interface GrokMove {
   connect(): Promise<GrokConnector>;
   look(after: number): GrokConnector;
   end(): GrokConnector;
+  /** The pages and files waiting for one Bot, by its Grok Bot name. */
+  assetsFor(bot: string): MoveAsset[];
+  /** These pages and files were imported: the link lets them go. */
+  dropAssets(seqs: readonly number[]): void;
 }
 
 /** The desktop app's own cloudflared: the one shipped in Resources when packaged; from source, the staged copy or PATH. */
@@ -74,7 +80,7 @@ export function moveListener(path: string, link: () => { inbox: MoveInbox; expir
       }
       let message: unknown;
       try {
-        message = await readBody(req, BODY_MAX);
+        message = await readBody(req, GROK_MOVE_BODY_MAX);
       } catch (error) {
         return send(res, (error as { status?: number }).status === 413
           ? moveRpcError(null, -32600, "The request is larger than 4 MB. Split the Bot into several documents with the same bot name and send each one with send_export.", 413)
@@ -129,6 +135,7 @@ export function createGrokMove(options: {
     ...(link?.live ? { connectorUrl: link.connectorUrl, expiresAt: link.expiresAt } : {}),
     ...(link && !link.live ? { stopped: true as const } : {}),
     arrived: (link?.inbox.arrivals ?? []).filter((arrival) => arrival.seq > after).map(({ seq, at, text }) => ({ seq, at, text })),
+    assets: (link?.inbox.assets ?? []).map((asset) => ({ kind: asset.kind, bot: asset.bot, name: asset.kind === "page" ? asset.title : asset.path })),
   });
 
   async function open(binaryPath: string): Promise<Link> {
@@ -185,6 +192,8 @@ export function createGrokMove(options: {
       return state();
     },
     look: (after) => state(after),
+    assetsFor: (bot) => (link ? moveAssetsFor(link.inbox, bot) : []),
+    dropAssets: (seqs) => link?.inbox.drop(seqs),
     end() {
       ended += 1;
       link?.close();
