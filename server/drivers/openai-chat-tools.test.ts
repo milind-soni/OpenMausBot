@@ -326,7 +326,7 @@ describe("bounded action announcement recovery", () => {
     expect(f.effects()).toEqual([]);
   });
 
-  it("marks a turn partly done when its reply came before a failed step, not when it only followed one", async () => {
+  it("keeps the reply from the failed step's own message, not a preamble or one that followed it", async () => {
     const run = async (first: (response: Parameters<typeof sse>[0]) => void, reply: (response: Parameters<typeof sse>[0]) => void) => {
       const f = await fixture((_body, response, round) => round === 1 ? first(response) : reply(response));
       await f.start({ approvalMode: "full" });
@@ -340,15 +340,28 @@ describe("bounded action announcement recovery", () => {
     );
     expect(done.completed).toMatchObject({ ok: false, stopReason: "tool_error" });
     expect(done.errors).toEqual([expect.objectContaining({ partial: true, terminal: true, message: expect.stringContaining("Stopped because the tool call") })]);
-    // A reply that only reports the failure came after it: the turn stops the same way, with no result to keep.
+    expect(done.errors[0]).not.toHaveProperty("refusedAfterReply");
+    // A reply that only reports the failure came after it: the turn stops the same way, and nothing stands as its result.
     const late = await run(failCall, (response) => answer(response, "One file could not be read."));
     expect(late.completed).toMatchObject({ ok: false, stopReason: "tool_error" });
-    expect(late.errors[0]).not.toHaveProperty("partial");
+    expect(late.errors[0]).toMatchObject({ partial: true });
+    expect(late.errors[0]).not.toHaveProperty("refusedAfterReply");
     // A reply the provider cut off is not a finished one, even after a failed step.
     const cut = await run(failCall, (response) => sse(response, [chunk({ content: "Here is the sum" }, "length")]));
     expect(cut.completed).toMatchObject({ ok: false, stopReason: "error" });
     expect(cut.errors).toHaveLength(1);
     expect(cut.errors[0]).not.toHaveProperty("partial");
+    // A preamble from an earlier round is not the reply beside the failed step.
+    const preamble = await fixture((_body, response, round) => round === 1
+      ? sse(response, [chunk({ content: "I'll inspect the terminal." }), chunk({ tool_calls: [toolCall("audit_write", '{"name":"receipt","value":"done"}', "call-write")] }, "tool_calls")])
+      : round === 2 ? sse(response, [chunk({ tool_calls: [toolCall("audit_fail", '{"name":"receipt","value":"done"}', "call-fail")] }, "tool_calls")])
+      : answer(response, "One file could not be read."));
+    await preamble.start({ approvalMode: "full" });
+    expect(await preamble.completed()).toMatchObject({ ok: false, stopReason: "tool_error" });
+    const preambleErrors = preamble.recorder.events.filter((event) => event.type === "runtime.error");
+    expect(preambleErrors[0]).toMatchObject({ partial: true });
+    expect(preambleErrors[0]).not.toHaveProperty("refusedAfterReply");
+    expect(preambleErrors[0]).toMatchObject({ message: expect.stringContaining("isn't proof") });
   });
 
   // Whether to run an operation again is the model's call under the engine's own permissions: the nudge only asks it not to.
