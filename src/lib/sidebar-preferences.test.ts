@@ -9,7 +9,6 @@ import {
   UNIVERSAL_PINS_KEY,
   SIDEBAR_COLLAPSED_SECTIONS_KEY,
   SIDEBAR_DENSITY_KEY,
-  ARCHIVED_THREADS_KEY,
   SIDEBAR_TOOLS_LAYOUT_KEY,
   SIDEBAR_WIDTH_KEY,
   SIDEBAR_SECTION_ORDER_KEY,
@@ -22,14 +21,12 @@ import {
   loadCollapsedSections,
   loadSectionOrder,
   loadSidebarDensity,
-  loadArchivedThreadsStart,
   loadSidebarToolsLayout,
   loadSidebarWidth,
   parsePinnedCircles,
   parseUniversalPins,
   parseSidebarAttentionPinned,
   parseSidebarDensity,
-  parseArchivedThreadsStart,
   parseSidebarToolsLayout,
   saveCollapsedSections,
   savePinnedCircles,
@@ -40,8 +37,6 @@ import {
   saveSidebarDensity,
   saveSidebarToolsLayout,
   saveSidebarWidth,
-  saveArchivedThreadsStart,
-  setArchivedThreadsStart,
   setSidebarToolsLayout,
   subscribeSidebarToolsLayout,
   toggleCollapsedSection,
@@ -277,27 +272,5 @@ describe("sidebar tools layout preference", () => {
       unsubscribe();
       vi.unstubAllGlobals();
     }
-  });
-});
-
-describe("archived chats start collapsed", () => {
-  it("treats anything other than expanded as collapsed, including a missing value", () => {
-    expect(parseArchivedThreadsStart("expanded")).toBe("expanded");
-    expect(parseArchivedThreadsStart("collapsed")).toBe("collapsed");
-    expect(parseArchivedThreadsStart("open")).toBe("collapsed");
-    expect(parseArchivedThreadsStart(null)).toBe("collapsed");
-    expect(loadArchivedThreadsStart({ getItem: () => { throw new Error("blocked"); } })).toBe("collapsed");
-  });
-
-  it("saves the choice the sidebar reads back", () => {
-    const values = new Map<string, string>();
-    const storage = {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => void values.set(key, value),
-    };
-    saveArchivedThreadsStart("expanded", storage);
-    expect(values.get(ARCHIVED_THREADS_KEY)).toBe("expanded");
-    expect(loadArchivedThreadsStart(storage)).toBe("expanded");
-    setArchivedThreadsStart("collapsed");
   });
 });

@@ -5,7 +5,7 @@ import { CHAT_WIDTH_IDS, applyChatWidth, readChatWidth, type ChatWidthId } from 
 import { FONT_IDS, applyFont, readFont, type FontId } from "@/lib/fonts";
 import { setUsageIndicator, useComposerLayout } from "@/lib/composer-layout";
 import { USAGE_INDICATORS } from "../../shared/app-settings";
-import { ARCHIVED_THREADS_STARTS, parseArchivedThreadsStart, parseSidebarToolsLayout, setArchivedThreadsStart, setSidebarToolsLayout, SIDEBAR_TOOLS_LAYOUTS, useArchivedThreadsStart, useSidebarToolsLayout } from "@/lib/sidebar-preferences";
+import { parseSidebarToolsLayout, setSidebarToolsLayout, SIDEBAR_TOOLS_LAYOUTS, useSidebarToolsLayout } from "@/lib/sidebar-preferences";
 import { SettingRow } from "./SettingsPrimitives";
 import { Select } from "./Select";
 
@@ -86,23 +86,6 @@ export function SidebarToolsLayoutRow() {
       >
         {SIDEBAR_TOOLS_LAYOUTS.map((option) => (
           <option key={option} value={option}>{t(`sidebar.toolsLayout.${option}`)}</option>
-        ))}
-      </Select>
-    </SettingRow>
-  );
-}
-
-export function ArchivedThreadsRow() {
-  const start = useArchivedThreadsStart();
-  return (
-    <SettingRow title={t("sidebar.archivedThreads.title")} subtitle={t("sidebar.archivedThreads.subtitle")}>
-      <Select size="sm" className="w-full max-w-[240px]"
-        value={start}
-        aria-label={t("sidebar.archivedThreads.chooseAria")}
-        onChange={(event) => setArchivedThreadsStart(parseArchivedThreadsStart(event.target.value))}
-      >
-        {ARCHIVED_THREADS_STARTS.map((option) => (
-          <option key={option} value={option}>{t(`sidebar.archivedThreads.${option}`)}</option>
         ))}
       </Select>
     </SettingRow>

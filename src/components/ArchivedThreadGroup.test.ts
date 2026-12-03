@@ -3,7 +3,6 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { afterEach, describe, expect, it } from "vitest";
-import { setArchivedThreadsStart } from "@/lib/sidebar-preferences";
 import { ArchivedThreadGroup } from "./SidebarThreadRow";
 
 describe("Archived chats section", () => {
@@ -14,7 +13,6 @@ describe("Archived chats section", () => {
     root?.unmount();
     root = undefined;
     container?.remove();
-    setArchivedThreadsStart("collapsed");
   });
 
   const show = () => {
@@ -34,13 +32,6 @@ describe("Archived chats section", () => {
     expect(container.querySelector("[data-archived-row]")).toBeNull();
     flushSync(() => heading?.click());
     expect(heading?.getAttribute("aria-expanded")).toBe("true");
-    expect(container.querySelector("[data-archived-row]")?.textContent).toBe("Old notes");
-  });
-
-  it("starts open when that is the saved choice", () => {
-    setArchivedThreadsStart("expanded");
-    show();
-    expect(container.querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
     expect(container.querySelector("[data-archived-row]")?.textContent).toBe("Old notes");
   });
 });
