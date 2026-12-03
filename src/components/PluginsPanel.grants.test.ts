@@ -13,6 +13,7 @@ const fixture = vi.hoisted(() => ({
   after: undefined as unknown,
   email: null as boolean | null,
   extraCards: [] as string[],
+  authorized: [] as Array<{ slug: string; body: unknown }>,
 }));
 
 vi.mock("@/state/store", () => ({
@@ -21,7 +22,10 @@ vi.mock("@/state/store", () => ({
       const cards = ["apollo", ...fixture.extraCards].map((slug) => ({ slug, label: slug[0]!.toUpperCase() + slug.slice(1), blurb: "leads", logo: null, domain: null }));
       return { cards, source: "api", configured: true, mode: "self-hosted" };
     }
-    if (path.endsWith("/authorize")) return { url: "https://auth.example.com/connect" };
+    if (path.endsWith("/authorize")) {
+      fixture.authorized.push({ slug: path.split("/")[3]!, body: typeof init?.body === "string" ? JSON.parse(init.body) : null });
+      return { url: "https://auth.example.com/connect" };
+    }
     if (path.startsWith("/api/connectors?services=")) return { services: { [path.slice("/api/connectors?services=".length)]: fixture.after } };
     if (init?.method === "DELETE") return {};
     throw new Error(`unexpected ${path}`);
@@ -108,6 +112,7 @@ beforeEach(() => {
   fixture.after = active;
   fixture.email = null;
   fixture.extraCards = [];
+  fixture.authorized = [];
   showAppGrantNotice(null);
 });
 afterEach(async () => {
@@ -126,7 +131,7 @@ describe("after connecting an app", () => {
     expect(toast()?.textContent).toBe("Your bots can now use Apollo.Change");
   });
 
-  it("adds it to a bot with its own app list or tool list, by the same write as the bot's switch", async () => {
+  it("leaves adding it to a bot with its own app list or tool list to the server, which does it with the page closed too", async () => {
     fixture.state.bots = [
       bot("scout", { connectorScopes: { apps: { slack: "read" } } }),
       bot("ada", { connectorTools: { slack: { tools: "*" } } }),
@@ -134,10 +139,8 @@ describe("after connecting an app", () => {
     ];
     await open();
     await connectApollo();
-    expect(writes()).toEqual([
-      { type: "updateBot", botId: "scout", patch: { connectorScopes: { apps: { slack: "read", apollo: "write" } } } },
-      { type: "updateBot", botId: "ada", patch: { connectorTools: { slack: { tools: "*" }, apollo: { tools: "*" } } } },
-    ]);
+    expect(fixture.authorized).toEqual([{ slug: "apollo", body: { alias: "work" } }]);
+    expect(writes()).toEqual([]);
     expect(toast()?.textContent).toContain("Your bots can now use Apollo.");
   });
 
@@ -147,7 +150,8 @@ describe("after connecting an app", () => {
     fixture.dispatch.mockClear();
     await open();
     await connectApollo();
-    expect(writes()).toEqual([{ type: "updateBot", botId: "ada", patch: { composio: true, connectorScopes: { apps: { apollo: "write" } } } }]);
+    expect(fixture.authorized).toEqual([{ slug: "apollo", body: { alias: "work", bot: "ada" } }]);
+    expect(writes()).toEqual([]);
     expect(toast()?.textContent).toContain("Your bots can now use Apollo.");
   });
 
@@ -156,17 +160,15 @@ describe("after connecting an app", () => {
     await open();
     connectAppFromBot(fixture.dispatch, "ada");
     await flush();
-    fixture.dispatch.mockClear();
     await connectApollo();
-    expect(writes()).toEqual([{ type: "updateBot", botId: "ada", patch: { composio: true, connectorScopes: { apps: { apollo: "write" } } } }]);
+    expect(fixture.authorized.map((ask) => ask.body)).toEqual([{ alias: "work", bot: "ada" }]);
 
     await act(async () => root.unmount());
     root = createRoot(host);
-    fixture.dispatch.mockClear();
-    fixture.state.bots = [bot("scout", { composio: false }), bot("ada", { composio: false })];
+    fixture.authorized = [];
     await open();
     await connectApollo();
-    expect(writes()).toEqual([]);
+    expect(fixture.authorized.map((ask) => ask.body)).toEqual([{ alias: "work" }]);
   });
 
   it("gives only the next connection to the bot it was started from, not a later one in the same pop-up", async () => {
@@ -174,13 +176,9 @@ describe("after connecting an app", () => {
     fixture.state.bots = [bot("scout", { composio: false }), bot("ada", { composio: false })];
     connectAppFromBot(fixture.dispatch, "ada");
     await open();
-    fixture.dispatch.mockClear();
     await connectApollo();
-    expect(writes().map((write) => write.botId)).toEqual(["ada"]);
-
-    fixture.dispatch.mockClear();
     await connectApp("bolt");
-    expect(writes()).toEqual([]);
+    expect(fixture.authorized).toEqual([{ slug: "apollo", body: { alias: "work", bot: "ada" } }, { slug: "bolt", body: { alias: "work" } }]);
   });
 
   it("says plainly when every bot's apps are off, and Change opens the switches", async () => {
@@ -211,7 +209,7 @@ describe("after connecting an app", () => {
     expect(toast()).toBeNull();
   });
 
-  it("writes nothing for an app the organization's rules refuse", async () => {
+  it("says nothing for an app the organization's rules refuse", async () => {
     fixture.state.config = { managedPolicy: { organizationName: "Acme", apps: { allowAll: false, allowlist: ["slack"] } } };
     fixture.state.bots = [bot("scout", { connectorScopes: { apps: {} } })];
     await open();
@@ -224,7 +222,8 @@ describe("after connecting an app", () => {
     expect(writes()).toEqual([]);
     expect(toast()).toBeNull();
     await act(async () => grants.appConnected("slack", "Slack"));
-    expect(writes()).toEqual([{ type: "updateBot", botId: "scout", patch: { connectorScopes: { apps: { slack: "write" } } } }]);
+    expect(writes()).toEqual([]);
+    expect(toast()?.textContent).toContain("Your bots can now use Slack.");
   });
 
   it("keeps the notice when the Apps pop-up closes at the same moment, and it goes away on its own", async () => {
@@ -257,13 +256,15 @@ describe("after connecting an app", () => {
     expect(toast()).toBeNull();
   });
 
-  it("writes nothing and says nothing on a reconnect", async () => {
+  it("tells the server it is a reconnect, so the bots keep what they had, and says nothing", async () => {
     fixture.state.bots = [bot("scout", { connectorScopes: { apps: {} } }), bot("ada")];
     fixture.services = { apollo: { connected: false, accounts: [{ id: "ca_old", status: "EXPIRED", alias: "work" }] } };
+    connectAppFromBot(fixture.dispatch, "ada");
     await open();
     await click(button(tile(), "Reconnect"));
     await flush();
     await settlePoll();
+    expect(fixture.authorized.map((ask) => ask.body)).toEqual([{ alias: "work", reconnect: true }]);
     expect(writes()).toEqual([]);
     expect(toast()).toBeNull();
   });

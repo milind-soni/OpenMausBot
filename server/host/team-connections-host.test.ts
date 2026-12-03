@@ -360,6 +360,30 @@ describe("apps each person connects", () => {
       }
     });
 
+    it("keeps what the Apps page saw before the first read of the apps lands, and after a first read that failed reads at once", async () => {
+      const servers = { granola: { type: "http", url: "https://mcp.granola.ai/mcp", headers: {} } } as Record<string, McpServerSpec>;
+      const granola = (made: ReturnType<typeof setup>) => made.host.mcpServerApps(SCOUT, { ...open, servers })?.("granola", "https://mcp.granola.ai/mcp")?.connected;
+      const calendar = { googlecalendar: { connected: true, pending: false, status: "ACTIVE", accounts: [] } };
+
+      const starting = setup({ team: false });
+      let landFirst!: () => void;
+      starting.composio.connectedServices.mockImplementationOnce(() => new Promise((resolve) => { landFirst = () => resolve(calendar as never); }));
+      starting.host.primeApps();
+      starting.host.appsSeen({ granola_mcp: { connected: true } });
+      starting.composio.connectedServices.mockImplementation(() => new Promise(() => {}));
+      landFirst();
+      await vi.waitFor(() => expect(granola(starting), "the first read started before the Connect").toBe(true));
+
+      const failed = setup({ team: false });
+      failed.composio.connectedServices.mockRejectedValueOnce(new Error("Composio is down"));
+      failed.host.primeApps();
+      await vi.waitFor(() => expect(failed.composio.connectedServices).toHaveBeenCalledTimes(1));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      failed.composio.connectedServices.mockImplementation(async () => ({ ...calendar, granola_mcp: calendar.googlecalendar }) as never);
+      failed.host.appsSeen({ granola_mcp: { connected: true } });
+      await vi.waitFor(() => expect(granola(failed), "not left to the next turn's retry").toBe(true));
+    });
+
     it("reads the servers as they are saved in the settings, for the turn's connection prompt", async () => {
       const host = await calendarConnected({ team: false });
       const saved: Record<string, unknown> = { broken: "not a server", local: { command: "npx" }, drive: { type: "http", url: "https://api.cursor.com/rest-mcp/google-drive/mcp", headers: {}, enabled: true } };

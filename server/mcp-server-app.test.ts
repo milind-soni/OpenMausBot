@@ -57,6 +57,8 @@ describe("the connected app an MCP server stands for", () => {
     ["Linear-MCP", "https://tools.example/mcp", ["linear"], "linear", "Linear"],
     ["github", "https://foo.vercel.app/mcp", ["vercel", "github"], "github", "Github"],
     ["any name", "https://linear.app/mcp", ["linear"], "linear", "Linear"],
+    ["meeting-notes", "https://mcp.granola.co.uk/mcp", ["granola_mcp"], "granola_mcp", "Granola"],
+    ["meeting-notes", "https://granola.co.uk/mcp", ["granola_mcp"], "granola_mcp", "Granola"],
   ])("points %s at %s to the app connected in Apps it is named for or hosted by", (name, url, connected, slug, label) => {
     expect(connectedMcpServerApp(name, url, connected)).toEqual({ slug, label });
   });
@@ -72,6 +74,11 @@ describe("the connected app an MCP server stands for", () => {
     ["pages", "https://someone.github.io/mcp", ["github"]],
     ["notes", "http://granola.localhost:3000/mcp", ["granola_mcp"]],
     ["notes", "http://granola.local:3000/mcp", ["granola_mcp"]],
+    ["deploys", "https://mcp.vercel.app/mcp", ["vercel"]],
+    ["notes", "https://granola.vercel.app/mcp", ["granola_mcp"]],
+    ["notes", "https://mcp.granola.vercel.app/mcp", ["granola_mcp"]],
+    ["edge", "https://mcp.workers.dev/mcp", ["workers"]],
+    ["notes", "https://mcp.granola.example.test/mcp", ["granola_mcp"]],
   ])("points %s at %s to no app when none connected matches", (name, url, connected) => {
     expect(connectedMcpServerApp(name, url, connected)).toBeNull();
   });

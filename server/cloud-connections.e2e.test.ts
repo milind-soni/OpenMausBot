@@ -202,7 +202,7 @@ it("a My Cloud with connected apps of its own keeps them, and a bot there is tol
   }
 }, hostTimeout(120_000));
 
-it("a bot's turn on My Cloud is told to use an app connected in Apps, not to send the person to sign in to the same app's MCP server", async () => {
+it("an app connected in Apps reaches My Cloud's bots with no page watching: a bot with its own app list gets it, and every bot is told to use it over the same app's MCP sign-in", async () => {
   const dumps = mkdtempSync(join(tmpdir(), "apps-granola-"));
   const dump = join(dumps, "turn.json");
   const fresh = await launchCloudSendFixture({ onePasswordToken: TOKEN, broker, cloudEngine: `process.env.FAKE_CLAUDE_DUMP = ${JSON.stringify(dump)};` });
@@ -215,22 +215,32 @@ it("a bot's turn on My Cloud is told to use an app connected in Apps, not to sen
     expect((await fresh.onCloud("POST", "/api/mcp/servers/granola/test")).body).toMatchObject({ ok: false, auth: "required" });
     const bot = (await fresh.onCloud("POST", "/api/bots", { name: "Meeting notes" })).body.bot;
     expect((await fresh.onCloud("PATCH", `/api/bots/${bot.id}`, { mcpServers: ["granola"] })).status).toBe(200);
-    const turnPrompt = async (text: string) => {
+    const scoped = (await fresh.onCloud("POST", "/api/bots", { name: "Inbox notes" })).body.bot;
+    expect((await fresh.onCloud("PATCH", `/api/bots/${scoped.id}`, { mcpServers: ["granola"], connectorScopes: { apps: { gmail: "write" } } })).status).toBe(200);
+    const turnPrompt = async (who: { id: string; threadId: string }, text: string) => {
       rmSync(dump, { force: true });
-      await expect.poll(async () => !((await fresh.onCloud("GET", `/api/bots/${bot.id}`)).body.bot as { busy?: boolean })?.busy, { timeout: 60_000, interval: 200 }).toBe(true);
-      expect((await fresh.onCloud("POST", `/api/bots/${bot.id}/messages`, { text, threadId: bot.threadId })).status).toBe(202);
+      await expect.poll(async () => !((await fresh.onCloud("GET", `/api/bots/${who.id}`)).body.bot as { busy?: boolean })?.busy, { timeout: 60_000, interval: 200 }).toBe(true);
+      expect((await fresh.onCloud("POST", `/api/bots/${who.id}/messages`, { text, threadId: who.threadId })).status).toBe(202);
       await expect.poll(() => existsSync(dump), { timeout: 60_000, interval: 200 }).toBe(true);
       return String(JSON.parse(readFileSync(dump, "utf8")).systemPrompt ?? "");
     };
+    const preview = async (who: { id: string }) => ((await fresh.onCloud("GET", `/api/bots/${who.id}/system-prompt`)).body.sections as Array<{ id: string; text: string }>).find((section) => section.id === "to-connect")?.text ?? "";
+    const scopes = async () => ((await fresh.onCloud("GET", `/api/bots/${scoped.id}`)).body.bot as { connectorScopes?: { apps: Record<string, string> } }).connectorScopes?.apps;
 
-    expect(await turnPrompt("Any new Granola meetings?")).toContain(" Not connected on My Cloud yet: granola (sign in here: ");
+    expect(await turnPrompt(bot, "Any new Granola meetings?")).toContain(" Needs a sign-in on My Cloud: granola (sign in here: ");
 
+    // Connect in Apps and close it: nothing reads the connection afterwards but the server itself.
+    expect((await fresh.onCloud("POST", "/api/connectors/granola_mcp/authorize", {})).status).toBe(200);
     broker.account(broker.userFor(cloudInstallation), "granola_mcp");
-    expect((await fresh.onCloud("GET", "/api/connectors?services=granola_mcp")).body.services.granola_mcp).toMatchObject({ connected: true });
-    const prompt = await turnPrompt("And now?");
-    expect(prompt).toContain(" Not signed in on My Cloud yet, and also connected here as connected apps: granola (sign in here: ");
-    expect(prompt).toContain("; connected app: Granola). When a task needs one, use the connected app through the composio tools");
-    expect(prompt).not.toContain("Not connected on My Cloud yet");
+    await expect.poll(scopes, { timeout: 30_000, interval: 500 }).toEqual({ gmail: "write", granola_mcp: "write" });
+
+    for (const who of [bot, scoped]) {
+      const prompt = await turnPrompt(who, "And now?");
+      expect(prompt).toContain(" Not signed in on My Cloud yet, and also connected here as connected apps: granola (sign in here: ");
+      expect(prompt).toContain("; connected app: Granola). When a task needs one, use the connected app through the composio tools");
+      expect(prompt).not.toContain("Needs a sign-in on My Cloud");
+      expect(await preview(who), "the bot's Settings show what its turn is told").toContain("; connected app: Granola). When a task needs one, use the connected app");
+    }
   } finally {
     await granola.close();
     await granolaSignIn.close();
