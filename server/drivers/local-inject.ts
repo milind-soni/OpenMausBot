@@ -499,6 +499,9 @@ export function applyClaudeInject(
   env.ANTHROPIC_AUTH_TOKEN = key;
   env.ANTHROPIC_API_KEY = key;
   env.ANTHROPIC_MODEL = inject.model;
+  // Claude Code 2.1.322 opens the system prompt with a billing line whose hash and prompt id change every request, so a
+  // local server reuses none of its prompt cache and re-reads the whole prompt each call; this flag leaves the line out.
+  env.CLAUDE_CODE_ATTRIBUTION_HEADER = "0";
   const window = injectedContextWindow(modelId);
   if (window) env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(window);
   return { model: inject.model, injected: true };

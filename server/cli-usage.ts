@@ -15,7 +15,7 @@ export const HEADLESS_USAGE = `Drive a running workspace (scripts, CI, other age
   openmausbot status                    every bot at a glance: working, waiting on you, paused, failed or idle, and its computer
   openmausbot bots delete|pause|resume|stop (BOT… | --team T | --all)   act on bots; delete asks first (--yes, --dry-run)
   openmausbot stop (BOT… | --team T | --all)   stop their work now, without pausing
-  openmausbot threads list|clear|delete BOT    a bot's conversations
+  openmausbot threads list|clear|delete|archive|unarchive BOT   a bot's conversations
   openmausbot computers list|start|sleep       the bots' cloud computers
   openmausbot doctor                    check the server answers and an engine is ready
   openmausbot doctor --host             check this Linux machine can run a server (exit 7 if not)

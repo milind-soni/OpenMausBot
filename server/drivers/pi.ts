@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { PROVIDER_CREDENTIAL_ENV, stripWorkspaceCredentialEnv } from "../config.ts";
+import { PROVIDER_CREDENTIAL_ENV, stripCredentialEnv, stripWorkspaceCredentialEnv } from "../config.ts";
 import { openStartupModelCatalog, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
 import { augmentedPath } from "../env-path.ts";
 import { describeSpawnFailure, execCliBoxed, killCliTree, spawnCli } from "../procs.ts";
@@ -290,7 +290,7 @@ function piEnvironment(source: Record<string, string | undefined>): Record<strin
   // pi reads provider keys from its env: an inherited key would flip billing, and workspace
   // credentials are the harness's secrets.
   stripWorkspaceCredentialEnv(env);
-  for (const key of PROVIDER_CREDENTIAL_ENV) delete env[key];
+  stripCredentialEnv(env, PROVIDER_CREDENTIAL_ENV);
   return env;
 }
 
@@ -439,7 +439,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       let compactionObserved = false;
       const responseWaiters = new Map<string, { resolve: (data: unknown) => void; reject: (err: Error) => void; timer?: NodeJS.Timeout }>();
       // Steers correlate by a unique id, so concurrent steers never share or overwrite a waiter.
-      let steerSeq = 0;
+      let steerSeq = 0, promptAccepted = false;
       const rejectWaiters = (err: Error) => {
         for (const waiter of responseWaiters.values()) {
           clearTimeout(waiter.timer);
@@ -532,10 +532,10 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         return settle(true, "cancelled");
       };
 
-      // pi queues a steer into the running agent without aborting the step, answers success only after
-      // session.steer() accepted it, and echoes each frame's id.
+      // pi queues a steer into the running agent without aborting the step, answers success only after session.steer()
+      // accepted it and echoes each frame's id. Before this turn's prompt is accepted a steer would start its own run.
       const steerActiveTurn = async (text: string): Promise<SteerOutcome> => {
-        if (settled || child.exitCode !== null || child.signalCode !== null) return "refused";
+        if (!promptAccepted || settled || child.exitCode !== null || child.signalCode !== null) return "refused";
         let ack: Promise<unknown>;
         try {
           const id = `steer:${++steerSeq}`;
@@ -869,7 +869,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       }
       try {
           // pi answers the prompt only after preflight accepts it, and rejects it while a compaction runs.
-        const accepted = awaitResponse("prompt", 120_000);
+        const accepted = awaitResponse("prompt", 120_000).then(() => { promptAccepted = true; });
         send({ type: "prompt", message, ...(images.length ? { images } : {}) });
         void accepted.then(
           () => {

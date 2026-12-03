@@ -73,7 +73,7 @@ export interface LiveCallDeps {
   broadcast(frame: { kind: "live.call"; botId: string; threadId: string; call: LiveCallState | null }): void;
   codexProgress?(frame: LiveCodexProgressFrame): void;
   /** `endpoint` null, or a `setupProblem`, refuses the call with that message (409). */
-  settings(): { key: string; endpoint: LiveEndpoint | null; setupProblem?: string | null; provider?: LiveProvider; voice: string; geminiVoice?: string; readTypedReplies: boolean; idleMinutes: number };
+  settings(botId?: string): { key: string; endpoint: LiveEndpoint | null; setupProblem?: string | null; provider?: LiveProvider; voice: string; geminiVoice?: string; readTypedReplies: boolean; idleMinutes: number; standby?: boolean; standbyIdleSeconds?: number };
   /** The called bot's own Live call voice, used over the app's when it is the call provider's. */
   botVoice?(botId: string): string | undefined;
   /** Why this caller may not hold a call through Azure OpenAI; null when they may. Required, so no wiring can leave it out. */
@@ -84,7 +84,7 @@ export interface LiveCallDeps {
   geminiRefusal(auth: RequestAuth): string | null;
   elevenlabsRefusal(auth: RequestAuth): string | null;
   /** `sdp` is "" on relayed calls, which answer with `fish`, `gemini` or `elevenlabs` instead of an SDP answer. */
-  createSession(input: { key: string; endpoint: LiveEndpoint; sdp: string; botId: string; threadId: string; voice: string }): Promise<LiveSessionAnswer>;
+  createSession(input: { key: string; endpoint: LiveEndpoint; sdp: string; botId: string; threadId: string; voice: string; standby?: boolean; standbyIdleSeconds?: number }): Promise<LiveSessionAnswer>;
   openSocket(url: string, key: string, endpoint: LiveEndpoint): LiveSocket;
   attachUrl(sessionId: string, endpoint: LiveEndpoint): string;
   speakable(text: string): string[];
@@ -113,6 +113,10 @@ export const openLiveSocket: LiveCallDeps["openSocket"] = (url, key, endpoint) =
 
 type AppendKind = "instructions" | "thinking" | "commentary";
 type Timer = ReturnType<typeof setTimeout>;
+type Started = "call" | "typed" | "returned" | "other";
+
+/** A line that hands this conversation's own work back to it: a teammate's answer passed back from their inbox, or a wait's follow-up. */
+const handsBack = (line: Message): boolean => Boolean((line.peerAsk && line.relay && line.relay.kind !== "told") || (line.automated && line.waitId));
 
 interface OpenCard {
   requestId: string;
@@ -157,6 +161,10 @@ interface Call {
   batches: Map<string, string[]>;
   drainBatch: string[] | null;
   spokenAnswers: Set<string>;
+  /** What each row a reply may answer was, among those seen on this call. */
+  started: Map<string, Started>;
+  /** A teammate's result came back, or a check-back's turn started: the bot's next reply nobody else asked for is its update. */
+  returned: boolean;
   pendingEnd: LiveEndReason | null;
   /** The person asked to hang up; the voice is saying goodbye before the call closes. */
   goodbye: boolean;
@@ -193,7 +201,7 @@ export class LiveCallController {
   }
 
   async start(input: { auth: RequestAuth; device?: string; botId: string; botName: string; threadId: string; client: LiveClient; sdp?: string; relays?: readonly LiveRelayClient[] }): Promise<LiveCallStarted> {
-    const settings = this.deps.settings();
+    const settings = this.deps.settings(input.botId);
     if (settings.provider === "codex" || settings.endpoint?.provider === "codex") {
       const refusal = this.codexRefusal(input.auth, input.client);
       if (refusal) throw new LiveSessionError(refusal, 403);
@@ -232,7 +240,8 @@ export class LiveCallController {
     this.call = call;
     let session: LiveSessionAnswer;
     try {
-      session = await this.deps.createSession({ key, endpoint, sdp: relayed ? "" : input.sdp ?? "", botId: input.botId, threadId: input.threadId, voice });
+      session = await this.deps.createSession({ key, endpoint, sdp: relayed ? "" : input.sdp ?? "", botId: input.botId, threadId: input.threadId, voice,
+        ...(endpoint.provider === "openai" && settings.standby ? { standby: true, standbyIdleSeconds: settings.standbyIdleSeconds } : {}) });
     } catch (error) {
       if (this.call === call) this.call = null;
       this.deps.log(`[live] call failed bot=${input.botId} client=${input.client} status=${error instanceof LiveSessionError ? error.status : "error"}`);
@@ -339,6 +348,8 @@ export class LiveCallController {
       batches: new Map(),
       drainBatch: null,
       spokenAnswers: new Set(),
+      started: new Map(),
+      returned: false,
       pendingEnd: null,
       goodbye: false,
       timers: new Set(),
@@ -698,14 +709,16 @@ export class LiveCallController {
     if (type === "message") this.trackDrain(call, message);
     if (message.role === "user") {
       if (type !== "message" || message.kind !== "text") return;
-      if (message.via === "call") {
+      const started: Started = message.via === "call" ? "call" : this.typedByCaller(call, message) ? "typed" : handsBack(message) ? "returned" : "other";
+      if (started === "call") {
         if (message.queueId) call.queuedIds.delete(message.queueId);
         call.pendingCall.add(message.id);
-      } else if (this.typedByCaller(call, message)) {
-        call.typedTexts.set(message.id, message.text ?? "");
-      }
+      } else if (started === "typed") call.typedTexts.set(message.id, message.text ?? "");
+      this.noteStarted(call, message.id, started);
       return;
     }
+    if (message.kind === "burst") this.noteStarted(call, message.id, "returned");
+    if (type === "message" ? message.roomRequest?.phase === "result" : message.checkBack?.status === "started") call.returned = true;
     if (call.goodbye) return;
     if (message.kind === "options") {
       this.onCard(call, message);
@@ -737,6 +750,19 @@ export class LiveCallController {
     return message.sender?.id === call.personKey;
   }
 
+  private noteStarted(call: Call, id: string, started: Started): void {
+    call.started.set(id, started);
+    if (call.started.size > 200) call.started.delete(call.started.keys().next().value!);
+  }
+
+  /** The bot's own reply to work this conversation handed out or set up, which no one on this call is waiting on. */
+  private isUpdate(call: Call, message: Message): boolean {
+    const request = message.requestMessageId;
+    if (message.from || message.automation || message.webhookPost || (request !== undefined && call.typedTexts.has(request))) return false;
+    const started = request === undefined ? undefined : call.started.get(request);
+    return started === "returned" || (call.returned && started !== "other");
+  }
+
   private trackDrain(call: Call, message: Message): void {
     if (message.role !== "user" || message.kind !== "text" || !message.queueId) {
       call.drainBatch = null;
@@ -752,7 +778,9 @@ export class LiveCallController {
     const request = message.requestMessageId;
     const batch = request === undefined ? [] : call.batches.get(request) ?? [request];
     const forCall = batch.some((id) => call.pendingCall.has(id)) || call.claimNextTerminal || (request === undefined && call.pendingCall.size > 0);
-    const typed = !forCall && request !== undefined ? call.typedTexts.get(request) : undefined;
+    const update = !forCall && this.isUpdate(call, message);
+    const typed = !forCall && !update && request !== undefined ? call.typedTexts.get(request) : undefined;
+    const startedBy = request === undefined ? undefined : call.started.get(request);
     const settle = () => {
       for (const id of batch) {
         call.pendingCall.delete(id);
@@ -760,8 +788,9 @@ export class LiveCallController {
         call.batches.delete(id);
       }
     };
-    if (!forCall && typed === undefined) return;
-    if (!forCall && !this.deps.settings().readTypedReplies) {
+    if (update && startedBy !== "returned") call.returned = false;
+    if (!forCall && !update && typed === undefined) return;
+    if (!forCall && (typed !== undefined || startedBy === "typed") && !this.deps.settings().readTypedReplies) {
       // Off means nothing about a typed exchange reaches OpenAI, not even as context.
       settle();
       call.spokenAnswers.add(message.id);

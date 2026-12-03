@@ -40,6 +40,8 @@ describe("Codex effective developer instructions", () => {
       expect(note).toContain("nobody");
     }
     expect(codexSandboxNote(namedApprovalParams("full"), "linux")).toBe("");
+    // In the bot box Codex runs no sandbox of its own, so its uid mapping never applies.
+    expect(codexSandboxNote(namedApprovalParams("ask", true), "linux")).toBe("");
     expect(codexSandboxNote(namedApprovalParams("ask"), "darwin")).toBe("");
     expect(codexSandboxNote(namedApprovalParams("auto"), "win32")).toBe("");
 
@@ -94,6 +96,12 @@ describe("Codex instruction receipts", () => {
     await syncCodexInstructions(key, "native", "rules", "", true, accepted);
     await syncCodexInstructions(key, "native", "rules", "", true, accepted);
     expect(accepted).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for a Codex update when an older app-server rejects inject_items as an unknown variant", async () => {
+    const key = randomUUID();
+    const rejected = vi.fn().mockRejectedValue(new Error("Invalid request: unknown variant `thread/inject_items`, expected one of `initialize`, `thread/start`, `thread/resume`"));
+    await expect(syncCodexInstructions(key, "native", "rules", "", true, rejected)).rejects.toThrow("This Codex version cannot update bot instructions in a resumed session. Update Codex and retry");
   });
 
   it("keeps native sessions independent even for one OpenMausBot task", async () => {

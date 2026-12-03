@@ -2,6 +2,8 @@ import type { CalendarCall } from "./calendar-calls";
 import type { Routine, RoutineRun, RoutineSchedule } from "./routines";
 import { nextCronRuns } from "../../shared/routine-schedule";
 import { intlLocale, t } from "@/lib/i18n";
+import { atLocalTime } from "@/lib/schedule-label";
+export { atLocalTime };
 
 export const CALENDAR_SLOT_MINUTES = 5;
 const ROUTINE_MARKER_MINUTES = 30;
@@ -47,12 +49,6 @@ export function startOfWeek(at: number): number {
   return date.getTime();
 }
 
-export function atLocalTime(day: number, time: string): number {
-  const [hour, minute] = time.split(":").map(Number);
-  const date = new Date(day);
-  date.setHours(hour, minute, 0, 0);
-  return date.getTime();
-}
 
 export function toLocalDateInput(at: number): string {
   const date = new Date(at - new Date(at).getTimezoneOffset() * 60_000);

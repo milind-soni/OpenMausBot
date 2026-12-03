@@ -18,6 +18,8 @@ describe("the server's bundle of the language packs", () => {
     expect(code).toContain("An das MausBot-Team gesendet");
     expect(code).toContain("Sent to the MausBot team");
     expect(code).not.toContain("notice.openFailed");
-    expect(code.length).toBeLessThan(1_000_000);
+    // A guard against bundling whole packs (about 13 MB), not a budget for server lines: with Japanese complete the
+    // bundle measured 1,009,824 characters (esbuild writes each CJK character as a six-character \u escape).
+    expect(code.length).toBeLessThan(1_500_000);
   });
 });

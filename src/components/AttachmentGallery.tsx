@@ -10,7 +10,7 @@ import { windowsPathDestinations } from "../../shared/markdown-windows-paths";
 import { decodedLinkPath, localFilePath } from "./ChatMarkdown";
 import {
   AttachedFileChip,
-  AttachmentPreviewDialog,
+  LazyAttachmentPreviewDialog,
   AttachmentThumbnail,
   previewImage,
   requestMessageFile,
@@ -494,7 +494,7 @@ export function AttachmentGallery({ images = [], files = [], originals, message,
   const previews = items.flatMap((item) => item.kind === "image" ? [item.image] : []);
   const label = items.length === 1 ? t("attach.gallerySingle") : t("attach.galleryCount", { count: items.length });
   const dialog = selected && previews.some((image) => image.src === selected.src) && (
-    <AttachmentPreviewDialog image={selected} images={previews} initialIndex={previews.findIndex((image) => image.src === selected.src)} onClose={() => setSelected(null)} />
+    <LazyAttachmentPreviewDialog image={selected} images={previews} initialIndex={previews.findIndex((image) => image.src === selected.src)} onClose={() => setSelected(null)} />
   );
 
   if (beneath) {

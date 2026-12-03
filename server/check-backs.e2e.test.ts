@@ -1,7 +1,7 @@
 // A bot checks back later by itself: the fake engine's turn sets a check-back through the real internal route, nobody
 // presses anything, and at its time the same bot takes a turn in the same conversation with the note. The line in the
-// chat moves from pending to started; Cancel on another one stops it. It proves timing, place and provenance, not a
-// model's judgement.
+// chat moves from pending to started; Cancel on another one stops it. It proves timing, place, provenance and that the
+// woken turn may hand work on, not a model's judgement.
 import { mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -76,6 +76,9 @@ it("wakes the same bot in the same conversation at its time with no human action
     const rows = await transcript();
     expect(rows.filter((m) => m.card && !m.card.answered && !m.card.dismissed)).toEqual([]);
     expect(rows.filter((m) => m.role === "user" && String(m.text ?? "").includes("[Check back:"))).toEqual([]);
+    const mira = (await api("POST", "/api/bots", { name: "Mira" }, 201)).bot;
+    const handed = await api("POST", "/api/internal/coordinate-bots", { botIds: [mira.id], message: "Tell me when CI is green.", reply: "none" }, 200, woken);
+    expect(handed.receipts).toMatchObject([{ botId: mira.id, outcome: "queued" }]);
 
     const again = await api("POST", "/api/internal/check-backs", { when: "in 5 minutes", note: "look at CI once more" }, 201, woken);
     expect(again.text).toContain("You will be woken here");

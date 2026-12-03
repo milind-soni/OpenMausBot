@@ -43,6 +43,8 @@
 //   FAKE_ACP_CAPABILITIES_META  JSON initialize advertises as agentCapabilities._meta
 //   FAKE_ACP_MCP_HOLD=1  every session connects its MCP servers at once and keeps the stdio ones running, as Grok does
 //   FAKE_ACP_PERMISSION_OPTIONS  JSON options override in permission mode
+//   FAKE_ACP_PERMISSION_PRIOR_UPDATES  JSON array of tool_call/tool_call_update updates sent before the process's first
+//     permission request only, as Mistral Vibe does before a request that names the call by toolCallId alone
 //   FAKE_ACP_DUMP  path for {argv, env}; with FAKE_ACP_MODES or FAKE_ACP_MODELS also <dump>.prompts.jsonl
 //     and <dump>.initialize.json for the initialize params
 //   FAKE_ACP_LAUNCH_COUNT_FILE  process counter incremented at startup
@@ -103,6 +105,12 @@
 //   FAKE_ACP_HOLD_FILE  while this file exists, a session/prompt waits before it is answered
 //   FAKE_ACP_GATEWAY_PID_FILE  the first `acp` process starts a stand-in for Hermes' shared gateway the way Hermes does
 //     (a session of its own, HERMES_GATEWAY_DETACHED=1, `gateway run`) and writes its pid here; later ones leave it be
+//   FAKE_ACP_MODE=kimi-log  answer each prompt as Kimi Code does: no usage in the result; KIMI_CODE_HOME's session log
+//     (sessions/fake-workspace/<session>/agents/main/wire.jsonl) gets FAKE_ACP_KIMI_STEPS_FILE's `step.end` usages
+//     (JSON [{inputOther, output, inputCacheRead?, inputCacheCreation}, …]), and 30ms after the answer its
+//     usage_update {used, size} (none with FAKE_ACP_KIMI_USAGE_UPDATE=0) and `turn.ended` (none with
+//     FAKE_ACP_KIMI_TURN_ENDED=0); with
+//     FAKE_ACP_KIMI_SUBAGENT_STEPS_FILE, agents/sub-1 gets those too
 //   FAKE_ACP_AGY_STEPS_FILE  JSON [[stepType, text], …] re-read per prompt and appended to the session's log under
 //     GEMINI_HOME (antigravity-acp/conversations/<session>.db, a folder made at startup), as agy_acp_server 1.4.5
 //     writes its trajectory
@@ -582,6 +590,7 @@ const recordMethod = (method: string, sessionId?: unknown, meta?: unknown) => {
 const configCalls: Array<{ method: string; params: unknown }> = [];
 
 let pendingPermissionId: number | null = null;
+let permissionPriorSent = false;
 let onPermissionAnswered: ((allowed: boolean) => void) | null = null;
 let lastPermissionCancelled = false;
 let pendingAskQuestionId: number | null = null;
@@ -750,6 +759,31 @@ function appendAntigravitySteps(sessionId: unknown): void {
   } finally {
     database.close();
   }
+}
+
+let kimiTurns = 0;
+function kimiLogPrompt(msg: any): void {
+  const sessionId = String(msg.params?.sessionId ?? liveSession), home = process.env.KIMI_CODE_HOME;
+  const session = `${home}/sessions/fake-workspace/${sessionId}/agents`;
+  const turnId = kimiTurns++;
+  const appendSteps = (agent: string, file: string | undefined) => {
+    if (!home || !file || !existsSync(file)) return;
+    mkdirSync(`${session}/${agent}`, { recursive: true });
+    const usages = JSON.parse(readFileSync(file, "utf8")) as unknown[];
+    appendFileSync(`${session}/${agent}/wire.jsonl`, usages.map((usage, step) => JSON.stringify({
+      type: "context.append_loop_event", agentId: agent, event: { type: "step.end", turnId: String(turnId), step: step + 1, usage },
+    }) + "\n").join(""));
+  };
+  appendSteps("sub-1", process.env.FAKE_ACP_KIMI_SUBAGENT_STEPS_FILE);
+  appendSteps("main", process.env.FAKE_ACP_KIMI_STEPS_FILE);
+  out({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "kimi reply" } } } });
+  result(msg.id, { stopReason: "end_turn" });
+  setTimeout(() => {
+    if (process.env.FAKE_ACP_KIMI_USAGE_UPDATE !== "0") out({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "usage_update", used: 13101, size: 262144 } } });
+    if (!home) return;
+    mkdirSync(`${session}/main`, { recursive: true });
+    if (process.env.FAKE_ACP_KIMI_TURN_ENDED !== "0") setTimeout(() => appendFileSync(`${session}/main/wire.jsonl`, JSON.stringify({ type: "turn.ended", agentId: "main", turnId, reason: "completed" }) + "\n"), 20);
+  }, 30);
 }
 
 async function httpMcpCall(entry: AnyMcpEntry, name: string, args: Record<string, unknown>): Promise<string> {
@@ -1388,6 +1422,7 @@ function handle(msg: any) {
         if (process.env.FAKE_ACP_PROMPT_STDERR_THEN === "hang") return;
       }
       if (failRpc(msg)) return;
+      if (mode === "kimi-log") return kimiLogPrompt(msg);
       if (mode === "hermes-steer") {
         hermesPrompt(msg);
         return;
@@ -1894,6 +1929,9 @@ function handle(msg: any) {
       }
       if (mode === "permission") {
         pendingPermissionId = 9001;
+        const priorUpdates = process.env.FAKE_ACP_PERMISSION_PRIOR_UPDATES && !permissionPriorSent ? JSON.parse(process.env.FAKE_ACP_PERMISSION_PRIOR_UPDATES) : [];
+        permissionPriorSent = true;
+        for (const update of priorUpdates) out({ jsonrpc: "2.0", method: "session/update", params: { update } });
         onPermissionAnswered = () => {
           out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { text: "handled the permission decision" } } } });
           complete();

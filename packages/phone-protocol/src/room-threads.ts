@@ -10,6 +10,13 @@ export interface RoomThreadCloser {
   name: string;
 }
 
+/** Who owns a room thread: the person currently accountable for seeing it through. */
+export interface RoomThreadOwner {
+  id: string;
+  name: string;
+  email?: string;
+}
+
 /** One of a room's threads as its feed shows it. `first` is the thread's first conversation line, its text clamped to
  * ROOM_THREAD_FIRST_CHARS (`clipped` when cut); null while the thread has no line yet. `replies` counts the conversation
  * lines after it, on every branch of the thread; `repliers` are the latest distinct speakers of those, newest first, at
