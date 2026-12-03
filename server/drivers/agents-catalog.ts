@@ -323,17 +323,17 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "list_chat_attachments",
-    description: "List this conversation's files, including images generated this turn. Returns attachment_ref, name, mime and size. Use get_chat_attachment for a Local VM path; never guess host paths.",
+    description: "List this chat's files and current-turn images.",
     inputSchema: { type: "object", additionalProperties: false, properties: {} },
   },
   {
     name: "get_chat_attachment",
-    description: "Copy a listed attachment into this turn's Linux Local VM. Use attachment_ref from list_chat_attachments. Optional destination_dir is relative to /home/cua/workspace; default attachments/inbox/<bot>/<thread>. Reuses identical copies; preserves edited files with a new copy under a unique name. Returns local_path, attachment_ref, name, mime, size, reused. Never uses another bot's VM or downloads URLs.",
+    description: "Copy a listed file to this turn's Linux Local VM.",
     inputSchema: {
       type: "object", additionalProperties: false,
       properties: {
         attachment_ref: { type: "string", description: "Exact attachment_ref returned by list_chat_attachments." },
-        destination_dir: { type: "string", description: "Optional relative directory, e.g. wechat-communication/files. No absolute path or .." },
+        destination_dir: { type: "string", description: "Relative to /home/cua/workspace; default attachments/inbox/<bot>/<thread>. No absolute path or .." },
       }, required: ["attachment_ref"],
     },
   },

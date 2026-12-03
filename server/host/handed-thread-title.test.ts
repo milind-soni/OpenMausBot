@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BotRecord, TaskRecord } from "../store.ts";
 import { createHandedThreadTitle } from "./handed-thread-title.ts";
-import { createAutomaticThreadTitles, TITLE_REPLY_WAIT_MS } from "./thread-titles.ts";
+import { createAutomaticThreadTitles, TITLE_REPLY_WAIT_MS, type ThreadTitleGate } from "./thread-titles.ts";
 
-function place() {
+function place(gate: ThreadTitleGate = { ok: true, instance: {} }) {
   const task = { title: "@Clive · work" } as TaskRecord;
   const generate = vi.fn<typeof import("../thread-title-generate.ts").generateThreadTitle>().mockResolvedValue("CSV export build");
   const titles = createAutomaticThreadTitles(generate);
@@ -17,7 +17,7 @@ function place() {
         return task;
       },
     },
-    gate: () => ({ ok: true, instance: {} }),
+    gate: () => gate,
     start: titles.start,
   });
   return { title, titles, generate, task };
@@ -82,6 +82,26 @@ describe("a thread a teammate opened", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("uses the first line of the brief when no title model can run", () => {
+    const p = place({ ok: false, refusal: "No title model" });
+    p.title("dana", "work-1", "Export the Q4 report\nUse CSV.", "@Clive · ");
+    expect(p.task.title).toBe("@Clive · Export the Q4 report");
+  });
+
+  it("redacts a credential before shortening the fallback title", () => {
+    const p = place({ ok: false, refusal: "No title model" });
+    const key = "sk-proj-" + "ab23CD".repeat(10);
+    p.title("dana", "work-1", `Rotate ${key}`, "@Clive · ");
+    expect(p.task.title).toMatch(/^@Clive · Rotate «redacted/);
+    expect(p.task.title).not.toContain(key.slice(0, 20));
+  });
+
+  it("leaves the default title when the brief is blank", () => {
+    const p = place({ ok: false, refusal: "No title model" });
+    p.title("dana", "work-1", "   ", "@Clive · ");
+    expect(p.task.title).toBe("@Clive · work");
   });
 
   it("uses the sanitised brief once after the wait runs out and ignores a late reply", async () => {

@@ -38,7 +38,7 @@ test("a retired notice stays recordable: a desktop that closed the card still te
 });
 
 test("What's new and the Grok Bot move are the notices a page can record; seen and analytics survive a restart; a broken record never stops the app", () => {
-  assert.deepEqual([...DESKTOP_NOTICES], [POPUP, RETIRED, GROK, MODELGO, "teams-2026-11b", "whats-new-2026-11b", "whats-new-2026-11c", "modelgo-offer-2026-12"]);
+  assert.deepEqual([...DESKTOP_NOTICES], [POPUP, RETIRED, GROK, MODELGO, "teams-2026-11b", "whats-new-2026-11b", "whats-new-2026-11c", "modelgo-offer-2026-12", "cloud-offer-2026-12"]);
   let saved = null;
   const writes = [];
   const prefs = createDesktopPrefs({ read: () => saved, write: value => { writes.push(value); saved = structuredClone(value); } });
@@ -522,6 +522,17 @@ test("the window draws its own frame until the person turns it off, and the choi
   prefs.setWindowFrame("off");
   assert.equal(createDesktopPrefs({ read: () => saved, write: () => {} }).windowFrame(), true, "only false turns it off");
   assert.equal(createDesktopPrefs({ read: () => ({ windowFrame: "no" }), write: () => {} }).windowFrame(), true);
+});
+
+test("updates install automatically until the person turns it off, and the choice survives a restart", () => {
+  let saved = null, writes = 0;
+  const prefs = createDesktopPrefs({ read: () => saved, write: value => { saved = structuredClone(value); writes++; } });
+  assert.equal(prefs.autoUpdates(), true);
+  prefs.setAutoUpdates(true);
+  assert.equal(writes, 0, "turning on what is on writes nothing");
+  prefs.setAutoUpdates(false);
+  assert.equal(createDesktopPrefs({ read: () => saved, write: () => {} }).autoUpdates(), false);
+  assert.equal(createDesktopPrefs({ read: () => ({ autoUpdates: "no" }), write: () => {} }).autoUpdates(), true, "only false turns it off");
 });
 
 test("Settings reads and changes the window's frame on any page of the window; on Windows the change waits for a restart", async () => {

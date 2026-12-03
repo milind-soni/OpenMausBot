@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Loader2, Plus, Trash2 } from "lucide-react";
-import { api, useStore } from "@/state/store";
+import { api } from "@/state/store";
+import { useStoreSelector } from "@/state/store-select";
 import { cn } from "@/lib/cn";
 import { activeLocale, documentLanguage, t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
@@ -125,7 +126,7 @@ export function capsToSave(view: UsageCapView, stops: UsageCapView["stops"], ser
 const botRows = (view: UsageCapView) => Object.entries(view.bots).map(([botId, limits]) => ({ botId, draft: draftOf(limits) }));
 
 function CapsForm({ view, onSaved }: { view: UsageCapView; onSaved?: () => void }) {
-  const { state } = useStore();
+  const storeBots = useStoreSelector((s) => s.bots);
   const [stops, setStops] = useState(view.stops);
   const [server, setServer] = useState(() => draftOf(serverInForce(view)));
   const [bots, setBots] = useState(() => botRows(view));
@@ -138,8 +139,8 @@ function CapsForm({ view, onSaved }: { view: UsageCapView; onSaved?: () => void 
     setBots(botRows(view));
   }, [saved]);
 
-  const botName = (botId: string | undefined) => state.bots?.find((bot) => bot.id === botId)?.name ?? t("usage.caps.goneBot");
-  const free = (state.bots ?? []).filter((bot) => !bot.hidden && !bots.some((row) => row.botId === bot.id));
+  const botName = (botId: string | undefined) => storeBots?.find((bot) => bot.id === botId)?.name ?? t("usage.caps.goneBot");
+  const free = (storeBots ?? []).filter((bot) => !bot.hidden && !bots.some((row) => row.botId === bot.id));
 
   const save = async () => {
     if (saving) return;

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { Check, ChevronDown, Pin, SquarePen } from "lucide-react";
+import { Archive, Check, ChevronDown, Pin, SquarePen } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { useSharedClock } from "@/lib/shared-clock";
@@ -77,10 +77,12 @@ function landOnOpenThread(pill: HTMLElement | null) {
 
 /**
  * Simple mode's pill for a bot with two threads or more: its face and name open the bot panel as ever, and the open
- * thread's name beside them opens the bot's threads in a menu under the pill, to pick one or start one.
+ * thread's name beside them opens the bot's threads in a menu under the pill, to pick one, archive the open one or start one.
  */
-export function ThreadSwitcherPill({ bot, tabs, head, label, panelOpen, onToggle }: {
+export function ThreadSwitcherPill({ bot, tabs, head, label, panelOpen, onToggle, onArchive }: {
   bot: Bot; tabs: ThreadTab[]; head: ReactNode; label: string; panelOpen: boolean; onToggle: () => void;
+  /** Archives the open thread, as closing its tab does; offered only when that thread could close. */
+  onArchive?: (threadId: string) => void;
 }) {
   const dispatch = useStoreDispatch();
   const [open, setOpen] = useState(false);
@@ -93,9 +95,10 @@ export function ThreadSwitcherPill({ bot, tabs, head, label, panelOpen, onToggle
   const { name, aside } = useNameStepsAside();
   const threadName = current ? tabTitle(current) : "";
 
-  const items: SidebarMenuItem[] = tabs.map((tab) => {
+  const tasks = new Map(bot.tasks?.map((task) => [task.threadId, task]));
+  const itemFor = (tab: ThreadTab): SidebarMenuItem => {
     const selected = tab.threadId === active;
-    const task = tab.draft ? undefined : bot.tasks?.find((each) => each.threadId === tab.threadId);
+    const task = tab.draft ? undefined : tasks.get(tab.threadId);
     const at = task ? threadRecency(task) : 0;
     return {
       key: `thread:${tab.threadId}`,
@@ -107,9 +110,27 @@ export function ThreadSwitcherPill({ bot, tabs, head, label, panelOpen, onToggle
       trailing: selected && (tab.working || tab.pinned) ? <ThreadMark tab={tab} /> : undefined,
       onSelect: () => { if (!selected) dispatch({ type: "switchTask", botId: bot.id, threadId: tab.threadId }); },
     };
-  });
+  };
+  const folders = new Map(bot.projects?.map((folder) => [folder.id, { name: folder.name, items: [] as SidebarMenuItem[] }]));
+  const unfiled: SidebarMenuItem[] = [];
+  for (const tab of tabs) {
+    const folder = folders.get(tasks.get(tab.threadId)?.projectId ?? "");
+    (folder?.items ?? unfiled).push(itemFor(tab));
+  }
+  // Threads outside any folder lead with no heading; a folder is named only once a thread here is in it, so a bot
+  // without folders keeps its plain list.
+  const items: SidebarMenuItem[] = [...unfiled];
+  for (const folder of folders.values()) {
+    if (!folder.items.length) continue;
+    folder.items[0]!.heading = folder.name;
+    items.push(...folder.items);
+  }
+  const archivable = canWrite && onArchive && current && !current.draft && current.closable && !bot.switchingTo ? current : undefined;
+  if (archivable) {
+    items.push({ key: "archive-thread", separatorBefore: true, label: t("task.archive"), icon: <Archive size={16} />, onSelect: () => onArchive?.(archivable.threadId) });
+  }
   if (canWrite) {
-    items.push({ key: "new-thread", separatorBefore: true, label: t("task.newShort"), icon: <SquarePen size={16} />,
+    items.push({ key: "new-thread", separatorBefore: !archivable, label: t("task.newShort"), icon: <SquarePen size={16} />,
       trailing: <ShortcutHint id="new-thread" />, onSelect: () => dispatch({ type: "newTask", botId: bot.id }) });
   }
 

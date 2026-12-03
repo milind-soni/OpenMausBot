@@ -5,7 +5,8 @@ import { emailGateDone } from "@/lib/analytics";
 import { anchorFor, cardAnswered, nextSpotlight, placementFor, tourComplete, type ChatObservation, type SpotlightId } from "@/lib/first-conversation";
 import { t } from "@/lib/i18n";
 import type { MausState } from "@/lib/mascot";
-import { api, useStore } from "@/state/store";
+import { api } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { Spotlight } from "./Spotlight";
 
 const COPY: Record<SpotlightId, { key: "onboarding.spot.composer" | "onboarding.spot.model" | "onboarding.spot.approval" | "onboarding.spot.connector"; mascot: MausState }> = {
@@ -17,7 +18,13 @@ const COPY: Record<SpotlightId, { key: "onboarding.spot.composer" | "onboarding.
 
 /** Spotlights on the first chat, in Advanced mode only: Simple mode's cards carry a one-line hint instead. */
 export function FirstConversationTour({ quiet = false }: { quiet?: boolean }) {
-  const { state, dispatch } = useStore();
+  const state = useStoreSelector((s) => ({
+    config: s.config,
+    welcomeOpen: s.welcomeOpen,
+    tourOpen: s.tourOpen,
+    bot: s.bots.find((b) => b.id === s.selectedId) ?? null,
+  }), sameFields);
+  const dispatch = useStoreDispatch();
   const advanced = useAdvancedMode();
   const remoteClient = window.ogb?.remoteClient?.active === true;
   const record = state.config?.onboarding;
@@ -27,7 +34,7 @@ export function FirstConversationTour({ quiet = false }: { quiet?: boolean }) {
   const [replyFinished, setReplyFinished] = useState(false);
   const sawBusy = useRef(false);
 
-  const bot = state.bots.find((b) => b.id === state.selectedId) ?? null;
+  const bot = state.bot;
   const busy = Boolean(bot?.busy);
 
   useEffect(() => {
