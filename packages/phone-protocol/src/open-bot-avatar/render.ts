@@ -26,14 +26,16 @@ import type { Rim } from './effects.ts';
 import type { Box } from './effects.ts';
 import { eyePath, plainLook } from './eyes.ts';
 import type { EyeSpot } from './eyes.ts';
-import { computePose, hashString, noise } from './motion.ts';
+import { BASE_PITCH, BASE_YAW, computePose, hashString, noise } from './motion.ts';
 import type { EyeLook, Pose } from './motion.ts';
 import type { Bounds, Point } from './path.ts';
 import { EYE_H, EYE_W, GAZE_X, GAZE_Y, HAPPY_ARC, analyzeBody, eyeCenters, gazeRange, validateAvatar } from './validate.ts';
 import type { GazeRange } from './validate.ts';
 import { buildVolume } from './volume.ts';
 import type { EyePlane, Vec3, Volume, VolumeSlice } from './volume.ts';
-import type { AvatarDefinition, RenderOptions } from './types.ts';
+import type { AvatarDefinition, AvatarEyes, RenderOptions } from './types.ts';
+import { FACES } from './face.ts';
+import type { Face } from './face.ts';
 
 export const DEFAULT_COLOR = '#ff6a1a';
 export const DEFAULT_EYE_COLOR = '#151515';
@@ -152,7 +154,10 @@ export function preparedVolume(definition: AvatarDefinition, depth?: number): { 
 }
 
 function poseOf(p: Prepared, options: RenderOptions): Pose {
-  return computePose({
+  const stock = FACES.get(p.def.id);
+  const front = stock?.front;
+  const view = front ? { yaw: (options.view?.yaw ?? 0) - BASE_YAW, pitch: (options.view?.pitch ?? 0) - BASE_PITCH } : options.view;
+  const pose = computePose({
     seed: p.seed,
     time: Number.isFinite(options.time) ? (options.time as number) : 0,
     state: options.state,
@@ -161,9 +166,17 @@ function poseOf(p: Prepared, options: RenderOptions): Pose {
     stateAge: options.stateAge,
     gaze: options.gaze,
     reducedMotion: options.reducedMotion === true,
-    view: options.view,
+    view,
     blend: options.motionBlend,
   });
+  // MausBot: a face may cap how far it turns from facing the viewer.
+  const cap = stock?.maxTurn;
+  if (cap) {
+    const y0 = front ? 0 : BASE_YAW, p0 = front ? 0 : BASE_PITCH;
+    pose.yaw = clamp(pose.yaw, y0 - cap, y0 + cap);
+    pose.pitch = clamp(pose.pitch, p0 - cap, p0 + cap);
+  }
+  return pose;
 }
 
 function esc(s: string): string {
@@ -360,7 +373,28 @@ function happyArc(e: EyeState): string {
   return `M${f(ex - hw)} ${f(base)}Q${f(ex)} ${f(ey - e.h * HAPPY_ARC.peak)} ${f(ex + hw)} ${f(base)}`;
 }
 
-function eyeMark(e: EyeState): EyeMark {
+function faceEye(e: EyeState, idx: number, face: Face): EyeMark | null {
+  if (!face.eye || e.plain !== 'pill') return null;
+  const k = Math.max(0.08, e.open / e.h);
+  const cx = e.x + e.dx, cy = e.y + e.dy;
+  const W = face.eyeW ?? e.w * (face.ew ?? (face.eye === 'angry' ? 2.2 : 1.6)), H = face.eyeH ?? e.h * (face.eh ?? (face.eye === 'angry' ? 0.75 : 0.62));
+  const mx = (x: number) => (idx === 0 ? x : 2 * cx - x);
+  const my = (y: number) => cy + (y - cy) * k;
+  if (face.eye === 'round' || (face.eye === 'wink' && idx === 0)) {
+    const h = H * k;
+    return { shape: 'pill', x: cx - W / 2, y: cy - h / 2, width: W, height: h, radius: Math.min(W, h) / 2 };
+  }
+  if (face.eye === 'wink') {
+    return { shape: 'arc', d: `M${f(cx - W / 2)} ${f(cy + H * 0.15)}Q${f(cx)} ${f(cy - H * 0.35)} ${f(cx + W / 2)} ${f(cy - H * 0.05)}`, strokeWidth: e.w * 0.75 };
+  }
+  const pt = (x: number, y: number) => `${f(mx(x))} ${f(my(y))}`;
+  return { shape: 'path', d: `M${pt(cx - W / 2, cy - H / 2)}L${pt(cx + W / 2, cy - H * 0.02)}Q${pt(cx + W / 2, cy + H / 2)} ${pt(cx, cy + H / 2)}Q${pt(cx - W / 2, cy + H / 2)} ${pt(cx - W / 2, cy - H / 2)}Z` };
+}
+
+function eyeMark(e: EyeState, idx = 0, face?: Face): EyeMark {
+  if (face?.eye === 'none') return { shape: 'pill', x: e.x, y: e.y, width: 0.01, height: 0.01, radius: 0 };
+  const custom = face ? faceEye(e, idx, face) : null;
+  if (custom) return custom;
   if (e.plain === 'arc') return { shape: 'arc', d: happyArc(e), strokeWidth: e.w * HAPPY_ARC.stroke };
   if (e.plain === null) return { shape: 'path', d: eyePath(e.look, eyeSpot(e, true)) };
   const cx = e.x + e.dx, cy = e.y + e.dy + e.shift;
@@ -397,10 +431,11 @@ export type Matrix = [number, number, number, number, number, number];
  * plain happy arc (stroked, round caps), or for every other look a filled outline (a waiting
  * bot's slits, and every shape on the way from one look to the next).
  */
-export type EyeMark =
+export type EyeMark = (
   | { shape: 'pill'; x: number; y: number; width: number; height: number; radius: number }
   | { shape: 'arc'; d: string; strokeWidth: number }
-  | { shape: 'path'; d: string };
+  | { shape: 'path'; d: string }
+) & { fill?: string };
 
 export type FrameShape =
   | {
@@ -410,6 +445,8 @@ export type FrameShape =
       /** Id of an entry in AvatarFrame.paths. */
       path: string;
       matrix: Matrix;
+      /** MausBot: this part's own colour (Face.parts); otherwise the body colour. */
+      fill?: string;
     }
   | { kind: 'eye'; key: 'eye-0' | 'eye-1' | 'mouth'; matrix: Matrix; mark: EyeMark }
   | {
@@ -552,17 +589,51 @@ function effectsOf(p: Prepared, pose: Pose, options: RenderOptions): Effects {
   };
 }
 
+/**
+ * MausBot: thinking's three dots or blocked's exclamation mark, centred between the eyes on
+ * their plane, as one path. They grow in over the second half of the hand-over from the eyes.
+ */
+function visorMark(eyes: AvatarEyes, r: number, pose: Pose, options: RenderOptions): string {
+  const t = options.reducedMotion ? 0 : Number.isFinite(options.time) ? (options.time as number) : 0;
+  const circle = (x: number, y: number, q: number) => `M${f(x - q)} ${f(y)}a${f(q)} ${f(q)} 0 1 0 ${f(2 * q)} 0a${f(q)} ${f(q)} 0 1 0 ${f(-2 * q)} 0Z`;
+  if (pose.bang >= pose.dots) {
+    const g = clamp((pose.bang - 0.5) * 2, 0, 1), w = 1.25 * r * g, h = 3.4 * r * g;
+    // One jump every 2.6 s, as the full-size mark does.
+    const p = ((t % 2.6) + 2.6) % 2.6 / 2.6, jump = options.reducedMotion ? 0 : -0.5 * r * Math.sin(Math.PI * Math.min(1, p / 0.3));
+    const top = eyes.y - 2.4 * r * g + jump, x = eyes.x;
+    return `M${f(x - w / 2)} ${f(top + w / 2)}a${f(w / 2)} ${f(w / 2)} 0 0 1 ${f(w)} 0V${f(top + h - w / 2)}a${f(w / 2)} ${f(w / 2)} 0 0 1 ${f(-w)} 0Z` + circle(x, top + h + 0.8 * r * g + 0.65 * r * g, 0.65 * r * g);
+  }
+  const g = clamp((pose.dots - 0.5) * 2, 0, 1), step = eyes.spacing * 0.42;
+  return [0, 1, 2].map((i) => {
+    // Each dot hops in turn, a beat after the one before it.
+    const p = options.reducedMotion ? 0 : (((t - i * 0.17) % 1.25) + 1.25) % 1.25 / 1.25;
+    const hop = p < 0.4 ? Math.sin(Math.PI * (p / 0.4)) : 0;
+    return circle(eyes.x + (i - 1) * step * g, eyes.y - 0.9 * r * hop * g, r * g);
+  }).join('');
+}
+
+/** MausBot: below this facing (about 60° off) painted regions give way to their slices alone. */
+const PAINT_FACING = 0.5;
+
 function flatFrame(definition: AvatarDefinition, options: RenderOptions, size: number | undefined): AvatarFrame {
   const p = prepare(definition, depthOption(options));
   const { vol } = p;
   const b = vol.bounds;
-  const { color, ink } = colors(options);
+  // MausBot: a Face may colour some parts and set the eye colour the host leaves open.
+  const stock = FACES.get(p.def.id);
+  const face = stock?.workEye && options.state === 'working' ? { ...stock, eye: stock.workEye, eyeW: stock.workW, eyeH: stock.workH } : stock;
+  const { color, ink: hostInk } = colors(options);
+  const tinted = (i: number) => (face?.tints?.[i] === undefined ? undefined : toHex(mix(parseHex(color) as Rgb, face.tints[i] < 0 ? [10, 14, 12] : [255, 255, 255], Math.abs(face.tints[i]))));
+  const ink = !options.eyeColor && face?.ink ? face.ink : hostInk;
   const pose = poseOf(p, options);
   const pivot = pivotOf(b);
   const v = viewBasis(pose.yaw, pose.pitch);
   const stack = activeStack(v);
   const eyes: SurfaceEye[] = [];
-  const fx = effectsOf(p, pose, options);
+  const fx0 = effectsOf(p, pose, options);
+  // MausBot: a face that shows thinking and blocked in place of its eyes keeps its head.
+  const visor = face?.visorMarks ? Math.max(pose.dots, pose.bang) : 0;
+  const fx = face?.visorMarks ? { ...fx0, body: 1, marks: [] } : fx0;
   const root = rootMatrix(pose, b);
   // The body shrinks toward its center as it gives way to a mark.
   const shrink = (m: M): M => (fx.body < 1 ? mul(about(pivot[0], pivot[1], [fx.body, 0, 0, fx.body, 0, 0]), m) : m);
@@ -579,13 +650,36 @@ function flatFrame(definition: AvatarDefinition, options: RenderOptions, size: n
       }
       // Parallel slices have the same order along every viewing ray.
       const depth = stack === 'z' ? v.facing * s.at : -v.sY * v.cP * s.at;
-      items.push({ depth, shape: { kind: 'slice', key: `${i}${stack}${j}`, path: path.id, matrix: shrink(m) } });
+      items.push({ depth, shape: { kind: 'slice', key: `${i}${stack}${j}`, path: path.id, matrix: shrink(m), fill: face?.parts?.[i] ?? tinted(i) } });
     });
+    // MausBot: colour regions of a shared solid, painted over their slices along the surface.
+    let under = -Infinity;
+    if (stack === 'z' && v.facing > PAINT_FACING) {
+      const top = items.reduce((m, it) => Math.max(m, it.depth), -Infinity);
+      if (vol.parts.some((part) => part.paintUnder)) under = top;
+      const tx = v.sY / v.cY, ty = -v.sP / (v.cY * v.cP);
+      const m = shrink(planeMatrix(v, 0, pivot));
+      vol.parts.forEach((part, i) => {
+        if (!part.paint) return;
+        // An outline point goes where the solid's edge meets the silhouette: the depth along its
+        // fillet whose shift outward, less its inset, is largest (the back edge on the near side).
+        const w = part.depth / 2 - part.rz;
+        const d = part.paint.map((loop) => 'M' + loop.map(([x, y, z, nx, ny]) => {
+          if (!nx && !ny) return `${f(x + z * tx)} ${f(y + z * ty)}`;
+          const tn = nx * tx + ny * ty, th = Math.atan((part.rz * Math.abs(tn)) / part.rxy);
+          const zz = Math.tanh(tn / 0.02) * (w + part.rz * Math.sin(th)), e = part.rxy * (1 - Math.cos(th));
+          return `${f(x - e * nx + zz * tx)} ${f(y - e * ny + zz * ty)}`;
+        }).join('L') + 'Z').join('');
+        // Order on top: a set-in part's paint, then the eyes on it, then the paint around its hole.
+        items.push({ depth: top + (part.paintUnder ? 3e-7 : 1e-6), shape: { kind: 'eye', key: 'mouth', matrix: m, mark: { shape: 'path', d, fill: face?.parts?.[i] ?? tinted(i) ?? color } } });
+      });
+    }
     // Painted on the surface; each eye goes once the surface under it turns away.
     const states = eyeStates(p, pose);
+    const onTop: FrameShape[] = [];
     states.forEach((e, idx) => {
       const plane = vol.eyePlanes[idx];
-      eyes.push({ mark: eyeMark({ ...e, dx: 0, dy: 0 }), dx: e.dx, dy: e.dy });
+      eyes.push({ mark: eyeMark({ ...e, dx: 0, dy: 0 }, idx, face), dx: e.dx, dy: e.dy });
       if (!eyeVisible(v, plane)) return;
       // A slice through the middle of a mark must paint before the entire mark: sort at the near
       // edge of its footprint on the active stack.
@@ -595,10 +689,10 @@ function flatFrame(definition: AvatarDefinition, options: RenderOptions, size: n
       const depth = stack === 'z'
         ? v.facing * z + Math.abs(v.facing) * (Math.abs(plane.dzdx) * halfW + (Math.abs(plane.dzdy) * e.h) / 2)
         : xDepth * (e.x + e.dx) + Math.abs(xDepth) * halfW;
-      items.push({
-        depth: depth + 1e-6,
-        shape: { kind: 'eye', key: idx === 0 ? 'eye-0' : 'eye-1', matrix: shrink(eyeMatrix(v, plane, pivot)), mark: eyeMark(e) },
-      });
+      const shape: FrameShape = { kind: 'eye', key: idx === 0 ? 'eye-0' : 'eye-1', matrix: shrink(eyeMatrix(v, plane, pivot)), mark: eyeMark(e, idx, face) };
+      if (visor > 0.5) return;
+      if (face?.band || face?.marks?.length) onTop.push(shape);
+      else items.push({ depth: under > -Infinity ? under + 6e-7 : depth + 1e-6, shape });
     });
     // MausBot: the mouth sits on the plane midway between the eye planes and shows while both eyes
     // do. It paints over every slice, as on a fluffy coat: below the eyes the face can stand
@@ -606,8 +700,15 @@ function flatFrame(definition: AvatarDefinition, options: RenderOptions, size: n
     const [pa, pb] = vol.eyePlanes;
     if (eyeVisible(v, pa) && eyeVisible(v, pb)) {
       const plane = { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2, z: (pa.z + pb.z) / 2, dzdx: (pa.dzdx + pb.dzdx) / 2, dzdy: (pa.dzdy + pb.dzdy) / 2 };
-      items.push({ depth: Infinity, shape: { kind: 'eye', key: 'mouth', matrix: shrink(eyeMatrix(v, plane, pivot)), mark: mouthMark(states) } });
+      const m = shrink(eyeMatrix(v, plane, pivot));
+      const bd = face?.band;
+      for (const mk of face?.marks ?? []) items.push({ depth: Infinity, shape: { kind: 'eye', key: 'mouth', matrix: m, mark: { shape: 'path', d: mk.d, fill: mk.color } } });
+      if (bd) items.push({ depth: Infinity, shape: { kind: 'eye', key: 'mouth', matrix: m, mark: { shape: 'pill', x: bd.x, y: bd.y, width: bd.w, height: bd.h, radius: bd.r ?? bd.h / 2, fill: bd.color } } });
+      if (face?.mouth !== false) items.push({ depth: Infinity, shape: { kind: 'eye', key: 'mouth', matrix: m, mark: mouthMark(states) } });
+      if (visor > 0.5 && face?.visorMarks) items.push({ depth: Infinity, shape: { kind: 'eye', key: 'mouth', matrix: m, mark: { shape: 'path', d: visorMark(p.def.eyes, face.visorMarks, pose, options), fill: ink } } });
     }
+    // Stable sort keeps these after the band.
+    for (const shape of onTop) items.push({ depth: Infinity, shape: { ...shape, key: 'mouth' } as FrameShape });
     items.sort((a, c) => a.depth - c.depth);
   }
 
@@ -632,6 +733,7 @@ function flatFrame(definition: AvatarDefinition, options: RenderOptions, size: n
 // Standalone SVG still
 
 function eyeSvg(mark: EyeMark, ink: string): string {
+  ink = mark.fill ?? ink;
   if (mark.shape === 'path') return `<path d="${mark.d}" fill="${ink}"/>`;
   if (mark.shape === 'arc') {
     return `<path d="${mark.d}" fill="none" stroke="${ink}" stroke-width="${f(mark.strokeWidth)}" stroke-linecap="round"/>`;
@@ -660,7 +762,7 @@ export function renderAvatarSvg(definition: AvatarDefinition, options: RenderOpt
   const defsMarkup = frame.paths.map((d) => `<path id="${d.id}" d="${d.d}"${d.evenOdd ? ' fill-rule="evenodd"' : ''}/>`).join('');
   const body = frame.shapes
     .map((s) =>
-      s.kind === 'slice' ? `<use href="#${s.path}" transform="${mat(s.matrix)}"/>`
+      s.kind === 'slice' ? `<use href="#${s.path}" transform="${mat(s.matrix)}"${s.fill ? ` fill="${s.fill}"` : ''}/>`
       : s.kind === 'eye' ? `<g transform="${mat(s.matrix)}">${eyeSvg(s.mark, frame.ink)}</g>`
       : `<g transform="${mat(s.matrix)}">${ribbonSvg(s.d, s.gradient)}</g>`,
     )
