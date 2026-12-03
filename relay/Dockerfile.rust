@@ -1,0 +1,15 @@
+# syntax=docker/dockerfile:1
+# Built from relay/ alone: docker build -f relay/Dockerfile.rust -t omb-relay-rust relay/
+FROM rust:1-bookworm AS build
+WORKDIR /app/rust
+COPY rust/Cargo.toml rust/Cargo.lock ./
+COPY rust/src ./src
+RUN cargo build --release --locked
+
+# No shell, no package manager, no Node runtime. Root-owned binary in distroless nonroot.
+FROM gcr.io/distroless/cc-debian12:nonroot
+COPY --from=build /app/rust/target/release/omb-relay /usr/local/bin/omb-relay
+USER 65532:65532
+EXPOSE 8080
+HEALTHCHECK --interval=15s --timeout=3s --retries=3 CMD ["/usr/local/bin/omb-relay", "--healthcheck"]
+ENTRYPOINT ["/usr/local/bin/omb-relay"]

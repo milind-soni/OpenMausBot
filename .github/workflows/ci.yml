@@ -527,6 +527,8 @@ jobs:
       - run: pnpm test
         env:
           RELAY_FUZZ_MS: ${{ github.event_name == 'schedule' && '600000' || '20000' }}
+      - name: Rust relay unit + blackbox tests
+        run: pnpm test:rust
 
   deploy-composio-broker:
     # Only deploys on push to upstream main. PRs run the control-plane tests
