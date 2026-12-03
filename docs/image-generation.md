@@ -3,6 +3,8 @@
 Bots can create images in a chat: ask "make an image of…" and the bot calls
 its `generate_image` tool, on any engine. Bot avatars use the same providers.
 The image is attached to the bot's reply when its turn ends, like a voice note.
+Some engines can also make images with a tool of their own under the person's
+sign-in; see [Engines with their own image tool](#engines-with-their-own-image-tool).
 
 ## Setup
 
@@ -19,11 +21,11 @@ link from the avatar editor opens it in Simple mode too). Choose:
   Custom has no list, so its model is always typed.
 - **Images per reply**: the most images a bot may create in one turn (1–10,
   default 4). Images still being made count, so parallel calls cannot pass it.
-  Images from Codex's own image tool count toward the same limit.
+  Images an engine makes with its own tool count toward the same limit.
 - **A day's images**: bots make at most 50 images a day on one installation,
   counted on disk so a restart does not reset it, starting again at local
   midnight. There is no setting for it. Avatars made in Settings are not
-  counted.
+  counted; images an engine makes with its own tool are.
 - **Only for a person**: `generate_image` makes an image only in a turn a
   person's own message started (or work handed on from one). A routine, a
   webhook, an outside app or a guest's turn is refused with a line the bot
@@ -59,9 +61,56 @@ reply and the daily cap like `generate_image`.
 Each key goes only to its own provider; a missing key is never borrowed from
 another one. Signing in to a ChatGPT, Claude, Gemini, Grok or Copilot
 subscription does not give API access, so it does not configure any of these.
-Bots on Codex can also use Codex's own image tool, which bills the ChatGPT
-plan; it does not use these providers, but its images count toward
-**Images per reply**.
+
+## Engines with their own image tool
+
+Two engines can make images under the person's own sign-in, with no provider
+set up here. Settings → AI → Images says which signed-in AIs can, one line
+each, and which need a provider here.
+
+| Sign-in | Own image tool | Plan |
+| --- | --- | --- |
+| Codex signed in with ChatGPT (`codex login`, or an added ChatGPT account that signs in with a code) | `image_gen.imagegen` | the ChatGPT plan; not on Free |
+| Grok signed in to grok.com | `image_gen`, `image_edit` (and video tools) | needs SuperGrok; a free or X Basic account gets a line asking to upgrade instead of an image |
+| ChatGPT plan ("Continue with ChatGPT" in Settings) | none | |
+| Claude, Gemini, Antigravity | none | |
+| Codex with an API key, a custom endpoint or company billing | none | |
+
+Codex offers `image_gen.imagegen` (read in codex-cli 0.146.0 and 0.167.0) only on its `openai`
+provider with its own ChatGPT login. The ChatGPT plan sign-in runs Codex on a
+custom provider, which Codex refuses the tool, and OpenAI's terms for that
+sign-in leave image generation out; OpenMausBot turns the feature off there
+too. OpenMausBot never calls an image endpoint with a subscription's token.
+
+When the bot has no `generate_image` (no provider here) but its engine has its
+own tool, the bot is told to use that tool, that it is counted against the
+plan, and never to ask for an image key. When it has both, it uses
+`generate_image`, the person's explicit choice, and the engine's tool only when
+the person asks for it.
+
+The same limits hold:
+
+- **Only for a person**: a turn no person's message started (a routine, a
+  check-back, a webhook, an app, a guest, a room goal's coordinator) starts
+  the engine with its image tool off (`features.image_generation=false` for
+  Codex; `GROK_IMAGE_GEN`, `GROK_IMAGE_EDIT` and `GROK_VIDEO_GEN` set to
+  `false` for Grok). Titles, suggested replies and other background calls run
+  with them off too.
+- **A day's images**: once today's 50 are made, turns start with the tool off.
+- **Images per reply**: the engine's tool cannot be stopped mid-turn, so an
+  image past the limit is already made; it is not attached, and the chat
+  shows a line saying why. The same holds for an image from a turn no person
+  started, and for one made after the day's cap was reached during the turn.
+- A bot whose person turned off **Images** in its tools gets neither tool.
+
+Grok saves an image under its own session folder
+(`~/.grok/sessions/<folder>/<session>/images/<n>.jpg`) and reports the path.
+OpenMausBot reads it only from an `images` folder there, only a regular JPEG,
+PNG or WebP file up to 10 MB once links are resolved, and attaches it to the
+reply.
+Grok's videos are not attached: the bot is told to copy one into its working
+folder and send it with `attach_file`. A video Grok uploaded to a link
+instead is never fetched.
 
 ## When the backup is used
 

@@ -9,7 +9,7 @@ import { cleanupEndpointRow, sweepManagedEndpointCleanup } from "../src/endpoint
 import { createWorker } from "../src/index";
 import { forgetCachedCapacity } from "../src/tunnel-capacity";
 import { rolloutBucket } from "../src/relay";
-import { forgetTunnelRelease } from "../src/tunnel-release";
+import { forgetTunnelRelease, releaseTunnels } from "../src/tunnel-release";
 
 const BASE_URL = "https://auth.openmausbot.test";
 const CONNECTOR_TOKEN = "eyJhbGciOiJIUzI1NiJ9.test-only-connector-token.signature";
@@ -694,7 +694,7 @@ describe("installation check-in round trips", () => {
     expect(counted.trips).toHaveLength(14);
   });
 
-  it("records a reported app version with one write, and only when it changed", async () => {
+  it("records a reported app version in the check-in, and only when it changed", async () => {
     const worker = createWorker(new FakeCloudflare().fetch);
     const owner = await signIn(worker, "version-trips@example.com");
     const installation = await createInstallation(worker, owner.token, "version-trips", "0.1.102");
@@ -717,11 +717,13 @@ describe("installation check-in round trips", () => {
       .bind(installation.installation.id).first<{ app_version: string; updated_at: number }>());
     const registered = await version();
 
-    expect(await provision({ appVersion: "0.1.102" })).toHaveLength(14);
+    const soloReleaseWrite = (trips: string[][]) => trips.filter((trip) => trip.length === 1 && trip[0] === "UPDATE installations");
+    expect(soloReleaseWrite(await provision({ appVersion: "0.1.102" }))).toEqual([]);
     expect(await provision({})).toHaveLength(14);
     const changed = await provision({ appVersion: "0.1.103" });
-    expect(changed).toHaveLength(15);
-    expect(changed[3]).toEqual(["UPDATE installations"]);
+    expect(changed).toHaveLength(14);
+    expect(soloReleaseWrite(changed)).toEqual([]);
+    expect(changed.some((trip) => trip.includes("UPDATE installation_credentials") && trip.includes("UPDATE installations"))).toBe(true);
     expect(await version()).toEqual({ app_version: "0.1.103", updated_at: registered?.updated_at });
   });
 });
@@ -3044,6 +3046,9 @@ describe("managed endpoints in several Cloudflare accounts", () => {
       ...options,
     });
 
+    const seenAt = Date.now() - 3 * DAY_MS;
+    await env.DB.prepare("UPDATE installations SET last_seen_at = ? WHERE id = ?")
+      .bind(seenAt, installation.installation.id).run();
     for (const body of [{ appVersion: 103 }, { appVersion: " " }, { appVersion: "0.1.103", name: "Mac" }, ["0.1.103"]]) {
       const rejected = await post({ body });
       expect(rejected.status, JSON.stringify(body)).toBe(400);
@@ -3057,8 +3062,11 @@ describe("managed endpoints in several Cloudflare accounts", () => {
     expect(fixture.second.calls).toEqual([]);
     expect(await env.DB.prepare("SELECT 1 FROM installation_endpoints WHERE installation_id = ?")
       .bind(installation.installation.id).first()).toBeNull();
-    expect(await env.DB.prepare("SELECT app_version FROM installations WHERE id = ?")
-      .bind(installation.installation.id).first()).toEqual({ app_version: "0.1.102" });
+    // A rejected body is still a sighting, as on the relay-token route, but it never stores a release.
+    const stored = await env.DB.prepare("SELECT app_version, last_seen_at FROM installations WHERE id = ?")
+      .bind(installation.installation.id).first<{ app_version: string; last_seen_at: number }>();
+    expect(stored?.app_version).toBe("0.1.102");
+    expect(stored?.last_seen_at).toBeGreaterThan(seenAt);
   });
 
   it("gives a new account no endpoints until its first capacity scan", async () => {
@@ -4488,5 +4496,98 @@ describe("self-hosted servers keep their tunnel", () => {
     const old = await createInstallation(worker, owner.token, "desktop-old", "0.1.140");
     expect(await answer(await provision(worker, old.credential, { appVersion: "0.1.140", legacyDevices: 0 })))
       .toEqual({ status: 426, body: { error: "update_required" } });
+  });
+});
+
+const RELEASE_WRITE = Symbol("release-write");
+
+/** An installations update that sets app_version fails before it runs. */
+function releaseWriteFails(db: D1Database): D1Database {
+  const failing = (sql: string) => /UPDATE\s+installations\b[\s\S]*\bapp_version\s*=/i.test(sql);
+  const wrap = (statement: D1PreparedStatement, sql: string): D1PreparedStatement => new Proxy(statement, {
+    get(target, property) {
+      if (property === RELEASE_WRITE) return { fail: failing(sql), statement: target };
+      if (property === "bind") return (...values: unknown[]) => wrap(target.bind(...values), sql);
+      if (property === "run" && failing(sql)) return () => Promise.reject(new Error("release write failed"));
+      const value: unknown = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return new Proxy(db, {
+    get(target, property) {
+      if (property === "prepare") return (sql: string) => wrap(target.prepare(sql), sql);
+      if (property === "batch") {
+        return (statements: D1PreparedStatement[]) => {
+          const marked = statements.map((each) => (each as unknown as Record<symbol, { fail: boolean; statement: D1PreparedStatement }>)[RELEASE_WRITE]);
+          if (marked.some((each) => each?.fail)) return Promise.reject(new Error("release write failed"));
+          return target.batch(marked.map((each) => each.statement));
+        };
+      }
+      const value: unknown = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+describe("an endpoint request that does not store the running release", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    forgetTunnelRelease();
+  });
+
+  const minimum = () => relayEnv({ TUNNEL_MIN_APP_VERSION: "0.1.145" });
+
+  async function quietOldComputer() {
+    const cloudflare = new FakeCloudflare();
+    const worker = createWorker(cloudflare.fetch);
+    const owner = await signIn(worker, `endpoint-sighting-${crypto.randomUUID()}@example.com`);
+    const computer = await computerWithTunnel(worker, cloudflare, owner.token, "endpoint-sighting", "0.1.140");
+    const seenAt = Date.now() - 3 * DAY_MS;
+    await env.DB.prepare("UPDATE installations SET app_version = ?, last_seen_at = ? WHERE id = ?")
+      .bind("0.1.140", seenAt, computer.id).run();
+    return { worker, computer, seenAt };
+  }
+
+  async function storedRelease(id: string) {
+    return env.DB.prepare("SELECT app_version, last_seen_at FROM installations WHERE id = ?").bind(id).first();
+  }
+
+  async function cutoffLeavesReady(id: string) {
+    const live = minimum();
+    forgetTunnelRelease();
+    await releaseTunnels(live, readConfig(live), "endpoint-sighting");
+    expect(await env.DB.prepare("SELECT status FROM installation_endpoints WHERE installation_id = ?").bind(id).first())
+      .toEqual({ status: "ready" });
+  }
+
+  it("checks in for a rejected body without storing a release", async () => {
+    const { worker, computer, seenAt } = await quietOldComputer();
+    const response = await call(worker, "/v1/installations/self/endpoint", {
+      body: { appVersion: 103 },
+      env: minimum(),
+      method: "POST",
+      token: computer.credential,
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "invalid_request" });
+    const stored = await storedRelease(computer.id) as { app_version: string; last_seen_at: number } | null;
+    expect(stored?.app_version).toBe("0.1.140");
+    expect(stored?.last_seen_at).toBeGreaterThan(seenAt);
+  });
+
+  it("does not count the computer as recently seen when the release write fails", async () => {
+    const { worker, computer, seenAt } = await quietOldComputer();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const live = minimum();
+    const response = await call(worker, "/v1/installations/self/endpoint", {
+      body: { appVersion: "0.1.151", legacyDevices: 1 },
+      env: { ...live, DB: releaseWriteFails(env.DB) } as unknown as Env,
+      method: "POST",
+      token: computer.credential,
+    });
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "internal_error" });
+    expect(await storedRelease(computer.id)).toEqual({ app_version: "0.1.140", last_seen_at: seenAt });
+    await cutoffLeavesReady(computer.id);
   });
 });
