@@ -1,6 +1,8 @@
 // The connected app an MCP server stands for, read from its address or its name alone, never from the network. A card to
 // connect one is offered only for apps listed here; any other app is named only once it is connected, and only for a server
 // named for it or at its own address.
+import { parse } from "tldts";
+
 import type { CuratedConnectorSlug } from "../shared/connector-curated.ts";
 
 /** The connected app an MCP server that wants a sign-in can be swapped for in this turn. `connected`: it is connected already. */
@@ -50,13 +52,13 @@ export function signsInOnlyElsewhere(url: string): boolean {
 /** A name as an app's own: "Linear-MCP", "linear" and Composio's "linear_mcp" are all "linear". */
 const ownName = (value: string) => value.toLowerCase().replace(/[-_\s]*mcp$/, "").replace(/[-_\s.]/g, "");
 
-/** The app whose own host this is: granola.ai or mcp.granola.ai. A subdomain of anyone's (abcd.supabase.co, notes.vercel.app,
- * someone.github.io) is a tenant's, not the app's, so it names none; nor does an IP address or a local network name. */
+/** The app whose own domain this is: granola.ai, mcp.granola.ai or granola.co.uk. A name on a platform's shared domain
+ * (mcp.vercel.app, abcd.supabase.co, someone.github.io) is a tenant's, not the app's, so it names none; nor does an IP
+ * address or a local network name. */
 function hostName(url: string): string {
   if (!URL.canParse(url)) return "";
-  const labels = new URL(url).hostname.toLowerCase().split(".");
-  const own = labels.length === 2 || (labels.length === 3 && labels[0] === "mcp");
-  return own && /^[a-z]{2,}$/.test(labels.at(-1)!) && !["localhost", "local"].includes(labels.at(-1)!) ? ownName(labels.at(-2)!) : "";
+  const host = parse(new URL(url).hostname, { allowPrivateDomains: true });
+  return host.isIcann && (host.subdomain === "" || host.subdomain === "mcp") ? ownName(host.domainWithoutSuffix ?? "") : "";
 }
 
 /** The app connected in Apps that a server is named for ("granola" for granola_mcp) or else hosted by (mcp.granola.ai). */
