@@ -224,15 +224,18 @@ it("an app connected in Apps reaches My Cloud's bots with no page watching: a bo
       await expect.poll(() => existsSync(dump), { timeout: 60_000, interval: 200 }).toBe(true);
       return String(JSON.parse(readFileSync(dump, "utf8")).systemPrompt ?? "");
     };
+    const off = (await fresh.onCloud("POST", "/api/bots", { name: "Quiet notes" })).body.bot;
+    expect((await fresh.onCloud("PATCH", `/api/bots/${off.id}`, { composio: false })).status).toBe(200);
     const preview = async (who: { id: string }) => ((await fresh.onCloud("GET", `/api/bots/${who.id}/system-prompt`)).body.sections as Array<{ id: string; text: string }>).find((section) => section.id === "to-connect")?.text ?? "";
     const scopes = async () => ((await fresh.onCloud("GET", `/api/bots/${scoped.id}`)).body.bot as { connectorScopes?: { apps: Record<string, string> } }).connectorScopes?.apps;
 
     expect(await turnPrompt(bot, "Any new Granola meetings?")).toContain(" Needs a sign-in on My Cloud: granola (sign in here: ");
 
     // Connect in Apps and close it: nothing reads the connection afterwards but the server itself.
-    expect((await fresh.onCloud("POST", "/api/connectors/granola_mcp/authorize", { grant: true })).status).toBe(200);
+    expect((await fresh.onCloud("POST", "/api/connectors/granola_mcp/authorize", { grant: true, bot: off.id })).status).toBe(200);
     broker.account(broker.userFor(cloudInstallation), "granola_mcp");
     await expect.poll(scopes, { timeout: 30_000, interval: 500 }).toEqual({ gmail: "write", granola_mcp: "write" });
+    expect((await fresh.onCloud("GET", `/api/bots/${off.id}`)).body.bot, "the bot Apps was opened from, its apps turned on for this one").toMatchObject({ composio: true, connectorScopes: { apps: { granola_mcp: "write" } } });
 
     for (const who of [bot, scoped]) {
       const prompt = await turnPrompt(who, "And now?");

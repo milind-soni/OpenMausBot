@@ -21,10 +21,8 @@ const grants = () => createAppConnectGrants<TestBot>({
   give: (botId, patch) => { given.push([botId, patch]); },
   refusal: () => refusal,
 });
-/** What the Apps page's Connect does on the server: the first-connection read, then the watch once the sign-in page opened. */
-const connect = async (watch: ReturnType<typeof grants>, bot: string | null = null) => {
-  if (await watch.firstConnection("apollo")) watch.watch("apollo", bot);
-};
+/** What the Apps page's first Connect of Apollo does on the server once the sign-in page opened. */
+const connect = (watch: ReturnType<typeof grants>, bot: string | null = null) => watch.watch("apollo", bot);
 /** `ms` of the server's own reads. */
 const after = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
@@ -46,7 +44,7 @@ describe("an app connected in Apps for the first time", () => {
       { id: "free" },
     ];
     const watch = grants();
-    await connect(watch);
+    connect(watch);
     await after(20_000);
     expect(given).toEqual([]);
     connected = true;
@@ -63,7 +61,7 @@ describe("an app connected in Apps for the first time", () => {
   it("leaves a bot whose apps are off alone, except the bot the Apps page was opened from", async () => {
     bots = [{ id: "scout", composio: false }, { id: "ada", composio: false }, { id: "free" }];
     const watch = grants();
-    await connect(watch, "ada");
+    connect(watch, "ada");
     await after();
     connected = true;
     await after(5_000);
@@ -77,7 +75,7 @@ describe("an app connected in Apps for the first time", () => {
       { id: "grok", engine: "grok", connectorScopes: { apps: {} } },
     ];
     const watch = grants();
-    await connect(watch);
+    connect(watch);
     await after();
     connected = true;
     await after(5_000);
@@ -87,7 +85,7 @@ describe("an app connected in Apps for the first time", () => {
   it("is given at once when the Apps page's own read finds it connected, and only once", async () => {
     bots = [{ id: "scout", connectorScopes: { apps: {} } }];
     const watch = grants();
-    await connect(watch);
+    connect(watch);
     await after();
     watch.seen({ apollo: { connected: true }, slack: { connected: true } });
     expect(given).toEqual([["scout", { connectorScopes: { apps: { apollo: "write" } } }]]);
@@ -104,7 +102,7 @@ describe("an app connected in Apps for the first time", () => {
       give: (botId, patch) => { if (botId === "broken") throw new Error("disk full"); given.push([botId, patch]); },
     });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    if (await watch.firstConnection("apollo")) watch.watch("apollo", null);
+    watch.watch("apollo", null);
     connected = true;
     await after(5_000);
     expect(given).toEqual([["scout", { connectorScopes: { apps: { apollo: "write" } } }]]);
@@ -112,10 +110,20 @@ describe("an app connected in Apps for the first time", () => {
     warn.mockRestore();
   });
 
+  it("still gives it to the other bots past a bot whose saved record is malformed", async () => {
+    bots = [{ id: "bad", connectorScopes: {} as never }, { id: "scout", connectorScopes: { apps: {} } }];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const watch = grants();
+    connect(watch);
+    watch.seen({ apollo: { connected: true } });
+    expect(given).toEqual([["scout", { connectorScopes: { apps: { apollo: "write" } } }]]);
+    warn.mockRestore();
+  });
+
   it("gives nothing for an app the organization's rules refuse by the time it connects", async () => {
     bots = [{ id: "scout", connectorScopes: { apps: {} } }];
     const watch = grants();
-    await connect(watch);
+    connect(watch);
     await after();
     refusal = "Acme does not allow Apollo";
     connected = true;
@@ -127,30 +135,9 @@ describe("an app connected in Apps for the first time", () => {
 describe("a Connect that gives nothing", () => {
   beforeEach(() => { bots = [{ id: "scout", connectorScopes: { apps: {} } }, { id: "off", composio: false }]; });
 
-  it("a second account of an app connected already", async () => {
-    connected = true;
-    const watch = grants();
-    await connect(watch);
-    await after(10_000);
-    watch.seen({ apollo: { connected: true } });
-    expect(given).toEqual([]);
-    expect(reads).toBe(1);
-  });
-
-  it("one whose app could not be read as it started", async () => {
-    connected = new Error("Composio is down");
-    const watch = grants();
-    await connect(watch);
-    await after();
-    connected = true;
-    await after(10_000);
-    watch.seen({ apollo: { connected: true } });
-    expect(given).toEqual([]);
-  });
-
   it("a sign-in left open past the watch: reading stops, and a later connection gives nothing", async () => {
     const watch = grants();
-    await connect(watch);
+    connect(watch);
     await after(15 * 60_000 + 5_000);
     const done = reads;
     connected = true;
@@ -160,11 +147,22 @@ describe("a Connect that gives nothing", () => {
     expect(reads).toBe(done);
   });
 
+  it("a later Connect of the app that asks for no grant ends the watch: an email sign-in, a reconnect, a card in chat", async () => {
+    const watch = grants();
+    connect(watch, "off");
+    watch.stop("apollo");
+    connected = true;
+    await after(10_000);
+    watch.seen({ apollo: { connected: true } });
+    expect(given).toEqual([]);
+    expect(reads).toBe(0);
+  });
+
   it("a later Connect of the same app replaces the earlier one's bot", async () => {
     const watch = grants();
-    await connect(watch, "off");
+    connect(watch, "off");
     await after();
-    await connect(watch);
+    connect(watch);
     await after();
     connected = true;
     await after(5_000);

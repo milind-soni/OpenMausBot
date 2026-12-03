@@ -18,6 +18,7 @@ import {
   isLoopbackHost,
   isProxied,
   isSameOrigin,
+  mayGrantBotApps,
   provesSameOrigin,
   parseCookies,
   requestOrigin,
@@ -996,5 +997,24 @@ describe("a browser on this machine is not the owner", () => {
     expect(pick({ ...dev, OMB_LOOPBACK_TRUST: "service" }, { fromSource: true }).localBrowsers).toBe(false);
     expect(pick({ OMB_DEV_TRUST_LOCAL_BROWSER: "true" }, { fromSource: true })).toEqual({ trust: "owner", reason: "self-hosted default", localBrowsers: false });
     expect(resolveLoopbackTrust({ env: dev, desktopManaged: false, hostedWorkspace: false, cloudHome: true, fromSource: true }).localBrowsers).toBe(false);
+  });
+});
+
+describe("who may ask the server to give a newly connected app to bots", () => {
+  const req = (headers: Record<string, string> = {}) => ({ headers }) as unknown as IncomingMessage;
+  const loopback = { kind: "loopback", scopes: ["admin", "client"] } as const;
+  const session = { kind: "session", via: "bearer", scopes: ["admin", "client"], session: {} } as never;
+
+  it("an admin's session, the desktop app, and a browser page on this machine", () => {
+    expect(mayGrantBotApps(req(), session, false)).toBe(true);
+    expect(mayGrantBotApps(req(), loopback, true)).toBe(true);
+    expect(mayGrantBotApps(req({ origin: "http://127.0.0.1:5173" }), loopback, false)).toBe(true);
+  });
+
+  it("never a paired phone, which may not change what a bot reaches, nor an originless local script", () => {
+    expect(mayGrantBotApps(req(), { ...loopback, companionDevice: "phone-1" }, true)).toBe(false);
+    expect(mayGrantBotApps(req({ "x-openmausbot-companion": "1" }), session, false)).toBe(false);
+    expect(mayGrantBotApps(req(), loopback, false)).toBe(false);
+    expect(mayGrantBotApps(req({ origin: "  " }), loopback, false)).toBe(false);
   });
 });

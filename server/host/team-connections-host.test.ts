@@ -382,6 +382,8 @@ describe("apps each person connects", () => {
       failed.composio.connectedServices.mockImplementation(async () => ({ ...calendar, granola_mcp: calendar.googlecalendar }) as never);
       failed.host.appsSeen({ granola_mcp: { connected: true } });
       await vi.waitFor(() => expect(granola(failed), "not left to the next turn's retry").toBe(true));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(failed.composio.connectedServices, "the read it started is not read again").toHaveBeenCalledTimes(2);
     });
 
     it("reads the servers as they are saved in the settings, for the turn's connection prompt", async () => {
