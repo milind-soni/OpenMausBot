@@ -336,6 +336,38 @@ describe("deliberate pauses still hold", () => {
     expect(h.manager.listRoutines().map((routine) => [routine.name, routine.enabled]).sort()).toEqual([["Held", true], ["Paused by hand", false]]);
   });
 
+  it("reads the AIs again just before a routine held because none could run is due, and runs it on time once one can", async () => {
+    const h = harness();
+    const reads: number[] = [];
+    h.options.heldDue = () => { reads.push(h.options.now!()); };
+    h.manager.create(every(60));
+    const due = h.routine().nextRunAt!;
+    expect(h.manager.holdFor(["no_engine"])).toEqual(["no_engine"]);
+    expect(h.routine()).toMatchObject({ enabled: false, nextRunAt: null, heldFor: "no_engine" });
+    // A sleeping Cloud wakes for it, as it would have for the run.
+    expect(h.manager.nextDueAt()).toBe(due - 5 * MINUTE);
+    await h.tickAt(due - 6 * MINUTE);
+    expect(reads).toEqual([]);
+    await h.tickAt(due - 5 * MINUTE);
+    await h.tickAt(due - 4 * MINUTE);
+    expect(reads).toEqual([due - 5 * MINUTE]);
+    // Still none can run: the next read comes before the occurrence after.
+    expect(h.manager.nextDueAt()).toBe(due + 55 * MINUTE);
+    h.manager.holdFor([]);
+    await h.tickAt(due);
+    expect(h.started).toEqual(["thread-1"]);
+  });
+
+  it("never wakes for routines held because the plan was cancelled or every connection is gone", () => {
+    const h = harness();
+    h.options.heldDue = () => { throw new Error("read for a hold that is not the engines'"); };
+    h.manager.create(every(60));
+    h.manager.holdFor(["plan_cancelled", "no_engine"]);
+    expect(h.manager.nextDueAt()).toBeNull();
+    h.manager.holdFor(["no_connections"]);
+    expect(h.manager.nextDueAt()).toBeNull();
+  });
+
   it("lets a bot the person paused drop its scheduled runs quietly", async () => {
     const h = harness();
     h.options.pausedText = () => "Maus is paused, so it takes no new work."; h.options.held = () => true;
