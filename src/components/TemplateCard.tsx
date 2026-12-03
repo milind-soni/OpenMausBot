@@ -163,12 +163,14 @@ function CopyLinkButton({ link }: { link: string }) {
 const openLink = (url: string) => void openExternalLink(url).catch(() => {});
 
 /** The card's buttons for its status. `primary` names Publish ("Publish" in a chat, "Publish to community" for a
- * department); `viewLabel` the link to the published folder or its pull request. */
-export function TemplateButtons({ actions, primary, view, extra }: {
+ * department); `viewLabel` the link to the published folder or its pull request. `stacked` (the Share dialog, which has
+ * more actions) puts the main action on a row of its own above the others; a chat card keeps one row. */
+export function TemplateButtons({ actions, primary, view, extra, stacked = false }: {
   actions: TemplateActions;
   primary: string;
   view: { label: string; url?: string };
   extra?: ReactNode;
+  stacked?: boolean;
 }) {
   const { card, busy } = actions;
   if (card.status === "gone") return null;
@@ -201,10 +203,12 @@ export function TemplateButtons({ actions, primary, view, extra }: {
   const hasSecondary = Boolean(card.fallback || extra);
   return (<>
     {publishable && <PublishedByField actions={actions} />}
-    <div className="mt-2.5 flex flex-col gap-2.5">
-      <div className="flex flex-wrap items-center gap-2">{main}</div>
-      {hasSecondary && <div className="flex flex-wrap items-center gap-2">{secondary}</div>}
-    </div>
+    {stacked ? (
+      <div className="mt-2.5 flex flex-col gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">{main}</div>
+        {hasSecondary && <div className="flex flex-wrap items-center gap-2">{secondary}</div>}
+      </div>
+    ) : <div className="mt-2.5 flex flex-wrap items-center gap-1.5">{main}{secondary}</div>}
   </>);
 }
 

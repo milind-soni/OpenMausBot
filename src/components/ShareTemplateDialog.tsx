@@ -36,7 +36,7 @@ function Shared({ card, action }: { card: TemplateCard; action?: PublishAction }
       <TemplateCardBody card={actions.card} />
     </div>
     {!actions.card.fallback && actions.card.status !== "published" && <p className="mt-2 text-[12px] text-ink-secondary">{t("template.publicNote")}</p>}
-    <TemplateButtons actions={actions} primary={t("template.publishToCommunity")}
+    <TemplateButtons actions={actions} primary={t("template.publishToCommunity")} stacked
       view={{ label: t("template.viewPullRequest"), url: actions.card.prUrl ?? actions.card.link }}
       extra={actions.card.status === "gone" ? null : <>
         {repoOffered && <button type="button" data-template-repo onClick={() => setRepo(true)} disabled={actions.busy !== null} className={deptActionChip}>
