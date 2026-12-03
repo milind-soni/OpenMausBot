@@ -18,7 +18,7 @@ import { advertisedGrants } from "../connector-advertisement.ts";
 import { appSandboxAllowed, serviceSlugFor } from "../connector-verdict.ts";
 import { type McpOAuthManager, type McpRefreshOutcome, type McpSignInPhase, withMcpSignIn, withoutPendingSignIn } from "../mcp-oauth.ts";
 import { isRemoteMcpServer, parseStoredMcpServer, type McpOAuthClientConfig } from "../mcp-registry.ts";
-import { knownMcpServerApp, type McpServerApp } from "../mcp-server-app.ts";
+import { connectedMcpServerApp, knownMcpServerApp, type McpServerApp } from "../mcp-server-app.ts";
 import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
 import { managedComposioBrokerOff } from "../composio-broker-access.ts";
 import { projectApiKey } from "../composio-session.ts";
@@ -280,14 +280,27 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
      * could not use that app: no connected-apps bridge in the turn or none its tool selection allows, a `person` app, one
      * its scopes or grants leave out, or one `blocked` refuses; a card only where it may call COMPOSIO_MANAGE_CONNECTIONS.
      * Undefined when no server stands for an app. Never waits: the apps connected are the ones read last. */
+    /** The apps the Apps page just read for this installation, after a Connect: the next turn knows them at once. */
+    appsSeen(states: Readonly<Record<string, { connected: boolean }>>): void {
+      const entry = connectedApps.get(appsKey());
+      if (!entry?.apps) return;
+      const apps = new Set(entry.apps);
+      for (const [slug, state] of Object.entries(states)) {
+        if (state.connected) apps.add(slug);
+        else apps.delete(slug);
+      }
+      entry.apps = [...apps];
+    },
+
     mcpServerApps(bot: Bot, input: { servers: Readonly<Record<string, unknown>>; bridged: boolean; blocked(slug: string): string | undefined }): ((name: string, url: string) => McpServerApp | null) | undefined {
       if (!input.bridged || bot.composio === false || !canUseMcpServer(bot.toolScope, "composio")) return undefined;
       const urlOf = (spec: unknown) => (spec && typeof spec === "object" && "url" in spec && typeof spec.url === "string" ? spec.url : null);
-      if (!Object.entries(input.servers).some(([name, spec]) => { const url = urlOf(spec); return url !== null && knownMcpServerApp(name, url); })) return undefined;
       const connected = connectedApps.get(appsKey())?.apps ?? [], apps = personApps();
+      const paired = (name: string, url: string) => knownMcpServerApp(name, url) ?? connectedMcpServerApp(name, url, connected);
+      if (!Object.entries(input.servers).some(([name, spec]) => { const url = urlOf(spec); return url !== null && paired(name, url); })) return undefined;
       const card = allowsTool(bot.toolScope, { kind: "mcp", server: "composio", name: "COMPOSIO_MANAGE_CONNECTIONS" });
       return (name, url) => {
-        const known = knownMcpServerApp(name, url);
+        const known = paired(name, url);
         if (!known || apps.includes(known.slug) || input.blocked(known.slug)) return null;
         if ((bot.connectorScopes && !bot.connectorScopes.apps[known.slug]) || (bot.connectorTools && !bot.connectorTools[known.slug])) return null;
         const isConnected = connected.includes(known.slug);

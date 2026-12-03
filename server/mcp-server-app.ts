@@ -1,5 +1,6 @@
-// The connected app an MCP server stands for, read from its address or its name alone, never from the network. Only apps
-// listed here: an unknown server is never offered an app that may not be the same one.
+// The connected app an MCP server stands for, read from its address or its name alone, never from the network. A card to
+// connect one is offered only for apps listed here; any other app is named only once it is connected, and only for a server
+// named for it or at its own address.
 import type { CuratedConnectorSlug } from "../shared/connector-curated.ts";
 
 /** The connected app an MCP server that wants a sign-in can be swapped for in this turn. `connected`: it is connected already. */
@@ -44,6 +45,25 @@ function hostedApp(url: string): KnownApp | undefined {
 /** A server at one of those hosted addresses: its sign-in can never finish from here, whatever app it is for. */
 export function signsInOnlyElsewhere(url: string): boolean {
   return hostedPath(url) !== undefined;
+}
+
+/** A name as an app's own: "Linear-MCP", "linear" and Composio's "linear_mcp" are all "linear". */
+const ownName = (value: string) => value.toLowerCase().replace(/[-_\s]*mcp$/, "").replace(/[-_\s.]/g, "");
+
+/** The name a host is registered under: mcp.granola.ai is granola's. None for an IP address or a one-label host. */
+function hostName(url: string): string {
+  if (!URL.canParse(url)) return "";
+  const labels = new URL(url).hostname.toLowerCase().split(".");
+  return labels.length >= 2 && !/^\d+$/.test(labels.at(-1)!) ? ownName(labels.at(-2)!) : "";
+}
+
+/** The app connected in Apps that a server is named for or hosted by ("granola" or mcp.granola.ai for granola_mcp). */
+export function connectedMcpServerApp(name: string, url: string, connected: readonly string[]): { slug: string; label: string } | null {
+  const names = [ownName(name), hostName(url)].filter(Boolean);
+  const slug = connected.find((app) => names.includes(ownName(app)));
+  if (!slug) return null;
+  const own = ownName(slug);
+  return { slug, label: own[0]!.toUpperCase() + own.slice(1) };
 }
 
 export function knownMcpServerApp(name: string, url: string): KnownApp | null {
