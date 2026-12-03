@@ -904,10 +904,10 @@ export const LATEST_SAID_BY_BOT_SQL =
   "SELECT j.value, (SELECT m2.id FROM messages m2 " +
   "WHERE m2.thread_id = j.value AND m2.kind = 'text' AND m2.role = 'bot' AND m2.text IS NOT NULL AND m2.at >= ? " +
   "AND (json_extract(m2.json, '$.from.botId') IS NULL OR json_extract(m2.json, '$.from.botId') = ?) " +
-  "ORDER BY m2.at DESC LIMIT 1) FROM json_each(?) j) " +
+  "ORDER BY m2.at DESC, m2.rowid DESC LIMIT 1) FROM json_each(?) j) " +
   "SELECT m.thread_id, m.id, m.at, substr(m.text, 1, 400) AS head " +
   "FROM latest CROSS JOIN messages m ON m.thread_id = latest.thread_id AND m.id = latest.id " +
-  "WHERE latest.id IS NOT NULL ORDER BY m.at DESC LIMIT ?";
+  "WHERE latest.id IS NOT NULL ORDER BY m.at DESC, m.rowid DESC LIMIT ?";
 
 export function latestSaidByBot(threadIds: readonly string[], botId: string, since: number, limit = 20): ThreadLatest[] {
   if (!threadIds.length) return [];
