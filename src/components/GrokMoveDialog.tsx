@@ -5,7 +5,7 @@ import { track } from "@/lib/analytics";
 import { openExternalLink } from "@/lib/app-links";
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
-import { foundExports, grokConnector, grokErrorText, lookForGrokBot, MAUSBOT_GROK_TEMPLATE_URL, NOTHING_FOUND, previewGrokMove, runGrokMove, type GrokConnector, type GrokHistory, type GrokLook, type GrokPreview, type GrokReport } from "@/lib/grok-move";
+import { foundExports, grokConnector, grokErrorText, lookForGrokBot, MAUSBOT_GROK_TEMPLATE_URL, NOTHING_FOUND, previewGrokMove, runGrokMove, type GrokAsset, type GrokBrought, type GrokConnector, type GrokHistory, type GrokLook, type GrokPreview, type GrokReport, type GrokWaiting } from "@/lib/grok-move";
 import { t } from "@/lib/i18n";
 import { localSetupImport } from "@/lib/setup-import";
 import { api } from "@/state/store";
@@ -17,14 +17,19 @@ import { GROK_EXPORT_MAX_CHARS, GROK_EXPORT_PROMPT, parseGrokExport, type GrokBo
 const PRIMARY = "ui-button ui-button-primary min-h-9 px-4 text-[14px]";
 const SECONDARY = "ui-button min-h-9 px-4 text-[14px]";
 const LINE = "text-[13px] leading-relaxed text-ink-secondary";
+const NONE_WAITING: GrokWaiting = { pages: [], files: 0 };
 
 /** A Bot as one heading and a count per kind; a kind it has none of is left out. */
-export function BotCounts({ heading, skills, routines, memories, notes, skillsOff, history }: {
-  heading: string; skills: number; routines: number; memories: number; notes: number; skillsOff: readonly string[]; history?: GrokHistory;
+export function BotCounts({ heading, skills, routines, memories, notes, handover, skillsOff, history, waiting = NONE_WAITING, brought }: {
+  heading: string; skills: number; routines: number; memories: number; notes: number; handover: boolean; skillsOff: readonly string[]; history?: GrokHistory;
+  waiting?: GrokWaiting;
+  brought?: GrokBrought;
 }) {
+  const came = brought && "pages" in brought ? brought : null;
   const rows = [
     [t("grokMove.count.skills"), skills], [t("grokMove.count.routines"), routines], [t("grokMove.count.memories"), memories], [t("grokMove.count.notes"), notes],
     [t("grokMove.count.messages"), history && "messages" in history ? history.messages : 0],
+    [t("grokMove.count.pages"), came ? came.pages : waiting.pages.length], [t("grokMove.count.files"), came ? came.files : waiting.files],
   ] as const;
   return (
     <section data-grok-move-bot className="flex flex-col gap-1.5">
@@ -37,10 +42,18 @@ export function BotCounts({ heading, skills, routines, memories, notes, skillsOf
           </div>
         ))}
       </dl>
+      {handover && <p data-grok-move-handover className={LINE}>{t("grokMove.handover")}</p>}
       {skillsOff.length > 0 && <p className={LINE}>{t("grokMove.skillsOff", { names: skillsOff.join(", ") })}</p>}
       {history && "reason" in history && <p className={LINE}>{t(`grokMove.history.${history.reason}` as LocaleKey)}</p>}
+      {waiting.pages.length > 0 && <p data-grok-move-pages className={LINE}>{t("grokMove.pagesNamed", { names: waiting.pages.join(", ") })}</p>}
+      {brought && <BroughtLines brought={brought} />}
     </section>
   );
+}
+
+function BroughtLines({ brought }: { brought: GrokBrought }) {
+  if ("reason" in brought) return <p role="alert" className={LINE}>{t("grokMove.brought.failed")}</p>;
+  return brought.skipped.length > 0 && <p role="alert" className={LINE}>{t("grokMove.brought.skipped", { names: brought.skipped.join(", ") })}</p>;
 }
 
 export function GrokMoveLines({ paused, history = null, files = null, apps, moved, unreadable, failed = [] }: { paused: string | null; history?: string | null; files?: string | null; apps: number; moved: readonly string[]; unreadable: readonly string[]; failed?: readonly string[] }) {
@@ -184,12 +197,18 @@ export function GrokMoveDialog({ onClose, inline = false }: { onClose: () => voi
   const onStart = !preview && !report;
   const [connector, setConnector] = useState(NO_CONNECTOR);
   const [arrivedFiles, setArrivedFiles] = useState<GrokLook["files"]>([]);
+  const [assets, setAssets] = useState<GrokAsset[]>([]);
   const [connecting, setConnecting] = useState(false);
   const [connectFailed, setConnectFailed] = useState(false);
   const lastSeq = useRef(0);
   /** The Bots in the preview came through the link, so a finished import ends it. */
   const viaLink = useRef(false);
   const arrived = useMemo(() => foundExports(arrivedFiles).bots, [arrivedFiles]);
+  const arrivedNames = useMemo(() => {
+    const names = arrived.map((bot) => bot.name);
+    for (const { bot } of assets) if (!names.some((name) => name.toLowerCase() === bot.toLowerCase())) names.push(bot);
+    return names;
+  }, [arrived, assets]);
   /** Leaving the dialog ends the link, so nothing stays open to the internet once the person has left the move. */
   const linkOpen = useRef(false);
   const left = useRef(false);
@@ -203,6 +222,7 @@ export function GrokMoveDialog({ onClose, inline = false }: { onClose: () => voi
   const takeConnector = useCallback((next: GrokConnector) => {
     linkOpen.current = Boolean(next.connectorUrl);
     setConnector({ available: next.available, stopped: next.stopped, ...(next.connectorUrl ? { connectorUrl: next.connectorUrl } : {}) });
+    setAssets(next.assets);
     if (!next.connectorUrl && !next.stopped) {
       lastSeq.current = 0;
       setArrivedFiles([]);
@@ -245,7 +265,7 @@ export function GrokMoveDialog({ onClose, inline = false }: { onClose: () => voi
       const bots = read();
       viaLink.current = fromLink;
       const servers = await api<{ servers?: Array<{ name: string }> }>("/api/mcp/servers").then((answer) => answer.servers ?? [], () => []);
-      setPreview(previewGrokMove(bots, { bots: store.state().bots, servers: new Set(servers.map((server) => server.name)), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
+      setPreview(previewGrokMove(bots, { bots: store.state().bots, servers: new Set(servers.map((server) => server.name)), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, assets }));
       setError("");
     } catch (cause) {
       setError(grokErrorText(cause));
@@ -293,10 +313,12 @@ export function GrokMoveDialog({ onClose, inline = false }: { onClose: () => voi
     setImporting(true);
     const done = await runGrokMove(preview, dispatch, local);
     track("team_imported", { members: preview.plans.length, source: "grok", mode: "add", format: "package" });
-    if (viaLink.current && done.bots.length > 0 && done.failed.length === 0) {
+    const unbrought = [...done.bots, ...done.moved].some(({ brought }) => brought && "reason" in brought);
+    if (viaLink.current && done.bots.length > 0 && done.failed.length === 0 && !unbrought) {
       // Best effort: a link left behind stops working on its own within the hour.
       void grokConnector("DELETE").then(takeConnector, () => {});
     }
+    setAssets([]);
     setReport(done);
     setPreview(null);
     setImporting(false);
@@ -308,6 +330,7 @@ export function GrokMoveDialog({ onClose, inline = false }: { onClose: () => voi
     refresh();
   };
 
+  const anyBrought = report ? [...report.bots, ...report.moved].some(({ brought }) => brought && "pages" in brought && brought.pages + brought.files > 0) : false;
   const panel = (
       <div ref={root} tabIndex={-1} {...(inline ? {} : { role: "dialog", "aria-modal": true, "aria-labelledby": "grok-move-title" })} data-grok-move={report ? "report" : preview ? "preview" : "start"}
         onKeyDown={(event) => {
@@ -332,29 +355,43 @@ export function GrokMoveDialog({ onClose, inline = false }: { onClose: () => voi
           {report ? (
             <>
               {report.bots.map((bot) => <BotCounts key={bot.name} heading={t("grokMove.isHere", { name: bot.name })} {...bot} />)}
+              {report.moved.flatMap(({ name, brought }) => !brought ? [] : [
+                "pages" in brought && <p key={name} className={LINE}>{t("grokMove.movedBrought", { name, pages: brought.pages, files: brought.files })}</p>,
+                <BroughtLines key={`${name} lines`} brought={brought} />,
+              ])}
+              {report.moved.flatMap(({ name, handover }) => !handover ? [] : [
+                <p key={`${name} handover`} data-grok-move-handover={handover} {...(handover === "failed" ? { role: "alert" } : {})} className={LINE}>{t(handover === "written" ? "grokMove.movedHandover.written" : "grokMove.movedHandover.failed", { name })}</p>,
+              ])}
               {report.moved.flatMap(({ name, history }) => !history ? [] : [
                 <p key={name} className={LINE}>{"messages" in history ? t("grokMove.movedChat", { name, count: history.messages })
                   : t("grokMove.movedNoChat", { name, why: t(`grokMove.history.${history.reason}` as LocaleKey) })}</p>,
               ])}
-              <GrokMoveLines paused={report.bots.some((bot) => bot.routines > 0) ? t("grokMove.pausedReport") : null} files={t("grokMove.filesStay")} apps={report.bots.reduce((total, bot) => total + bot.apps, 0)}
-                moved={report.moved.flatMap(({ name, history }) => history ? [] : [name])} unreadable={report.unreadable} failed={report.failed} />
+              <GrokMoveLines paused={report.bots.some((bot) => bot.routines > 0) ? t("grokMove.pausedReport") : null} files={anyBrought ? t("grokMove.broughtWhere") : local ? t("grokMove.filesViaLink") : t("grokMove.filesStay")} apps={report.bots.reduce((total, bot) => total + bot.apps, 0)}
+                moved={report.moved.flatMap(({ name, history, brought, handover }) => history || brought || handover ? [] : [name])} unreadable={report.unreadable} failed={report.failed} />
             </>
           ) : preview ? (
             <>
               {preview.plans.map((plan) => (
-                <BotCounts key={plan.packageId} heading={plan.addedAs} skills={plan.skills.length} routines={plan.routines} memories={plan.memories} notes={plan.notes}
-                  skillsOff={plan.skills.filter((skill) => !skill.on).map((skill) => skill.name)} />
+                <BotCounts key={plan.packageId} heading={plan.addedAs} skills={plan.skills.length} routines={plan.routines} memories={plan.memories} notes={plan.notes} handover={plan.handover !== null}
+                  skillsOff={plan.skills.filter((skill) => !skill.on).map((skill) => skill.name)} {...(local ? { waiting: plan } : {})} />
               ))}
               <GrokMoveLines history={local ? t("grokMove.historyPreview") : null} paused={preview.plans.some((plan) => plan.routines > 0) ? t("grokMove.pausedPreview") : null}
                 apps={preview.plans.reduce((total, plan) => total + plan.apps, 0)}
                 moved={local ? [] : preview.moved.map(({ name }) => name)} unreadable={preview.unreadable} />
               {local && preview.moved.length > 0 && <p className={LINE}>{t("grokMove.alreadyHereChats", { names: preview.moved.map(({ name }) => name).join(", ") })}</p>}
+              {local && preview.moved.filter((moved) => moved.pages.length || moved.files).map((moved) => (
+                <p key={moved.name} data-grok-move-waiting className={LINE}>{t("grokMove.movedWaiting", { name: moved.name, pages: moved.pages.length, files: moved.files })}</p>
+              ))}
+              {preview.moved.filter((moved) => moved.handover).map((moved) => (
+                <p key={`${moved.name} handover`} data-grok-move-handover className={LINE}>{t("grokMove.movedHandover.comes", { name: moved.name })}</p>
+              ))}
+              {preview.noSetup.length > 0 && <p data-grok-move-no-setup className={LINE}>{t("grokMove.noSetup", { names: preview.noSetup.join(", ") })}</p>}
             </>
           ) : (
             <BringBack local={local} look={look} found={found} reply={reply} error={error} onReply={setReply}
               onFiles={(files) => readFiles.current(files)} onFound={() => void show(() => found.bots)}
               connect={local && connector.available && (
-                <ConnectGrokBot url={connector.connectorUrl} stopped={connector.stopped} names={arrived.map((bot) => bot.name)} error={connectFailed} busy={connecting}
+                <ConnectGrokBot url={connector.connectorUrl} stopped={connector.stopped} names={arrivedNames} error={connectFailed} busy={connecting}
                   onConnect={() => void connect()} onUse={() => void show(() => arrived, true)} />
               )} />
           )}
@@ -369,7 +406,7 @@ export function GrokMoveDialog({ onClose, inline = false }: { onClose: () => voi
           ) : preview ? (
             <>
               <button type="button" disabled={importing} onClick={() => setPreview(null)} className={SECONDARY}>{t("grokMove.back")}</button>
-              <button type="button" data-grok-move-import disabled={importing || !(preview.plans.length || (local && preview.moved.length))} onClick={() => void start()} className={cn(PRIMARY, "inline-flex items-center gap-2")}>
+              <button type="button" data-grok-move-import disabled={importing || !(preview.plans.length || preview.moved.some((moved) => local || moved.handover))} onClick={() => void start()} className={cn(PRIMARY, "inline-flex items-center gap-2")}>
                 {importing && <Loader2 size={15} className="animate-spin" />}
                 {importing ? t("grokMove.importing") : t("grokMove.import")}
               </button>

@@ -344,6 +344,17 @@ describe("message-db", () => {
     expect(latestSaidByBot([], "me", 0)).toEqual([]);
   });
 
+  it("latestSaidByBot breaks a same-millisecond tie by the later write", () => {
+    const at = Date.UTC(2026, 8, 16, 12);
+    insertMessage("t-a", msg("a1", "first in t-a", { role: "bot", at }));
+    insertMessage("t-a", msg("a2", "second in t-a", { role: "bot", at }));
+    insertMessage("t-b", msg("b1", "first in t-b", { role: "bot", at }));
+    expect(latestSaidByBot(["t-a", "t-b"], "me", at - 1000)).toEqual([
+      { threadId: "t-b", messageId: "b1", at, head: "first in t-b" },
+      { threadId: "t-a", messageId: "a2", at, head: "second in t-a" },
+    ]);
+  });
+
   it("recall names the bot behind a line another bot delivered with ask_bot", () => {
     // The provenance note is longer than the snippet window, so a body match comes back without it.
     const relayed = withPeerProvenance(

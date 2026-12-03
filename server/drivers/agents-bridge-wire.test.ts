@@ -94,36 +94,36 @@ const BUDGET_BASELINE: Record<string, number> = {
   "voice": 19383,
   "shared": 18642,
   "shared+voice": 19423,
-  "skills": 18629,
-  "skills+voice": 19410,
-  "skills+shared": 18669,
-  "skills+shared+voice": 19450,
+  "skills": 21366,
+  "skills+voice": 22147,
+  "skills+shared": 21406,
+  "skills+shared+voice": 22187,
   "non-chief": 18485,
   "voice+non-chief": 19266,
   "shared+non-chief": 18525,
   "shared+voice+non-chief": 19306,
-  "skills+non-chief": 18512,
-  "skills+voice+non-chief": 19293,
-  "skills+shared+non-chief": 18552,
-  "skills+shared+voice+non-chief": 19333,
-  "skills+shared+voice+cloud-home": 19466,
-  "skills+shared+voice+non-chief+cloud-home": 19349,
-  "skills+shared+voice+x": 19511,
-  "skills+shared+voice+x+team": 19511,
+  "skills+non-chief": 20861,
+  "skills+voice+non-chief": 21642,
+  "skills+shared+non-chief": 20901,
+  "skills+shared+voice+non-chief": 21682,
+  "skills+shared+voice+cloud-home": 22203,
+  "skills+shared+voice+non-chief+cloud-home": 21698,
+  "skills+shared+voice+x": 22248,
+  "skills+shared+voice+x+team": 22248,
   "default+legacy-switches": 18602,
   "default+mausbot": 18654,
-  "skills+shared+voice+mausbot": 19502,
+  "skills+shared+voice+mausbot": 22239,
   "default+no-computer-pick": 17390,
   "default+room": 17302,
   "non-chief+room": 17185,
-  "skills+shared+voice+x+team+images": 19539,
+  "skills+shared+voice+x+team+images": 22276,
   "default+images": 18630,
-  "skills+shared+voice+x+team+images+hosting": 20802,
+  "skills+shared+voice+x+team+images+hosting": 23539,
   "default+hosting": 19865,
   "default+tools-off": 16419,
-  "skills+shared+voice+x+team+board": 19548,
+  "skills+shared+voice+x+team+board": 22285,
   "default+room+board": 17339,
-  "skills+teammates-off": 18360,
+  "skills+teammates-off": 20978,
 };
 
 type RpcAnswer = { id: number; result?: { tools?: unknown[]; content?: Array<{ text: string }>; isError?: boolean }; error?: { code: number; message: string } };
@@ -297,7 +297,8 @@ describe("agents proxy tools/list golden with the tool bridge on", () => {
       const selects = PROFILES[name]!.OMB_COMPUTER_SELECTION === "1";
       const off = toolsOffNames(toolsOffFromEnv(PROFILES[name]!.OMB_TOOLS_OFF));
       // publish_app puts an app on the public web, so the host counts it as outbound and it is never behind use_tool.
-      expect(hotOf(name).filter((tool) => tool !== "send_voice_note" && tool !== "publish_app"), name).toEqual(base.filter((tool) => (selects || tool !== "select_computer") && !off.has(tool)));
+      expect(hotOf(name).filter((tool) => tool !== "send_voice_note" && tool !== "publish_app" && tool !== "skill_manage"), name).toEqual(base.filter((tool) => (selects || tool !== "select_computer") && !off.has(tool)));
+      expect(hotOf(name).includes("skill_manage"), name).toBe(PROFILES[name]!.OMB_SKILL_AUTHORING_ENABLED === "1" && !off.has("skill_manage"));
       expect(hotOf(name).includes("publish_app"), name).toBe(PROFILES[name]!.OMB_APP_HOSTING === "1");
       expect(hotOf(name).includes("send_voice_note"), name).toBe(PROFILES[name]!.OMB_VOICE_NOTES === "1");
     }

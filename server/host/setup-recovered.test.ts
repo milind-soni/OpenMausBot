@@ -96,6 +96,31 @@ describe("a bot whose setup failed once", () => {
     expect(activity()).toBe("idle");
   });
 
+  it("clears a conversation that follows the bot's default once that default moved to the engine that just answered", () => {
+    const { store, bot, failed, later, recovery, markFailed, startLater, activity, at } = setup();
+    at(1);
+    store.markTaskDispatched(bot.id, failed.threadId, "claude");
+    markFailed();
+    store.patchBot(bot.id, { modelSelection: { instanceId: "antigravity", model: "gemini-4-hydrogen" } });
+    startLater();
+    store.markTaskDispatched(bot.id, later.threadId, "antigravity");
+    recovery.succeeded(bot.id, later.threadId, ENGINE_TURN);
+    expect(activity()).toBe("idle");
+    expect(roster(store, bot.id)).not.toBe("unavailable — needs setup");
+  });
+
+  it("keeps a conversation set to its own engine marked when the bot's default moved to the engine that answered", () => {
+    const { store, bot, failed, later, recovery, markFailed, startLater, activity, at } = setup({ failedEngine: { instanceId: "claude", model: "claude-opus-5" } });
+    at(1);
+    store.markTaskDispatched(bot.id, failed.threadId, "claude");
+    markFailed();
+    store.patchBot(bot.id, { modelSelection: { instanceId: "antigravity", model: "gemini-4-hydrogen" } });
+    startLater();
+    store.markTaskDispatched(bot.id, later.threadId, "antigravity");
+    recovery.succeeded(bot.id, later.threadId, ENGINE_TURN);
+    expect(activity()).toBe("dead");
+  });
+
   it("reads a conversation carried in from elsewhere (no engine yet) as on the engine it is set to", () => {
     const { store, bot, failed, later, recovery, markFailed, startLater, activity, at } = setup();
     at(1);
