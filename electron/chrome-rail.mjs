@@ -39,9 +39,9 @@ const ABORTED = -3;
  *   changed?: () => void,
  *   log?: (line: string) => void,
  *   openComputer?: ((page: string) => unknown) | null,
- * }} deps `url()`: the rail's page on this app's own server; `wanted()`: whether the window has two places or more to
- * show it for (railPlaces); `args()`: the preload's arguments, as the window's own page gets them; `prefs()`: where this
- * desktop keeps the person's choice to hide it; `changed()`: the rail came or went beside the page.
+ * }} deps `url()`: the rail's page on this app's own server; `wanted()`: whether the window has a place to show it for
+ * (railPlaces: everyone has one); `args()`: the preload's arguments, as the window's own page gets them; `prefs()`:
+ * where this desktop keeps the person's choice to hide it; `changed()`: the rail came or went beside the page.
  */
 export function createChromeRail({ createView, preload, args, url, wanted, prefs = () => null, changed = () => {}, log = () => {}, openComputer = null }) {
   let view = null, win = null, shown = false, expanded = false, held = false;
@@ -53,8 +53,10 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
   let offered = false, grace = null, hung = false, told = "";
   // The skin the page beside wears, told again to a rail's page that loads after that page said it.
   let skin = null;
-  // Whether the page beside has announcements new to the person, for the dot on the rail's Announcements button.
-  let unread = false;
+  // Whether the page beside has announcements new to the person, for the dot on the rail's Announcements button. Null
+  // until this document says: a page that never does (an older Cloud's, or one not past its sign-in) can't open what
+  // the foot's buttons ask for, so the rail leaves them out.
+  let unread = null;
   const alive = () => Boolean(win && !win.isDestroyed());
   const layout = () => {
     if (!view || !shown || !alive()) return;
@@ -97,7 +99,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
   const nextDocument = () => {
     const keep = hidden();
     offered = false; hung = false; told = "";
-    if (unread) { unread = false; rail.send("rail:unread", false); }
+    if (unread !== null) { unread = null; rail.send("rail:unread", null); }
     if (keep) startGrace(); else stopGrace();
     awaitFrame();
     rail.refresh();
@@ -147,7 +149,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
       });
       rail.refresh();
     },
-    /** Shown while there are two places or more (railPlaces) and the person hasn't hidden it; the page beside it has the
+    /** Shown while there is a place to show (railPlaces) and the person hasn't hidden it; the page beside it has the
      * whole window otherwise. */
     refresh() {
       const on = alive() && ((wanted() && !hidden()) || held);

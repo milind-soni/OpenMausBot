@@ -256,7 +256,7 @@ const bridge = {
       act: (action) => navigator.userActivation?.isActive === true && RAIL_ACTIONS.has(action)
         ? ipcRenderer.invoke("rail:act", action) : Promise.reject(new Error("Choose what to open.")),
       onUnread: (cb) => {
-        const handler = (_event, unread) => cb(unread === true);
+        const handler = (_event, unread) => cb(typeof unread === "boolean" ? unread : null);
         ipcRenderer.on("rail:unread", handler);
         return () => ipcRenderer.removeListener("rail:unread", handler);
       },

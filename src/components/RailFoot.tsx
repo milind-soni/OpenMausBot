@@ -84,8 +84,11 @@ export function RailFoot({ onMenu }: { onMenu: (open: boolean) => void }) {
 
 function RailFootButtons({ onMenu }: { onMenu: (open: boolean) => void }) {
   const plan = usePlanEntry(useSessionState());
-  const [unread, setUnread] = useState(false);
+  // Null until the page beside says it can open what these buttons ask for (RailFootRelay): none on an older Cloud's
+  // page, or before a page is past its sign-in. That page's own account menu keeps them meanwhile.
+  const [unread, setUnread] = useState<boolean | null>(null);
   useEffect(() => window.ogb?.rail?.onUnread?.(setUnread), []);
+  useEffect(() => { if (unread === null) onMenu(false); }, [unread, onMenu]);
   const entry = useUpdateEntry(false);
   // A ready or failed update is raised to the account menu's top row, so Help doesn't offer it twice.
   const update = entry && !simpleUpdateTop(entry) ? entry.item : null;
@@ -96,7 +99,7 @@ function RailFootButtons({ onMenu }: { onMenu: (open: boolean) => void }) {
     onFeedback: () => void openExternalLink(FEEDBACK_URL),
     onWhatsNew: () => void openExternalLink(RELEASES_URL),
   });
-  return <FootButtons view={{ plan, unread, help, onHelpOpen: onMenu }} />;
+  return unread === null ? null : <FootButtons view={{ plan, unread, help, onHelpOpen: onMenu }} />;
 }
 
 /** On the page beside the window's rail: opens what the rail's foot asks for, and tells the rail when there is news. */

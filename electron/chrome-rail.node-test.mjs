@@ -169,11 +169,18 @@ test("the rail's foot: only the rail's own page asks the page beside to open one
   for (const event of [{ sender: view.webContents, senderFrame: view.webContents.mainFrame }, { sender: w.page, senderFrame: { id: "an-iframe" } }, { sender: other, senderFrame: other.mainFrame }]) {
     assert.throws(() => w.handlers.get("rail:unread")(event, true), /only available to the page beside the window's rail/);
   }
+  const said = () => view.webContents.sent.filter(([channel]) => channel === "rail:unread").map(([, value]) => value);
+  view.webContents.emit("did-finish-load");
+  assert.deepEqual(said(), [null], "before the page beside says anything, the rail's page hears it can't open the foot's buttons");
   w.ask("rail:unread", "yes");
   w.ask("rail:unread", true);
-  assert.deepEqual(view.webContents.sent.filter(([channel]) => channel === "rail:unread"), [["rail:unread", false], ["rail:unread", true]], "only a real true lights it");
+  assert.deepEqual(said(), [null, false, true], "the page beside answers (it can open them); only a real true lights the dot");
+  view.webContents.emit("did-finish-load");
+  assert.deepEqual(said().at(-1), true, "a rail's page that loads again hears it too");
   w.page.emit("did-navigate");
-  assert.deepEqual(view.webContents.sent.at(-1), ["rail:unread", false], "the next document says again");
+  assert.deepEqual(said().at(-1), null, "the next document has to say again: an older Cloud's page never does");
+  w.page.emit("did-navigate");
+  assert.equal(said().length, 5, "said once, not again for each document that stays quiet");
 });
 
 test("Switch to This computer: only the page beside the rail may ask, and main gets a settings page's plain name or nothing", () => {
@@ -393,6 +400,17 @@ test("every page beside the rail, from any server, gets the button's bridge, lea
   unheard();
   local.hear("rail:framed", true);
   assert.deepEqual(framed, [false, false], "only true is framed");
+  const news = [];
+  const unheardNews = local.bridge.rail.onUnread((value) => news.push(value));
+  for (const value of [null, false, true, "yes", 1, { unread: true }]) local.hear("rail:unread", value);
+  unheardNews();
+  local.hear("rail:unread", true);
+  assert.deepEqual(news, [null, false, true, null, null, null], "the dot is a plain yes or no; anything else is the page beside not saying");
+  const acts = [];
+  const unheardActs = remote.bridge.rail.onAct((action) => acts.push(action));
+  for (const action of ["plan", "settings", "about", "javascript:alert(1)", { action: "plan" }]) remote.hear("rail:act", action);
+  unheardActs();
+  assert.deepEqual(acts, ["plan", "about"], "a page beside, from any server, hears only the fixed few");
   await local.bridge.rail.setHidden(false);
   assert.deepEqual(plain(local.invoked), [["rail:hide", false]], "this app's own page, as for its other choices");
 });

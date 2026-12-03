@@ -3,8 +3,8 @@ export declare const CHROME_RAIL_PATH: string;
 export declare const RAIL_OFFER_GRACE_MS: number;
 export type RailAction = "plan" | "announcements" | "shortcuts" | "about";
 export declare const RAIL_ACTIONS: readonly RailAction[];
-/** What the page beside the window's rail knows of it: whether this window has one (two places or more) and whether the
- * person hid it. Never the places on it. */
+/** What the page beside the window's rail knows of it: whether this window has one and whether the person hid it. Never
+ * the places on it. */
 export interface ChromeRailState { available: boolean; hidden: boolean }
 /** `window.ogb.rail`. The page beside the rail offers the button that hides and shows it: `state()` from a document is
  * that offer, and main hides the rail only beside a document that made it. `drawsFrame()` from a document says it draws
@@ -29,8 +29,9 @@ export interface ChromeRailBridge {
   onAct?(callback: (action: RailAction) => void): () => void;
   /** The page beside the rail: whether it has announcements new to the person, for the rail's dot. */
   setUnread?(unread: boolean): Promise<void>;
-  /** The rail's own page: whether the page beside it has announcements new to the person. */
-  onUnread?(callback: (unread: boolean) => void): () => void;
+  /** The rail's own page: whether the page beside it has announcements new to the person; null while that page hasn't
+   * said (it can't open what the foot asks for yet, or ever, on an older Cloud). */
+  onUnread?(callback: (unread: boolean | null) => void): () => void;
 }
 export interface ChromeRail {
   attach(window: unknown): void;

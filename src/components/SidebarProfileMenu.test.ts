@@ -11,6 +11,7 @@ import {
   planUsageSummary,
   profileInitials,
   profileMenuItems,
+  railFootBeside,
   resetsIn,
   simpleUpdateTop,
   accountDot,
@@ -369,6 +370,18 @@ describe("Announcements in the profile menu", () => {
       simple: { tools: toolMenuItems({ activeView: "chat", automationsNeedYou: false, onAutomations: noop, onTeamMap: noop }) } });
     expect(items.map((item) => item.key)).toEqual(["account", "phone-devices", "settings", "automations", "team-map"]);
     expect(build({ sidebarShortcuts: true }).map((item) => item.key)).toEqual(["account", "phone-devices", "settings"]);
+  });
+
+  it("leaves them to the rail's foot only beside a rail whose app has one, and never on a phone's avatar", () => {
+    const beside = (rail: Record<string, unknown> | undefined, besideRail = true, circle = false) => {
+      vi.stubGlobal("window", { ogb: rail ? { rail } : {} });
+      try { return railFootBeside(besideRail, circle); } finally { vi.unstubAllGlobals(); }
+    };
+    expect(beside({ onAct: noop })).toBe(true);
+    expect(beside({ state: noop }), "an older app's rail has no foot: a newer Cloud's page keeps them in its menu").toBe(false);
+    expect(beside(undefined)).toBe(false);
+    expect(beside({ onAct: noop }, false), "no rail, or one the person hid").toBe(false);
+    expect(beside({ onAct: noop }, true, true), "the phone's avatar").toBe(false);
   });
 
   it("gives the sidebar's Help button the same rows as the menu's Help, with the update row when it isn't raised", () => {

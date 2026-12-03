@@ -641,6 +641,13 @@ export function usePlanEntry(session: SessionState | null): PlanEntry | null {
   return { ...(line ? { line } : {}), percent, open: () => dispatch({ type: "toggleAppSettings", open: true, section: "plan" }) };
 }
 
+/** Whether the window rail's foot holds Plan & billing, Announcements and Help, so the account menu leaves them out. Not
+ * without a rail (a browser, or one the person hid), not on a phone's avatar (`circle`), and not on an app too old for
+ * the foot, beside which a newer Cloud's page keeps them. */
+export function railFootBeside(besideRail: boolean, circle: boolean): boolean {
+  return besideRail && !circle && typeof window.ogb?.rail?.onAct === "function";
+}
+
 /** `circle` is the phone's round avatar button at the top of the bot list. */
 export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = false, simple: account }: {
   iconOnly?: boolean; rail?: boolean; circle?: boolean; simple?: SimpleAccount;
@@ -669,9 +676,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
   const name = profileLabel(profile);
   const remote = window.ogb?.remoteClient?.active === true;
   const besideRail = railShown(usePlaces());
-  // The window rail's foot holds Plan & billing, Announcements and Help; without a rail (a browser, or one the person hid),
-  // and on a phone's avatar, they stay in this menu.
-  const sidebarShortcuts = besideRail && !circle;
+  const sidebarShortcuts = railFootBeside(besideRail, circle);
   const filesReady = useCloudFilesReady();
   const desktop = Boolean(window.ogb);
   const openSettings = (section: AppSettingsSection) => dispatch({ type: "toggleAppSettings", open: true, section });

@@ -1,5 +1,6 @@
-// The rail at the window's left edge once a person has two places or more: one tile per Cloud, team's Cloud or server,
-// the place on screen marked, ⋯ for the rest past eight, ＋ last. A Cloud's tile has a small cloud at its corner, a server of
+// The rail at the window's left edge, for everyone: one tile per Cloud, team's Cloud, server or This computer,
+// the place on screen marked, ⋯ for the rest past eight, then ＋; at its foot, Plan & billing, Announcements and Help
+// (RailFoot). A Cloud's tile has a small cloud at its corner, a server of
 // the person's own a server and a workspace of this computer's own with a name of its own a laptop, so each reads at a
 // glance. Main lists the places and opens one by its id; the rail never names an address. A right-click on a tile (or its
 // row past eight) opens that place's menu: a workspace of this computer's own is renamed, recoloured or removed there (asked
