@@ -16,8 +16,9 @@ const { ChatView } = await import("./ChatView");
 const { OpenExchangeContext } = await import("./HandoffExchange");
 const { BotExchangesContext } = await import("@/lib/use-bot-exchanges");
 const { BotEditorStore, initialState } = await import("@/state/store");
+const { JUMP_TO_LATEST_DELAY_MS } = await import("@/lib/transcript-follow");
 
-it("hides working exchanges in transcript history and restores them at the latest message", async ({ onTestFinished }) => {
+it("hides working exchanges while the way back to the latest message shows, and restores them there", async ({ onTestFinished }) => {
   const messages = Array.from({ length: 12 }, (_, index): Message => ({
     id: `m${index}`, parentId: index > 0 ? `m${index - 1}` : undefined, role: index % 2 === 0 ? "bot" : "user",
     kind: "text", text: `Message ${index}`, at: 1_000 + index,
@@ -75,6 +76,8 @@ it("hides working exchanges in transcript history and restores them at the lates
     scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -500, bubbles: true }));
     scrollTo(300);
   });
+  // The pills give way once the way back down shows, after its short delay.
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, JUMP_TO_LATEST_DELAY_MS + 50)); });
   expect(host.querySelector("[data-bot-exchange-line]")).toBeNull();
 
   await act(async () => scrollTo(bottom));
