@@ -116,6 +116,14 @@ let session: Session = { phase: "idle" };
 // A phone that locks itself mid-recording stops the microphone and loses the clip, so the screen stays awake while it listens.
 const screenWake = createScreenWake();
 
+const levelListeners = new Set<(rms: number) => void>();
+
+/** Each recorded frame's loudness (RMS, 0 to 1) while the page's recorder listens, about every 64 ms. */
+export function onSpeechLevel(cb: (rms: number) => void): () => void {
+  levelListeners.add(cb);
+  return () => levelListeners.delete(cb);
+}
+
 const emitTranscript = (line: Line) => Array.from(transcriptListeners).forEach((fn) => fn(line));
 const emitEnd = (info: End) => Array.from(endListeners).forEach((fn) => fn(info));
 const completed = (): End => ({ code: 0, reason: "completed" });
@@ -208,6 +216,7 @@ export const fishSpeech: SpeechBridge = {
       if (gen !== generation) return;
       const frame = new Float32Array(event.inputBuffer.getChannelData(0));
       const level = rms(frame);
+      for (const fn of Array.from(levelListeners)) fn(level);
       const heard = hear(level);
       clip.push(frame, level, heard);
       if (endpointed && !announced && heard !== "waiting") {

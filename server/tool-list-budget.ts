@@ -42,7 +42,7 @@ export function definitionListBytes(tools: readonly ListedTool[]): number {
  * fit these are made smaller still. `request_credential` is how a bot reads a Vault secret and how any engine asks for a
  * missing key, and the connected-apps entry tools are the only way to search and run an app action. */
 export const PROTECTED_TOOLS: readonly string[] = [
-  "coordinate_bots", "request_credential", "start_thread", "show_html", "trigger", "memory_update", "attach_file",
+  "coordinate_bots", "request_credential", "start_thread", "show_html", "trigger", "memory_update", "skill_manage", "attach_file",
   "COMPOSIO_SEARCH_TOOLS", "COMPOSIO_MULTI_EXECUTE_TOOL", "COMPOSIO_MANAGE_CONNECTIONS",
 ];
 
