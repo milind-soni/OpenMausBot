@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createAppConnectGrants, type GrantBot } from "./app-connect-grants.ts";
+import { createAppConnectGrants, type AppState, type GrantBot } from "./app-connect-grants.ts";
 
 type TestBot = GrantBot & { engine?: "grok" };
 
-let connected: boolean | Error;
+/** What a read of Apollo finds now. */
+let state: AppState;
 let reads: number;
 let bots: TestBot[];
 let given: Array<[string, unknown]>;
@@ -13,22 +14,22 @@ let refusal: string | undefined;
 const grants = () => createAppConnectGrants<TestBot>({
   bots: () => bots,
   usesApps: (bot) => bot.engine !== "grok",
-  connected: async () => {
+  status: async () => {
     reads += 1;
-    if (connected instanceof Error) throw connected;
-    return connected;
+    return state;
   },
   give: (botId, patch) => { given.push([botId, patch]); },
   refusal: () => refusal,
 });
-/** What the Apps page's first Connect of Apollo does on the server once the sign-in page opened. */
-const connect = (watch: ReturnType<typeof grants>, bot: string | null = null) => watch.watch("apollo", bot);
+/** What the Apps page's first Connect of Apollo does on the server: `before`, what was connected as it started. */
+const connect = (watch: ReturnType<typeof grants>, bot: string | null = null, before: AppState | undefined = { connected: false }) => watch.watch("apollo", bot, before);
+const active = (...ids: string[]): AppState => ({ connected: true, accounts: ids.map((id) => ({ id, status: "ACTIVE" })) });
 /** `ms` of the server's own reads. */
 const after = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
 beforeEach(() => {
   vi.useFakeTimers();
-  connected = false;
+  state = { connected: false };
   reads = 0;
   bots = [];
   given = [];
@@ -47,7 +48,7 @@ describe("an app connected in Apps for the first time", () => {
     connect(watch);
     await after(20_000);
     expect(given).toEqual([]);
-    connected = true;
+    state = { connected: true };
     await after(5_000);
     expect(given).toEqual([
       ["scout", { connectorScopes: { apps: { slack: "read", apollo: "write" } } }],
@@ -63,7 +64,7 @@ describe("an app connected in Apps for the first time", () => {
     const watch = grants();
     connect(watch, "ada");
     await after();
-    connected = true;
+    state = { connected: true };
     await after(5_000);
     expect(given).toEqual([["ada", { composio: true, connectorScopes: { apps: { apollo: "write" } } }]]);
   });
@@ -77,7 +78,7 @@ describe("an app connected in Apps for the first time", () => {
     const watch = grants();
     connect(watch);
     await after();
-    connected = true;
+    state = { connected: true };
     await after(5_000);
     expect(given).toEqual([]);
   });
@@ -89,7 +90,7 @@ describe("an app connected in Apps for the first time", () => {
     await after();
     watch.seen({ apollo: { connected: true }, slack: { connected: true } });
     expect(given).toEqual([["scout", { connectorScopes: { apps: { apollo: "write" } } }]]);
-    connected = true;
+    state = { connected: true };
     watch.seen({ apollo: { connected: true } });
     await after(10_000);
     expect(given).toHaveLength(1);
@@ -98,12 +99,12 @@ describe("an app connected in Apps for the first time", () => {
   it("still gives it to the other bots when one bot's save fails", async () => {
     bots = [{ id: "broken", connectorScopes: { apps: {} } }, { id: "scout", connectorScopes: { apps: {} } }];
     const watch = createAppConnectGrants<TestBot>({
-      bots: () => bots, usesApps: () => true, connected: async () => connected === true, refusal: () => undefined,
+      bots: () => bots, usesApps: () => true, status: async () => state, refusal: () => undefined,
       give: (botId, patch) => { if (botId === "broken") throw new Error("disk full"); given.push([botId, patch]); },
     });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    watch.watch("apollo", null);
-    connected = true;
+    watch.watch("apollo", null, { connected: false });
+    state = { connected: true };
     await after(5_000);
     expect(given).toEqual([["scout", { connectorScopes: { apps: { apollo: "write" } } }]]);
     expect(warn).toHaveBeenCalledOnce();
@@ -120,13 +121,31 @@ describe("an app connected in Apps for the first time", () => {
     warn.mockRestore();
   });
 
+  it("trusts the Apps page's first connection when what was connected could not be read as it started", async () => {
+    bots = [{ id: "scout", connectorScopes: { apps: {} } }];
+    const watch = grants();
+    connect(watch, null, undefined);
+    state = active("ca_new");
+    await after(5_000);
+    expect(given).toEqual([["scout", { connectorScopes: { apps: { apollo: "write" } } }]]);
+  });
+
+  it("reads every 5 seconds while the sign-in is fresh, then every 30", async () => {
+    const watch = grants();
+    connect(watch);
+    await after(120_000);
+    expect(reads).toBe(24);
+    await after(60_000);
+    expect(reads).toBe(26);
+  });
+
   it("gives nothing for an app the organization's rules refuse by the time it connects", async () => {
     bots = [{ id: "scout", connectorScopes: { apps: {} } }];
     const watch = grants();
     connect(watch);
     await after();
     refusal = "Acme does not allow Apollo";
-    connected = true;
+    state = { connected: true };
     await after(5_000);
     expect(given).toEqual([]);
   });
@@ -140,7 +159,7 @@ describe("a Connect that gives nothing", () => {
     connect(watch);
     await after(15 * 60_000 + 5_000);
     const done = reads;
-    connected = true;
+    state = { connected: true };
     await after(60_000);
     watch.seen({ apollo: { connected: true } });
     expect(given).toEqual([]);
@@ -151,11 +170,23 @@ describe("a Connect that gives nothing", () => {
     const watch = grants();
     connect(watch, "off");
     watch.stop("apollo");
-    connected = true;
+    state = { connected: true };
     await after(10_000);
     watch.seen({ apollo: { connected: true } });
     expect(given).toEqual([]);
     expect(reads).toBe(0);
+  });
+
+  it("a Connect of an app connected already, from an Apps page that could not read it: given only once a new account connects", async () => {
+    const watch = grants();
+    connect(watch, null, active("ca_old"));
+    state = active("ca_old");
+    await after(10_000);
+    watch.seen({ apollo: active("ca_old") });
+    expect(given).toEqual([]);
+    state = active("ca_old", "ca_new");
+    await after(5_000);
+    expect(given).toEqual([["scout", { connectorScopes: { apps: { apollo: "write" } } }]]);
   });
 
   it("a later Connect of the same app replaces the earlier one's bot", async () => {
@@ -164,7 +195,7 @@ describe("a Connect that gives nothing", () => {
     await after();
     connect(watch);
     await after();
-    connected = true;
+    state = { connected: true };
     await after(5_000);
     expect(given).toEqual([["scout", { connectorScopes: { apps: { apollo: "write" } } }]]);
   });

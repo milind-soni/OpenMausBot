@@ -11441,7 +11441,7 @@ async function botBrowserTarget(bot: BotRecord, threadId: string): Promise<{ ses
 }
 
 const connectorCardRequests = createConnectorCards({ cfg: () => cfg, store, composio, connectorThread, refusal: (capability, slugs) => managedPolicy.appsConnectRefusal(slugs) ?? teamConnections.connectRefusal(capability, slugs), decide: (row) => appendDecision(DATA_DIR, row), language: threadLanguage, maybeResume: maybeResumeConnectors }); const connectCardSettle = createConnectCardSettle({ threadsWithCards: threadsWithCardsSince, messagesFor: (threadId) => store.messagesFor(threadId), patchMessage: (threadId, messageId, patch) => store.patchMessage(threadId, messageId, patch), resume: maybeResumeConnectors, now: Date.now }); const appConnectGrants = createAppConnectGrants({ bots: () => store.bots, usesApps: (bot) => registry.get(bot.modelSelection.instanceId)?.adapter.capabilities.composioMcp === true,
-  connected: async (slug) => { const status = await composio.connectionStatus(cfg, [slug]); teamConnections.appsSeen(status); return status[slug]?.connected === true; },
+  status: async (slug) => { const status = await composio.connectionStatus(cfg, [slug]); teamConnections.appsSeen(status); return status[slug]; },
   give: (botId, patch) => { store.patchBot(botId, patch); }, refusal: (slug) => managedPolicy.appRefusal(slug) });
 const loginMailCodes = createLoginMailCodes({ dataDir: DATA_DIR, cfg: () => cfg, composio, personApps: () => teamConnections.personApps(), turnPerson: (threadId, generation) => teamConnections.turnPerson(threadId, generation), appsAccess: (person) => teamConnections.people.appsAccess(person), appAllowed: (slug) => managedPolicy.appAllowed(slug), imapAccounts: (bot) => (emailHost.mounts(bot) && emailAccess(bot, "EMAIL_READ_MESSAGE").ok ? emailService.store.list() : []), imapGuard: emailService.guard, unattended: (threadId) => directRequestOwners.get(threadId)?.automation !== undefined, connectCard: (turn, input) => connectorCardRequests.request(turn, input, () => {}) });
 const { fillLoginForTurn } = createFillLoginTurn({
@@ -14654,9 +14654,12 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     m = path.match(/^\/api\/connectors\/([\w-]+)\/authorize$/);
     if (m && method === "POST") {
       const body = await readBody(req); const refused = managedPolicy.appRefusal(m[1]); if (refused) return json(res, 403, { error: refused, code: "managed_policy" });
-      const started = await composio.authorizeService(cfg, m[1], body.alias); void routineHolds?.connections("added"); connectionHealth.added("app", m[1], auth.kind === "session" ? auth.session.email ?? null : null);
-      if (body.grant === true && mayGrantBotApps(req, auth, DESKTOP_MANAGED)) appConnectGrants.watch(m[1], typeof body.bot === "string" ? body.bot : null);
-      else appConnectGrants.stop(m[1]);
+      const slug = m[1], grant = body.grant === true && mayGrantBotApps(req, auth, DESKTOP_MANAGED);
+      // Read with the sign-in page being made: nobody can finish it before this answer carries its link.
+      const [started, before] = await Promise.all([composio.authorizeService(cfg, slug, body.alias), grant ? composio.connectionStatus(cfg, [slug]).then((status) => status[slug], () => undefined) : undefined]);
+      void routineHolds?.connections("added"); connectionHealth.added("app", slug, auth.kind === "session" ? auth.session.email ?? null : null);
+      if (grant) appConnectGrants.watch(slug, typeof body.bot === "string" ? body.bot : null, before);
+      else appConnectGrants.stop(slug);
       return json(res, 200, started);
     }
     m = path.match(/^\/api\/connectors\/([\w-]+)\/accounts\/([A-Za-z0-9][A-Za-z0-9_-]{0,127})$/);
