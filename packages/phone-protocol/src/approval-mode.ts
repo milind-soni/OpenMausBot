@@ -42,7 +42,7 @@ export function hasNativeAutoReview(driverKind: string | undefined): boolean {
   // Qwen Code's `--approval-mode auto` is an LLM classifier that approves
   // safe actions and blocks risky ones — a reviewer, not a rubber stamp.
   // dsh's session model reviews requests to leave workspace-write and sends denials to the user.
-  return ["codex", "claudeAgent", "cursorAgent", "grokAgent", "qwenAgent", "deepseekAgent"].includes(driverKind ?? "");
+  return ["codex", "claudeAgent", "cursorAgent", "grokAgent", "grokBuild", "qwenAgent", "deepseekAgent"].includes(driverKind ?? "");
 }
 
 const APPROVAL_RANK: Record<ApprovalMode, number> = { ask: 0, edits: 1, auto: 2, full: 3, custom: 4 };

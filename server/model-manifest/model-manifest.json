@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-01T04:00:00Z",
+  "updatedAt": "2026-12-03T04:00:00Z",
   "engines": {
     "claude": {
       "default": "claude-sonnet-5-5",
@@ -111,6 +111,42 @@
           "id": "grok-4.5",
           "name": "Grok 4.5",
           "status": "current"
+        }
+      ]
+    },
+    "grokBuild": {
+      "default": "auto",
+      "models": [
+        {
+          "id": "auto",
+          "name": "Auto",
+          "status": "current"
+        },
+        {
+          "id": "composer-2.5",
+          "name": "Composer 2.5",
+          "status": "current"
+        },
+        {
+          "id": "composer-2.5-fast",
+          "name": "Composer 2.5 Fast",
+          "status": "current"
+        },
+        {
+          "id": "gpt-5.3-codex",
+          "name": "Codex 5.3",
+          "status": "current"
+        },
+        {
+          "id": "claude-sonnet-5-thinking-high",
+          "name": "Claude Sonnet 5 1M Thinking",
+          "status": "current"
+        },
+        {
+          "id": "grok-4.7",
+          "name": "Grok 4.7",
+          "status": "current",
+          "contextWindow": 500000
         }
       ]
     },
