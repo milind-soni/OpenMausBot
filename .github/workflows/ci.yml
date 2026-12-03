@@ -537,6 +537,8 @@ jobs:
       - run: pnpm test
         env:
           RELAY_FUZZ_MS: ${{ github.event_name == 'schedule' && '600000' || '20000' }}
+      - name: Rust relay fmt + clippy
+        run: pnpm lint:rust
       - name: Rust relay unit + blackbox tests
         run: pnpm test:rust
 

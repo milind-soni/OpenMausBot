@@ -1,5 +1,5 @@
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -38,10 +38,10 @@ pub fn decode_b64u(text: &str, expected_bytes: Option<usize>, max_chars: usize) 
     if URL_SAFE_NO_PAD.encode(&out) != text {
         return None;
     }
-    if let Some(n) = expected_bytes {
-        if out.len() != n {
-            return None;
-        }
+    if let Some(n) = expected_bytes
+        && out.len() != n
+    {
+        return None;
     }
     Some(out)
 }
@@ -168,7 +168,10 @@ mod tests {
         assert_eq!(decode_b64u("AB", None, 4096), None);
         assert_eq!(decode_b64u("AA", None, 4096).map(|v| v.len()), Some(1));
         assert_eq!(decode_b64u("A", None, 4096), None);
-        assert_eq!(decode_b64u(&b64(16, 1), Some(16), 4096).map(|v| v.len()), Some(16));
+        assert_eq!(
+            decode_b64u(&b64(16, 1), Some(16), 4096).map(|v| v.len()),
+            Some(16)
+        );
         assert_eq!(decode_b64u(&b64(16, 1), Some(32), 4096), None);
         assert_eq!(decode_b64u(&"A".repeat(5000), None, 4096), None);
     }
@@ -194,7 +197,10 @@ mod tests {
         m.insert("set".into(), Value::Array(over));
         assert!(parse_admit(&m, 32).is_none());
 
-        m.insert("set".into(), Value::Array(vec![entries[0].clone(), entries[0].clone()]));
+        m.insert(
+            "set".into(),
+            Value::Array(vec![entries[0].clone(), entries[0].clone()]),
+        );
         assert_eq!(parse_admit(&m, 32).map(|v| v.len()), Some(1));
     }
 }

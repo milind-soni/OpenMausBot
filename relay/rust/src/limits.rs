@@ -153,10 +153,17 @@ impl IpLimiter {
     }
 
     pub fn admit(&mut self, key: &str, now_ms: f64) -> IpVerdict {
-        let entry = self.entries.entry(key.to_owned()).or_insert_with(|| IpEntry {
-            bucket: TokenBucket::new(self.new_per_minute, self.new_per_minute / 60_000.0, now_ms),
-            open: 0,
-        });
+        let entry = self
+            .entries
+            .entry(key.to_owned())
+            .or_insert_with(|| IpEntry {
+                bucket: TokenBucket::new(
+                    self.new_per_minute,
+                    self.new_per_minute / 60_000.0,
+                    now_ms,
+                ),
+                open: 0,
+            });
         if entry.open >= self.open_max {
             return IpVerdict::Open;
         }
@@ -168,10 +175,10 @@ impl IpLimiter {
     }
 
     pub fn release(&mut self, key: &str) {
-        if let Some(entry) = self.entries.get_mut(key) {
-            if entry.open > 0 {
-                entry.open -= 1;
-            }
+        if let Some(entry) = self.entries.get_mut(key)
+            && entry.open > 0
+        {
+            entry.open -= 1;
         }
     }
 
@@ -183,6 +190,10 @@ impl IpLimiter {
     pub fn len(&self) -> usize {
         self.entries.len()
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
 }
 
 #[cfg(test)]
@@ -191,12 +202,30 @@ mod tests {
 
     #[test]
     fn client_key_rules() {
-        assert_eq!(client_key(Some("203.0.113.9"), Some("198.51.100.1")).as_deref(), Some("203.0.113.9"));
-        assert_eq!(client_key(Some("::1"), Some("198.51.100.1")).as_deref(), Some("0000:0000:0000:0000::/64"));
-        assert_eq!(client_key(Some("127.0.0.1"), Some("198.51.100.1")).as_deref(), Some("198.51.100.1"));
-        assert_eq!(client_key(Some("::ffff:127.0.0.1"), Some("198.51.100.1")).as_deref(), Some("198.51.100.1"));
-        assert_eq!(client_key(Some("127.0.0.1"), Some("10.0.0.1, 198.51.100.1")).as_deref(), Some("198.51.100.1"));
-        assert_eq!(client_key(Some("127.0.0.1"), None).as_deref(), Some("127.0.0.1"));
+        assert_eq!(
+            client_key(Some("203.0.113.9"), Some("198.51.100.1")).as_deref(),
+            Some("203.0.113.9")
+        );
+        assert_eq!(
+            client_key(Some("::1"), Some("198.51.100.1")).as_deref(),
+            Some("0000:0000:0000:0000::/64")
+        );
+        assert_eq!(
+            client_key(Some("127.0.0.1"), Some("198.51.100.1")).as_deref(),
+            Some("198.51.100.1")
+        );
+        assert_eq!(
+            client_key(Some("::ffff:127.0.0.1"), Some("198.51.100.1")).as_deref(),
+            Some("198.51.100.1")
+        );
+        assert_eq!(
+            client_key(Some("127.0.0.1"), Some("10.0.0.1, 198.51.100.1")).as_deref(),
+            Some("198.51.100.1")
+        );
+        assert_eq!(
+            client_key(Some("127.0.0.1"), None).as_deref(),
+            Some("127.0.0.1")
+        );
         assert_eq!(client_key(Some("127.0.0.1"), Some("not-an-address")), None);
         assert_eq!(client_key(Some("127.0.0.1"), Some("198.51.100.1, ")), None);
         assert_eq!(client_key(None, Some("198.51.100.1")), None);
@@ -211,7 +240,10 @@ mod tests {
         assert_ne!(address_key("2001:db8:1:3::1"), key);
         assert_eq!(address_key("::"), "0000:0000:0000:0000::/64");
         assert_eq!(address_key("::ffff:192.0.2.7"), "192.0.2.7");
-        assert_eq!(address_key("64:ff9b::192.0.2.7"), "0064:ff9b:0000:0000::/64");
+        assert_eq!(
+            address_key("64:ff9b::192.0.2.7"),
+            "0064:ff9b:0000:0000::/64"
+        );
     }
 
     #[test]
