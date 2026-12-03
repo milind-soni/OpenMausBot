@@ -107,6 +107,12 @@ describe("routine bots", () => {
     expect(h.manager.update(routine.id, { botIds: null })!.botIds).toBeUndefined();
   });
 
+  it("treats a padded bot id on update like the same bot id", () => {
+    const h = harness();
+    const routine = h.manager.create(base);
+    expect(h.manager.update(routine.id, { botId: " bot-b " })!.botIds).toEqual(["bot-b", "bot-a"]);
+  });
+
   it("refuses several bots for a kept conversation, a chosen model or a routine that runs once", () => {
     const h = harness();
     expect(() => h.manager.create({ ...base, sameConversation: true })).toThrow(/several bots/);

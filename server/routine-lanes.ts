@@ -62,6 +62,7 @@ export function occurrenceRows(routines: readonly Routine[], runs: readonly Rout
 /** The bots an update keeps: a new bot named alone takes its old bot's place, unless it is one of them already. */
 export function updatedRoutineBots(routine: Lanes, patch: { botId?: string; botIds?: string[] | null }): string[] | null | undefined {
   if (Object.hasOwn(patch, "botIds")) return patch.botIds;
-  return patch.botId && routine.botIds?.includes(patch.botId) ? routine.botIds
-    : routine.botIds?.map((botId) => (botId === routine.botId ? patch.botId ?? botId : botId));
+  const next = patch.botId?.trim();
+  return next && routine.botIds?.includes(next) ? routine.botIds
+    : routine.botIds?.map((botId) => (botId === routine.botId ? next || botId : botId));
 }
