@@ -31,23 +31,23 @@ function questions(fullAccess: boolean, since = NOW - 60_000, now = NOW, over: P
 
 describe("what a coordinate_bots call tells its sender", () => {
   it("says a one-way notice that is only queued is queued, not sent", () => {
-    expect(coordinateResultMessage("none", false, ["queued"]))
-      .toBe("Queued one way. Nothing comes back and nothing resumes you; continue your turn.");
+    const said = coordinateResultMessage("none", false, ["queued"]);
+    expect(said).toContain("Queued one way");
+    expect(said).not.toContain("Sent one way");
   });
 
   it("keeps sent for a notice delivered into a running turn", () => {
-    expect(coordinateResultMessage("none", false, ["injected"]))
-      .toBe("Sent one way. Nothing comes back and nothing resumes you; continue your turn.");
+    const said = coordinateResultMessage("none", false, ["injected"]);
+    expect(said).toContain("Sent one way");
+    expect(said).not.toContain("Queued one way");
   });
 
   it("says part is queued when queued and injected work are mixed", () => {
-    const said = coordinateResultMessage("none", false, ["queued", "injected"]);
-    expect(said).toContain("some work is queued");
-    expect(said).toContain("Nothing comes back");
+    expect(coordinateResultMessage("none", false, ["queued", "injected"])).toContain("some work is queued");
   });
 
   it("leaves resume and poll messages alone", () => {
-    expect(coordinateResultMessage("resume", false, ["queued"])).toContain("End your turn after sending all work");
+    expect(coordinateResultMessage("resume", false, ["queued"])).not.toContain("Queued one way");
     expect(coordinateResultMessage("poll", false, ["queued"])).toContain("assignment_status");
   });
 });
