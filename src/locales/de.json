@@ -2303,6 +2303,8 @@
   "engineSetup.claude.finishing": "Wird mit Claude Code geprüft…",
   "engineSetup.claude.connected": "Claude verbunden. Deine Modelle werden aktualisiert.",
   "engineSetup.claude.connectedAccount": "Claude verbunden",
+  "engines.ownSignIn.note": "In diesem Team gehört eine Anmeldung mit einem Claude-Abo dir allein: Nur deine eigenen Chats und Routinen nutzen sie. Um Claude mit allen zu teilen, verbindet ein Admin einen Claude-API-Schlüssel.",
+  "engines.ownSignIn.signedIn": "Mit deinem eigenen Claude-Konto angemeldet",
   "engineSetup.claude.invalidChallenge": "Claude Code hat keinen gültigen Anmeldelink von Anthropic zurückgegeben. Abbrechen und erneut versuchen.",
   "remote.signInAccess.title": "Wer sich per E-Mail anmelden darf",
   "remote.signInAccess.link": "Schicke ihnen diesen Link:",
@@ -4695,5 +4697,9 @@
   "settings.continueAfterLimit.group": "Wenn ein Nutzungslimit erreicht ist",
   "settings.continueAfterLimit.title": "Nach dem Zurücksetzen des Limits automatisch weitermachen",
   "settings.continueAfterLimit.desc": "Wenn ein Durchlauf am Nutzungslimit stoppt und die KI sagt, wann es zurückgesetzt wird, macht er danach dort weiter, wo er aufgehört hat – ohne Knopfdruck. Er nutzt dein Kontingent wieder, sobald das Limit zurückgesetzt ist.",
-  "settings.continueAfterLimit.error": "Diese Einstellung konnte nicht gespeichert werden. Bitte versuche es erneut."
+  "settings.continueAfterLimit.error": "Diese Einstellung konnte nicht gespeichert werden. Bitte versuche es erneut.",
+  "serverError.engine.ownSignIn": "{name} nutzt hier das eigene Claude-Abo jeder Person. Melde dich unter Einstellungen → KI mit deinem eigenen Claude-Konto an oder bitte einen Admin, einen Claude-API-Schlüssel zu verbinden.",
+  "serverError.engine.ownSignInShared": "{name} nutzt hier das eigene Claude-Abo jeder Person, und ein geteilter Chat oder Gruppenchat gehört niemandem allein. Nutze es in deinem eigenen Chat oder bitte einen Admin, einen Claude-API-Schlüssel zu verbinden.",
+  "chat.notice.engineOwnSignIn": "{name} nutzt hier das eigene Claude-Abo jeder Person. Melde dich unter Einstellungen → KI mit deinem eigenen Claude-Konto an oder bitte einen Admin, einen Claude-API-Schlüssel zu verbinden.",
+  "chat.notice.engineOwnSignInShared": "{name} nutzt hier das eigene Claude-Abo jeder Person, und ein geteilter Chat oder Gruppenchat gehört niemandem allein. Nutze es in deinem eigenen Chat oder bitte einen Admin, einen Claude-API-Schlüssel zu verbinden."
 }

@@ -782,7 +782,7 @@ export function EngineSetup({
           )}
         </>
       ) : pasteSignIn ? (
-        <ClaudeSignIn key={instance.instanceId} instanceId={instance.instanceId} onStart={signInStarted} />
+        <ClaudeSignIn key={instance.instanceId} instanceId={instance.instanceId} own={instance.ownSignIn === true} onStart={signInStarted} />
       ) : install.server && !signInOnly ? (
         <ServerEngineInstall instance={instance} mode="install" command={installCommand} />
       ) : install.managed ? (
