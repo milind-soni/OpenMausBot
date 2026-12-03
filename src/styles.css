@@ -145,7 +145,6 @@
      300ms UI ceiling. */
   --animate-rise: rise 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
   --animate-fade-in: fade-in 0.2s ease-out both;
-  --animate-meet-caret: meet-caret 1s linear infinite;
   /* onboarding: a spotlight card or a first-sight hint scaling in from its
      anchor. Never from zero; nothing appears from nothing. */
   --animate-spot-in: spot-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -2450,11 +2449,6 @@ body {
 @keyframes fade-in {
   from { opacity: 0; }
   to { opacity: 1; }
-}
-/* The first screen's demo caret: on for the first half of each second, off for the rest. */
-@keyframes meet-caret {
-  0%, 45% { opacity: 1; }
-  55%, 100% { opacity: 0; }
 }
 @keyframes rise {
   from { transform: translateY(10px); opacity: 0; }
