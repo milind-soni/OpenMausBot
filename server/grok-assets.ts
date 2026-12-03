@@ -64,7 +64,9 @@ async function showPage(host: GrokAssetsHost, bot: { id: string; name: string; c
     && writeInside(root, `${folder}/${GROK_PAGE_FILE}`, page.page)
     && (!original || writeInside(root, `${folder}/${original}`, page.source!));
   if (!written) return false;
-  const path = realpathSync(join(root, folder));
+  // The same spelling a page's folder is kept under (fs/promises realpath): on Windows the plain realpathSync keeps short
+  // names such as RUNNER~1, so a page sent again would get a second card.
+  const path = realpathSync.native(join(root, folder));
   const has = host.store.messagesFor(threadId).some((row) => row.kind === "app" && Boolean(row.app?.doc) && host.apps.docs.read(row.app!.doc)?.data?.folder === path);
   if (has) return true;
   const card = await host.apps.createAppCard({ bot, threadId, input: { tool: "show_html", path, title: page.title, live: true }, folders: async () => ({ roots: [workspace], vmWorkspace: null }) });
