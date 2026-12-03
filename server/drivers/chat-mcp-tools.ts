@@ -20,6 +20,7 @@ import { CALL_TOOL, DESCRIBE_TOOL, SEARCH_TOOL, ToolDirectory, directoryCallTarg
 import { AppObserver, modelVisible, withUiExtension } from "../mcp-app-observer.ts";
 import { appMountFor, mcpStdioServer } from "../mcp-gate-config.ts";
 import { REMOTE_MCP_STARTUP_MS, remoteMcpSpec } from "../mcp-http.ts";
+import { MAX_MCP_SERVERS_TOTAL } from "../mcp-registry.ts";
 import { startCheckTimeout } from "../mcp-start-time.ts";
 import { compileToolSchema, schemaProblems, serverToolValidator, type ServerToolCheck } from "../mcp-schema-validator.ts";
 import { fitToolList, withoutDanglingReferences } from "../mcp-tool-schema.ts";
@@ -626,7 +627,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
     servers.push([name, { command: stdio.command, args: stdio.args ?? [], env: stdio.env ?? {} }]);
   }
   for (const group of firstOf.values()) if (group.same.length) merged.push(group);
-  if (servers.length > 32) throw new Error("MCP server count exceeds the 32-server limit");
+  if (servers.length - builtIns > MAX_MCP_SERVERS_TOTAL) throw new Error(`MCP server count exceeds the ${MAX_MCP_SERVERS_TOTAL}-server limit`);
   const clients: ChatMcpClient[] = [];
   const skipped: SkippedChatMcpServer[] = [];
   const trimmed: TrimmedChatMcpServer[] = [];

@@ -588,6 +588,18 @@ describe("Chat MCP session", () => {
     warn.mockRestore();
   });
 
+  it("mounts more than 32 configured servers, and refuses more than the install holds before starting any", async () => {
+    const ready = fixture();
+    const servers = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, i) => [`s${i}`, ready.server]));
+    const session = await mountChatTools({ custom: servers(33) }, ready.controller.signal, false, undefined, undefined, undefined, undefined, undefined, undefined, { startupMs: 60_000 });
+    sessions.push(session);
+    expect(session.skipped).toEqual([]);
+    expect(session.definitions).toHaveLength(33);
+    const before = spawned.length;
+    await expect(mountChatTools({ custom: servers(101) }, ready.controller.signal)).rejects.toThrow("MCP server count exceeds the 100-server limit");
+    expect(spawned).toHaveLength(before);
+  });
+
   it("skips servers that refuse sign-in or fail to start, and mounts the rest", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const ready = fixture();
