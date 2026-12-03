@@ -713,7 +713,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "propose_team_memory",
     description:
-      "Save a shared fact or decision for your team, or forget a wrong one. It applies at once, with an Undo for the person; on a pending result end this turn and do not claim it is done.",
+      "Save a team fact or decision, or forget a wrong one. It applies at once with an Undo for the person; if pending, end this turn and do not claim it is done.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
