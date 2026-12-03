@@ -2,6 +2,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { readFileSync } from "node:fs";
+import { parse } from "yaml";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import afterPack from "./after-pack.mjs";
 import { LICENSE_FILES } from "./cua-linux-release.mjs";
@@ -19,6 +21,21 @@ vi.mock("./prepare-browser.mjs", async (importOriginal) => {
 });
 
 const temporaryDirectories = [];
+
+describe("electron-builder.yml linux targets", () => {
+  it("pins every linux target to the host arch, or CI's x64 job expands to arm64 without staged natives", () => {
+    const config = parse(readFileSync(new URL("../electron-builder.yml", import.meta.url), "utf8"));
+    for (const target of config.linux.target) {
+      expect(target.arch).toBe("x64");
+      expect(target.target).toBeTypeOf("string");
+    }
+    for (const resource of config.linux.extraResources) {
+      if (resource.from.startsWith("dist-native/")) {
+        expect(resource.from).toContain("${arch}");
+      }
+    }
+  });
+});
 
 function fixture() {
   const appOutDir = fs.mkdtempSync(path.join(os.tmpdir(), "omb-after-pack-"));

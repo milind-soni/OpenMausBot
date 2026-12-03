@@ -211,12 +211,15 @@ nsis:
 
 linux:
   target:
+    # CI's x64 job stages natives for the host arch only (prepare-cloudflared.mjs), so the
+    # target list must stay single-arch; arm64 packages come from `electron-builder --linux
+    # --arm64` on an arm64 host, whose CLI arch overrides this list.
     - target: AppImage
-      arch: [x64, arm64]
+      arch: x64
     - target: deb
-      arch: [x64, arm64]
+      arch: x64
     - target: rpm
-      arch: [x64, arm64]
+      arch: x64
   # Keep the vector source in the freedesktop scalable icon hierarchy. A
   # lone 1024px PNG is not indexed by GNOME's hicolor theme on Ubuntu 24.04.
   icon: build/icon.svg

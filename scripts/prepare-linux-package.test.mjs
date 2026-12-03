@@ -1,7 +1,6 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parse } from "yaml";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { prepareLinuxPackage } from "./prepare-linux-package.mjs";
 
@@ -9,15 +8,6 @@ const created = [];
 
 afterEach(() => {
   for (const directory of created.splice(0)) rmSync(directory, { recursive: true, force: true });
-});
-
-it("configures both Linux architectures for every desktop package target", () => {
-  const config = parse(readFileSync(new URL("../electron-builder.yml", import.meta.url), "utf8"));
-  expect(config.linux.target).toEqual([
-    { target: "AppImage", arch: ["x64", "arm64"] },
-    { target: "deb", arch: ["x64", "arm64"] },
-    { target: "rpm", arch: ["x64", "arm64"] },
-  ]);
 });
 
 describe.skipIf(process.platform !== "linux")("native Linux arm64 package preparation", () => {
