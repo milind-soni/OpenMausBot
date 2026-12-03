@@ -1,3 +1,4 @@
+import { groupDisplayName } from "@/lib/group-name";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { track } from "@/lib/analytics";
 import type { Group } from "@/state/store";
@@ -107,11 +108,11 @@ export function ManageMembersPanel({
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label={t("room.members.dialogLabel", { name: group.name })}
+        aria-label={t("room.members.dialogLabel", { name: groupDisplayName(group) })}
         className="w-[340px] rounded-2xl border border-hairline/50 bg-card p-4 shadow-2xl"
       >
         <div className="mb-1 text-[15px] font-semibold text-ink">{t("room.members.title")}</div>
-        <div className="mb-3 truncate text-[13px] text-ink-secondary">{group.name}</div>
+        <div className="mb-3 truncate text-[13px] text-ink-secondary">{groupDisplayName(group)}</div>
         <BotPickerList bots={bots} picked={picked} onToggle={toggle} emptyHint={t("room.members.emptyHint")} />
         <RoomFarMembers members={farMembersOf(group)} picked={picked} onToggle={toggle} />
         {!memberIds.length && <div className="mt-2 text-[12px] text-ink-secondary">{t("room.members.needOne")}</div>}

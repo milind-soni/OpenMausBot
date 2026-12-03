@@ -163,12 +163,14 @@ function CopyLinkButton({ link }: { link: string }) {
 const openLink = (url: string) => void openExternalLink(url).catch(() => {});
 
 /** The card's buttons for its status. `primary` names Publish ("Publish" in a chat, "Publish to community" for a
- * department); `viewLabel` the link to the published folder or its pull request. */
-export function TemplateButtons({ actions, primary, view, extra }: {
+ * department); `viewLabel` the link to the published folder or its pull request. `stacked` (the Share dialog, which has
+ * more actions) puts the main action on a row of its own above the others; a chat card keeps one row. */
+export function TemplateButtons({ actions, primary, view, extra, stacked = false }: {
   actions: TemplateActions;
   primary: string;
   view: { label: string; url?: string };
   extra?: ReactNode;
+  stacked?: boolean;
 }) {
   const { card, busy } = actions;
   if (card.status === "gone") return null;
@@ -178,27 +180,35 @@ export function TemplateButtons({ actions, primary, view, extra }: {
       {busy === "save" ? <Loader2 size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <FolderDown size={14} aria-hidden="true" />}{t("template.saveFolder")}
     </button>
   );
+  const main = card.fallback ? saveButton : card.status === "published" && card.link ? <>
+    <CopyLinkButton link={card.link} />
+    {view.url && <button type="button" onClick={() => openLink(view.url!)} className={cn(ASK_CHIP, ASK_CHIP_IDLE)}>
+      <ArrowUpRight size={14} aria-hidden="true" />{view.label}
+    </button>}
+  </> : (
+    <button type="button" data-template-publish onClick={() => void actions.publish()} disabled={busy !== null || card.status === "publishing" || card.secret === true} className={ASK_PRIMARY_BUTTON}>
+      {card.status === "publishing" ? <Loader2 size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <Upload size={14} aria-hidden="true" />}
+      {card.status === "failed" ? t("common.tryAgain") : primary}
+    </button>
+  );
+  const githubFallback = card.fallback ? (
+    <button type="button" data-template-upload onClick={() => openLink(COMMUNITY_UPLOAD_URL)} className={cn(ASK_CHIP, ASK_CHIP_IDLE)}>
+      <Github size={14} aria-hidden="true" />{t("template.uploadOnGithub")}
+    </button>
+  ) : null;
+  const secondary = <>
+    {githubFallback}
+    {extra}
+  </>;
+  const hasSecondary = Boolean(card.fallback || extra);
   return (<>
     {publishable && <PublishedByField actions={actions} />}
-    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-      {card.fallback ? <>
-        {saveButton}
-        <button type="button" data-template-upload onClick={() => openLink(COMMUNITY_UPLOAD_URL)} className={cn(ASK_CHIP, ASK_CHIP_IDLE)}>
-          <Github size={14} aria-hidden="true" />{t("template.uploadOnGithub")}
-        </button>
-      </> : card.status === "published" && card.link ? <>
-        <CopyLinkButton link={card.link} />
-        {view.url && <button type="button" onClick={() => openLink(view.url!)} className={cn(ASK_CHIP, ASK_CHIP_IDLE)}>
-          <ArrowUpRight size={14} aria-hidden="true" />{view.label}
-        </button>}
-      </> : (
-        <button type="button" data-template-publish onClick={() => void actions.publish()} disabled={busy !== null || card.status === "publishing" || card.secret === true} className={ASK_PRIMARY_BUTTON}>
-          {card.status === "publishing" ? <Loader2 size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <Upload size={14} aria-hidden="true" />}
-          {card.status === "failed" ? t("common.tryAgain") : primary}
-        </button>
-      )}
-      {extra}
-    </div>
+    {stacked ? (
+      <div className="mt-2.5 flex flex-col gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">{main}</div>
+        {hasSecondary && <div className="flex flex-wrap items-center gap-2">{secondary}</div>}
+      </div>
+    ) : <div className="mt-2.5 flex flex-wrap items-center gap-1.5">{main}{secondary}</div>}
   </>);
 }
 

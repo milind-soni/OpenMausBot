@@ -21,8 +21,10 @@ import { DisplayNameSetting } from "../../DisplayNameSetting";
 import { DefaultBotSidebarRow } from "../../DefaultBotControls";
 import { EnginesSettings } from "../../EnginesSettings";
 import { ImageGenerationSettings } from "../../ImageGenerationSettings";
+import { VideoGenerationSettings } from "../../VideoGenerationSettings";
 import { LicenceCard } from "../../LicenceCard";
 import { LocalComputerSection } from "../../LocalComputerSection";
+import { GrokConnectorPart } from "../../GrokConnector";
 import { McpCallTimeoutSettings } from "../../McpCallTimeoutSettings";
 import { DefaultBotSettings } from "../../NewBotDialog";
 import { PlaceLookRows } from "../../PlaceLookCard";
@@ -41,6 +43,7 @@ import { KeysPage } from "../../keys/KeysPage";
 import { KEYS_ANCHOR_FOR_FOCUS } from "../../keys/key-focus";
 import { BrowserProfilesRow, ExperimentalFeaturesRow, NewBotEffortRow } from "../../AppSettingsRows";
 import { ServerUpdateRow } from "../../ServerUpdateRow";
+import { BotSandboxRow } from "../../BotSandboxRow";
 import { versionLine } from "../settings-context";
 import { useSettingsShell } from "../settings-shell";
 import { AdvancedPagePart, AdvancedSection } from "../AdvancedSection";
@@ -72,6 +75,7 @@ function useGroupedNote(): [boolean, () => void] {
 export function OverviewPage() {
   const { ctx, place, go } = useSettingsShell();
   const team = useStoreSelector((state) => state.config?.team), dispatch = useStoreDispatch();
+  const sandboxShown = useStoreSelector((state) => Boolean(state.config?.botSandbox));
   const engines = useStoreSelector((state) => state.instances.filter((instance) => instance.snapshot.state === "available").length);
   const [note, dismiss] = useGroupedNote();
   const phone = usePhonePlaceState(!ctx.client);
@@ -88,7 +92,9 @@ export function OverviewPage() {
         </div>
       </SettingsRows>
     )}
-    {place.kind === "server" && !ctx.client && !window.ogb?.updater && <SettingsGroup label={t("settings.updates.title")} block="version"><SettingsRows><ServerUpdateRow title={versionLine()} /></SettingsRows></SettingsGroup>}
+    {place.kind === "server" && !ctx.client && !window.ogb?.updater && <SettingsGroup label={t("settings.updates.title")} block="version"><SettingsRows><ServerUpdateRow title={versionLine()} />{ctx.admin && <BotSandboxRow />}</SettingsRows></SettingsGroup>}
+    {/* Where this app updates itself the Updates group is not shown; an admin still sees the bots' sandbox. */}
+    {place.kind === "server" && !ctx.client && window.ogb?.updater && ctx.admin && sandboxShown && <SettingsGroup label={t("settings.updates.title")} block="version"><SettingsRows><BotSandboxRow /></SettingsRows></SettingsGroup>}
     {place.kind === "server" && !ctx.client && ctx.admin && <LicenceCard enabled />}
     <SettingsGroup label={t("settings.overview.glance")} block="glance">
       <SettingsRows>
@@ -104,7 +110,7 @@ export function OverviewPage() {
     <SettingsGroup label={t("settings.overview.sidebar")} block="sidebar">
       <SettingsRows><PlaceLookRows /><DefaultBotSidebarRow simple /></SettingsRows>
     </SettingsGroup>
-    {ctx.desktop && ctx.cloud && team && team.cloudPage && <div data-settings-block="people-and-plan"><TeamPeopleCard team={team} admin={ctx.admin} owner={teamOwner} /></div>}
+    {ctx.cloud && team && team.cloudPage && <div data-settings-block="people-and-plan"><TeamPeopleCard team={team} admin={ctx.admin} owner={teamOwner} /></div>}
     {/* Address: a self-hosted server's own web address, Advanced only. A Cloud's address is MausBot's to manage, so it
         has none here (no administrator or proxy steps for a person who has no server to set up). */}
     {place.kind === "server" && !ctx.client && <AdvancedSection anchor="address"><CustomDomainSettings /></AdvancedSection>}
@@ -151,6 +157,8 @@ export function AiPage() {
       <AdvancedSection anchor="backup-model"><SettingsGroup label={t("settings.ai.backupModel")} block="backup-model"><AutomaticRecoverySettings /></SettingsGroup><SettingsGroup label={t("settings.continueAfterLimit.group")} block="continue-after-limit"><ContinueAfterLimitSetting /></SettingsGroup></AdvancedSection>
       <AdvancedSection anchor="routing"><DecisionModelSettings /></AdvancedSection>
       <AdvancedSection anchor="images"><ImageGenerationSettings /></AdvancedSection>
+      <AdvancedSection anchor="videos"><VideoGenerationSettings /></AdvancedSection>
+      <GrokConnectorPart />
     </AdminOnly>
   </>;
 }

@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { departmentChoices, mentionChoicesForQuery, mentionClassName, mentionQueryAt, mentionRanges, mentionRowDescription } from "./mentions";
+import { departmentChoices, mentionChoicesForQuery, mentionClassName, mentionQueryAt, mentionRanges, mentionRowDescription, teamDepartmentChoices } from "./mentions";
+
+describe("ranking what the @ list offers", () => {
+  it("puts a name that starts with the query before one that only contains it", () => {
+    const pool = [{ name: "Sales" }, { name: "Legal" }, { name: "Leo Okafor" }, { name: "Ana Leclerc" }];
+    expect(mentionChoicesForQuery(pool, "Le").map((one) => one.name)).toEqual(["Legal", "Leo Okafor", "Ana Leclerc", "Sales"]);
+    expect(mentionChoicesForQuery(pool, "Leo")[0]?.name).toBe("Leo Okafor");
+  });
+
+  it("counts a department's bots, not its people", () => {
+    const bots = [{ name: "Quoter", section: "Sales" }, { name: "Closer", section: "Sales" }, { name: "Scout", section: "Sales" }, { name: "Gone", section: "Sales", hidden: true }];
+    expect(teamDepartmentChoices(bots, { Sales: [{}, {}] })).toEqual([{ id: "team:Sales", name: "Sales", team: { count: 3 } }]);
+  });
+});
 
 const peers = [{ name: "Atlas" }, { name: "New Bot" }, { name: "New Bot 2" }, { name: "調査担当" }, { name: "Hidden", hidden: true }];
 const matches = (text: string, everyone = false) => mentionRanges(text, peers, everyone).map(({ start, end }) => text.slice(start, end));
@@ -163,8 +176,7 @@ describe("mention row description", () => {
     expect(mentionRowDescription({ kind: "bot", title: "  " })).toBe("");
   });
 
-  it("counts the bots @everyone reaches", () => {
-    expect(mentionRowDescription({ kind: "everyone", count: 1 })).toBe("1 bot in this chat");
-    expect(mentionRowDescription({ kind: "everyone", count: 6 })).toBe("6 bots in this chat");
+  it("says what @everyone does in a room", () => {
+    expect(mentionRowDescription({ kind: "everyone" })).toBe("Notify everyone in this room");
   });
 });

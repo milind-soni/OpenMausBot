@@ -8,6 +8,7 @@ import { t } from "@/lib/i18n";
 import type { Typeahead } from "@/lib/menu-keys";
 import { pickerPlacement, type PickerPlacement } from "@/lib/picker-placement";
 import { shortModelLabel } from "@/lib/model-friendly";
+import { useFavoriteModels } from "@/lib/favorite-models";
 import { modelName, providerName, simpleModelMenu } from "@/lib/simple-model-menu";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { type Bot, type InstanceInfo } from "@/state/store";
@@ -48,6 +49,7 @@ function BackupChooser({ bot, current, exclude, onPick, label, title, buttonRef,
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState<string | null>(null);
+  useFavoriteModels();
   const [placement, setPlacement] = useState<PickerPlacement | null>(null);
   const ownRef = useRef<HTMLButtonElement>(null);
   const triggerRef = buttonRef ?? ownRef;

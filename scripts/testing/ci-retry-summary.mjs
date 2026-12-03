@@ -1,4 +1,4 @@
-// Puts the known-flaky tests that needed a retry in this job's summary
+// Puts the tests that needed a retry (known flakes and new ones) in this job's summary
 // ($GITHUB_STEP_SUMMARY) with a warning annotation each, from the lines in
 // OMB_VITEST_RETRY_LOG; no log means no retries.
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
@@ -23,7 +23,7 @@ export function retrySummary(logText, list) {
   const markdown = [
     "### Flaky tests that needed a retry",
     "",
-    "Listed in `scripts/testing/ci-retry-list.json`; fix the test, then delete its entry.",
+    "CI retries every failed test once, and a test listed in `scripts/testing/ci-retry-list.json` twice. A test that passed on a retry is flaky: fix it (and delete its entry if it has one).",
     "",
     "| Test | Retries | Result | Owner | Why it is listed |",
     "|---|---|---|---|---|",
@@ -34,7 +34,7 @@ export function retrySummary(logText, list) {
     "",
   ].join("\n");
   const annotations = rows.map((row) =>
-    `::warning file=${escapeProperty(row.file)},title=${escapeProperty("Flaky test retried")}::${escapeData(`${row.test} needed ${row.retries} ${row.retries === 1 ? "retry" : "retries"} (${row.state === "pass" ? "passed" : "failed"}). Listed in scripts/testing/ci-retry-list.json.`)}`);
+    `::warning file=${escapeProperty(row.file)},title=${escapeProperty("Flaky test retried")}::${escapeData(`${row.test} needed ${row.retries} ${row.retries === 1 ? "retry" : "retries"} (${row.state === "pass" ? "passed" : "failed"}). ${findRetryEntry(list, row) ? "Listed in scripts/testing/ci-retry-list.json." : "Not in scripts/testing/ci-retry-list.json: a new flake."}`)}`);
   return { markdown: errorMarkdown + markdown, annotations: [...errorAnnotations, ...annotations] };
 }
 

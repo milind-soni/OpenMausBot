@@ -88,7 +88,26 @@ COMPOSIO_API_KEY=ak_your_project_key pnpm dev:server
 
 The browser-only development UI can also save a key to the owner-only `~/.openmausbot/config.json` file. Using the environment variable is preferred for headless and shared development machines.
 
-OpenMausBot creates a stable random user identifier for the installation, stores the returned Session identifier, and reuses that Session across launches. A fresh personal installation that connects a project key uses the Composio user of an earlier OpenMausBot installation in that project when there is exactly one such user and it still has a live connection, so the apps connected there come back after a reinstall or on another computer. A Team Cloud, or a self-hosted server several people sign in to, never does this and does not even list the project's accounts, because every member's bots would then get that person's apps. No Gmail, GitHub, Slack, or other provider tokens are stored by OpenMausBot; Composio owns their connection lifecycle.
+OpenMausBot creates a stable random user identifier for the installation (`openmausbot_…`), stores the returned Session identifier, and reuses that Session across launches. No Gmail, GitHub, Slack, or other provider tokens are stored by OpenMausBot; Composio owns their connection lifecycle.
+
+## Apps already connected in your Composio project
+
+Composio keeps each connection under a Composio user, and a connection can't be moved to another user. Apps you connected in Composio's dashboard, its CLI or your own code sit under the user those used (the dashboard and CLI make their own, such as `pg-test-…`; your code may use `default` or its own ids). When you save a project key, and each time you open its row in **Settings → AI → Other services**, OpenMausBot reads the project's connected accounts across all users (at most 10 pages of 50) and groups the active ones by user: user id, app slugs and counts only, never an account's credentials.
+
+- If this computer's own user already has active connections, it stays as it is.
+- Otherwise, if exactly one earlier OpenMausBot installation's user has active connections, that user is used (a reinstall, or another computer of yours), as before.
+- Otherwise, if exactly one user in the project has active connections, that user is used at once: its apps show as connected and your bots can use them, with nothing to connect again.
+- Otherwise (several users, a listing cut short, or accounts Composio names no user for) nothing changes, and the key's row says **Your Composio account already has connected apps** with a list of those users (`default` first) and **Use these**.
+
+Choosing another user only changes which one this computer uses; nothing in Composio is deleted or revoked, and **Switch back** returns to the user used before. When the chosen user connected an app with one of your own auth configs, OpenMausBot names that config in its Sessions and turns **Tool Router** on for it, since a Session sees an account only through its auth config; when it can't, the row says which apps need connecting again. An app with more than 10 active accounts under one user is named in the row: a Session can use at most 10 of them.
+
+Bots whose connected apps are on and not limited to a list use the newly available apps at once, as with any new connection. A bot limited to specific apps keeps its list; add the apps under its **Access** settings.
+
+**Remove** on an app or account of such a user (any user OpenMausBot did not make) does not delete or revoke it in Composio: it stops this computer using it. The Session is made again without that app (`toolkits.disable`), or pinned to the app's remaining accounts (`connected_accounts`). If Composio refuses that Session, nothing changes and the app stays in use, with Composio's answer shown. Connecting that app again here brings its accounts back. A dead account is never deleted from your project when a new sign-in reuses its name: the new account gets the name with a short suffix. Bots can't remove such a user's connections either (its Sessions are made with `enable_connection_removal` off). Accounts of this app's own users are removed and revoked as before.
+
+A Team Cloud, or a self-hosted server several people sign in to, never does any of this and does not even list the project's accounts, because every member's bots would then get that person's apps; members keep their own `omb_member_…` users, which are never offered. With the managed service there is nothing to choose. App events are not available with your own key, so nothing there follows the chosen user.
+
+A personal Composio key (`uak_…`) is refused with an explanation: it reaches the apps you connected for yourself in Composio's own app (Composio Connect and Composio's own clients), which live in your organisation's consumer project. A project key can't see those, and using them needs your organisation and project ids as well as the key. Sign in with **Composio Connect** under **Apps** instead (the key's row points there while no key is saved, and when a saved key's project has no connected apps): one connection carries every app authorized there, and every bot whose MCP servers are not limited to a list can use it.
 
 Sessions created by older OpenMausBot versions are upgraded in place by creating a multi-account Session for the same stable Composio user. Connected accounts belong to that user, so existing grants remain available while the new Session adds explicit multi-account routing. Each toolkit is capped at five usable accounts.
 

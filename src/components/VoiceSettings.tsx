@@ -105,7 +105,9 @@ export function VoiceSettings({
         : provider === "openai" ? t("voice.hostLabel", { provider: "OpenAI" })
           : provider === "deepseek" ? t("voice.hostLabel", { provider: "DeepSeek" })
           : provider === "xai" ? t("voice.grok.host") : t("voice.host");
-  const systemVoicesAvailable = capabilities.host.platform === "darwin";
+  const windowsVoices = capabilities.host.platform === "win32";
+  const systemVoicesAvailable = capabilities.host.platform === "darwin" || windowsVoices;
+  const builtInLabel = t(windowsVoices ? "voice.windowsBuiltIn" : "voice.macBuiltIn");
   const hostConfigured = Boolean(tts?.configured);
   const included = Boolean(tts?.included);
   const configured = usesLocalSystem || hostConfigured;
@@ -283,9 +285,9 @@ export function VoiceSettings({
   if (!tts) return null;
 
   const selectedVoice = usesLocalSystem ? deviceVoice : (bot.voice ?? "");
-  const ready = usesLocalSystem || (hostConfigured && Boolean(selectedVoice || tts.voice));
+  const ready = usesLocalSystem || (hostConfigured && Boolean(selectedVoice || tts.voice || tts.ready));
   const selectedDescription = voices.find((voice) => voice.id === selectedVoice)?.description;
-  const providerName = cloudProvider?.name ?? (provider === "xai" ? "Grok" : provider === "chatterbox" ? "Chatterbox" : provider === "deepseek" ? "DeepSeek" : t("voice.macBuiltIn"));
+  const providerName = cloudProvider?.name ?? (provider === "xai" ? "Grok" : provider === "chatterbox" ? "Chatterbox" : provider === "deepseek" ? "DeepSeek" : builtInLabel);
   const everyReply = bot.voiceNoteEveryReply ?? tts?.everyReply === true;
 
   return (
@@ -299,7 +301,7 @@ export function VoiceSettings({
             : <>{t("voice.description")}
               {provider === "system"
                 ? systemVoicesAvailable
-                  ? ` ${t("voice.macInstalled")}`
+                  ? ` ${t(windowsVoices ? "voice.windowsInstalled" : "voice.macInstalled")}`
                   : ` ${t("voice.macUnavailable")}`
                 : provider === "xai"
                   ? ` ${t("voice.grok.sharedKey")}`
@@ -348,7 +350,7 @@ export function VoiceSettings({
               { value: "openai", label: "OpenAI", available: true, span: "col-span-1" },
               { value: "xai", label: t("voice.grok.label"), available: true, span: "col-span-1" },
               { value: "gemini", label: "Gemini", available: true, span: "col-span-1" },
-              { value: "system", label: t("voice.macBuiltIn"), available: systemVoicesAvailable, span: "col-span-1" },
+              { value: "system", label: builtInLabel, available: systemVoicesAvailable, span: "col-span-1" },
               { value: "chatterbox", label: t("voice.chatterboxLocal"), available: true, span: "col-span-1" },
               { value: "deepseek", label: "DeepSeek", available: true, span: "col-span-1" },
               { value: "cartesia", label: "Cartesia", available: true, span: "col-span-1" },
@@ -359,7 +361,7 @@ export function VoiceSettings({
                 role="radio"
                 aria-checked={provider === option.value}
                 disabled={switching || !option.available}
-                title={!option.available ? t("voice.macOnly") : undefined}
+                title={!option.available ? t("voice.builtInPlatforms") : undefined}
                 onClick={() => setProvider(option.value)}
                 className={cn(
                   "min-w-0 rounded-lg px-2 py-1.5 text-[13px] leading-tight transition-colors disabled:opacity-50",

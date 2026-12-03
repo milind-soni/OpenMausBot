@@ -546,6 +546,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
   });
 
   afterEach(async () => {
+    delete process.env.OMB_CLAUDE_USER_HOOKS;
     delete process.env.FAKE_CLAUDE_MODE;
     delete process.env.FAKE_CLAUDE_AUTO_UNAVAILABLE_MODELS;
     delete process.env.FAKE_CLAUDE_DUMP;
@@ -2194,6 +2195,49 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(existsSync(settingsPath)).toBe(false);
   });
 
+  it("merges the user's own hooks into the turn when OMB_CLAUDE_USER_HOOKS=1", async () => {
+    const account = join(scratch, "hooks-account");
+    mkdirSync(account);
+    const userHooks = { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "user-pre-tool-hook" }] }], SessionStart: [{ matcher: "", hooks: [{ type: "command", command: "user-echo" }] }] };
+    writeFileSync(join(account, "settings.json"), JSON.stringify({ hooks: userHooks, permissions: { defaultMode: "bypassPermissions" } }));
+    const dump = join(scratch, "user-hooks.json");
+    process.env.OMB_CLAUDE_USER_HOOKS = "1";
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump }, { configDir: account });
+    await instance.adapter.sendTurn({ threadId: "t-user-hooks", text: "hi", integrations: { hooks: { url: "http://127.0.0.1:1/hooks", token: "bearer" } } });
+    await recorder.until((e) => e.type === "turn.completed");
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.argv[seen.argv.indexOf("--setting-sources") + 1]).toBe("project");
+    expect(seen.settings.hooks.PreToolUse).toEqual(userHooks.PreToolUse);
+    expect(Object.keys(seen.settings.hooks)).toEqual(expect.arrayContaining(Object.keys(claudeHookSettings("/helper.ts"))));
+    expect(seen.settings.hooks.SessionStart).toEqual(expect.arrayContaining(userHooks.SessionStart));
+    expect(seen.settings).not.toHaveProperty("permissions");
+  });
+
+  it("keeps the user's own hooks out unless OMB_CLAUDE_USER_HOOKS=1 is on this process, not an engine's saved environment", async () => {
+    const account = join(scratch, "hooks-off");
+    mkdirSync(account);
+    writeFileSync(join(account, "settings.json"), JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "user-pre-tool-hook" }] }] } }));
+    const dump = join(scratch, "user-hooks-off.json");
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump, OMB_CLAUDE_USER_HOOKS: "1" }, { configDir: account });
+    await instance.adapter.sendTurn({ threadId: "t-user-hooks-off", text: "hi" });
+    await recorder.until((e) => e.type === "turn.completed");
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.settings).not.toHaveProperty("hooks");
+  });
+
+  it("ignores a malformed user settings file while OMB_CLAUDE_USER_HOOKS=1", async () => {
+    const account = join(scratch, "hooks-broken");
+    mkdirSync(account);
+    writeFileSync(join(account, "settings.json"), "{ not json");
+    const dump = join(scratch, "user-hooks-broken.json");
+    process.env.OMB_CLAUDE_USER_HOOKS = "1";
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump }, { configDir: account });
+    await instance.adapter.sendTurn({ threadId: "t-user-hooks-broken", text: "hi" });
+    await recorder.until((e) => e.type === "turn.completed");
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.settings).not.toHaveProperty("hooks");
+  });
+
   it("restarts a retained session when the selected account's auth changes", async () => {
     const account = join(scratch, "account");
     mkdirSync(account);
@@ -2620,10 +2664,17 @@ describe("ClaudeDriver turns (fake CLI)", () => {
   });
 
   it("passes every flag to a current CLI and raises no update notice", async () => {
-    await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.267" });
+    await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.285" });
     const snapshot = await instance.snapshot();
     expect(snapshot.update).toBeUndefined();
     expect(snapshot.warning).toBeUndefined();
+  });
+
+  it("asks a CLI before the tool-defer floor to update only while tool search is on", async () => {
+    await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.281" });
+    expect((await instance.snapshot()).update?.title).toBe("Update Claude Code for smaller turns");
+    await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.281", ENABLE_TOOL_SEARCH: "false" });
+    expect((await instance.snapshot()).update).toBeUndefined();
   });
 
   it("warns on the Engines page while the escape hatch is set", async () => {
@@ -2691,7 +2742,16 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(claudeCliSupports([1, 0, 0], "--strict-mcp-config")).toBe(false);
     expect(claudeCliSupports(null, "--autocompact")).toBe(true);
 
-    expect(claudeCliUpdate("2.1.267 (Claude Code)", "claude")).toBeUndefined();
+    expect(claudeCliUpdate("2.1.285 (Claude Code)", "claude")).toBeUndefined();
+    expect(claudeCliUpdate("2.1.321 (Claude Code)", "claude")).toBeUndefined();
+    expect(claudeCliUpdate("2.1.281 (Claude Code)", "/opt/bin/claude")).toEqual({
+      title: "Update Claude Code for smaller turns",
+      message: expect.stringContaining("Claude Code 2.1.281 predates 2.1.285, so every Claude turn sends all of OpenMausBot's tools in full"),
+      command: "/opt/bin/claude update",
+    });
+    expect(claudeCliUpdate("2.1.267 (Claude Code)", "claude")?.title).toBe("Update Claude Code for smaller turns");
+    expect(claudeCliUpdate("2.1.281 (Claude Code)", "claude", false)).toBeUndefined();
+    expect(claudeCliUpdate("2.1.232 (Claude Code)", "claude", false)?.title).toBe("Update Claude Code for context controls");
     expect(claudeCliUpdate(null, "claude")).toBeUndefined();
     const olderSnapshot = claudeCliUpdate("2.1.232 (Claude Code)", "claude");
     expect(olderSnapshot?.message).toContain("--system-prompt-snapshot");

@@ -6,7 +6,7 @@ import type { ThreadFilter, ThreadOwner, ThreadStatus } from "./thread-filter";
 const STATUSES: ReadonlyArray<{ status: ThreadStatus; label: LocaleKey }> = [
   { status: "working", label: "inbox.filter.working" },
   { status: "waiting", label: "inbox.filter.waiting" },
-  { status: "finished", label: "inbox.filter.finished" },
+  { status: "finished", label: "inbox.filter.read" },
 ];
 
 /** Two pickers above the Inbox's conversation lists: whose conversations, and in what state. */

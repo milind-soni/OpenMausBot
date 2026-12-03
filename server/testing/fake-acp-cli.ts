@@ -105,6 +105,18 @@
 //   FAKE_ACP_HOLD_FILE  while this file exists, a session/prompt waits before it is answered
 //   FAKE_ACP_GATEWAY_PID_FILE  the first `acp` process starts a stand-in for Hermes' shared gateway the way Hermes does
 //     (a session of its own, HERMES_GATEWAY_DETACHED=1, `gateway run`) and writes its pid here; later ones leave it be
+//   FAKE_ACP_MODE=kimi-log  answer each prompt as Kimi Code does: no usage in the result; KIMI_CODE_HOME's session log
+//     (sessions/fake-workspace/<session>/agents/main/wire.jsonl) gets FAKE_ACP_KIMI_STEPS_FILE's `step.end` usages
+//     (JSON [{inputOther, output, inputCacheRead?, inputCacheCreation}, …]), and 30ms after the answer its
+//     usage_update {used, size} (none with FAKE_ACP_KIMI_USAGE_UPDATE=0) and `turn.ended` (none with
+//     FAKE_ACP_KIMI_TURN_ENDED=0); with
+//     FAKE_ACP_KIMI_SUBAGENT_STEPS_FILE, agents/sub-1 gets those too
+//   FAKE_ACP_MODE=dsh-log  answer each prompt as dsh 0.2.2-rc.5 and 0.2.3-alpha.3 do. The result carries only
+//     stopReason. DSH_HOME's session log (sessions/fake-workspace/<session>/session.v4.jsonl.zstd) gets
+//     FAKE_ACP_DSH_STEPS_FILE's usages (JSON array) as compressed assistant/message records.
+//     usage_update follows after 30ms and turn/end another 20ms later
+//     (omitted with FAKE_ACP_DSH_USAGE_UPDATE=0 and FAKE_ACP_DSH_TURN_ENDED=0 respectively).
+//     FAKE_ACP_DSH_SUBAGENT_STEPS_FILE supplies the calls after a subagent's inherited history.
 //   FAKE_ACP_AGY_STEPS_FILE  JSON [[stepType, text], …] re-read per prompt and appended to the session's log under
 //     GEMINI_HOME (antigravity-acp/conversations/<session>.db, a folder made at startup), as agy_acp_server 1.4.5
 //     writes its trajectory
@@ -133,6 +145,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { constants, zstdCompressSync } from "node:zlib";
 
 const mode = process.env.FAKE_ACP_MODE ?? "happy";
 let apiKeyAuthenticated = false;
@@ -362,6 +375,9 @@ const dumpEnv = Object.fromEntries(
     "ANTHROPIC_API_KEY",
     "XAI_API_KEY",
     "GROK_AGENT",
+    "GROK_IMAGE_GEN",
+    "GROK_IMAGE_EDIT",
+    "GROK_VIDEO_GEN",
     "BOX_TOKEN",
     "OMB_TTS_KEY",
     "OMB_FISH_AUDIO_API_KEY",
@@ -753,6 +769,64 @@ function appendAntigravitySteps(sessionId: unknown): void {
   } finally {
     database.close();
   }
+}
+
+let kimiTurns = 0;
+function kimiLogPrompt(msg: any): void {
+  const sessionId = String(msg.params?.sessionId ?? liveSession), home = process.env.KIMI_CODE_HOME;
+  const session = `${home}/sessions/fake-workspace/${sessionId}/agents`;
+  const turnId = kimiTurns++;
+  const appendSteps = (agent: string, file: string | undefined) => {
+    if (!home || !file || !existsSync(file)) return;
+    mkdirSync(`${session}/${agent}`, { recursive: true });
+    const usages = JSON.parse(readFileSync(file, "utf8")) as unknown[];
+    appendFileSync(`${session}/${agent}/wire.jsonl`, usages.map((usage, step) => JSON.stringify({
+      type: "context.append_loop_event", agentId: agent, event: { type: "step.end", turnId: String(turnId), step: step + 1, usage },
+    }) + "\n").join(""));
+  };
+  appendSteps("sub-1", process.env.FAKE_ACP_KIMI_SUBAGENT_STEPS_FILE);
+  appendSteps("main", process.env.FAKE_ACP_KIMI_STEPS_FILE);
+  out({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "kimi reply" } } } });
+  result(msg.id, { stopReason: "end_turn" });
+  setTimeout(() => {
+    if (process.env.FAKE_ACP_KIMI_USAGE_UPDATE !== "0") out({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "usage_update", used: 13101, size: 262144 } } });
+    if (!home) return;
+    mkdirSync(`${session}/main`, { recursive: true });
+    if (process.env.FAKE_ACP_KIMI_TURN_ENDED !== "0") setTimeout(() => appendFileSync(`${session}/main/wire.jsonl`, JSON.stringify({ type: "turn.ended", agentId: "main", turnId, reason: "completed" }) + "\n"), 20);
+  }, 30);
+}
+
+let dshTurns = 0, dshSeq = 0;
+function dshLogPrompt(msg: any): void {
+  const sessionId = String(msg.params.sessionId), turn = ++dshTurns;
+  const workspace = `${process.env.DSH_HOME}/sessions/fake-workspace`;
+  const append = (log: string, records: unknown[]) => appendFileSync(log, zstdCompressSync(
+    records.map((record) => JSON.stringify(record) + "\n").join(""), { params: { [constants.ZSTD_c_checksumFlag]: 1 } },
+  ));
+  const sessionLog = (id: string, parentSession?: string) => {
+    mkdirSync(`${workspace}/${id}`, { recursive: true });
+    const log = `${workspace}/${id}/session.v4.jsonl.zstd`;
+    if (!existsSync(log)) append(log, [{ type: "session", version: 4, id, createdAt: Date.now(), cwd: process.cwd(),
+      isSeeded: Boolean(parentSession), delegationDepth: parentSession ? 1 : 0, ...(parentSession ? { origin: "subagent", parentSession } : {}) }]);
+    return log;
+  };
+  const event = (type: string, data: object) => ({ seq: ++dshSeq, time: Date.now(), type, data });
+  const steps = (file: string) => (JSON.parse(readFileSync(file, "utf8")) as unknown[]).map((usage, i) =>
+    event("assistant/message", { turn, step: i + 1, usage }));
+  const log = sessionLog(sessionId), start = event("turn/start", { turn });
+  append(log, [start]);
+  const main = steps(process.env.FAKE_ACP_DSH_STEPS_FILE!);
+  append(log, main);
+  if (process.env.FAKE_ACP_DSH_SUBAGENT_STEPS_FILE) {
+    const sub = sessionLog(`${sessionId}-sub-${turn}`, sessionId);
+    append(sub, [start, ...main, event("session/end-seed", { inherited: true }), ...steps(process.env.FAKE_ACP_DSH_SUBAGENT_STEPS_FILE)]);
+  }
+  out({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "dsh reply" } } } });
+  result(msg.id, { stopReason: "end_turn" });
+  setTimeout(() => {
+    if (process.env.FAKE_ACP_DSH_USAGE_UPDATE !== "0") out({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "usage_update", used: 13101, size: 262144 } } });
+    if (process.env.FAKE_ACP_DSH_TURN_ENDED !== "0") setTimeout(() => append(log, [event("turn/end", { turn, reason: { kind: "completed" } })]), 20);
+  }, 30);
 }
 
 async function httpMcpCall(entry: AnyMcpEntry, name: string, args: Record<string, unknown>): Promise<string> {
@@ -1391,6 +1465,8 @@ function handle(msg: any) {
         if (process.env.FAKE_ACP_PROMPT_STDERR_THEN === "hang") return;
       }
       if (failRpc(msg)) return;
+      if (mode === "kimi-log") return kimiLogPrompt(msg);
+      if (mode === "dsh-log") return dshLogPrompt(msg);
       if (mode === "hermes-steer") {
         hermesPrompt(msg);
         return;
