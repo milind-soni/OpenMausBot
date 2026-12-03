@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 
+import { widgetActions, type WidgetRoot } from "../shared/widget.ts";
 import { launchVerificationServer, runControlOmb, type VerificationServer } from "../scripts/control-omb.ts";
 import { AUTOMATION_REPLY_PROMPT } from "./system-prompt.ts";
 import { launchRestartableServer } from "./testing/restartable-server.ts";
@@ -234,6 +235,33 @@ it("copies a question a run waits on into the main chat, and the answer given th
     ["options", copy.card.subtitle],
     ["text", "Used the Work account: two new orders."],
   ]);
+}, 120_000);
+
+it("copies a card the run showed into the main chat under its report, and a press there reaches the main chat's bot", async () => {
+  const s = await server();
+  const widget = { type: "Card", title: "What time works?", children: [{ type: "Row", children: ["7 PM", "8 PM"].map((label) => ({ type: "Button", label, submit: true, onClickAction: { type: "time", payload: { time: label } } })) }] };
+  s.script([
+    { key: "run", match: [s.header("Table watch")], reply: "Two tables are free tonight.", steps: [{ tool: "show_widget", arguments: { widget } }] },
+    { key: "press", match: ["answer to a widget"], reply: "Booked 8 PM.", expectContextIncludes: ["[From routine ", "Table watch", "Two tables are free tonight."] },
+  ]);
+  const id = await s.runNow(await s.routine("Table watch"));
+  await s.settled(id);
+  await s.reported(id, "posted");
+  const rows = (await s.messages(s.main)).filter((message) => message.automation);
+  expect(rows.map((row) => row.kind)).toEqual(["text", "widget"]);
+  const copy = rows[1];
+  const { threadId } = await s.run(id);
+  const original = (await s.messages(threadId)).find((message) => message.kind === "widget");
+  expect(copy.automation).toMatchObject({ runId: id, copyOf: original.id, name: "Table watch" });
+  expect(copy.widget.root).toEqual(original.widget.root);
+
+  const ref = widgetActions(copy.widget.root as WidgetRoot).find((entry) => entry.label === "8 PM")!.ref;
+  await s.api("POST", `/api/bots/${s.bot.id}/messages`, { threadId: s.main, widgetAction: { messageId: copy.id, ref, rev: copy.widget.rev ?? 0 } }, 202);
+  await s.cli("wait", "--bot", s.bot.id, "--task", s.main, "--timeout", "20");
+  const after = await s.messages(s.main);
+  expect(after.findLast((message) => message.role === "bot" && message.kind === "text")?.text).toBe("Booked 8 PM.");
+  expect(after.find((message) => message.id === copy.id)?.widget.settled).toMatchObject({ ref, label: "8 PM" });
+  expect((await s.messages(threadId)).find((message) => message.id === original.id)?.widget.settled).toBeUndefined();
 }, 120_000);
 
 it("asks the person in the main chat when a run needs them, and their answer there reaches the bot with that report in hand", async () => {

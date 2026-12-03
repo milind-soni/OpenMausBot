@@ -25,11 +25,28 @@ export interface DepartmentCoordination {
   links?: Array<[string, string]>;
 }
 
+export interface DepartmentBotDefaults {
+  /** Default model selection for new bots created in this department. */
+  modelSelection?: {
+    instanceId: string;
+    model: string;
+    effort?: "low" | "medium" | "high" | "max" | "xhigh";
+  };
+  /** Default approval mode for new bots created in this department. */
+  approvalMode?: "ask" | "auto";
+  /** Default MCP servers mounted for new bots created in this department. */
+  mcpServers?: string[];
+  /** Default starting instructions (soul) for new bots created in this department. */
+  soul?: string;
+}
+
 export interface DepartmentMetaSnapshot {
   /** People assigned to each department, keyed by department name. */
   members: Record<string, DepartmentPerson[]>;
   /** Workspace-level inter-department coordination policy. */
   coordination: DepartmentCoordination;
+  /** Per-department defaults inherited by newly created bots, keyed by department name. */
+  defaults?: Record<string, DepartmentBotDefaults>;
 }
 
 export type DefaultGroupKind = "team" | "department";
@@ -108,6 +125,29 @@ export function normalizeDepartmentLinks(raw?: ReadonlyArray<readonly [string, s
   return out;
 }
 
+const EFFORTS = new Set(["low", "medium", "high", "max", "xhigh"]);
+
+/** Normalizes per-department new-bot defaults, returning undefined when no defaults are set. */
+export function normalizeDepartmentBotDefaults(raw?: Partial<DepartmentBotDefaults> | null): DepartmentBotDefaults | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const out: DepartmentBotDefaults = {};
+  if (raw.modelSelection && typeof raw.modelSelection === "object") {
+    const instanceId = typeof raw.modelSelection.instanceId === "string" ? raw.modelSelection.instanceId.trim() : "";
+    const model = typeof raw.modelSelection.model === "string" ? raw.modelSelection.model.trim() : "";
+    const effort = typeof raw.modelSelection.effort === "string" && EFFORTS.has(raw.modelSelection.effort)
+      ? raw.modelSelection.effort as NonNullable<DepartmentBotDefaults["modelSelection"]>["effort"]
+      : undefined;
+    if (instanceId && model) out.modelSelection = effort ? { instanceId, model, effort } : { instanceId, model };
+  }
+  if (raw.approvalMode === "ask" || raw.approvalMode === "auto") out.approvalMode = raw.approvalMode;
+  if (Array.isArray(raw.mcpServers)) {
+    const servers = [...new Set(raw.mcpServers.map((s) => (typeof s === "string" ? s.trim() : "")).filter(Boolean))].slice(0, 50);
+    if (servers.length > 0) out.mcpServers = servers;
+  }
+  if (typeof raw.soul === "string" && raw.soul.trim()) out.soul = raw.soul.trim().slice(0, 12_000);
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 export function normalizeDepartmentCoordination(raw?: Partial<DepartmentCoordination> | null): DepartmentCoordination {
   const enabled = raw?.enabled === true;
   const mode: DepartmentCoordinationMode = raw?.mode === "chiefs" ? "chiefs" : "all";
@@ -157,11 +197,15 @@ export function filterDepartmentMeta(
   meta: DepartmentMetaSnapshot,
   visibleSections: ReadonlySet<string>,
 ): DepartmentMetaSnapshot {
-  const members: Record<string, DepartmentPerson[]> = {};
+  const members: Record<string, DepartmentPerson[]> = Object.create(null);
   for (const [section, list] of Object.entries(meta.members)) {
     if (visibleSections.has(section) && list.length > 0) members[section] = list;
   }
   const links = meta.coordination.links?.filter(([a, b]) => visibleSections.has(a) && visibleSections.has(b));
+  const defaults: Record<string, DepartmentBotDefaults> = Object.create(null);
+  for (const [section, entry] of Object.entries(meta.defaults ?? {})) {
+    if (visibleSections.has(section)) defaults[section] = entry;
+  }
   return {
     members,
     coordination: {
@@ -169,5 +213,6 @@ export function filterDepartmentMeta(
       mode: meta.coordination.mode,
       ...(links && links.length > 0 ? { links } : {}),
     },
+    ...(Object.keys(defaults).length > 0 ? { defaults } : {}),
   };
 }

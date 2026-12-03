@@ -1,4 +1,5 @@
 {
+  "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "ड्राफ़्ट",
   "chat.draftBlock.edited": "बदला गया",
   "chat.draftBlock.copy": "कॉपी करें",
@@ -1163,6 +1164,7 @@
   "task.chip": "थ्रेड",
   "task.newShort": "नया थ्रेड",
   "task.sharedChat": "साझा चैट",
+  "task.mainThread": "मुख्य",
   "task.matching": "{count} मिलते-जुलते थ्रेड",
   "task.list": "थ्रेड",
   "task.noMatch": "“{query}” से कुछ मेल नहीं खाता",
@@ -2908,6 +2910,9 @@
   "limits.used": "{engine}: {percent}% इस्तेमाल हुआ",
   "limits.atLimit": "{engine}: सीमा पूरी",
   "limits.resets": "{time} पर रीसेट",
+  "limits.unavailable": "कोटा उपलब्ध नहीं",
+  "limits.chatGptPlanUnavailable": "OpenAI, “Continue with ChatGPT” से साइन इन किए गए ऐप्स को बचा हुआ उपयोग नहीं बताता।",
+  "limits.chatGptPlanUsageLink": "ChatGPT में उपयोग खोलें",
   "limits.windowAtLimit": "सीमा पूरी",
   "limits.clearsOnReply": "{engine} के फिर से जवाब देते ही यह अपने आप हट जाएगा।",
   "limits.cardTitle": "{engine} का उपयोग",

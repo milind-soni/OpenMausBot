@@ -14,6 +14,7 @@ import type { BrowserLive } from "../browser-live.ts";
 import type { BrowserRuntime } from "../browser-runtime.ts";
 import { boatAccountResourceChangeError, vpsAliasLeftBehindNotice, vpsAliasResourceChangeError } from "../cloud-backend.ts";
 import * as composio from "../composio.ts";
+import { personalKeyRefusal, userForSavedKey } from "../composio-users.ts";
 import {
   browserProfilePartitionTarget,
   browserProfileReplacementConflict,
@@ -160,7 +161,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       if (pairedDevice && !isPhoneKeyPatch(body) && !isPhoneProfilePhotoPatch(body)) {
         return json(res, 403, { error: "From a phone, only API keys and your profile photo can be changed. Change other settings on your computer." });
       }
-      if (hostedModels && ["instances", "anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "cerebras", "groq", "greenference", "modelgo", "meta", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
+      if (hostedModels && ["instances", "anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "minimax", "cerebras", "groq", "greenference", "modelgo", "meta", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
       const patch = parseConfigPatchForPerson(body);
       if (deps.cloudTeam && patch.browserEngine?.egress?.proxy !== undefined && !(auth.kind === "session" && auth.session.teamRole === "owner")) {
         return json(res, 403, { error: "Only the Team Cloud owner can configure the browser proxy." });
@@ -446,7 +447,11 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       if (requestedComposioKey !== undefined) {
         if (requestedComposioKey.trim()) {
           try {
-            const prepared = await composio.prepareProjectSession(requestedComposioKey, cfg.composio, undefined, { reuseEarlierUser: !sharedMembership() });
+            const personal = personalKeyRefusal(requestedComposioKey);
+            if (personal) return json(res, 400, { error: personal, code: "composio_personal_key" });
+            // Security: on a server several people share, the project's other users hold other people's apps.
+            const chosen = sharedMembership() ? { current: cfg.composio, discovered: false } : await userForSavedKey(requestedComposioKey, cfg.composio);
+            const prepared = await composio.prepareProjectSession(requestedComposioKey, chosen.current, undefined, { reuseEarlierUser: !sharedMembership() && !chosen.discovered });
             patch.composio = { ...patch.composio, ...prepared };
           } catch (error) {
             return json(res, 400, { error: error instanceof Error ? error.message : String(error) });
@@ -628,6 +633,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
           if (persisted.anthropic?.key !== undefined) persisted.anthropic.key = "";
           if (persisted.openrouter?.key !== undefined) persisted.openrouter.key = "";
           if (persisted.mistral?.key !== undefined) persisted.mistral.key = "";
+          if (persisted.minimax?.key !== undefined) persisted.minimax.key = "";
           if (persisted.cerebras?.key !== undefined) persisted.cerebras.key = "";
           if (persisted.groq?.key !== undefined) persisted.groq.key = "";
           if (persisted.greenference?.key !== undefined) persisted.greenference.key = "";

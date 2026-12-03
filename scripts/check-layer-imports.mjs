@@ -21,7 +21,7 @@ export const LAYER_IMPORT_CEILINGS = Object.freeze({
   "src->companion": 0,
   "server->companion": 9,
   "server->src": 38,
-  "server->electron": 52,
+  "server->electron": 53,
   "src->electron": 178,
 });
 

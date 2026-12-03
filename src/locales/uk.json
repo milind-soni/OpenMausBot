@@ -1,4 +1,5 @@
 {
+  "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Чернетка",
   "chat.draftBlock.edited": "Змінено",
   "chat.draftBlock.copy": "Копіювати",
@@ -1329,6 +1330,7 @@
   "task.chip": "Гілка",
   "task.newShort": "Нова гілка",
   "task.sharedChat": "Спільний чат",
+  "task.mainThread": "Основний",
   "task.matching": "{count} відповідних гілок",
   "task.list": "Гілки",
   "task.namedList": "Гілки {name}",
@@ -3341,6 +3343,9 @@
   "limits.used": "{engine}: використано {percent}%",
   "limits.atLimit": "{engine}: досягнуто ліміту",
   "limits.resets": "скидання {time}",
+  "limits.unavailable": "ліміт недоступний",
+  "limits.chatGptPlanUnavailable": "OpenAI не надає залишок використання застосункам, у які ввійшли через «Continue with ChatGPT».",
+  "limits.chatGptPlanUsageLink": "Відкрити «Використання» в ChatGPT",
   "limits.windowAtLimit": "Досягнуто ліміту",
   "limits.clearsOnReply": "Зніметься само, щойно {engine} знову відповість.",
   "limits.cardTitle": "Використання {engine}",

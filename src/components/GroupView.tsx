@@ -1,3 +1,4 @@
+import { groupDisplayName } from "@/lib/group-name";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "@/lib/i18n";
 import { useActiveLocale } from "@/lib/use-active-locale";
@@ -411,10 +412,10 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
     const approval = pendingApprovals(group.messages)[0];
     return {
       busy: threadWorking,
-      reply: latestReply(group.messages, (m) => m.from?.name ?? group.name),
-      failure: latestFailure(group.messages, (m) => m.from?.name ?? group.name),
+      reply: latestReply(group.messages, (m) => m.from?.name ?? groupDisplayName(group)),
+      failure: latestFailure(group.messages, (m) => m.from?.name ?? groupDisplayName(group)),
       approval: approval
-        ? { id: approval.requestId, name: approval.message.from?.name ?? speaker?.name ?? group.name }
+        ? { id: approval.requestId, name: approval.message.from?.name ?? speaker?.name ?? groupDisplayName(group) }
         : undefined,
     };
   }, [group.messages, threadWorking, group.name, speaker?.name]);
@@ -448,12 +449,11 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
 
   return (
     <main data-look="chat" className="relative flex h-full min-w-0 flex-1 flex-col bg-app">
-      <ChatBackdrop /><GroupCallOverlay group={group} members={members} />
+      <ChatBackdrop />
       {membersOpen && !remoteClient && !group.dm && (
         <ManageMembersPanel group={group} onClose={closeMembers} triggerRef={membersTriggerRef} />
       )}
       <GlassScrollFrame className="flex-1 [--glass-tint:var(--color-app)]">
-      {/* z-[25]: below the GroupCallOverlay (z-30). */}
       <GlassBar edge="top" fade={!advancedMode && !remoteClient} className="z-[25]">
       {!bare && <RoomHeader
         group={group}
@@ -514,7 +514,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
           style={{ paddingBottom: composerDock.pad }}
           role="log"
           aria-live="off"
-          aria-label={t("room.aria", { name: group.name })}
+          aria-label={t("room.aria", { name: groupDisplayName(group) })}
         >
           {group.messages.length === 0 && (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 py-24 text-center">
@@ -531,7 +531,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
                   />
                 ))}
               </div>
-              <div className="text-[17px] font-semibold text-ink">{group.name}</div>
+              <div className="text-[17px] font-semibold text-ink">{groupDisplayName(group)}</div>
               <div className="max-w-[380px] text-[14px] text-ink-secondary">
                 {groupResponseHint(group, members, { jevOn: jevRoomRoutingOn(state.config) })}
               </div>
@@ -613,6 +613,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
       )}
 
       <div ref={composerDockRef} className="absolute inset-x-0 bottom-0 z-[2] chat-column-dock">
+      <GroupCallOverlay group={group} members={members} />
       <RoomComposer
         key={group.threadId}
         group={group}

@@ -258,6 +258,12 @@ it("shows a settled delegation and its resume in the parent thread, and notifies
     const chips = (await f.messages(f.chief.activeTaskId))
       .filter((message: any) => message.kind === "activity" && message.tool?.name.startsWith("Resumed with "));
     expect(chips.map((message: any) => message.tool.name)).toEqual(["Resumed with Engineering lead results, reviewing"]);
+    const returned = f.evidence().find((turn: any) => turn.botId === f.chief.id && turn.resumed);
+    expect(returned).toBeDefined();
+    const prompt = told(returned);
+    expect(prompt).not.toContain("Now reply to the user's latest message");
+    expect(prompt).toContain("Please have Engineering build and independently verify a CSV export.");
+    expect(prompt).toContain("Implemented and reviewer confirmed checks");
   } finally { stream.close(); }
 }), 45_000);
 

@@ -8,6 +8,7 @@ process.env.OMB_DATA_DIR = mkdtempSync(join(tmpdir(), "omb-skill-share-"));
 
 const library = await import("./skill-library.ts");
 const skills = await import("./skills.ts");
+const { skillsSystemPrompt } = await import("./skills-index.ts");
 const share = await import("./skill-share.ts");
 const { buildSystemPrompt } = await import("./system-prompt.ts");
 const { learnSource } = await import("./skill-learn.ts");
@@ -214,7 +215,7 @@ describe("prompt-cache safety", () => {
   beforeEach(() => { root = library.skillsLibraryRoot(); });
   const systemPrompt = (botId: string, startedAt: number | undefined) =>
     buildSystemPrompt("persona", "soul", [
-      { id: "skills", label: "Skills index", text: skills.skillsSystemPrompt(botId, share.conversationAssignedSkills(botId, mate.assignedSkills, startedAt, root), startedAt) },
+      { id: "skills", label: "Skills index", text: skillsSystemPrompt(botId, share.conversationAssignedSkills(botId, mate.assignedSkills, startedAt, root), startedAt) },
     ]);
 
   it("keeps an existing conversation's system prompt byte-identical after a share and announces the skill once", () => {
