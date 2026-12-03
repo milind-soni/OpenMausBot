@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import { productName } from "@/lib/brand";
 import { t } from "@/lib/i18n";
+import type { LocaleKey } from "@/locales";
 import {
   setFinishedNotifications,
   setNotificationFeed,
@@ -10,17 +12,91 @@ import {
   useNotificationSounds,
   useReportNotifications,
 } from "@/lib/notification-preferences";
+import {
+  allowNotifications, openNotificationSettings, sendTestNotification, useNotificationStatus,
+  type NotificationStatus, type TestOutcome,
+} from "@/lib/notification-status";
 import { requestNotificationPermission } from "@/lib/notify";
 import { SettingRow, Switch } from "./SettingsPrimitives";
 
-export function NotificationRows({ simple = false }: { simple?: boolean }) {
+/** `advanced` adds the finer switches: scheduled reports and the feed. */
+export function NotificationRows({ simple = false, advanced = false }: { simple?: boolean; advanced?: boolean }) {
   return (
     <>
+      <NotificationStatusRow />
       <DeviceNotificationsRow simple={simple} />
-      <ReportNotificationsRow simple={simple} />
+      {advanced && <ReportNotificationsRow simple={simple} />}
       <NotificationSoundsRow simple={simple} />
-      <NotificationFeedRow simple={simple} />
+      {advanced && <NotificationFeedRow simple={simple} />}
     </>
+  );
+}
+
+type StatusWords = { title: LocaleKey; line?: LocaleKey };
+
+const BLOCKED: Record<NotificationStatus["system"], StatusWords> = {
+  mac: { title: "settings.notificationStatus.blockedMac", line: "settings.notificationStatus.blockedLineMac" },
+  windows: { title: "settings.notificationStatus.blockedWindows", line: "settings.notificationStatus.blockedLineWindows" },
+  computer: { title: "settings.notificationStatus.blockedComputer", line: "settings.notificationStatus.blockedLineComputer" },
+  browser: { title: "settings.notificationStatus.blockedBrowser", line: "settings.notificationStatus.blockedLineBrowser" },
+};
+
+/** The words for a status and the last test: what is true now, and the one thing to do next. */
+export function statusWords(status: NotificationStatus, tested: TestOutcome | null): StatusWords {
+  switch (status.kind) {
+    case "on": return { title: "settings.notificationStatus.on", line: tested ? "settings.notificationStatus.tested" : "settings.notificationStatus.onLine" };
+    case "blocked": return BLOCKED[status.system];
+    case "ask": return { title: "settings.notificationStatus.off", line: "settings.notificationStatus.offLine" };
+    case "asking": return { title: "settings.notificationStatus.asking", line: "settings.notificationStatus.askingLine" };
+    case "unavailable": return { title: "settings.notificationStatus.unavailable" };
+  }
+}
+
+/** The one thing to do next. Blocked with a settings page: open it, and once it was opened, a test tells whether it worked. */
+export function statusControl(status: NotificationStatus, settingsOpened: boolean): "settings" | "test" | "allow" | null {
+  switch (status.kind) {
+    case "ask": return "allow";
+    case "unavailable": return null;
+    case "blocked":
+      if (status.settings) return settingsOpened ? "test" : "settings";
+      return status.system === "computer" ? "test" : null;
+    default: return "test";
+  }
+}
+
+/** Whether this app can notify here, and a test that shows one now; on the desktop app what the system itself said. */
+export function NotificationStatusRow() {
+  const { status, testing, tested } = useNotificationStatus();
+  const [, setPermission] = useNotificationPermission();
+  const sounds = useNotificationSounds();
+  const [settingsOpened, setSettingsOpened] = useState(false);
+  if (!status) return null;
+  const app = productName();
+  const note = { title: t("settings.notificationStatus.testTitle", { app }), body: t("settings.notificationStatus.testBody"), silent: !sounds };
+  const words = statusWords(status, tested);
+  const control = statusControl(status, settingsOpened);
+  const settingsLabel = t(status.system === "mac" ? "settings.notificationStatus.openSystemSettings" : "settings.notificationStatus.openSettings");
+  const allow = async () => {
+    const permission = await allowNotifications(note);
+    if (!permission) return;
+    setPermission(permission);
+    if (permission === "granted") setFinishedNotifications(true);
+  };
+  return (
+    <div data-settings-block="notification-status" className="contents">
+      <SettingRow title={t(words.title, { app })} subtitle={words.line && t(words.line, { app })}>
+        {control === "settings" && (
+          <button type="button" className="ui-button" onClick={() => void openNotificationSettings().then(setSettingsOpened)}>{settingsLabel}</button>
+        )}
+        {control === "test" && (
+          <button type="button" className="ui-button" disabled={testing} aria-busy={testing || undefined} data-notification-test=""
+            onClick={() => void sendTestNotification(note).then(() => setSettingsOpened(false))}>{t("settings.notificationStatus.test")}</button>
+        )}
+        {control === "allow" && (
+          <button type="button" className="ui-button" disabled={testing} onClick={() => void allow()}>{t("settings.notificationStatus.allow")}</button>
+        )}
+      </SettingRow>
+    </div>
   );
 }
 
