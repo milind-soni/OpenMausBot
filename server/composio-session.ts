@@ -18,6 +18,7 @@ import {
   type ConnectedAccountResponse,
   type AuthConfigMap,
 } from "./composio-project.ts";
+import { foreignUser, rememberSessionLimits, sessionLimits, sessionLimitsCurrent } from "./composio-user-choice.ts";
 
 const sessionResponseSchema = z.object({
   session_id: z.string().min(1),
@@ -48,6 +49,8 @@ interface SessionCreateRequest {
   multi_account: typeof MULTI_ACCOUNT_CONFIG;
   /** Sent only when the project has configs: an empty map pins "no custom auth" for the Session. */
   auth_configs?: AuthConfigMap;
+  toolkits?: { disable: string[] };
+  connected_accounts?: Record<string, string[]>;
 }
 
 /** A user's own project key wins over the managed broker; "" means cleared, so the broker takes over again. */
@@ -125,16 +128,25 @@ function authConfigsReady(session: SessionResponse, wanted: AuthConfigMap): bool
   return sessionCoversAuthConfigs(session, wanted) || authConfigUpgradeAttempted.has(authConfigsKey(session.session_id, wanted));
 }
 
+/** A Session keeps the toolkits and accounts it was made with, so new limits need a new Session. */
+function limitsReady(apiKey: string, session: SessionResponse, userId: string | undefined): boolean {
+  const user = session.config?.user_id ?? userId;
+  return !user || sessionLimitsCurrent(apiKey, session.session_id, user);
+}
+
 const REFUSED_SESSION_STATUSES = new Set([400, 404, 409, 422]);
 
 /** An auth config Composio refuses is left out of the new Session (all of them, if its answer names none): no config
  * may block the rest. */
 async function createProjectSession(apiKey: string, userId: string, authConfigs: AuthConfigMap): Promise<string> {
+  const { signature, ...limits } = sessionLimits(apiKey, userId);
   const post = (configs: AuthConfigMap) => {
     const sessionRequest: SessionCreateRequest = {
       user_id: userId,
-      manage_connections: { enable: true, enable_wait_for_connections: true, enable_connection_removal: true },
+      // Security: a bot never deletes an account of the person's own Composio user, which this app did not make.
+      manage_connections: { enable: true, enable_wait_for_connections: true, enable_connection_removal: !foreignUser(userId) },
       multi_account: MULTI_ACCOUNT_CONFIG,
+      ...limits,
     };
     if (Object.keys(configs).length) sessionRequest.auth_configs = configs;
     return fetch(`${apiBase()}/tool_router/session`, {
@@ -158,6 +170,7 @@ async function createProjectSession(apiKey: string, userId: string, authConfigs:
   if (!res.ok) throw new Error(await responseError(res, `Composio rejected this key (HTTP ${res.status})`));
   const session = parseSessionResponse(sessionResponseSchema.parse(await res.json()));
   authConfigUpgradeAttempted.add(authConfigsKey(session.session_id, authConfigs));
+  rememberSessionLimits(apiKey, session.session_id, signature);
   return session.session_id;
 }
 
@@ -201,7 +214,7 @@ export async function prepareProjectSession(
   let priorUserId = current?.userId;
   if (trimmed === current?.apiKey && current.sessionId) {
     const existing = await getProjectSession(trimmed, current.sessionId);
-    if (existing && supportsMultiAccount(existing) && authConfigsReady(existing, authConfigs)) {
+    if (existing && supportsMultiAccount(existing) && authConfigsReady(existing, authConfigs) && limitsReady(trimmed, existing, current.userId)) {
       return {
         apiKey: trimmed,
         userId: existing.config?.user_id ?? current.userId ?? `openmausbot_${randomUUID()}`,
@@ -291,7 +304,7 @@ export async function ensureProjectSession(cfg: AppConfig, wanted?: AuthConfigMa
     const existing = await getProjectSession(apiKey, composio.sessionId);
     // Security: a member's Session is used only while it is their own Composio user's, never the team's or another member's.
     if (member && existing?.config?.user_id && existing.config.user_id !== composio.userId) delete composio.sessionId;
-    else if (existing && (supportsMultiAccount(existing) || multiAccountUpgradeAttempted.has(existing.session_id))) {
+    else if (existing && (supportsMultiAccount(existing) || multiAccountUpgradeAttempted.has(existing.session_id)) && limitsReady(apiKey, existing, composio.userId)) {
       if (authConfigsReady(existing, configs)) return existing;
       const named = await nameAuthConfigsInPlace(apiKey, existing, configs);
       if (named) return named;

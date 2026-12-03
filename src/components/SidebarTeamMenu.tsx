@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowDown, ArrowUp, CheckCheck, Loader2, Pause, Play, Share2, SlidersHorizontal, SquarePen, Trash2, UserPlus, Users } from "lucide-react";
+import { ArrowDown, ArrowUp, CheckCheck, LayoutTemplate, Loader2, Pause, Play, SlidersHorizontal, SquarePen, Trash2, UserPlus, Users } from "lucide-react";
 import { isPausedHere, setPaused } from "@/lib/bot-pause";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { cn } from "@/lib/cn";
@@ -87,7 +87,7 @@ export function TeamMenuItems({ onAddBots, onManagePeople, onRename, onShare, on
       {onSetForAll && <button type="button" role="menuitem" data-team-settings className={item} onClick={onSetForAll}><SlidersHorizontal size={16} /><Label>{t("teamSettings.menu")}</Label></button>}
       {department !== undefined && <PauseDepartment name={department} className={cn(item, "disabled:opacity-60")} onDone={onRead ?? (() => {})} />}
       {department !== undefined && <MarkDepartmentRead name={department} className={cn(item, "disabled:opacity-60")} onDone={onRead ?? (() => {})} />}
-      {onShare && <button type="button" role="menuitem" className={item} onClick={onShare}><Share2 size={16} /><Label>{t("team.shareDepartment")}</Label></button>}
+      {onShare && <button type="button" role="menuitem" data-team-save-template className={item} onClick={onShare}><LayoutTemplate size={16} /><Label>{t("team.saveAsTemplate")}</Label></button>}
       {onMoveUp && <button type="button" role="menuitem" data-team-move-up className={item} onClick={onMoveUp}><ArrowUp size={16} /><Label>{t("team.moveUp")}</Label></button>}
       {onMoveDown && <button type="button" role="menuitem" data-team-move-down className={item} onClick={onMoveDown}><ArrowDown size={16} /><Label>{t("team.moveDown")}</Label></button>}
       {onDelete && <><div role="separator" className={MENU_ITEM_SEPARATOR} /><button type="button" role="menuitem" data-team-delete className={cn(item, "text-danger [&>svg]:text-danger")} onClick={onDelete}><Trash2 size={16} /><Label>{t("team.delete")}</Label></button></>}

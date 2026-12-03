@@ -8,7 +8,7 @@ export function sendReceipt(receipt: unknown) {
   const message = isRecord(body.message) ? body.message : undefined;
   return {
     ...(message && typeof message.id === "string" ? { messageId: message.id, at: message.at } : {}),
-    ...(body.queued === true ? { queued: true, queueId: body.queueId } : {}),
+    ...(body.queued === true ? { queued: true, queueId: body.queueId, ...(typeof body.at === "number" ? { at: body.at } : {}) } : {}),
     ...(body.steered === true ? { steered: true } : {}),
   };
 }

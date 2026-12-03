@@ -215,6 +215,7 @@ describe("Automations page", () => {
     const html = markup(createElement(RoutinesPage, { onBack: vi.fn(), onOpenRoom: vi.fn() }));
     expect(html).toContain("Your bots can do things on their own.");
     expect(html).toContain("Try: every morning, summarize my inbox");
+    expect(html.match(/>New<\/button>/g), "the empty list's own New is the only one").toHaveLength(1);
     click(buttons(page()).get("Try: every morning, summarize my inbox"));
     expect(page().find(named("NewAutomation"))!.props.initialText).toBe("every morning, summarize my inbox");
   });

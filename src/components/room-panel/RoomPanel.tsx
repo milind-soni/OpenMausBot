@@ -1,3 +1,4 @@
+import { groupDisplayName } from "@/lib/group-name";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRight, FileText, Folder, MessagesSquare, Users, X } from "lucide-react";
@@ -34,7 +35,7 @@ function RoomHero({ group, members }: { group: Group; members: Bot[] }) {
           <BotAvatar key={member.id} bot={member} state="happy" size={52} animated={false} />
         ))}
       </div>
-      <h2 id="room-panel-title" className="mt-2.5 max-w-full truncate px-1.5 text-[18px] font-semibold text-ink">{group.name}</h2>
+      <h2 id="room-panel-title" className="mt-2.5 max-w-full truncate px-1.5 text-[18px] font-semibold text-ink">{groupDisplayName(group)}</h2>
       {group.description && <p className="mt-px line-clamp-2 max-w-full text-[13px] text-ink-secondary">{group.description}</p>}
     </div>
   );
@@ -220,8 +221,8 @@ export function RoomPanel({ group, overlay = false }: { group: Group; overlay?: 
             </>
           ) : (
             <div data-panel-page-view={page}>
-              <span id="room-panel-title" className="sr-only">{group.name}</span>
-              <PageHeader back={group.name} title={t(PAGES[page].title)} intro={t(PAGES[page].intro)} onBack={back} />
+              <span id="room-panel-title" className="sr-only">{groupDisplayName(group)}</span>
+              <PageHeader back={groupDisplayName(group)} title={t(PAGES[page].title)} intro={t(PAGES[page].intro)} onBack={back} />
               <div className="mt-4 flex flex-col gap-3">
                 {page === "responder" ? <ResponderPage group={group} members={members} /> : <RoomWorkingFolder group={group} heading={false} />}
               </div>

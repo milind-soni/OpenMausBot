@@ -36,6 +36,8 @@ export interface RefusedHandoffDeps {
   inbox(): { deliver(person: string, delivery: Delivery): unknown };
   /** The language of a line in this conversation. */
   language(threadId: string): string | undefined;
+  /** Shows the people in this conversation that `from` could not reach `target`. */
+  showRefused?(threadId: string, from: RosterMember, target: RosterMember): void;
 }
 
 export function createRefusedHandoffs(deps: RefusedHandoffDeps) {
@@ -49,8 +51,14 @@ export function createRefusedHandoffs(deps: RefusedHandoffDeps) {
   }
 
   return {
-    /** A coordinate_bots call came back: remembers the bots the run that made it could not reach, and forgets one it has reached since. */
+    /** A coordinate_bots call came back: shows each bot it could not reach, and for a run remembers them, forgetting one it has reached since. */
     settled(threadId: string, from: RosterMember, named: readonly string[], status: number, run: Run | undefined): void {
+      if (status >= 400 && deps.showRefused) {
+        for (const raw of named) {
+          const target = unreachableTeammate(deps.bots(), from, raw, (bot) => deps.hides?.(from, bot) === true);
+          if (target) deps.showRefused(threadId, from, target);
+        }
+      }
       if (!run) return;
       // The run must still hold this conversation: another run's answer is not this one's.
       if (deps.runOf(threadId)?.id !== run.id) return;

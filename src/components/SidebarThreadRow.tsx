@@ -117,18 +117,38 @@ export function partitionHelperThreads<T extends ThreadRowTask>(tasks: T[], acti
 }
 
 export function HelperThreadGroup<T>({ tasks, renderThread }: { tasks: T[]; renderThread: (task: T) => ReactNode }) {
+  return <FoldedThreadGroup kind="helper" label={t("task.helperGroup")} tasks={tasks} renderThread={renderThread} />;
+}
+
+/** A closed group of thread rows under a heading with its count, opened in place. */
+function FoldedThreadGroup<T>({ kind, label, tasks, renderThread }: { kind: "helper" | "archived"; label: string; tasks: T[]; renderThread: (task: T) => ReactNode }) {
   const [open, setOpen] = useState(false);
   if (tasks.length === 0) return null;
-  const label = t("task.helperGroup");
-  return <div data-sidebar-helper-threads="">
+  return <div data-sidebar-helper-threads={kind === "helper" ? "" : undefined} data-sidebar-archived-threads={kind === "archived" ? "" : undefined}>
     <button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)} aria-label={t(open ? "task.collapseNamed" : "task.expandNamed", { name: label })}
-      className="flex min-h-8 w-full items-center gap-1.5 rounded-md py-1 pl-1.5 pr-3 text-left text-[12px] text-ink-secondary hover:bg-raised/30 hover:text-ink">
-      <ChevronRight aria-hidden="true" size={12} className={cn("shrink-0 transition-transform", open && "rotate-90")} />
+      className="flex min-h-8 w-full items-center gap-1.5 rounded-md py-1 ps-1.5 pe-3 text-start text-[12px] text-ink-secondary hover:bg-raised/30 hover:text-ink">
+      <ChevronRight aria-hidden="true" size={12} className={cn("shrink-0 transition-transform", open ? "rotate-90" : "rtl:-scale-x-100")} />
       <span className="truncate">{label}</span>
       <span className="shrink-0 text-[12px] opacity-50">{tasks.length}</span>
     </button>
     {open && <div role="group" aria-label={label}>{tasks.map(renderThread)}</div>}
   </div>;
+}
+
+/** Archived chats leave the open list. The one on screen, the bot's main chat, and a pinned chat stay where they are. */
+export function sidebarArchivedThreads<T extends ThreadRowTask>(tasks: T[], activeId: string, mainId?: string): T[] {
+  return orderedThreadList(tasks.filter((task) => isArchived(task) && task.pinned !== true && task.threadId !== activeId && task.threadId !== mainId));
+}
+
+/** Search, bulk selection and Show all keep every chat in place. Otherwise archived chats move into their own section. */
+export function archivedAside<T extends ThreadRowTask>(ownTasks: T[], activeId: string, mainId: string | undefined, query: string, inPlace: boolean): { archived: T[]; away: (task: { threadId: string }) => boolean } {
+  const archived = query.trim() || inPlace ? [] : sidebarArchivedThreads(ownTasks, activeId, mainId);
+  const awayIds = new Set(archived.map((task) => task.threadId));
+  return { archived, away: (task) => awayIds.has(task.threadId) };
+}
+
+export function ArchivedThreadGroup<T>({ tasks, renderThread }: { tasks: T[]; renderThread: (task: T) => ReactNode }) {
+  return <FoldedThreadGroup kind="archived" label={t("task.archivedGroup")} tasks={tasks} renderThread={renderThread} />;
 }
 
 const UNGROUPED_THREAD_LIMIT = 10;
