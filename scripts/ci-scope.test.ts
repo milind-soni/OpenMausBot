@@ -643,6 +643,8 @@ describe("jobs that load only part of the server", () => {
     expect(reached("evals/runners/run-evals.ts")).toEqual(["behavior-evals"]);
     expect(reached("evals/README.md")).toEqual(["behavior-evals"]);
     expect(reached("Dockerfile")).toEqual(["browser-driver"]);
+    // The bundled skills, which the server reads from skills/ when it starts.
+    expect(reached("skills/pdf/SKILL.md")).toEqual(["behavior-evals"]);
     expect(reached("server/testing/setup.ts")).toEqual(["browser-driver", "browser-identity", "behavior-evals"]);
     // Browser identity's fixture and the evals start the server by its path (join(ROOT, "server", "index.ts")); the
     // browser driver does not.
@@ -652,6 +654,18 @@ describe("jobs that load only part of the server", () => {
     for (const job of ["build", "linux-tests", "packaged-server", "electron-smokes", "foss", "ui-smoke", "package-linux", "browser-identity", "behavior-evals"]) {
       expect(scope.checks, job).toContain(job);
     }
+  });
+
+  it("runs behavior evals for a file only its typecheck reads, through a type-only import", () => {
+    // tsc -p evals/tsconfig.json follows `import type`; no other typecheck covers evals/.
+    const loads = importGraph(ROOT).closure(tracked.filter((file) => file.startsWith("evals/")));
+    expect(loads).toContain("server/activity.ts");
+    expect(readFileSync(join(ROOT, "server/activity.ts"), "utf8")).toMatch(/import type [^;]*"\.\.\/shared\/activity\.ts"/);
+    expect(loads).not.toContain("shared/activity.ts");
+    expect(reach["behavior-evals"]("shared/activity.ts")).toBe(true);
+    expect(selectCiScope(["shared/activity.ts"], { reach }).checks).toContain("behavior-evals");
+    // A JavaScript module's declaration file is what tsc reads for it.
+    expect(importGraph(ROOT, { types: true }).imports("server/browser/egress/policy.ts")).toContain("electron/egress-addresses.d.mts");
   });
 
   it("counts a file beside one a job loads, other than code, as read by it", () => {
@@ -712,13 +726,13 @@ describe("the renderer's tests on a renderer change", () => {
         return renderer(target) && existsSync(join(ROOT, target));
       }) || /(?:join|resolve)\(\s*ROOT\s*,\s*["'`](?:src|public)["'`]/.test(text) || /\[[^\]\n]*["'`]server["'`][^\]\n]*["'`]src["'`]/.test(text);
     };
-    const tests = ["server", "shared", "packages", "companion", "enterprise", "evals", "cloudflare"]
+    const tests = ["server", "shared", "packages", "companion", "enterprise", "evals", "cloudflare", "connector"]
       .flatMap((directory) => codeFiles(join(ROOT, directory)))
       .map((file) => relative(ROOT, file).split("\\").join("/"))
       .filter((file) => /\.(?:test|node-test)\.[cm]?[jt]sx?$/.test(file));
     // Every file that loads, at any depth, a renderer file or a file that reads one: one walk back from those.
     const { imports } = importGraph(ROOT);
-    const code = ["server", "shared", "packages", "companion", "enterprise", "evals", "cloudflare", "src", "scripts", "electron"]
+    const code = ["server", "shared", "packages", "companion", "enterprise", "evals", "cloudflare", "connector", "src", "scripts", "electron"]
       .flatMap((directory) => codeFiles(join(ROOT, directory))).map((file) => relative(ROOT, file).split("\\").join("/"));
     const loadedBy = new Map<string, string[]>();
     for (const file of code) for (const target of imports(file)) loadedBy.set(target, [...loadedBy.get(target) ?? [], file]);

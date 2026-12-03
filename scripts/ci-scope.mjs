@@ -348,8 +348,10 @@ export const IMPORT_SCOPED_JOBS = {
   // `docker build --target runtime`: the runtime stage copies nothing from the repository but these.
   "browser-driver": { paths: ["Dockerfile", ".dockerignore"] },
   "browser-identity": { paths: [] },
-  // `pnpm eval` and the evals' own config and tsconfig live under evals/.
-  "behavior-evals": { paths: ["evals/"] },
+  // `pnpm eval` and the evals' own config and tsconfig live under evals/. The job typechecks evals/ (tsc -p
+  // evals/tsconfig.json, which nothing else runs), so it follows type-only imports too; the bundled skills are read from
+  // skills/ when the server starts (server/skill-library.ts).
+  "behavior-evals": { paths: ["evals/", "skills/"], types: true },
 };
 
 /** Every test's setup (vite.config.ts, evals/vitest.config.ts). */
@@ -358,12 +360,12 @@ const TEST_SETUP = ["server/testing/setup.ts", "src/testing/all-locales.ts"];
 /** Whether a changed file can affect each import-scoped job, from the repository at `root` and its file list. A job
  * whose test files cannot be found (a partial checkout) is reached by every file. */
 export function jobReach(root, trackedFiles) {
-  const { closure } = importGraph(root);
+  const graphs = { loads: importGraph(root), types: importGraph(root, { types: true }) };
   const tests = trackedFiles.filter((file) => /\.test\.[cm]?[jt]sx?$/.test(file));
-  return Object.fromEntries(Object.entries(IMPORT_SCOPED_JOBS).map(([job, { paths }]) => {
+  return Object.fromEntries(Object.entries(IMPORT_SCOPED_JOBS).map(([job, { paths, types = false }]) => {
     const entries = JOB_TESTS[job].flatMap((filter) => (filter.endsWith("/") ? trackedFiles : tests).filter((file) => file.includes(filter)));
     if (entries.length === 0) return [job, () => true];
-    const loaded = new Set(closure([...entries, ...TEST_SETUP]));
+    const loaded = new Set(graphs[types ? "types" : "loads"].closure([...entries, ...TEST_SETUP]));
     // A file the code reads by its path rather than imports: anything but code beside a file the job loads.
     const folders = new Set([...loaded].map((file) => dirname(file)));
     return [job, (file) => loaded.has(file) || (!CODE.test(file) && folders.has(dirname(file)))

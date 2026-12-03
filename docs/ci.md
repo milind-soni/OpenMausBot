@@ -50,8 +50,11 @@ run the union of their jobs. Why the mapping is what it is:
   (and every test's setup) at the PR's commit, with the paths code names
   beside it (`new URL("./x", import.meta.url)`, `join(ROOT, ...)`): a change
   runs the job when it touches a file they load, a file other than code beside
-  one (something read by its path), `evals/` for the evals, or the Dockerfile
-  for the driver's container leg. The browser driver loads about a fifth of
+  one (something read by its path), `evals/` and `skills/` (the bundled skills
+  the server reads when it starts) for the evals, or the Dockerfile for the
+  driver's container leg. The evals job also typechecks `evals/`, which no
+  other job does, so its graph follows type-only imports and declaration files
+  as tsc does. The browser driver loads about a fifth of
   the server; browser identity's fixture and the evals start the server, so
   they skip only a server change outside the server's own graph.
   `scripts/ci-scope.test.ts` fails when the driver's code starts a new Node
