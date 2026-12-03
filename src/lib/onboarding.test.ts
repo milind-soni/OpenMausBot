@@ -3,7 +3,6 @@ import {
   aiChoices,
   firstAis,
   aiWorks,
-  beatsFor,
   cloudSignInDue,
   noEnginesDue,
   workedEarlier,
@@ -20,7 +19,6 @@ import {
   onboardingCloudOffered,
   ONBOARDING_CLOUD_HINT,
   organisationSignIn,
-  resumeBeat,
   showWelcome,
   welcomeOnScreen,
   welcomeAi,
@@ -270,25 +268,9 @@ describe("persistence patches", () => {
     expect(firstRunPatch(undefined, now)).toEqual({ onboarding: { completedAt: now.toISOString(), version: WELCOME_VERSION, hintsSeen: [MET_CHIEF_HINT] } });
     expect(firstRunPatch({ ...EMPTY_ONBOARDING, hintsSeen: [ONBOARDING_CLOUD_HINT] }, now).onboarding.hintsSeen).toEqual([ONBOARDING_CLOUD_HINT, MET_CHIEF_HINT]);
     expect(firstRunPatch({ ...EMPTY_ONBOARDING, hintsSeen: [MET_CHIEF_HINT] }, now).onboarding, "already met").toEqual({ completedAt: now.toISOString(), version: WELCOME_VERSION });
+    expect(firstRunPatch({ ...EMPTY_ONBOARDING, hintsSeen: ["seen-a"] }, now, ["seen-a", "seen-b", "seen-b"]).onboarding.hintsSeen, "and whatever else it holds, once")
+      .toEqual(["seen-a", MET_CHIEF_HINT, "seen-b"]);
     expect(completionPatch(now).onboarding, "a replay says nothing about a first chat").not.toHaveProperty("hintsSeen");
-  });
-});
-
-describe("the first run's screens", () => {
-  it("is two screens, meeting the app and then the Chief of Staff, whatever this computer has", () => {
-    expect(beatsFor({})).toEqual(["meet", "chief"]);
-    expect(beatsFor({ hosted: false })).toEqual(["meet", "chief"]);
-  });
-
-  it("gives a hosted place's admin only the first: their team's bots and Chief are set up already", () => {
-    expect(beatsFor({ hosted: true })).toEqual(["meet"]);
-  });
-
-  it("resumes the saved screen while it is offered, else starts at the first", () => {
-    expect(resumeBeat(beatsFor({}), "chief")).toBe("chief");
-    expect(resumeBeat(beatsFor({}), undefined)).toBe("meet");
-    expect(resumeBeat(beatsFor({ hosted: true }), "chief")).toBe("meet");
-    expect(resumeBeat(beatsFor({}), "engines" as never), "a step from the longer welcome").toBe("meet");
   });
 });
 

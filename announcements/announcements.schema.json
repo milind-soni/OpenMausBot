@@ -64,7 +64,8 @@
                     "ru",
                     "it",
                     "ko",
-                    "th"
+                    "th",
+                    "fa"
                   ]
                 },
                 "additionalProperties": {
@@ -104,7 +105,8 @@
                     "ru",
                     "it",
                     "ko",
-                    "th"
+                    "th",
+                    "fa"
                   ]
                 },
                 "additionalProperties": {
@@ -144,7 +146,8 @@
                     "ru",
                     "it",
                     "ko",
-                    "th"
+                    "th",
+                    "fa"
                   ]
                 },
                 "additionalProperties": {
@@ -193,7 +196,8 @@
                             "ru",
                             "it",
                             "ko",
-                            "th"
+                            "th",
+                            "fa"
                           ]
                         },
                         "additionalProperties": {
@@ -267,7 +271,8 @@
                         "ru",
                         "it",
                         "ko",
-                        "th"
+                        "th",
+                        "fa"
                       ]
                     },
                     "additionalProperties": {
@@ -353,7 +358,8 @@
                         "ru",
                         "it",
                         "ko",
-                        "th"
+                        "th",
+                        "fa"
                       ]
                     },
                     "additionalProperties": {
@@ -500,7 +506,8 @@
                     "ru",
                     "it",
                     "ko",
-                    "th"
+                    "th",
+                    "fa"
                   ]
                 }
               },

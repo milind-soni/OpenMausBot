@@ -121,7 +121,7 @@ shows it again to everyone.
 **Text** is plain text: either one string (English), or one per language with English among them:
 `{ "en": "Hello", "de": "Hallo", "pt-br": "Olá" }`. The app shows the person's language, else its language without the
 region, else English. Languages: `en`, `de`, `es`, `fr`, `hi`, `id`, `ja`, `pt-br`, `zh`, `zh-tw`, `uk`, `vi`, `tr`, `pl`,
-`ru`, `it`, `ko`, `th`. Nothing is read as markup: `<b>` shows as `<b>`, and there is no bold or link inside the body. Control
+`ru`, `it`, `ko`, `th`, `fa`. Nothing is read as markup: `<b>` shows as `<b>`, and there is no bold or link inside the body. Control
 characters and characters that reorder or hide text are refused.
 
 **An action** is exactly one of:

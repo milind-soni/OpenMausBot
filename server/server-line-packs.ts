@@ -3,6 +3,7 @@
 // English. Only tests that load this read a translation, so only they run with the locale tests (scripts/ci-scope.mjs).
 import de from "../src/locales/de.json" with { type: "json" };
 import es from "../src/locales/es.json" with { type: "json" };
+import fa from "../src/locales/fa.json" with { type: "json" };
 import fr from "../src/locales/fr.json" with { type: "json" };
 import hi from "../src/locales/hi.json" with { type: "json" };
 import id from "../src/locales/id.json" with { type: "json" };
@@ -20,4 +21,4 @@ import zhTw from "../src/locales/zh-tw.json" with { type: "json" };
 import zh from "../src/locales/zh.json" with { type: "json" };
 import { addServerLinePacks } from "./server-lines.ts";
 
-addServerLinePacks({ de, es, fr, hi, id, it, ja, ko, pl, "pt-br": ptBr, ru, th, tr, uk, vi, zh, "zh-tw": zhTw });
+addServerLinePacks({ de, es, fa, fr, hi, id, it, ja, ko, pl, "pt-br": ptBr, ru, th, tr, uk, vi, zh, "zh-tw": zhTw });

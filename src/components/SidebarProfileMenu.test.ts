@@ -431,6 +431,28 @@ describe("Simple mode's account menu", () => {
     expect(simpleUpdateTop(null)).toBeNull();
   });
 
+  it("has Team map only on a team, and Create a team in its place for someone with no team who may start one", () => {
+    const start = vi.fn();
+    const solo = toolMenuItems({ activeView: "chat", automationsNeedYou: false, onAutomations: noop, onCreateTeam: start });
+    expect(solo.map((item) => item.key)).toEqual(["automations", "create-team"]);
+    expect(solo[1]).toMatchObject({ label: "Create a team" });
+    solo[1]!.onSelect();
+    expect(start).toHaveBeenCalledOnce();
+    expect(toolMenuItems({ activeView: "chat", automationsNeedYou: false, onAutomations: noop }).map((item) => item.key), "where no team may be started here").toEqual(["automations"]);
+    expect(toolMenuItems({ activeView: "chat", automationsNeedYou: false, onAutomations: noop, onTeamMap: noop, onCreateTeam: start }).map((item) => item.key)).toEqual(["automations", "team-map"]);
+  });
+
+  it("puts a team's Invite people right under its header, for whoever may invite", () => {
+    const invite = vi.fn();
+    const items = build({ header: { name: "Acme", line: "Owner · Olive", avatar: null, onOpen: noop }, invite });
+    expect(groups(items)[0]).toEqual(["account", "invite"]);
+    expect(items[0]).toMatchObject({ label: "Acme", subtitle: "Owner · Olive" });
+    expect(items[1]).toMatchObject({ label: "Invite people" });
+    items[1]!.onSelect();
+    expect(invite).toHaveBeenCalledOnce();
+    expect(groups(build())[0], "nobody to invite from here").toEqual(["account"]);
+  });
+
   it("adds Files once My Cloud's files are ready and Archived bots while there are any, after Team map", () => {
     const open = vi.fn();
     const items = toolMenuItems({ activeView: "files", automationsNeedYou: false, onAutomations: noop, onTeamMap: noop, onFiles: noop, archived: { count: 3, open } });
