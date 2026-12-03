@@ -1054,9 +1054,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       // Project-only settings still find the personal memory and rules via ancestors when the bot lives under HOME.
       if (isolated) own.claudeMdExcludes = [join(homedir(), ".claude", "CLAUDE.md"), join(homedir(), ".claude", "rules", "**")];
       if (hooks) own.hooks = claudeHookSettings(HOOK_HELPER_PATH);
-      // OMB_CLAUDE_USER_HOOKS=1: the user's own hooks reach a turn whose --setting-sources would exclude them. A
-      // hook is a command, so this is opt-in and a confined guest never gains it; --setting-sources stays project.
-      if (projectSettingsOnly && !shellOff(turn) && turnEnvironment.OMB_CLAUDE_USER_HOOKS === "1") {
+      // OMB_CLAUDE_USER_HOOKS=1: the user's own hooks reach a turn whose --setting-sources would exclude them. A hook is
+      // a command, so only this process's own environment turns it on (never an engine's saved environment), a confined
+      // guest never gains it, and --setting-sources stays project.
+      if (projectSettingsOnly && !shellOff(turn) && process.env.OMB_CLAUDE_USER_HOOKS === "1") {
         const userHooks = withUserClaudeHooks(own.hooks as Record<string, unknown> | undefined, env);
         if (userHooks) own.hooks = userHooks;
       }

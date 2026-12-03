@@ -546,6 +546,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
   });
 
   afterEach(async () => {
+    delete process.env.OMB_CLAUDE_USER_HOOKS;
     delete process.env.FAKE_CLAUDE_MODE;
     delete process.env.FAKE_CLAUDE_AUTO_UNAVAILABLE_MODELS;
     delete process.env.FAKE_CLAUDE_DUMP;
@@ -2197,10 +2198,11 @@ describe("ClaudeDriver turns (fake CLI)", () => {
   it("merges the user's own hooks into the turn when OMB_CLAUDE_USER_HOOKS=1", async () => {
     const account = join(scratch, "hooks-account");
     mkdirSync(account);
-    const userHooks = { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "rtk hook claude" }] }], SessionStart: [{ matcher: "", hooks: [{ type: "command", command: "user-echo" }] }] };
+    const userHooks = { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "user-pre-tool-hook" }] }], SessionStart: [{ matcher: "", hooks: [{ type: "command", command: "user-echo" }] }] };
     writeFileSync(join(account, "settings.json"), JSON.stringify({ hooks: userHooks, permissions: { defaultMode: "bypassPermissions" } }));
     const dump = join(scratch, "user-hooks.json");
-    await create(undefined, { FAKE_CLAUDE_DUMP: dump, OMB_CLAUDE_USER_HOOKS: "1" }, { configDir: account });
+    process.env.OMB_CLAUDE_USER_HOOKS = "1";
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump }, { configDir: account });
     await instance.adapter.sendTurn({ threadId: "t-user-hooks", text: "hi", integrations: { hooks: { url: "http://127.0.0.1:1/hooks", token: "bearer" } } });
     await recorder.until((e) => e.type === "turn.completed");
     const seen = JSON.parse(readFileSync(dump, "utf8"));
@@ -2211,12 +2213,12 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.settings).not.toHaveProperty("permissions");
   });
 
-  it("keeps the user's own hooks out unless OMB_CLAUDE_USER_HOOKS=1", async () => {
+  it("keeps the user's own hooks out unless OMB_CLAUDE_USER_HOOKS=1 is on this process, not an engine's saved environment", async () => {
     const account = join(scratch, "hooks-off");
     mkdirSync(account);
-    writeFileSync(join(account, "settings.json"), JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "rtk hook claude" }] }] } }));
+    writeFileSync(join(account, "settings.json"), JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "user-pre-tool-hook" }] }] } }));
     const dump = join(scratch, "user-hooks-off.json");
-    await create(undefined, { FAKE_CLAUDE_DUMP: dump }, { configDir: account });
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump, OMB_CLAUDE_USER_HOOKS: "1" }, { configDir: account });
     await instance.adapter.sendTurn({ threadId: "t-user-hooks-off", text: "hi" });
     await recorder.until((e) => e.type === "turn.completed");
     const seen = JSON.parse(readFileSync(dump, "utf8"));
@@ -2228,7 +2230,8 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     mkdirSync(account);
     writeFileSync(join(account, "settings.json"), "{ not json");
     const dump = join(scratch, "user-hooks-broken.json");
-    await create(undefined, { FAKE_CLAUDE_DUMP: dump, OMB_CLAUDE_USER_HOOKS: "1" }, { configDir: account });
+    process.env.OMB_CLAUDE_USER_HOOKS = "1";
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump }, { configDir: account });
     await instance.adapter.sendTurn({ threadId: "t-user-hooks-broken", text: "hi" });
     await recorder.until((e) => e.type === "turn.completed");
     const seen = JSON.parse(readFileSync(dump, "utf8"));
