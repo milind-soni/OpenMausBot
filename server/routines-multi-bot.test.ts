@@ -102,9 +102,9 @@ describe("routine bots", () => {
     expect(routine.botIds).toEqual(["bot-a", "bot-b"]);
     expect(new RoutineManager(h.options).listRoutines()[0].botIds).toEqual(["bot-a", "bot-b"]);
     expect(loadRoutine({ ...routine, botIds: ["bot-a"] }, START)?.botIds).toBeUndefined();
-    expect(h.manager.update(routine.id, { botId: "bot-b" }).botIds).toEqual(["bot-b", "bot-a"]);
-    expect(h.manager.update(routine.id, { botId: "bot-c" }).botIds).toEqual(["bot-c", "bot-a"]);
-    expect(h.manager.update(routine.id, { botIds: null }).botIds).toBeUndefined();
+    expect(h.manager.update(routine.id, { botId: "bot-b" })!.botIds).toEqual(["bot-b", "bot-a"]);
+    expect(h.manager.update(routine.id, { botId: "bot-c" })!.botIds).toEqual(["bot-c", "bot-a"]);
+    expect(h.manager.update(routine.id, { botIds: null })!.botIds).toBeUndefined();
   });
 
   it("refuses several bots for a kept conversation, a chosen model or a routine that runs once", () => {
@@ -130,7 +130,7 @@ describe("routine bots", () => {
     expect(h.manager.listRoutines()[0].botIds).toEqual(["bot-a", "bot-c"]);
     h.manager.removeForBot("bot-c");
     expect(h.manager.listRoutines()[0].botIds).toBeUndefined();
-    expect(h.manager.update(routine.id, { enabled: false }).enabled).toBe(false);
+    expect(h.manager.update(routine.id, { enabled: false })!.enabled).toBe(false);
     expect(new RoutineManager(h.options).listRoutines()[0].botIds).toBeUndefined();
   });
 });

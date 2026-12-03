@@ -33,7 +33,7 @@ export const onLane = (run: Pick<RoutineRun, "routineId" | "botId">, routineId: 
 
 /** The id its scheduled occurrences are recorded under in the occurrence ledger: the routine's own id for its own bot,
  * so a routine for one bot keeps the records it always had, and a short id from each other bot's id. */
-export function occurrenceRoutineId(routine: Lanes & Pick<Routine, "id"> | undefined, routineId: string, botId: string): string {
+export function occurrenceRoutineId(routine: Lanes | undefined, routineId: string, botId: string): string {
   return routine && botId !== routine.botId && laneBot(routine, botId) ? `${routineId}:${createHash("sha256").update(botId).digest("hex").slice(0, 16)}` : routineId;
 }
 
