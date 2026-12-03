@@ -415,6 +415,33 @@ test("Windows terminal preserves command syntax, pipeline output and exit status
   assert.notEqual(failed.exitCode, 0); assert.match(failed.output, /fixture-command-failed/);
 });
 
+test("Windows terminal receives Windows system folders and preserves UTF-8 output without leaking credentials", { skip: process.platform !== "win32" }, async t => {
+  const { dir } = await fixture(t);
+  for (const [key, value] of [
+    ["LOCALAPPDATA", "C:\\Users\\fixture\\AppData\\Local"],
+    ["APPDATA", "C:\\Users\\fixture\\AppData\\Roaming"],
+    ["OPENAI_API_KEY", "sk-not-for-the-terminal"],
+  ]) {
+    const before = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (before === undefined) delete process.env[key]; else process.env[key] = before; });
+  }
+  const run = async command => payload(await sharedCommand(command, dir, new AbortController().signal));
+  const envOut = await run('Write-Output "ENV=$env:LOCALAPPDATA|$env:APPDATA|$env:ProgramData|$env:SystemDrive|$env:windir|$env:ComSpec|$env:OPENAI_API_KEY"');
+  assert.equal(envOut.exitCode, 0);
+  const expectedEnv = `ENV=C:\\Users\\fixture\\AppData\\Local|C:\\Users\\fixture\\AppData\\Roaming|${process.env.ProgramData ?? ""}|${process.env.SystemDrive ?? ""}|${process.env.windir ?? ""}|${process.env.ComSpec ?? ""}|`;
+  assert.ok(envOut.output.includes(expectedEnv), `expected ${JSON.stringify(expectedEnv)} in ${JSON.stringify(envOut.output)}`);
+
+  const utf8Out = await run('Write-Output "한국어 테스트 🚀"; [Console]::Error.WriteLine("오류"); exit 7');
+  assert.equal(utf8Out.exitCode, 7);
+  assert.match(utf8Out.output, /한국어 테스트 🚀/);
+  assert.match(utf8Out.output, /오류/);
+
+  const cmdOut = await run("cmd.exe /c echo 한국어");
+  assert.equal(cmdOut.exitCode, 0);
+  assert.match(cmdOut.output, /한국어/);
+});
+
 test("Windows terminal cancellation stops the running inner shell", { skip: process.platform !== "win32", timeout: 35_000 }, async t => {
   const { dir } = await fixture(t);
   const marker = path.join(dir, "inner-shell.pid");
