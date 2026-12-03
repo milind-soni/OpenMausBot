@@ -9,9 +9,12 @@ import { resolveClaudeConfigDir } from "./drivers/claude.ts";
 import { codexHome } from "./drivers/codex-identity.ts"; import { chatgptAccountHome, chatgptAccountSignsInByDevice } from "./drivers/codex-account-home.ts";
 import { codexHasCredits } from "./codex-credits.ts";
 import { claudeExtraLabel, claudeModelWindow, claudeScopedWeekly } from "./claude-usage-models.ts";
-import { harnessHome, sealedFixture } from "./env-path.ts";
+import { sealedFixture } from "./env-path.ts";
+import { DATA_DIR } from "./config.ts";
+import { GROK_BUILD_BACKEND_URL } from "./drivers/grok-build/account.ts";
+import { grokBuildDirectory, GrokBuildCredentials } from "./drivers/grok-build/credentials.ts";
 
-export type PlanDriver = "claude" | "codex" | "grok" | "opencode";
+export type PlanDriver = "claude" | "codex" | "grokBuild" | "opencode";
 
 export interface PlanWindow {
   available: boolean;
@@ -107,6 +110,8 @@ export interface CredentialSource {
   env?: NodeJS.ProcessEnv;
   now?: () => number;
   readClaudeKeychain?: (service: string) => string | null | Promise<string | null>;
+  /** Where Grok Build instances keep their sign-ins; the server's data folder unless a test names another. */
+  grokBuildDataDir?: string;
 }
 
 const PROVIDER_TIMEOUT_MS = 8_000;
@@ -120,9 +125,8 @@ const EXTRA_USAGE = "Extra Usage";
 
 const CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 const CODEX_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
-const GROK_CREDITS_URL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
-const GROK_BILLING_URL = "https://cli-chat-proxy.grok.com/v1/billing";
-const GROK_SETTINGS_URL = "https://cli-chat-proxy.grok.com/v1/settings";
+const GROK_BUILD_EXCHANGE_URL = `${GROK_BUILD_BACKEND_URL}/auth/exchange_user_api_key`;
+const GROK_BUILD_USAGE_URL = `${GROK_BUILD_BACKEND_URL}/aiserver.v1.DashboardService/GetCurrentPeriodUsage`;
 // OpenCode Go's own allowance: the rolling window, the weekly one and the month's, as the CLI reads them.
 const OPENCODE_GO_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
 
@@ -130,15 +134,13 @@ const FIVE_HOUR_MIN_SECONDS = 3 * 3600;
 const FIVE_HOUR_MAX_SECONDS = 8 * 3600;
 const WEEK_MIN_SECONDS = 5 * 86400;
 const WEEK_MAX_SECONDS = 9 * 86400;
-const MONTH_MIN_SECONDS = 27 * 86400;
-const MONTH_MAX_SECONDS = 32 * 86400;
 
-const DRIVER_OF: Record<string, PlanDriver> = { claudeAgent: "claude", codex: "codex", grokAgent: "grok", opencodeGo: "opencode" };
+const DRIVER_OF: Record<string, PlanDriver> = { claudeAgent: "claude", codex: "codex", grokBuild: "grokBuild", opencodeGo: "opencode" };
 
 const PRODUCT_NAME: Record<PlanDriver, string> = {
   claude: "Claude",
   codex: "Codex",
-  grok: "Grok",
+  grokBuild: "Grok Build",
   opencode: "OpenCode",
 };
 
@@ -208,36 +210,6 @@ export function parseCodexUsage(body: unknown): PlanWindows {
   return { ...assigned, extra, models, plan: planLabel(root?.plan_type ?? root?.plan), ...(codexHasCredits(root?.credits) ? { codexCredits: true as const } : {}) };
 }
 
-export function parseGrokUsage(credits: unknown, billing?: unknown, settings?: unknown): PlanWindows {
-  let fiveHour = closedWindow();
-  let weekly = closedWindow();
-  const extra: PlanExtra[] = [];
-  const models: PlanModelUsage[] = [];
-  let sawMonthly = false;
-  const place = (sample: GrokSample | null) => {
-    if (!sample) return;
-    const window = openWindow(sample.used, sample.resetsAt);
-    if (sample.slot === "fiveHour") {
-      if (!fiveHour.available) fiveHour = window;
-    } else if (sample.slot === "weekly") {
-      if (!weekly.available) weekly = window;
-    } else if (sample.slot === "monthly") {
-      if (!sawMonthly) {
-        sawMonthly = true;
-        extra.push(extraLine("Monthly", window));
-      }
-    } else {
-      extra.push(extraLine(sample.seconds == null ? "Credits" : durationLabel(sample.seconds), window));
-    }
-  };
-  const creditSample = readGrokSample(credits);
-  place(creditSample);
-  const productSample = creditSample ?? { used: 0, slot: "other" as const, resetsAt: null, seconds: null };
-  for (const model of readGrokProducts(credits, productSample)) addModelWindow(models, model.name, model.window);
-  if (billing !== undefined) place(readGrokSample(billing));
-  sortModelWindows(models);
-  return { plan: grokPlan(settings), fiveHour, weekly, extra, models };
-}
 
 /** OpenCode Go answers with a meter per window: the running one, the week's and the month's. */
 export function parseOpenCodeUsage(body: unknown): PlanWindows {
@@ -249,6 +221,26 @@ export function parseOpenCodeUsage(body: unknown): PlanWindows {
     weekly: weekly ?? closedWindow(),
     extra: monthly ? [extraLine("Monthly", monthly)] : [], models: [],
   };
+}
+
+/** The dashboard's meters for this billing period, as monthly lines: the whole plan, the agent's own models, and the
+ * API-priced ones. A percent can pass 100 with bonus usage; the bar stops at full. */
+const GROK_BUILD_METERS = [["totalPercentUsed", "This month"], ["autoPercentUsed", "Auto and Composer"], ["apiPercentUsed", "Other models"]] as const;
+
+export function parseGrokBuildUsage(body: unknown): PlanWindows {
+  const root = asRecord(body);
+  const meters = asRecord(root?.planUsage);
+  const resetsAt = isoOrNull(root?.billingCycleEnd);
+  const extra = GROK_BUILD_METERS.flatMap(([key, label]) => {
+    const used = finiteNumber(meters?.[key]);
+    return used == null ? [] : [extraLine(label, openWindow(used, resetsAt))];
+  });
+  return { plan: null, fiveHour: closedWindow(), weekly: closedWindow(), extra, models: [] };
+}
+
+function readGrokBuildCredential(account: PlanAccount, env: NodeJS.ProcessEnv, dataDir: string): PlanCredential {
+  const current = new GrokBuildCredentials(grokBuildDirectory(account.id, dataDir), () => env).current();
+  return current ? { token: current.apiKey, accountId: null, expired: false } : missingCredential();
 }
 
 /** One meter of Go's allowance: `percent` is what it has used, and `resetsAt` comes as an ISO stamp. */
@@ -269,7 +261,7 @@ export function fileCredentialReader(source: CredentialSource): CredentialReader
       if (account.driver === "claude") return readClaudeCredential(account, merged, source, at);
       if (account.driver === "codex") return readCodexCredential(merged, source.readText, at);
       if (account.driver === "opencode") return readOpenCodeCredential(merged, source.readText, at);
-      return readGrokCredential(merged, source.readText, at);
+      return readGrokBuildCredential(account, merged, source.grokBuildDataDir ?? DATA_DIR);
     },
   };
 }
@@ -584,24 +576,6 @@ function collectCodexNamedLimits(root: Record<string, unknown>, models: PlanMode
   }
 }
 
-function readGrokProducts(body: unknown, sample: GrokSample): Array<{ name: string; window: PlanExtra }> {
-  const root = asRecord(body);
-  if (!root) return [];
-  const config = asRecord(root.config) ?? root;
-  if (!Array.isArray(config.productUsage)) return [];
-  const label = sample.slot === "fiveHour" ? "5-hour" : sample.slot === "weekly" ? "Weekly" : sample.slot === "monthly" ? "Monthly" : "Used";
-  const rows: Array<{ name: string; window: PlanExtra }> = [];
-  for (const item of config.productUsage) {
-    const record = asRecord(item);
-    if (!record) continue;
-    const raw = typeof record.product === "string" ? record.product : typeof record.name === "string" ? record.name : "";
-    const name = planLabel(raw.replace(/([a-z])([A-Z])/g, "$1 $2"));
-    const used = finiteNumber(record.usagePercent ?? record.usedPercent ?? record.utilization);
-    if (!name || used == null) continue;
-    rows.push({ name, window: extraLine(label, openWindow(used, sample.resetsAt)) });
-  }
-  return rows;
-}
 
 function durationLabel(seconds: number): string {
   if (seconds >= 86400) return `${Math.max(1, Math.round(seconds / 86400))}-day`;
@@ -624,54 +598,10 @@ function assignDurationWindows(windows: DurationWindow[]): PlanWindows {
   return { plan: null, fiveHour, weekly, extra, models: [] };
 }
 
-type GrokSlot = "fiveHour" | "weekly" | "monthly" | "other";
 
-interface GrokSample {
-  used: number;
-  slot: GrokSlot;
-  resetsAt: string | null;
-  seconds: number | null;
-}
 
-function classifyGrok(typeValue: unknown, seconds: number | null): GrokSlot {
-  const type = typeof typeValue === "string" ? typeValue.toUpperCase() : "";
-  if (type.includes("WEEK")) return "weekly";
-  if (type.includes("MONTH")) return "monthly";
-  if (/(^|[^A-Z0-9])(5|FIVE)[^A-Z0-9]*HOUR/.test(type)) return "fiveHour";
-  if (seconds == null) return "other";
-  if (seconds >= FIVE_HOUR_MIN_SECONDS && seconds <= FIVE_HOUR_MAX_SECONDS) return "fiveHour";
-  if (seconds >= WEEK_MIN_SECONDS && seconds <= WEEK_MAX_SECONDS) return "weekly";
-  if (seconds >= MONTH_MIN_SECONDS && seconds <= MONTH_MAX_SECONDS) return "monthly";
-  return "other";
-}
 
-function readGrokSample(body: unknown): GrokSample | null {
-  const root = asRecord(body);
-  if (!root) return null;
-  const config = asRecord(root.config) ?? root;
-  let used = finiteNumber(config.creditUsagePercent);
-  if (used == null) {
-    const cap = finiteNumber(asRecord(config.onDemandCap)?.val ?? config.onDemandCap);
-    const spent = finiteNumber(asRecord(config.onDemandUsed)?.val ?? config.onDemandUsed);
-    if (cap != null && spent != null && cap > 0) used = (spent / cap) * 100;
-  }
-  if (used == null) return null;
-  const period = asRecord(config.currentPeriod);
-  const type = period?.type ?? period?.period ?? config.period ?? config.interval;
-  const start = period?.start ?? period?.periodStart;
-  const end = period?.end ?? period?.periodEnd ?? config.billingPeriodEnd ?? root.billingPeriodEnd;
-  const startMs = timeMs(start);
-  const endMs = timeMs(end);
-  const seconds = startMs != null && endMs != null && endMs > startMs ? (endMs - startMs) / 1000 : null;
-  return { used, slot: classifyGrok(type, seconds), resetsAt: isoOrNull(end), seconds };
-}
 
-function grokPlan(settings: unknown): string | null {
-  const root = asRecord(settings);
-  if (!root) return null;
-  const nested = asRecord(root.settings);
-  return planLabel(nested?.subscription_tier_display ?? root.subscription_tier_display);
-}
 
 function planUsageCacheKey(accounts: PlanAccount[]): string {
   return accounts.map((account) => {
@@ -790,48 +720,8 @@ function readCodexCredential(
   return { token, accountId, expired: false };
 }
 
-interface GrokCandidate {
-  token: string;
-  expiresAt: number | null;
-}
 
-function grokCandidate(record: Record<string, unknown>): GrokCandidate | null {
-  const token = secretString(record.access_token) ?? secretString(record.key);
-  if (!token) return null;
-  return { token, expiresAt: timeMs(record.expires_at ?? record.expiresAt) };
-}
 
-function readGrokCredential(
-  env: NodeJS.ProcessEnv,
-  readText: (path: string) => string | null,
-  now: number,
-): PlanCredential {
-  const rootDir = env.GROK_HOME?.trim() || harnessHome("grok", env);
-  const root = asRecord(parseJson(readText(join(rootDir, "auth.json"))));
-  if (!root) return missingCredential();
-  const direct = grokCandidate(root);
-  if (direct) {
-    if (direct.expiresAt != null && direct.expiresAt <= now) return expiredCredential();
-    return { token: direct.token, accountId: null, expired: false };
-  }
-  let sawExpired = false;
-  let best: GrokCandidate | null = null;
-  for (const value of Object.values(root)) {
-    const record = asRecord(value);
-    if (!record) continue;
-    const candidate = grokCandidate(record);
-    if (!candidate) continue;
-    if (candidate.expiresAt != null && candidate.expiresAt <= now) {
-      sawExpired = true;
-      continue;
-    }
-    const bestStamp = best?.expiresAt ?? Number.NEGATIVE_INFINITY;
-    const stamp = candidate.expiresAt ?? Number.NEGATIVE_INFINITY;
-    if (!best || stamp >= bestStamp) best = candidate;
-  }
-  if (best) return { token: best.token, accountId: null, expired: false };
-  return sawExpired ? expiredCredential() : missingCredential();
-}
 
 /** The key saved in Settings, or the login `opencode auth login` keeps. `auth.json` is where OpenCode v1 wrote one; v2 keeps credentials in its own database, so this path covers installs migrated from v1 (the saved key covers v2). */
 function readOpenCodeCredential(env: NodeJS.ProcessEnv, readText: (path: string) => string | null, now: number): PlanCredential {
@@ -902,7 +792,7 @@ async function fetchProvider(account: PlanAccount, deps: PlanUsageDeps): Promise
     if (account.driver === "claude") return await fetchClaude(account, credential.token, deps);
     if (account.driver === "codex") return await fetchCodex(account, credential.token, credential.accountId, deps);
     if (account.driver === "opencode") return await fetchOpenCode(account, credential.token, deps);
-    return await fetchGrok(account, credential.token, deps);
+    return await fetchGrokBuild(account, credential.token, deps);
   } catch {
     return errorRow(account, couldNotReach(account.driver));
   }
@@ -936,6 +826,18 @@ async function fetchJson(
         body = null;
       }
     }
+    return { status: response.status, ok: response.ok, body };
+  } catch {
+    return { status: 0, ok: false, body: null };
+  }
+}
+
+async function postJson(fetchImpl: PlanFetch, url: string, headers: Record<string, string>, timeoutMs: number): Promise<HttpResult> {
+  try {
+    const response = await fetchImpl(url, { method: "POST", headers, body: "{}", redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+    const text = await response.text().catch(() => "");
+    let body: unknown = null;
+    try { body = text.trim() ? JSON.parse(text) as unknown : null; } catch { body = null; }
     return { status: response.status, ok: response.ok, body };
   } catch {
     return { status: 0, ok: false, body: null };
@@ -978,30 +880,19 @@ async function fetchCodex(
   return okRow(account, parseCodexUsage(result.body));
 }
 
-async function fetchGrok(account: PlanAccount, token: string, deps: PlanUsageDeps): Promise<PlanProviderRow> {
-  const headers = {
-    Authorization: `Bearer ${token}`,
-    Accept: "application/json",
-    "X-XAI-Token-Auth": "xai-grok-cli",
-  };
+/** The billing period's usage of a Grok Build account: the dashboard's percentages of the plan, which include bonus
+ * usage, each resetting when the period ends. The key is traded for a short-lived token, as the SDK does. */
+async function fetchGrokBuild(account: PlanAccount, apiKey: string, deps: PlanUsageDeps): Promise<PlanProviderRow> {
   const timeout = deps.timeoutMs ?? PROVIDER_TIMEOUT_MS;
-  const [credits, billing, settings] = await Promise.all([
-    fetchJson(deps.fetch, GROK_CREDITS_URL, headers, timeout),
-    fetchJson(deps.fetch, GROK_BILLING_URL, headers, timeout),
-    fetchJson(deps.fetch, GROK_SETTINGS_URL, headers, timeout),
-  ]);
-  if (authRejected(credits.status) || (authRejected(billing.status) && !credits.ok)) {
-    return errorRow(account, signInAgain("grok"));
-  }
-  const creditsBody = credits.ok ? credits.body : null;
-  const billingBody = billing.ok && !authRejected(billing.status) ? billing.body : null;
-  if (creditsBody === null && billingBody === null) {
-    return errorRow(account, credits.status === 0 || credits.status >= 500 || billing.status === 0 || billing.status >= 500
-      ? couldNotReach("grok")
-      : unexpectedUsage("grok"));
-  }
-  const windows = parseGrokUsage(creditsBody, billingBody ?? undefined, settings.ok ? settings.body : undefined);
-  return okRow(account, windows);
+  const exchange = await postJson(deps.fetch, GROK_BUILD_EXCHANGE_URL, { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" }, timeout);
+  if (authRejected(exchange.status)) return errorRow(account, signInAgain("grokBuild"));
+  const token = secretString(asRecord(exchange.body)?.accessToken);
+  if (!exchange.ok || !token) return errorRow(account, exchange.status === 0 || exchange.status >= 500 ? couldNotReach("grokBuild") : unexpectedUsage("grokBuild"));
+  const usage = await postJson(deps.fetch, GROK_BUILD_USAGE_URL, { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "connect-protocol-version": "1" }, timeout);
+  if (authRejected(usage.status)) return errorRow(account, signInAgain("grokBuild"));
+  if (!usage.ok || asRecord(usage.body) === null) return errorRow(account, usage.status === 0 || usage.status >= 500 ? couldNotReach("grokBuild") : unexpectedUsage("grokBuild"));
+  const windows = parseGrokBuildUsage(usage.body);
+  return windows.extra.length ? okRow(account, windows) : errorRow(account, unexpectedUsage("grokBuild"));
 }
 
 /** Go's allowance, read with the account's own key or login. A key without a Go subscription answers 403. */

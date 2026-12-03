@@ -133,7 +133,13 @@ export function enginesByUse(selections: ReadonlyArray<{ instanceId: InstanceId 
 type SharedRead = { generation: number; settledAt?: number; read: Promise<ProviderSnapshot> };
 
 /** Engines that rebuild their model list from the manifest without starting a CLI, so a downloaded change applies at once. */
-const MANIFEST_REBUILT_DRIVERS = new Set(["claudeAgent", "grokAgent", "kimiAgent"]);
+const MANIFEST_REBUILT_DRIVERS = new Set(["claudeAgent", "kimiAgent"]);
+
+/** Engines this version no longer has: an instance saved with one stays listed, unavailable, saying what took its place. */
+const RETIRED_DRIVERS: Readonly<Record<string, { name: string; reason: string }>> = {
+  grokAgent: { name: "Grok (CLI)", reason: "Grok and Cursor are now one engine, Grok Build. Set up Grok Build in Settings → AI, then choose it for this bot." },
+  cursorAgent: { name: "Cursor", reason: "Grok and Cursor are now one engine, Grok Build. Set up Grok Build in Settings → AI, then choose it for this bot." },
+};
 
 export class ProviderRegistry {
   private byId = new Map<InstanceId, RegistryEntry>();
@@ -238,10 +244,10 @@ export class ProviderRegistry {
         shadow: {
           instanceId,
           driverKind: entry.driver,
-          displayName: entry.displayName,
+          displayName: entry.displayName ?? RETIRED_DRIVERS[entry.driver]?.name,
           cli: cliOfRaw(entry.config),
           shadow: true,
-          reason: `unknown driver "${entry.driver}" — kept as configured, unavailable here`,
+          reason: RETIRED_DRIVERS[entry.driver]?.reason ?? `unknown driver "${entry.driver}" — kept as configured, unavailable here`,
         },
       };
     }

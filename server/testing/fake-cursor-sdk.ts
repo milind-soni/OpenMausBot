@@ -128,11 +128,9 @@ class FakeRun {
 class FakeAgent {
   readonly agentId: string;
   model: { id: string } | undefined;
-  private readonly options: any;
 
   constructor(agentId: string, options: any) {
     this.agentId = agentId;
-    this.options = options;
     this.model = options.model;
   }
 

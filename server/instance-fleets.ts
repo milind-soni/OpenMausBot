@@ -26,10 +26,8 @@ export const API_KEY_FLEET: InstanceConfigMap = {
 // `{"instances": {"gemini": {"driver": "geminiAgent"}}}`.
 export const DEFAULT_FLEET: InstanceConfigMap = {
   grokBuild: { driver: "grokBuild" },
-  grok: { driver: "grokAgent" },
   kimi: { driver: "kimiAgent" },
   droid: { driver: "droidAgent" },
-  cursor: { driver: "cursorAgent" },
   githubCopilot: { driver: "copilotAgent" },
   commandCode: { driver: "commandCodeAgent" },
   kiro: { driver: "kiroAgent" },
@@ -71,7 +69,6 @@ const CUSTOM_ONLY = {
 export const PRODUCT_FLEET_ADDITIONS = {
   grokBuild: { driver: "grokBuild" },
   chatgpt: { driver: "codex", displayName: "ChatGPT plan", config: { authMode: "chatgpt-plan" } },
-  cursor: { driver: "cursorAgent" },
   githubCopilot: { driver: "copilotAgent" },
   commandCode: { driver: "commandCodeAgent" },
   kiro: { driver: "kiroAgent" },
