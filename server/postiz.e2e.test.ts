@@ -55,7 +55,6 @@ function filesHolding(secret: string): string[] {
   const walk = (dir: string) => {
     for (const name of readdirSync(dir)) {
       const path = join(dir, name);
-      // The live server writes its files by temp file and rename while this walks: a path that vanished in between is not a holder.
       try {
         const stat = statSync(path);
         if (stat.isDirectory()) walk(path);
