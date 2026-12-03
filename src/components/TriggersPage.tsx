@@ -158,7 +158,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
                   <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("automations.search")} aria-label={t("automations.search")} data-automations-search=""
                     className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-tertiary" />
                 </label>}
-                {listed.length === 0 && query && <p className="px-1 py-6 text-center text-[13px] text-ink-secondary" data-automations-no-match="">{t("automations.searchEmpty", { query })}</p>}
+                {showSearch && <div aria-live="polite">{listed.length === 0 && query && <p className="px-1 py-6 text-center text-[13px] text-ink-secondary" data-automations-no-match="">{t("automations.searchEmpty", { query })}</p>}</div>}
                 {groups.map((group) => (
                 <section key={group.botId} data-automation-group={group.botId} className="mt-5 first-of-type:mt-0">
                 {groups.length > 1 && <h2 className="mb-2 px-1 text-[13px] font-semibold text-ink-secondary">{group.name} <span className="font-normal text-ink-tertiary">· {group.automations.length}</span></h2>}

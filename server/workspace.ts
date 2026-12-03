@@ -423,7 +423,7 @@ export function updateMemory(botId: string, update: MemoryUpdate, opts: MemoryUp
   // Archive first, with no await before MEMORY.md: a line never leaves MEMORY.md before it is in the archive.
   if (room.moved.length) appendMemoryArchive(botId, room.moved.map((moved) => moved.replace(/^.*/, `$&${SEP}moved ${today}`)));
   writeMemoryFile(botId, room.text);
-  const undated = room.moved.length ? undatedLines(room.text) : [];
+  const undated = room.moved.length ? undatedLines(redactSecretsInText(room.text)) : [];
   return { ok: true, truncated: memoryOverBudget(room.text), entry, moved: room.moved, ...(undated.length ? { undated } : {}) };
 }
 
