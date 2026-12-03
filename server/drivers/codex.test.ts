@@ -1395,6 +1395,18 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(image).not.toHaveProperty("fromTool");
   });
 
+  it("starts Codex with its own image tool off only for a turn that may not make pictures", async () => {
+    await create({ environment: { HOME: scratch, CODEX_HOME: join(scratch, ".codex") } });
+    const argv = async (threadId: string, noEngineImages?: true) => {
+      const dump = join(scratch, `${threadId}.json`); process.env.FAKE_CODEX_DUMP = dump;
+      const { turnId } = await instance.adapter.sendTurn({ threadId, text: "make an image", ...(noEngineImages ? { noEngineImages } : {}) });
+      await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+      return (JSON.parse(readFileSync(dump, "utf8")) as { argv: string[] }).argv;
+    };
+    expect(await argv("t-person-image")).not.toContain("features.image_generation=false");
+    expect(await argv("t-routine-image", true)).toContain("features.image_generation=false");
+  });
+
   it("marks an image a custom MCP tool's result returned as the tool's, and drops the app's own computer screenshot", async () => {
     process.env.FAKE_CODEX_MODE = "mcp-image";
     await create();
@@ -2705,6 +2717,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       expect(seen.env.OPENAI_API_KEY).toBeUndefined();
       expect(seen.env.OPENMAUSBOT_CHATGPT_TOKEN).toBe(plan ? "synthetic-chatgpt-token" : undefined);
       expect(JSON.stringify({ argv: seen.argv, calls: seen.calls })).not.toContain("synthetic-chatgpt-token");
+      expect(seen.argv.includes("features.image_generation=false")).toBe(plan);
       if (plan) {
         expect(seen.env.CODEX_HOME.startsWith(join(DATA_DIR, "providers", "chatgpt-plan") + sep)).toBe(true);
         expect(seen.env.CODEX_HOME).not.toBe(join(scratch, ".codex"));

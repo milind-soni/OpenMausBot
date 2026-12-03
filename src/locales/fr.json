@@ -4254,7 +4254,6 @@
   "server.github.card.connectInApps": "Connectez GitHub depuis cette carte dans l'app de votre ordinateur, ou dans Apps.",
   "githubSignIn.title": "Connexion à GitHub",
   "githubSignIn.tokenPlaceholder": "github_pat_…",
-  "botIdentity.ai.keyNeeded": "Les images demandent une clé API d'images. Les abonnements IA comme Antigravity ou Gemini ne peuvent pas en créer ici.",
   "botIdentity.ai.getGeminiKey": "Obtenir une clé API Gemini",
   "publishedApps.access.owner": "Vous seul",
   "settings.teammateSkills.title": "Le bot référent peut modifier les compétences de ses coéquipiers",
