@@ -67,7 +67,7 @@ export function createTraceService(deps: TraceServiceDeps) {
     const at = now();
     const center = around ?? at;
     const found = await roots(center - LINK_SLACK_MS, Math.min(at, center + DAY_MS), visible);
-    const key = id.startsWith("row~") ? `row:${decodeURIComponent(id.slice(4))}` : id.split("~").map(decodeURIComponent).join(":");
+    const key = id.startsWith("row~") ? `row:${id.slice(4)}` : id.split("~").join(":");
     const root = found.find((candidate) => subtree(candidate).some((node) => node.key === key));
     if (!root) return null;
     const nodes = subtree(root);
