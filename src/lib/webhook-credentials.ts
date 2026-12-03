@@ -44,10 +44,20 @@ export function removeWebhookCredential(store: Store, webhookId: string): void {
   }
 }
 
+const page = new Map<string, string>();
+
+const pageStore: Store = {
+  getItem: (key) => page.get(key) ?? null,
+  setItem: (key, value) => void page.set(key, value),
+};
+
+/** The one-time secret only has to survive a remount of the panel that shows it, so it lives as long as this page does. */
 export function webhookCredentialStore(): Store {
-  try {
-    return typeof localStorage === "undefined" ? undefined : localStorage;
-  } catch {
-    return undefined;
-  }
+  return pageStore;
+}
+
+// The secret must not outlive this page, so clear the copy earlier releases left in storage.
+try {
+  if (typeof localStorage !== "undefined") localStorage.removeItem(KEY);
+} catch {
 }
