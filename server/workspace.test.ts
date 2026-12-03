@@ -517,6 +517,14 @@ describe("workspace", () => {
     expect(readMemoryFile(BOT).text).toBe("Keep this .");
   });
 
+  it("removes a hand-written bullet whose whole text is named, never leaving an empty bullet behind", () => {
+    writeMemoryFile(BOT, "# Notes\n- Old run log: Oct 3 done\n* Second fact\n2. Third fact\n- Keep this one\n");
+    for (const oldText of ["Old run log: Oct 3 done", "Second fact", "Third fact"]) {
+      expect(updateMemory(BOT, { action: "remove", oldText })).toMatchObject({ ok: true });
+    }
+    expect(readMemoryFile(BOT).text).toBe("# Notes\n- Keep this one\n");
+  });
+
   it("redacts secrets on every server-side memory write, tool and editor alike", () => {
     const key = `sk-ant-api03-${"a".repeat(40)}`;
     const now = new Date(2026, 8, 10, 12);

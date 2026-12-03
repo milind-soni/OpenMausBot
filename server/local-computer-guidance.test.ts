@@ -22,7 +22,7 @@ const EXISTING_PROFILE_REFUSAL = JSON.stringify({
 });
 
 describe("localComputerResultLine", () => {
-  // cua-driver 0.41.3 on Hyprland, background input to a Chromium window (platform-linux isolated_hyprland_result).
+  // cua-driver 0.41.3 and 0.63.3 on Hyprland, background input to a Chromium window (platform-linux isolated_hyprland_result).
   const UNBOUND = (reason: string) => JSON.stringify({
     jsonrpc: "2.0",
     id: 7,

@@ -41,7 +41,7 @@ export { STAGED_SKILL_FILE_MAX_BYTES } from "./skill-storage.ts";
 
 export const INDEX_MAX_SKILLS = 100;
 export const INDEX_MAX_BYTES = 32_000;
-const loggedIndexOmissions = new Map<string, string>();
+const MAX_LOGGED_INDEX_OMISSIONS = 512, loggedIndexOmissions = new Map<string, string>();
 export const MAX_STAGED_SKILLS = 20;
 export const STAGED_GIST_MAX = 240;
 export interface SkillManifestEntry {
@@ -1284,7 +1284,7 @@ export function skillsSystemPrompt(botId: string, assignedLibrary?: readonly str
     const signature = JSON.stringify([reason(lines.length), omitted.map((skill) => skill.name)]);
     if (loggedIndexOmissions.get(botId) !== signature) {
       console.warn(`Skills index for bot ${botId}: ${omitted.length} enabled skills omitted by ${reason(lines.length)}: ${omitted.map((skill) => skill.name).join(", ")}`);
-      loggedIndexOmissions.set(botId, signature);
+      if (!loggedIndexOmissions.has(botId) && loggedIndexOmissions.size >= MAX_LOGGED_INDEX_OMISSIONS) loggedIndexOmissions.delete(loggedIndexOmissions.keys().next().value!); loggedIndexOmissions.set(botId, signature);
     }
   } else {
     loggedIndexOmissions.delete(botId);

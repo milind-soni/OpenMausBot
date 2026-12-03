@@ -4,6 +4,22 @@ import { formatServerText, type ServerErrorBody, type ServerTextParams } from ".
 
 /** The client translates by key and falls back to this English, which the server keeps sending for older clients. */
 export const USER_ERROR = {
+  "serverError.auth.browserNotSignedIn":
+    "unauthorized: this browser is not signed in. Open the sign-in link that openmausbot serve or openmausbot pair prints on this computer, or pair it with a code from Settings → Devices",
+  "serverError.auth.sessionExpired": "unauthorized: this session has expired or was revoked; pair this device again",
+  "serverError.auth.sessionRevoked": "unauthorized: this session has expired or was revoked",
+  "serverError.auth.crossOrigin": "forbidden: cross-origin request",
+  "serverError.auth.browserSessionBearer":
+    "unauthorized: this session belongs to a browser; sign in with a pairing code",
+  "serverError.auth.browserSessionOwnPage": "forbidden: this browser's session makes changes only from its own page",
+  "serverError.auth.teamLeft": "unauthorized: you are no longer in this team",
+  "serverError.auth.invalidCompanion": "forbidden: invalid companion request",
+  "serverError.auth.desktopOrPaired": "forbidden: this change must come from the desktop app or a paired device",
+  "serverError.auth.sharedServerServiceOnly":
+    "forbidden: on this shared server a local request without a session may only use the service routes; sign in to change settings, people or access",
+  "serverError.auth.proxyPair": "forbidden: this request came through a proxy (pair this device to use the server remotely)",
+  "serverError.auth.loopbackPair": "forbidden: loopback host required (pair this device to use the server remotely)",
+  "serverError.auth.lacksScope": "forbidden: this session lacks the {scope} scope",
   "serverError.pair.codeWrong": "pairing code is wrong or has expired; create a new one on the server",
   "serverError.pair.tooMany": "Too many wrong codes. Try again at {time}.",
   ...PAIRING_INPUT_PROBLEM_TEXT,
@@ -25,6 +41,7 @@ export const USER_ERROR = {
   "serverError.forkBusy": "Wait for this conversation to finish before forking it.",
   "serverError.forkNoText": "This conversation has no text message to fork from yet.",
   "serverError.emailDraft.notHere": "That draft is not in this conversation.",
+  "serverError.draftBlock.notHere": "That draft is not in this conversation.",
   "serverError.emailDraft.alreadySent": "This email was already sent.",
   "serverError.emailDraft.busy": "This draft is still being saved.",
   "serverError.emailDraft.appsOff": "Connected apps are off for this bot.",

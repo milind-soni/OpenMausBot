@@ -1,13 +1,13 @@
 // Real HTTP + stdio MCP contract tests; tools write only in a fresh temporary directory.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ensureDirs, NATIVE_DIR } from "../config.ts";
+import { DATA_DIR, ensureDirs, NATIVE_DIR } from "../config.ts";
 import { BUILT_IN_DATA_SYSTEM_PROMPT } from "../data/instructions.ts";
 import type { ProviderDriver, ProviderInstance, SendTurnInput } from "../contracts.ts";
 import { replyProblems } from "../harness/text-items.testkit.ts";
@@ -1387,6 +1387,30 @@ describe("structured tool execution boundaries", () => {
       message: "Stopped after 200 tool calls without a final answer. The steps so far already ran, so ask only for what's left.",
       terminal: true,
     })]);
+  });
+
+  it("stops at the server's maxTurnToolCalls from config.json instead of 200", async () => {
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(join(DATA_DIR, "config.json"), JSON.stringify({ maxTurnToolCalls: 60 }));
+    try {
+      const f = await fixture((_body, response, round) => sse(response, [
+        chunk({ tool_calls: [toolCall("audit_write", '{"name":"receipt","value":"done"}', `call_${round}`)] }, "tool_calls"),
+      ]), "grok");
+      const stop = f.instance.adapter.onEvent((event) => {
+        if (event.type === "request.opened") void f.instance.adapter.respondToRequest(f.threadId, event.requestId!, { behavior: "allow" });
+      });
+      await f.start();
+      expect(await f.completed()).toMatchObject({ ok: false, stopReason: "error" });
+      stop();
+      expect(f.requests).toHaveLength(61);
+      expect(f.effects()).toHaveLength(60);
+      expect(f.recorder.events.filter((event) => event.type === "runtime.error")).toEqual([expect.objectContaining({
+        message: "Stopped after 60 tool calls without a final answer. The steps so far already ran, so ask only for what's left.",
+        terminal: true,
+      })]);
+    } finally {
+      rmSync(join(DATA_DIR, "config.json"), { force: true });
+    }
   });
 
   it.each([1, 25])("preserves the active task and delivered steering in a cap handoff (%i calls per reply)", async callsPerReply => {

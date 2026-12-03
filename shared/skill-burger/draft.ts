@@ -5,8 +5,9 @@
 // guessed. Work handed to teammates is one delegate step: who, what each was asked, what done means, and how many
 // rounds of fixes the run took; the review that closed the run is an AI step. No secret is written down.
 import { redactSecretsInText } from "../redact.ts";
-import { DELEGATE_MAX_ROUNDS, textLine, type Workflow, type WorkflowRef, type WorkflowStep, type WorkflowTeammate, type WorkflowText } from "./format.ts";
+import { COMPUTER_MAX_ACTIONS, DELEGATE_MAX_ROUNDS, textLine, type ComputerAction, type Workflow, type WorkflowRef, type WorkflowStep, type WorkflowTeammate, type WorkflowText } from "./format.ts";
 import { appMeta, BARE_READ } from "./apps.ts";
+import { computerLabel, placeWhere, type DeskRecording } from "./computer.ts";
 import { askOf, askTextOf, burgerLayers, burgerWorthy, type BurgerLayer, type RunMessage } from "./layers.ts";
 
 const PIPE_MIN = 6;
@@ -17,6 +18,8 @@ const EXAMPLE_MAX = 2_000;
 const CONTEXT_MAX = 1_500;
 const SEARCH_BUDGET = 5_000;
 const MASKED = /••••••|«redacted \d+ chars»/;
+/** A desktop step whose typed text could have gone into a secret field: saved without any of its calls. */
+const HIDDEN = Symbol("hidden");
 /** A conversation's own folder (task-workspaces/<bot>/<thread>): next time the run is in another conversation's folder. */
 const CONVERSATION_FOLDER = /(?:[A-Za-z]:)?(?:[\\/][^\s"'`\\/;|&<>()]+)*[\\/]task-workspaces[\\/][0-9a-f-]{36}[\\/][0-9a-f-]{36}/g;
 /** A temporary folder that run made for itself (mktemp): gone next time. */
@@ -128,6 +131,8 @@ export interface DraftOptions {
   existingArgs?: Workflow["args"];
   /** Who a teammate is, from the id or name the run used: its name and role now. */
   teammate?: (idOrName: string) => { id?: string; name: string; role?: string } | undefined;
+  /** The run's desktop actions as the server recorded them; without it a desktop layer is the AI's to redo. */
+  desk?: DeskRecording;
 }
 
 class Drafter {
@@ -295,6 +300,22 @@ class Drafter {
     };
   }
 
+  /** A desktop layer as the actions the server recorded for each of its rows, null when any of them can't repeat, or
+   * HIDDEN when text typed where the focus can't be named is neither in the ask nor from an earlier step. */
+  private computer(id: string, layer: BurgerLayer): WorkflowStep | null | typeof HIDDEN {
+    const desk = this.options.desk;
+    if (!desk || !layer.rows?.length || layer.rows.length > COMPUTER_MAX_ACTIONS) return null;
+    const recorded = layer.rows.map((row) => desk.actions.get(row));
+    if (recorded.some((action) => !action)) return null;
+    if (recorded.some((action) => action!.focusUnknown && action!.text !== undefined && !this.pipe(action!.text) && !this.inAsk(action!.text))) return HIDDEN;
+    const actions = recorded.map((action): ComputerAction => {
+      const { text, focusUnknown: _unknown, ...rest } = action!;
+      if (text === undefined) return rest;
+      return { ...rest, text: this.pipe(text) ?? (this.inAsk(text) ? this.askArg(text, undefined) : text) };
+    });
+    return { id, kind: "computer", label: computerLabel(actions, desk.on), on: desk.on, actions };
+  }
+
   private teammate(bot: { id?: string; name: string }): WorkflowTeammate {
     const known = (bot.id && this.options.teammate?.(bot.id)) || this.options.teammate?.(bot.name);
     const name = (known?.name ?? bot.name).slice(0, 80);
@@ -326,7 +347,16 @@ class Drafter {
     const raw = layer.args === undefined ? "" : JSON.stringify(layer.args);
     const command = layer.kind === "shell" ? String(layer.args?.command ?? "") : "";
     const heredoc = command ? HEREDOC.exec(command) : null;
-    if (raw && !layer.review && (MASKED.test(raw) || redactSecretsInText(raw) !== raw)) {
+    const final = layer.kind === "computer" && Boolean(layer.rows?.some((row) => this.options.desk?.final?.has(row)));
+    // A recorded desktop step is built from what the computer saw, not the chat's masked rows; the saved step is scrubbed
+    // again as a whole below.
+    const built = layer.kind === "computer" && !final && !layer.rows?.some((row) => this.options.desk?.secret?.has(row)) ? this.computer(id, layer) : null;
+    const touchedSecret = built === HIDDEN || Boolean(layer.rows?.some((row) => this.options.desk?.secret?.has(row)));
+    const desktop = built === HIDDEN ? null : built;
+    if (final) {
+      // Security invariant: a send, delete or pay is never repeated without the person; none of its calls are kept.
+      this.steps.push({ id, kind: "ai", deterministic: false, label, prompt: `Do this step yourself: ${label}. It ends in an action that can't be undone, so it isn't repeated on its own; look at the screen first.` });
+    } else if (touchedSecret || (!desktop && raw && !layer.review && (MASKED.test(raw) || redactSecretsInText(raw) !== raw))) {
       // A secret was part of the call: the step is saved without it, for the AI to do again with the person's own key.
       this.steps.push({ id, kind: "ai", deterministic: false, label, prompt: `Do this step again: ${label}. It used a secret, so it isn't saved here.` });
     } else if (layer.kind === "delegate" && layer.delegation) {
@@ -339,6 +369,8 @@ class Drafter {
         prompt: `Review what came back against the request and report to the person: ${this.request(600)}`,
         ...(from ? { input: { $step: from.id, path: "text" } } : {}), ...(words ? { example: redactSecretsInText(words).slice(0, EXAMPLE_MAX) } : {}),
       });
+    } else if (desktop) {
+      this.steps.push(desktop);
     } else if (layer.replay !== "exact" || !layer.args) {
       this.steps.push(this.ai(id, layer, label));
     } else if (layer.kind === "app") {
@@ -386,7 +418,8 @@ export interface WorkflowDraft { workflow: Workflow; layers: BurgerLayer[] }
 
 /** The run since the person's last ask as a workflow, or null when it has fewer than two finished steps. */
 export function draftWorkflow(messages: readonly RunMessage[], options: DraftOptions = {}): WorkflowDraft | null {
-  const layers = burgerLayers(messages).filter((layer) => layer.status === "done");
+  const desk = options.desk;
+  const layers = burgerLayers(messages).filter((layer) => layer.status === "done").map((layer) => (desk && layer.kind === "computer" ? { ...layer, where: placeWhere(desk.on) } : layer));
   if (!burgerWorthy(layers)) return null;
   const ask = askOf(messages) ?? "";
   const summary = (options.summary?.trim() || ask || layers.map(layerLabel).join(", ")).replace(/\s+/g, " ").slice(0, 160);

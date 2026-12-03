@@ -197,6 +197,7 @@ export interface Routine {
    * Missing means the bot's own Works on setting. */
   computer?: RoutineComputer;
   resultsThreadId?: string;
+  lastReportedThreadId?: string;
   nextRunAt: number | null;
   createdAt: number;
   updatedAt: number;
@@ -233,8 +234,9 @@ export interface RoutineRun {
   startedAt?: number;
   finishedAt?: number;
   output?: string;
-  /** Catalog key for `output` when it is one of the server's fixed lines; `output` keeps the English. */
+  /** Catalog key and params for `output` when it is one of the server's fixed lines; `output` keeps the English. */
   outputCode?: string;
+  outputParams?: ServerTextParams;
   /** Catalog key and params for `error` and for `attention` when the server wrote them from a fixed line. A client words
    * one only while its field still reads as that line's English; the field always keeps the English. */
   errorCode?: string;

@@ -41,7 +41,8 @@ export interface McpOAuthClientConfig {
   redirectUri?: string;
 }
 
-/** The return address a configured app may name: this server's https address, at the callback path. An empty value asks
+/** The return address a configured app may name: this server's https address at the callback path, or a fixed loopback
+ * port for a desktop app whose provider only takes `http://127.0.0.1:<port>/mcp-oauth/callback`. An empty value asks
  * for the default loopback address instead. */
 export function mcpConfiguredRedirectError(value: string): string | null {
   if (!value) return null;
@@ -49,10 +50,12 @@ export function mcpConfiguredRedirectError(value: string): string | null {
   try {
     url = new URL(value);
   } catch {
-    return "The redirect URI must be an https address ending in /mcp-oauth/callback.";
+    return "The redirect URI must be an https address ending in /mcp-oauth/callback, or http://127.0.0.1:<port>/mcp-oauth/callback.";
   }
-  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || url.pathname !== "/mcp-oauth/callback") {
-    return "The redirect URI must be an https address ending in /mcp-oauth/callback.";
+  const loopback = url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost")
+    && Number(url.port) >= 1024 && Number(url.port) <= 65_535;
+  if ((url.protocol !== "https:" && !loopback) || url.username || url.password || url.search || url.hash || url.pathname !== "/mcp-oauth/callback") {
+    return "The redirect URI must be an https address ending in /mcp-oauth/callback, or http://127.0.0.1:<port>/mcp-oauth/callback.";
   }
   return null;
 }

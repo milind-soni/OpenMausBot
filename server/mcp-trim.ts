@@ -1,4 +1,9 @@
 export const DEFAULT_RESULT_BUDGET = 8_000;
+
+export function normalizeResultBudget(value: number): number {
+  if (!Number.isFinite(value) || value < 0) return DEFAULT_RESULT_BUDGET;
+  return value === 0 ? 0 : Math.max(1, Math.floor(value));
+}
 /** The gate's own read-only query over a held result (mcp-shape.ts); named here so the banner and the tool never drift apart. */
 export const QUERY_TOOL_NAME = "query_result";
 
@@ -165,8 +170,8 @@ export function trimStructured(parsed: unknown, budget: number): { value: unknow
 
 export function trimResultText(input: TrimInput): TrimOutcome {
   const { text } = input;
-  const budget = Math.max(MIN_BUDGET, input.budget ?? DEFAULT_RESULT_BUDGET);
-  if (text.length <= budget) return { text, trimmed: false, originalChars: text.length };
+  const budget = normalizeResultBudget(input.budget ?? DEFAULT_RESULT_BUDGET);
+  if (budget === 0 || text.length <= budget) return { text, trimmed: false, originalChars: text.length };
 
   let parsed: unknown;
   try {
@@ -224,8 +229,9 @@ export function trimResultText(input: TrimInput): TrimOutcome {
   }
 
   const cut = cutAt(text, room);
+  const wrapped = wrap(cut, banner({ keptChars: cut.length, dropped: [], structural: false, short }), banner({ keptChars: cut.length, dropped: [], structural: false, short, footer: Boolean(held) }));
   return {
-    text: wrap(cut, banner({ keptChars: cut.length, dropped: [], structural: false, short }), banner({ keptChars: cut.length, dropped: [], structural: false, short, footer: Boolean(held) })),
+    text: wrapped.length <= budget ? wrapped : `${cutAt(text, budget - 1)}…`,
     trimmed: true,
     originalChars: text.length,
   };
