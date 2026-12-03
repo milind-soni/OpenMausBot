@@ -40,11 +40,9 @@ on there lasts until that page reloads. In a browser, switch it off on each serv
 
 ## Engines' own telemetry
 
-This switch covers MausBot's own analytics. An engine you connect may send telemetry of its own, which this switch
-does not control. The Grok Build engine runs Cursor's `@cursor/sdk`, which sends basic usage events to Cursor with your
-Grok Build key: a run started and finished, how long it took to answer, the engine's start, errors, and a pull request
+This switch covers MausBot's own analytics. An engine you connect may send telemetry of its own. The Grok Build engine
+runs Cursor's `@cursor/sdk`, which sends basic usage events to Cursor with your Grok Build key: a run started and finished, how long it took to answer, the engine's start, errors, and a pull request
 opened from a run, with the SDK version and your operating system. It also checks Cursor's feature flags (Statsig).
-SDK 1.5.3 has no setting to turn this off, so MausBot cannot; to avoid it, don't use Grok Build.
 
 ## Never sent
 

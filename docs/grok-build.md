@@ -76,8 +76,7 @@ account as unavailable with a link to https://cursor.com/dashboard
 `@cursor/sdk` 1.5.3 sends basic usage events to Cursor's AnalyticsService with
 the key (`sdk.run.created`, `sdk.run.completed`, `sdk.run.send_latency`,
 `sdk.executor.startup`, operation errors, `sdk.request.pr_opened`) and
-bootstraps Statsig feature gates. Nothing in the SDK gates this (no env var or
-option), so MausBot cannot turn it off; the analytics docs say so.
+bootstraps Statsig feature gates.
 The SDK is proprietary and used under Cursor's Terms of Service; see `NOTICE`.
 
 ## Saved Grok and Cursor engines
