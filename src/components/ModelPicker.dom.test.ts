@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, InstanceInfo } from "@/state/store";
-import { forgetFavoriteModelsForTest } from "@/lib/favorite-models";
+import { forgetFavoriteModelsForTest, toggleFavoriteModel } from "@/lib/favorite-models";
 
 const fixture = vi.hoisted(() => ({
   advanced: false,
@@ -205,6 +205,30 @@ describe("choosing a model with the keyboard", () => {
     expect(menu()).toBeNull();
     expect(focused()).toBe(chip());
     expect(parentKey).not.toHaveBeenCalledWith("Escape");
+  });
+
+  it("Enter in a search skips a blocked model's star and picks only an enabled row", async () => {
+    const options = numbered(13).map((option) => option.id === "model-0"
+      ? { ...option, label: "Blocked Zebra", orgBlocked: true as const }
+      : option.id === "model-1" ? { ...option, label: "Enabled Zebra" } : option);
+    toggleFavoriteModel("claude", "model-0");
+    fixture.instances = [claude(options)];
+    render(scout("model-2"));
+    await openWith("click");
+    const search = document.querySelector<HTMLInputElement>("[data-menu-search]")!;
+    const star = () => [...document.querySelectorAll<HTMLButtonElement>("[data-model-favorite]")]
+      .find((button) => button.dataset.favoriteKey === "claude\nmodel-0")!;
+    type(search, "Blocked Zebra");
+    expect(star().getAttribute("aria-pressed")).toBe("true");
+    press("Enter", search);
+    await Promise.resolve();
+    expect(star().getAttribute("aria-pressed")).toBe("true");
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+    expect(menu()).not.toBeNull();
+    type(search, "Zebra");
+    press("Enter", search);
+    await settle();
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ selection: expect.objectContaining({ model: "model-1" }) }));
   });
 
   it("closes when Tab leaves its last stop, and hands focus back to the chip", async () => {

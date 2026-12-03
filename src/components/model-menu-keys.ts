@@ -88,7 +88,7 @@ export function modelMenuKey(event: ReactKeyboardEvent<HTMLElement>, { query, ty
     else if (event.key === "ArrowUp" && above.length > 0) goTo(above.at(-1));
     else if (event.key === "Enter") {
       handled();
-      if (query.trim()) rows.find((row) => row.hasAttribute("aria-pressed") && !row.hasAttribute("data-follow-bot-model"))?.click();
+      if (query.trim()) rows.find((row) => row.matches("[data-menu-row]") && row.hasAttribute("aria-pressed") && !row.hasAttribute("data-follow-bot-model"))?.click();
     }
     return;
   }
