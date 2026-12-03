@@ -3632,6 +3632,7 @@
   "task.waitingOnTeammate": "Waiting on teammate",
   "task.openedBy": "opened by {name}",
   "task.helperGroup": "Opened by bots",
+  "task.archivedGroup": "Archived",
   "task.closedBy": "closed by {name}",
   "task.closed": "Closed",
   "task.archive": "Archive",

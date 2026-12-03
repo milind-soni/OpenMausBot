@@ -166,6 +166,77 @@ export function useSidebarToolsLayout(): SidebarToolsLayout {
   return useSyncExternalStore(subscribeSidebarToolsLayout, currentSidebarToolsLayout, () => "rows");
 }
 
+/** How the Archived section under each bot starts. The person can still open or close it for the moment. */
+export type ArchivedThreadsStart = "collapsed" | "expanded";
+export const ARCHIVED_THREADS_KEY = "openmausbot.archivedThreads";
+export const ARCHIVED_THREADS_STARTS: readonly ArchivedThreadsStart[] = ["collapsed", "expanded"];
+
+export function parseArchivedThreadsStart(value: string | null): ArchivedThreadsStart {
+  return value === "expanded" ? "expanded" : "collapsed";
+}
+
+export function loadArchivedThreadsStart(storage?: Pick<Storage, "getItem"> | null): ArchivedThreadsStart {
+  try {
+    const target = storage === undefined ? (globalThis.localStorage ?? null) : storage;
+    return parseArchivedThreadsStart(target?.getItem(ARCHIVED_THREADS_KEY) ?? null);
+  } catch {
+    return "collapsed";
+  }
+}
+
+export function saveArchivedThreadsStart(start: ArchivedThreadsStart, storage?: Pick<Storage, "setItem"> | null): void {
+  try {
+    const target = storage === undefined ? (globalThis.localStorage ?? null) : storage;
+    target?.setItem(ARCHIVED_THREADS_KEY, start);
+  } catch {
+  }
+}
+
+let archivedThreadsChoice: ArchivedThreadsStart | undefined;
+const archivedThreadsListeners = new Set<() => void>();
+
+function currentArchivedThreadsStart(): ArchivedThreadsStart {
+  return archivedThreadsChoice ?? loadArchivedThreadsStart();
+}
+
+function notifyArchivedThreads() {
+  for (const listener of archivedThreadsListeners) listener();
+}
+
+function onArchivedThreadsStorage(event: StorageEvent) {
+  if (event.key !== ARCHIVED_THREADS_KEY && event.key !== null) return;
+  try {
+    if (event.storageArea && event.storageArea !== globalThis.localStorage) return;
+  } catch {
+    return;
+  }
+  archivedThreadsChoice = undefined;
+  notifyArchivedThreads();
+}
+
+export function subscribeArchivedThreads(listener: () => void): () => void {
+  archivedThreadsListeners.add(listener);
+  if (archivedThreadsListeners.size === 1 && typeof window !== "undefined") {
+    window.addEventListener("storage", onArchivedThreadsStorage);
+  }
+  return () => {
+    archivedThreadsListeners.delete(listener);
+    if (archivedThreadsListeners.size === 0 && typeof window !== "undefined") {
+      window.removeEventListener("storage", onArchivedThreadsStorage);
+    }
+  };
+}
+
+export function setArchivedThreadsStart(start: ArchivedThreadsStart): void {
+  archivedThreadsChoice = start;
+  saveArchivedThreadsStart(start);
+  notifyArchivedThreads();
+}
+
+export function useArchivedThreadsStart(): ArchivedThreadsStart {
+  return useSyncExternalStore(subscribeArchivedThreads, currentArchivedThreadsStart, () => "collapsed");
+}
+
 /** The narrowest the open sidebar gets. */
 export const SIDEBAR_MIN_WIDTH = 240;
 
