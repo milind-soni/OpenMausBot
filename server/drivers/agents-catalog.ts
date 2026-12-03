@@ -742,13 +742,15 @@ const TOOL_DEFINITIONS = [
     description:
       "Your skills (SKILL.md). A lasting rule from the person for how to do a kind of task (format, order, required fields, steps; \"from now on…\", a correction) goes in that task's skill this turn, not memory: patch your learned skill for it, or create one with person_rules true." +
       " patch swaps one exact, unique old_string for new_string (read the file first); update rewrites it all (last resort); create refuses an existing name. Change an imported, library or shared skill only when the person named it." +
+      " rename: shared skill, base_revision required." +
       " Also import from GitHub or skills.sh (source; reviewed like create), turn your skills on or off, or delete one." + CHIEF_SKILLS_TARGET + APPLIES_OUTCOME,
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        action: { type: "string", enum: ["create", "update", "patch", "import", "enable", "disable", "delete", "teammates"] },
+        action: { type: "string", enum: ["create", "update", "patch", "rename", "import", "enable", "disable", "delete", "teammates"] },
         skill_name: { type: "string", description: "Every action but create and import: the exact name from skills_list." },
+        new_name: { type: "string", description: "rename: the new name, lowercase letters, numbers and hyphens." },
         skill_md: { type: "string", description: "create or update: the full SKILL.md with its YAML frontmatter." },
         old_string: { type: "string", description: "patch: an exact passage of the current SKILL.md, found once." },
         new_string: { type: "string", description: "patch: its replacement; empty deletes it." },
@@ -768,7 +770,7 @@ const TOOL_DEFINITIONS = [
           },
         },
         gist: { type: "string", description: "Optional one-line summary of the change." },
-        base_revision: { type: "string", description: "To update a skill shared with your team: its revision from skills_list." },
+        base_revision: { type: "string", description: "To update or rename a skill shared with your team: its revision from skills_list." },
         source: { type: "string", description: "create, update or patch: the URL, folder or 'conversation' it came from. import: owner/repo, a GitHub link to the skill's folder or SKILL.md, or a skills.sh link." },
         all_bots: { type: "boolean", description: "create/import: on all the person's bots, if they asked." },
         changes: {
