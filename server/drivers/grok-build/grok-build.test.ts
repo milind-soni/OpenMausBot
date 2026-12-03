@@ -91,6 +91,7 @@ describe("Grok Build engine", () => {
     await start();
     const snapshot = await instance!.snapshot();
     expect(snapshot).toMatchObject({ state: "available", authenticated: false });
+    expect(instance!.adapter.capabilities.localComputerMcp).toBe(false);
     const { turnId } = await instance!.adapter.sendTurn({ threadId: "t", text: "hi", cwd: scratch, approvalMode: "full" });
     await recorder!.until((event) => event.turnId === turnId && event.type === "turn.completed");
     const error = recorder!.events.find((event) => event.turnId === turnId && event.type === "runtime.error");

@@ -200,6 +200,8 @@ export const GrokBuildDriver: ProviderDriver<AcpConfig> = {
     const store = new GrokBuildCredentials(directory, () => ({ ...process.env, ...input.environment }));
     credentialsByInstance.set(input.instanceId, store);
     const base = await acpDriver.create({ ...input, config: { ...input.config, cli: process.execPath } });
+    // Security: the SDK raises no approval requests, so nothing could ask the person before it controls their own computer.
+    base.adapter.capabilities.localComputerMcp = false;
     const signIn = new DeviceAuthController(deviceSignIn(), {
       cli: process.execPath,
       environment: () => {

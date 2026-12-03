@@ -45,5 +45,6 @@ The SDK has no approval cards, so MausBot does not ask you before Grok Build's o
 - **Full access:** no sandbox, and the project's own Grok Build settings load.
 - **Ask** and **Auto:** the SDK's own reviewer checks each action first, and its sandbox confines shell commands. On Windows the SDK has no filesystem sandbox, so these run with the reviewer alone.
 - **Auto-accept edits** is not offered for Grok Build.
+- Grok Build does not control the computer MausBot runs on (This computer), because nothing could ask you first. Cloud and VM computers and the browser work as usual.
 
 MausBot's command allowlist and its never-run list apply to MausBot's own tools, not to Grok Build's built-in shell.
