@@ -229,8 +229,24 @@ async function smtpTransport(account: Pick<EmailAccount, "username" | "password"
   return createTransport({ ...smtpOptions(server, at), auth: { user: login.username, pass: login.password } });
 }
 
+/** The roles a move names. The tool schema and the SPECIAL-USE lookup both read this list. */
+export const MOVE_ROLES = ["trash", "junk", "archive"] as const;
+export type MoveRole = (typeof MOVE_ROLES)[number];
+const MOVE_ROLE_NAMES: ReadonlySet<string> = new Set(MOVE_ROLES);
+
+/** The role a mailbox listing may show. A move role guessed from the folder's name is left out, because a move refuses
+ * it: the model would otherwise be sent back to this listing for a destination it cannot use. */
+export function listedRole(box: { specialUse?: string; specialUseSource?: string }): string | undefined {
+  if (!box.specialUse) return undefined;
+  const role = box.specialUse.replace(/^\\/u, "").toLowerCase();
+  return box.specialUseSource === "name" && MOVE_ROLE_NAMES.has(role) ? undefined : role;
+}
+
 export async function listMailboxes(account: EmailAccount, guard: EmailGuard): Promise<Array<{ path: string; role?: string }>> {
-  return imapSession(account, guard, async (client) => (await client.list()).map((box) => ({ path: box.path, ...(box.specialUse ? { role: box.specialUse.replace(/^\\/u, "").toLowerCase() } : {}) })));
+  return imapSession(account, guard, async (client) => (await client.list()).map((box) => {
+    const role = listedRole(box);
+    return { path: box.path, ...(role ? { role } : {}) };
+  }));
 }
 
 export async function listMessages(account: EmailAccount, guard: EmailGuard, input: { mailbox: string; limit: number; beforeUid?: number }): Promise<{ total: number; messages: MessageSummary[] }> {
@@ -495,6 +511,61 @@ export async function saveDraft(account: EmailAccount, guard: EmailGuard, input:
       // The new draft is saved by now: a failed removal is reported, not thrown, so it is not saved again.
       const removed = await client.messageDelete(String(input.replaceUid), { uid: true }).catch(() => false);
       return { ...result, ...(removed ? { replaced: input.replaceUid } : { oldDraftKept: input.replaceUid }) };
+    } finally { lock.release(); }
+  });
+}
+
+/** RFC 6154 SPECIAL-USE flags for the roles a move can name. */
+const SPECIAL_USE_ROLE: Readonly<Record<MoveRole, string>> = { trash: "\\Trash", junk: "\\Junk", archive: "\\Archive" };
+
+/** The folder a role means, from the server's SPECIAL-USE flag. A folder matched only by its localized name is not one
+ * the server advertised, so it is not trusted. */
+export function specialUseFolder(boxes: ReadonlyArray<{ path: string; specialUse?: string; specialUseSource?: string }>, role: MoveRole): string | undefined {
+  const flag = SPECIAL_USE_ROLE[role];
+  return boxes.find((box) => box.specialUse === flag && box.specialUseSource !== "name")?.path;
+}
+
+export interface MoveInput { mailbox: string; uids: number[]; to?: string; role?: MoveRole }
+
+/** RFC 9051 folds MOVE and UIDPLUS into IMAP4rev2, where a session has them without their own capability token.
+ * ImapFlow 2.10's own move and expunge commands read the capabilities the same way. */
+function foldedCapability(client: import("imapflow").ImapFlow, name: "MOVE" | "UIDPLUS"): boolean {
+  if (client.capabilities.has(name)) return true;
+  return client.enabled.has("IMAP4REV2") || (client.capabilities.has("IMAP4rev2") && !client.capabilities.has("IMAP4rev1"));
+}
+
+/** Moves messages by uid, and says which were not moved. Uses the server's MOVE (RFC 6851), or ImapFlow's
+ * COPY + UID EXPUNGE stand-in; without UIDPLUS that stand-in would expunge every \Deleted message in the folder, so a
+ * server offering neither is refused before anything is copied or flagged. */
+export async function moveMessages(account: EmailAccount, guard: EmailGuard, input: MoveInput, assertActive?: () => void): Promise<{ to: string; moved: number[]; notMoved: number[] }> {
+  return imapSession(account, guard, async (client) => {
+    if ((input.to === undefined) === (input.role === undefined)) throw new EmailError("refused", "Name exactly one destination with to or role.");
+    if (!foldedCapability(client, "MOVE") && !foldedCapability(client, "UIDPLUS")) {
+      throw new EmailError("refused", "This mail server can neither move messages nor delete only the ones chosen, so nothing was moved.");
+    }
+    const folders = await client.list();
+    const role = input.role;
+    const destination = input.to ?? (role !== undefined ? specialUseFolder(folders, role) : undefined);
+    if (!destination) throw new EmailError("not-found", `This mailbox has no folder marked as ${input.role}. Name one from EMAIL_LIST_MAILBOXES with to.`);
+    if (input.to !== undefined && !folders.some((box) => box.path === input.to)) throw new EmailError("not-found", `No mailbox "${input.to}" in ${account.address}. EMAIL_LIST_MAILBOXES names the ones there are.`);
+    if (destination === input.mailbox) throw new EmailError("refused", `These messages are already in ${destination}, so nothing was moved.`);
+    const lock = await client.getMailboxLock(input.mailbox);
+    try {
+      assertActive?.();
+      const requested = [...new Set(input.uids)];
+      const answer = await client.search({ uid: requested.join(",") }, { uid: true });
+      if (answer === false) throw new EmailError("server", "The mail server did not say which of these messages are in the folder, so nothing was moved.");
+      const found = new Set(answer);
+      const present = requested.filter((uid) => found.has(uid));
+      const notMoved = requested.filter((uid) => !found.has(uid));
+      if (!present.length) return { to: destination, moved: [], notMoved };
+      assertActive?.();
+      const done = await client.messageMove(present.join(","), destination, { uid: true });
+      if (!done) throw new EmailError("server", `The mail server did not move the messages to ${destination}.`);
+      // COPYUID names what the server really moved; a message that vanished since the search is then reported, not counted.
+      const uidMap = done.uidMap;
+      const moved = uidMap?.size ? present.filter((uid) => uidMap.has(uid)) : present;
+      return { to: destination, moved, notMoved: [...notMoved, ...present.filter((uid) => !moved.includes(uid))] };
     } finally { lock.release(); }
   });
 }

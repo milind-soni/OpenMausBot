@@ -4,7 +4,7 @@ import type { ValidateFunction } from "ajv";
 
 import { EMAIL_READ_TOOL_NAMES, EMAIL_TOOL_NAMES, type EmailToolName } from "../../shared/email.ts";
 import { compileToolSchema, schemaProblems } from "../mcp-schema-validator.ts";
-import { checkSendBudget, MAX_FILE_ATTACHMENTS, MAX_FILE_ATTACHMENT_BYTES, MAX_INLINE_BASE64_CHARS, inlineAttachments, LIST_MAX } from "./client.ts";
+import { checkSendBudget, MAX_FILE_ATTACHMENTS, MAX_FILE_ATTACHMENT_BYTES, MAX_INLINE_BASE64_CHARS, inlineAttachments, LIST_MAX, MOVE_ROLES } from "./client.ts";
 
 const ACCOUNT = { type: "string", maxLength: 320, description: "Which mailbox, by its address. Leave out when there is one." };
 const MAILBOX = { type: "string", minLength: 1, maxLength: 200, description: "A mailbox from EMAIL_LIST_MAILBOXES. Default INBOX." };
@@ -18,6 +18,9 @@ const BODY = { type: "string", minLength: 1, maxLength: 200_000 };
 const INLINE_IMAGES = { type: "array", maxItems: 4, items: { type: "object", additionalProperties: false, required: ["cid", "data_base64"], properties: { cid: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}$" }, data_base64: { type: "string", maxLength: MAX_INLINE_BASE64_CHARS } } } };
 const ATTACHMENTS = { type: "array", minItems: 1, maxItems: MAX_FILE_ATTACHMENTS, items: { type: "string", minLength: 1, maxLength: 4096, pattern: "^[^\\r\\n]+$" },
   description: `Files to attach, by path, from the same places as attach_file: your working folder and files in this chat. At most ${MAX_FILE_ATTACHMENTS}, ${MAX_FILE_ATTACHMENT_BYTES / 1024 ** 2} MB together.` };
+const UIDS = { type: "array", minItems: 1, maxItems: 50, uniqueItems: true, items: { type: "integer", minimum: 1 }, description: "The uids to move, from EMAIL_LIST_MESSAGES or EMAIL_SEARCH_MESSAGES." };
+const MOVE_TO = { type: "string", minLength: 1, maxLength: 200, description: "The folder to move them to, from EMAIL_LIST_MAILBOXES." };
+const MOVE_ROLE = { type: "string", enum: [...MOVE_ROLES], description: "A role instead of to: the server's trash, junk or archive folder." };
 
 const tool = (name: EmailToolName, description: string, properties: Record<string, unknown>, required: string[], annotations: Record<string, boolean>) =>
   ({ name, description, annotations, inputSchema: { type: "object", properties, required, additionalProperties: false } });
@@ -38,6 +41,8 @@ export const EMAIL_TOOLS = [
     { account: ACCOUNT, to: ADDRESSES("Who it goes to."), cc: ADDRESSES("Copy."), bcc: ADDRESSES("Blind copy."), subject: SUBJECT, text: BODY, html: BODY, inline_images: INLINE_IMAGES, attachments: ATTACHMENTS,
       mailbox: { ...MAILBOX, description: "The drafts folder. Default: the one the server marks as Drafts." }, replace_uid: { type: "integer", minimum: 1, description: "The uid of the draft this one replaces, in the same folder." } },
     ["subject", "text"], { readOnlyHint: false, destructiveHint: false, openWorldHint: true }),
+  tool("EMAIL_MOVE_MESSAGES", "Move messages in a folder to another folder from EMAIL_LIST_MAILBOXES, or to the trash, junk or archive folder. Give uids and exactly one of to or role. Deleting means moving to the trash; nothing is removed for good.",
+    { account: ACCOUNT, mailbox: MAILBOX, uids: UIDS, to: MOVE_TO, role: MOVE_ROLE }, ["uids"], { readOnlyHint: false, destructiveHint: true, openWorldHint: true }),
 ] as const;
 
 export type EmailTool = (typeof EMAIL_TOOLS)[number];
@@ -60,6 +65,11 @@ export function emailToolCallProblem(name: unknown, args: unknown): string | nul
   if (name === "EMAIL_SEND_MESSAGE" || name === "EMAIL_SAVE_DRAFT") {
     try { checkSendBudget(args); inlineAttachments((args as { inline_images?: import("./client.ts").InlineImage[] }).inline_images); }
     catch (error) { return (error as Error).message; }
+  }
+  if (name === "EMAIL_MOVE_MESSAGES") {
+    const { to, role } = args as { to?: unknown; role?: unknown };
+    if (to !== undefined && role !== undefined) return "Give to or role, not both: to is a folder from EMAIL_LIST_MAILBOXES, role is trash, junk or archive.";
+    if (to === undefined && role === undefined) return "Say where to move them with to (a folder from EMAIL_LIST_MAILBOXES) or role (trash, junk or archive).";
   }
   return null;
 }
