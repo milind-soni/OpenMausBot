@@ -105,9 +105,9 @@ export function VoiceSettings({
         : provider === "openai" ? t("voice.hostLabel", { provider: "OpenAI" })
           : provider === "deepseek" ? t("voice.hostLabel", { provider: "DeepSeek" })
           : provider === "xai" ? t("voice.grok.host") : t("voice.host");
-  const windowsHost = capabilities.host.platform === "win32";
-  const systemVoicesAvailable = capabilities.host.platform === "darwin" || windowsHost;
-  const builtInLabel = windowsHost ? t("voice.windowsBuiltIn") : t("voice.macBuiltIn");
+  const windowsVoices = capabilities.host.platform === "win32";
+  const systemVoicesAvailable = capabilities.host.platform === "darwin" || windowsVoices;
+  const builtInLabel = t(windowsVoices ? "voice.windowsBuiltIn" : "voice.macBuiltIn");
   const hostConfigured = Boolean(tts?.configured);
   const included = Boolean(tts?.included);
   const configured = usesLocalSystem || hostConfigured;
@@ -285,7 +285,7 @@ export function VoiceSettings({
   if (!tts) return null;
 
   const selectedVoice = usesLocalSystem ? deviceVoice : (bot.voice ?? "");
-  const ready = usesLocalSystem || (hostConfigured && Boolean(selectedVoice || tts.voice));
+  const ready = usesLocalSystem || (hostConfigured && Boolean(selectedVoice || tts.voice || tts.ready));
   const selectedDescription = voices.find((voice) => voice.id === selectedVoice)?.description;
   const providerName = cloudProvider?.name ?? (provider === "xai" ? "Grok" : provider === "chatterbox" ? "Chatterbox" : provider === "deepseek" ? "DeepSeek" : builtInLabel);
   const everyReply = bot.voiceNoteEveryReply ?? tts?.everyReply === true;
@@ -301,7 +301,7 @@ export function VoiceSettings({
             : <>{t("voice.description")}
               {provider === "system"
                 ? systemVoicesAvailable
-                  ? ` ${t(windowsHost ? "voice.windowsInstalled" : "voice.macInstalled")}`
+                  ? ` ${t(windowsVoices ? "voice.windowsInstalled" : "voice.macInstalled")}`
                   : ` ${t("voice.macUnavailable")}`
                 : provider === "xai"
                   ? ` ${t("voice.grok.sharedKey")}`

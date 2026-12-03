@@ -512,6 +512,45 @@ describe("Fish Audio", () => {
   });
 });
 
+describe("the Windows app with no voice chosen", () => {
+  const platform = process.platform;
+  const asWindowsApp = () => {
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    vi.stubEnv("OMB_DESKTOP_PARENT", "1");
+  };
+  afterEach(() => {
+    Object.defineProperty(process, "platform", { value: platform, configurable: true });
+    vi.unstubAllEnvs();
+  });
+
+  it("reads replies in Windows' own default voice, with no key and no pick", async () => {
+    const { describeVoice, voiceReady, speak } = await voice();
+    asWindowsApp();
+    expect(describeVoice({})).toMatchObject({ provider: "system", configured: true, ready: true, voice: "" });
+    expect(voiceReady({}, "a-bot-voice-from-another-provider")).toBe(true);
+    let request: { text: string; voice: string } | undefined;
+    const run = async (file: string, args: string[]) => {
+      expect(file).toMatch(/powershell\.exe$/);
+      const { readFile, writeFile } = await import("node:fs/promises");
+      request = JSON.parse(await readFile(args[args.indexOf("-Request") + 1], "utf8"));
+      await writeFile((request as unknown as { out: string }).out, "RIFF");
+      return { stdout: "" };
+    };
+    const audio = await speak({}, "hello there", undefined, run);
+    expect(request).toMatchObject({ text: "hello there", voice: "" });
+    expect(audio.mime).toBe("audio/wav");
+  });
+
+  it("keeps a voice key or a picked engine the person has", async () => {
+    const { describeVoice } = await voice();
+    asWindowsApp();
+    expect(describeVoice(cfg({ key: "sk-own", voice: "v-1" })).provider).toBe("elevenlabs");
+    expect(describeVoice(cfg({ provider: "fish" })).provider).toBe("fish");
+    vi.stubEnv("OMB_DESKTOP_PARENT", "");
+    expect(describeVoice({})).toMatchObject({ provider: "elevenlabs", ready: false });
+  });
+});
+
 describe("built-in macOS voices", () => {
   // The header above `say -v ?`'s table is localized, and some voice names contain spaces.
   const LISTING = [
@@ -534,21 +573,18 @@ describe("built-in macOS voices", () => {
   };
 
   const system = { provider: "system" as const, voice: "Albert" };
-  const onMac = process.platform === "darwin" || process.platform === "win32";
-  // `say` is macOS's; a Windows host speaks through SAPI instead (system-voices.test.ts).
-  const asMac = () => { platform = vi.spyOn(process, "platform", "get").mockReturnValue("darwin"); };
-  let platform: { mockRestore(): void } | null = null;
-  afterEach(() => { platform?.mockRestore(); platform = null; });
+  const builtIn = process.platform === "darwin" || process.platform === "win32";
+  const sayHere = process.platform !== "win32";
 
   it("needs no key — only a picked voice — once selected", async () => {
     const { voiceConfigured, voiceReady, describeVoice } = await voice();
-    expect(voiceConfigured(cfg(system))).toBe(onMac);
-    expect(voiceReady(cfg({ provider: "system" }), "Albert")).toBe(onMac);
-    expect(voiceReady(cfg(system))).toBe(onMac);
+    expect(voiceConfigured(cfg(system))).toBe(builtIn);
+    expect(voiceReady(cfg({ provider: "system" }), "Albert")).toBe(builtIn);
+    expect(voiceReady(cfg(system))).toBe(builtIn);
     const described = describeVoice(cfg(system));
     expect(described).toEqual({
-      configured: onMac,
-      ready: onMac,
+      configured: builtIn,
+      ready: builtIn,
       voice: "Albert",
       provider: "system",
       baseUrl: "",
@@ -556,8 +592,7 @@ describe("built-in macOS voices", () => {
     });
   });
 
-  it("parses the say voice table, header junk and all", async () => {
-    asMac();
+  it.runIf(sayHere)("parses the say voice table, header junk and all", async () => {
     const { listVoices } = await voice();
     const record: string[][] = [];
     expect(await listVoices(cfg({ provider: "system" }), fakeSay(record))).toEqual([
@@ -568,8 +603,7 @@ describe("built-in macOS voices", () => {
     expect(record[0].slice(0, 2)).toEqual(["-v", "?"]);
   });
 
-  it("synthesizes to a WAV without any key or network", async () => {
-    asMac();
+  it.runIf(sayHere)("synthesizes to a WAV without any key or network", async () => {
     const { speak } = await voice();
     const record: string[][] = [];
     const audio = await speak(cfg({ provider: "system" }), "hello there", "Albert", fakeSay(record));

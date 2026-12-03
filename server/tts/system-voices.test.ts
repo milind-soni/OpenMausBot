@@ -1,8 +1,10 @@
+import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
+import { promisify } from "node:util";
 
 import { describe, expect, it } from "vitest";
 
-import { listSystemVoices, parseWindowsVoiceList, synthesizeSystem, systemVoicesAvailable, windowsSpeakScript, type Runner } from "./system-voices.ts";
+import { listSystemVoices, synthesizeSystem, systemVoicesAvailable, type Runner } from "./system-voices.ts";
 
 describe("synthesizeSystem", () => {
   it("passes the text after `--`, so text that looks like an option is spoken, never parsed", async () => {
@@ -22,55 +24,73 @@ describe("synthesizeSystem", () => {
   });
 });
 
-describe("Windows system voices", () => {
-  const script = (args: string[]) => Buffer.from(args[args.indexOf("-EncodedCommand") + 1]!, "base64").toString("utf16le");
-
-  it("are offered on macOS and Windows only", () => {
-    expect(["darwin", "win32", "linux"].map((platform) => systemVoicesAvailable(platform))).toEqual([true, true, false]);
+describe("Windows' own voices", () => {
+  it("are on offer on Windows as on a Mac, and nowhere else", () => {
+    expect(systemVoicesAvailable("darwin")).toBe(true);
+    expect(systemVoicesAvailable("win32")).toBe(true);
+    expect(systemVoicesAvailable("linux")).toBe(false);
   });
 
-  it("speak through SAPI in Windows PowerShell, with the text and voice only in a job file, never in the command", async () => {
-    const calls: Array<{ file: string; args: string[]; job: Record<string, string> }> = [];
+  it("are listed through Windows PowerShell's speech synthesizer, one voice or many", async () => {
+    const calls: Array<{ file: string; args: string[] }> = [];
+    const answers = [
+      JSON.stringify([{ name: "Microsoft Zira Desktop", culture: "en-US", gender: "Female" }, { name: "Microsoft Maria Desktop", culture: "pt-BR", gender: "Female" }]),
+      JSON.stringify({ name: "Microsoft David Desktop", culture: "en-US", gender: "Male" }),
+      "",
+      "not json",
+    ];
     const run: Runner = async (file, args) => {
-      const jobPath = /-LiteralPath '(.+?)' -Raw/.exec(script(args))![1]!.replace(/''/g, "'");
-      const job = JSON.parse(await readFile(jobPath, "utf8")) as Record<string, string>;
-      calls.push({ file, args, job });
-      await writeFile(job.out!, "RIFF-wave");
-      return { stdout: "" };
-    };
-    const text = "'; Remove-Item -Recurse C:\\ ; $(calc) \"done\" `n";
-    const audio = await synthesizeSystem(`  ${text}  `, "Microsoft Zira Desktop", run, "win32");
-    expect(new TextDecoder().decode(audio.bytes)).toBe("RIFF-wave");
-    expect(audio.mime).toBe("audio/wav");
-    expect(calls).toHaveLength(1);
-    const [{ file, args, job }] = calls;
-    expect(file).toMatch(/\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/);
-    expect(args.slice(0, 3)).toEqual(["-NoProfile", "-NonInteractive", "-EncodedCommand"]);
-    expect(args).toHaveLength(4);
-    expect(job).toMatchObject({ text: text.trim(), voice: "Microsoft Zira Desktop" });
-    expect(script(args)).not.toContain("Remove-Item");
-    expect(script(args)).not.toContain("Zira");
-    expect(script(args)).toContain("SetOutputToWaveFile([string]$job.out)");
-  });
-
-  it("keep a job path with a quote a single literal", () => {
-    expect(windowsSpeakScript("C:\\Users\\O'Brien\\job.json")).toContain("-LiteralPath 'C:\\Users\\O''Brien\\job.json' -Raw");
-  });
-
-  it("list the enabled SAPI voices with their language", async () => {
-    const run: Runner = async (file, args) => {
-      expect(file).toMatch(/powershell\.exe$/);
-      expect(Buffer.from(args.at(-1)!, "base64").toString("utf16le")).toContain("GetInstalledVoices()");
-      return { stdout: "Microsoft David Desktop\ten-US\tMale\r\nMicrosoft Maria Desktop\tpt-BR\tFemale\r\n\r\n" };
+      calls.push({ file, args });
+      return { stdout: answers[calls.length - 1] };
     };
     expect(await listSystemVoices(run, "win32")).toEqual([
-      { id: "Microsoft David Desktop", label: "Microsoft David Desktop", description: "en-US — Male" },
+      { id: "Microsoft Zira Desktop", label: "Microsoft Zira Desktop", description: "en-US — Female" },
       { id: "Microsoft Maria Desktop", label: "Microsoft Maria Desktop", description: "pt-BR — Female" },
     ]);
-    expect(parseWindowsVoiceList("")).toEqual([]);
+    expect(await listSystemVoices(run, "win32")).toEqual([{ id: "Microsoft David Desktop", label: "Microsoft David Desktop", description: "en-US — Male" }]);
+    expect(await listSystemVoices(run, "win32")).toEqual([]);
+    expect(await listSystemVoices(run, "win32")).toEqual([]);
+    expect(calls[0].file).toMatch(/WindowsPowerShell\\v1\.0\\powershell\.exe$/);
+    const encoded = calls[0].args[calls[0].args.indexOf("-EncodedCommand") + 1];
+    expect(Buffer.from(encoded, "base64").toString("utf16le")).toContain("GetInstalledVoices()");
   });
 
   it("list nothing when PowerShell fails", async () => {
     expect(await listSystemVoices(async () => { throw new Error("blocked"); }, "win32")).toEqual([]);
   });
+
+  it("speak text that looks like code as words: the text and voice reach PowerShell in a file, never on its command line", async () => {
+    const text = `'; Remove-Item C:\\ -Recurse; "$(whoami)" ‘quoted’ — olá`;
+    let request: { text: string; voice: string; out: string } | undefined;
+    let script = "";
+    const run: Runner = async (file, args) => {
+      expect(file).toMatch(/powershell\.exe$/);
+      expect(args.join(" ")).not.toContain("whoami");
+      expect(args.join(" ")).not.toContain("Zira");
+      script = await readFile(args[args.indexOf("-File") + 1], "utf8");
+      request = JSON.parse(await readFile(args[args.indexOf("-Request") + 1], "utf8"));
+      await writeFile(request!.out, "RIFF");
+      return { stdout: "" };
+    };
+    const audio = await synthesizeSystem(`  ${text}  `, "Microsoft Zira Desktop", run, "win32");
+    expect(request).toMatchObject({ text, voice: "Microsoft Zira Desktop" });
+    expect(script).toContain("SetOutputToWaveFile");
+    expect(new TextDecoder().decode(audio.bytes)).toBe("RIFF");
+    expect(audio.mime).toBe("audio/wav");
+  });
+});
+
+// What a Windows runner checks with no speakers: the scripts run in Windows PowerShell 5.1 and its voices write a WAV.
+describe.runIf(process.platform === "win32")("Windows' own voices in Windows PowerShell", () => {
+  const loud: Runner = (file, args, timeout) =>
+    promisify(execFile)(file, args, { timeout, windowsHide: true }).catch((error: { message: string; stderr?: string }) => {
+      throw new Error(`${error.message}\n${error.stderr ?? ""}`);
+    });
+
+  it("are listed, and read text that looks like code into a WAV", async () => {
+    const voices = await listSystemVoices(loud);
+    const audio = await synthesizeSystem(`It's "quoted" — and $(Get-Date) stays words`, voices[0]?.id ?? "", loud);
+    expect(new TextDecoder().decode(audio.bytes.slice(0, 4))).toBe("RIFF");
+    expect((await synthesizeSystem("A voice that is gone reads in the default one.", "No Such Voice", loud)).bytes.length).toBeGreaterThan(44);
+  }, 120_000);
 });
