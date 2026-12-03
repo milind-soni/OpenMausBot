@@ -2620,10 +2620,17 @@ describe("ClaudeDriver turns (fake CLI)", () => {
   });
 
   it("passes every flag to a current CLI and raises no update notice", async () => {
-    await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.267" });
+    await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.285" });
     const snapshot = await instance.snapshot();
     expect(snapshot.update).toBeUndefined();
     expect(snapshot.warning).toBeUndefined();
+  });
+
+  it("asks a CLI before the tool-defer floor to update only while tool search is on", async () => {
+    await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.281" });
+    expect((await instance.snapshot()).update?.title).toBe("Update Claude Code for smaller turns");
+    await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.281", ENABLE_TOOL_SEARCH: "false" });
+    expect((await instance.snapshot()).update).toBeUndefined();
   });
 
   it("warns on the Engines page while the escape hatch is set", async () => {
@@ -2691,7 +2698,16 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(claudeCliSupports([1, 0, 0], "--strict-mcp-config")).toBe(false);
     expect(claudeCliSupports(null, "--autocompact")).toBe(true);
 
-    expect(claudeCliUpdate("2.1.267 (Claude Code)", "claude")).toBeUndefined();
+    expect(claudeCliUpdate("2.1.285 (Claude Code)", "claude")).toBeUndefined();
+    expect(claudeCliUpdate("2.1.321 (Claude Code)", "claude")).toBeUndefined();
+    expect(claudeCliUpdate("2.1.281 (Claude Code)", "/opt/bin/claude")).toEqual({
+      title: "Update Claude Code for smaller turns",
+      message: expect.stringContaining("Claude Code 2.1.281 predates 2.1.285, so every Claude turn sends all of OpenMausBot's tools in full"),
+      command: "/opt/bin/claude update",
+    });
+    expect(claudeCliUpdate("2.1.267 (Claude Code)", "claude")?.title).toBe("Update Claude Code for smaller turns");
+    expect(claudeCliUpdate("2.1.281 (Claude Code)", "claude", false)).toBeUndefined();
+    expect(claudeCliUpdate("2.1.232 (Claude Code)", "claude", false)?.title).toBe("Update Claude Code for context controls");
     expect(claudeCliUpdate(null, "claude")).toBeUndefined();
     const olderSnapshot = claudeCliUpdate("2.1.232 (Claude Code)", "claude");
     expect(olderSnapshot?.message).toContain("--system-prompt-snapshot");

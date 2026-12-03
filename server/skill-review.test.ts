@@ -99,7 +99,9 @@ describe("the review prompt", () => {
     expect(prompt).toContain('<skill name="weekly-report">');
     expect(prompt).not.toContain('<skill name="huge-skill">');
     expect(prompt).toContain("## When to Use");
-    expect(prompt).toContain("Be ACTIVE");
+    expect(prompt).not.toContain("Be ACTIVE");
+    expect(prompt).not.toContain("missed lesson");
+    expect(prompt).toContain("Changing nothing is a good answer when the conversation taught nothing new, or when its lessons are already in a skill.");
     expect(prompt).toContain("Never delete or rename a skill");
   });
 });

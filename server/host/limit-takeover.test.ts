@@ -187,6 +187,9 @@ describe("which AI carries on while one is limited", () => {
     const keyed = { "codex-2": { environment: { OPENAI_API_KEY: "sk-test" } } } as unknown as InstanceConfigMap;
     expect(takeover({ engines: () => [CODEX, secondCodex], configs: () => keyed, chosen: () => [on("codex-2", "gpt-6")] }).instance.backups("kai", on("codex", "gpt-6")),
       "a pay-per-use key on the same AI is fine as a backup the person chose").toEqual([on("codex-2", "gpt-6")]);
+    const mainKeyed = { codex: { environment: { OPENAI_API_KEY: "sk-test" } } } as unknown as InstanceConfigMap;
+    expect(takeover({ engines: () => [CODEX, secondCodex], configs: () => mainKeyed, chosen: () => [on("codex-2", "gpt-6")] }).instance.backups("kai", on("codex", "gpt-6")),
+      "a subscription sign-in may take over from a pay-per-use key on the same AI").toEqual([on("codex-2", "gpt-6")]);
   });
 
   it("has none for an AI it doesn't know", () => {

@@ -12,6 +12,8 @@ import type { ModelSelection } from "../contracts.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
 import { MAX_MCP_SERVERS, mcpServerNameError } from "../mcp-registry.ts";
 import { journalMemoryWrite } from "../memory-journal.ts";
+import type { DepartmentBotDefaults } from "../../shared/departments.ts";
+import { mergeBotCreationDefaults } from "../department-defaults.ts";
 import { resolveBotCreationDefaults } from "../new-bot-defaults.ts";
 import { PRESET_UNAVAILABLE_MESSAGE, applyPresetToBot, presetOffered, type OrgInstallStatus, type PresetStore } from "../presets.ts";
 import { adminOnlyBotSetting, memberBotCreateViolation, type RequestAuth } from "../request-auth.ts";
@@ -58,6 +60,8 @@ export interface BotCreateRouteDeps {
   personaliseSetupCard?(bot: BotRecord): void;
   /** The Chief of Staff of a scope changed: these bots' flags did. */
   chiefChanged?(changed: readonly BotRecord[]): void;
+  /** Optional per-department defaults inherited by newly created bots in that department. */
+  departmentDefaults?(section: string): DepartmentBotDefaults | undefined;
   /** The request may make a bot that arrives by a move (`arriving`): the app's own main process on this computer, or My
    * Cloud's owner on My Cloud (index.ts cloudSendOwner); never on a team's Cloud. */
   movesIn?(auth: RequestAuth): boolean;
@@ -133,7 +137,7 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
         }
       }
       if (auth.kind === "session" && !auth.scopes.includes("admin")) {
-        if (!deps.team || auth.session.membershipAuthority !== "team" || !auth.session.email) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
+        if (!deps.team || auth.session.membershipAuthority !== "team" || !auth.session.email) return json(res, 403, userError("serverError.auth.lacksScope", { scope: "admin" }));
         const field = memberBotCreateViolation(body);
         if (field) return json(res, 403, { error: `forbidden: "${field}" is an admin's to set` });
         // The saved New bot defaults are an admin's choices, some of them an admin's alone to make.
@@ -143,7 +147,9 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
       if ("error" in kept) return json(res, kept.error.includes("already") ? 409 : 400, { error: kept.error });
       const { id: _id, threadId: _threadId, ...rest } = body;
       body = rest;
-      const template = resolveBotCreationDefaults(cfg.newBotDefaults, body);
+      const requestedSection = typeof body.section === "string" ? body.section.trim() : "";
+      const effectiveDefaults = mergeBotCreationDefaults(cfg.newBotDefaults, requestedSection ? deps.departmentDefaults?.(requestedSection) : undefined);
+      const template = resolveBotCreationDefaults(effectiveDefaults, body);
       const settings = template.profile;
       if (body.preset !== undefined && (typeof body.preset !== "string" || !/^[\w-]{1,64}$/.test(body.preset))) {
         return json(res, 400, { error: "preset must be a preset id from New bot" });

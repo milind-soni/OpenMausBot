@@ -20,16 +20,10 @@ import { writeFileAtomic } from "../atomic.ts";
 import type { AntigravityCliReleaseAsset } from "./antigravity-cli-release.ts";
 import type { AntigravityRuntime } from "./antigravity-runtime.ts";
 
-/** Whether the native CLI's channel is used at all. Off, installs and updates use the pinned runtime only, and a CLI
- * this app installed earlier is left where it is and not started. */
-export const ANTIGRAVITY_NATIVE_CLI = true;
-
 export const ANTIGRAVITY_NATIVE_CLI_ENV = "OMB_ANTIGRAVITY_NATIVE_CLI";
 
-/** `OMB_ANTIGRAVITY_NATIVE_CLI=1` in the server's environment, read at start: an account whose CLI path names no runtime
- * (none, or `agy`) runs the native CLI even where the pinned runtime is installed, and the engine updater installs the
- * CLI there. An account whose path names a runtime keeps it; nothing is removed. Off (the default), such an account
- * keeps the pinned runtime where it is installed, and only a new install takes the CLI. */
+/** `OMB_ANTIGRAVITY_NATIVE_CLI=1` in the server's environment, read at start: the engine updater installs the CLI on a
+ * computer with no Antigravity runtime even when no Antigravity account is in use there. */
 export const ANTIGRAVITY_CLI_FIRST = process.env[ANTIGRAVITY_NATIVE_CLI_ENV] === "1";
 
 /** Where the CLI keeps a Google sign-in, under `<profile>/antigravity-acp/`, when it does not use the OS keyring (which
@@ -37,12 +31,6 @@ export const ANTIGRAVITY_CLI_FIRST = process.env[ANTIGRAVITY_NATIVE_CLI_ENV] ===
  * `{"token":{"access_token","expiry",…},"auth_method":"consumer"}` in 1.5.16. It never writes the pinned runtime's
  * `acp_token.json`, and stores no OAuth client, so this app cannot refresh it. */
 export const ANTIGRAVITY_CLI_TOKEN_FILE = "antigravity-oauth-token";
-
-/** Whether a configuration that does not name the native CLI (no path, or `agy`) runs it on `platform` when no pinned
- * runtime is installed to go first. The path `antigravity` always asks for the native CLI. */
-export function antigravityNativeByDefault(_platform: NodeJS.Platform = process.platform): boolean {
-  return true;
-}
 
 const DOWNLOAD_TIMEOUT_MS = 45 * 60_000;
 const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;

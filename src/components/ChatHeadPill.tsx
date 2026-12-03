@@ -4,7 +4,7 @@ import { useMemo, type ComponentProps } from "react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import type { Bot } from "@/state/store"; import { useStoreSelector } from "@/state/store-select";
+import type { Bot } from "@/state/store"; import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { awayFromMainThread } from "@/state/thread-navigation";
 import { useComposerFocused } from "@/lib/composer-focus";
 import { BotAvatar } from "./Avatar";
@@ -14,13 +14,14 @@ import { BOT_PANEL_ID } from "./bot-panel/side-panel";
 import { sharedChatAudience } from "./TeamPrivateChatsLine";
 import { showsTabs, threadTabs } from "./thread-tabs";
 import { ThreadSwitcherPill } from "./ThreadSwitcherPill";
+import { UndoToast, useUndoToast } from "./UndoToast";
 
 /** The factory title a new conversation starts with. */
 const UNTITLED = "New thread";
 const CHEVRON_MOTION = "duration-[140ms] ease-[cubic-bezier(.22,1,.36,1)]";
 const COMPOSER_GLANCE = { x: 0, y: 0.36 } as const;
 
-export type ChatHeadPrivacy = { kind: "private" } | { kind: "ownHelper" } | { kind: "shared"; team: string; onlyPeopleAdded?: boolean; sharedWith?: string } | null;
+export type ChatHeadPrivacy = { kind: "private" } | { kind: "ownHelper" } | { kind: "shared"; team: string; onlyPeopleAdded?: boolean; department?: string; plusPeople?: boolean; sharedWith?: string } | null;
 
 const PRIVACY_ICONS = { private: Lock, ownHelper: UserRound, shared: Users } as const;
 
@@ -28,7 +29,7 @@ function privacyLabelOf(privacy: ChatHeadPrivacy): string | null {
   switch (privacy?.kind) {
     case "private": return t("team.privateHeader");
     case "ownHelper": return t("team.ownHelperHeader");
-    case "shared": return sharedChatAudience(privacy.team, privacy.onlyPeopleAdded, privacy.sharedWith);
+    case "shared": return sharedChatAudience(privacy.team, privacy.onlyPeopleAdded, privacy.sharedWith, privacy.department, privacy.plusPeople);
     default: return null;
   }
 }
@@ -56,6 +57,19 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false 
     : !title || title === UNTITLED ? t("task.untitledChat") : localizedTaskTitle(title);
   const label = t("chat.openProfileAria", { name: bot.name });
   const tabs = useMemo(() => (switcher ? threadTabs(bot) : []), [switcher, bot.id, bot.threadId, bot.switchingTo, bot.mainThreadId, bot.tasks, bot.busy]);
+  const dispatch = useStoreDispatch();
+  // Held here, not in the switcher: archiving the second-last thread folds the switcher away, and Undo must outlive it.
+  const [toast, setToast] = useUndoToast();
+  const archive = (threadId: string) => {
+    const back = bot.mainThreadId && bot.mainThreadId !== threadId ? bot.mainThreadId : tabs.find((tab) => !tab.draft && tab.threadId !== threadId)?.threadId;
+    if (back) dispatch({ type: "switchTask", botId: bot.id, threadId: back });
+    dispatch({ type: "updateTask", botId: bot.id, threadId, patch: { archivedAt: Date.now() } });
+    setToast({ text: t("sidebar.threads.hidden"), undo: () => {
+      dispatch({ type: "updateTask", botId: bot.id, threadId, patch: { archivedAt: null } });
+      dispatch({ type: "switchTask", botId: bot.id, threadId });
+    } });
+  };
+  const toastView = <UndoToast toast={toast} onDone={() => setToast(null)} />;
   if (showsTabs(tabs)) {
     const head = <>
       <BotAvatar bot={bot} size={28} {...avatar} glance={glance} />
@@ -63,16 +77,17 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false 
       {privacyLabel && <span data-chathead-privacy={privacy?.kind} title={privacyLabel} className="flex shrink-0 text-ink-tertiary"><PrivacyIcon size={13} aria-hidden="true" /><span className="sr-only">{privacyLabel}</span></span>}
       {elsewhere > 0 && <span role="img" data-chathead-elsewhere aria-label={t("task.otherActivity", { count: elsewhere })} className="size-1.5 shrink-0 rounded-full bg-accent" />}
     </>;
-    return <ThreadSwitcherPill bot={bot} tabs={tabs} head={<span className="flex min-w-0 items-center gap-2 pe-1">{head}</span>} label={label} panelOpen={open} onToggle={onToggle} />;
+    return <><ThreadSwitcherPill bot={bot} tabs={tabs} head={<span className="flex min-w-0 items-center gap-2 pe-1">{head}</span>} label={label} panelOpen={open} onToggle={onToggle} onArchive={archive} />{toastView}</>;
   }
   return (
+    <>
     <button
       type="button"
       data-chathead-pill
       data-tour="bot-pill"
       onClick={onToggle}
       title={t("chat.openBotPanel")}
-      aria-label={conversation ? `${label}, ${conversation}` : label}
+      aria-label={[label, conversation, privacyLabel].filter(Boolean).join(", ")}
       aria-expanded={open}
       aria-controls={open ? BOT_PANEL_ID : undefined}
       className={cn("group flex min-w-0 max-w-full items-center gap-2 rounded-full py-[5.5px] pl-[5.5px] pr-[13.5px] text-ink", ELEVATED_FLOAT, ELEVATED_HOVER)}
@@ -101,5 +116,7 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false 
         </span>
       )}
     </button>
+    {toastView}
+    </>
   );
 }

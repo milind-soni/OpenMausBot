@@ -12,7 +12,7 @@ import { decodeCustomHeaders, type OpenAICompatCustomHeadersConfig } from "./ope
 import { decodeReasoningEfforts, reasoningBody, reasoningCatalog, reasoningChoices, rememberReasoning, waitForCatalog, type ReasoningChoices } from "./compat-reasoning.ts";
 import {
   freeDefault, freeFallbackCatalog, freeLabel, freeToolModels, freeToolsFirst, isOpenRouterOrigin, openRouterFreeTier,
-  withOpenRouterTurns, type OpenRouterModelRow,
+  textOnlyModels, withOpenRouterTurns, type OpenRouterModelRow,
 } from "./openrouter-free.ts";
 
 const DRIVER_KIND = "openai-compat";
@@ -261,6 +261,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
     const freeTier = () => openRouter ? openRouterFreeTier(apiKey, config.url) : Promise.resolve(null);
 
     const facts = new Map<string, OllamaModel>();
+    let textOnly = new Set<string>();
     const reasoningMetadata = new Map<string, ReasoningChoices>();
     const reasoningFor = (model: string) => reasoningChoices({
       model, catalog, metadata: reasoningMetadata, configured: config.reasoningEfforts,
@@ -372,7 +373,9 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
           });
         }
         if (!options.length) return;
+        if (openRouter) textOnly = new Set(textOnlyModels(rows));
         // llama.cpp serves its configured slot size, which can be below the model's training window; never autoload.
+        const servingWindows = new Map<string, number>();
         for (const selected of rows.filter((row) => row.owned_by === "llamacpp" && typeof row.id === "string")) {
           try {
             const url = new URL(config.url);
@@ -384,13 +387,18 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
             const json = await props.json() as { default_generation_settings?: { n_ctx?: unknown } };
             const window = positiveTokens(json.default_generation_settings?.n_ctx);
             const option = options.find((option) => option.id === selected.id);
-            if (window && option) option.contextWindow = window;
+            if (window && option) {
+              option.contextWindow = window;
+              servingWindows.set(option.id, window);
+            }
           } catch {}
         }
         const freeTools = await freeTier() ? freeToolModels(rows) : [];
         const ordered = freeToolsFirst(options, freeTools);
         if (config.model && !ordered.some((model) => model.id === config.model)) {
-          ordered.unshift({ id: config.model, label: config.model, custom: true });
+          // A single-model llama.cpp server answers any model name with the one model it serves.
+          const contextWindow = rows.length === 1 && rows[0].owned_by === "llamacpp" ? servingWindows.get(String(rows[0].id)) : undefined;
+          ordered.unshift({ id: config.model, label: config.model, ...(contextWindow ? { contextWindow } : {}), custom: true });
         }
         catalog = { default: config.model ?? freeDefault(freeTools) ?? ordered[0].id, options: ordered };
       } catch {}
@@ -432,7 +440,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
           if (catalog !== seeded) return;
         }
         await fetchModels(); },
-      imageInput: (model) => fact(model)?.vision ?? true,
+      imageInput: (model) => fact(model)?.vision ?? !textOnly.has(model),
       ...(gemini ? { videoBytes: GEMINI_VIDEO_BYTES } : {}),
       toolUse: (model) => fact(model)?.tools ?? true,
       ...(ollamaCandidate ? {

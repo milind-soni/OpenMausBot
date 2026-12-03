@@ -1,4 +1,4 @@
-import { appendDraftAttachments, replaceDraftAttachment } from "./drafts";
+import { appendDraftAttachments, cancelDraftSendRequest, replaceDraftAttachment } from "./drafts";
 import { discardUnsentUpload, handoffAttachmentImagePreview, imageAttachmentFromFile, optimisticImageAttachment, releaseAttachmentImagePreview, type Attachment } from "./composer-attachments";
 
 export async function uploadDraftImage(draftId: string, file: File): Promise<Attachment | null> {
@@ -8,6 +8,7 @@ export async function uploadDraftImage(draftId: string, file: File): Promise<Att
   try {
     const completed = await imageAttachmentFromFile(file, optimistic);
     if (!completed) {
+      cancelDraftSendRequest(draftId);
       replaceDraftAttachment(draftId, optimistic.id, null);
       releaseAttachmentImagePreview(optimistic);
       return null;
@@ -19,6 +20,7 @@ export async function uploadDraftImage(draftId: string, file: File): Promise<Att
     }
     return null;
   } catch (error) {
+    cancelDraftSendRequest(draftId);
     replaceDraftAttachment(draftId, optimistic.id, null);
     releaseAttachmentImagePreview(optimistic);
     throw error;

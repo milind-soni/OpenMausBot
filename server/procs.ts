@@ -345,7 +345,7 @@ export type CliSpawnOptions = SpawnOptions & BoxSpawnOptions;
 export function boxedSpawn(resolved: ResolvedSpawn, opts: CliSpawnOptions, owner: CliOwner, homed: HomedSpawn | null = null): WrappedSpawn | null {
   if (opts.box === false || (owner !== "bot" && !opts.box)) return null;
   const request = typeof opts.box === "object" ? opts.box : {};
-  const home = homed ? { home: homed.home, shared: homed.shared } : {};
+  const home = homed ? { home: homed.home, shared: homed.shared, signInFolders: homed.signInFolders } : {};
   const threadId = engineHomes.thread(), conversationBot = engineHomes.bot();
   const cwd = typeof opts.cwd === "string" ? opts.cwd : undefined;
   const turn = projectFolderTurn(cwd);

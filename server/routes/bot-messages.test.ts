@@ -934,3 +934,23 @@ describe("POST /api/bots/:id/messages from the desktop app's own window", () => 
     expect(ownWindowLine(threadId, plain.body.message)).toBe(false);
   });
 });
+
+describe("POST /api/bots/:id/messages with person-only mentions", () => {
+  it("preserves replyToId, marks peopleOnly, stays idempotent on retry, and rejects conflicting sendId", async () => {
+    const { store, threadId, state, post } = await fixture({
+      skipBotForPersonMention: () => true,
+    });
+    const prior = store.appendMessage(threadId, { role: "bot", kind: "text", text: "Draft ready for review" });
+    const first = await post({ threadId, text: "@Mira can you check this?", replyToId: prior.id, sendId: SEND });
+    expect(first.status, JSON.stringify(first.body)).toBe(202);
+    expect(first.body.message).toMatchObject({ text: "@Mira can you check this?", replyToId: prior.id, peopleOnly: true, sendId: SEND });
+    expect(state.accepted).toEqual([]);
+
+    const retry = await post({ threadId, text: "@Mira can you check this?", replyToId: prior.id, sendId: SEND });
+    expect(retry.status, JSON.stringify(retry.body)).toBe(202);
+    expect(retry.body.message.id).toBe(first.body.message.id);
+
+    const conflict = await post({ threadId, text: "@Mira actually hold off", replyToId: prior.id, sendId: SEND });
+    expect(conflict.status, JSON.stringify(conflict.body)).toBe(409);
+  });
+});
