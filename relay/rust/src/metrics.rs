@@ -150,10 +150,10 @@ impl DailyPeak {
     fn values(&mut self, day: i64) -> Vec<(i64, u64)> {
         self.roll(day);
         let mut out = Vec::with_capacity(2);
-        if let Some((y_day, y_val)) = self.yesterday {
-            if y_day == day - 1 {
-                out.push((y_day, y_val));
-            }
+        if let Some((y_day, y_val)) = self.yesterday
+            && y_day == day - 1
+        {
+            out.push((y_day, y_val));
         }
         out.push((day, self.today));
         out
@@ -184,6 +184,12 @@ struct MetricsInner {
 pub struct Metrics {
     inner: Mutex<MetricsInner>,
     start_time_secs: u64,
+}
+
+impl Default for Metrics {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Metrics {
@@ -245,7 +251,9 @@ impl Metrics {
                 }
                 found = true;
                 match (label_name, k_label) {
-                    (Some(ln), Some(lv)) => lines.push(format!("{metric_name}{{{ln}=\"{lv}\"}} {val}")),
+                    (Some(ln), Some(lv)) => {
+                        lines.push(format!("{metric_name}{{{ln}=\"{lv}\"}} {val}"))
+                    }
                     _ => lines.push(format!("{metric_name} {val}")),
                 }
             }
@@ -282,7 +290,8 @@ impl Metrics {
                 (0.0, 0.0)
             } else {
                 sorted.sort_by(|a, b| a.total_cmp(b));
-                let idx = ((0.99 * (sorted.len() - 1) as f64).floor() as usize).min(sorted.len() - 1);
+                let idx =
+                    ((0.99 * (sorted.len() - 1) as f64).floor() as usize).min(sorted.len() - 1);
                 (sorted[idx] / 1000.0, *sorted.last().unwrap() / 1000.0)
             }
         };
@@ -346,9 +355,7 @@ impl Metrics {
 
 /// Compares a bearer header with the configured token in constant time; both sides are hashed first.
 pub fn bearer_matches(header: Option<&str>, token: &str) -> bool {
-    let presented = header
-        .and_then(|h| h.strip_prefix("Bearer "))
-        .unwrap_or("");
+    let presented = header.and_then(|h| h.strip_prefix("Bearer ")).unwrap_or("");
     let eq: bool = sha256(presented.as_bytes())
         .ct_eq(&sha256(token.as_bytes()))
         .into();
@@ -421,7 +428,10 @@ mod tests {
         let token = "t".repeat(40);
         assert!(bearer_matches(Some(&format!("Bearer {token}")), &token));
         assert!(!bearer_matches(Some(&format!("Bearer {token}x")), &token));
-        assert!(!bearer_matches(Some(&format!("Bearer {}", &token[1..])), &token));
+        assert!(!bearer_matches(
+            Some(&format!("Bearer {}", &token[1..])),
+            &token
+        ));
         assert!(!bearer_matches(Some(&token), &token));
         assert!(!bearer_matches(Some("Bearer "), &token));
         assert!(!bearer_matches(None, &token));
@@ -436,12 +446,21 @@ mod tests {
         m.peak(PeakName::HostsConnected, 7, now);
         m.peak(PeakName::HostsConnected, 5, now);
         let text = m.render(vec![], now);
-        assert!(text.contains(&format!("relay_hosts_connected_peak{{day=\"{}\"}} 7", iso_day(d0))));
+        assert!(text.contains(&format!(
+            "relay_hosts_connected_peak{{day=\"{}\"}} 7",
+            iso_day(d0)
+        )));
         now += 86_400.0;
         let d1 = (now as i64).div_euclid(DAY_S);
         m.peak(PeakName::HostsConnected, 2, now);
         let text = m.render(vec![], now);
-        assert!(text.contains(&format!("relay_hosts_connected_peak{{day=\"{}\"}} 7", iso_day(d0))));
-        assert!(text.contains(&format!("relay_hosts_connected_peak{{day=\"{}\"}} 2", iso_day(d1))));
+        assert!(text.contains(&format!(
+            "relay_hosts_connected_peak{{day=\"{}\"}} 7",
+            iso_day(d0)
+        )));
+        assert!(text.contains(&format!(
+            "relay_hosts_connected_peak{{day=\"{}\"}} 2",
+            iso_day(d1)
+        )));
     }
 }

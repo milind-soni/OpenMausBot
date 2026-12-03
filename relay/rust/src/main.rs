@@ -1,5 +1,5 @@
 use omb_relay::config::load_config;
-use omb_relay::server::{run_healthcheck, RelayServer};
+use omb_relay::server::{RelayServer, run_healthcheck};
 use std::process::ExitCode;
 
 #[tokio::main]
@@ -39,7 +39,7 @@ async fn main() -> ExitCode {
 
 #[cfg(unix)]
 async fn wait_for_shutdown_signal() {
-    use tokio::signal::unix::{signal, SignalKind};
+    use tokio::signal::unix::{SignalKind, signal};
     let mut sigterm = signal(SignalKind::terminate()).expect("install SIGTERM handler");
     let mut sigint = signal(SignalKind::interrupt()).expect("install SIGINT handler");
     tokio::select! {

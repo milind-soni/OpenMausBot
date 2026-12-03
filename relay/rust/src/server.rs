@@ -1,14 +1,14 @@
 use crate::config::RelayConfig;
-use crate::hosts::{handle_control, handle_data, handle_phone, HostBudgets, Hosts};
-use crate::limits::{client_key, IpLimiter, IpVerdict};
+use crate::hosts::{HostBudgets, Hosts, handle_control, handle_data, handle_phone};
+use crate::limits::{IpLimiter, IpVerdict, client_key};
 use crate::log::{LogEvent, Logger};
-use crate::metrics::{bearer_matches, CounterName, Gauge, Metrics, PeakName};
-use crate::wire::{close, parse_object, SUBPROTOCOL};
-use base64::engine::general_purpose::STANDARD as B64_STD;
+use crate::metrics::{CounterName, Gauge, Metrics, PeakName, bearer_matches};
+use crate::wire::{SUBPROTOCOL, close, parse_object};
 use base64::Engine;
+use base64::engine::general_purpose::STANDARD as B64_STD;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use sha1::{Digest, Sha1};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -19,11 +19,11 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{broadcast, mpsc, Notify};
+use tokio::sync::{Notify, broadcast, mpsc};
+use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
-use tokio_tungstenite::WebSocketStream;
 
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_HTTP_HEADER_BYTES: usize = 16 * 1024;
@@ -213,8 +213,7 @@ pub async fn read_first_message(
     ctx: &RelayCtx,
     idle_cmd_rx: &mut mpsc::UnboundedReceiver<SocketCmd>,
 ) -> FirstMessage {
-    let deadline =
-        tokio::time::sleep(Duration::from_millis(ctx.config.limits.auth_deadline_ms));
+    let deadline = tokio::time::sleep(Duration::from_millis(ctx.config.limits.auth_deadline_ms));
     tokio::pin!(deadline);
 
     loop {
@@ -541,12 +540,11 @@ async fn read_one_http_request(
             break end;
         }
         if buf.len() >= MAX_HTTP_HEADER_BYTES {
-            let _ = write_http_response(stream, 431, "Request Header Fields Too Large", &[], b"")
-                .await;
+            let _ =
+                write_http_response(stream, 431, "Request Header Fields Too Large", &[], b"").await;
             return HttpAction::Done;
         }
-        let read_res =
-            tokio::time::timeout(Duration::from_secs(10), stream.read(&mut tmp)).await;
+        let read_res = tokio::time::timeout(Duration::from_secs(10), stream.read(&mut tmp)).await;
         match read_res {
             Ok(Ok(0)) | Ok(Err(_)) | Err(_) => return HttpAction::Done,
             Ok(Ok(n)) => buf.extend_from_slice(&tmp[..n]),
@@ -827,8 +825,11 @@ async fn handle_tcp_connection(ctx: Arc<RelayCtx>, mut stream: TcpStream, peer: 
     ctx.register_idle(socket_id, idle_tx);
     ctx.metrics
         .inc(CounterName::RelayUpgradesTotal, Some(route.as_str()), 1);
-    ctx.metrics
-        .peak(PeakName::SocketsOpen, (prev_open + 1) as u64, ctx.wall_seconds());
+    ctx.metrics.peak(
+        PeakName::SocketsOpen,
+        (prev_open + 1) as u64,
+        ctx.wall_seconds(),
+    );
 
     match route {
         Route::Host => handle_control(ctx, ws, socket_id, idle_rx, guard).await,
