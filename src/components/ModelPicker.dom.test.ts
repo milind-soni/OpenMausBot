@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, InstanceInfo } from "@/state/store";
+import { forgetFavoriteModelsForTest } from "@/lib/favorite-models";
 
 const fixture = vi.hoisted(() => ({
   advanced: false,
@@ -81,6 +82,8 @@ const openWith = async (key: "ArrowDown" | "click") => {
 };
 
 beforeEach(() => {
+  localStorage.clear();
+  forgetFavoriteModelsForTest();
   fixture.advanced = false;
   fixture.bots = [];
   fixture.instances = [claude(three)];
@@ -552,5 +555,39 @@ describe("the header pill beside an open side panel", () => {
     flushSync(() => root.render(createElement(ModelPicker, { bot: scout(), threadId: "thread-scout", contained: true, folded: true })));
     expect(host.querySelector("[data-model-pill]")).toBeNull();
     expect(chip().hasAttribute("aria-label")).toBe(false);
+  });
+});
+
+describe("starring a model", () => {
+  const showAll = () => [...document.querySelectorAll<HTMLElement>("[data-menu-row]")].find((row) => row.textContent?.includes("Show all"));
+  const starFor = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("[data-model-favorite]")]
+    .find((star) => star.getAttribute("aria-label")?.includes(name));
+
+  it("moves it to the top of the open Advanced list, above the rest, without hiding the rail", async () => {
+    fixture.advanced = true;
+    fixture.instances = [claude(numbered(8))];
+    render(scout("model-0"));
+    await openWith("click");
+    flushSync(() => showAll()!.click());
+    const star = starFor("Model 7")!;
+    expect(star.getAttribute("aria-pressed")).toBe("false");
+    flushSync(() => star.click());
+    const names = [...document.querySelectorAll("[data-model-list] [data-menu-row]")].map((row) => row.textContent ?? "");
+    expect(names[0]).toContain("Model 7");
+    expect(starFor("Model 7")!.getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelector("[data-model-picker-content]")!.textContent).toContain("Cloud");
+  });
+
+  it("pins it above its provider in the open Simple list", async () => {
+    fixture.instances = [claude(numbered(8))];
+    render(scout("model-0"));
+    await openWith("click");
+    flushSync(() => document.querySelector<HTMLElement>("[data-simple-show-all]")!.click());
+    flushSync(() => starFor("Model 7")!.click());
+    const favorites = document.querySelector("[data-model-favorites]")!;
+    const provider = document.querySelector("[data-simple-provider]")!;
+    expect(favorites.textContent).toContain("Favorites");
+    expect(favorites.textContent).toContain("Model 7");
+    expect(provider.compareDocumentPosition(favorites) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   });
 });
