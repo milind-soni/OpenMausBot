@@ -7242,6 +7242,7 @@
   "serverError.pair.scriptKey": "스크립트 키입니다. 페어링에는 페어링 코드가 필요합니다.",
   "serverError.pair.notACode": "페어링 코드가 아닙니다. 페어링에는 7KQ2-M9XD-H4TP 같은 12자리 코드가 필요합니다.",
   "pair.emailCode": "이메일로 받은 로그인 코드",
+  "pair.deviceLabel": "이 기기",
   "pair.useEmail": "이메일로 로그인",
   "pair.intro.code": "서버의 페어링 코드를 입력하세요. 한 번, 10분 동안 사용할 수 있습니다.",
   "pair.fromLink": "링크에서",

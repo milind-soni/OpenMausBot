@@ -6659,6 +6659,7 @@
   "serverError.pair.scriptKey": "To klucz skryptu. Do parowania potrzebny jest kod parowania.",
   "serverError.pair.notACode": "To nie jest kod parowania. Do parowania potrzebny jest 12-znakowy kod, np. 7KQ2-M9XD-H4TP.",
   "pair.emailCode": "Kod logowania z e-maila",
+  "pair.deviceLabel": "To urządzenie",
   "pair.useEmail": "Zaloguj się e-mailem",
   "pair.intro.code": "Wpisz kod parowania z serwera. Działa raz, przez dziesięć minut.",
   "pair.fromLink": "Z linku",

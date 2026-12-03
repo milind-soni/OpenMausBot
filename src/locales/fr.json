@@ -3293,6 +3293,7 @@
   "serverError.pair.scriptKey": "C'est une clé de script. L'association demande un code d'association.",
   "serverError.pair.notACode": "Ce n'est pas un code d'association. L'association demande un code de 12 caractères comme 7KQ2-M9XD-H4TP.",
   "pair.emailCode": "Code de connexion reçu par e-mail",
+  "pair.deviceLabel": "Cet appareil",
   "pair.useEmail": "Se connecter avec un e-mail",
   "pair.intro.code": "Saisissez le code d'association du serveur. Il fonctionne une fois, pendant dix minutes.",
   "pair.fromLink": "Depuis le lien",

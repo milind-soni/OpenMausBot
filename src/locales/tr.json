@@ -5452,6 +5452,7 @@
   "serverError.pair.scriptKey": "Bu bir betik anahtarı. Eşleştirme için eşleştirme kodu gerekir.",
   "serverError.pair.notACode": "Bu bir eşleştirme kodu değil. Eşleştirme için 7KQ2-M9XD-H4TP gibi 12 karakterli bir kod gerekir.",
   "pair.emailCode": "E-postanızdaki giriş kodu",
+  "pair.deviceLabel": "Bu cihaz",
   "pair.useEmail": "E-postayla giriş yap",
   "pair.intro.code": "Sunucudaki eşleştirme kodunu girin. Bir kez, on dakika boyunca çalışır.",
   "pair.fromLink": "Bağlantıdan",
