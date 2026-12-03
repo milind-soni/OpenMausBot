@@ -582,7 +582,7 @@ If you built the image yourself (`docker compose up -d --build`, with
 keep updating with `git pull && docker compose up -d --build`, or move to the
 published image with `./update.sh --replace-local-build`. Building needs about 6 GB of memory:
 on a smaller server, add swap first or use the published image. Engines you install
-from **Settings → Engines** live on the data volume and survive either way.
+from **Settings → AI → Providers** live on the data volume and survive either way.
 
 ### Paths A and C (npm with the service above)
 

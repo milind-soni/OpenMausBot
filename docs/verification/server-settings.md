@@ -52,7 +52,7 @@ not prove a customer's real DNS, certificate, or reverse proxy is configured.
    provider registry and refresh the preview. Never substitute the real Codex
    executable. The fixture requires an explicit opt-in and makes no network
    requests.
-5. Settings → Engines → Connect ChatGPT should display `TEST-12345`, the
+5. Settings → AI → Providers → Connect ChatGPT should display `TEST-12345`, the
    official link, expiry, and Cancel. **Do not enter the fake code at OpenAI.**
    Cancel and restart, then switch Settings sections and return; Connect should
    recover the same active flow without spawning a second login.
