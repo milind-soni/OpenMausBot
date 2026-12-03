@@ -57,6 +57,9 @@ export function createPersonalReach(deps: PersonalReachDeps) {
     const email = chatPerson(from, threadId);
     return email !== null && usable(from, target, email);
   };
+  /** Security: a private chat's words never reach people outside it, as a room write from one is refused. */
+  const privateAcross = (target: RosterMember) =>
+    `This is a private chat, and work handed to ${peerName(target.name)} across departments would be read by people who can't see this chat, so nothing was sent. Tell the person in one plain sentence to ask from a shared chat, or what you wanted to send so they can send it themselves.`;
   const notBehind = (target: RosterMember) =>
     `Only this person's own request, asked in this chat, can hand work to ${peerName(target.name)}; a routine, an event or a line another app passed on cannot, so nothing was sent.`;
   const listed = (from: RosterMember, target: RosterMember, threadId: string): boolean =>
@@ -79,6 +82,7 @@ export function createPersonalReach(deps: PersonalReachDeps) {
     },
     /** Before anything is sent: only the person's own request may hand work on this way. */
     handOnProblem(from: RosterMember, target: RosterMember, threadId: string, generation: string): string | undefined {
+      if (bridgeOnly(from, target) && deps.privateTo(threadId) !== null) return privateAcross(target);
       if (canReach(from, target) || crossDepartment(from, target) || !reaches(from, target, threadId) || deps.actingFor(threadId, generation) === deps.privateTo(threadId)) return undefined;
       return notBehind(target);
     },
@@ -110,6 +114,7 @@ export function createPersonalReach(deps: PersonalReachDeps) {
      * answer a question only in that person's own chats; one across the bridge opens for nobody. Anything else throws, so
      * nothing is sent. */
     checkHandOn(from: RosterMember, target: RosterMember, fromThreadId: string, opener: string | undefined, answering?: { threadId?: string }): void {
+      if (bridgeOnly(from, target) && deps.privateTo(fromThreadId) !== null) throw new Error(privateAcross(target));
       if (bridgeOnly(from, target) && deps.nobody !== undefined && opener !== deps.nobody) throw new Error(`Work handed to ${peerName(target.name)} across departments runs in its own team chat, not this person's, so nothing was sent.`);
       if (canReach(from, target) || crossDepartment(from, target) || !reaches(from, target, fromThreadId)) return;
       if (opener !== deps.privateTo(fromThreadId) || (answering && !mayAnswerIn(fromThreadId, answering.threadId))) {

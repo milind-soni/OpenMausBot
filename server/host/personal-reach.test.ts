@@ -111,9 +111,16 @@ describe("the department bridge", () => {
     expect(bridge().opener(ops, finance, ana)).toBe(NOBODY);
     expect(bridge().opener(ops, sameSide, ana)).toBe(ana);
     expect(bridge(null).opener(ops, finance, ana), "off a Team Cloud").toBe(ana);
-    expect(() => bridge().checkHandOn(ops, finance, "anas", ana)).toThrow(/its own team chat/);
-    expect(() => bridge().checkHandOn(ops, finance, "anas", NOBODY)).not.toThrow();
+    expect(() => bridge().checkHandOn(ops, finance, "shared", ana)).toThrow(/its own team chat/);
+    expect(() => bridge().checkHandOn(ops, finance, "shared", NOBODY)).not.toThrow();
     expect(() => bridge().checkHandOn(ops, sameSide, "anas", ana)).not.toThrow();
+  });
+
+  it("refuses to hand work across from a private chat, whose words the other department's people would read", () => {
+    expect(bridge().handOnProblem(ops, finance, "anas", "g1")).toMatch(/^This is a private chat, and work handed to Finance across departments/);
+    expect(() => bridge().checkHandOn(ops, finance, "anas", NOBODY)).toThrow(/This is a private chat/);
+    expect(bridge().handOnProblem(ops, finance, "shared", "g1")).toBeUndefined();
+    expect(bridge().handOnProblem(ops, sameSide, "anas", "g1"), "same audience").toBeUndefined();
   });
 
   it("never carries placed work into a thread private to a person", () => {
