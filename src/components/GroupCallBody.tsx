@@ -1,3 +1,4 @@
+import { groupDisplayName } from "@/lib/group-name";
 // Half-duplex like CallView: the native recognizer has no echo cancellation. Replies are queued so a fast second member
 // never cuts off the first.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -457,10 +458,10 @@ export default function GroupCall({ group, members }: { group: Group; members: B
   return (
     <TurnsCallBar
       callId={group.id}
-      label={t("call.turns.with", { name: group.name })}
+      label={t("call.turns.with", { name: groupDisplayName(group) })}
       keysHint={t("call.group.keysHint", { keys: pushToTalkKeys() })}
       avatar={face ? <BotAvatar bot={face} state={faceState} size={24} /> : null}
-      name={group.name}
+      name={groupDisplayName(group)}
       phase={phase}
       status={phase === "listening" && muted ? t("call.turns.muted") : status}
       words={words}
