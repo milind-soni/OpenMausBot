@@ -30,6 +30,7 @@ it("in the desktop app, a code the link carried connects at once; a browser stil
 });
 
 it("opening My Cloud from the app needs no click and no code to type", async () => {
+  vi.useFakeTimers();
   vi.stubGlobal("window", { ogb: { workspaces: {} } });
   f.pair.mockResolvedValue({ ok: true });
   const html = render(code);
@@ -37,7 +38,10 @@ it("opening My Cloud from the app needs no click and no code to type", async () 
   expect(html).not.toContain("Pairing code"); expect(html).not.toContain("<form");
   f.effects[0](); await flush();
   expect(f.pair).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code }));
+  expect(replaced, "a moment to say what changed first").toEqual([]);
+  vi.advanceTimersByTime(2_000);
   expect(replaced).toEqual(["/"]);
+  vi.useRealTimers();
 });
 
 it("a code that no longer works falls back to the form, with the reason", async () => {

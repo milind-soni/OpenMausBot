@@ -50,13 +50,14 @@ const LABEL: Record<StepId, LocaleKey> = {
   network: "devices.reach.step.network", reach: "devices.reach.step.reach", app: "devices.reach.step.app",
   signin: "devices.reach.step.signin", version: "devices.reach.step.version",
 };
-const OK: Record<StepId, LocaleKey> = {
-  network: "devices.reach.ok.network", reach: "devices.reach.ok.reach", app: "devices.reach.ok.app",
+const OK: Record<Exclude<StepId, "network">, LocaleKey> = {
+  reach: "devices.reach.ok.reach", app: "devices.reach.ok.app",
   signin: "devices.reach.ok.signin", version: "devices.reach.ok.version",
 };
 
 /** The Connection check's steps for a saved computer or server, from what this computer's own checks saw. Steps after the
- * one that failed weren't reached; the private network is a step only for an address on it. */
+ * one that failed weren't reached; the private network is a step only when it is what failed, since nothing here
+ * checks it otherwise. */
 export function placeDiagnosis(device: Pick<Device, "name" | "address" | "reach" | "status" | "version">, appVersion?: string | null): RemoteAccessDiagnosis | null {
   const reach = device.reach;
   if (!reach) return null;
@@ -65,11 +66,11 @@ export function placeDiagnosis(device: Pick<Device, "name" | "address" | "reach"
   const transport = device.address ? (() => { try { return serverTransport(device.address!); } catch { return null; } })() : null;
   const failedAt = ORDER.indexOf(problem.step);
   const steps: RemoteAccessStep[] = ORDER
-    .filter((id) => id !== "network" || transport === "tailscale" || problem.step === "network")
+    .filter((id) => id !== "network" || problem.step === "network")
     .map((id) => {
       const at = ORDER.indexOf(id);
       const result: RemoteAccessStepResult = at < failedAt ? "ok" : at === failedAt ? "failed" : "unchecked";
-      const reason = result === "failed" ? t(problem.reason, words) : result === "ok" ? t(OK[id], words) : t("remote.diagnosis.notChecked");
+      const reason = result === "failed" ? t(problem.reason, words) : result === "ok" && id !== "network" ? t(OK[id], words) : t("remote.diagnosis.notChecked");
       return { id, label: t(LABEL[id], words), result, reason };
     });
   const facts: Array<[string, string]> = [["kind", "computer_or_server"], ["state", reach], ["transport", transport ?? "unknown"]];

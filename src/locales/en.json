@@ -12942,7 +12942,6 @@
   "devices.reach.step.app": "{app} on {name}",
   "devices.reach.step.signin": "This computer's access",
   "devices.reach.step.version": "Version",
-  "devices.reach.ok.network": "Tailscale is on.",
   "devices.reach.ok.reach": "{name} answered.",
   "devices.reach.ok.app": "{app} is running there.",
   "devices.reach.ok.signin": "Still allowed in.",

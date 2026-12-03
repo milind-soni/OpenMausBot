@@ -125,7 +125,7 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
   const finish = () => {
     const next = pairedDestination(location.search);
     setJoined(next);
-    window.setTimeout(() => location.replace(next), JOINED_MS);
+    setTimeout(() => location.replace(next), JOINED_MS);
   };
 
   useEffect(() => {

@@ -23,7 +23,7 @@ let host: HTMLDivElement;
 let root: Root;
 let companion: CompanionState;
 let session: unknown;
-let sessions: Array<{ id: string; label: string; scopes: string[]; lastSeenAt: number }>;
+let sessions: Array<{ id: string; label: string; scopes: string[]; lastSeenAt: number } & Record<string, unknown>>;
 let openCodes: string[];
 let requests: string[];
 let botRows: unknown[] | "forbidden";
@@ -38,6 +38,7 @@ let phoneApps: unknown[];
 let saved: Array<{ id: string; kind: string; name: string; origin?: string; home?: boolean }>;
 let account: Record<string, unknown>;
 let vpsState: string;
+let vpsCause: string | undefined;
 let alwaysOn: Record<string, unknown> | null;
 
 const reply = async () => companion;
@@ -59,7 +60,7 @@ function install(tailscaleProblem?: CompanionState["tailscaleProblem"]) {
   ];
   environments = {
     state: vi.fn(async () => ({ localOrigin: "http://127.0.0.1:8799", remote: false, packaged: true, activeId: "local", environments: [...saved] })),
-    status: vi.fn(async () => [{ id: "vps", state: vpsState, since: NOW, version: "0.1.180", behind: false, install: "docker" }]),
+    status: vi.fn(async () => [{ id: "vps", state: vpsState, since: NOW, version: "0.1.180", behind: false, install: "docker", ...(vpsCause ? { cause: vpsCause } : {}) }]),
     switch: vi.fn(async () => {}), forget: vi.fn(async () => {}), retry: vi.fn(async () => {}),
   };
   workspaces = {
@@ -91,6 +92,7 @@ beforeEach(() => {
   config = { profile: { email: "ada@example.com" }, managedPolicy: null };
   account = { available: true, status: "ready", email: "ada@example.com" };
   vpsState = "cantReach";
+  vpsCause = undefined;
   alwaysOn = null;
   companion = {
     enabled: true, keepAwake: false, port: 8810, pairing: null,
@@ -790,7 +792,7 @@ describe("phones and how they reach this computer, on Devices", () => {
     install();
     await render();
     const blocks = [...document.querySelectorAll("section[data-settings-block]")].map((section) => section.getAttribute("data-settings-block"));
-    expect(blocks).toEqual(["attention", "here", "phones", "reach", "group-computers", "group-servers", "always-on", "other-places"]);
+    expect(blocks).toEqual(["attention", "here", "access", "phones", "reach", "group-computers", "group-servers", "always-on", "other-places"]);
     expect($("[data-settings-header] [data-settings-block=add]")?.compareDocumentPosition($("[data-settings-block=attention]")!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect($("[data-settings-block=phones] [data-add-group=phones]")?.hasAttribute("data-phone-pairing-action")).toBe(true);
   });
@@ -1126,7 +1128,18 @@ describe("one way back for each kind of trouble", () => {
     await click("[data-device-node='place:vps']");
     expect(actionsOf("place:vps")).toContain("retry");
     expect(actionsOf("place:vps")).not.toContain("pair-again");
-    expect($("[data-device-details='place:vps'] [data-device-unreachable]")?.textContent).toBe("Check that Hetzner box is on and online, then choose Try again.");
+    const check = $("[data-device-details='place:vps'] [data-place-check=unreachable]");
+    expect(check?.querySelector("[data-step=reach]")?.getAttribute("data-result")).toBe("failed");
+    expect(check?.textContent).toContain("Check that Hetzner box is on, awake and on a network this computer can reach, then choose Try again.");
+    expect(check?.querySelector("[data-copy-diagnostics]")).not.toBeNull();
+  });
+
+  it("says why a server can't be reached when the check saw it, in both modes", async () => {
+    vpsCause = "refused";
+    await render();
+    expect($("[data-device-row='place:vps'] [data-device-state]")?.textContent).toContain("Not running");
+    await click("[data-device-node='place:vps']");
+    expect($("[data-device-details='place:vps'] [data-place-check=not-running] [data-step=app]")?.getAttribute("data-result")).toBe("failed");
   });
 
   it("offers only Pair again once its sign-in is gone", async () => {
@@ -1437,5 +1450,85 @@ describe("the map above the list", () => {
     expect(note?.textContent).toContain("tail1234.ts.net");
     expect(note?.textContent).toContain("tail9999.ts.net");
     expect($("[data-device-unreachable]")).toBeNull();
+  });
+});
+
+describe("sharing this computer", () => {
+  const shareFetch = (addresses: unknown[], seen: Array<{ method: string; path: string; body: string }>) => vi.mocked(fetch).mockImplementation(async (input, init) => {
+    const path = new URL(String(input), "http://127.0.0.1").pathname;
+    const method = init?.method ?? "GET";
+    seen.push({ method, path, body: String(init?.body ?? "") });
+    if (path === "/api/auth/session") return Response.json(session);
+    if (path === "/api/auth/sessions") return Response.json({ sessions, current: null });
+    if (path === "/api/auth/pairing") return Response.json({ pairings: [] });
+    if (path === "/api/share/addresses") return Response.json({ port: 8799, addresses, lanAllowed: true, lanOn: false, lanError: null });
+    if (path === "/api/share/link") {
+      const { address } = JSON.parse(String(init?.body)) as { address: string };
+      return Response.json({ id: "share-1", code: "7KQ2-M9XD-H4TP", expiresAt: NOW + 600_000, link: `${address}/pair#code=7KQ2-M9XD-H4TP` });
+    }
+    if (path.startsWith("/api/auth/pairing/")) return Response.json({ ok: true });
+    if (path === "/api/config") return Response.json({ membership: { authority: "local", pairingCodes: true } });
+    return Response.json({ sessions: [], pairings: [], rows: [], phones: [] });
+  });
+
+  it("makes one link for the best address, shows when it ends, and cancels it unused on the way back", async () => {
+    const seen: Array<{ method: string; path: string; body: string }> = [];
+    shareFetch([{ kind: "tailnet", origin: "http://ada.tail1.ts.net:8799", open: true }, { kind: "lan", origin: "http://192.168.1.23:8799", open: false }], seen);
+    await render({ here: true });
+    expect($("[data-settings-block=access] [data-access-empty]")).not.toBeNull();
+    await click("[data-share-open]");
+    expect($("[data-share-panel] [data-share-address]")?.getAttribute("data-share-address")).toBe("tailnet");
+    expect($("[data-share-panel] [data-share-scope]"), "what a device may do is Advanced's").toBeNull();
+    expect(seen.some((one) => one.path === "/api/share/link"), "nothing is made before Create link").toBe(false);
+    await click("[data-share-create]");
+    const made = seen.find((one) => one.path === "/api/share/link")!;
+    expect(JSON.parse(made.body)).toEqual({ address: "http://ada.tail1.ts.net:8799", audience: "computer", scope: "full" });
+    expect($("[data-share-link]")?.textContent).toBe("http://ada.tail1.ts.net:8799/pair#code=7KQ2-M9XD-H4TP");
+    expect($("[data-share-until]")?.textContent).toMatch(/^Works once, until /);
+    expect($("[data-share-qr]"), "a computer pastes the link; no QR").toBeNull();
+    await click("[data-share-back]");
+    expect(seen.some((one) => one.method === "DELETE" && one.path === "/api/auth/pairing/share-1")).toBe(true);
+    expect($("[data-share-open]")).not.toBeNull();
+  });
+
+  it("changes the address in Simple only when asked, and offers a typed address and access in Advanced", async () => {
+    const seen: Array<{ method: string; path: string; body: string }> = [];
+    shareFetch([{ kind: "lan", origin: "http://192.168.1.23:8799", open: false }], seen);
+    await render({ here: true });
+    await click("[data-share-open]");
+    expect($("[data-share-lan-note]"), "the home network opens only while it is shared, and the page says so").not.toBeNull();
+    expect($("[data-share-option]")).toBeNull();
+    await click("[data-share-change]");
+    expect([...document.querySelectorAll("[data-share-option]")].map((one) => one.getAttribute("data-share-option"))).toEqual(["lan"]);
+    act(() => root.unmount());
+    root = createRoot(host);
+    await render({ here: true, advanced: true });
+    await click("[data-share-open]");
+    expect([...document.querySelectorAll("[data-share-option]")].map((one) => one.getAttribute("data-share-option"))).toEqual(["lan", "custom"]);
+    expect($("[data-share-scope]")).not.toBeNull();
+    expect($("[data-share-port]")?.textContent).toBe("Port 8799");
+  });
+
+  it("says so when no address works from another device, with what to do", async () => {
+    shareFetch([], []);
+    await render({ here: true });
+    await click("[data-share-open]");
+    expect($("[data-share-none]")?.textContent).toContain("No address here works from another device yet.");
+    expect($<HTMLButtonElement>("[data-share-create]")?.disabled).toBe(true);
+  });
+
+  it("lists each computer, browser and open link with Remove, and leaves out phones", async () => {
+    sessions = [
+      { id: "s-mac", label: "MausBot on Mac", scopes: ["admin", "client"], createdAt: NOW - 9e8, lastSeenAt: NOW - 60_000, expiresAt: NOW + 9e8, audience: "computer", pairedAgainAt: NOW - 60_000 },
+      { id: "s-phone", label: "Ada’s iPhone", scopes: ["admin", "client"], createdAt: NOW - 9e8, lastSeenAt: NOW, expiresAt: NOW + 9e8, deviceKind: "phone" },
+    ];
+    const seen: Array<{ method: string; path: string; body: string }> = [];
+    shareFetch([], seen);
+    await render({ here: true });
+    const rows = [...document.querySelectorAll("[data-settings-block=access] [data-access-row]")];
+    expect(rows.map((row) => row.getAttribute("data-access-id"))).toEqual(["s-mac"]);
+    expect(rows[0]!.querySelector("[data-access-line]")?.textContent).toMatch(/^Computer · Paired again /);
+    await click("[data-access-remove]");
+    expect(seen.some((one) => one.method === "DELETE" && one.path === "/api/auth/sessions/s-mac")).toBe(true);
   });
 });
