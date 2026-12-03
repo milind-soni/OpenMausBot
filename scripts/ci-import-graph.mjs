@@ -3,15 +3,17 @@ import { dirname, join, relative, resolve } from "node:path";
 
 // The repository's own import graph, read from the source text with no dependencies (ci-scope runs it before
 // `pnpm install`). Relative imports, `@/` (the renderer's alias) included, that load code when run; `import type` loads
-// nothing. A path written beside the code counts too: `new URL("./file", import.meta.url)` and `join(ROOT, "server",
+// nothing, except in the graph a typecheck follows (`types`), which also takes each module's declaration file. A path written beside the code counts too: `new URL("./file", import.meta.url)` and `join(ROOT, "server",
 // "index.ts")` (ROOT the repository's root), a worker, a script started by path (a fixture that starts the server) or
 // a file read.
-const IMPORT = /(?:^|[^\w$.])(?:import|export)\s+(?!type\b)(?:[^"'`;]*?\sfrom\s*)?["']([^"']+)["']|(?:^|[^\w$.])(?:import|require)\s*\(\s*["']([^"']+)["']\s*\)|new URL\(\s*["'](\.{1,2}\/[^"']+)["']\s*,\s*import\.meta\.url\s*\)/gm;
+const importPattern = (types) => new RegExp(String.raw`(?:^|[^\w$.])(?:import|export)\s+${types ? "" : String.raw`(?!type\b)`}(?:[^"'${"`"};]*?\sfrom\s*)?["']([^"']+)["']|(?:^|[^\w$.])(?:import|require)\s*\(\s*["']([^"']+)["']\s*\)|new URL\(\s*["'](\.{1,2}\/[^"']+)["']\s*,\s*import\.meta\.url\s*\)`, "gm");
 const ROOT_PATH = /\b(?:join|resolve)\(\s*ROOT\s*,\s*((?:["'][^"'\n]+["']\s*,?\s*)+)\)/g;
 export const CODE = /\.[cm]?[jt]sx?$/;
 
-/** The import graph of the repository at `root`; every path in and out is relative to it, with forward slashes. */
-export function importGraph(root) {
+/** The import graph of the repository at `root`; every path in and out is relative to it, with forward slashes. With
+ * `types`, the graph tsc follows: type-only imports too, and a JavaScript module's declaration file beside it. */
+export function importGraph(root, { types = false } = {}) {
+  const IMPORT = importPattern(types);
   const toRelative = (file) => relative(root, file).split("\\").join("/");
   const isFile = (path) => existsSync(path) && statSync(path).isFile();
 
@@ -32,7 +34,9 @@ export function importGraph(root) {
       const text = CODE.test(file) && isFile(path) ? readFileSync(path, "utf8") : "";
       const imported = [...text.matchAll(IMPORT)].flatMap((match) => {
         const target = resolveImport(path, match[1] ?? match[2] ?? match[3]);
-        return target ? [toRelative(target)] : [];
+        if (!target) return [];
+        const declaration = types ? target.replace(/\.([cm]?)js$/, ".d.$1ts") : target;
+        return [toRelative(target), ...(declaration !== target && isFile(declaration) ? [toRelative(declaration)] : [])];
       });
       const named = [...text.matchAll(ROOT_PATH)].flatMap((match) => {
         const target = join(root, ...[...match[1].matchAll(/["']([^"']+)["']/g)].map((segment) => segment[1]));
