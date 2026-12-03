@@ -51,7 +51,8 @@ pub fn is_valid_kid(kid: &str) -> bool {
 
 /// `RELAY_TOKEN_KEYS`: `{"k1":"<b64u 32-byte Ed25519 public key>"}`, one or two entries so a key can be rotated.
 pub fn parse_token_keys(json: &str) -> Result<HashMap<String, VerifyingKey>, String> {
-    let object = parse_object(json).ok_or_else(|| "RELAY_TOKEN_KEYS must be a JSON object".to_owned())?;
+    let object =
+        parse_object(json).ok_or_else(|| "RELAY_TOKEN_KEYS must be a JSON object".to_owned())?;
     if object.is_empty() || object.len() > MAX_KEYS {
         return Err(format!("RELAY_TOKEN_KEYS must hold 1 to {MAX_KEYS} keys"));
     }
@@ -60,11 +61,12 @@ pub fn parse_token_keys(json: &str) -> Result<HashMap<String, VerifyingKey>, Str
         if !is_valid_kid(&kid) {
             return Err("RELAY_TOKEN_KEYS has a key id that is not k0 … k999".to_owned());
         }
-        let s = value
-            .as_str()
-            .ok_or_else(|| format!("RELAY_TOKEN_KEYS.{kid} is not a base64url 32-byte Ed25519 public key"))?;
-        let raw = decode_b64u(s, Some(32), 4096)
-            .ok_or_else(|| format!("RELAY_TOKEN_KEYS.{kid} is not a base64url 32-byte Ed25519 public key"))?;
+        let s = value.as_str().ok_or_else(|| {
+            format!("RELAY_TOKEN_KEYS.{kid} is not a base64url 32-byte Ed25519 public key")
+        })?;
+        let raw = decode_b64u(s, Some(32), 4096).ok_or_else(|| {
+            format!("RELAY_TOKEN_KEYS.{kid} is not a base64url 32-byte Ed25519 public key")
+        })?;
         let mut arr = [0u8; 32];
         arr.copy_from_slice(&raw);
         let key = VerifyingKey::from_bytes(&arr)
@@ -161,10 +163,10 @@ pub fn verify_token(
     if now_seconds >= exp as f64 {
         return Err(TokenFailure::Expired);
     }
-    if let Some(expected) = expect_hid {
-        if hid_text != expected {
-            return Err(TokenFailure::Hid);
-        }
+    if let Some(expected) = expect_hid
+        && hid_text != expected
+    {
+        return Err(TokenFailure::Hid);
     }
 
     Ok(TokenClaims {
@@ -203,7 +205,11 @@ mod tests {
             match res {
                 Ok(claims) => assert_eq!(claims.hid_text, expected_hid, "vector {name}"),
                 Err(reason) => {
-                    assert_eq!(reason.as_str(), vec["error"].as_str().unwrap(), "vector {name}");
+                    assert_eq!(
+                        reason.as_str(),
+                        vec["error"].as_str().unwrap(),
+                        "vector {name}"
+                    );
                 }
             }
         }

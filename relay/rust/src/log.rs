@@ -77,7 +77,14 @@ pub fn iso_now() -> String {
     let h = rem / 3600;
     let m = (rem % 3600) / 60;
     let s = rem % 60;
-    format!("{}T{:02}:{:02}:{:02}.{:03}Z", iso_day(days), h, m, s, millis)
+    format!(
+        "{}T{:02}:{:02}:{:02}.{:03}Z",
+        iso_day(days),
+        h,
+        m,
+        s,
+        millis
+    )
 }
 
 pub struct Logger {
