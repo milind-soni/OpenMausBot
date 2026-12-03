@@ -41181,7 +41181,9 @@
       "call.turns.stopReading": "78be99f18a5ca21d397668fa2ec4159239eb2460cc4e1135ace8f68cc69d27ec",
       "chat.notice.acpQuietConnectionOpen": "82a15ab88ba93e4a18cb581dadcee6e17d1e56dcbb7293cd63dff7f066bba5a6",
       "chat.notice.acpQuietConnectionOpenStop": "f1a4fb3ba09245eded3a8c49c47c4d3b3760f0fdc2d23332e8ae7d74b3f720f4",
-      "model.favorites": "7a1f2a83aca9a0819f244d5b4a7a0e7f6b779eb709dd4744136b22e724dbb10b"
+      "model.favorites": "7a1f2a83aca9a0819f244d5b4a7a0e7f6b779eb709dd4744136b22e724dbb10b",
+      "chat.activity.stepsOne": "3ce6013c3da88dd7d4644690732fbbce32b083b7fd9efa6e3dac54b1500c07e4",
+      "chat.activity.stepsMany": "7b859bb9f07beb60d0589d1bfa4784dacd8850e5b7f5bb5bf9908c095ba4d46e"
     },
     "zh": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -111364,7 +111366,9 @@
       "serverError.emailDraft.sendUnreadable": "0678cf5f2ea01769e1293a1849f6dece5b99d0425090bc880ba25c45fab00230",
       "serverError.emailDraft.sendUnknown": "1a60d3126322e9c838a9aa22cc86c619ffdff7908bb76f261d9c653dc2c4174a",
       "serverError.emailDraft.htmlUnsendable": "1ee2e5eda0e71b2cd2fd9776bce1f05cb51216622d98ad3e27d36d27b9d960bf",
-      "model.favorites": "7a1f2a83aca9a0819f244d5b4a7a0e7f6b779eb709dd4744136b22e724dbb10b"
+      "model.favorites": "7a1f2a83aca9a0819f244d5b4a7a0e7f6b779eb709dd4744136b22e724dbb10b",
+      "chat.activity.stepsOne": "3ce6013c3da88dd7d4644690732fbbce32b083b7fd9efa6e3dac54b1500c07e4",
+      "chat.activity.stepsMany": "7b859bb9f07beb60d0589d1bfa4784dacd8850e5b7f5bb5bf9908c095ba4d46e"
     },
     "ko": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
