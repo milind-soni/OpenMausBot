@@ -315,9 +315,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const titleChange = renaming && (!pinning || body.title !== existing.title);
       const notYours = titleChange ? cloudThreadRefusal(auth, m[2]) : null;
       if (notYours) return json(res, 403, { error: notYours });
-      if (titleChange && groupThreadIsWorking(group.id, m[2])) {
-        return json(res, 409, { error: "this task is running — stop it first" });
-      }
+      // A rename may land mid-turn: the turn's automatic titles skip a title a person chose.
       const patch: GroupTaskPatch = {
         ...(parsedLimit?.ok ? { turnTimeoutMinutes: parsedLimit.minutes } : {}),
         ...(pinning ? { pinned: body.pinned === true } : {}),
