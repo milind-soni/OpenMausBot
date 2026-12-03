@@ -3037,7 +3037,6 @@
   "canvas.dropHere": "Faites glisser des bots ici, ou ajoutez des bots existants depuis le menu du département.",
   "canvas.edge.connected": "Connecté",
   "canvas.edge.queued": "En attente",
-  "canvas.edge.running": "En cours",
   "canvas.editBot": "Modifier {name}",
   "canvas.fit": "Ajuster les départements à la vue",
   "canvas.fitHint": "Ajuster les départements à la vue (0)",
