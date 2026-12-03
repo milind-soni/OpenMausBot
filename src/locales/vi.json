@@ -5212,6 +5212,7 @@
   "botPanel.backups.choose": "Chọn AI dự phòng",
   "model.fallback.add": "Thêm AI dự phòng",
   "model.fallback.uses": "Được dùng theo thứ tự, không cần cài đặt nào khác, khi AI của bot này chạm giới hạn sử dụng hoặc nhà cung cấp xác nhận yêu cầu chưa từng bắt đầu. Công việc có thể đã chạy sẽ không được chạy lại. Chỉ luồng đó chuyển đổi; cài đặt mặc định của bot và các luồng khác vẫn giữ nguyên. Nhà cung cấp dự phòng có thể tính phí.",
+  "model.hideProviderHint": "Ẩn nhà cung cấp này khỏi mọi danh sách mô hình. Ứng dụng và đăng nhập của nó vẫn giữ nguyên, và bạn có thể hiện lại trong Cài đặt → AI → Nhà cung cấp, ở mục Nhà cung cấp khác.",
   "settings.recovery.ownBackups": "Bot có mô hình dự phòng riêng (Mô hình → Mô hình dự phòng cho bot này) sẽ dùng chúng, dù mục này bật hay tắt.",
   "limits.used": "{engine}: đã dùng {percent}%",
   "limits.atLimit": "{engine}: đã chạm giới hạn",

@@ -10257,6 +10257,7 @@
   "chat.notice.teammateWorking": "已在此停止——{name} 仍在工作；打开以一并停止",
   "chat.notice.unknownTeammateWorking": "已在此停止——有队友仍在工作；打开以一并停止",
   "model.agentDefault": "代理默认",
+  "model.hideProviderHint": "在所有模型列表中不显示此提供方。它的应用和登录保持不变，你可以在设置 → AI → 提供方 的“更多提供方”中重新显示它。",
   "chat.notice.approve": "批准：{what}",
   "chat.notice.eventsRefused": "{name} 在你回答前会拒绝新事件：{question}",
   "native.decider.accountRequired": "请连同令牌一起填写你的 Cloudflare 账号 ID。",

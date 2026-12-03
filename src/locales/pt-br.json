@@ -10383,6 +10383,7 @@
   "chat.notice.teammateWorking": "Parou aqui — {name} continua trabalhando; abra para parar esse trabalho também",
   "chat.notice.unknownTeammateWorking": "Parou aqui — um colega continua trabalhando; abra para parar esse trabalho também",
   "model.agentDefault": "Padrão do agente",
+  "model.hideProviderHint": "Deixe este provedor fora de todas as listas de modelos. O app e o login dele continuam como estão, e você pode mostrá-lo de novo em Configurações → IA → Provedores, em Mais provedores.",
   "chat.notice.approve": "Aprovar: {what}",
   "chat.notice.eventsRefused": "{name} recusa novos eventos até você responder: {question}",
   "native.decider.accountRequired": "Adicione o ID da conta da Cloudflare junto com o token.",

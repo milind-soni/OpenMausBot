@@ -6440,6 +6440,7 @@
   "botPanel.backups.choose": "Wybierz zapasowe AI",
   "model.fallback.add": "Dodaj zapasowe AI",
   "model.fallback.uses": "Używane po kolei, bez żadnych innych ustawień, gdy AI tego bota osiągnie limit użycia albo dostawca potwierdzi, że żądanie nigdy nie zostało rozpoczęte. Praca, która mogła zostać wykonana, nie jest powtarzana. Przełącza się tylko ten wątek; domyślne ustawienia bota i inne wątki pozostają bez zmian. Mogą obowiązywać opłaty u dostawcy zapasowego.",
+  "model.hideProviderHint": "Pomiń tego dostawcę na wszystkich listach modeli. Jego aplikacja i logowanie zostają bez zmian, a możesz go znowu pokazać w Ustawienia → AI → Dostawcy, w Więcej dostawców.",
   "settings.recovery.ownBackups": "Boty z własnymi modelami zapasowymi (Model → Modele zapasowe dla tego bota) używają ich, niezależnie od tego, czy to jest włączone.",
   "limits.windowAtLimit": "Osiągnięto limit",
   "limits.clearsOnReply": "Blokada zniknie sama, gdy {engine} znów odpowie.",

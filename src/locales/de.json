@@ -3120,6 +3120,7 @@
   "botPanel.backups.choose": "Ersatz-KI wählen",
   "model.fallback.add": "Ersatz-KI hinzufügen",
   "model.fallback.uses": "Werden der Reihe nach genutzt, ohne weitere Einstellung, wenn die KI dieses Bots ihr Nutzungslimit erreicht hat oder der Anbieter belegt, dass eine Anfrage nie gestartet ist. Arbeit, die schon gelaufen sein könnte, wird nicht wiederholt. Nur dieser Thread wechselt; Bot-Standards und andere Threads bleiben unverändert. Beim Ersatzanbieter können Kosten anfallen.",
+  "model.hideProviderHint": "Diesen Anbieter aus jeder Modellliste weglassen. Seine App und die Anmeldung bleiben, wie sie sind, und du kannst ihn wieder einblenden unter Einstellungen → KI → Anbieter, in Weitere Anbieter.",
   "settings.recovery.ownBackups": "Bots mit eigenen Ersatzmodellen (Modell → Ersatzmodelle für diesen Bot) nutzen stattdessen diese, ob das hier an ist oder nicht.",
   "planUsage.fiveHour": "5 Stunden",
   "planUsage.weekly": "Wöchentlich",

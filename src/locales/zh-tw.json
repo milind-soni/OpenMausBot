@@ -11421,6 +11421,7 @@
   "model.simple.effortHint.ultra": "最大深度思考並自動分派任務。速度最慢，適合處理最艱鉅的工作。",
   "model.favorite.add": "將 {name} 加入最愛",
   "model.favorite.remove": "將 {name} 從最愛移除",
+  "model.hideProviderHint": "在所有模型清單中不顯示此供應商。它的應用程式和登入維持不變，你可以在設定 → AI → 供應商 的「更多供應商」中重新顯示它。",
   "task.showFewer": "顯示較少對話",
   "task.pinned": "已釘選",
   "task.bulk.resultNotClosed": "因重新開啟或已釘選而保留：{count} 個。",

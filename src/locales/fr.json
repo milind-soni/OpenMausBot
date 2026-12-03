@@ -2903,6 +2903,7 @@
   "botPanel.backups.choose": "Choisir une IA de secours",
   "model.fallback.add": "Ajouter une IA de secours",
   "model.fallback.uses": "Utilisés dans l'ordre, sans autre réglage, quand l'IA de ce bot atteint sa limite d'utilisation ou que le fournisseur prouve qu'une requête n'a jamais commencé. Le travail qui a pu s'exécuter n'est pas rejoué. Seul ce fil change ; les réglages par défaut du bot et les autres fils restent inchangés. Le fournisseur de secours peut facturer.",
+  "model.hideProviderHint": "Laisse ce fournisseur hors de toutes les listes de modèles. Son app et sa connexion restent comme elles sont, et tu peux le réafficher dans Paramètres → IA → Fournisseurs, sous Autres fournisseurs.",
   "settings.recovery.ownBackups": "Les bots qui ont leurs propres secours (Modèle → Modèles de secours de ce bot) utilisent ceux-là, que ceci soit activé ou non.",
   "planUsage.fiveHour": "5 heures",
   "planUsage.weekly": "Hebdomadaire",

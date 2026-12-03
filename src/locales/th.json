@@ -10304,6 +10304,7 @@
   "chat.notice.teammateWorking": "หยุดที่นี่แล้ว — {name} ยังทำงานอยู่ เปิดเพื่อหยุดด้วย",
   "chat.notice.unknownTeammateWorking": "หยุดที่นี่แล้ว — เพื่อนร่วมทีมยังทำงานอยู่ เปิดเพื่อหยุดด้วย",
   "model.agentDefault": "ค่าเริ่มต้นของเอเจนต์",
+  "model.hideProviderHint": "ไม่แสดงผู้ให้บริการรายนี้ในรายการโมเดลทั้งหมด แอปและการเข้าสู่ระบบยังคงอยู่เหมือนเดิม และคุณแสดงกลับได้ที่ การตั้งค่า → AI → ผู้ให้บริการ ใน ผู้ให้บริการเพิ่มเติม",
   "chat.notice.approve": "อนุมัติ: {what}",
   "chat.notice.eventsRefused": "{name} ปฏิเสธเหตุการณ์ใหม่จนกว่าคุณจะตอบ: {question}",
   "native.decider.accountRequired": "เพิ่ม ID บัญชี Cloudflare พร้อม token",

@@ -5213,6 +5213,7 @@
   "botPanel.backups.choose": "Yedek yapay zekâ seç",
   "model.fallback.add": "Yedek yapay zekâ ekle",
   "model.fallback.uses": "Başka bir ayar gerekmeden, bu botun yapay zekâsı kullanım sınırına ulaştığında ya da sağlayıcı bir isteğin hiç başlamadığını kanıtladığında sırayla kullanılır. Çalışmış olabilecek işler yeniden yürütülmez. Yalnızca o konu değişir; bot varsayılanları ve diğer konular aynı kalır. Yedek sağlayıcı ücret alabilir.",
+  "model.hideProviderHint": "Bu sağlayıcıyı tüm model listelerinin dışında bırak. Uygulaması ve oturum açma hali olduğu gibi kalır; onu Ayarlar → AI → Sağlayıcılar bölümünde Diğer sağlayıcılar altından yeniden gösterebilirsin.",
   "settings.recovery.ownBackups": "Kendi yedekleri olan botlar (Model → Bu botun yedek modelleri) bu ayar açık olsun ya da olmasın onları kullanır.",
   "limits.used": "{engine}: %{percent} kullanıldı",
   "limits.atLimit": "{engine}: sınıra ulaştı",

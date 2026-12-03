@@ -5727,6 +5727,7 @@
   "botPanel.backups.choose": "Elegir una IA de respaldo",
   "model.fallback.add": "Añadir una IA de respaldo",
   "model.fallback.uses": "Se usan en orden, sin ningún otro ajuste, cuando la IA de este bot llega a su límite de uso o el proveedor demuestra que una solicitud nunca empezó. El trabajo que pudo haberse ejecutado no se repite. Solo cambia ese hilo; los valores predeterminados del bot y los demás hilos no cambian. El proveedor de respaldo puede cobrar.",
+  "model.hideProviderHint": "Deja este proveedor fuera de todas las listas de modelos. Su app y su inicio de sesión siguen como están, y puedes volver a mostrarlo en Ajustes → IA → Proveedores, en Más proveedores.",
   "settings.recovery.ownBackups": "Los bots con sus propios respaldos (Modelo → Modelos de respaldo de este bot) usan esos en su lugar, esté esto activado o no.",
   "limits.windowAtLimit": "En su límite",
   "limits.clearsOnReply": "Se resuelve solo cuando {engine} vuelva a responder.",
