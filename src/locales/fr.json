@@ -2136,6 +2136,8 @@
   "engineSetup.claude.finishing": "Vérification avec Claude Code…",
   "engineSetup.claude.connected": "Claude connecté. Vos modèles sont en cours d’actualisation.",
   "engineSetup.claude.connectedAccount": "Claude connecté",
+  "engines.ownSignIn.note": "Dans cette équipe, une connexion avec un abonnement Claude vous est propre : seuls vos propres discussions et routines l’utilisent. Pour partager Claude avec tout le monde, un admin connecte une clé API Claude.",
+  "engines.ownSignIn.signedIn": "Connecté avec votre propre compte Claude",
   "engineSetup.claude.invalidChallenge": "Claude Code n’a pas renvoyé de lien de connexion Anthropic valide. Annulez et réessayez.",
   "remote.signInAccess.title": "Qui peut se connecter par e-mail",
   "remote.signInAccess.link": "Envoyez-leur ce lien :",
@@ -4289,5 +4291,9 @@
   "settings.notificationStatus.openSettings": "Ouvrir Paramètres",
   "settings.notificationStatus.testTitle": "{app} peut vous notifier",
   "settings.notificationStatus.testBody": "Vous en verrez une comme celle-ci quand un bot termine ou a besoin de vous.",
-  "helperIntro.chip.notify": "Activer les notifications"
+  "helperIntro.chip.notify": "Activer les notifications",
+  "serverError.engine.ownSignIn": "Ici, {name} fonctionne avec l’abonnement Claude de chaque personne. Connectez-vous avec votre propre compte Claude dans Paramètres → IA, ou demandez à un admin de connecter une clé API Claude.",
+  "serverError.engine.ownSignInShared": "Ici, {name} fonctionne avec l’abonnement Claude de chaque personne, et une discussion partagée ou de groupe n’appartient à personne. Utilisez-le dans votre propre discussion, ou demandez à un admin de connecter une clé API Claude.",
+  "chat.notice.engineOwnSignIn": "Ici, {name} fonctionne avec l’abonnement Claude de chaque personne. Connectez-vous avec votre propre compte Claude dans Paramètres → IA, ou demandez à un admin de connecter une clé API Claude.",
+  "chat.notice.engineOwnSignInShared": "Ici, {name} fonctionne avec l’abonnement Claude de chaque personne, et une discussion partagée ou de groupe n’appartient à personne. Utilisez-le dans votre propre discussion, ou demandez à un admin de connecter une clé API Claude."
 }

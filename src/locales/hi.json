@@ -2134,6 +2134,8 @@
   "engineSetup.claude.finishing": "Claude Code से जाँच हो रही है…",
   "engineSetup.claude.connected": "Claude जुड़ गया। आपके मॉडल ताज़ा हो रहे हैं।",
   "engineSetup.claude.connectedAccount": "Claude जुड़ गया",
+  "engines.ownSignIn.note": "इस टीम में Claude सदस्यता वाला साइन-इन सिर्फ़ आपका है: इसे केवल आपकी अपनी चैट और रूटीन इस्तेमाल करते हैं। Claude को सबके साथ साझा करने के लिए एडमिन Claude API कुंजी जोड़ता है।",
+  "engines.ownSignIn.signedIn": "आपके अपने Claude खाते से साइन इन है",
   "engineSetup.claude.invalidChallenge": "Claude Code ने Anthropic का मान्य साइन-इन लिंक नहीं दिया। रद्द करके फिर से प्रयास करें।",
   "remote.signInAccess.title": "ईमेल से कौन साइन इन कर सकता है",
   "remote.signInAccess.link": "उन्हें यह लिंक भेजें:",
@@ -4147,5 +4149,9 @@
   "settings.notificationStatus.openSettings": "सेटिंग्स खोलें",
   "settings.notificationStatus.testTitle": "{app} आपको सूचना दे सकता है",
   "settings.notificationStatus.testBody": "जब कोई बॉट काम पूरा करेगा या उसे आपकी ज़रूरत होगी, तो आपको ऐसी सूचना दिखेगी।",
-  "helperIntro.chip.notify": "सूचनाएँ चालू करें"
+  "helperIntro.chip.notify": "सूचनाएँ चालू करें",
+  "serverError.engine.ownSignIn": "यहाँ {name} हर व्यक्ति की अपनी Claude सदस्यता पर चलता है। सेटिंग्स → AI में अपने Claude खाते से साइन इन करें, या किसी एडमिन से Claude API कुंजी जोड़ने को कहें।",
+  "serverError.engine.ownSignInShared": "यहाँ {name} हर व्यक्ति की अपनी Claude सदस्यता पर चलता है, और साझा या ग्रुप चैट किसी एक की नहीं होती। इसे अपनी चैट में इस्तेमाल करें, या किसी एडमिन से Claude API कुंजी जोड़ने को कहें।",
+  "chat.notice.engineOwnSignIn": "यहाँ {name} हर व्यक्ति की अपनी Claude सदस्यता पर चलता है। सेटिंग्स → AI में अपने Claude खाते से साइन इन करें, या किसी एडमिन से Claude API कुंजी जोड़ने को कहें।",
+  "chat.notice.engineOwnSignInShared": "यहाँ {name} हर व्यक्ति की अपनी Claude सदस्यता पर चलता है, और साझा या ग्रुप चैट किसी एक की नहीं होती। इसे अपनी चैट में इस्तेमाल करें, या किसी एडमिन से Claude API कुंजी जोड़ने को कहें।"
 }

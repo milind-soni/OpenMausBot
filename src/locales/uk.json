@@ -2558,6 +2558,8 @@
   "engineSetup.claude.finishing": "Перевіряємо з Claude Code…",
   "engineSetup.claude.connected": "Claude підключено. Моделі оновлюються.",
   "engineSetup.claude.connectedAccount": "Claude підключено",
+  "engines.ownSignIn.note": "У цій команді вхід за підпискою Claude — лише ваш: ним користуються тільки ваші власні чати й рутини. Щоб Claude був у всіх, адміністратор підключає API-ключ Claude.",
+  "engines.ownSignIn.signedIn": "Ви ввійшли з власним обліковим записом Claude",
   "engineSetup.claude.invalidChallenge": "Claude Code не повернув дійсне посилання входу Anthropic. Скасуйте і спробуйте ще раз.",
   "remote.signInAccess.title": "Хто може входити з email",
   "remote.signInAccess.link": "Надішліть їм це посилання:",
@@ -4562,5 +4564,9 @@
   "settings.notificationStatus.openSettings": "Відкрити Параметри",
   "settings.notificationStatus.testTitle": "{app} може надсилати вам сповіщення",
   "settings.notificationStatus.testBody": "Ви побачите таке сповіщення, коли бот завершить роботу або ви йому знадобитеся.",
-  "helperIntro.chip.notify": "Увімкнути сповіщення"
+  "helperIntro.chip.notify": "Увімкнути сповіщення",
+  "serverError.engine.ownSignIn": "Тут {name} працює на власній підписці Claude кожної людини. Увійдіть зі своїм обліковим записом Claude у Налаштування → ШІ або попросіть адміністратора підключити API-ключ Claude.",
+  "serverError.engine.ownSignInShared": "Тут {name} працює на власній підписці Claude кожної людини, а спільний чи груповий чат не належить нікому особисто. Користуйтеся ним у власному чаті або попросіть адміністратора підключити API-ключ Claude.",
+  "chat.notice.engineOwnSignIn": "Тут {name} працює на власній підписці Claude кожної людини. Увійдіть зі своїм обліковим записом Claude у Налаштування → ШІ або попросіть адміністратора підключити API-ключ Claude.",
+  "chat.notice.engineOwnSignInShared": "Тут {name} працює на власній підписці Claude кожної людини, а спільний чи груповий чат не належить нікому особисто. Користуйтеся ним у власному чаті або попросіть адміністратора підключити API-ключ Claude."
 }

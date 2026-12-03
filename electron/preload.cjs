@@ -67,6 +67,10 @@ const isLocalPage = !localOrigin || location.origin === localOrigin;
 // The skin of the page beside the window's rail, kept for the rail's page if it listens after main told it.
 let railSkin = null;
 if (isLocalPage) ipcRenderer.on("rail:skin", (_event, skin) => { railSkin = String(skin); });
+// Likewise the page beside's news dot, for the rail's foot: null until that page says (main, electron/chrome-rail.mjs).
+const railNews = (unread) => (typeof unread === "boolean" ? unread : null);
+let railUnread = null;
+if (isLocalPage) ipcRenderer.on("rail:unread", (_event, unread) => { railUnread = railNews(unread); });
 
 // The window's own rail of places stands at its left edge (electron/chrome-rail.mjs): main says how wide, and every page
 // beside it, whatever server it comes from, moves over by that much, at any zoom (a zoom change resizes the page). The
@@ -257,8 +261,10 @@ const bridge = {
       act: (action) => navigator.userActivation?.isActive === true && RAIL_ACTIONS.has(action)
         ? ipcRenderer.invoke("rail:act", action) : Promise.reject(new Error("Choose what to open.")),
       onUnread: (cb) => {
-        const handler = (_event, unread) => cb(typeof unread === "boolean" ? unread : null);
+        const handler = (_event, unread) => cb(railNews(unread));
         ipcRenderer.on("rail:unread", handler);
+        // The foot loads after the rail's page, and main may have told it already.
+        if (railUnread !== null) cb(railUnread);
         return () => ipcRenderer.removeListener("rail:unread", handler);
       },
       expand: (on) => ipcRenderer.invoke("rail:expand", on === true),
