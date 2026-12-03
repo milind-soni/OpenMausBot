@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { placeReach } from "../../electron/place-reach.mjs";
 import { accessRows, PAIRED_AGAIN_SHOWN_MS, type AccessPairing, type AccessSession } from "./access-list";
 import { buildDevices } from "./devices";
 import { placeDiagnosis } from "./place-reach";
@@ -83,7 +84,7 @@ describe("a saved computer that can't be reached", () => {
   const devices = (status: Record<string, unknown>, origin = "http://192.168.1.40:8799") => buildDevices({
     here: { name: "This computer", kind: "computer", desktop: true },
     places: { activeId: "local", environments: [{ id: "local", kind: "local", name: "This computer" }, { id: "nuc", kind: "remote", name: "Office NUC", origin }] } as never,
-    statuses: [{ id: "nuc", since: NOW, version: "0.1.180", behind: false, install: null, ...status }] as never,
+    statuses: [{ id: "nuc", since: NOW, version: "0.1.180", behind: false, install: null, ...status, reach: placeReach({ origin, status }) ?? undefined }] as never,
     now: NOW,
   });
 

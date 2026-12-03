@@ -32,11 +32,9 @@ test("127.0.0.1 and localhost only work on the machine they name", () => {
   }
 });
 
-test("asleep only when the private network lists it offline; otherwise it just isn't answering", () => {
-  assert.equal(placeReach({ origin: TAILNET, status: cantReach("timeout"), peerOnline: false }), "asleep");
+test("nothing answering is just that: asleep needs the private network's own word, which the check asks for", () => {
   assert.equal(placeReach({ origin: TAILNET, status: cantReach("noRoute") }), "not-answering");
-  assert.equal(placeReach({ origin: TAILNET, status: cantReach("timeout"), peerOnline: true }), "not-answering");
-  assert.equal(placeReach({ origin: LAN, status: cantReach("timeout"), peerOnline: false }), "not-answering", "a home network address isn't Tailscale's to judge");
+  assert.equal(placeReach({ origin: LAN, status: cantReach("timeout") }), "not-answering");
 });
 
 test("the rest by what the check saw, and the plain word when it saw nothing more", () => {

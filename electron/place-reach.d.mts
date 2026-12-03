@@ -14,5 +14,4 @@ export declare function placeReach(input: {
   status?: { state?: string; cause?: string; behind?: boolean } | null;
   onTailnet?: boolean;
   otherTailnet?: boolean;
-  peerOnline?: boolean;
 }): PlaceReach | null;

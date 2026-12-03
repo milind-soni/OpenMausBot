@@ -1,5 +1,4 @@
 import { serverTransport, tailnetMismatch, tailnetSuffix } from "../../electron/server-address.mjs";
-import { placeReach, type PlaceReach } from "../../electron/place-reach.mjs";
 import { vpsServerId, type BotComputerState } from "../../shared/bot-computers";
 import type { ServerInstall, ServerStatus } from "../../electron/server-status.mjs";
 import type { CompanionState, PhoneDevice } from "./companion-types";
@@ -59,7 +58,7 @@ export interface Device {
   tailnetMismatch?: { targetTailnet: string; activeTailnet: string };
   note?: DeviceNote;
   /** A computer or server saved by hand that can't be used now: why, as far as this computer's checks can tell. */
-  reach?: PlaceReach;
+  reach?: NonNullable<ServerStatus["reach"]>;
   sources: DeviceSource[];
   /** It runs bots of its own: a place this app opens, or this place itself. */
   canRunBots: boolean;
@@ -180,7 +179,7 @@ function fromPlace(entry: SavedPlace, status: ServerStatus | undefined, lends: b
   const route = placeRoute(entry);
   const tailnet = route === "tailscale" ? originTailnet(entry.origin) : null;
   const mismatch = route === "tailscale" && entry.origin ? tailnetMismatch(entry.origin, activeTailnet) : null;
-  const reach = hand ? placeReach({ origin: entry.origin, status, ...(activeTailnet ? { onTailnet: true } : {}), otherTailnet: Boolean(mismatch) }) : null;
+  const reach = !hand ? null : mismatch && status?.state !== "connected" ? "other-network" : status?.reach ?? null;
   const actions: DeviceAction[] = [{ type: "switch", placeId: entry.id }];
   if (hand && entry.origin) {
     if (state.note === "unreachable") actions.push({ type: "retry", placeId: entry.id });

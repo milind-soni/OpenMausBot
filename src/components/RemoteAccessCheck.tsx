@@ -12,7 +12,6 @@ import {
   type RemoteAccessDiagnosis,
   type RemoteAccessFacts,
 } from "@/lib/remote-access-diagnosis";
-import { placeReach, tailnetAddress } from "../../electron/place-reach.mjs";
 import type { Device } from "@/lib/devices";
 import { placeDiagnosis } from "@/lib/place-reach";
 import type { CompanionAccountState } from "../types/ogb";
@@ -93,7 +92,7 @@ function usePeerOnline(address: string | undefined, ask: boolean): boolean | und
   const [online, setOnline] = useState<boolean | undefined>(undefined);
   useEffect(() => {
     const peers = window.ogb?.workspaces?.tailscalePeers;
-    if (!ask || !address || !tailnetAddress(address) || typeof peers !== "function") return;
+    if (!ask || !address || typeof peers !== "function") return;
     let current = true;
     const host = hostOf(address);
     void peers().then((result) => {
@@ -107,8 +106,8 @@ function usePeerOnline(address: string | undefined, ask: boolean): boolean | und
 
 /** A saved computer's or server's Connection check, in its details: shown in both modes while it can't be used. */
 export function PlaceConnectionCheck({ device }: { device: Device }) {
-  const peerOnline = usePeerOnline(device.address, device.reach === "not-answering");
-  const reach = device.reach === "not-answering" && peerOnline === false ? placeReach({ origin: device.address, status: { state: "cantReach", cause: "timeout" }, peerOnline }) ?? undefined : device.reach;
+  const peerOnline = usePeerOnline(device.address, device.reach === "not-answering" && device.route === "tailscale");
+  const reach = device.reach === "not-answering" && peerOnline === false ? "asleep" : device.reach;
   const diagnosis = placeDiagnosis({ ...device, reach }, desktopAppVersion());
   if (!diagnosis) return null;
   return (

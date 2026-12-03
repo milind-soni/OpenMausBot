@@ -1,4 +1,4 @@
-import { isLoopbackHost, isPrivateHost } from "../../electron/server-address.mjs";
+import { isLoopbackHost, isPrivateHost } from "../../shared/private-host";
 import type { PrivateNetwork } from "./devices";
 
 /** Where another device can reach this computer, as GET /api/share/addresses lists it. */

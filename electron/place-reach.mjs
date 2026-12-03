@@ -16,11 +16,12 @@ export const tailnetAddress = (origin) => {
 /**
  * `status`: the saved-server check's row (`state`, `cause`, `behind`). `onTailnet`: this computer is on a private
  * network now (undefined: not known here). `otherTailnet`: the address is on a private network other than this
- * computer's. `peerOnline`: what the private network says of that computer (undefined: it wasn't asked or doesn't list it).
- * @param {{ origin?: string | null, status?: { state?: string, cause?: string, behind?: boolean } | null, onTailnet?: boolean, otherTailnet?: boolean, peerOnline?: boolean }} input
+ * computer's. "Asleep" needs the private network's word that the computer is offline, which only the Connection
+ * check asks for (RemoteAccessCheck.tsx).
+ * @param {{ origin?: string | null, status?: { state?: string, cause?: string, behind?: boolean } | null, onTailnet?: boolean, otherTailnet?: boolean }} input
  * @returns {import("./place-reach.d.mts").PlaceReach | null}
  */
-export function placeReach({ origin = null, status = null, onTailnet, otherTailnet = false, peerOnline }) {
+export function placeReach({ origin = null, status = null, onTailnet, otherTailnet = false }) {
   const state = status?.state;
   if (state === "signedOut") return "access-removed";
   if (state === "insecure") return "insecure";
@@ -37,8 +38,7 @@ export function placeReach({ origin = null, status = null, onTailnet, otherTailn
       return tailnet ? (onTailnet === false ? "tailscale-off" : "other-network") : "address-unknown";
     case "timeout":
     case "noRoute":
-      if (tailnet && onTailnet === false) return "tailscale-off";
-      return tailnet && peerOnline === false ? "asleep" : "not-answering";
+      return tailnet && onTailnet === false ? "tailscale-off" : "not-answering";
     case "certificate":
       return "certificate";
     case "notMausBot":

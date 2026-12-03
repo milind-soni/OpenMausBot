@@ -27,6 +27,8 @@ interface Offer { id: string; code: string; expiresAt: number; link: string; lan
 
 const KIND = { tailnet: "devices.share.kind.tailnet", lan: "devices.share.kind.lan" } as const;
 const CUSTOM = "custom";
+const TAILNET_TRIES = 5;
+const TAILNET_WAIT_MS = 600;
 const TYPED_PROBLEM = { loopback: "devices.share.custom.loopback", "public-http": "devices.share.custom.publicHttp", invalid: "devices.share.custom.invalid" } as const;
 
 /** On This computer's row: the one way to let another computer or a browser in. */
@@ -78,8 +80,8 @@ export interface ShareComputerProps {
 
 /**
  * Share this computer, in the page: who will connect, the address they reach it at (the best one picked; Change, and in
- * Advanced a typed address and what they may do), then one link that works once for ten minutes. An unused link is
- * cancelled on the way out or when anything is changed.
+ * Advanced a typed address and what they may do), then one link that works once for ten minutes. Back keeps a link
+ * the person may have copied (the access list shows it until it is used or ends); changing a choice cancels it.
  */
 export function ShareComputerPanel({ network, advanced, onBack, onShareTailnet, onChanged, setSub }: ShareComputerProps) {
   const [audience, setAudience] = useState<Audience>("computer");
@@ -119,7 +121,6 @@ export function ShareComputerPanel({ network, advanced, onBack, onShareTailnet, 
     open.current = null;
     if (unused) void api(`/api/auth/pairing/${encodeURIComponent(unused.id)}`, { method: "DELETE" }).catch(() => {}).then(onChanged);
   }, [onChanged]);
-  useEffect(() => () => cancelOpen(), [cancelOpen]);
   const reset = () => { cancelOpen(); setOffer(null); setConnected(null); setError(null); };
 
   const options = shareOptions(listed, network);
@@ -140,7 +141,11 @@ export function ShareComputerPanel({ network, advanced, onBack, onShareTailnet, 
       let origin = picked === CUSTOM ? typed : chosen?.origin ?? null;
       if (picked !== CUSTOM && chosen?.turnOn) {
         await onShareTailnet();
-        origin = (await load())?.addresses.find((address) => address.kind === "tailnet")?.origin ?? null;
+        // The private network's listener comes up a moment after the switch: ask a few times before saying it didn't.
+        for (let attempt = 0; attempt < TAILNET_TRIES && !origin; attempt++) {
+          if (attempt) await new Promise((resolve) => window.setTimeout(resolve, TAILNET_WAIT_MS));
+          origin = (await load())?.addresses.find((address) => address.kind === "tailnet")?.origin ?? null;
+        }
         if (!origin) { setError(t("devices.share.error.privateNotReady")); return; }
       }
       const before = await api<{ sessions?: Array<{ id: string }> }>("/api/auth/sessions");

@@ -2,7 +2,8 @@
 // first, and POST /api/share/link makes a one-time pairing link for the address the person picked. A link for the home
 // network opens this computer's listener there (lan-share.ts) until no link or device made for it is left.
 import { pairingLinkBase } from "../pairing-base.ts";
-import { isLoopbackHost, ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
+import type { IncomingMessage } from "node:http";
+import { fromPairedDevice, isLoopbackHost, ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import { formatPairingCode, type Scope, type SessionRegistry, type ShareAudience } from "../sessions.ts";
 import { lanOrigin, type LanShare } from "../lan-share.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./pass.ts";
@@ -44,13 +45,14 @@ export interface ShareComputerDeps {
   remoteRefusal: () => string | null;
 }
 
-/** Only this computer's own app opens a door on its home network; a paired device never does. */
-const fromThisComputer = (auth: RequestAuth) => auth.kind === "loopback" && auth.trust !== "service";
+/** Security: only this computer's own app opens a door on its home network; a paired device (a phone the companion
+ * forwards as loopback included) never does. */
+const fromThisComputer = (req: IncomingMessage, auth: RequestAuth) => auth.kind === "loopback" && auth.trust !== "service" && !fromPairedDevice(req, auth);
 
-export function shareAddresses(deps: ShareComputerDeps, auth: RequestAuth): ShareAddresses {
+export function shareAddresses(deps: ShareComputerDeps, req: IncomingMessage, auth: RequestAuth): ShareAddresses {
   const lan = deps.lan.state();
   const tailnet = deps.tailnetOrigin();
-  const lanAllowed = deps.lanAllowed && fromThisComputer(auth);
+  const lanAllowed = deps.lanAllowed && fromThisComputer(req, auth);
   return {
     port: deps.port,
     addresses: [
@@ -88,14 +90,14 @@ async function link(deps: ShareComputerDeps, { req, res, auth, json, readBody }:
   if (auth.kind === "session" && !deps.sessions.isLive(auth.session.id)) {
     return json(res, 401, { error: "Your session ended. Sign in again before sharing this computer.", code: "session-ended" satisfies ShareLinkProblem });
   }
-  const listed = shareAddresses(deps, auth);
+  const listed = shareAddresses(deps, req, auth);
   const chosen = linkOrigin(body?.address, listed.addresses);
   if (!chosen) return json(res, 400, { error: "That address can't be opened from another device.", code: "address" satisfies ShareLinkProblem });
   if (chosen.lan && !listed.lanAllowed) return json(res, 403, { error: "Only this computer can open itself on its home network.", code: "lan-off" satisfies ShareLinkProblem });
   const audience: ShareAudience = body?.audience === "browser" ? "browser" : "computer";
   let opened: ReturnType<ShareComputerDeps["sessions"]["openPairing"]>;
   try {
-    opened = deps.sessions.openPairing({ scopes: SCOPES[String(body?.scope)] ?? SCOPES.full, audience, ...(chosen.lan ? { reach: "lan" as const } : {}) });
+    opened = deps.sessions.openPairing({ scopes: SCOPES[String(body?.scope)] ?? SCOPES.full, audience, ...(chosen.lan ? { homeAddress: new URL(chosen.origin).hostname } : {}) });
   } catch (error) {
     const status = (error as { status?: unknown }).status;
     if (status === 403) return json(res, 403, { error: (error as Error).message, code: "policy" satisfies ShareLinkProblem });
@@ -115,7 +117,7 @@ export function createShareComputerRoutes(deps: ShareComputerDeps): RouteHandler
   return async (ctx) => {
     if (ctx.path !== SHARE_ADDRESSES_PATH && ctx.path !== SHARE_LINK_PATH) return PASS;
     if (!ownerOrAdmin(ctx.auth)) return ctx.json(ctx.res, 403, { error: "Only this computer's owner can share it." });
-    if (ctx.method === "GET" && ctx.path === SHARE_ADDRESSES_PATH) return ctx.json(ctx.res, 200, shareAddresses(deps, ctx.auth));
+    if (ctx.method === "GET" && ctx.path === SHARE_ADDRESSES_PATH) return ctx.json(ctx.res, 200, shareAddresses(deps, ctx.req, ctx.auth));
     if (ctx.method === "POST" && ctx.path === SHARE_LINK_PATH) return link(deps, ctx);
     return PASS;
   };

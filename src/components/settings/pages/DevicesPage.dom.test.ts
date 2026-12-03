@@ -2,6 +2,7 @@
 // The Devices page over a fake desktop bridge and a fake server: what the map draws, what its buttons call, the private
 // network's states and Add a device's pairing link, with nothing reaching a real server or Tailscale.
 import { act, createElement, useState, type ReactNode } from "react";
+import { placeReach } from "../../../../electron/place-reach.mjs";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CompanionState } from "@/lib/companion-types";
@@ -60,7 +61,11 @@ function install(tailscaleProblem?: CompanionState["tailscaleProblem"]) {
   ];
   environments = {
     state: vi.fn(async () => ({ localOrigin: "http://127.0.0.1:8799", remote: false, packaged: true, activeId: "local", environments: [...saved] })),
-    status: vi.fn(async () => [{ id: "vps", state: vpsState, since: NOW, version: "0.1.180", behind: false, install: "docker", ...(vpsCause ? { cause: vpsCause } : {}) }]),
+    status: vi.fn(async () => {
+      const status = { id: "vps", state: vpsState, since: NOW, version: "0.1.180", behind: false, install: "docker", ...(vpsCause ? { cause: vpsCause } : {}) };
+      const reach = placeReach({ origin: "https://maus.example.com", status });
+      return [{ ...status, ...(reach ? { reach } : {}) }];
+    }),
     switch: vi.fn(async () => {}), forget: vi.fn(async () => {}), retry: vi.fn(async () => {}),
   };
   workspaces = {
@@ -1454,13 +1459,15 @@ describe("the map above the list", () => {
 });
 
 describe("sharing this computer", () => {
+  let links: unknown[] = [];
+  beforeEach(() => { links = []; });
   const shareFetch = (addresses: unknown[], seen: Array<{ method: string; path: string; body: string }>) => vi.mocked(fetch).mockImplementation(async (input, init) => {
     const path = new URL(String(input), "http://127.0.0.1").pathname;
     const method = init?.method ?? "GET";
     seen.push({ method, path, body: String(init?.body ?? "") });
     if (path === "/api/auth/session") return Response.json(session);
     if (path === "/api/auth/sessions") return Response.json({ sessions, current: null });
-    if (path === "/api/auth/pairing") return Response.json({ pairings: [] });
+    if (path === "/api/auth/pairing") return Response.json({ pairings: links });
     if (path === "/api/share/addresses") return Response.json({ port: 8799, addresses, lanAllowed: true, lanOn: false, lanError: null });
     if (path === "/api/share/link") {
       const { address } = JSON.parse(String(init?.body)) as { address: string };
@@ -1471,7 +1478,7 @@ describe("sharing this computer", () => {
     return Response.json({ sessions: [], pairings: [], rows: [], phones: [] });
   });
 
-  it("makes one link for the best address, shows when it ends, and cancels it unused on the way back", async () => {
+  it("makes one link for the best address, shows when it ends, and keeps it listed after going back", async () => {
     const seen: Array<{ method: string; path: string; body: string }> = [];
     shareFetch([{ kind: "tailnet", origin: "http://ada.tail1.ts.net:8799", open: true }, { kind: "lan", origin: "http://192.168.1.23:8799", open: false }], seen);
     await render({ here: true });
@@ -1486,9 +1493,24 @@ describe("sharing this computer", () => {
     expect($("[data-share-link]")?.textContent).toBe("http://ada.tail1.ts.net:8799/pair#code=7KQ2-M9XD-H4TP");
     expect($("[data-share-until]")?.textContent).toMatch(/^Works once, until /);
     expect($("[data-share-qr]"), "a computer pastes the link; no QR").toBeNull();
+    links = [{ id: "share-1", createdAt: NOW, expiresAt: NOW + 600_000, scopes: ["admin", "client"], audience: "computer" }];
     await click("[data-share-back]");
-    expect(seen.some((one) => one.method === "DELETE" && one.path === "/api/auth/pairing/share-1")).toBe(true);
+    expect(seen.some((one) => one.method === "DELETE"), "a link the person may have copied stays good").toBe(false);
     expect($("[data-share-open]")).not.toBeNull();
+    expect($("[data-access-row=link] [data-access-line]")?.textContent).toMatch(/^Not used yet · Works once, until /);
+    await click("[data-access-row=link] [data-access-remove]");
+    expect(seen.some((one) => one.method === "DELETE" && one.path === "/api/auth/pairing/share-1")).toBe(true);
+  });
+
+  it("changing who connects cancels the link made for the other", async () => {
+    const seen: Array<{ method: string; path: string; body: string }> = [];
+    shareFetch([{ kind: "lan", origin: "http://192.168.1.23:8799", open: false }], seen);
+    await render({ here: true });
+    await click("[data-share-open]");
+    await click("[data-share-create]");
+    await click("[data-share-audience=browser]");
+    expect(seen.some((one) => one.method === "DELETE" && one.path === "/api/auth/pairing/share-1")).toBe(true);
+    expect($("[data-share-create]")).not.toBeNull();
   });
 
   it("changes the address in Simple only when asked, and offers a typed address and access in Advanced", async () => {
@@ -1507,6 +1529,30 @@ describe("sharing this computer", () => {
     expect([...document.querySelectorAll("[data-share-option]")].map((one) => one.getAttribute("data-share-option"))).toEqual(["lan", "custom"]);
     expect($("[data-share-scope]")).not.toBeNull();
     expect($("[data-share-port]")?.textContent).toBe("Port 8799");
+  });
+
+  it("with Tailscale ready but other computers not let in, the link turns that on first and uses its address", async () => {
+    companion = { ...companion, routes: { ...companion.routes!, tailscale: { on: true, since: NOW, name: "ada.tail1.ts.net", computers: false } } };
+    install();
+    const seen: Array<{ method: string; path: string; body: string }> = [];
+    let shared = false;
+    bridge.setTailscaleComputers!.mockImplementation(async () => { shared = true; companion = { ...companion, routes: { ...companion.routes!, tailscale: { on: true, since: NOW, name: "ada.tail1.ts.net", computers: true } } }; return companion; });
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const path = new URL(String(input), "http://127.0.0.1").pathname;
+      seen.push({ method: init?.method ?? "GET", path, body: String(init?.body ?? "") });
+      if (path === "/api/auth/session") return Response.json(session);
+      if (path === "/api/share/addresses") return Response.json({ port: 8799, lanAllowed: true, lanOn: false, lanError: null, addresses: shared ? [{ kind: "tailnet", origin: "http://ada.tail1.ts.net:8799", open: true }] : [] });
+      if (path === "/api/share/link") return Response.json({ id: "share-1", code: "7KQ2-M9XD-H4TP", expiresAt: NOW + 600_000, link: "http://ada.tail1.ts.net:8799/pair#code=7KQ2-M9XD-H4TP" });
+      if (path === "/api/config") return Response.json({ membership: { authority: "local", pairingCodes: true } });
+      return Response.json({ sessions: [], current: null, pairings: [], rows: [], phones: [] });
+    });
+    await render({ here: true });
+    await click("[data-share-open]");
+    expect($("[data-share-address]")?.getAttribute("data-share-address")).toBe("tailnet");
+    await click("[data-share-create]");
+    expect(bridge.setTailscaleComputers).toHaveBeenCalledWith(true);
+    expect(JSON.parse(seen.find((one) => one.path === "/api/share/link")!.body).address).toBe("http://ada.tail1.ts.net:8799");
+    expect($("[data-share-link]")?.textContent).toContain("ada.tail1.ts.net");
   });
 
   it("says so when no address works from another device, with what to do", async () => {

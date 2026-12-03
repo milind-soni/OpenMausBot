@@ -2,6 +2,7 @@
 // blocked on something only the person can fix. Clouds and teams are the Admin's to report, never checked here.
 import { allowedServerOrigin } from "./server-address.mjs";
 import { failureKind } from "./server-probe.mjs";
+import { placeReach } from "./place-reach.mjs";
 
 export const RECONNECT = Object.freeze({ baseMs: 2_000, capMs: 300_000, healthyMs: 60_000, cantReachAfterMs: 120_000, timeoutMs: 15_000, refocusMs: 5_000 });
 const INSTALLS = new Set(["npx", "global", "docker", "source", "podman-service"]);
@@ -126,8 +127,12 @@ export function createServerStatus({ entries, check, appVersion, onChange = () =
       return entries().filter((entry) => entry.origin).map(({ id, origin }) => ({ id, origin }));
     },
     list() {
-      return [...rows.values()].map((row) => ({ id: row.id, state: row.state, since: row.since, version: row.version, behind: versionBehind(row.version, appVersion), install: row.install,
-        ...(row.cause && failing(row) ? { cause: row.cause } : {}) }));
+      return [...rows.values()].map((row) => {
+        const behind = versionBehind(row.version, appVersion);
+        const reach = placeReach({ origin: row.origin, status: { state: row.state, cause: row.cause, behind } });
+        return { id: row.id, state: row.state, since: row.since, version: row.version, behind, install: row.install,
+          ...(row.cause && failing(row) ? { cause: row.cause } : {}), ...(reach ? { reach } : {}) };
+      });
     },
     stop() {
       stopped = true;

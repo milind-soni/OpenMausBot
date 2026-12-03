@@ -10,7 +10,7 @@
 //  &map=0|1 (the picture above the list off or on, whatever SHOW_DEVICE_MAP says)
 //  &updates=1 (Update all: the Mac mini and the Hetzner box can update, this app has one downloaded)
 //  &updateAll=open|running|done (its dialog with the skipped list open; rows mid-run; rows near the end)
-//  &share=open|none (Share this computer opened; with none, no address another device can use) &vpsCause=refused|timeout|dns|…
+//  &share=open|none (Share this computer opened; with none, no address another device can use) &vpsReach=not-running|asleep|…
 //  (why the Hetzner box can't be reached) &shareLink=1 (a link made, then the access list shows it)
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -90,7 +90,7 @@ const environments: Array<{ id: string; kind: "local" | "remote"; name: string; 
 const statuses = full ? [
   { id: "home", state: "connected", since: now - 9e8, version: "0.1.180", behind: false, install: null },
   { id: "mini", state: "connected", since: now - 9e8, version: "0.1.171", behind: true, install: "global" },
-  { id: "vps", state: params.get("vpsState") ?? "cantReach", since: now - 40 * MIN, version: "0.1.180", behind: false, install: "docker", cause: params.get("vpsCause") ?? "refused" },
+  { id: "vps", state: params.get("vpsState") ?? "cantReach", since: now - 40 * MIN, version: "0.1.180", behind: false, install: "docker", cause: "refused", reach: params.get("vpsReach") ?? "not-running" },
 ] : [];
 const lendViews: Record<string, DesktopLendView> = {
   mini: { name: "Studio Mac mini", lendable: true, on: true, connected: true, paused: false },

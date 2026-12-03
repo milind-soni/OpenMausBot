@@ -1,12 +1,10 @@
-import { serverTransport } from "../../electron/server-address.mjs";
-import type { PlaceReach } from "../../electron/place-reach.mjs";
 import type { LocaleKey } from "@/locales";
 import { productName } from "./brand";
 import type { Device } from "./devices";
 import { t } from "./i18n";
 import type { RemoteAccessDiagnosis, RemoteAccessStep, RemoteAccessStepResult } from "./remote-access-diagnosis";
 
-export type { PlaceReach };
+export type PlaceReach = NonNullable<Device["reach"]>;
 
 /** The few words on its row, the rail's tooltip and the page's notice. */
 export const REACH_SHORT: Record<PlaceReach, LocaleKey> = {
@@ -58,12 +56,12 @@ const OK: Record<Exclude<StepId, "network">, LocaleKey> = {
 /** The Connection check's steps for a saved computer or server, from what this computer's own checks saw. Steps after the
  * one that failed weren't reached; the private network is a step only when it is what failed, since nothing here
  * checks it otherwise. */
-export function placeDiagnosis(device: Pick<Device, "name" | "address" | "reach" | "status" | "version">, appVersion?: string | null): RemoteAccessDiagnosis | null {
+export function placeDiagnosis(device: Pick<Device, "name" | "address" | "reach" | "status" | "version"> & Partial<Pick<Device, "route">>, appVersion?: string | null): RemoteAccessDiagnosis | null {
   const reach = device.reach;
   if (!reach) return null;
   const problem = PROBLEM[reach];
   const words = { name: device.name, app: productName() };
-  const transport = device.address ? (() => { try { return serverTransport(device.address!); } catch { return null; } })() : null;
+  const transport = !device.address ? null : device.route === "tailscale" ? "tailscale" : device.address.startsWith("https:") ? "https" : "http";
   const failedAt = ORDER.indexOf(problem.step);
   const steps: RemoteAccessStep[] = ORDER
     .filter((id) => id !== "network" || problem.step === "network")

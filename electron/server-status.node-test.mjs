@@ -107,6 +107,7 @@ test("a server that can't be reached keeps why, and drops it once it answers", a
   h.status.sync();
   await settle();
   assert.equal(h.status.list()[0].cause, "refused");
+  assert.equal(h.status.list()[0].reach, undefined, "a passing problem isn't named yet");
   await h.c.advance(h.c.pending()[0]);
   await settle();
   assert.equal(h.status.list()[0].state, "connected");
@@ -133,7 +134,7 @@ test("a reachable server is checked again each minute, and a network change or f
   const h = harness([{ kind: "ok", version: "0.1.140", install: "npx" }]);
   h.status.sync();
   await settle();
-  assert.deepEqual(h.status.list(), [{ id: "vps", state: "connected", since: 0, version: "0.1.140", behind: true, install: "npx" }]);
+  assert.deepEqual(h.status.list(), [{ id: "vps", state: "connected", since: 0, version: "0.1.140", behind: true, install: "npx", reach: "needs-update" }]);
   assert.deepEqual(h.c.pending(), [RECONNECT.healthyMs]);
   const failing = harness([{ kind: "transient" }]);
   failing.status.sync();

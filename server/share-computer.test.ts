@@ -22,29 +22,29 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("a link made for the home network", () => {
   it("keeps the home network shared while it is open, then while the device it paired can sign in", () => {
-    expect(sessions.sharedOn("lan")).toBe(false);
-    const opened = sessions.openPairing({ reach: "lan", audience: "computer" });
-    expect(sessions.sharedOn("lan")).toBe(true);
+    expect(sessions.homeAddresses()).toEqual([]);
+    const opened = sessions.openPairing({ homeAddress: "192.168.1.23", audience: "computer" });
+    expect(sessions.homeAddresses()).toEqual(["192.168.1.23"]);
     expect(sessions.openPairings()[0]).toMatchObject({ reach: "lan", audience: "computer" });
     const paired = sessions.exchange({ code: opened.code, label: "MausBot on Mac", source: "192.168.1.30" });
     if (!paired.ok) throw new Error("pairing failed");
     expect(paired.session).toMatchObject({ reach: "lan", audience: "computer" });
     expect(sessions.openPairings()).toEqual([]);
-    expect(sessions.sharedOn("lan")).toBe(true);
+    expect(sessions.homeAddresses()).toEqual(["192.168.1.23"]);
     sessions.revoke(paired.session.id);
-    expect(sessions.sharedOn("lan")).toBe(false);
+    expect(sessions.homeAddresses()).toEqual([]);
   });
 
   it("closes once an unused link expires", () => {
-    sessions.openPairing({ reach: "lan" });
+    sessions.openPairing({ homeAddress: "192.168.1.23" });
     clock += PAIRING_CODE_TTL_MS + 1;
-    expect(sessions.sharedOn("lan")).toBe(false);
+    expect(sessions.homeAddresses()).toEqual([]);
   });
 
   it("is never opened by a link made for another address", () => {
     const opened = sessions.openPairing({ audience: "browser" });
     sessions.exchange({ code: opened.code, label: "Chrome on Windows", source: "100.80.1.2" });
-    expect(sessions.sharedOn("lan")).toBe(false);
+    expect(sessions.homeAddresses()).toEqual([]);
   });
 });
 
@@ -98,18 +98,32 @@ const deps = (over: Partial<ShareComputerDeps> = {}): ShareComputerDeps => ({
 });
 
 describe("where this computer can be reached", () => {
+  const req = (headers: Record<string, string> = {}) => ({ headers }) as unknown as IncomingMessage;
+
   it("lists the private network first, then the home network; only this computer's own app may open the home network", () => {
-    const owner = shareAddresses(deps(), { kind: "loopback", scopes: ["admin", "client"] });
+    const owner = shareAddresses(deps(), req(), { kind: "loopback", scopes: ["admin", "client"] });
     expect(owner.addresses.map((address) => address.kind)).toEqual(["tailnet", "lan"]);
     expect(owner.lanAllowed).toBe(true);
-    const paired = shareAddresses(deps(), { kind: "session", via: "cookie", scopes: ["admin", "client"], session: {} as never });
+    const paired = shareAddresses(deps(), req(), { kind: "session", via: "cookie", scopes: ["admin", "client"], session: {} as never });
     expect(paired.lanAllowed).toBe(false);
-    const service = shareAddresses(deps(), { kind: "loopback", scopes: ["admin", "client"], trust: "service" });
+    const service = shareAddresses(deps(), req(), { kind: "loopback", scopes: ["admin", "client"], trust: "service" });
     expect(service.lanAllowed).toBe(false);
   });
 
+  it("never lets a phone the companion forwards as loopback open the home network", () => {
+    expect(shareAddresses(deps(), req(), { kind: "loopback", scopes: ["admin", "client"], companionDevice: "iphone" }).lanAllowed).toBe(false);
+    expect(shareAddresses(deps(), req({ "x-openmausbot-companion": "1" }), { kind: "loopback", scopes: ["admin", "client"] }).lanAllowed).toBe(false);
+  });
+
   it("lists no home network address on a Cloud or a team", () => {
-    expect(shareAddresses(deps({ lanAllowed: false }), { kind: "loopback", scopes: ["admin", "client"] }).addresses.map((address) => address.kind)).toEqual(["tailnet"]);
+    expect(shareAddresses(deps({ lanAllowed: false }), req(), { kind: "loopback", scopes: ["admin", "client"] }).addresses.map((address) => address.kind)).toEqual(["tailnet"]);
+  });
+
+  it("refuses a link from a loopback caller without the desktop's own token, so a bot's shell can't make one", () => {
+    const shell = { method: "POST", url: "/api/share/link", headers: { host: "127.0.0.1:8799" }, socket: { remoteAddress: "127.0.0.1", remoteFamily: "IPv4" } } as unknown as IncomingMessage;
+    const gate = resolveRequestAuth(shell, { sessions, cookieName: "omb_session", streamPath: "/api/events", url: new URL("http://127.0.0.1:8799/api/share/link"), loopbackMutationToken: "t".repeat(43) });
+    expect(gate.auth).toBeNull();
+    expect(gate.status).toBe(403);
   });
 });
 
@@ -142,7 +156,7 @@ describe("the home network listener", () => {
     const port = await free();
     let handled = 0;
     share = createLanShare({
-      port, wanted: () => wanted, addresses: () => ["127.0.0.1"], attach: (_server: Server) => {},
+      port, wanted: () => (wanted ? ["127.0.0.1"] : []), addresses: () => ["127.0.0.1"], attach: (_server: Server) => {},
       handle: async (_req, res) => { handled++; res.end("handled"); },
     });
     await share.start();
@@ -157,6 +171,14 @@ describe("the home network listener", () => {
     expect(share.state().listening).toEqual([]);
     await expect(ask(port, `127.0.0.1:${port}`)).rejects.toThrow();
     expect(handled).toBe(1);
+  });
+
+  it("answers nothing on a network this computer isn't on any more", async () => {
+    const port = await free();
+    share = createLanShare({ port, wanted: () => ["192.168.77.9"], addresses: () => ["127.0.0.1"], attach: (_server: Server) => {}, handle: async (_req, res) => { res.end(); } });
+    await share.start();
+    expect(share.state()).toMatchObject({ on: true, listening: [] });
+    await expect(ask(port, `127.0.0.1:${port}`)).rejects.toThrow();
   });
 
   it("gives a request from another device on the home network no owner trust, whatever Host it sends", () => {

@@ -6,6 +6,7 @@ import { codeUntil, lastSeen } from "@/lib/pairing-time";
 import { api } from "@/state/api";
 import { SettingsEmptyRow, SettingsGroup, SettingsMark, SettingsRows } from "../SettingsPrimitives";
 
+const LINK_WATCH_MS = 3_000;
 const KIND = { computer: "devices.access.kind.computer", browser: "devices.access.kind.browser" } as const;
 const LINK = { computer: "devices.access.linkFor.computer", browser: "devices.access.linkFor.browser" } as const;
 
@@ -34,6 +35,13 @@ export function AccessList({ version, onChanged }: { version: number; onChanged:
     setRows(accessRows(sessions.sessions ?? [], pairings.pairings ?? [], sessions.current ?? null));
   }, []);
   useEffect(() => { void read().catch(() => setRows((now) => now ?? [])); }, [read, version]);
+  // A link still open becomes its device once used, or leaves once it ends: look again while one is listed.
+  const waiting = rows?.some((row) => row.type === "link") ?? false;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setInterval(() => { if (document.visibilityState !== "hidden") void read().catch(() => {}); }, LINK_WATCH_MS);
+    return () => window.clearInterval(timer);
+  }, [waiting, read]);
 
   const remove = async (row: AccessRow) => {
     setRemoving(row.id);

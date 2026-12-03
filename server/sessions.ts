@@ -93,8 +93,8 @@ const sessionSchema = z.object({
   /** Chosen at pairing from platform, user agent, or label heuristics — not from an arbitrary display name alone. Display
    * only (the device list's icon and group): a kind this version doesn't know reads as none, so the file still loads. */
   deviceKind: z.enum(["phone", "laptop", "desktop"]).optional().catch(undefined),
-  /** Opened with a link made for the home network: while any such session lives, this computer answers there. */
-  reach: z.literal("lan").optional().catch(undefined),
+  /** Opened with a link made for this home network address: while any such session lives, this computer answers there. */
+  homeAddress: z.string().max(64).optional().catch(undefined),
   /** Who the link that opened it was made for, as the person chose it when sharing this computer. Display only. */
   audience: z.enum(["computer", "browser"]).optional().catch(undefined),
   /** The same device paired again (it presented its previous session's cookie): that session ended for this one. */
@@ -125,7 +125,7 @@ export interface PublicSession {
   pairedAgainAt?: number;
 }
 
-/** A link made for the home network, which opens this computer's listener there while it or its device lives. */
+/** Made for the home network: the listener stays open on its address while the link or its device lives. */
 export type ShareReach = "lan";
 export type ShareAudience = "computer" | "browser";
 
@@ -146,7 +146,8 @@ export interface PairingCode {
   memberCheckedAt?: number;
   /** The session it opens is an access token that lasts exactly this long. */
   tokenTtlMs?: number;
-  reach?: ShareReach;
+  /** The home network address the link names, which this computer answers on while the link or its device lives. */
+  homeAddress?: string;
   audience?: ShareAudience;
 }
 
@@ -215,7 +216,7 @@ function publicSession(record: SessionRecord, personName?: (record: SessionRecor
   if (record.teamRole) view.teamRole = record.teamRole;
   if (record.token) view.token = true;
   if (record.deviceKind) view.deviceKind = record.deviceKind;
-  if (record.reach) view.reach = record.reach;
+  if (record.homeAddress) view.reach = "lan";
   if (record.audience) view.audience = record.audience;
   if (record.pairedAgainAt) view.pairedAgainAt = record.pairedAgainAt;
   const person = personName?.(record).trim();
@@ -394,7 +395,7 @@ export class SessionRegistry {
     }
   }
 
-  openPairing(input: { scopes?: Scope[]; label?: string; ttlMs?: number; tokenTtlMs?: number; browser?: boolean; owner?: string; member?: TeamMember; memberCheckedAt?: number; reach?: ShareReach; audience?: ShareAudience } = {}): { id: string; code: string; credential: string; expiresAt: number } {
+  openPairing(input: { scopes?: Scope[]; label?: string; ttlMs?: number; tokenTtlMs?: number; browser?: boolean; owner?: string; member?: TeamMember; memberCheckedAt?: number; homeAddress?: string; audience?: ShareAudience } = {}): { id: string; code: string; credential: string; expiresAt: number } {
     this.prune();
     const now = this.now();
     const code = generatePairingCode();
@@ -412,7 +413,7 @@ export class SessionRegistry {
       ...(input.browser ? { browser: true as const, ...(input.owner ? { owner: input.owner } : {}) } : {}),
       ...(input.member ? { member: input.member, ...(input.memberCheckedAt !== undefined ? { memberCheckedAt: input.memberCheckedAt } : {}) } : {}),
       ...(input.tokenTtlMs !== undefined && !input.browser && !input.member ? { tokenTtlMs: input.tokenTtlMs } : {}),
-      ...(input.reach ? { reach: input.reach } : {}), ...(input.audience ? { audience: input.audience } : {}),
+      ...(input.homeAddress ? { homeAddress: input.homeAddress } : {}), ...(input.audience ? { audience: input.audience } : {}),
     };
     this.pairings.push(pairing);
     return { id: pairing.id, code, credential, expiresAt: pairing.expiresAt };
@@ -421,13 +422,13 @@ export class SessionRegistry {
   openPairings(): PublicPairing[] {
     this.prune();
     return this.pairings.map((p) => ({ id: p.id, label: p.label, scopes: [...p.scopes], createdAt: p.createdAt, expiresAt: p.expiresAt,
-      ...(p.reach ? { reach: p.reach } : {}), ...(p.audience ? { audience: p.audience } : {}) }));
+      ...(p.homeAddress ? { reach: "lan" as const } : {}), ...(p.audience ? { audience: p.audience } : {}) }));
   }
 
-  /** An open link or a session that can still sign in, made for `reach`. */
-  sharedOn(reach: ShareReach): boolean {
+  /** The home network addresses an open link or a session that can still sign in was made for. */
+  homeAddresses(): string[] {
     this.prune();
-    return this.pairings.some((p) => p.reach === reach) || this.sessions.some((s) => s.reach === reach);
+    return [...new Set([...this.pairings, ...this.sessions].flatMap((one) => (one.homeAddress ? [one.homeAddress] : [])))];
   }
 
   /** `previous` was the same device's session (it sent that session's cookie while pairing again): it ends, and
@@ -556,7 +557,7 @@ export class SessionRegistry {
       ...(pairing.browser ? { cookieOnly: true as const, ...(pairing.owner ? { owner: pairing.owner } : {}) } : {}),
       ...(pairing.member ? { email: pairing.member.email, teamRole: pairing.member.role, membershipAuthority: "team" as const } : {}),
       ...(pairing.member && pairing.memberCheckedAt !== undefined ? { memberCheckedAt: pairing.memberCheckedAt } : {}),
-      ...(pairing.reach ? { reach: pairing.reach } : {}), ...(pairing.audience ? { audience: pairing.audience } : {}),
+      ...(pairing.homeAddress ? { homeAddress: pairing.homeAddress } : {}), ...(pairing.audience ? { audience: pairing.audience } : {}),
     };
     if (pairing.member && pairing.memberCheckedAt === undefined) this.memberChecked(pairing.member, now);
     this.sessions.push(record);
