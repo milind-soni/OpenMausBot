@@ -72,16 +72,6 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
   }, [linkedSection, link]);
 
   useEffect(() => {
-    const target = initialTarget(linkedSection, link);
-    setTab(target.tab);
-    setStack(target.page ? [target.page] : []);
-    setAnchor(target.anchor ?? null);
-    setEditorOpen(false);
-    setEditingInstructions(Boolean(target.editInstructions));
-    scrollTop();
-  }, [bot.id]);
-
-  useEffect(() => {
     if (!anchor) return;
     bodyRef.current?.querySelector(`[data-panel-card="${anchor}"]`)?.scrollIntoView({ block: "start" });
     setAnchor(null);

@@ -8,12 +8,6 @@ import type { PromptPreviewData } from "./PromptPreview";
 import { t } from "@/lib/i18n";
 import { sameFields, useStoreActions, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
-/**
- * Reads the bot's overview and prompt preview while `want` asks for them. By default every change to the bot's facts
- * reads them again. `followEdits: false` reads only when `want` changes: the Simple bot panel edits those facts inline
- * (its Instructions field patches on every keystroke), and a read first flushes the patch queue, so following edits
- * there would save, record a history row and read once per keystroke.
- */
 type OverviewSnapshot = {
   botId: string;
   overview: BotOverview | null;
@@ -23,6 +17,12 @@ type OverviewSnapshot = {
 };
 const emptyOverview = (botId: string): OverviewSnapshot => ({ botId, overview: null, overviewError: false, prompt: null, promptError: false });
 
+/**
+ * Reads the bot's overview and prompt preview while `want` asks for them. By default every change to the bot's facts
+ * reads them again. `followEdits: false` reads only when `want` changes: the Simple bot panel edits those facts inline
+ * (its Instructions field patches on every keystroke), and a read first flushes the patch queue, so following edits
+ * there would save, record a history row and read once per keystroke.
+ */
 export function useBotOverview(bot: Bot, want: { overview: boolean; prompt: boolean; followEdits?: boolean }) {
   const state = useStoreSelector((s) => ({ routines: s.routines, webhooks: s.webhooks }), sameFields), { flushBotPatches } = useStoreActions();
   // What was read belongs to the bot it was read for: on the first render after a switch the previous bot's overview or
