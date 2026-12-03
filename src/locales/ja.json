@@ -7432,6 +7432,7 @@
   "grokMove.unreadable": "読み取れませんでした：{names}",
   "grokMove.notAdded": "追加できませんでした：{names}",
   "grokMove.isHere": "{name} を移行しました",
+  "grokMove.connector.title": "MausBot MCP",
   "botApi.title": "Bot API",
   "botApi.switch": "アプリにこのボットと話させる",
   "botApi.hint": "アプリやスクリプトがキーを使って{name}にメッセージを送り、返事を受け取ります。{name}は指示とメモリをもとに答え、そのためにツールは使いません。",

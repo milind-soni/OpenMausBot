@@ -1,4 +1,4 @@
-import { Check, Copy, Loader2 } from "lucide-react";
+import { Check, Copy, Loader2, Plug } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useCopyFeedback } from "@/lib/copy-text";
@@ -10,8 +10,7 @@ import type { LocaleKey } from "@/locales";
 import { openThread } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { useStoreSelector } from "@/state/store-select";
-import { GrokBotMark } from "./GrokBotMark";
-import { SettingRow, SettingsMark } from "./SettingsPrimitives";
+import { SettingRow, SettingsGroup, SettingsMark, SettingsRows } from "./SettingsPrimitives";
 
 const LINE = "text-[13px] leading-relaxed text-ink-secondary";
 const POLL_MS = 3_000;
@@ -28,16 +27,16 @@ const STATE: Record<GrokHandoff["state"], LocaleKey> = {
   stopped: "grokMove.connector.stopped",
 };
 
-/** Whether Grok Bot's calls reach this app through the link that is on. */
+/** Whether an agent's calls reach this app through the link that is on. */
 export const grokReachLine = (reach: GrokConnector["reach"]): LocaleKey => REACH[reach ?? "connecting"];
 
-/** The link to paste into Grok Bot, its Copy button and where it goes: the same in the move and in Settings. */
-export function GrokLink({ url, where = "grokMove.connect.where" }: { url: string; where?: LocaleKey }) {
+/** The link to give an agent, its Copy button and where it goes: the same in the move and in Settings. */
+export function GrokLink({ url, where = "grokMove.connect.where", label = "grokMove.connect.linkLabel" }: { url: string; where?: LocaleKey; label?: LocaleKey }) {
   const { state: copied, copy } = useCopyFeedback(url);
   return (
     <>
       <div className="mt-1 flex w-full items-center gap-2">
-        <input readOnly value={url} aria-label={t("grokMove.connect.linkLabel")} onFocus={(event) => event.target.select()}
+        <input readOnly value={url} aria-label={t(label)} onFocus={(event) => event.target.select()}
           className="min-w-0 flex-1 rounded-xl border border-hairline/40 bg-inset px-3 py-2 font-mono text-[12px] text-ink focus:outline-none" />
         <button type="button" data-grok-move-copy-link onClick={copy} className="ui-button inline-flex min-h-9 shrink-0 items-center gap-2 px-4 text-[14px]">
           {copied === "copied" ? <Check size={15} /> : <Copy size={15} />}
@@ -49,7 +48,7 @@ export function GrokLink({ url, where = "grokMove.connect.where" }: { url: strin
   );
 }
 
-/** Settings → Import: the Grok Bot connector, on until it is turned off, and the last tasks Grok Bot handed off. */
+/** Settings → AI: the link any agent adds as an MCP server, on until it is turned off, and the last tasks handed off through it. */
 export function GrokConnectorPart() {
   const store = useStoreRef(), dispatch = store.dispatch;
   const showThreads = useShowThreads();
@@ -77,9 +76,9 @@ export function GrokConnectorPart() {
   const turnOff = () => void grokConnector("DELETE").then(setConnector, () => {});
 
   return (
-    <div data-import-section="grok-connector" className="flex flex-col">
+    <SettingsGroup label={t("grokMove.connector.group")} block="mausbot-mcp"><SettingsRows><div data-import-section="grok-connector" className="flex flex-col">
       <SettingRow title={t("grokMove.connector.title")} subtitle={t(url ? grokReachLine(connector.reach) : "grokMove.connector.off")}
-        leading={<SettingsMark><GrokBotMark size={18} /></SettingsMark>}
+        leading={<SettingsMark><Plug size={18} /></SettingsMark>}
         message={failed ? <span role="alert" className="text-danger">{t("grokMove.connect.failed")}</span> : undefined}>
         {connector.reach === "elsewhere" && (
           <button type="button" data-grok-connector-here className="ui-button gap-1.5" disabled={busy} onClick={() => void turnOn()}>
@@ -94,7 +93,7 @@ export function GrokConnectorPart() {
           </button>
         )}
       </SettingRow>
-      {url && <div className="flex flex-col items-start gap-1.5 px-4 pb-3"><GrokLink url={url} where="grokMove.connector.where" /></div>}
+      {url && <div className="flex flex-col items-start gap-1.5 px-4 pb-3"><span className="text-[12px] font-medium leading-4 text-ink-tertiary">{t("grokMove.connector.linkLabel")}</span><GrokLink url={url} where="grokMove.connector.where" label="grokMove.connector.linkLabel" /></div>}
       {connector.handoffs.length > 0 && (
         <section data-grok-handoffs className="flex flex-col px-2 pb-3">
           <h4 className="px-2 py-1 text-[12px] font-medium leading-4 text-ink-tertiary">{t("grokMove.connector.recent")}</h4>
@@ -112,6 +111,6 @@ export function GrokConnectorPart() {
           </ul>
         </section>
       )}
-    </div>
+    </div></SettingsRows></SettingsGroup>
   );
 }

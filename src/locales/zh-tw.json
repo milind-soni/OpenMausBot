@@ -11850,6 +11850,7 @@
   "grokMove.alreadyHereChats": "已存在於此：{names}。執行匯入將會帶入其對話紀錄。",
   "grokMove.movedChat": "{name} 已存在於此，已成功匯入其對話紀錄（共 {count} 則訊息，位於「來自 Grok Bot 的對話」）。",
   "grokMove.movedNoChat": "{name} 已存在於此。{why}",
+  "grokMove.connector.title": "MausBot MCP",
   "brief.card.numberedEmailAction": "{number}. {action}",
   "chat.notice.unattendedTooLong": "此背景輪次已持續執行 {minutes} 分鐘並達到時間上限——輪次已停止",
   "chat.notice.unattendedRequests": "此背景輪次已向 AI 發出 {count} 次請求並達到上限——輪次已停止",

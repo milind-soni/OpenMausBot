@@ -8640,6 +8640,7 @@
   "grokMove.unreadable": "无法读取：{names}",
   "grokMove.notAdded": "无法添加：{names}",
   "grokMove.isHere": "{name} 已在这里",
+  "grokMove.connector.title": "MausBot MCP",
   "engines.defaultName.claudeApi": "Claude（API 密钥）",
   "engines.defaultName.chatgpt": "ChatGPT 方案",
   "engines.defaultName.openaiCompat": "其他（OpenAI 兼容）",

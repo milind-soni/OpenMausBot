@@ -8675,6 +8675,7 @@
   "grokMove.unreadable": "อ่านไม่ได้: {names}",
   "grokMove.notAdded": "เพิ่มไม่ได้: {names}",
   "grokMove.isHere": "{name} อยู่ที่นี่แล้ว",
+  "grokMove.connector.title": "MausBot MCP",
   "engines.defaultName.claudeApi": "Claude (API key)",
   "engines.defaultName.chatgpt": "แพ็กเกจ ChatGPT",
   "engines.defaultName.openaiCompat": "อื่น ๆ (รองรับ OpenAI)",

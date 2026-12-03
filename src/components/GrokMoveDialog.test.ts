@@ -277,7 +277,7 @@ describe("Move from Grok Bot", () => {
     await act(async () => { vi.advanceTimersByTime(3_000); });
     await tick();
     expect(shown()).toContain("Arrived from Grok Bot: Job Search");
-    expect(shown()).toContain("The link stays on until you turn it off in Settings, and it never changes. What Grok Bot sends passes through MausBot's own service on the way to this computer and is not kept there.");
+    expect(shown()).toContain("The link stays on until you turn it off in Settings, and it never changes. What your agents send passes through MausBot's own service on the way to this computer and is not kept there.");
     expect(shown()).not.toMatch(/an hour/);
     await act(async () => { vi.advanceTimersByTime(3_000); });
     await tick();
@@ -418,7 +418,7 @@ describe("Move from Grok Bot", () => {
     reach = "connecting";
     await act(async () => { vi.advanceTimersByTime(3_000); });
     await tick();
-    expect(host.querySelector("[data-grok-move-reach]")?.textContent).toBe("On, but MausBot can't get online right now, so Grok Bot can't reach it. It keeps trying, and the link stays the same.");
+    expect(host.querySelector("[data-grok-move-reach]")?.textContent).toBe("On, but MausBot can't get online right now, so your agents can't reach it. It keeps trying, and the link stays the same.");
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Link for Grok Bot"]')!.value).toBe("https://broker.test/mcp/move/abc");
     expect(shown().match(/Arrived from Grok Bot: Job Search/g)).toHaveLength(1);
     await act(async () => host.querySelector<HTMLButtonElement>("[data-grok-move-use-arrived]")!.click());

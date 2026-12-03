@@ -8699,6 +8699,7 @@
   "grokMove.unreadable": "Non leggibili: {names}",
   "grokMove.notAdded": "Non aggiunti: {names}",
   "grokMove.isHere": "{name} è qui",
+  "grokMove.connector.title": "MausBot MCP",
   "engines.defaultName.claudeApi": "Claude (chiave API)",
   "engines.defaultName.chatgpt": "Piano ChatGPT",
   "engines.defaultName.openaiCompat": "Altro (compatibile con OpenAI)",
