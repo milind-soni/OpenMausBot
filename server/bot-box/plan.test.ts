@@ -29,14 +29,17 @@ describe("explicit read-only grants", () => {
     const home = join(process.cwd(), "box-fixture-home");
     const dataDir = join(home, "data");
     const profile = join(dataDir, "providers", "antigravity", "account");
-    const skills = join(profile, "omb-skills");
+    const appData = join(profile, "antigravity-acp");
+    const skills = join(appData, "omb-skills");
     const plan = planBox({ dataDir, home, codeRoots: [], engineRoots: [], bridges: [] }, {
       command: "antigravity", args: [], cwd: join(dataDir, "task-workspaces", "bot", "thread"),
-      env: { HOME: home, GEMINI_HOME: profile }, ro: [skills],
+      env: { HOME: home, GEMINI_HOME: profile }, rw: [appData], ro: [skills],
     });
     expect(visibleInBox(plan, join(skills, "hash", "SKILL.md"))).toBe("ro");
-    expect(visibleInBox(plan, join(profile, "antigravity-acp", "acp_token.json"))).toBe("rw");
+    expect(visibleInBox(plan, join(appData, "acp_token.json"))).toBe("rw");
     const args = bwrapArgs(plan);
+    expect(args.indexOf(appData)).toBeLessThan(args.indexOf(skills));
+    expect(args.slice(args.indexOf(appData) - 1, args.indexOf(appData) + 2)).toEqual(["--bind", appData, appData]);
     expect(args).toContain("--ro-bind-try");
     expect(args.slice(args.indexOf(skills) - 1, args.indexOf(skills) + 2)).toEqual(["--ro-bind-try", skills, skills]);
   });

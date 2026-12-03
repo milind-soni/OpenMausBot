@@ -1,4 +1,5 @@
 import { Children, createElement, isValidElement, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { forgetFavoriteModelsForTest, toggleFavoriteModel } from "@/lib/favorite-models";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -155,6 +156,7 @@ const thinking = (rendered: Rendered) => pane(rendered)!.props.thinking as Extra
 const click = (node: Node | undefined) => (node!.props.onClick as (event: { detail: number }) => void)({ detail: 1 });
 
 beforeEach(() => {
+  forgetFavoriteModelsForTest();
   fixture.advanced = false;
   fixture.cloudHome = false;
   fixture.ownerOrAdmin = true;
@@ -1037,6 +1039,43 @@ describe("every capability of the picker stays reachable", () => {
     } finally {
       delete window.ogb;
     }
+  });
+
+  it("puts a starred model at the top of the Advanced list as soon as it is starred", () => {
+    fixture.advanced = true;
+    const options = many(8);
+    fixture.instances = [
+      { ...claude(true, options), models: { default: "model-1", options } },
+      { ...openaiKey, policy: { organizationName: "Acme", reason: "Company models only." } },
+    ];
+    const forBot = bot(undefined, "claude", "model-2");
+    const idsOf = (rendered: Rendered) => rendered.nodes
+      .filter((node) => node.type === ModelRow)
+      .map((node) => (node.props.option as { id: string }).id);
+    const before = open(forBot);
+    expect(idsOf(before)[0]).toBe("model-2");
+    toggleFavoriteModel("claude", "model-8");
+    const opened = render(forBot);
+    expect(idsOf(opened)[0]).toBe("model-8");
+    expect(opened.nodes.find((node) => node.type === ModelRow && (node.props.option as { id: string }).id === "model-1")!.props.defaultId).toBe("model-1");
+    const html = menu(opened.html);
+    expect(html).toContain("data-model-favorite");
+    expect(html).toContain("opacity-40");
+    expect(html).toContain(">Cloud<");
+    const showAll = opened.nodes.find((node) => typeof node.props.onClick === "function" && renderToStaticMarkup(node).includes("Show all"));
+    (showAll!.props.onClick as () => void)();
+    expect(idsOf(render(forBot))).toEqual(["model-8", "model-1", "model-2", "model-3", "model-4", "model-5", "model-6", "model-7"]);
+  });
+
+  it("puts a starred local model above the ones loaded now", () => {
+    fixture.advanced = true;
+    fixture.instances = [local];
+    toggleFavoriteModel("pi", "granite");
+    const list = menu(open(bot(undefined, "pi", "qwen")).html);
+    const models = list.slice(list.indexOf("data-model-list"));
+    expect(models.indexOf(">Favorites<")).toBeLessThan(models.indexOf(">Granite 4<"));
+    expect(models.indexOf(">Granite 4<")).toBeLessThan(models.indexOf("Loaded now"));
+    expect(models.indexOf("Loaded now")).toBeLessThan(models.indexOf(">Llama 4<"));
   });
 
   it("in Advanced mode, from the chip and the full picker", () => {
