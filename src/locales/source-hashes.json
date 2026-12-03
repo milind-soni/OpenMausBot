@@ -4716,7 +4716,8 @@
       "pair.deviceOs.mac": "8b3795aa25390811064d8e7276e56384b720d78e3ab2780e415c7dc9d4e9522b",
       "pair.deviceOs.windows": "d598026a9cbc60505f138ce53ac78088d582100c196d0f70c7e2538d4a8d7e10",
       "pair.deviceLabel": "d052579c6a317b1b81f020a5ba300deafc57dc64ef56cb04e755a1d3fbe884ce",
-      "pair.deviceOs.linux": "4828e60247c1636f57b7446a314e7f599c12b53d40061cc851a1442004354fed"
+      "pair.deviceOs.linux": "4828e60247c1636f57b7446a314e7f599c12b53d40061cc851a1442004354fed",
+      "server.runs.handoffWalled": "dc445339533efd49dfa648da00e7e4d31421b0d021c4fd2e972fd50e6ac2d8bd"
     },
     "es": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -45767,7 +45768,7 @@
       "call.live.verbatimNeedsVoice": "b8d8ce2a9ab75a7a0e401d2cdc5d9b52002586b6b5102fc41b18e85011fda00b",
       "chat.activity.stepsOne": "3ce6013c3da88dd7d4644690732fbbce32b083b7fd9efa6e3dac54b1500c07e4",
       "chat.activity.stepsMany": "7b859bb9f07beb60d0589d1bfa4784dacd8850e5b7f5bb5bf9908c095ba4d46e",
-      "team.coordination.floorNote": "76a5fd0a85bf210a7bebc6cdeb7e4c9f4463595c2fe523b0fafe05df1fe42900",
+      "team.coordination.floorNote": "2693ef8fb94dc30d7a144809fcb8084b9fca0eb62a7dd7f4bcd4ba18b14cbb2e",
       "chat.handoffRefusedHintDepartment": "84ab46cc50c2d70c11cdca97650ee11c69194440308b406614922a19dfd9ba0a",
       "chat.handoffRefusedHintRules": "b4fea27230f1648b07ed38ab2f17ffeee5bed2e69563dd88285b0e05ab134f5f",
       "server.runs.handoffWalled": "dc445339533efd49dfa648da00e7e4d31421b0d021c4fd2e972fd50e6ac2d8bd",
