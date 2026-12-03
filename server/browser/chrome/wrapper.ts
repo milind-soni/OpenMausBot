@@ -79,17 +79,19 @@ export function batchQuote(value: string): string {
  * would arrive without its quotes and Add-Type would fail; \" survives argv parsing as one literal quote. The helper is
  * compiled once and cached in %LOCALAPPDATA%\OpenMausBot (written through a .tmp rename, so a half-written cache is
  * never loaded); only the first browser start pays for the C# compile, and a broken or unwritable cache just costs the
- * compile again. */
+ * compile again. The compile goes through Add-Type -OutputAssembly, which writes the assembly file: plain
+ * -MemberDefinition returns a dynamic in-memory assembly whose Location is empty, so the cache would never materialise. */
 const HIDE_OWN_CONSOLE = "powershell -NoProfile -NonInteractive -Command \"$d=[Environment]::GetFolderPath('LocalApplicationData')+'\\OpenMausBot';"
-  + " $t=$d+'\\HideConsole.dll'; $p=$null;"
-  + " if (Test-Path $t) { try { $p=[Reflection.Assembly]::LoadFrom($t).GetType('M.W') } catch {} }"
-  + " if (-not $p) { $p=Add-Type -MemberDefinition"
-  + " '[DllImport(\\\"kernel32.dll\\\")] public static extern IntPtr GetConsoleWindow();"
+  + " $t=$d+'\\HideConsole.dll';"
+  + " $p=$null;"
+  + " $m='[DllImport(\\\"kernel32.dll\\\")] public static extern IntPtr GetConsoleWindow();"
   + " [DllImport(\\\"kernel32.dll\\\")] public static extern uint GetConsoleProcessList(uint[] ids, uint count);"
-  + " [DllImport(\\\"user32.dll\\\")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);'"
-  + " -Name W -Namespace M -PassThru; New-Item -ItemType Directory -Force $d | Out-Null;"
-  + " Copy-Item $p.Assembly.Location ($t+'.tmp') -Force; Move-Item ($t+'.tmp') $t -Force };"
-  + " $h=$p::GetConsoleWindow(); $n=$p::GetConsoleProcessList([uint32[]]::new(32), 32);"
+  + " [DllImport(\\\"user32.dll\\\")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);';"
+  + " if (Test-Path $t) { try { $p=[Reflection.Assembly]::LoadFrom($t).GetType('M.W') } catch {} } if (-not $p) { New-Item -ItemType Directory -Force $d | Out-Null;"
+  + " try { $p=Add-Type -MemberDefinition $m -Name W -Namespace M -PassThru -OutputAssembly ($t+'.tmp');"
+  + " Move-Item ($t+'.tmp') $t -Force } catch { $p=Add-Type -MemberDefinition $m -Name W -Namespace M -PassThru } };"
+  + " $h=$p::GetConsoleWindow();"
+  + " $n=$p::GetConsoleProcessList([uint32[]]::new(32), 32);"
   + " if ($h -ne [IntPtr]::Zero -and $n -le 2) { $p::ShowWindow($h, 0) | Out-Null }\"";
 
 export function launcherScript(settings: LauncherSettings, platform: NodeJS.Platform = process.platform): string {
