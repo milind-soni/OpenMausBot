@@ -625,7 +625,7 @@ export class RoutineManager {
       target: patch.target ?? routine.target,
       botId: patch.botId ?? routine.botId,
       groupId: Object.hasOwn(patch, "groupId") ? patch.groupId : routine.groupId,
-      runOn: patch.runOn ?? routine.runOn, useLentComputer: Object.hasOwn(patch, "useLentComputer") ? patch.useLentComputer : routine.useLentComputer,
+      runOn: patch.runOn ?? routine.runOn, useLentComputer: Object.hasOwn(patch, "useLentComputer") && !request ? patch.useLentComputer : routine.useLentComputer, // Security: a chat card never changes it.
       enabled: patch.enabled ?? routine.enabled,
       schedule: patch.schedule ? mergeScheduleUpdate(routine.schedule, patch.schedule) : routine.schedule,
       durationMinutes: patch.durationMinutes ?? routine.durationMinutes,

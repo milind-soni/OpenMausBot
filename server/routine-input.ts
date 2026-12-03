@@ -82,6 +82,7 @@ export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine,
   }
   const sameConversation = input.sameConversation === true;
   if (sameConversation && target === "room-goal") throw new Error("Room goals do not keep one conversation");
+  if (sameConversation && useLentComputer) throw new Error("A routine that keeps one conversation can't use your lent computer: each run that uses it starts fresh");
   const modelSelection = input.modelSelection == null ? undefined : loadModelSelection(input.modelSelection);
   if (input.modelSelection != null && !modelSelection) throw new Error("Choose a model: an engine, a model id, and an effort level or a variant, not both");
   if (modelSelection && target === "room-goal") throw new Error("Room goals run on their bots' own models");

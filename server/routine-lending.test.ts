@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { OWN_SERVER_LENDER } from "./person-key.ts";
 import type { Routine, RoutineRun } from "./routines.ts";
-import { routineLentPerson, routineLentPersonFrom, type RoutineLendFacts, type RoutineLendRequest } from "./routine-lending.ts";
+import { ROUTINE_LEND_NOT_HERE, ROUTINE_LEND_OWNER_ONLY, routineLendRefusal, routineLentPerson, routineLentPersonFrom, type RoutineLendFacts, type RoutineLendRequest } from "./routine-lending.ts";
 
 const own = { admin: null };
 
@@ -55,6 +55,10 @@ describe("routine lending proof", () => {
     expect(routineLentPerson(facts({ runs: [run({ webhookId: "hook-1" })] }))).toBeNull();
   });
 
+  it("never lends to a run that continues an earlier conversation", () => {
+    expect(routineLentPerson(facts({ runs: [run({ sameConversation: true })] }))).toBeNull();
+  });
+
   it("never lends to a room goal", () => {
     expect(routineLentPerson(facts({ runs: [run({ target: "room-goal" })] }))).toBeNull();
     expect(routineLentPerson(facts({ routines: [routine({ target: "room-goal", groupId: "room-1" })] }))).toBeNull();
@@ -84,5 +88,20 @@ describe("routine lending proof", () => {
     expect(routineLentPersonFrom(null, request(), "thread-1", "generation-1", manager, () => true)).toBeNull();
     expect(routineLentPersonFrom(own, undefined, "thread-1", "generation-1", manager, () => true)).toBeNull();
     expect(routineLentPersonFrom(own, request(), "thread-1", "generation-1", null, () => true)).toBeNull();
+  });
+});
+
+describe("who may turn the opt-in on", () => {
+  it("is the owner on their own server, and only where a routine can lend", () => {
+    expect(routineLendRefusal({ useLentComputer: true }, undefined, true, true)).toBeNull();
+    expect(routineLendRefusal({ useLentComputer: true }, undefined, false, true)).toEqual({ status: 403, error: ROUTINE_LEND_OWNER_ONLY });
+    expect(routineLendRefusal({ useLentComputer: true }, { useLentComputer: true }, false, true)).toEqual({ status: 403, error: ROUTINE_LEND_OWNER_ONLY });
+    expect(routineLendRefusal({ useLentComputer: true }, undefined, true, false)).toEqual({ status: 409, error: ROUTINE_LEND_NOT_HERE });
+    // The owner keeps one already on where lending has since stopped; it lends nothing there until it can.
+    expect(routineLendRefusal({ useLentComputer: true }, { useLentComputer: true }, true, false)).toBeNull();
+  });
+
+  it("lets anyone turn it off or leave it out", () => {
+    for (const body of [{ useLentComputer: false }, { name: "Renamed" }, null, "text"]) expect(routineLendRefusal(body, { useLentComputer: true }, false, false)).toBeNull();
   });
 });

@@ -16,7 +16,7 @@ describe("isolated creation draft", () => {
     draft.patch({ name: "Ada", approvalMode: "full", applyToAllThreads: true });
     expect(draft.consent).toEqual({});
     draft.setMemory("MEMORY.md", "A synthetic preference");
-    await draft.request("/api/routines", { method: "POST", body: JSON.stringify({ botId: draft.id, useLentComputer: true,
+    await draft.request("/api/routines", { method: "POST", body: JSON.stringify({ botId: draft.id,
       name: "Status", prompt: "Check status", schedule: { type: "daily", time: "09:00", weekdays: [1] } }) });
     const template = draft.export();
     expect(network).not.toHaveBeenCalled();
@@ -24,7 +24,6 @@ describe("isolated creation draft", () => {
     expect(template.memory).toEqual({ "MEMORY.md": "A synthetic preference" });
     expect(template.routines[0]).not.toHaveProperty("botId");
     expect(template.routines[0]).not.toHaveProperty("id");
-    expect(template.routines[0]!.useLentComputer).toBe(true);
     draft.dispose();
     expect(network).not.toHaveBeenCalled();
   });

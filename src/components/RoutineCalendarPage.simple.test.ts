@@ -398,6 +398,30 @@ describe("routine editor", () => {
     expect(JSON.parse(init.body)).toMatchObject({ schedule: { type: "limit_reset" }, sameConversation: false });
   });
 
+  it("offers the lent computer only where this server can lend one, and never with one conversation per routine", () => {
+    expect(editor(routine)).not.toContain("May use my lent computer");
+    fixture.state = { ...fixture.state!, config: { ...fixture.state!.config, routineLending: true } as AppState["config"] };
+    expect(editor(routine)).toMatch(/<input type="checkbox" aria-label="May use my lent computer"(?![^>]*checked)[^>]*>/);
+    expect(editor({ ...routine, sameConversation: true })).not.toContain("May use my lent computer");
+    fixture.state = { ...fixture.state!, config: { ...fixture.state!.config, routineLending: false } as AppState["config"] };
+    // A routine that already has it keeps the box, so it can be turned off.
+    expect(editor({ ...routine, useLentComputer: true })).toMatch(/<input type="checkbox" aria-label="May use my lent computer"[^>]*checked[^>]*>/);
+  });
+
+  it("sends the lent computer opt-in only when the box is shown", () => {
+    const props = { seed: { kind: "routine" as const, at: Date.now() + 3_600_000, durationMinutes: 30, botIds: [bot.id], routine }, bots: [bot], onClose: vi.fn(), onSavedCall: vi.fn() };
+    click(buttons(capture(() => EventEditor(props))).get("Save"));
+    expect(JSON.parse((fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }])[1].body)).not.toHaveProperty("useLentComputer");
+    fixture.state = { ...fixture.state!, config: { ...fixture.state!.config, routineLending: true } as AppState["config"] };
+    fixture.values = [];
+    let tree = capture(() => EventEditor(props));
+    const toggle = () => tree.find((node) => named("RoutineOptionCheckbox")(node) && node.props.label === "May use my lent computer")!;
+    (toggle().props.onChange as (checked: boolean) => void)(true);
+    tree = capture(() => EventEditor(props));
+    click(buttons(tree).get("Save"));
+    expect(JSON.parse((fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }])[1].body)).toMatchObject({ useLentComputer: true });
+  });
+
   it("saves the Keep one conversation per routine switch with the routine", () => {
     const props = {
       seed: { kind: "routine" as const, at: Date.now() + 3_600_000, durationMinutes: 30, botIds: [bot.id], routine },

@@ -35,8 +35,9 @@ export function routineLentPerson(facts: RoutineLendFacts): string | null {
   if (!request.automationRunId) return null;
   const run = facts.runs.find((candidate) => candidate.id === request.automationRunId);
   if (!run || run.threadId !== facts.threadId || (run.status !== "running" && run.status !== "waiting")) return null;
-  // Security: a room goal is a team's, and an outside event is nobody's; neither may lend one person's computer.
-  if (run.target !== "bot" || run.webhookId !== undefined || run.useLentComputer !== true) return null;
+  // Security: a room goal is a team's, and an outside event is nobody's; neither may lend one person's computer. A run that
+  // continues an earlier conversation carries more than the person's own instructions, so it never lends either.
+  if (run.target !== "bot" || run.webhookId !== undefined || run.useLentComputer !== true || run.sameConversation) return null;
   const routine = facts.routines.find((candidate) => candidate.id === run.routineId);
   // Security: a routine a chat card proposed keeps its source thread, and one nobody recorded as theirs is not proof.
   if (!routine || routine.target !== "bot" || routine.sourceThreadId !== undefined) return null;
@@ -62,4 +63,15 @@ export function routineLentPersonFrom(
     runs: manager.listRuns(), routines: manager.listRoutines(), authored,
     packaged: (routineId) => manager.packageStamps().some((stamp) => stamp.routineId === routineId),
   });
+}
+
+export const ROUTINE_LEND_OWNER_ONLY = "Only the person who owns this server can let a routine use their lent computer.";
+export const ROUTINE_LEND_NOT_HERE = "A routine can use a lent computer only on your own server, where you are the only person who signs in.";
+
+/** Security: the opt-in is the owner's to give. `owner`: the request is the one person's own on their own server.
+ * `offered`: this server can lend a routine a computer at all. Turning it off, or keeping it on, needs no more. */
+export function routineLendRefusal(body: unknown, existing: { useLentComputer?: true } | undefined, owner: boolean, offered: boolean): { status: number; error: string } | null {
+  if (!body || typeof body !== "object" || (body as { useLentComputer?: unknown }).useLentComputer !== true) return null;
+  if (!owner) return { status: 403, error: ROUTINE_LEND_OWNER_ONLY };
+  return existing?.useLentComputer === true || offered ? null : { status: 409, error: ROUTINE_LEND_NOT_HERE };
 }
