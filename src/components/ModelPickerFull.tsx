@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Check, KeyRound, Loader2, Plus, Search } from "lucide-react";
-import { api, type InstanceInfo } from "@/state/store";
+import { api, type Bot, type InstanceInfo } from "@/state/store";
 import { useShowInstances } from "@/state/use-show-instances";
 import { engineDisplayName, isClaudeAccount, SIGN_IN_FAMILY_LABEL, signInFamily, splitEngineRail, type SignInFamily } from "@/lib/engine-rail";
 import { modelOptionLabel } from "@/lib/model-label";
@@ -199,26 +199,49 @@ export function ModelEngineRail({ instances, selectedInstance, claudeInstance, o
   );
 }
 
-export function ModelProviderHideButton({ instance, usedBy, onHidden, onError }: {
+export function providerUsedBy(bots: Bot[], instanceId: string): number {
+  return bots.filter((candidate) => candidate.modelSelection.instanceId === instanceId
+    || candidate.fallback?.some((backup) => backup.instanceId === instanceId)).length;
+}
+
+/** Hide requests are keyed by provider and held by the picker, so a pending hide or its error stays with its own provider when the user navigates. */
+export function useProviderHides() {
+  const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
+  const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
+  const mark = (instanceId: string, on: boolean) => setBusy((previous) => {
+    const next = new Set(previous);
+    if (on) next.add(instanceId); else next.delete(instanceId);
+    return next;
+  });
+  const report = (instanceId: string, message: string | null) => setErrors((previous) => {
+    const next = { ...previous };
+    if (message) next[instanceId] = message; else delete next[instanceId];
+    return next;
+  });
+  return { busy, errors, mark, report };
+}
+
+export function ModelProviderHideButton({ instance, usedBy, hides, onHidden }: {
   instance: InstanceInfo;
   usedBy: number;
-  onHidden: (instances: InstanceInfo[]) => void;
-  onError: (message: string | null) => void;
+  hides: ReturnType<typeof useProviderHides>;
+  onHidden: (hiddenId: string, instances: InstanceInfo[]) => void;
 }) {
   const showInstances = useShowInstances();
-  const [busy, setBusy] = useState(false);
+  const id = instance.instanceId;
+  const busy = hides.busy.has(id);
   const hide = () => {
     if (busy || usedBy > 0) return;
-    setBusy(true);
-    onError(null);
-    void api(`/api/instances/${encodeURIComponent(instance.instanceId)}`, { method: "PATCH", body: JSON.stringify({ hidden: true }) })
+    hides.mark(id, true);
+    hides.report(id, null);
+    void api(`/api/instances/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ hidden: true }) })
       .then(async (answer) => {
         await showInstances(answer).catch(() => {});
         const instances = (answer as { instances?: InstanceInfo[] }).instances;
-        if (Array.isArray(instances)) onHidden(instances);
+        if (Array.isArray(instances)) onHidden(id, instances);
       })
-      .catch((cause) => onError(cause instanceof Error ? cause.message : String(cause)))
-      .finally(() => setBusy(false));
+      .catch((cause) => hides.report(id, cause instanceof Error ? cause.message : String(cause)))
+      .finally(() => hides.mark(id, false));
   };
   const blocked = usedBy > 0;
   return (

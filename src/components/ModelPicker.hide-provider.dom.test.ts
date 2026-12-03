@@ -11,6 +11,7 @@ const server = vi.hoisted(() => ({
   instances: [] as InstanceInfo[],
   hidden: new Set<string>(),
   calls: [] as Array<{ method: string; path: string; body?: unknown }>,
+  gates: {} as Record<string, Promise<"ok" | "fail">>,
 }));
 
 vi.mock("@/state/store", async (original) => {
@@ -29,6 +30,8 @@ vi.mock("@/state/store", async (original) => {
       }
       const patch = /^\/api\/instances\/([\w.-]+)$/.exec(path);
       if (patch && method === "PATCH") {
+        const gate = server.gates[patch[1]!];
+        if (gate && (await gate) === "fail") throw new Error("Provider refused");
         const body = JSON.parse(init!.body!) as { hidden?: boolean };
         if (body.hidden) server.hidden.add(patch[1]!);
         return { instances: visible() };
@@ -76,6 +79,7 @@ beforeEach(() => {
   fixture.owner = true;
   server.hidden.clear();
   server.calls = [];
+  server.gates = {};
   server.instances = [claude, codex];
   setLocale("en");
   document.documentElement.dataset.reducedMotion = "true";
@@ -132,5 +136,67 @@ describe("hide provider in model picker", () => {
     const openaiRail = [...menu.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.title?.startsWith("OpenAI"));
     await act(async () => openaiRail!.click());
     expect(menu.querySelector('[data-hide-provider="codex"]')).toBeFalsy();
+  });
+
+  describe("switching providers while a hide is pending", () => {
+    const opencode: InstanceInfo = {
+      instanceId: "opencode", driverKind: "opencodeGo", displayName: "OpenCode", access: "custom",
+      snapshot: { state: "available", authenticated: true },
+      models: { default: "go", options: [{ id: "go", label: "Go" }] },
+    };
+    const onClaude = { ...bot, modelSelection: { instanceId: "claude", model: "sonnet" } };
+    const flush = async () => { await act(async () => {}); await act(async () => {}); };
+    const gate = () => {
+      let open!: (outcome: "ok" | "fail") => void;
+      const promise = new Promise<"ok" | "fail">((resolve) => { open = resolve; });
+      return { promise, open };
+    };
+    const rail = async (menu: HTMLElement, prefix: string) => {
+      const button = [...menu.querySelectorAll<HTMLButtonElement>("button")].find((candidate) => candidate.title?.startsWith(prefix));
+      await act(async () => button!.click());
+    };
+    const hideButton = (menu: HTMLElement, id: string) => menu.querySelector<HTMLButtonElement>(`[data-hide-provider="${id}"]`)!;
+
+    it("does not carry A's pending state onto B, and keeps A's busy state when returning to A", async () => {
+      server.instances = [claude, codex, opencode];
+      const menu = await openMenu(server.instances, [onClaude]);
+      const pending = gate();
+      server.gates.codex = pending.promise;
+      await rail(menu, "OpenAI");
+      await act(async () => hideButton(menu, "codex").click());
+      expect(hideButton(menu, "codex").disabled).toBe(true);
+
+      await rail(menu, "OpenCode");
+      expect(hideButton(menu, "opencode").disabled).toBe(false);
+      expect(hideButton(menu, "opencode").querySelector(".animate-spin")).toBeNull();
+
+      await rail(menu, "OpenAI");
+      expect(hideButton(menu, "codex").disabled).toBe(true);
+      await act(async () => hideButton(menu, "codex").click());
+      expect(server.calls.filter((call) => call.path === "/api/instances/codex")).toHaveLength(1);
+
+      pending.open("ok");
+      await flush();
+      expect(menu.querySelector('[data-hide-provider="codex"]')).toBeFalsy();
+    });
+
+    it("shows a late hide failure only on the provider that failed", async () => {
+      server.instances = [claude, codex, opencode];
+      const menu = await openMenu(server.instances, [onClaude]);
+      const pending = gate();
+      server.gates.codex = pending.promise;
+      await rail(menu, "OpenAI");
+      await act(async () => hideButton(menu, "codex").click());
+
+      await rail(menu, "OpenCode");
+      pending.open("fail");
+      await flush();
+      expect(menu.textContent).not.toContain("Provider refused");
+      expect(hideButton(menu, "opencode").disabled).toBe(false);
+
+      await rail(menu, "OpenAI");
+      expect(menu.textContent).toContain("Provider refused");
+      expect(hideButton(menu, "codex").disabled).toBe(false);
+    });
   });
 });

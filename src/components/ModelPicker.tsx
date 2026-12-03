@@ -24,7 +24,7 @@ import { cn } from "@/lib/cn";
 import { useMenuMotion } from "./MenuMotion";
 import { returnMenuFocus, useMenuPress } from "./menu-press";
 import { SimpleModelMenu, type SimpleThinking } from "./SimpleModelMenu";
-import { apiKeysLabel, ClaudeAccountSelect, engineStatus, FollowBotModelRow, ModelEngineRail, ModelProviderHideButton, ModelRow, ModelSearch } from "./ModelPickerFull";
+import { apiKeysLabel, ClaudeAccountSelect, engineStatus, FollowBotModelRow, ModelEngineRail, ModelProviderHideButton, ModelRow, ModelSearch, providerUsedBy, useProviderHides } from "./ModelPickerFull";
 import { MENU_LABEL, MENU_LINE, MENU_ROW, MENU_SEPARATOR, MENU_TRAILING } from "./menu-recipe";
 import { modelMenuKey, modelMenuPointerMove } from "./model-menu-keys";
 import { lockedWhileBusy, offersReasoning, useRefocusAfterPick, variantChoices, variantLabel } from "./model-picker-reasoning";
@@ -82,7 +82,7 @@ export function ModelPicker({
   const [pendingSwitch, setPendingSwitch] = useState<{ botId: string; threadId: string;
     selection: ModelSelection; updateBotDefault: boolean; name: string } | null>(null);
   const [placement, setPlacement] = useState<PickerPlacement | null>(null);
-  const [hideError, setHideError] = useState<string | null>(null);
+  const hides = useProviderHides();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -154,6 +154,9 @@ export function ModelPicker({
     ?? claudeAccounts.find((instance) => instance.instanceId === selection.instanceId) ?? claudeAccounts[0];
   const glmSetup = railId === GLM_SETUP_ID;
   const railInstance = glmSetup ? undefined : pickerInstances.find((instance) => instance.instanceId === (railId ?? selection.instanceId)) ?? pickerInstances[0];
+  // Live view of the provider on screen, read by async callbacks that outlive the render they were created in.
+  const viewingRef = useRef<string | null>(null);
+  useLayoutEffect(() => { viewingRef.current = railId ?? railInstance?.instanceId ?? null; });
   const displayedInstanceId = railInstance?.instanceId;
   // A plan account discovers its allowed models only after sign-in: an empty catalog must still lead to cloud sign-in,
   // never local models.
@@ -252,19 +255,15 @@ export function ModelPicker({
     if (isClaudeAccount(instance)) lastClaudeIdRef.current = instance.instanceId;
     if (signInFamily(instance) === "openai") lastOpenaiIdRef.current = instance.instanceId;
     setRailId(instance.instanceId);
-    setHideError(null);
     const official = instance.models.options.filter((option) => !option.custom);
     setPane(official.length === 0 && !instance.snapshot.chatgptPlan && !isGlmInstance(instance) ? "custom" : "main");
     resetList();
   };
 
-  const providerUsedBy = (instanceId: string) => state.bots.filter((candidate) => candidate.modelSelection.instanceId === instanceId
-    || candidate.fallback?.some((backup) => backup.instanceId === instanceId)).length;
-
-  const afterProviderHidden = (instances: InstanceInfo[]) => {
+  const afterProviderHidden = (hiddenId: string, instances: InstanceInfo[]) => {
+    // The hide request is async: only fall back when the user is still on the hidden provider now.
+    if (viewingRef.current !== hiddenId) return;
     const listed = configuredModelInstances(instances, selection.instanceId);
-    const viewingId = railId ?? railInstance?.instanceId;
-    if (viewingId && listed.some((instance) => instance.instanceId === viewingId)) return;
     const next = listed.find((instance) => instance.instanceId === selection.instanceId) ?? listed[0];
     if (next) selectRail(next);
     else setRailId(null);
@@ -547,9 +546,9 @@ export function ModelPicker({
                     {!remote && ownerOrAdmin === true && !railInstance.readOnly && (
                       <ModelProviderHideButton
                         instance={railInstance}
-                        usedBy={providerUsedBy(railInstance.instanceId)}
+                        usedBy={providerUsedBy(state.bots, railInstance.instanceId)}
+                        hides={hides}
                         onHidden={afterProviderHidden}
-                        onError={setHideError}
                       />
                     )}
                     <button
@@ -581,7 +580,7 @@ export function ModelPicker({
                     </span>
                   </div>
                 </div>
-                {hideError && <p role="alert" className="mt-1 text-[12px] leading-4 text-danger">{hideError}</p>}
+                {railInstance && hides.errors[railInstance.instanceId] && <p role="alert" className="mt-1 text-[12px] leading-4 text-danger">{hides.errors[railInstance.instanceId]}</p>}
                 {isClaudeAccount(railInstance) && claudeAccounts.length > 1 && (
                   <ClaudeAccountSelect accounts={claudeAccounts} selectedId={railInstance.instanceId} onSelect={selectRail} />
                 )}
