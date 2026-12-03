@@ -41,6 +41,7 @@ test("the manager is read from this host's PATH, not from the package's marker",
   assert.equal(packageManagerFor("pacman", arch), "pacman");
   assert.equal(packageManagerFor("rpm", { env: { PATH: "/usr/bin" }, exists: host("/usr/bin/zypper") }), "zypper");
   assert.equal(packageManagerFor("rpm", { env: { PATH: "/usr/bin" }, exists: host("/usr/bin/dnf") }), "dnf");
+  assert.equal(packageManagerFor("rpm", { env: { PATH: "/usr/bin" }, exists: host("/usr/bin/rpm") }), "rpm", "the hand-off's own last resort");
   // An AppImage needs none, and an empty PATH has nothing.
   assert.equal(packageManagerFor("AppImage", arch), null);
   assert.equal(packageManagerFor("deb", { env: { PATH: "" }, exists: () => true }), null);

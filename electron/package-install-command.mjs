@@ -27,7 +27,8 @@ export function linuxPackageType({
 // command would then be unrunnable (a .deb tree on Arch was told to run `sudo apt-get install`), so say so instead.
 const PACKAGE_MANAGERS = Object.freeze({
   deb: Object.freeze(["apt-get"]),
-  rpm: Object.freeze(["dnf", "yum", "zypper"]),
+  // The rpm hand-off falls back to plain `rpm -Uvh` when none of the others is there.
+  rpm: Object.freeze(["dnf", "yum", "zypper", "rpm"]),
   pacman: Object.freeze(["pacman"]),
 });
 
