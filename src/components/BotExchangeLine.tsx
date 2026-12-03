@@ -36,10 +36,11 @@ export function BotExchangeLine({ hidden = false }: { hidden?: boolean }) {
       <div role="status" className="sr-only">
         {exchanges.map(({ entry, summary }) => <div key={entry.id} dir="auto">{summary}</div>)}
       </div>
-      <div data-bot-exchange-slot className={hidden ? "invisible" : undefined} aria-hidden={hidden || undefined} inert={hidden}>
+      <div data-bot-exchange-slot>
         {exchanges.length > 0 && (
           <div data-bot-exchange-line className="pointer-events-none mx-5 mb-2 flex flex-wrap justify-center gap-2">
             {exchanges.map(({ entry, state, summary }) => {
+              const pillHidden = hidden && entry.state !== "needs-you";
               const asker = botOf(entry.asker.botId), helper = botOf(entry.helper.botId);
               const label = t("chat.botExchange.open", { asker: entry.asker.name, helper: entry.helper.name });
               return (
@@ -48,7 +49,9 @@ export function BotExchangeLine({ hidden = false }: { hidden?: boolean }) {
                   type="button"
                   data-bot-exchange={entry.id}
                   data-state={entry.state}
+                  aria-hidden={pillHidden || undefined}
                   aria-label={`${label} · ${state}`}
+                  inert={pillHidden}
                   title={summary}
                   onClick={() => open({
                     id: entry.id, threadId: entry.threadId,
@@ -56,7 +59,7 @@ export function BotExchangeLine({ hidden = false }: { hidden?: boolean }) {
                     helper: { botId: entry.helper.botId, name: entry.helper.name, color: helper?.color },
                   })}
                   className={cn("pointer-events-auto flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-full ps-1.5 pe-3 text-[13px] leading-[18px] text-ink",
-                    ELEVATED_FLOAT, ELEVATED_TINT)}
+                    ELEVATED_FLOAT, ELEVATED_TINT, pillHidden && "invisible")}
                 >
                   <Face bot={asker} name={entry.asker.name} />
                   <span dir="auto" className="min-w-0 max-w-[160px] truncate font-medium">{entry.asker.name}</span>
