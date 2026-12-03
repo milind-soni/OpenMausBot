@@ -12441,7 +12441,7 @@
   "serverSetup.state.running": "กำลังดำเนินการ",
   "serverSetup.state.waiting": "ยังไม่เริ่ม",
   "serverSetup.detail.node": "กำลังดาวน์โหลด Node.js…",
-  "serverSetup.detail.package": "กำลังติดตั้ง {app} ใช้เวลาประมาณหนึ่งถึงสองนาที…",
+  "serverSetup.detail.package": "ใช้เวลาประมาณหนึ่งถึงสองนาที…",
   "serverSetup.detail.wait": "กำลังรอการตอบกลับ…",
   "serverSetup.freeSpace": "ว่าง {size}",
   "serverSetup.hasNode": "Node.js {version}",

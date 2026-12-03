@@ -4153,7 +4153,7 @@
   "serverSetup.state.running": "जारी है",
   "serverSetup.state.waiting": "शुरू नहीं हुआ",
   "serverSetup.detail.node": "Node.js डाउनलोड हो रहा है…",
-  "serverSetup.detail.package": "{app} इंस्टॉल हो रहा है। इसमें एक-दो मिनट लगते हैं…",
+  "serverSetup.detail.package": "इसमें एक-दो मिनट लगते हैं…",
   "serverSetup.detail.wait": "जवाब का इंतज़ार…",
   "serverSetup.freeSpace": "{size} खाली",
   "serverSetup.hasNode": "Node.js {version}",

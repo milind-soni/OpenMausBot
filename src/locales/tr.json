@@ -6378,7 +6378,7 @@
   "serverSetup.state.running": "Devam ediyor",
   "serverSetup.state.waiting": "Başlamadı",
   "serverSetup.detail.node": "Node.js indiriliyor…",
-  "serverSetup.detail.package": "{app} yükleniyor. Bu bir iki dakika sürer…",
+  "serverSetup.detail.package": "Bu bir iki dakika sürer…",
   "serverSetup.detail.wait": "Yanıt vermesi bekleniyor…",
   "serverSetup.freeSpace": "Boş alan: {size}",
   "serverSetup.hasNode": "Node.js {version}",

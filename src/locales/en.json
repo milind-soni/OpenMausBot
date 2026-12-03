@@ -12914,7 +12914,7 @@
   "serverSetup.state.running": "In progress",
   "serverSetup.state.waiting": "Not started",
   "serverSetup.detail.node": "Downloading Node.js…",
-  "serverSetup.detail.package": "Installing {app}. This takes a minute or two…",
+  "serverSetup.detail.package": "This takes a minute or two…",
   "serverSetup.detail.wait": "Waiting for it to answer…",
   "serverSetup.freeSpace": "{size} free",
   "serverSetup.hasNode": "Node.js {version}",

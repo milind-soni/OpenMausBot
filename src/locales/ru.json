@@ -7630,7 +7630,7 @@
   "serverSetup.state.running": "Выполняется",
   "serverSetup.state.waiting": "Не начато",
   "serverSetup.detail.node": "Загрузка Node.js…",
-  "serverSetup.detail.package": "Установка {app}. Это займёт минуту-другую…",
+  "serverSetup.detail.package": "Это займёт минуту-другую…",
   "serverSetup.detail.wait": "Ждём ответа…",
   "serverSetup.freeSpace": "Свободно: {size}",
   "serverSetup.hasNode": "Node.js {version}",

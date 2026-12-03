@@ -4295,7 +4295,7 @@
   "serverSetup.state.running": "En cours",
   "serverSetup.state.waiting": "Pas commencé",
   "serverSetup.detail.node": "Téléchargement de Node.js…",
-  "serverSetup.detail.package": "Installation de {app}. Cela prend une minute ou deux…",
+  "serverSetup.detail.package": "Cela prend une minute ou deux…",
   "serverSetup.detail.wait": "En attente de réponse…",
   "serverSetup.freeSpace": "{size} libres",
   "serverSetup.hasNode": "Node.js {version}",

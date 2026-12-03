@@ -2043,7 +2043,7 @@
   "serverSetup.state.running": "در جریان",
   "serverSetup.state.waiting": "شروع نشده",
   "serverSetup.detail.node": "در حال دانلود Node.js…",
-  "serverSetup.detail.package": "در حال نصب {app}. یکی دو دقیقه طول می‌کشد…",
+  "serverSetup.detail.package": "یکی دو دقیقه طول می‌کشد…",
   "serverSetup.detail.wait": "در انتظار پاسخ…",
   "serverSetup.freeSpace": "{size} آزاد",
   "serverSetup.hasNode": "Node.js {version}",

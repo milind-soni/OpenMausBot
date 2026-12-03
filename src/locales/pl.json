@@ -7576,7 +7576,7 @@
   "serverSetup.state.running": "W toku",
   "serverSetup.state.waiting": "Nie rozpoczęto",
   "serverSetup.detail.node": "Pobieranie Node.js…",
-  "serverSetup.detail.package": "Instalowanie {app}. To potrwa minutę lub dwie…",
+  "serverSetup.detail.package": "To potrwa minutę lub dwie…",
   "serverSetup.detail.wait": "Oczekiwanie na odpowiedź…",
   "serverSetup.freeSpace": "Wolne: {size}",
   "serverSetup.hasNode": "Node.js {version}",

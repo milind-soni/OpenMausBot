@@ -12911,7 +12911,7 @@
   "serverSetup.state.running": "進行中",
   "serverSetup.state.waiting": "未開始",
   "serverSetup.detail.node": "Node.js をダウンロードしています…",
-  "serverSetup.detail.package": "{app} をインストールしています。1〜2 分かかります…",
+  "serverSetup.detail.package": "1〜2 分かかります…",
   "serverSetup.detail.wait": "応答を待っています…",
   "serverSetup.freeSpace": "空き {size}",
   "serverSetup.hasNode": "Node.js {version}",

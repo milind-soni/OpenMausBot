@@ -6558,7 +6558,7 @@
   "serverSetup.state.running": "Đang tiến hành",
   "serverSetup.state.waiting": "Chưa bắt đầu",
   "serverSetup.detail.node": "Đang tải Node.js…",
-  "serverSetup.detail.package": "Đang cài {app}. Việc này mất một hai phút…",
+  "serverSetup.detail.package": "Việc này mất một hai phút…",
   "serverSetup.detail.wait": "Đang chờ phản hồi…",
   "serverSetup.freeSpace": "Còn trống {size}",
   "serverSetup.hasNode": "Node.js {version}",

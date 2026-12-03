@@ -12502,7 +12502,7 @@
   "serverSetup.state.running": "進行中",
   "serverSetup.state.waiting": "尚未開始",
   "serverSetup.detail.node": "正在下載 Node.js…",
-  "serverSetup.detail.package": "正在安裝 {app}，需要一兩分鐘…",
+  "serverSetup.detail.package": "需要一兩分鐘…",
   "serverSetup.detail.wait": "正在等待回應…",
   "serverSetup.freeSpace": "可用 {size}",
   "serverSetup.hasNode": "Node.js {version}",

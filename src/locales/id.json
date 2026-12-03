@@ -12777,7 +12777,7 @@
   "serverSetup.state.running": "Sedang berlangsung",
   "serverSetup.state.waiting": "Belum dimulai",
   "serverSetup.detail.node": "Mengunduh Node.js…",
-  "serverSetup.detail.package": "Menginstal {app}. Ini butuh satu atau dua menit…",
+  "serverSetup.detail.package": "Ini butuh satu atau dua menit…",
   "serverSetup.detail.wait": "Menunggu jawaban…",
   "serverSetup.freeSpace": "{size} kosong",
   "serverSetup.hasNode": "Node.js {version}",

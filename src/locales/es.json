@@ -6885,7 +6885,7 @@
   "serverSetup.state.running": "En curso",
   "serverSetup.state.waiting": "Sin empezar",
   "serverSetup.detail.node": "Descargando Node.js…",
-  "serverSetup.detail.package": "Instalando {app}. Tarda uno o dos minutos…",
+  "serverSetup.detail.package": "Tarda uno o dos minutos…",
   "serverSetup.detail.wait": "Esperando a que responda…",
   "serverSetup.freeSpace": "{size} libres",
   "serverSetup.hasNode": "Node.js {version}",

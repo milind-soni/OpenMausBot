@@ -140,7 +140,7 @@ function HostPicker({ hosts, chosen, onChoose, typed, onType, disabled }: { host
     <div className="flex flex-col gap-1.5">
       <span id={labelId} className="text-[13px] font-medium leading-[18px] text-ink">{t("serverSetup.machine")}</span>
       {rows.length > 0 && (
-        <div role="radiogroup" aria-labelledby={labelId} data-setup-hosts="" className="-mx-1 flex max-h-64 flex-col overflow-y-auto">
+        <div role="radiogroup" aria-labelledby={labelId} data-setup-hosts="" className="-mx-2 flex max-h-64 flex-col overflow-y-auto">
           {[...rows.map((host) => ({ key: host.name, title: host.name, sub: host.hostname ? `${host.user ? `${host.user}@` : ""}${host.hostname}${host.port !== 22 ? `:${host.port}` : ""}` : null })),
             { key: OTHER, title: t("serverSetup.anotherMachine"), sub: null }].map((row, index) => {
             const on = chosen === row.key;

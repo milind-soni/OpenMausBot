@@ -8096,7 +8096,7 @@
   "serverSetup.state.running": "진행 중",
   "serverSetup.state.waiting": "시작 전",
   "serverSetup.detail.node": "Node.js 다운로드하는 중…",
-  "serverSetup.detail.package": "{app} 설치하는 중이에요. 1~2분 정도 걸려요…",
+  "serverSetup.detail.package": "1~2분 정도 걸려요…",
   "serverSetup.detail.wait": "응답을 기다리는 중…",
   "serverSetup.freeSpace": "{size} 사용 가능",
   "serverSetup.hasNode": "Node.js {version}",

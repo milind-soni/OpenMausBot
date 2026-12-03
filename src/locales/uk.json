@@ -4568,7 +4568,7 @@
   "serverSetup.state.running": "Триває",
   "serverSetup.state.waiting": "Не розпочато",
   "serverSetup.detail.node": "Завантаження Node.js…",
-  "serverSetup.detail.package": "Встановлення {app}. Це займе хвилину-дві…",
+  "serverSetup.detail.package": "Це займе хвилину-дві…",
   "serverSetup.detail.wait": "Чекаємо на відповідь…",
   "serverSetup.freeSpace": "Вільно: {size}",
   "serverSetup.hasNode": "Node.js {version}",

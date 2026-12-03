@@ -10,9 +10,12 @@
 //  &map=0|1 (the picture above the list off or on, whatever SHOW_DEVICE_MAP says)
 //  &updates=1 (Update all: the Mac mini and the Hetzner box can update, this app has one downloaded)
 //  &updateAll=open|running|done (its dialog with the skipped list open; rows mid-run; rows near the end)
+//  &setup=pick|nohosts|running|failed|done (Add a device → Your own server, set up over SSH; Set up walks the steps)
+//  &fail=<code> (with setup=failed, e.g. ssh-auth, machine-musl, package) &tunnel=up|down (the Garage NUC set up over SSH)
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { parseServerInput } from "../electron/server-address.mjs";
+import type { InstallInput, InstallView, SshHost, TunnelState } from "../electron/server-install.mjs";
 import { SettingsModal } from "@/components/SettingsModal";
 import { overrideDeviceMap } from "@/components/devices/DeviceMap";
 import type { CompanionState } from "@/lib/companion-types";
@@ -78,17 +81,20 @@ const companionBridge = {
   routes: (id: string, routes: "any" | "local") => reply({ devices: companion.devices.map((device) => (device.id === id ? { ...device, routes } : device)) }),
   revoke: (id: string) => reply({ devices: companion.devices.filter((device) => device.id !== id) }),
 };
-const environments: Array<{ id: string; kind: "local" | "remote"; name: string; origin?: string; home?: boolean; color?: string }> = full ? [
+type PreviewSsh = { target: string; remotePort: number; localPort: number; folder: string };
+const environments: Array<{ id: string; kind: "local" | "remote"; name: string; origin?: string; home?: boolean; color?: string; ssh?: PreviewSsh }> = full ? [
   { id: "local", kind: "local" as const, name: "This computer" },
   { id: "home", kind: "remote" as const, name: "Ada’s Cloud", origin: "https://ada.mausbot.cloud", home: true, color: "violet" },
   { id: "mini", kind: "remote" as const, name: long ? "Studio Mac mini in the back office (rendering and nightly builds)" : "Studio Mac mini", origin: "http://studio-mini.tail4c2e.ts.net:8799" },
   { id: "vps", kind: "remote" as const, name: "Hetzner box", origin: "https://maus.example.com" },
   ...(ten ? [{ id: "lan", kind: "remote" as const, name: "Office NUC", origin: "http://192.168.1.40:8799" }] : []),
+  ...(params.has("tunnel") ? [{ id: "garage", kind: "remote" as const, name: "Garage NUC", origin: "http://127.0.0.1:47011", ssh: { target: "ada@192.168.1.40", remotePort: 8799, localPort: 47011, folder: ".openmausbot-server" } }] : []),
 ] : [{ id: "local", kind: "local" as const, name: "This computer" }];
 const statuses = full ? [
   { id: "home", state: "connected", since: now - 9e8, version: "0.1.180", behind: false, install: null },
   { id: "mini", state: "connected", since: now - 9e8, version: "0.1.171", behind: true, install: "global" },
   { id: "vps", state: params.get("vpsState") ?? "cantReach", since: now - 40 * MIN, version: "0.1.180", behind: false, install: "docker" },
+  { id: "garage", state: params.get("tunnel") === "down" ? "cantReach" : "connected", since: now - 40 * MIN, version: params.get("garageVersion") ?? "0.1.180", behind: params.has("garageVersion"), install: "global" },
 ] : [];
 const lendViews: Record<string, DesktopLendView> = {
   mini: { name: "Studio Mac mini", lendable: true, on: true, connected: true, paused: false },
@@ -114,6 +120,41 @@ const updateSurvey = {
   ],
   app: { version: "0.1.182", handoff: false }, view: updateView,
 };
+const setupShot = params.get("setup");
+const SETUP_STEPS = ["connect", "check", "install", "start", "pair"] as const;
+const stepsAt = (at: number, last: "running" | "failed" | "done" = "running") =>
+  Object.fromEntries(SETUP_STEPS.map((step, index) => [step, index < at ? "done" : index === at ? last : "waiting"])) as InstallView["steps"];
+const failCode = params.get("fail") ?? "ssh-auth";
+const failAt = failCode.startsWith("ssh-") ? 0 : failCode.startsWith("machine-") ? 1 : ["package", "download"].includes(failCode) ? 2 : 3;
+const machine = { user: "ada", os: "Linux", arch: "x86_64", diskMb: 61_440, node: "none", docker: false, installed: null };
+const setupViews: Record<string, InstallView> = {
+  running: { status: "running", target: "ada@192.168.1.40", name: "Garage NUC", steps: stepsAt(2), detail: "package", machine, notes: [] },
+  failed: { status: "failed", target: "ada@192.168.1.40", name: "Garage NUC", steps: stepsAt(failAt, "failed"), ...(failAt > 1 ? { machine } : {}), notes: [],
+    failure: { step: SETUP_STEPS[failAt]!, code: failCode, detail: "npm ERR! code ETIMEDOUT" } },
+  done: { status: "done", target: "ada@192.168.1.40", name: "Garage NUC", steps: stepsAt(5), machine, notes: ["linger"], result: { id: "garage", name: "Garage NUC", version: "0.1.193" } },
+};
+let setupView: InstallView = setupViews[setupShot ?? ""] ?? { status: "idle", steps: stepsAt(-1), notes: [] };
+const setupListeners = new Set<(view: InstallView) => void>();
+const showSetup = (view: InstallView) => { setupView = view; setupListeners.forEach((listener) => listener(view)); return view; };
+const sshHosts: SshHost[] = setupShot === "nohosts" ? [] : [
+  { name: "studio-mini", hostname: "192.168.1.20", user: "ada", port: 22 },
+  { name: "hetzner", hostname: "203.0.113.7", user: "root", port: 22 },
+  { name: long ? "raspberry-pi-in-the-garage-next-to-the-router" : "pi", hostname: "pi.local", user: "pi", port: 2222 },
+];
+const serverInstall = {
+  hosts: async () => sshHosts,
+  start: async (input: InstallInput) => {
+    const begin: InstallView = { status: "running", target: input.target, name: input.name, steps: stepsAt(0), notes: [] };
+    SETUP_STEPS.forEach((_step, index) => window.setTimeout(() => showSetup({ ...begin, steps: stepsAt(index), ...(index > 1 ? { machine } : {}), ...(index === 2 ? { detail: "package" as const } : {}) }), index * 1200));
+    window.setTimeout(() => showSetup({ ...setupViews.done!, target: input.target, name: input.name || input.target }), SETUP_STEPS.length * 1200);
+    return showSetup(begin);
+  },
+  cancel: async () => showSetup({ status: "idle", steps: stepsAt(-1), notes: [] }),
+  reconnect: async () => true,
+  uninstall: async () => ({ ok: true as const }),
+  onState: (cb: (view: InstallView) => void) => { setupListeners.add(cb); cb(setupView); return () => { setupListeners.delete(cb); }; },
+  onTunnels: (cb: (view: Record<string, TunnelState>) => void) => { cb({ garage: params.get("tunnel") === "down" ? { state: "down", problem: "unreachable" } : { state: "up" } }); return () => {}; },
+};
 const ogb = {
   platform: "darwin",
   app: { version: "0.1.180" },
@@ -123,6 +164,7 @@ const ogb = {
   } : {}),
   ...(place === "computer" ? {
     companion: companionBridge,
+    serverInstall,
     companionAccount: { state: async () => ({ available: true, status: "ready", email: "ada@example.com", ...(retired ? { tunnelRetired: true } : {}) }) },
     ...(homeParam ? { alwaysOnHome: { state: async () => alwaysOnHome, set: async (on: boolean) => Object.assign(alwaysOnHome, { on, openAtLogin: on, awake: on ? "holding" : "off" }) } } : {}),
     environments: { state: async () => ({ localOrigin: "http://127.0.0.1:8799", remote: false, packaged: true, activeId: "local", environments: [...environments] }), status: async () => statuses,
@@ -219,7 +261,10 @@ if (updateAllShot === "running" || updateAllShot === "done") after(900, () => {
   document.body.dataset.shotReady = "";
 });
 const select = params.get("select");
-if (select) after(900, () => click(`[data-device-node="${select}"]`));
+if (select) after(900, () => {
+  click(`[data-device-node="${select}"]`);
+  after(300, () => { document.querySelector("[data-device-actions]")?.closest("[data-device-row]")?.scrollIntoView({ block: "start" }); document.body.dataset.shotReady = ""; });
+});
 const add = params.get("add");
 if (add) after(900, () => { click("[data-add-device]"); if (add !== "choose") after(200, () => click(`[data-add-kind="${add}"]`)); });
 const group = params.get("addGroup");
