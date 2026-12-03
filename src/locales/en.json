@@ -11114,6 +11114,7 @@
   "server.outside.engineRefusal": "This bot's AI can't run it that way. {why}",
   "server.outside.engineRefusalOldConversation": "This conversation is from before the Cloud was only yours, and this bot's AI can't work in it. Start a new conversation.",
   "server.memory.movedNote": "This note moved here from where the bot kept it before, so it can't be reverted here.",
+  "server.email.moved": "Moved {count} message(s) in {address} to {mailbox}",
   "server.email.sent": "Sent from {address} to {count} recipient(s)",
   "serverError.secret.mailboxAlreadyConnected": "this mailbox was already connected",
   "serverError.secret.emailAndPassword": "Enter your email address and its password.",

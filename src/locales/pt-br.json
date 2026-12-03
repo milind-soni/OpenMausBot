@@ -10987,6 +10987,7 @@
   "server.outside.engineRefusal": "A IA deste bot não pode trabalhar dessa forma. {why}",
   "server.outside.engineRefusalOldConversation": "Esta conversa é de antes de o Cloud ser só seu, e a IA deste bot não pode trabalhar nela. Inicie uma nova conversa.",
   "server.memory.movedNote": "Esta nota veio de onde o bot a guardava antes, então não é possível reverter a alteração aqui.",
+  "server.email.moved": "{count} mensagem(ns) em {address} movida(s) para {mailbox}",
   "server.email.sent": "Enviado de {address}. Destinatários: {count}",
   "serverError.secret.mailboxAlreadyConnected": "Esta caixa de e-mail já foi conectada",
   "serverError.secret.emailAndPassword": "Digite seu endereço de e-mail e a senha dele.",

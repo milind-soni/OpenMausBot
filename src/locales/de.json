@@ -3291,6 +3291,7 @@
   "server.outside.engineRefusal": "Die KI dieses Bots kann so nicht arbeiten. {why}",
   "server.outside.engineRefusalOldConversation": "Diese Unterhaltung stammt aus der Zeit, bevor die Cloud nur dir gehörte, und die KI dieses Bots kann darin nicht arbeiten. Beginne eine neue Unterhaltung.",
   "server.memory.movedNote": "Diese Notiz wurde von dort hierher verschoben, wo der Bot sie zuvor aufbewahrte. Deshalb kann sie hier nicht zurückgesetzt werden.",
+  "server.email.moved": "Aus {address} wurden {count} Nachricht(en) nach {mailbox} verschoben",
   "server.email.sent": "Von {address} an {count} Empfänger gesendet",
   "server.connect.emailOnComputer": "Gib deine E-Mail-Adresse und dein Passwort auf deinem Computer ein.",
   "server.botApi.engineRefusal": "Diese Unterhaltung kam über die Bot-API, und die KI dieses Bots kann darin nicht arbeiten. Beginne eine neue Unterhaltung.",
