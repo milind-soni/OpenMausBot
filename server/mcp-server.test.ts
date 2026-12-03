@@ -684,12 +684,12 @@ describe("waiting on a conversation's job", () => {
       sent.push(JSON.parse(String(init?.body)));
       return path.startsWith("/api/bots/")
         ? { ok: true, threadId: "task-1", message: { id: "msg-1", at: 1234, text: "Go" } }
-        : { ok: true, queued: true, queueId: "q-1", threadId: "room-1" };
+        : { ok: true, queued: true, queueId: "q-1", threadId: "room-1", at: 1235 };
     });
     expect(await handleToolCall("send_bot_message", { bot_id: "bot-1", text: "Go", send_id: "run-0123456789abcdef" }, fetcher))
       .toEqual({ success: true, botId: "bot-1", taskId: "task-1", messageId: "msg-1", at: 1234 });
     expect(await handleToolCall("send_channel_message", { channel_id: "channel-1", text: "Go", send_id: "run-0123456789abcdef" }, fetcher))
-      .toEqual({ success: true, channelId: "channel-1", taskId: "room-1", queued: true, queueId: "q-1" });
+      .toEqual({ success: true, channelId: "channel-1", taskId: "room-1", queued: true, queueId: "q-1", at: 1235 });
     expect(sent).toEqual([{ text: "Go", threadId: "task-1", sendId: "run-0123456789abcdef" }, { text: "Go", threadId: "room-1", sendId: "run-0123456789abcdef" }]);
     await expect(handleToolCall("send_bot_message", { bot_id: "bot-1", text: "Go", send_id: "short" }, fetcher)).rejects.toThrow("send_id must be");
     expect(sent).toHaveLength(2);

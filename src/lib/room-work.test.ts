@@ -15,6 +15,13 @@ describe("a work thread's one status", () => {
     expect(status({ state: "waiting", needs: ["t0"] })).toEqual({ kind: "next", label: "Up next" });
   });
 
+  it("is a person's or a department's while it is theirs and no bot holds it", () => {
+    expect(status({ state: "ready", forPerson: { key: "p_theo", name: "Theo" } })).toEqual({ kind: "needs", label: "Needs Theo", someoneElse: true });
+    expect(status({ state: "waiting", needs: ["t0"], forPerson: { key: "p_me", name: "Me" } })).toEqual({ kind: "needs", label: "Needs you" });
+    expect(status({ state: "ready", forDepartment: "Engineering" })).toEqual({ kind: "needs", label: "Needs Engineering", someoneElse: true });
+    expect(status({ state: "working", forDepartment: "Engineering", holder: { botId: "writer", since: 1 } })).toEqual({ kind: "working", label: "Writer working" });
+  });
+
   it("names the bot working on it", () => {
     expect(status({ state: "working", holder: { botId: "writer", since: 1 } })).toEqual({ kind: "working", label: "Writer working" });
     expect(status({ state: "working", holder: { botId: "gone", since: 1 } })).toEqual({ kind: "working", label: "In progress" });

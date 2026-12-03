@@ -176,8 +176,7 @@ describe("mention row description", () => {
     expect(mentionRowDescription({ kind: "bot", title: "  " })).toBe("");
   });
 
-  it("counts the bots @everyone reaches", () => {
-    expect(mentionRowDescription({ kind: "everyone", count: 1 })).toBe("1 bot in this chat");
-    expect(mentionRowDescription({ kind: "everyone", count: 6 })).toBe("6 bots in this chat");
+  it("says what @everyone does in a room", () => {
+    expect(mentionRowDescription({ kind: "everyone" })).toBe("Notify everyone in this room");
   });
 });

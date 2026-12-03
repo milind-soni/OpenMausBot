@@ -98,6 +98,22 @@ Thumbs.db
 *.jar
 *.iso
 *.dmg
+*.img
+*.vhd
+*.vmdk
+*.qcow2
+*.vdi
+*.apk
+*.xapk
+*.aab
+*.ipa
+*.exe
+*.msi
+*.deb
+*.rpm
+*.AppImage
+*.AppDir
+*.flatpak
 *.sqlite
 *.sqlite3
 *.db
@@ -128,6 +144,9 @@ function disableFolder(shadow: string, botId: string, worktree: string, message:
   if (disabledFolders.has(shadow)) return;
   disabledFolders.add(shadow);
   console.warn(`workspace checkpoints disabled for bot ${botId} in ${worktree} this session: ${message}`);
+  // A disabled folder never snapshots again, so no later sweep would run there: schedule one for the pack temps the git
+  // that was stopped left behind, a minute past the age at which no git could still be writing them.
+  setTimeout(() => sweepStalePackTemps(shadow), STALE_PACK_TEMP_MS + 60_000).unref();
 }
 
 /** Snapshots of a folder that failed one after another. One failure costs that turn its checkpoint and nothing else; this
@@ -372,6 +391,8 @@ async function takeOver(shadow: string, cwd: string, env: NodeJS.ProcessEnv): Pr
   writeFileSync(join(shadow, "gitconfig_empty"), "", { mode: 0o600 });
   await outlastCollection(shadow);
   await clearStaleLocks(shadow);
+  // Pack temps a git killed with the last process left behind are no loose objects, so nothing else ever collects them.
+  sweepStalePackTemps(shadow);
   leaveLockedIndex(shadow, env);
   dropAbandonedIndex(shadow);
   await sweepLiveRefs(cwd, env, shadow);

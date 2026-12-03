@@ -1,3 +1,4 @@
+import { departmentHasChief, type ReachBot } from "../../shared/department-reach";
 import { departmentsLinked, type DepartmentCoordination } from "../../shared/departments";
 import type { Point, Tile } from "./team-canvas";
 import type { TeamMapSection } from "./team-map";
@@ -146,13 +147,25 @@ function svgPath({ start, first, second, end }: Curve): string {
   return `M ${round(start.x)} ${round(start.y)} C ${round(first.x)} ${round(first.y)}, ${round(second.x)} ${round(second.y)}, ${round(end.x)} ${round(end.y)}`;
 }
 
-/** Curved lines connecting linked named departments on the Team Map when inter-department coordination is on. */
+/** Which departments' bots reach each other on their own, and how: through their Chiefs under that rule (two departments
+ * with no Chief between them don't meet), each pair the
+ * different-people bridge links while departments are open, and none while they are closed. */
+function linkOf(coordination: DepartmentCoordination | null | undefined, bots: readonly ReachBot[]): ((a: string, b: string) => DepartmentCoordination["mode"] | null) | null {
+  const reach = coordination?.reach ?? "open";
+  if (!coordination || reach === "closed") return null;
+  if (reach === "chiefs") return (a, b) => (departmentHasChief(bots, a) || departmentHasChief(bots, b) ? "chiefs" : null);
+  return coordination.enabled ? (a, b) => (departmentsLinked(coordination, a, b) ? coordination.mode : null) : null;
+}
+
+/** Curved lines connecting named departments whose bots reach each other, on the Team Map. */
 export function departmentLinkLines(
   sections: ReadonlyArray<Pick<TeamMapSection, "key">>,
   tiles: readonly Tile[],
   coordination?: DepartmentCoordination | null,
+  bots: readonly ReachBot[] = [],
 ): DepartmentLinkLine[] {
-  if (!coordination?.enabled) return [];
+  const linked = linkOf(coordination, bots);
+  if (!linked) return [];
   const named: Array<{ key: string; tile: Tile }> = [];
   sections.forEach((section, index) => {
     const tile = tiles[index];
@@ -164,7 +177,8 @@ export function departmentLinkLines(
   for (let i = 0; i < named.length; i++) {
     for (let j = i + 1; j < named.length; j++) {
       const a = named[i], b = named[j];
-      if (!departmentsLinked(coordination, a.key, b.key)) continue;
+      const mode = linked(a.key, b.key);
+      if (!mode) continue;
       const others = allTiles.filter((tile) => tile !== a.tile && tile !== b.tile);
       const direct = directCurve(a.tile, b.tile);
       let curve: Curve;
@@ -185,7 +199,7 @@ export function departmentLinkLines(
         key: `${a.key}::${b.key}`,
         from: a.key,
         to: b.key,
-        mode: coordination.mode,
+        mode,
         path: svgPath(curve),
         start: curve.start,
         end: curve.end,
