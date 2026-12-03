@@ -87,6 +87,7 @@ import { emailSignInRoute } from "./routes/email-sign-in.ts";
 import { createPersonStop } from "./host/person-stop.ts";
 import { createTurnOrder } from "./host/turn-order.ts";
 import { createQueuedNotes, createWaitWords } from "./host/wait-words.ts";
+import { createToolTurnMessages } from "./host/tool-turn-messages.ts";
 import { landTurnFiles, parkedFilesKey, settleParkedFiles, takeParkedFiles, type ParkedTurnAttachment } from "./host/turn-attachments.ts";
 import { createReplyVoiceNotes } from "./host/reply-voice-notes.ts";
 import { runtimeRequestCardFields } from "./request-card.ts";
@@ -2263,11 +2264,11 @@ async function interruptAllDirectThreads(botId: string): Promise<void> {
   }
   await Promise.all(threads.map((task) => interruptDirectThread(botId, task.threadId, SYSTEM_STOP.bot)));
 }
-const retiredProviderTurns = new RetiredTurnRegistry();
+const toolTurnMessages = createToolTurnMessages();
+const retiredProviderTurns = new RetiredTurnRegistry(undefined, toolTurnMessages.retire);
 const pendingCancelledProviderHandshakes = new PendingTurnCancellations();
 
 const turnAttachmentsByTurn = new Map<string, Array<ParkedTurnAttachment>>();
-
 const turnAttachmentKey = parkedFilesKey;
 
 function purgeTurnAttachmentsForThread(threadId: string): void {
@@ -4725,8 +4726,6 @@ function memberPayload(client: StreamView, payload: Record<string, unknown>, own
 }
 onSteeredQueueChange(() => broadcast({ kind: "bot.queued", queues: publicBotQueuedMessages() }));
 
-// Keyed by threadId: provider item and request ids are unique only within a thread.
-const toolMessageByItem = new Map<string, string>();
 const askMessageByRequest = new Map<string, string>();
 const unansweredApprovals = new UnansweredApprovals(); const approvalAsk = (botId: string | undefined, threadId: string, turnId: string | undefined): { approvalAsk?: string } => { const asked = botId ? unansweredApprovals.ask(threadId, turnId, store.bot(botId)?.name ?? "A teammate", threadLanguage(threadId)) : undefined; return asked ? { approvalAsk: asked } : {}; };
 // Only native, live permission metadata becomes a remembered grant, never an imported transcript or display summary.
@@ -5384,6 +5383,7 @@ function forgetTurnCheckpoint(threadId: string): void {
 function clearTurnDigestState(threadId: string): void {
   turnStartedAt.delete(threadId);
   forgetTurnCheckpoint(threadId);
+  toolTurnMessages.end(threadId, liveTurnByThread.get(threadId));
   liveTurnByThread.delete(threadId);
   memoryRowsByThread.delete(threadId);
 }
@@ -6250,6 +6250,7 @@ bus.subscribe((event: RuntimeEvent) => {
   const completedTurnId = event.type === "turn.completed"
     ? groupGoalCompletionTurnId(event.turnId, goalCoordinatorTurn?.turnId)
     : event.turnId;
+  if (event.type === "turn.completed" || event.type === "session.exited") toolTurnMessages.end(event.threadId, completedTurnId ?? liveTurnByThread.get(event.threadId));
   if (goalCoordinatorTurn?.discard && retiredProviderTurns.has(event.turnId)) {
     goalTurns.remove(event.threadId, goalCoordinatorTurn);
     return;
@@ -6384,8 +6385,7 @@ bus.subscribe((event: RuntimeEvent) => {
           });
         }
       } else if (event.itemType === "tool" && event.itemId) {
-        const itemKey = `${event.threadId}:${event.itemId}`;
-        const messageId = toolMessageByItem.get(itemKey);
+        const messageId = toolTurnMessages.take(event.threadId, liveTurnId, event.itemId);
         let toolName = "tool";
         if (messageId) {
           // The whole tool object is replaced, so carry `spoken` across.
@@ -6394,14 +6394,11 @@ bus.subscribe((event: RuntimeEvent) => {
           store.patchMessage(event.threadId, messageId, {
             tool: { ...existing, name: toolName, ok: event.ok, output: event.output === undefined ? undefined : scrubHeldSecrets(event.output), ...mcpToolProblem(toolName, event.ok, event.output, Object.keys(cfg.mcpServers ?? {}), threadLanguage(event.threadId)) },
           }); void connectionHealth.toolStep({ threadId: event.threadId, generation: activeInternalGenerationByThread.get(event.threadId), tool: toolName, ok: event.ok, output: event.output }).catch(() => {});
-          toolMessageByItem.delete(itemKey);
         }
-        // Only computer tools change the screen, and each capture competes with the agent for the Boat's command endpoint.
-        if (bot) {
+        if (bot) { // Only computer tools change the screen, and each capture competes with the agent for the Boat's command endpoint.
           const touches = screenTouchingTool(toolName);
-          const surface = screenSurfaceForTool(toolName);
           if (touches || /computer|screenshot|click|type_text|press_key|scroll|open_url|wait_for|browser_/i.test(toolName)) {
-            pokeScreenPoller(event.threadId, touches, surface);
+            pokeScreenPoller(event.threadId, touches, screenSurfaceForTool(toolName));
           }
         }
       }
@@ -6415,7 +6412,7 @@ bus.subscribe((event: RuntimeEvent) => {
           tool: { name, spoken: narrateTool(name) ?? undefined, ...(event.step ? { step: event.step } : {}), summary: event.summary, input: event.input === undefined ? undefined : scrubHeldSecrets(event.input), itemId: event.itemId ?? event.eventId, ...teamConnections.toolWhose(event.threadId, activeInternalGenerationByThread.get(event.threadId), name, event.input) },
           turnId: liveTurnId,
         });
-        if (event.itemId) toolMessageByItem.set(`${event.threadId}:${event.itemId}`, message.id);
+        if (event.itemId) toolTurnMessages.start(event.threadId, liveTurnId, event.itemId, message.id, event.providerInstanceId);
       }
       break;
     case "request.opened": {
@@ -6718,7 +6715,7 @@ bus.subscribe((event: RuntimeEvent) => {
             : internal
               ? { kind: "bot", ...(settledTask?.openedBy?.botId ? { botId: settledTask.openedBy.botId } : {}) }
               : turnTriggers.get(event.threadId) ?? { kind: "owner" },
-        });
+        }, Boolean(tokens));
         const digestSettled = completedTurnId ? scheduleTurnDigest({
             botId: bot.id,
             botName: bot.name,
@@ -6779,7 +6776,7 @@ bus.subscribe((event: RuntimeEvent) => {
           trigger: routineRun
             ? { kind: "routine", routineId: routineRun.routineId, label: routineRun.routineName, runId: routineRun.id }
             : turnTriggers.get(event.threadId) ?? { kind: "owner" },
-        });
+        }, Boolean(tokens));
         void flushUsageLedger(DATA_DIR).then(() => {
           groupUsageReader.refresh();
           const current = store.group(group.id);
@@ -11684,10 +11681,14 @@ async function describeInstances() {
 }
 
 let companyShutdown = false;
+function detachProvider(instanceId: string): void {
+  providerAuthSessions.clearInstance(instanceId);
+  bus.detach(instanceId);
+  toolTurnMessages.detach(instanceId);
+}
 async function stopCompanyInstances(ids: string[]) {
-  if (!ids.length) return;
-  if (companyShutdown) {
-    for (const id of ids) { providerAuthSessions.clearInstance(id); bus.detach(id); }
+  if (!ids.length || companyShutdown) {
+    for (const id of ids) detachProvider(id);
     return;
   }
   const cause = "turn interrupted — the Company connection changed";
@@ -11734,7 +11735,7 @@ async function stopCompanyInstances(ids: string[]) {
     if (group) store.patchGroup(group.id, { busyBotId: activeGroupSpeaker(group.id)?.botId ?? null });
     store.setActivity(bot.id, "idle", threadId);
   }
-  for (const id of ids) { providerAuthSessions.clearInstance(id); bus.detach(id); }
+  for (const id of ids) detachProvider(id);
 }
 
 async function persistProviderInstance(instanceId: string, instances: NonNullable<AppConfig["instances"]>) {
@@ -11742,8 +11743,7 @@ async function persistProviderInstance(instanceId: string, instances: NonNullabl
   saveConfig({ instances }, { replaceInstances: true });
   cfg.instances = instances;
   if (registry.get(instanceId) && keepsLoadedEngine(instanceId, instances, before, instanceConfigs(cfg)[instanceId])) return;
-  providerAuthSessions.clearInstance(instanceId);
-  bus.detach(instanceId);
+  detachProvider(instanceId);
   if (Object.hasOwn(instances, instanceId)) {
     await registry.load({ [instanceId]: instanceConfigs(cfg)[instanceId] });
     const live = registry.get(instanceId);
@@ -11784,7 +11784,7 @@ async function reloadProviders(before: Record<string, unknown>) {
   for (const id of changed) providerInstancesChanging.add(id);
   // Those engines' processes are about to die: revoke before the first await.
   revokeEngineCapabilities(changed);
-  for (const id of changed) { providerAuthSessions.clearInstance(id); bus.detach(id); }
+  for (const id of changed) detachProvider(id);
   for (const task of direct) cancelDirectTurnDispatch(task.botId, task.threadId);
   for (const [threadId] of rooms) {
     const group = store.groupByThread(threadId);
