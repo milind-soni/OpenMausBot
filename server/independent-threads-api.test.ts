@@ -403,7 +403,8 @@ describe("independent bot tasks through the isolated control surface", () => {
     const fresh = deleted.body.bot;
     expect(fresh.tasks).toHaveLength(1);
     expect(fresh.threadId).not.toBe(threadId);
-    expect(fresh.tasks[0]).toMatchObject({ threadId: fresh.threadId, title: "New thread", busy: false });
+    // The fresh thread is the bot's main thread, which shows as Main until a person names it.
+    expect(fresh.tasks[0]).toMatchObject({ threadId: fresh.threadId, title: "Main", busy: false });
     expect(fresh.messages).toEqual([]);
     expect(fresh.modelSelection).toEqual(before.modelSelection);
     expect(readFileSync(artifact, "utf8")).toBe("Retain generated project files");

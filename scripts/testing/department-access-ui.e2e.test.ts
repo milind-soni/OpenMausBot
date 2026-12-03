@@ -1,6 +1,6 @@
 // A department's people list as the access itself, and the Team sidebar it leaves clean, in the real app in headless
-// Chrome on a Team Cloud: a member ticked into a department sees and chats with its restricted bots (one added later
-// too), a Lead edits them and saves the people, and unticking takes it all away. The sidebar shows a department's name
+// Chrome on a Team Cloud: a member added to a department sees and chats with its restricted bots (one added later
+// too), a Lead edits them and manages the people, and taking someone off takes it all away. The sidebar shows a department's name
 // alone on its line, and the row of a default group nobody opened looks like, and stays where, the group it becomes.
 // Run with OMB_UI_E2E=1; OMB_DEPARTMENT_SHOTS=DIR keeps the screenshots.
 import { randomBytes } from "node:crypto";
@@ -93,6 +93,17 @@ async function openApp(token: string, session = "d0") {
     },
   };
 }
+
+const salesPeople = async () => ((await team.as(olive, "GET", "/api/sidebar-sections/meta")).body.members.Sales as unknown[]).length;
+/** Types into the people dialog's field and picks the suggestion with this address. */
+async function addPerson(page: Awaited<ReturnType<typeof openApp>>, typed: string, email: string) {
+  await page.evaluate(`(() => { const field = document.querySelector('[data-people-add]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, ${JSON.stringify(typed)});
+    field.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  await page.until(`document.querySelector('[data-people-choice="${email}"]')`);
+  await page.evaluate(`document.querySelector('[data-people-choice="${email}"]').click(); true`);
+  await page.until(`document.querySelector('[data-person-row="${email}"]')`);
+}
+
 
 /** The sidebar's rows from top to bottom: each department line, bot and group, by what a person reads. */
 const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group-row], [data-sidebar-bot-row], [data-bot-id]')].map((row) => (row.dataset.section !== undefined ? '# ' + row.dataset.section : row.querySelector('.truncate')?.textContent ?? '').trim()).filter(Boolean)`;
@@ -197,7 +208,7 @@ const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group
     expect(await sidebar()).not.toMatch(/Group chats/);
     await app.pictures("02-sidebar-after-opening");
 
-    // The people: one list of the Organization's members, a tick, a star and a role.
+    // The people: only who is in the department, and one field that suggests the Organization's other members.
     await app.evaluate(`document.querySelector('[data-section="Sales"] button[aria-label="Department actions for Sales"], [data-section="Sales"] button[aria-haspopup]')?.click(); true`);
     if (!(await app.evaluate<boolean>(`Boolean(document.querySelector('[data-team-people]'))`))) {
       await app.evaluate(`(() => { const line = document.querySelector('[data-section="Sales"]'); const box = line.getBoundingClientRect();
@@ -206,22 +217,14 @@ const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group
     await app.until(`document.querySelector('[data-team-people]')`);
     expect(await app.evaluate<boolean>(`Boolean(document.querySelector('[data-team-default-group]'))`), "the row is the way in").toBe(false);
     await app.evaluate(`document.querySelector('[data-team-people]').click(); true`);
-    await app.until(`document.querySelectorAll('[role="dialog"] [data-person-row]').length >= 12`);
-    const dialog = await app.evaluate<string>(`document.querySelector('[role="dialog"]').innerText`);
-    expect(dialog).toContain("Mira Castellanos");
-    expect(dialog).toContain("Bartholomew Fitzgerald");
-    expect(dialog).not.toMatch(/Add person|Also grant|Email \\(optional\\)/);
-    expect(await app.evaluate<string[]>(`[...document.querySelectorAll('[data-person-row] [role="checkbox"][aria-checked="true"]')].map((box) => box.closest('[data-person-row]').dataset.personRow)`)).toEqual([MIRA.email]);
-    expect(await app.evaluate<boolean>(`(() => { const list = document.querySelector('[data-people-list]'); return list.scrollHeight > list.clientHeight; })()`), "more people than fit").toBe(true);
-    for (const email of [LEO.email, "anneliese.vandenberg@acme.test"]) await app.evaluate(`document.querySelector('[data-person-row="${email}"] [role="checkbox"]').click(); true`);
-    await app.until(`document.querySelector('[data-person-row="${LEO.email}"] input')`);
-    expect(await app.evaluate<string[]>(`[...document.querySelectorAll('[data-person-row]')].slice(0, 2).map((row) => row.dataset.personRow)`), "who is in the department comes first").toEqual([MIRA.email, "anneliese.vandenberg@acme.test"]);
-    expect(await app.evaluate<string | null>(`document.querySelector('[data-people-more]')?.dataset.peopleMore ?? null`), "and the list says there is more below").toBe("below");
-    await app.evaluate(`(() => { const role = document.querySelector('[data-person-row="${MIRA.email}"] input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-      set.call(role, 'Head of Sales'); role.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+    await app.until(`document.querySelector('[data-people-add]')`);
+    expect(await app.evaluate<string[]>(`[...document.querySelectorAll('[data-person-row]')].map((row) => row.dataset.personRow)`), "only who is in Sales").toEqual([MIRA.email]);
+    expect(await app.evaluate<string>(`document.querySelector('[role="dialog"]').innerText`)).not.toMatch(/Bartholomew|Save/);
+    for (const [typed, email] of [["leo", LEO.email], ["anneliese", "anneliese.vandenberg@acme.test"]]) await addPerson(app, typed!, email!);
     await app.pictures("03-people-dialog");
-    await app.evaluate(`[...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent.trim() === "Save").click(); true`);
-    await app.until(`!document.querySelector('[data-people-list]')`);
+    await expect.poll(async () => salesPeople(), { timeout: 20_000 }).toBe(3);
+    await app.evaluate(`document.querySelector('[role="dialog"] button[aria-label="Close"]').click(); true`);
+    await app.until(`!document.querySelector('[data-people-add]')`);
     expect(await salesSeenBy(leo)).toEqual(["Closer:chat", "Prospector:chat", "Quoter:chat"]);
 
     // "Just me" lists what is hers alone: no people row, no group chats, no empty department, no bots to manage.
@@ -269,10 +272,11 @@ const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group
     await hers.until(`document.querySelector('[data-team-people]')`);
     expect(await hers.evaluate<string[]>(`["bots", "people", "rename", "delete", "settings"].filter((item) => document.querySelector('[data-team-' + item + ']'))`), "what a Lead looks after, and nothing an admin alone may do").toEqual(["bots", "people"]);
     await hers.evaluate(`document.querySelector('[data-team-people]').click(); true`);
-    await hers.until(`document.querySelectorAll('[role="dialog"] [data-person-row]').length >= 12`);
-    await hers.evaluate(`document.querySelector('[data-person-row="chidi.anagonye@acme.test"] [role="checkbox"]').click(); true`);
-    await hers.evaluate(`[...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent.trim() === "Save").click(); true`);
-    await hers.until(`!document.querySelector('[data-people-list]')`);
+    await hers.until(`document.querySelector('[data-people-add]')`);
+    await addPerson(hers, "chidi", "chidi.anagonye@acme.test");
+    await expect.poll(async () => salesPeople(), { timeout: 20_000 }).toBe(3);
+    await hers.evaluate(`document.querySelector('[role="dialog"] button[aria-label="Close"]').click(); true`);
+    await hers.until(`!document.querySelector('[data-people-add]')`);
     const saved = (await team.as(olive, "GET", "/api/sidebar-sections/meta")).body.members.Sales as Array<{ email: string; lead?: boolean }>;
     expect(saved.map((person) => `${person.email}${person.lead ? "*" : ""}`).sort()).toEqual(["chidi.anagonye@acme.test", LEO.email, `${MIRA.email}*`].sort());
     // A Lead moves a bot she can edit out of her department; once it is out she cannot edit it, so she cannot take it back.
@@ -321,7 +325,7 @@ const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group
     // Admin (Olive) sees Team map, linked Sales <-> Support line, and coordination button.
     await openTeamMap(app!);
     await app!.until(`document.querySelector('[data-dept-link="Sales:Support"]')`);
-    expect(await app!.evaluate<string>(`document.querySelector('[data-dept-links]')?.textContent ?? ""`)).toContain("Chiefs linked");
+    expect(await app!.evaluate<string>(`document.querySelector('[data-dept-link-badge="Sales:Support"]')?.textContent ?? ""`)).toContain("Chiefs linked");
     await app!.browser("screenshot", join(SHOTS, "05-team-map-admin-1440-midnight.png"));
 
     // Lead (Mira) opens the Team map: sees Sales & Support + their link line, manages Sales (People & New bot defaults),
