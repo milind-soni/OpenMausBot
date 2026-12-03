@@ -9450,6 +9450,7 @@
   "shortcuts.new-bot": "Creare un nuovo bot",
   "shortcuts.new-thread": "Avviare un nuovo thread con il bot selezionato",
   "shortcuts.start-fresh": "Ricomincia da zero in questa conversazione (i messaggi restano)",
+  "shortcuts.focus-composer": "Vai al campo di input della chat",
   "shortcuts.jump-bot": "Salta al bot 1–9 nel roster",
   "shortcuts.switch-bot": "Passare al bot precedente / successivo",
   "shortcuts.switch-thread": "Passare al thread precedente / successivo del bot",

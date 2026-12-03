@@ -11098,6 +11098,7 @@
   "localApps.install.desktopRemoveFailed": "無法從桌面移除「{name}」，請再試一次。",
   "apiInstances.noShellHint": "使用此引擎的機器人沒有終端機，也沒有自己的檔案。若要透過閘道器（Gateway）使用時保留這些功能，請改將它新增為 Claude 或 Codex 自訂端點。",
   "shortcuts.start-fresh": "在此對話重新開始（保留訊息）",
+  "shortcuts.focus-composer": "聚焦聊天輸入框",
   "serverError.seats.full": "此伺服器的方案有 {seats} 個席次，目前已有 {used} 人可以登入。請先從 MausBot 帳號增加席次，再重新邀請。",
   "native.splash.openingWorkspace": "正在開啟你的安裝環境…",
   "native.lend.drive.title": "分享整個 {path} 磁碟機？",

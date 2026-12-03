@@ -9425,6 +9425,7 @@
   "shortcuts.new-bot": "สร้างบอทใหม่",
   "shortcuts.new-thread": "เริ่มเธรดใหม่กับบอทที่เลือก",
   "shortcuts.start-fresh": "เริ่มใหม่ในบทสนทนานี้ (เก็บข้อความไว้)",
+  "shortcuts.focus-composer": "ไปที่ช่องพิมพ์แชต",
   "shortcuts.jump-bot": "ข้ามไปยังบอทหมายเลข 1–9 ในรายการ",
   "shortcuts.switch-bot": "สลับไปบอทก่อนหน้าหรือถัดไป",
   "shortcuts.switch-thread": "สลับไปเธรดถัดไปหรือก่อนหน้าของบอท",

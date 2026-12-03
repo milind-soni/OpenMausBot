@@ -9390,6 +9390,7 @@
   "shortcuts.command-palette": "打开命令面板（切换器与对话记录搜索）",
   "shortcuts.new-bot": "创建新机器人",
   "shortcuts.new-thread": "与所选机器人开始新对话",
+  "shortcuts.focus-composer": "聚焦聊天输入框",
   "shortcuts.jump-bot": "跳到列表中第 1–9 个机器人",
   "shortcuts.switch-bot": "切换到上一个 / 下一个机器人",
   "shortcuts.switch-thread": "切换到该机器人的下一个/上一个对话",

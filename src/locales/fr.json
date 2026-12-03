@@ -2272,6 +2272,7 @@
   "settings.sendKey.title": "Envoyer les messages avec",
   "settings.focusComposerKey.title": "Aller à la zone de saisie du chat",
   "settings.focusComposerKey.off": "Désactivé",
+  "shortcuts.focus-composer": "Aller à la zone de saisie du chat",
   "settings.sendKey.subtitle": "Choisissez Shift+Enter ou {key} pour qu'Enter passe plutôt à la ligne, pratique si votre méthode de saisie valide le texte avec Enter, comme pour le japonais. {key} envoie quel que soit votre choix. Sur cet appareil uniquement.",
   "notifications.status.problem": "Problème",
   "call.live.disclosure": "Un appel Live envoie votre voix à OpenAI, avec les messages récents du chat, les réponses du bot et le détail de toute autorisation qu'il demande. La clé OpenAI reste sur votre ordinateur.",

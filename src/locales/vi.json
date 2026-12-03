@@ -6528,6 +6528,7 @@
   "githubSignIn.title": "Đăng nhập GitHub",
   "githubSignIn.tokenPlaceholder": "github_pat_…",
   "shortcuts.start-fresh": "Bắt đầu lại cuộc trò chuyện này (giữ nguyên tin nhắn)",
+  "shortcuts.focus-composer": "Chuyển đến ô nhập trò chuyện",
   "botIdentity.ai.keyNeeded": "Cần khóa API hình ảnh để tạo ảnh. Các gói đăng ký AI như Antigravity hoặc Gemini không tạo được ảnh ở đây.",
   "botIdentity.ai.getGeminiKey": "Lấy khóa API Gemini",
   "publishedApps.access.owner": "Chỉ bạn",
