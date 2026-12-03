@@ -39,8 +39,10 @@ The installer checks each of these before it changes anything, and stops on the 
 | Processor | 2 cores | 4 cores |
 | Memory | 4 GB | 8 GB |
 | Free disk | 20 GB | 80 GB |
-| Network | Ports 80 and 443 open and free; outbound HTTPS to the image registries, Let's Encrypt, GitHub, `cloudflare.com` (to learn the server's public address) and `cloud.openmausbot.com` | |
+| Network | Ports 80 and 443 open and free; outbound HTTPS to the image registries, Let's Encrypt and GitHub, and to `cloud.openmausbot.com` when you connect the server. The installer also asks `cloudflare.com` for the server's public address, but carries on without it | |
 | A domain | A name, such as `maus.example.com`, whose A record points at the server | |
+| The bots' sandbox | User namespaces switched on, AppArmor and its tools installed, and Docker confining containers with AppArmor and seccomp. The installer says how to fix each one; `--no-sandbox` installs without the sandbox, for a server you alone sign in to | |
+| MausBot | 0.1.193 or newer, to take a licence from MausBot. The installer installs the newest release | |
 
 To only check a server, without changing anything:
 
@@ -50,7 +52,7 @@ curl -fsSL https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/deploy
 
 ## Buy it
 
-Buy from the Team tab of [the pricing page](https://openmausbot.com/pricing#teams), or open the checkout directly with the number of people:
+Buy from the Team tab of [the pricing page](https://www.openmausbot.com/pricing#teams), or open the checkout directly with the number of people:
 
 ```text
 https://cloud.openmausbot.com/pro/buy?plan=server&seats=20
@@ -77,13 +79,13 @@ When you are signed in to your MausBot account, the plan is bought for that acco
 
 4. Choose **Accept this server**. Until you do, MausBot can only read its status and health.
 
-The installer ends with a one-time link that signs you in as the server's first admin. [Deploy on a VPS](/docs/self-hosting/deploy-vps) covers what it writes and how the first admin signs in.
+When you run it in a terminal, the installer ends with a one-time link that signs you in as the server's first admin; otherwise it prints the command that makes one. [Deploy on a VPS](/docs/self-hosting/deploy-vps) covers what it writes and how the first admin signs in.
 
 ## How the licence arrives
 
 Once you have accepted the server, MausBot issues its licence and sends it inside the signed configuration the connector already receives. The connector saves it as `license.key` in the server's data folder, and the server takes it within a minute, without a restart. A new licence comes the same way each time the plan renews and each time its seats change.
 
-Your server checks every licence's signature itself and keeps the one issued last. Admins see the plan, the seats in use, the renewal date and where the licence came from on the **Licence** card in Settings, on the server's own page.
+Your server checks every licence's signature itself and keeps the one issued last. It needs MausBot 0.1.193 or newer: older releases do not know the key MausBot signs Server plan licences with, and refuse them. Update with `sudo /opt/openmausbot/update.sh` first. Admins see the plan, the seats in use, the renewal date and where the licence came from on the **Licence** card in Settings, on the server's own page.
 
 ### By hand, as a fallback
 
@@ -103,9 +105,9 @@ curl -fsSL https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/deploy
 
 ## Updates
 
-- **By hand, at any time:** `sudo /opt/openmausbot/update.sh`. It downloads the new version, copies your data aside and checks the copy, starts the new version and waits until it answers and can still start bots. When it does not, the old version and the copy are put back. `--check` says what would change, `--version X.Y.Z` picks a release, and `--rollback` puts back the version and data from before the last update.
+- **By hand, at any time:** `sudo /opt/openmausbot/update.sh`. It downloads the new version, copies your data aside and checks the copy, starts the new version and waits until it answers and can still start bots. When it does not, the old version and the copy are put back. `--check` says what would change, `--version X.Y.Z` picks a release (an older one only with `--allow-older`), and `--rollback` puts back the version and data from before the last update.
 - **From the app:** on a server the installer set up, an admin can update from Settings with **Update server**. It runs the same `update.sh`.
-- **From MausBot:** MausBot can update a connected server, only to a newer version, through the same `update.sh`, so the backup and rollback are the same.
+- **From MausBot:** MausBot can update a connected server, never to an older version, through the same `update.sh`, so the backup and rollback are the same.
 - **When updates happen** is yours to decide on the server. To hold MausBot's updates, put this in `/etc/mausbot/policy.json`; your own `update.sh` still works:
 
   ```json
