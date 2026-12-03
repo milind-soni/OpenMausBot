@@ -89,6 +89,7 @@ export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine,
   const schedule = cleanSchedule(input.schedule, after);
   if (modelSelection && schedule.type === "limit_reset") throw new Error("A limit-reset routine continues its conversation on that conversation's model");
   if (sameConversation && schedule.type === "limit_reset") throw new RoutineScheduleError("A limit-reset routine already continues its conversation");
+  if (useLentComputer && schedule.type === "limit_reset") throw new RoutineScheduleError("A limit-reset routine continues its conversation, so it can't use your lent computer");
   const asked = Array.isArray(input.checks) && input.checks.length === 0 ? null : input.checks;
   const checks = asked == null ? undefined : loadChecks(asked);
   if (asked != null && (!checks || checks.length !== new Set(asked).size)) throw userErrorThrown("serverError.routine.checks");

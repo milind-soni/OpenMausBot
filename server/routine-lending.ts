@@ -37,10 +37,10 @@ export function routineLentPerson(facts: RoutineLendFacts): string | null {
   if (!run || run.threadId !== facts.threadId || (run.status !== "running" && run.status !== "waiting")) return null;
   // Security: a room goal is a team's, and an outside event is nobody's; neither may lend one person's computer. A run that
   // continues an earlier conversation carries more than the person's own instructions, so it never lends either.
-  if (run.target !== "bot" || run.webhookId !== undefined || run.useLentComputer !== true || run.sameConversation) return null;
+  if (run.target !== "bot" || run.webhookId !== undefined || run.eventSource !== undefined || run.useLentComputer !== true || run.sameConversation) return null;
   const routine = facts.routines.find((candidate) => candidate.id === run.routineId);
   // Security: a routine a chat card proposed keeps its source thread, and one nobody recorded as theirs is not proof.
-  if (!routine || routine.target !== "bot" || routine.sourceThreadId !== undefined) return null;
+  if (!routine || routine.target !== "bot" || routine.sourceThreadId !== undefined || routine.schedule.type === "limit_reset") return null;
   // Security: the run must execute the text and bot the person's record covers; an edit after it was queued leaves the
   // copy stale, and the ownership record only speaks for the routine as it stands now.
   if (run.prompt !== routine.prompt || run.botId !== routine.botId) return null;
@@ -66,12 +66,17 @@ export function routineLentPersonFrom(
 }
 
 export const ROUTINE_LEND_OWNER_ONLY = "Only the person who owns this server can let a routine use their lent computer.";
-export const ROUTINE_LEND_NOT_HERE = "A routine can use a lent computer only on your own server, where you are the only person who signs in.";
+export const ROUTINE_LEND_NOT_HERE = "A routine can use a lent computer only on your own server, where you are the only person who signs in and a computer is lent to it.";
+export const ROUTINE_LEND_OWNER_EDITS = "Only the person who owns this server can change a routine that may use their lent computer. Turn that off first.";
 
-/** Security: the opt-in is the owner's to give. `owner`: the request is the one person's own on their own server.
- * `offered`: this server can lend a routine a computer at all. Turning it off, or keeping it on, needs no more. */
+/** Security: the opt-in is the owner's to give, and only the owner's edit keeps it. `owner`: the request is the one
+ * person's own on their own server (a session, never a loopback caller, which on a self-hosted server can be a bot's
+ * shell). `offered`: this server can lend a routine a computer now. Anyone may turn it off, or pause or resume it. */
 export function routineLendRefusal(body: unknown, existing: { useLentComputer?: true } | undefined, owner: boolean, offered: boolean): { status: number; error: string } | null {
-  if (!body || typeof body !== "object" || (body as { useLentComputer?: unknown }).useLentComputer !== true) return null;
-  if (!owner) return { status: 403, error: ROUTINE_LEND_OWNER_ONLY };
-  return existing?.useLentComputer === true || offered ? null : { status: 409, error: ROUTINE_LEND_NOT_HERE };
+  const fields = body && typeof body === "object" ? body as { useLentComputer?: unknown } : {};
+  if (owner) return fields.useLentComputer === true && existing?.useLentComputer !== true && !offered ? { status: 409, error: ROUTINE_LEND_NOT_HERE } : null;
+  if (fields.useLentComputer === true) return { status: 403, error: ROUTINE_LEND_OWNER_ONLY };
+  // Anyone else's edit would have its words count as the owner's at the next run.
+  const switchOnly = Object.keys(fields).every((key) => key === "enabled");
+  return existing?.useLentComputer === true && fields.useLentComputer !== false && !switchOnly ? { status: 403, error: ROUTINE_LEND_OWNER_EDITS } : null;
 }

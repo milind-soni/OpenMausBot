@@ -152,5 +152,6 @@ describe("a routine's lent-computer opt-in on its runs", () => {
     expect(() => h.manager.update(routine.id, { sameConversation: true })).toThrow(/one conversation/);
     expect(() => h.manager.create(input({ name: "Both", sameConversation: true, schedule: { type: "interval", everyMinutes: 60, anchorAt: h.now } }))).toThrow(/one conversation/);
     expect(h.manager.update(routine.id, { sameConversation: true, useLentComputer: false })).toMatchObject({ sameConversation: true });
+    expect(() => h.manager.create(input({ name: "Reset", schedule: { type: "limit_reset", engine: "claude", repeat: "once" } }))).toThrow(/limit-reset/);
   });
 });

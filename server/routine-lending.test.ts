@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { OWN_SERVER_LENDER } from "./person-key.ts";
 import type { Routine, RoutineRun } from "./routines.ts";
-import { ROUTINE_LEND_NOT_HERE, ROUTINE_LEND_OWNER_ONLY, routineLendRefusal, routineLentPerson, routineLentPersonFrom, type RoutineLendFacts, type RoutineLendRequest } from "./routine-lending.ts";
+import { ROUTINE_LEND_NOT_HERE, ROUTINE_LEND_OWNER_EDITS, ROUTINE_LEND_OWNER_ONLY, routineLendRefusal, routineLentPerson, routineLentPersonFrom, type RoutineLendFacts, type RoutineLendRequest } from "./routine-lending.ts";
 
 const own = { admin: null };
 
@@ -55,8 +55,10 @@ describe("routine lending proof", () => {
     expect(routineLentPerson(facts({ runs: [run({ webhookId: "hook-1" })] }))).toBeNull();
   });
 
-  it("never lends to a run that continues an earlier conversation", () => {
+  it("never lends to a run that continues an earlier conversation, or to an event's run", () => {
     expect(routineLentPerson(facts({ runs: [run({ sameConversation: true })] }))).toBeNull();
+    expect(routineLentPerson(facts({ routines: [routine({ schedule: { type: "limit_reset", engine: "claude", repeat: "once", at: 1 } })] }))).toBeNull();
+    expect(routineLentPerson(facts({ runs: [run({ eventSource: "wait" })] }))).toBeNull();
   });
 
   it("never lends to a room goal", () => {
@@ -101,7 +103,14 @@ describe("who may turn the opt-in on", () => {
     expect(routineLendRefusal({ useLentComputer: true }, { useLentComputer: true }, true, false)).toBeNull();
   });
 
-  it("lets anyone turn it off or leave it out", () => {
-    for (const body of [{ useLentComputer: false }, { name: "Renamed" }, null, "text"]) expect(routineLendRefusal(body, { useLentComputer: true }, false, false)).toBeNull();
+  it("lets anyone turn it off, pause or resume it, or edit a routine without it", () => {
+    for (const body of [{ useLentComputer: false }, { useLentComputer: false, prompt: "New words." }, { enabled: false }, null, "text"]) expect(routineLendRefusal(body, { useLentComputer: true }, false, false)).toBeNull();
+    expect(routineLendRefusal({ prompt: "New words." }, undefined, false, false)).toBeNull();
+  });
+
+  it("keeps anyone else from changing what a routine with it runs, so their words never count as the owner's", () => {
+    expect(routineLendRefusal({ prompt: "New words." }, { useLentComputer: true }, false, true)).toEqual({ status: 403, error: ROUTINE_LEND_OWNER_EDITS });
+    expect(routineLendRefusal({ enabled: true, schedule: { type: "daily" } }, { useLentComputer: true }, false, true)).toEqual({ status: 403, error: ROUTINE_LEND_OWNER_EDITS });
+    expect(routineLendRefusal({ prompt: "New words.", useLentComputer: true }, { useLentComputer: true }, true, false)).toBeNull();
   });
 });

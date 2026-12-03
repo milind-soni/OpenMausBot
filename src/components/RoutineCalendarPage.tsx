@@ -364,7 +364,7 @@ export function EventEditor({
   const allowsSameConversation = routineTarget === "bot" && recurrence !== "limit_reset";
   const showSameConversation = kind === "routine" && allowsSameConversation && recurrence !== "none";
   // The lent computer is offered only where it can work, and never to a routine that keeps one conversation.
-  const sameConversationOn = showSameConversation && sameConversation, showLend = kind === "routine" && !isRoomGoal && !creatingBot && existingRoutine?.sourceThreadId === undefined && (state.config?.routineLending === true || existingRoutine?.useLentComputer === true);
+  const sameConversationOn = showSameConversation && sameConversation, lendAllowed = !sameConversationOn && recurrence !== "limit_reset", showLend = kind === "routine" && !isRoomGoal && !creatingBot && existingRoutine?.sourceThreadId === undefined && (state.config?.routineLending === true || existingRoutine?.useLentComputer === true);
   const cloudHome = state.config?.cloudHome === true;
   const at = fromLocalDateAndTime(date, startTime, existingRoutine || existingCall ? initialAt : undefined);
   const endAt = at + durationMinutes * 60_000;
@@ -500,7 +500,7 @@ export function EventEditor({
           continuity: routineTarget === "bot" && recurrence !== "none" && continuity,
           sameConversation: showSameConversation ? sameConversation
             : !allowsSameConversation && existingRoutine?.sameConversation ? false : undefined,
-          runOnStartup: recurrence !== "none" && runOnStartup, ...(showLend ? { useLentComputer: routineTarget === "bot" && !sameConversationOn && lendComputer } : {}),
+          runOnStartup: recurrence !== "none" && runOnStartup, ...(showLend ? { useLentComputer: routineTarget === "bot" && lendAllowed && lendComputer } : {}),
           attachments: routineTarget === "room-goal" ? [] : attachments as RoutineContextAttachment[],
           ...(routineTarget === "bot" ? { resultsThreadId, computer: runOn === "cloud" ? null : computer } : {}),
         };
@@ -952,7 +952,7 @@ export function EventEditor({
           </div>
           {kind === "routine" && !isRoomGoal && recurrence !== "none" && <RoutineOptionCheckbox label={t("routines.continuityLabel")} help={t("routines.continuityHelp")} checked={continuity} onChange={setContinuity} indented={advanced} />}
           {showSameConversation && <RoutineOptionCheckbox label={t("routines.sameConversationLabel")} help={t("routines.sameConversationHelp")} checked={sameConversation} onChange={setSameConversation} indented={advanced} />}
-          {showLend && !sameConversationOn && <RoutineOptionCheckbox label={t("routines.editor.lentComputerLabel")} help={t("routines.editor.lentComputerHelp")} checked={lendComputer} onChange={setLendComputer} indented={advanced} />}
+          {showLend && lendAllowed && <RoutineOptionCheckbox label={t("routines.editor.lentComputerLabel")} help={t("routines.editor.lentComputerHelp")} checked={lendComputer} onChange={setLendComputer} indented={advanced} />}
 
           {advanced && attachmentsRow}
 
