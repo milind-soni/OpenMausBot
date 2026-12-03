@@ -29,23 +29,27 @@ describe("groupDisplayName", () => {
 describe("groupDisplayBulletin", () => {
   const departmentEnglish =
     "Default team group for the Server department. Start a new thread for each project, request, or discussion.";
+  const teamEnglish = "Default all-team coordination group. Use threads here to coordinate across departments and keep everyone aligned.";
 
-  it("localizes the default department group bulletin in Italian", () => {
+  it("localizes the default department and all-team bulletins, keeping any lines added under them", () => {
     setLocale("it");
-    expect(
-      groupDisplayBulletin({
-        bulletin: departmentEnglish,
-        section: "Server",
-        defaultKind: "department",
-      }),
-    ).toBe(
+    expect(groupDisplayBulletin({ bulletin: departmentEnglish })).toBe(
       "Chat di gruppo predefinita del reparto Server. Avvia una nuova conversazione per ogni progetto, richiesta o discussione.",
+    );
+    expect(groupDisplayBulletin({ bulletin: `${teamEnglish}\nShip on Fridays.` })).toBe(
+      "Chat di gruppo predefinita per coordinare tutto il team. Usa le conversazioni qui per coordinarti tra i reparti e tenere tutti allineati.\nShip on Fridays.",
     );
   });
 
-  it("keeps a customized bulletin untouched", () => {
+  it("shows an edited or cleared bulletin of a default group as written", () => {
     setLocale("it");
-    const custom = "Our own launch instructions.";
-    expect(groupDisplayBulletin({ bulletin: custom, section: "Server", defaultKind: "department" })).toBe(custom);
+    expect(groupDisplayBulletin({ bulletin: "Our own launch instructions." })).toBe("Our own launch instructions.");
+    expect(groupDisplayBulletin({ bulletin: `Read this first.\n${departmentEnglish}` })).toBe(`Read this first.\n${departmentEnglish}`);
+    expect(groupDisplayBulletin({ bulletin: "" })).toBe("");
+  });
+
+  it("reads the default in English as English", () => {
+    expect(groupDisplayBulletin({ bulletin: departmentEnglish })).toBe(departmentEnglish);
+    expect(groupDisplayBulletin({ bulletin: teamEnglish })).toBe(teamEnglish);
   });
 });

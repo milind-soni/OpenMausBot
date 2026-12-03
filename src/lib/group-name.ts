@@ -15,25 +15,14 @@ export function groupDisplayName(group: { name: string; defaultKind?: "team" | "
   return group.name;
 }
 
-/** Default groups save their opening bulletin in English; show it in the viewer's language until someone edits it. */
-export function groupDisplayBulletin(group: {
-  bulletin: string;
-  section?: string | null;
-  defaultKind?: "team" | "department";
-}): string {
-  const first = group.bulletin.split("\n")[0] ?? "";
-  if (group.defaultKind === "department" || DEPARTMENT_BULLETIN.test(first)) {
-    const name = group.section?.trim() || DEPARTMENT_BULLETIN.exec(first)?.[1]?.trim();
-    if (name) {
-      const localized = t("team.defaultGroup.departmentBulletin", { name });
-      const rest = group.bulletin.slice(first.length);
-      return localized + rest;
-    }
-  }
-  if (group.defaultKind === "team" || first === TEAM_BULLETIN) {
-    const localized = t("team.defaultGroup.teamBulletin");
-    const rest = group.bulletin.slice(first.length);
-    return localized + rest;
-  }
+/** Default groups save their opening bulletin in English; show it in the viewer's language while its first line is still
+ * that English. An edited or cleared bulletin is shown as written. */
+export function groupDisplayBulletin(group: { bulletin: string }): string {
+  const newline = group.bulletin.indexOf("\n");
+  const first = newline < 0 ? group.bulletin : group.bulletin.slice(0, newline);
+  const rest = group.bulletin.slice(first.length);
+  const department = DEPARTMENT_BULLETIN.exec(first)?.[1];
+  if (department) return t("team.defaultGroup.departmentBulletin", { name: department }) + rest;
+  if (first === TEAM_BULLETIN) return t("team.defaultGroup.teamBulletin") + rest;
   return group.bulletin;
 }
