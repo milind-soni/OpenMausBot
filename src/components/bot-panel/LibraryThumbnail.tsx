@@ -35,5 +35,5 @@ export function LibraryThumbnail({ file, message }: { file: TranscriptFileAttach
     };
   }, [picture, key, file.path, threadId, messageId]);
   if (!picture || src?.key !== key) return <FileTypeIcon name={file.name} size={14} />;
-  return <img data-library-thumbnail="" src={src.url} alt="" className="size-8 shrink-0 rounded-md object-cover" />;
+  return <img data-library-thumbnail="" src={src.url} alt="" onError={() => setSrc(null)} className="size-8 shrink-0 rounded-md object-cover" />;
 }

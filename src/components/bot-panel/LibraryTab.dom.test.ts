@@ -147,6 +147,9 @@ it("draws a shared picture small in front of its name, and keeps the file-type i
     const pictures = [...host.querySelectorAll<HTMLImageElement>("[data-library-thumbnail]")];
     expect(pictures.map((image) => image.getAttribute("src"))).toEqual(["blob:chart"]);
     expect(pictures[0]!.closest("button")!.textContent).toContain("chart.png");
+    act(() => { pictures[0]!.dispatchEvent(new Event("error")); });
+    expect(host.querySelector("[data-library-thumbnail]")).toBeNull();
+    expect([...host.querySelectorAll("button")].some((button) => button.textContent?.includes("chart.png"))).toBe(true);
     act(() => root.unmount());
     expect(revoked).toEqual(["blob:chart"]);
     root = createRoot(host);
