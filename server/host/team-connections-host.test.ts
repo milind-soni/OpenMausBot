@@ -351,10 +351,10 @@ describe("apps each person connects", () => {
         made.host.appsSeen({ granola_mcp: { connected: true } });
         expect(granola()).toBe(true);
         const calls = made.composio.connectedServices.mock.calls.length;
-        made.composio.connectedServices.mockImplementation(async () => ({ ...calendar, granola_mcp: calendar.googlecalendar }) as never);
+        made.composio.connectedServices.mockImplementation(() => new Promise(() => {}));
         landOld();
         await vi.waitFor(() => expect(made.composio.connectedServices.mock.calls.length, "read again after the old read").toBe(calls + 1));
-        expect(granola(), "the old read did not undo it").toBe(true);
+        expect(granola(), "the old read did not undo it, before the new read lands").toBe(true);
       } finally {
         clock.mockRestore();
       }

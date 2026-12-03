@@ -51,12 +51,12 @@ export function signsInOnlyElsewhere(url: string): boolean {
 const ownName = (value: string) => value.toLowerCase().replace(/[-_\s]*mcp$/, "").replace(/[-_\s.]/g, "");
 
 /** The app whose own host this is: granola.ai or mcp.granola.ai. A subdomain of anyone's (abcd.supabase.co, notes.vercel.app,
- * someone.github.io) is a tenant's, not the app's, so it names none; nor does an IP address or a localhost name. */
+ * someone.github.io) is a tenant's, not the app's, so it names none; nor does an IP address or a local network name. */
 function hostName(url: string): string {
   if (!URL.canParse(url)) return "";
   const labels = new URL(url).hostname.toLowerCase().split(".");
   const own = labels.length === 2 || (labels.length === 3 && labels[0] === "mcp");
-  return own && /^[a-z]{2,}$/.test(labels.at(-1)!) && labels.at(-1) !== "localhost" ? ownName(labels.at(-2)!) : "";
+  return own && /^[a-z]{2,}$/.test(labels.at(-1)!) && !["localhost", "local"].includes(labels.at(-1)!) ? ownName(labels.at(-2)!) : "";
 }
 
 /** The app connected in Apps that a server is named for ("granola" for granola_mcp) or else hosted by (mcp.granola.ai). */

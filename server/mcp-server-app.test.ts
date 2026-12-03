@@ -71,6 +71,7 @@ describe("the connected app an MCP server stands for", () => {
     ["notes", "https://notes.vercel.app/mcp", ["vercel"]],
     ["pages", "https://someone.github.io/mcp", ["github"]],
     ["notes", "http://granola.localhost:3000/mcp", ["granola_mcp"]],
+    ["notes", "http://granola.local:3000/mcp", ["granola_mcp"]],
   ])("points %s at %s to no app when none connected matches", (name, url, connected) => {
     expect(connectedMcpServerApp(name, url, connected)).toBeNull();
   });
