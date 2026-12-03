@@ -7661,6 +7661,7 @@
   "grokMove.alreadyHere": "已在這裡：{names}",
   "grokMove.unreadable": "無法讀取：{names}",
   "grokMove.notAdded": "無法新增：{names}",
+  "grokMove.warning.mergedFields": "{name} 的各部分在標題、說明或指示上不一致。已保留較長的文字；匯入後請檢查。",
   "grokMove.isHere": "{name} 已在這裡",
   "engines.defaultName.claudeApi": "Claude（API 金鑰）",
   "engines.defaultName.chatgpt": "ChatGPT 方案",

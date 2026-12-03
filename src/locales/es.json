@@ -6160,6 +6160,7 @@
   "settings.page.importExport": "Importar y exportar",
   "settings.data.takeOut": "Llevarte cosas",
   "settings.import.grokTitle": "Pasar desde Grok Bot",
+  "grokMove.warning.mergedFields": "Las partes de {name} no coincidían en el título, la descripción ni las instrucciones. Se conservó el texto más largo; revísalo después de importar.",
   "settings.import.appsTitle": "Desde tus apps de IA",
   "settings.data.move": "Mover a {place}",
   "settings.data.storage": "Almacenamiento",

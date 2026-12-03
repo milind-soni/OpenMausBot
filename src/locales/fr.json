@@ -3494,6 +3494,7 @@
   "settings.page.importExport": "Importer et exporter",
   "settings.data.takeOut": "Exporter des choses",
   "settings.import.grokTitle": "Passer de Grok Bot",
+  "grokMove.warning.mergedFields": "Les parties de {name} ne concordaient pas sur le titre, la description ou les instructions. Le texte le plus long a été conservé ; vérifiez-le après l’importation.",
   "settings.import.appsTitle": "Depuis vos apps d'IA",
   "backup.import": "Importer une sauvegarde",
   "settings.data.move": "Déplacer vers {place}",

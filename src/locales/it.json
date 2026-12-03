@@ -8700,6 +8700,7 @@
   "grokMove.alreadyHere": "Già presenti: {names}",
   "grokMove.unreadable": "Non leggibili: {names}",
   "grokMove.notAdded": "Non aggiunti: {names}",
+  "grokMove.warning.mergedFields": "Le parti di {name} non concordavano su titolo, descrizione o istruzioni. È stato tenuto il testo più lungo; controllalo dopo l’importazione.",
   "grokMove.isHere": "{name} è qui",
   "engines.defaultName.claudeApi": "Claude (chiave API)",
   "engines.defaultName.chatgpt": "Piano ChatGPT",

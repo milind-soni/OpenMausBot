@@ -3779,6 +3779,7 @@
   "settings.page.importExport": "Імпорт і експорт",
   "settings.data.takeOut": "Забрати своє",
   "settings.import.grokTitle": "Переїзд із Grok Bot",
+  "grokMove.warning.mergedFields": "Частини {name} розходилися в назві, описі або інструкціях. Залишено довший текст; перевірте його після імпорту.",
   "settings.import.appsTitle": "З ваших застосунків ШІ",
   "settings.data.move": "Перенести на {place}",
   "settings.data.storage": "Сховище",

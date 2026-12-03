@@ -7433,6 +7433,7 @@
   "settings.page.importExport": "가져오기 및 내보내기",
   "settings.data.takeOut": "내보내기",
   "settings.import.grokTitle": "Grok Bot에서 옮겨 오기",
+  "grokMove.warning.mergedFields": "{name}의 각 부분이 제목, 설명, 지시에서 서로 달랐어요. 더 긴 텍스트를 남겼으니 가져온 뒤에 확인하세요.",
   "settings.data.move": "{place}(으)로 옮기기",
   "settings.data.storage": "저장 공간",
   "settings.desktops.automation": "자동화",
