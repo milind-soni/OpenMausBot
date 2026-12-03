@@ -142,7 +142,7 @@ export function createCacheKeepWarm(deps: KeepWarmDeps) {
   const retryLater = (w: Window, now: number) => {
     disarm(w);
     const untilCold = w.lastRequestAt + CACHE_TTL_MS - now;
-    if (untilCold <= BUSY_RETRY_MS) return end(w, "the bot stayed busy until the cache went cold");
+    if (untilCold <= BUSY_RETRY_MS) return end(w, w.deadline <= now + untilCold ? null : "the bot stayed busy until the cache went cold");
     if (now + BUSY_RETRY_MS >= w.deadline) return end(w, null);
     w.nextPingAt = now + BUSY_RETRY_MS;
     w.pending = deps.after(BUSY_RETRY_MS, () => { void ping(w); });
@@ -171,6 +171,7 @@ export function createCacheKeepWarm(deps: KeepWarmDeps) {
         // A turn that failed or came back empty says nothing about why the last window stopped: keep that reason.
         if (!w && priorWhy && windowMs !== null && (!turn.ok || (turn.contextTokens ?? 0) < MIN_CONTEXT_TOKENS)) {
           stoppedWhy.set(target.threadId, priorWhy);
+          if (hadLast) deps.changed(target);
           return;
         }
         if (w) end(w, null);

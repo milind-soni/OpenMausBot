@@ -178,6 +178,31 @@ describe("cache keep-warm", () => {
     expect(stuck.liveTimers()).toBe(0);
   });
 
+  it("ends quietly when the window closes before the cache goes cold on a busy bot", async () => {
+    const h = harness();
+    h.state.windowMs = CACHE_TTL_MS - 30_000;
+    h.state.busy = true;
+    h.keepWarm.noteTurnCompleted(T, BIG);
+    await h.advance(CACHE_TTL_MS);
+    expect(h.pings).toEqual([]);
+    expect(h.keepWarm.status("t1")).toBeUndefined();
+  });
+
+  it("tells the UI when a failed turn drops the last ping but keeps the stop reason", async () => {
+    const changed: string[] = [];
+    const h = harness({ changed: (target) => { changed.push(target.threadId); } });
+    h.keepWarm.noteTurnCompleted(T, BIG);
+    await h.advance(PING_AFTER_MS);
+    expect(h.pings).toHaveLength(1);
+    h.state.ineligible = "the thread was deleted";
+    await h.advance(PING_AFTER_MS);
+    expect(h.keepWarm.status("t1")).toMatchObject({ state: "stopped", last: expect.anything() });
+    changed.length = 0;
+    h.keepWarm.noteTurnCompleted(T, { ok: false, contextTokens: 200_000 });
+    expect(h.keepWarm.status("t1")).toEqual({ state: "stopped", stopped: "the thread was deleted" });
+    expect(changed).toEqual(["t1"]);
+  });
+
   it("keeps the stop reason when a failed or empty turn follows, and clears it after a good one", async () => {
     const h = harness();
     h.state.ineligible = null;
