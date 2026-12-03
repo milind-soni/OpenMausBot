@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { jsxFolderPageHtml } from "../../shared/app-frame/jsx-page.ts";
@@ -299,7 +299,7 @@ describe("a moved Bot's pages and files, sent through the link", () => {
     return { link, send, move };
   }
   const tree = (folder: string): string[] => readdirSync(folder, { withFileTypes: true, recursive: true })
-    .filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name).slice(folder.length + 1).split(sep).join("/")).sort();
+    .filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name).slice(folder.length + 1).replaceAll("\\", "/")).sort();
   const cards = (store: Store, botId: string) => (store.bot(botId)?.tasks ?? []).filter((task) => task.title === TITLE)
     .flatMap((task) => store.messagesFor(task.threadId)).map((row) => ({ kind: row.kind, title: row.app?.title, live: row.app?.live, rev: row.app?.rev }));
 
