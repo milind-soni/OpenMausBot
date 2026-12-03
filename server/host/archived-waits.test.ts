@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { HandoffView } from "../coordinator.ts";
 import type { StoreChange } from "../store.ts";
-import { archivedThread, releaseArchivedWaits, WAIT_THREAD_ENDED_REASON, watchArchivedWaits } from "./archived-waits.ts";
+import { archivedThread, releaseArchivedWaits, startArchivedWaits, WAIT_THREAD_ENDED_REASON, watchArchivedWaits } from "./archived-waits.ts";
 
 const tasks: Record<string, { threadId: string; archivedAt?: number }[]> = {
   ops: [{ threadId: "t-archived", archivedAt: 5 }, { threadId: "t-open" }],
@@ -63,5 +63,20 @@ describe("questions parked in an archived thread", () => {
     expect(released).toEqual(["t-archived", "t-room-archived"]);
     stop();
     expect(listener).toBeUndefined();
+  });
+
+  it("starts at boot: sweeps the archived threads, then watches; nothing reads the coordinator before that", () => {
+    const calls: string[] = [];
+    let listener: ((change: StoreChange) => void) | undefined;
+    const coordinator = {
+      active: () => { calls.push("active"); return [node("t-archived", "waiting")]; },
+      releaseParkedIn: (threadId: string) => { calls.push(threadId); },
+    };
+    const watched = { ...store, onChange: (next: (change: StoreChange) => void) => { listener = next; return () => { listener = undefined; }; } };
+    expect(listener).toBeUndefined();
+    startArchivedWaits(watched, coordinator);
+    expect(calls).toEqual(["active", "t-archived"]);
+    listener!({ type: "bot", botId: "ops", threadId: "t-archived" });
+    expect(calls).toEqual(["active", "t-archived", "t-archived"]);
   });
 });
