@@ -208,6 +208,16 @@ describe("Test of a signed-in MCP server that refuses the access token it was se
     } finally { await close(); }
   });
 
+  it("keeps the sign-in another Test renewed while this one was refused", async () => {
+    const { oauth, mcp, mcpOAuth, test, close } = await signedIn();
+    try {
+      const results = await Promise.all([test(), test()]);
+      expect(results.some((result) => result?.ok)).toBe(true);
+      expect(oauth.counts.refresh).toBe(1);
+      expect(mcpOAuth.authState("granola", mcp.url)).toBe("signed-in");
+    } finally { await close(); }
+  });
+
   it("ends the sign-in when the refresh is refused", async () => {
     const { oauth, mcp, mcpOAuth, test, close } = await signedIn({ rejectRefresh: true });
     try {
