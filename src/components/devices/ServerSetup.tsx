@@ -103,7 +103,7 @@ function Progress({ view, advanced, children }: { view: InstallView; advanced: b
                 <span className="sr-only">{t(STATE_WORD[state])}: </span>{t(STEP_KEYS[step], { host: hostOf(view.target), app: productName() })}
               </span>
               {state === "running" && view.detail && <span role="status" className={BODY}>{t(DETAIL_KEYS[view.detail], { app: productName() })}</span>}
-              {step === "check" && state === "done" && facts && <span data-setup-machine="" className="text-[12px] leading-4 text-ink-tertiary">{facts}</span>}
+              {step === "check" && state !== "waiting" && state !== "running" && facts && <span data-setup-machine="" className="text-[12px] leading-4 text-ink-tertiary">{facts}</span>}
               {state === "failed" && children}
             </div>
           </li>
