@@ -10852,6 +10852,7 @@
   "server.outside.engineRefusal": "AI ของบอทนี้ทำงานแบบนั้นไม่ได้ {why}",
   "server.outside.engineRefusalOldConversation": "บทสนทนานี้สร้างก่อนที่คลาวด์จะเป็นของคุณคนเดียว และ AI ของบอทนี้ทำงานในบทสนทนานี้ไม่ได้ เริ่มบทสนทนาใหม่",
   "server.memory.movedNote": "ย้ายบันทึกนี้มาจากที่เก็บเดิมของบอท จึงย้อนกลับจากที่นี่ไม่ได้",
+  "server.email.moved": "ย้ายข้อความ {count} รายการใน {address} ไปที่ {mailbox}",
   "server.email.sent": "ส่งจาก {address} ถึงผู้รับ {count} ราย",
   "serverError.secret.mailboxAlreadyConnected": "เชื่อมต่อกล่องจดหมายนี้ไว้แล้ว",
   "serverError.secret.emailAndPassword": "ป้อนที่อยู่อีเมลและรหัสผ่าน",

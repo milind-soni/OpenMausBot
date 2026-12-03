@@ -146,9 +146,10 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     const allowed = dump().argv[dump().argv.indexOf("--allowedTools") + 1]!.split(",");
     expect(allowed).toContain("mcp__email__EMAIL_READ_MESSAGE");
     expect(allowed).not.toContain("mcp__email__EMAIL_SEND_MESSAGE");
+    expect(allowed).not.toContain("mcp__email__EMAIL_MOVE_MESSAGES");
 
     const mail = await proxy("email");
-    expect((await mail.list()).tools.map((tool: { name: string }) => tool.name)).toEqual(["EMAIL_LIST_MAILBOXES", "EMAIL_LIST_MESSAGES", "EMAIL_SEARCH_MESSAGES", "EMAIL_READ_MESSAGE", "EMAIL_SEND_MESSAGE", "EMAIL_SAVE_DRAFT"]);
+    expect((await mail.list()).tools.map((tool: { name: string }) => tool.name)).toEqual(["EMAIL_LIST_MAILBOXES", "EMAIL_LIST_MESSAGES", "EMAIL_SEARCH_MESSAGES", "EMAIL_READ_MESSAGE", "EMAIL_SEND_MESSAGE", "EMAIL_SAVE_DRAFT", "EMAIL_MOVE_MESSAGES"]);
     const listed = await mail.call("EMAIL_LIST_MESSAGES", { limit: 50 });
     expect(listed.isError, listed.text).toBe(false);
     const messages = JSON.parse(listed.text).messages as Array<{ uid: number; subject: string }>;
