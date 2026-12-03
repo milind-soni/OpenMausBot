@@ -157,6 +157,7 @@
   "postiz.error.testFailed": "Accesso fatto, ma non è stato possibile caricare gli strumenti di Postiz: {reason} Collega di nuovo.",
   "table.title": "Tabella",
   "table.search": "Cerca in tutte le righe…",
+  "table.searchShort": "Cerca…",
   "table.wrap": "Testo a capo",
   "table.copy": "Copia i risultati come CSV",
   "table.copyPlain": "Copia tabella",
