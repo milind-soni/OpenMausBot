@@ -1,4 +1,5 @@
 {
+  "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Bản nháp",
   "chat.draftBlock.edited": "Đã sửa",
   "chat.draftBlock.copy": "Sao chép",
@@ -2104,6 +2105,7 @@
   "task.chip": "Luồng",
   "task.newShort": "Luồng mới",
   "task.sharedChat": "Trò chuyện chung",
+  "task.mainThread": "Chính",
   "task.matching": "{count} luồng phù hợp",
   "task.list": "Luồng",
   "task.namedList": "Luồng của {name}",

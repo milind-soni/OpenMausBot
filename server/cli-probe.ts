@@ -1,5 +1,5 @@
 // Settings → engines "Test": run a CLI's `--version` with only PATH, never inherited credentials.
-import { PROVIDER_CREDENTIAL_ENV, stripWorkspaceCredentialEnv } from "./config.ts";
+import { PROVIDER_CREDENTIAL_ENV, stripCredentialEnv, stripWorkspaceCredentialEnv } from "./config.ts";
 import { clientInstall } from "./contracts.ts";
 import type { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
 import { notThisCli } from "./drivers/acp/version-probe.ts";
@@ -61,7 +61,7 @@ function runVersion(cli: string, driver: (typeof BUILT_IN_DRIVERS)[number] | und
 export function cliProbeEnvironment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, PATH: augmentedPath() };
   stripWorkspaceCredentialEnv(env);
-  for (const key of PROVIDER_CREDENTIAL_ENV) delete env[key];
+  stripCredentialEnv(env, PROVIDER_CREDENTIAL_ENV);
   return env;
 }
 

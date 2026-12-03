@@ -82,7 +82,6 @@ it("keeps live room questions fenced but allows task changes after their turn se
       ["DELETE", `/api/groups/${room.id}/tasks/${spareThreadId}`],
     ];
     const fenced: Array<[string, string, unknown?]> = [
-      ["PATCH", `/api/groups/${room.id}/tasks/${room.threadId}`, { title: "Renamed live task" }],
       ["DELETE", `/api/groups/${room.id}/tasks/${room.threadId}`],
       ...changes.slice(3, 5),
     ];
@@ -92,6 +91,7 @@ it("keeps live room questions fenced but allows task changes after their turn se
     const beside = await api<{ task: GroupTask }>("POST", `/api/groups/${room.id}/tasks`, { title: "Task beside the question" });
     expect(beside.status, "a new task while live").toBe(201);
     expect((await api("PATCH", `/api/groups/${room.id}/tasks/${spareThreadId}`, { title: "Renamed while live" })).status).toBe(200);
+    expect((await api("PATCH", `/api/groups/${room.id}/tasks/${room.threadId}`, { title: "Renamed live task" })).status, "a rename of the live task").toBe(200);
     expect((await api("POST", `/api/groups/${room.id}/tasks/${room.threadId}`, {})).status).toBe(200);
     expect((await api("DELETE", `/api/groups/${room.id}/tasks/${beside.body.task.threadId}`)).status).toBe(200);
     expect(await question()).toMatchObject({ requestType: "question", requestId });

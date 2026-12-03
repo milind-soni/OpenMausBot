@@ -1,4 +1,5 @@
 {
+  "grokMove.connector.title": "MausBot MCP",
   "chat.draftBlock.title": "Brouillon",
   "chat.draftBlock.edited": "Modifié",
   "chat.draftBlock.copy": "Copier",
@@ -1164,6 +1165,7 @@
   "task.chip": "Fil",
   "task.newShort": "Nouveau fil",
   "task.sharedChat": "Conversation partagée",
+  "task.mainThread": "Principal",
   "task.matching": "{count} fils correspondants",
   "task.list": "Fils",
   "task.noMatch": "Rien ne correspond à « {query} »",
