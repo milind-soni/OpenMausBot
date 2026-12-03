@@ -18,7 +18,8 @@ const RAIL_BUTTON = "relative flex size-7 shrink-0 items-center justify-center r
 const buttonClass = (open = false) => cn(RAIL_BUTTON, open && "bg-ink/[0.06] text-ink");
 
 const DIAL_STROKE = 2;
-const DIAL_INK: Record<MeterBand, string> = { ok: "text-success", near: "text-warning", full: "text-danger" };
+// Quiet ink while there is room; colour only once the plan nears its limit.
+const DIAL_INK: Record<MeterBand, string> = { ok: "text-ink-tertiary", near: "text-warning", full: "text-danger" };
 
 /** The ring round the Plan & billing button: the plan's use, drawn clockwise from the top. */
 export function UsageDial({ percent, size = 36 }: { percent: number; size?: number }) {
