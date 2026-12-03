@@ -74,6 +74,8 @@ export type KnownLentComputer = {
   lastSeenAt: number; lastUsedAt: number | null; scopes: { folders: number; terminal: boolean; screen: boolean; internet: boolean; chrome: boolean };
   /** The person typed this turn's line on it: the session that sent the line lends it, online now. */
   typing?: true;
+  /** Local environment UUIDs reported by this desktop, for strong cross-source device correlation. */
+  environments?: string[];
 };
 /** The bot an action is for, so the lent computer's menu can name it with its colour. */
 export type ActingBot = { name: string; color: string };
@@ -294,16 +296,19 @@ export class SharedComputers {
     const records = this.lent?.list(principal) ?? [];
     const known = records.map((record): KnownLentComputer => {
       const entry = this.chosen(principal, record.id);
+      const environments = entry?.registration.environments ?? record.environments;
       return { ...(record.id === typing?.registration.id ? { typing: true as const } : {}), id: record.id, name: record.name, platform: record.platform, online: entry ? this.online(entry) : false, busy: (entry?.jobs.size ?? 0) > 0,
         lent: record.stoppedAt === null, lastSeenAt: entry ? Math.max(entry.seen, record.lastSeenAt) : record.lastSeenAt, lastUsedAt: record.lastUsedAt,
-        scopes: { folders: record.folders, terminal: record.terminal, screen: record.screen, internet: record.internet === true, chrome: record.chrome === true } };
+        scopes: { folders: record.folders, terminal: record.terminal, screen: record.screen, internet: record.internet === true, chrome: record.chrome === true },
+        ...(environments?.length ? { environments } : {}) };
     });
     // Two computers with one name share one record, kept for the newer, so the one they type on can have none: listed live.
     const unrecorded = typing && !records.some(record => record.id === typing.registration.id) ? [typing] : [];
     return [
       ...unrecorded.map(({ registration, jobs, seen }): KnownLentComputer => ({ typing: true, id: registration.id, name: registration.name, platform: registration.platform ?? null,
         online: true, busy: jobs.size > 0, lent: true, lastSeenAt: seen, lastUsedAt: null,
-        scopes: { folders: registration.folders.length, terminal: registration.terminal, screen: registration.computer, internet: registration.internet === true, chrome: registration.chrome === true } })),
+        scopes: { folders: registration.folders.length, terminal: registration.terminal, screen: registration.computer, internet: registration.internet === true, chrome: registration.chrome === true },
+        ...(registration.environments?.length ? { environments: registration.environments } : {}) })),
       ...known.filter(computer => computer.typing), ...known.filter(computer => !computer.typing),
     ];
   }

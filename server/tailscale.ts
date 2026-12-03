@@ -5,6 +5,7 @@ import { homedir, networkInterfaces } from "node:os";
 import { join } from "node:path";
 
 import {
+  DEFAULT_HTTPS_SERVE_PORTS,
   parseTailscaleProfiles,
   pickAvailableServePort,
   readTailscaleNetworkJson,
@@ -15,6 +16,8 @@ import {
   type TailscaleNetworkJson,
   type TailscaleProfile,
 } from "../electron/tailnet.mjs";
+
+export { DEFAULT_HTTPS_SERVE_PORTS };
 
 
 function tailscaleCandidates(home = homedir()): string[] {
