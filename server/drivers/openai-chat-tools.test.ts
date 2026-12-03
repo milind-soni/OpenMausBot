@@ -1286,14 +1286,15 @@ describe("structured tool execution boundaries", () => {
     { scenario: "duplicate call IDs", frames: [chunk({ tool_calls: [toolCall(), { ...toolCall(), index: 1 }] }, "tool_calls")] },
     { scenario: "missing call ID", frames: [chunk({ tool_calls: [{ index: 0, type: "function", function: toolCall().function }] }, "tool_calls")] },
     { scenario: "changed call ID", frames: [chunk({ tool_calls: [toolCall()] }), chunk({ tool_calls: [{ index: 0, id: "a_different_call" }] }, "tool_calls")] },
-    { scenario: "truncated tool completion", frames: [chunk({ tool_calls: [toolCall()] }, "length")] },
+    // A local model's call cut off at the window is asked for once more, in smaller parts.
+    { scenario: "truncated tool completion", frames: [chunk({ tool_calls: [toolCall()] }, "length")], requests: 2 },
     { scenario: "tool finish without a call", frames: [chunk({}, "tool_calls")] },
-  ])("rejects $scenario before any tool can execute", async ({ frames }) => {
+  ])("rejects $scenario before any tool can execute", async ({ frames, requests = 1 }) => {
     const f = await fixture((_body, response) => sse(response, frames));
     await f.start();
     expect(await f.completed()).toMatchObject({ ok: false });
     expect(f.effects()).toEqual([]);
-    expect(f.requests).toHaveLength(1);
+    expect(f.requests).toHaveLength(requests);
     expect(f.recorder.events.some((event) => event.type === "request.opened")).toBe(false);
     expect(f.recorder.events.some((event) => event.type === "runtime.error")).toBe(true);
   });
