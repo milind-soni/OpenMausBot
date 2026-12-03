@@ -9,6 +9,7 @@ process.env.OMB_DATA_DIR = mkdtempSync(join(tmpdir(), "omb-skills-library-defaul
 
 const library = await import("./skill-library.ts");
 const skills = await import("./skills.ts");
+const { skillsSystemPrompt } = await import("./skills-index.ts");
 const migration = await import("./skills-library-migration.ts");
 const config = await import("./config.ts");
 const { workspaceDir } = await import("./workspace.ts");
@@ -91,7 +92,7 @@ describe("skills library contract", () => {
       const [skill] = skills.resolveBotSkills(bot, [name]);
       expect(skill).toMatchObject({ name, enabled: false });
       expect(skill!.warnings).toContain("stored skill files changed after review — enablement is blocked");
-      expect(skills.skillsSystemPrompt(bot, [name])).toBe("");
+      expect(skillsSystemPrompt(bot, [name])).toBe("");
     }
 
     writeFileSync(join(library.skillsLibraryRoot(), "skills", name, "SKILL.md"), first, { mode: 0o600 });
@@ -144,7 +145,7 @@ describe("skills library contract", () => {
       const resolved = skills.resolveBotSkills(bot, [name]);
       expect(resolved).toHaveLength(1);
       expect(resolved[0]).toMatchObject({ name, enabled: false, source: "private:test" });
-      expect(skills.skillsSystemPrompt(bot, [name])).toBe("");
+      expect(skillsSystemPrompt(bot, [name])).toBe("");
       expect(skills.listBotSkillsWithOrigin(bot, [name]).library.map((skill) => skill.name)).not.toContain(name);
     } finally {
       library.setLibrarySkillEveryBot(name, false);
@@ -159,7 +160,7 @@ describe("skills library contract", () => {
     expect(skills.resolveBotSkills(bot, [name]).map((skill) => skill.name)).toEqual([name]);
     expect(skills.listSkills(bot)).toEqual([]);
     expect(existsSync(join(workspaceDir(bot), "skills", name))).toBe(false);
-    expect(skills.skillsSystemPrompt(bot, [name])).toContain(
+    expect(skillsSystemPrompt(bot, [name])).toContain(
       JSON.stringify(join(library.skillsLibraryRoot(), "skills", name, "SKILL.md")),
     );
   });

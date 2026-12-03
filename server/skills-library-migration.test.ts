@@ -362,7 +362,24 @@ describe("skills library rollback", () => {
     expect(skills.readManifest(botA)[name]).toMatchObject({ enabled: true, sha256, source: "private:test" });
     expect(skills.listSkills(botA).map((skill) => [skill.name, skill.enabled])).toEqual([[name, true]]);
     expect(skills.resolveBotSkills(botA, undefined).map((skill) => [skill.name, skill.enabled])).toEqual([[name, true]]);
-    expect(skills.skillsSystemPrompt(botA)).toContain(JSON.stringify(join(workspaceDir(botA), "skills", name, "SKILL.md")));
+    expect(skillsSystemPrompt(botA)).toContain(JSON.stringify(join(workspaceDir(botA), "skills", name, "SKILL.md")));
+  });
+
+  it("does not put back a restored copy the person deleted while the library was off", () => {
+    const name = unique("deleted");
+    skills.installSkill(botA, "private:test", [{ path: "SKILL.md", content: SKILL(name) }]);
+    skills.setSkillEnabled(botA, name, true);
+    migration.migrateBotSkillsToLibrary(botA);
+    const bot = { id: botA, assignedSkills: [name] };
+    expect(migration.runSkillsLibraryRollbackSweep({ bots: [bot] }).outcomes).toEqual([expect.objectContaining({ name, outcome: "restored" })]);
+    expect(skills.removeSkill(botA, name)).toEqual({ removed: true });
+
+    // The next boots, with the library still off and the assignment still saved.
+    for (let boot = 0; boot < 2; boot++) {
+      const sweep = migration.runSkillsLibraryRollbackSweep({ bots: [bot] });
+      expect(sweep.outcomes.filter((outcome) => outcome.outcome === "restored")).toEqual([]);
+      expect(skills.listSkills(botA).map((skill) => skill.name)).not.toContain(name);
+    }
   });
 
   it("is idempotent: a second rollback adds no copy, entry or archive slot", () => {
