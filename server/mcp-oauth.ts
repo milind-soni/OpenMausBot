@@ -418,8 +418,8 @@ export class McpOAuthManager {
   async signOut(name: string, url: string): Promise<void> {
     this.cancel(name);
     const record = this.store.get(name, url);
-    this.store.delete(name);
     this.forgetAuthorizationFiles(name);
+    this.store.delete(name);
     const token = record?.tokens?.refresh ?? record?.tokens?.access;
     if (record?.revocationEndpoint && token) {
       await postForm(record.revocationEndpoint, { token }, this.recordClient(name, record) ?? undefined).catch(() => undefined);
@@ -428,9 +428,9 @@ export class McpOAuthManager {
 
   forget(name: string): void {
     this.cancel(name);
+    this.forgetAuthorizationFiles(name);
     this.flows.delete(name);
     this.store.delete(name);
-    this.forgetAuthorizationFiles(name);
   }
 
   /** A sign-in that ended leaves no per-conversation bearer behind for an open proxy. */

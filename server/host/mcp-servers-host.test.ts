@@ -6,7 +6,6 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import type { AppConfig } from "../config.ts";
 import { mcpServerConfigHash } from "../mcp-app-catalog.ts";
-import { mcpAuthFile } from "../mcp-auth-files.ts";
 import { McpOAuthManager } from "../mcp-oauth.ts";
 import { providerToolAllowKey } from "../provider-tool-allow.ts";
 import { VaultStore } from "../vault-store.ts";
@@ -93,12 +92,7 @@ it("moves servers in one bot's folders to that bot once, says so once, and keeps
   host.boot();
   await host.health.settled();
   expect(told, "a second start says nothing new").toHaveLength(2);
-  const irisAuth = join(data, "mcp-auth", createHash("sha256").update("iris").digest("hex").slice(0, 24));
-  mkdirSync(irisAuth, { recursive: true });
-  writeFileSync(join(irisAuth, "token"), "Bearer disposable");
   host.botDeleted("iris");
-  expect(existsSync(irisAuth), "folders stay for a live mount").toBe(true);
-  expect(existsSync(join(irisAuth, "token"))).toBe(false);
   expect(Object.keys(cfg.mcpServers!).sort()).toEqual(["broken", "notes"]);
 });
 
@@ -411,14 +405,6 @@ it("forgets the sign-in of a bot's own web connection when it goes with the bot,
   host.botDeleted("iris");
   expect(cfg.mcpServers).toEqual({});
   expect(oauth.authState("linear_iris", url)).not.toBe("signed-in");
-});
-
-it("surfaces a failed authorization cleanup when a bot goes", () => {
-  const data = mkdtempSync(join(tmpdir(), "omb-mcp-host-"));
-  dirs.push(data);
-  mkdirSync(mcpAuthFile(data, "iris", "thread", "docs", "local"), { recursive: true });
-  const host = createMcpServersHost({ dataDir: data, cfg: () => ({}) as AppConfig, persist: () => {}, bots: () => [IRIS], startsServers: () => true, boxed: () => false, policy: (servers) => servers, tell: () => {} });
-  expect(() => host.botDeleted("iris")).toThrow();
 });
 
 it("still forgets the sign-in when forgetting the server's Vault items fails", () => {

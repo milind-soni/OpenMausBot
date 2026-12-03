@@ -1,5 +1,5 @@
 import type { ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,7 +13,6 @@ import * as procs from "../../procs.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { createAcpDriver, type AcpSupport } from "./core.ts";
-import { mcpAuthBotDir, mcpAuthServerDir } from "../../mcp-gate-config.ts";
 import { mcpAuthFile } from "../../mcp-auth-files.ts";
 import { DATA_DIR } from "../../config.ts";
 
@@ -128,9 +127,13 @@ describe("ACP threads sharing one agent process", () => {
     await f.run("thread-b", { botId: "bot-auth", integrations: { custom } });
     expect(f.spawned).toHaveLength(3);
     const boxes = vi.mocked(procs.spawnCli).mock.calls.filter((call) => call[3] === "bot").map((call) => (call[2] as { box?: { ro?: readonly string[] } }).box);
-    expect(boxes.at(-2)?.ro).toEqual([mcpAuthServerDir("thread-a", "bot-auth", "local", "notes")]);
-    expect(boxes.at(-1)?.ro).toEqual([mcpAuthServerDir("thread-b", "bot-auth", "local", "notes")]);
-    expect(boxes.some((box) => box?.ro?.includes(mcpAuthBotDir("bot-auth")))).toBe(false);
+    for (const box of boxes.slice(-2)) {
+      expect(box?.ro).toHaveLength(1);
+      const folder = box!.ro![0]!;
+      expect(readdirSync(folder)).toEqual(["bearer"]);
+      expect(readFileSync(join(folder, "bearer"), "utf8")).toBe("Bearer disposable");
+    }
+    expect(boxes.at(-2)?.ro).not.toEqual(boxes.at(-1)?.ro);
   });
 
   it("binds only the owner folder its turn names, not another member's", async () => {
@@ -138,7 +141,10 @@ describe("ACP threads sharing one agent process", () => {
     const custom = { notes: { type: "http" as const, url: "https://mcp.example.test/mcp", headers: { Authorization: "Bearer disposable" } } };
     await f.run("thread-a", { botId: "bot-auth", integrations: { custom, customAuth: { ownerFor: () => "p_ada", current: () => true } } });
     const call = vi.mocked(procs.spawnCli).mock.calls.filter((spawn) => spawn[3] === "bot").at(-1);
-    expect((call?.[2] as { box?: { ro?: readonly string[] } } | undefined)?.box?.ro).toEqual([mcpAuthServerDir("thread-a", "bot-auth", "p_ada", "notes")]);
+    const mounts = (call?.[2] as { box?: { ro?: readonly string[] } } | undefined)?.box?.ro ?? [];
+    expect(mounts).toHaveLength(1);
+    expect(readdirSync(mounts[0]!)).toEqual(["bearer"]);
+    expect(readFileSync(join(mounts[0]!, "bearer"), "utf8")).toBe("Bearer disposable");
   });
 
   it("restarts the session when the same thread changes credential owner", async () => {
@@ -148,10 +154,13 @@ describe("ACP threads sharing one agent process", () => {
       await f.run("thread-owner", { botId: "bot-auth", integrations: { custom, customAuth: { ownerFor: () => owner, current: () => true } } });
     }
     const boxes = vi.mocked(procs.spawnCli).mock.calls.filter((call) => call[3] === "bot").map((call) => (call[2] as { box?: { ro?: readonly string[] } }).box?.ro);
-    expect(boxes).toEqual([
-      [mcpAuthServerDir("thread-owner", "bot-auth", "p_ada", "notes")],
-      [mcpAuthServerDir("thread-owner", "bot-auth", "p_ben", "notes")],
-    ]);
+    expect(boxes).toHaveLength(2);
+    expect(boxes[0]).not.toEqual(boxes[1]);
+    for (const mounts of boxes) {
+      expect(mounts).toHaveLength(1);
+      expect(readdirSync(mounts![0]!)).toEqual(["bearer"]);
+      expect(readFileSync(join(mounts![0]!, "bearer"), "utf8")).toBe("Bearer disposable");
+    }
   });
 
   it("binds only the server folders the turn keeps, so a scoped-out server's bearer stays off the box", async () => {
@@ -162,7 +171,10 @@ describe("ACP threads sharing one agent process", () => {
     };
     await f.run("thread-scoped", { botId: "bot-auth", integrations: { custom }, toolScope: { allow: ["native:*", "mcp:notes:*"] } });
     const call = vi.mocked(procs.spawnCli).mock.calls.filter((spawn) => spawn[3] === "bot").at(-1);
-    expect((call?.[2] as { box?: { ro?: readonly string[] } } | undefined)?.box?.ro).toEqual([mcpAuthServerDir("thread-scoped", "bot-auth", "local", "notes")]);
+    const mounts = (call?.[2] as { box?: { ro?: readonly string[] } } | undefined)?.box?.ro ?? [];
+    expect(mounts).toHaveLength(1);
+    expect(readdirSync(mounts[0]!)).toEqual(["bearer"]);
+    expect(readFileSync(join(mounts[0]!, "bearer"), "utf8")).toBe("Bearer notes");
     expect(existsSync(mcpAuthFile(DATA_DIR, "bot-auth", "thread-scoped", "docs"))).toBe(false);
   });
 

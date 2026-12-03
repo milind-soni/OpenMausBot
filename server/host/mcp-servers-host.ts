@@ -3,7 +3,6 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { writeFileAtomic } from "../atomic.ts";
-import { forgetMcpBotAuthorization } from "../mcp-auth-files.ts";
 import type { AppConfig } from "../config.ts";
 import { customMcpServers } from "../config.ts";
 import type { McpServerSpec, StdioMcpSpec } from "../contracts.ts";
@@ -222,7 +221,6 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
     botAdd: (current: Record<string, unknown>, body: unknown, botId: string): BotMcpServerAdd => addBotMcpServer(current, body, botId, deps.dataDir, deps.boxed()),
     botKeep: (server: StoredStdioMcpServer, botId: string): BotKept => keepForBot(server, botId, deps.dataDir, deps.boxed()),
     botDeleted(botId: string): void {
-      forgetMcpBotAuthorization(deps.dataDir, botId);
       const before = deps.cfg().mcpServers;
       const next = withoutBotMcpServers(before, botId);
       if (!next) return;

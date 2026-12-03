@@ -403,6 +403,7 @@ export class PeopleConnections {
   /** Test seam and deletion: everything a person connected here. What they connected in the team's own Composio project
    * is removed there too, at once when Composio answers, else by `finishRemovals`. */
   async forgetPerson(person: string): Promise<void> {
+    forgetMcpOwnerAuthorization(this.options.dataDir, person);
     const apps = this.apps();
     if (apps.people[person]) { delete apps.people[person]; this.write("apps.json", apps); }
     const project = this.stored("project-apps.json", projectAppsSchema);
@@ -414,7 +415,6 @@ export class PeopleConnections {
     }
     const keys = this.keys();
     if (keys.people[person]) { delete keys.people[person]; this.write("mcp-keys.json", keys); }
-    forgetMcpOwnerAuthorization(this.options.dataDir, person);
     this.managers.get(person)?.dispose();
     this.managers.delete(person);
     rmSync(join(this.dir, "mcp-oauth", `${person}.json`), { force: true });

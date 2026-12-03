@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type IncomingHttpHeaders } from "node:http";
 import { connect, createServer as createNetServer, type AddressInfo, type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR, ensureDirs, instanceConfigs, NATIVE_DIR, type AppConfig } from "../config.ts";
 import { TurnAuthenticationRefusedError, type ProviderInstance, type SendTurnInput } from "../contracts.ts";
-import { UNGATED_MCP_OUTPUT_TOKENS, mcpAuthServerDir } from "../mcp-gate-config.ts";
+import { UNGATED_MCP_OUTPUT_TOKENS } from "../mcp-gate-config.ts";
 import { botBox } from "../bot-box/box.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { BACKGROUND_CALL_TIMEOUT_MS, BACKGROUND_SETTINGS, backgroundCallArgs } from "./claude-background.ts";
@@ -2887,7 +2887,10 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       enabled.mockRestore();
       spawnSpy.mockRestore();
     }
-    expect(boxes.at(-1)?.box?.ro).toEqual([mcpAuthServerDir("t-scoped-project", undefined, "local", "docs")]);
+    const mounts = boxes.at(-1)?.box?.ro ?? [];
+    expect(mounts).toHaveLength(1);
+    expect(readdirSync(mounts[0]!)).toEqual(["bearer"]);
+    expect(readFileSync(join(mounts[0]!, "bearer"), "utf8")).toBe("Bearer project");
   });
 
   it("survives a malformed or missing project .mcp.json", async () => {

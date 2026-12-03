@@ -273,11 +273,19 @@ describe("McpOAuthManager tokens", () => {
     expect(existsSync(file)).toBe(false);
   });
 
-  it("surfaces a failed authorization cleanup", async () => {
+  it.each(["signOut", "forget"] as const)("keeps the sign-in when %s cleanup fails, and removes the bearer on retry", async (action) => {
     await setup();
+    manager.adopt("docs", mcp.url, { url: mcp.url, state: "signed-in", tokens: { access: "access" } });
     const file = mcpAuthFile(dir, "fixture-bot", "fixture-thread", "docs");
     mkdirSync(file, { recursive: true });
-    expect(() => manager.forget("docs")).toThrow();
+    const remove = () => action === "signOut" ? manager.signOut("docs", mcp.url) : Promise.resolve().then(() => manager.forget("docs"));
+    await expect(remove()).rejects.toThrow();
+    expect(manager.authState("docs", mcp.url)).toBe("signed-in");
+    rmSync(file, { recursive: true });
+    writeMcpAuthorization(file, "Bearer access");
+    await remove();
+    expect(manager.authState("docs", mcp.url)).toBe("none");
+    expect(existsSync(file)).toBe(false);
   });
 });
 

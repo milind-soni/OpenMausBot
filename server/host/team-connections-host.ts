@@ -373,19 +373,18 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
           const original = oauthServers[name], now = mounted[name];
           if (!original || !("url" in original) || !now || !("url" in now) || now.url !== original.url) return true;
           const header = Object.entries(now.headers).find(([key]) => key.toLowerCase() === "authorization")?.[1];
-          if (!header?.startsWith("Bearer ")) return true;
-          const token = header.slice("Bearer ".length).trim();
           if (person && personal.includes(name)) {
             const key = people.key(person, name, original.url);
             if (key && now.headers[key.header] === key.value) return true;
-            return people.oauth(person).isTokenCurrent(name, original.url, token);
+            return header?.startsWith("Bearer ") ? people.oauth(person).isTokenCurrent(name, original.url, header.slice("Bearer ".length).trim()) : false;
           }
           const configured = parseStoredMcpServer(name, deps.cfg().mcpServers?.[name]);
           if (configured.ok && isRemoteMcpServer(configured.server)) {
             const saved = Object.entries(configured.server.headers).find(([key]) => key.toLowerCase() === "authorization")?.[1];
             if (saved === header) return true;
           }
-          return deps.mcpOAuth.isTokenCurrent(name, original.url, token);
+          if (!header?.startsWith("Bearer ")) return false;
+          return deps.mcpOAuth.isTokenCurrent(name, original.url, header.slice("Bearer ".length).trim());
         },
       };
     },
