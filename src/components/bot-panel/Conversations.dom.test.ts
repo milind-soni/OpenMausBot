@@ -272,7 +272,9 @@ describe("a bot's conversations in its panel", () => {
 
   it("groups recent conversations under their folder names, with the main conversation first", () => {
     render(folderBot({ mainThreadId: "main" }));
-    expect(host.querySelector('select')).toBeNull();
+    expect(host.querySelector("select")).toBeNull();
+    expect(listed()).toEqual(["main", "launch", "who"]);
+    click(more());
     expect(listed()).toEqual(["main", "launch", "deck", "pricing", "who"]);
     expect(host.querySelector('[role="list"][aria-label="Finance"] [data-conversation="launch"]')).not.toBeNull();
     expect(host.querySelector('[role="list"][aria-label="Product"] [data-conversation="pricing"]')).not.toBeNull();

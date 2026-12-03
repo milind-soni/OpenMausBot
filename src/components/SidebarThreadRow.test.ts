@@ -60,11 +60,11 @@ describe("archived chats leave the open list", () => {
     ];
     expect(sidebarArchivedThreads(rows, "open", "main").map((task) => task.threadId)).toEqual(["old"]);
     expect(sidebarArchivedThreads(rows, "old", "main").map((task) => task.threadId)).toEqual([]);
-    const aside = archivedAside(rows, rows, "open", "main", "", false);
+    const aside = archivedAside(rows, "open", "main", "", false);
     expect(aside.archived.map((task) => task.threadId)).toEqual(["old"]);
-    expect(aside.open.map((task) => task.threadId)).not.toContain("old");
-    expect(archivedAside(rows, rows, "open", "main", "old", false).archived).toEqual([]);
-    expect(archivedAside(rows, rows, "open", "main", "", true).archived).toEqual([]);
+    expect(rows.filter((task) => !aside.away(task)).map((task) => task.threadId)).not.toContain("old");
+    expect(archivedAside(rows, "open", "main", "old", false).archived).toEqual([]);
+    expect(archivedAside(rows, "open", "main", "", true).archived).toEqual([]);
   });
 });
 

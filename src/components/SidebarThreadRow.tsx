@@ -140,12 +140,11 @@ export function sidebarArchivedThreads<T extends ThreadRowTask>(tasks: T[], acti
   return orderedThreadList(tasks.filter((task) => isArchived(task) && task.pinned !== true && task.threadId !== activeId && task.threadId !== mainId));
 }
 
-/** Search and bulk selection keep every chat in place. Otherwise finished chats move into their own section. */
-export function archivedAside<T extends ThreadRowTask>(ownTasks: T[], visibleTasks: T[], activeId: string, mainId: string | undefined, query: string, selecting: boolean): { archived: T[]; away: (task: { threadId: string }) => boolean; open: T[]; visible: T[] } {
-  const archived = query.trim() || selecting ? [] : sidebarArchivedThreads(ownTasks, activeId, mainId);
+/** Search, bulk selection and Show all keep every chat in place. Otherwise archived chats move into their own section. */
+export function archivedAside<T extends ThreadRowTask>(ownTasks: T[], activeId: string, mainId: string | undefined, query: string, inPlace: boolean): { archived: T[]; away: (task: { threadId: string }) => boolean } {
+  const archived = query.trim() || inPlace ? [] : sidebarArchivedThreads(ownTasks, activeId, mainId);
   const awayIds = new Set(archived.map((task) => task.threadId));
-  const away = (task: { threadId: string }) => awayIds.has(task.threadId);
-  return { archived, away, open: ownTasks.filter((task) => !away(task)), visible: visibleTasks.filter((task) => !away(task)) };
+  return { archived, away: (task) => awayIds.has(task.threadId) };
 }
 
 export function ArchivedThreadGroup<T>({ tasks, renderThread }: { tasks: T[]; renderThread: (task: T) => ReactNode }) {
