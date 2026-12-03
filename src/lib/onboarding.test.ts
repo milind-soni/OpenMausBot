@@ -161,7 +161,7 @@ describe("connecting an AI in the welcome", () => {
   const row = (id: string, driverKind: string, extra: Partial<Row> = {}): Row => ({ id, driverKind, ...extra });
 
   it("recommends a Claude account first, then a ChatGPT plan, and folds every other way under it", () => {
-    const grok = row("grok", "grokAgent");
+    const grok = row("grokBuild", "grokBuild");
     const codex = row("codex", "codex");
     const claudeKey = row("claude-api", "claudeAgent", { access: "api" });
     const claude = row("claude", "claudeAgent");
@@ -174,7 +174,7 @@ describe("connecting an AI in the welcome", () => {
 
   it("recommends in the same order the new-bot default uses: then Gemini, then Grok, then the rest as listed", () => {
     const kimi = row("kimi", "kimiAgent");
-    const grok = row("grok", "grokAgent");
+    const grok = row("grokBuild", "grokBuild");
     const antigravity = row("antigravity", "antigravityAgent");
     expect(aiChoices([kimi, grok, antigravity]).recommended).toBe(antigravity);
     expect(aiChoices([kimi, grok])).toEqual({ recommended: grok, others: [kimi] });
@@ -189,9 +189,9 @@ describe("the welcome's first three ways to connect an AI", () => {
   const first = (rows: Row[]) => firstAis(rows, (r) => r.ready === true).map(({ kind, instance }) => [kind, instance.id]);
 
   it("are Claude, ChatGPT and OpenCode, in that order, whatever order they are listed in", () => {
-    expect(first([row("opencodeGo", "opencodeGo"), row("grok", "grokAgent"), row("codex", "codex"), row("claude", "claudeAgent")]))
+    expect(first([row("opencodeGo", "opencodeGo"), row("grokBuild", "grokBuild"), row("codex", "codex"), row("claude", "claudeAgent")]))
       .toEqual([["claude", "claude"], ["chatgpt", "codex"], ["opencode", "opencodeGo"]]);
-    expect(first([row("grok", "grokAgent")])).toEqual([]);
+    expect(first([row("grokBuild", "grokBuild")])).toEqual([]);
   });
 
   it("use ChatGPT's plan sign-in where it can work here, Codex's own on a Cloud, and one already working first", () => {

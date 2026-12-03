@@ -125,7 +125,8 @@ export const GROK_BUILD_SUPPORT: AcpSupport = {
   driverKind: GROK_BUILD_DRIVER,
   displayName: DISPLAY_NAME,
   get models() { return currentEngineCatalog("grokBuild"); },
-  defaultCli: process.execPath,
+  // A name for Settings only: the engine process is always this app's own runtime (resolveCommand).
+  defaultCli: "grok-build",
   nativeSource: "grokBuild.acp",
   images: true,
   loginNote: LOGIN_NOTE,

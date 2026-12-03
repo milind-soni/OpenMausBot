@@ -62,7 +62,7 @@ describe("Grok Build signed out: the in-app link", () => {
 describe("Grok Build cannot run here", () => {
   it("says why in one line, with nothing to install or paste", () => {
     const html = render(missing, desktop);
-    expect(html).toContain("Grok Build&#x27;s engine files are missing from this install");
+    expect(html).toContain("Grok Build's engine files are missing from this install");
     expect(html).not.toContain("data-device-sign-in");
     expect(html).not.toContain("curl ");
   });

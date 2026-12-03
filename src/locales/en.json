@@ -1807,7 +1807,7 @@
   "cloudSignIn.codex": "ChatGPT",
   "cloudSignIn.codexHint": "Use your ChatGPT plan with Codex.",
   "cloudSignIn.grokBuild": "Grok Build",
-  "cloudSignIn.grokBuildHint": "Use your Grok Build plan. Grok and Cursor are now this one engine.",
+  "cloudSignIn.grokBuildHint": "Use your Grok Build plan. Grok and Cursor are now one AI: Grok Build.",
   "cloudSignIn.opencode": "OpenCode",
   "cloudSignIn.opencodeHint": "Free models, no account needed.",
   "cloudSignIn.apiKey": "Use an API key",

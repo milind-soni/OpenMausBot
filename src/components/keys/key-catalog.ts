@@ -297,7 +297,7 @@ export function looksLikeOtherKey(entry: KeyEntry, value: string): KeyEntry | nu
 }
 
 const INSTANCE_KEYS: Readonly<Record<string, KeyId>> = {
-  openai: "openai", claudeApi: "anthropic", xaiApi: "xai", grok: "xai", openrouter: "openrouter", mistral: "mistral", minimax: "minimax", cerebras: "cerebras",
+  openai: "openai", claudeApi: "anthropic", xaiApi: "xai", openrouter: "openrouter", mistral: "mistral", minimax: "minimax", cerebras: "cerebras",
   groq: "groq", greenference: "greenference", modelgo: "modelgo", meta: "meta", deepseek: "deepseek", opencodeGo: "opencodeGo", openaiCompat: "openaiCompat",
 };
 

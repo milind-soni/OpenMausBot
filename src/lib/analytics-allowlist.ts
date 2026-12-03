@@ -31,7 +31,7 @@ export function credentialProvider(target: unknown): KeyProvider | "other" {
 }
 
 export const ENGINE = [
-  "claude", "codex", "gemini", "cursor", "opencode", "qwen", "hermes", "cline", "custom_acp", "pi", "openai_compat", "grok", "grok_build",
+  "claude", "codex", "gemini", "opencode", "qwen", "hermes", "cline", "custom_acp", "pi", "openai_compat", "grok_build",
   "grok_api", "kimi", "droid", "antigravity", "minimax", "mistral", "cerebras", "groq", "greenference", "modelgo", "meta", "muse_code", "deepseek", "copilot", "command_code", "kiro", "devin", "omp", "mistral_vibe",
 ] as const;
 export type Engine = (typeof ENGINE)[number];
@@ -68,7 +68,7 @@ export const KEY_VIA = ["settings", "computer_panel", "chat_request", "apps", "m
 export type KeyVia = (typeof KEY_VIA)[number];
 export const KEY_RESULT = ["ok", "rejected", "unverified", "error"] as const;
 export type KeyResult = (typeof KEY_RESULT)[number];
-export const SIGN_IN_ENGINE = ["claude", "codex", "grok", "kimi", "cursor", "grok_build", "mistral_vibe"] as const;
+export const SIGN_IN_ENGINE = ["claude", "codex", "kimi", "grok_build", "mistral_vibe"] as const;
 export const SIGN_IN_METHOD = ["code", "device_code", "browser"] as const;
 export type SignInMethod = (typeof SIGN_IN_METHOD)[number];
 export const BOT_SOURCE = ["blank", "template", "preset"] as const;

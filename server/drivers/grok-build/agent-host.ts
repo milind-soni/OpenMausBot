@@ -261,7 +261,7 @@ export class AgentHost {
   }
 
   async closeAll(): Promise<void> {
-    for (const id of [...this.sessions.keys()]) this.close(id);
+    for (const id of this.sessions.keys()) this.close(id);
   }
 }
 
