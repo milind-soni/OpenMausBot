@@ -8093,6 +8093,8 @@
   "memory.upkeep.tidyNow": "Riordina ora",
   "memory.upkeep.notTidied": "Non ancora riordinato.",
   "memory.capacity.title": "Quanto di MEMORY.md si carica",
+  "memory.capacity.askBot": "Chiedi a {name} di sistemarlo",
+  "memory.capacity.askPrompt": "MEMORY.md supera il limite di caricamento ({lines} di {maxLines} righe, {bytes} di {maxBytes}). Riduci questo file o sposta le note più vecchie in file per argomento, così ogni conversazione carica i fatti che contano ancora. Tieni quello che mi serve.",
   "memory.capacity.lines": "Righe",
   "memory.capacity.size": "Dimensione",
   "memory.capacity.used": "{label} in uso",

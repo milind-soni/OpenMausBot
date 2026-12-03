@@ -7847,6 +7847,8 @@
   "memory.upkeep.tidyNow": "Organizar agora",
   "memory.upkeep.notTidied": "A memória ainda não foi organizada.",
   "memory.capacity.title": "Quanto do MEMORY.md é carregado",
+  "memory.capacity.askBot": "Peça a {name} para corrigir",
+  "memory.capacity.askPrompt": "O MEMORY.md passou do limite de carregamento ({lines} de {maxLines} linhas, {bytes} de {maxBytes}). Reduza este arquivo ou mova as anotações mais antigas para arquivos de tópico, para que toda conversa carregue os fatos que ainda importam. Mantenha o que eu ainda preciso.",
   "memory.capacity.lines": "Linhas",
   "memory.capacity.size": "Tamanho",
   "memory.capacity.used": "Uso de {label}",
