@@ -508,7 +508,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
               ) {
                 throw Object.assign(new Error("sendId already belongs to another message"), { status: 409 });
               }
-              return { ok: true as const, queued: true as const, queueId: queued.id, threadId };
+              return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt };
             }
           }
           const current = store.group(group.id);
@@ -550,7 +550,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
               ...(pick ? { pointed: pick } : {}),
             });
             board?.resume();
-            return { ok: true as const, queued: true as const, queueId: queued.id, threadId };
+            return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt };
           }
           const message = startGroupTurn(current.id, lineText, replyTo, sendId, channelMode, undefined, { via, sender: messageSender(auth), trigger, threadId, mentions: lineMentions, ...(pick ? { pointed: pick } : {}) });
           board?.resume();
