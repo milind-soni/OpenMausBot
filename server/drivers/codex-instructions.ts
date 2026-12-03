@@ -65,6 +65,18 @@ const isNonNegativeInt = (value: unknown): value is number => typeof value === "
 const receiptPath = (key: string, nativeThreadId: string) =>
   join(DATA_DIR, "codex-instructions", `${digest(JSON.stringify([key, nativeThreadId]))}.sha256`);
 
+const compactionEpochs = new Map<string, number>();
+const MAX_COMPACTION_EPOCHS = 2_000;
+
+function bumpCompactionEpoch(path: string): void {
+  const next = (compactionEpochs.get(path) ?? 0) + 1;
+  compactionEpochs.delete(path);
+  compactionEpochs.set(path, next);
+  if (compactionEpochs.size > MAX_COMPACTION_EPOCHS) {
+    compactionEpochs.delete(compactionEpochs.keys().next().value!);
+  }
+}
+
 function parseReceipt(raw: string | undefined): CodexInstructionReceipt | null {
   if (!raw) return null;
   const trimmed = raw.trim();
@@ -117,6 +129,7 @@ export function codexDeveloperInstructions(config: unknown, botInstructions: str
 /** Codex compaction drops superseded developer blocks and summarizes user turns, keeping only the thread's configured developerInstructions. */
 export function noteCodexCompaction(key: string, nativeThreadId: string): void {
   const path = receiptPath(key, nativeThreadId);
+  bumpCompactionEpoch(path);
   const previous = readReceipt(path);
   if (!previous) return;
   const compacted: CodexInstructionReceipt = {
@@ -227,9 +240,11 @@ export async function syncCodexInstructions(
     legacyUnchanged ||
     previous?.volatile !== volatileFingerprint ||
     finalRoster !== previous?.roster;
+  const compactionEpoch = compactionEpochs.get(path) ?? 0;
   const commitVolatile = !needsCommit
     ? null
     : () => {
+        if ((compactionEpochs.get(path) ?? 0) !== compactionEpoch) return;
         const committed: CodexInstructionReceipt = {
           ...acknowledged,
           volatile: volatileFingerprint,

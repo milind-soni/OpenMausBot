@@ -1040,7 +1040,13 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
                 }
               }
             } else if (item.type === "reasoning" || item.type === "contextCompaction") {
-              if (item.type === "contextCompaction" && codexThreadId) noteCodexCompaction(threadId, codexThreadId);
+              if (item.type === "contextCompaction" && codexThreadId) {
+                try {
+                  noteCodexCompaction(threadId, codexThreadId);
+                } catch (error) {
+                  console.error(`codex: could not update instruction receipt after compaction: ${error instanceof Error ? error.message : String(error)}`);
+                }
+              }
               emit(item.type === "reasoning" ? { ...base(threadId, turnId), type: "item.updated", itemType: "reasoning", tokens: null } : { ...base(threadId, turnId), type: "context.compacted" });
             }
             break;

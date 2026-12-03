@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { spawn } from "node:child_process";
 import { createConnection, type AddressInfo } from "node:net";
@@ -2517,6 +2517,77 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(recorder.events.filter((e) => e.type === "context.compacted")).toHaveLength(1);
     expect(recorder.events.some((e) => "itemId" in e && e.itemId === "c1")).toBe(false);
     expect(instance.adapter.capabilities.nativeCompaction).toBe(true);
+  });
+
+  it("retains the post-compaction receipt state and finishes the turn if updating the receipt fails during compaction", async () => {
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    process.env.FAKE_CODEX_COMPACTION = "1";
+    try {
+      await create();
+      const threadId = "t-compaction-receipt";
+      const stable = "Stable rules.\n[TEAM ROSTER]\nBot A [id: a]\n[/TEAM ROSTER]";
+      const roster = "\n[TEAM ROSTER]\nBot A [id: a]\n[/TEAM ROSTER]";
+      const { turnId } = await instance.adapter.sendTurn({
+        threadId,
+        text: "carry on",
+        system: stable,
+        systemStable: stable,
+        systemVolatile: "Memory: keep quiet.",
+        systemRoster: roster,
+      });
+      await expect(recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId)).resolves.toMatchObject({ ok: true });
+      expect(recorder.events.filter((e) => e.type === "context.compacted" && e.turnId === turnId)).toHaveLength(1);
+      const started = recorder.events.find((e) => e.type === "session.started" && e.turnId === turnId) as { sessionId: string } | undefined;
+      const receiptPath = join(DATA_DIR, "codex-instructions", `${createHash("sha256").update(JSON.stringify([threadId, started!.sessionId])).digest("hex")}.sha256`);
+      const receipt = JSON.parse(readFileSync(receiptPath, "utf8"));
+      expect(receipt.volatile).toBeUndefined();
+      expect(receipt.injected).toBe(`${stable}${codexSandboxSuffix}`.length);
+
+      // Replacing the receipt file with a directory right before turn/start makes noteCodexCompaction throw EISDIR;
+      // the driver must log it, still emit context.compacted, and finish the turn cleanly.
+      const brokenThread = "t-compaction-write-error";
+      const brokenReceiptPath = join(DATA_DIR, "codex-instructions", `${createHash("sha256").update(JSON.stringify([brokenThread, "codex-thread-1"])).digest("hex")}.sha256`);
+      rmSync(brokenReceiptPath, { recursive: true, force: true });
+      await create({ mode: "resume" });
+      let corruptOnStart = false;
+      const off = instance.adapter.onEvent((event) => {
+        if (corruptOnStart && event.type === "session.started" && event.threadId === brokenThread) {
+          corruptOnStart = false;
+          rmSync(brokenReceiptPath, { force: true });
+          mkdirSync(brokenReceiptPath, { recursive: true });
+        }
+      });
+      try {
+        delete process.env.FAKE_CODEX_COMPACTION;
+        const { turnId: secondTurnId } = await instance.adapter.sendTurn({
+          threadId: brokenThread,
+          text: "seed receipt",
+          system: "Rules.",
+          systemStable: "Rules.",
+          systemVolatile: "",
+        });
+        await expect(recorder.until((e) => e.type === "turn.completed" && e.turnId === secondTurnId)).resolves.toMatchObject({ ok: true });
+        process.env.FAKE_CODEX_COMPACTION = "1";
+        corruptOnStart = true;
+        const { turnId: thirdTurnId } = await instance.adapter.sendTurn({
+          threadId: brokenThread,
+          text: "compact with broken receipt",
+          system: "Rules.",
+          systemStable: "Rules.",
+          systemVolatile: "",
+          resumeCursor: "codex-thread-1",
+        });
+        await expect(recorder.until((e) => e.type === "turn.completed" && e.turnId === thirdTurnId)).resolves.toMatchObject({ ok: true });
+        expect(recorder.events.filter((e) => e.type === "context.compacted" && e.turnId === thirdTurnId)).toHaveLength(1);
+        expect(errorLog).toHaveBeenCalledWith(expect.stringContaining("could not update instruction receipt after compaction"));
+      } finally {
+        off();
+        rmSync(brokenReceiptPath, { recursive: true, force: true });
+      }
+    } finally {
+      errorLog.mockRestore();
+      delete process.env.FAKE_CODEX_COMPACTION;
+    }
   });
 
   it("streams a running command's output to the bus, and names its app-server while the turn runs", async () => {

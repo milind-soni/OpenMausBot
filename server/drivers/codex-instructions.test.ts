@@ -314,4 +314,28 @@ describe("Codex instruction receipts", () => {
     expect(edit2.resetSession).toBe(false);
     expect(request).toHaveBeenCalledTimes(2);
   });
+
+  it("does not let commitVolatile overwrite a compaction reset that occurred before turn acceptance", async () => {
+    const key = randomUUID();
+    const request = vi.fn().mockResolvedValue({});
+    const rules = "x".repeat(40_000);
+    const rosterV1 = "\n[TEAM ROSTER]\nBot A [id: a]\n[/TEAM ROSTER]";
+    const rosterV2 = "\n[TEAM ROSTER]\nBot A [id: a]\nBot B [id: b]\n[/TEAM ROSTER]";
+    const first = await syncCodexInstructions(key, "native", `${rules}${rosterV1}`, "memory v1", false, request, false, true, { roster: rosterV1, configUpdated: true });
+    first.commitVolatile?.();
+
+    // Warm turn edits rules + roster + volatile; compaction arrives before turn/start resolves and calls commitVolatile.
+    const edited = await syncCodexInstructions(key, "native", `${rules}!${rosterV2}`, "memory v2", true, request, false, true, { roster: rosterV2, configUpdated: false });
+    expect(edited.commitVolatile).toBeTypeOf("function");
+    noteCodexCompaction(key, "native");
+    const afterCompact = JSON.parse(readFileSync(receiptPath(key, "native"), "utf8"));
+
+    edited.commitVolatile?.();
+    const persisted = JSON.parse(readFileSync(receiptPath(key, "native"), "utf8"));
+    expect(persisted).toEqual(afterCompact);
+    expect(persisted.instructions).toBe(createHash("sha256").update(rules).digest("hex"));
+    expect(persisted.roster).toBe(createHash("sha256").update(rosterV1).digest("hex"));
+    expect(persisted.injected).toBe(`${rules}${rosterV1}`.length);
+    expect(persisted.volatile).toBeUndefined();
+  });
 });
