@@ -202,7 +202,6 @@ describe("SqliteRegistry: row-based WAL RegistryStore", () => {
     const roomThread = store.createGroupTask(room.id, "Follow-up", false)!;
     store.patchGroupTask(room.id, roomThread.threadId, { pinned: true });
 
-    const live = () => JSON.stringify(persistedBots(store.bots));
     for (let round = 0; round < 3; round++) {
       for (let i = round; i < 40; i += 7) {
         const target = store.bots[i]!, threadId = target.tasks![0]!.threadId;

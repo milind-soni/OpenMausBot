@@ -275,7 +275,7 @@ export class SqliteRegistry implements RegistryStore {
   private cacheBotsFromMemory(bots: readonly BotRecord[]): void {
     this.botRefs = bots.slice();
     this.botIndexById.clear();
-    this.botDigests = new Array(bots.length);
+    this.botDigests = [];
     this.botShells.clear();
     this.botThreads.clear();
     this.botThreadOrders.clear();
@@ -336,9 +336,9 @@ export class SqliteRegistry implements RegistryStore {
         order.push(row.thread_id);
       }
 
-      const bots: BotRecord[] = new Array(botRows.length);
+      const bots: BotRecord[] = [];
       this.botIndexById.clear();
-      this.botDigests = new Array(botRows.length);
+      this.botDigests = [];
       this.botShells.clear();
       this.botThreads.clear();
       this.botThreadOrders.clear();
@@ -413,7 +413,7 @@ export class SqliteRegistry implements RegistryStore {
         }
         cmap.set(row.thread_id, { pos: row.position, json: row.json });
       }
-      const groups: GroupRecord[] = new Array(groupRows.length);
+      const groups: GroupRecord[] = [];
       for (let i = 0; i < groupRows.length; i++) {
         const row = groupRows[i]!;
         const shell = JSON.parse(row.json) as GroupRecord;
@@ -486,7 +486,7 @@ export class SqliteRegistry implements RegistryStore {
   /** Fast O(dirty rows) path: serializes and writes only the dirty threads/bots (plus any bot whose safety digest moved). */
   private writeBotsNarrowed(db: DatabaseSync, stmts: PreparedStatements, bots: readonly BotRecord[]): void {
     // Preserve the exact security invariant: any in-place permission change on any unnamed bot is caught immediately.
-    const nextDigests = new Array<string>(bots.length);
+    const nextDigests: string[] = [];
     for (let i = 0; i < bots.length; i++) {
       const digest = botSafetyDigest(bots[i]!);
       nextDigests[i] = digest;
@@ -612,7 +612,7 @@ export class SqliteRegistry implements RegistryStore {
     const nextShells = new Map<string, CachedShell>();
     const nextThreads = new Map<string, Map<string, CachedThread>>();
     const nextOrders = new Map<string, string[]>();
-    const nextDigests = new Array<string>(bots.length);
+    const nextDigests: string[] = [];
     const nextIndex = new Map<string, number>();
 
     for (let i = 0; i < bots.length; i++) {
