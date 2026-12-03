@@ -151,6 +151,22 @@ describe("a department's people list gives access to its bots", () => {
     expect(sameAudience(closer.visibility, helper.visibility)).toBe(true);
     expect(peerAllowed(closer, helper)).toBe(false);
   });
+
+  it("activates pre-assigned department access as soon as an invited email joins the Organization", () => {
+    const invited = "newcomer@example.com";
+    const org = new Set(ORGANIZATION);
+    configureDepartmentAccess({ member: (email) => org.has(email), people: departmentPeopleNow });
+    writeDepartmentMembers("Sales", [{ name: "Newcomer", email: invited, lead: true }]);
+    const closer = bot("closer");
+    expect(seen([closer], invited).bot("closer")).toBe(false);
+    expect(seen([closer], invited).level("closer")).toBe("none");
+    // Once the person signs in and appears in the Organization member roster, their department access is live immediately.
+    org.add(invited);
+    configureDepartmentAccess({ member: (email) => org.has(email), people: departmentPeopleNow });
+    expect(seen([closer], invited).bot("closer")).toBe(true);
+    expect(seen([closer], invited).level("closer")).toBe("edit");
+    expect(leadsDepartment(invited, "Sales")).toBe(true);
+  });
 });
 
 describe("who may change a department's people and brief", () => {
