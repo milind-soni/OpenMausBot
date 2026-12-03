@@ -55,6 +55,47 @@ spec:
     reclaimPolicy: Retain
 ```
 
+### S3 persistence without a computer PVC
+
+For replaceable desktop Pods without per-computer EBS volumes, select S3
+persistence explicitly:
+
+```yaml
+apiVersion: mausbot.io/v1alpha1
+kind: ComputerClass
+metadata:
+  name: linux-desktop-s3
+  namespace: delorean
+spec:
+  image: ghcr.io/your-org/desktop-gateway:latest
+  resources:
+    requests: { cpu: "2", memory: 4Gi }
+    limits: { cpu: "4", memory: 8Gi }
+  persistence:
+    mode: S3
+    s3:
+      bucket: mxm-bot-storage
+      prefix: openmausbot
+      region: us-east-1
+      serviceAccountName: mxm-ai-bot
+      syncIntervalSeconds: 300
+      snapshotRetention: 3
+      maxArchiveBytes: 1073741824
+```
+
+The controller mounts the workspace as `emptyDir` and enables the named
+ServiceAccount's Kubernetes token. On EKS, that ServiceAccount must have an
+IRSA role whose S3 policy is limited to the approved prefix. The gateway
+acquires a conditional workspace lease, restores before listening, publishes
+immutable snapshots periodically and during orderly shutdown, and refuses
+execution after a conflicting writer is detected. Dependency and transient
+browser caches are excluded. A crash can lose changes since the last
+successful snapshot.
+
+`PVC` remains the default mode. `Computer.spec.persistence.claimName` stays
+in the wire format for compatibility but is ignored in S3 mode. No AWS keys
+belong in either custom resource.
+
 Fields:
 
 - `image` -- Container image for the desktop gateway (XFCE + noVNC + Cua
