@@ -591,4 +591,14 @@ describe("skills library rollback", () => {
     expect(report.outcomes.filter((outcome) => outcome.outcome === "restored").map((outcome) => outcome.botId)).toEqual([botA]);
     expect(report.outcomes.filter((outcome) => outcome.outcome === "skipped").map((outcome) => outcome.botId)).toEqual([botB]);
   });
+
+  it("a sweep puts back only copies a migration archived, so an assigned library skill stays off", () => {
+    const name = unique("sweep-unarchived");
+    library.installLibrarySkill({ name, instructions: SKILL(name), source: "lib", reviewState: "approved" });
+
+    const report = migration.runSkillsLibraryRollbackSweep({ bots: [{ id: botA, assignedSkills: [name] }] });
+
+    expect(report.outcomes).toEqual([]);
+    expect(skills.readSkillFile(botA, name)).toBeNull();
+  });
 });

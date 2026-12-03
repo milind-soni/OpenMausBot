@@ -311,6 +311,7 @@ function adoptSkillDirectory(source: string, skillsRoot: string, name: string): 
 export function restoreBotSkillsFromLibrary(
   bot: { id: string; assignedSkills?: readonly string[] },
   root: string = skillsLibraryRoot(),
+  archivedOnly = false,
 ): SkillsRollbackReport {
   const outcomes: SkillRestoreOutcome[] = [];
   const index = readSkillLibraryIndex(root);
@@ -391,17 +392,21 @@ export function restoreBotSkillsFromLibrary(
     }
   }
 
-  for (const [name, library] of Object.entries(index)) {
-    if (copies.has(name) || library.reviewState !== "approved" || !wanted(name)) continue;
-    if (readManifest(bot.id)[name] || entryExistsWithoutFollowing(join(skillsRoot, name))) continue;
-    try {
-      if (!copyMatches(librarySkillDirectory(root, name), library)) {
-        skip(name, "the library copy changed after review");
-        continue;
+  // A boot sweep only undoes a migration. A skill assigned while the library was off has no copy to put back, and the
+  // library's off state must leave it unserved.
+  if (!archivedOnly) {
+    for (const [name, library] of Object.entries(index)) {
+      if (copies.has(name) || library.reviewState !== "approved" || !wanted(name)) continue;
+      if (readManifest(bot.id)[name] || entryExistsWithoutFollowing(join(skillsRoot, name))) continue;
+      try {
+        if (!copyMatches(librarySkillDirectory(root, name), library)) {
+          skip(name, "the library copy changed after review");
+          continue;
+        }
+        restore(name, librarySkillDirectory(root, name), libraryManifestEntry(library));
+      } catch (error) {
+        skip(name, error instanceof Error ? error.message : String(error));
       }
-      restore(name, librarySkillDirectory(root, name), libraryManifestEntry(library));
-    } catch (error) {
-      skip(name, error instanceof Error ? error.message : String(error));
     }
   }
   return { ranAt: new Date().toISOString(), outcomes };
@@ -412,7 +417,7 @@ export function runSkillsLibraryRollbackSweep(options: {
   root?: string;
 }): SkillsRollbackReport {
   const outcomes: SkillRestoreOutcome[] = [];
-  for (const bot of options.bots) outcomes.push(...restoreBotSkillsFromLibrary(bot, options.root).outcomes);
+  for (const bot of options.bots) outcomes.push(...restoreBotSkillsFromLibrary(bot, options.root, true).outcomes);
   return { ranAt: new Date().toISOString(), outcomes };
 }
 
