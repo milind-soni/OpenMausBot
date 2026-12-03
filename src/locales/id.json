@@ -8778,6 +8778,7 @@
   "grokMove.intro": "Grok Bot tidak memiliki tombol ekspor, jadi setiap Bot menuliskan sendiri pengaturannya. Tidak ada yang berubah di Grok Bot.",
   "grokMove.connect.title": "Hubungkan Grok Bot",
   "grokMove.connect.hint": "Bot Anda mengirim pengaturannya sendiri ke sini, sekaligus. Atau gunakan dua langkah di bawah.",
+  "grokMove.connector.title": "MausBot MCP",
   "grokMove.connect.start": "Dapatkan tautan",
   "grokMove.connect.linkLabel": "Tautan untuk Grok Bot",
   "grokMove.connect.copy": "Salin tautan",
