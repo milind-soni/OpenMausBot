@@ -21,7 +21,8 @@ const CARD = "settings-card relative flex flex-col gap-5 rounded-[12px] bg-menu 
 const BODY = "text-[13px] leading-[18px] text-ink-secondary";
 const LABEL = "text-[13px] font-medium leading-[18px] text-ink";
 
-type Audience = "computer" | "browser";
+/** The person's own computer or browser, or someone else's, who only chats and answers approvals. */
+type Audience = "own" | "guest";
 type Scope = "full" | "chat";
 interface Offer { id: string; code: string; expiresAt: number; link: string; lanOpen?: boolean; lanError?: string | null }
 
@@ -84,7 +85,7 @@ export interface ShareComputerProps {
  * the person may have copied (the access list shows it until it is used or ends); changing a choice cancels it.
  */
 export function ShareComputerPanel({ network, advanced, onBack, onShareTailnet, onChanged, setSub }: ShareComputerProps) {
-  const [audience, setAudience] = useState<Audience>("computer");
+  const [audience, setAudience] = useState<Audience>("own");
   const [listed, setListed] = useState<ShareAddresses | null>(null);
   const [loading, setLoading] = useState(true);
   const [picked, setPicked] = useState<string | null>(null);
@@ -150,7 +151,7 @@ export function ShareComputerPanel({ network, advanced, onBack, onShareTailnet, 
       }
       const before = await api<{ sessions?: Array<{ id: string }> }>("/api/auth/sessions");
       known.current = new Set((before.sessions ?? []).map((one) => one.id));
-      const made = await api<Offer>("/api/share/link", { method: "POST", body: JSON.stringify({ address: origin, audience, scope: advanced ? scope : "full" }) });
+      const made = await api<Offer>("/api/share/link", { method: "POST", body: JSON.stringify({ address: origin, audience, scope: audience === "own" && advanced ? scope : audience === "own" ? "full" : "chat" }) });
       open.current = made;
       setOffer(made);
       setNow(Date.now());
@@ -228,7 +229,7 @@ export function ShareComputerPanel({ network, advanced, onBack, onShareTailnet, 
           <span className={LABEL}>{t("devices.share.who")}</span>
           <Segmented<Audience> label={t("devices.share.who")} attr="data-share-audience" value={audience}
             onChange={(next) => { if (next !== audience) { reset(); setAudience(next); } }}
-            options={[{ value: "computer", label: t("devices.share.who.computer") }, { value: "browser", label: t("devices.share.who.browser") }]} />
+            options={[{ value: "own", label: t("devices.share.who.own") }, { value: "guest", label: t("devices.share.who.guest") }]} />
         </div>
 
         <div data-share-address={chosen?.kind ?? (picked === CUSTOM ? CUSTOM : "none")} className="flex flex-col gap-2">
@@ -268,7 +269,7 @@ export function ShareComputerPanel({ network, advanced, onBack, onShareTailnet, 
           {advanced && listed && <p data-share-port="" className="text-[12px] leading-4 text-ink-tertiary tabular-nums">{t("devices.share.port", { port: listed.port })}</p>}
         </div>
 
-        {advanced && <div className="flex flex-col gap-2">
+        {advanced && audience === "own" && <div className="flex flex-col gap-2">
           <span className={LABEL}>{t("devices.share.access")}</span>
           <Select value={scope} aria-label={t("devices.share.access")} data-share-scope=""
             onChange={(event) => { reset(); setScope(event.target.value === "chat" ? "chat" : "full"); }}>
@@ -277,7 +278,7 @@ export function ShareComputerPanel({ network, advanced, onBack, onShareTailnet, 
           </Select>
         </div>}
 
-        <p data-share-safety="" className="text-[12px] leading-4 text-ink-secondary">{t("devices.share.safety")}</p>
+        <p data-share-safety={audience} className="text-[12px] leading-4 text-ink-secondary">{t(audience === "own" ? "devices.share.safety" : "devices.share.guestCan", { app: productName() })}</p>
 
         {error && <p role="alert" className="text-[13px] leading-[18px] text-danger">{error}</p>}
         {!offer || expired ? <div className="flex flex-col items-start gap-2">
@@ -288,10 +289,10 @@ export function ShareComputerPanel({ network, advanced, onBack, onShareTailnet, 
         </div> : <div data-share-offer="" className="flex flex-col gap-3">
           <LinkBox link={offer.link} />
           <span data-share-until="" className="text-[12px] leading-4 text-ink-tertiary">{codeUntil(offer.expiresAt)}</span>
-          {audience === "browser" && <div data-share-qr="" className="self-start rounded-[12px] bg-white p-3 shadow-[inset_0_0_0_0.5px_var(--settings-edge)]">
+          {audience === "guest" && <div data-share-qr="" className="self-start rounded-[12px] bg-white p-3 shadow-[inset_0_0_0_0.5px_var(--settings-edge)]">
             <QRCodeSVG value={offer.link} size={132} level="M" bgColor="#ffffff" fgColor="#111111" />
           </div>}
-          <p className={BODY}>{audience === "browser" ? t("devices.share.browserStep") : t("devicesPage.addFlow.computerPasteOther", { app: productName() })}</p>
+          <p className={BODY}>{audience === "guest" ? t("devices.share.guestStep", { app: productName() }) : t("devicesPage.addFlow.computerPasteOther", { app: productName() })}</p>
           {offer.lanOpen === false && <p role="alert" className="text-[13px] leading-[18px] text-danger">{t("devices.share.lanFailed")}</p>}
           <Waiting connected={connected} />
         </div>}

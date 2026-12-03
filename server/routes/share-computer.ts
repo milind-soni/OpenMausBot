@@ -81,8 +81,6 @@ export function linkOrigin(input: unknown, listed: readonly ShareAddress[]): { o
   return origin ? { origin, lan: false } : null;
 }
 
-const SCOPES: Record<string, Scope[]> = { full: ["admin", "client"], chat: ["client"] };
-
 async function link(deps: ShareComputerDeps, { req, res, auth, json, readBody }: RouteContext) {
   const refusal = deps.remoteRefusal();
   if (refusal) return json(res, 403, { error: refusal, code: "policy" satisfies ShareLinkProblem });
@@ -94,10 +92,12 @@ async function link(deps: ShareComputerDeps, { req, res, auth, json, readBody }:
   const chosen = linkOrigin(body?.address, listed.addresses);
   if (!chosen) return json(res, 400, { error: "That address can't be opened from another device.", code: "address" satisfies ShareLinkProblem });
   if (chosen.lan && !listed.lanAllowed) return json(res, 403, { error: "Only this computer can open itself on its home network.", code: "lan-off" satisfies ShareLinkProblem });
-  const audience: ShareAudience = body?.audience === "browser" ? "browser" : "computer";
+  // Security: only a link for the person's own computer may open an admin session; someone else's chats and approves.
+  const audience: ShareAudience = body?.audience === "own" ? "own" : "guest";
+  const scopes: Scope[] = audience === "own" && body?.scope !== "chat" ? ["admin", "client"] : ["client"];
   let opened: ReturnType<ShareComputerDeps["sessions"]["openPairing"]>;
   try {
-    opened = deps.sessions.openPairing({ scopes: SCOPES[String(body?.scope)] ?? SCOPES.full, audience, ...(chosen.lan ? { homeAddress: new URL(chosen.origin).hostname } : {}) });
+    opened = deps.sessions.openPairing({ scopes, audience, ...(chosen.lan ? { homeAddress: new URL(chosen.origin).hostname } : {}) });
   } catch (error) {
     const status = (error as { status?: unknown }).status;
     if (status === 403) return json(res, 403, { error: (error as Error).message, code: "policy" satisfies ShareLinkProblem });

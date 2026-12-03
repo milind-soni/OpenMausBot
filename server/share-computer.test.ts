@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createLanShare, type LanShare } from "./lan-share.ts";
 import { isProxied, resolveRequestAuth } from "./request-auth.ts";
-import { linkOrigin, shareAddresses, type ShareAddress, type ShareComputerDeps } from "./routes/share-computer.ts";
+import { createShareComputerRoutes, linkOrigin, shareAddresses, type ShareAddress, type ShareComputerDeps } from "./routes/share-computer.ts";
+import { ownServerOwner } from "./own-home.ts";
 import { PAIRING_CODE_TTL_MS, SessionRegistry } from "./sessions.ts";
 
 let dir: string;
@@ -23,12 +24,12 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 describe("a link made for the home network", () => {
   it("keeps the home network shared while it is open, then while the device it paired can sign in", () => {
     expect(sessions.homeAddresses()).toEqual([]);
-    const opened = sessions.openPairing({ homeAddress: "192.168.1.23", audience: "computer" });
+    const opened = sessions.openPairing({ homeAddress: "192.168.1.23", audience: "own" });
     expect(sessions.homeAddresses()).toEqual(["192.168.1.23"]);
-    expect(sessions.openPairings()[0]).toMatchObject({ reach: "lan", audience: "computer" });
+    expect(sessions.openPairings()[0]).toMatchObject({ reach: "lan", audience: "own" });
     const paired = sessions.exchange({ code: opened.code, label: "MausBot on Mac", source: "192.168.1.30" });
     if (!paired.ok) throw new Error("pairing failed");
-    expect(paired.session).toMatchObject({ reach: "lan", audience: "computer" });
+    expect(paired.session).toMatchObject({ reach: "lan", audience: "own" });
     expect(sessions.openPairings()).toEqual([]);
     expect(sessions.homeAddresses()).toEqual(["192.168.1.23"]);
     sessions.revoke(paired.session.id);
@@ -42,7 +43,7 @@ describe("a link made for the home network", () => {
   });
 
   it("is never opened by a link made for another address", () => {
-    const opened = sessions.openPairing({ audience: "browser" });
+    const opened = sessions.openPairing({ audience: "guest" });
     sessions.exchange({ code: opened.code, label: "Chrome on Windows", source: "100.80.1.2" });
     expect(sessions.homeAddresses()).toEqual([]);
   });
@@ -188,5 +189,50 @@ describe("the home network listener", () => {
       const gate = resolveRequestAuth(req, { sessions, cookieName: "omb_session", streamPath: "/api/events", url: new URL("http://x/api/config") });
       expect(gate.auth?.kind).not.toBe("loopback");
     }
+  });
+});
+
+describe("who a link is for", () => {
+  const make = async (body: Record<string, unknown>) => {
+    let answer: { status: number; body: any } | null = null;
+    const route = createShareComputerRoutes(deps());
+    await route({
+      req: { headers: {} } as never, res: {} as never, url: new URL("http://127.0.0.1/api/share/link"), path: "/api/share/link", method: "POST",
+      auth: { kind: "loopback", scopes: ["admin", "client"] }, readBody: (async () => body) as never,
+      json: ((_res: unknown, status: number, sent: unknown) => { answer = { status, body: sent }; }) as never,
+    });
+    return answer!;
+  };
+  const signIn = (link: string) => {
+    const paired = sessions.exchange({ code: link.split("code=")[1]!, label: "Someone’s laptop", source: "192.168.1.30" });
+    if (!paired.ok) throw new Error("pairing failed");
+    return paired.session;
+  };
+  const owns = (session: { id: string; scopes: string[] }) => ownServerOwner(
+    { managed: false, shared: sessions.hasGuests(), admins: [] },
+    { kind: "session", via: "cookie", scopes: session.scopes as never, session: { id: session.id } as never },
+  );
+
+  it("gives someone else chat and approvals only, whatever access is asked, and never ownership", async () => {
+    const made = await make({ address: "http://192.168.1.23:8799", audience: "guest", scope: "full" });
+    expect(made.status).toBe(200);
+    const friend = signIn(made.body.link);
+    expect(friend).toMatchObject({ scopes: ["client"], audience: "guest" });
+    expect(owns(friend)).toBe(false);
+  });
+
+  it("gives the person's own computer full access and ownership, until someone else can sign in too", async () => {
+    const mine = signIn((await make({ address: "http://192.168.1.23:8799", audience: "own" })).body.link);
+    expect(mine.scopes).toEqual(["admin", "client"]);
+    expect(owns(mine)).toBe(true);
+    const friend = signIn((await make({ address: "http://192.168.1.23:8799", audience: "guest" })).body.link);
+    expect(sessions.hasGuests()).toBe(true);
+    expect(owns(mine), "while someone else can sign in, this server is nobody's alone").toBe(false);
+    sessions.revoke(friend.id);
+    expect(owns(mine)).toBe(true);
+  });
+
+  it("treats a link that doesn't say who it is for as someone else's", async () => {
+    expect(signIn((await make({ address: "http://192.168.1.23:8799" })).body.link)).toMatchObject({ scopes: ["client"], audience: "guest" });
   });
 });

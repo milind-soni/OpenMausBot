@@ -12,7 +12,7 @@ export interface AccessSession {
   token?: true;
   deviceKind?: SessionDeviceKind;
   reach?: "lan";
-  audience?: "computer" | "browser";
+  audience?: "own" | "guest";
   pairedAgainAt?: number;
 }
 
@@ -23,18 +23,19 @@ export interface AccessPairing {
   expiresAt: number;
   scopes: string[];
   reach?: "lan";
-  audience?: "computer" | "browser";
+  audience?: "own" | "guest";
 }
 
 /** One row of who can use this computer: a device signed in, or a link no one has used yet. */
 export type AccessRow =
-  | { type: "session"; id: string; name: string; kind: "computer" | "browser"; lastUsed: number; pairedAgainAt?: number; chatOnly: boolean; homeNetwork: boolean }
-  | { type: "link"; id: string; kind: "computer" | "browser"; expiresAt: number; chatOnly: boolean; homeNetwork: boolean };
+  | { type: "session"; id: string; name: string; kind: "own" | "guest"; lastUsed: number; pairedAgainAt?: number; chatOnly: boolean; homeNetwork: boolean }
+  | { type: "link"; id: string; kind: "own" | "guest"; expiresAt: number; chatOnly: boolean; homeNetwork: boolean };
 
 /** A paired again device reads so for a day; after that it is like any other. */
 export const PAIRED_AGAIN_SHOWN_MS = 24 * 3_600_000;
 
-/** Computers and browsers that can use this computer, newest use first, then the links still open. A phone has its own
+/** Computers and browsers that can use this computer, the person's own or someone else's (one paired before links said
+ * whose reads as the owner's), newest use first, then the links still open. A phone has its own
  * list, a script's access token isn't a device, and the device asking is never in its own list. Only links made from
  * Share this computer are listed: a phone's code is that flow's own. */
 export function accessRows(sessions: readonly AccessSession[], pairings: readonly AccessPairing[], current: string | null, now = Date.now()): AccessRow[] {
@@ -43,7 +44,7 @@ export function accessRows(sessions: readonly AccessSession[], pairings: readonl
     .sort((a, b) => b.lastSeenAt - a.lastSeenAt)
     .map((session): AccessRow => ({
       type: "session", id: session.id, name: session.person ? `${session.person} · ${session.label}` : session.label,
-      kind: session.audience ?? "computer", lastUsed: session.lastSeenAt,
+      kind: session.audience ?? "own", lastUsed: session.lastSeenAt,
       ...(session.pairedAgainAt && now - session.pairedAgainAt < PAIRED_AGAIN_SHOWN_MS ? { pairedAgainAt: session.pairedAgainAt } : {}),
       chatOnly: !session.scopes.includes("admin"), homeNetwork: session.reach === "lan",
     }));

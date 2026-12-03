@@ -51,25 +51,25 @@ describe("the address picker", () => {
 });
 
 const session = (over: Partial<AccessSession> & Pick<AccessSession, "id">): AccessSession => ({ label: "MausBot on Mac", scopes: ["admin", "client"], createdAt: NOW - 9e8, lastSeenAt: NOW - MIN, ...over });
-const link = (over: Partial<AccessPairing> & Pick<AccessPairing, "id">): AccessPairing => ({ createdAt: NOW, expiresAt: NOW + 10 * MIN, scopes: ["admin", "client"], audience: "computer", ...over });
+const link = (over: Partial<AccessPairing> & Pick<AccessPairing, "id">): AccessPairing => ({ createdAt: NOW, expiresAt: NOW + 10 * MIN, scopes: ["admin", "client"], audience: "own", ...over });
 
 describe("who can use this computer", () => {
   it("lists a link until it is used, then the device it paired, never the device asking, a phone or a script", () => {
     const open = accessRows([], [link({ id: "p1", reach: "lan" })], null, NOW);
-    expect(open).toEqual([{ type: "link", id: "p1", kind: "computer", expiresAt: NOW + 10 * MIN, chatOnly: false, homeNetwork: true }]);
+    expect(open).toEqual([{ type: "link", id: "p1", kind: "own", expiresAt: NOW + 10 * MIN, chatOnly: false, homeNetwork: true }]);
     const used = accessRows([
-      session({ id: "mac", audience: "computer", reach: "lan" }),
+      session({ id: "mac", audience: "own", reach: "lan" }),
       session({ id: "me" }),
       session({ id: "phone", label: "Ada’s iPhone", deviceKind: "phone" }),
       session({ id: "script", token: true }),
     ], [], "me", NOW);
     expect(used.map((row) => row.id)).toEqual(["mac"]);
-    expect(used[0]).toMatchObject({ type: "session", kind: "computer", homeNetwork: true });
+    expect(used[0]).toMatchObject({ type: "session", kind: "own", homeNetwork: true });
   });
 
   it("drops a link once it expires, and names one made for chat only", () => {
     expect(accessRows([], [link({ id: "old", expiresAt: NOW - 1 })], null, NOW)).toEqual([]);
-    expect(accessRows([], [link({ id: "chat", scopes: ["client"], audience: "browser" })], null, NOW)[0]).toMatchObject({ kind: "browser", chatOnly: true });
+    expect(accessRows([], [link({ id: "chat", scopes: ["client"], audience: "guest" })], null, NOW)[0]).toMatchObject({ kind: "guest", chatOnly: true });
     expect(accessRows([], [{ id: "phone-code", createdAt: NOW, expiresAt: NOW + MIN, scopes: ["admin", "client"] }], null, NOW)).toEqual([]);
   });
 

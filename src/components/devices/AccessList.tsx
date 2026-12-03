@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Globe, Laptop, Link2 } from "lucide-react";
+import { Laptop, Link2, UserRound } from "lucide-react";
 import { accessRows, type AccessPairing, type AccessRow, type AccessSession } from "@/lib/access-list";
 import { t } from "@/lib/i18n";
 import { codeUntil, lastSeen } from "@/lib/pairing-time";
@@ -7,8 +7,8 @@ import { api } from "@/state/api";
 import { SettingsEmptyRow, SettingsGroup, SettingsMark, SettingsRows } from "../SettingsPrimitives";
 
 const LINK_WATCH_MS = 3_000;
-const KIND = { computer: "devices.access.kind.computer", browser: "devices.access.kind.browser" } as const;
-const LINK = { computer: "devices.access.linkFor.computer", browser: "devices.access.linkFor.browser" } as const;
+const KIND = { own: "devices.access.kind.own", guest: "devices.access.kind.guest" } as const;
+const LINK = { own: "devices.access.linkFor.own", guest: "devices.access.linkFor.guest" } as const;
 
 function rowLine(row: AccessRow, now: number): string {
   const parts = row.type === "link"
@@ -65,7 +65,7 @@ export function AccessList({ version, onChanged }: { version: number; onChanged:
       <SettingsRows icons>
         {rows.length === 0 ? <SettingsEmptyRow><span data-access-empty="">{t("devices.access.empty")}</span></SettingsEmptyRow>
           : rows.map((row) => {
-            const Icon = row.type === "link" ? Link2 : row.kind === "browser" ? Globe : Laptop;
+            const Icon = row.type === "link" ? Link2 : row.kind === "guest" ? UserRound : Laptop;
             const name = row.type === "link" ? t(LINK[row.kind]) : row.name;
             return (
               <div key={`${row.type}:${row.id}`} data-access-row={row.type} data-access-id={row.id} className="flex min-h-11 items-center gap-3 px-4 py-3">

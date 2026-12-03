@@ -1489,11 +1489,11 @@ describe("sharing this computer", () => {
     expect(seen.some((one) => one.path === "/api/share/link"), "nothing is made before Create link").toBe(false);
     await click("[data-share-create]");
     const made = seen.find((one) => one.path === "/api/share/link")!;
-    expect(JSON.parse(made.body)).toEqual({ address: "http://ada.tail1.ts.net:8799", audience: "computer", scope: "full" });
+    expect(JSON.parse(made.body)).toEqual({ address: "http://ada.tail1.ts.net:8799", audience: "own", scope: "full" });
     expect($("[data-share-link]")?.textContent).toBe("http://ada.tail1.ts.net:8799/pair#code=7KQ2-M9XD-H4TP");
     expect($("[data-share-until]")?.textContent).toMatch(/^Works once, until /);
     expect($("[data-share-qr]"), "a computer pastes the link; no QR").toBeNull();
-    links = [{ id: "share-1", createdAt: NOW, expiresAt: NOW + 600_000, scopes: ["admin", "client"], audience: "computer" }];
+    links = [{ id: "share-1", createdAt: NOW, expiresAt: NOW + 600_000, scopes: ["admin", "client"], audience: "own" }];
     await click("[data-share-back]");
     expect(seen.some((one) => one.method === "DELETE"), "a link the person may have copied stays good").toBe(false);
     expect($("[data-share-open]")).not.toBeNull();
@@ -1508,9 +1508,23 @@ describe("sharing this computer", () => {
     await render({ here: true });
     await click("[data-share-open]");
     await click("[data-share-create]");
-    await click("[data-share-audience=browser]");
+    await click("[data-share-audience=guest]");
     expect(seen.some((one) => one.method === "DELETE" && one.path === "/api/auth/pairing/share-1")).toBe(true);
     expect($("[data-share-create]")).not.toBeNull();
+  });
+
+  it("a link for someone else asks only for chat and approvals, says so, and offers no fuller access even in Advanced", async () => {
+    const seen: Array<{ method: string; path: string; body: string }> = [];
+    shareFetch([{ kind: "lan", origin: "http://192.168.1.23:8799", open: false }], seen);
+    await render({ here: true, advanced: true });
+    await click("[data-share-open]");
+    expect($("[data-share-scope]")).not.toBeNull();
+    await click("[data-share-audience=guest]");
+    expect($("[data-share-scope]"), "someone else's access is fixed").toBeNull();
+    expect($("[data-share-safety=guest]")?.textContent).toContain("They can chat with your bots and answer approvals");
+    await click("[data-share-create]");
+    expect(JSON.parse(seen.find((one) => one.path === "/api/share/link")!.body)).toMatchObject({ audience: "guest", scope: "chat" });
+    expect($("[data-share-qr]")).not.toBeNull();
   });
 
   it("changes the address in Simple only when asked, and offers a typed address and access in Advanced", async () => {
@@ -1565,7 +1579,7 @@ describe("sharing this computer", () => {
 
   it("lists each computer, browser and open link with Remove, and leaves out phones", async () => {
     sessions = [
-      { id: "s-mac", label: "MausBot on Mac", scopes: ["admin", "client"], createdAt: NOW - 9e8, lastSeenAt: NOW - 60_000, expiresAt: NOW + 9e8, audience: "computer", pairedAgainAt: NOW - 60_000 },
+      { id: "s-mac", label: "MausBot on Mac", scopes: ["admin", "client"], createdAt: NOW - 9e8, lastSeenAt: NOW - 60_000, expiresAt: NOW + 9e8, audience: "own", pairedAgainAt: NOW - 60_000 },
       { id: "s-phone", label: "Ada’s iPhone", scopes: ["admin", "client"], createdAt: NOW - 9e8, lastSeenAt: NOW, expiresAt: NOW + 9e8, deviceKind: "phone" },
     ];
     const seen: Array<{ method: string; path: string; body: string }> = [];
@@ -1573,7 +1587,7 @@ describe("sharing this computer", () => {
     await render({ here: true });
     const rows = [...document.querySelectorAll("[data-settings-block=access] [data-access-row]")];
     expect(rows.map((row) => row.getAttribute("data-access-id"))).toEqual(["s-mac"]);
-    expect(rows[0]!.querySelector("[data-access-line]")?.textContent).toMatch(/^Computer · Paired again /);
+    expect(rows[0]!.querySelector("[data-access-line]")?.textContent).toMatch(/^Yours · Paired again /);
     await click("[data-access-remove]");
     expect(seen.some((one) => one.method === "DELETE" && one.path === "/api/auth/sessions/s-mac")).toBe(true);
   });
