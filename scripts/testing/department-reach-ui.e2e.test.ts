@@ -1,13 +1,16 @@
 // How departments reach each other, in the real app in headless Chrome on a fresh Team Cloud: it starts with Only through
 // Chiefs, the Team map links the departments through their Chiefs, the Coordination dialog is one choice saved at once,
-// and a specialist's overview names the Chief it goes through.
+// a specialist's overview names the Chief it goes through, and a floor from the team's admin portal shows in the dialog.
 // Run with OMB_UI_E2E=1; OMB_DEPARTMENT_REACH_SHOTS=DIR keeps the screenshots.
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { WELCOME_VERSION } from "../../electron/onboarding-record.mjs";
+import { teamPolicyFingerprint } from "../../server/cloud-team-policy.ts";
 import { hostTimeout } from "../../server/testing/host-timeout.ts";
 import { SPOTLIGHTS } from "../../src/lib/first-conversation.ts";
 import { TOUR_STEPS } from "../../src/lib/guided-tour.ts";
@@ -27,7 +30,9 @@ const RADIOS = `[...${DIALOG}.querySelectorAll('[role="radio"]')]`;
 
 type Bot = { id: string; name: string; section?: string; chiefOfStaff?: boolean; createdBy?: string; reportsTo?: string; managedSections?: string[] };
 
-let fx: CloudSendFixture, team: CloudTeamFixture;
+let fx: CloudSendFixture, team: CloudTeamFixture, adminServer: Server;
+/** A stand-in for the team's admin portal: the signed rules it answers, and what the Cloud last reported. */
+const portal = { answer: { policy: null } as unknown, loaded: null as string | null };
 let tools: { binary: string; chrome: string | null };
 let olive = "";
 const made: Record<"atlas" | "scout" | "sage" | "finder", Bot> = {} as never;
@@ -89,7 +94,18 @@ async function openApp(token: string, session = "r0") {
   beforeAll(async () => {
     mkdirSync(SHOTS, { recursive: true });
     tools = await ensureUiBrowser(process.env);
-    fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-reach-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-reach-ui", name: "Acme" } });
+    adminServer = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; });
+      req.on("end", () => {
+        portal.loaded = (JSON.parse(body || "{}") as { loaded?: { fingerprint: string } | null }).loaded?.fingerprint ?? null;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(portal.answer));
+      });
+    });
+    await new Promise<void>((resolve) => adminServer.listen(0, "127.0.0.1", resolve));
+    fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-reach-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-reach-ui", name: "Acme",
+      env: { FIXTURE_ADMIN_STAND_IN: `http://127.0.0.1:${(adminServer.address() as AddressInfo).port}` } } });
     team = fx.team!;
     olive = (await team.pair(OLIVE)).token!;
     firstReach = await reachNow();
@@ -124,6 +140,7 @@ async function openApp(token: string, session = "r0") {
   afterAll(async () => {
     await app?.close().catch(() => {});
     await fx?.close();
+    await new Promise((resolve) => adminServer?.close(resolve));
   }, hostTimeout(120_000));
 
   it("starts a fresh Team Cloud with Only through Chiefs, and keeps it once departments exist", async () => {
@@ -207,4 +224,30 @@ async function openApp(token: string, session = "r0") {
     await app!.pictures("04-scout-overview");
     expect(await app!.evaluate<string>(`${card}.innerText`)).toContain("Works with its department; other departments through Atlas.");
   }, hostTimeout(180_000));
+
+  it("shows a floor the team's admin portal sets: the stricter choice picked, looser ones off, one line saying why", async () => {
+    const document = { schema: 1, limits: { coordination: { reach: "closed" } } };
+    const fingerprint = teamPolicyFingerprint(document);
+    portal.answer = { policy: { version: 1, fingerprint, document } };
+    expect((await team.signed("POST", "/api/cloud/team/policy-changed", {})).status).toBe(200);
+    await expect.poll(() => portal.loaded, { timeout: 15_000, interval: 100 }).toBe(fingerprint);
+    expect((await team.as(olive, "GET", "/api/sidebar-sections/meta")).body.ruleFloor).toBe("closed");
+    await app!.close();
+    app = await openApp(olive, "r1");
+    await app.ready();
+    const direct = await app.evaluate<boolean>(`(() => { const el = document.querySelector('[data-tour="team-tools"]'); if (el) { el.click(); return true; } document.querySelector('[data-sidebar-account]')?.click(); return false; })()`);
+    if (!direct) {
+      await app.until(`[...document.querySelectorAll("button, [role='menuitem']")].some((el) => el.textContent?.trim() === "Team map")`);
+      await app.evaluate(`[...document.querySelectorAll("button, [role='menuitem']")].find((el) => el.textContent?.trim() === "Team map")?.click(); true`);
+    }
+    const opener = `[...document.querySelectorAll('main header button')].find((button) => button.textContent.trim().startsWith("Coordination"))`;
+    await app.until(opener);
+    expect(await app.evaluate<string>(`${opener}.textContent.trim()`)).toBe("Coordination · Not at all");
+    await app.evaluate(`${opener}.click(); true`);
+    await app.until(`${DIALOG}?.querySelector('[data-department-floor]')`);
+    expect(await app.evaluate<string>(`${DIALOG}.querySelector('[data-department-floor]').textContent`)).toBe("Your team's admin portal turns off choices looser than Not at all.");
+    expect(await app.evaluate<string[]>(`${RADIOS}.map((radio) => radio.dataset.departmentReach + (radio.getAttribute('aria-checked') === 'true' ? '*' : '') + (radio.disabled ? '(off)' : ''))`))
+      .toEqual(["open(off)", "chiefs(off)", "closed*"]);
+    await app.pictures("05-departments-dialog-floor");
+  }, hostTimeout(240_000));
 });
