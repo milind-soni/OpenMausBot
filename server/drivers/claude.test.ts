@@ -2194,6 +2194,47 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(existsSync(settingsPath)).toBe(false);
   });
 
+  it("merges the user's own hooks into the turn when OMB_CLAUDE_USER_HOOKS=1", async () => {
+    const account = join(scratch, "hooks-account");
+    mkdirSync(account);
+    const userHooks = { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "rtk hook claude" }] }], SessionStart: [{ matcher: "", hooks: [{ type: "command", command: "user-echo" }] }] };
+    writeFileSync(join(account, "settings.json"), JSON.stringify({ hooks: userHooks, permissions: { defaultMode: "bypassPermissions" } }));
+    const dump = join(scratch, "user-hooks.json");
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump, OMB_CLAUDE_USER_HOOKS: "1" }, { configDir: account });
+    await instance.adapter.sendTurn({ threadId: "t-user-hooks", text: "hi", integrations: { hooks: { url: "http://127.0.0.1:1/hooks", token: "bearer" } } });
+    await recorder.until((e) => e.type === "turn.completed");
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.argv[seen.argv.indexOf("--setting-sources") + 1]).toBe("project");
+    expect(seen.settings.hooks.PreToolUse).toEqual(userHooks.PreToolUse);
+    expect(Object.keys(seen.settings.hooks)).toEqual(expect.arrayContaining(Object.keys(claudeHookSettings("/helper.ts"))));
+    expect(seen.settings.hooks.SessionStart).toEqual(expect.arrayContaining(userHooks.SessionStart));
+    expect(seen.settings).not.toHaveProperty("permissions");
+  });
+
+  it("keeps the user's own hooks out unless OMB_CLAUDE_USER_HOOKS=1", async () => {
+    const account = join(scratch, "hooks-off");
+    mkdirSync(account);
+    writeFileSync(join(account, "settings.json"), JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "rtk hook claude" }] }] } }));
+    const dump = join(scratch, "user-hooks-off.json");
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump }, { configDir: account });
+    await instance.adapter.sendTurn({ threadId: "t-user-hooks-off", text: "hi" });
+    await recorder.until((e) => e.type === "turn.completed");
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.settings).not.toHaveProperty("hooks");
+  });
+
+  it("ignores a malformed user settings file while OMB_CLAUDE_USER_HOOKS=1", async () => {
+    const account = join(scratch, "hooks-broken");
+    mkdirSync(account);
+    writeFileSync(join(account, "settings.json"), "{ not json");
+    const dump = join(scratch, "user-hooks-broken.json");
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump, OMB_CLAUDE_USER_HOOKS: "1" }, { configDir: account });
+    await instance.adapter.sendTurn({ threadId: "t-user-hooks-broken", text: "hi" });
+    await recorder.until((e) => e.type === "turn.completed");
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.settings).not.toHaveProperty("hooks");
+  });
+
   it("restarts a retained session when the selected account's auth changes", async () => {
     const account = join(scratch, "account");
     mkdirSync(account);
