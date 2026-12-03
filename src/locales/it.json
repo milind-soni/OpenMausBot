@@ -2384,7 +2384,7 @@
   "team.memory": "Memoria del reparto",
   "team.memoryFor": "Memoria del reparto {name}",
   "team.defaultGroup.departmentBulletin": "Chat di gruppo predefinita del reparto {name}. Avvia una nuova conversazione per ogni progetto, richiesta o discussione.",
-  "team.defaultGroup.teamBulletin": "Chat di gruppo predefinita per coordinare tutto il team. Usa le conversazioni qui per coordinarti tra i reparti e tenere tutti allineati.",
+  "team.defaultGroup.teamBulletin": "Chat di gruppo predefinita per tutti i reparti. Usa le conversazioni qui per coordinarti tra i reparti e tenere tutti allineati.",
   "team.instructionsSave": "Salva istruzioni condivise",
   "team.instructionsDiscard": "Scartare le modifiche non salvate a queste istruzioni condivise?",
   "common.add": "Aggiungi",

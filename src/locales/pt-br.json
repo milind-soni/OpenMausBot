@@ -12763,7 +12763,7 @@
   "team.defaultGroup.departmentLabel": "{name}",
   "team.defaultGroup.newThread": "Nova conversa em {name}",
   "team.defaultGroup.departmentBulletin": "Grupo padrão da equipe {name}. Comece uma nova conversa para cada projeto, pedido ou discussão.",
-  "team.defaultGroup.teamBulletin": "Grupo padrão de coordenação de toda a equipe. Use as conversas daqui para coordenar entre departamentos e manter todos alinhados.",
+  "team.defaultGroup.teamBulletin": "Grupo padrão de todas as equipes. Use as conversas daqui para coordenar entre departamentos e manter todos alinhados.",
   "team.coordination.button": "Coordenação",
   "team.coordination.buttonActive": "Coordenação · Ativada",
   "team.coordination.title": "Coordenação entre equipes",

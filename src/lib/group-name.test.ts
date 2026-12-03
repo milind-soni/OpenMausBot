@@ -37,7 +37,7 @@ describe("groupDisplayBulletin", () => {
       "Chat di gruppo predefinita del reparto Server. Avvia una nuova conversazione per ogni progetto, richiesta o discussione.",
     );
     expect(groupDisplayBulletin({ bulletin: `${teamEnglish}\nShip on Fridays.` })).toBe(
-      "Chat di gruppo predefinita per coordinare tutto il team. Usa le conversazioni qui per coordinarti tra i reparti e tenere tutti allineati.\nShip on Fridays.",
+      "Chat di gruppo predefinita per tutti i reparti. Usa le conversazioni qui per coordinarti tra i reparti e tenere tutti allineati.\nShip on Fridays.",
     );
   });
 
@@ -48,8 +48,12 @@ describe("groupDisplayBulletin", () => {
     expect(groupDisplayBulletin({ bulletin: "" })).toBe("");
   });
 
-  it("reads the default in English as English", () => {
-    expect(groupDisplayBulletin({ bulletin: departmentEnglish })).toBe(departmentEnglish);
-    expect(groupDisplayBulletin({ bulletin: teamEnglish })).toBe(teamEnglish);
+  it("words the default in English the app's way: departments, not teams", () => {
+    expect(groupDisplayBulletin({ bulletin: departmentEnglish })).toBe(
+      "Default group for the Server department. Start a new thread for each project, request, or discussion.",
+    );
+    expect(groupDisplayBulletin({ bulletin: teamEnglish })).toBe(
+      "Default group for all departments. Use threads here to coordinate across departments and keep everyone aligned.",
+    );
   });
 });
