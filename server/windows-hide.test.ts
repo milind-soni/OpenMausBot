@@ -101,7 +101,6 @@ const ALLOWED: Array<{ file: string; match?: string; why: string }> = [
   { file: "server/browser/chrome/resolve.ts", match: 'spawnSync("osascript"', why: "macOS AppleScript probe" },
   { file: "server/engine-standalone.ts", match: 'execFile("/usr/bin/codesign"', why: "macOS code signing" },
   { file: "server/headless/saved-servers.ts", match: 'spawnSync("/usr/bin/security"', why: "macOS keychain" },
-  { file: "server/tts/system-voices.ts", match: "execFileAsync(file, args, { timeout", why: "macOS `say` voices; systemVoicesAvailable gates darwin" },
   { file: "electron/build-speech-helper.mjs", match: '"swiftc"', why: "macOS build tool, not shipped runtime" },
   { file: "electron/build-speech-helper.mjs", match: '"lipo"', why: "macOS build tool, not shipped runtime" },
   { file: "electron/build-speech-helper.mjs", match: '"codesign"', why: "macOS build tool, not shipped runtime" },

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { CircleAlert, X } from "lucide-react";
-import { useStore, type Message } from "@/state/store";
+import type { Message } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
+import { useStoreActions } from "@/state/store-select";
 import { usePageOpener } from "@/lib/page-open";
 import { phonePairingSettingsAction } from "@/lib/phone-pairing";
 import { useShowThreads } from "@/lib/thread-preferences";
@@ -54,7 +56,8 @@ export function WidgetMessage({ botId, threadId, message, viewOnly }: { botId: s
 
 function WidgetCard({ botId, threadId, messageId, payload, viewOnly }: { botId: string; threadId?: string; messageId: string; payload: WidgetPayload; viewOnly: boolean }) {
   const root = payload.root;
-  const { state, dispatch, flushBotPatches } = useStore();
+  const store = useStoreRef();
+  const { flushBotPatches } = useStoreActions();
   const showThreads = useShowThreads();
   const openPage = usePageOpener();
   const [settledHere, setSettledHere] = useState<WidgetSettled>();
@@ -121,11 +124,12 @@ function WidgetCard({ botId, threadId, messageId, payload, viewOnly }: { botId: 
     const entry = actions.get(ref);
     if (!entry || sendingNow.current || pending !== undefined) return;
     if (entry.client) {
-      if (entry.action.type === PHONE_PAIRING_ACTION) dispatch(phonePairingSettingsAction());
+      if (entry.action.type === PHONE_PAIRING_ACTION) store.dispatch(phonePairingSettingsAction());
       const url = widgetActionUrl(entry);
       if (url) openPage(url);
-      const target = resolvedThreadTarget(widgetThreadTarget(entry), state);
-      if (target) openThread(dispatch, target, state, showThreads);
+      const current = store.state();
+      const target = resolvedThreadTarget(widgetThreadTarget(entry), current);
+      if (target) openThread(store.dispatch, target, current, showThreads);
       return;
     }
     if (settled || viewOnly) return;

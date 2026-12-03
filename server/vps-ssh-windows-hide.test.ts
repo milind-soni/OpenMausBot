@@ -8,7 +8,7 @@ import { ensureVpsSshMaster, VPS_WAKE_SCRIPT } from "./vps-ssh.ts";
 
 const fixture = vi.hoisted(() => ({
   spawns: [] as Array<{ file: string; args: string[]; options: Record<string, unknown> }>,
-  commands: [] as string[][],
+  commands: [] as Array<{ args: string[]; options: Record<string, unknown> }>,
   wakePaths: new Set<string>(),
 }));
 
@@ -28,8 +28,8 @@ vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
   return {
     ...actual,
-    execFile(_file: string, args: string[], _options: unknown, callback: (error: Error, stdout: string, stderr: string) => void) {
-      fixture.commands.push(args);
+    execFile(_file: string, args: string[], options: Record<string, unknown>, callback: (error: Error, stdout: string, stderr: string) => void) {
+      fixture.commands.push({ args, options });
       queueMicrotask(() => callback(new Error("SSH failed"), "", "Connection refused"));
       return { stdin: { end() {} } };
     },
@@ -68,11 +68,12 @@ describe("VPS wake script spawn options", () => {
     vi.stubGlobal("process", { ...process, platform, getuid: undefined });
     const ssh = refusingHost();
     await expect(ensureVpsSshMaster(ssh, "fixture-vps")).rejects.toThrow("Connection refused");
-    expect(fixture.commands).toEqual([
+    expect(fixture.commands.map((call) => call.args)).toEqual([
       ["-O", "check", "--", "fixture-vps"],
       ["-o", "BatchMode=yes", "-o", "PermitLocalCommand=no", "-T", "--", "fixture-vps", "true"],
       ["-o", "BatchMode=yes", "-o", "PermitLocalCommand=no", "-T", "--", "fixture-vps", "true"],
     ]);
+    for (const call of fixture.commands) expect(call.options).toMatchObject({ windowsHide: true });
     expect(fixture.spawns).toHaveLength(1);
     expect(fixture.spawns[0]).toMatchObject({ file: join(dirname(ssh.configPath), VPS_WAKE_SCRIPT), args: ["fixture-vps"], options: { windowsHide: true, detached } });
   });

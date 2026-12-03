@@ -28,7 +28,17 @@ let updaterCoordinator = null;
 let pageAllowed = () => false;
 let quiet = null;
 let launch = null;
+let prefs = null;
+let quitInstalls = false;
 const stateListeners = new Set();
+/** The person's switch in Settings → Updates. Off: nothing is checked, downloaded or installed until they ask. */
+const automatic = () => prefs?.autoUpdates() !== false;
+const whenAutomatic = (work) => () => { if (automatic()) void work(); };
+
+// Squirrel.Mac stages a download only while this is on, so macOS keeps it; there, off means nothing downloads by itself.
+function applyQuitInstall() {
+  if (autoUpdater) autoUpdater.autoInstallOnAppQuit = quitInstalls && (process.platform === "darwin" || automatic());
+}
 /** Where these updaters install without asking anything: Squirrel.Mac, and the per-user NSIS installer run silently. */
 const QUIET_PLATFORMS = new Set(["darwin", "win32"]);
 
@@ -64,7 +74,8 @@ export function reopenedOutOfSight() {
 function view() {
   return {
     ...state,
-    ...(quiet && state.status === "downloaded" ? { installsByItself: quiet.promises(state.version) } : {}),
+    automatic: automatic(),
+    ...(quiet && automatic() && state.status === "downloaded" ? { installsByItself: quiet.promises(state.version) } : {}),
     ...(launch?.updated ? { updated: launch.updated } : {}),
   };
 }
@@ -166,6 +177,10 @@ export function registerUpdaterIpc({ pageAllowed: allowed, serverPage = () => nu
   ipcMain.handle("update:get-state", guarded("update:get-state", view));
   ipcMain.handle("update:check", guarded("update:check", () => updaterCoordinator?.check(true)));
   ipcMain.handle("update:install", guarded("update:install", () => updaterCoordinator?.install()));
+  ipcMain.handle("update:set-automatic", (event, on) => guarded("update:set-automatic", () => {
+    setAutomatic(on === true);
+    return view();
+  })(event));
   ipcMain.handle("update:for-server-page", (event) => {
     const server = serverPage(event);
     if (!server) throw new Error("update:for-server-page is only available to the page this app's window shows");
@@ -197,7 +212,7 @@ export function appUpdater() {
  * Restart ("restart"), through their package manager ("package"), or not at all from this app ("none"). */
 export function unattendedUpdates() {
   if (!updaterCoordinator) return "none";
-  if (quiet) return "by-itself";
+  if (quiet && automatic()) return "by-itself";
   return state.installMode === "handoff" ? "package" : "restart";
 }
 
@@ -206,8 +221,10 @@ export function attachUpdaterWindow(mainWindow) {
   win = mainWindow;
 }
 
-/** `signals` (quietSignals): what tells a quiet moment; without them a downloaded update installs only on Restart or quit. */
-export function startUpdater(signals = null) {
+/** `signals` (quietSignals): what tells a quiet moment; without them a downloaded update installs only on Restart or quit.
+ * `given`: desktop-prefs.mjs's record, which keeps the automatic-updates switch. */
+export function startUpdater(signals = null, given = null) {
+  prefs = given;
   if (!app.isPackaged) {
     updaterCoordinator = null;
     setState({ status: "idle" });
@@ -228,7 +245,8 @@ export function startUpdater(signals = null) {
   const packageType = linuxPackageType({ readMarker: (file) => (existsSync(file) ? readFileSync(file, "utf8") : null) });
   const handOff = HAND_OFF_TYPES.has(packageType);
   // On macOS this also starts Squirrel.Mac's native staging at once; a system package is never installed on quit.
-  autoUpdater.autoInstallOnAppQuit = !handOff;
+  quitInstalls = !handOff;
+  applyQuitInstall();
   const elevated = packageType === "deb" && canInstallElevated();
   setState({ installMode: handOff && !elevated ? "handoff" : "restart" });
   updaterCoordinator = createUpdaterCoordinator(autoUpdater, setState, {
@@ -241,11 +259,18 @@ export function startUpdater(signals = null) {
     launched();
     quiet = createQuietInstall({ updater: updaterCoordinator, signals, record: quietRecord(), version: app.getVersion(),
       log: (line) => autoUpdater.logger?.info?.(line) });
-    setInterval(() => void quiet?.look(), LOOK_EVERY_MS).unref?.();
-    signals.watch(() => quiet?.look());
+    setInterval(whenAutomatic(() => quiet?.look()), LOOK_EVERY_MS).unref?.();
+    signals.watch(whenAutomatic(() => quiet?.look()));
     setState({});
   }
 
-  setTimeout(() => void updaterCoordinator?.check(), 15_000).unref?.();
-  setInterval(() => void updaterCoordinator?.check(), 60 * 60 * 1000).unref?.();
+  setTimeout(whenAutomatic(() => updaterCoordinator?.check()), 15_000).unref?.();
+  setInterval(whenAutomatic(() => updaterCoordinator?.check()), 60 * 60 * 1000).unref?.();
+}
+
+function setAutomatic(on) {
+  prefs?.setAutoUpdates(on);
+  applyQuitInstall();
+  setState({});
+  if (on) void updaterCoordinator?.check();
 }

@@ -1216,11 +1216,11 @@ process.stdin.on("data", (chunk) => {
             params: {
               serverName: "example",
               mode: "form",
-              message: "Enter an API key",
+              message: "Which project should it use?",
               requestedSchema: {
                 type: "object",
-                properties: { apiKey: { type: "string" } },
-                required: ["apiKey"],
+                properties: { project: { type: "string" } },
+                required: ["project"],
               },
             },
           });

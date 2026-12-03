@@ -71,6 +71,15 @@ describe("run", () => {
     expect(progress[1]).toMatchObject({ event: "job", state: "completed" });
   });
 
+  it("reuses a keyed conversation and waits from the original send on retry", async () => {
+    const h = harness([waited("settled", "completed", job("completed", "v1"))]);
+    const { code } = await h.run(["run", "Room Lead", "Go", "--send-id", "retry-key-12345678", "--json"]);
+    expect(code).toBe(0);
+    expect(h.calls[0]!.args).toMatchObject({ send_id: "retry-key-12345678" });
+    expect(h.calls[1]!.args).toMatchObject({ send_id: "retry-key-12345678", task_id: "t1" });
+    expect(h.calls[2]!.args).toMatchObject({ since_ms: 5 });
+  });
+
   it("fails (1) when no turn ran for the message, where wait on an idle conversation is done", async () => {
     // a room set to answer mentions, sent a message that names nobody
     const nobody = () => harness([waited("settled", "idle", job("idle", "v1", { reason: "Nothing is running in this conversation" }))]);

@@ -74,14 +74,13 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
     dispatch({ type: "updateBot", botId: bot.id, patch: { approvalMode: mode, applyToAllThreads: true } });
   };
 
-  // As the call button: where this device cannot listen in turns, a call is always Live.
-  const turnsHere = !ready || listensHere(capabilities, state.config);
-  const callMode = effectiveCallMode(storedCallMode, { turnsHere, canLive: true });
-  const turnsHelp = turnsHere ? null : callCapabilityHelp(capabilities, Boolean(speechBridge(state.config)?.speechStart), missingListenKey(capabilities, state.config));
+  const turnsCanRun = !ready || capabilities.dictation.available;
+  const callMode = effectiveCallMode(storedCallMode, { turnsCanRun, canLive: true });
+  const turnsHelp = !ready || listensHere(capabilities, state.config) ? null : callCapabilityHelp(capabilities, Boolean(speechBridge(state.config)?.speechStart), missingListenKey(capabilities, state.config));
   const callOptions: SegmentOption<CallMode>[] = CALL_MODES.map((entry) => ({
     value: entry.id,
     label: t(entry.label),
-    disabled: entry.id === "turns" && turnsHelp !== null,
+    disabled: entry.id === "turns" && !turnsCanRun,
     tooltip: entry.id === "turns" && turnsHelp ? `${turnsHelp.label}. ${turnsHelp.reason}` : entry.id === "live" ? t("call.mode.liveHint") : callModeHint("turns", { config: state.config }),
   }));
 

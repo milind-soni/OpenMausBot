@@ -97,3 +97,17 @@ cost of paying the handshake again; the default matches the Claude engine's pool
 <Callout type="warn" title="Do not put secrets in prompts">
   A prompt becomes conversation history and may be sent to an agent provider. Use App Settings or environment configuration for credentials.
 </Callout>
+
+## Limits for servers with many bots
+
+Two settings in `config.json` help a server that runs many bots. Both default to the usual behaviour, and both apply from the next turn without a restart.
+
+- `maxTurnToolCalls` (10 to 1000, default 200): the most tool calls a bot on an API model (xAI, Mistral, Groq, Greenference, ModelGo, Cerebras, Meta, MiniMax or an OpenAI-compatible endpoint) may make in one turn. A value out of range is held to the nearest end; one that is not a number leaves 200. Engines that run their own agent keep their own limits.
+- `teammateSkills` (`"apply"`, `"ask"` or `"off"`, default `"apply"`): whether a lead bot (Chief of Staff) turning its teammates' skills on or off applies as its approval level allows, always waits on your approval card (at every level, Full access included), or is refused. In Advanced mode it is also under Settings → You and your bots → Limits.
+
+```json
+{ "maxTurnToolCalls": 60, "teammateSkills": "ask" }
+```
+
+You can also ask a bot to change either one.
+

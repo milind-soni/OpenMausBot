@@ -50,6 +50,10 @@ describe("keyboard focus on form controls", () => {
     expect(fieldRule).toContain("input");
   });
 
+  it("takes the ring off only inside a control last used with a pointer", () => {
+    expect(outlineRemovers).toContain("[data-pointer-used] :focus-visible");
+  });
+
   it.each(CONTROLS)("never takes the outline off a %s input", (type) => {
     for (const selector of outlineRemovers) {
       for (const [compound] of selector.matchAll(/(?<![\w-])input(?![\w-])(?::not\((?:[^()]|\([^()]*\))*\))?/g)) {

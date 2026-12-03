@@ -2,7 +2,7 @@
 import { DEFAULT_OPENAI_VOICE, OPENAI_VOICES } from "../../shared/openai-voice";
 import { DEFAULT_DEEPSEEK_VOICE, DEEPSEEK_VOICES } from "../../shared/deepseek-voice";
 import { FISH_TTS_MODELS, type FishTtsModel } from "../../shared/fish-voice";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Check, Loader2, Volume2 } from "lucide-react";
 
 import { api, useStore, type Bot, type ConfigStatus } from "@/state/store";
@@ -27,6 +27,7 @@ import { Select } from "./Select";
 import { Switch } from "./SettingsPrimitives";
 import { KeysLink } from "./keys/KeysLink";
 import { VOICE_PLAYBACK_RATES } from "../../shared/voice-playback";
+import { imeComposing } from "@/lib/send-key";
 
 export function VoiceSettings({
   bot,
@@ -104,7 +105,9 @@ export function VoiceSettings({
         : provider === "openai" ? t("voice.hostLabel", { provider: "OpenAI" })
           : provider === "deepseek" ? t("voice.hostLabel", { provider: "DeepSeek" })
           : provider === "xai" ? t("voice.grok.host") : t("voice.host");
-  const systemVoicesAvailable = capabilities.host.platform === "darwin";
+  const windowsVoices = capabilities.host.platform === "win32";
+  const systemVoicesAvailable = capabilities.host.platform === "darwin" || windowsVoices;
+  const builtInLabel = t(windowsVoices ? "voice.windowsBuiltIn" : "voice.macBuiltIn");
   const hostConfigured = Boolean(tts?.configured);
   const included = Boolean(tts?.included);
   const configured = usesLocalSystem || hostConfigured;
@@ -228,6 +231,11 @@ export function VoiceSettings({
       .finally(() => setSwitching(false));
   };
 
+  const onEnter = (event: KeyboardEvent<HTMLInputElement>, go: () => void) => {
+    if (event.nativeEvent && imeComposing(event.nativeEvent)) return;
+    if (event.key === "Enter") go();
+  };
+
   const saveKey = () => {
     const nextKey = key.trim();
     if (!nextKey || !cloudProvider || keyDraft.provider !== cloudProvider.id) return Promise.resolve();
@@ -277,9 +285,9 @@ export function VoiceSettings({
   if (!tts) return null;
 
   const selectedVoice = usesLocalSystem ? deviceVoice : (bot.voice ?? "");
-  const ready = usesLocalSystem || (hostConfigured && Boolean(selectedVoice || tts.voice));
+  const ready = usesLocalSystem || (hostConfigured && Boolean(selectedVoice || tts.voice || tts.ready));
   const selectedDescription = voices.find((voice) => voice.id === selectedVoice)?.description;
-  const providerName = cloudProvider?.name ?? (provider === "xai" ? "Grok" : provider === "chatterbox" ? "Chatterbox" : provider === "deepseek" ? "DeepSeek" : t("voice.macBuiltIn"));
+  const providerName = cloudProvider?.name ?? (provider === "xai" ? "Grok" : provider === "chatterbox" ? "Chatterbox" : provider === "deepseek" ? "DeepSeek" : builtInLabel);
   const everyReply = bot.voiceNoteEveryReply ?? tts?.everyReply === true;
 
   return (
@@ -293,7 +301,7 @@ export function VoiceSettings({
             : <>{t("voice.description")}
               {provider === "system"
                 ? systemVoicesAvailable
-                  ? ` ${t("voice.macInstalled")}`
+                  ? ` ${t(windowsVoices ? "voice.windowsInstalled" : "voice.macInstalled")}`
                   : ` ${t("voice.macUnavailable")}`
                 : provider === "xai"
                   ? ` ${t("voice.grok.sharedKey")}`
@@ -342,7 +350,7 @@ export function VoiceSettings({
               { value: "openai", label: "OpenAI", available: true, span: "col-span-1" },
               { value: "xai", label: t("voice.grok.label"), available: true, span: "col-span-1" },
               { value: "gemini", label: "Gemini", available: true, span: "col-span-1" },
-              { value: "system", label: t("voice.macBuiltIn"), available: systemVoicesAvailable, span: "col-span-1" },
+              { value: "system", label: builtInLabel, available: systemVoicesAvailable, span: "col-span-1" },
               { value: "chatterbox", label: t("voice.chatterboxLocal"), available: true, span: "col-span-1" },
               { value: "deepseek", label: "DeepSeek", available: true, span: "col-span-1" },
               { value: "cartesia", label: "Cartesia", available: true, span: "col-span-1" },
@@ -380,7 +388,7 @@ export function VoiceSettings({
             type="password"
             value={key}
             onChange={(e) => setKeyDraft({ provider: cloudProvider.id, value: e.target.value })}
-            onKeyDown={(e) => e.key === "Enter" && key.trim() && void saveKey()}
+            onKeyDown={(e) => onEnter(e, () => { if (key.trim()) void saveKey(); })}
             placeholder={configured && !included ? t("voice.keySavedPlaceholder") : cloudProvider.placeholder}
             aria-label={t("voice.keyLabel", { name: cloudProvider.name })}
             autoComplete="off"
@@ -459,7 +467,7 @@ export function VoiceSettings({
             type="url"
             value={serverUrl}
             onChange={(e) => setServerUrl(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && void saveServer()}
+            onKeyDown={(e) => onEnter(e, () => { void saveServer(); })}
             placeholder="http://127.0.0.1:4123"
             aria-label={t("voice.chatterboxAddress")}
             autoComplete="off"
@@ -478,7 +486,7 @@ export function VoiceSettings({
           type="text"
           value={model}
           onChange={(e) => setModel(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && void saveServer()}
+          onKeyDown={(e) => onEnter(e, () => { void saveServer(); })}
           placeholder={t("voice.chatterboxModelPlaceholder")}
           aria-label={t("voice.chatterboxModel")}
           autoComplete="off"

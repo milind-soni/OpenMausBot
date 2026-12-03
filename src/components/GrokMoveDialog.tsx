@@ -8,7 +8,9 @@ import { useCopyFeedback } from "@/lib/copy-text";
 import { foundExports, grokConnector, grokErrorText, lookForGrokBot, MAUSBOT_GROK_TEMPLATE_URL, NOTHING_FOUND, previewGrokMove, runGrokMove, type GrokConnector, type GrokHistory, type GrokLook, type GrokPreview, type GrokReport } from "@/lib/grok-move";
 import { t } from "@/lib/i18n";
 import { localSetupImport } from "@/lib/setup-import";
-import { api, useStore } from "@/state/store";
+import { api } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
+import { useStoreSelector } from "@/state/store-select";
 import type { LocaleKey } from "@/locales";
 import { GROK_EXPORT_MAX_CHARS, GROK_EXPORT_PROMPT, parseGrokExport, type GrokBot } from "../../shared/grok-import";
 
@@ -155,8 +157,10 @@ function BringBack({ connect, local, look, found, reply, error, onReply, onFiles
 /** Settings → Import → Move from Grok Bot: the message, what the Bot wrote, the preview, the import, the report. Nothing on
  * this computer is read until this dialog is open. */
 export function GrokMoveDialog({ onClose, inline = false }: { onClose: () => void; inline?: boolean }) {
-  const { state, dispatch } = useStore();
-  const local = localSetupImport(state.config?.cloudHome === true);
+  const store = useStoreRef();
+  const dispatch = store.dispatch;
+  const cloudHome = useStoreSelector((state) => state.config?.cloudHome === true);
+  const local = localSetupImport(cloudHome);
   const [look, setLook] = useState<GrokLook>(NOTHING_FOUND);
   const [reply, setReply] = useState("");
   const [error, setError] = useState("");
@@ -214,8 +218,17 @@ export function GrokMoveDialog({ onClose, inline = false }: { onClose: () => voi
   }, [local, takeConnector]);
   useEffect(() => {
     if (!connector.connectorUrl || !onStart) return;
-    const timer = setInterval(() => void grokConnector("GET", lastSeq.current).then(takeConnector, () => {}), POLL_MS);
-    return () => clearInterval(timer);
+    const poll = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void grokConnector("GET", lastSeq.current).then(takeConnector, () => {});
+    };
+    const timer = setInterval(poll, POLL_MS);
+    const onVisibility = () => { if (document.visibilityState === "visible") poll(); };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [connector.connectorUrl, onStart, takeConnector]);
   const connect = async () => {
     setConnecting(true);
@@ -232,7 +245,7 @@ export function GrokMoveDialog({ onClose, inline = false }: { onClose: () => voi
       const bots = read();
       viaLink.current = fromLink;
       const servers = await api<{ servers?: Array<{ name: string }> }>("/api/mcp/servers").then((answer) => answer.servers ?? [], () => []);
-      setPreview(previewGrokMove(bots, { bots: state.bots, servers: new Set(servers.map((server) => server.name)), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
+      setPreview(previewGrokMove(bots, { bots: store.state().bots, servers: new Set(servers.map((server) => server.name)), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
       setError("");
     } catch (cause) {
       setError(grokErrorText(cause));
