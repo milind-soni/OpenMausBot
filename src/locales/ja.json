@@ -2904,6 +2904,7 @@
   "task.chip": "スレッド",
   "task.newShort": "新しいスレッド",
   "task.sharedChat": "共有チャット",
+  "task.mainThread": "メイン",
   "task.untitledConversation": "新しい会話",
   "task.matching": "一致するスレッド {count} 件",
   "task.list": "スレッド",
