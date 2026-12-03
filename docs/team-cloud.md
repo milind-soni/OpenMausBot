@@ -90,8 +90,8 @@ keeps people apart on it. The bot box ([bot-box.md](bot-box.md)) is what makes t
 - **Rules.** A team's Owner and Admins choose the AI engines and computers its bots may use, whether bots may add MCP servers
   of their own, and whether it opens on a phone or with a link (below, "Rules"). What they restrict shows as *Managed by Acme*.
 - **Connected apps.** The team's connections (Composio, MCP sign-ins, an AI key an Admin saved) belong to the
-  Team Cloud and serve every member's turn through the broker. An Admin can instead make an app or an MCP server *each
-  person's own* (below): then every member connects their own, and only their own chats use it. A person's
+  Team Cloud and serve every member's turn through the broker. An app or an MCP server can instead be *each
+  person's own* (below), as a new one is unless an Admin chooses the whole team: then every member connects their own, and only their own chats use it. A person's
   connections from elsewhere have no way in: a share code, a moved MCP sign-in or a mailbox is refused with
   *"Personal connections never enter Acme. Ask an admin to connect it for Acme."* A login from a sign-in card is saved by
   an Admin only, for the whole team. A secret (an API key, a token) a person types into a bot's card in their own private
@@ -322,9 +322,21 @@ this server shares with every bot. It exists only on a Team Cloud.
 
 ## Connections: the team's or each person's
 
-Every app (a Composio toolkit) and MCP server has a scope. `team`, the default and what every connection made before this
-is, is one connection an Admin makes and every turn uses. `person` is one connection per member, made by that member on
-their team page in MausBot Cloud (the Admin's Cloud page calls the routes below as them).
+Every app (a Composio toolkit) and MCP server has a scope. `team` is one connection an Admin makes and every turn uses.
+`person` is one connection per member, made by that member on their team page in MausBot Cloud (the Admin's Cloud page
+calls the routes below as them).
+
+- **A new connection is each person's own.** What the team already connected stays the team's. An app the catalog lists, whose scope
+  nobody recorded and that the team's own installation holds no connection to, becomes `person` when a turn that acts
+  for someone (an Owner, an Admin or a User) asks for its connection card: the bot gets the plain line below and they
+  connect their own. It stays the team's when the turn acts for nobody, when the team's connected apps or the catalog can't be read,
+  or when nobody can connect an app of their own here (`ownApps: "needs-key"`). An MCP server added from now on is
+  `person` when its only credential is each person's: a sign-in app (`oauth`), one key header saved with no value
+  (*Only for me*, on by default when an Admin adds a server with one key), or, for a server added with neither, once a
+  test first finds that it wants a sign-in. A server that needs no credential, one that carries a key in the team's
+  configuration, a command, and every server that was there before stay the team's. An Admin's choice with the route
+  below always stands: what they chose for the whole team (`team` in `team-connection-scopes.json`) is never made
+  `person` unasked. Connecting an app from Settings → Apps is still the team's connection.
 
 - **Who gets a member's own connection.** Only a turn that acts for them (server/host/acting-person.ts), read from the
   harness's records, and only in a chat that is theirs alone, where nobody else reads what their connection brings back.
@@ -356,7 +368,7 @@ their team page in MausBot Cloud (the Admin's Cloud page calls the routes below 
   attached to any turn; a turn that acts for a member gets the server with their own key (in the header the Admin's key
   used, else `Authorization: Bearer`) or their own sign-in; one not mounted is named to the bot with why and the fix. Both are pinned to the server's address: re-pointed, they aren't sent.
   Removing the server forgets every member's key and sign-in for it.
-- **Storage.** `team-connection-scopes.json` (no secret, carried by backups) and `people-connections/` (0700; each
+- **Storage.** `team-connection-scopes.json` (which are `person`, and under `team` the ones an Admin chose for the whole team; no secret, carried by backups) and `people-connections/` (0700; each
   member's installation token, keys and sign-ins, 0600; with the team's own key, `project-apps.json`: each member's
   Composio user and Session ids and a short hash of the key, never the key), which no backup carries and no bot box binds. Nothing a route
   answers carries a key, a token or more of an address than its host.

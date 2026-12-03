@@ -62,8 +62,8 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
         if (scope === "person" && !isRemoteMcpServer(found)) return json(res, 409, { error: "Only a server reached by its address can be connected by each person." });
       }
       const before = deps.host.scopes.scope(kind, id);
+      if (before !== scope || !deps.host.scopes.recorded(kind, id)) deps.host.scopes.set(kind, id, scope);
       if (before !== scope) {
-        deps.host.scopes.set(kind, id, scope);
         deps.record?.(auth, { category: kind === "mcp" ? "mcp" : "config", action: `${kind}.update`, target: { kind, id },
           changed: [scope === "person" ? "each person connects their own" : "connected for the whole team"] });
       }
