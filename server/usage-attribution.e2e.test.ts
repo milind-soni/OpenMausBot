@@ -156,6 +156,17 @@ posixOnly("usage attribution e2e", () => {
     await waitFor(async () => (await getBot(unlisted.id)).busy === false, "the bots to go idle");
   }, 40_000);
 
+  it("leaves a listed model's turn unpriced when the engine reported no tokens", async () => {
+    const bot = await newBot("acp", "grok-4.7");
+    expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "stop before usage" })).status).toBe(202);
+    await waitFor(async () => (await getBot(bot.id)).busy === true, "the turn to start");
+    await api("POST", `/api/bots/${bot.id}/interrupt`);
+    await waitFor(() => ledger(bot.id).length === 1, "the stopped turn to be booked");
+    const [row] = ledger(bot.id);
+    expect(row).toMatchObject({ driverKind: "grokAgent", model: "grok-4.7", costUsd: null });
+    expect(row).not.toHaveProperty("costSource");
+  });
+
   it("books each turn to the department its bot was in then, and moving the bot later keeps what was spent there", async () => {
     const bot = await newBot("acpHappy", "grok-4.7");
     expect((await api("PATCH", `/api/bots/${bot.id}`, { section: "Finance" })).status).toBe(200);

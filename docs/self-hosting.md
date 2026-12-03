@@ -1718,9 +1718,10 @@ that is not in the list is unpriced and not counted; Usage says how many
 turns that was. Estimates use each vendor's standard short-context rate, so
 long prompts, cache writes and priority tiers cost more than estimated.
 DeepSeek estimates use the standard peak rate, and DeepSeek charges half that
-rate off-peak. When DeepSeek Harness (`dsh`) reports tokens in the ACP prompt
-result, Usage records them and looks up the model after the provider name,
-dropping any trailing tag, to estimate the turn's cost.
+rate off-peak. The DeepSeek Harness (`dsh`) ACP prompt result carries no usage.
+MausBot reads the tokens for each model call, including subagent calls, from
+dsh's session logs. To estimate the turn's cost, it looks up the model name
+after the provider, with any trailing tag removed.
 
 With the `billing` entitlement, **Sell prices** takes your own price per
 million tokens by model id, `driver/model`, or `default`, and History and the
