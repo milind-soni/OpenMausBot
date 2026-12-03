@@ -244,13 +244,16 @@ export function createLocalProfiles({ registry, clean, dataDir, home, window: sh
       return { outcome: done.ok ? "saved" : done.error };
     },
     /** Removes workspace `id` from this computer: its server stopped first (the window on another place), then its folder
-     * to the Trash, then its entry. */
+     * to the Trash, then its entry. Under a server of the person's own, the window must go back to it first. */
     async remove(id) {
       if (!listed(id)) return { outcome: "gone" };
       turn++;
       if (running() === id) {
         if (home() === "server") {
-          try { await showServer(); } catch (error) { log(`local profiles: the server that is home did not open (${error?.message ?? error})`); }
+          // The server that is home must have the window before this one stops: a failed hand-back keeps the workspace running.
+          let back;
+          try { back = await showServer(); } catch (error) { log(`local profiles: the server that is home did not open (${error?.message ?? error})`); return { outcome: "failed" }; }
+          if (back === false) { log("local profiles: the window did not go back to the server that is home"); return { outcome: "failed" }; }
           if (!(await clean.leave({ background: true })) || running() === id) return { outcome: "failed" };
         } else {
           if (!(await clean.leave()) || running() === id) return { outcome: "failed" };

@@ -27,7 +27,7 @@ function computer(t, { home = "cloud", frozen = home === "cloud" } = {}) {
       profile: () => w.shown,
       showCloud: async () => { w.shown = null; w.onScreen = "cloud"; },
     },
-    showLocal: () => { w.showLocalCount++; w.onScreen = "local"; }, showServer: () => { w.onScreen = "server"; }, onLocal: () => w.onScreen === "local",
+    showLocal: () => { w.showLocalCount++; w.onScreen = "local"; }, showServer: async () => { if (w.serverBack === "throw") throw new Error("no window"); if (w.serverBack === false) return false; w.onScreen = "server"; }, onLocal: () => w.onScreen === "local",
     busy: async () => w.busy[0] ?? null,
     trash: async (dir) => { if (w.trashFails) throw new Error("no Trash here"); w.trashed.push(dir); rmSync(dir, { recursive: true, force: true }); },
     reserved: () => "This Mac", remember: (place) => w.remembered.push(place), changed: () => { w.changes++; }, log: (line) => w.logs.push(line), now: w.now,
@@ -282,6 +282,24 @@ test("removing the last one leaves My Cloud; one that never opened has no folder
   assert.deepEqual([w.onScreen, w.profiles.places({ activeLocal: true })], ["cloud", []], "no workspace of this computer's own left: My Cloud");
   assert.equal(existsSync(profileDir(w.dataDir, DEFAULT_PROFILE)), false);
   assert.ok(readdirSync(profilesDir(w.dataDir)).some((name) => name.startsWith(".removed-default-")), "kept aside, never deleted outright");
+});
+
+test("removing the workspace on screen under a server of the person's own: a window that can't go back to it keeps the workspace running", async (t) => {
+  const w = computer(t, { home: "server" });
+  w.profiles.create({ name: "Work" });
+  await w.profiles.open("work");
+  writeFileSync(join(profileDir(w.dataDir, "work"), "bots.json"), "[]");
+  for (const serverBack of [false, "throw"]) {
+    w.serverBack = serverBack;
+    assert.deepEqual(await w.profiles.remove("work"), { outcome: "failed" }, `hand-back ${String(serverBack)}`);
+    assert.equal(w.running, profileDir(w.dataDir, "work"), "still running: nothing stopped");
+    assert.deepEqual(w.trashed, [], "no folder went to the Trash");
+    assert.ok(w.registry.get("work"), "the entry stays");
+  }
+  w.serverBack = undefined;
+  assert.deepEqual(await w.profiles.remove("work"), { outcome: "removed" });
+  assert.equal(w.running, w.dataDir, "stopped once the window is back on the server");
+  assert.equal(w.onScreen, "server");
 });
 
 test("removing the workspace on screen with no home: back on This computer, and the rail's rows go with it", async (t) => {
