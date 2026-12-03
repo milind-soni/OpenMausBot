@@ -3841,6 +3841,7 @@
   "onboarding.import.nothingAdded": "Non è stato aggiunto nulla di nuovo.",
   "onboarding.import.review": "{names}: disattivate finché non controlli cosa ha trovato la scansione, nelle impostazioni Abilità di un bot.",
   "onboarding.import.conflict": "Saltate {names}: c'è già un'abilità diversa con questo nome.",
+  "onboarding.import.conflictStale": "Saltate {names}: qui c'è ancora una copia precedente con questo nome, ma la cartella da cui veniva non esiste più. Rimuovi quella copia nelle impostazioni Abilità di un bot, poi importa di nuovo l'abilità.",
   "onboarding.import.toolConflict": "Saltati {names}: c'è già un server MCP diverso con questo nome.",
   "onboarding.import.failed": "Non poteva entrare {names}. Riprova più tardi da Impostazioni → Importazione & esportazione → Portare le cose in → Dalle tue applicazioni AI.",
   "onboarding.import.filesLeftOut": "I file grandi o non di testo nelle cartelle delle abilità sono rimasti fuori.",
