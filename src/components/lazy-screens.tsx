@@ -129,7 +129,8 @@ const REMOTE_PRELOAD_AFTER_MS = 5_000;
 // On this machine a first open costs 8-28 ms, and fetching every screen during launch held the first paint back by a
 // quarter, so a local page fetches each when it opens. Over a network a first open takes up to a second, so a Cloud page
 // still fetches them, once launch is over and one per idle moment.
-function meteredOrSlowConnection(): boolean {
+/** Fetching every screen on a metered link (saveData, 2g) is skipped, not just delayed. */
+export function meteredOrSlowConnection(): boolean {
   const conn = (globalThis.navigator as { connection?: { saveData?: boolean; effectiveType?: string } } | undefined)?.connection;
   return Boolean(conn?.saveData || conn?.effectiveType === "slow-2g" || conn?.effectiveType === "2g");
 }
