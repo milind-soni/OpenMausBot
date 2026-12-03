@@ -98,6 +98,19 @@ Thumbs.db
 *.jar
 *.iso
 *.dmg
+*.apk
+*.xapk
+*.aab
+*.ipa
+*.exe
+*.msi
+*.deb
+*.rpm
+*.AppImage
+*.img
+*.vmdk
+*.qcow2
+*.vdi
 *.sqlite
 *.sqlite3
 *.db
@@ -371,6 +384,7 @@ async function takeOver(shadow: string, cwd: string, env: NodeJS.ProcessEnv): Pr
   writeFileSync(join(shadow, "gitconfig"), GITCONFIG, { mode: 0o600 });
   writeFileSync(join(shadow, "gitconfig_empty"), "", { mode: 0o600 });
   await outlastCollection(shadow);
+  sweepStalePackTemps(shadow);
   await clearStaleLocks(shadow);
   leaveLockedIndex(shadow, env);
   dropAbandonedIndex(shadow);
@@ -638,11 +652,13 @@ async function commitAll(cwd: string, env: NodeJS.ProcessEnv, shadow: string, pr
   const unpin = async () => {
     if (early && (await pinned) === null) await runGit(["update-ref", "-d", liveRef(pin)], cwd, env).catch(() => {});
   };
+  const startedAt = Date.now();
   try {
     await stageWorkTree(cwd, env, prepared, signal);
   } catch (e) {
     await unpin();
     dropIndexLock(env);
+    sweepStalePackTemps(shadow, Date.now(), startedAt);
     if (e instanceof GitTimeoutError) throw e;
     return null;
   }
@@ -742,8 +758,9 @@ async function collectionDue(shadow: string, result: CommitResult, cwd: string, 
 }
 
 /** Drops pack files an interrupted `git gc` or repack left behind. A file still being written is newer than
- * {@link STALE_PACK_TEMP_MS} and stays. Never throws into the turn. */
-export function sweepStalePackTemps(shadow: string, now = Date.now()): void {
+ * {@link STALE_PACK_TEMP_MS} and stays unless `sinceMs` scopes cleanup to pack temps written during a failed run.
+ * Never throws into the turn. */
+export function sweepStalePackTemps(shadow: string, now = Date.now(), sinceMs?: number): void {
   const packDir = join(shadow, ".git", "objects", "pack");
   let names: string[];
   try { names = readdirSync(packDir); } catch { return; }
@@ -751,7 +768,10 @@ export function sweepStalePackTemps(shadow: string, now = Date.now()): void {
     if (!name.startsWith("tmp_pack_")) continue;
     const file = join(packDir, name);
     try {
-      if (statSync(file).mtimeMs > now - STALE_PACK_TEMP_MS) continue;
+      const mtimeMs = statSync(file).mtimeMs;
+      const stale = mtimeMs <= now - STALE_PACK_TEMP_MS;
+      const fromThisRun = sinceMs !== undefined && mtimeMs >= sinceMs - 1_000;
+      if (!stale && !fromThisRun) continue;
       rmSync(file, { force: true });
     } catch { /* a git that still holds this file keeps it */ }
   }
@@ -770,6 +790,7 @@ async function collectObsolete(shadow: string, cwd: string, env: NodeJS.ProcessE
     stop.signal.throwIfAborted();
     await runGit(["gc", `--prune=${before}`, "--quiet"], cwd, env, signal);
   };
+  const startedAt = Date.now();
   try {
     writeFileSync(marker, String(before), { mode: 0o600 });
     // Once more, without whatever lock a git stopped by force left behind; a git that ran out of time is not tried again.
@@ -782,6 +803,7 @@ async function collectObsolete(shadow: string, cwd: string, env: NodeJS.ProcessE
     owedCollections.delete(shadow);
     baselineBeforeCollection.delete(shadow);
   } catch (e) {
+    sweepStalePackTemps(shadow, Date.now(), startedAt);
     if (stop.signal.aborted) {
       if (!pendingCollections.has(shadow)) pendingCollections.set(shadow, (again) => collectObsolete(shadow, cwd, env, again));
       return;
@@ -852,12 +874,14 @@ export async function prime(botId: string, cwd: string, signal?: AbortSignal): P
   const { worktree, shadow } = folder;
   const env = gitEnv(shadow, worktree);
   return serialize(shadow, async () => {
+    const startedAt = Date.now();
     try {
       await stageWorkTree(worktree, env, await prepare(worktree, env, shadow, signal), signal);
       await runGit(["write-tree"], worktree, env, signal);
       return true;
     } catch (e) {
       dropIndexLock(env);
+      sweepStalePackTemps(shadow, Date.now(), startedAt);
       // Too big to read in the time a turn would give it: the turn must not wait that long again.
       if (e instanceof GitTimeoutError && !signal?.aborted) disableFolder(shadow, botId, worktree, e.message);
       return false;
@@ -917,10 +941,12 @@ export async function diffWorkingTree(botId: string, cwd: string, fromHash: stri
     yieldCollection(shadow);
     const env = gitEnv(shadow, worktree);
     const run = serialize(shadow, async () => {
+      const startedAt = Date.now();
       try {
         await stageWorkTree(worktree, env, await prepare(worktree, env, shadow, signal), signal);
       } catch (e) {
         dropIndexLock(env);
+        sweepStalePackTemps(shadow, Date.now(), startedAt);
         throw e;
       }
       const out = await runGit(["diff", "--cached", "--name-status", "--no-renames", "-z", fromHash], worktree, env, signal);

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 // Shadow repos live under DATA_DIR, which server/testing/setup.ts points at a disposable home before config.ts loads.
-import { CHECKPOINTS_DIR, GC_EVERY_COMMITS, diffWorkingTree, prime, refusalReason, release, snapshot } from "./checkpoints.ts";
+import { CHECKPOINTS_DIR, GC_EVERY_COMMITS, STALE_PACK_TEMP_MS, diffWorkingTree, prime, refusalReason, release, snapshot, sweepStalePackTemps } from "./checkpoints.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const scratchDirs: string[] = [];
@@ -546,6 +546,47 @@ describe("prime", () => {
     expect(readFileSync(fresh, "utf8")).toBe("in progress");
     expect(readFileSync(real, "utf8")).toBe("kept pack");
     expect(userGit(shadow, "show", `${turn}:a.txt`)).toBe("next");
+  });
+
+  it("sweeps run-scoped tmp_pack_* files from a failed run while keeping earlier in-window pack temps", () => {
+    const { bot, cwd } = workspace();
+    const shadow = shadowOf(bot, cwd);
+    const pack = join(shadow, ".git", "objects", "pack");
+    mkdirSync(pack, { recursive: true });
+    const now = Date.now();
+    const stale = join(pack, "tmp_pack_stale");
+    const earlier = join(pack, "tmp_pack_earlier");
+    const fromRun = join(pack, "tmp_pack_from_run");
+    const real = join(pack, "pack-kept.pack");
+    writeFileSync(stale, "stale");
+    writeFileSync(earlier, "earlier");
+    writeFileSync(fromRun, "from-run");
+    writeFileSync(real, "kept");
+    const staleDate = new Date(now - STALE_PACK_TEMP_MS - 1_000);
+    const earlierDate = new Date(now - 30_000);
+    const runDate = new Date(now - 500);
+    utimesSync(stale, staleDate, staleDate);
+    utimesSync(earlier, earlierDate, earlierDate);
+    utimesSync(fromRun, runDate, runDate);
+
+    sweepStalePackTemps(shadow, now, now - 1_000);
+
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(fromRun)).toBe(false);
+    expect(readFileSync(earlier, "utf8")).toBe("earlier");
+    expect(readFileSync(real, "utf8")).toBe("kept");
+  });
+
+  it("excludes large binary installers and disk images from checkpoint snapshots", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "kept.txt"), "kept");
+    for (const ext of ["apk", "xapk", "aab", "ipa", "exe", "msi", "deb", "rpm", "AppImage", "img", "vmdk", "qcow2", "vdi"]) {
+      writeFileSync(join(cwd, `artifact.${ext}`), `binary-${ext}`);
+    }
+    const turn = await snapshot(bot, cwd, "with installers");
+    expect(turn).toMatch(/^[0-9a-f]{40}$/);
+    const files = userGit(shadowOf(bot, cwd), "ls-tree", "-r", "--name-only", turn!).trim().split("\n");
+    expect(files).toEqual(["kept.txt"]);
   });
 });
 

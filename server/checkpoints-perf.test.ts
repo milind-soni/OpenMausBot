@@ -687,6 +687,36 @@ describe("git timeout", () => {
     expect(third).toMatch(/^[0-9a-f]{40}$/);
     expect(third).not.toBe(first);
   });
+
+  it("sweeps tmp_pack_* written by a timed-out git add even when the folder is disabled", async () => {
+    const { bot, cwd } = workspace();
+    const shadow = shadowOf(bot, cwd);
+    writeFileSync(join(cwd, "a.txt"), "one");
+    expect(await snapshot(bot, cwd, "seed")).toMatch(/^[0-9a-f]{40}$/);
+
+    const pack = join(shadow, ".git", "objects", "pack");
+    mkdirSync(pack, { recursive: true });
+    const earlier = join(pack, "tmp_pack_earlier");
+    const kept = join(pack, "pack-kept.pack");
+    writeFileSync(earlier, "earlier");
+    writeFileSync(kept, "kept");
+    const earlierDate = new Date(Date.now() - 30_000);
+    utimesSync(earlier, earlierDate, earlierDate);
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const timedOut = join(pack, "tmp_pack_timedout");
+    hooks.inject = (args) => {
+      if (args[0] !== "add") return undefined;
+      writeFileSync(timedOut, "partial pack");
+      return { error: timeoutError("add") };
+    };
+    writeFileSync(join(cwd, "a.txt"), "two");
+    expect(await snapshot(bot, cwd, "timed out add")).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(existsSync(timedOut)).toBe(false);
+    expect(readFileSync(earlier, "utf8")).toBe("earlier");
+    expect(readFileSync(kept, "utf8")).toBe("kept");
+  });
 });
 
 function shadowOf(bot: string, cwd: string): string {
@@ -853,6 +883,34 @@ describe("collections", () => {
     } finally {
       Object.defineProperty(process, "platform", platform);
     }
+  });
+
+  it("sweeps tmp_pack_* written by a timed-out git gc", async () => {
+    const { bot, cwd } = workspace();
+    const shadow = shadowOf(bot, cwd);
+    writeFileSync(join(cwd, "a.txt"), "one");
+    await snapshot(bot, cwd, "first");
+    const pack = join(shadow, ".git", "objects", "pack");
+    mkdirSync(pack, { recursive: true });
+    const timedOut = join(pack, "tmp_pack_gc_timedout");
+    const kept = join(pack, "pack-kept.pack");
+    writeFileSync(kept, "kept");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    hooks.inject = (args) => {
+      if (args[0] === "count-objects") return { stdout: countObjects({ count: 7000 }) };
+      if (args[0] === "gc") {
+        writeFileSync(timedOut, "partial gc pack");
+        return { error: timeoutError("gc") };
+      }
+      return undefined;
+    };
+    writeFileSync(join(cwd, "a.txt"), "two");
+    const hash = await snapshot(bot, cwd, "collection due");
+    await diffWorkingTree(bot, cwd, hash!);
+    await drain(bot, cwd);
+    expect(warn).toHaveBeenCalled();
+    expect(existsSync(timedOut)).toBe(false);
+    expect(readFileSync(kept, "utf8")).toBe("kept");
   });
 });
 
