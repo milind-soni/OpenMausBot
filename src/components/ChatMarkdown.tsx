@@ -4,7 +4,7 @@ import Markdown, { defaultUrlTransform, type Components, type ExtraProps, type O
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { fromMarkdown, type Options as MarkdownParseOptions } from "mdast-util-from-markdown";
-import { Check, Copy, Download, Eye, FolderOpen, LoaderCircle, RotateCcw, WrapText, X } from "lucide-react";
+import { Check, Download, Eye, FolderOpen, LoaderCircle, RotateCcw, WrapText } from "lucide-react"; import { CopyFeedbackIcon } from "./CopyFeedbackIcon";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
@@ -15,7 +15,7 @@ import { closedFence, mayHoldMath, openFence, splitMarkdownBlocks, splitStreamPi
 import { drawStreamPieces, type ItemScope, type ParsePiece } from "@/lib/markdown-stream-pieces";
 import { StreamingReplyContext } from "@/state/live-reply";
 
-import { parseFenceInfo } from "../lib/code-block";
+import { parseFenceInfo, startsWrapped } from "../lib/code-block";
 import { markdownImageName, markdownImageOpenUrl } from "../lib/markdown-image";
 import { repairMarkdownTables } from "../lib/markdown-tables";
 import { TRANSCRIPT_WINDOW_SIZE } from "../lib/transcript-window";
@@ -336,17 +336,17 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
           >
             {copied === "failed" ? (
               <>
-                <X size={12} className="text-danger" aria-hidden="true" />
+                <CopyFeedbackIcon state="failed" size={12} />
                 <span className="text-danger font-medium hidden sm:inline">{t("common.copyFailed")}</span>
               </>
             ) : copied === "copied" ? (
               <>
-                <Check size={12} className="text-success" aria-hidden="true" />
+                <CopyFeedbackIcon state="copied" size={12} />
                 <span className="text-success font-medium hidden sm:inline">{t("chat.code.copiedShort")}</span>
               </>
             ) : (
               <>
-                <Copy size={12} aria-hidden="true" />
+                <CopyFeedbackIcon state="idle" size={12} />
                 <span className="hidden sm:inline">{t("common.copy")}</span>
               </>
             )}
@@ -475,7 +475,7 @@ function Spoiler({ children }: { children?: ReactNode }) {
     );
   }
   return (
-    <span className="mx-px inline rounded px-1 py-px text-[13px] leading-relaxed text-ink underline decoration-dotted decoration-hairline underline-offset-2">
+    <span className="chat-spoiler mx-px inline rounded px-1 py-px text-[13px] leading-relaxed text-ink underline decoration-dotted decoration-hairline underline-offset-2">
       {children}
       <button
         type="button"
@@ -688,7 +688,7 @@ function MarkdownCode({ node, children, fence }: BlockProps & { fence?: OpenFenc
   if (lang.trim().toLowerCase() === "mermaid" && !open) {
     return <MermaidDiagram code={code} />;
   }
-  return <CodeBlock code={code} lang={lang} initialWrap={wrap} open={open} />;
+  return <CodeBlock code={code} lang={lang} initialWrap={wrap || (!open && startsWrapped(code))} open={open} />;
 }
 
 function MarkdownImage(props: ComponentProps<"img"> & ExtraProps) {
@@ -964,7 +964,7 @@ function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS,
   const scope = { message: streaming ? undefined : message, imageOffsets: streaming ? undefined : parts[0]?.imageOffsets, threads, currentBotId, delivered, originals };
   return (
     <MessageScopeContext.Provider value={scope}>
-      <div data-look="bot-text" data-streaming={streaming ? "" : undefined} className="chat-md min-w-0 [&>*+*]:mt-2">
+      <div data-look="bot-text" data-streaming={streaming ? "" : undefined} className="chat-md min-w-0 [&>:where(:not(:first-child))]:mt-2">
         {parts.map((part, index) => (
           // The whole text's tree puts a line break between its top-level blocks; the parts keep it.
           <Fragment key={index}>{index > 0 && "\n"}{part.fence ? <StreamSourceContext value={part.text}><>{[<MarkdownCode key={OPEN_FENCE_KEY} fence={part.fence} />]}</></StreamSourceContext> : draw(part)}</Fragment>

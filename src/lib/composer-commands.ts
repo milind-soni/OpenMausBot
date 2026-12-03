@@ -3,10 +3,10 @@ import { blankCode, offersSkillCommand } from "../../shared/skill-command";
 /** A command that acts on the conversation itself instead of sending a message. */
 export type ComposerThreadCommand = "archive" | "delete" | "compact" | "context" | "new";
 
-export type ComposerSlashCommandId = "goal" | "learn" | "setup" | "burst" | "fork" | ComposerThreadCommand;
+export type ComposerSlashCommandId = "goal" | "learn" | "setup" | "burst" | "fork" | "btw" | ComposerThreadCommand;
 
 export type ComposerSlashCommand =
-  | { kind: "command"; id: ComposerSlashCommandId; label: `/${ComposerSlashCommandId}`; description: string }
+  | { kind: "command"; id: ComposerSlashCommandId; label: `/${ComposerSlashCommandId}`; description: string; aliases?: readonly string[] }
   | { kind: "skill"; id: string; label: `/${string}`; description: string };
 
 export interface SlashSkill {
@@ -23,7 +23,8 @@ export function skillSlashCommands(skills: readonly SlashSkill[]): ComposerSlash
 
 export function slashCommandMatches(command: ComposerSlashCommand, query: string): boolean {
   const needle = query.toLowerCase();
-  return !needle || command.id.startsWith(needle) || command.description.toLowerCase().includes(needle);
+  return !needle || command.id.startsWith(needle) || command.description.toLowerCase().includes(needle) ||
+    (command.kind === "command" && Boolean(command.aliases?.some((alias) => alias.startsWith(needle))));
 }
 
 export interface ComposerSlashTrigger {
@@ -45,6 +46,14 @@ export function composerSlashTrigger(text: string, caretInput: number): Composer
 export function goalTextFromComposer(text: string): string | null {
   const match = /^\/goal(?:\s+([\s\S]*))?$/i.exec(text);
   return match ? (match[1] ?? "").trimStart() : null;
+}
+
+export const SIDE_QUESTION_ALIASES = ["byb"] as const;
+
+/** The question after `/btw` (or `/byb`), "" for the bare command; null when the text is not one. */
+export function sideQuestionFromComposer(text: string): string | null {
+  const match = /^\/(?:btw|byb)(?:\s+([\s\S]*))?$/i.exec(text);
+  return match ? (match[1] ?? "").trim() : null;
 }
 
 export function threadCommandFromComposer(text: string): ComposerThreadCommand | null {

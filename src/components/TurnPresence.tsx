@@ -1,3 +1,4 @@
+import { useSharedClock } from "@/lib/shared-clock";
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -44,7 +45,7 @@ export function useRotatingPhrase(
 
 const SHEEN_PERIOD_MS = 2000;
 
-function ShimmerPhrase({ text, className }: { text: string; className?: string }) {
+export function ShimmerPhrase({ text, className }: { text: string; className?: string }) {
   const [delay] = useState(() => `-${Date.now() % SHEEN_PERIOD_MS}ms`);
   return (
     <span className={cn("thinking-shimmer [grid-area:1/1]", className)} style={{ "--sheen-period": `${SHEEN_PERIOD_MS}ms`, "--sheen-delay": delay } as CSSProperties}>
@@ -60,23 +61,13 @@ const Dot = () => <span aria-hidden="true" className="text-[12px] text-ink-terti
 
 /** "last output 2 min ago" counts on by itself; the other states change only with a new frame. */
 function QuietPart({ quiet }: { quiet: StepQuiet }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (quiet.kind !== "output") return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(timer);
-  }, [quiet]);
+  const now = useSharedClock(15_000, quiet.kind === "output");
   return <><Dot /><span data-turn-quiet="" className="text-[12px] text-ink-tertiary">{quietText(quiet, now)}</span></>;
 }
 
 /** "nothing new for 5 min" when the whole turn has gone silent, counted from the last frame this window saw. */
 function SilencePart({ threadId }: { threadId: string }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useSharedClock(15_000);
   const text = silenceText(silentSince(threadId), now);
   return text ? <><Dot /><span data-turn-silent="" className="text-[12px] text-ink-tertiary">{text}</span></> : null;
 }
@@ -101,6 +92,7 @@ export function TurnPresence({
   hover,
   quiet,
   threadId,
+  stepCount,
   card,
   cardLabel,
   className,
@@ -122,6 +114,8 @@ export function TurnPresence({
   quiet?: StepQuiet;
   /** The thread whose live frames tell whether the turn has gone silent. */
   threadId?: string;
+  /** Tool calls started in the current turn, shown beside the timer while the bot is working. */
+  stepCount?: number;
   card?: ReactNode;
   cardLabel?: string;
   className?: string;
@@ -154,7 +148,9 @@ export function TurnPresence({
     return () => clearTimeout(timer);
   }, [visible, answering, mounted]);
 
-  const showWorking = presencePhase === "think";
+  // Until the effect below has run, a presence becoming visible enters as a fresh one would, whatever it last left.
+  const phaseNow = !mounted && visible ? (answering ? "answer" : "think") : presencePhase;
+  const showWorking = phaseNow === "think";
   const expandable = Boolean(card) && showWorking;
   useEffect(() => {
     if (!expandable) setOpen(false);
@@ -173,9 +169,14 @@ export function TurnPresence({
     return () => document.removeEventListener("keydown", fold);
   }, [open]);
   const lead = label ?? t("chat.activity.working");
+  const stepsLabel = !simple && stepCount !== undefined && stepCount > 0
+    ? (stepCount === 1 ? t("chat.activity.stepsOne") : t("chat.activity.stepsMany", { count: stepCount }))
+    : null;
   const now = phrases && phrases.length > 0 ? phrases : null;
-  const { current, previous } = useRotatingPhrase(now ?? NOTHING, phase ?? now?.[0] ?? "", seed, mounted && showWorking && now !== null);
-  if (!mounted) return null;
+  // Shown in the commit that makes it visible, not a frame later: the rows above it take their places once.
+  const shown = mounted || visible;
+  const { current, previous } = useRotatingPhrase(now ?? NOTHING, phase ?? now?.[0] ?? "", seed, shown && showWorking && now !== null);
+  if (!shown) return null;
   const status = showWorking && simple ? (
     <span id={statusId} className="flex min-w-0 items-baseline gap-x-1.5 text-[14px] leading-[22px] text-ink-tertiary" data-turn-status>
       <span className="turn-phrase turn-phrase-quiet relative grid min-w-0" title={hover} data-turn-now={now ? "" : undefined}>
@@ -194,6 +195,12 @@ export function TurnPresence({
         <>
           <Dot />
           <WorkingTimer since={since} className="text-[12px] text-ink-tertiary" />
+        </>
+      )}
+      {stepsLabel && (
+        <>
+          <Dot />
+          <span data-turn-step-count="" className="text-[12px] tabular-nums text-ink-tertiary">{stepsLabel}</span>
         </>
       )}
       {now && (
@@ -225,8 +232,8 @@ export function TurnPresence({
         title={simple && showWorking ? [lead, since !== null ? formatElapsed(Date.now() - since) : null, detail ?? (now ? current : null), size].filter(Boolean).join(" · ") : undefined}
         className={cn(
           simple ? "flex h-9 min-w-0 max-w-full items-center gap-2 ps-2" : "flex min-w-0 max-w-full items-center gap-2",
-          presencePhase === "think" && "turn-mascot-in",
-          presencePhase === "out" && "turn-mascot-out",
+          phaseNow === "think" && "turn-mascot-in",
+          phaseNow === "out" && "turn-mascot-out",
         )}
       >
         {avatar}

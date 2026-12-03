@@ -4,7 +4,8 @@ import { cn } from "@/lib/cn";
 import { introChips, introStaged, stageIntro, useWelcomingBot } from "@/lib/default-bot";
 import { activeLocale, t } from "@/lib/i18n";
 import { detectSetupWithin, localSetupImport, setupImportApi } from "@/lib/setup-import";
-import { api, useStore, type Bot, type InstanceInfo, type Message } from "@/state/store";
+import { api, type Bot, type InstanceInfo, type Message } from "@/state/store";
+import { sameFields, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople, type TeamPeople } from "@/state/team-people";
 import { freeFallback } from "../../shared/ai-ranking";
 import { greetingName } from "../../shared/greeting-name";
@@ -84,8 +85,8 @@ function useLookAround(deep: boolean): Look {
 }
 
 /** How far the intro has come: everything at once, or part by part when a first run has just landed here (stageIntro).
- * The follow-up waits for its facts, and comes at once when they arrive after its time. Staging starts when the intro is
- * first seen, not when it mounts behind the Chief step. Reduced motion shows everything at once. */
+ * The follow-up waits for its facts, and comes at once when they arrive after its time. Reduced motion shows everything
+ * at once. */
 function useArrival(first: boolean, ai: boolean, ready: boolean): { shown: number; staged: boolean } {
   const reduced = usePrefersReducedMotion();
   const animate = first && !reduced;
@@ -116,7 +117,7 @@ function useArrival(first: boolean, ai: boolean, ready: boolean): { shown: numbe
 export function SimpleHelperIntro({ botId, threadId, message, answered, followup }: {
   botId: string; threadId: string; message: Message; answered: boolean; followup?: Message;
 }) {
-  const { state } = useStore();
+  const state = useStoreSelector((s) => ({ bots: s.bots, config: s.config, instances: s.instances }), sameFields);
   const welcoming = useWelcomingBot();
   const hidden = welcoming === botId;
   const bot = state.bots.find((candidate) => candidate.id === botId);
@@ -127,9 +128,14 @@ export function SimpleHelperIntro({ botId, threadId, message, answered, followup
   const ai = thinksWith(bot, state.instances);
   const connects = whoConnectsAi(useTeamPeople());
 
-  // A first run's intro plays once: it asks for the follow-up, which then stays in the conversation.
+  // A first run's intro plays once: it asks for the follow-up, which then stays in the conversation. One the person could
+  // already see when the first run landed keeps its lines rather than vanishing to arrive again.
   const [first, setFirst] = useState(false);
   const due = !hidden && introStaged(botId);
+  const seen = useRef(false);
+  useEffect(() => {
+    if (!hidden && !first && !due && !document.querySelector("[data-welcome]")) seen.current = true;
+  });
   useEffect(() => {
     if (!due) return;
     stageIntro(null);
@@ -153,7 +159,7 @@ export function SimpleHelperIntro({ botId, threadId, message, answered, followup
     : null;
   const said = followup?.helperFollowup ?? posted ?? local;
   const facts = said && connects !== undefined ? { connects, ...said } : said;
-  const { shown, staged } = useArrival(first || due, ai !== "none", facts !== null);
+  const { shown, staged } = useArrival((first || due) && !seen.current, ai !== "none", facts !== null);
   if (hidden) return null;
 
   const bubbles = [...lines.slice(0, Math.min(shown, 3)), ...(shown >= 5 && facts ? [followupLine(facts)] : [])];

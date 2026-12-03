@@ -25,11 +25,12 @@ import { resolveAntigravityReleaseAsset } from "./antigravity-release.ts";
 import { antigravityCliUpdate, installAntigravityRuntime, resolveAntigravityRuntime } from "./antigravity-runtime.ts";
 import { antigravityManagedRuntime } from "../engine-updates-host.ts";
 import { createEngineUpdater } from "../engine-updates.ts";
-import { AntigravityDriver } from "./antigravity.ts";
+import { ANTIGRAVITY_WAIT_NOTE, AntigravityDriver } from "./antigravity.ts";
 
 // The opt-in, before any module reads it: this file tests the native CLI switched on.
 vi.hoisted(() => { process.env.OMB_ANTIGRAVITY_NATIVE_CLI = "1"; });
 
+const WAIT_NOTE = { type: "text", text: ANTIGRAVITY_WAIT_NOTE };
 const FAKE_ACP = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", "fake-acp-cli.ts");
 const WINDOWS = process.platform === "win32";
 const NAME = WINDOWS ? "agy.exe" : "antigravity";
@@ -89,7 +90,7 @@ describe("installing the native CLI from Google's channel", () => {
     const one = await release("1.5.7");
     const { fetchImpl, asked } = serving([one]);
     const validate = vi.fn(async () => {});
-    const installed = await installAntigravityRuntime({ baseDir, fetchImpl, validate, native: true, cliRelease: one.asset });
+    const installed = await installAntigravityRuntime({ baseDir, fetchImpl, validate, cliRelease: one.asset });
     expect(installed).toMatchObject({ harnessPath: null, source: "managed", version: "1.5.7" });
     expect(installed.executablePath.endsWith(join(one.asset.sha512.slice(0, 64), NAME))).toBe(true);
     if (!WINDOWS) expect(readFileSync(installed.executablePath, "utf8")).toBe("#!/bin/sh\necho 1.5.7\n");
@@ -97,14 +98,12 @@ describe("installing the native CLI from Google's channel", () => {
     const root = join(antigravityRuntimesRoot(baseDir), `${process.platform}-${process.arch}`);
     expect(await activeAntigravityCli(root)).toEqual(installed);
     expect(readdirSync(join(root, "versions")).filter((name) => name.startsWith(".install-"))).toEqual([]);
-    // The first runtime on this computer: accounts that name none keep the CLI even once the pinned one is installed beside it.
-    expect(existsSync(join(root, "cli-first.json"))).toBe(true);
 
     await expect(resolveAntigravityRuntime("antigravity", { PATH: "" }, baseDir)).resolves.toEqual(installed);
-    await expect(resolveAntigravityRuntime("agy", { PATH: "" }, baseDir, { nativeByDefault: true })).resolves.toEqual(installed);
-    await expect(resolveAntigravityRuntime(undefined, { PATH: "" }, baseDir, { nativeByDefault: true })).resolves.toEqual(installed);
+    await expect(resolveAntigravityRuntime("agy", { PATH: "" }, baseDir)).resolves.toEqual(installed);
+    await expect(resolveAntigravityRuntime(undefined, { PATH: "" }, baseDir)).resolves.toEqual(installed);
 
-    await installAntigravityRuntime({ baseDir, fetchImpl, validate, native: true, cliRelease: one.asset });
+    await installAntigravityRuntime({ baseDir, fetchImpl, validate, cliRelease: one.asset });
     expect(asked).toEqual([one.asset.url]);
     expect(validate).toHaveBeenCalledTimes(2);
   });
@@ -113,8 +112,8 @@ describe("installing the native CLI from Google's channel", () => {
     const baseDir = folder();
     const [older, newer] = [await release("1.5.6"), await release("1.5.8")];
     const { fetchImpl, asked } = serving([older, newer]);
-    const first = await installAntigravityRuntime({ baseDir, fetchImpl, cliRelease: older.asset, native: true });
-    const second = await installAntigravityRuntime({ baseDir, fetchImpl, cliRelease: newer.asset, native: true });
+    const first = await installAntigravityRuntime({ baseDir, fetchImpl, cliRelease: older.asset });
+    const second = await installAntigravityRuntime({ baseDir, fetchImpl, cliRelease: newer.asset });
     expect(second.version).toBe("1.5.8");
     // Pruned once the newer one is active and nothing runs the older one (T3 Code 68ea2220c12).
     expect(existsSync(dirname(first.executablePath))).toBe(false);
@@ -124,7 +123,7 @@ describe("installing the native CLI from Google's channel", () => {
       expect(statSync(second.executablePath).mode & 0o777).toBe(0o555);
     }
     await expect(resolveAntigravityRuntime("antigravity", { PATH: "" }, baseDir)).resolves.toMatchObject({ version: "1.5.8" });
-    expect((await installAntigravityRuntime({ baseDir, fetchImpl, cliRelease: older.asset, native: true })).version).toBe("1.5.8");
+    expect((await installAntigravityRuntime({ baseDir, fetchImpl, cliRelease: older.asset })).version).toBe("1.5.8");
     expect(asked).toEqual([older.asset.url, newer.asset.url]);
   });
 
@@ -132,12 +131,12 @@ describe("installing the native CLI from Google's channel", () => {
     const baseDir = folder();
     const one = await release("1.5.7");
     const wrong = { asset: one.asset, bytes: Buffer.concat([one.bytes, Buffer.from("x")]) };
-    await expect(installAntigravityRuntime({ baseDir, fetchImpl: serving([wrong]).fetchImpl, native: true, cliRelease: one.asset }))
+    await expect(installAntigravityRuntime({ baseDir, fetchImpl: serving([wrong]).fetchImpl, cliRelease: one.asset }))
       .rejects.toThrow("failed its size or checksum check. Nothing was installed.");
-    await expect(installAntigravityRuntime({ baseDir, fetchImpl: serving([one], "https://storage.googleapis.com/another-bucket/cli").fetchImpl, native: true, cliRelease: one.asset }))
+    await expect(installAntigravityRuntime({ baseDir, fetchImpl: serving([one], "https://storage.googleapis.com/another-bucket/cli").fetchImpl, cliRelease: one.asset }))
       .rejects.toThrow("redirected away from Google's release folder");
-    await expect(installAntigravityRuntime({ baseDir, fetchImpl: serving([]).fetchImpl, native: true, cliRelease: one.asset })).rejects.toThrow("Google download failed (404).");
-    await expect(installAntigravityRuntime({ baseDir, native: true, cliRelease: null })).rejects.toThrow("Could not find a native Antigravity CLI release.");
+    await expect(installAntigravityRuntime({ baseDir, fetchImpl: serving([]).fetchImpl, cliRelease: one.asset })).rejects.toThrow("Google download failed (404).");
+    await expect(installAntigravityRuntime({ baseDir, cliRelease: null })).rejects.toThrow("Could not find a native Antigravity CLI release.");
     await expect(resolveAntigravityRuntime("antigravity", { PATH: "" }, baseDir)).rejects.toThrow(/^The Google Antigravity CLI is not installed yet\. Install it here\.$/u);
     const root = join(antigravityRuntimesRoot(baseDir), `${process.platform}-${process.arch}`);
     expect(existsSync(join(root, "active.json"))).toBe(false);
@@ -148,9 +147,9 @@ describe("installing the native CLI from Google's channel", () => {
     const baseDir = folder();
     const [older, newer] = [await release("1.5.6"), await release("1.5.8")];
     const { fetchImpl } = serving([older, newer]);
-    await installAntigravityRuntime({ baseDir, fetchImpl, cliRelease: older.asset, native: true });
+    await installAntigravityRuntime({ baseDir, fetchImpl, cliRelease: older.asset });
     const validate = vi.fn(async () => { throw new Error("The download did not identify as the expected Google Antigravity ACP release."); });
-    await expect(installAntigravityRuntime({ baseDir, fetchImpl, validate, cliRelease: newer.asset, native: true })).rejects.toThrow("did not identify");
+    await expect(installAntigravityRuntime({ baseDir, fetchImpl, validate, cliRelease: newer.asset })).rejects.toThrow("did not identify");
     await expect(resolveAntigravityRuntime("antigravity", { PATH: "" }, baseDir)).resolves.toMatchObject({ version: "1.5.6" });
   });
 
@@ -161,7 +160,7 @@ describe("installing the native CLI from Google's channel", () => {
   ] as Array<[string, Record<string, string | { link: string }>]>)("refuses an archive that holds %s", async (_name, members) => {
     const baseDir = folder();
     const bad = await release("1.5.7", members);
-    await expect(installAntigravityRuntime({ baseDir, fetchImpl: serving([bad]).fetchImpl, native: true, cliRelease: bad.asset }))
+    await expect(installAntigravityRuntime({ baseDir, fetchImpl: serving([bad]).fetchImpl, cliRelease: bad.asset }))
       .rejects.toThrow("The Antigravity archive must contain one regular executable.");
   });
 
@@ -183,44 +182,38 @@ describe("installing the native CLI from Google's channel", () => {
     expect(await antigravityCliUpdate({ baseDir, now: 2, latest: async () => one.asset })).toBeNull();
   });
 
-  it("falls back to the pinned runtime when a new install cannot get the native CLI", async () => {
-    const pinned = resolveAntigravityReleaseAsset();
-    if (!pinned) return;
+  it("surfaces the CLI's own failure: nothing stands in for it, and no other runtime is downloaded", async () => {
     const baseDir = folder();
     const one = await release("1.5.7");
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { fetchImpl, asked } = serving([]);
-    await expect(installAntigravityRuntime({ baseDir, fetchImpl, cliRelease: one.asset, nativeByDefault: true })).rejects.toThrow("Google download failed (404).");
-    expect(asked).toEqual([one.asset.url, pinned.url]);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("using the pinned runtime instead"));
-    warn.mockRestore();
+    await expect(installAntigravityRuntime({ baseDir, fetchImpl, cliRelease: one.asset })).rejects.toThrow("Google download failed (404).");
+    expect(asked).toEqual([one.asset.url]);
+    await expect(resolveAntigravityRuntime(undefined, { PATH: "" }, baseDir)).rejects.toThrow(/^The Google Antigravity CLI is not installed yet\. Install it here\.$/u);
   });
 
   it("offers an update while the CLI in use is older than the channel's, asking the channel at most once an hour", async () => {
     const baseDir = folder();
     const [current, newer] = [await release("1.5.7"), await release("1.5.8")];
-    await installAntigravityRuntime({ baseDir, fetchImpl: serving([current]).fetchImpl, cliRelease: current.asset, native: true });
+    await installAntigravityRuntime({ baseDir, fetchImpl: serving([current]).fetchImpl, cliRelease: current.asset });
     const latest = vi.fn(async () => newer.asset);
     const hour = 60 * 60 * 1000, start = Date.now() + 10 * hour;
-    expect(await antigravityCliUpdate({ baseDir, now: start, latest, asset: null, nativeByDefault: true })).toBe("1.5.7");
+    expect(await antigravityCliUpdate({ baseDir, now: start, latest })).toBe("1.5.7");
     // The engine was busy: the next look, minutes later, still finds the update without asking again.
-    expect(await antigravityCliUpdate({ baseDir, now: start + 5 * 60_000, latest, asset: null, nativeByDefault: true })).toBe("1.5.7");
-    expect(await antigravityCliUpdate({ baseDir, now: start + hour - 1, latest, asset: null, nativeByDefault: true })).toBe("1.5.7");
+    expect(await antigravityCliUpdate({ baseDir, now: start + 5 * 60_000, latest })).toBe("1.5.7");
+    expect(await antigravityCliUpdate({ baseDir, now: start + hour - 1, latest })).toBe("1.5.7");
     expect(latest).toHaveBeenCalledTimes(1);
-    expect(await antigravityCliUpdate({ baseDir, now: start + hour, latest: async () => current.asset, asset: null, nativeByDefault: true })).toBeNull();
+    expect(await antigravityCliUpdate({ baseDir, now: start + hour, latest: async () => current.asset })).toBeNull();
     // A channel that did not answer is asked again on the next look.
     const silent = vi.fn(async () => null);
-    expect(await antigravityCliUpdate({ baseDir, now: start + 2 * hour, latest: silent, asset: null, nativeByDefault: true })).toBeNull();
-    expect(await antigravityCliUpdate({ baseDir, now: start + 2 * hour + 1, latest, asset: null, nativeByDefault: true })).toBe("1.5.7");
-    expect(await antigravityCliUpdate({ baseDir: folder(), now: start + 4 * hour, latest, asset: null, nativeByDefault: true })).toBeNull();
+    expect(await antigravityCliUpdate({ baseDir, now: start + 2 * hour, latest: silent })).toBeNull();
+    expect(await antigravityCliUpdate({ baseDir, now: start + 2 * hour + 1, latest })).toBe("1.5.7");
+    expect(await antigravityCliUpdate({ baseDir: folder(), now: start + 4 * hour, latest })).toBeNull();
   });
 
-  it.skipIf(!resolveAntigravityReleaseAsset() || WINDOWS)("with the switch on, runs and updates the CLI where the pinned runtime is also installed, and leaves the pinned one for an account set to it", async () => {
+  it.skipIf(!resolveAntigravityReleaseAsset() || WINDOWS)("never starts the Classic runtime: a computer that has it runs the CLI for every account, and the updater moves it there", async () => {
     const pinned = resolveAntigravityReleaseAsset()!;
     const baseDir = folder();
-    const [current, newer] = [await release("1.5.7"), await release("1.5.8")];
-    await installAntigravityRuntime({ baseDir, fetchImpl: serving([current]).fetchImpl, cliRelease: current.asset, native: true });
-    // The pinned release, whole: sparse files of the pinned sizes.
+    // The Classic release, whole: sparse files of the pinned sizes.
     const directory = join(antigravityRuntimesRoot(baseDir), `${process.platform}-${process.arch}`, "versions", pinned.sha256);
     mkdirSync(directory, { recursive: true });
     for (const file of [pinned.executable, pinned.harness]) {
@@ -229,22 +222,23 @@ describe("installing the native CLI from Google's channel", () => {
       chmodSync(join(directory, file.name), 0o755);
     }
     writeFileSync(join(directory, ".install-complete.json"), JSON.stringify({ sha256: pinned.sha256, version: pinned.version, executable: pinned.executable, harness: pinned.harness }));
-    await expect(resolveAntigravityRuntime("agy", { PATH: "" }, baseDir)).resolves.toMatchObject({ version: "1.5.7" });
-    await expect(resolveAntigravityRuntime(undefined, { PATH: "" }, baseDir)).resolves.toMatchObject({ version: "1.5.7" });
-    await expect(resolveAntigravityRuntime("antigravity", { PATH: "" }, baseDir)).resolves.toMatchObject({ version: "1.5.7" });
-    const latest = async () => newer.asset, at = Date.now() + 100 * 60 * 60 * 1000;
-    expect(await antigravityCliUpdate({ baseDir, now: at, latest })).toBe("1.5.7");
-    // Nothing removes the pinned runtime: an account set to the Classic runtime keeps running it.
-    expect(existsSync(directory)).toBe(true);
-    await expect(resolveAntigravityRuntime("agy_acp_server", { PATH: "" }, baseDir)).resolves.toMatchObject({ version: pinned.version, harnessPath: expect.any(String) });
-    await expect(resolveAntigravityRuntime("agy", { PATH: "" }, baseDir)).resolves.toMatchObject({ version: "1.5.7" });
+    for (const cli of ["agy", undefined, "agy_acp_server", "antigravity"]) {
+      await expect(resolveAntigravityRuntime(cli, { PATH: "" }, baseDir)).rejects.toThrow(/^The Google Antigravity CLI is not installed yet\. Install it here\.$/u);
+    }
+    const [current, newer] = [await release("1.5.7"), await release("1.5.8")];
+    expect(await antigravityCliUpdate({ baseDir, now: Date.now() + 100 * 60 * 60 * 1000, latest: async () => current.asset })).toBe(pinned.version);
+    await installAntigravityRuntime({ baseDir, fetchImpl: serving([current]).fetchImpl, cliRelease: current.asset });
+    for (const cli of ["agy", undefined, "agy_acp_server", "AGY_ACP_SERVER", "antigravity"]) {
+      await expect(resolveAntigravityRuntime(cli, { PATH: "" }, baseDir)).resolves.toMatchObject({ harnessPath: null, version: "1.5.7" });
+    }
+    expect(await antigravityCliUpdate({ baseDir, now: Date.now() + 200 * 60 * 60 * 1000, latest: async () => newer.asset })).toBe("1.5.7");
   });
 
   it("installs a release again when its folder is there but its files are damaged, and clears staging folders an old install left", async () => {
     const baseDir = folder();
     const one = await release("1.5.7");
     const { fetchImpl, asked } = serving([one]);
-    const installed = await installAntigravityRuntime({ baseDir, fetchImpl, cliRelease: one.asset, native: true });
+    const installed = await installAntigravityRuntime({ baseDir, fetchImpl, cliRelease: one.asset });
     const versions = dirname(dirname(installed.executablePath));
     const stale = join(versions, ".install-stale"), recent = join(versions, ".install-recent");
     for (const path of [stale, recent]) mkdirSync(path);
@@ -255,7 +249,7 @@ describe("installing the native CLI from Google's channel", () => {
       open();
       damage();
       await expect(resolveAntigravityRuntime("antigravity", { PATH: "" }, baseDir)).rejects.toThrow(/not installed/u);
-      await expect(installAntigravityRuntime({ baseDir, fetchImpl, cliRelease: one.asset, native: true })).resolves.toEqual(installed);
+      await expect(installAntigravityRuntime({ baseDir, fetchImpl, cliRelease: one.asset })).resolves.toEqual(installed);
       await expect(resolveAntigravityRuntime("antigravity", { PATH: "" }, baseDir)).resolves.toEqual(installed);
     }
     expect(asked).toHaveLength(4);
@@ -266,85 +260,44 @@ describe("installing the native CLI from Google's channel", () => {
   it("fails, and keeps the release in use, when a newer one cannot be installed over a CLI already here", async () => {
     const baseDir = folder();
     const [current, newer] = [await release("1.5.7"), await release("1.5.8")];
-    await installAntigravityRuntime({ baseDir, fetchImpl: serving([current]).fetchImpl, cliRelease: current.asset, native: true });
-    await expect(installAntigravityRuntime({ baseDir, fetchImpl: serving([]).fetchImpl, cliRelease: newer.asset, native: true })).rejects.toThrow("Google download failed (404).");
-    await expect(installAntigravityRuntime({ baseDir, cliRelease: null, native: true })).rejects.toThrow("Could not find a native Antigravity CLI release.");
+    await installAntigravityRuntime({ baseDir, fetchImpl: serving([current]).fetchImpl, cliRelease: current.asset });
+    await expect(installAntigravityRuntime({ baseDir, fetchImpl: serving([]).fetchImpl, cliRelease: newer.asset })).rejects.toThrow("Google download failed (404).");
+    await expect(installAntigravityRuntime({ baseDir, cliRelease: null })).rejects.toThrow("Could not find a native Antigravity CLI release.");
     await expect(resolveAntigravityRuntime("antigravity", { PATH: "" }, baseDir)).resolves.toMatchObject({ version: "1.5.7" });
   });
-
-  it("gives a native install asked for during a pinned one its own result", async () => {
-    const pinned = resolveAntigravityReleaseAsset();
-    if (!pinned) return;
-    const baseDir = folder();
-    const one = await release("1.5.7");
-    let release404: () => void = () => {};
-    const held = new Promise<void>((done) => { release404 = done; });
-    const { fetchImpl } = serving([one]);
-    const slow = (async (url: string | URL | Request, init?: RequestInit) => {
-      if (String(url) === pinned.url) { await held; return new Response("missing", { status: 404 }); }
-      return fetchImpl(url, init);
-    }) as typeof fetch;
-    const pinnedInstall = installAntigravityRuntime({ baseDir, fetchImpl: slow, asset: pinned });
-    pinnedInstall.catch(() => {});
-    const nativeInstall = installAntigravityRuntime({ baseDir, fetchImpl: slow, cliRelease: one.asset, native: true });
-    expect(nativeInstall).not.toBe(pinnedInstall);
-    await expect(nativeInstall).resolves.toMatchObject({ harnessPath: null, version: "1.5.7" });
-    release404();
-    await expect(pinnedInstall).rejects.toThrow("Google download failed (404).");
-  });
 });
 
-describe("which CLI an instance that names none runs", () => {
-  it("is the native CLI when no pinned runtime is installed to go first, and with the default off only for the path that asks for it", async () => {
+describe("which Antigravity runtime an account runs", () => {
+  it("is the CLI this app installed, whatever the account's path names short of a program of its own", async () => {
     const baseDir = folder();
     const one = await release("1.5.7");
-    const installed = await installAntigravityRuntime({ baseDir, fetchImpl: serving([one]).fetchImpl, native: true, cliRelease: one.asset });
-    for (const cli of ["agy", undefined]) {
+    const installed = await installAntigravityRuntime({ baseDir, fetchImpl: serving([one]).fetchImpl, cliRelease: one.asset });
+    for (const cli of ["agy", undefined, "antigravity", "agy_acp_server", "AGY_ACP_SERVER"]) {
       await expect(resolveAntigravityRuntime(cli, { PATH: "" }, baseDir)).resolves.toEqual(installed);
-      await expect(resolveAntigravityRuntime(cli, { PATH: "" }, baseDir, { nativeByDefault: false })).rejects.toThrow();
-      await expect(resolveAntigravityRuntime(cli, { PATH: "" }, baseDir, { nativeByDefault: false })).rejects.not.toMatchObject({ message: expect.stringContaining("Antigravity CLI is not installed") });
-    }
-    await expect(resolveAntigravityRuntime("antigravity", { PATH: "" }, baseDir, { nativeByDefault: false })).resolves.toEqual(installed);
-    for (const pinned of ["agy_acp_server", "AGY_ACP_SERVER"]) {
-      await expect(resolveAntigravityRuntime(pinned, { PATH: "" }, baseDir)).rejects.not.toMatchObject({ message: expect.stringContaining("custom Antigravity ACP executable") });
-      await expect(resolveAntigravityRuntime(pinned, { PATH: "" }, baseDir)).rejects.toThrow();
     }
   });
 
-  it.skipIf(!resolveAntigravityReleaseAsset())("installs the native CLI on a new computer, and with the default off only the pinned runtime unless the path asks for the CLI", async () => {
-    const pinned = resolveAntigravityReleaseAsset()!;
-    const one = await release("1.5.7");
-    const fresh = serving([one]);
-    await installAntigravityRuntime({ baseDir: folder(), fetchImpl: fresh.fetchImpl, cliRelease: one.asset });
-    expect(fresh.asked).toEqual([one.asset.url]);
-    const off = serving([one]);
-    await expect(installAntigravityRuntime({ baseDir: folder(), fetchImpl: off.fetchImpl, cliRelease: one.asset, nativeByDefault: false })).rejects.toThrow("Google download failed (404).");
-    expect(off.asked).toEqual([pinned.url]);
-    const asked = serving([one]);
-    await installAntigravityRuntime({ baseDir: folder(), fetchImpl: asked.fetchImpl, cliRelease: one.asset, native: true, nativeByDefault: false });
-    expect(asked.asked).toEqual([one.asset.url]);
-  });
-
-  it("updates the native CLI where it is the default, and with the default off only for a path that asks for it", async () => {
+  it.skipIf(WINDOWS)("refuses a CLI older than 1.5.1, installed here or named by a path, which serves only editors on Google's allowlist", async () => {
     const baseDir = folder();
-    const [current, newer] = [await release("1.5.7"), await release("1.5.8")];
-    await installAntigravityRuntime({ baseDir, fetchImpl: serving([current]).fetchImpl, cliRelease: current.asset, native: true });
-    const latest = async () => newer.asset, at = Date.now() + 100 * 60 * 60 * 1000;
-    expect(await antigravityCliUpdate({ baseDir, now: at, latest, asset: null, configuredClis: ["agy"] })).toBe("1.5.7");
-    expect(await antigravityCliUpdate({ baseDir, now: at, latest, asset: null, configuredClis: ["agy"], nativeByDefault: false })).toBeNull();
-    expect(await antigravityCliUpdate({ baseDir, now: at, latest, asset: null, nativeByDefault: false })).toBeNull();
-    expect(await antigravityCliUpdate({ baseDir, now: at, latest, asset: null, configuredClis: ["agy", "antigravity"], nativeByDefault: false })).toBe("1.5.7");
+    const old = await release("1.5.0");
+    await installAntigravityRuntime({ baseDir, fetchImpl: serving([old]).fetchImpl, cliRelease: old.asset });
+    await expect(resolveAntigravityRuntime(undefined, { PATH: "" }, baseDir)).rejects.toThrow(/^Antigravity 1\.5\.0 serves only editors on Google's allowlist\./u);
+    const custom = join(folder(), "antigravity");
+    writeFileSync(custom, "#!/bin/sh\necho antigravity 1.5.0\n", { mode: 0o755 });
+    await expect(resolveAntigravityRuntime(custom, { PATH: "" }, baseDir)).rejects.toThrow(/serves only editors on Google's allowlist/u);
+    writeFileSync(custom, "#!/bin/sh\necho antigravity 1.5.1\n", { mode: 0o755 });
+    utimesSync(custom, new Date(), new Date(Date.now() + 5_000));
+    await expect(resolveAntigravityRuntime(custom, { PATH: "" }, baseDir)).resolves.toMatchObject({ harnessPath: null, version: "1.5.1" });
   });
-
 });
 
-describe("the updater with an agy instance and an antigravity instance on one machine", () => {
-  it.skipIf(!resolveAntigravityReleaseAsset() || WINDOWS)("installs each runtime from its own channel and reports the version that really replaced the old one", async () => {
+describe("the updater on a machine that still has a Classic release", () => {
+  it.skipIf(!resolveAntigravityReleaseAsset() || WINDOWS)("updates only the CLI, from its own channel, and never the Classic runtime", async () => {
     const pinned = resolveAntigravityReleaseAsset()!;
     const baseDir = folder();
     const [current, newer] = [await release("1.5.7"), await release("1.5.8")];
-    await installAntigravityRuntime({ baseDir, fetchImpl: serving([current]).fetchImpl, cliRelease: current.asset, native: true });
-    // A pinned release an earlier app version left (older than the pinned one), whole enough to count as installed.
+    await installAntigravityRuntime({ baseDir, fetchImpl: serving([current]).fetchImpl, cliRelease: current.asset });
+    // A Classic release an earlier app version left, whole enough to count as installed.
     const earlier = "f".repeat(64);
     const directory = join(antigravityRuntimesRoot(baseDir), `${process.platform}-${process.arch}`, "versions", earlier);
     mkdirSync(directory, { recursive: true });
@@ -352,22 +305,18 @@ describe("the updater with an agy instance and an antigravity instance on one ma
 
     const { fetchImpl, asked } = serving([newer]);
     const lines: string[] = [];
-    const managed = antigravityManagedRuntime(() => ["agy", "antigravity"], { baseDir, fetchImpl, cliRelease: newer.asset, latest: async () => newer.asset, validate: async () => {} });
+    const managed = antigravityManagedRuntime({ baseDir, fetchImpl, cliRelease: newer.asset, latest: async () => newer.asset, validate: async () => {} });
     const updater = createEngineUpdater({
       plans: [{ driverKind: "antigravityAgent", name: "Antigravity", pin: { target: pinned.version, minimum: pinned.version }, managed }],
       baseDir, statePath: join(folder(), "state.json"), turnRunning: () => false, log: (line) => lines.push(line), liveCommands: () => [],
       steps: { sweep: async () => {}, npmVersion: () => null, standaloneVersion: () => null },
     });
     await updater.check();
-    // The native CLI moved on, and the pinned runtime was asked of its own channel, not of the CLI's.
-    expect(asked).toEqual([newer.asset.url, pinned.url]);
-    expect(lines[0]).toBe("Engine update: Antigravity 1.5.7 → 1.5.8");
-    // The fake channel serves no pinned archive, so that update fails on its own and is retried, the CLI's kept.
-    expect(lines[1]).toMatch(/^Engine update: Antigravity stays on 1\.1\.1; .+ could not be installed/u);
-    await expect(resolveAntigravityRuntime("antigravity", { PATH: "" }, baseDir)).resolves.toMatchObject({ version: "1.5.8" });
+    expect(asked).toEqual([newer.asset.url]);
+    expect(lines).toEqual(["Engine update: Antigravity 1.5.7 → 1.5.8"]);
+    await expect(resolveAntigravityRuntime("agy", { PATH: "" }, baseDir)).resolves.toMatchObject({ version: "1.5.8" });
     expect(updater.shown("antigravityAgent").autoUpdated?.version).toBe("1.5.8");
   }, 60_000);
-
 });
 
 describe("starting the native CLI", () => {
@@ -569,16 +518,18 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
     expect(await thread.send("/learn what we did", RULES, MEMORY)).toEqual([
       { type: "text", text: "/learn what we did" },
       { type: "text", text: expect.stringContaining(MEMORY.trim()) },
+      WAIT_NOTE,
     ]);
     expect(thread.setups()).toEqual([expect.objectContaining({ method: "session/new", meta: { antigravity: { systemPrompt: { append: RULES } } } })]);
 
-    expect(await thread.send("again", RULES, MEMORY)).toEqual([{ type: "text", text: "again" }]);
+    expect(await thread.send("again", RULES, MEMORY)).toEqual([{ type: "text", text: "again" }, WAIT_NOTE]);
     expect(thread.setups()).toHaveLength(1);
 
     const revised = RULES + " Reply in French.";
     expect(await thread.send("third", revised, MEMORY)).toEqual([
       { type: "text", text: "third" },
       { type: "text", text: expect.stringContaining(MEMORY.trim()) },
+      WAIT_NOTE,
     ]);
     expect(thread.setups().at(-1)).toEqual(expect.objectContaining({
       method: "session/resume", sessionId: thread.sessionId(), meta: { antigravity: { systemPrompt: { append: revised } } },
@@ -589,7 +540,7 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
     const thread = await systemThread("system-in-text", {});
     const [first, ...rest] = await thread.send("hello", RULES, MEMORY);
     expect(first.text).toBe(`${RULES}${MEMORY}\n\nhello`);
-    expect(rest).toEqual([]);
+    expect(rest).toEqual([WAIT_NOTE]);
     expect(thread.setups()).toEqual([expect.not.objectContaining({ meta: expect.anything() })]);
   }, 90_000);
 

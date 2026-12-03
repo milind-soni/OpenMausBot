@@ -394,6 +394,11 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
   useEffect(() => { placePane.current(); }, [paneVisible, paneMode, bot.id, bot.browserProfile, scopedThread, tabs]);
   const pipSupported = stream && supportsBrowserPictureInPicture();
   const passkeyWall = passkeyWallAt(nav.url);
+  // A My Chrome profile stays on agent-browser even when the Chrome engine is on: one with its own Chrome address, or any
+  // while My Chrome is available or My Cloud could lend it.
+  const engine = state.config?.browserEngine;
+  const myChrome = (state.config?.browserProfiles ?? []).some((profile) => profile.id === bot.browserProfile && profile.browser === "chrome"
+    && (profile.attachedChrome === true || engine?.myChrome === true || engine?.myChromeLendable === true));
   return <div ref={panel} className={maximized
     ? "fixed inset-0 z-50 flex flex-col overflow-hidden bg-card text-ink"
     : "flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-hairline/40 bg-card text-ink"} data-browser-transport={stream ? "stream" : "live"}>
@@ -453,6 +458,7 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
       takeStatus={takeStatus}
       hint={t(kept || signInOpen ? "browser.control.keptHint" : "browser.control.yoursHint", { name: bot.name })}
       commandsReady={commandsReady}
+      closesLastTab={state.config?.browserEngine?.engine === "chrome" && !myChrome}
       profileName={profileName}
       fullscreen={fullscreen}
       maximized={maximized}

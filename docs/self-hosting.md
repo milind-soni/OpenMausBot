@@ -1497,7 +1497,9 @@ picked for it. Nobody is asked.
   working folder the current one has, and one the conversation's approval level
   can move to without asking (Auto-accept edits stays on an AI that has it).
   Never another sign-in to the same subscription, which would rotate accounts
-  around the provider's limit; a pay-per-use API key on the same AI is fine.
+  around the provider's limit; a pay-per-use API key on the same AI is fine,
+  either as the backup or as the AI that hit its limit (a key's spend limit
+  can then fall back to a subscription sign-in).
 - **What moves.** The person's message that met the limit is sent again on that
   AI, in that conversation alone; the bot's own model and its other
   conversations stay where they are. While the limit lasts, every new turn and
@@ -1715,6 +1717,13 @@ and the date it was read) and marks the row `costSource: "estimated"`. A model
 that is not in the list is unpriced and not counted; Usage says how many
 turns that was. Estimates use each vendor's standard short-context rate, so
 long prompts, cache writes and priority tiers cost more than estimated.
+DeepSeek estimates use the standard peak rate, and DeepSeek charges half that
+rate off-peak. The DeepSeek Harness (`dsh`) ACP prompt result carries no usage.
+MausBot reads the tokens for each model call, including subagent calls, from
+dsh's session logs. To estimate the turn's cost, it looks up the model name
+after the provider, with any trailing tag removed. Only the names DeepSeek's
+own price page lists are priced; the same model through another provider
+(Ollama Cloud, CommandCode) is billed by that provider and stays unpriced.
 
 With the `billing` entitlement, **Sell prices** takes your own price per
 million tokens by model id, `driver/model`, or `default`, and History and the
@@ -1829,6 +1838,53 @@ the bot then answered. With the loop guard on, set `loopGuard.correctiveRounds`
 (0-5, default 0) and such a bot is sent back to re-run the failed call up to
 that many times first; the turn counts as done only if the tools it runs after
 that succeed. A tool call that was denied is never sent back.
+
+## Tool calls in one turn
+
+A bot on an API model (xAI, Mistral, Groq, Greenference, ModelGo, Cerebras,
+Meta, MiniMax or an OpenAI-compatible endpoint) may make at most 200 tool calls
+in one turn. A turn that reaches the limit stops with "Stopped after 200 tool
+calls without a final answer", and work nobody is watching continues from where
+it stopped, as for any spent budget.
+
+Set `maxTurnToolCalls` in `config.json` to change it, from 10 to 1000:
+
+```json
+{ "maxTurnToolCalls": 60 }
+```
+
+A number outside that range is held to the nearest end, and anything that is
+not a number leaves the default of 200; either way the server logs one line
+saying so. The setting is read at the start of each turn, so a change applies
+from the next turn without a restart. The person can also ask a bot to change
+it (the bot's settings tool calls it `bots.maxTurnToolCalls`); there is no row
+for it in Settings. Engines that run their own agent (Claude Code, Codex, Pi,
+Muse Code and the ACP agents) keep their own limits, which this does not change.
+
+## Lead bots and teammates' skills
+
+A lead bot (Chief of Staff) can turn its teammates' skills on or off in one
+call. Set `teammateSkills` in `config.json` to decide how:
+
+- `"apply"` (the default): the change applies as the lead bot's approval level
+  allows, as for its own skills. In a room it always waits on a card.
+- `"ask"`: every such change waits on an approval card for the person, in a
+  chat or a room, at every approval level, Full access included.
+- `"off"`: the lead bot is refused with "Changing other bots' skills is turned
+  off on this server", which it passes on, and is not offered the action. The
+  person still changes any bot's skills in that bot's settings.
+
+```json
+{ "teammateSkills": "ask" }
+```
+
+Any other value leaves `"apply"`, with one line in the log. The refusal and
+the card apply from the lead bot's next call, without a restart; the lead bot's
+list of tools drops the action from its next conversation or engine restart.
+In Advanced mode, the owner or an admin also finds it as "Lead bot can change
+teammates' skills" under Settings → You and your bots → Limits, and can ask a
+bot to change it (`bots.teammateSkills`). On a Team Cloud the same team admin
+rules apply as for every other server setting.
 
 ## A turn that goes silent
 

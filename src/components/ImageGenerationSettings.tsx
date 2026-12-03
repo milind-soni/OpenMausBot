@@ -5,41 +5,42 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { IMAGE_COMPLEXITIES, IMAGE_DEFAULT_MODELS, IMAGE_MAX_PER_TURN_DEFAULT, IMAGE_MODEL_CHOICES, IMAGE_PROVIDERS, normalizeImageGenerationUrl, supportsImageComplexity, type ImageComplexity, type ImageProvider, type ImageProviderTest } from "../../shared/image-generation";
-import { saveCredential } from "./keys/key-save";
+import { CONNECTION_NAME, MediaConnectionCard } from "./MediaConnectionCard";
+import { imageEngineLines } from "./image-engine-lines";
 import { LearnMore, SETTINGS_INLINE_INPUT, SETTINGS_INPUT, SettingRow, SettingsField, SettingsGroup, SettingsRows, StatusDot } from "./SettingsPrimitives";
 import { Select } from "./Select";
 import { productName } from "@/lib/brand";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
-const PROVIDER_LABEL: Record<ImageProvider, string> = {
-  openai: "OpenAI", xai: "Grok (xAI)", gemini: "Gemini", openrouter: "OpenRouter", higgsfield: "Higgsfield", custom: "Custom",
-};
-const OWN_KEYS = {
-  openai: { credential: "openaiImageApiKey", patch: (key: string) => ({ imageGen: { key } }), label: "imageGen.key.openai" },
-  gemini: { credential: "geminiImageApiKey", patch: (key: string) => ({ imageGen: { geminiKey: key } }), label: "imageGen.key.gemini" },
-  custom: { credential: "customImageApiKey", patch: (key: string) => ({ imageGen: { customApiKey: key } }), label: "imageGen.key.custom" },
-} as const satisfies Partial<Record<ImageProvider, { credential: string; patch: (key: string) => object; label: LocaleKey }>>;
-const SHARED_KEYS = {
-  xai: { label: "imageGen.key.xai", note: "imageGen.key.sharedXai" },
-  openrouter: { label: "imageGen.key.openrouter", note: "imageGen.key.sharedOpenrouter" },
-} as const satisfies Partial<Record<ImageProvider, { label: LocaleKey; note: LocaleKey }>>;
-const KEY_URL: Partial<Record<ImageProvider, string>> = {
-  openai: "https://platform.openai.com/api-keys", gemini: "https://aistudio.google.com/apikey",
-  xai: "https://console.x.ai", openrouter: "https://openrouter.ai/keys",
-};
+const PROVIDER_LABEL: Record<ImageProvider, string> = { ...CONNECTION_NAME, higgsfield: "Higgsfield", custom: "Custom" };
+/** A key saved for images alone, from before a provider's connection covered them. It is used until it is removed. */
+const SEPARATE_KEYS = {
+  openai: { credential: "openaiImageApiKey", patch: { imageGen: { key: "" } }, saved: (status: ImageGenStatus | undefined) => status?.openaiConfigured === true },
+  gemini: { credential: "geminiImageApiKey", patch: { imageGen: { geminiKey: "" } }, saved: (status: ImageGenStatus | undefined) => status?.geminiConfigured === true },
+} as const;
 
 type Slot = "primary" | "fallback";
 type ModelChoice = { id: string; name: string; group: "recommended" | "more" };
-type OpenRouterImageModels = { source: "openrouter" | "builtin"; models: ModelChoice[] };
+type LiveImageModels = { source: "openrouter" | "modelgo" | "builtin"; models: ModelChoice[] };
+/** The providers whose models Settings reads from them: OpenRouter's image catalog, and the models a ModelGo key may call. */
+const LIVE_LISTS = { openrouter: "/api/images/openrouter-models", modelgo: "/api/images/modelgo-models" } as const;
+type LiveProvider = keyof typeof LIVE_LISTS;
+type LiveLists = Partial<Record<LiveProvider, LiveImageModels>>;
+const liveProvider = (provider: ImageProvider | null): provider is LiveProvider => provider === "openrouter" || provider === "modelgo";
 const OTHER_MODEL = "\u0000other";
+const AUTO = "\u0000auto";
+const CONNECTIONS: readonly ConnectionProvider[] = ["openai", "gemini", "openrouter", "xai", "modelgo"];
 
 /** A fixed sentence per verdict: the vendor's own body never reaches the page. */
 function imageTestText(provider: ImageProvider, result: ImageProviderTest): { ok: boolean; text: string } {
   if (result.ok) {
     if (result.freeTier) return { ok: false, text: t("imageGen.test.noCredit") };
-    return { ok: true, text: t(provider === "openrouter" ? "imageGen.test.okOpenrouter" : "imageGen.test.ok") };
+    return { ok: true, text: t(provider === "openrouter" ? "imageGen.test.okOpenrouter" : provider === "modelgo" ? "imageGen.test.okModelgo" : "imageGen.test.ok") };
   }
-  if (result.reason === "model_missing") return { ok: false, text: t("imageGen.test.modelMissing", { model: result.model }) };
+  if (result.reason === "model_missing") {
+    return { ok: false, text: provider === "openrouter" ? t("imageGen.test.modelMissing", { model: result.model }) : t("videoGen.test.modelMissing", { provider: PROVIDER_LABEL[provider], model: result.model }) };
+  }
+  if (result.reason === "protocol_missing") return { ok: false, text: t("imageGen.test.protocolMissing", { model: result.model, app: productName() }) };
   if (result.reason === "rejected") return { ok: false, text: t("imageGen.test.rejected") };
   if (result.reason === "unreachable") return { ok: false, text: t("imageGen.test.unreachable") };
   if (result.reason === "no_key") return { ok: false, text: t("imageGen.key.missing") };
@@ -49,35 +50,32 @@ function imageTestText(provider: ImageProvider, result: ImageProviderTest): { ok
 }
 type ImageGenStatus = NonNullable<ConfigStatus["imageGen"]>;
 
-function keyConfigured(status: ImageGenStatus | undefined, provider: ImageProvider): boolean {
-  if (provider === "openai") return status?.openaiConfigured === true;
-  if (provider === "xai") return status?.xaiConfigured === true;
-  if (provider === "gemini") return status?.geminiConfigured === true;
-  if (provider === "openrouter") return status?.openrouterConfigured === true;
-  if (provider === "higgsfield") return [status?.primary, status?.fallback].some((slot) => slot?.provider === provider && slot.configured);
-  return status?.customKeyConfigured === true;
-}
+type ConnectionProvider = Exclude<ImageProvider, "higgsfield" | "custom">;
 
 export function ImageGenerationSettings() {
-  const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
+  const state = useStoreSelector((s) => ({ config: s.config, instances: s.instances }), sameFields), dispatch = useStoreDispatch();
   const status = state.config?.imageGen;
   const primary = status?.primary ?? { provider: status?.provider ?? "openai", model: status?.model ?? IMAGE_DEFAULT_MODELS.openai, configured: status?.configured === true };
-  const fallback = status?.fallback ?? null;
+  const auto = status?.auto === true;
+  const fallback = auto ? null : status?.fallback ?? null;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [openrouterModels, setOpenrouterModels] = useState<OpenRouterImageModels | null>(null);
+  const [liveModels, setLiveModels] = useState<LiveLists>({});
   const [more, setMore] = useState(false);
-  const usesOpenrouter = primary.provider === "openrouter" || fallback?.provider === "openrouter";
+  const unread = [auto ? null : primary.provider, fallback?.provider ?? null].filter(liveProvider).filter((provider) => !liveModels[provider]).sort().join(" ");
 
   useEffect(() => {
-    if (!usesOpenrouter || openrouterModels) return;
+    if (!unread) return;
     let cancelled = false;
-    api<OpenRouterImageModels>("/api/images/openrouter-models").then(
-      (list) => { if (!cancelled) setOpenrouterModels(Array.isArray(list?.models) ? list : { source: "builtin", models: [] }); },
-      () => { if (!cancelled) setOpenrouterModels({ source: "builtin", models: [] }); },
-    );
+    for (const provider of unread.split(" ") as LiveProvider[]) {
+      const keep = (list: LiveImageModels) => { if (!cancelled) setLiveModels((lists) => ({ ...lists, [provider]: list })); };
+      api<LiveImageModels>(LIVE_LISTS[provider]).then(
+        (list) => keep(Array.isArray(list?.models) ? list : { source: "builtin", models: [] }),
+        () => keep({ source: "builtin", models: [] }),
+      );
+    }
     return () => { cancelled = true; };
-  }, [usesOpenrouter, openrouterModels]);
+  }, [unread]);
 
   const save = async (patch: object) => {
     setSaving(true);
@@ -93,37 +91,39 @@ export function ImageGenerationSettings() {
   };
 
   const chooseProvider = (slot: Slot, value: string) => {
+    if (value === AUTO) return void save({ imageGen: { primary: null, provider: null } });
     if (slot === "fallback" && value === "") return void save({ imageGen: { fallback: null } });
     const provider = value as ImageProvider;
     const hidesBackup = slot === "primary" && fallback?.provider === provider;
     return void save({ imageGen: { [slot]: { provider }, ...(hidesBackup ? { fallback: null } : {}) } });
   };
 
-  const providers = [primary.provider, ...(fallback ? [fallback.provider] : [])].filter((provider, index, all) => all.indexOf(provider) === index);
+  const providers = auto ? CONNECTIONS : [primary.provider, ...(fallback ? [fallback.provider] : [])].filter((provider, index, all) => all.indexOf(provider) === index);
 
   const statusText = status?.ready
-    ? primary.configured
+    ? auto ? t("imageGen.status.auto") : primary.configured
       ? t("imageGen.status.ready", { provider: PROVIDER_LABEL[primary.provider] })
       : t("imageGen.status.backupOnly", { provider: PROVIDER_LABEL[fallback!.provider] })
-    : t("imageGen.status.notReady");
+    : t("media.status.notReady");
   return (
     <>
       <SettingsGroup label={t("settings.ai.images")} block="images"
         description={<>{t("imageGen.introShort")}{" "}<LearnMore onClick={() => setMore((open) => !open)} /></>}
         footnote={<span role="status" data-testid="image-gen-status" className="inline-flex items-center">
-          {status?.ready ? <StatusDot tone={primary.configured ? "success" : "warning"} /> : <span aria-hidden="true" className="mr-1.5 inline-block size-1.5 rounded-full bg-ink/20" />}
+          {status?.ready ? <StatusDot tone={auto || primary.configured ? "success" : "warning"} /> : <span aria-hidden="true" className="mr-1.5 inline-block size-1.5 rounded-full bg-ink/20" />}
           {statusText}
         </span>}>
         {more && <p data-image-gen-more="" className="px-4 text-[12px] leading-4 text-ink-secondary">{t("imageGen.intro")}</p>}
+        {imageEngineLines(state.instances, status?.ready === true).map((line) => <p key={line} data-image-gen-engine="" className="px-4 text-[12px] leading-4 text-ink-secondary">{line}</p>)}
         <SettingsRows selectWidth={200}>
           <SlotRow
-            slot="primary" provider={primary.provider} model={primary.model} configured={primary.configured} openrouterModels={openrouterModels}
+            slot="primary" provider={auto ? null : primary.provider} model={primary.model} configured={primary.configured} liveModels={liveModels} auto={auto}
             disabled={saving || !state.config} onProvider={chooseProvider} onModel={(model) => void save({ imageGen: { primary: { provider: primary.provider, model } } })}
           />
-          <SlotRow
-            slot="fallback" provider={fallback?.provider ?? null} model={fallback?.model ?? ""} configured={fallback?.configured === true} exclude={primary.provider} openrouterModels={openrouterModels}
+          {!auto && <SlotRow
+            slot="fallback" provider={fallback?.provider ?? null} model={fallback?.model ?? ""} configured={fallback?.configured === true} exclude={primary.provider} liveModels={liveModels}
             disabled={saving || !state.config} onProvider={chooseProvider} onModel={(model) => fallback && void save({ imageGen: { fallback: { provider: fallback.provider, model } } })}
-          />
+          />}
           <SettingRow title={t("imageGen.maxPerTurn.label")} subtitle={t("imageGen.maxPerTurn.help")} message={error ? <span role="alert" className="text-danger">{error}</span> : undefined}>
             <Select
               data-testid="image-gen-max"
@@ -135,7 +135,7 @@ export function ImageGenerationSettings() {
               {Array.from({ length: 10 }, (_, index) => index + 1).map((count) => <option key={count} value={count}>{count}</option>)}
             </Select>
           </SettingRow>
-          {[primary, fallback].some((slot) => slot && supportsImageComplexity(slot)) && (
+          {!auto && [primary, fallback].some((slot) => slot && supportsImageComplexity(slot)) && (
             <SettingRow title={t("imageGen.complexity.label")} subtitle={t("imageGen.complexity.help")}>
               <Select
                 data-testid="image-gen-complexity"
@@ -152,19 +152,22 @@ export function ImageGenerationSettings() {
       </SettingsGroup>
 
       {providers.map((provider) => provider === "higgsfield"
-        ? <HiggsfieldCard key={provider} connected={keyConfigured(status, provider)} />
-        : <ProviderKeyCard key={provider} provider={provider} status={status} />)}
+        ? <HiggsfieldCard key={provider} connected={[primary, fallback].some((slot) => slot?.provider === provider && slot.configured)} />
+        : provider === "custom" ? <CustomEndpointCard key={provider} status={status} />
+        : <ConnectionCard key={provider} provider={provider} status={status} />)}
     </>
   );
 }
 
-function SlotRow({ slot, provider, model, configured, exclude, openrouterModels, disabled, onProvider, onModel }: {
+function SlotRow({ slot, provider, model, configured, exclude, liveModels, disabled, onProvider, onModel, auto = false }: {
   slot: Slot;
+  /** The base offers Automatic, and it is on. */
+  auto?: boolean;
   provider: ImageProvider | null;
   model: string;
   configured: boolean;
   exclude?: ImageProvider;
-  openrouterModels: OpenRouterImageModels | null;
+  liveModels: LiveLists;
   disabled: boolean;
   onProvider: (slot: Slot, value: string) => void;
   onModel: (model: string) => void;
@@ -174,35 +177,37 @@ function SlotRow({ slot, provider, model, configured, exclude, openrouterModels,
     <>
       <SettingRow
         title={label}
-        subtitle={provider && !configured ? t(provider === "custom" ? "imageGen.slot.needsConnection" : provider === "higgsfield" ? "imageGen.slot.needsHiggsfield" : "imageGen.slot.needsKey") : t(slot === "primary" ? "imageGen.primary.help" : "imageGen.fallback.help")}
+        subtitle={auto ? t("media.auto.help") : provider && !configured ? t(provider === "custom" ? "imageGen.slot.needsConnection" : provider === "higgsfield" ? "imageGen.slot.needsHiggsfield" : "media.slot.needsConnection") : t(slot === "primary" ? "imageGen.primary.help" : "imageGen.fallback.help")}
       >
         <Select
           data-testid={`image-gen-${slot}`}
-          value={provider ?? ""}
+          value={auto ? AUTO : provider ?? ""}
           onChange={(event) => onProvider(slot, event.target.value)}
           disabled={disabled}
           aria-label={label}
         >
+          {slot === "primary" && <option value={AUTO}>{t("media.auto")}</option>}
           {slot === "fallback" && <option value="">{t("imageGen.fallback.none")}</option>}
           {IMAGE_PROVIDERS.filter((option) => option !== exclude).map((option) => <option key={option} value={option}>{PROVIDER_LABEL[option]}</option>)}
         </Select>
       </SettingRow>
-      {provider && <ModelRow slot={slot} slotLabel={label} provider={provider} model={model} openrouterModels={openrouterModels} disabled={disabled} onModel={onModel} />}
+      {provider && <ModelRow slot={slot} slotLabel={label} provider={provider} model={model} list={liveProvider(provider) ? liveModels[provider] : undefined} disabled={disabled} onModel={onModel} />}
     </>
   );
 }
 
-function ModelRow({ slot, slotLabel, provider, model, openrouterModels, disabled, onModel }: {
+function ModelRow({ slot, slotLabel, provider, model, list, disabled, onModel }: {
   slot: Slot;
   slotLabel: string;
   provider: ImageProvider;
   model: string;
-  openrouterModels: OpenRouterImageModels | null;
+  /** The provider's own list, once read; absent for a provider with a fixed one. */
+  list?: LiveImageModels;
   disabled: boolean;
   onModel: (model: string) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
-  const live = provider === "openrouter" && openrouterModels?.source === "openrouter" ? openrouterModels.models : null;
+  const live = list && list.source !== "builtin" ? list.models : null;
   const choices: ModelChoice[] = live ?? IMAGE_MODEL_CHOICES[provider].map((choice) => ({ ...choice, group: "recommended" }));
   const typing = draft !== null || choices.length === 0;
   const commit = () => {
@@ -218,7 +223,7 @@ function ModelRow({ slot, slotLabel, provider, model, openrouterModels, disabled
   return (
     <SettingRow
       title={t("decider.model.label")}
-      subtitle={provider === "openrouter" && openrouterModels?.source === "builtin" ? t("decider.model.builtinNote") : undefined}
+      subtitle={list?.source === "builtin" ? t("media.model.builtinNote", { provider: PROVIDER_LABEL[provider] }) : undefined}
     >
       <div className="flex flex-wrap items-center justify-end gap-2">
         {choices.length > 0 && (
@@ -282,21 +287,41 @@ function HiggsfieldCard({ connected }: { connected: boolean }) {
   );
 }
 
-function ProviderKeyCard({ provider, status }: { provider: ImageProvider; status: ImageGenStatus | undefined }) {
+async function testProvider(provider: ImageProvider) {
+  return imageTestText(provider, await api<ImageProviderTest>("/api/images/test", { method: "POST", body: JSON.stringify({ provider }) }));
+}
+
+function ConnectionCard({ provider, status }: { provider: ConnectionProvider; status: ImageGenStatus | undefined }) {
+  const dispatch = useStoreDispatch();
+  const separate = provider === "openai" || provider === "gemini" ? SEPARATE_KEYS[provider] : null;
+  const separateKey = separate?.saved(status) && {
+    remove: async () => {
+      const next: ConfigStatus = await (window.ogb?.setCredential
+        ? window.ogb.setCredential(separate.credential, "")
+        : api("/api/config", { method: "PUT", body: JSON.stringify(separate.patch) }));
+      dispatch({ type: "configStatus", config: next });
+    },
+  };
+  // OpenRouter's and ModelGo's verdicts also cover the models they checked; once those change it no longer applies. Others check only the key.
+  const scope = provider === "openrouter" || provider === "modelgo" ? [status?.primary, status?.fallback].filter((slot) => slot?.provider === provider).map((slot) => slot?.model).join(" ") : "";
+  return (
+    <MediaConnectionCard
+      connection={provider} block={`images-${provider}`} connected={status?.connections?.[provider] === true} scope={scope}
+      {...(separateKey ? { separateKey } : {})} test={() => testProvider(provider)}
+    />
+  );
+}
+
+/** A picture service of the person's own: its address and, when it asks for one, a key that goes nowhere else. */
+function CustomEndpointCard({ status }: { status: ImageGenStatus | undefined }) {
   const dispatch = useStoreDispatch();
   const [value, setValue] = useState("");
   const [url, setUrl] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
-  const [tested, setTested] = useState<{ ok: boolean; text: string; models: string } | null>(null);
-  // OpenRouter's verdict also covers the models it checked; once they change it no longer applies. Others check only the key.
-  const models = provider === "openrouter" ? [status?.primary, status?.fallback].filter((slot) => slot?.provider === provider).map((slot) => slot?.model).join(" ") : "";
-  const verdict = tested?.models === models ? tested : null;
-  const setVerdict = (next: { ok: boolean; text: string } | null) => setTested(next && { ...next, models });
-  const configured = keyConfigured(status, provider);
-  const own = provider === "openai" || provider === "gemini" || provider === "custom" ? OWN_KEYS[provider] : null;
-  const shared = provider === "xai" || provider === "openrouter" ? SHARED_KEYS[provider] : null;
+  const [verdict, setVerdict] = useState<{ ok: boolean; text: string } | null>(null);
+  const configured = status?.customKeyConfigured === true;
   const customUrl = url ?? status?.customUrl ?? "";
 
   const run = async (work: () => Promise<ConfigStatus>) => {
@@ -313,12 +338,9 @@ function ProviderKeyCard({ provider, status }: { provider: ImageProvider; status
       setSaving(false);
     }
   };
-  const saveKey = (key: string) => run(async () => {
-    if (provider === "xai" || provider === "openrouter") return saveCredential(provider, key, false);
-    return window.ogb?.setCredential && own
-      ? window.ogb.setCredential(own.credential, key)
-      : api("/api/config", { method: "PUT", body: JSON.stringify(own!.patch(key)) });
-  });
+  const saveKey = (key: string) => run(async () => window.ogb?.setCredential
+    ? window.ogb.setCredential("customImageApiKey", key)
+    : api("/api/config", { method: "PUT", body: JSON.stringify({ imageGen: { customApiKey: key } }) }));
   const saveUrl = () => run(async () => {
     const normalized = customUrl.trim() ? normalizeImageGenerationUrl(customUrl.trim()) : "";
     return api("/api/config", { method: "PUT", body: JSON.stringify({ imageGen: { customUrl: normalized } }) });
@@ -328,7 +350,7 @@ function ProviderKeyCard({ provider, status }: { provider: ImageProvider; status
     setTesting(true);
     setVerdict(null);
     try {
-      setVerdict(imageTestText(provider, await api<ImageProviderTest>("/api/images/test", { method: "POST", body: JSON.stringify({ provider }) })));
+      setVerdict(await testProvider("custom"));
     } catch (cause) {
       setVerdict({ ok: false, text: cause instanceof Error ? cause.message : String(cause) });
     } finally {
@@ -336,30 +358,27 @@ function ProviderKeyCard({ provider, status }: { provider: ImageProvider; status
     }
   };
 
-  const keyState = t(configured ? "imageGen.key.saved" : provider === "custom" ? "imageGen.key.optional" : "imageGen.key.missing");
-  // The provider fold's key form (§6.5), in a card of its own: "Key", the field, its status under it, one line ending in
-  // Get a key, then the buttons right-aligned 8 below. No divider inside: it is one form.
+  // The provider fold's key form (§6.5), in a card of its own: the fields, the key's status under it, one line of help,
+  // then the buttons right-aligned 8 below. No divider inside: it is one form.
   return (
-    <SettingsGroup label={PROVIDER_LABEL[provider]} block={`images-${provider}`}>
+    <SettingsGroup label={PROVIDER_LABEL.custom} block="images-custom">
       <SettingsRows>
         <div className="flex flex-col gap-2 px-4 pb-4 pt-3" data-image-key-form="">
-          {provider === "custom" && (
-            <SettingsField label={t("imageGen.custom.url")}>
-              <input
-                type="url"
-                value={customUrl}
-                onChange={(event) => setUrl(event.target.value)}
-                onKeyDown={(event) => event.key === "Enter" && void saveUrl()}
-                onBlur={() => url !== null && void saveUrl()}
-                disabled={saving}
-                placeholder="http://127.0.0.1:4000/v1"
-                autoComplete="off"
-                className={SETTINGS_INPUT}
-              />
-            </SettingsField>
-          )}
+          <SettingsField label={t("imageGen.custom.url")}>
+            <input
+              type="url"
+              value={customUrl}
+              onChange={(event) => setUrl(event.target.value)}
+              onKeyDown={(event) => event.key === "Enter" && void saveUrl()}
+              onBlur={() => url !== null && void saveUrl()}
+              disabled={saving}
+              placeholder="http://127.0.0.1:4000/v1"
+              autoComplete="off"
+              className={SETTINGS_INPUT}
+            />
+          </SettingsField>
           <SettingsField label={t("imageGen.key.label")} hint={<span className="flex flex-col gap-1">
-            <span role="status" className="flex items-center">{configured ? <StatusDot tone="success" /> : <span aria-hidden="true" className="mr-1.5 inline-block size-1.5 rounded-full bg-ink/20" />}{keyState}</span>
+            <span role="status" className="flex items-center">{configured ? <StatusDot tone="success" /> : <span aria-hidden="true" className="mr-1.5 inline-block size-1.5 rounded-full bg-ink/20" />}{t(configured ? "imageGen.key.saved" : "imageGen.key.optional")}</span>
             {verdict && <span role="status" className={verdict.ok ? "text-ink-secondary" : "text-danger"}>{verdict.text}</span>}
             {error && <span role="alert" className="text-danger">{error}</span>}
           </span>}>
@@ -370,20 +389,13 @@ function ProviderKeyCard({ provider, status }: { provider: ImageProvider; status
               onKeyDown={(event) => event.key === "Enter" && value.trim() && void saveKey(value.trim())}
               disabled={saving}
               placeholder={configured ? t("keys.replace") : t("keys.row.pasteKey")}
-              aria-label={t((own ?? shared!).label)}
+              aria-label={t("imageGen.key.custom")}
               autoComplete="off"
               spellCheck={false}
               className={SETTINGS_INPUT}
             />
           </SettingsField>
-          <p className="text-[13px] leading-[18px] text-ink-secondary">
-            {shared ? <>{t(shared.note)}{" "}
-              <button type="button" onClick={() => dispatch({ type: "toggleAppSettings", open: true, section: "connections" })}
-                className="cursor-pointer text-accent-text hover:underline">{t("imageGen.key.manage")}</button>{" "}</>
-              : provider === "custom" ? <>{t("imageGen.custom.help", { app: productName() })}</>
-              : <>{t("imageGen.key.line", { app: productName(), provider: PROVIDER_LABEL[provider] })}{" "}</>}
-            {KEY_URL[provider] && <a href={KEY_URL[provider]} target="_blank" rel="noreferrer" className="text-accent-text hover:underline focus-visible:underline">{t("imageGen.key.get")}</a>}
-          </p>
+          <p className="text-[13px] leading-[18px] text-ink-secondary">{t("imageGen.custom.help", { app: productName() })}</p>
           <div className="flex items-center justify-end gap-2" data-settings-form-foot="">
             {configured && <button type="button" onClick={() => void saveKey("")} disabled={saving} data-danger="" className="settings-quiet mr-auto -ms-1.5 cursor-pointer">{t("keys.removeKey")}</button>}
             {configured && <button type="button" onClick={() => void test()} disabled={testing || saving} className="ui-button ui-button-md cursor-pointer rounded-full">{testing ? t("keys.testing") : t("keys.test")}</button>}
@@ -396,4 +408,3 @@ function ProviderKeyCard({ provider, status }: { provider: ImageProvider; status
     </SettingsGroup>
   );
 }
-

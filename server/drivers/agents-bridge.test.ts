@@ -111,6 +111,7 @@ describe("what a bridged turn is listed", () => {
       "message_person",
       "share",
       "memory_update",
+      "skill_manage",
       FIND_TOOL,
       USE_TOOL,
     ]);
@@ -119,17 +120,19 @@ describe("what a bridged turn is listed", () => {
   it("names every hot tool the catalog really has, so a renamed tool cannot fall out of the list unnoticed", () => {
     const everyName = new Set(everyProfile().flatMap(({ profile: turn }) => names(availableTools(turn))));
     for (const hot of BRIDGE_HOT_TOOL_NAMES) expect(everyName.has(hot), hot).toBe(true);
-    // 12 to 17 of them on any one turn, always fewer than the turn has
+    // 12 to 18 of them on any one turn, always fewer than the turn has
     for (const { name, profile: turn } of everyProfile()) {
       const tools = availableTools(turn);
       const hot = createToolBridge(tools as BridgeTool[]).listed.length - 2;
       expect(hot, name).toBeGreaterThanOrEqual(12);
-      expect(hot, name).toBeLessThanOrEqual(17);
+      expect(hot, name).toBeLessThanOrEqual(18);
       expect(hot, name).toBeLessThan(tools.length / 2);
     }
   });
 
-  it("adds a hot tool only where the profile has it: a voice, the Watcher's card, memory", () => {
+  it("adds a hot tool only where the profile has it: a voice, the Watcher's card, memory, skills", () => {
+    expect(names(bridgeFor({ skills: true }).listed)).toContain("skill_manage");
+    expect(names(bridgeFor().listed)).not.toContain("skill_manage");
     expect(names(bridgeFor({ voice: true }).listed)).toContain("send_voice_note");
     expect(names(bridgeFor().listed)).not.toContain("send_voice_note");
     expect(names(bridgeFor({ botId: WATCHER_OPTIONS_CARD_BOT_ID }).listed)[0]).toBe("create_options_card");
@@ -140,7 +143,7 @@ describe("what a bridged turn is listed", () => {
       .toContain("supersede, not append, a changed fact or instruction");
     // A role and the other features change only what sits behind use_tool.
     for (const options of [{ chief: true }, { skills: true }, { shared: true }, { cloudHome: true }]) {
-      expect(names(bridgeFor(options).listed), JSON.stringify(options)).toEqual(names(bridgeFor().listed));
+      expect(names(bridgeFor(options).listed).filter((tool) => tool !== "skill_manage"), JSON.stringify(options)).toEqual(names(bridgeFor().listed));
     }
   });
 
@@ -266,7 +269,7 @@ describe("find_tool", () => {
     ["see how the threads I opened are going", "list_threads"],
     ["write a line to today's log", "memory_log"],
     ["remember a decision for the whole team", "propose_team_memory"],
-    ["save this procedure as a reusable skill", "skill_manage"],
+    ["list the skills this bot has", "skills_list"],
     ["create a new specialist bot", "create_bot"],
     ["rename a room or change its members", "manage_room"],
     ["use the desktop the user shared", "shared_computer"],

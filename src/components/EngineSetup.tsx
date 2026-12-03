@@ -280,11 +280,6 @@ export function runsAntigravityCli(instance: InstanceInfo): boolean {
   return /(?:^|[\\/])antigravity(?:\.exe)?$/iu.test(instance.cli?.trim() ?? "");
 }
 
-/** A path that does not ask for the pinned runtime alone takes the Antigravity CLI when the app installs one. */
-function installsAntigravityCli(instance: InstanceInfo): boolean {
-  return instance.driverKind === "antigravityAgent" && !/^agy_acp_server$/iu.test(instance.cli?.trim() ?? "");
-}
-
 export function AntigravitySignIn({ instance, onDone }: { instance: InstanceInfo; onDone: () => void }) {
   return instance.install?.managed ? <ManagedEngineSetup instance={instance} signInOnly autoStart onDone={onDone} /> : <EngineSetup instance={instance} unframed />;
 }
@@ -448,7 +443,7 @@ function ManagedEngineSetup({ instance, signInOnly, autoStart = false, onDone }:
         >
           {installing ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
           {installing ? t("engineSetup.installing") : instance.driverKind === "antigravityAgent"
-            ? t(installsAntigravityCli(instance) ? "engineSetup.installAntigravityCli" : "engineSetup.installClassicRuntime")
+            ? t("engineSetup.installAntigravityCli")
             : managed.label}
         </button>
         {!managed.sizeUnknown && <p className="mt-1.5 text-center text-[11px] text-ink-tertiary">
@@ -710,7 +705,7 @@ export function EngineSetup({
       : install?.server
         ? t("engineSetup.serverInstallDesc")
       : install?.managed
-        ? t(installsAntigravityCli(instance) ? "engineSetup.managedDescCli" : "engineSetup.managedDesc")
+        ? t("engineSetup.managedDescCli")
       : signInCommand
         ? t("engineSetup.installDescSignIn")
         : t("engineSetup.installDesc"));

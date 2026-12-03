@@ -15,7 +15,7 @@ export { DESKTOP_PORTS } from "./desktop-ports.mjs";
  * retired: this app shows no such card, but a Cloud on an older version still asks, and a desktop that closed the card
  * goes on answering that it was seen. */
 export const DESKTOP_NOTICES = Object.freeze(["whats-new-2026-11", "boat-credit-2026-11", "grok-move-2026-11", "modelgo-offer-2026-11", "teams-2026-11b", "whats-new-2026-11b", "whats-new-2026-11c",
-  "modelgo-offer-2026-12"]);
+  "modelgo-offer-2026-12", "cloud-offer-2026-12"]);
 const WHATS_NEW = DESKTOP_NOTICES[0];
 /** A card from the project's announcements file someone closed (src/lib/announcements.ts), and the last day a sponsor's
  * card was shown: kept beside the fixed notices, the newest few only. */
@@ -78,6 +78,7 @@ function parse(raw) {
     ...(isTalkKey(record.talkKey) ? { talkKey: record.talkKey } : {}),
     ...(typeof record.railHidden === "boolean" ? { railHidden: record.railHidden } : {}),
     ...(typeof record.windowFrame === "boolean" ? { windowFrame: record.windowFrame } : {}),
+    ...(typeof record.autoUpdates === "boolean" ? { autoUpdates: record.autoUpdates } : {}),
     ...(Object.keys(quickAsks).length ? { quickAsks } : {}) };
 }
 
@@ -190,6 +191,12 @@ export function createDesktopPrefs({ read, write }) {
     setWindowFrame(on) {
       const windowFrame = on !== false;
       if ((current().windowFrame !== false) !== windowFrame) save({ ...current(), windowFrame });
+    },
+    /** The app fetches and installs its updates by itself until the person turns it off (updater.mjs). */
+    autoUpdates: () => current().autoUpdates !== false,
+    setAutoUpdates(on) {
+      const autoUpdates = on !== false;
+      if ((current().autoUpdates !== false) !== autoUpdates) save({ ...current(), autoUpdates });
     },
   };
 }

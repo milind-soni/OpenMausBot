@@ -39,6 +39,7 @@ function profiles(): Record<string, Profile> {
               OMB_SKILL_AUTHORING_ENABLED: flag(skills),
               OMB_SHARED_COMPUTERS_ENABLED: flag(shared),
               OMB_VOICE_NOTES: flag(voice),
+              OMB_SPEECH: flag(voice),
               OMB_CHIEF_OF_STAFF: flag(chief),
               OMB_COMPUTER_SELECTION: "1",
             },
@@ -67,12 +68,17 @@ function profiles(): Record<string, Profile> {
   // The plan's included app hosting reaches only a Cloud home the Admin wired for it; the fullest profile carries it.
   all["skills+shared+voice+x+team+images+hosting"] = { env: { ...all["skills+shared+voice+x+team+images"]!.env, OMB_APP_HOSTING: "1" } };
   all["default+hosting"] = { env: { ...all.default!.env, OMB_APP_HOSTING: "1" } };
+  // generate_video is mounted only while a video key is saved; the fullest profile carries it.
+  all["skills+shared+voice+x+team+images+hosting+video"] = { env: { ...all["skills+shared+voice+x+team+images+hosting"]!.env, OMB_VIDEO_GENERATION: "1" } };
+  all["default+video"] = { env: { ...all.default!.env, OMB_VIDEO_GENERATION: "1" } };
   // Every Team Cloud bot has the three board tools, in a chat and in a room. The Team profiles without them, the fullest
   // one among them, still pin the rest of the list but no longer ship as they are: see the Gemini check below.
   all["skills+shared+voice+x+team+board"] = { env: { ...all["skills+shared+voice+x+team"]!.env, OMB_TEAM_BOARD: "1" } };
   all["default+room+board"] = { env: { ...all["default+room"]!.env, OMB_TEAM_PEOPLE: "1", OMB_TEAM_BOARD: "1" } };
   // A bot whose person turned groups off; the fullest profile has every group on.
   all["default+tools-off"] = { env: { ...all.default!.env, OMB_TOOLS_OFF: "pages,meetings" } };
+  // A server whose teammateSkills is "off": a Chief keeps its tools but skill_manage loses the teammates action.
+  all["skills+teammates-off"] = { env: { ...all.skills!.env, OMB_TEAMMATE_SKILLS: "0" } };
   return all;
 }
 
@@ -90,43 +96,46 @@ const RESEARCH_TOOLS = ["x_search", "research_search", "research_endpoint", "res
 /** Only on the person's own Cloud: never on the fullest profile, a Team Cloud's. */
 const OWN_CLOUD_TOOLS = ["ask_for_computer"];
 /** The fullest profile, checked in whole; every other one is pinned by tool names, bytes and sha256. */
-const FULL = "skills+shared+voice+x+team+images+hosting";
+const FULL = "skills+shared+voice+x+team+images+hosting+video";
 
 /** Bytes when the budget was last set; a profile may move at most 2% either way (lower it to lock in a win). */
 const BUDGET_BASELINE: Record<string, number> = {
-  "default": 62124,
-  "voice": 62905,
-  "shared": 64389,
-  "shared+voice": 65170,
-  "skills": 66053,
-  "skills+voice": 66834,
-  "skills+shared": 68318,
-  "skills+shared+voice": 69099,
-  "non-chief": 53751,
-  "voice+non-chief": 54532,
-  "shared+non-chief": 56016,
-  "shared+voice+non-chief": 56797,
-  "skills+non-chief": 56072,
-  "skills+voice+non-chief": 56853,
-  "skills+shared+non-chief": 58337,
-  "skills+shared+voice+non-chief": 59118,
-  "skills+shared+voice+cloud-home": 68855,
-  "skills+shared+voice+non-chief+cloud-home": 58874,
-  "default+legacy-switches": 62124,
-  "default+mausbot": 62775,
-  "skills+shared+voice+mausbot": 69750,
-  "skills+shared+voice+x": 72938,
-  "skills+shared+voice+x+team": 72938,
-  "default+no-computer-pick": 60912,
-  "default+room": 56857,
-  "non-chief+room": 48309,
-  "skills+shared+voice+x+team+images": 74885,
-  "default+images": 64071,
-  "skills+shared+voice+x+team+images+hosting": 76809,
-  "default+hosting": 63987,
-  "default+tools-off": 57807,
-  "skills+shared+voice+x+team+board": 73662,
+  "default": 63964,
+  "voice": 66367,
+  "shared": 66229,
+  "shared+voice": 68632,
+  "skills": 67479,
+  "skills+voice": 68260,
+  "skills+shared": 69744,
+  "skills+shared+voice": 70525,
+  "non-chief": 55416,
+  "voice+non-chief": 57644,
+  "shared+non-chief": 57681,
+  "shared+voice+non-chief": 59909,
+  "skills+non-chief": 57839,
+  "skills+voice+non-chief": 60169,
+  "skills+shared+non-chief": 60104,
+  "skills+shared+voice+non-chief": 62434,
+  "skills+shared+voice+cloud-home": 70281,
+  "skills+shared+voice+non-chief+cloud-home": 62190,
+  "default+legacy-switches": 63964,
+  "default+mausbot": 64615,
+  "skills+shared+voice+mausbot": 71176,
+  "skills+shared+voice+x": 74364,
+  "skills+shared+voice+x+team": 74364,
+  "default+no-computer-pick": 62752,
+  "default+room": 58145,
+  "non-chief+room": 49597,
+  "skills+shared+voice+x+team+images": 75760,
+  "default+images": 67457,
+  "skills+shared+voice+x+team+images+hosting": 77684,
+  "default+hosting": 65888,
+  "skills+shared+voice+x+team+images+hosting+video": 79609,
+  "default+video": 67064,
+  "default+tools-off": 59335,
+  "skills+shared+voice+x+team+board": 77520,
   "default+room+board": 59189,
+  "skills+teammates-off": 67091,
 };
 
 const RPC_PREFIX = '{"jsonrpc":"2.0","id":1,"result":';
@@ -230,6 +239,7 @@ describe("agents proxy tools/list golden", () => {
         if (profile.env.OMB_CLOUD_HOME === "1" && (tool.name === "select_computer" || OWN_CLOUD_TOOLS.includes(tool.name))) continue;
         if (profile.env.OMB_CHIEF_OF_STAFF === "0" && (CHIEF_TARGET_TOOLS.includes(tool.name) || tool.name === "skill_manage")) continue;
         if (profile.env.OMB_MAUSBOT === "1" && MAUSBOT_TOOLS.includes(tool.name)) continue;
+        if (profile.env.OMB_TEAMMATE_SKILLS === "0" && tool.name === "skill_manage") continue;
         if (profile.env.OMB_TEAM_BOARD === "1" && BOARD_TOOLS.includes(tool.name)) continue;
         expect(JSON.stringify(tool), `${name}: ${tool.name}`).toBe(full.get(tool.name));
       }
@@ -313,6 +323,14 @@ describe("agents proxy tools/list golden", () => {
     }
   });
 
+  it("mounts generate_video only when a video key is saved, and adds nothing else", () => {
+    const names = (wire: string) => toolsOf(wire).map((tool) => tool.name);
+    expect(names(wires["default+video"]!).filter((tool) => tool !== "generate_video")).toEqual(names(wires.default!));
+    for (const [name, profile] of Object.entries(PROFILES)) {
+      expect(names(wires[name]!).includes("generate_video"), name).toBe(profile.env.OMB_VIDEO_GENERATION === "1");
+    }
+  });
+
   it("leaves out only the tools of the groups a bot has off", () => {
     const names = (wire: string) => toolsOf(wire).map((tool) => tool.name);
     const PAGE_TOOLS = ["show_html", "publish_page", "unpublish_page", "share"];
@@ -383,6 +401,20 @@ describe("agents proxy tools/list golden", () => {
       for (const trigger of ["trigger_info", "trigger", "delete_trigger"]) {
         expect(tools.get(trigger)!.inputSchema.properties, `${name}: ${trigger}`).toHaveProperty("for_bot_id");
       }
+    }
+  });
+
+  it("keeps a Chief's tools where the server turned teammates' skills off, leaving out only skill_manage's teammates action", () => {
+    type SchemaTool = Tool & { inputSchema: { properties: Record<string, { enum?: string[] }> } };
+    const off = toolsOf(wires["skills+teammates-off"]!) as SchemaTool[];
+    const chief = toolsOf(wires.skills!) as SchemaTool[];
+    expect(off.map((tool) => tool.name)).toEqual(chief.map((tool) => tool.name));
+    const skillManage = off.find((tool) => tool.name === "skill_manage")!;
+    expect(skillManage.inputSchema.properties.action!.enum).not.toContain("teammates");
+    expect(skillManage.inputSchema.properties).not.toHaveProperty("changes");
+    expect(JSON.stringify(skillManage)).toBe(JSON.stringify((toolsOf(wires["skills+non-chief"]!) as SchemaTool[]).find((tool) => tool.name === "skill_manage")));
+    for (const tool of off.filter((one) => one.name !== "skill_manage")) {
+      expect(JSON.stringify(tool), tool.name).toBe(JSON.stringify(chief.find((one) => one.name === tool.name)));
     }
   });
 

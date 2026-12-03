@@ -133,7 +133,8 @@ export function PairCodePanel({ kind, address, onConnected, cloudHome = false, a
 
   useEffect(() => {
     if (!offer || connected) return;
-    const timer = window.setInterval(() => {
+    const poll = () => {
+      if (document.visibilityState === "hidden") return;
       setNow(Date.now());
       void Promise.all([
         api<{ sessions?: Array<{ id: string; label: string; person?: string }> }>("/api/auth/sessions", { background: true }),
@@ -150,8 +151,14 @@ export function PairCodePanel({ kind, address, onConnected, cloudHome = false, a
         setConnected(fresh.person ?? fresh.label);
         onConnected();
       }).catch(() => {});
-    }, PAIR_WATCH_MS);
-    return () => window.clearInterval(timer);
+    };
+    const timer = window.setInterval(poll, PAIR_WATCH_MS);
+    const onVisibility = () => { if (document.visibilityState === "visible") poll(); };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [offer, connected, onConnected]);
 
   useEffect(() => () => {
