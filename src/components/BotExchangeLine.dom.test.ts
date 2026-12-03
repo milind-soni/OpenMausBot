@@ -108,7 +108,8 @@ describe("the bot exchange line", () => {
     expect(reads()[1]![0]).toBe("/api/threads/chat-1/job?since=5000&wait=25000&version=v1");
     expect(line()!.textContent).toBe("PepperEngineer·working…");
     expect(line()!.getAttribute("aria-label")).toBe("Open the exchange between Pepper and Engineer · working…");
-    expect(host.querySelector("[data-bot-exchange-line]")!.getAttribute("role")).toBe("status");
+    expect(line()!.closest('[role="status"]')).toBeNull();
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("Pepper ⇄ Engineer · working…");
   });
 
   it.each([

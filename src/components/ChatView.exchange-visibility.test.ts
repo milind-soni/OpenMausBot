@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
+import type { BotExchangeEntry } from "@/lib/bot-exchanges";
 import type { Bot, InstanceInfo, Message } from "@/state/store";
 
 vi.mock("./DesktopCapabilities", async (importOriginal) => ({
@@ -17,7 +18,7 @@ const { OpenExchangeContext } = await import("./HandoffExchange");
 const { BotExchangesContext } = await import("@/lib/use-bot-exchanges");
 const { BotEditorStore, initialState } = await import("@/state/store");
 
-it("hides working exchanges in transcript history and restores them at the latest message", async ({ onTestFinished }) => {
+it("announces exchange updates in transcript history and restores the pills at the latest message", async ({ onTestFinished }) => {
   const messages = Array.from({ length: 12 }, (_, index): Message => ({
     id: `m${index}`, parentId: index > 0 ? `m${index - 1}` : undefined, role: index % 2 === 0 ? "bot" : "user",
     kind: "text", text: `Message ${index}`, at: 1_000 + index,
@@ -34,10 +35,9 @@ it("hides working exchanges in transcript history and restores them at the lates
     },
     dispatch: vi.fn(), flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {},
   };
-  const exchanges = {
-    exchanges: [{ id: "handoff", asker: { botId: bot.id, name: bot.name }, helper: { botId: "engineer", name: "Engineer" },
-      threadId: "work-thread", state: "working" as const, createdAt: 2_000 }],
-    stop: async () => {},
+  const exchange: BotExchangeEntry = {
+    id: "handoff", asker: { botId: bot.id, name: bot.name }, helper: { botId: "engineer", name: "Engineer" },
+    threadId: "work-thread", state: "working", createdAt: 2_000,
   };
   const host = document.createElement("div");
   document.body.append(host);
@@ -50,9 +50,12 @@ it("hides working exchanges in transcript history and restores them at the lates
     host.remove();
     vi.unstubAllGlobals();
   });
-  const children = createElement(BotExchangesContext, { value: exchanges },
-    createElement(OpenExchangeContext, { value: openExchange }, createElement(ChatView, { bot })));
-  await act(async () => root.render(createElement(BotEditorStore, { value, children })));
+  const renderExchange = (state: BotExchangeEntry["state"]) => {
+    const children = createElement(BotExchangesContext, { value: { exchanges: [{ ...exchange, state }], stop: async () => {} } },
+      createElement(OpenExchangeContext, { value: openExchange }, createElement(ChatView, { bot })));
+    return act(async () => root.render(createElement(BotEditorStore, { value, children })));
+  };
+  await renderExchange("working");
 
   const transcript = host.querySelector<HTMLElement>('[role="log"]')!;
   const scroller = transcript.parentElement!;
@@ -67,16 +70,16 @@ it("hides working exchanges in transcript history and restores them at the lates
     scroller.scrollTop = top;
     scroller.dispatchEvent(new Event("scroll"));
   };
-  const workingExchange = () => host.querySelector<HTMLButtonElement>('[data-bot-exchange-slot]:not(.invisible) button[data-bot-exchange="handoff"][data-state="working"]');
+  const visibleExchange = () => host.querySelector<HTMLButtonElement>('[data-bot-exchange-slot]:not(.invisible) button[data-bot-exchange="handoff"]');
   await act(async () => scrollTo(bottom));
-  expect(workingExchange()).not.toBeNull();
+  expect(visibleExchange()).not.toBeNull();
 
   // A nudge up that stays within the follow threshold is still the latest message.
   await act(async () => {
     scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -2, bubbles: true }));
     scrollTo(bottom - 2);
   });
-  expect(workingExchange()).not.toBeNull();
+  expect(visibleExchange()).not.toBeNull();
 
   await act(async () => {
     scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -500, bubbles: true }));
@@ -88,12 +91,25 @@ it("hides working exchanges in transcript history and restores them at the lates
   expect(slot.classList.contains("invisible")).toBe(true);
   expect(slot.getAttribute("aria-hidden")).toBe("true");
   expect(slot.inert).toBe(true);
+  expect(slot.querySelector('button[data-state="working"]')).not.toBeNull();
+
+  const status = Array.from(host.querySelectorAll('[role="status"]')).find(
+    (region) => region.textContent === "Pepper ⇄ Engineer · working…",
+  );
+  expect(status).toBeDefined();
+  expect(status?.classList.contains("sr-only")).toBe(true);
+  expect(status?.closest('[data-bot-exchange-slot], [aria-hidden="true"], [inert], .invisible')).toBeNull();
+
+  await renderExchange("needs-you");
+  expect(status?.textContent).toBe("Pepper ⇄ Engineer · needs you");
+  const button = slot.querySelector<HTMLButtonElement>('button[data-state="needs-you"]')!;
+  expect(button.closest('[data-bot-exchange-slot][inert][aria-hidden="true"].invisible')).toBe(slot);
 
   await act(async () => scrollTo(bottom));
-  expect(workingExchange()).not.toBeNull();
+  expect(visibleExchange()).toBe(button);
   expect(slot.classList.contains("invisible")).toBe(false);
   expect(slot.hasAttribute("aria-hidden")).toBe(false);
   expect(slot.inert).toBe(false);
-  workingExchange()!.click();
+  button.click();
   expect(openExchange).toHaveBeenCalledWith(expect.objectContaining({ id: "handoff", threadId: "work-thread" }));
 });
