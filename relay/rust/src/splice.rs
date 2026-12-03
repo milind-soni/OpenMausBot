@@ -1,9 +1,7 @@
 use crate::limits::TokenBucket;
 use crate::log::LogEvent;
 use crate::metrics::CounterName;
-use crate::server::{
-    close_code_from_u16, RelayCtx, SocketCmd, WsRx, WsTx,
-};
+use crate::server::{RelayCtx, SocketCmd, WsRx, WsTx, close_code_from_u16};
 use crate::wire::{close, is_pass_through_code};
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
@@ -11,7 +9,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::{mpsc, Notify};
+use tokio::sync::{Notify, mpsc};
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
@@ -190,7 +188,8 @@ impl SessionShared {
             self.ctx.logger.emit(LogEvent::Budget {
                 hid8: self.hid8.clone(),
             });
-            self.ctx.close_host_sessions(&self.hid_text, close::LIMITED, "");
+            self.ctx
+                .close_host_sessions(&self.hid_text, close::LIMITED, "");
             return (true, 0);
         }
 
@@ -295,10 +294,8 @@ pub async fn run_spliced_session(
     let hb_phone_tx = phone_ctrl_tx.clone();
     let hb_data_tx = data_ctrl_tx.clone();
     let hb_task = tokio::spawn(async move {
-        let mut ticker = tokio::time::interval_at(
-            tokio::time::Instant::now() + ping_interval,
-            ping_interval,
-        );
+        let mut ticker =
+            tokio::time::interval_at(tokio::time::Instant::now() + ping_interval, ping_interval);
         loop {
             tokio::select! {
                 _ = hb_shared.end_notify.notified() => break,
@@ -723,22 +720,20 @@ async fn run_writer(
         } else {
             (plan.terminate_data, plan.data_code)
         };
-        if !terminate {
-            if let Some((code, reason)) = close_spec {
-                // Only record relay-initiated closes when valid WS close code (not 1005/1006).
-                if code != 1005 && code != 1006 {
-                    shared
-                        .ctx
-                        .metrics
-                        .inc_code(CounterName::RelayClosesTotal, code);
-                    let _ = tx
-                        .send(Message::Close(Some(CloseFrame {
-                            code: close_code_from_u16(code),
-                            reason: reason.into(),
-                        })))
-                        .await;
-                    let _ = tx.flush().await;
-                }
+        if !terminate && let Some((code, reason)) = close_spec {
+            // Only record relay-initiated closes when valid WS close code (not 1005/1006).
+            if code != 1005 && code != 1006 {
+                shared
+                    .ctx
+                    .metrics
+                    .inc_code(CounterName::RelayClosesTotal, code);
+                let _ = tx
+                    .send(Message::Close(Some(CloseFrame {
+                        code: close_code_from_u16(code),
+                        reason: reason.into(),
+                    })))
+                    .await;
+                let _ = tx.flush().await;
             }
         }
     }

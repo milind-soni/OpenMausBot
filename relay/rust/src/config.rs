@@ -58,7 +58,7 @@ impl Default for Limits {
             host_sessions_max: 16,
             sockets_max: 30_000,
             full_retry_ms: 5_000,
-            high_water_bytes: 1 * MIB,
+            high_water_bytes: MIB,
             low_water_bytes: 256 * 1024,
             wedge_ms: 60_000,
             heavy_window_ms: 30 * 60_000,
@@ -161,12 +161,12 @@ where
         .ok_or_else(|| "RELAY_TOKEN_KEYS is required".to_owned())?;
     let token_keys = parse_token_keys(&token_keys_raw)?;
     let metrics_token = get_env("RELAY_METRICS_TOKEN").filter(|s| !s.is_empty());
-    if let Some(ref t) = metrics_token {
-        if t.len() < MIN_METRICS_TOKEN {
-            return Err(format!(
-                "RELAY_METRICS_TOKEN must be at least {MIN_METRICS_TOKEN} characters"
-            ));
-        }
+    if let Some(ref t) = metrics_token
+        && t.len() < MIN_METRICS_TOKEN
+    {
+        return Err(format!(
+            "RELAY_METRICS_TOKEN must be at least {MIN_METRICS_TOKEN} characters"
+        ));
     }
     let port: u16 = match get_env("RELAY_PORT") {
         Some(p) => p
@@ -196,7 +196,10 @@ mod tests {
     fn phone_origins_validation_matches_spec() {
         assert!(parse_phone_origins(None).unwrap().is_empty());
         assert!(parse_phone_origins(Some(" ")).unwrap().is_empty());
-        let ok = parse_phone_origins(Some(" https://app.example.com , https://web.example.org:8443,")).unwrap();
+        let ok = parse_phone_origins(Some(
+            " https://app.example.com , https://web.example.org:8443,",
+        ))
+        .unwrap();
         assert!(ok.contains("https://app.example.com"));
         assert!(ok.contains("https://web.example.org:8443"));
 
