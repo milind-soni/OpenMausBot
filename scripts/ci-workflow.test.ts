@@ -422,3 +422,9 @@ describe("CI on Boat", () => {
     expect(onBoat).toEqual(["ci.yml"]);
   });
 });
+
+it("gives the CLA job only the scopes its steps use", () => {
+  const cla = parse(readFileSync(new URL("../.github/workflows/contributors.yml", import.meta.url), "utf8"));
+  // contents pushes the signature file, pull-requests comments, statuses sets the check. Nothing cancels or deletes runs.
+  expect(Object.keys(cla.jobs.cla.permissions).sort()).toEqual(["contents", "pull-requests", "statuses"]);
+});
