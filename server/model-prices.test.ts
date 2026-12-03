@@ -53,11 +53,13 @@ describe("built-in list prices", () => {
       .toEqual({ costUsd: expect.closeTo(0.5 * 1 + 0.5 * 0.05 + 0.1 * 5, 9), costSource: "estimated" });
   });
 
-  it("prices DeepSeek Flash and Pro at their peak rates", () => {
-    for (const model of ["deepseek-flash", "deepseek-v4-flash", "deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash"]) {
+  it("prices DeepSeek Flash and Pro at their peak rates, and only under the names DeepSeek's own page lists", () => {
+    for (const model of ["deepseek-flash", "deepseek-v4-flash"]) {
       expect(listPriceFor(model), model).toEqual({ inputPerMillion: 0.3, cachedInputPerMillion: 0.006, outputPerMillion: 1.2 });
     }
     expect(listPriceFor("deepseek-v4-pro")).toEqual({ inputPerMillion: 1.32, cachedInputPerMillion: 0.044, outputPerMillion: 3.96 });
+    // Another provider's name for the model is billed by that provider, not at DeepSeek's list price.
+    for (const model of ["deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash"]) expect(listPriceFor(model), model).toBeNull();
   });
 
   it("leaves models without a published price unpriced rather than guessing from a sibling", () => {
@@ -124,17 +126,23 @@ describe("what the ledger books for a settled turn", () => {
 
   it("prices a dsh turn by the model its provider serves", () => {
     const tagged = "ollama-cloud/deepseek-v4.1-flash:1017";
-    for (const model of ["deepseek-official/deepseek-flash", "deepseek-official/deepseek-v4-flash", tagged, "commandcode/deepseek/deepseek-v4.1-flash"]) {
+    for (const model of ["deepseek-official/deepseek-flash", "deepseek-official/deepseek-v4-flash"]) {
       expect(estimatePriceFor({ driverKind: "deepseekAgent", model }, null), model).toEqual(listPriceFor("deepseek-flash"));
     }
+    // Ollama Cloud and CommandCode bill their own way: unpriced unless the operator sets a price for the model.
+    for (const model of [tagged, "commandcode/deepseek/deepseek-v4.1-flash"]) {
+      expect(estimatePriceFor({ driverKind: "deepseekAgent", model }, null), model).toBeNull();
+    }
+    expect(estimatePriceFor({ driverKind: "deepseekAgent", model: tagged }, { "deepseek-v4.1-flash": { inputPerMillion: 1, outputPerMillion: 2 } }))
+      .toEqual({ inputPerMillion: 1, outputPerMillion: 2 });
     expect(estimatePriceFor({ driverKind: "deepseekAgent", model: "deepseek-official/deepseek-v4-pro" }, null)).toEqual(listPriceFor("deepseek-v4-pro"));
     expect(estimatePriceFor({ driverKind: "deepseekAgent", model: "ollama-cloud/qwen3-coder:480b" }, null)).toBeNull();
     expect(estimatePriceFor({ driverKind: "openai-compat", model: tagged }, null)).toBeNull();
-    expect(estimatePriceFor({ driverKind: "commandCodeAgent", model: "deepseek/deepseek-v4.1-flash" }, null)).toEqual(listPriceFor("deepseek-flash"));
+    expect(estimatePriceFor({ driverKind: "commandCodeAgent", model: "deepseek/deepseek-v4.1-flash" }, null)).toBeNull();
   });
 
   it("books a dsh turn at the fresh input, cached input and output rates", () => {
-    const turn = { driverKind: "deepseekAgent", model: "ollama-cloud/deepseek-v4.1-flash:1017", input: 1_000_000, cachedInput: 400_000, output: 100_000, costUsd: null };
+    const turn = { driverKind: "deepseekAgent", model: "deepseek-official/deepseek-flash", input: 1_000_000, cachedInput: 400_000, output: 100_000, costUsd: null };
     expect(ledgerCost(turn, null)).toEqual({ costUsd: expect.closeTo(0.6 * 0.3 + 0.4 * 0.006 + 0.1 * 1.2, 9), costSource: "estimated" });
   });
 
