@@ -1,3 +1,4 @@
+import { useSharedClock } from "@/lib/shared-clock";
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { Check, Inbox, Maximize2, Minimize2, Search, X } from "lucide-react";
@@ -36,14 +37,10 @@ export const InboxPanel = memo(function InboxPanel() {
   const phone = useMediaQuery(PHONE_LAYOUT);
   const simple = !useAdvancedMode();
   const { run, openInChat } = useInboxActions(view), jump = useInboxJump();
-  const [now, setNow] = useState(() => Date.now());
+  const now = useSharedClock(30_000);
   const [query, setQuery] = useState("");
   const [showDone, setShowDone] = useState(false);
   const [filter, setFilter] = useState<ThreadFilter>({});
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
     event.preventDefault();

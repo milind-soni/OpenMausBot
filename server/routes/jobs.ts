@@ -7,6 +7,7 @@ import type { Coordinator } from "../coordinator.ts";
 import { jobView, type ConversationState, type JobScope, type JobView } from "../job-view.ts";
 import { hasQueuedSteeredMessages } from "../steer-queue.ts";
 import type { Store } from "../store.ts";
+import { userError, userErrorFields } from "../user-errors.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 /** Clients ask again with the version they got. */
@@ -143,6 +144,7 @@ export function createJobRoutes(deps: JobRouteDeps): RouteHandler {
         settleTimer = setTimeout(() => look(false), SETTLE_MS);
       });
       const recheck = setInterval(() => look(false), deps.recheckMs ?? RECHECK_MS);
+      recheck.unref?.();
       const deadline = setTimeout(() => look(true), wait);
       res.on("close", abandoned);
     });
@@ -151,7 +153,8 @@ export function createJobRoutes(deps: JobRouteDeps): RouteHandler {
     if (!held.view) return json(res, 404, { error: "no such conversation" });
     // The hold may have outlived a sign-out or an audience change: authorize again.
     if (auth.kind === "session" && !deps.sessions.isLive(auth.session.id)) {
-      return json(res, 401, { error: "unauthorized: this session has expired or was revoked" });
+      const refusal = userError("serverError.auth.sessionRevoked");
+      return json(res, 401, { error: refusal.error, ...userErrorFields(refusal) });
     }
     const visibleNow = deps.visibleTo(deps.viewerFor(auth));
     const fresh = visibleNow.thread(threadId) ? read(threadId, scope, since, full, visibleNow) : null;

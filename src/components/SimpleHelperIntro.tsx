@@ -4,7 +4,8 @@ import { cn } from "@/lib/cn";
 import { introChips, introStaged, stageIntro, useWelcomingBot } from "@/lib/default-bot";
 import { activeLocale, t } from "@/lib/i18n";
 import { detectSetupWithin, localSetupImport, setupImportApi } from "@/lib/setup-import";
-import { api, useStore, type Bot, type InstanceInfo, type Message } from "@/state/store";
+import { api, type Bot, type InstanceInfo, type Message } from "@/state/store";
+import { sameFields, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople, type TeamPeople } from "@/state/team-people";
 import { freeFallback } from "../../shared/ai-ranking";
 import { greetingName } from "../../shared/greeting-name";
@@ -116,7 +117,7 @@ function useArrival(first: boolean, ai: boolean, ready: boolean): { shown: numbe
 export function SimpleHelperIntro({ botId, threadId, message, answered, followup }: {
   botId: string; threadId: string; message: Message; answered: boolean; followup?: Message;
 }) {
-  const { state } = useStore();
+  const state = useStoreSelector((s) => ({ bots: s.bots, config: s.config, instances: s.instances }), sameFields);
   const welcoming = useWelcomingBot();
   const hidden = welcoming === botId;
   const bot = state.bots.find((candidate) => candidate.id === botId);

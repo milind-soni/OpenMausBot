@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { CUSTOM_SECRET_TARGET } from "../../shared/credential-request.ts";
 import type { Notification } from "../../shared/notification.ts";
 import type { SecretRequestCardData } from "../../shared/wire.ts";
+import { NEEDS_YOU_WINDOW_MS } from "../../shared/today.ts";
 import { DATA_DIR } from "../config.ts";
 import { Store, type BotRecord } from "../store.ts";
 import { createPersonWaits } from "./person-waits.ts";
@@ -12,13 +13,13 @@ const SECRET: SecretRequestCardData = { target: CUSTOM_SECRET_TARGET, label: "Ma
 const SIGN_IN = { url: "https://example.com", site: "example.com", place: "browser", reason: "The dashboard is behind a login." } as const;
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function fixture() {
+function fixture(now?: () => number) {
   const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
   const sent: Notification[] = [];
   const known = new Set<string>();
   const elsewhere: string[] = [];
   const resumed: string[] = [];
-  const waits = createPersonWaits({ store, notify: (notification) => { if (notification) sent.push(notification); }, threadsWithCards: () => [...known],
+  const waits = createPersonWaits({ store, now, notify: (notification) => { if (notification) sent.push(notification); }, threadsWithCards: () => [...known],
     waitingElsewhere: (threadId, wait, asker) => elsewhere.push(`open ${threadId} ${wait.messageId} ${wait.kind} ${wait.label} ${asker.name}`),
     waitSettled: (threadId, messageId) => elsewhere.push(`settled ${threadId} ${messageId}`),
     waitResumed: (threadId, messageId) => resumed.push(`${threadId} ${messageId}`) });
@@ -96,6 +97,20 @@ describe("a conversation resting on the person", () => {
     expect(waits.waiting().map((wait) => wait.kind)).toEqual(["sign-in"]);
   });
 
+  it("stops waiting on a card once it is older than the Needs you window, though a turn ends after that", () => {
+    let clock = Date.now();
+    const { store, waits, bot, thread, task, card } = fixture(() => clock);
+    const asked = card();
+    expect(store.bot(bot.id)?.activity).toBe("waiting-on-you");
+    clock = asked.at + NEEDS_YOU_WINDOW_MS + 1;
+    const other = store.createTask(bot.id, "From a teammate", false)!.threadId;
+    store.setTaskActivity(bot.id, other, "working");
+    store.setTaskActivity(bot.id, other, "idle");
+    expect(task()).toMatchObject({ activity: "idle", busy: false });
+    expect(store.bot(bot.id)?.activity).toBe("idle");
+    expect(waits.waiting().map((wait) => wait.threadId)).not.toContain(thread);
+  });
+
   it("drops a closed thread's copied question from the inbox wait, and the same card waits again when it reopens", () => {
     const { store, waits, known, bot, thread, task } = fixture();
     const asked = store.appendMessage(thread, {
@@ -152,6 +167,52 @@ describe("a conversation resting on the person", () => {
     expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
     expect(store.bot(bot.id)?.busy).toBe(false);
     expect(store.taskByThread(bot.id, left)?.activity).toBe("idle");
+  });
+
+  const RUN = { routineId: "routine-1", runId: "run-1", name: "Morning check", trigger: "schedule" as const, executionThreadId: "exec-1", scheduledFor: 1 };
+  const report = (store: Store, threadId: string, needsYou: boolean, at?: number) =>
+    store.appendMessage(threadId, { role: "bot", kind: "text", text: "Which inbox should I clear?", ...(at ? { at } : {}), automation: { ...RUN, ...(needsYou ? { needsYou: true as const } : {}) } });
+
+  it("waits on the person when a routine's report ends on a NEEDS INPUT question, until they write back", () => {
+    const { store, waits, bot } = fixture();
+    const asked = report(store, bot.threadId, true);
+    expect(store.taskByThread(bot.id, bot.threadId)).toMatchObject({ activity: "waiting-on-you", busy: false });
+    expect(store.bot(bot.id)).toMatchObject({ activity: "waiting-on-you" });
+    expect(waits.waiting()).toEqual([expect.objectContaining({ kind: "question", messageId: asked.id, threadId: bot.threadId, botId: bot.id, label: "Which inbox should I clear?" })]);
+    store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "The work one" });
+    expect(store.taskByThread(bot.id, bot.threadId)?.activity).toBe("idle");
+    expect(waits.waiting()).toEqual([]);
+  });
+
+  it("leaves a routine's plain report, and its question once a week old, among the chats to review", () => {
+    const { store, waits, bot, thread, task } = fixture();
+    report(store, bot.threadId, false);
+    report(store, thread, true, Date.now() - 8 * 24 * 60 * 60_000);
+    expect(store.taskByThread(bot.id, bot.threadId)?.activity ?? "idle").toBe("idle");
+    expect(task().activity ?? "idle").toBe("idle");
+    expect(waits.waiting()).toEqual([]);
+  });
+
+  it("drops a routine's question from Needs you once a later run of the same routine reports without one", () => {
+    const { store, waits, bot } = fixture();
+    report(store, bot.threadId, true);
+    store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "Other routine asks", automation: { ...RUN, routineId: "routine-2", needsYou: true } });
+    report(store, bot.threadId, false);
+    expect(waits.waiting()).toEqual([expect.objectContaining({ label: "Other routine asks" })]);
+    store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "All clear", automation: { ...RUN, routineId: "routine-2" } });
+    expect(store.taskByThread(bot.id, bot.threadId)?.activity).toBe("idle");
+    expect(waits.waiting()).toEqual([]);
+  });
+
+  it("restores a routine's open question after a restart", () => {
+    const { store, known, thread, task } = fixture();
+    report(store, thread, true);
+    (store.bots as BotRecord[]).forEach((one) => one.tasks?.forEach((row) => { row.activity = "idle"; }));
+    const restarted = createPersonWaits({ store, notify: () => {}, threadsWithCards: () => [...known] });
+    known.add(thread);
+    restarted.boot();
+    expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
+    expect(restarted.waiting().map((wait) => wait.kind)).toEqual(["question"]);
   });
 });
 

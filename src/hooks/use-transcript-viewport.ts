@@ -11,9 +11,10 @@ import {
   type TouchEvent,
   type WheelEvent,
 } from "react";
-import { BOTTOM_FOLLOW_THRESHOLD, followBottomGrowth, useBottomFollowResize } from "@/lib/bottom-follow";
+import { BOTTOM_FOLLOW_THRESHOLD, followBottomGrowth, haltBottomChase, useBottomFollowResize } from "@/lib/bottom-follow";
 import { afterPaint } from "@/lib/after-paint";
 import { useFocusMessage } from "@/lib/focus-message";
+import { settleNearScreen } from "@/lib/on-screen";
 import {
   TRANSCRIPT_WINDOW_MAX,
   TRANSCRIPT_WINDOW_SIZE,
@@ -263,9 +264,9 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     followNow.current = { key: followNow.current.key, follow: after };
     followRef.current = after.mode === "following";
     const el = scrollRef.current;
-    if (el && before.mode === "following" && after.mode === "released" && smoothFollow()) {
-      // A smooth follow scroll keeps running after the reader takes over; an instant scroll to where it is halts it.
-      el.scrollTo({ top: el.scrollTop });
+    if (el && before.mode === "following" && after.mode === "released") {
+      haltBottomChase(el);
+      if (smoothFollow()) el.scrollTo({ top: el.scrollTop });
     }
     if (after.mode === "following") rememberTranscriptPosition(followNow.current.key, { atEnd: true });
     setFollowShown(after);
@@ -344,6 +345,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     const el = scrollRef.current;
     if (!el) return;
     if (!followRef.current) return noteLeftEnd();
+    haltBottomChase(el);
     el.scrollTo({ top: el.scrollHeight });
     lastTop.current = el.scrollTop;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- pinOn is the caller's dependency list
@@ -384,6 +386,9 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     if (!aside || !list) return;
     if (aside.key !== transcriptKey || restoreSelection(list, aside.selection) !== "waiting") setAside.current = null;
   });
+  // Last of the layout effects, with the scroll position final: code blocks with a colouring ready learn they are on
+  // screen before this paint (lib/on-screen), so a chat opened again shows its code coloured in its first frame.
+  useLayoutEffect(() => settleNearScreen());
   useEffect(() => {
     const pressed = () => {
       setAside.current = null;
@@ -439,6 +444,9 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   const triggerAutoEarlier = useCallback(() => {
     if (expandingRef.current || drawFromRef.current) return;
     if (hiddenCount > 0) {
+      const el = scrollRef.current;
+      if (drawnBounds.end === null && el && el.scrollTop > 0 && readingBottom() &&
+          windowEarlier(drawnBounds, messages.length).end !== null) return;
       setBottomFollow(false);
       expandingRef.current = stepWindow(windowEarlier);
     } else if (hasMore && !olderPending) {

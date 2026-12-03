@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { isDeepStrictEqual } from "node:util";
 
 import type { McpServerSpec } from "./contracts.ts";
-import { discoverMcpAuth, type McpAuthMetadata } from "./mcp-oauth-discovery.ts";
+import { discoverMcpAuth, isMicrosoftIdentityIssuer, type McpAuthMetadata } from "./mcp-oauth-discovery.ts";
 import { McpOAuthStore, type McpOAuthRecord, type McpOAuthTokens } from "./mcp-oauth-store.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
 
@@ -106,6 +106,20 @@ function preferredPort(url: string): number {
   return 20_000 + (hash % 20_000);
 }
 
+/** The fixed port of a configured loopback return address, or null for any other address. */
+function configuredLoopbackPort(value: string): number | null {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "http:" || url.pathname !== CALLBACK_PATH) return null;
+    const host = url.hostname.replace(/^\[|\]$/g, "");
+    if (host !== "127.0.0.1" && host !== "localhost" && host !== "::1") return null;
+    const port = Number(url.port);
+    return port >= 1024 && port <= 65_535 ? port : null;
+  } catch {
+    return null;
+  }
+}
+
 export function mcpOAuthRedirectUri(url: string): string {
   return `http://127.0.0.1:${preferredPort(url)}${CALLBACK_PATH}`;
 }
@@ -168,6 +182,11 @@ function listen(server: Server, port: number): Promise<void> {
 
 function sameSecret(actual: string, expected: string): boolean {
   return Buffer.byteLength(actual) === Buffer.byteLength(expected) && timingSafeEqual(Buffer.from(actual), Buffer.from(expected));
+}
+
+/** RFC 8707 audience binding, left out where the authorization server refuses it. */
+function resourceField(issuer: string | undefined, resource: string): { resource?: string } {
+  return isMicrosoftIdentityIssuer(issuer) ? {} : { resource };
 }
 
 async function postForm(
@@ -491,7 +510,7 @@ export class McpOAuthManager {
       answer = await postForm(record.tokenEndpoint, {
         grant_type: "refresh_token",
         refresh_token: tokens.refresh,
-        resource: record.url,
+        ...resourceField(record.issuer, record.url),
       }, client);
     } catch (error) {
       // A connection that never opened sent nothing, so the token is still good. Any other lost answer keeps it spent,
@@ -584,13 +603,28 @@ export class McpOAuthManager {
     const scopes = configured?.scopes?.length ? configured.scopes : meta.scopes;
 
     /** An app with a configured return address always returns there: it is the one address the provider has registered,
-     * and the only one a browser on another computer can reach. The public route completes it, so no listener runs. */
+     * and the only one a browser on another computer can reach. A public https address is completed by the public route,
+     * so no listener runs; a fixed loopback port listens on exactly that port. */
     if (registered?.redirectUri) {
       const client: ClientAuth = {
         id: registered.clientId,
         ...(registered.clientSecret ? { secret: registered.clientSecret } : {}),
         method: tokenAuthMethod(meta, registered.clientSecret),
       };
+      const loopback = configuredLoopbackPort(registered.redirectUri);
+      if (loopback !== null) {
+        const listener = await this.listener(loopback, true);
+        try {
+          const flow = this.open(name, url, starting, meta, registered.redirectUri, client, listener, scopes);
+          listener.reserved -= 1;
+          listener.flows.add(flow);
+          return { ...flow.status };
+        } catch (error) {
+          listener.reserved -= 1;
+          this.closeListener(listener);
+          throw error;
+        }
+      }
       return { ...this.open(name, url, starting, meta, registered.redirectUri, client, null, scopes).status };
     }
 
@@ -705,7 +739,7 @@ export class McpOAuthManager {
     authorize.searchParams.set("state", state);
     authorize.searchParams.set("code_challenge", createHash("sha256").update(verifier).digest("base64url"));
     authorize.searchParams.set("code_challenge_method", "S256");
-    authorize.searchParams.set("resource", meta.resource);
+    if (!isMicrosoftIdentityIssuer(meta.issuer)) authorize.searchParams.set("resource", meta.resource);
     if (scopes?.length) authorize.searchParams.set("scope", scopes.join(" "));
 
     const status: McpSignInStatus = {
@@ -793,7 +827,7 @@ export class McpOAuthManager {
         code,
         redirect_uri: flow.redirectUri,
         code_verifier: flow.verifier,
-        resource: flow.meta.resource,
+        ...resourceField(flow.meta.issuer, flow.meta.resource),
       }, flow.client);
       const tokens = answer.status >= 200 && answer.status < 300 ? tokensFrom(answer.body) : null;
       if (!tokens) return "The server did not accept this sign-in. Start again.";

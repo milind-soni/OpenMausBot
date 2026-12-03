@@ -30,8 +30,17 @@ export function BringMyCloud() {
   const moving = move?.phase === "moving";
   useEffect(() => {
     if (!moving) return;
-    const timer = setInterval(() => { void page?.teamBringStatus?.().then((next) => { setMove(next); if (next?.phase === "done") read(); }).catch(() => {}); }, POLL_MS);
-    return () => clearInterval(timer);
+    const poll = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void page?.teamBringStatus?.().then((next) => { setMove(next); if (next?.phase === "done") read(); }).catch(() => {});
+    };
+    const timer = setInterval(poll, POLL_MS);
+    const onVisibility = () => { if (document.visibilityState === "visible") poll(); };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [moving]);
   if (!page?.teamBringMove || (!bots.some((bot) => !bot.stays) && !move)) return null;
   const ask = (bot: Bringable) => {

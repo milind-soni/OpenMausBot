@@ -1,3 +1,4 @@
+import { groupDisplayName } from "@/lib/group-name";
 // The conversations that are finished and already read, under the Inbox's active list, so a thread the person
 // just read stays findable for a while instead of vanishing. Nothing here is stored: a thread qualifies while it is
 // idle, has nothing unread and is not archived, and the ten most recent ones are shown.
@@ -48,7 +49,7 @@ export function finishedThreads(bots: readonly Bot[], groups: readonly Group[] =
       const waiting = Boolean(speaker) && bots.find((bot) => bot.id === speaker)?.activity === "waiting-on-you";
       if (waiting || task.activity === "waiting-on-you") continue;
       if (queued[task.threadId]?.length) continue;
-      found.push({ kind: "group", groupId: group.id, groupName: group.name, groupThreadId: group.threadId,
+      found.push({ kind: "group", groupId: group.id, groupName: groupDisplayName(group), groupThreadId: group.threadId,
         task: { ...task, queued: false } as Task & { queued: boolean }, at: threadRecency(task) });
     }
   }

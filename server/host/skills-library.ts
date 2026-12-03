@@ -5,6 +5,7 @@ import { skillCalls, skillCommandTurnText } from "../../shared/skill-command.ts"
 import { isSkillSwitchAction, type SkillRequestCardData, type SkillShareRecord } from "../../shared/skill-request.ts";
 import { allowsTool } from "../../shared/tool-scope.ts";
 import { narrowestAudience, intersectAudience } from "../bot-visibility.ts";
+import { audienceOf, type DepartmentBot } from "../department-access.ts";
 import { DATA_DIR, type AppConfig } from "../config.ts";
 import { appendDecision } from "../decision-log.ts";
 import { UNDO_STALE, type DirectApply } from "../direct-apply.ts";
@@ -133,19 +134,19 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
   };
 
   const shareBotsNow = (): ShareBot[] =>
-    store.bots.map((bot) => ({ id: bot.id, name: bot.name, section: bot.section, assignedSkills: bot.assignedSkills, visibility: bot.visibility }));
+    store.bots.map((bot) => ({ id: bot.id, name: bot.name, section: bot.section, assignedSkills: bot.assignedSkills, visibility: audienceOf(bot) }));
   const patchAssigned = (botId: string, assignedSkills: string[]) => {
     store.patchBot(botId, { assignedSkills });
   };
   /** The bot's audience, narrowed to the room's (its bots and its floor) when the conversation is a room. */
-  const sourceAudience = (bot: { visibility?: unknown }, threadId?: string): unknown => {
+  const sourceAudience = (bot: DepartmentBot, threadId?: string): unknown => {
     const room = threadId ? store.groupByThread(threadId) : undefined;
-    if (!room) return bot.visibility;
+    if (!room) return audienceOf(bot);
     const members = room.memberIds.flatMap((id) => {
       const member = store.bot(id);
-      return member ? [member.visibility] : [];
+      return member ? [audienceOf(member)] : [];
     });
-    return intersectAudience(bot.visibility, narrowestAudience([room.audienceFloor, ...members]));
+    return intersectAudience(audienceOf(bot), narrowestAudience([room.audienceFloor, ...members]));
   };
   const conversationStartedAt = (threadId: string): number | undefined => store.messagesFor(threadId)[0]?.at;
   // The bot record predates awaited setup work; an assignment PUT in that window must still reach this prompt.
