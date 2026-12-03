@@ -134,7 +134,9 @@ serve({
     rmSync(folder, { recursive: true, force: true });
   });
 
-  const env = (extra: Record<string, string> = {}) => ({ PATH: process.env.PATH ?? "", STAND_IN_KEY: "key-1", ...extra });
+  // The real environment (Node on Windows needs SystemRoot), without a proxy or key the machine happens to have.
+  const bare = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(https?_proxy|no_proxy|all_proxy|stand_in_key)$/i.test(name)));
+  const env = (extra: Record<string, string> = {}) => ({ ...bare(), STAND_IN_KEY: "key-1", ...extra });
   const text = (result: ToolResult) => result.content.map((part) => part.text).join("\n");
 
   it("passes MausBot's own MCP server test, the one mcp_server test runs", async () => {
@@ -158,7 +160,7 @@ serve({
 
   it("answers a missing input, a missing key, an HTTP error and an oversized answer as tool errors or a cut, never a crash", async () => {
     expect(text(await tryServer(join(folder, "server.mjs"), "search_items", {}, env()))).toBe("Missing q.");
-    const noKey = await tryServer(join(folder, "server.mjs"), "search_items", { q: "red" }, { PATH: process.env.PATH ?? "" });
+    const noKey = await tryServer(join(folder, "server.mjs"), "search_items", { q: "red" }, bare());
     expect(noKey.isError).toBe(true);
     expect(text(noKey)).toMatch(/STAND_IN_KEY is not set/);
     const missing = await tryServer(join(folder, "server.mjs"), "missing", {}, env());
