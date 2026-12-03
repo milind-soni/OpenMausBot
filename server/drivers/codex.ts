@@ -48,8 +48,8 @@ import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS }
 import { appendNative } from "./native.ts";
 import { answersAlone, permissionLaunchCwd, shellRequest } from "./permission-command.ts";
 import { commandSummary, toolDetailPreview } from "../tool-summary.ts";
-import { codexDeveloperInstructions, codexSandboxNote, syncCodexInstructions } from "./codex-instructions.ts";
-import { volatileContextNote, withContextNote } from "./prompt-split.ts";
+import { codexDeveloperInstructions, codexSandboxNote, noteCodexCompaction, syncCodexInstructions } from "./codex-instructions.ts";
+import { rosterContextNote, volatileContextNote, withContextNote } from "./prompt-split.ts";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { CodexDeviceAuthController } from "./codex-device-auth.ts"; import { messageItem } from "../harness/text-items.ts";
 import { codexAccountEmail, codexHome } from "./codex-identity.ts";
@@ -1040,6 +1040,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
                 }
               }
             } else if (item.type === "reasoning" || item.type === "contextCompaction") {
+              if (item.type === "contextCompaction" && codexThreadId) noteCodexCompaction(threadId, codexThreadId);
               emit(item.type === "reasoning" ? { ...base(threadId, turnId), type: "item.updated", itemType: "reasoning", tokens: null } : { ...base(threadId, turnId), type: "context.compacted" });
             }
             break;
@@ -1314,12 +1315,19 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           startedModel = started?.model ?? null;
         }
         if (!codexThreadId) throw new Error("Codex did not return a native thread id");
-        const { deliverVolatile, hadVolatile, commitVolatile, resetSession } = await syncCodexInstructions(threadId, codexThreadId, instructionsFor(approvalParams),
-          promptSplit ? turn.systemVolatile ?? "" : "", resumedNativeThread, request, Boolean(turn.mentionTurn), Boolean(turn.recoveryText?.trim()));
+        const { deliverVolatile, hadVolatile, deliverRoster, hadRoster, commitVolatile, resetSession } = await syncCodexInstructions(threadId, codexThreadId, instructionsFor(approvalParams),
+          promptSplit ? turn.systemVolatile ?? "" : "", resumedNativeThread, request, Boolean(turn.mentionTurn), Boolean(turn.recoveryText?.trim()),
+          { roster: promptSplit ? turn.systemRoster ?? "" : "", configUpdated: !reused });
         if (resetSession) { droppedSession = "instruction-overflow"; return relaunch("instruction_overflow", "Codex did not shut down while moving this conversation to a fresh session", "rpc_error"); }
         if (deliverVolatile) {
           promptText = withContextNote(
             volatileContextNote(promptSplit ? turn.systemVolatile ?? "" : "", hadVolatile),
+            promptText,
+          );
+        }
+        if (deliverRoster) {
+          promptText = withContextNote(
+            rosterContextNote(promptSplit ? turn.systemRoster ?? "" : "", hadRoster),
             promptText,
           );
         }
