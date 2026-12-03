@@ -182,6 +182,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
           description: listing.description,
           source: listing.source,
           enabled: listing.enabled,
+          ...(listing.blocked ? { blocked: true } : {}),
           everyBot: index[listing.name]?.everyBot === true,
           tags: listing.tags ?? [],
           version: index[listing.name]?.package?.release ?? null,

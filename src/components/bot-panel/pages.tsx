@@ -22,6 +22,7 @@ import { SavedWorkflowsCard } from "../skill-burger/SavedWorkflowsCard";
 import { isBurgerSource } from "../../../shared/skill-burger/saved";
 import { canUseOnAllBots, onAllBots, SkillReviewDialog, skillSwitchOn, useManagedSkills, useSkillImport, type ManagedSkill } from "../bot-settings/SkillsSection";
 import { useBotApps, type BotApp } from "../bot-settings/useBotApps";
+import { SkillsBlockedNotice } from "../SkillsBlockedNotice";
 import { useChoosesVisibility, VisibilitySection } from "../bot-settings/VisibilitySection";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
 import { RoutineList } from "../routines/RoutineList";
@@ -244,6 +245,7 @@ export function SkillsPage({ bot }: PageContext) {
   const libraryOn = skillsLibraryEnabled(state.config), skillBurger = useFeature("skillBurger");
   const own = skills.skills.filter((skill) => skill.origin !== "project" && !isBurgerSource(skill.source));
   const project = skills.skills.filter((skill) => skill.origin === "project");
+  const blocked = skills.skills.filter((skill) => skill.blocked === true);
 
   const remove = async (skill: ManagedSkill) => {
     if (skills.working) return;
@@ -271,6 +273,7 @@ export function SkillsPage({ bot }: PageContext) {
   return (
     <>
       {skillBurger && <SavedWorkflowsCard botId={bot.id} threadId={bot.threadId} />}
+      {!skills.loading && <SkillsBlockedNotice names={blocked.map((skill) => skill.name)} className="mb-3" />}
       <Card>
         {skills.loading ? (
           <NoteRow>{t("skills.loading")}</NoteRow>
@@ -285,7 +288,7 @@ export function SkillsPage({ bot }: PageContext) {
             label={t("botSettings.simple.skillToggle", { name: skill.name })}
             color={bot.color}
             checked={skillSwitchOn(skill)}
-            disabled={Boolean(skills.working)}
+            disabled={Boolean(skills.working) || skill.blocked === true}
             onChange={() => void skills.toggle(skill)}
             extra={skill.origin === "imported" || skill.origin === "native" ? undefined : <>
               {canUseOnAllBots(skill) && (

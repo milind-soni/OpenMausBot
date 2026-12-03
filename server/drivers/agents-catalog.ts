@@ -119,6 +119,7 @@ const HANDOFF_DONE_WHEN_MAX = 1_000;
 const CHIEF_PROFILE_TARGET = " A Chief of Staff may pass for_bot_id (from list_bots) for a requested change to another bot in its section.";
 const CHIEF_SKILL_ACTION = "teammates";
 const CHIEF_SKILLS_TARGET = " A Chief of Staff may switch teammates' skills in one go (action teammates).";
+const CHIEF_SKILLS_LIST_TARGET = " A Chief of Staff may pass bot_id (from list_bots) to see whether each of another bot's skills is on for it.";
 const APPLIES_AT_ONCE = " It applies at once, with an Undo where possible: read the result before saying it did.";
 const APPLIES_OUTCOME = APPLIES_AT_ONCE + " It never raises another bot's execution permissions.";
 
@@ -730,11 +731,14 @@ const TOOL_DEFINITIONS = [
   {
     name: "skills_list",
     description:
-      "List this bot's skills (enabled and disabled) and any staged skill writes still waiting for the user's decision; pass query to find enabled skills for a task. Use this before skill_manage to avoid duplicate names. Listing does not enable anything.",
+      "List skills and staged writes waiting for the user's decision; pass query to find enabled skills for a task. Use it before skill_manage to avoid duplicate names. Listing does not enable anything." + CHIEF_SKILLS_LIST_TARGET,
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      properties: { query: { type: "string", maxLength: 300, description: "Words about the task; returns the best matches and where to read each." } },
+      properties: {
+        query: { type: "string", maxLength: 300, description: "Words about the task; returns the best matches and where to read each." },
+        bot_id: { type: "string", maxLength: 64, description: "Chief of Staff only: another bot's exact id from list_bots, to see whether each of its skills is on. Omit for your own." },
+      },
     },
   },
   {
@@ -842,8 +846,8 @@ const VOICE_TOOL_NAMES = new Set(["send_voice_note"]);
 const CHIEF_ONLY_TOOL_NAMES = new Set([
   "create_bot", "list_team_setup", "list_team_library", "propose_team_setup", "propose_bot_deletion", "manage_room", "retry_thread",
 ]);
-const CHIEF_TARGET_TOOL_NAMES = new Set(["propose_profile", "propose_model", "reset_cloud_computer"]);
-const CHIEF_TARGET_FIELDS = new Set(["for_bot_id", "browserProfile"]);
+const CHIEF_TARGET_TOOL_NAMES = new Set(["propose_profile", "propose_model", "reset_cloud_computer", "skills_list"]);
+const CHIEF_TARGET_FIELDS = new Set(["for_bot_id", "bot_id", "browserProfile"]);
 const WATCHER_TOOL_NAMES = new Set(["create_options_card"]);
 
 const LOCAL_VM_TOOL_NAMES = new Set(["vm_exec"]);
@@ -916,7 +920,7 @@ function catalogTools(profile: CatalogProfile) {
       if (tool.name === "skill_manage") return withoutTeammates(tool);
       if (!CHIEF_TARGET_TOOL_NAMES.has(tool.name)) return tool;
       const properties = Object.fromEntries(Object.entries(tool.inputSchema.properties).filter(([key]) => !CHIEF_TARGET_FIELDS.has(key)));
-      return { ...tool, description: tool.description.replace(CHIEF_PROFILE_TARGET, ""), inputSchema: { ...tool.inputSchema, properties } };
+      return { ...tool, description: tool.description.replace(CHIEF_PROFILE_TARGET, "").replace(CHIEF_SKILLS_LIST_TARGET, ""), inputSchema: { ...tool.inputSchema, properties } };
     });
   return [...ROLE_TOOLS, ...(profile.mausbot === true ? MAUSBOT_TOOL_DEFINITIONS : [])];
 }

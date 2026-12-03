@@ -9,6 +9,7 @@ import { Card, Switch } from "./SettingsPrimitives";
 import type { SkillsLibrarySkillWire } from "../../shared/wire";
 import { Layer } from "./Layer";
 import { Select } from "./Select";
+import { SkillsBlockedNotice } from "./SkillsBlockedNotice";
 import { serverFetch } from "@/lib/relay-server";
 import { SKILL_FILE_ACCEPT, skillFilesOf } from "@/lib/skill-files";
 
@@ -55,6 +56,7 @@ export function SkillsSection() {
   const advanced = useAdvancedMode();
 
   const bots = useStoreSelector((state) => state.bots.filter((bot) => !bot.hidden), sameItems);
+  const blocked = skills.filter((skill) => skill.blocked === true);
   const tags = useMemo(
     () => [...new Set(skills.flatMap((skill) => skill.tags))].sort((a, b) => a.localeCompare(b)),
     [skills],
@@ -251,6 +253,7 @@ export function SkillsSection() {
     <div className="flex flex-col gap-4">
       <Card title={t("skills.library.title")} subtitle={t("skills.library.subtitle")}>
         <div className="flex flex-col gap-3">
+          {!loading && <SkillsBlockedNotice names={blocked.map((skill) => skill.name)} library />}
           <div className="flex items-center gap-2">
             <Search size={15} className="shrink-0 text-ink-secondary" />
             <input
@@ -309,7 +312,7 @@ export function SkillsSection() {
                     <Switch
                       checked={skill.enabled}
                       aria-label={skill.enabled ? t("skills.library.disable", { skill: skill.name }) : t("skills.library.enable", { skill: skill.name })}
-                      disabled={Boolean(working || importing)}
+                      disabled={Boolean(working || importing) || skill.blocked === true}
                       onClick={() => void toggle(skill)}
                     />
                   </div>

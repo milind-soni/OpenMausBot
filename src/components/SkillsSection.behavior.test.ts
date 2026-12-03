@@ -40,6 +40,10 @@ function render(bot = false) {
   return nodes(bot ? BotSkillsSection({ bot: { id: "bot" } as Bot }) : SkillsSection());
 }
 const named = (tree: ReactElement<Props>[], label: string) => tree.find((node) => node.props["aria-label"] === label)!;
+const blockedNotice = (tree: ReactElement<Props>[]) => {
+  const notice = tree.find((node) => typeof node.type === "function" && node.type.name === "SkillsBlockedNotice")!;
+  return nodes((notice.type as (props: Props) => ReactNode)(notice.props)).find((node) => node.props.role === "status")!;
+};
 const button = (tree: ReactElement<Props>[], text: string) => tree.find((node) => node.type === "button" && node.props.children === text)!;
 const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 
@@ -157,6 +161,19 @@ describe("Skills library review and assignment controls", () => {
     await flush();
     expect(fixture.request).toHaveBeenCalledWith("/api/bots/bot/skills/pdf?scope=all-bots", { method: "DELETE" });
     vi.unstubAllGlobals();
+  });
+  it("names every blocked skill in the library warning", () => {
+    fixture.values[0] = [skill("alpha"), skill("beta")].map((row) => ({ ...row, blocked: true }));
+    const notice = blockedNotice(render());
+    expect(notice.props.children).toContain("alpha, beta");
+    expect(notice.props.children).toContain("off for every bot");
+  });
+  it("names a blocked skill in the warning on a bot's Skills page", () => {
+    const blocked = { ...skill(), blocked: true, origin: "library" as const };
+    fixture.values = [[blocked], [], [], "", [], false, "", "", null, { current: false }, "", null, "", false, ""];
+    const notice = blockedNotice(render(true));
+    expect(notice.props.children).toContain("order-audit");
+    expect(notice.props.children).toContain("Restore the file");
   });
   it("puts one of the bot's own skills on all bots, and marks one already there with this bot's own switch", async () => {
     const own = { name: "invoice-check", description: "Checks invoices", enabled: true, source: "learned:conversation", warnings: [], canUseOnAllBots: true };
