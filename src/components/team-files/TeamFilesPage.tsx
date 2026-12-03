@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { Building2, Download, FileText, Folder, FolderPlus, Image as ImageIcon, Pencil, Trash2, Upload, X } from "lucide-react";
+import { Download, FileText, Folder, FolderPlus, Image as ImageIcon, Pencil, Trash2, Upload, X } from "lucide-react";
 
 import type { TeamFileView, TeamFilesListing, TeamFilesRefusal } from "../../../shared/team-files";
 import { cn } from "@/lib/cn";
@@ -10,6 +10,7 @@ import { relativeTime } from "@/lib/memory";
 import type { LocaleKey } from "@/locales";
 import { api, ApiError } from "@/state/api";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { Select } from "../Select";
 import { TOOL_PAGE_TITLE, ToolPage, ToolPageActions, ToolPageHeader } from "../ToolPageShell";
 import { serverFetch } from "@/lib/relay-server";
 
@@ -208,14 +209,21 @@ export function TeamFilesPage() {
     if (files.length) void upload(files);
   };
   const crumbs = scopedBreadcrumbs(folder, scopeRoot);
+  const empty = Boolean(listing && listing.entries.length === 0 && !(failed && !listing));
 
   return (
     <ToolPage label={t("teamFiles.title")}>
       <ToolPageHeader backLabel={t("automations.back")} onBack={() => dispatch({ type: "showChat" })} backRef={back}>
         <h1 className={TOOL_PAGE_TITLE}>{t("teamFiles.title")}</h1>
         <ToolPageActions>
+          {departments.length > 0 && (
+            <Select size="sm" aria-label={t("teamFiles.scopeLabel")} data-team-files-scope-select value={activeScope} onChange={(event) => selectScope(event.target.value)} className="max-w-[180px]">
+              <option value="all">{t("teamFiles.scopeAll")}</option>
+              {departments.map((department) => <option key={department} value={department}>{department}</option>)}
+            </Select>
+          )}
           <button type="button" className="ui-button" onClick={() => { setName(""); setEditing({ kind: "folder" }); }}><FolderPlus size={15} />{t("teamFiles.newFolder")}</button>
-          <button type="button" className="ui-button ui-button-primary" disabled={uploading !== null} onClick={() => picker.current?.click()}><Upload size={15} />{t("teamFiles.upload")}</button>
+          {!empty && <button type="button" className="ui-button ui-button-primary" disabled={uploading !== null} onClick={() => picker.current?.click()}><Upload size={15} />{t("teamFiles.upload")}</button>}
           <input ref={picker} type="file" multiple hidden data-testid="team-files-picker" onChange={(event) => { const files = [...(event.target.files ?? [])]; event.target.value = ""; if (files.length) void upload(files); }} />
         </ToolPageActions>
       </ToolPageHeader>
@@ -228,52 +236,22 @@ export function TeamFilesPage() {
         onDrop={drop}
       >
         <div className="mx-auto w-full max-w-4xl p-4 sm:p-6">
-          {team && <p className="mb-3 text-[13px] text-ink-secondary">{t("teamFiles.intro", { team })}</p>}
-          {departments.length > 0 && (
-            <div role="group" aria-label={t("teamFiles.scopeLabel")} data-team-files-scopes className="mb-3 flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                aria-pressed={activeScope === "all"}
-                data-team-files-scope-pill="all"
-                onClick={() => selectScope("all")}
-                className={cn(
-                  "rounded-full px-3 py-1 text-[12px] font-medium transition-colors",
-                  activeScope === "all" ? "bg-accent text-white" : "bg-raised text-ink-secondary hover:text-ink",
-                )}
-              >
-                {t("teamFiles.scopeAll")}
+          {team && activeScope === "all" && <p className="mb-3 text-[13px] text-ink-secondary">{t("teamFiles.intro", { team })}</p>}
+          {crumbs.length > 0 && (
+            <nav aria-label={t("teamFiles.title")} className="mb-3 flex flex-wrap items-center gap-1 text-[14px]">
+              <button type="button" className="rounded px-1 text-ink-secondary hover:text-ink" onClick={() => { setPreview(null); setFolder(scopeRoot); }}>
+                {activeScope === "all" ? t("teamFiles.title") : activeScope}
               </button>
-              {departments.map((department) => (
-                <button
-                  key={department}
-                  type="button"
-                  aria-pressed={activeScope === department}
-                  data-team-files-scope-pill={department}
-                  onClick={() => selectScope(department)}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-medium transition-colors",
-                    activeScope === department ? "bg-accent text-white" : "bg-raised text-ink-secondary hover:text-ink",
-                  )}
-                >
-                  <Building2 size={12} aria-hidden="true" />
-                  {department}
-                </button>
+              {crumbs.map((part, index) => (
+                <span key={part.path} className="flex items-center gap-1">
+                  <span className="text-ink-secondary">/</span>
+                  <button type="button" aria-current={index === crumbs.length - 1 ? "page" : undefined} className="rounded px-1 text-ink hover:underline"
+                    onClick={() => { setPreview(null); setFolder(part.path); }}>{part.label}</button>
+                </span>
               ))}
-            </div>
+            </nav>
           )}
-          <nav aria-label={t("teamFiles.title")} className="mb-3 flex flex-wrap items-center gap-1 text-[14px]">
-            <button type="button" className="rounded px-1 text-ink-secondary hover:text-ink" onClick={() => { setPreview(null); setFolder(scopeRoot); }}>
-              {activeScope === "all" ? t("teamFiles.title") : activeScope}
-            </button>
-            {crumbs.map((part, index) => (
-              <span key={part.path} className="flex items-center gap-1">
-                <span className="text-ink-secondary">/</span>
-                <button type="button" aria-current={index === crumbs.length - 1 ? "page" : undefined} className="rounded px-1 text-ink hover:underline"
-                  onClick={() => { setPreview(null); setFolder(part.path); }}>{part.label}</button>
-              </span>
-            ))}
-          </nav>
-          {listing && <p data-team-files-used={`${listing.used}/${listing.cap}`} className="mb-3 text-[12px] text-ink-secondary">{t("teamFiles.used", { used: formatSize(listing.used), cap: formatSize(listing.cap) })}</p>}
+          {listing && activeScope === "all" && <p data-team-files-used={`${listing.used}/${listing.cap}`} className="mb-3 text-[12px] text-ink-secondary">{t("teamFiles.used", { used: formatSize(listing.used), cap: formatSize(listing.cap) })}</p>}
           {uploading && <p role="status" className="mb-2 text-[13px] text-ink-secondary">{t("teamFiles.uploading", { name: uploading })}</p>}
           {problem && <p role="alert" className="mb-2 text-[13px] text-danger">{problem}</p>}
           {editing && (
@@ -290,14 +268,11 @@ export function TeamFilesPage() {
               <button type="button" className="ui-button mt-4" onClick={() => void load(folder, scopeRoot)}>{t("common.tryAgain")}</button>
             </section>
           ) : listing && listing.entries.length === 0 ? (
-            <section aria-label={t("teamFiles.empty.title")} className="rounded-xl border border-dashed border-hairline px-6 py-12 text-center">
-              <div className="mx-auto mb-3 flex size-11 items-center justify-center rounded-2xl bg-accent/10 text-accent"><Folder size={20} /></div>
-              <h2 className="text-[16px] font-semibold text-ink">
-                {activeScope === "all" ? t("teamFiles.empty.title") : t("teamFiles.departmentEmpty.title", { department: activeScope })}
-              </h2>
-              <p className="mx-auto mt-1 max-w-sm text-[13px] leading-relaxed text-ink-secondary">
-                {activeScope === "all" ? t("teamFiles.empty.body") : t("teamFiles.departmentEmpty.body", { department: activeScope })}
+            <section data-team-files-empty aria-label={t("teamFiles.empty.title")} className="rounded-xl border border-dashed border-hairline px-6 py-12 text-center">
+              <p className="text-[14px] font-medium text-ink">
+                {activeScope !== "all" && folder === scopeRoot ? t("teamFiles.departmentEmpty.title", { department: activeScope }) : t("teamFiles.empty.title")}
               </p>
+              <button type="button" className="ui-button ui-button-primary mt-4" disabled={uploading !== null} onClick={() => picker.current?.click()}><Upload size={15} />{t("teamFiles.upload")}</button>
             </section>
           ) : listing ? (
             <ul aria-label={t("teamFiles.title")} className="divide-y divide-hairline/40 overflow-hidden rounded-xl border border-hairline/40 bg-card">

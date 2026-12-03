@@ -1,13 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-  activeCrossDeptHandoffForBot,
-  activeCrossDeptHandoffForGroup,
-  activeDepartmentLinkStates,
-  crossDepartmentEdge,
-  departmentPairKey,
-} from "./cross-dept-handoff";
+import { activeDepartmentLinks, crossDepartmentEdge, departmentPairKey } from "./cross-dept-handoff";
 import type { TeamMapEdge } from "./team-map";
-import type { Bot, Group } from "@/state/store";
+import type { Bot } from "@/state/store";
 
 const makeBot = (overrides: Partial<Bot> & { id: string; name: string }): Bot => ({
   threadId: `${overrides.id}-main`,
@@ -15,13 +9,6 @@ const makeBot = (overrides: Partial<Bot> & { id: string; name: string }): Bot =>
   busy: false,
   ...overrides,
 } as Bot);
-
-const makeGroup = (overrides: Partial<Group> & { id: string; name: string }): Group => ({
-  memberIds: [],
-  threadId: `${overrides.id}-main`,
-  messages: [],
-  ...overrides,
-} as Group);
 
 describe("cross-dept-handoff", () => {
   const engBot = makeBot({ id: "b-eng", name: "Eng Chief", section: "Engineering" });
@@ -37,7 +24,6 @@ describe("cross-dept-handoff", () => {
       from: "Engineering",
       to: "Design",
       state: "running",
-      targetBotName: "Design Chief",
     });
     expect(crossDepartmentEdge({ sourceBotId: "b-eng", targetBotId: "b-eng-2", state: "running" }, byId)).toBeNull();
     expect(crossDepartmentEdge({ sourceBotId: "b-eng", targetBotId: "b-des", state: "connected" }, byId)).toBeNull();
@@ -50,67 +36,8 @@ describe("cross-dept-handoff", () => {
       { sourceBotId: "b-des", targetBotId: "b-eng", state: "running" },
       { sourceBotId: "b-eng", targetBotId: "b-ops", state: "queued" },
     ];
-    const states = activeDepartmentLinkStates(edges, bots);
-    expect(states.get(departmentPairKey("Engineering", "Design"))).toBe("running");
-    expect(states.get(departmentPairKey("Engineering", "Operations"))).toBe("queued");
-  });
-
-  it("resolves live cross-department handoffs for bot chats (edges, delegation, and waitingOn)", () => {
-    const edges: TeamMapEdge[] = [
-      { sourceBotId: "b-eng", targetBotId: "b-des", state: "running", threadId: "b-eng-main" },
-    ];
-    expect(activeCrossDeptHandoffForBot({
-      bot: engBot,
-      bots,
-      edges,
-    })).toEqual({
-      from: "Engineering",
-      to: "Design",
-      state: "running",
-      targetBotName: "Design Chief",
-    });
-
-    const waitingEng = makeBot({
-      id: "b-eng",
-      name: "Eng Chief",
-      section: "Engineering",
-      threadId: "t-wait",
-      tasks: [{
-        threadId: "t-wait",
-        title: "Ship",
-        createdAt: 1,
-        handoff: { id: "h1", at: 2, state: "waiting", waitingOn: { kind: "bot", name: "Ops Bot" } },
-      }],
-    });
-    expect(activeCrossDeptHandoffForBot({
-      bot: waitingEng,
-      bots: [waitingEng, opsBot],
-      edges: [],
-    })).toEqual({
-      from: "Engineering",
-      to: "Operations",
-      state: "waiting",
-      targetBotName: "Ops Bot",
-    });
-  });
-
-  it("resolves live cross-department handoffs for group chats via edges or cross-department active speaker", () => {
-    const group = makeGroup({
-      id: "g-eng",
-      name: "Engineering",
-      section: "Engineering",
-      memberIds: ["b-eng", "b-des"],
-      busyBotId: "b-des",
-    });
-    expect(activeCrossDeptHandoffForGroup({
-      group,
-      bots,
-      edges: [],
-    })).toEqual({
-      from: "Engineering",
-      to: "Design",
-      state: "running",
-      targetBotName: "Design Chief",
-    });
+    const links = activeDepartmentLinks(edges, bots);
+    expect(links.get(departmentPairKey("Engineering", "Design"))).toEqual({ from: "Design", to: "Engineering", state: "running" });
+    expect(links.get(departmentPairKey("Engineering", "Operations"))).toEqual({ from: "Engineering", to: "Operations", state: "queued" });
   });
 });

@@ -14,6 +14,7 @@ import type { BrowserLive } from "../browser-live.ts";
 import type { BrowserRuntime } from "../browser-runtime.ts";
 import { boatAccountResourceChangeError, vpsAliasLeftBehindNotice, vpsAliasResourceChangeError } from "../cloud-backend.ts";
 import * as composio from "../composio.ts";
+import { personalKeyRefusal, userForSavedKey } from "../composio-users.ts";
 import {
   browserProfilePartitionTarget,
   browserProfileReplacementConflict,
@@ -446,7 +447,11 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       if (requestedComposioKey !== undefined) {
         if (requestedComposioKey.trim()) {
           try {
-            const prepared = await composio.prepareProjectSession(requestedComposioKey, cfg.composio, undefined, { reuseEarlierUser: !sharedMembership() });
+            const personal = personalKeyRefusal(requestedComposioKey);
+            if (personal) return json(res, 400, { error: personal, code: "composio_personal_key" });
+            // Security: on a server several people share, the project's other users hold other people's apps.
+            const chosen = sharedMembership() ? { current: cfg.composio, discovered: false } : await userForSavedKey(requestedComposioKey, cfg.composio);
+            const prepared = await composio.prepareProjectSession(requestedComposioKey, chosen.current, undefined, { reuseEarlierUser: !sharedMembership() && !chosen.discovered });
             patch.composio = { ...patch.composio, ...prepared };
           } catch (error) {
             return json(res, 400, { error: error instanceof Error ? error.message : String(error) });

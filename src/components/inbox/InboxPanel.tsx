@@ -126,13 +126,15 @@ export const InboxPanel = memo(function InboxPanel() {
   const fixes = inboxFixes(team?.needsYou, view).length;
   const count = forYouCount(view) + fixes;
   const openThread = useStoreSelector((state) => inboxOpenThread(state), sameJson);
+  const tabs = !reading && showMyWorkTabs;
+  const tabCount = (value: number, which: string) => value > 0 && <span data-inbox-view-count={which} className="tabular-nums text-ink-tertiary">{value}</span>;
   const body = (
     <>
       <div className="flex h-[50px] shrink-0 items-start gap-2.5 px-[13px] pt-[13px]">
         <div data-inbox-tab-chip className="flex h-[34px] min-w-0 flex-1 items-center gap-2 ps-1 text-[14px]">
           <Inbox size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />
           <span className="min-w-0 truncate font-medium text-ink">{t("inbox.panel.title")}</span>
-          {count > 0 && <span data-inbox-tab-count className="shrink-0 tabular-nums text-ink-tertiary">{count}</span>}
+          {count > 0 && !tabs && <span data-inbox-tab-count className="shrink-0 tabular-nums text-ink-tertiary">{count}</span>}
         </div>
         {view?.rows.some((row) => row.unread) && (
           <button type="button" data-inbox-mark-all onClick={markAllInboxRead} disabled={markingAll}
@@ -150,7 +152,7 @@ export const InboxPanel = memo(function InboxPanel() {
           <X size={16} aria-hidden="true" />
         </button>
       </div>
-      {!reading && showMyWorkTabs && (
+      {tabs && (
         <div role="tablist" aria-label={t("inbox.myWork.views")} className="mx-[13px] mb-1.5 flex shrink-0 rounded-lg border border-hairline/40 bg-inset/60 p-0.5">
           <button
             type="button"
@@ -159,11 +161,12 @@ export const InboxPanel = memo(function InboxPanel() {
             data-inbox-view-tab="all"
             onClick={() => setQueueTab("all")}
             className={cn(
-              "flex-1 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors",
+              "flex flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors",
               queueTab === "all" ? "bg-panel text-ink shadow-xs" : "text-ink-secondary hover:text-ink",
             )}
           >
-            {t("inbox.myWork.allTab")}
+            <span>{t("inbox.myWork.allTab")}</span>
+            {tabCount(count, "all")}
           </button>
           <button
             type="button"
@@ -177,11 +180,7 @@ export const InboxPanel = memo(function InboxPanel() {
             )}
           >
             <span>{t("inbox.myWork.tab")}</span>
-            {myWorkAll.length > 0 && (
-              <span data-inbox-my-work-count className="rounded-full bg-accent/15 px-1.5 py-0.25 text-[10px] font-semibold tabular-nums text-accent">
-                {myWorkAll.length}
-              </span>
-            )}
+            {tabCount(myWorkAll.length, "my-work")}
           </button>
         </div>
       )}

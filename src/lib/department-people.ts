@@ -1,20 +1,9 @@
-// The rows of a department's people dialog (components/DepartmentPeopleDialog.tsx), and what a save sends.
 import type { DepartmentPerson } from "../../shared/departments";
 
 export interface OrganizationMember {
   email: string;
   name?: string;
 }
-
-export interface PersonRow {
-  id: string;
-  name: string;
-  email?: string;
-  /** Saved here earlier (or pre-assigned by email) and not yet a member of the Organization. */
-  outside: boolean;
-}
-
-export interface PersonChoice { role: string; lead: boolean }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -28,52 +17,49 @@ export function nameFromEmail(email: string): string {
   return words.map((word) => word[0]!.toUpperCase() + word.slice(1)).join(" ");
 }
 
-/** Validate and build a pre-assigned department person row from an email address (and optional display name). */
-export function preassignDepartmentPerson(
-  input: { email: string; name?: string },
-  existing: readonly PersonRow[],
-): { ok: true; row: PersonRow; existingId?: string } | { ok: false; reason: "invalidEmail" } {
-  const email = addressOf(input.email);
-  if (!EMAIL_RE.test(email)) return { ok: false, reason: "invalidEmail" };
-  const found = existing.find((row) => addressOf(row.email) === email || row.id === email);
-  if (found) return { ok: true, row: found, existingId: found.id };
-  const name = input.name?.trim() || nameFromEmail(email);
-  return { ok: true, row: { id: email, name, email, outside: true } };
-}
-
 /** What a saved person's row goes by: their address, else the id they were saved with. */
 export const personKey = (person: Pick<DepartmentPerson, "id" | "email">): string => addressOf(person.email) || person.id;
 
-/** The people already in the department first, then the Organization's other members as the server lists them, then
- * the people saved here who are not members. The order holds while the dialog is open, so a tick never moves a row. */
-export function departmentPeopleRows(members: readonly OrganizationMember[], saved: readonly DepartmentPerson[]): PersonRow[] {
-  const inside: PersonRow[] = [], others: PersonRow[] = [], outside: PersonRow[] = [];
-  const taken = new Set<string>();
+/** The Organization's members not yet in the department whose name or address contains what was typed. */
+export function suggestPeople(members: readonly OrganizationMember[], people: readonly DepartmentPerson[], query: string, limit = 5): OrganizationMember[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [];
+  const taken = new Set(people.map(personKey));
+  const seen = new Set<string>();
+  const out: OrganizationMember[] = [];
   for (const member of members) {
     const email = addressOf(member.email);
-    if (!email || taken.has(email)) continue;
-    taken.add(email);
-    const before = saved.find((person) => addressOf(person.email) === email);
-    (before ? inside : others).push({ id: email, name: member.name?.trim() || before?.name || email, email, outside: false });
+    if (!email || taken.has(email) || seen.has(email)) continue;
+    seen.add(email);
+    if (email.includes(needle) || member.name?.toLowerCase().includes(needle)) out.push({ email, ...(member.name?.trim() ? { name: member.name.trim() } : {}) });
+    if (out.length >= limit) break;
   }
-  for (const person of saved) {
-    const id = personKey(person);
-    if (taken.has(id)) continue;
-    taken.add(id);
-    const email = addressOf(person.email);
-    outside.push({ id, name: person.name, ...(email ? { email } : {}), outside: true });
-  }
-  return [...inside, ...others, ...outside];
+  return out;
 }
 
-/** What is saved: every ticked row, a person saved before keeping the id (and, outside the Organization, the name) they had. */
-export function departmentPeopleToSave(rows: readonly PersonRow[], picked: ReadonlyMap<string, PersonChoice>, saved: readonly DepartmentPerson[]): DepartmentPerson[] {
-  return rows.flatMap((row) => {
-    const choice = picked.get(row.id);
-    if (!choice) return [];
-    const before = saved.find((person) => personKey(person) === row.id);
-    const role = choice.role.trim();
-    return [{ id: before?.id ?? row.id, name: row.name, ...(row.email ? { email: row.email } : {}), ...(role ? { role } : {}), ...(choice.lead ? { lead: true } : {}) }];
+/** A person to add for a typed address: the Organization's member with it, else someone invited by it. */
+export function personForEmail(members: readonly OrganizationMember[], typed: string): DepartmentPerson | null {
+  const email = addressOf(typed);
+  if (!EMAIL_RE.test(email)) return null;
+  const member = members.find((one) => addressOf(one.email) === email);
+  return { id: email, name: member?.name?.trim() || nameFromEmail(email), email };
+}
+
+/** The list with this person at its end, unless they are on it already. */
+export const withPerson = (people: readonly DepartmentPerson[], person: DepartmentPerson): DepartmentPerson[] =>
+  people.some((one) => personKey(one) === personKey(person)) ? [...people] : [...people, person];
+
+export const withoutPerson = (people: readonly DepartmentPerson[], key: string): DepartmentPerson[] =>
+  people.filter((one) => personKey(one) !== key);
+
+/** The list with one person changed. A Lead mark is only ever `true`, and an empty title is no title. */
+export function withChange(people: readonly DepartmentPerson[], key: string, change: { lead?: boolean; role?: string }): DepartmentPerson[] {
+  return people.map((one) => {
+    if (personKey(one) !== key) return one;
+    const { lead: _lead, role: _role, ...rest } = one;
+    const lead = change.lead ?? one.lead === true;
+    const role = (change.role ?? one.role ?? "").trim();
+    return { ...rest, ...(role ? { role } : {}), ...(lead ? { lead: true } : {}) };
   });
 }
 
