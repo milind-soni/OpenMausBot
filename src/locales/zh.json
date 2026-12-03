@@ -2070,6 +2070,8 @@
   "settings.font.poppins": "Poppins",
   "settings.font.serif": "衬线体",
   "settings.sendKey.title": "发送消息的按键",
+  "settings.focusComposerKey.title": "聚焦聊天输入框",
+  "settings.focusComposerKey.off": "关闭",
   "settings.sendKey.subtitle": "选择 Shift+Enter 或 {key} 后，按 Enter 会换行，适合用 Enter 确认候选词的输入法（例如日文输入）。无论选哪一项，{key} 都会发送。仅对这台设备生效。",
   "settings.followUp.title": "机器人工作时发送消息",
   "settings.followUp.steer": "并入正在进行的这一轮",

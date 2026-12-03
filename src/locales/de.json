@@ -2445,6 +2445,8 @@
   "place.view.autoTeam.short": "Gemeinsam",
   "pro.name": "MausBot Cloud",
   "settings.sendKey.title": "Nachrichten senden mit",
+  "settings.focusComposerKey.title": "Chat-Eingabe fokussieren",
+  "settings.focusComposerKey.off": "Aus",
   "settings.sendKey.subtitle": "Wähle Shift+Enter oder {key}, damit Enter stattdessen eine neue Zeile beginnt – praktisch, wenn deine Eingabemethode Text mit Enter bestätigt, wie bei japanischer Eingabe. {key} sendet bei jeder Wahl. Nur auf diesem Gerät.",
   "notifications.status.problem": "Problem",
   "call.live.disclosure": "Ein Live-Anruf schickt deine Stimme an OpenAI, zusammen mit den letzten Nachrichten des Chats, den Antworten des Bots und den Details jeder Freigabe, um die er bittet. Der OpenAI-Schlüssel bleibt auf deinem Computer.",

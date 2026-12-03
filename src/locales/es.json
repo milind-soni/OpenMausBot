@@ -1337,6 +1337,8 @@
   "settings.font.poppins": "Poppins",
   "settings.font.serif": "Serif",
   "settings.sendKey.title": "Enviar mensajes con",
+  "settings.focusComposerKey.title": "Enfocar la entrada del chat",
+  "settings.focusComposerKey.off": "Desactivado",
   "settings.sendKey.subtitle": "Elige Shift+Enter o {key} para que Enter empiece una línea nueva, útil si tu método de entrada confirma el texto con Enter, como al escribir en japonés. {key} envía con cualquier opción. Solo en este dispositivo.",
   "settings.userBubbles.title": "Colorear mis mensajes",
   "settings.userBubbles.subtitle": "En un chat individual, tus mensajes se rellenan con un degradado del color de ese bot. Los grupos mantienen la burbuja neutra.",

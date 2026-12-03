@@ -1919,6 +1919,8 @@
   "settings.font.poppins": "Poppins",
   "settings.font.serif": "Serifada",
   "settings.sendKey.title": "Enviar mensagens com",
+  "settings.focusComposerKey.title": "Focar a entrada do chat",
+  "settings.focusComposerKey.off": "Desligado",
   "settings.sendKey.subtitle": "Escolha Shift+Enter ou {key} para que Enter comece uma nova linha. Isso ajuda quando o método de entrada confirma o texto com Enter, como na digitação em japonês. {key} envia a mensagem em qualquer opção. Só neste dispositivo.",
   "settings.followUp.title": "Enviar enquanto um bot trabalha",
   "settings.followUp.steer": "Enviar agora para a sessão em andamento",

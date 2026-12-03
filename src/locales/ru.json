@@ -1530,6 +1530,8 @@
   "settings.font.poppins": "Poppins",
   "settings.font.serif": "С засечками",
   "settings.sendKey.title": "Отправлять сообщения с помощью",
+  "settings.focusComposerKey.title": "Перейти к полю ввода чата",
+  "settings.focusComposerKey.off": "Выкл",
   "settings.sendKey.subtitle": "Выберите Shift+Enter или {key}, чтобы Enter вместо этого начинал новую строку. Это удобно, когда метод ввода подтверждает текст клавишей Enter, как при японском вводе. {key} отправляет выбранный вариант. Только на этом устройстве.",
   "settings.userBubbles.title": "Окрашивать мои сообщения",
   "settings.userBubbles.subtitle": "В личном чате ваши сообщения заливаются градиентом цвета этого бота. В комнатах пузырь остаётся нейтральным.",

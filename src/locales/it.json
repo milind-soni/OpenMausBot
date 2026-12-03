@@ -2080,6 +2080,8 @@
   "settings.font.poppins": "Poppins",
   "settings.font.serif": "Con grazie",
   "settings.sendKey.title": "Invia i messaggi con",
+  "settings.focusComposerKey.title": "Vai al campo di input della chat",
+  "settings.focusComposerKey.off": "Disattivo",
   "settings.sendKey.subtitle": "Scegli Maiusc+Invio o {key}, così Invio va a capo: utile se il metodo di input conferma il testo con Invio, come nella scrittura giapponese. {key} invia, con qualunque scelta. Solo su questo dispositivo.",
   "settings.followUp.title": "Invio mentre un bot lavora",
   "settings.followUp.steer": "Inseriscilo nel turno in corso",
