@@ -2019,6 +2019,7 @@
   "server.github.card.description": "GitHub را متصل کنید تا {bot} بتواند کارش را به مخزن‌های شما push کند.",
   "server.github.card.connectInApps": "GitHub را از همین کارت در برنامه روی کامپیوترتان، یا در برنامه‌ها، متصل کنید.",
   "devicesPage.add.computer": "کامپیوتر",
-  "servers.makeHomeAfter": "سپس این رایانه از فهرست مکان‌ها کنار می‌رود. برای بازگشت، {name} را از اینجا حذف کنید.",
+  "servers.makeHomeAfter": "سپس این رایانه از فهرست مکان‌ها در سمت چپ کنار می‌رود. برای بازگشت، {name} را از آن فهرست حذف کنید: نسخهٔ خود این رایانه، همان‌طور که پیش از انتقال بود، دوباره باز می‌شود.",
+  "servers.makeHomeConfirm": "انتقال بات‌هایم",
   "settings.place.switch": "تغییر مکان"
 }

@@ -12395,6 +12395,7 @@
   "server.github.card.fetch": "{bot} fetch จาก {repo} ไม่ได้: ยังไม่ได้เชื่อมต่อ GitHub",
   "server.github.card.description": "เชื่อมต่อ GitHub เพื่อให้ {bot} push งานไปยังคลังของคุณได้",
   "server.github.card.connectInApps": "เชื่อมต่อ GitHub จากการ์ดนี้ในแอปบนคอมพิวเตอร์ หรือในแอป",
-  "servers.makeHomeAfter": "จากนั้นคอมพิวเตอร์เครื่องนี้จะออกจากรายการสถานที่ หากต้องการย้อนกลับ ให้ลบ {name} ที่นี่",
+  "servers.makeHomeAfter": "จากนั้นคอมพิวเตอร์เครื่องนี้จะออกจากรายการสถานที่ด้านซ้าย หากต้องการย้อนกลับ ให้ลบ {name} ออกจากรายการนั้น สำเนาของคอมพิวเตอร์เครื่องนี้ตามที่เป็นก่อนย้ายจะเปิดขึ้นอีกครั้ง",
+  "servers.makeHomeConfirm": "ย้ายบอตของฉัน",
   "settings.place.switch": "สลับสถานที่"
 }

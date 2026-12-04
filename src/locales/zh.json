@@ -12369,6 +12369,7 @@
   "serverError.auth.proxyPair": "禁止：此请求经过了代理（配对这台设备以便从外部使用服务器）",
   "serverError.auth.loopbackPair": "禁止：需要 loopback 主机（配对这台设备以便从另一台机器使用服务器）",
   "serverError.auth.lacksScope": "禁止：此会话缺少 {scope} 范围",
-  "servers.makeHomeAfter": "之后这台电脑会离开地点列表。若要改回来，请在这里移除 {name}。",
+  "servers.makeHomeAfter": "之后这台电脑会离开左侧的地点列表。若要改回来，请从该列表移除 {name}：这台电脑搬移前的那份会再次打开。",
+  "servers.makeHomeConfirm": "搬移我的机器人",
   "settings.place.switch": "切换地点"
 }

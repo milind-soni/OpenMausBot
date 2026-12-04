@@ -12481,6 +12481,7 @@
   "keys.vps.field.sshSettingsName": "SSH 設定中的名稱",
   "keys.vps.field.inherited": "{value}（預設）",
   "publishedApps.access.owner": "僅限你自己",
-  "servers.makeHomeAfter": "之後這部電腦會離開地點清單。若要改回來，請在這裡移除 {name}。",
+  "servers.makeHomeAfter": "之後這部電腦會離開左側的地點清單。若要改回來，請從該清單移除 {name}：這部電腦搬移前的那份會再次開啟。",
+  "servers.makeHomeConfirm": "搬移我的機器人",
   "settings.place.switch": "切換地點"
 }

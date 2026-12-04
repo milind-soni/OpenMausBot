@@ -12858,6 +12858,7 @@
   "approval.applied.teamMemoryForgotten": "{name}が部署メモリーから削除しました：{title}",
   "grokMove.warning.mergedFields": "{name} の各部分でタイトル、説明、指示が一致していませんでした。長いほうのテキストを残したので、インポート後に確認してください。",
   "shortcuts.focus-composer": "チャット入力欄にフォーカス",
-  "servers.makeHomeAfter": "その後、このコンピューターは場所の一覧から外れます。元に戻すには、ここで {name} を削除します。",
+  "servers.makeHomeAfter": "その後、このコンピューターは左の場所の一覧から外れます。元に戻すには、その一覧から {name} を削除します。移動前のこのコンピューター自身のコピーがまた開きます。",
+  "servers.makeHomeConfirm": "ボットを移動",
   "settings.place.switch": "場所を切り替える"
 }

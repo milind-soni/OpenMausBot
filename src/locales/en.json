@@ -12955,6 +12955,7 @@
   "teamFiles.departmentEmpty.title": "No files in {department} yet",
   "automations.departmentEmpty": "No automations for {department} yet.",
   "automations.filterEmpty": "No automations match this filter.",
-  "servers.makeHomeAfter": "This computer leaves the list of places. To go back, remove {name} here.",
+  "servers.makeHomeAfter": "This computer then leaves the list of places on the left. To go back, remove {name} from that list: this computer's own copy, as it was before the move, opens again.",
+  "servers.makeHomeConfirm": "Move my bots",
   "settings.place.switch": "Switch place"
 }

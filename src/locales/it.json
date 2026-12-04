@@ -12702,6 +12702,7 @@
   "team.defaults.inherit": "Nessun valore predefinito",
   "team.defaults.appliedHint": "I nuovi bot in {department} partono con i valori predefiniti del dipartimento.",
   "team.defaults.saveFailed": "Non è stato possibile salvare i valori predefiniti del dipartimento.",
-  "servers.makeHomeAfter": "Questo computer esce poi dall'elenco dei luoghi. Per tornare indietro, rimuovi {name} da qui.",
+  "servers.makeHomeAfter": "Questo computer esce poi dall'elenco dei luoghi a sinistra. Per tornare indietro, rimuovi {name} da quell'elenco: si riapre la copia di questo computer, com'era prima del trasferimento.",
+  "servers.makeHomeConfirm": "Sposta i miei bot",
   "settings.place.switch": "Cambia luogo"
 }

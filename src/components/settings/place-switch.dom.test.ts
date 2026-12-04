@@ -47,12 +47,15 @@ it("offers no switch with one place, in a browser, or on a paired desktop", asyn
   expect(host.querySelector("[data-settings-place-switch]")).toBeNull();
 });
 
-it("says what Make … my home does and how to go back, and starts the move with one click", async () => {
+it("asks before Make … my home, saying what it does and how to go back, and starts the move only on yes", async () => {
   const makeHome = vi.fn(async () => ({ started: true }));
   vi.stubGlobal("ogb", { workspaces: { makeHome, places: async () => ({ places: [] }) } });
   flushSync(() => root.render(createElement(MakeHomeLine, { id: "croissant", name: "croissant.home.arpa" })));
   expect(host.textContent).toContain("Moves this computer's bots, chats, memory and routines to croissant.home.arpa");
-  expect(host.textContent).toContain("This computer leaves the list of places. To go back, remove croissant.home.arpa here.");
   host.querySelector<HTMLButtonElement>("[data-make-home-start]")!.click();
+  await vi.waitFor(() => expect(document.body.textContent).toContain("To go back, remove croissant.home.arpa from that list"));
+  expect(makeHome).not.toHaveBeenCalled();
+  const confirm = [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Move my bots")!;
+  confirm.click();
   await vi.waitFor(() => expect(makeHome).toHaveBeenCalledWith("croissant"));
 });

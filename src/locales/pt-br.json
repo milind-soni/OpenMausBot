@@ -12955,6 +12955,7 @@
   "cloudSignIn.grokBuild": "Grok Build",
   "cloudSignIn.grokBuildHint": "Use seu plano do Grok Build. Grok e Cursor agora são uma IA só: o Grok Build.",
   "planUsage.noAccounts": "Nenhuma conta do Claude, do Codex ou do Grok Build está configurada.",
-  "servers.makeHomeAfter": "Este computador então sai da lista de lugares. Para voltar, remova {name} aqui.",
+  "servers.makeHomeAfter": "Este computador então sai da lista de lugares à esquerda. Para voltar, remova {name} dessa lista: a cópia deste computador, como estava antes da mudança, abre de novo.",
+  "servers.makeHomeConfirm": "Mover meus bots",
   "settings.place.switch": "Trocar de lugar"
 }
