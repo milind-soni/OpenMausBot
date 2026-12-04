@@ -121,8 +121,11 @@ it("gives a member the rules don't name the default tier, a tier they don't defi
   await rules({ tiers: { ...TIERS, default: "junior" } });
   expect(await turn(cleo, [call("GMAIL_FETCH_EMAILS")])).toContain("Gmail isn't available to your role at Acme");
 
+  // A tier the rules don't define allows nothing: not an app, not a model, so her turn doesn't start.
   await rules({ tiers: { list: [], people: { [ADA.email]: "gone" } } });
-  expect(await turn(ada, [call("SLACK_LIST_CHANNELS")])).toContain("Slack isn't available to your role at Acme");
+  const thread = await team.as(ada, "POST", `/api/bots/${bot.id}/tasks`, { title: "Gone" });
+  const none = await team.as(ada, "POST", `/api/bots/${bot.id}/messages`, { text: "Go.", threadId: thread.body.task.threadId });
+  expect([none.status, none.body.error]).toEqual([409, expect.stringContaining("isn't available to your role at Acme")]);
 
   await rules(null);
   const before = callsBy(teamUser);
@@ -139,4 +142,50 @@ it("refuses rules whose tiers it can't read, and keeps the last good ones", asyn
   expect(portal.loaded, "the last good rules stay in force").toBe(teamPolicyFingerprint({ schema: 1, limits: { tiers: TIERS } }));
   expect(await turn(ada, [call("GMAIL_FETCH_EMAILS")])).toContain("Gmail isn't available to your role at Acme");
   expect(JSON.parse(readFileSync(join(team.home, ".openmausbot", "team-policy.json"), "utf8")).document.limits.tiers.people).toEqual(TIERS.people);
+}, hostTimeout(120_000));
+
+it("holds a member's turns to their tier's engines and models, never an owner's or another member's", async () => {
+  const send = async (token: string) => {
+    rmSync(join(team.home, "dump.json"), { force: true });
+    const thread = await team.as(token, "POST", `/api/bots/${bot.id}/tasks`, { title: "Models" });
+    return team.as(token, "POST", `/api/bots/${bot.id}/messages`, { text: "Hello.", threadId: thread.body.task.threadId });
+  };
+  const model = ((await team.as(owner, "GET", "/api/bots")).body.bots as Array<{ id: string; modelSelection: { model: string } }>).find((one) => one.id === bot.id)!.modelSelection.model;
+  writeFileSync(join(team.home, "tool-calls.json"), "[]");
+
+  await rules({ tiers: { list: [{ id: "junior", name: "Junior", apps: "all", engines: ["codex"] }], people: { [ADA.email]: "junior" } } });
+  const refused = await send(ada);
+  expect([refused.status, refused.body.error], JSON.stringify(refused.body)).toEqual([409, expect.stringContaining("isn't available to your role at Acme. Ask an admin, or choose another model for this bot.")]);
+  expect(existsSync(join(team.home, "dump.json")), "her turn never reached the engine").toBe(false);
+  for (const token of [owner, cleo]) expect((await send(token)).status).toBe(202);
+
+  // A model list: her bot's model and its versions pass, anything else is refused.
+  await rules({ tiers: { list: [{ id: "junior", name: "Junior", apps: "all", models: [model] }], people: { [ADA.email]: "junior" } } });
+  expect((await send(ada)).status).toBe(202);
+  await rules({ tiers: { list: [{ id: "junior", name: "Junior", apps: "all", models: ["some-cheaper-model"] }], people: { [ADA.email]: "junior" } } });
+  const cheaper = await send(ada);
+  expect([cheaper.status, cheaper.body.error]).toEqual([409, expect.stringContaining(`(${model}) isn't available to your role at Acme`)]);
+  await rules(null);
+  expect((await send(ada)).status).toBe(202);
+}, hostTimeout(180_000));
+
+it("holds a routine a member wrote to their tier, as their own turn would be", async () => {
+  await rules({ tiers: TIERS });
+  writeFileSync(join(team.home, "tool-calls.json"), JSON.stringify([call("GMAIL_FETCH_EMAILS")]));
+  const created = await team.as(ada, "POST", "/api/routines", { name: "Inbox", prompt: "Check the inbox.", botId: bot.id, schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } });
+  expect(created.status, JSON.stringify(created.body)).toBe(201);
+  const before = callsBy(teamUser);
+  const started = await team.as(ada, "POST", `/api/routines/${created.body.routine.id}/run`);
+  expect(started.status, JSON.stringify(started.body)).toBe(201);
+  const runId = started.body.run.id as string;
+  let words = "";
+  await expect.poll(async () => {
+    const run = ((await team.as(ada, "GET", "/api/routines")).body.runs as Array<{ id: string; status: string; threadId: string }>).find((one) => one.id === runId)!;
+    if (["queued", "running", "starting", "waiting", "pending"].includes(run.status)) return false;
+    words = JSON.stringify((await team.as(ada, "GET", `/api/threads/${run.threadId}/messages?limit=200`)).body);
+    return true;
+  }, { timeout: 60_000, interval: 200 }).toBe(true);
+  expect(words).toContain("Gmail isn't available to your role at Acme");
+  expect(callsBy(teamUser), "her routine never reached the team's Gmail").toBe(before);
+  await rules(null);
 }, hostTimeout(120_000));

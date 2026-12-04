@@ -239,12 +239,16 @@ process restarts without what is now blocked.
   (a newer schema, a key it can't enforce) leaves the last good one in force and is reported; the Rules page says so. Only the
   Admin's own JSON answer, no rules or a 404 (an older Admin, or its switch off), lifts them.
 - **Role tiers** (`limits.tiers`, sent only to a Cloud whose check-in lists `"tiers"` in `supports`):
-  `{ list: [{ id, name, apps: "all" | [slug…] }], people: { email: tierId }, default?: tierId }`. A member the list names,
-  or every other member when `default` is set, connects and uses only their tier's apps, through the team's connections
-  and their own alike: a connection card, *Connect* on their own apps (whose list then shows only what the tier allows) and
-  every connected-apps tool of a turn that acts for them, a hand-off of theirs included. Code that could reach any app is
-  refused. Owners and admins are never in a tier, and a turn that acts for nobody (a webhook, a team routine) meets the
-  team's own limits only. A member named for a tier the list doesn't define gets no app. Bot access levels by tier come later.
+  `{ list: [{ id, name, apps: "all" | [slug…], engines?: "all" | [driverKind…], models?: "all" | [model…] }], people:
+  { email: tierId }, default?: tierId }`. A member the list names, or every other member when `default` is set, is held to
+  their tier. Apps: they connect and use only its apps, through the team's connections and their own alike (a connection
+  card, *Connect* on their own apps, whose list then shows only what the tier allows, and every connected-apps tool of
+  their turns); code that could reach any app is refused. Models: a turn they send, one in their own chat and a routine
+  they wrote last starts only on an allowed engine and model, else it is refused before it starts. A model entry allows
+  that model and its versions (`claude-sonnet` allows `claude-sonnet-4-5`). Owners and admins are never in a tier, and a
+  turn that acts for nobody (a webhook, a team routine) meets the team's own limits only. A member named for a tier the
+  list doesn't define gets no app and no model. Known gaps: a group chat's turn and a turn that carries several people's
+  words aren't held to a model tier at its start (apps are, call by call).
 - **Constrain only.** A rule never runs anything on a member's computer and never asks anyone to approve anything. It is not a
   security boundary against the team's own admins: the Admin holds it, and an engine's own managed settings are separate.
 

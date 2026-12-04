@@ -18,7 +18,7 @@ import type { AppConfig } from "../config.ts";
 import type { McpServerSpec } from "../contracts.ts";
 import { advertisedGrants } from "../connector-advertisement.ts";
 import { appSandboxAllowed, serviceSlugFor, serviceSlugForCandidates } from "../connector-verdict.ts";
-import { teamTierFor, tierAllowsApp, type TeamTier } from "../team-tiers.ts";
+import { teamTierFor, tierAllowsApp, tierAllowsModel, type TeamTier } from "../team-tiers.ts";
 import { type McpOAuthManager, type McpRefreshOutcome, type McpSignInPhase, withMcpSignIn, withoutPendingSignIn } from "../mcp-oauth.ts";
 import { sendsCredentials } from "../mcp-probe.ts";
 import { isRemoteMcpServer, parseStoredMcpServer, type McpOAuthClientConfig, type StoredMcpServer, type StoredRemoteMcpServer } from "../mcp-registry.ts";
@@ -46,6 +46,8 @@ export interface TeamConnectionsHostDeps {
   audienceOf(threadId: string): Audience;
   /** The person this turn generation acts for (the latest one when none is named), or null: server/host/acting-person.ts. */
   requester(threadId: string, generation?: string): string | null;
+  /** Whose conversation this is when no one person's request runs in it: a member's own chat, or a routine run's writer. */
+  conversationPerson?(threadId: string): string | undefined;
   /** What a person is called in a bot's words: the name they chose, else their address. */
   personName?(person: string): string | undefined;
   /** The members the Admin paired here, by person key, with their address and role (server/team-people.ts). */
@@ -173,6 +175,8 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
   const isAdmin = (person: string): boolean => roleOf(person) === "owner" || roleOf(person) === "admin";
   /** The role tier a person is held to, or null: owners, admins, a turn for nobody, or no tiers. */
   const tierOf = (person: string | null | undefined): TeamTier | null => (team ? teamTierFor(person, isAdmin) : null);
+  /** Whose tier holds a turn: the person it acts for, or whose conversation or routine it is. */
+  const tierPerson = (threadId: string, generation?: string, named?: string) => named ?? actingFor(threadId, generation) ?? deps.conversationPerson?.(threadId) ?? null;
   /** Security: a tier's app limit holds for a person's own connections and the team's alike, at connecting and at use. */
   const tierRefusal = (person: string | null | undefined, slugs: readonly string[]): string | null => {
     const tier = tierOf(person);
@@ -270,6 +274,13 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
     ownAppsNeedKey,
     ownAppsPossible: () => Boolean(team) && ownAppsPossible(),
     tierRefusal,
+    /** Why this turn may not run on this engine and model: the person who sent it, or else the one it acts for, is in a tier
+     * that doesn't allow them. */
+    tierModelRefusal(threadId: string, sender: string | undefined, engine: { driverKind: string; name: string }, model: string | undefined): string | null {
+      const tier = tierOf(tierPerson(threadId, undefined, sender));
+      if (tierAllowsModel(tier, engine.driverKind, model)) return null;
+      return `${model ? `${engine.name} (${model})` : engine.name} isn't available to your role at ${teamName()}. Ask an admin, or choose another model for this bot.`;
+    },
     /** Whether this person's tier lets them connect and use an app. */
     tierAllows: (person: string | null | undefined, slug: string) => tierAllowsApp(tierOf(person), canonicalToolkitSlug(slug)),
     /** Whose an app connected from Settings is: the team's where an admin chose that or the team already holds it,
@@ -356,7 +367,7 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
      * team app never through a member's own. Opaque code is refused on the team's bridge while the team's own
      * installation still holds a connection to a `person` app (it could reach it). */
     async callRefusal(capability: { threadId: string; generation: string; connectorsFor?: string }, calls: ReadonlyArray<{ slug: string }>): Promise<string | null> {
-      const tier = tierOf(capability.connectorsFor ?? actingFor(capability.threadId, capability.generation));
+      const tier = tierOf(tierPerson(capability.threadId, capability.generation, capability.connectorsFor));
       if (tier && tier.apps !== "all") {
         const allowed = tier.apps;
         for (const call of calls) {
@@ -407,7 +418,7 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
      * (they connect on their team's page): the bot gets the plain line instead. */
     connectRefusal(capability: { threadId: string; generation: string; connectorsFor?: string }, slugs: readonly string[]): string | null {
       if (!team) return null;
-      const tiered = tierRefusal(capability.connectorsFor ?? actingFor(capability.threadId, capability.generation), slugs);
+      const tiered = tierRefusal(tierPerson(capability.threadId, capability.generation, capability.connectorsFor), slugs);
       if (tiered) return tiered;
       const apps = personApps();
       for (const asked of slugs) {

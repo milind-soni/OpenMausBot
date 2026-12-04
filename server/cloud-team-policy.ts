@@ -43,11 +43,16 @@ const coordinationSchema = z.object({
   bots: z.record(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/), z.object({ only: botIds.optional(), never: botIds.optional(), also: botIds.optional() }).strict())
     .refine((bots) => Object.keys(bots).length <= 1000).optional(),
 }).strict();
+const allowed = <T extends z.ZodType>(entry: T, max: number) => z.union([z.literal("all"), z.array(entry).max(max)]);
 const appSlug = z.string().regex(/^(?!__proto__$)[a-z0-9_][a-z0-9_-]{0,63}$/);
 const tierId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
 /** Role tiers (team-tiers.ts): which apps each member may connect and use. */
 const tiersSchema = z.object({
-  list: z.array(z.object({ id: tierId, name: z.string().trim().min(1).max(60), apps: z.union([z.literal("all"), z.array(appSlug).max(200)]) }).strict()).max(20),
+  list: z.array(z.object({
+    id: tierId, name: z.string().trim().min(1).max(60), apps: z.union([z.literal("all"), z.array(appSlug).max(200)]),
+    engines: allowed(z.string().regex(/^[A-Za-z][A-Za-z0-9-]{0,63}$/), 64).optional(),
+    models: allowed(z.string().trim().min(1).max(120), 100).optional(),
+  }).strict()).max(20),
   people: z.record(z.string().trim().toLowerCase().email().max(320), tierId).refine((people) => Object.keys(people).length <= 5000),
   default: tierId.optional(),
 }).strict();
@@ -55,7 +60,6 @@ const tiersSchema = z.object({
 export const TEAM_POLICY_SUPPORTS = ["coordination", "tiers"] as const;
 const ROSTER_BOTS_MAX = 300, ROSTER_DEPARTMENTS_MAX = 100, ROSTER_NAME_MAX = 80;
 
-const allowed = <T extends z.ZodType>(entry: T, max: number) => z.union([z.literal("all"), z.array(entry).max(max)]);
 /** Omitted, or a permissive value: allowed. Only an explicit restriction restricts, and nothing can force anything on. */
 const limitsSchema = z.object({
   allowedEngines: allowed(z.string().regex(/^[A-Za-z][A-Za-z0-9-]{0,63}$/), 64).optional(),
