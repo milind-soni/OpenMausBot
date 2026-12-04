@@ -6648,5 +6648,6 @@
   "settings.vault.connect.secrets.paste": "Erişim belirtecini yapıştır",
   "settings.vault.connect.onePassword.keptHere": "Anahtar bu bilgisayarda şifrelenmiş olarak saklanır. İstediğin zaman buradan veya 1Password'den kaldır.",
   "settings.vault.connect.bitwarden.keptHere": "API anahtarı ve ana parola bu bilgisayarda şifrelenmiş olarak saklanır. İstediğin zaman bağlantıyı kes.",
-  "settings.vault.connect.secrets.keptHere": "Erişim belirteci bu bilgisayarda şifrelenmiş olarak saklanır. İstediğin zaman buradan veya Bitwarden'dan kaldır."
+  "settings.vault.connect.secrets.keptHere": "Erişim belirteci bu bilgisayarda şifrelenmiş olarak saklanır. İstediğin zaman buradan veya Bitwarden'dan kaldır.",
+  "officeNetwork.title": "Ofis ağı"
 }

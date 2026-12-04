@@ -10794,6 +10794,7 @@
   "devicesPage.network.line.magicdns": "請在 Tailscale 管理頁面開啟 MagicDNS，然後選擇「再次檢查」，讓這台電腦取得自己的名稱。",
   "devicesPage.network.line.setUpChecks": "「設定」會檢查這台電腦是否安裝 Tailscale 並在此開啟。",
   "devicesPage.otherPlaces.title": "與你其他雲端和電腦配對的手機",
+  "officeNetwork.title": "辦公室網路",
   "devicesPage.otherPlaces.line": "開啟後查看或新增其手機",
   "devicesPage.map.phonesOne": "{count} 支手機",
   "devicesPage.map.phonesMany": "{count} 支手機",

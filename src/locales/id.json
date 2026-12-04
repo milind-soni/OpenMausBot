@@ -12420,6 +12420,7 @@
   "devicesPage.network.line.magicdns": "Aktifkan MagicDNS di halaman admin Tailscale, lalu pilih Periksa lagi, agar komputer ini mendapat namanya sendiri di sana.",
   "devicesPage.network.line.setUpChecks": "“Siapkan” akan memeriksa Tailscale di komputer ini lalu mengaktifkannya di sini.",
   "devicesPage.otherPlaces.title": "Ponsel yang terpasang dengan Cloud dan komputer Anda lainnya",
+  "officeNetwork.title": "Jaringan kantor",
   "devicesPage.otherPlaces.line": "Membukanya untuk melihat atau menambahkan ponselnya",
   "servers.pairAgainOther": "Tautan ini menuju {found}, bukan {name}.",
   "devices.reach.privateNetwork": "di jaringan pribadi Anda",

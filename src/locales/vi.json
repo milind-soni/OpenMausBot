@@ -6828,5 +6828,6 @@
   "settings.vault.connect.secrets.paste": "Dán token truy cập",
   "settings.vault.connect.onePassword.keptHere": "Khóa được lưu ở dạng mã hóa trên máy tính này. Bạn có thể gỡ bất cứ lúc nào, tại đây hoặc trong 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "Khóa API và mật khẩu chính được lưu ở dạng mã hóa trên máy tính này. Bạn có thể ngắt kết nối bất cứ lúc nào.",
-  "settings.vault.connect.secrets.keptHere": "Token truy cập được lưu ở dạng mã hóa trên máy tính này. Bạn có thể gỡ bất cứ lúc nào, tại đây hoặc trong Bitwarden."
+  "settings.vault.connect.secrets.keptHere": "Token truy cập được lưu ở dạng mã hóa trên máy tính này. Bạn có thể gỡ bất cứ lúc nào, tại đây hoặc trong Bitwarden.",
+  "officeNetwork.title": "Mạng văn phòng"
 }
