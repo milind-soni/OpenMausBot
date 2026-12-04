@@ -127,6 +127,14 @@ describe("MiniMax Code ACP driver", () => {
     expect(prompts().at(-1)).toMatchObject({ model: "m:minimax:MiniMax-M4:v:fast" });
   });
 
+  it("stops the turn before the prompt when MiniMax Code does not confirm the permission mode", async () => {
+    const { instance, recorder } = await create({ FAKE_ACP_EMPTY_MODE_ACK: "1" });
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "minimax-code-unconfirmed", text: "hello", model: "agent-default", approvalMode: "ask" });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: false });
+    expect(modeValues()).toEqual(["default"]);
+    expect(existsSync(join(scratch, "launch.json.prompts.jsonl"))).toBe(false);
+  });
+
   it("leaves MiniMax Code on its own default model, and bypasses permissions only under Full access", async () => {
     const { instance, recorder } = await create();
     const { turnId } = await instance.adapter.sendTurn({ threadId: "minimax-code-full", text: "hello", model: "agent-default", approvalMode: "full" });

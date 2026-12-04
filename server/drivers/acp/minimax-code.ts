@@ -114,11 +114,15 @@ const SUPPORT: AcpSupport = {
   describeAccountError: describeMinimaxCodeAccountError,
   async configureSession({ request, sessionId, config }) {
     const value = config.fullAuto ? MODE_FULL : MODE_ASK;
+    let confirmed: unknown;
     try {
-      await request("session/set_config_option", { sessionId, configId: MODE_OPTION, value });
+      const answer = await request("session/set_config_option", { sessionId, configId: MODE_OPTION, value });
+      confirmed = answer?.configOptions?.find((option: { id?: unknown }) => option.id === MODE_OPTION)?.currentValue;
     } catch (error) {
       throw new Error(`MiniMax Code rejected permission mode "${value}": ${(error as Error).message}`);
     }
+    // The session opens on `auto`, so a turn must not start unless the reply confirms the mode asked for.
+    if (confirmed !== value) throw new Error(`MiniMax Code did not switch to permission mode "${value}".`);
   },
   buildPromptText: (turn) => (turn.system ? `${turn.system}\n\n${turn.text}` : turn.text),
 };
