@@ -556,3 +556,17 @@ test("Back to This computer, from a saved server's sign-in page: always this com
   await none.call("workspaces:this-computer");
   assert.deepEqual(none.opened, ["local"], "no rail: still This computer");
 });
+
+test("a server saved by hand says why it can't be used, as a code, once this computer's checks found it; never its address", () => {
+  const status = { vps: { id: "vps", state: "cantReach", cause: "refused", since: 0, version: null, behind: false, install: null } };
+  const places = railPlaces({ saved: saved(), home: HOME, mine: HOME, state: session(), reach: (id) => status[id] ?? null });
+  const office = places.find(place => place.id === "vps");
+  assert.equal(office.reach, "not-running");
+  assert.equal(office.offline, true);
+  assert.equal(JSON.stringify(places).includes("bots.example.test"), false);
+  status.vps = { ...status.vps, state: "signedOut" };
+  const removed = railPlaces({ saved: saved(), home: HOME, mine: HOME, state: session(), reach: (id) => status[id] ?? null }).find(place => place.id === "vps");
+  assert.equal(removed.reach, "access-removed");
+  assert.equal(removed.offline, undefined, "it answers; only its sign-in ended");
+  assert.equal(railPlaces({ saved: saved(), home: HOME, mine: HOME, state: session() }).find(place => place.id === "vps").reach, undefined, "nothing checked yet, nothing said");
+});

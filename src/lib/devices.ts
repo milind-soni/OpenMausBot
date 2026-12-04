@@ -57,6 +57,8 @@ export interface Device {
   /** Present when this device's MagicDNS tailnet differs from the local computer's active Tailscale tailnet. */
   tailnetMismatch?: { targetTailnet: string; activeTailnet: string };
   note?: DeviceNote;
+  /** A computer or server saved by hand that can't be used now: why, as far as this computer's checks can tell. */
+  reach?: NonNullable<ServerStatus["reach"]>;
   sources: DeviceSource[];
   /** It runs bots of its own: a place this app opens, or this place itself. */
   canRunBots: boolean;
@@ -177,6 +179,7 @@ function fromPlace(entry: SavedPlace, status: ServerStatus | undefined, lends: b
   const route = placeRoute(entry);
   const tailnet = route === "tailscale" ? originTailnet(entry.origin) : null;
   const mismatch = route === "tailscale" && entry.origin ? tailnetMismatch(entry.origin, activeTailnet) : null;
+  const reach = !hand ? null : mismatch && status?.state !== "connected" ? "other-network" : status?.reach ?? null;
   const actions: DeviceAction[] = [{ type: "switch", placeId: entry.id }];
   if (hand && entry.origin) {
     if (state.note === "unreachable") actions.push({ type: "retry", placeId: entry.id });
@@ -189,7 +192,7 @@ function fromPlace(entry: SavedPlace, status: ServerStatus | undefined, lends: b
   return {
     id: `place:${entry.id}`, kind: entry.home || entry.cloud ? "cloud" : MINI_LABEL.test(entry.name) ? "desktop" : "server", name: entry.name, ...state, route, routes: [route],
     ...(hand && status?.version ? { version: status.version } : {}), ...(hand && entry.origin ? { address: entry.origin } : {}),
-    ...(tailnet ? { tailnet } : {}), ...(mismatch ? { tailnetMismatch: mismatch } : {}),
+    ...(tailnet ? { tailnet } : {}), ...(mismatch ? { tailnetMismatch: mismatch } : {}), ...(reach ? { reach } : {}),
     sources: [{ type: "place", id: entry.id }], canRunBots: true, canHostComputer: false, ...(entry.home ? { home: true as const } : {}),
     ...(lends ? { usesThisComputer: true } : {}), ...(state.status === "online" ? { live: true as const } : {}), actions,
   };
@@ -270,6 +273,7 @@ function join(into: Device, other: Device): Device {
     ...(seen ? { lastSeen: seen } : {}), version: into.version ?? other.version, address: into.address ?? other.address,
     ...(into.tailnet ?? other.tailnet ? { tailnet: into.tailnet ?? other.tailnet } : {}),
     ...(into.tailnetMismatch ?? other.tailnetMismatch ? { tailnetMismatch: into.tailnetMismatch ?? other.tailnetMismatch } : {}),
+    ...(into.reach ?? other.reach ? { reach: into.reach ?? other.reach } : {}),
     sources: [...into.sources, ...other.sources], canRunBots: into.canRunBots || other.canRunBots, canHostComputer: into.canHostComputer || other.canHostComputer,
     actions: [...into.actions, ...other.actions.filter((action) => action.type === "remove" || !into.actions.some((mine) => mine.type === action.type))],
   };
