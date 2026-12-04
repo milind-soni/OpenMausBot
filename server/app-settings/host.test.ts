@@ -159,7 +159,9 @@ describe("reads", () => {
       expect(refused.status).toBe(403);
       expect(saved).toEqual([]);
       const error = String(refused.body.error);
-      expect(error).toMatch(/^(Settings change only in the owner's own conversation|Bots can't change settings on this server)\. Nothing changed; you may still read settings\. /);
+      const opening = options?.ownerRefusal === "shared" ? "Bots can't change settings on this server" : "Settings change only in the owner's own conversation";
+      const prefix = `${opening}. Nothing changed; you may still read settings. `;
+      expect(error.slice(0, prefix.length)).toBe(prefix);
       expect(error).toContain(`The person can change it themselves in ${where}.`);
       return error;
     };
