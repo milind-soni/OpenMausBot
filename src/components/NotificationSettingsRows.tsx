@@ -65,6 +65,10 @@ export function statusControl(status: NotificationStatus, settingsOpened: boolea
   }
 }
 
+/** The text keeps at least this width beside its button, so a long one ("Open System Settings") drops under it at phone
+ * width instead of squeezing the title. */
+const TEXT_BEFORE_BUTTON = "[&>div>div:first-child]:min-w-[min(100%,15rem)]";
+
 /** Whether this app can notify here, and a test that shows one now; on the desktop app what the system itself said. */
 export function NotificationStatusRow() {
   const { status, testing, tested, detail } = useNotificationStatus();
@@ -85,7 +89,7 @@ export function NotificationStatusRow() {
   };
   return (
     <div data-settings-block="notification-status" className="contents">
-      <SettingRow title={t(words.title, { app })} subtitle={words.line && t(words.line, { app })}
+      <SettingRow title={t(words.title, { app })} subtitle={words.line && t(words.line, { app })} className={TEXT_BEFORE_BUTTON}
         message={detail && status.kind !== "on" && <span data-notification-detail="" className="select-text break-words">{detail}</span>}>
         {control === "settings" && (
           <button type="button" className="ui-button" onClick={() => void openNotificationSettings().then(setSettingsOpened)}>{settingsLabel}</button>
