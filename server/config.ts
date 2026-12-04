@@ -12,6 +12,7 @@ import { botAvatarUrlSchema } from "../shared/bot-avatar.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { isValidSshAlias, normalizeVpsConfig, storedVpsServersSchema, vpsConfigSchema, vpsIdleConfigSchema, vpsServersSchema, type VpsConfig, type VpsServer } from "./vps-config.ts";
 import { configBackupRefusal, configSaveRefusal, readConfigFile, writeConfigBackup } from "./config-backup.ts";
+import { assertDurableSaveAvailable, configBackend, readStoredDocument, writeMergedDocument } from "./config-store.ts";
 import { defaultBotThreads, MAX_CONCURRENT_BOT_THREADS } from "./bot-thread-limits.ts";
 import { anthropicKeyEnv } from "./anthropic-key-env.ts";
 import { withoutComputerEngine } from "./computer-engine-removal.ts";
@@ -512,9 +513,10 @@ export function parseStoredConfig(value: JsonValue): AppConfig {
 
 export function loadBrowserProfileIdAliases(): ReadonlyMap<string, string> {
   try {
-    const document = z.object({ browserProfiles: legacyBrowserProfilesSchema.optional() }).safeParse(
-      parseJson(readFileSync(join(DATA_DIR, "config.json"), "utf8")),
-    );
+    const raw = readStoredDocument(() => {
+      return parseJson(readFileSync(join(DATA_DIR, "config.json"), "utf8")) as JsonObject;
+    });
+    const document = z.object({ browserProfiles: legacyBrowserProfilesSchema.optional() }).safeParse(raw);
     if (!document.success || !document.data.browserProfiles) return new Map();
     return migrateStoredBrowserProfiles(document.data.browserProfiles).aliases;
   } catch {
@@ -662,11 +664,10 @@ const storedConfig = settledFileCache(() => join(DATA_DIR, "config.json"), () =>
 export function loadConfig(): AppConfig {
   let cfg: AppConfig = {};
   try {
-    cfg = structuredClone(storedConfig.read());
+    cfg = configBackend() === "postgres" ? parseStoredConfig(readStoredDocument(() => ({}))) : structuredClone(storedConfig.read());
     lastIgnoredConfigWarning = "";
   } catch (error) {
     if ((error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
-      // JSON.parse errors can quote the input; a credential must never reach the log.
       const reason = error instanceof SyntaxError ? "invalid JSON"
         : error instanceof Error ? error.message : "unable to read configuration";
       const warning = `config: ignoring ${join(DATA_DIR, "config.json")} and using defaults: ${reason}`;
@@ -676,6 +677,7 @@ export function loadConfig(): AppConfig {
       lastIgnoredConfigWarning = "";
     }
   }
+
   // Env wins over the file for every credential: the desktop shell injects them as env at spawn.
   for (const [name, env] of [["mistral", "MISTRAL_API_KEY"], ["cerebras", "CEREBRAS_API_KEY"], ["groq", "OMB_GROQ_API_KEY"], ["meta", "OMB_META_API_KEY"],
     ["deepseek", "OMB_DEEPSEEK_API_KEY"], ["greenference", "OMB_GREENFERENCE_API_KEY"], ["modelgo", "OMB_MODELGO_API_KEY"], ["xai", "XAI_API_KEY"]] as const) {
@@ -843,10 +845,68 @@ export function saveConfig(
   patch: Partial<Omit<AppConfig, keyof SaveSectionOverrides>> & SaveSectionOverrides,
   options: { replaceInstances?: boolean } = {},
 ): void {
+  assertDurableSaveAvailable();
   const p = join(DATA_DIR, "config.json");
   const read = readConfigFile(p);
   if (read.state === "unreadable" || read.state === "invalid") throw configSaveRefusal(read, p);
   const disk: JsonObject = read.state === "ok" ? read.value : {};
+  const { before, disk: mergedDisk } = applyConfigPatch(disk, patch, options);
+  mkdirSync(DATA_DIR, { recursive: true });
+  if (read.state === "ok" && !writeConfigBackup(p, read.text)) throw configBackupRefusal(p);
+  writeFileAtomic(p, JSON.stringify(mergedDisk, null, 2), { mode: 0o600 });
+  storedConfig.forget();
+  for (const listener of configSaveListeners) {
+    try {
+      listener(before, mergedDisk);
+    } catch (error) {
+      console.warn(`config: a save listener failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+}
+
+/** saveConfig's merge/refusal/listener logic, with the durable write awaited before listeners fire. */
+export async function saveConfigDurable(
+  patch: Partial<Omit<AppConfig, keyof SaveSectionOverrides>> & SaveSectionOverrides,
+  options: { replaceInstances?: boolean } = {},
+): Promise<void> {
+  let before: JsonObject = {};
+  let mergedDisk: JsonObject = {};
+  await writeMergedDocument(
+    (current) => {
+      const disk = structuredClone(current);
+      const result = applyConfigPatch(disk, patch, options);
+      before = result.before;
+      mergedDisk = result.disk;
+      return mergedDisk;
+    },
+    () => {
+      const p = join(DATA_DIR, "config.json");
+      const read = readConfigFile(p);
+      if (read.state === "unreadable" || read.state === "invalid") throw configSaveRefusal(read, p);
+      const fileDisk: JsonObject = read.state === "ok" ? read.value : {};
+      const { before: fb, disk: fileMerged } = applyConfigPatch(fileDisk, patch, options);
+      before = fb;
+      mergedDisk = fileMerged;
+      mkdirSync(DATA_DIR, { recursive: true });
+      if (read.state === "ok" && !writeConfigBackup(p, read.text)) throw configBackupRefusal(p);
+      writeFileAtomic(p, JSON.stringify(fileMerged, null, 2), { mode: 0o600 });
+      storedConfig.forget();
+    },
+  );
+  for (const listener of configSaveListeners) {
+    try {
+      listener(before, mergedDisk);
+    } catch (error) {
+      console.warn(`config: a save listener failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+}
+
+function applyConfigPatch(
+  disk: JsonObject,
+  patch: Partial<Omit<AppConfig, keyof SaveSectionOverrides>> & SaveSectionOverrides,
+  options: { replaceInstances?: boolean } = {},
+): { before: JsonObject; disk: JsonObject } {
   const checkedPatch = appConfigSchema.partial().extend({ threads: threadsPatchSchema.optional(), newBots: newBotsPatchSchema.optional(), imageGen: imageGenPatchSchema.optional(), browserEngine: browserEnginePatchSchema.optional() }).parse(patch);
   const before = configSaveListeners.size ? structuredClone(disk) : disk;
   const keepImageModels = keepKeysOutOfImageModels(disk, checkedPatch.imageGen);
@@ -858,7 +918,7 @@ export function saveConfig(
     const current = jsonObjectSchema.safeParse(disk[key]);
     const merged: JsonObject = current.success ? { ...current.data } : {};
     if (key === "threads" && !current.success) merged.maxConcurrentPerBot = defaultBotThreads();
-    Object.assign(merged, section, key === "browserEngine" && checkedPatch.browserEngine?.egress ? { egress: { ...jsonObjectSchema.safeParse(merged.egress).data, ...checkedPatch.browserEngine.egress } } : {}); // a partial egress patch keeps the stored allow-list
+    Object.assign(merged, section, key === "browserEngine" && checkedPatch.browserEngine?.egress ? { egress: { ...jsonObjectSchema.safeParse(merged.egress).data, ...checkedPatch.browserEngine.egress } } : {});
     for (const [sectionKey, sectionValue] of Object.entries(section as Record<string, unknown>)) {
       if (sectionValue === null && key !== "threadTitles") delete merged[sectionKey];
     }
@@ -866,11 +926,9 @@ export function saveConfig(
   }
   keepImageModels();
   if (checkedPatch.vps !== undefined) disk.vps = normalizeVpsConfig(checkedPatch.vps, disk.vps);
-  // vpsServers is kept even when empty: the running config is updated by Object.assign, which cannot drop a key.
   for (const key of ["language", "computerName", "everyBotRules", "vpsServers"] as const) if (checkedPatch[key] !== undefined) disk[key] = checkedPatch[key];
   if (checkedPatch.customDomain !== undefined) disk.customDomain = checkedPatch.customDomain;
   if (checkedPatch.signIn !== undefined) disk.signIn = checkedPatch.signIn;
-  // Replace the section so clearing a backup cannot revive the old selection.
   if (checkedPatch.automaticRecovery !== undefined) disk.automaticRecovery = checkedPatch.automaticRecovery;
   if (checkedPatch.cacheKeepWarm !== undefined) disk.cacheKeepWarm = checkedPatch.cacheKeepWarm; if (checkedPatch.usageCaps !== undefined) disk.usageCaps = checkedPatch.usageCaps;
   if (checkedPatch.defaultModelSelection !== undefined) {
@@ -926,7 +984,6 @@ export function saveConfig(
     for (const [instanceId, entry] of Object.entries(checkedPatch.instances)) {
       const current = jsonObjectSchema.safeParse(storedInstances[instanceId]);
       const merged: JsonObject = current.success ? { ...current.data } : {};
-      // Shadow entries keep fields only a newer app or driver understands.
       if (options.replaceInstances) {
         for (const key of Object.keys(instanceConfigSchema.shape)) delete merged[key];
       }
@@ -949,17 +1006,7 @@ export function saveConfig(
       (disk.instances as JsonObject).openaiCompat = { ...entry.data, config: nextConfig };
     }
   }
-  mkdirSync(DATA_DIR, { recursive: true });
-  if (read.state === "ok" && !writeConfigBackup(p, read.text)) throw configBackupRefusal(p);
-  writeFileAtomic(p, JSON.stringify(disk, null, 2), { mode: 0o600 });
-  storedConfig.forget();
-  for (const listener of configSaveListeners) {
-    try {
-      listener(before, disk);
-    } catch (error) {
-      console.warn(`config: a save listener failed: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
+  return { before, disk };
 }
 
 /** The returned map must stay persistable: never one from instanceConfigs(), which carries injected secrets. */
