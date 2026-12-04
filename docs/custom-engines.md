@@ -8,15 +8,15 @@ after editing (instance entries are read at boot).
 
 When `config.json` has an `"instances"` block with at least one entry, it
 replaces the built-in engine list instead of adding to it: an engine you don't
-list there (apart from the set below that `claude`, `codex` or `grok` brings
+list there (apart from the set below that `claude`, `codex` or `grokBuild` brings
 back) is gone from Settings → AI → Providers and from every bot's model picker.
 With a block that holds only your custom entry, Claude, Codex and the other
 built-in engines disappear. An empty `"instances": {}` block changes nothing:
 the built-in list stays.
 
 To keep them, list the ones you want next to your own entry. Listing `claude`,
-`codex` or `grok` also brings back a set of other built-in engines (ChatGPT
-plan, Cursor, GitHub Copilot, the API-key engines and more; the set is
+`codex` or `grokBuild` (or an older `grok` entry) also brings back a set of other
+built-in engines (Grok Build, ChatGPT plan, GitHub Copilot, the API-key engines and more; the set is
 `PRODUCT_FLEET_ADDITIONS` in `server/instance-fleets.ts`). Engines outside that
 set, such as `antigravity` or `kimi`, come back only when you list them too:
 
