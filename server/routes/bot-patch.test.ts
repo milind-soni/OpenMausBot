@@ -729,7 +729,7 @@ describe("PATCH /api/bots/:id fallback", () => {
     const { store, bot, patch } = fixture({ registry: { get: (id: string) => id === "claude" ? claude : id === "openai" ? openai : null } } as unknown as Partial<BotPatchRouteDeps>);
 
     const refused = await patch(bot.id, { fallback: [{ instanceId: "openai", model: "gpt-5" }] });
-    expect(refused).toEqual({ status: 400, body: { error: "The backup cannot use the same workspace." } });
+    expect(refused).toEqual({ status: 400, body: { error: "This backup can't continue work in the same project folder (chat-only model)." } });
     expect(store.bot(bot.id)?.fallback).toBeUndefined();
 
     expect((await patch(bot.id, { fallback: [{ instanceId: "claude", model: "claude-haiku-5" }] })).status).toBe(200);
