@@ -1228,8 +1228,6 @@ it.each([false, true])("handles an unseen senderless assignment when the configu
   if (changed) await f.api(`/api/bots/${f.chief.id}`, { soul: "Changed before delivery" }, "PATCH");
   await f.send("Continue.");
   await f.wait();
-  // A refreshed Claude prompt resumes instead of rebuilding, so a config change keeps the
-  // session and carries the difference through the recovery text (#8261).
   expect(f.nativeSession()).toBe(original);
   const replay = f.prompt(f.turns().at(-1));
   expect(replay).toContain("unknown teammate");
