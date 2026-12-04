@@ -1986,7 +1986,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       expect(recorder.events.at(-1)).toMatchObject({ ok: true });
       const seen = JSON.parse(readFileSync(dump, "utf8"));
       const argv = launchSettings(seen).join(" ");
-      const envVars = (mount: string) => JSON.parse(launchSettings(seen).find((arg: string) => arg.startsWith(`mcp_servers.${mount}.env_vars=`)).split("=").slice(1).join("="));
+      const envVars = (mount: string) => JSON.parse(launchSettings(seen).find((arg: string) => arg.startsWith(`mcp_servers.${mount}.env_vars=`))!.split("=").slice(1).join("="));
       expect(envVars("whop")).toEqual(expect.arrayContaining(["ELECTRON_RUN_AS_NODE", record("whop")]));
       expect(argv).toContain("mcp-remote-proxy");
       expect(argv).not.toContain("mcp_servers.whop.url");
@@ -2090,7 +2090,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       await instance.adapter.sendTurn({ threadId: "t-plan-proxy-env", text: "go", model: "gpt-6.1-sol", integrations: { custom: { whop, plain } } });
       await recorder.until((event) => event.type === "turn.completed");
       const seen = JSON.parse(readFileSync(dump, "utf8"));
-      const envVars = JSON.parse(launchSettings(seen).find((arg: string) => arg.startsWith("mcp_servers.whop.env_vars=")).split("=").slice(1).join("="));
+      const envVars = JSON.parse(launchSettings(seen).find((arg: string) => arg.startsWith("mcp_servers.whop.env_vars="))!.split("=").slice(1).join("="));
       expect(envVars).toEqual(expect.arrayContaining(["HTTPS_PROXY", "NODE_EXTRA_CA_CERTS"]));
       expect(envVars).not.toContain("NODE_USE_ENV_PROXY");
       expect(launchSettings(seen)).toContain('mcp_servers.whop.env={ "NODE_USE_ENV_PROXY" = "1", "NO_PROXY" = "localhost,127.0.0.1,::1,[::1]", "no_proxy" = "localhost,127.0.0.1,::1,[::1]" }');
@@ -2268,7 +2268,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     await recorder.until((event) => event.type === "turn.completed");
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    const envVars = JSON.parse(launchSettings(seen).find((arg: string) => arg.startsWith("mcp_servers.bundled.env_vars=")).split("=").slice(1).join("="));
+    const envVars = JSON.parse(launchSettings(seen).find((arg: string) => arg.startsWith("mcp_servers.bundled.env_vars="))!.split("=").slice(1).join("="));
     expect(envVars).toContain("ELECTRON_RUN_AS_NODE");
     // The shared environment keeps the harness's value, and the agent's shell
     // never inherits it.
@@ -2294,7 +2294,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     await recorder.until((event) => event.type === "turn.completed");
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    const envVars = JSON.parse(launchSettings(seen).find((arg: string) => arg.startsWith("mcp_servers.health.env_vars=")).split("=").slice(1).join("="));
+    const envVars = JSON.parse(launchSettings(seen).find((arg: string) => arg.startsWith("mcp_servers.health.env_vars="))!.split("=").slice(1).join("="));
     expect(envVars).toEqual(["HEALTH_REGION"]);
     expect(seen.env.HEALTH_REGION).toBe("eu");
   });
