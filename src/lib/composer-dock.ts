@@ -34,5 +34,7 @@ export function useComposerDockPad(ref: RefObject<HTMLElement | null>) {
   }, [ref]);
   const measured = height > 0 ? height : FALLBACK_COMPOSER_PX;
   const top = box > 0 ? box : measured;
-  return { pad: transcriptEndPad(measured), height: measured, box: top, cut: { "--composer-top": `${top}px` } as CSSProperties };
+  // The scroller's props for a skin that cuts the transcript off at the composer's top edge: the mark and the edge go together.
+  const cut = (style?: CSSProperties) => ({ "data-composer-cut": "", style: { "--composer-top": `${top}px`, ...style } as CSSProperties });
+  return { pad: transcriptEndPad(measured), height: measured, box: top, cut };
 }

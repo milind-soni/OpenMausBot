@@ -47,6 +47,16 @@ export function SidebarSearchToggle({ open, onToggle, corner = false, ref }: { o
   );
 }
 
+/** Search in the top row of the sidebar that shows only avatars: it opens the command palette. */
+export function SidebarIconsSearch({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} aria-label={t("sidebar.searchAria")} title={t("sidebar.searchAria")}
+      className="flex size-[46px] shrink-0 items-center justify-center rounded-xl text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
+      <Search size={20} />
+    </button>
+  );
+}
+
 export function SidebarSearchPill({ query, onQuery, onClose }: { query: string; onQuery: (query: string) => void; onClose: () => void }) {
   return (
     <div data-sidebar-search-pill className="px-3 pb-2 pt-0.5">
