@@ -115,7 +115,9 @@ it.each(["ask", "full", "auto"])("a bot at %s stops at the approval: nothing ans
   // Whatever the bot's own level: confined, and no tool of OpenMausBot's, so it can start, schedule or change nothing.
   expect(launch.argv).toContain("--restricted");
   expect(launch.argv[launch.argv.indexOf("--tools") + 1]).toBe("Read,Grep,Glob,Edit,Write,WebSearch");
-  expect(Object.keys(launch.mcpConfig.mcpServers)).toEqual(["ogb"]);
+  // Only the question tool, served in the server's own process: no MCP server is launched.
+  expect(Object.keys(launch.mcpConfig?.mcpServers ?? {})).toEqual([]);
+  expect(launch.sdkMcpServers).toEqual(["ogb"]);
   socket = connect(launch.askSocket);
   await new Promise<void>((resolve, reject) => { socket!.once("connect", resolve); socket!.once("error", reject); });
   const answers: any[] = [];
