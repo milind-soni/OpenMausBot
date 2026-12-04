@@ -32,3 +32,8 @@
 ### F5 Broker rate limit
 - New `cloudflare/composio-broker/src/common.test.ts`: one IP with different User-Agents → one key; one IPv6 /64 written three ways → one key, another /64 → another; IPv4-mapped IPv6 = IPv4; no address → one bucket.
 - `pnpm broker:test`: 9 files, 166 passed. `pnpm broker:check` (wrangler types + tsc): clean. oxlint: clean.
+
+### F6 Connector image pin
+- Docker Hub registry API: `node@sha256:01d566e8…` is an OCI image index with `linux/amd64` and `linux/arm64/v8` (the connector ships both). Same digest as `relay/Dockerfile`.
+- Not run: an image build (Docker daemon not running here); CI's connector image job will build it.
+- Not changed (outside scope, lower risk: non-root, no Docker socket): root `Dockerfile` and `deploy/podman/Containerfile` also use unpinned Node tags.
