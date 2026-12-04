@@ -41,4 +41,32 @@ describe("droid model list at start", () => {
       await removeTempDir(home);
     }
   });
+
+  it("keeps the saved list when ~/.factory/settings.json can't be parsed", async () => {
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(join(DATA_DIR, "bots.json"), JSON.stringify([{ id: "bot-1" }]));
+    const instanceId = "droid-malformed-settings";
+    const custom = { id: "custom:opus-5-5", label: "Opus 5.5", custom: true as const };
+    writeStartupModelCache(instanceId, { ...DroidAgentDriver.models, options: [custom, ...DroidAgentDriver.models.options] }, { checkedAt: Date.now() - 60_000 });
+
+    const home = mkdtempSync(join(tmpdir(), "omb-droid-malformed-"));
+    mkdirSync(join(home, ".factory"), { recursive: true });
+    // Half-saved while the person is editing it.
+    writeFileSync(join(home, ".factory", "settings.json"), '{ "customModels": [');
+    const instance = await DroidAgentDriver.create({
+      instanceId,
+      displayName: undefined,
+      environment: { HOME: home, USERPROFILE: home },
+      enabled: true,
+      config: { cli: FAKE_CLI, fullAuto: false },
+    });
+    try {
+      await instance.startupModelRefresh;
+      expect(instance.models.options[0]).toEqual(custom);
+      expect(readStartupModelCache(instanceId)?.options[0]).toEqual(custom);
+    } finally {
+      await instance.dispose();
+      await removeTempDir(home);
+    }
+  });
 });

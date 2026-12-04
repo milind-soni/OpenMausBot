@@ -136,7 +136,10 @@ async function resolveModels(env: Record<string, string | undefined>) {
       default: configured && options.some((o) => o.id === configured) ? configured : fallback,
       options,
     };
-  } catch {}
+  } catch (error) {
+    // No settings file means the built-in list; an unreadable or malformed one is a failed read, so the saved list stays.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
   return mergeLocalInject(catalog, env);
 }
 

@@ -347,7 +347,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
       const catalog = acpModelCatalog({
         instanceId,
         fixed: support.models,
-        startFromSaved: Boolean(support.resolveModels) && support.resolveModelsOnCreate === false,
+        startFromSaved: Boolean(support.resolveModels) && (support.resolveModelsOnCreate === false || support.modelsFromSettingsFile === true),
         resolve: support.resolveModels && ((fresh) => { const env = childEnv(); return support.resolveModels!(env, config, instanceId, fresh, instanceEnvNames(input.environment, env)); }),
         explain: (error) => acpDiscoveryProblem(error, support.classifyError) });
       const refreshModels = (fresh?: boolean) => catalog.refresh(fresh);
