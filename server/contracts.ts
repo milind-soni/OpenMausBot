@@ -411,8 +411,14 @@ export interface ProviderSnapshot {
   notEngineCli?: true;
   /** The account runs Google's native Antigravity CLI, not the pinned (Classic) runtime. */
   nativeCli?: true;
+  /** The account runs the Antigravity CLI the person installed on this machine themselves, not this app's copy. */
+  ownCli?: true;
   /** Not ready because its runtime is being installed on this computer right now. */
   installing?: true;
+  /** With `unavailable`: only because its runtime is not installed yet, which the card's install answers. */
+  missing?: true;
+  /** With `missing`: the person's own CLI found on this machine, too old to run. */
+  oldCli?: { path: string; version: string };
   /** With `unavailable`: its status check could not finish (out of time, killed, no room to start it), which says nothing
    * about whether it is installed. Never a reason to show that no AI is connected. */
   busy?: true;
