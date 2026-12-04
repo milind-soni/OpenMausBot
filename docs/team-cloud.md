@@ -400,6 +400,34 @@ calls the routes below as them).
 The signed read (`GET /api/cloud/team/admin`) adds `scopes: { apps, mcp }` and `people: { apps: { <slug>: [address] },
 mcp: { <name>: [address] } }`: who has connected each, never with what.
 
+## The team's own network
+
+A Team Cloud's bots reach sites inside the team's own network that are not on the internet (an asset manager, a
+ticketing system) through a **network connector**: a small program the team's IT runs on any machine inside that
+network. It dials out to the Cloud, so nothing in the network is opened to the internet (server/network-connectors.ts,
+scripts/network-connector.mjs).
+
+- **Adding one.** The team's owner or an admin names it and lists its sites (`POST /api/network-connectors`
+  `{ name, sites: ["snipeit.corp:443", "*.help.corp:443", "10.1.2.0/24:443"] }`). The answer carries a one-time code
+  (30 minutes, used once) and the command: download `<cloud>/network-connector.mjs`, then
+  `node network-connector.mjs --cloud <cloud> --code <code>`. It needs Node 22 or newer and nothing else, talks to the
+  Cloud over https only, and saves
+  `network-connector.json` beside itself and runs from it after that. Run it as a service to keep it up.
+- **Two lists, both must agree.** The Cloud sends a connection down a connector only for a site the admin listed, and
+  never on the connector's word. The connector connects only what its own `allow` list (in its json, the admin's list
+  at first) still names, so the team's IT can narrow it on their side at any time.
+- **What reaches it.** HTTP and HTTPS from a bot's shell (curl, scripts, any client that honours `HTTP_PROXY`), through
+  the box's network gate, which never looks a listed name up on the Cloud. Every bot of the team reaches every listed
+  site. Not yet: other protocols (LDAP, Kerberos, WinRM, SMB), the bots' browser, and MCP servers the Cloud connects to.
+- **Away is refused.** A listed site goes only through its connector, enrolled or not: while it is offline or not yet
+  enrolled the site answers 503 naming it, and it is never sent out to the internet instead. A bot is told which sites
+  it reaches (not whether each connector is online, so its instructions stay the same as links come and go).
+- **Removing one** (`DELETE /api/network-connectors/<id>`) ends its link and the program stops; `POST …/<id>/code`
+  gives a new code for a new machine and ends the old secret. Only hashes of codes and secrets are kept, in
+  `network-connectors.json` (0600).
+- **Sleep.** Team and Business Clouds are always on. On one an operator set to sleep, the link never counts as someone
+  using the Cloud; while it is asleep the program waits a few minutes between tries, and each try may wake it.
+
 ## The pairing claim (contract v1)
 
 The Admin signs the usual pairing body with two more fields:
