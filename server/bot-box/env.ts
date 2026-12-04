@@ -14,6 +14,8 @@ export const BOX_ENV_NAMES: ReadonlySet<string> = new Set([
   // Antigravity's native CLI keeps each profile's Google sign-in in that profile's own file only while this is set
   // (server/drivers/antigravity-acp.ts sets a fixed value); without it, it waits on an OS keyring the box does not have.
   "SSH_CONNECTION",
+  // The engines' own telemetry opt-outs, set while usage data is off.
+  "QWEN_TELEMETRY_ENABLED", "QWEN_USAGE_STATISTICS_ENABLED",
 ]);
 
 /** The one SSH_CONNECTION value a box may see (server/drivers/antigravity-acp.ts starts the native CLI with it). */
