@@ -8,8 +8,9 @@ const CLOUD = { id: "cloud", kind: "remote", name: "My Cloud", origin: "https://
 
 function fixture() {
   const f = { opened: [], sent: [], url: `${OWN}/`, timers: [] };
+  // The switch leaves the window on its page while that page still loads (`url` null), unless `f.stays`.
   f.there = createNewBotThere({
-    open: async (id) => { f.opened.push(id); },
+    open: async (id) => { f.opened.push(id); if (!f.stays) f.url = null; },
     shown: () => f.url,
     send: (channel) => f.sent.push(channel),
     later: (run, ms) => { const timer = { run, ms, off: false }; f.timers.push(timer); return timer; },
@@ -31,6 +32,7 @@ test("the place opens, and its page is told to make the bot once it has loaded t
   const f = fixture();
   await f.there.ask(MINI);
   assert.deepEqual(f.opened, ["mini"]);
+  f.url = `${OWN}/`;
   f.there.arrived();
   assert.deepEqual(f.sent, [], "this computer's own page is not that place");
   f.url = `${MINI.origin}/`;
@@ -60,6 +62,25 @@ test("the wait runs out, and a later visit makes nothing", async () => {
   f.url = `${MINI.origin}/`;
   f.there.arrived();
   assert.deepEqual(f.sent, []);
+});
+
+test("a switch the window never made ends the wait, so a later visit makes nothing", async () => {
+  const f = fixture();
+  f.stays = true;
+  await f.there.ask(MINI);
+  assert.equal(f.there.pending(), null, "still on this computer's page once the switch is over");
+  f.url = `${MINI.origin}/`;
+  f.there.arrived();
+  assert.deepEqual(f.sent, []);
+});
+
+test("My Cloud waking, or a page still loading, keeps the wait", async () => {
+  for (const url of [`${OWN}/home-screen`, null]) {
+    const sent = [];
+    const there = createNewBotThere({ open: async () => {}, shown: () => url, send: (channel) => sent.push(channel), waking: (at) => at.endsWith("/home-screen"), later: () => null, cancel: () => {} });
+    await there.ask(CLOUD);
+    assert.equal(there.pending(), CLOUD.origin);
+  }
 });
 
 test("a switch that fails ends the wait", async () => {

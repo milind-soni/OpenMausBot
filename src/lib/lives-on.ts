@@ -78,7 +78,8 @@ export function livingPlaces({ page, saved, status = [], together }: { page: Pag
     return other?.home === "computer" ? [here, togetherPlace(other)] : [here];
   }
   const places: LivingPlace[] = [{ key: "computer", kind: "this-computer", name: page.name?.trim() || null, here: true, make: { by: "here" } }];
-  const cloud = saved?.find((entry) => entry.home === true && Boolean(entry.origin));
+  // My Cloud only while main says this account has one: a saved entry can outlive a Cloud that ended or was removed.
+  const cloud = together?.available === true ? saved?.find((entry) => entry.home === true && Boolean(entry.origin)) : undefined;
   if (other?.home === "cloud") places.push(togetherPlace(other));
   else if (cloud) places.push({ key: "cloud", kind: "my-cloud", name: null, here: false, make: { by: "open", id: cloud.id } });
   for (const entry of saved?.filter(byHand) ?? []) places.push(serverPlace(entry, status.find((row) => row.id === entry.id)));

@@ -19,6 +19,7 @@ import { engineReady, providerName } from "./EngineLibrary";
 import { MENU_HEADING, MENU_ITEM_SEPARATOR, MENU_SHEET, SIMPLE_MENU_META } from "./menu-recipe";
 import { useMoveToMyCloud } from "./MoveToMyCloud";
 import { ShortcutHint } from "./ShortcutHint";
+import { navigateThreadMenu } from "./BotProjects";
 
 const ogb = () => (typeof window === "undefined" || window.ogb?.remoteClient?.active ? undefined : window.ogb);
 
@@ -32,19 +33,22 @@ async function readPage(): Promise<PageOf> {
   return null;
 }
 
+// Kept for the page's life, so a menu or panel opened again draws its places at once instead of a moment later.
+let knownPage: PageOf = null, knownSaved: SavedServer[] | null = null, knownStatus: ServerStatus[] = [];
+
 /** The person's places as this page can tell them. `live`: a menu is open, so how each saved server is doing is asked
  * now (main starts checking on the first ask) and followed while it stays open. */
 export function useLivingPlaces({ live = false }: { live?: boolean } = {}): LivingPlace[] {
   const together = usePlacesTogether();
-  const [page, setPage] = useState<PageOf>(null);
-  const [saved, setSaved] = useState<SavedServer[] | null>(null);
-  const [status, setStatus] = useState<ServerStatus[]>([]);
+  const [page, setPage] = useState<PageOf>(knownPage);
+  const [saved, setSaved] = useState<SavedServer[] | null>(knownSaved);
+  const [status, setStatus] = useState<ServerStatus[]>(knownStatus);
   useEffect(() => {
     let alive = true;
     const environments = ogb()?.environments;
     const read = () => {
-      void readPage().then((next) => { if (alive) setPage(next); });
-      void environments?.state().then((next) => { if (alive) setSaved(next.environments); }, () => {});
+      void readPage().then((next) => { knownPage = next; if (alive) setPage(next); });
+      void environments?.state().then((next) => { knownSaved = next.environments; if (alive) setSaved(next.environments); }, () => {});
     };
     read();
     const off = ogb()?.workspaces?.onChanged?.(read);
@@ -55,7 +59,7 @@ export function useLivingPlaces({ live = false }: { live?: boolean } = {}): Livi
     const environments = ogb()?.environments;
     if (!live || !environments?.status) return;
     let alive = true;
-    const read = () => void environments.status!().then((rows) => { if (alive) setStatus(rows); }, () => {});
+    const read = () => void environments.status!().then((rows) => { knownStatus = rows; if (alive) setStatus(rows); }, () => {});
     read();
     const off = environments.onStatus?.(read);
     return () => { alive = false; off?.(); };
@@ -186,7 +190,11 @@ export function NewBotItems({ itemClass, advanced, onClose, onNewBot, onChoosing
   };
   if (choosing && many) return (
     <div ref={list} data-new-bot-places="" className="flex w-[288px] max-w-full flex-col gap-0.5 whitespace-normal"
-      onKeyDown={(event) => { if (event.key === "Escape" || (event.key === "ArrowLeft" && document.dir !== "rtl")) { event.preventDefault(); event.stopPropagation(); open(false); } }}>
+      onKeyDown={(event) => {
+        if (event.key === "Escape" || (event.key === "ArrowLeft" && document.dir !== "rtl")) { event.preventDefault(); event.stopPropagation(); open(false); return; }
+        // The menu's own arrow keys would walk the rows this list hides.
+        if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) { event.stopPropagation(); navigateThreadMenu(event); }
+      }}>
       <button type="button" role="menuitem" data-new-bot-back="" onClick={() => open(false)} className={cn(itemClass, "text-ink-secondary")}>
         <ChevronLeft size={16} aria-hidden="true" className="shrink-0 rtl:-scale-x-100" />
         <span className="flex-1 text-start">{t("livesOn.newBotOnTitle")}</span>
@@ -252,7 +260,7 @@ export function LivesOnLine({ bot, align = "center" }: { bot: Bot; align?: "cent
   const moves = place.here ? botMoves({ places, toCloud: move.can(bot), offers }) : [];
   const state = blockLine(place);
   return (
-    <div ref={ref} data-lives-on={place.key} className={cn("relative flex max-w-full items-center gap-1.5 text-[13px] leading-[18px] text-ink-secondary", align === "center" ? "justify-center" : "justify-start")}>
+    <div ref={ref} data-lives-on={place.key} onKeyDown={(event) => { if (open && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setOpen(false); } }} className={cn("relative flex max-w-full items-center gap-1.5 text-[13px] leading-[18px] text-ink-secondary", align === "center" ? "justify-center" : "justify-start")}>
       <PlaceIcon place={place} size={13} className="text-ink-tertiary" />
       <span className="min-w-0 truncate" dir="auto">{livesLine(place)}</span>
       {moves.length > 0 && <>
@@ -261,7 +269,6 @@ export function LivesOnLine({ bot, align = "center" }: { bot: Bot; align?: "cent
           className="-mx-1 shrink-0 rounded-[6px] px-1 text-ink-secondary hover:bg-ink/[0.04] hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus aria-expanded:bg-ink/[0.06] aria-expanded:text-ink">{t("livesOn.change")}</button>
       </>}
       {open && <div role="menu" aria-label={t("livesOn.heading", { name: bot.name })} data-lives-on-menu=""
-        onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setOpen(false); } }}
         className={cn("absolute top-full z-40 mt-1.5 w-[300px] max-w-[calc(100vw-32px)] whitespace-normal text-start", align === "center" ? "start-1/2 -translate-x-1/2 rtl:translate-x-1/2" : "start-0", MENU_SHEET)}>
         <div className={MENU_HEADING} dir="auto">{t("livesOn.heading", { name: bot.name })}</div>
         <PlaceRow place={place} title={placeTitle(place)} detail={state ?? t("livesOn.hereLine")} checked data={{ "data-lives-on-row": "here" }} onClick={() => setOpen(false)} />

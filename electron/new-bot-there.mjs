@@ -1,7 +1,7 @@
 // A new bot in another place of the person's, from this computer's ＋: a server they saved by hand, or My Cloud while
-// its bots aren't listed here. The window opens that place, and its page makes the bot once it has loaded, as the other
-// place does when both are listed together (places-together.mjs): the same channel, which the preload holds for a page
-// still starting and a page from before it simply never hears.
+// its bots aren't listed here. The window opens that place, and its page makes the bot once it has loaded, on the same
+// channel the two places together use: the preload holds it for a page still starting, and a page older than 0.1.165
+// never hears it.
 import { handSaved } from "./own-home-main.mjs";
 
 /** How long the click waits for that place's page: My Cloud may have to wake first. */
@@ -15,10 +15,11 @@ const originOf = (url) => { try { return new URL(url).origin; } catch { return n
 
 /**
  * `open(id)`: main's own switch to that saved place. `shown()`: the address the window's page has now, or null while it
- * loads. `send(channel)`: to the window's page. The wait ends when the page arrives at that place (it is told), when it
- * runs out, when the switch fails, and when the window goes to another place by any route.
+ * loads. `waking(url)`: the screen shown while My Cloud wakes. `send(channel)`: to the window's page. The wait ends when
+ * the page arrives at that place (it is told), when it runs out, when the switch fails or leaves the window where it was,
+ * and when the window goes to another place by any route.
  */
-export function createNewBotThere({ open, shown, send, later = setTimeout, cancel = clearTimeout }) {
+export function createNewBotThere({ open, shown, send, waking = () => false, later = setTimeout, cancel = clearTimeout }) {
   let pending = null;
   const drop = () => { if (!pending) return false; cancel(pending.timer); pending = null; return true; };
   return {
@@ -30,6 +31,10 @@ export function createNewBotThere({ open, shown, send, later = setTimeout, cance
       mine.timer?.unref?.();
       pending = mine;
       try { await open(entry.id); } catch (error) { if (pending === mine) drop(); throw error; }
+      // The switch is over: the window stayed where it was (the person declined, or it failed and said why), so the
+      // click is too. A page still loading, or the screen My Cloud wakes behind, keeps waiting.
+      const at = shown();
+      if (pending === mine && at !== null && originOf(at) !== mine.origin && !waking(at)) drop();
       return true;
     },
     /** The window finished loading a page. */

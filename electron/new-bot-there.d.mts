@@ -7,5 +7,5 @@ export interface NewBotThere {
   navigated(url: string, own: string): void;
   pending(): string | null;
 }
-export declare function createNewBotThere(options: { open: (id: string) => unknown; shown: () => string | null; send: (channel: string) => void; later?: typeof setTimeout; cancel?: typeof clearTimeout }): NewBotThere;
+export declare function createNewBotThere(options: { open: (id: string) => unknown; shown: () => string | null; send: (channel: string) => void; waking?: (url: string) => boolean; later?: typeof setTimeout; cancel?: typeof clearTimeout }): NewBotThere;
 export declare function installNewBotThere(options: { ipcMain: unknown; guard: (channel: string, handler: (...args: any[]) => unknown) => unknown; saved: () => unknown[]; cloudOrigin: () => string | null; there: NewBotThere; t: (key: string) => string }): void;

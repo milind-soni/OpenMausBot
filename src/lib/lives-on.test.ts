@@ -29,6 +29,11 @@ describe("livingPlaces", () => {
     expect(livingPlaces({ page: { kind: "computer" }, saved: null, together: null })).toHaveLength(1);
   });
 
+  it("leaves out a My Cloud main no longer says this account has, though its saved entry stays", () => {
+    expect(keys(livingPlaces({ page: { kind: "computer" }, saved: [LOCAL, CLOUD], together: { ...off, available: false } }))).toEqual(["computer"]);
+    expect(keys(livingPlaces({ page: { kind: "computer" }, saved: [LOCAL, CLOUD], together: null }))).toEqual(["computer"]);
+  });
+
   it("knows nothing on another place's page", () => {
     expect(livingPlaces({ page: null, saved: [LOCAL, CLOUD, MINI], together: together() })).toEqual([]);
   });
