@@ -34,7 +34,7 @@ beforeAll(async () => {
   manager = new WebhookManager({
     file: join(dir, "webhooks.json"),
     botState: () => "ready",
-    enqueue: (input) => {
+    enqueue: async (input) => {
       queued.push(input);
       return { id: `run-${queued.length}` };
     },
@@ -111,7 +111,7 @@ describe("webhook-only ingress", () => {
     const rooms = new WebhookManager({
       file: join(roomDir, "webhooks.json"),
       botState: () => "ready",
-      enqueue: (input) => {
+      enqueue: async (input) => {
         roomQueued.push(input);
         return { id: `room-run-${roomQueued.length}` };
       },
@@ -248,7 +248,7 @@ describe("requests with a wrong secret", () => {
     const flooded = new WebhookManager({
       file,
       botState: () => "ready",
-      enqueue: () => ({ id: `flood-run-${++runs}` }),
+      enqueue: async () => ({ id: `flood-run-${++runs}` }),
       emit: (frame) => { if (frame.kind === "webhook.attempt") emitted.add(frame.attempt.id); },
     });
     const created = flooded.create({ name: "CI", prompt: "Review", botId: "maus-1" });
@@ -278,7 +278,7 @@ describe("requests with a wrong secret", () => {
       expect(emitted.size).toBe(2);
 
       expect((await deliver("real-2")).status).toBe(202);
-      const reloaded = new WebhookManager({ file, botState: () => "ready", enqueue: () => ({ id: "unused" }) });
+      const reloaded = new WebhookManager({ file, botState: () => "ready", enqueue: async () => ({ id: "unused" }) });
       expect(reloaded.listAttempts().map((attempt) => [attempt.outcome, attempt.statusCode])).toEqual([
         ["accepted", 202],
         ["rejected", 401],

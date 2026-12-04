@@ -145,13 +145,13 @@ export class WebhookRequestService {
     return webhook;
   }
 
-  submit(args: {
+  async submit(args: {
     botId: string;
     threadId: string;
     operation: unknown;
     from?: { botId: string; name: string; color: string };
     canCommit?: () => boolean;
-  }): WebhookRequestResult {
+  }): Promise<WebhookRequestResult> {
     const parsed = operationSchema.safeParse(args.operation);
     if (!parsed.success) throw new WebhookRequestError(parsed.error.issues[0]?.message ?? "Invalid webhook trigger request");
     const operation = parsed.data as WebhookRequestOperation;
@@ -184,7 +184,7 @@ export class WebhookRequestService {
         after = webhooks.update(operation.webhookId, { enabled: operation.action === "resume", verificationPending: false });
         break;
       case "run_now": {
-        const result = webhooks.test(operation.webhookId);
+        const result = await webhooks.test(operation.webhookId);
         runId = result?.runId;
         after = before ?? null;
         break;

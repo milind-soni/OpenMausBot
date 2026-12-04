@@ -24,7 +24,7 @@ function loadManager() {
     file: join(dir, "webhooks.json"),
     botState: () => "ready",
     pendingRuns: () => pending,
-    enqueue: (input) => {
+    enqueue: async (input) => {
       queued.push(input);
       return { id: `run-${queued.length}` };
     },

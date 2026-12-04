@@ -277,6 +277,9 @@ export interface RoutineManagerOptions {
   /** A Cloud home woken from a sleep it was stopped for (server/cloud-power.ts): not a startup, so no "run on startup". */
   skipStartupRuns?: boolean; /** What a run needs before it starts (its cloud computer awake and answering): null when nothing, else resolves null when ready or with why the run cannot start. `preparing` is the run's line meanwhile. Only a run nobody started by hand is held; the signal aborts once the run no longer waits to start. */ prepareRun?: RunPreparation<RoutineRun>; preparing?: string;
   checks?: RoutineChecks;
+  /** Async writer for durable persistence. When absent, the synchronous disk write is used.
+   * The document is the object returned by routineDocumentOf(...); stringify exactly once inside the writer. */
+  writeDocument?: (document: unknown) => Promise<void>;
   /** routines.json, unreadable at start, can be read now. True: the host starts the process afresh instead, so that what
    * settles at start (who owns a Cloud's routines, its holds) sees them before any runs; nothing is loaded here. */
   restartsToReload?: () => boolean;
@@ -337,6 +340,13 @@ export class RoutineManager {
   private readonly bootedAt: number;
   private readonly checking = new Set<string>(); private readonly progress = new RunProgressSave(() => this.file, () => this.save()); private readonly gate = createRunGate<RoutineRun>((run, signal) => this.options.prepareRun?.(cloneRun(run), signal) ?? null, () => this.tickInBackground());
   private readonly ledger: Occurrences; private readonly watch: RunWatch; private passedAt = -Infinity;
+  /** FIFO promise chain that serializes enqueueWebhook and mergeIntoQueuedRun so concurrent
+   *  calls never both pass the duplicate-receipt check or interleave their saveDurable calls.
+   *  A rejected entry recovers the tail so future entries are not poisoned. */
+  private eventQueue: Promise<void> = Promise.resolve();
+  /** Run ids whose durable write is in flight; the scheduler skips these so it never starts
+   *  an event run before its write commits. */
+  private readonly pendingEventRunIds = new Set<string>();
 
   constructor(options: RoutineManagerOptions) {
     this.options = withBoundedStops(options, this.slowStops);
@@ -756,12 +766,20 @@ export class RoutineManager {
     return active ? { id: active.id } : null;
   }
 
-  enqueueWebhook(input: {
+  async enqueueWebhook(input: {
     webhookId: string; webhookName: string; prompt: string; botId: string; runOn: RoutineRunOn; deliveryId: string; receivedAt: number;
     eventSource?: "app" | "wait"; waitSetBy?: "owner" | "person"; sameConversation?: boolean; byPerson?: boolean;
     /** Where the run reports, instead of the event's own results chat. */
     resultsThreadId?: string;
-  }): { id: string } {
+  }): Promise<{ id: string }> {
+    return this.serialized(() => this.enqueueWebhookBody(input));
+  }
+
+  private async enqueueWebhookBody(input: {
+    webhookId: string; webhookName: string; prompt: string; botId: string; runOn: RoutineRunOn; deliveryId: string; receivedAt: number;
+    eventSource?: "app" | "wait"; waitSetBy?: "owner" | "person"; sameConversation?: boolean; byPerson?: boolean;
+    resultsThreadId?: string;
+  }): Promise<{ id: string }> {
     this.assertWritable();
     const existing = this.webhookRunReceipt(input.webhookId, input.deliveryId);
     if (existing) return existing;
@@ -774,13 +792,17 @@ export class RoutineManager {
       triggerSource: "webhook", webhookId: input.webhookId, deliveryId: input.deliveryId, attachments: [], createdAt: this.now(),
       resultsThreadId: input.resultsThreadId ?? this.options.eventResultsThread?.(input), ...(input.eventSource ? { eventSource: input.eventSource } : {}), ...(input.eventSource === "wait" && input.waitSetBy ? { waitSetBy: input.waitSetBy } : {}), ...(input.sameConversation ? { sameConversation: true } : {}), ...(input.byPerson ? { byPerson: true } : {}),
     };
-    this.commitEvent(run, input.deliveryId, () => { this.runs.push(run); });
+    await this.commitEvent(run, input.deliveryId, () => { this.runs.push(run); });
     return cloneRun(run);
   }
 
   /** Adds an outside event to its trigger's run that has not started yet, so a burst becomes one run. Null when there
    *  is no such run with the same conversation setting, or `merge` declines (the run is full). */
-  mergeIntoQueuedRun(webhookId: string, deliveryId: string, sameConversation: boolean, merge: (prompt: string) => string | null): { id: string } | null {
+  async mergeIntoQueuedRun(webhookId: string, deliveryId: string, sameConversation: boolean, merge: (prompt: string) => string | null): Promise<{ id: string } | null> {
+    return this.serialized(() => this.mergeIntoQueuedRunBody(webhookId, deliveryId, sameConversation, merge));
+  }
+
+  private async mergeIntoQueuedRunBody(webhookId: string, deliveryId: string, sameConversation: boolean, merge: (prompt: string) => string | null): Promise<{ id: string } | null> {
     this.assertWritable();
     const existing = this.webhookRunReceipt(webhookId, deliveryId);
     if (existing) return existing;
@@ -788,11 +810,21 @@ export class RoutineManager {
     const merged = run?.prompt === undefined ? null : merge(run.prompt);
     if (!run || merged === null) return null;
     const before = run.prompt;
-    this.commitEvent(run, deliveryId, () => { run.prompt = merged; }, () => { run.prompt = before; });
+    await this.commitEvent(run, deliveryId, () => { run.prompt = merged; }, () => { run.prompt = before; });
     return { id: run.id };
   }
 
-  private commitEvent(run: RoutineRun, deliveryId: string, apply: () => void, revert?: () => void): void {
+  /** Serializes the caller through a FIFO promise chain so that concurrent enqueueWebhook and
+   *  mergeIntoQueuedRun calls never both pass the duplicate-receipt check or interleave saveDurable.
+   *  A rejection recovers the tail so future entries are not poisoned. */
+  private async serialized<T>(fn: () => Promise<T>): Promise<T> {
+    const tail = this.eventQueue.catch(() => {});
+    const promise = tail.then(fn, fn);
+    this.eventQueue = promise.then(() => {}, () => {});
+    return promise;
+  }
+
+  private async commitEvent(run: RoutineRun, deliveryId: string, apply: () => void, revert?: () => void): Promise<void> {
     const previousReceipts = this.webhookRunReceipts;
     const receipts = previousReceipts.filter((receipt) => receipt.acceptedAt >= this.now() - EVENT_RETRY_WINDOW_MS);
     // Never evict a promised retry identity to admit fresh work.
@@ -801,16 +833,21 @@ export class RoutineManager {
     const previousRuns = this.runs.slice();
     apply();
     this.webhookRunReceipts = receipts;
-    try { this.save(); }
+    this.pendingEventRunIds.add(run.id);
+    try { await this.saveDurable(); }
     catch (error) {
       // Keep the live run objects tick() may be awaiting, not cloned snapshots.
       this.runs = previousRuns;
       this.webhookRunReceipts = previousReceipts;
+      this.pendingEventRunIds.delete(run.id);
       revert?.();
       throw error;
     }
+    this.pendingEventRunIds.delete(run.id);
     this.emitRun(run);
-    queueMicrotask(() => this.tickInBackground());
+    // A batch of awaited enqueues merges later events into this run before the
+    // scheduler starts it; a microtask poke would interleave with those awaits.
+    setTimeout(() => this.tickInBackground(), 0);
   }
 
   activeWebhookRunCount(webhookId: string): number {
@@ -1079,6 +1116,8 @@ export class RoutineManager {
         if (indexed !== this.runs) [indexed, byId] = [this.runs, new Map(this.runs.map((run) => [run.id, run]))];
         const run = byId.get(id);
         if (!run || run.status !== "queued" || (run.retryAt ?? 0) > now) continue;
+        // An event run whose durable write is still in flight must not start yet.
+        if (this.pendingEventRunIds.has(run.id)) continue;
         const triggerSource = run.triggerSource ?? (run.manual ? "manual" : "schedule");
         const definition = triggerSource === "schedule"
           ? this.routines.find((routine) => routine.id === run.routineId)
@@ -1535,6 +1574,28 @@ export class RoutineManager {
       ownerNotices: this.ownerNotices,
       holds: this.holds,
     })));
+    this.progress.written(); recordOccurrences();
+  }
+
+  /** Async durable write through the injectable writer, or falls back to the synchronous disk write. */
+  private async saveDurable(): Promise<void> {
+    if (this.unreadable) { this.progress.written(); return; }
+    evictRuns(this.runs, MAX_RUNS); const recordOccurrences = this.ledger.observe(this.routines, this.runs);
+    mkdirSync(dirname(this.file), { recursive: true });
+    const doc = routineDocumentOf({
+      frozenPending: this.frozenPending,
+      routines: this.routines,
+      unloadedRoutines: this.unloadedRoutines,
+      runs: this.runs,
+      routineRequestReceipts: this.routineRequestReceipts,
+      webhookRunReceipts: this.webhookRunReceipts,
+      startupLaunchId: this.startupLaunchId,
+      noStartOffsChecked: this.noStartOffsChecked,
+      ownerNotices: this.ownerNotices,
+      holds: this.holds,
+    });
+    const writer = this.options.writeDocument ?? (async (d) => { this.disk.write(JSON.stringify(d)); });
+    await writer(doc);
     this.progress.written(); recordOccurrences();
   }
 }

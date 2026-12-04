@@ -49,7 +49,7 @@ describe("the store side of waits", () => {
     busy = false;
     wrote = vi.fn<WaitHostDeps["wrote"]>();
     notify = vi.fn();
-    enqueue = vi.fn<WaitHostDeps["enqueue"]>(() => ({ id: "run-1" }));
+    enqueue = vi.fn<WaitHostDeps["enqueue"]>(async () => ({ id: "run-1" }));
     const deps = (cloudHome: boolean): WaitHostDeps => ({
       store: store as unknown as WaitHostDeps["store"], directChat: () => true, threadBusy: () => busy, wrote, notify, enqueue, cloudHome, now: () => NOW,
     });

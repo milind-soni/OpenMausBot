@@ -79,7 +79,7 @@ export interface WaitManagerOptions {
   botBusy(botId: string): boolean | undefined;
   /** False while a turn runs in the chat: try again next tick. */
   post(wait: WaitRecord, notice: WaitNotice): boolean;
-  followUp(wait: WaitRecord & { followUp: string }): void;
+  followUp(wait: WaitRecord & { followUp: string }): Promise<void>;
   showCard(wait: WaitRecord & { followUp: string }): string | undefined;
   settleCard(wait: WaitRecord, how: "fired" | "expired" | "cancelled"): void;
   /** The wait left the list: it was posted, cancelled, or its bot went. Whatever it held may go on. */
@@ -379,13 +379,13 @@ export class WaitManager {
         chain(),
         ...due.filter((w) => !isPage(w.condition)).map(async (w) => { verdicts.set(w, await this.probe(w.condition, readProcesses)); }),
       ]);
-      if (!this.stopped) this.settle(now, verdicts);
+      if (!this.stopped) await this.settle(now, verdicts);
     } finally {
       this.running = false;
     }
   }
 
-  private settle(now: number, verdicts: ReadonlyMap<WaitRecord, Verdict>): void {
+  private async settle(now: number, verdicts: ReadonlyMap<WaitRecord, Verdict>): Promise<void> {
     this.ticking = true;
     try {
       let decided = false;
@@ -423,7 +423,7 @@ export class WaitManager {
         if (!posted) continue;
         const status = wait.ending.status;
         if (status === "fired" && wait.followUp) {
-          const outcome = this.startFollowUp(wait, now);
+          const outcome = await this.startFollowUp(wait, now);
           if (outcome === "retry") continue;
           if (outcome === "gaveup") { this.followUpLost(wait); continue; }
         }
@@ -486,9 +486,9 @@ export class WaitManager {
 
   /** Starts a fired wait's follow-up. A refused enqueue is not the end of the work: the wait stays with its decided
    * result and the next attempt is scheduled, so the retry does not depend on the condition still holding. */
-  private startFollowUp(wait: WaitRecord, now: number): "started" | "retry" | "gaveup" {
+  private async startFollowUp(wait: WaitRecord, now: number): Promise<"started" | "retry" | "gaveup"> {
     try {
-      this.options.followUp(wait as WaitRecord & { followUp: string });
+      await this.options.followUp(wait as WaitRecord & { followUp: string });
       return "started";
     } catch (error) {
       console.error(`wait ${wait.id}: could not start the follow-up`, error);

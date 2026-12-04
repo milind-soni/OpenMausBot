@@ -23,7 +23,7 @@ const inventory: BrokerInventory = {
 async function harness(overrides: Partial<AppTriggerBroker>) {
   const dir = mkdtempSync(join(tmpdir(), "omb-trigger-lifecycle-"));
   folders.push(dir);
-  const enqueue = vi.fn(() => ({ id: "run" }));
+  const enqueue = vi.fn(async () => ({ id: "run" }));
   const broker: AppTriggerBroker = {
     triggerTypes: async () => ({}),
     triggerType: async () => ({ slug: "SLACK_CHANNEL_MESSAGE_RECEIVED", toolkit: "slack", name: "Message", description: "", config: {}, payload: {} }),
@@ -33,7 +33,7 @@ async function harness(overrides: Partial<AppTriggerBroker>) {
   const manager = new AppTriggerManager({
     file: join(dir, "triggers.json"), broker, service: () => ({ available: true }),
     connectedApps: async () => ({ slack: { connected: true, accounts: [{ id: "account", status: "ACTIVE" }] } }), botState: () => "ready",
-    runs: { enqueue, merge: () => null, receipt: () => null, pending: () => 0, cancelQueued: () => {} },
+    runs: { enqueue, merge: async () => null, receipt: () => null, pending: () => 0, cancelQueued: () => {} },
   });
   await manager.create({ botId: "bot", name: "Watch", prompt: "Summarize", app: "slack", event: "SLACK_CHANNEL_MESSAGE_RECEIVED" });
   return { manager, enqueue };

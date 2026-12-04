@@ -17,7 +17,7 @@ function followUpLine(label: string, followUp: string, retried?: "restarted" | "
   let queued = "";
   const host = createWaitHost({
     store: {} as never, directChat: () => true, threadBusy: () => false, wrote: () => {}, notify: () => {}, cloudHome: false,
-    enqueue: (input) => { queued = input.prompt ?? ""; return { id: "run" }; },
+    enqueue: async (input) => { queued = input.prompt ?? ""; return { id: "run" }; },
   });
   host.followUp!({ id: "wait-1", botId: "bot", threadId: "thread", label, followUp } as never);
   const first = composeExecutionPrompt({ id: "wait:wait-1", name: label, trigger: "webhook", runOn: "maus" }, queued, undefined);

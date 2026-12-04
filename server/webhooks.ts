@@ -72,7 +72,7 @@ export interface WebhookManagerOptions {
     sameConversation?: boolean;
     /** The person's own Run now test, not an outside delivery. */
     byPerson?: boolean;
-  }) => { id: string };
+  }) => Promise<{ id: string }>;
   cancelQueued?: (webhookId: string, message: string) => void;
   pendingRuns?: (webhookId: string) => number;
   /** delivery:"post" sink: lands in the trigger's own stable thread, never a caller-supplied one. */
@@ -633,25 +633,19 @@ export class WebhookManager {
     return timingSafeEqual(Buffer.from(signature.slice(7), "hex"), expected) ? { secret } : null;
   }
 
-  receive(endpointId: string, secret: string, event: WebhookEvent): WebhookReceiveResult | Promise<WebhookReceiveResult> {
+  async receive(endpointId: string, secret: string, event: WebhookEvent): Promise<WebhookReceiveResult> {
     const trigger = this.webhooks.find((candidate) => candidate.endpointId === endpointId);
     if (!trigger || !secretMatches(secret, trigger.secretHash)) fail(401, "Invalid webhook URL or secret");
     if (trigger.verificationPending && !trigger.enabled) return this.captureVerification(trigger, event);
     try {
-      const delivery = this.deliver(trigger, event, false, secret);
-      if (!(delivery instanceof Promise)) return delivery;
-      return delivery.catch((asyncError: unknown) => {
-        this.rejectAttempt(trigger, event, asyncError);
-        throw asyncError;
-      });
+      return await this.deliver(trigger, event, false, secret);
     } catch (error) {
       this.rejectAttempt(trigger, event, error);
       throw error;
     }
   }
 
-  /** A room post synthesizes audio, so only that branch is a Promise; every other delivery stays synchronous. */
-  private deliver(trigger: StoredWebhookTrigger, event: WebhookEvent, byPerson: boolean, secret: string): WebhookReceiveResult | Promise<WebhookReceiveResult> {
+  private deliver(trigger: StoredWebhookTrigger, event: WebhookEvent, byPerson: boolean, secret: string): Promise<WebhookReceiveResult> {
     return trigger.delivery === "post" && trigger.groupId ? this.deliverRoom(trigger, event, byPerson, secret) : this.dispatch(trigger, event, byPerson);
   }
 
@@ -661,14 +655,14 @@ export class WebhookManager {
     this.recordRejectedForTrigger(trigger, status, error instanceof Error ? error.message : String(error), event);
   }
 
-  test(id: string, payload: JsonValue = { event: "openmaus.test", message: "Test webhook delivery" }): WebhookReceiveResult | null {
+  async test(id: string, payload: JsonValue = { event: "openmaus.test", message: "Test webhook delivery" }): Promise<WebhookReceiveResult | null> {
     const trigger = this.webhooks.find((candidate) => candidate.id === id);
     if (!trigger) return null;
     // A room delivery synthesizes voice and stores images asynchronously; the test route stays synchronous.
     if (trigger.delivery === "post" && trigger.groupId) fail(400, "a room webhook posts through its webhook URL, not the test button");
     const eventName = trigger.eventTypes?.[0] ?? "openmaus.test";
     // Run now is the person's own test: like a schedule's, it runs while paused.
-    return this.dispatch(trigger, {
+    return await this.dispatch(trigger, {
       payload,
       contentType: "application/json",
       eventName,
@@ -804,7 +798,7 @@ export class WebhookManager {
   }
 
   /** run and thread-post deliveries: synchronous, one receipt, no awaits. Room triggers go through deliverRoom. */
-  private dispatch(trigger: StoredWebhookTrigger, event: WebhookEvent, byPerson = false): WebhookReceiveResult {
+  private async dispatch(trigger: StoredWebhookTrigger, event: WebhookEvent, byPerson = false): Promise<WebhookReceiveResult> {
     const now = this.now();
     const admitted = this.admit(trigger, event, byPerson, now);
     if ("receipt" in admitted) return admitted.receipt;
@@ -832,7 +826,7 @@ export class WebhookManager {
       this.emit(trigger);
       return { deliveryId, duplicate: false };
     }
-    const run = this.options.enqueue({
+    const run = await this.options.enqueue({
       webhookId: trigger.id,
       webhookName: trigger.name,
       prompt: eventPrompt(trigger, event, now, deliveryId),

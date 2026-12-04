@@ -63,8 +63,8 @@ export interface AppTriggerManagerOptions {
   /** The account ids of an app a bot may use, from its Access settings; undefined when it may use every account. */
   accountLimit?: (botId: string, app: string) => string[] | undefined;
   runs: {
-    enqueue(input: { webhookId: string; webhookName: string; prompt: string; botId: string; runOn: RoutineRunOn; deliveryId: string; receivedAt: number; eventSource: "app"; sameConversation?: boolean }): { id: string };
-    merge(triggerId: string, eventId: string, sameConversation: boolean, merge: (prompt: string) => string | null): { id: string } | null;
+    enqueue(input: { webhookId: string; webhookName: string; prompt: string; botId: string; runOn: RoutineRunOn; deliveryId: string; receivedAt: number; eventSource: "app"; sameConversation?: boolean }): Promise<{ id: string }>;
+    merge(triggerId: string, eventId: string, sameConversation: boolean, merge: (prompt: string) => string | null): Promise<{ id: string } | null>;
     receipt(triggerId: string, eventId: string): { id: string } | null;
     pending(triggerId: string): number;
     cancelQueued(triggerId: string, message: string): void;
@@ -488,7 +488,7 @@ export class AppTriggerManager {
       }
     }
     const eventId = `test_${randomUUID()}`;
-    const run = this.options.runs.enqueue({
+    const run = await this.options.runs.enqueue({
       webhookId: trigger.id, webhookName: trigger.name, botId: trigger.botId, runOn: trigger.runOn, deliveryId: eventId, receivedAt: this.now(),
       eventSource: "app", sameConversation: trigger.sameConversation, prompt: eventPrompt(trigger.prompt, eventBlock(trigger, { id: eventId, receivedAt: this.now(), test: true, data })),
     });
@@ -533,7 +533,7 @@ export class AppTriggerManager {
       try {
         for (const event of events) {
           try {
-            this.handle(event);
+            await this.handle(event);
           } catch (error) {
             const tries = (this.failures.get(event.id) ?? 0) + 1;
             this.failures.set(event.id, tries);
@@ -553,7 +553,7 @@ export class AppTriggerManager {
     });
   }
 
-  private handle(event: BrokerEvent): void {
+  private async handle(event: BrokerEvent): Promise<void> {
     if (event.kind === "account_expired") {
       const accountId = event.event.data?.connected_account_id;
       for (const trigger of this.triggers.filter((candidate) => candidate.accountId === accountId)) this.setProblem(trigger, { kind: "reconnect", at: this.now() });
@@ -588,7 +588,7 @@ export class AppTriggerManager {
         continue;
       }
       const block = eventBlock(trigger, { id: event.id, receivedAt: event.receivedAt, test: event.kind === "test", data });
-      const joined = this.options.runs.merge(trigger.id, event.id, trigger.sameConversation === true, (prompt) => mergeEventBlock(prompt, block));
+      const joined = await this.options.runs.merge(trigger.id, event.id, trigger.sameConversation === true, (prompt) => mergeEventBlock(prompt, block));
       let runId = joined?.id;
       if (!runId) {
         if (this.options.runs.pending(trigger.id) >= DEFAULT_MAX_PENDING_RUNS) {
@@ -596,11 +596,12 @@ export class AppTriggerManager {
           this.record(trigger, event, "skipped", { reason: `it already had ${DEFAULT_MAX_PENDING_RUNS} runs waiting` });
           continue;
         }
-        runId = this.options.runs.enqueue({
+        const enqueued = await this.options.runs.enqueue({
           webhookId: trigger.id, webhookName: trigger.name, prompt: eventPrompt(trigger.prompt, block), botId: trigger.botId,
           runOn: trigger.runOn, deliveryId: event.id, receivedAt: event.receivedAt, eventSource: "app",
           sameConversation: trigger.sameConversation,
-        }).id;
+        });
+        runId = enqueued.id;
       }
       trigger.received += 1;
       trigger.lastEventAt = event.receivedAt;

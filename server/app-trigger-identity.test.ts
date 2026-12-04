@@ -24,7 +24,7 @@ function harness() {
     file: join(dir, "triggers.json"), broker, service: () => ({ available: true as const }),
     connectedApps: async () => ({ slack: { connected: true, accounts: [{ id: "account", status: "ACTIVE" }] } }),
     botState: () => "ready" as const,
-    runs: { enqueue: () => ({ id: "run" }), merge: () => null, receipt: () => null, pending: () => 0, cancelQueued: () => {} },
+    runs: { enqueue: async () => ({ id: "run" }), merge: async () => null, receipt: () => null, pending: () => 0, cancelQueued: () => {} },
   };
   const manager = new AppTriggerManager(options);
   const create = (id: string) => manager.create({ id, botId: "bot", name: `Watch ${id}`, prompt: `Summarize ${id}`, app: "slack", event: "SLACK_CHANNEL_MESSAGE_RECEIVED", enabled: false });

@@ -97,7 +97,7 @@ describe("switching this computer's automations off for a move", () => {
       file: join(dataDir(), "waits.json"), now: () => clock, probes: { stamp: async (path) => (present.has(path) ? { size: 1, mtimeMs: 1 } : null) },
       sourceAlive: () => true, botBusy: () => false,
       post: (_wait, notice) => { if (chatBusy) return false; posts.push(notice); return true; },
-      followUp: (wait) => { followUps.push(wait.label); },
+      followUp: async (wait) => { followUps.push(wait.label); },
       showCard: (wait) => `card-${wait.id}`,
       settleCard: (wait, how) => { cards.push([wait.label, how]); },
     });

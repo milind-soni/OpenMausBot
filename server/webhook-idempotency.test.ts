@@ -23,73 +23,73 @@ function harness() {
 }
 afterEach(() => { vi.restoreAllMocks(); for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-it("recovers the canonical job when saving the ingress receipt failed, even with a full queue", () => {
+it("recovers the canonical job when saving the ingress receipt failed, even with a full queue", async () => {
   const h = harness();
   const options = {
     file: join(h.dir, "webhooks.json"), botState: () => "busy" as const,
-    enqueue: (event: Parameters<RoutineManager["enqueueWebhook"]>[0]) => {
-      h.manager.enqueueWebhook(event);
+    enqueue: async (event: Parameters<RoutineManager["enqueueWebhook"]>[0]) => {
+      await h.manager.enqueueWebhook(event);
       throw new Error("lost response after durable enqueue");
     },
   };
   const webhook = new WebhookManager(options);
   const { webhook: hook, secret } = webhook.create({ name: "Incoming", prompt: "Handle once", botId: "bot" });
   const event = { deliveryId: "retry", payload: { item: 1 } };
-  expect(() => webhook.receive(hook.endpointId, secret, event)).toThrow("lost response");
+  await expect(webhook.receive(hook.endpointId, secret, event)).rejects.toThrow("lost response");
   const first = h.manager.listRuns()[0]!;
   expect(JSON.parse(readFileSync(options.file, "utf8")).deliveries).toEqual([]);
 
   const recovered = new RoutineManager(h.options);
   const retried = new WebhookManager({
-    ...options, enqueue: (event) => recovered.enqueueWebhook(event),
+    ...options, enqueue: async (event) => await recovered.enqueueWebhook(event),
     findRun: (hookId, deliveryId) => recovered.webhookRunReceipt(hookId, deliveryId), pendingRuns: () => 3,
   });
-  expect(retried.receive(hook.endpointId, secret, event)).toEqual({
+  expect(await retried.receive(hook.endpointId, secret, event)).toEqual({
     runId: first.id, deliveryId: "retry", duplicate: true,
   });
   expect(recovered.listRuns()).toHaveLength(1);
-  expect(recovered.enqueueWebhook({ ...input, webhookId: hook.id, deliveryId: "retry" })).toEqual({ id: first.id });
+  expect(await recovered.enqueueWebhook({ ...input, webhookId: hook.id, deliveryId: "retry" })).toEqual({ id: first.id });
 });
 
-it("retains delivery identities after run-history pruning, with a seven-day retry window", () => {
+it("retains delivery identities after run-history pruning, with a seven-day retry window", async () => {
   const h = harness();
-  const first = h.manager.enqueueWebhook(input);
+  const first = await h.manager.enqueueWebhook(input);
   const disk = JSON.parse(readFileSync(h.options.file, "utf8"));
   disk.runs = [];
   writeFileSync(h.options.file, JSON.stringify(disk));
   let reloaded = new RoutineManager(h.options);
-  expect(reloaded.enqueueWebhook(input)).toEqual({ id: first.id });
+  expect(await reloaded.enqueueWebhook(input)).toEqual({ id: first.id });
   expect(reloaded.listRuns()).toEqual([]);
-  expect(reloaded.enqueueWebhook({ ...input, webhookId: "another-hook" }).id).not.toBe(first.id);
+  expect((await reloaded.enqueueWebhook({ ...input, webhookId: "another-hook" })).id).not.toBe(first.id);
   h.advance(week + 1);
   reloaded = new RoutineManager(h.options);
-  expect(reloaded.enqueueWebhook(input).id).not.toBe(first.id);
+  expect((await reloaded.enqueueWebhook(input)).id).not.toBe(first.id);
 });
 
-it("never duplicates unfinished work after the retry window expires", () => {
+it("never duplicates unfinished work after the retry window expires", async () => {
   const h = harness();
-  const first = h.manager.enqueueWebhook(input);
+  const first = await h.manager.enqueueWebhook(input);
   h.advance(week + 1);
-  expect(new RoutineManager(h.options).enqueueWebhook(input)).toEqual({ id: first.id });
+  expect(await new RoutineManager(h.options).enqueueWebhook(input)).toEqual({ id: first.id });
 });
 
-it("upgrades legacy run identities and does not acknowledge a failed disk commit", () => {
+it("upgrades legacy run identities and does not acknowledge a failed disk commit", async () => {
   const h = harness();
   mkdirSync(h.options.file);
-  expect(() => h.manager.enqueueWebhook(input)).toThrow();
+  await expect(h.manager.enqueueWebhook(input)).rejects.toThrow();
   expect(h.manager.listRuns()).toEqual([]);
   expect(h.manager.webhookRunReceipt(input.webhookId, input.deliveryId)).toBeNull();
   rmSync(h.options.file, { recursive: true });
-  const first = h.manager.enqueueWebhook(input);
+  const first = await h.manager.enqueueWebhook(input);
   const disk = JSON.parse(readFileSync(h.options.file, "utf8"));
   delete disk.webhookRunReceipts;
   writeFileSync(h.options.file, JSON.stringify(disk));
-  expect(new RoutineManager(h.options).enqueueWebhook(input)).toEqual({ id: first.id });
+  expect(await new RoutineManager(h.options).enqueueWebhook(input)).toEqual({ id: first.id });
 });
 
-it("refuses fresh work instead of evicting unexpired retry identities at capacity", () => {
+it("refuses fresh work instead of evicting unexpired retry identities at capacity", async () => {
   const h = harness();
-  h.manager.enqueueWebhook(input);
+  await h.manager.enqueueWebhook(input);
   const disk = JSON.parse(readFileSync(h.options.file, "utf8"));
   disk.webhookRunReceipts = Array.from({ length: 20_000 }, (_, index) => ({
     webhookId: "hook", deliveryId: `event-${index}`, runId: `run-${index}`, acceptedAt: Date.now(),
@@ -97,14 +97,14 @@ it("refuses fresh work instead of evicting unexpired retry identities at capacit
   disk.runs = [];
   writeFileSync(h.options.file, JSON.stringify(disk));
   const reloaded = new RoutineManager(h.options);
-  expect(reloaded.enqueueWebhook({ ...input, deliveryId: "event-0" })).toEqual({ id: "run-0" });
-  expect(() => reloaded.enqueueWebhook(input)).toThrow("retry history is full");
+  expect(await reloaded.enqueueWebhook({ ...input, deliveryId: "event-0" })).toEqual({ id: "run-0" });
+  await expect(reloaded.enqueueWebhook(input)).rejects.toThrow("retry history is full");
   expect(reloaded.listRuns()).toEqual([]);
 });
 
-it("restores pruned run history when the webhook disk commit fails at the retention limit", () => {
+it("restores pruned run history when the webhook disk commit fails at the retention limit", async () => {
   const h = harness();
-  h.manager.enqueueWebhook(input);
+  await h.manager.enqueueWebhook(input);
   const disk = JSON.parse(readFileSync(h.options.file, "utf8"));
   disk.runs = Array.from({ length: 2_000 }, (_, index) => ({
     ...disk.runs[0], id: `history-${index}`, deliveryId: `history-${index}`, status: "completed",
@@ -115,7 +115,7 @@ it("restores pruned run history when the webhook disk commit fails at the retent
   const saved = join(h.dir, "saved-routines.json");
   renameSync(h.options.file, saved);
   mkdirSync(h.options.file); // Fail the real atomic rename, after save() prunes.
-  expect(() => manager.enqueueWebhook({ ...input, deliveryId: "next" })).toThrow();
+  await expect(manager.enqueueWebhook({ ...input, deliveryId: "next" })).rejects.toThrow();
   expect(manager.listRuns()).toEqual(before);
   expect(manager.webhookRunReceipt(input.webhookId, "next")).toBeNull();
   rmSync(h.options.file, { recursive: true });
@@ -125,7 +125,7 @@ it("restores pruned run history when the webhook disk commit fails at the retent
     schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() },
   });
   expect(new RoutineManager(h.options).listRuns()).toEqual(before);
-  const accepted = manager.enqueueWebhook({ ...input, deliveryId: "next" });
+  const accepted = await manager.enqueueWebhook({ ...input, deliveryId: "next" });
   expect(manager.listRuns()).toHaveLength(2_000);
   expect(manager.listRuns().some((run) => run.id === "history-0")).toBe(false);
   expect(new RoutineManager(h.options).webhookRunReceipt(input.webhookId, "next")).toEqual({ id: accepted.id });
@@ -140,18 +140,20 @@ it.each(["capacity", "disk", "routine-write"] as const)("a rejected %s admission
     ...h.options, botState: () => "ready", createTask: (botId) => ({ threadId: `thread-${botId}` }),
     startTurn: async (botId) => { starts.push(botId); if (botId === "A") await held; },
   });
-  manager.enqueueWebhook({ ...input, botId: "A", deliveryId: "A" });
-  const second = manager.enqueueWebhook({ ...input, botId: "B", deliveryId: "B" });
-  await Promise.resolve();
-  expect(starts).toEqual(["A"]);
+  await manager.enqueueWebhook({ ...input, botId: "A", deliveryId: "A" });
+  const second = await manager.enqueueWebhook({ ...input, botId: "B", deliveryId: "B" });
+  await vi.waitFor(() => expect(starts).toEqual(["A"]));
   const internals = manager as unknown as {
     webhookRunReceipts: Array<{ webhookId: string; deliveryId: string; runId: string; acceptedAt: number }>;
+    saveDurable(): Promise<void>;
     save(): void;
   };
   if (failure === "capacity") {
     internals.webhookRunReceipts = Array.from({ length: 20_000 }, (_, index) => ({
       webhookId: "hook", deliveryId: `filler-${index}`, runId: `run-${index}`, acceptedAt: Date.now(),
     }));
+  } else if (failure === "disk") {
+    vi.spyOn(internals, "saveDurable").mockImplementationOnce(() => { throw new Error("disk full"); });
   } else {
     vi.spyOn(internals, "save").mockImplementationOnce(() => { throw new Error("disk full"); });
   }
@@ -160,7 +162,7 @@ it.each(["capacity", "disk", "routine-write"] as const)("a rejected %s admission
       schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() },
     })).toThrow("disk full");
   } else {
-    expect(() => manager.enqueueWebhook({ ...input, botId: "C", deliveryId: "C" })).toThrow();
+    await expect(manager.enqueueWebhook({ ...input, botId: "C", deliveryId: "C" })).rejects.toThrow();
   }
   release();
   await vi.waitFor(() => expect(starts).toEqual(["A", "B"]));

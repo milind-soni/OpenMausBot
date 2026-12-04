@@ -18,7 +18,7 @@ function waitsFor(settled: string[][]) {
   dirs.push(dir);
   return new WaitManager({
     file: join(dir, "waits.json"), probes: { stamp: async () => null }, sourceAlive: () => true, botBusy: () => false,
-    post: () => true, followUp: () => undefined, showCard: (wait) => `card-${wait.label}`, settleCard: (wait, how) => { settled.push([wait.label, how]); },
+    post: () => true, followUp: async () => {}, showCard: (wait) => `card-${wait.label}`, settleCard: (wait, how) => { settled.push([wait.label, how]); },
   });
 }
 

@@ -53,7 +53,7 @@ describe("the app-event service's Retry-After", () => {
       service: () => ({ available: true }),
       connectedApps: async () => ({ slack: { connected: true, accounts: [{ id: "account", status: "ACTIVE" }] } }),
       botState: () => "ready",
-      runs: { enqueue: () => ({ id: "run" }), merge: () => null, receipt: () => null, pending: () => 0, cancelQueued: () => {} },
+      runs: { enqueue: async () => ({ id: "run" }), merge: async () => null, receipt: () => null, pending: () => 0, cancelQueued: () => {} },
       sleep: (ms, signal) => {
         sleeping.resolve(ms);
         return new Promise<void>((resolve) => {

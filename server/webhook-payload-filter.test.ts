@@ -21,7 +21,7 @@ function harness() {
   const options: WebhookManagerOptions = {
     file: join(dir, "webhooks.json"),
     botState: () => "ready",
-    enqueue: (input) => {
+    enqueue: async (input) => {
       queued.push(input);
       return { id: `run-${++run}` };
     },
@@ -43,31 +43,31 @@ describe("webhook payload filter", () => {
     expect(unmatchedPayloadField({ toString: "x" }, {})).toBe("toString");
   });
 
-  it("records a call that does not match as ignored and starts no run; a matching call runs", () => {
+  it("records a call that does not match as ignored and starts no run; a matching call runs", async () => {
     const h = harness();
     const { webhook, secret } = h.manager.create({ name: "Doorbell", prompt: "Answer it", botId: "maus-1", payloadFilter: { " status ": " ring ", "visitor.known": "" } });
     expect(webhook.payloadFilter).toEqual({ status: "ring" });
 
-    expect(h.manager.receive(webhook.endpointId, secret, { payload: { status: "idle" }, deliveryId: "d-1" })).toMatchObject({ ignored: true });
+    expect(await h.manager.receive(webhook.endpointId, secret, { payload: { status: "idle" }, deliveryId: "d-1" })).toMatchObject({ ignored: true });
     expect(h.queued).toHaveLength(0);
     expect(h.manager.listAttempts().find((attempt) => attempt.outcome === "ignored")).toMatchObject({ outcome: "ignored", reason: "Field “status” does not match the payload filter" });
 
-    expect(h.manager.receive(webhook.endpointId, secret, { payload: { status: "RING" }, deliveryId: "d-2" })).toMatchObject({ duplicate: false });
+    expect(await h.manager.receive(webhook.endpointId, secret, { payload: { status: "RING" }, deliveryId: "d-2" })).toMatchObject({ duplicate: false });
     expect(h.queued).toHaveLength(1);
   });
 
-  it("keeps the filter across a restart and an unrelated edit, removes it with null or {}, and lets Run now through", () => {
+  it("keeps the filter across a restart and an unrelated edit, removes it with null or {}, and lets Run now through", async () => {
     const h = harness();
     const { webhook, secret } = h.manager.create({ name: "Doorbell", prompt: "Answer it", botId: "maus-1", payloadFilter: { status: "ring" } });
     const reloaded = new WebhookManager(h.options);
     expect(reloaded.list()[0]!.payloadFilter).toEqual({ status: "ring" });
     expect(reloaded.update(webhook.id, { name: "Front door" })!.payloadFilter).toEqual({ status: "ring" });
 
-    expect(reloaded.test(webhook.id)).toMatchObject({ duplicate: false });
+    expect(await reloaded.test(webhook.id)).toMatchObject({ duplicate: false });
     expect(h.queued).toHaveLength(1);
 
     expect(reloaded.update(webhook.id, { payloadFilter: {} })!.payloadFilter).toBeUndefined();
-    expect(reloaded.receive(webhook.endpointId, secret, { payload: { status: "idle" }, deliveryId: "d-3" })).not.toMatchObject({ ignored: true });
+    expect(await reloaded.receive(webhook.endpointId, secret, { payload: { status: "idle" }, deliveryId: "d-3" })).not.toMatchObject({ ignored: true });
     expect(reloaded.update(webhook.id, { payloadFilter: { status: "ring" } })!.payloadFilter).toEqual({ status: "ring" });
     expect(reloaded.update(webhook.id, { payloadFilter: null })!.payloadFilter).toBeUndefined();
   });

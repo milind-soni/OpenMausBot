@@ -285,7 +285,7 @@ describe("createHandedClose", () => {
       let close: ReturnType<typeof createHandedClose> | undefined;
       const waits = new WaitManager({
         file: join(dir, "waits.json"), now: () => Date.now(), probes: { stamp: async () => (report.there ? { size: 4, mtimeMs: 1 } : null) },
-        sourceAlive: () => true, botBusy: () => false, post, followUp: () => {}, showCard: () => "card-1", settleCard: () => {},
+        sourceAlive: () => true, botBusy: () => false, post, followUp: async () => {}, showCard: () => "card-1", settleCard: () => {},
         ended: (wait) => close?.look(wait.botId),
       });
       close = w.start({ waitArmed: (botId, threadId) => waits.all().some((wait) => wait.botId === botId && wait.threadId === threadId) });

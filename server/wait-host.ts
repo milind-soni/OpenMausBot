@@ -13,7 +13,7 @@ export interface WaitHostDeps {
   threadBusy(botId: string, threadId: string): boolean;
   wrote(bot: BotRecord, threadId: string): void;
   notify(notification: Notification | null): void;
-  enqueue(input: Parameters<RoutineManager["enqueueWebhook"]>[0]): { id: string };
+  enqueue(input: Parameters<RoutineManager["enqueueWebhook"]>[0]): Promise<{ id: string }>;
   cloudHome: boolean;
   now?: () => number;
 }
@@ -148,8 +148,8 @@ export function createWaitHost(deps: WaitHostDeps): Pick<WaitManagerOptions, "so
       if (notice.status === "fired") deps.notify(buildNotification("wait", bot, wait.threadId, notice.text, { avatarUrl: bot.avatarUrl }));
       return true;
     },
-    followUp(wait) {
-      deps.enqueue({
+    async followUp(wait) {
+      await deps.enqueue({
         webhookId: `wait:${wait.id}`,
         webhookName: wait.label,
         prompt: `[Wait finished: ${wait.label}] ${wait.followUp}`,
