@@ -26,6 +26,34 @@ export function modelAcceptsImageInput(target: ProviderInstance, model: string):
   return listed !== undefined && listed.local?.vision !== false;
 }
 
+type ImageRouteOwner = { imageModelSelection?: ModelSelection };
+
+export function renameImageSelections(
+  bot: ImageRouteOwner & { tasks?: readonly ImageRouteOwner[] },
+  ids: ReadonlyMap<string, string>,
+): boolean {
+  let renamed = false;
+  for (const owner of [bot, ...(bot.tasks ?? [])]) {
+    const instanceId = owner.imageModelSelection && ids.get(owner.imageModelSelection.instanceId);
+    if (!owner.imageModelSelection || !instanceId) continue;
+    owner.imageModelSelection = { ...owner.imageModelSelection, instanceId };
+    renamed = true;
+  }
+  return renamed;
+}
+
+export function clearRetiredImageSelections(
+  bot: ImageRouteOwner & { tasks?: readonly ImageRouteOwner[] },
+  ids: ReadonlySet<string>,
+  botPatch: ImageRouteOwner,
+  taskPatches: ImageRouteOwner[],
+): void {
+  if (bot.imageModelSelection && ids.has(bot.imageModelSelection.instanceId)) botPatch.imageModelSelection = undefined;
+  (bot.tasks ?? []).forEach((task, index) => {
+    if (task.imageModelSelection && ids.has(task.imageModelSelection.instanceId)) taskPatches[index]!.imageModelSelection = undefined;
+  });
+}
+
 const hasMedia = (resolved: { images: readonly unknown[]; videos: readonly unknown[] }) => resolved.images.length > 0 || resolved.videos.length > 0;
 
 /** Whether a room turn starts with media: its continuation notes, or the user line it answers. */

@@ -23,6 +23,9 @@ export type RequestAuth =
     companionDevice?: string;
     /** Set only when the desktop's capability came from no browser page: the app's own main process (move-back.ts). */
     desktopMain?: true;
+    /** Set only for a person at this computer: the desktop app's own window or main process with its verified capability,
+     * or, on a development server run from source, this machine's own browser. Never a phone, a proxy or another machine. */
+    desktopViewer?: true;
   }
   | { kind: "session"; session: SessionRecord; via: "bearer" | "cookie" | "ticket"; scopes: readonly Scope[] };
 
@@ -805,7 +808,16 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
       }
       return { auth: { kind: "loopback", scopes: SERVICE_SCOPES, trust: "service" }, status: 401, error: "" };
     }
-    return { auth: { kind: "loopback", scopes: LOOPBACK_SCOPES, ...(desktopOwner && !fromBrowser(req) ? { desktopMain: true as const } : {}) }, status: 401, error: "" };
+    const atThisComputer = req.headers["x-openmausbot-companion"] === undefined
+      && (desktopOwner || (options.loopbackMutationToken === undefined && options.trustLocalBrowser === true && fromBrowser(req)));
+    return {
+      auth: {
+        kind: "loopback", scopes: LOOPBACK_SCOPES,
+        ...(desktopOwner && !fromBrowser(req) ? { desktopMain: true as const } : {}),
+        ...(atThisComputer ? { desktopViewer: true as const } : {}),
+      },
+      status: 401, error: "",
+    };
   }
 
   if (proxied) {

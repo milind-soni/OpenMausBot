@@ -35,6 +35,8 @@ export interface RailPlace {
   offline?: true;
   /** When the Admin last heard from it (ms). */
   lastSeenAt?: number;
+  /** A server saved by hand that can't be used now, as this computer's own checks found it: why, as a code. */
+  reach?: import("./place-reach.mjs").PlaceReach;
   /** Signed in, but only reachable on its own network: nothing to open from here. */
   ownNetwork?: true;
   /** Signed in and reachable, but not connected to this app yet: a click shows how to connect it. */

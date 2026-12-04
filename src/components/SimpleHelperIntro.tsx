@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/cn";
 import { introChips, introStaged, stageIntro, useWelcomingBot } from "@/lib/default-bot";
+import { offersNotificationChip, useNotificationStatus } from "@/lib/notification-status";
 import { activeLocale, t } from "@/lib/i18n";
 import { detectSetupWithin, localSetupImport, setupImportApi } from "@/lib/setup-import";
 import { api, type Bot, type InstanceInfo, type Message } from "@/state/store";
@@ -160,6 +161,7 @@ export function SimpleHelperIntro({ botId, threadId, message, answered, followup
   const said = followup?.helperFollowup ?? posted ?? local;
   const facts = said && connects !== undefined ? { connects, ...said } : said;
   const { shown, staged } = useArrival((first || due) && !seen.current, ai !== "none", facts !== null);
+  const notifications = useNotificationStatus().status;
   if (hidden) return null;
 
   const bubbles = [...lines.slice(0, Math.min(shown, 3)), ...(shown >= 5 && facts ? [followupLine(facts)] : [])];
@@ -172,6 +174,7 @@ export function SimpleHelperIntro({ botId, threadId, message, answered, followup
     appsConnected: Boolean(look.apps?.length),
     phonePaired: look.phonePaired,
     importFound: look.importFound,
+    notificationsOff: offersNotificationChip(notifications),
   });
   const typing = staged && ai !== "none" && shown === 4 && Boolean(bot);
   return (

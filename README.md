@@ -479,9 +479,13 @@ see [Other model providers](apps/docs/content/docs/providers/model-providers.mdx
 
 ## Privacy
 
-Usage analytics are optional and anonymous: product events and a once-a-day count of what is set up, never keys,
-names, addresses or conversations. Turn them off in Settings → General → Usage analytics;
-[`docs/analytics.md`](docs/analytics.md) lists every event and property.
+Settings → Privacy starts with **Off the grid** (off by default, or `OMB_OFF_THE_GRID=1` on a server): on, MausBot sends
+nothing about you or how you use it. Under it are two switches, both on by default. **Share usage data and fetch website icons** sends anonymous
+product events, @devs bug reports and requests for icons the app does not ship; turning it off also asks Gemini CLI,
+Qwen Code and Kimi CLI to turn off their own telemetry. **Daily check-in** sends one anonymous event a day so active installs can be counted. Never
+keys, names, addresses or conversations. On a server, `OMB_TELEMETRY=0` or `DO_NOT_TRACK=1` turns the first off for every
+page, and `OMB_DAILY_CHECKIN=0` the second. [`docs/analytics.md`](docs/analytics.md) lists everything each one sends and
+every host MausBot contacts.
 
 ## Support the project
 

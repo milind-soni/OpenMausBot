@@ -14,9 +14,9 @@ import { DATA_DIR, EVENTS_DIR, NATIVE_DIR, loadBrowserProfileIdAliases } from ".
 import * as mdb from "./message-db.ts";
 import { forgetBotMemoryJournal, journalFile } from "./memory-journal.ts";
 import { runCommand, type Command } from "./commands.ts";
-import { workspaceDir } from "./workspace.ts";
+import { workspaceDir } from "./workspace.ts"; import { taskIn } from "./thread-lookup.ts";
 import type { Destination } from "./surface.ts";
-import { newId, type ModelSelection } from "./contracts.ts";
+import { newId, type ModelSelection } from "./contracts.ts"; import { clearRetiredImageSelections, renameImageSelections } from "./image-model-route.ts";
 import { pickBotName } from "./names.ts";
 import { rotationColor } from "./bot-look.ts";
 import { redactBotAuthored } from "./message-redaction.ts";
@@ -1665,15 +1665,11 @@ export class Store {
     for (const bot of this.bots) {
       let dirty = false;
       const selected = ids.get(bot.modelSelection.instanceId);
-      if (selected) { bot.modelSelection = { ...bot.modelSelection, instanceId: selected }; dirty = true; } const startsOn = bot.newThreadModel && ids.get(bot.newThreadModel.instanceId); if (startsOn) { bot.newThreadModel = { ...bot.newThreadModel!, instanceId: startsOn }; dirty = true; }
-      const botImage = bot.imageModelSelection && ids.get(bot.imageModelSelection.instanceId);
-      if (bot.imageModelSelection && botImage) { bot.imageModelSelection = { ...bot.imageModelSelection, instanceId: botImage }; dirty = true; }
+      if (selected) { bot.modelSelection = { ...bot.modelSelection, instanceId: selected }; dirty = true; } const startsOn = bot.newThreadModel && ids.get(bot.newThreadModel.instanceId); if (startsOn) { bot.newThreadModel = { ...bot.newThreadModel!, instanceId: startsOn }; dirty = true; } if (renameImageSelections(bot, ids)) dirty = true;
       if (touches(bot.resumeCursors)) { bot.resumeCursors = rename(bot.resumeCursors); dirty = true; }
       for (const task of bot.tasks ?? []) {
         const taskSelected = task.modelSelection && ids.get(task.modelSelection.instanceId);
         if (task.modelSelection && taskSelected) { task.modelSelection = { ...task.modelSelection, instanceId: taskSelected }; dirty = true; }
-        const taskImage = task.imageModelSelection && ids.get(task.imageModelSelection.instanceId);
-        if (task.imageModelSelection && taskImage) { task.imageModelSelection = { ...task.imageModelSelection, instanceId: taskImage }; dirty = true; }
         if (touches(task.resumeCursors)) { task.resumeCursors = rename(task.resumeCursors); dirty = true; }
         if (task.handedMessages && touches(task.handedMessages)) { task.handedMessages = rename(task.handedMessages); dirty = true; }
         const last = task.lastInstanceId && ids.get(task.lastInstanceId);
@@ -1715,8 +1711,7 @@ export class Store {
         const kept = bot.fallback.filter(candidate => !retired(candidate));
         patch.fallback = kept.length ? kept : undefined;
       }
-      if (retired(bot.imageModelSelection)) patch.imageModelSelection = undefined;
-      if (touches(bot.resumeCursors)) patch.resumeCursors = without(bot.resumeCursors); if (retired(bot.newThreadModel)) patch.newThreadModel = undefined;
+      if (touches(bot.resumeCursors)) patch.resumeCursors = without(bot.resumeCursors); if (retired(bot.newThreadModel)) patch.newThreadModel = undefined; clearRetiredImageSelections(bot, ids, patch, tasks);
       const computer = patch.computer ?? bot.computer;
       const cloudAfterMove = (pin: TaskRecord["surface"], pinSource: TaskRecord["surfaceSource"]): Pick<ComputerEngineMove, "cloud" | "noComputer"> => {
         const place = pin ?? bot.computer;
@@ -1736,7 +1731,6 @@ export class Store {
           });
         }
         const moved = task.modelSelection ? retired(task.modelSelection) : botMoved;
-        if (retired(task.imageModelSelection)) taskPatch.imageModelSelection = undefined;
         if (moved) {
           if (!botMoved && computer === undefined && task.surface === undefined && keepsCloud) {
             taskPatch.surface = "cloud";
@@ -1975,7 +1969,7 @@ export class Store {
   }
 
   taskByThread(botId: string, threadId: string): TaskRecord | undefined {
-    return this.own(botId)?.tasks?.find((t) => t.threadId === threadId);
+    return taskIn(this.own(botId)?.tasks, threadId);
   }
 
   workThread(botId: string, fromBotId: string, fromThreadId: string, roomLane = false, also: (task: TaskRecord) => boolean = () => true): TaskRecord | undefined {

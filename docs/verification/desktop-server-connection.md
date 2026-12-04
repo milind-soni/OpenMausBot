@@ -103,7 +103,7 @@ remembered for that workspace identity and paired session, not repeated on
 every switch. A different sign-in or server identity requires a new review.
 Older servers need updating before they advertise this capability.
 
-**Choose access**, or **Settings → Servers → Computer access**:
+**Choose access**, or **Settings → This app → Your computers → Computer access**:
 
 - Pick specific folders. They start read-only; **Allow edits** permits create
   and hash-guarded overwrite, not delete. Paths stay inside the chosen folder;

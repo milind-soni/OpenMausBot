@@ -1,4 +1,5 @@
 import { t } from "@/lib/i18n";
+import { useActiveLocale } from "@/lib/use-active-locale";
 import type { LocaleKey } from "@/locales";
 import { Select } from "../Select";
 import type { ThreadFilter, ThreadOwner, ThreadStatus } from "./thread-filter";
@@ -13,6 +14,7 @@ const STATUSES: ReadonlyArray<{ status: ThreadStatus; label: LocaleKey }> = [
 export function ThreadFilterBar({ owners, filter, onChange }: {
   owners: readonly ThreadOwner[]; filter: ThreadFilter; onChange(filter: ThreadFilter): void;
 }) {
+  useActiveLocale();
   return (
     <div data-inbox-thread-filter className="flex items-center gap-2 border-t border-hairline/40 px-[13px] py-2">
       <Select variant="quiet" size="sm" className="min-w-0 flex-1" data-inbox-filter-owner aria-label={t("inbox.filter.owner")}
