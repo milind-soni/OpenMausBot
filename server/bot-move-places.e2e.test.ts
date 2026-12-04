@@ -9,7 +9,7 @@ import { peerKey } from "./bot-link/protocol.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 let fx: OwnHomeFixture;
-let garage: OwnServer, family: OwnServer;
+let garage: OwnServer, family: OwnServer, office: OwnServer;
 let garageTeam: { id: string; name: string };
 const LAPTOP = { id: "computer-inst-work-laptop", name: "Work laptop" };
 const NOT_ONE_OWNER = "Other people can sign in here, so bots don't move to or from this place.";
@@ -18,6 +18,7 @@ beforeAll(async () => {
   fx = await launchOwnHomeFixture();
   garage = await fx.addServer("Garage server");
   family = await fx.addServer("Family server", { OMB_SIGNIN_MEMBER_EMAILS: "friend@example.test" });
+  office = await fx.addServer("Office server", { OMB_SIGNIN_EMAILS: "one@example.test,two@example.test" });
   garageTeam = { id: `place-s${peerKey((await described(garage.base)).environmentId)}`, name: "Garage server" };
 }, hostTimeout(120_000));
 afterAll(async () => { await fx?.close(); });
@@ -39,16 +40,20 @@ async function guestSignsIn(owner: Side, base: string) {
   expect(paired.status).toBe(200);
 }
 
-it("a computer and a server that is one person's alone say they move one bot; a server with other people on it does not, and answers its owner 403", async () => {
+it("a computer and a server that is one person's alone say they move one bot; a server with members, or with a second owner, does not, and answers an admin 403", async () => {
   expect((await described(fx.desktopBase)).capabilities.botMove).toBe(1);
   expect((await described(garage.base)).capabilities).toMatchObject({ botMove: 1, move: 1 });
-  expect((await described(family.base)).capabilities.botMove).toBeUndefined();
-  const theirs = await make(family.as, "Shared");
-  expect((await family.as("GET", `/api/bot-moves/${theirs.id}`)).status).toBe(403);
-  expect((await family.as("GET", `/api/bot-moves/${theirs.id}/size`)).status).toBe(403);
-  expect((await move(family.as, theirs.id, { state: "place-moving", team: LAPTOP })).status).toBe(403);
-  expect((await arriving(family.as, "rover-0001", LAPTOP)).status).toBe(403);
-  expect(live(await botOn(family.as, theirs.id))).toBe(true);
+  for (const shared of [family, office]) {
+    expect((await described(shared.base)).capabilities.botMove, shared.name).toBeUndefined();
+    const theirs = await make(shared.as, "Shared");
+    expect((await shared.as("GET", `/api/bot-moves/${theirs.id}`)).status, shared.name).toBe(403);
+    expect((await shared.as("GET", `/api/bot-moves/${theirs.id}/size`)).status, shared.name).toBe(403);
+    for (const state of ["place-moving", "place-returning", "place-moved"]) expect((await move(shared.as, theirs.id, { state, team: LAPTOP })).status, `${shared.name} ${state}`).toBe(403);
+    expect((await shared.as("DELETE", `/api/bot-moves/${theirs.id}`)).status, shared.name).toBe(403);
+    expect((await arriving(shared.as, "rover-0001", LAPTOP)).status, shared.name).toBe(403);
+    expect(await botOn(shared.as, "rover-0001"), shared.name).toBeUndefined();
+    expect(live(await botOn(shared.as, theirs.id)), shared.name).toBe(true);
+  }
 }, hostTimeout(60_000));
 
 it("the server holds its own bot for a move, lets it go when the move stops, and says how much the move would carry", async () => {
