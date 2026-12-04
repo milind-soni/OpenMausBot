@@ -79,6 +79,39 @@ describe("the terminal sign-in route", () => {
     expect(failing.revoked).toEqual(["s1"]);
   });
 
+  it("awaits the opened callback before the allow response", async () => {
+    let openedResolved = false;
+    const { ask, call } = await listen({
+      opened: async () => { await Promise.resolve(); openedResolved = true; },
+    });
+    const request = await ask();
+    const response = await call("POST", `/api/auth/cli-login/${request.body.id}/allow`, {});
+    expect(response.status).toBe(200);
+    expect(openedResolved).toBe(true);
+  });
+
+  it("awaits the opened callback before the allow response even when it is async", async () => {
+    let order: string[] = [];
+    const { ask, call } = await listen({
+      opened: async () => { await Promise.resolve(); order.push("opened"); },
+    });
+    const request = await ask();
+    order.push("before");
+    await call("POST", `/api/auth/cli-login/${request.body.id}/allow`, {});
+    order.push("after");
+    expect(order).toEqual(["before", "opened", "after"]);
+  });
+
+  it("lets the opened callback failure set the request to failed", async () => {
+    const { ask, call } = await listen({
+      opened: async () => { throw new Error("opened failed"); },
+    });
+    const request = await ask();
+    const response = await call("POST", `/api/auth/cli-login/${request.body.id}/allow`, {});
+    expect(response.status).toBe(403);
+    expect(response.body).toMatchObject({ error: "opened failed" });
+  });
+
   it("ends a request nobody answers after ten minutes", async () => {
     const { ask, call, later } = await listen();
     const request = await ask();

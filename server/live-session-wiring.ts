@@ -17,7 +17,7 @@ export interface LiveSessionWiringInput {
   cloudHome: boolean;
   othersOnLoopback(): boolean;
   /** Saves the Fish Audio or ElevenLabs agent the harness set up, with the account it belongs to. */
-  saveAgent(agent: Required<Pick<LiveConfig, "fishAgentId" | "fishAgentFor" | "fishAgentLanguage">> | Required<Pick<LiveConfig, "elevenlabsAgentId" | "elevenlabsAgentFor">>): void;
+  saveAgent(agent: Required<Pick<LiveConfig, "fishAgentId" | "fishAgentFor" | "fishAgentLanguage">> | Required<Pick<LiveConfig, "elevenlabsAgentId" | "elevenlabsAgentFor">>): Promise<void>;
   /** The app's language, which a Fish Audio agent speaks; English when unset. */
   language?(): string | undefined;
   codex?(): LiveCodexCli | null;
@@ -45,7 +45,7 @@ export function liveSessionWiring(input: LiveSessionWiringInput): {
 
   const setUpAgent = async (key: string, endpoint: LiveEndpoint, language: string): Promise<LiveEndpoint> => {
     const fishAgentId = await setUpFishAgent(key, endpoint, (input.productName ?? productName)(), language, fetchImpl);
-    input.saveAgent({ fishAgentId, fishAgentFor: fishKeyPrint(key), fishAgentLanguage: language });
+    await input.saveAgent({ fishAgentId, fishAgentFor: fishKeyPrint(key), fishAgentLanguage: language });
     return { ...endpoint, model: fishAgentId };
   };
 
@@ -60,7 +60,7 @@ export function liveSessionWiring(input: LiveSessionWiringInput): {
       } catch {
         return;
       }
-      input.saveAgent({ fishAgentId: endpoint.model, fishAgentFor: fishKeyPrint(key), fishAgentLanguage: language });
+      await input.saveAgent({ fishAgentId: endpoint.model, fishAgentFor: fishKeyPrint(key), fishAgentLanguage: language });
     });
     languageChange = change.catch(() => undefined);
     return change;
@@ -85,7 +85,7 @@ export function liveSessionWiring(input: LiveSessionWiringInput): {
 
   const setUpElevenLabs = async (key: string, endpoint: LiveEndpoint): Promise<LiveEndpoint> => {
     const elevenlabsAgentId = await setUpElevenLabsAgent(key, endpoint, (input.productName ?? productName)(), fetchImpl);
-    input.saveAgent({ elevenlabsAgentId, elevenlabsAgentFor: fishKeyPrint(key) });
+    await input.saveAgent({ elevenlabsAgentId, elevenlabsAgentFor: fishKeyPrint(key) });
     return { ...endpoint, model: elevenlabsAgentId };
   };
 

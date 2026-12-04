@@ -149,7 +149,7 @@ export function createCliLogin(deps: CliLoginDeps) {
     return true;
   }
 
-  function allow(request: CliLoginRequest): void {
+  async function allow(request: CliLoginRequest): Promise<void> {
     let opened: ReturnType<typeof deps.sessions.openPairing>;
     try {
       opened = deps.sessions.openPairing({ scopes: request.scopes, label: request.label });
@@ -164,7 +164,13 @@ export function createCliLogin(deps: CliLoginDeps) {
       request.error = exchanged.error;
       return;
     }
-    deps.opened?.(exchanged.session);
+    try {
+      await deps.opened?.(exchanged.session);
+    } catch (error) {
+      request.state = "failed";
+      request.error = error instanceof Error ? error.message : String(error);
+      return;
+    }
     Object.assign(request, { state: "allowed", token: exchanged.token, session: exchanged.session, answeredAt: now() });
   }
 
@@ -180,7 +186,7 @@ export function createCliLogin(deps: CliLoginDeps) {
     const request = waiting().find((candidate) => candidate.id === answer[1]);
     if (!request) return void json(res, 404, { error: "that sign-in request ended" });
     if (answer[2] === "deny") Object.assign(request, { state: "denied", answeredAt: now() });
-    else allow(request);
+    else await allow(request);
     deps.changed();
     json(res, request.state === "failed" ? 403 : 200, request.state === "failed" ? { error: request.error } : { ok: true, state: request.state });
   };

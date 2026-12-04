@@ -21,8 +21,10 @@ export interface MeRouteDeps {
   profile(session: SessionRecord): MemberProfile;
   save(session: SessionRecord, patch: MemberProfilePatch): MemberProfile;
   /** `fillEmpty`: the desktop app's one-time seed from the person's own computer (seedMemberProfile). */
-  seed(session: SessionRecord, offer: { name?: string; avatarUrl?: string }): { profile: MemberProfile; filled: SeedField[] };
-  seeded(session: SessionRecord): SeedField[];
+  seed(session: SessionRecord, offer: { name?: string; avatarUrl?: string }): Promise<{ profile: MemberProfile; filled: SeedField[] }>;
+  seeded(session: SessionRecord): Promise<SeedField[]>;
+  /** Drain any pending server-profile clear after a save that may have adopted it. */
+  drainServerProfileClear(): Promise<void>;
   /** After a save: the person's own windows and phones show it. */
   changed(): void;
   /** On a self-hosted server: the names people chose, and what each is called now (`shownAs`). Null anywhere else. */
@@ -62,7 +64,7 @@ export function createMeRoutes(deps: MeRouteDeps): RouteHandler {
       if (given.welcomed === undefined && given.hints === undefined) return json(res, 400, { error: "send { welcomed: true } or { hints }" });
       return json(res, 200, { welcome: deps.welcome.save(personKey(session), { ...(given.welcomed ? { welcomed: true as const } : {}), ...(given.hints ? { hints: given.hints as string[] } : {}) }) });
     }
-    if (method === "GET") return json(res, 200, { team, ...deps.profile(session), seeded: deps.seeded(session), welcome: deps.welcome.read(personKey(session)) });
+    if (method === "GET") return json(res, 200, { team, ...deps.profile(session), seeded: await deps.seeded(session), welcome: deps.welcome.read(personKey(session)) });
     if (method !== "PUT") return json(res, 405, { error: "method not allowed" });
     const body = await readBody(req, 64 * 1024);
     const given = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
@@ -79,11 +81,12 @@ export function createMeRoutes(deps: MeRouteDeps): RouteHandler {
     if (patch.name !== undefined && patch.name.trim().length > PERSON_NAME_MAX) return json(res, 400, { error: `Your name is at most ${PERSON_NAME_MAX} characters` });
     if (patch.avatarUrl && !botAvatarUrlSchema.safeParse(patch.avatarUrl).success) return json(res, 400, { error: "Your picture must be one you uploaded here" });
     if (given.fillEmpty === true) {
-      const { profile, filled } = deps.seed(session, patch);
+      const { profile, filled } = await deps.seed(session, patch);
       if (filled.length) deps.changed();
       return json(res, 200, { team, ...profile, filled });
     }
     const saved = deps.save(session, patch);
+    await deps.drainServerProfileClear();
     deps.changed();
     return json(res, 200, { team, ...saved });
   };

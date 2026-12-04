@@ -20,7 +20,7 @@ type Plan = (current: string) => { next: string; count: number } | null;
 
 export interface AboutMeDeps {
   read(): string;
-  write(text: string): void;
+  write(text: string): Promise<void>;
   /** Clients are told after the learned facts are recorded, so a reload sees both. */
   changed(): void;
   today(): string;
@@ -41,18 +41,18 @@ export function createAboutMe(deps: AboutMeDeps) {
     return { plan, facts: () => facts };
   };
   return {
-    learn(from: { botId: string; botName: string }, texts: readonly string[]): number {
+    async learn(from: { botId: string; botName: string }, texts: readonly string[]): Promise<number> {
       const { plan, facts } = learnPlan(from, texts);
       if (deps.person) return deps.person(from.botId, plan);
       const planned = plan(deps.read());
       if (!planned) return 0;
-      deps.write(planned.next);
+      await deps.write(planned.next);
       commitLearned(facts());
       deps.changed();
       return planned.count;
     },
     /** The facts removed from the About me of the person whose conversation `layer` is. */
-    forget(layer: string, mentions: (text: string) => boolean): string[] {
+    async forget(layer: string, mentions: (text: string) => boolean): Promise<string[]> {
       let removed: string[] = [];
       const plan: Plan = (current) => {
         const kept = withoutMentionedLines(current, mentions);
@@ -65,7 +65,7 @@ export function createAboutMe(deps: AboutMeDeps) {
       }
       const planned = plan(deps.read());
       if (!planned) return [];
-      deps.write(planned.next);
+      await deps.write(planned.next);
       deps.changed();
       return removed;
     },

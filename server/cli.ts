@@ -953,7 +953,7 @@ export async function runOnboardingCommand(
         }),
       });
       launch = { ...result.options, phone: result.phone };
-      saveCliStartup(options.dataDir, startupPreferences(launch));
+      await saveCliStartup(options.dataDir, startupPreferences(launch));
     }
     if (options.command === "setup") {
       io.log(`\nAll set. Start with: ${cliPrefix()}`);

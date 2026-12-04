@@ -23,7 +23,7 @@ function selfHosted(names: MeRouteDeps["names"]) {
     team: null, session: (auth) => (auth.kind === "session" ? auth.session : null), changed, names,
     welcome: { read: () => { throw new Error("no welcome off a team"); }, save: () => { throw new Error("no welcome off a team"); } },
     profile: () => { throw new Error("no member profile off a team"); }, save: () => { throw new Error("no member profile off a team"); },
-    seed: () => { throw new Error("no member profile off a team"); }, seeded: () => [],
+    seed: () => { throw new Error("no member profile off a team"); }, seeded: () => Promise.resolve([]), drainServerProfileClear: () => Promise.resolve(),
   });
   return { routes, changed };
 }

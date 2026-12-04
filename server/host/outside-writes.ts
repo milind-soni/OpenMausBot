@@ -20,7 +20,7 @@ export interface OutsideWriteDeps {
   store: Pick<Store, "appendMessage" | "messagesFor" | "patchMessage" | "botByThread" | "bot" | "group" | "patchGroup">;
   language(threadId: string): string | undefined;
   /** The error in words when it could not be written, or null. */
-  writeMemory(botId: string, threadId: string, change: { action: string; text?: string; oldText?: string; until?: string }): string | null;
+  writeMemory(botId: string, threadId: string, change: { action: string; text?: string; oldText?: string; until?: string }): Promise<string | null>;
   decide(row: Omit<DecisionRow, "at">): void;
   notify(notification: Notification | null): void;
 }
@@ -30,11 +30,11 @@ const speaker = (bot: Pick<BotRecord, "id" | "name" | "color">) => ({ botId: bot
 export function createOutsideWrites(deps: OutsideWriteDeps) {
   const { store } = deps;
 
-  function apply(write: Write, threadId: string, botId: string | undefined): string | null {
+  async function apply(write: Write, threadId: string, botId: string | undefined): Promise<string | null> {
     if (write.kind === "room-bulletin") return store.group(write.roomId) && store.patchGroup(write.roomId, { bulletin: write.bulletin }) ? null : "The room no longer exists.";
     if (!botId) return "The bot no longer exists.";
     const { kind: _kind, ...change } = write;
-    return deps.writeMemory(botId, threadId, change);
+    return await deps.writeMemory(botId, threadId, change);
   }
 
   function propose(from: Pick<BotRecord, "id" | "name" | "color">, threadId: string, title: string, subtitle: string, write: Write) {
@@ -67,7 +67,7 @@ export function createOutsideWrites(deps: OutsideWriteDeps) {
     },
 
     /** A person's answer to the card; null when the request is not one of these cards. */
-    resolve(threadId: string, requestId: string, behavior: string): { ok: true; outcome: string; alreadySettled?: true } | null {
+    async resolve(threadId: string, requestId: string, behavior: string): Promise<{ ok: true; outcome: string; alreadySettled?: true } | null> {
       const message = store.messagesFor(threadId).find((line) => line.card?.requestId === requestId && line.card.outsideWrite);
       const card = message?.card;
       const write = card?.outsideWrite;
@@ -76,7 +76,7 @@ export function createOutsideWrites(deps: OutsideWriteDeps) {
       const botId = message.from?.botId ?? store.botByThread(threadId)?.id;
       const bot = botId ? store.bot(botId) : undefined;
       const allowed = behavior === "allow";
-      const problem = allowed ? apply(write, threadId, botId) : null;
+      const problem = allowed ? await apply(write, threadId, botId) : null;
       store.patchMessage(threadId, message.id, { card: { ...card, answered: !allowed ? "deny" : problem ? "unavailable" : "allow", ...(problem ? { dismissed: true } : {}) } });
       deps.decide({ threadId, requestId, botId, botName: bot?.name, tool: TOOL, summary: card.title, decision: allowed && !problem ? "user-approved" : "user-denied", source: "user" });
       return { ok: true, outcome: !allowed ? "rejected" : problem ? "unavailable" : "allowed-once" };

@@ -83,17 +83,17 @@ export interface PreferenceTarget {
   /** Their name on a Team Cloud, for the bot's words; none for the one person of a desktop or My Cloud. */
   person?: string;
   /** Adds the line; 0 when it was there already or the person removed it before. */
-  save(text: string): number;
+  save(text: string): Promise<number>;
 }
 
 /** memory_update from a bot's turn. forget takes the passage in oldText; `aboutMe` is null when this conversation may not
  * change the person's About me. prefer saves one standing preference into the About me of the person who began this
  * work, which every bot reads, so nothing has to be passed on to each bot; `prefer` is null when no one person began it. */
-export function botMemoryUpdate(
+export async function botMemoryUpdate(
   layer: string,
   body: { action?: unknown; text?: unknown; oldText?: unknown; until?: unknown },
   opts: { source: string; aboutMe: Pick<AboutMe, "forget"> | null; prefer?: PreferenceTarget | null },
-): BotMemoryResult {
+): Promise<BotMemoryResult> {
   if (body.action === "prefer") {
     const text = typeof body.text === "string" ? body.text.replace(/\s+/g, " ").trim() : "";
     if (!text || text.length > PREFERENCE_CHARS) {
@@ -104,7 +104,7 @@ export function botMemoryUpdate(
     }
     // Said again now, it holds again, even after the person had it forgotten.
     clearForgotten(text);
-    return { ok: true, preference: opts.prefer.save(text) > 0 ? "saved" : "known", ...(opts.prefer.person ? { person: opts.prefer.person } : {}) };
+    return { ok: true, preference: (await opts.prefer.save(text)) > 0 ? "saved" : "known", ...(opts.prefer.person ? { person: opts.prefer.person } : {}) };
   }
   if (body.action === "forget") {
     const passage = typeof body.oldText === "string" ? body.oldText : "";
@@ -112,7 +112,7 @@ export function botMemoryUpdate(
     if (!mentions) return { ok: false, code: "invalid", error: "forget needs old_text: a few words that name what to forget, at least three letters." };
     const forgotten = forgetInNotes(layer, mentions);
     if (!opts.aboutMe) return { ok: true, forgotten, aboutMe: [] };
-    const aboutMe = opts.aboutMe.forget(layer, mentions);
+    const aboutMe = await opts.aboutMe.forget(layer, mentions);
     rememberForgotten(passage, mentions);
     return { ok: true, forgotten, aboutMe };
   }

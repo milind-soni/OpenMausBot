@@ -71,7 +71,7 @@ export interface FirstHourHostDeps {
   startTurn: FirstHourDeps["startTurn"];
   notify(notification: Notification | null): void;
   wrote(bot: BotRecord, threadId: string): void;
-  welcomeDone(): void;
+  welcomeDone(): Promise<void>;
   /** An event from a turn that no longer counts (a replaced or stopped one). */
   stale(event: RuntimeEvent): boolean;
 }

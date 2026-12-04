@@ -109,21 +109,21 @@ type MemoryBody = { action?: unknown; text?: unknown; oldText?: unknown; until?:
 /** memory_update from a bot's turn, in `thread` when its saves default to that conversation's notes. "everywhere" and a
  * preference go to the bot's memory as before; forget reaches this conversation's notes as well as everything else. A
  * change to a passage that is only in MEMORY.md, with no scope given, changes it there. */
-export function scopedMemoryUpdate(
+export async function scopedMemoryUpdate(
   layer: string,
   body: MemoryBody,
   opts: Parameters<typeof botMemoryUpdate>[2],
   thread: { botId: string; threadId: string } | null,
-): BotMemoryResult | ThreadNotesResult {
-  if (!thread || body.scope === "everywhere" || body.action === "prefer") return botMemoryUpdate(layer, body, opts);
+): Promise<BotMemoryResult | ThreadNotesResult> {
+  if (!thread || body.scope === "everywhere" || body.action === "prefer") return await botMemoryUpdate(layer, body, opts);
   if (body.action === "forget") {
-    const result = botMemoryUpdate(layer, body, opts);
+    const result = await botMemoryUpdate(layer, body, opts);
     const mentions = typeof body.oldText === "string" ? passageMatcher(body.oldText) : null;
     if (!result.ok || !("forgotten" in result) || !mentions) return result;
     return { ...result, forgotten: [...forgetInThreadNotes(thread.botId, thread.threadId, mentions), ...result.forgotten] };
   }
   const passage = typeof body.oldText === "string" ? body.oldText : undefined;
-  if (body.scope !== "thread" && passage?.trim() && !readThreadNotes(thread.botId, thread.threadId).includes(passage)) return botMemoryUpdate(layer, body, opts);
+  if (body.scope !== "thread" && passage?.trim() && !readThreadNotes(thread.botId, thread.threadId).includes(passage)) return await botMemoryUpdate(layer, body, opts);
   const update = { action: body.action, text: body.text, oldText: body.oldText, ...(body.until !== undefined ? { until: body.until } : {}) } as MemoryUpdate;
   const result = updateThreadNotes(thread.botId, thread.threadId, update, { source: opts.source });
   if ((body.action === "append" || body.action === "supersede") && result.ok && typeof body.text === "string") clearForgotten(body.text);

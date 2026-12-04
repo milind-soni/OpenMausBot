@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 
 import * as composio from "./composio.ts";
-import { saveConfig, syncCredentialEnv, type AppConfig } from "./config.ts";
+import { saveConfigDurable, syncCredentialEnv, type AppConfig } from "./config.ts";
 
 export type ComposioMode = "managed" | "own";
 
@@ -113,7 +113,7 @@ export async function adoptOwnComposio(cfg: AppConfig, apiKey: string, userId: s
     if (Object.values(services).some((state) => state.connected)) return { kept: true };
   }
   const prepared = await composio.prepareProjectSession(apiKey, { userId });
-  saveConfig({ composio: prepared });
+  await saveConfigDurable({ composio: prepared });
   syncCredentialEnv({ composio: prepared });
   cfg.composio = prepared;
   forgetComposioIdentity();

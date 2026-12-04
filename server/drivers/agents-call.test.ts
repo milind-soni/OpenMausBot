@@ -309,12 +309,12 @@ describe("propose_profile", () => {
 describe("memory_update", () => {
   // The harness route, in process: the real write behind the tool, and an About me held in memory.
   const profile = { aboutMe: "" };
-  const aboutMe = createAboutMe({ read: () => profile.aboutMe, write: (text) => { profile.aboutMe = text; }, changed: () => undefined, today: () => "2026-10-27" });
+  const aboutMe = createAboutMe({ read: () => profile.aboutMe, write: async (text) => { profile.aboutMe = text; }, changed: () => undefined, today: () => "2026-10-27" });
   const harness = (botId: string): ToolCallContext["client"] => ({
     api: async () => ({}),
     apiResponse: async (_path, init) => {
       const body = JSON.parse(String(init?.body));
-      const result = botMemoryUpdate(botId, body, { source: 'chat "Turn"', aboutMe });
+      const result = await botMemoryUpdate(botId, body, { source: 'chat "Turn"', aboutMe });
       return { ok: result.ok, status: result.ok ? 200 : "code" in result && result.code === "conflict" ? 409 : 400, body: result };
     },
   });
@@ -371,7 +371,7 @@ describe("memory_update", () => {
       apiResponse: async (_path, init) => {
         const body = JSON.parse(String(init?.body));
         const prefer = allowed ? { person: "Ada", save: (text: string) => aboutMe.learn({ botId: bot, botName: "Scout" }, [text]) } : null;
-        const result = botMemoryUpdate(bot, body, { source: 'chat "Turn"', aboutMe, prefer });
+        const result = await botMemoryUpdate(bot, body, { source: 'chat "Turn"', aboutMe, prefer });
         return { ok: result.ok, status: result.ok ? 200 : 400, body: result };
       },
     };

@@ -8,7 +8,7 @@ import { PASS, type RouteHandler } from "./table.ts";
 export interface UsageCapRouteDeps {
   view(): UsageCapView;
   botExists(botId: string): boolean;
-  save(caps: UsageCapsConfig): void;
+  save(caps: UsageCapsConfig): Promise<void>;
 }
 
 const OWNER_ONLY = "Only the owner of this server can see or change its usage caps.";
@@ -34,7 +34,7 @@ export function createUsageCapRoutes(deps: UsageCapRouteDeps): RouteHandler {
     const unknown = Object.keys(parsed.data.bots ?? {}).find((botId) => !deps.botExists(botId));
     if (unknown) return void json(res, 404, { error: `No such bot: ${unknown}` });
     const bots = Object.fromEntries(Object.entries(parsed.data.bots ?? {}).map(([botId, limits]) => [botId, setLimits(limits)] as const).filter(([, limits]) => Object.keys(limits).length));
-    deps.save({ stops: parsed.data.stops ?? "unattended", server: setLimits(parsed.data.server), bots });
+    await deps.save({ stops: parsed.data.stops ?? "unattended", server: setLimits(parsed.data.server), bots });
     json(res, 200, deps.view());
   };
 }

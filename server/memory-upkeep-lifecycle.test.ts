@@ -25,7 +25,7 @@ describe("scheduled memory upkeep", () => {
     writeMemoryFile(BOT.id, NOTEBOOK);
     loop = createMemoryUpkeep({
       bots: () => [BOT], bot: () => BOT, engine: () => null, busy: () => false,
-      addToAboutMe: () => 0, sourceLabel: () => "chat", quietMs: () => 60_000, tidyHour: () => 3,
+      addToAboutMe: async () => 0, sourceLabel: () => "chat", quietMs: () => 60_000, tidyHour: () => 3,
     });
   });
 
@@ -82,7 +82,7 @@ describe("scheduled memory upkeep", () => {
     const generateText = vi.fn().mockReturnValueOnce(oldResponse).mockReturnValue(newResponse);
     loop = createMemoryUpkeep({
       bots: () => [BOT], bot: () => BOT, engine: () => ({ generateText }), busy: () => false,
-      addToAboutMe: () => 0, sourceLabel: () => "chat", quietMs: () => 60_000, tidyHour: () => 3,
+      addToAboutMe: async () => 0, sourceLabel: () => "chat", quietMs: () => 60_000, tidyHour: () => 3,
       dreamer: () => BOT.id,
       conversations: () => ["a", "b"].map((threadId) => ({ threadId, lines: [{ by: "person", text: "Keep project updates brief." }] })),
     });
@@ -134,7 +134,7 @@ describe("scheduled memory upkeep", () => {
       loop = createMemoryUpkeep({
         bots: () => [BOT, other], bot: (id) => id === BOT.id ? BOT : other,
         engine: () => ({ generateText }), busy: () => false,
-        addToAboutMe: () => 0, sourceLabel: () => "chat", quietMs: () => 60_000, tidyHour: () => 3,
+        addToAboutMe: async () => 0, sourceLabel: () => "chat", quietMs: () => 60_000, tidyHour: () => 3,
         dreamer: () => BOT.id,
         conversations: () => ["a", "b"].map((threadId) => ({ threadId, lines: [{ by: "person", text: "Keep project updates brief." }] })),
       });
@@ -178,7 +178,7 @@ describe("scheduled memory upkeep", () => {
   it.each(["capture", "organize"] as const)("discards an active capture stopped during its %s call", async (step) => {
     let release!: (answer: string) => void;
     const held = new Promise<string>((resolve) => { release = resolve; });
-    const addToAboutMe = vi.fn(() => 0);
+    const addToAboutMe = vi.fn(async () => 0);
     const generateText = vi.fn((prompt: string) => step === "capture" || prompt.startsWith(ORGANIZE_MARKER)
       ? held : Promise.resolve('[{"text":"Acme launches Friday","kind":"fact","evidence":"Acme launches Friday"}]'));
     loop = createMemoryUpkeep({
@@ -208,7 +208,7 @@ describe("scheduled memory upkeep", () => {
     const generateText = vi.fn((prompt: string) => prompt.startsWith(ORGANIZE_MARKER) ? Promise.resolve("{}") : held);
     loop = createMemoryUpkeep({
       bots: () => [BOT], bot: () => BOT, engine: () => ({ generateText }), busy: () => false,
-      addToAboutMe: () => 0, sourceLabel: () => "chat", quietMs: () => 60_000, tidyHour: () => 3,
+      addToAboutMe: async () => 0, sourceLabel: () => "chat", quietMs: () => 60_000, tidyHour: () => 3,
     });
     // A chat answered at boot, while the engines are still being read: upkeep starts during its capture call.
     const capture = loop.capture({ botId: BOT.id, threadId: "chat", turns: [{ person: "Acme launches Friday.", bot: "Noted" }] });

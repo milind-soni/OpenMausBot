@@ -61,7 +61,7 @@ export interface UpkeepDeps {
   bot: (id: string) => UpkeepBot | undefined;
   engine: (botId: string) => UpkeepEngine | null;
   busy: (botId: string) => boolean;
-  addToAboutMe: (from: { botId: string; botName: string }, texts: readonly string[]) => number;
+  addToAboutMe: (from: { botId: string; botName: string }, texts: readonly string[]) => Promise<number>;
   sourceLabel: (botId: string, threadId: string) => string;
   /** Asked again at capture, so a turn queued before a visibility change is dropped. */
   mayCapture?: (botId: string, threadId: string) => boolean;
@@ -495,7 +495,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       return { added, topics };
     });
     const learned = filed.filter((item) => item.aboutMe).map((item) => item.candidate.text);
-    const aboutMe = learned.length && learnsAboutMe(bot) ? deps.addToAboutMe({ botId: id, botName: bot.name }, learned) : 0;
+    const aboutMe = learned.length && learnsAboutMe(bot) ? await deps.addToAboutMe({ botId: id, botName: bot.name }, learned) : 0;
     const organized = await organize(id);
     const report: CaptureReport = { at, added, topics, aboutMe, organized };
     if (cancelled(started)) return report;
@@ -827,7 +827,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       return { outdated, kept, stale };
     });
     const aboutUser = dreamt.learned.filter((item) => item.aboutUser).map((item) => item.text);
-    const aboutMe = aboutUser.length && learnsAboutMe(bot) ? deps.addToAboutMe({ botId, botName: bot.name }, aboutUser) : 0;
+    const aboutMe = aboutUser.length && learnsAboutMe(bot) ? await deps.addToAboutMe({ botId, botName: bot.name }, aboutUser) : 0;
     const done: DreamReport = {
       at,
       conversations: conversations.length,

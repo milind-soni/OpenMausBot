@@ -24,7 +24,7 @@ import {
   loadConfig,
   localVmMode,
   mergeOpenCodeProviderKeys,
-  saveConfig,
+  saveConfigDurable,
   syncCredentialEnv,
   vpsSshAlias,
   type AppConfig,
@@ -113,6 +113,8 @@ export interface ConfigRouteDeps {
   /** A Team Cloud only: Settings → Profile saves the signed-in person's own profile, never the server's. False: nobody
    * signed in to save it for. */
   ownProfile?(auth: RequestAuth, profile: { name?: string; avatarUrl?: string; aboutMe?: string }): boolean;
+  /** Drain any pending server-profile clear after ownProfile may have adopted it. */
+  drainServerProfileClear?(): Promise<void>;
   /** On a Team Cloud: the welcome's own hints (TEAM_PERSONAL_HINTS) go to this person's record, never the team's; false
    * for a caller with no team session. */
   ownHints?(auth: RequestAuth, hints: string[]): boolean;
@@ -171,6 +173,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         // The address is the verified claim's; a profile names no other.
         const { email: _email, ...own } = patch.profile;
         if (!ownProfile(auth, own)) return json(res, 403, { error: "Sign in to this team to have a profile." });
+        await deps.drainServerProfileClear?.();
         delete patch.profile;
         if (!Object.keys(patch).length) {
           broadcast({ kind: "config", ...configStatus() });
@@ -643,13 +646,13 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
           if (persisted.live?.key !== undefined) persisted.live.key = "";
           if (persisted.treg?.key !== undefined) persisted.treg.key = "";
           if (persisted.postiz?.key !== undefined) persisted.postiz.key = "";
-          saveConfig(persisted);
+          await saveConfigDurable(persisted);
           configWriteCommitted = true;
           savedVpsNotice = vpsNotice;
           syncCredentialEnv(patch);
           Object.assign(cfg, loadConfig());
         } else {
-          saveConfig(patch);
+          await saveConfigDurable(patch);
           configWriteCommitted = true;
           savedVpsNotice = vpsNotice;
           // loadConfig prefers env over the file for credentials, so the env must follow the save.

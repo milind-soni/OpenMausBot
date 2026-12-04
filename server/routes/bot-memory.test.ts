@@ -116,7 +116,7 @@ describe("the bot-memory module through the route table", () => {
     commitLearned(facts);
     let aboutMe = `Handwritten note\n${facts[0]!.line}`;
     const saved: string[] = [];
-    const base = await serve({ aboutMe: () => aboutMe, saveAboutMe: (text) => { aboutMe = text; saved.push(text); } });
+    const base = await serve({ aboutMe: () => aboutMe, saveAboutMe: async (text) => { aboutMe = text; saved.push(text); } });
     expect(await (await fetch(`${base}/api/profile/learned`)).json()).toEqual({ learned: facts });
     const remove = () => fetch(`${base}/api/profile/learned/${facts[0]!.id}/remove`, { method: "POST" });
     const removed = await remove();
@@ -135,7 +135,7 @@ describe("the bot-memory module through the route table", () => {
     let failSave = true;
     const base = await serve({
       aboutMe: () => aboutMe,
-      saveAboutMe: (text) => {
+      saveAboutMe: async (text) => {
         if (failSave) throw new Error("synthetic profile write failure");
         aboutMe = text;
       },

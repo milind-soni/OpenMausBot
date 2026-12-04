@@ -187,17 +187,17 @@ describe("tidy plan", () => {
 describe("About me, learned on its own", () => {
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 
-  it("adds each new fact once, skips what About me says, and never re-adds a removed one", () => {
+  it("adds each new fact once, skips what About me says, and never re-adds a removed one", async () => {
     const from = { botId: "b1", botName: "Scout" };
     const planned = planLearned(from, ["Is vegetarian", "Lives in Pune", "Is vegetarian"], "- 2026-09-01 · learned by Scout · Lives in Pune", TODAY);
     expect(planned.map((f) => f.line)).toEqual(["- 2026-09-25 · learned by Scout · Is vegetarian"]);
     commitLearned(planned);
     const aboutMe = appendAboutMe("I run a studio.", planned.map((f) => f.line))!;
     expect(planLearned(from, ["Is vegetarian"], aboutMe, TODAY)).toEqual([]);
-    const removed = removeLearned(planned[0]!.id, aboutMe)!;
-    expect(removed.aboutMe).toBe("I run a studio.");
+    const removed = await removeLearned(planned[0]!.id, aboutMe)!;
+    expect(removed!.aboutMe).toBe("I run a studio.");
     expect(listLearnedFacts()).toEqual([]);
-    expect(planLearned(from, ["Is vegetarian"], removed.aboutMe, TODAY)).toEqual([]);
+    expect(planLearned(from, ["Is vegetarian"], removed!.aboutMe, TODAY)).toEqual([]);
     expect(planLearned(from, ["api_key: sk-abcdefghijklmnopqrstuvwxyz123456"], "", TODAY)[0]?.text).not.toContain("sk-abcdefghijklmnop");
   });
 
@@ -275,7 +275,7 @@ describe("the upkeep loop", () => {
     bot: (id) => (id === BOT.id ? BOT : undefined),
     engine: () => engine,
     busy: () => busy,
-    addToAboutMe: (_from, texts) => {
+    addToAboutMe: async (_from, texts) => {
       aboutMeAdded.push(...texts);
       return texts.length;
     },
@@ -470,7 +470,7 @@ describe("the upkeep loop", () => {
       bot: (id) => (id === BOT.id ? BOT : undefined),
       engine: () => engine,
       busy: () => false,
-      addToAboutMe: (_from, texts) => {
+      addToAboutMe: async (_from, texts) => {
         aboutMeAdded.push(...texts);
         return texts.length;
       },
@@ -740,7 +740,7 @@ describe("the upkeep loop", () => {
     const inside = new Set<string>();
     const service = createMemoryUpkeep({
       bots: () => [BOT], bot: (id) => (id === BOT.id ? BOT : undefined), engine: () => engine, busy: () => false,
-      addToAboutMe: () => 0, sourceLabel: () => 'chat "Plans"', quietMs: () => 60_000, tidyHour: () => 3, now: () => clock,
+      addToAboutMe: async () => 0, sourceLabel: () => 'chat "Plans"', quietMs: () => 60_000, tidyHour: () => 3, now: () => clock,
       writing: (_botId, write) => {
         const before = files();
         try { return write(); } finally { for (const name of changed(before, files())) inside.add(name); }
@@ -853,7 +853,7 @@ describe("the upkeep loop", () => {
       bot: (id) => [BOT, OTHER].find((bot) => bot.id === id),
       engine: () => engine,
       busy: () => false,
-      addToAboutMe: () => 0,
+      addToAboutMe: async () => 0,
       sourceLabel: () => 'room "Launch"',
       restoreTurn: () => null,
       quietMs: () => 60_000,

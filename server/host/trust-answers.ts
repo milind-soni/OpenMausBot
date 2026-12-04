@@ -7,7 +7,7 @@ import type { Store } from "../store.ts";
 
 /** A proposal a person answers on a card, settled by its own service. */
 interface Remembered {
-  resolve(threadId: string, requestId: string, behavior: string): { ok: true; outcome: string; alreadySettled?: true } | null;
+  resolve(threadId: string, requestId: string, behavior: string): { ok: true; outcome: string; alreadySettled?: true } | null | Promise<{ ok: true; outcome: string; alreadySettled?: true } | null>;
 }
 
 export interface TrustAnswerDeps {
@@ -23,8 +23,8 @@ export function createTrustAnswers(deps: TrustAnswerDeps) {
   const { store, teamMemoryRequests, outsideWrites, outboundRequests } = deps;
   const DATA_DIR = deps.dataDir;
 
-  function resolveAndSendTrust(res: ServerResponse, threadId: string, requestId: string, behavior: "allow" | "deny" | "answer"): boolean {
-    const remembered = teamMemoryRequests.resolve(threadId, requestId, behavior) ?? outsideWrites.resolve(threadId, requestId, behavior);
+  async function resolveAndSendTrust(res: ServerResponse, threadId: string, requestId: string, behavior: "allow" | "deny" | "answer"): Promise<boolean> {
+    const remembered = teamMemoryRequests.resolve(threadId, requestId, behavior) ?? await outsideWrites.resolve(threadId, requestId, behavior);
     if (remembered) {
       json(res, 200, remembered);
       return true;

@@ -7,7 +7,7 @@ const ADA = "p_ada0000000000000000000";
 const scout = { id: "scout", name: "Scout" };
 
 function make(team: boolean, requester: string | null) {
-  const learn = vi.fn((_from: { botId: string; botName: string }, _texts: readonly string[]) => 1);
+  const learn = vi.fn(async (_from: { botId: string; botName: string }, _texts: readonly string[]) => 1);
   const preference = createPersonPreference<Turn>({
     team, aboutMe: { learn }, requester: () => requester, userStarted: (turn) => turn.origin === "user",
     personName: (person) => (person === ADA ? "Ada" : undefined),
@@ -16,11 +16,11 @@ function make(team: boolean, requester: string | null) {
 }
 
 describe("whose About me a preference goes to", () => {
-  it("on a Team Cloud, the person the turn acts for, through their own layer of the bot", () => {
+  it("on a Team Cloud, the person the turn acts for, through their own layer of the bot", async () => {
     const { preference, learn } = make(true, ADA);
     const target = preference.target({ threadId: "t1", generation: "g1", origin: "outside" }, scout)!;
     expect(target.person).toBe("Ada");
-    expect(target.save("Reminders go to the task app")).toBe(1);
+    expect(await target.save("Reminders go to the task app")).toBe(1);
     expect(learn).toHaveBeenCalledWith({ botId: `scout--member-${ADA}`, botName: "Scout" }, ["Reminders go to the task app"]);
   });
 

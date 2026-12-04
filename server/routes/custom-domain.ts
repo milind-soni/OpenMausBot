@@ -9,11 +9,11 @@ export function createCustomDomainRoutes(deps: {
   status(): Record<string, unknown>;
   /** Checks the domain's DNS and HTTPS live; throws a refusal the person reads. */
   verify(domain: string): Promise<{ origin: string }>;
-  save(origin: string): void;
+  save(origin: string): Promise<void>;
   sessionEnded(auth: RequestAuth): boolean;
 }): RouteHandler {
   let revision = 0;
-  const save = (origin: string) => { deps.save(origin); revision++; };
+  const save = async (origin: string) => { await deps.save(origin); revision++; };
   return async ({ req, res, path, method, auth, json, readBody }) => {
     if (path !== CUSTOM_DOMAIN_PATH) return PASS;
     res.setHeader?.("cache-control", "no-store");

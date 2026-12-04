@@ -25,7 +25,7 @@ export interface MoveMemoryDeps {
   bot(id: string): BotRecord | undefined;
   teamMemory: Pick<TeamMemory, "list" | "adopt">;
   aboutMe(): string;
-  saveAboutMe(text: string): void;
+  saveAboutMe(text: string): Promise<void>;
   owner(auth: RequestAuth): CloudOwner | null;
 }
 
@@ -125,7 +125,7 @@ async function merge(deps: MoveMemoryDeps, body: z.infer<typeof mergeSchema>) {
   if (body.about) {
     const adopted = adoptLearned(body.about.learned as LearnedFact[], body.about.removed, deps.aboutMe());
     if (!adopted) out.failed.push("about-me");
-    else if (adopted.added) { deps.saveAboutMe(adopted.aboutMe); out.about = adopted.added; }
+    else if (adopted.added) { await deps.saveAboutMe(adopted.aboutMe); out.about = adopted.added; }
   }
   for (const team of body.teams ?? []) {
     const section = sectionContextKey(team.section);

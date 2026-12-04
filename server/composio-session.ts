@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
-import { saveConfig, type AppConfig } from "./config.ts";
+import { saveConfigDurable, type AppConfig } from "./config.ts";
 import {
   apiBase,
   canonicalToolkitSlug,
@@ -237,7 +237,7 @@ async function adoptProjectSession(
   composio.userId = userId;
   composio.sessionId = sessionId;
   const keep = sessionKeepers.get(composio);
-  if (keep) keep({ userId, sessionId }); else saveConfig({ composio: { userId, sessionId } });
+  if (keep) keep({ userId, sessionId }); else await saveConfigDurable({ composio: { userId, sessionId } });
   const created = await getProjectSession(apiKey, sessionId);
   if (!created) throw new Error("Composio Session disappeared after creation");
   return created;

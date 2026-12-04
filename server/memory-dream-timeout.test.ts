@@ -25,7 +25,7 @@ it("lets a Claude dream outlive the helper's default minute, but still stops it 
   });
   const loop = createMemoryUpkeep({
     bots: () => [bot], bot: () => bot, engine: () => engine, busy: () => false,
-    addToAboutMe: () => 0, sourceLabel: () => "fixture", quietMs: () => 60_000, tidyHour: () => 3,
+    addToAboutMe: async () => 0, sourceLabel: () => "fixture", quietMs: () => 60_000, tidyHour: () => 3,
     conversations: () => [
       { threadId: "a", lines: [{ by: "person", text: "Keep drafts short." }] },
       { threadId: "b", lines: [{ by: "person", text: "Shorter again, please." }] },

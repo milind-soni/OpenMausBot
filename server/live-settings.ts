@@ -1,5 +1,5 @@
 import type { LiveHistoryLimits, LiveKeySource, LiveProvider, LiveSettings, WireBot } from "../shared/wire.ts";
-import { saveConfig, syncCredentialEnv, type AppConfig } from "./config.ts";
+import { saveConfigDurable, syncCredentialEnv, type AppConfig } from "./config.ts";
 import { azureLiveEndpoint, customLiveEndpoint, LIVE_NEEDS_AZURE, LIVE_NEEDS_CUSTOM, LIVE_NEEDS_ELEVENLABS, LIVE_NEEDS_FISH, LIVE_NEEDS_GEMINI, LIVE_NEEDS_KEY, openAiLiveEndpoint, type LiveEndpoint } from "./live-call.ts";
 import { LIVE_STANDBY_IDLE_SECONDS_MAX, LIVE_STANDBY_IDLE_SECONDS_MIN, liveProvider, liveSavePatch, usableLiveKey, type LiveConfig as LiveConfigSection } from "./live-config.ts";
 import { LIVE_STANDBY_IDLE_SECONDS_DEFAULT, resolveLiveHistoryLimits } from "../shared/live-call.ts";
@@ -59,10 +59,10 @@ export function liveSetupProblem(cfg: LiveConfig): string | null {
 }
 
 /** The environment follows the save, as for PUT /api/config: loadConfig prefers it over the file. */
-export function saveLiveSettings(cfg: Pick<AppConfig, "live">, { provider, ...patch }: Omit<LiveConfigSection, "provider"> & { provider?: LiveProvider }): void {
+export async function saveLiveSettings(cfg: Pick<AppConfig, "live">, { provider, ...patch }: Omit<LiveConfigSection, "provider"> & { provider?: LiveProvider }): Promise<void> {
   const live = liveSavePatch(cfg.live, provider === "codex" ? { ...patch, useCodex: true }
     : provider ? { ...patch, provider, useCodex: false } : patch);
-  saveConfig({ live });
+  await saveConfigDurable({ live });
   syncCredentialEnv({ live });
 }
 

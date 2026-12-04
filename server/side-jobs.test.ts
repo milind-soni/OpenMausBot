@@ -645,7 +645,7 @@ describe("memory upkeep through the resolver", () => {
     bot: (id) => (id === BOT.id ? BOT : undefined),
     engine: (botId) => jobs.text("memory", botId),
     busy: () => false,
-    addToAboutMe: () => 0,
+    addToAboutMe: async () => 0,
     sourceLabel: () => 'chat "Plans"',
     quietMs: () => 60_000,
     tidyHour: () => 3,

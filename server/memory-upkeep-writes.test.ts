@@ -39,7 +39,7 @@ function loopWith(engine: (botId: string) => { generateText?: (prompt: string) =
     bot: (id) => BOTS.find((bot) => bot.id === id),
     engine,
     busy: () => false,
-    addToAboutMe: () => 0,
+    addToAboutMe: async () => 0,
     sourceLabel: () => "chat",
     quietMs: () => 60_000,
     tidyHour: () => 0,

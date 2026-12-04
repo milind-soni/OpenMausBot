@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
-  DATA_DIR, instanceConfigs, loadConfig, parseStoredConfig, saveConfig,
+  DATA_DIR, instanceConfigs, loadConfig, parseStoredConfig, saveConfigDurable,
   stripWorkspaceCredentialEnv, PROVIDER_CREDENTIAL_ENV, type AppConfig,
 } from "./config.ts";
 import type { InstanceConfig, ModelCatalog, ProviderSnapshot } from "./contracts.ts";
@@ -89,12 +89,12 @@ export function readCliStartup(dataDir: string): AppConfig["cliStartup"] {
   return loadConfig().cliStartup;
 }
 
-export function saveCliStartup(dataDir: string, settings: NonNullable<AppConfig["cliStartup"]>): void {
+export async function saveCliStartup(dataDir: string, settings: NonNullable<AppConfig["cliStartup"]>): Promise<void> {
   assertDataDir(dataDir);
   const lease = acquireDataDirLease(dataDir);
   try {
     checkStoredConfig(dataDir);
-    saveConfig({ cliStartup: settings });
+    await saveConfigDurable({ cliStartup: settings });
   } finally {
     lease.release();
   }
@@ -319,7 +319,7 @@ export async function runSetup(
     if (!await io.confirm("Save this setup?", true)) throw new SetupCancelled();
     // An explicit fleet starts from an empty config's defaults, not instanceConfigs(cfg), whose env holds secrets.
     const instances = { ...(cfg.instances && Object.keys(cfg.instances).length ? cfg.instances : instanceConfigs({})), [id]: entry };
-    saveConfig({ instances, defaultModelSelection: { instanceId: id, model } });
+    await saveConfigDurable({ instances, defaultModelSelection: { instanceId: id, model } });
     io.log("\nSetup saved. Existing bots and conversations were not changed.");
     return true;
   } catch (error) {

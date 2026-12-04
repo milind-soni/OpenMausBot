@@ -27,7 +27,7 @@ export interface CloudTeamHostDeps {
   language?: () => string | undefined;
   /** config.json's one profile. On a team it is nobody's: it is handed to the member whose address it names, then
    * cleared. */
-  serverProfile?: { read(): ServerProfile | undefined; clear(): void };
+  serverProfile?: { read(): ServerProfile | undefined; clear(): Promise<void> };
   /** Started on a team: each audience's engines get their own home (server/engine-homes). */
   engineHomes?: Pick<EngineHomes, "start">;
   /** Given the audience rule on a team, for every box (server/host/team-box-scope.ts). */
@@ -50,6 +50,8 @@ type MemberSession = { id: string; email?: string };
 export function createCloudTeamHost(deps: CloudTeamHostDeps) {
   const team = deps.team;
   const people: PeopleAbout = createPeopleAbout(deps.dataDir);
+  let pendingServerProfileClear = false;
+  let drainingServerProfileClear: Promise<void> | null = null;
   const audienceOf = (threadId: string): Audience => (team ? deps.shares?.audienceOf(threadId) : null)
     ?? threadAudienceFrom({ room: deps.store.groupByThread(threadId)?.id, starter: deps.starters.get(threadId), markers: deps.markers });
   /** The person an audience is private to; a conversation shared with one person is nobody's own. */
@@ -78,7 +80,7 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     const own = people.profile(person);
     people.saveProfile(person, { email, ...(own.name ? {} : { name: server.name ?? "" }), ...(own.avatarUrl ? {} : { avatarUrl: server.avatarUrl ?? "" }) });
     if (server.aboutMe?.trim() && !people.read(person)) people.write(person, server.aboutMe);
-    deps.serverProfile!.clear();
+    pendingServerProfileClear = true;
     return true;
   };
   /** A person seen with a verified claim: their address is kept for the turns that name them. */
@@ -104,6 +106,22 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     const person = met(session) ?? personKey(session);
     const own = people.profile(person);
     return { name: own.name ?? "", email: claimed(session), aboutMe: people.read(person), ...(own.avatarUrl ? { avatarUrl: own.avatarUrl } : {}) };
+  };
+  const drainServerProfileClear = async (): Promise<void> => {
+    if (!pendingServerProfileClear) return;
+    if (drainingServerProfileClear) return drainingServerProfileClear;
+    drainingServerProfileClear = (async () => {
+      // eslint-disable-next-line no-unmodified-loop-condition
+      while (pendingServerProfileClear) {
+        pendingServerProfileClear = false;
+        if (deps.serverProfile) {
+          await deps.serverProfile.clear();
+        }
+      }
+    })().finally(() => {
+      drainingServerProfileClear = null;
+    });
+    return drainingServerProfileClear;
   };
   return {
     team,
@@ -165,7 +183,7 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     },
     /** The name and picture from the person's own computer fill what their team profile lacks: each field once, never
      * over what they set here, and never again after they clear it here. */
-    seedMemberProfile(session: MemberSession, offer: { name?: string; avatarUrl?: string }): { profile: MemberProfile; filled: SeedField[] } {
+    async seedMemberProfile(session: MemberSession, offer: { name?: string; avatarUrl?: string }): Promise<{ profile: MemberProfile; filled: SeedField[] }> {
       const person = met(session) ?? personKey(session);
       const own = people.profile(person);
       const seeded = own.seeded ?? [];
@@ -178,13 +196,16 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
         filled.push(field);
       }
       if (filled.length) people.saveProfile(person, { ...fill, seeded: [...seeded, ...filled] });
+      await drainServerProfileClear();
       return { profile: memberProfile(session), filled };
     },
     /** The fields this person's own computer already filled once. */
-    seededFields(session: MemberSession): SeedField[] {
+    async seededFields(session: MemberSession): Promise<SeedField[]> {
+      await drainServerProfileClear();
       return people.profile(met(session) ?? personKey(session)).seeded ?? [];
     },
     met,
+    drainServerProfileClear,
     /** At start: the server's profile goes to the person it names when they are already known here. */
     adoptServerProfile(knownEmails: readonly string[]): boolean {
       const email = deps.serverProfile?.read()?.email?.trim().toLowerCase();

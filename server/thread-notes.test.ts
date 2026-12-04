@@ -24,8 +24,8 @@ const freshBot = () => {
   return id;
 };
 const noAboutMe = { source: "chat \"Acme\"", aboutMe: null };
-const save = (botId: string, threadId: string | null, body: Record<string, unknown>) =>
-  scopedMemoryUpdate(botId, body, noAboutMe, threadId ? { botId, threadId } : null);
+const save = async (botId: string, threadId: string | null, body: Record<string, unknown>) =>
+  await scopedMemoryUpdate(botId, body, noAboutMe, threadId ? { botId, threadId } : null);
 const memoryText = (botId: string) => readMemoryFile(botId).text;
 
 describe("which conversations keep their own notes", () => {
@@ -61,9 +61,9 @@ describe("which conversations keep their own notes", () => {
 });
 
 describe("memory_update in a conversation with its own notes", () => {
-  it("keeps a matter's facts in that conversation's notes, out of MEMORY.md", () => {
+  it("keeps a matter's facts in that conversation's notes, out of MEMORY.md", async () => {
     const botId = freshBot();
-    const result = save(botId, "acme", { action: "append", text: "Acme's NDA runs two years" });
+    const result = await save(botId, "acme", { action: "append", text: "Acme's NDA runs two years" });
     expect(result).toMatchObject({ ok: true, scope: "thread" });
     expect(readThreadNotes(botId, "acme")).toContain("Acme's NDA runs two years");
     expect(memoryText(botId)).not.toContain("Acme");
@@ -78,23 +78,23 @@ describe("memory_update in a conversation with its own notes", () => {
     expect(readThreadNotes(botId, "acme")).toBe("");
   });
 
-  it("changes a passage where it is: this conversation's notes first, else MEMORY.md", () => {
+  it("changes a passage where it is: this conversation's notes first, else MEMORY.md", async () => {
     const botId = freshBot();
-    save(botId, null, { action: "append", text: "The person prefers short replies" });
-    save(botId, "acme", { action: "append", text: "Signing on Friday" });
-    expect(save(botId, "acme", { action: "supersede", oldText: "Signing on Friday", text: "Signing on Monday" })).toMatchObject({ ok: true, scope: "thread" });
-    expect(save(botId, "acme", { action: "replace", oldText: "short replies", text: "short, plain replies" })).toMatchObject({ ok: true });
+    await save(botId, null, { action: "append", text: "The person prefers short replies" });
+    await save(botId, "acme", { action: "append", text: "Signing on Friday" });
+    expect(await save(botId, "acme", { action: "supersede", oldText: "Signing on Friday", text: "Signing on Monday" })).toMatchObject({ ok: true, scope: "thread" });
+    expect(await save(botId, "acme", { action: "replace", oldText: "short replies", text: "short, plain replies" })).toMatchObject({ ok: true });
     expect(readThreadNotes(botId, "acme")).toContain("~~Signing on Friday~~");
     expect(readThreadNotes(botId, "acme")).toContain("Signing on Monday");
     expect(memoryText(botId)).toContain("short, plain replies");
-    expect(save(botId, "acme", { action: "remove", oldText: "short, plain replies", scope: "thread" })).toMatchObject({ ok: false, code: "conflict" });
+    expect(await save(botId, "acme", { action: "remove", oldText: "short, plain replies", scope: "thread" })).toMatchObject({ ok: false, code: "conflict" });
   });
 
-  it("forgets in this conversation's notes as well as everywhere else", () => {
+  it("forgets in this conversation's notes as well as everywhere else", async () => {
     const botId = freshBot();
-    save(botId, null, { action: "append", text: "Supermouse is a client" });
-    save(botId, "acme", { action: "append", text: "Supermouse asked for a 30-day notice" });
-    const forgot = save(botId, "acme", { action: "forget", oldText: "Supermouse" });
+    await save(botId, null, { action: "append", text: "Supermouse is a client" });
+    await save(botId, "acme", { action: "append", text: "Supermouse asked for a 30-day notice" });
+    const forgot = await save(botId, "acme", { action: "forget", oldText: "Supermouse" });
     expect(forgot).toMatchObject({ ok: true });
     expect(readThreadNotes(botId, "acme")).not.toContain("Supermouse");
     expect(memoryText(botId)).not.toContain("Supermouse");

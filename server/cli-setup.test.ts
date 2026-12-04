@@ -683,40 +683,40 @@ describe("connection recovery", () => {
 });
 
 describe("CLI startup preferences", () => {
-  it("reads and saves preferences without changing existing provider settings", () => {
+  it("reads and saves preferences without changing existing provider settings", async () => {
     expect(readCliStartup(DATA_DIR)).toBeUndefined();
     const existing = {
       profile: { name: "Keep" }, defaultModelSelection: { instanceId: "codex", model: "previous" },
       instances: { codex: { driver: "codex", config: { cli: "/fixture/codex" } } }, futureSetting: { keep: true },
     };
     persist(existing);
-    saveCliStartup(DATA_DIR, { access: "tailscale", phone: "ios" });
+    await saveCliStartup(DATA_DIR, { access: "tailscale", phone: "ios" });
     expect(readCliStartup(DATA_DIR)).toEqual({ access: "tailscale", phone: "ios" });
     expect(JSON.parse(readFileSync(configPath, "utf8"))).toMatchObject(existing);
     expectLeaseReleased();
   });
 
-  it("refuses to save while the server owns the data directory", () => {
+  it("refuses to save while the server owns the data directory", async () => {
     const original = persist({ cliStartup: { access: "local" } });
     const lease = acquireDataDirLease(DATA_DIR);
     try {
-      expect(() => saveCliStartup(DATA_DIR, { access: "tunnel", phone: "android" })).toThrow(/already using this data directory/);
+      await expect(saveCliStartup(DATA_DIR, { access: "tunnel", phone: "android" })).rejects.toThrow(/already using this data directory/);
       expect(readFileSync(configPath, "utf8")).toBe(original);
     } finally { lease.release(); }
   });
 
-  it("refuses corrupt configuration on both read and save", () => {
+  it("refuses corrupt configuration on both read and save", async () => {
     const original = "{broken config";
     writeFileSync(configPath, original);
     expect(() => readCliStartup(DATA_DIR)).toThrow("Existing config.json");
-    expect(() => saveCliStartup(DATA_DIR, { access: "local" })).toThrow("Existing config.json");
+    await expect(saveCliStartup(DATA_DIR, { access: "local" })).rejects.toThrow("Existing config.json");
     expect(readFileSync(configPath, "utf8")).toBe(original);
     expectLeaseReleased();
   });
 
-  it("refuses a different data directory without reading or writing it", () => {
+  it("refuses a different data directory without reading or writing it", async () => {
     expect(() => readCliStartup(join(DATA_DIR, "wrong"))).toThrow("data directory mismatch");
-    expect(() => saveCliStartup(join(DATA_DIR, "wrong"), { access: "local" })).toThrow("data directory mismatch");
+    await expect(saveCliStartup(join(DATA_DIR, "wrong"), { access: "local" })).rejects.toThrow("data directory mismatch");
     expect(existsSync(join(DATA_DIR, "wrong"))).toBe(false);
   });
 });

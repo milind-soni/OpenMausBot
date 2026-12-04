@@ -126,7 +126,7 @@ export function clearForgotten(text: string): void {
 }
 
 /** Save About me before committing removal, so a failed profile save leaves the fact retryable. */
-export function removeLearned(id: string, aboutMe: string, saveAboutMe?: (text: string) => void): { fact: LearnedFact; aboutMe: string } | null {
+export async function removeLearned(id: string, aboutMe: string, saveAboutMe?: (text: string) => Promise<void>): Promise<{ fact: LearnedFact; aboutMe: string } | null> {
   const file = load();
   const fact = file.learned.find((f) => f.id === id);
   if (!fact) return null;
@@ -134,7 +134,7 @@ export function removeLearned(id: string, aboutMe: string, saveAboutMe?: (text: 
   const at = lines.indexOf(fact.line);
   if (at !== -1) lines.splice(at, 1);
   const next = lines.join("\n");
-  if (next !== aboutMe) saveAboutMe?.(next);
+  if (next !== aboutMe) await saveAboutMe?.(next);
   file.learned = file.learned.filter((f) => f.id !== id);
   file.removed = [...file.removed, factIdentity(fact.text)].slice(-MAX_REMOVED);
   save(file);

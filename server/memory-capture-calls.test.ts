@@ -138,7 +138,7 @@ describe("capture calls", () => {
       },
     }),
     busy: () => false,
-    addToAboutMe: (_from, texts) => {
+    addToAboutMe: async (_from, texts) => {
       aboutMe.push(...texts);
       return texts.length;
     },
