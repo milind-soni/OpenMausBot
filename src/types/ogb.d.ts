@@ -237,6 +237,10 @@ const __APP_VERSION__: string;
         makeHome?: (id: string) => Promise<{ started: true }>;
         /** The ids of the servers main offers Make … my home for now (none once a move is done). Absent on an older app. */
         homeOffers?: () => Promise<string[]>;
+        /** How many places Settings can switch between; never their names. */
+        settingsPlaces?: () => Promise<number>;
+        /** Main's menu of the person's places at the pointer: the one chosen opens, with Settings on `page`. */
+        settingsMenu?: (page: string) => Promise<void>;
         /** Show bots together (This computer and My Cloud together), from a circle's menu on the rail's own page: whether it is on now. */
         together?: (on: boolean) => Promise<boolean>;
         /** Main's word that the places or the sign-in changed: read them again. */

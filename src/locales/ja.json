@@ -12857,5 +12857,7 @@
   "chat.notice.engineOwnSignInShared": "ここでは {name} は各自の Claude サブスクリプションで動きますが、共有チャットやグループチャットは誰か一人のものではありません。自分のチャットで使うか、管理者に Claude API キーの接続を依頼してください。",
   "approval.applied.teamMemoryForgotten": "{name}が部署メモリーから削除しました：{title}",
   "grokMove.warning.mergedFields": "{name} の各部分でタイトル、説明、指示が一致していませんでした。長いほうのテキストを残したので、インポート後に確認してください。",
-  "shortcuts.focus-composer": "チャット入力欄にフォーカス"
+  "shortcuts.focus-composer": "チャット入力欄にフォーカス",
+  "servers.makeHomeAfter": "その後、このコンピューターは場所の一覧から外れます。元に戻すには、ここで {name} を削除します。",
+  "settings.place.switch": "場所を切り替える"
 }

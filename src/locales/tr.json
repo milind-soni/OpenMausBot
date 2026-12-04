@@ -6367,5 +6367,7 @@
   "serverError.auth.proxyPair": "yasak: bu istek bir proxy üzerinden geldi (sunucuyu dışarıdan kullanmak için bu cihazı eşleştirin)",
   "serverError.auth.loopbackPair": "yasak: loopback ana bilgisayarı gerekli (sunucuyu başka bir makineden kullanmak için bu cihazı eşleştirin)",
   "serverError.auth.lacksScope": "yasak: bu oturumda {scope} kapsamı yok",
-  "shortcuts.focus-composer": "Sohbet girişine odaklan"
+  "shortcuts.focus-composer": "Sohbet girişine odaklan",
+  "servers.makeHomeAfter": "Bu bilgisayar sonra yerler listesinden çıkar. Geri dönmek için {name} öğesini buradan kaldırın.",
+  "settings.place.switch": "Yer değiştir"
 }

@@ -4152,5 +4152,7 @@
   "serverError.auth.proxyPair": "निषिद्ध: यह अनुरोध प्रॉक्सी से आया (सर्वर को बाहर से इस्तेमाल करने के लिए इस डिवाइस को जोड़ें)",
   "serverError.auth.loopbackPair": "निषिद्ध: लूपबैक होस्ट ज़रूरी है (सर्वर को दूसरी मशीन से इस्तेमाल करने के लिए इस डिवाइस को जोड़ें)",
   "serverError.auth.lacksScope": "निषिद्ध: इस सत्र में {scope} स्कोप नहीं है",
-  "shortcuts.focus-composer": "चैट इनपुट पर फ़ोकस करें"
+  "shortcuts.focus-composer": "चैट इनपुट पर फ़ोकस करें",
+  "servers.makeHomeAfter": "इसके बाद यह कंप्यूटर जगहों की सूची से हट जाता है। वापस जाने के लिए, यहाँ से {name} हटाएँ।",
+  "settings.place.switch": "जगह बदलें"
 }

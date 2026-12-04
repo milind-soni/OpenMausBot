@@ -12714,5 +12714,7 @@
   "teamFiles.scopeAll": "Seluruh Organisasi",
   "teamFiles.departmentEmpty.title": "Belum ada file di {department}",
   "automations.departmentEmpty": "Belum ada otomatisasi untuk {department}.",
-  "automations.filterEmpty": "Tidak ada otomatisasi yang cocok dengan filter ini."
+  "automations.filterEmpty": "Tidak ada otomatisasi yang cocok dengan filter ini.",
+  "servers.makeHomeAfter": "Komputer ini lalu keluar dari daftar tempat. Untuk kembali, hapus {name} di sini.",
+  "settings.place.switch": "Ganti tempat"
 }

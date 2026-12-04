@@ -6547,5 +6547,7 @@
   "serverError.auth.proxyPair": "bị cấm: yêu cầu này đi qua proxy (ghép nối thiết bị này để dùng máy chủ từ bên ngoài)",
   "serverError.auth.loopbackPair": "bị cấm: cần máy chủ loopback (ghép nối thiết bị này để dùng máy chủ từ máy khác)",
   "serverError.auth.lacksScope": "bị cấm: phiên này thiếu phạm vi {scope}",
-  "shortcuts.focus-composer": "Chuyển đến ô nhập trò chuyện"
+  "shortcuts.focus-composer": "Chuyển đến ô nhập trò chuyện",
+  "servers.makeHomeAfter": "Sau đó máy tính này rời khỏi danh sách địa điểm. Để quay lại, hãy xoá {name} tại đây.",
+  "settings.place.switch": "Chuyển địa điểm"
 }

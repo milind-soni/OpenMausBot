@@ -7566,5 +7566,7 @@
   "serverError.auth.proxyPair": "zabronione: to żądanie przyszło przez proxy (sparuj to urządzenie, aby używać serwera z zewnątrz)",
   "serverError.auth.loopbackPair": "zabronione: wymagany jest host loopback (sparuj to urządzenie, aby używać serwera z innego komputera)",
   "serverError.auth.lacksScope": "zabronione: tej sesji brakuje zakresu {scope}",
-  "shortcuts.focus-composer": "Przejdź do pola czatu"
+  "shortcuts.focus-composer": "Przejdź do pola czatu",
+  "servers.makeHomeAfter": "Ten komputer zniknie wtedy z listy miejsc. Aby wrócić, usuń tutaj {name}.",
+  "settings.place.switch": "Zmień miejsce"
 }

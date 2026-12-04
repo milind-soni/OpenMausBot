@@ -4294,5 +4294,7 @@
   "serverError.auth.proxyPair": "interdit : cette requête est passée par un proxy (associez cet appareil pour utiliser le serveur depuis l’extérieur)",
   "serverError.auth.loopbackPair": "interdit : un hôte loopback est requis (associez cet appareil pour utiliser le serveur depuis une autre machine)",
   "serverError.auth.lacksScope": "interdit : cette session n’a pas la portée {scope}",
-  "shortcuts.focus-composer": "Aller à la zone de saisie du chat"
+  "shortcuts.focus-composer": "Aller à la zone de saisie du chat",
+  "servers.makeHomeAfter": "Cet ordinateur quitte alors la liste des lieux. Pour revenir en arrière, retirez {name} ici.",
+  "settings.place.switch": "Changer de lieu"
 }

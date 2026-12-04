@@ -207,6 +207,10 @@ const bridge = {
       ? ipcRenderer.invoke("workspaces:make-home", String(id)) : Promise.reject(new Error("Choose Make my home.")),
     // The ids of the servers main offers Make … my home for now (this computer's own page and the rail's only).
     homeOffers: () => ipcRenderer.invoke("workspaces:home-offers"),
+    // Settings' place switch: how many places there are, and main's menu of them from the person's click.
+    settingsPlaces: () => ipcRenderer.invoke("settings:places"),
+    settingsMenu: (page) => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("settings:place-menu", String(page ?? "")) : Promise.reject(new Error("Choose a place.")),
     // Show bots together (This computer and My Cloud together), from a click in a circle's menu on the rail's own page (main refuses any other page).
     together: (on) => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("places-together:rail-set", on === true) : Promise.reject(new Error("Choose Show bots together.")),

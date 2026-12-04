@@ -12701,5 +12701,7 @@
   "team.defaults.soulPlaceholder": "Istruzioni facoltative precompilate per i nuovi bot di questo dipartimento…",
   "team.defaults.inherit": "Nessun valore predefinito",
   "team.defaults.appliedHint": "I nuovi bot in {department} partono con i valori predefiniti del dipartimento.",
-  "team.defaults.saveFailed": "Non è stato possibile salvare i valori predefiniti del dipartimento."
+  "team.defaults.saveFailed": "Non è stato possibile salvare i valori predefiniti del dipartimento.",
+  "servers.makeHomeAfter": "Questo computer esce poi dall'elenco dei luoghi. Per tornare indietro, rimuovi {name} da qui.",
+  "settings.place.switch": "Cambia luogo"
 }

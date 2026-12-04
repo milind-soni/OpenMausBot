@@ -12954,5 +12954,7 @@
   "teamFiles.scopeAll": "All Organization",
   "teamFiles.departmentEmpty.title": "No files in {department} yet",
   "automations.departmentEmpty": "No automations for {department} yet.",
-  "automations.filterEmpty": "No automations match this filter."
+  "automations.filterEmpty": "No automations match this filter.",
+  "servers.makeHomeAfter": "This computer then leaves the list of places. To go back, remove {name} here.",
+  "settings.place.switch": "Switch place"
 }

@@ -12480,5 +12480,7 @@
   "keys.vps.servers.editIn": "在「裝置」中編輯 {name}",
   "keys.vps.field.sshSettingsName": "SSH 設定中的名稱",
   "keys.vps.field.inherited": "{value}（預設）",
-  "publishedApps.access.owner": "僅限你自己"
+  "publishedApps.access.owner": "僅限你自己",
+  "servers.makeHomeAfter": "之後這部電腦會離開地點清單。若要改回來，請在這裡移除 {name}。",
+  "settings.place.switch": "切換地點"
 }

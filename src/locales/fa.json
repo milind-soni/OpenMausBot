@@ -2018,5 +2018,7 @@
   "server.github.card.fetch": "{bot} نتوانست از {repo} fetch کند: GitHub متصل نیست.",
   "server.github.card.description": "GitHub را متصل کنید تا {bot} بتواند کارش را به مخزن‌های شما push کند.",
   "server.github.card.connectInApps": "GitHub را از همین کارت در برنامه روی کامپیوترتان، یا در برنامه‌ها، متصل کنید.",
-  "devicesPage.add.computer": "کامپیوتر"
+  "devicesPage.add.computer": "کامپیوتر",
+  "servers.makeHomeAfter": "سپس این رایانه از فهرست مکان‌ها کنار می‌رود. برای بازگشت، {name} را از اینجا حذف کنید.",
+  "settings.place.switch": "تغییر مکان"
 }

@@ -12954,5 +12954,7 @@
   "engineSetup.grokBuild.invalidChallenge": "O Grok Build não devolveu um link de login válido. Cancele e tente de novo.",
   "cloudSignIn.grokBuild": "Grok Build",
   "cloudSignIn.grokBuildHint": "Use seu plano do Grok Build. Grok e Cursor agora são uma IA só: o Grok Build.",
-  "planUsage.noAccounts": "Nenhuma conta do Claude, do Codex ou do Grok Build está configurada."
+  "planUsage.noAccounts": "Nenhuma conta do Claude, do Codex ou do Grok Build está configurada.",
+  "servers.makeHomeAfter": "Este computador então sai da lista de lugares. Para voltar, remova {name} aqui.",
+  "settings.place.switch": "Trocar de lugar"
 }

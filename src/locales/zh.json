@@ -12368,5 +12368,7 @@
   "serverError.auth.sharedServerServiceOnly": "禁止：在这台共享服务器上，没有会话的本地请求只能使用服务路由",
   "serverError.auth.proxyPair": "禁止：此请求经过了代理（配对这台设备以便从外部使用服务器）",
   "serverError.auth.loopbackPair": "禁止：需要 loopback 主机（配对这台设备以便从另一台机器使用服务器）",
-  "serverError.auth.lacksScope": "禁止：此会话缺少 {scope} 范围"
+  "serverError.auth.lacksScope": "禁止：此会话缺少 {scope} 范围",
+  "servers.makeHomeAfter": "之后这台电脑会离开地点列表。若要改回来，请在这里移除 {name}。",
+  "settings.place.switch": "切换地点"
 }

@@ -8086,5 +8086,7 @@
   "serverError.auth.proxyPair": "금지됨: 이 요청은 프록시를 거쳐 왔어요 (외부에서 서버를 쓰려면 이 기기를 페어링하세요)",
   "serverError.auth.loopbackPair": "금지됨: 루프백 호스트가 필요해요 (다른 컴퓨터에서 서버를 쓰려면 이 기기를 페어링하세요)",
   "serverError.auth.lacksScope": "금지됨: 이 세션에는 {scope} 범위가 없어요",
-  "shortcuts.focus-composer": "채팅 입력란으로 이동"
+  "shortcuts.focus-composer": "채팅 입력란으로 이동",
+  "servers.makeHomeAfter": "그러면 이 컴퓨터는 장소 목록에서 빠져요. 되돌리려면 여기에서 {name}을(를) 삭제하세요.",
+  "settings.place.switch": "장소 전환"
 }

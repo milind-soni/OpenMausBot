@@ -4719,5 +4719,7 @@
   "pair.deviceOs.mac": "Mac",
   "pair.deviceOs.windows": "Windows",
   "pair.deviceOs.linux": "Linux",
-  "shortcuts.focus-composer": "Chat-Eingabe fokussieren"
+  "shortcuts.focus-composer": "Chat-Eingabe fokussieren",
+  "servers.makeHomeAfter": "Dieser Computer verschwindet dann aus der Liste der Orte. Um zurückzukehren, entferne {name} hier.",
+  "settings.place.switch": "Ort wechseln"
 }

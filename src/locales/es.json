@@ -6875,5 +6875,7 @@
   "serverError.auth.proxyPair": "prohibido: esta solicitud pasó por un proxy (vincula este dispositivo para usar el servidor desde fuera)",
   "serverError.auth.loopbackPair": "prohibido: se requiere un host de loopback (vincula este dispositivo para usar el servidor desde otra máquina)",
   "serverError.auth.lacksScope": "prohibido: a esta sesión le falta el ámbito {scope}",
-  "shortcuts.focus-composer": "Enfocar la entrada del chat"
+  "shortcuts.focus-composer": "Enfocar la entrada del chat",
+  "servers.makeHomeAfter": "Este ordenador sale entonces de la lista de lugares. Para volver, quita {name} de aquí.",
+  "settings.place.switch": "Cambiar de lugar"
 }
