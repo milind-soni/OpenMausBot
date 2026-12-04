@@ -159,7 +159,7 @@ describe("reads", () => {
       expect(refused.status).toBe(403);
       expect(saved).toEqual([]);
       const error = String(refused.body.error);
-      expect(error).toMatch(/^Settings change only in the owner's own conversation\. Nothing changed; you may still read settings\. /);
+      expect(error).toMatch(/^(Settings change only in the owner's own conversation|Bots can't change settings on this server)\. Nothing changed; you may still read settings\. /);
       expect(error).toContain(`The person can change it themselves in ${where}.`);
       return error;
     };
@@ -183,12 +183,16 @@ describe("reads", () => {
     expect(refused.status).toBe(403);
     expect(botPatches).toEqual([]);
     const error = String(refused.body.error);
-    expect(error).toContain("Several people share this server, so bots never change settings here, not even a bot's own.");
+    // The block covers every chat on the server, the owner's own 1:1 chat too, so it must not send them to another chat.
+    expect(error).toMatch(/^Bots can't change settings on this server\. Nothing changed; you may still read settings\. /);
+    expect(error).not.toContain("owner's own conversation");
+    expect(error).toContain("Several people share this server, so bots never change settings in any chat on it, a room or a 1:1 chat, not even a bot's own. Asking again in another chat won't help.");
     expect(error).toContain(`The person can change it themselves in ${where}.`);
     expect(error).toContain("It is set for each bot on its own, so they change it on every bot they want it for.");
     // A server-wide setting keeps the plain words.
     const serverWide = String((await set("general.language", "de")).body.error);
-    expect(serverWide).toContain("Several people share this server, so bots never change its settings.");
+    expect(serverWide).toMatch(/^Bots can't change settings on this server\. /);
+    expect(serverWide).toContain("Several people share this server, so bots never change its settings in any chat on it. Asking again in another chat won't help.");
     expect(serverWide).not.toContain("for each bot on its own");
   });
 
