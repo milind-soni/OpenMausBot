@@ -49,7 +49,9 @@ function routeSelection(bot: Bot, route: PickerRoute): ModelSelection {
 }
 
 function routeAction(route: PickerRoute, input: { botId: string; threadId?: string; selection?: ModelSelection; updateBotDefault?: boolean; resetApprovalToAsk?: boolean }): Action {
-  return route === "image" ? { type: "setImageModel", ...input } : { type: "setModel", ...input, selection: input.selection! };
+  if (route === "text") return { type: "setModel", ...input, selection: input.selection! };
+  if (input.threadId && !input.updateBotDefault) return { type: "updateTask", botId: input.botId, threadId: input.threadId, patch: { imageModelSelection: input.selection ?? null } };
+  return { type: "updateBot", botId: input.botId, patch: { imageModelSelection: input.selection, threadId: input.threadId } };
 }
 
 export function effortLabel(level: EffortLevel): string {

@@ -68,6 +68,7 @@ import { speechOwner, spokenReplyStream } from "@/lib/spoken-reply-stream";
 import { t } from "@/lib/i18n";
 export { formatTime } from "@/lib/clock-time";
 import { createBotPatchQueue, flushWhenLeaving, keepaliveFits, type BotUpdatePatch } from "./bot-patch-queue"; import { createNewTaskOnce } from "./new-task-once"; import { createNewChat, reduceNewChat, type MakeNewChatAction, type NewChat } from "./new-chat";
+import { currentTaskBot } from "./current-task-bot";
 import { liveCallFromFrame, nextLiveCallLookup } from "./live-call";
 import { isNoAiRefusal, useChatErrorClear } from "./chat-error";
 import { openLiveEvents, placeFrames, publishLiveFrame, publishMissedFrames, withoutScreenPixels } from "@/lib/live-events"; import { keptPlaceBots } from "@/lib/place-chat";
@@ -362,25 +363,7 @@ export function threadApprovalModes(bot: Pick<Bot, "approvalMode" | "autoApprove
   }));
 }
 
-export function currentTaskBot(bot: Bot, threadId = bot.threadId): Bot {
-  const task = bot.tasks?.find((candidate) => candidate.threadId === threadId);
-  if (!task) return bot;
-  return {
-    ...bot,
-    threadId,
-    modelSelection: task.modelSelection ?? bot.modelSelection,
-    imageModelSelection: task.imageModelSelection ?? bot.imageModelSelection,
-    approvalMode: task.approvalMode ?? (task.autoApprove === undefined ? bot.approvalMode : undefined),
-    autoApprove: task.autoApprove ?? bot.autoApprove,
-    alwaysAllow: task.alwaysAllow ?? bot.alwaysAllow,
-    activity: task.activity ?? bot.activity,
-    busy: task.busy ?? (task.activity ? task.activity === "working" || task.activity === "waiting-on-you" : bot.busy),
-    unread: task.unread ?? bot.unread,
-    pinnedMessageId: task.pinnedMessageId,
-    turnStartedAt: task.turnStartedAt ?? null,
-    waitingForTeammates: task.waitingForTeammates ?? false,
-  };
-}
+export { currentTaskBot };
 
 export type TaskUpdatePatch = Partial<Pick<Task, "modelSelection" | "approvalMode" | "autoApprove" | "pinnedMessageId">> & {
   imageModelSelection?: Task["imageModelSelection"] | null;
@@ -736,7 +719,6 @@ export type Action =
   | { type: "loadDataSheet"; botId: string; onError?: (message: string) => void }
   | { type: "modelVariantRuntime"; event: RuntimeEvent }
   | { type: "setModel"; botId: string; selection: ModelSelection; threadId?: string; updateBotDefault?: boolean; resetApprovalToAsk?: boolean }
-  | { type: "setImageModel"; botId: string; selection?: ModelSelection; threadId?: string; updateBotDefault?: boolean; resetApprovalToAsk?: boolean }
   | { type: "interrupt"; botId: string; threadId?: string; onError?: () => void }
   | { type: "connected"; value: boolean }
   | { type: "error"; message: string | null }
@@ -1365,12 +1347,6 @@ function reduceApp(state: AppState, action: Action): AppState {
           : { ...task, followsBotModel: Boolean(action.updateBotDefault) || sameModelSelection(action.selection, bot.modelSelection) }) }));
       }
       return reconcileModelVariantSessions(updateBot(state, action.botId, (b) => ({ ...b, modelSelection: action.selection, tasks: followBotModel(action.selection, b.tasks) })));
-    case "setImageModel":
-      if (action.threadId && !action.updateBotDefault) {
-        return reducer(state, { type: "updateTask", botId: action.botId, threadId: action.threadId,
-          patch: { imageModelSelection: action.selection ?? null } });
-      }
-      return updateBot(state, action.botId, (bot) => ({ ...bot, imageModelSelection: action.selection }));
     case "updateTask": {
       const patch = taskPatchFields(action.patch);
       return reconcileModelVariantSessions(updateBot(state, action.botId, (bot) => ({
@@ -2221,7 +2197,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (action.type === "openForkPanel" && !action.loadId) action = { ...action, loadId: randomUuid() };
       if ((action.type === "send" || action.type === "sendGroup" || action.type === "editMessage") && !action.sendId) action = { ...action, sendId: randomUuid() };
       const botBeforeUpdate =
-        action.type === "updateBot" || action.type === "setModel" || action.type === "setImageModel"
+        action.type === "updateBot" || action.type === "setModel"
           ? stateRef.current.bots.find((candidate) => candidate.id === action.botId)
           : undefined;
       const botBeforeSend = action.type === "send" ? stateRef.current.bots.find((candidate) => candidate.id === action.botId) : undefined;
@@ -2668,13 +2644,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               { modelSelection: action.selection, threadId: botBeforeUpdate.switchingTo ?? botBeforeUpdate.threadId },
               botBeforeUpdate,
             );
-          }
-          break;
-        case "setImageModel":
-          if (action.threadId && !action.updateBotDefault) {
-            persistTaskPatch(action.botId, action.threadId, { imageModelSelection: action.selection ?? null });
-          } else if (botBeforeUpdate) {
-            botPatchQueue.enqueue(action.botId, { imageModelSelection: action.selection ?? null, threadId: action.threadId }, botBeforeUpdate);
           }
           break;
         case "updateTask":

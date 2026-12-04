@@ -485,7 +485,7 @@ import { bindThreadLogCapProvider, threadLogCapOrDefault } from "./thread-log-ro
 import { listenWebhookIngress, type WebhookIngress } from "./webhook-ingress.ts"; import { createBotApiHost } from "./bot-api-host.ts"; import { BotApiManager } from "./bot-api.ts"; import { BOT_API_PARTS, BOT_API_REFUSAL, BOT_API_TOOLS, botApiRouteRefused } from "./bot-api-fence.ts";
 import { addressFor } from "./webhook-address.ts";
 import { assertModelVariantSupported, memberTurnSelection } from "./member-turn.ts";
-import { botForInitialMedia, selectionForInitialMedia } from "./image-model-route.ts";
+import { beginTurnBot, botForInitialMedia, latestTurnImages, modelAcceptsImageInput, roomTurnMedia, selectionForInitialMedia } from "./image-model-route.ts";
 import { WebhookManager } from "./webhooks.ts";
 import { tieAutomationsToBots } from "./bot-automations.ts"; import { WaitManager } from "./waits.ts"; import { cancelWaitFromCard, createWaitHost, waitContinuationCheck, waitLineFields, waitRunChat, waitSetBy, waitTurnRunId } from "./wait-host.ts"; import { continuedConversation } from "./routine-same-conversation.ts"; import { createWaitRoutes, findWaitPeer, handedAssignment, hostWaitRefusal, waitSourceRefusal, type WaitRouteContext } from "./routes/waits.ts";
 import type { WebhookTrigger } from "../shared/webhooks.ts";
@@ -2496,13 +2496,6 @@ async function refreshUnsetModelSelections(instances?: readonly SelectableInstan
   }
 }
 
-function modelAcceptsImageInput(target: ProviderInstance, model: string): boolean {
-  if (target.adapter.capabilities.nativeImageInput !== true) return false;
-  const listed = target.models.options.find((option) => option.id === model)
-    ?? target.models.options.find((option) => option.id === `${model}:latest`);
-  return listed?.local?.vision !== false;
-}
-
 function saveNewBotModel(replacement: ModelSelection): void {
   const newBotDefaults = cfg.newBotDefaults && newBotDefaultsSchema.parse({
     ...cfg.newBotDefaults, profile: { ...cfg.newBotDefaults.profile, modelSelection: replacement },
@@ -2615,9 +2608,7 @@ function checkedModelSelection(
   if (target && selection.variant !== undefined && !target.adapter.capabilities.modelVariants) {
     return { ok: false, status: 400, error: "model variants are not offered by this bot's engine" };
   }
-  if (forImage && target && !modelAcceptsImageInput(target, selection.model)) {
-    return { ok: false, status: 400, error: `model "${selection.model}" cannot accept image input` };
-  }
+  if (forImage && target && !modelAcceptsImageInput(target, selection.model)) return { ok: false, status: 400, error: `model "${selection.model}" cannot accept image input` };
   return { ok: true, selection };
 }
 
@@ -7463,10 +7454,7 @@ async function beginTurn(
   }
   healThreadModel(botId, threadId);
   limitFailovers.restore(botId, threadId);
-  const baseBot = store.projectBotForTask(botId, threadId);
-  if (!baseBot) throw Object.assign(new Error("no such task"), { status: 404 });
-  const resolvedImages = extractTurnImages(text);
-  const bot = botForInitialMedia(baseBot, resolvedImages.images.length > 0 || resolvedImages.videos.length > 0);
+  const baseBot = store.projectBotForTask(botId, threadId); if (!baseBot) throw Object.assign(new Error("no such task"), { status: 404 }); const { bot, resolved: resolvedImages } = beginTurnBot(baseBot, text);
   if (bot.approvalGrant) {
     throw Object.assign(new Error("this bot's approval level is still being confirmed — try again"), { status: 409, code: "settling" });
   }
@@ -7512,10 +7500,7 @@ async function beginTurn(
   if (guestConfined && instance.adapter.capabilities.guestTurns !== "confined") {
     throw Object.assign(new Error(botApiThread(threadId) ? serverLine(threadLanguage(threadId), "server.botApi.engineRefusal") : guestEngineRefusal(threadId)), { status: 409, code: "guest_engine" });
   } if (linkLimited && instance.adapter.capabilities.guestTurns !== "confined") throw Object.assign(new Error(LINK_ENGINE_REFUSAL), { status: 409, code: "link_engine" });
-  const usesNativeImageInput = instance.adapter.capabilities.nativeImageInput === true;
-  if (baseBot.imageModelSelection && (resolvedImages.images.length > 0 || resolvedImages.videos.length > 0) && !modelAcceptsImageInput(instance, bot.modelSelection.model)) {
-    throw Object.assign(new Error(`model "${bot.modelSelection.model}" cannot accept image input`), { status: 400 });
-  }
+  const usesNativeImageInput = instance.adapter.capabilities.nativeImageInput === true; if (baseBot.imageModelSelection && (resolvedImages.images.length > 0 || resolvedImages.videos.length > 0) && !modelAcceptsImageInput(instance, bot.modelSelection.model)) throw Object.assign(new Error(`model "${bot.modelSelection.model}" cannot accept image input`), { status: 400 });
   let providerText = promptWithDataContext(usesNativeImageInput ? resolvedImages.text : text, opts?.dataContext);
   const turnImages = usesNativeImageInput ? resolvedImages.images : [], turnVideos = opts?.compactOnly ? [] : nativeClips(resolvedImages.videos, instance.adapter.capabilities, turnImages);
   const commsDepth = opts?.commsDepth ?? 0;
@@ -9471,7 +9456,6 @@ async function runClaimedGroupMemberTurn(
   operation?: GroupTurnOperation,
   // Rebuild the turn once from the fresh bot rather than mix a stale adapter with fresh permissions.
   setupRetry = 0,
-  // A restart rerun continues the same request, whose attached media a fresh provider session has not seen.
   requestMediaReplay = false,
 ): Promise<boolean> {
   if (workspaceMaintenance.active || moveFreeze.frozen()) {
@@ -9500,21 +9484,8 @@ async function runClaimedGroupMemberTurn(
   }
   revokeEarlierTurnCapabilities(threadId);
   noteGroupTurn(spoken, botId);
-  const routeLatestUser = [...store.activePath(threadId)].reverse().find((message) => message.role === "user" && message.kind === "text" && message.text);
-  const routeBurstIds = new Set(operation?.queuedQueueIds ?? []);
-  const continuationHasMedia = [cardContinuation, orchestration?.turnInstructions, orchestration?.turnNote, orchestration?.turnRestartNote].some((text) => {
-    const resolved = extractContinuationImages(text, true);
-    return resolved.images.length > 0 || resolved.videos.length > 0;
-  });
-  const requestMedia = requestMediaReplay && Boolean(routeLatestUser?.text && (() => {
-    const resolved = extractTurnImages(routeLatestUser.text);
-    return resolved.images.length > 0 || resolved.videos.length > 0;
-  })());
-  const roomHasInitialMedia = continuationHasMedia || requestMedia || (!cardContinuation && store.activePath(threadId).some((message) =>
-    message.role === "user" && message.kind === "text" && message.text &&
-    (message.id === routeLatestUser?.id || (message.queueId !== undefined && routeBurstIds.has(message.queueId))) &&
-    (() => { const resolved = extractTurnImages(message.text); return resolved.images.length > 0 || resolved.videos.length > 0; })()));
-  const routedBot = botForInitialMedia(bot, roomHasInitialMedia);
+  const latestUser = [...store.activePath(threadId)].reverse().find((message) => message.role === "user" && message.kind === "text" && message.text);
+  const roomMedia = roomTurnMedia({ messages: store.activePath(threadId), latestUser, cardContinuation, continuationTexts: [orchestration?.turnInstructions, orchestration?.turnNote, orchestration?.turnRestartNote], burstIds: new Set(operation?.queuedQueueIds ?? []), replayRequestMedia: requestMediaReplay }); const roomHasInitialMedia = roomMedia.hasMedia, routedBot = botForInitialMedia(bot, roomHasInitialMedia);
   // The same resolver as the readiness re-check below, or a Chief's delegated level makes every such turn retry and settle busy.
   const preparedApprovalMode = roomTurnApprovalMode(routedBot, threadId, orchestration);
   const preparedSelection = { ...bot.modelSelection };
@@ -9541,12 +9512,7 @@ async function runClaimedGroupMemberTurn(
     onDispatchError?.(message);
     return true;
   }
-  if (roomHasInitialMedia && bot.imageModelSelection && !modelAcceptsImageInput(instance, turnSelection.model)) {
-    const message = `model "${turnSelection.model}" cannot accept image input`;
-    store.appendMessage(threadId, { role: "bot", kind: "activity", from: { botId: bot.id, name: bot.name, color: bot.color }, tool: failedTurnTool(message) });
-    onDispatchError?.(message);
-    return true;
-  }
+  if (roomHasInitialMedia && bot.imageModelSelection && !modelAcceptsImageInput(instance, turnSelection.model)) { const message = `model "${turnSelection.model}" cannot accept image input`; store.appendMessage(threadId, { role: "bot", kind: "activity", from: { botId: bot.id, name: bot.name, color: bot.color }, tool: failedTurnTool(message) }); onDispatchError?.(message); return true; }
   // The last-line guard for a 1:1 that re-claimed the bot, or a room thread that filled its thread limit, after the member wait settled.
   if (roomTurnBlocked(bot.id, threadId)) {
     if (orchestration) {
@@ -9612,9 +9578,6 @@ async function runClaimedGroupMemberTurn(
   if (instance.adapter.capabilities.hooks === true && hooksEnabled()) {
     integrations.hooks = hooksIntegration(bot.id, threadId, internalGeneration);
   }
-  const latestUser = [...store.activePath(threadId)].reverse().find(
-    (message) => message.role === "user" && message.kind === "text" && message.text,
-  );
   const usesNativeImageInput = instance.adapter.capabilities.nativeImageInput === true;
   // A drained burst runs as one turn: recover its lines by queueId, not position.
   const burstIds = new Set(operation?.queuedQueueIds ?? []);
@@ -9631,8 +9594,7 @@ async function runClaimedGroupMemberTurn(
   }
   // The latest line is usually the burst's last: extracting it again would double-count its attachments.
   const latestInBurst = latestUser?.queueId !== undefined && burstIds.has(latestUser.queueId);
-  const resolvedLatestImages = latestUser?.text && (!cardContinuation || requestMedia) && !latestInBurst
-    ? extractTurnImages(latestUser.text) : { text: latestUser?.text ?? "", images: [], videos: [] };
+  const resolvedLatestImages = latestTurnImages(latestUser, cardContinuation, roomMedia.requestMedia, latestInBurst);
   const roomWindow = roomTranscript.window(
     threadId,
     userName,
@@ -9690,8 +9652,7 @@ async function runClaimedGroupMemberTurn(
   if (!readyGroup || !stillOwnsThread || !readyGroup.memberIds.includes(readyBot.id)) return false;
   const setupChanged =
     registry.get(readyBot.modelSelection.instanceId) !== ownInstance || registry.get(turnSelection.instanceId) !== instance ||
-    roomTurnApprovalMode(botForInitialMedia(readyBot, roomHasInitialMedia), threadId, orchestration) !== preparedApprovalMode ||
-    JSON.stringify(readyBot.imageModelSelection) !== JSON.stringify(bot.imageModelSelection) ||
+    roomTurnApprovalMode(botForInitialMedia(readyBot, roomHasInitialMedia), threadId, orchestration) !== preparedApprovalMode || JSON.stringify(readyBot.imageModelSelection) !== JSON.stringify(bot.imageModelSelection) ||
     readyBot.modelSelection.instanceId !== preparedSelection.instanceId ||
     readyBot.modelSelection.model !== preparedSelection.model ||
     readyBot.modelSelection.effort !== preparedSelection.effort ||

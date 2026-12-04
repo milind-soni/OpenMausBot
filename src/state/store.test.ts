@@ -175,12 +175,12 @@ describe("independent bot threads", () => {
   it("keeps image route inheritance independent of the text model", () => {
     const image = { instanceId: "vision", model: "image-default" };
     const own = { instanceId: "vision", model: "image-thread" };
-    const defaulted = reducer(start(), { type: "setImageModel", botId: bot.id, selection: image });
+    const defaulted = reducer(start(), { type: "updateBot", botId: bot.id, patch: { imageModelSelection: image } });
     expect(defaulted.bots[0]).toMatchObject({ modelSelection: bot.modelSelection, imageModelSelection: image });
-    const picked = reducer(defaulted, { type: "setImageModel", botId: bot.id, threadId: "first", selection: own });
+    const picked = reducer(defaulted, { type: "updateTask", botId: bot.id, threadId: "first", patch: { imageModelSelection: own } });
     expect(picked.bots[0]?.tasks?.[0]?.imageModelSelection).toEqual(own);
     expect(picked.bots[0]?.tasks?.[1]?.imageModelSelection).toBeUndefined();
-    const cleared = reducer(picked, { type: "setImageModel", botId: bot.id, threadId: "first" });
+    const cleared = reducer(picked, { type: "updateTask", botId: bot.id, threadId: "first", patch: { imageModelSelection: null } });
     expect(cleared.bots[0]?.tasks?.[0]?.imageModelSelection).toBeUndefined();
     expect(currentTaskBot(cleared.bots[0]!, "first").imageModelSelection).toEqual(image);
   });

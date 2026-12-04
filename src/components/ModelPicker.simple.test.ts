@@ -535,15 +535,14 @@ describe("the model picker in Simple mode", () => {
     const forBot = open(bot(), { contained: true, route: "image" });
     pane(forBot)!.props.onPick(instance("claude"), "claude-sonnet-5-5");
     expect(fixture.dispatch).toHaveBeenLastCalledWith({
-      type: "setImageModel", botId: "scout", selection: { instanceId: "claude", model: "claude-sonnet-5-5" }, threadId: "thread-scout", updateBotDefault: true,
+      type: "updateBot", botId: "scout", patch: { imageModelSelection: { instanceId: "claude", model: "claude-sonnet-5-5" }, threadId: "thread-scout" },
     });
 
     const forThread = open(bot(), { route: "image" });
     pane(forThread)!.props.onPick(instance("claude"), "claude-haiku-4-5-20251001");
     expect(fixture.dispatch).toHaveBeenLastCalledWith({
-      type: "setImageModel", botId: "scout", threadId: "thread-scout",
-      updateBotDefault: false,
-      selection: { instanceId: "claude", model: "claude-haiku-4-5-20251001" },
+      type: "updateTask", botId: "scout", threadId: "thread-scout",
+      patch: { imageModelSelection: { instanceId: "claude", model: "claude-haiku-4-5-20251001" } },
     });
   });
 

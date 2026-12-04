@@ -229,7 +229,7 @@ describe("a new conversation opens blank and is made by its first send", () => {
   it("keeps an image route picked in the blank chat for the conversation the first send makes", async () => {
     openBlank();
     const picked = { instanceId: "vision", model: "image-picked" };
-    flushSync(() => dispatch({ type: "setImageModel", botId: "bot", threadId: DRAFT, selection: picked }));
+    flushSync(() => dispatch({ type: "updateTask", botId: "bot", threadId: DRAFT, patch: { imageModelSelection: picked } }));
     await settle();
 
     expect(taskPatches).toEqual([]);

@@ -26,9 +26,9 @@ it("persists image route changes to the requested bot or thread scope", async ()
   const root = createRoot(document.createElement("div"));
   await act(async () => root.render(createElement(StoreProvider, null, createElement(Capture))));
   const selection = { instanceId: "vision", model: "image" };
-  act(() => dispatch({ type: "setImageModel", botId: "bot", threadId: "thread", selection, updateBotDefault: true }));
+  act(() => dispatch({ type: "updateBot", botId: "bot", patch: { imageModelSelection: selection, threadId: "thread" } }));
   await act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); });
-  act(() => dispatch({ type: "setImageModel", botId: "bot", threadId: "thread", selection }));
+  act(() => dispatch({ type: "updateTask", botId: "bot", threadId: "thread", patch: { imageModelSelection: selection } }));
   await act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); });
   expect(patches).toEqual([
     ["/api/bots/bot", { imageModelSelection: selection, threadId: "thread" }],
