@@ -12548,7 +12548,6 @@
   "serverSetup.readyLine": "它會獨立運作，並與這個 App 保持連線。開啟它，在那裡登入一個 AI 並加入你的手機。",
   "serverSetup.lingerLine": "只有在這個 App 連線到 {name}，或你登入那台機器時，它才會持續運作。若要讓它獨立運作，請在那裡執行一次以下指令：",
   "serverSetup.open": "開啟 {name}",
-  "serverSetup.makeHome": "設為我的主要位置",
   "serverSetup.fail.auth": "{host} 沒有接受這台電腦的 SSH 金鑰。",
   "serverSetup.next.auth": "請檢查使用者名稱，或在那裡加入你的金鑰，然後再試一次。",
   "serverSetup.fail.hostKey": "{host} 不是這台電腦之前連線過的機器。",

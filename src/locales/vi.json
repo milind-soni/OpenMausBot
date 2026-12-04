@@ -6615,7 +6615,6 @@
   "serverSetup.readyLine": "Máy đó tự chạy và luôn kết nối với ứng dụng này. Hãy mở để đăng nhập AI ở đó và thêm điện thoại của bạn.",
   "serverSetup.lingerLine": "{name} chỉ tiếp tục chạy khi ứng dụng này đang kết nối với máy đó hoặc bạn đang đăng nhập ở đó. Để máy tự chạy, hãy chạy lệnh này ở đó một lần:",
   "serverSetup.open": "Mở {name}",
-  "serverSetup.makeHome": "Đặt làm nhà của tôi",
   "serverSetup.fail.auth": "{host} không chấp nhận khóa SSH của máy tính này.",
   "serverSetup.next.auth": "Kiểm tra tên người dùng hoặc thêm khóa của bạn ở đó, rồi thử lại.",
   "serverSetup.fail.hostKey": "{host} không phải là máy mà máy tính này từng kết nối trước đây.",

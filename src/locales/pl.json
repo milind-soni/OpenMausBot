@@ -7634,7 +7634,6 @@
   "serverSetup.readyLine": "Działa samodzielnie i pozostaje połączony z tą aplikacją. Otwórz go, aby zalogować tam AI i dodać swój telefon.",
   "serverSetup.lingerLine": "{name} działa tylko wtedy, gdy ta aplikacja jest z nim połączona albo jesteś tam zalogowany. Aby działał samodzielnie, uruchom tam raz to polecenie:",
   "serverSetup.open": "Otwórz {name}",
-  "serverSetup.makeHome": "Ustaw jako mój dom",
   "serverSetup.fail.auth": "Maszyna {host} nie zaakceptowała klucza SSH tego komputera.",
   "serverSetup.next.auth": "Sprawdź nazwę użytkownika albo dodaj tam swój klucz, a potem spróbuj ponownie.",
   "serverSetup.fail.hostKey": "{host} to nie ta maszyna, z którą ten komputer łączył się wcześniej.",

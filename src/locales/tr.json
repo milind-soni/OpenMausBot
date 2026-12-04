@@ -6435,7 +6435,6 @@
   "serverSetup.readyLine": "Kendi başına çalışır ve bu uygulamaya bağlı kalır. Orada bir yapay zekâya giriş yapmak ve telefonunuzu eklemek için açın.",
   "serverSetup.lingerLine": "{name}, yalnızca bu uygulama ona bağlıyken veya orada oturum açıkken çalışır. Kendi başına çalışmaya devam etmesi için orada bunu bir kez çalıştırın:",
   "serverSetup.open": "{name} sunucusunu aç",
-  "serverSetup.makeHome": "Evim yap",
   "serverSetup.fail.auth": "{host} makinesi bu bilgisayarın SSH anahtarını kabul etmedi.",
   "serverSetup.next.auth": "Kullanıcı adını kontrol edin veya anahtarınızı oraya ekleyin, ardından tekrar deneyin.",
   "serverSetup.fail.hostKey": "{host}, bu bilgisayarın daha önce bağlandığı makine değil.",

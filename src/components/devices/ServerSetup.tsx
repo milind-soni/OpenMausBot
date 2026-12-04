@@ -5,6 +5,7 @@ import { productName } from "@/lib/brand";
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
+import { makeHome } from "@/lib/places";
 import type { LocaleKey } from "@/locales";
 import { SETTINGS_INPUT, SettingsField } from "../SettingsPrimitives";
 import { CommandRow } from "./PairCodePanel";
@@ -185,9 +186,10 @@ function Ready({ view, user, onOpen, onDone, homeOffered, onMakeHome, homeProble
       </div>}
       <span className="flex flex-wrap items-center gap-2">
         <button ref={open} type="button" data-setup-open="" className="ui-button ui-button-primary" onClick={onOpen}>{t("serverSetup.open", { name })}</button>
-        {homeOffered && <button type="button" data-setup-home="" className="settings-quiet cursor-pointer" onClick={onMakeHome}>{t("serverSetup.makeHome")}</button>}
+        {homeOffered && <button type="button" data-setup-home="" className="ui-button" onClick={onMakeHome}>{t("rail.makeHome", { name })}</button>}
         <button type="button" data-setup-done="" className="settings-quiet cursor-pointer" onClick={onDone}>{t("devices.pair.done")}</button>
       </span>
+      {homeOffered && <p data-setup-home-line="" className="text-[12px] leading-4 text-ink-secondary">{t("rail.makeHomeSub", { name })} {t("rail.makeHomeDataStays", { name })}</p>}
       {homeProblem && <p role="alert" className="text-[13px] leading-[18px] text-danger">{homeProblem}</p>}
     </div>
   );
@@ -267,7 +269,7 @@ export function ServerSetup({ advanced, manual, byHand, onByHand, onFinished }: 
         onMakeHome={() => {
           const id = view.result?.id;
           setHomeProblem(null);
-          if (id) void window.ogb?.workspaces?.makeHome?.(id).then(() => { reset(); onFinished(id); }).catch((error: unknown) => setHomeProblem(error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "") : t("rail.makeHomeFailed")));
+          if (id) void makeHome(id).then((outcome) => { if (outcome === true) { reset(); onFinished(id); } else setHomeProblem(outcome); });
         }} />;
     }
     return (

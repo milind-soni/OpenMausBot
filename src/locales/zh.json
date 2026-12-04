@@ -12436,7 +12436,6 @@
   "serverSetup.readyLine": "它会独立运行，并与此应用保持连接。打开它，在那里登录一个 AI 并添加你的手机。",
   "serverSetup.lingerLine": "只有在此应用连接到 {name}，或你登录那台机器时，它才会持续运行。要让它独立运行，请在那里运行一次以下命令：",
   "serverSetup.open": "打开 {name}",
-  "serverSetup.makeHome": "设为我的主场所",
   "serverSetup.fail.auth": "{host} 没有接受这台电脑的 SSH 密钥。",
   "serverSetup.next.auth": "检查用户名，或在那里添加你的密钥，然后重试。",
   "serverSetup.fail.hostKey": "{host} 不是这台电脑之前连接过的机器。",

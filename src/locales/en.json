@@ -13022,7 +13022,6 @@
   "serverSetup.readyLine": "It runs on its own and stays connected to this app. Open it to sign in an AI there and add your phone.",
   "serverSetup.lingerLine": "{name} keeps running only while this app is connected to it or you're signed in there. To keep it running on its own, run this there once:",
   "serverSetup.open": "Open {name}",
-  "serverSetup.makeHome": "Make it my home",
   "serverSetup.fail.auth": "{host} didn't accept this computer's SSH key.",
   "serverSetup.next.auth": "Check the user name, or add your key there, then try again.",
   "serverSetup.fail.hostKey": "{host} isn't the machine this computer connected to before.",

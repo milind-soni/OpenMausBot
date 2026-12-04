@@ -4787,7 +4787,6 @@
   "serverSetup.readyLine": "Er läuft selbstständig und bleibt mit dieser App verbunden. Öffne ihn, um dort eine KI anzumelden und dein Telefon hinzuzufügen.",
   "serverSetup.lingerLine": "{name} läuft nur, solange diese App mit ihm verbunden ist oder du dort angemeldet bist. Damit er selbstständig weiterläuft, führe dort einmal Folgendes aus:",
   "serverSetup.open": "{name} öffnen",
-  "serverSetup.makeHome": "Zu meinem Zuhause machen",
   "serverSetup.fail.auth": "{host} hat den SSH-Schlüssel dieses Computers nicht akzeptiert.",
   "serverSetup.next.auth": "Prüfe den Benutzernamen oder füge dort deinen Schlüssel hinzu und versuche es dann erneut.",
   "serverSetup.fail.hostKey": "{host} ist nicht der Rechner, mit dem sich dieser Computer vorher verbunden hat.",

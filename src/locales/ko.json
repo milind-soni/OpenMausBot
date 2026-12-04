@@ -8154,7 +8154,6 @@
   "serverSetup.readyLine": "스스로 실행되고 이 앱과 계속 연결돼 있어요. 열어서 그곳에서 AI에 로그인하고 휴대폰을 추가하세요.",
   "serverSetup.lingerLine": "{name}은(는) 이 앱이 연결되어 있거나 그곳에 로그인되어 있는 동안에만 실행돼요. 스스로 계속 실행되게 하려면 그곳에서 다음을 한 번 실행하세요:",
   "serverSetup.open": "{name} 열기",
-  "serverSetup.makeHome": "내 홈으로 만들기",
   "serverSetup.fail.auth": "{host}이(가) 이 컴퓨터의 SSH 키를 받아들이지 않았어요.",
   "serverSetup.next.auth": "사용자 이름을 확인하거나 그곳에 키를 추가한 뒤 다시 시도하세요.",
   "serverSetup.fail.hostKey": "{host}은(는) 이 컴퓨터가 전에 연결했던 머신이 아니에요.",
