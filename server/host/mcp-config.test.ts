@@ -181,48 +181,37 @@ describe("how many MCP servers fit", () => {
     cfg.mcpServers = next as never;
   };
 
-  it("lets each bot have its own servers up to 20 with the shared ones, while other bots can still add theirs", () => {
+  it("lets one bot use more than 20 servers, its own and the shared ones, while other bots still add theirs", () => {
     const { cfg, config } = fixture();
-    fill(cfg, 2, () => remote(), "shared");
-    fill(cfg, 18, () => own("bot-a"), "a");
-    expect(config.add("a18", own("bot-a"))).toEqual({ status: 400, error: "A bot can use at most 20 MCP servers: the shared ones plus its own." });
+    fill(cfg, 15, () => remote(), "shared");
+    fill(cfg, 30, () => own("bot-a"), "a");
+    expect(config.add("a30", own("bot-a"))).toMatchObject({ status: 201 });
+    expect(config.add("shared-more", remote())).toMatchObject({ status: 201 });
     expect(config.add("b0", own("bot-b"))).toMatchObject({ status: 201 });
-    fill(cfg, 17, () => own("bot-b"), "b-more");
-    expect(Object.keys(cfg.mcpServers ?? {})).toHaveLength(38);
-    expect(config.add("c0", own("bot-c"))).toMatchObject({ status: 201 });
   });
 
-  it("refuses a shared server that would take any bot past 20, and keeps the old words when no bot has its own", () => {
+  it("holds at most 100 servers in all, shared or one bot's own", () => {
     const { cfg, config } = fixture();
-    fill(cfg, 20, () => remote(), "s");
-    expect(config.add("extra", remote())).toEqual({ status: 400, error: "You can add at most 20 MCP servers." });
-    cfg.mcpServers = {};
-    fill(cfg, 1, () => remote(), "s");
-    fill(cfg, 19, () => own("bot-a"), "a");
-    expect(config.add("extra", remote())).toEqual({ status: 400, error: "A bot can use at most 20 MCP servers: the shared ones plus its own." });
-  });
-
-  it("holds at most 100 servers in all", () => {
-    const { cfg, config } = fixture();
-    for (let bot = 0; bot < 5; bot++) fill(cfg, 20, () => own(`bot-${bot}`), `b${bot}-`);
+    fill(cfg, 60, () => remote(), "s");
+    fill(cfg, 40, () => own("bot-a"), "a");
     expect(config.add("one-more", own("bot-new"))).toEqual({ status: 400, error: "You can add at most 100 MCP servers in all." });
+    expect(config.add("shared-more", remote())).toEqual({ status: 400, error: "You can add at most 100 MCP servers in all." });
   });
 
-  it("an edit that gives a server to a bot counts it against that bot's limit, and other edits still save", () => {
+  it("an edit that moves a server to another bot still saves when the install is full", () => {
     const { cfg, config } = fixture();
-    fill(cfg, 20, () => own("bot-a"), "a");
+    fill(cfg, 99, () => own("bot-a"), "a");
     fill(cfg, 1, () => own("bot-b"), "b");
-    expect(config.replace("b0", own("bot-a"))).toEqual({ status: 400, error: "A bot can use at most 20 MCP servers: the shared ones plus its own." });
-    expect(config.replace("a0", own("bot-b"))).toMatchObject({ status: 200 });
+    expect(config.replace("b0", own("bot-a"))).toMatchObject({ status: 200 });
     expect(config.replace("a1", { ...own("bot-a"), args: ["--readonly"] } as StoredMcpServer)).toMatchObject({ status: 200 });
   });
 
-  it("an import counts each pasted server against the same limits", async () => {
+  it("an import counts each pasted server against the 100 in all", async () => {
     const { cfg, config } = fixture();
-    fill(cfg, 15, () => own("bot-a"), "a");
-    const servers = Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`p${i}`, remote()]));
-    expect(await config.addMany(async () => ({ servers }))).toEqual({ status: 400, error: "A bot can use at most 20 MCP servers: the shared ones plus its own." });
-    const five = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`p${i}`, remote()]));
-    expect(await config.addMany(async () => ({ servers: five }))).toMatchObject({ status: 201 });
+    fill(cfg, 75, () => own("bot-a"), "a");
+    const servers = Object.fromEntries(Array.from({ length: 26 }, (_, i) => [`p${i}`, remote()]));
+    expect(await config.addMany(async () => ({ servers }))).toEqual({ status: 400, error: "You can add at most 100 MCP servers in all." });
+    const many = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`p${i}`, remote()]));
+    expect(await config.addMany(async () => ({ servers: many }))).toMatchObject({ status: 201 });
   });
 });
