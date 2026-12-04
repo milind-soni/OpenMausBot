@@ -35,6 +35,7 @@ import { CustomHeaderValidationError, mergeCustomHeadersPatch } from "../drivers
 import { findOllama, probeOllama } from "../drivers/ollama.ts";
 import type { InstanceConfigMap, ModelSelection, ProviderInstance } from "../contracts.ts";
 import { removeAntigravityProfile } from "../drivers/antigravity-acp.ts";
+import { antigravityInstallRunning, antigravityInstallStep } from "../drivers/antigravity-runtime.ts";
 import { BUILT_IN_DRIVERS } from "../drivers/builtIn.ts";
 import { findCliCandidates, resetPathCache } from "../env-path.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
@@ -361,6 +362,12 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       // A finished device sign-in changed what the engine reports; the page reads the engines next.
       if (state.phase !== "waiting") registry.forgetSnapshots();
       return json(res, 200, { auth: state });
+    }
+    const installStep = /^\/api\/instances\/([\w.-]+)\/install$/.exec(path);
+    if (method === "GET" && installStep) {
+      res.setHeader("cache-control", "no-store");
+      if (registry.get(installStep[1])?.driverKind !== "antigravityAgent") return json(res, 404, { error: "unknown instance" });
+      return json(res, 200, { installing: antigravityInstallRunning(), ...(antigravityInstallStep() ? { step: antigravityInstallStep() } : {}) });
     }
     const instanceAction = /^\/api\/instances\/([\w.-]+)\/(refresh-models|install|check|auth\/start|auth\/complete|auth\/cancel|auth\/sign-out)$/.exec(path);
     if (method === "POST" && instanceAction) {

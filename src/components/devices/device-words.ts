@@ -4,6 +4,7 @@ import { t } from "@/lib/i18n";
 import { lastSeen } from "@/lib/pairing-time";
 import type { Device, DeviceGroup, DeviceKind, DeviceRoute, PrivateNetwork, PrivateNetworkState } from "@/lib/devices";
 import { productName } from "@/lib/brand";
+import { REACH_SHORT } from "@/lib/place-reach";
 
 export const KIND_ICON: Record<DeviceKind, LucideIcon> = { laptop: Laptop, desktop: Monitor, server: Server, cloud: Cloud, phone: Smartphone, vm: Box };
 
@@ -34,6 +35,7 @@ export const groupLabel = (group: DeviceGroup): string => t(GROUP[group]);
 export function statusText(device: Device, now = Date.now()): string {
   if (device.here) return t("devicesPage.status.online");
   if (device.tailnetMismatch) return t("devicesPage.status.otherTailnet", { tailnet: device.tailnetMismatch.targetTailnet });
+  if (device.reach && device.reach !== "needs-update") return t(REACH_SHORT[device.reach], { app: productName() });
   if (device.note === "update") return t("devicesPage.note.updateReady");
   if (device.note === "signed-out") return t("devicesPage.note.signedOut");
   if (device.note === "insecure") return t("devicesPage.note.insecure");
