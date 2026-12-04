@@ -20,6 +20,11 @@ import { openHarnessGate } from "./harness-gate.ts";
 import type { BoxBridge, BoxMutation } from "./plan.ts";
 import { PROBE_SPEC_ENV, processStart, type ProbeResult, type ProbeSpec } from "./box-probe.ts";
 
+/** The probe runs a Node script through process.execPath; under a packaged Electron host that is the Electron
+ * binary, which only executes a script as Node when RunAsNode is on (server/drivers/claude.ts does the same).
+ * `boxEnvironment` already lets the name through (env.ts). */
+export const probeRunAsNodeEnv = (): Record<string, string> => (process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {});
+
 export interface SelfCheckOptions {
   bwrap: string;
   bridge: BridgeTools;
@@ -143,6 +148,8 @@ export async function runBoxSelfCheck(options: SelfCheckOptions): Promise<SelfCh
     command: process.execPath, args: [options.probeScript ?? BOX_PROBE_SCRIPT], cwd, botId: "probe",
     env: {
       PATH: [engineBin, process.env.PATH].filter(Boolean).join(delimiter), HOME: home, LANG: process.env.LANG, TMPDIR: "/tmp",
+      // Under a packaged Electron host process.execPath is the Electron binary, not Node; see probeRunAsNodeEnv.
+      ...probeRunAsNodeEnv(),
       // What must not get in: a control-plane secret, a workspace credential, an operator's own setting, the CLI's
       // session token and an unlisted name, each holding the marker.
       OMB_CLOUD_BOOTSTRAP_SECRET: marker, COMPOSIO_API_KEY: marker, OMB_SIGNIN_SMTP_URL: `smtp://user:${marker}@mail.invalid`, OPENMAUSBOT_TOKEN: marker, SOME_OTHER_SECRET: marker,
