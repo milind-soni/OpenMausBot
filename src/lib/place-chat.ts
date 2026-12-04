@@ -3,6 +3,9 @@
 // as `cloud:<id>` (shared/place-ids.ts), and this computer's server forwards what is asked of it to My Cloud
 // (server/places/place-proxy.ts) with the session main opened there for it (electron/place-chat-main.mjs).
 //
+// A bot on a server of the person's own opens the same way, as `s<8 hex>:<id>`: everything below takes the place's
+// key, and without one means My Cloud. A server never sleeps, so nothing about waking applies to it.
+//
 // The bot is in the page's store only while it is the one open: it comes in when its row is chosen, and goes when
 // another bot or page is chosen (PlaceChatKeeper). Its live turns come on a stream of their own, cut to that bot, and
 // feed the store exactly as this page's own stream does.
@@ -10,10 +13,11 @@
 // A My Cloud that can't do this (an app from before it, a sign-in that fails, a route it lacks) opens as before: main
 // moves the window to My Cloud's own page at that bot. Nothing is half-shown.
 import type { Dispatch } from "react";
-import { isPlaceId, ownId, placeId } from "../../shared/place-ids";
+import { CLOUD_PLACE, isPlaceId, ownId, placeEventsPath, placeId, placeKeyOf, type PlaceKey } from "../../shared/place-ids";
 import type { ServerFrame } from "../../shared/wire";
 import { placeFrame } from "./live-events";
-import { openOtherPlaceBot } from "./places-together";
+import { t } from "./i18n";
+import { openOtherPlaceBot, ownServerName } from "./places-together";
 import { api } from "@/state/api";
 import type { Action, Bot } from "@/state/store";
 
@@ -21,7 +25,7 @@ export { isPlaceId };
 
 /** How many of its newest messages the conversation opens with, as switching to one of this page's own conversations. */
 const OPEN_MESSAGES = 80;
-export const PLACE_EVENTS_PATH = "/api/places/cloud/events";
+export const PLACE_EVENTS_PATH = placeEventsPath(CLOUD_PLACE);
 const RETRY_MS = [1_000, 2_000, 5_000, 15_000];
 /** A stream that never opened after this many tries: the conversation can't be kept live here, so it opens there. */
 const FIRST_TRIES = 3;
@@ -47,16 +51,17 @@ export function noteChosen(id: string | null): void {
   chosen = id;
 }
 
-/** Opens My Cloud's bot `id` (its id on My Cloud) here. `dispatch` is this page's store. Falls back to opening My Cloud's
- * page at it whenever it can't open here. */
-export async function openPlaceBot(id: string, dispatch: Dispatch<Action>): Promise<"here" | "there" | "overtaken"> {
-  const mine = ++clicks, before = chosen, key = placeId(id);
+/** Opens the bot `id` (its id in its own place) of `place` here: My Cloud, or a server of the person's own by its key.
+ * `dispatch` is this page's store. Falls back to opening that place's own page at it whenever it can't open here. */
+export async function openPlaceBot(id: string, dispatch: Dispatch<Action>, place: PlaceKey = CLOUD_PLACE): Promise<"here" | "there" | "overtaken"> {
+  const mine = ++clicks, before = chosen, key = placeId(id, place);
   const overtaken = () => mine !== clicks || chosen !== before;
-  const there = () => { openOtherPlaceBot(id); return "there" as const; };
+  const there = () => { openOtherPlaceBot(id, place); return "there" as const; };
   const page = bridge();
   if (!page?.openInPlace) return there();
+  const ready = (fresh: boolean) => (place === CLOUD_PLACE ? (fresh ? page.openInPlace!(id, true) : page.openInPlace!(id)) : page.openInPlace!(id, fresh, place));
   let opened: { ok: boolean } | null = null;
-  try { opened = await page.openInPlace(id); } catch { opened = null; }
+  try { opened = await ready(false); } catch { opened = null; }
   if (overtaken()) return "overtaken";
   if (!opened?.ok) return there();
   let bot: Bot | null = null;
@@ -69,7 +74,7 @@ export async function openPlaceBot(id: string, dispatch: Dispatch<Action>): Prom
     // The session was signed out at My Cloud, or this computer's server restarted without it: main opens a new one, once.
     const code = (error as { body?: { code?: unknown } }).body?.code;
     if (!overtaken() && (code === "place_signin" || code === "place_closed")) {
-      try { if ((await page.openInPlace(id, true))?.ok && !overtaken()) bot = await read(); } catch { bot = null; }
+      try { if ((await ready(true))?.ok && !overtaken()) bot = await read(); } catch { bot = null; }
     }
   }
   if (overtaken()) return "overtaken";
@@ -132,10 +137,11 @@ export function keepLive(key: string, cannot: () => void, platform: Platform = b
   live?.stop();
   let source: ReturnType<Platform["createEventSource"]> | null = null, since: string | null = null, tries = 0, opened = false, stopped = false;
   let timer: ReturnType<typeof setTimeout> | null = null, again: ReturnType<typeof setTimeout> | null = null, looking = false, lookedAt = -Infinity;
+  const place = placeKeyOf(key) ?? CLOUD_PLACE, ownServer = place !== CLOUD_PLACE;
   const close = () => { if (source) { source.onopen = source.onerror = source.onmessage = null; source.close(); source = null; } };
   const connect = () => {
     if (stopped || source || !platform.visible()) return;
-    const url = `${PLACE_EVENTS_PATH}?bot=${encodeURIComponent(key)}${since ? `&since=${encodeURIComponent(since)}` : ""}`;
+    const url = `${placeEventsPath(place)}?bot=${encodeURIComponent(key)}${since ? `&since=${encodeURIComponent(since)}` : ""}`;
     const current = platform.createEventSource(url);
     source = current;
     current.onopen = () => { opened = true; tries = 0; };
@@ -170,7 +176,8 @@ export function keepLive(key: string, cannot: () => void, platform: Platform = b
     looking = true;
     lookedAt = performance.now();
     let awake = false;
-    try { awake = await platform.awake(); } catch { awake = false; }
+    // A server of the person's own never sleeps: only My Cloud is asked about.
+    try { awake = ownServer || await platform.awake(); } catch { awake = false; }
     looking = false;
     if (stopped || source) return;
     if (!awake) {
@@ -180,7 +187,7 @@ export function keepLive(key: string, cannot: () => void, platform: Platform = b
       return;
     }
     // This computer's server may have restarted since, without the session: main tells it again.
-    if (opened) await bridge()?.openInPlace?.(ownId(key)).catch(() => {});
+    if (opened) await (ownServer ? bridge()?.openInPlace?.(ownId(key), false, place) : bridge()?.openInPlace?.(ownId(key)))?.catch(() => {});
     connect();
   };
   const input = () => {
@@ -201,8 +208,25 @@ export function keepLive(key: string, cannot: () => void, platform: Platform = b
   return stop;
 }
 
-/** The open bot's own id on My Cloud, for "Open on My Cloud's page". */
+/** The open bot's own id in its place, for "Open on My Cloud's page". */
 export const placeOwnId = (key: string): string => ownId(key);
+
+/** Opens the page of the place a bot open in place lives in, at that bot. */
+export function openPlacedBotThere(key: string): void {
+  openOtherPlaceBot(ownId(key), placeKeyOf(key) ?? undefined);
+}
+
+/** What a bot open in place says about what stays on its own place's page, naming a server of the person's own by the
+ * name they gave it; My Cloud keeps its own words. */
+export function placedWords(id: string | null | undefined, what: "model" | "files" | "openThere"): string;
+export function placedWords(id: string | null | undefined, what: "panel", name: string): string;
+export function placedWords(id: string | null | undefined, what: "model" | "files" | "panel" | "openThere", name?: string): string {
+  const place = ownServerName(id);
+  if (what === "openThere") return place ? t("together.openThereAt", { place }) : t("together.openThere");
+  if (what === "panel") return place ? t("together.inPlace.panelAt", { name: name ?? "", place }) : t("together.inPlace.panel", { name: name ?? "" });
+  if (what === "files") return place ? t("together.inPlace.filesAt", { place }) : t("together.inPlace.files");
+  return place ? t("together.inPlace.modelAt", { place }) : t("together.inPlace.model");
+}
 
 export function resetPlaceChatForTest(): void {
   live?.stop();

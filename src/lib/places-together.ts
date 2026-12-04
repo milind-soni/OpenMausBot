@@ -122,9 +122,17 @@ export function arrangeOneList(entries: readonly ArrangedBot[]): Promise<boolean
   return page.arrange([...entries]).then((kept) => { read(); return entries.every((entry) => kept.some((had) => same(had, entry))); }, () => { read(); return false; });
 }
 
-/** Opens one of the other place's bots there. */
-export function openOtherPlaceBot(id: string): void {
-  void bridge()?.open(id).catch(() => {});
+/** Opens one of the other place's bots there. `key`: a server of the person's own, whose own page opens at that bot;
+ * without one, the other of this computer and My Cloud. */
+export function openOtherPlaceBot(id: string, key?: string): void {
+  void (key && key !== "cloud" ? bridge()?.open(id, key) : bridge()?.open(id))?.catch(() => {});
+}
+
+/** The name the person gave the server of their own a placed id (`s<8 hex>:<id>`) or a place's key belongs to, as main
+ * last listed it; null for My Cloud, which every page words itself, and for a place main does not list. */
+export function ownServerName(idOrKey: string | null | undefined): string | null {
+  const key = /^(s[0-9a-f]{8})(?::|$)/.exec(idOrKey ?? "")?.[1];
+  return (key && known?.places?.find((place) => place.key === key)?.name) || null;
 }
 
 export function resetPlacesTogetherForTest(): void {

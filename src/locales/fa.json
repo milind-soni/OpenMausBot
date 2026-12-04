@@ -2300,5 +2300,12 @@
   "settings.vault.connect.secrets.paste": "توکن دسترسی را جای‌گذاری کن",
   "settings.vault.connect.onePassword.keptHere": "کلید به‌صورت رمزگذاری‌شده روی همین کامپیوتر نگه داشته می‌شود. هر زمان خواستی آن را حذف کن، از اینجا یا در 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "کلید API و گذرواژهٔ اصلی به‌صورت رمزگذاری‌شده روی همین کامپیوتر نگه داشته می‌شوند. هر زمان خواستی اتصال را قطع کن.",
-  "settings.vault.connect.secrets.keptHere": "توکن دسترسی به‌صورت رمزگذاری‌شده روی همین کامپیوتر نگه داشته می‌شود. هر زمان خواستی آن را حذف کن، از اینجا یا در Bitwarden."
+  "settings.vault.connect.secrets.keptHere": "توکن دسترسی به‌صورت رمزگذاری‌شده روی همین کامپیوتر نگه داشته می‌شود. هر زمان خواستی آن را حذف کن، از اینجا یا در Bitwarden.",
+  "together.openThereAt": "باز کردن در صفحهٔ {place}",
+  "together.inPlace.modelAt": "مدل این ربات در صفحهٔ {place} تغییر داده می‌شود.",
+  "together.inPlace.filesAt": "برای فرستادن فایل به رباتی روی {place}، آن را در صفحهٔ {place} باز کنید: از منوی ⋯ آن در فهرست.",
+  "together.inPlace.panelAt": "تنظیمات، فایل‌ها، رایانه و هر چیز دیگرِ {name} به‌جز این گفتگو در صفحهٔ خودِ {place} است.",
+  "serverError.place.unsupportedAt": "این کار در صفحهٔ خودِ {place} انجام می‌شود. آن را از منوی ربات باز کنید.",
+  "serverError.place.offlineAt": "در حال حاضر نمی‌توان به {place} دسترسی پیدا کرد. چند لحظهٔ دیگر دوباره امتحان کنید.",
+  "serverError.place.signInAt": "این رایانه به {place} وارد نشده است. یک بار صفحهٔ {place} را باز کنید، سپس دوباره امتحان کنید."
 }

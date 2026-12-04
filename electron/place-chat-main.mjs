@@ -8,7 +8,17 @@
 // account or My Cloud changes, and the app quits.
 //
 // A sleeping My Cloud is woken through the Admin first, as opening its page does; the row shows "waking" meanwhile.
+//
+// A bot on a server of the person's own opens the same way, with a session of its own per server. Main mints it with
+// this window's sign-in there (a pairing code, redeemed at once), so it is the owner's as the window's is.
+// Security: the server is only ever the one own-places.mjs lists for that key (it proved it is this person's alone, and
+// its identity is pinned), asked again who it is right before the code is made and again by the answer that carries the
+// token. A server set up over ssh is used only while its tunnel is up: with it down, anything may listen on that port,
+// so the session is taken from this computer's server at once and no sign-out is sent there. A sign-out goes only to a
+// server that still answers with the identity the session was made at; one that can't be sent is kept, in memory, and
+// sent when that server is back.
 import { BACKGROUND_HEADERS } from "./cloud-power.mjs";
+import { serverRequests } from "./own-home-main.mjs";
 
 /** How a session this opens is named in My Cloud's list of signed-in devices. */
 export const PLACE_CHAT_LABEL = "This computer's window";
@@ -16,6 +26,11 @@ export const PLACE_CHAT_LABEL = "This computer's window";
 export const OPEN_WAIT_MS = 60_000;
 const PAIR_MS = 30_000;
 const SESSION_TOKEN = /^omb_sess_[\w-]{8,256}$/;
+const CLOUD = "cloud";
+const SERVER_KEY = /^s[0-9a-f]{8}$/;
+const CHECK_MS = 10_000;
+/** The most sign-outs kept for servers that could not be told yet. */
+const OWED_MAX = 20;
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -26,21 +41,25 @@ const record = (value) => value !== null && typeof value === "object" && !Array.
  *   wake(): Promise<unknown>,
  *   server(): { postMessage(message: unknown): void } | null | undefined,
  *   fetch: typeof fetch,
+ *   servers?: { place(key: string): { id: string, origin: string, name: string, environmentId: string, state: string } | null, tunnel(id: string): string | null } | null,
  *   log?(line: string): void,
  *   now?(): number,
  *   delay?(ms: number): Promise<void>,
  * }} deps `grant()`: the Admin's one-time code for the person's My Cloud (`pairHome`). `wake()`: starts a sleeping My Cloud
- * through the Admin (`wakeHome`). `server()`: this computer's server process, null while it is not running.
+ * through the Admin (`wakeHome`). `server()`: this computer's server process, null while it is not running. `fetch`: this
+ * window's own requests, with its sign-ins. `servers.place(key)`: the server of the person's own main lists under that
+ * key now (own-places.mjs `place`), null for any other. `servers.tunnel(id)`: the state of that saved entry's ssh tunnel,
+ * null for a server not reached through one.
  */
-export function createPlaceChatMain({ cloud, grant, wake, server, fetch: fetchImpl, log = () => {}, now = Date.now, delay = (ms) => new Promise((done) => setTimeout(done, ms)) }) {
+export function createPlaceChatMain({ cloud, grant, wake, server, fetch: fetchImpl, servers = null, log = () => {}, now = Date.now, delay = (ms) => new Promise((done) => setTimeout(done, ms)) }) {
   /** The open session: the Cloud and account it belongs to, and its token. */
   let session = null;
   let opening = null;
   let epoch = 0;
 
   const scope = () => { const { origin, account } = cloud(); return origin ? `${origin}\n${account ?? ""}` : null; };
-  const tell = (value) => {
-    try { server()?.postMessage({ type: "openmausbot:place-session", place: "cloud", ...value }); } catch (error) { log(`place chat: server not told (${error?.message ?? error})`); }
+  const tell = (value, place = CLOUD) => {
+    try { server()?.postMessage({ type: "openmausbot:place-session", place, ...value }); } catch (error) { log(`place chat: server not told (${error?.message ?? error})`); }
   };
 
   async function pair(origin) {
@@ -85,10 +104,106 @@ export function createPlaceChatMain({ cloud, grant, wake, server, fetch: fetchIm
     } catch {}
   }
 
+  /** Each server's open session, by its place's key: the saved entry and identity it was made at, and its token. */
+  const held = new Map();
+  const minting = new Map();
+  const epochs = new Map();
+  /** Sign-outs a server could not be sent yet. */
+  let owed = [];
+  const epochOf = (key) => epochs.get(key) ?? 0;
+
+  /** The listed server for `key` that may be talked to now: never one whose ssh tunnel is not up. */
+  function reachable(key) {
+    const place = SERVER_KEY.test(key) ? servers?.place(key) ?? null : null;
+    if (!place) return null;
+    const tunnel = servers.tunnel(place.id);
+    return tunnel === null || tunnel === "up" ? place : null;
+  }
+  const sameServer = (place, session) => Boolean(place) && place.id === session.id && place.origin === session.origin && place.environmentId === session.environmentId;
+
+  /** Whether the server at `session.origin` is, right now, the one the session was made at. Asked without any sign-in. */
+  async function stillThere(session) {
+    const tunnel = servers?.tunnel(session.id) ?? null;
+    if (tunnel !== null && tunnel !== "up") return false;
+    try {
+      const response = await fetchImpl(`${session.origin}/.well-known/openmausbot/environment`, { redirect: "error", credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(CHECK_MS), headers: { accept: "application/json" } });
+      const body = await response.json().catch(() => null);
+      return response.ok && body?.environmentId === session.environmentId;
+    } catch { return false; }
+  }
+
+  /** Signs a server's session out there, or keeps it to send later: the token goes only to the server it is of. */
+  async function revoke(session) {
+    if (await stillThere(session)) return signOut(session);
+    owed = [...owed.filter((other) => other.token !== session.token), session].slice(-OWED_MAX);
+  }
+  async function settleOwed() {
+    for (const session of owed) {
+      if (!(await stillThere(session))) continue;
+      owed = owed.filter((other) => other !== session);
+      await signOut(session);
+    }
+  }
+
+  async function mint(place) {
+    const at = serverRequests(place, fetchImpl);
+    const who = await at.who();
+    if (!who.signedIn || !who.own || who.environmentId !== place.environmentId) throw new Error("not this person's own server now");
+    const opened = await at.call("POST", "/api/auth/pairing", { label: PLACE_CHAT_LABEL }, { timeoutMs: PAIR_MS });
+    const code = opened.ok && typeof opened.body?.code === "string" ? opened.body.code : null;
+    if (!code) throw new Error(`no pairing code (${opened.status})`);
+    const response = await fetchImpl(`${place.origin}/api/auth/pair`, {
+      method: "POST", redirect: "error", credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(PAIR_MS),
+      headers: { accept: "application/json", "content-type": "application/json" }, body: JSON.stringify({ code, label: PLACE_CHAT_LABEL }),
+    });
+    const body = await response.json().catch(() => null);
+    if (!response.ok || typeof body?.token !== "string" || !SESSION_TOKEN.test(body.token)) throw new Error(`pair refused (${response.status})`);
+    const session = { id: place.id, origin: place.origin, environmentId: place.environmentId, name: place.name, token: body.token };
+    // The server that made the token says which one it is: any other, and the token is not kept.
+    if (body.environment?.environmentId !== place.environmentId) { void revoke(session); throw new Error("another server answered"); }
+    return session;
+  }
+
+  async function openServer(key, place, mine) {
+    let session;
+    try { session = await mint(place); } catch (error) { log(`place chat: no session at a server (${error?.message ?? error})`); return { ok: false }; }
+    if (mine !== epochOf(key) || !sameServer(reachable(key), session)) { void revoke(session); return { ok: false }; }
+    held.set(key, session);
+    tell({ origin: session.origin, token: session.token, name: session.name }, key);
+    return { ok: true };
+  }
+
+  function closeServer(key) {
+    epochs.set(key, epochOf(key) + 1);
+    minting.delete(key);
+    const old = held.get(key);
+    if (!old) return Promise.resolve();
+    held.delete(key);
+    tell({ token: null }, key);
+    return revoke(old);
+  }
+
+  function ensureServer(key, fresh) {
+    const place = reachable(key), had = held.get(key);
+    // `fresh`: the server refused the one held (it was signed out there): a new one replaces it.
+    if (had && (fresh || !sameServer(place, had))) void closeServer(key);
+    if (!place) return Promise.resolve({ ok: false });
+    const session = held.get(key);
+    if (session) { tell({ origin: session.origin, token: session.token, name: session.name }, key); return Promise.resolve({ ok: true }); }
+    if (!minting.has(key)) {
+      const mine = epochOf(key);
+      const work = openServer(key, place, mine).finally(() => { if (minting.get(key) === work) minting.delete(key); });
+      minting.set(key, work);
+    }
+    return minting.get(key);
+  }
+
   return {
-    /** Gets the session ready for a click on a My Cloud row: the one already open (told to the server again, which may
-     * have restarted since), or a new one. `{ ok: false }` when there is no My Cloud or it can't sign this in. */
-    ensure({ fresh = false } = {}) {
+    /** Gets the session ready for a click on a row: the one already open (told to the server again, which may have
+     * restarted since), or a new one. `place`: My Cloud, or the key of a server of the person's own. `{ ok: false }`
+     * when there is no such place or it can't sign this in. */
+    ensure({ fresh = false, place = CLOUD } = {}) {
+      if (place !== CLOUD) return ensureServer(String(place), fresh);
       const key = scope();
       // `fresh`: My Cloud refused the one held (it was signed out there): a new one replaces it.
       if (session && (session.key !== key || fresh)) this.close();
@@ -99,8 +214,10 @@ export function createPlaceChatMain({ cloud, grant, wake, server, fetch: fetchIm
       }
       return opening;
     },
-    /** The session is let go: at My Cloud, and in this computer's server. */
-    close() {
+    /** The session is let go: at its place, and in this computer's server. With no `place`, every one. */
+    close(place) {
+      if (place === undefined) return Promise.all([this.close(CLOUD), ...[...new Set([...held.keys(), ...minting.keys()])].map(closeServer)]).then(() => {});
+      if (place !== CLOUD) return closeServer(String(place));
       epoch += 1;
       opening = null;
       const old = session;
@@ -109,7 +226,16 @@ export function createPlaceChatMain({ cloud, grant, wake, server, fetch: fetchIm
       tell({ token: null });
       return signOut(old);
     },
+    /** A server's session goes the moment its place is no longer listed as the person's own, is another server, is one
+     * this window is signed out of, or is behind a tunnel that is not up. Then any sign-out still owed is sent. */
+    reconcile() {
+      for (const key of new Set([...held.keys(), ...minting.keys()])) {
+        const place = reachable(key), had = held.get(key);
+        if (!place || place.state === "signed-out" || (had && !sameServer(place, had))) void closeServer(key);
+      }
+      return owed.length ? settleOwed() : Promise.resolve();
+    },
     /** Whether a session is open now (tests and the log). */
-    open: () => session !== null,
+    open: (place = CLOUD) => (place === CLOUD ? session !== null : held.has(place)),
   };
 }

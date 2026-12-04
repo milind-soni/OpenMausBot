@@ -22,12 +22,12 @@ export function freeLoopbackPort(avoid = () => []) {
 /**
  * `userData`: this app's folder. `state()` / `persist(next)`: the saved list as main holds it. `withSsh`: from
  * environments.cjs. `forget(id)`: main's own removal. `sessionFetch`: the window's session. `ports()`: this app's own
- * loopback ports, which a tunnel must never take.
+ * loopback ports, which a tunnel must never take. `tunnelsChanged()`: a tunnel came up or went down.
  */
-export function setUpServerInstall({ ipcMain, guard, send, userData, state, persist, withSsh, forget, sessionFetch, version, ports = () => [], ownEnvironmentId, log = () => {} }) {
+export function setUpServerInstall({ ipcMain, guard, send, userData, state, persist, withSsh, forget, sessionFetch, version, ports = () => [], ownEnvironmentId, tunnelsChanged = () => {}, log = () => {} }) {
   const client = createSshClient({ dir: join(userData, "ssh-servers") });
   let channels = null;
-  const tunnels = createSshTunnels({ client, log, onChange: (view) => channels?.tunnelsChanged(view) });
+  const tunnels = createSshTunnels({ client, log, onChange: (view) => { channels?.tunnelsChanged(view); tunnelsChanged(view); } });
   const install = createServerInstall({
     client, tunnels, version, sessionFetch, ownEnvironmentId,
     environments: () => state().environments,
