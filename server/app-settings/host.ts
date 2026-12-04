@@ -65,9 +65,9 @@ export interface AppSettingsDeps {
   dataDir: string;
   entries: readonly SettingEntry[];
   /** Non-null when the turn is the owner's own (phones.turnOwner); null on a Team Cloud or hosted workspace. */
-  turnOwner(turn: Turn): string | null;
+  turnOwner(turn: Turn): string | null | Promise<string | null>;
   /** Why turnOwner is null (phones.turnOwnerRefusal), for the refusal's words only; turnOwner stays the guard. */
-  ownerRefusal?(turn: Turn): TurnOwnerRefusal | null;
+  ownerRefusal?(turn: Turn): TurnOwnerRefusal | null | Promise<TurnOwnerRefusal | null>;
   guestDriven(threadId: string): boolean;
   /** The turn answers a routine, webhook or other automation, owner-written ones included: no lasting move onto this computer. */
   automated?(turn: Turn): boolean;
@@ -94,8 +94,8 @@ export function createAppSettings(deps: AppSettingsDeps) {
   const describe = (entry: SettingEntry) => ({ id: entry.id, label: entry.label, tier: entry.tier, value: text(entry.read()), where: placePath(entry.where),
     ...(entry.tier !== "owner-only" && advancedOnlyPlace(entry.where) ? { inSimple: "set it as usual; never switch modes for it" } : {}) });
   /** Null when the turn is the owner's own; otherwise why not, so the refusal can say what the person can do instead. */
-  const notOwners = (turn: Turn): NotOwners | null =>
-    deps.guestDriven(turn.threadId) ? "guest" : deps.turnOwner(turn) !== null ? null : (deps.ownerRefusal?.(turn) ?? "unknown");
+  const notOwners = async (turn: Turn): Promise<NotOwners | null> =>
+    deps.guestDriven(turn.threadId) ? "guest" : await deps.turnOwner(turn) !== null ? null : (await deps.ownerRefusal?.(turn) ?? "unknown");
   const from = (bot: BotRecord, threadId: string) => (deps.connectorThread(bot.id, threadId)?.group ? { from: { botId: bot.id, name: bot.name, color: bot.color } } : {});
   const spendWrite = (turn: Turn): string | null => {
     const spent = writes.get(turn.generation) ?? 0;
@@ -161,7 +161,7 @@ export function createAppSettings(deps: AppSettingsDeps) {
     const bot = store.bot(turn.botId);
     if (!bot) return refuse(404, "This bot no longer exists.");
     if (entry.tier === "owner-only") return refuse(403, personOnly(entry.label, entry.where));
-    const notOwner = notOwners(turn);
+    const notOwner = await notOwners(turn);
     if (notOwner) return refuse(403, `Settings change only in the owner's own conversation. Nothing changed; you may still read settings. ${whyNotOwners(notOwner, placePath(entry.where), entry.where === "bot-settings")}`);
     if (entry.tier === "secret") {
       if (body.value !== undefined) return refuse(400, `Never send a key or token as a value. Call set on ${entry.id} with no value: a secure card asks the user for it, and you never see it.`);
@@ -203,7 +203,7 @@ export function createAppSettings(deps: AppSettingsDeps) {
     if (!themes) return refuse(404, "Themes are not available on this server.");
     const bot = store.bot(turn.botId);
     if (!bot) return refuse(404, "This bot no longer exists.");
-    const person = deps.guestDriven(turn.threadId) ? null : themes.person(turn);
+    const person = deps.guestDriven(turn.threadId) ? null : await themes.person(turn);
     if (!person) return refuse(403, "A theme changes only for the person who asked, in their own conversation. This turn was not started by them here, so nothing changed.");
     if (body.action === "theme") return themes.overview(person, body.id);
     if (body.action === "theme_history") return themes.history(person);
@@ -216,12 +216,12 @@ export function createAppSettings(deps: AppSettingsDeps) {
 
   /** Shows a setting's own control in the conversation. Security invariant: the reply and the row carry fixed words and
    * the card's id only; the control's code, link and address never pass through here. */
-  function showCard(turn: Turn, body: Record<string, unknown>) {
+  async function showCard(turn: Turn, body: Record<string, unknown>) {
     if (!isSettingsCardId(body.card)) return refuse(404, `No settings card ${JSON.stringify(body.card ?? null)}. Cards: ${SETTINGS_CARD_IDS.join(", ")}.`);
     const card = SETTINGS_CARDS[body.card];
     const bot = store.bot(turn.botId);
     if (!bot) return refuse(404, "This bot no longer exists.");
-    const notOwner = notOwners(turn);
+    const notOwner = await notOwners(turn);
     if (notOwner) return refuse(403, `A settings card shows only in the owner's own conversation, when they asked. Nothing was shown. ${whyNotOwners(notOwner, "Settings")}`);
     if (!deps.cards?.here(body.card)) return reply(200, { text: cardElsewhere(card) });
     if (deps.connectorThread(bot.id, turn.threadId)?.group) return reply(200, { text: cardNotInRoom(card) });

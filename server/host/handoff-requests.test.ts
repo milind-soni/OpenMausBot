@@ -48,9 +48,9 @@ function world(options: { place?: "browser" | "vm" | null; page?: string | null;
     setTimer: (run, ms) => { const timer = { at: clock + ms, run, cancelled: false }; timers.push(timer); return { cancel: () => { timer.cancelled = true; } }; },
   };
   const requests = createHandoffRequests(deps);
-  const advance = (ms: number) => {
+  const advance = async (ms: number) => {
     clock += ms;
-    for (const timer of timers.filter((one) => !one.cancelled && one.at <= clock)) { timer.cancelled = true; timer.run(); }
+    for (const timer of timers.filter((one) => !one.cancelled && one.at <= clock)) { timer.cancelled = true; await timer.run(); }
   };
   return { requests, settle, rows: () => rows, answered, helped, handedBack, advance };
 }
@@ -102,7 +102,7 @@ describe("a bot hands one step to the person", () => {
   it("Done resumes the bot with the person's note and a request to check the page", async () => {
     const w = world();
     await w.requests.request(BOT, "work", ask);
-    expect(w.settle.settle("dachs", "work", "m1", "done", undefined, "  Used the work account\n")).toMatchObject({ status: 200 });
+    expect(await w.settle.settle("dachs", "work", "m1", "done", undefined, "  Used the work account\n")).toMatchObject({ status: 200 });
     const card = w.rows()[0]!.signIn!;
     expect(card).toMatchObject({ done: true, note: "Used the work account", resumed: true });
     expect(w.answered).toEqual([{ messageId: "m1", text: handoffResumePrompt({ instruction: ask.instruction, note: "Used the work account" }, "done") }]);
@@ -123,7 +123,7 @@ describe("a bot hands one step to the person", () => {
   it("Skip resumes the bot with skipped", async () => {
     const w = world();
     await w.requests.request(BOT, "work", ask);
-    w.settle.settle("dachs", "work", "m1", "cancelled");
+    await w.settle.settle("dachs", "work", "m1", "cancelled");
     expect(signInOutcome(w.rows()[0]!.signIn!)).toBe("cancelled");
     expect(w.answered[0]!.text).toContain("outcome skipped");
   });
@@ -131,20 +131,20 @@ describe("a bot hands one step to the person", () => {
   it("expires after 30 minutes: the place goes back, the bot is told, and a late Done is refused", async () => {
     const w = world();
     await w.requests.request(BOT, "work", ask);
-    w.advance(HANDOFF_EXPIRY_MS - 1);
+    await w.advance(HANDOFF_EXPIRY_MS - 1);
     expect(w.answered).toEqual([]);
-    w.advance(1);
+    await w.advance(1);
     expect(signInOutcome(w.rows()[0]!.signIn!)).toBe("expired");
     expect(w.answered).toEqual([{ messageId: "m1", text: handoffResumePrompt({ instruction: ask.instruction }, "expired") }]);
     expect(w.handedBack).toEqual(["work"]);
-    expect(w.settle.settle("dachs", "work", "m1", "done")).toMatchObject({ status: 409 });
+    expect(await w.settle.settle("dachs", "work", "m1", "done")).toMatchObject({ status: 409 });
   });
 
   it("a card answered before its time does not expire later", async () => {
     const w = world();
     await w.requests.request(BOT, "work", ask);
-    w.settle.settle("dachs", "work", "m1", "done");
-    w.advance(HANDOFF_EXPIRY_MS);
+    await w.settle.settle("dachs", "work", "m1", "done");
+    await w.advance(HANDOFF_EXPIRY_MS);
     expect(w.answered).toHaveLength(1);
     expect(w.rows()[0]!.signIn!.expired).toBeUndefined();
   });
@@ -156,9 +156,9 @@ describe("a bot hands one step to the person", () => {
     const saved = before.rows().map((row, index) => index === 0 ? { ...row, signIn: { ...row.signIn!, expiresAt: 1_000_000 + 60_000 } } : row);
     const after = world({ rows: saved, start: 1_000_000 + 120_000 });
     after.requests.boot();
-    after.advance(0);
+    await after.advance(0);
     expect(after.rows().map((row) => signInOutcome(row.signIn!))).toEqual(["expired", null]);
-    after.advance(HANDOFF_EXPIRY_MS);
+    await after.advance(HANDOFF_EXPIRY_MS);
     expect(after.rows().map((row) => signInOutcome(row.signIn!))).toEqual(["expired", "expired"]);
   });
 
@@ -167,7 +167,7 @@ describe("a bot hands one step to the person", () => {
     await w.requests.request(BOT, "work", ask);
     const rows = w.rows();
     rows.push({ id: "step", at: 2_000_000, role: "bot", kind: "activity", tool: { name: "agent_browser_open", ok: true, input: "https://github.com/" } } as Message);
-    w.settle.verified("dachs", "work");
+    await w.settle.verified("dachs", "work");
     expect(signInOutcome(w.rows()[0]!.signIn!)).toBeNull();
   });
 });

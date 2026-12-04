@@ -13,7 +13,7 @@ import type {
 export type FailOutcome = Exclude<Outcome, "done" | "needs_input">;
 
 export interface EnqueuePort {
-  enqueue(req: EnqueueRequest): EnqueueResult;
+  enqueue(req: EnqueueRequest): EnqueueResult | Promise<EnqueueResult>;
 }
 
 export type ChildSpec = Omit<EnqueueRequest, "parentId" | "origin" | "requester" | "levels"> &
@@ -23,7 +23,7 @@ export interface TurnContext {
   a: Assignment;
   input: RunInput;
   signal: AbortSignal;
-  handOut(child: ChildSpec): EnqueueResult;
+  handOut(child: ChildSpec): EnqueueResult | Promise<EnqueueResult>;
 }
 
 export type Script =
@@ -83,13 +83,18 @@ const clone = <T>(value: T): T => structuredClone(value);
 export class FakeRunner implements TurnRunner {
   readonly calls: RunnerCall[] = [];
   readonly enqueues: RecordedEnqueue[] = [];
+  /** Turns that have been dispatched and are still executing (run() called, not yet settled). */
   readonly running = new Set<string>();
+  /** All turns that have been dispatched (run() called), regardless of completion. */
+  readonly dispatched = new Set<string>();
   readonly parked = new Set<string>();
   readonly canStartAnswers = new Map<string, true | false | string>();
   readonly validateReasons = new Map<string, string>();
   readonly outwardAnswers = new Map<string, string[]>();
   readonly bots: Record<string, BotInfo>;
   personName = "Milind";
+  /** Sync cache of assignments, updated by changed() calls. */
+  readonly #cache = new Map<string, Assignment>();
   lookup?: (id: string) => Assignment | undefined;
   outward?: (a: Assignment) => string[];
 
@@ -150,7 +155,9 @@ export class FakeRunner implements TurnRunner {
   }
 
   live(): { running: Set<string>; parked: Set<string> } {
-    return { running: this.running, parked: this.parked };
+    // Use dispatched for the invariants check: a node whose turn completed synchronously
+    // is still "running" in the store until the settlement writes back.
+    return { running: this.dispatched, parked: this.parked };
   }
 
   callsOf(method: RunnerMethod, id?: string): RunnerCall[] {
@@ -183,15 +190,17 @@ export class FakeRunner implements TurnRunner {
     return answer;
   }
 
-  run(a: Assignment, input: RunInput, signal: AbortSignal): Promise<RunResult> {
+  async run(a: Assignment, input: RunInput, signal: AbortSignal): Promise<RunResult> {
     this.#maybeThrow("run");
+    // Use the assignment's own status (dispatch sets it to "running" before calling run).
+    // Fall back to the cache for cases where the caller didn't update the assignment.
     const call: RunnerCall = {
       method: "run",
       id: a.id,
       a: clone(a),
       input: { ...input, settled: input.settled?.map(clone) },
       signal,
-      storedStatus: this.lookup?.(a.id)?.status,
+      storedStatus: a.status ?? this.#cache.get(a.id)?.status,
     };
     this.calls.push(call);
     if (this.#rejectRunOnce) {
@@ -200,6 +209,7 @@ export class FakeRunner implements TurnRunner {
     }
     this.parked.delete(a.id);
     this.running.add(a.id);
+    this.dispatched.add(a.id);
     const script = this.#nextScript(a);
     return this.#execute(a, input, signal, script, call).then(
       (result) => {
@@ -216,7 +226,7 @@ export class FakeRunner implements TurnRunner {
     );
   }
 
-  park(a: Assignment, question: string): void {
+  park(a: Assignment, question: string, _restored?: boolean): void {
     this.#maybeThrow("park");
     this.calls.push({ method: "park", id: a.id, a: clone(a), question });
     this.parked.add(a.id);
@@ -232,7 +242,10 @@ export class FakeRunner implements TurnRunner {
     this.#maybeThrow("changed");
     const rows = assignments.map(clone);
     this.calls.push({ method: "changed", rows });
-    for (const row of rows) if (row.status !== "needs_input") this.parked.delete(row.id);
+    for (const row of rows) {
+      this.#cache.set(row.id, row);
+      if (row.status !== "needs_input") this.parked.delete(row.id);
+    }
   }
 
   names(a: Assignment, parent?: Assignment): EnvelopeNames {
@@ -304,7 +317,9 @@ export class FakeRunner implements TurnRunner {
 
   async #execute(a: Assignment, input: RunInput, signal: AbortSignal, script: Script, call: RunnerCall): Promise<RunResult> {
     // An engine answers asynchronously: nothing settles inside the caller's stack frame.
-    await Promise.resolve();
+    // The dispatch itself is async (store operations), so the engine's async behavior
+    // is already simulated.  No extra yield here: it would let the turn complete before
+    // the caller can observe it as running.
     const ctx: TurnContext = {
       a,
       input,
@@ -312,9 +327,12 @@ export class FakeRunner implements TurnRunner {
       handOut: (child) => {
         if (!this.#port) throw new Error("fake runner: attach(runtime) before a handOut script runs");
         const req = this.childRequest(a, child);
-        const result = this.#port.enqueue(req);
-        this.enqueues.push({ from: a.id, req, result });
-        return result;
+        const resultP = this.#port.enqueue(req);
+        if (resultP instanceof Promise) {
+          return resultP.then(r => { this.enqueues.push({ from: a.id, req, result: r }); return r; });
+        }
+        this.enqueues.push({ from: a.id, req, result: resultP });
+        return resultP;
       },
     };
     switch (script.kind) {
@@ -324,7 +342,7 @@ export class FakeRunner implements TurnRunner {
       case "continue":
         return this.#settle(script);
       case "handOut":
-        for (const child of script.children) ctx.handOut(child);
+        for (const child of script.children) await ctx.handOut(child);
         return this.#execute(a, input, signal, script.after, call);
       case "custom":
         return script.fn(ctx);

@@ -36,7 +36,7 @@ export interface SignInVaultDeps {
   logins: Pick<VaultStore, "list" | "update">;
   /** The bot and every bot that shares its browser: a sign-in there reaches all of them. */
   cardBots(botId: string): string[];
-  settle(botId: string, threadId: string, messageId: string, outcome: "done", saved: { site: string }): Answer;
+  settle(botId: string, threadId: string, messageId: string, outcome: "done", saved: { site: string }): Answer | Promise<Answer>;
 }
 
 /** The sign-in card's "Use a saved login": saved logins for the card's site that the bot may not use yet. */
@@ -54,11 +54,11 @@ export function createSignInVaultChoices(deps: SignInVaultDeps) {
       const found: VaultChoice[] = choices(botId, threadId, messageId).map((login) => ({ id: login.id, name: login.username || login.site }));
       return { status: 200, body: { choices: found } };
     },
-    use(botId: string, threadId: string, messageId: string, loginId: unknown): Answer {
+    async use(botId: string, threadId: string, messageId: string, loginId: unknown): Promise<Answer> {
       const login = choices(botId, threadId, messageId).find((one) => one.id === loginId);
       if (!login) return { status: 404, body: { error: "That saved login is gone, or this sign-in request was already answered." } };
       if (login.bots !== "all") deps.logins.update(login.id, { bots: [...new Set([...login.bots, ...deps.cardBots(botId)])] });
-      return deps.settle(botId, threadId, messageId, "done", { site: login.site });
+      return await deps.settle(botId, threadId, messageId, "done", { site: login.site });
     },
   };
 }

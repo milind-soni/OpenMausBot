@@ -79,21 +79,21 @@ it.each([
       expect(kind).toBe("agents");
       if (path.startsWith("/api/internal/agents?")) return { ok: true, body: { bots } };
       if (path.startsWith("/api/internal/assignment-status?")) {
-        const node = coordinator.node(new URL(path, "http://localhost").searchParams.get("id")!);
+        const node = await coordinator.node(new URL(path, "http://localhost").searchParams.get("id")!);
         return { ok: true, body: { assignment: { status: node!.status, result: node!.result } } };
       }
       expect(path).toBe("/api/internal/coordinate-bots");
       const input = body as { botIds: string[]; message: string; rework?: boolean; consult?: boolean };
       const pending: Promise<void>[] = [];
-      const receipts = input.botIds.map((id) => {
-        const { node, duplicate } = coordinator.enqueue(source, "generation", undefined, { botId: id, threadId: `${id}-work` }, input.message, { rework: input.rework, mode: input.consult ? "consult" : "work" });
+      const receipts = await Promise.all(input.botIds.map(async (id) => {
+        const { node, duplicate } = await coordinator.enqueue(source, "generation", undefined, { botId: id, threadId: `${id}-work` }, input.message, { rework: input.rework, mode: input.consult ? "consult" : "work" });
         expect(duplicate).toBe(false);
         pending.push(new Promise<void>((resolve) => completed.set(node.id, resolve)));
         return peerDeliveryReceipt({ botId: id, botName: bots.find((bot) => bot.id === id)!.name, requestId: node.id, outcome: "queued", detail: "sent" });
-      });
-      coordinator.tick();
+      }));
+      await coordinator.tick();
       await Promise.all(pending);
-      expect(receipts.map((receipt) => coordinator.node(receipt.requestId!)!.status)).toEqual(input.botIds.map(() => "completed"));
+      expect((await Promise.all(receipts.map(async (receipt) => (await coordinator.node(receipt.requestId!))!.status)))).toEqual(input.botIds.map(() => "completed"));
       return { ok: true, body: { receipts } };
     } }),
     events: { started() {}, ended() {} }, save: (state) => createRunStates(stateDir).save(state),

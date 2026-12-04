@@ -30,7 +30,7 @@ const assignment = (id: string, threadId: string): Assignment => ({
 });
 
 /** A Team Cloud's data folder: Bob's private chat with the bot, the bot's main chat, a room, and what each leaves behind. */
-function teamData(root: string): void {
+async function teamData(root: string): Promise<void> {
   json(join(root, "thread-starters.json"), { "bob-chat": BOB, "room-thread": BOB, "outside-thread": CLOUD_OUTSIDE_KEY });
   json(join(root, "groups.json"), [{ id: "room", threadId: "room-thread", memberIds: ["bot"], tasks: [{ threadId: "room-thread" }] }]);
   json(join(root, "bots.json"), [{ id: "bot", name: "Scout", threadId: "main", avatarUrl: "/api/attachments/avatar.png", tasks: [{ threadId: "main", title: "Scout" }, { threadId: "bob-chat", title: "Bob's" }, { threadId: "outside-thread", title: "Webhook" }] },
@@ -66,11 +66,11 @@ function teamData(root: string): void {
     db.prepare("INSERT INTO notification_log VALUES (?, 1, 'mention', 'bot', 'Scout', ?, NULL, ?, ?, NULL, ?, 0)").run(`${thread}-n`, thread, text, text, BOB);
   }
   db.close();
-  const runtime = openRuntimeStore(join(root, "runtime.db"));
+  const runtime = await openRuntimeStore(join(root, "runtime.db"));
   try {
-    runtime.insert(assignment("as-team", "main"), { kind: "enqueued", at: 1_000 });
-    runtime.insert(assignment("as-bob", "bob-chat"), { kind: "enqueued", at: 1_000 });
-  } finally { runtime.close(); }
+    await runtime.insert(assignment("as-team", "main"), { kind: "enqueued", at: 1_000 });
+    await runtime.insert(assignment("as-bob", "bob-chat"), { kind: "enqueued", at: 1_000 });
+  } finally { await runtime.close(); }
 }
 
 const table = (path: string, sql: string) => { const db = new DatabaseSync(path, { readOnly: true }); try { return db.prepare(sql).all(); } finally { db.close(); } };
@@ -84,9 +84,9 @@ async function exported(root: string): Promise<{ data: string; warnings: string[
 }
 
 describe("what a Team Cloud's export leaves out (the private sentence: not the Owner, not an admin)", () => {
-  it("knows the private conversations from who opened them: a member's own chats, never the team's, a room's or an outside marker's", () => {
+  it("knows the private conversations from who opened them: a member's own chats, never the team's, a room's or an outside marker's", async () => {
     const root = directory();
-    teamData(root);
+    await teamData(root);
     const files = { starters: join(root, "thread-starters.json"), groups: join(root, "groups.json"), bots: join(root, "bots.json") };
     expect(teamPrivateThreads(files, { OMB_CLOUD_ROLE: "home" })).toBeNull();
     const privacy = teamPrivateThreads(files, { OMB_CLOUD_ROLE: "team" })!;
@@ -131,9 +131,9 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     expect(routinesWithoutTeamPrivate(routines, bots, privacy)).toEqual({ routines: [routines.routines[2]], runs: [routines.runs[2]], ownerNotices: [] });
   });
 
-  it("strips the private conversations' rows from the snapshot databases and rebuilds them, so no freed page keeps their words", () => {
+  it("strips the private conversations' rows from the snapshot databases and rebuilds them, so no freed page keeps their words", async () => {
     const root = directory();
-    teamData(root);
+    await teamData(root);
     const messages = join(root, "messages.db"), runtime = join(root, "runtime.db");
     stripTeamPrivate({ messages, runtime }, { threads: new Set(["bob-chat", "bobs-inbox"]), bots: new Set(["bobs-own"]), attachments: new Set() });
     for (const sql of ["SELECT thread_id AS id FROM messages", "SELECT thread_id AS id FROM thread_state", "SELECT thread_id AS id FROM chat_followups", "SELECT thread_id AS id FROM notification_log"]) {
@@ -149,7 +149,7 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
   it("on a Team Cloud the export carries the team's things and nothing of Bob's alone; off a team everything stays", async () => {
     process.env.OMB_CLOUD_ROLE = "team";
     const root = directory();
-    teamData(root);
+    await teamData(root);
     const team = await exported(root);
     expect(team.warnings).toContain(TEAM_PRIVATE_NOTE);
     expect(existsSync(join(team.data, "workspaces", "bot", "MEMORY.md"))).toBe(true);
@@ -178,7 +178,7 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
 
     process.env.OMB_CLOUD_ROLE = "home";
     const own = directory();
-    teamData(own);
+    await teamData(own);
     const home = await exported(own);
     expect(home.warnings).not.toContain(TEAM_PRIVATE_NOTE);
     expect(existsSync(join(home.data, "workspaces", `bot--member-${BOB}`, "MEMORY.md"))).toBe(true);

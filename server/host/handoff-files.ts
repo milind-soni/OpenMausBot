@@ -74,7 +74,7 @@ export interface HandoffFilesDeps {
   vmHome?(botId: string): string | null;
   botName(botId: string): string | undefined;
   node(id: string): Node | undefined;
-  children(id: string): Node[];
+  children(id: string): Node[] | Promise<Node[]>;
   /** The child's result may not reach this requester, so neither may its files. */
   withheld(child: Node, parent: Node): boolean;
   /** Removes a stored file this module put there and nothing came to use. */
@@ -334,7 +334,7 @@ export function createHandoffFiles(deps: HandoffFilesDeps) {
       const batch = node.parentId ? batchOf(node.id, "sent") : undefined;
       if (batch) notes.push(note(batch, await deliver(batch, batch.files, to, shown), batch.files.length));
     } else {
-      for (const child of deps.children(node.id)) {
+      for (const child of await deps.children(node.id)) {
         const batch = returnedBatch(child, node);
         if (!batch) continue;
         const fresh = batch.files.slice(turn === "rerun" ? 0 : batch.listed ?? 0);
@@ -360,9 +360,10 @@ export function createHandoffFiles(deps: HandoffFilesDeps) {
 
   /** Whether the turn about to start for `node` has files to be told of. Read at once, so a turn with none starts
    * exactly as it would without this module. */
-  function awaits(node: Node, resumed: boolean, turn: ComposedTurn["turn"]): boolean {
+  async function awaits(node: Node, resumed: boolean, turn: ComposedTurn["turn"]): Promise<boolean> {
     if (!resumed) return Boolean(node.parentId && batchOf(node.id, "sent"));
-    return deps.children(node.id).some((child) => {
+    const children = await deps.children(node.id);
+    return children.some((child) => {
       const batch = returnedBatch(child, node);
       return Boolean(batch) && batch!.files.length > (turn === "rerun" ? 0 : batch!.listed ?? 0);
     });
@@ -383,10 +384,10 @@ export function createHandoffFiles(deps: HandoffFilesDeps) {
       if (!result.ok || result.cap) told.undo();
       return result;
     };
-    return (node: HandoffView, resumed: boolean, signal: AbortSignal, composed: ComposedTurn): Promise<HostTurnResult> => {
+    return async (node: HandoffView, resumed: boolean, signal: AbortSignal, composed: ComposedTurn): Promise<HostTurnResult> => {
       let has = false;
       try {
-        has = awaits(node, resumed, composed.turn);
+        has = await awaits(node, resumed, composed.turn);
       } catch (error) {
         deps.log?.(`handoff files: ${node.id}: ${error instanceof Error ? error.message : String(error)}`);
       }

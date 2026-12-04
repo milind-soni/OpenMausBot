@@ -256,11 +256,11 @@ export interface RuntimeRouterOptions {
   room?(session: string, spec: BrowserSpawnSpec, params: unknown): Promise<string | null>;
   /** Asked each time beforeDispatch ran, so after it claimed the session for this call's turn and before anything reaches
    * the engine: what a refusal that depends on who is calling tells the call, or null to run it. */
-  afterClaim?(session: string, spec: BrowserSpawnSpec): string | null;
+  afterClaim?(session: string, spec: BrowserSpawnSpec): string | null | Promise<string | null>;
   /** A tool call's answer as the bot gets it, from either engine. */
   annotate?(spec: BrowserSpawnSpec, result: unknown): unknown;
   /** The annotated answer, last, for what only the session's host knows about it. */
-  afterCall?(session: string, spec: BrowserSpawnSpec, result: unknown): unknown;
+  afterCall?(session: string, spec: BrowserSpawnSpec, result: unknown): unknown | Promise<unknown>;
   /** Where a page action that failed is counted; the server's own log when unset. */
   inputLog?: BrowserInputLog;
   /** A tool call that failed or threw, awaited before its answer: the session's host may check where its browser runs. */
@@ -319,9 +319,9 @@ export class RuntimeRouter {
     const full = method === "tools/call" && target ? await this.#room?.(session, spec, params) : null;
     if (full) return refuse(full, "no_room");
     const afterClaim = method === "tools/call" ? this.#afterClaim : undefined;
-    const dispatch = afterClaim ? () => {
+    const dispatch = afterClaim ? async () => {
       beforeDispatch?.();
-      const text = afterClaim(session, spec);
+      const text = await afterClaim(session, spec);
       if (text) throw new ClaimRefused(text);
     } : beforeDispatch;
     let result: unknown;
@@ -340,7 +340,7 @@ export class RuntimeRouter {
       await this.#failedCall?.(session, spec).catch(() => undefined);
     }
     const annotated = this.#annotate ? this.#annotate(spec, result) : result;
-    return this.#afterCall ? this.#afterCall(session, spec, annotated) : annotated;
+    return this.#afterCall ? await this.#afterCall(session, spec, annotated) : annotated;
   }
 
   previewFrame<T>(session: string, capture: () => Promise<T>, spec: { command: string; args?: readonly string[] }): Promise<T | { png: string; format: "jpeg" }> {

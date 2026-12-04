@@ -52,8 +52,12 @@ export function unreadThreadPosts(messages: readonly Message[]): { text: string;
 }
 
 /** Whether a thread waits on this turn's work (walking up from `from`): the turn's reply already reaches it. */
-export function threadWaitsOn(coordinator: Pick<Coordinator, "node">, from: string, threadId: string): boolean {
-  for (let node = coordinator.node(from); node; node = node.parentId ? coordinator.node(node.parentId) : undefined) if (node.threadId === threadId) return true;
+export async function threadWaitsOn(coordinator: Pick<Coordinator, "node">, from: string, threadId: string): Promise<boolean> {
+  let node = await coordinator.node(from);
+  while (node) {
+    if (node.threadId === threadId) return true;
+    node = node.parentId ? await coordinator.node(node.parentId) : undefined;
+  }
   return false;
 }
 
@@ -79,7 +83,7 @@ const deliveries = new Map<string, string>();
 const pending = new Map<string, string>();
 
 /** POST /api/internal/post-to-thread: checks the call and sends it through coordinate_bots as a post, so its reach rules hold. */
-export async function postToThread(body: unknown, deps: { senderId: string; fromThreadId: string; waitsOn: (threadId: string) => boolean;
+export async function postToThread(body: unknown, deps: { senderId: string; fromThreadId: string; waitsOn: (threadId: string) => boolean | Promise<boolean>;
   store: Pick<Store, "botByThread" | "groupByThread" | "messagesFor">; coordinateBots: (call: CoordinateBotsCall) => Promise<Reply>;
   /** A delivered post makes the thread one bots go on writing in, so it no longer closes when a hand-off's work ends. */
   kept?: (botId: string, threadId: string) => void }): Promise<Reply> {
@@ -93,7 +97,7 @@ export async function postToThread(body: unknown, deps: { senderId: string; from
   const owner = deps.store.botByThread(threadId);
   if (!owner || deps.store.groupByThread(threadId)) return refuse(404, "No open thread with that id: use a thread id list_threads shows. Rooms take post_to_room.");
   if (threadId === deps.fromThreadId) return refuse(409, "That is this conversation: say it in your reply instead.");
-  if (deps.waitsOn(threadId)) return refuse(403, "That thread is waiting on this one: end your turn and your reply reaches it.");
+  if (await deps.waitsOn(threadId)) return refuse(403, "That thread is waiting on this one: end your turn and your reply reaches it.");
   const key = `${deps.senderId}\u0000${deliveryId}`, sentTo = deliveries.get(key), sending = pending.get(key), usedFor = sentTo ?? sending;
   if (usedFor !== undefined && usedFor !== threadId) return refuse(409, "That delivery_id was already used for another thread: use a new delivery_id.");
   if (sending !== undefined) return refuse(409, "A post with this delivery_id is still being delivered: try again shortly with the same delivery_id.");

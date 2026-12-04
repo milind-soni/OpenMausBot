@@ -26,16 +26,16 @@ describe("createCoordinator", () => {
   it("returns the runtime coordinator, whose rows the test helper reads back", async () => {
     const dir = mkdtempSync(join(tmpdir(), "coordinator-"));
     try {
-      const coordinator = createCoordinator({ dataDir: dir, host: fakeHost(), log: () => {} });
+      const coordinator = await createCoordinator({ dataDir: dir, host: fakeHost(), log: () => {} });
       expect(coordinator).toBeInstanceOf(RuntimeCoordinator);
       const chief = { botId: "chief", threadId: "chief-chat" };
-      coordinator.beginTurn({ id: "gen-1", address: chief, brief: "Ship it", level: "ask", origin: { kind: "user", request: "Ship it" } });
-      const { node, duplicate } = coordinator.enqueue(chief, "gen-1", undefined, { botId: "builder", threadId: "builder-work" }, "Build it");
+      await coordinator.beginTurn({ id: "gen-1", address: chief, brief: "Ship it", level: "ask", origin: { kind: "user", request: "Ship it" } });
+      const { node, duplicate } = await coordinator.enqueue(chief, "gen-1", undefined, { botId: "builder", threadId: "builder-work" }, "Build it");
       expect(duplicate).toBe(false);
       expect(node).toMatchObject({ status: "queued", botId: "builder", parentId: "gen-1", kind: "work" });
-      const { node: asked } = coordinator.enqueue(chief, "gen-1", undefined, { botId: "tester", threadId: "tester-work" },
+      const { node: asked } = await coordinator.enqueue(chief, "gen-1", undefined, { botId: "tester", threadId: "tester-work" },
         "Is staging up?", { mode: "consult", doneWhen: "a yes or a no" });
-      const { node: told } = coordinator.enqueue(chief, "gen-1", undefined, { botId: "ops", threadId: "ops-work" }, "FYI", { mode: "notify" });
+      const { node: told } = await coordinator.enqueue(chief, "gen-1", undefined, { botId: "ops", threadId: "ops-work" }, "FYI", { mode: "notify" });
       const rows = readHandoffs(dir);
       expect(rows.map((row) => [row.id, row.status])).toEqual([["gen-1", "source"], [node.id, "queued"], [asked.id, "queued"], [told.id, "queued"]]);
       expect(rows[0]).toMatchObject({ origin: { kind: "user", request: "Ship it" }, mode: "work", reply: "resume" });
@@ -43,24 +43,24 @@ describe("createCoordinator", () => {
       expect(rows[2]).toMatchObject({ mode: "consult", reply: "resume" });
       expect(rows[3]).toMatchObject({ mode: "notify", reply: "none" });
       for (const absent of ["outcome", "outcomeDetail", "question"]) expect(absent in rows[1]!).toBe(false);
-      coordinator.close();
+      await coordinator.close();
     } finally {
       removeTempDir(dir);
     }
   });
 
-  it("reads a root parked on the person's cards back with its cards", () => {
+  it("reads a root parked on the person's cards back with its cards", async () => {
     const dir = mkdtempSync(join(tmpdir(), "coordinator-"));
     try {
-      const coordinator = createCoordinator({ dataDir: dir, host: fakeHost(), log: () => {} });
-      coordinator.beginTurn({ id: "gen-1", address: { botId: "chief", threadId: "chief-chat" }, brief: "Connect GitHub and ship", level: "auto",
+      const coordinator = await createCoordinator({ dataDir: dir, host: fakeHost(), log: () => {} });
+      await coordinator.beginTurn({ id: "gen-1", address: { botId: "chief", threadId: "chief-chat" }, brief: "Connect GitHub and ship", level: "auto",
         origin: { kind: "user", request: "Connect GitHub and ship" } });
-      coordinator.endTurn("gen-1", { ok: true, text: "", cards: { question: "Connect GitHub", ids: ["msg-1"] } });
-      expect(coordinator.parkedDirect("chief-chat")?.id).toBe("gen-1");
+      await coordinator.endTurn("gen-1", { ok: true, text: "", cards: { question: "Connect GitHub", ids: ["msg-1"] } });
+      expect((await coordinator.parkedDirect("chief-chat"))?.id).toBe("gen-1");
       const rows = readHandoffs(dir);
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({ id: "gen-1", status: "waiting", question: "Connect GitHub", cards: ["msg-1"], origin: { kind: "user", request: "Connect GitHub and ship" } });
-      coordinator.close();
+      await coordinator.close();
     } finally {
       removeTempDir(dir);
     }
@@ -68,20 +68,20 @@ describe("createCoordinator", () => {
 });
 
 describe("createCoordinator: wave-2 seam fields", () => {
-  it("reads a continued root back with its continuation, and a host may carry the optional outward port", () => {
+  it("reads a continued root back with its continuation, and a host may carry the optional outward port", async () => {
     const dir = mkdtempSync(join(tmpdir(), "coordinator-"));
     try {
       const host: CoordinatorHost = { ...fakeHost(), outward: vi.fn(() => []) };
-      const coordinator = createCoordinator({ dataDir: dir, host, log: () => {} });
-      coordinator.beginTurn({ id: "gen-1", address: { botId: "chief", threadId: "chief-chat" }, brief: "Fill the sheet", level: "auto",
+      const coordinator = await createCoordinator({ dataDir: dir, host, log: () => {} });
+      await coordinator.beginTurn({ id: "gen-1", address: { botId: "chief", threadId: "chief-chat" }, brief: "Fill the sheet", level: "auto",
         origin: { kind: "user", request: "Fill the sheet" } });
-      coordinator.endTurn("gen-1", { ok: true, text: "half", cap: { note: "The step cap was reached.", handoffPath: "/handoffs/1.md" } });
+      await coordinator.endTurn("gen-1", { ok: true, text: "half", cap: { note: "The step cap was reached.", handoffPath: "/handoffs/1.md" } });
       const rows = readHandoffs(dir);
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({ id: "gen-1", status: "queued", result: "half", continuation: { note: "The step cap was reached.", handoffPath: "/handoffs/1.md", count: 1 } });
-      expect(coordinator.answerNode("gen-1", "x")).toBe(false);
+      expect(await coordinator.answerNode("gen-1", "x")).toBe(false);
       expect(host.outward).not.toHaveBeenCalled();
-      coordinator.close();
+      await coordinator.close();
     } finally {
       removeTempDir(dir);
     }

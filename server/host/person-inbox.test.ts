@@ -123,70 +123,70 @@ describe("pending assistant answers", () => {
 });
 
 describe("asks routed to a person", () => {
-  it("copies an approval Ben owns into his inbox, sends the one notification from there, and answers the copy where it was asked", () => {
+  it("copies an approval Ben owns into his inbox, sends the one notification from there, and answers the copy where it was asked", async () => {
     const f = fixture();
     f.bots.find((bot) => bot.id === "reporter")!.tasks.push({ threadId: "rep-shared", title: "Weekly numbers" });
     const asked = f.store.appendMessage("rep-shared", { role: "bot", kind: "options", text: "Run a command?", card: card("req-1") });
-    const sent = f.team.route(ask("reporter", "Reporter", "rep-shared"));
+    const sent = await f.team.route(ask("reporter", "Reporter", "rep-shared"));
     const inbox = f.inboxOf(BEN);
     expect(sent).toEqual({ kind: "approval", botId: "bens-chief", botName: "Ben's Chief", threadId: inbox.threadId, title: "Reporter needs approval", body: "Run: rm -rf ./build", forPerson: key(BEN.email) });
     const copy = f.lines(inbox.threadId)[0]!;
     expect(copy).toMatchObject({ kind: "options", card: card("req-1"), inbox: { kind: "ask", from: { name: "Reporter", botId: "reporter" }, origin: { threadId: "rep-shared", title: "Weekly numbers" } } });
     expect(f.team.inbox.answeredIn(inbox.threadId, "req-1")).toBe("rep-shared");
     expect(f.team.inbox.answeredIn(inbox.threadId, "req-other")).toBe(inbox.threadId);
-    expect(f.team.route(ask("reporter", "Reporter", "rep-shared")), "the same card again is the same line").toMatchObject({ threadId: inbox.threadId });
+    expect(await f.team.route(ask("reporter", "Reporter", "rep-shared")), "the same card again is the same line").toMatchObject({ threadId: inbox.threadId });
     expect(f.lines(inbox.threadId)).toHaveLength(1);
     f.store.patchMessage("rep-shared", asked.id, { card: { ...card("req-1"), answered: "allow" } });
     expect(f.lines(inbox.threadId)[0]!.card).toMatchObject({ answered: "allow" });
     expect(f.notified).toEqual([]);
   });
 
-  it("leaves an ask in the person's own chat where they are, an Admins' ask and anything not an ask as they are", () => {
+  it("leaves an ask in the person's own chat where they are, an Admins' ask and anything not an ask as they are", async () => {
     const f = fixture();
     const own = ask("scout", "Scout", "ben-private");
-    expect(f.team.route(own)).toBe(own);
+    expect(await f.team.route(own)).toBe(own);
     const mainChief = { id: "nobodys", name: "Nobody's", color: "silver" as const, threadId: "n-main", tasks: [{ threadId: "n-main", title: "Nobody's" }] };
     f.bots.push(mainChief);
     const admins = ask("nobodys", "Nobody's", "n-main");
-    expect(f.team.route(admins)).toBe(admins);
+    expect(await f.team.route(admins)).toBe(admins);
     const done: Notification = { kind: "done", botId: "scout", botName: "Scout", threadId: "scout-main", title: "Scout finished", body: "Done." };
-    expect(f.team.route(done)).toBe(done);
+    expect(await f.team.route(done)).toBe(done);
     expect(f.team.inbox.home(key(BEN.email))).not.toBeNull();
     expect(f.lines(f.inboxOf(BEN).threadId)).toEqual([]);
   });
 
-  it("brings a routine's report and its failures, even from the person's own chat, and labels where they came from", () => {
+  it("brings a routine's report and its failures, even from the person's own chat, and labels where they came from", async () => {
     const f = fixture();
     const report: Notification = { kind: "done", botId: "scout", botName: "Scout", threadId: "ben-private", title: "Scout finished", body: "Daily digest: 3 new leads." };
-    const sent = f.team.route(report, { routine: true });
+    const sent = await f.team.route(report, { routine: true });
     const inbox = f.inboxOf(BEN);
     expect(sent).toMatchObject({ kind: "done", threadId: inbox.threadId, forPerson: key(BEN.email), title: "Scout finished" });
     expect(f.lines(inbox.threadId)[0]).toMatchObject({ text: "Daily digest: 3 new leads.", inbox: { kind: "result", origin: { threadId: "ben-private", title: "Ben and Scout" } } });
-    f.team.route({ kind: "routine-failed", botId: "reporter", botName: "Reporter", threadId: "rep-main", title: "Reporter's routine failed", body: "Timed out" });
+    await f.team.route({ kind: "routine-failed", botId: "reporter", botName: "Reporter", threadId: "rep-main", title: "Reporter's routine failed", body: "Timed out" });
     expect(f.lines(inbox.threadId)[1]).toMatchObject({ inbox: { kind: "notice", from: { name: "Reporter" } } });
   });
 
-  it("brings work handed on from Ben's chat that waits on him, though it runs in a chat of his own", () => {
+  it("brings work handed on from Ben's chat that waits on him, though it runs in a chat of his own", async () => {
     const f = fixture({ handed: { "ben-private": "mc-main" } });
-    const sent = f.team.route(ask("scout", "Scout", "ben-private", "question"));
+    const sent = await f.team.route(ask("scout", "Scout", "ben-private", "question"));
     const inbox = f.inboxOf(BEN);
     expect(sent).toMatchObject({ kind: "question", threadId: inbox.threadId, forPerson: key(BEN.email) });
     expect(f.lines(inbox.threadId)[0]).toMatchObject({ inbox: { kind: "ask", from: { name: "Scout" }, origin: { threadId: "ben-private" } } });
   });
 
-  it("does nothing off a team", () => {
+  it("does nothing off a team", async () => {
     const f = fixture({ team: false });
     const one = ask("reporter", "Reporter", "rep-main");
-    expect(f.team.route(one)).toBe(one);
+    expect(await f.team.route(one)).toBe(one);
   });
 });
 
 describe("finished work in a person's inbox", () => {
   const report = (): Notification => ({ kind: "done", botId: "scout", botName: "Scout", threadId: "ben-private", title: "Scout finished", body: "Daily digest: 3 new leads." });
 
-  it("takes a routine's report out of the inbox once the person has read it", () => {
+  it("takes a routine's report out of the inbox once the person has read it", async () => {
     const f = fixture();
-    f.team.route(report(), { routine: true });
+    await f.team.route(report(), { routine: true });
     const person = key(BEN.email);
     const row = f.team.inbox.view(person)!.rows[0]!;
     expect(row).toMatchObject({ kind: "result", tab: "info" });
@@ -197,30 +197,30 @@ describe("finished work in a person's inbox", () => {
     expect(f.team.inbox.view(person)!.rows[0]).toMatchObject({ tab: "info", unread: true });
   });
 
-  it("points the line at the message it came from, so a client can open the conversation there", () => {
+  it("points the line at the message it came from, so a client can open the conversation there", async () => {
     const f = fixture();
     const said = f.said("ben-private", "Can you look at the deck?", BEN);
-    f.team.route(report(), { routine: true });
+    await f.team.route(report(), { routine: true });
     expect(f.team.inbox.view(key(BEN.email))!.rows[0]!.origin?.messageId).toBe(said.id);
   });
 });
 
 describe("what still waits on the person", () => {
   const question = (requestId: string) => ({ title: "Your bot has a question", subtitle: "Which landing page?", options: ["Home", "Pricing"], requestId, requestType: "question" as const });
-  const asked = (f: ReturnType<typeof fixture>, threadId: string, requestId: string, made: ReturnType<typeof card | typeof question> = card(requestId)) => {
+  const asked = async (f: ReturnType<typeof fixture>, threadId: string, requestId: string, made: ReturnType<typeof card | typeof question> = card(requestId)) => {
     if (!f.bots.find((bot) => bot.id === "reporter")!.tasks.some((task) => task.threadId === threadId)) f.bots.find((bot) => bot.id === "reporter")!.tasks.push({ threadId, title: threadId });
     const line = f.store.appendMessage(threadId, { role: "bot", kind: "options", text: made.title, card: made });
-    f.team.route(ask("reporter", "Reporter", threadId, made.requestType === "question" ? "question" : "approval"));
+    await f.team.route(ask("reporter", "Reporter", threadId, made.requestType === "question" ? "question" : "approval"));
     return line;
   };
 
-  it("counts an ask only while the card that asked is open where it was asked, whoever closes it there", () => {
+  it("counts an ask only while the card that asked is open where it was asked, whoever closes it there", async () => {
     const f = fixture();
     const counted: number[] = [];
     const patchTask = f.store.patchTask;
     f.store.patchTask = (botId, threadId, patch) => { if (patch.unread) counted.push(f.team.inbox.openAsks(threadId)); return patchTask(botId, threadId, patch); };
-    const approval = asked(f, "rep-shared", "req-1");
-    const choice = asked(f, "rep-weekly", "req-2", question("req-2"));
+    const approval = await asked(f, "rep-shared", "req-1");
+    const choice = await asked(f, "rep-weekly", "req-2", question("req-2"));
     const inbox = f.inboxOf(BEN).threadId;
     expect(counted, "the inbox goes out to Ben with each new ask already counted").toEqual([1, 2]);
     expect(f.team.inbox.openAsks(inbox)).toBe(2);
@@ -235,20 +235,20 @@ describe("what still waits on the person", () => {
     expect(f.team.inbox.wire("rep-shared"), "only the inbox says it is one").toEqual({});
   });
 
-  it("never counts what is only news: a message, a routine's report or a failure", () => {
+  it("never counts what is only news: a message, a routine's report or a failure", async () => {
     const f = fixture();
     f.team.pass("scout", "cleo-private", "Ben", "Can you review the deck?");
-    f.team.route({ kind: "done", botId: "scout", botName: "Scout", threadId: "ben-private", title: "Scout finished", body: "Daily digest: 3 new leads." }, { routine: true });
-    f.team.route({ kind: "routine-failed", botId: "reporter", botName: "Reporter", threadId: "rep-main", title: "Reporter's routine failed", body: "Timed out" });
+    await f.team.route({ kind: "done", botId: "scout", botName: "Scout", threadId: "ben-private", title: "Scout finished", body: "Daily digest: 3 new leads." }, { routine: true });
+    await f.team.route({ kind: "routine-failed", botId: "reporter", botName: "Reporter", threadId: "rep-main", title: "Reporter's routine failed", body: "Timed out" });
     const inbox = f.inboxOf(BEN).threadId;
     expect(f.lines(inbox)).toHaveLength(3);
     expect(f.team.inbox.openAsks(inbox)).toBe(0);
   });
 
-  it("keeps what is still open after a restart, and nothing that was settled", () => {
+  it("keeps what is still open after a restart, and nothing that was settled", async () => {
     const f = fixture();
-    const settled = asked(f, "rep-shared", "req-1");
-    asked(f, "rep-weekly", "req-2");
+    const settled = await asked(f, "rep-shared", "req-1");
+    await asked(f, "rep-weekly", "req-2");
     f.store.patchMessage("rep-shared", settled.id, { card: { ...card("req-1"), answered: "deny", dismissed: true } });
     f.restart();
     const inbox = f.inboxOf(BEN).threadId;
@@ -258,9 +258,9 @@ describe("what still waits on the person", () => {
     expect(f.lines(inbox)[1]!.card).toMatchObject({ answered: "allow" });
   });
 
-  it("closes the copy of an ask whose conversation is gone, so nothing in the inbox waits on a card no one can answer", () => {
+  it("closes the copy of an ask whose conversation is gone, so nothing in the inbox waits on a card no one can answer", async () => {
     const f = fixture();
-    asked(f, "rep-shared", "req-1");
+    await asked(f, "rep-shared", "req-1");
     const inbox = f.inboxOf(BEN).threadId;
     f.deleteThread("rep-shared");
     expect(f.lines(inbox)[0]!.card).toMatchObject({ answered: "unavailable", dismissed: true });
@@ -289,21 +289,21 @@ describe("what still waits on the person", () => {
 
 describe("the inbox as its panel lists it", () => {
   const approve = (requestId: string) => ({ title: "Approval needed", subtitle: "rm -rf ./build", options: ["Allow", "Deny"], requestId, tool: "Bash", requestType: "permission" as const });
-  const askOf = (f: ReturnType<typeof fixture>, threadId: string, made: ReturnType<typeof approve>) => {
+  const askOf = async (f: ReturnType<typeof fixture>, threadId: string, made: ReturnType<typeof approve>) => {
     const reporter = f.bots.find((bot) => bot.id === "reporter")!;
     if (!reporter.tasks.some((task) => task.threadId === threadId)) reporter.tasks.push({ threadId, title: threadId });
     const asked = f.store.appendMessage(threadId, { role: "bot", kind: "options", text: made.title, card: made });
-    f.team.route(ask("reporter", "Reporter", threadId));
+    await f.team.route(ask("reporter", "Reporter", threadId));
     return asked;
   };
   const tabs = (f: ReturnType<typeof fixture>) => Object.fromEntries((f.team.inbox.view(key(BEN.email))?.rows ?? []).map((row) => [row.text, row.tab]));
 
-  it("puts an open ask under Needs you, news under For your info, and what is settled or done under Done", () => {
+  it("puts an open ask under Needs you, news under For your info, and what is settled or done under Done", async () => {
     const f = fixture();
     f.team.pass("scout", "cleo-private", "Ben", "Can you review the deck?");
     f.team.pass("reporter", "rep-main", "Ben", "The Q4 draft is ready.");
-    f.team.route({ kind: "done", botId: "scout", botName: "Scout", threadId: "ben-private", title: "Scout finished", body: "Daily digest: 3 new leads." }, { routine: true });
-    const approval = askOf(f, "rep-shared", approve("req-1"));
+    await f.team.route({ kind: "done", botId: "scout", botName: "Scout", threadId: "ben-private", title: "Scout finished", body: "Daily digest: 3 new leads." }, { routine: true });
+    const approval = await askOf(f, "rep-shared", approve("req-1"));
     askOf(f, "rep-weekly", approve("req-2"));
     const inbox = f.inboxOf(BEN).threadId;
     const view = f.team.inbox.view(key(BEN.email))!;
@@ -383,12 +383,12 @@ describe("the inbox itself", () => {
 });
 
 describe("what a confined conversation says", () => {
-  it("reaches the person it asks as a notification, and never lands as a line in anybody's inbox", () => {
+  it("reaches the person it asks as a notification, and never lands as a line in anybody's inbox", async () => {
     const f = fixture({ confined: ["rep-shared"] });
     f.bots.find((bot) => bot.id === "reporter")!.tasks.push({ threadId: "rep-shared", title: "Weekly numbers" });
     f.store.appendMessage("rep-shared", { role: "bot", kind: "options", text: "Run a command?", card: card("req-1") });
     const question = ask("reporter", "Reporter", "rep-shared");
-    expect(f.team.route(question)).toEqual({ ...question, forPerson: key(BEN.email) });
+    expect(await f.team.route(question)).toEqual({ ...question, forPerson: key(BEN.email) });
     expect(f.notified).toEqual([]);
     expect(f.team.needsYou(session(BEN.email))).toEqual([]);
   });

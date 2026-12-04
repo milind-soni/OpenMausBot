@@ -397,9 +397,8 @@ describe("returning", () => {
     const composed = { text: "brief", note: "note", restartNote: "", turn: "first" as const };
     const wrapped = files.around(async (_node, _resumed, _signal, turn) => { order.push(`run ${turn.text}`); return { ok: true, text: "" }; });
     for (const [which, resumed] of [[child, false], [parent, true], [parent, false]] as const) {
-      const running = wrapped(which as never, resumed, new AbortController().signal, composed);
+      await wrapped(which as never, resumed, new AbortController().signal, composed);
       order.push("returned");
-      await running;
     }
     expect(order).toEqual(["run brief", "returned", "run brief", "returned", "run brief", "returned"]);
   });

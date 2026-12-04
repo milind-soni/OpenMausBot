@@ -42,7 +42,7 @@ export interface PhonesDeps {
   ownerOrAdmin(auth: RequestAuth): boolean;
   cloudOwnerSession(auth: RequestAuth): boolean;
   /** The lent-Mac test on a Cloud home: null when the turn may use the owner's things. */
-  cloudLendingRefusal(turn: Turn): CloudLendingRefusal | "memory-changed" | "memory-changed-here" | null;
+  cloudLendingRefusal(turn: Turn): CloudLendingRefusal | "memory-changed" | "memory-changed-here" | null | Promise<CloudLendingRefusal | "memory-changed" | "memory-changed-here" | null>;
   cloudLendingTurn(turn: Turn): CloudLendingTurn;
   /** The harness's record says this turn's work came from the user. */
   originIsUser(turn: Turn): boolean;
@@ -83,15 +83,15 @@ export function createPhones(deps: PhonesDeps) {
   }
 
   /** Whose phones a turn may use: on a Cloud home the owner's, when the lent Mac would allow the turn; elsewhere the desktop owner's. */
-  function turnOwner(turn: Turn): string | null {
-    if (turnOwnerRefusal(turn) !== null) return null;
+  async function turnOwner(turn: Turn): Promise<string | null> {
+    if (await turnOwnerRefusal(turn) !== null) return null;
     return deps.cloudHome ? deps.cloudOwnerKey : DESKTOP_OWNER;
   }
 
   /** Null when the turn is the owner's own (turnOwner); otherwise why not. */
-  function turnOwnerRefusal(turn: Turn): TurnOwnerRefusal | null {
+  async function turnOwnerRefusal(turn: Turn): Promise<TurnOwnerRefusal | null> {
     if (deps.shared) return "shared";
-    if (deps.cloudHome) return deps.cloudLendingRefusal(turn);
+    if (deps.cloudHome) return await deps.cloudLendingRefusal(turn);
     if (!desktopPhones()) return deps.sharedMembership() ? "shared" : "service";
     const lending = desktopLendingTurn({ ...deps.cloudLendingTurn(turn), thread: store.messagesFor(turn.threadId) }, {
       adminPersons: () => new Set(deps.sessions.list().filter((session) => session.scopes.includes("admin")).map((session) => personKey(session))),
@@ -136,12 +136,12 @@ export function createPhones(deps: PhonesDeps) {
       return personAsked && !request?.automation && request?.origin?.kind === "user" ? "computer" : "unattended";
     },
     /** Only for the owner's own turn and a bot granted an app one of the owner's phones allows. */
-    integration(bot: BotRecord, turn: { threadId: string; generation: string }) {
-      return host.integration(bot, turnOwner({ botId: bot.id, ...turn }), () => deps.mint(bot.id, turn), deps.harnessUrl);
+    async integration(bot: BotRecord, turn: { threadId: string; generation: string }) {
+      return host.integration(bot, await turnOwner({ botId: bot.id, ...turn }), () => deps.mint(bot.id, turn), deps.harnessUrl);
     },
     /** A turn's phone parts: what it may use and where the person is, or (unmounted) why the owner's phone is not here. */
-    promptParts(bot: PhoneBot, input: { mounted: boolean; offered: boolean; turn: Turn; place: PhonePlace }): PromptPart[] {
-      if (input.mounted) return host.parts(bot, turnOwner(input.turn), input.place);
+    async promptParts(bot: PhoneBot, input: { mounted: boolean; offered: boolean; turn: Turn; place: PhonePlace }): Promise<PromptPart[]> {
+      if (input.mounted) return host.parts(bot, await turnOwner(input.turn), input.place);
       return [{ id: "device", label: "Phone", text: input.offered ? host.withheld(bot, owner()) : "" }];
     },
     /** The bot settings preview: the owner's phone as a turn at the computer would see it. */

@@ -53,10 +53,20 @@ export function workInFlight(deps: {
   coordinator: Pick<Coordinator, "outstandingFor" | "activeDirect" | "parkedFor">;
   checkBacks(botId: string, threadId: string): number;
   waits(botId: string): number;
-}): (botId: string) => boolean {
-  return (botId) => deps.turnActive(botId) || deps.coordinator.parkedFor(botId).length > 0 || deps.waits(botId) > 0
-    || deps.conversations(botId).some((threadId) => deps.conversationBusy(botId, threadId) || deps.coordinator.outstandingFor(threadId).length > 0
-      || deps.coordinator.activeDirect(threadId) || deps.checkBacks(botId, threadId) > 0);
+}): (botId: string) => Promise<boolean> {
+  return async (botId) => {
+    const [parked, conversations] = await Promise.all([
+      deps.coordinator.parkedFor(botId),
+      Promise.all(deps.conversations(botId).map(async (threadId) => {
+        const [outstanding, activeDirect] = await Promise.all([
+          deps.coordinator.outstandingFor(threadId),
+          deps.coordinator.activeDirect(threadId),
+        ]);
+        return deps.conversationBusy(botId, threadId) || outstanding.length > 0 || activeDirect || deps.checkBacks(botId, threadId) > 0;
+      })),
+    ]);
+    return deps.turnActive(botId) || parked.length > 0 || deps.waits(botId) > 0 || conversations.some(Boolean);
+  };
 }
 
 export function createStarterRoutineWake(deps: {
@@ -65,7 +75,7 @@ export function createStarterRoutineWake(deps: {
   routines(): Iterable<RoutineLike>;
   /** Every webhook and app trigger there is. */
   triggers(): Iterable<RoutineLike>;
-  busy(botId: string): boolean;
+  busy(botId: string): boolean | Promise<boolean>;
   /** The person paused this bot (bot-holds.ts). */
   held(botId: string): boolean;
   store: Pick<Store, "bot" | "appendMessage">;

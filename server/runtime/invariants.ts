@@ -34,9 +34,9 @@ export function replayStatus(events: readonly AssignmentEvent[]): Status | undef
 
 const levelOf = (event: AssignmentEvent): string | undefined => /level (\w+)/.exec(event.detail ?? "")?.[1];
 
-export function checkInvariants(store: RuntimeStore, live: { running: Set<string>; parked: Set<string> }): string[] {
+export async function checkInvariants(store: RuntimeStore, live: { running: Set<string>; parked: Set<string> }): Promise<string[]> {
   const problems: string[] = [];
-  const rows = store.all();
+  const rows = await store.all();
   const byId = new Map(rows.map(a => [a.id, a]));
   const childrenOf = new Map<string, Assignment[]>();
   for (const a of rows) {
@@ -46,7 +46,7 @@ export function checkInvariants(store: RuntimeStore, live: { running: Set<string
     childrenOf.set(a.parentId, siblings);
   }
   for (const a of rows) {
-    const events = store.events(a.id);
+    const events = await store.events(a.id);
     const label = `${a.id} (${a.status})`;
     if (!isTerminal(a)) {
       if (a.status === "running" && a.parentId && !live.running.has(a.id)) problems.push(`I1 ${label}: running without a live turn`);
@@ -108,14 +108,14 @@ export function checkInvariants(store: RuntimeStore, live: { running: Set<string
     }
   }
   const items = new Map<string, InboxItem>();
-  for (const a of rows) for (const item of store.inbox(wakeOwner(a))) items.set(item.id, item);
+  for (const a of rows) for (const item of await store.inbox(wakeOwner(a))) items.set(item.id, item);
   const perAssignment = new Map<string, number>();
   for (const item of items.values()) {
     perAssignment.set(item.assignmentId, (perAssignment.get(item.assignmentId) ?? 0) + 1);
     const subject = byId.get(item.assignmentId);
     if (!subject) problems.push(`I9 inbox ${item.id}: names a missing assignment`);
     else if (item.kind === "settled" && !isTerminal(subject)) problems.push(`I9 inbox ${item.id}: settled item for a live assignment`);
-    else if (item.kind === "needs_input" && !store.events(subject.id).some(e => e.kind === "parked")) problems.push(`I9 inbox ${item.id}: needs_input item for an assignment never parked`);
+    else if (item.kind === "needs_input" && !(await store.events(subject.id)).some(e => e.kind === "parked")) problems.push(`I9 inbox ${item.id}: needs_input item for an assignment never parked`);
     else if (item.kind === "stalled" && subject.outcome !== "stalled") problems.push(`I9 inbox ${item.id}: stalled item for outcome ${subject.outcome ?? "none"}`);
   }
   for (const [id, count] of perAssignment) {

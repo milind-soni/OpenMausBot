@@ -12,7 +12,7 @@ export interface MoveFreezeRouteDeps {
   freeze: MoveFreeze;
   /** What the move still waits for (move-waits.ts): `busy` is its name, "" when it has none, and `what` says what it
    * is; null when nothing holds the move. */
-  busy(): MoveWait | null;
+  busy(): MoveWait | Promise<MoveWait> | null;
   /** Starts this server again, as a restored workspace does. */
   restart(): void;
   /** Switches off every automation here (move-freeze.ts `switchAutomationsOff`). */
@@ -42,7 +42,7 @@ export function createMoveFreezeRoutes({ freeze, busy, restart, automationsOff, 
     if (path === "/api/move/freeze") {
       if (auth.kind !== "loopback") return json(res, 403, { error: "Only OpenMausBot on this computer can do this." });
       if (method === "GET") {
-        const who = busy();
+        const who = await busy();
         const cloud = freeze.cloud(), place = freeze.place();
         return json(res, 200, { frozen: freeze.frozen(), ...(freeze.frozen() && cloud ? { cloud } : {}), ...(freeze.frozen() && place ? { place } : {}), ...(who === null ? {} : { busy: who.name, what: who.what }) });
       }
@@ -50,7 +50,7 @@ export function createMoveFreezeRoutes({ freeze, busy, restart, automationsOff, 
         const body = freezeBody.safeParse(await readBody(req, 4096));
         if (!body.success) return json(res, 400, { error: "send { cloud, place? }: the home's address, and its name when it is a server of the person's own" });
         if (!freeze.frozen()) {
-          const who = busy();
+          const who = await busy();
           if (who !== null) return json(res, 409, { error: "A bot is still working.", busy: who.name, what: who.what });
           freeze.freeze(body.data.cloud ?? null, body.data.place ?? null);
         }

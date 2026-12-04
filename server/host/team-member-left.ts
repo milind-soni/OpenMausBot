@@ -59,7 +59,7 @@ export interface TeamMemberLeftDeps {
   /** Stops every turn of a bot: its chats, its routine run and the room turn it is in. */
   stopBot(botId: string): Promise<void>;
   /** The app's own deletion of a bot's conversations (routes/tasks.ts), with everything it lets go of. */
-  deleteTasks(botId: string, threadIds: string[]): { deleted: string[] } | null;
+  deleteTasks(botId: string, threadIds: string[]): { deleted: string[] } | null | Promise<{ deleted: string[] } | null>;
   /** The app's own deletion of a bot (its chats, notes and folder), MausBot included; false when it could not. */
   deleteBot(botId: string): Promise<boolean>;
   /** Which uploads no remaining message names: one pass over the transcripts for them all (attachment-references.ts). */
@@ -137,7 +137,7 @@ export function createTeamMemberLeft(deps: TeamMemberLeftDeps): (email: string) 
         if (deps.busy(bot.id, threadId)) await deps.stop(bot.id, threadId).catch(() => {});
         noteFiles(threadId);
       }
-      chats += deps.deleteTasks(bot.id, threads)?.deleted.length ?? 0;
+      chats += (await deps.deleteTasks(bot.id, threads))?.deleted.length ?? 0;
     }
     // A file only their chats or private routines used, or that they never sent, goes too; one a bot's picture, another
     // conversation or a routine that stays uses stays.

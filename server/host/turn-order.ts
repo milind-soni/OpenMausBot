@@ -7,7 +7,7 @@ export interface TurnOrderDeps {
   /** Bot-driven work carries on as a continuation too. */
   unattended(threadId: string): boolean;
   /** Assignments this thread is running, one of them perhaps going on from an answer. */
-  running(threadId: string): HandoffView[];
+  running(threadId: string): HandoffView[] | Promise<HandoffView[]>;
   /** A room's turn this thread runs because of a person's own line. */
   roomLine(threadId: string): boolean;
 }
@@ -18,6 +18,8 @@ export function createTurnOrder(deps: TurnOrderDeps) {
     const turn = deps.turn(threadId);
     if (turn?.kind === "person") return true;
     if (turn?.kind === "continuation" && turn.personLine && !deps.unattended(threadId)) return true;
-    return deps.roomLine(threadId) || deps.running(threadId).some((node) => node.answer !== undefined && !node.answeredBy);
+    const running = deps.running(threadId);
+    if (running instanceof Promise) throw new Error("createTurnOrder: running must be sync");
+    return deps.roomLine(threadId) || running.some((node) => node.answer !== undefined && !node.answeredBy);
   };
 }

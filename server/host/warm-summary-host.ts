@@ -47,7 +47,7 @@ export interface EngineCompactCheck {
   /** The person set `context.compactAt`: an engine that compacts in place leaves compacting to the fold. */
   compactAtSet: boolean;
   /** Whether the next turn would carry on `session` rather than rebuild from the transcript. */
-  resumes(session: string): boolean;
+  resumes(session: string): boolean | Promise<boolean>;
   /** The engine instance and model the next turn would run on now. */
   selectionNow(): { instanceId: string; model: string | null } | undefined;
   /** The turn that holds the conversation for this compaction still does. */
@@ -73,7 +73,7 @@ export interface WarmSummaryHostDeps {
   memoryShort(): boolean;
   /** What can wake a conversation without the person: a queued message, a teammate's answer, a wait, a routine. */
   queued(botId: string, threadId: string): boolean;
-  coordinator: { activeDirect(threadId: string): boolean; awaitingTeammateThreads(): Set<string> };
+  coordinator: { activeDirectSync: ReadonlySet<string>; awaitingTeammateThreadsSync: ReadonlySet<string> };
   waits(): { all(): WaitRecord[] } | null;
   routines(): { listRoutines(): Routine[]; listRuns(): RoutineRun[] } | null;
   /** OpenMausBot's fold, now: true when it wrote a summary, false when the conversation does not need one yet. */
@@ -156,7 +156,7 @@ export function createWarmSummaryHost(deps: WarmSummaryHostDeps) {
     }
     deps.bookEngineCompact(target, { ...result, model: result.model ?? check.model });
     const now = check.selectionNow();
-    if (store.taskByThread(botId, threadId)?.resumeCursors[instanceId] !== session || !check.current() || signal.aborted || now?.instanceId !== instanceId || now.model !== check.model || !check.resumes(session)) {
+    if (store.taskByThread(botId, threadId)?.resumeCursors[instanceId] !== session || !check.current() || signal.aborted || now?.instanceId !== instanceId || now.model !== check.model || !(await check.resumes(session))) {
       deps.log?.(`compact now ${threadId}: the engine compacted, but the conversation moved on meanwhile`);
       return "stale";
     }
@@ -185,7 +185,7 @@ export function createWarmSummaryHost(deps: WarmSummaryHostDeps) {
       if (deps.busy(botId, threadId)) return { reason: "the bot is busy", retry: true };
       if (deps.memoryShort()) return { reason: "memory is short", retry: true };
       if (deps.queued(botId, threadId)) return { reason: "a message is waiting for this conversation", retry: false };
-      if (deps.coordinator.activeDirect(threadId) || deps.coordinator.awaitingTeammateThreads().has(threadId)) {
+      if (deps.coordinator.activeDirectSync.has(threadId) || deps.coordinator.awaitingTeammateThreadsSync.has(threadId)) {
         return { reason: "a teammate is working on this conversation's request", retry: false };
       }
       if (deps.waits()?.all().some((w) => w.botId === botId && w.threadId === threadId && w.followUp !== undefined && w.ending?.status === "fired")) {
@@ -220,7 +220,7 @@ export function createWarmSummaryHost(deps: WarmSummaryHostDeps) {
     async compactNow(target: WarmSummaryTarget, signal: AbortSignal, check: EngineCompactCheck): Promise<EngineCompactOutcome> {
       warm.forget(target.threadId);
       const session = store.taskByThread(target.botId, target.threadId)?.resumeCursors[target.instanceId];
-      if (typeof session === "string" && !check.resumes(session)) {
+      if (typeof session === "string" && !(await check.resumes(session))) {
         deps.log?.(`compact now ${target.threadId}: not by the engine (the next turn would not carry on its session)`);
         return "skipped";
       }

@@ -112,19 +112,19 @@ describe("which awake bot a routine may not pause, with the real coordinator", (
   type Ask = "outstandingFor" | "activeDirect" | "parkedFor";
   /** A coordinator whose turns answer with `answer(node)`, and `busy` reading it through `asks` only (all by default), so each
    * of its answers is shown to count on its own. */
-  function coordinated(answer: (node: HandoffView) => HostTurnResult) {
+  async function coordinated(answer: (node: HandoffView) => HostTurnResult) {
     const host: CoordinatorHost = {
       validate: vi.fn(() => undefined), busy: vi.fn(() => false), run: vi.fn(async (node: HandoffView) => answer(node)), report: vi.fn(), changed: vi.fn(),
       names: vi.fn((node: HandoffView) => ({ requester: "Chief", assignee: node.botId })), park: vi.fn(), levelOf: vi.fn(() => ({ level: "ask" as const })), chiefOf: vi.fn(() => false),
     };
-    const coordinator = createCoordinator({ dataDir: ":memory:", host, log: () => {} });
+    const coordinator = await createCoordinator({ dataDir: ":memory:", host, log: () => {} });
     const extra = { checkBacks: new Map<string, number>(), waits: new Map<string, number>() };
-    const busy = (botId: string, asks: Ask[] = ["outstandingFor", "activeDirect", "parkedFor"]) => workInFlight({
+    const busy = async (botId: string, asks: Ask[] = ["outstandingFor", "activeDirect", "parkedFor"]) => workInFlight({
       conversations: (id) => [`${id}-chat`], turnActive: () => false, conversationBusy: () => false,
       coordinator: {
-        outstandingFor: (threadId) => (asks.includes("outstandingFor") ? coordinator.outstandingFor(threadId) : []),
-        activeDirect: (threadId) => asks.includes("activeDirect") && coordinator.activeDirect(threadId),
-        parkedFor: (id) => (asks.includes("parkedFor") ? coordinator.parkedFor(id) : []),
+        outstandingFor: async (threadId) => (asks.includes("outstandingFor") ? await coordinator.outstandingFor(threadId) : []),
+        activeDirect: async (threadId) => asks.includes("activeDirect") && await coordinator.activeDirect(threadId),
+        parkedFor: async (id) => (asks.includes("parkedFor") ? await coordinator.parkedFor(id) : []),
       },
       checkBacks: (_botId, threadId) => extra.checkBacks.get(threadId) ?? 0, waits: (id) => extra.waits.get(id) ?? 0,
     })(botId);
@@ -132,32 +132,32 @@ describe("which awake bot a routine may not pause, with the real coordinator", (
   }
   const address = (botId: string) => ({ botId, threadId: `${botId}-chat` });
 
-  it("keeps a bot whose own conversation is parked on a question card for the person", () => {
-    const { coordinator, busy } = coordinated(() => ({ ok: true, text: "" }));
-    coordinator.beginTurn({ id: "gen-b", address: address("b"), brief: "Pick a plan", level: "ask", origin: { kind: "user", request: "Pick a plan" } });
-    coordinator.endTurn("gen-b", { ok: true, text: "", cards: { question: "Which option?", ids: ["card-1"] } });
-    expect(coordinator.outstandingFor("b-chat")).toEqual([]);
-    expect([busy("b"), busy("b", ["activeDirect"]), busy("b", ["outstandingFor"]), busy("idle")]).toEqual([true, true, false, false]);
+  it("keeps a bot whose own conversation is parked on a question card for the person", async () => {
+    const { coordinator, busy } = await coordinated(() => ({ ok: true, text: "" }));
+    await coordinator.beginTurn({ id: "gen-b", address: address("b"), brief: "Pick a plan", level: "ask", origin: { kind: "user", request: "Pick a plan" } });
+    await coordinator.endTurn("gen-b", { ok: true, text: "", cards: { question: "Which option?", ids: ["card-1"] } });
+    expect(await coordinator.outstandingFor("b-chat")).toEqual([]);
+    expect([await busy("b"), await busy("b", ["activeDirect"]), await busy("b", ["outstandingFor"]), await busy("idle")]).toEqual([true, true, false, false]);
   });
 
   it("keeps a bot whose handed-off work waits on the person, and one that waits on work it handed out", async () => {
-    const { coordinator, busy } = coordinated((node) => (node.botId === "b" ? { ok: true, text: "NEEDS INPUT: CSV or Excel?" } : { ok: true, text: "" }));
-    coordinator.beginTurn({ id: "gen-chief", address: address("chief"), brief: "Export", level: "ask", origin: { kind: "user", request: "Export" } });
-    coordinator.enqueue(address("chief"), "gen-chief", undefined, address("b"), "Export the report");
-    coordinator.endTurn("gen-chief", { ok: true, text: "" });
-    coordinator.tick(); await flush();
-    expect(coordinator.parkedFor("b")).toHaveLength(1);
-    expect([busy("b"), busy("b", ["parkedFor"]), busy("chief"), busy("chief", ["outstandingFor"])]).toEqual([true, true, true, true]);
-    expect([busy("b", ["outstandingFor"]), busy("chief", ["parkedFor"])]).toEqual([false, false]);
+    const { coordinator, busy } = await coordinated((node) => (node.botId === "b" ? { ok: true, text: "NEEDS INPUT: CSV or Excel?" } : { ok: true, text: "" }));
+    await coordinator.beginTurn({ id: "gen-chief", address: address("chief"), brief: "Export", level: "ask", origin: { kind: "user", request: "Export" } });
+    await coordinator.enqueue(address("chief"), "gen-chief", undefined, address("b"), "Export the report");
+    await coordinator.endTurn("gen-chief", { ok: true, text: "" });
+    await coordinator.tick(); await flush();
+    expect(await coordinator.parkedFor("b")).toHaveLength(1);
+    expect([await busy("b"), await busy("b", ["parkedFor"]), await busy("chief"), await busy("chief", ["outstandingFor"])]).toEqual([true, true, true, true]);
+    expect([await busy("b", ["outstandingFor"]), await busy("chief", ["parkedFor"])]).toEqual([false, false]);
   });
 
-  it("keeps a bot with a check-back or a wait, and lets an idle one go", () => {
-    const { busy, extra } = coordinated(() => ({ ok: true, text: "" }));
-    expect(busy("b")).toBe(false);
+  it("keeps a bot with a check-back or a wait, and lets an idle one go", async () => {
+    const { busy, extra } = await coordinated(() => ({ ok: true, text: "" }));
+    expect(await busy("b")).toBe(false);
     extra.checkBacks.set("b-chat", 1);
-    expect(busy("b")).toBe(true);
+    expect(await busy("b")).toBe(true);
     extra.checkBacks.clear();
     extra.waits.set("b", 1);
-    expect(busy("b")).toBe(true);
+    expect(await busy("b")).toBe(true);
   });
 });

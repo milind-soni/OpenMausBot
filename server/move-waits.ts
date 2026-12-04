@@ -36,7 +36,7 @@ export interface MoveWaitsDeps {
   /** A turn of this room's running or being set up. */
   roomWorking(roomId: string): boolean;
   /** The coordinator's live hand-offs. */
-  handoffs(): readonly HandoffView[];
+  handoffs(): readonly HandoffView[] | Promise<readonly HandoffView[]>;
   /** The hand-off's bot and conversation still exist here, as the coordinator checks them before each turn. */
   exists(node: HandoffView): boolean;
   signingIn(): boolean;
@@ -47,9 +47,9 @@ interface Held { key: string; wait: MoveWait; answering?: true }
 
 /** What the move waits for now, or null when it may freeze this computer. Each call times every thing it finds, so a
  * thing found once and still there a ceiling later no longer holds the move, unless it is a turn answering now. */
-export function createMoveWaits(deps: MoveWaitsDeps): () => MoveWait | null {
+export function createMoveWaits(deps: MoveWaitsDeps): () => MoveWait | Promise<MoveWait> | null {
   const seen = new Map<string, number>();
-  return () => {
+  return async () => {
     const now = (deps.now ?? Date.now)();
     const bots = new Map(deps.bots().map((bot) => [bot.id, bot]));
     const rooms = new Map(deps.rooms().map((room) => [room.id, room]));
@@ -66,7 +66,7 @@ export function createMoveWaits(deps: MoveWaitsDeps): () => MoveWait | null {
       else if (room) found.push({ key: `run:${run.id}`, wait: { name: room.name, what: "room" } });
     }
     for (const room of rooms.values()) if (deps.roomWorking(room.id)) found.push({ key: `room:${room.id}`, wait: { name: room.name, what: "room" } });
-    for (const node of deps.handoffs()) {
+    for (const node of await deps.handoffs()) {
       const bot = bots.get(node.botId);
       if (bot && UNDER_WAY.has(node.status) && deps.exists(node)) found.push({ key: `handoff:${node.id}`, wait: { name: bot.name, what: "bot" } });
     }

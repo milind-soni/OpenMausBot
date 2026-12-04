@@ -23,7 +23,7 @@ export interface ChiefNoticeDeps {
   store: Pick<Store, "bots" | "bot" | "tasks" | "taskByThread" | "groupByThread" | "createTask" | "appendMessage" | "messagesFor" | "activePath"> & Partial<Pick<Store, "patchMessage">>;
   assignerOf(threadId: string): unknown;
   /** Who asked, with reply resume, for this thread's newest assignment, and whether it was a question, when it failed (`failedRequester`). */
-  failedRequester?(threadId: string): FailedRequest | undefined;
+  failedRequester?(threadId: string): Promise<FailedRequest | undefined>;
   notify(notification: Notification | null): void;
   threadBusy(botId: string, threadId: string): boolean;
   botAtThreadCapacity(botId: string): boolean;
@@ -83,9 +83,10 @@ export const ROOM_RETRY_TEXT = "[OpenMausBot started this again by itself, once:
 export interface FailedRequest { botId: string; consult: boolean }
 
 /** Who asked for the work this thread's newest assignment was, when that assignment failed. */
-export function failedRequester(coordinator: Pick<Coordinator, "inThread" | "node">, threadId: string): FailedRequest | undefined {
-  const last = coordinator.inThread(threadId).at(-1);
-  const botId = last?.status === "failed" && last.reply === "resume" && last.parentId ? coordinator.node(last.parentId)?.botId : undefined;
+export async function failedRequester(coordinator: Pick<Coordinator, "inThread" | "node">, threadId: string): Promise<FailedRequest | undefined> {
+  const all = await coordinator.inThread(threadId);
+  const last = all.at(-1);
+  const botId = last?.status === "failed" && last.reply === "resume" && last.parentId ? (await coordinator.node(last.parentId))?.botId : undefined;
   return last && botId ? { botId, consult: last.mode === "consult" } : undefined;
 }
 
@@ -150,7 +151,7 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
     const refused = retryRefusal(input.bot.id, input.threadId);
     if (refused) throw new Error(refused);
     // The Chief's own request failed here: it asks again from its current turn, so the result wakes it as the first would have.
-    const failed = input.automatic || !input.coordinateBots ? undefined : deps.failedRequester?.(input.threadId);
+    const failed = input.automatic || !input.coordinateBots ? undefined : await deps.failedRequester?.(input.threadId);
     if (input.coordinateBots && failed?.botId === input.chief.id) {
       const note = input.note ? ` Note: ${quoteInNote(input.note, 300)}` : "";
       // A question stays a question: asked again, the teammate still acts on nothing.

@@ -18,9 +18,9 @@ export type PhoneRefusal = { ok: false; text: string; code: "no_phone" | "denied
 export interface PhoneRpcDeps {
   assertActive(): void;
   /** The per-bot verdict for one tool name; a refusal's text is returned to the bot as a failed call. */
-  authorize(name: string): { ok: true } | { ok: false; text: string };
+  authorize(name: string): { ok: true } | { ok: false; text: string } | Promise<{ ok: true } | { ok: false; text: string }>;
   /** Which phone runs the tool: the named one, else the default among those allowing its app; null when there is none. */
-  phone(preferred: string | undefined, name: PhoneToolName): PhoneTarget | PhoneRefusal | null;
+  phone(preferred: string | undefined, name: PhoneToolName): PhoneTarget | PhoneRefusal | null | Promise<PhoneTarget | PhoneRefusal | null>;
   run(phone: PhoneTarget, name: PhoneToolName, args: Record<string, unknown>): Promise<PhoneJobOutcome>;
   /** A successful write (sends included): the handler records it in the bot's activity. */
   onWrite?(record: { tool: PhoneToolName; phone: string; summary: string; summaryCode?: string; summaryParams?: ServerTextParams }): void;
@@ -34,7 +34,8 @@ export async function phoneRpc(
 ): Promise<PhoneToolsList | PhoneToolResult> {
   if (request?.method === "tools/list") {
     deps.assertActive();
-    return { tools: PHONE_TOOLS.filter((tool) => deps.authorize(tool.name).ok), instructions: PHONE_INSTRUCTIONS };
+    const authorized = await Promise.all(PHONE_TOOLS.map(async (tool) => ({ tool, ok: (await deps.authorize(tool.name)).ok })));
+    return { tools: authorized.filter((t) => t.ok).map((t) => t.tool), instructions: PHONE_INSTRUCTIONS };
   }
   if (request?.method !== "tools/call") throw Object.assign(new Error("unsupported device method"), { status: 400 });
   const params = (request.params && typeof request.params === "object" ? request.params : {}) as { name?: unknown; arguments?: unknown };
@@ -44,9 +45,9 @@ export async function phoneRpc(
   const name = params.name;
   const { phone: preferred, ...jobArgs } = args as Record<string, unknown>;
   deps.assertActive();
-  const verdict = deps.authorize(name);
+  const verdict = await deps.authorize(name);
   if (!verdict.ok) return phoneErrorResult(verdict.text, { code: "refused" });
-  const target = deps.phone(typeof preferred === "string" && preferred.trim() ? preferred : undefined, name);
+  const target = await deps.phone(typeof preferred === "string" && preferred.trim() ? preferred : undefined, name);
   if (!target) return phoneErrorResult(PHONE_NO_PHONE_TEXT, { code: "no_phone" });
   if ("text" in target) return phoneErrorResult(target.text, { code: target.code });
   const outcome = await deps.run(target, name, jobArgs);

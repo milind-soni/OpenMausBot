@@ -19,10 +19,10 @@ import { sentRow } from "./handoff-sent.ts";
 
 export interface QuestionRoutingDeps {
   store: Pick<Store, "bot" | "tasks" | "messagesFor" | "patchMessage" | "appendMessage" | "taskByThread">;
-  active(): HandoffView[];
+  active(): HandoffView[] | Promise<HandoffView[]>;
   node(id: string): HandoffView | undefined;
-  parkedFor(botId: string): HandoffView[];
-  answerNode(id: string, text: string, by: Answerer): boolean;
+  parkedFor(botId: string): HandoffView[] | Promise<HandoffView[]>;
+  answerNode(id: string, text: string, by: Answerer): boolean | Promise<boolean>;
   /** The bot's turn in `threadId` waits on this card's live request. */
   live(threadId: string, requestId: string): boolean;
   /** Some question in `threadId` is live: `live` is false for every request of a thread that has none. */
@@ -62,7 +62,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
    * does every question in work an outside event started or in work that runs in their private chat. */
   function notAsked(input: { botId: string; threadId: string; level: ApprovalMode; question: string }): string | undefined {
     if (input.level !== "full" || personOnly(input.question)) return undefined;
-    const node = deps.active().find((n) => n.threadId === input.threadId && n.botId === input.botId && n.status === "running" && n.parentId !== undefined);
+    const node = (deps.active() as HandoffView[]).find((n) => n.threadId === input.threadId && n.botId === input.botId && n.status === "running" && n.parentId !== undefined);
     const requester = node?.parentId ? deps.node(node.parentId) : undefined;
     if (!node || !requester || node.origin?.kind === "outside" || deps.keptPrivate(node, requester)) return undefined;
     return `Not asked: at this level nobody is interrupted. Take the sensible default yourself, carry on, and say in one plain line what you chose. If you truly cannot choose, end your turn with NEEDS INPUT:, the question and Default: your pick, and @${store.bot(requester.botId)?.name ?? "your requester"} decides.`;
@@ -73,14 +73,16 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
     return Boolean(node.cards?.length) && node.cards!.every((id) => rows.some((row) => row.id === id && row.signIn));
   };
 
-  function waitingOn(target: BotRecord): Waiting[] {
-    const parked = deps.parkedFor(target.id).filter((node) => node.parentId && !node.groupId && (!node.cards?.length || signInsOnly(node)))
+  async function waitingOn(target: BotRecord): Promise<Waiting[]> {
+    const parkedNodes = await deps.parkedFor(target.id);
+    const parked = parkedNodes.filter((node) => node.parentId && !node.groupId && (!node.cards?.length || signInsOnly(node)))
       .map((node) => ({ threadId: node.threadId, question: withDefault(node.question ?? "").question, node }));
+    const activeNodes = await deps.active();
     const live = store.tasks(target.id).flatMap((task) => {
       if (!deps.hasLive(task.threadId)) return [];
       const card = store.messagesFor(task.threadId).findLast((row) => !row.inbox && answerableInWords(row.card) && deps.live(task.threadId, row.card!.requestId!));
       if (!card) return [];
-      const node = deps.active().find((n) => n.threadId === task.threadId && n.botId === target.id && n.status === "running");
+      const node = activeNodes.find((n) => n.threadId === task.threadId && n.botId === target.id && n.status === "running");
       return [{ threadId: task.threadId, question: card.card!.subtitle || card.card!.title, card, ...(node ? { node } : {}) }];
     });
     return [...parked, ...live];
@@ -102,7 +104,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
   async function relay(input: { sender: BotRecord; senderThreadId: string; senderNode?: HandoffView; target: BotRecord; message: string; answers?: string;
     threadId?: string; selected?: boolean; sentThisTurn?: ReadonlySet<string>; lends?: boolean }): Promise<PeerDeliveryReceipt | undefined> {
     const { sender, target, message } = input;
-    const waiting = waitingOn(target).filter((one) => deps.mayReach(input.senderThreadId, one.threadId));
+    const waiting = (await waitingOn(target)).filter((one) => deps.mayReach(input.senderThreadId, one.threadId));
     const ownWork = (node: HandoffView | undefined): node is HandoffView => node !== undefined && node.threadId === input.threadId
       && !input.sentThisTurn?.has(node.id) && handedOnBy(node, sender.id) && deps.mayReach(input.senderThreadId, node.threadId);
     const pick = input.answers !== undefined ? waiting.find((one) => one.node?.id === input.answers)
@@ -115,7 +117,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed",
         detail: `only the person can answer "${pick.question}": it waits on them where it was asked, and a teammate's answer doesn't settle it. Tell them where it is if they ask` });
     }
-    if (!pick) return refused() ?? await handOn(input, deps.active().find((node) => node.botId === target.id && node.status === "running" && ownWork(node)));
+    if (!pick) return refused() ?? await handOn(input, (await deps.active()).find((node) => node.botId === target.id && node.status === "running" && ownWork(node)));
     const by: Answerer = { kind: "bot", botId: sender.id };
     // Security invariant: first, so what this sender says can never reach a turn still holding the lent computer.
     if (!input.lends) deps.handedInUnproven(pick.threadId);

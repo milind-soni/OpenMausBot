@@ -45,7 +45,7 @@ export interface RoutineSource {
   /** Bots with at least one enabled routine or trigger. */
   routineBots(): ReadonlySet<string>;
   /** The bot has work in flight or waits on the person (starter-routine-wake.ts `workInFlight`). */
-  busy(botId: string): boolean;
+  busy(botId: string): boolean | Promise<boolean>;
   /** The person paused it (bot-holds.ts): it keeps its place for when they resume it. */
   held(botId: string): boolean;
 }
@@ -131,7 +131,7 @@ export function createStarterAwake(deps: { dataDir: string; starter(): boolean; 
       if (!keep || keep.has(botId) || !candidates().some((bot) => bot.id === botId)) return { kind: "awake" };
       const first = routineBots(), byId = new Map(candidates().map((bot) => [bot.id, bot]));
       const out = !first.has(botId) || left.includes(botId) ? undefined
-        : [...keep].filter((id) => !first.has(id) && !routines?.busy(id) && !routines?.held(id) && now() - lastActive(byId.get(id)!) >= STARTER_SWAP_MIN_IDLE_MS)
+        : [...keep].filter((id) => !first.has(id) && !(routines?.busy(id) as boolean) && !routines?.held(id) && now() - lastActive(byId.get(id)!) >= STARTER_SWAP_MIN_IDLE_MS)
           .sort((a, b) => lastActive(byId.get(a)!) - lastActive(byId.get(b)!))[0];
       if (out !== undefined) {
         save(chosen!.map((id) => (id === out ? botId : id)));

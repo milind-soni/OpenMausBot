@@ -126,7 +126,7 @@ describe("quota switch", () => {
     return taken!;
   };
 
-  beforeEach(() => {
+  beforeEach(async () => {
     store = new Store(defaultSelection);
     bot = store.patchBot(store.createBot().id, { name: "Wren", modelSelection: defaultSelection() })!;
     engines = [engine("claude", "claudeAgent", "Claude"), engine("codex", "codex", "Codex"), engine("cursor", "cursorAgent", "Cursor")];
@@ -141,7 +141,7 @@ describe("quota switch", () => {
     parked = () => {};
     timers = [];
     // No teammate's turn starts until a test says what it answers.
-    coordinator = createCoordinator({
+    coordinator = await createCoordinator({
       dataDir: ":memory:", log: () => {},
       host: {
         validate: () => undefined, busy: () => teammateSays === undefined, run: async () => teammateSays!,

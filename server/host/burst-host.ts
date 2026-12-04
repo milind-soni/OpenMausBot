@@ -58,7 +58,7 @@ export interface BurstHostDeps {
   /** The model a burst defaults to: the bot's own engine's fast model, or the model of the chat that asked. */
   defaultModel(bot: BotRecord, threadId: string): ModelSelection;
   modelName(selection: ModelSelection): string;
-  route(notification: Notification): Notification | null;
+  route(notification: Notification): Notification | null | Promise<Notification | null>;
   announce(notification: Notification): void;
   log?: (line: string) => void;
 }
@@ -127,8 +127,9 @@ export function createBurstHost(deps: BurstHostDeps): BurstManager & { model(bot
       const short = buildNotification("done", notifiable, burst.threadId, text, { avatarUrl: bot.avatarUrl });
       if (!short) return;
       const clean = redactSecretsInText(text);
-      const routed = deps.route({ ...short, body: clean.length > INBOX_TEXT_MAX ? `${clean.slice(0, INBOX_TEXT_MAX - 1).trimEnd()}…` : clean });
-      if (routed) deps.announce({ ...routed, body: summarize(clean) });
+      const routedOrPromise = deps.route({ ...short, body: clean.length > INBOX_TEXT_MAX ? `${clean.slice(0, INBOX_TEXT_MAX - 1).trimEnd()}…` : clean });
+      if (routedOrPromise instanceof Promise) routedOrPromise.then((routed) => { if (routed) deps.announce({ ...routed, body: summarize(clean) }); });
+      else if (routedOrPromise) deps.announce({ ...routedOrPromise, body: summarize(clean) });
     },
     ...(deps.log ? { log: deps.log } : {}),
   });

@@ -161,7 +161,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
   };
 
   /** The newest root: a backup engine's retry or a change of computer begins another root for the same request. */
-  const rootOf = (threadId: string, request: QuotaRequest): string | undefined => coordinator.newestRoot(threadId, request.generations)?.id;
+  const rootOf = async (threadId: string, request: QuotaRequest): Promise<string | undefined> => (await coordinator.newestRoot(threadId, request.generations))?.id;
 
   const stillAsked = (threadId: string, request: QuotaRequest): boolean => deps.request(threadId) === request && !request.stopped;
   const sameModel = (a: ModelSelection, b: ModelSelection): boolean => a.instanceId === b.instanceId && a.model === b.model;
@@ -193,7 +193,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
     deps.takeover?.moved(botId, threadId, before.modelSelection, checked.selection, resetsAt, scope);
     const name = engine.instanceId === current.instanceId ? `${nameOf(engine)} ${checked.selection.model}` : nameOf(engine);
     const why = scope === "signed-out" ? `while ${nameOf(current)} is signed out` : "after hitting the usage limit";
-    const held = heldBy(botId, threadId, rootOf(threadId, request)) ?? (build.ran ? "ran" : null);
+    const held = (await heldBy(botId, threadId, await rootOf(threadId, request))) ?? (build.ran ? "ran" : null);
     const original = held ? undefined : resendable(store, threadId, request.messageId);
     if (held === "ran") notice(threadId, `switched to ${name}. Part of your request had already run, so it was not sent again. Send what is still to do.`, false, false, { key: "chat.notice.backupAlreadyRan", params: { name } });
     else if (held === "card") notice(threadId, `switched to ${name}. Your request waits on a card above and continues on ${name} once you act on it.`, true, false, { key: "chat.notice.backupCardWaiting", params: { name } });
@@ -292,11 +292,11 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
 
   /** "question": a teammate's waiting question would take the resend as its answer. "busy": a thread already on the
    * chosen engine never meets the switch gate, and its running turn may be the same message typed again. */
-  const heldBy = (botId: string, threadId: string, rootId: string | undefined): "card" | "runtime" | "busy" | "question" | null => {
-    const root = rootId ? coordinator.node(rootId) : undefined;
+  const heldBy = async (botId: string, threadId: string, rootId: string | undefined): Promise<"card" | "runtime" | "busy" | "question" | null> => {
+    const root = rootId ? await coordinator.node(rootId) : undefined;
     if (root && !ENDED.has(root.status)) return root.cards?.length ? "card" : "runtime";
     if (deps.busy(botId, threadId)) return "busy";
-    const asked = coordinator.inThread(threadId, { open: true }).some((node) => node.parentId !== undefined
+    const asked = (await coordinator.inThread(threadId, { open: true })).some((node) => node.parentId !== undefined
       && node.status === "waiting" && node.question !== undefined && !node.cards?.length);
     return asked ? "question" : null;
   };
@@ -348,7 +348,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
     }
     store.patchMessage(threadId, cardId, { card: { ...card, answered: "answer", answeredText: chosen.name } });
     const now = `${already ? "already on" : "switched to"} ${chosen.name}`;
-    const held = heldBy(botId, threadId, card.quotaSwitch!.rootId);
+    const held = await heldBy(botId, threadId, card.quotaSwitch!.rootId);
     const original = held ? undefined : resendable(store, threadId, card.quotaSwitch!.messageId);
     if (held === "card") notice(threadId, `${now}. Your request waits on a card above and continues on ${chosen.name} once you act on it.`, true);
     else if (held === "runtime") notice(threadId, `${now}. Your request is still under way here and continues on ${chosen.name}.`, true);

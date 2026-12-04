@@ -14,27 +14,28 @@ export const PHONE_RESULT_MAX_BYTES = 262_144;
 export const PHONE_RECONNECT_WAIT_MS = 15_000;
 const RESTARTING = "This server is restarting. Phone jobs resume by themselves once it is back.";
 
-export type PhoneJobOptions = { active: () => boolean; timeoutMs: number; offlineText: string; online: () => boolean; background?: boolean };
+export type PhoneJobOptions = { active: () => boolean | Promise<boolean>; timeoutMs: number; offlineText: string; online: () => boolean; background?: boolean };
 
 type Job = {
-  id: string; tool: string; args: Record<string, unknown>; active: () => boolean; background: boolean; seq: number; expiresAt: number;
+  id: string; tool: string; args: Record<string, unknown>; active: () => boolean | Promise<boolean>; background: boolean; seq: number; expiresAt: number;
   sent: boolean; leased: boolean; nudged: boolean; resolve: (outcome: PhoneJobOutcome) => void; timer: NodeJS.Timeout; delivery?: NodeJS.Timeout;
   offline?: NodeJS.Timeout;
 };
-type Phone = { jobs: Map<string, Job>; wake?: () => void; polls: number };
+type Phone = { jobs: Map<string, Job>; wake?: () => void; polls: number; dropped?: boolean };
 const failure = (message: string, status = 409) => Object.assign(new Error(message), { status });
 
 /** In-memory rendezvous per phone key: one job in flight at a time, the newest poll wins, and a job whose delivery was never
  * leased is re-keyed and offered again. Requests always resolve with an outcome; none rejects. */
 export class PhoneJobs {
   private phones = new Map<string, Phone>();
+  private readonly dropped = new Set<string>();
   private closed = false;
   private seq = 0;
   private onQueued: ((key: string, jobId: string) => void) | undefined;
   constructor(onQueued?: (key: string, jobId: string) => void) { this.onQueued = onQueued; }
   private phone(key: string) {
     let phone = this.phones.get(key);
-    if (!phone) { phone = { jobs: new Map(), polls: 0 }; this.phones.set(key, phone); }
+    if (!phone) { phone = { jobs: new Map(), polls: 0, dropped: this.dropped.has(key) }; this.phones.set(key, phone); }
     return phone;
   }
   /** One job in flight per phone; a second request waits for the first to finish, up to its own timeout.
@@ -65,47 +66,49 @@ export class PhoneJobs {
       }, PHONE_RECONNECT_WAIT_MS);
       phone.jobs.set(job.id, job);
       phone.wake?.();
-      this.nudge(key, phone);
+      void this.nudge(key, phone);
     });
   }
   /** The next job to hand out: in-turn before background, arrival order within a class; none while one is in flight. */
-  private front(key: string, phone: Phone): Job | null {
+  private async front(key: string, phone: Phone): Promise<Job | null> {
     let best: Job | null = null;
     for (const job of phone.jobs.values()) {
-      if (!job.active()) { this.finish(key, phone, job, { ok: false, code: "turn_ended", error: "The requesting turn ended" }); continue; }
+      if (!(await job.active())) { this.finish(key, phone, job, { ok: false, code: "turn_ended", error: "The requesting turn ended" }); continue; }
       if (job.sent) return null;
       if (!best || (best.background && !job.background) || (best.background === job.background && job.seq < best.seq)) best = job;
     }
     return best;
   }
-  private nudge(key: string, phone: Phone) {
-    const next = this.front(key, phone);
+  private async nudge(key: string, phone: Phone) {
+    const next = await this.front(key, phone);
     if (!next || next.nudged) return;
     next.nudged = true;
     this.onQueued?.(key, next.id);
   }
   /** The newest poll wins: one whose client dropped never takes the next job. */
   async poll(key: string, gone?: AbortSignal): Promise<PhoneJobDelivery | null> {
-    if (this.closed) return null;
+    if (this.closed || this.dropped.has(key)) return null;
     const phone = this.phone(key);
+    if (phone.dropped) return null;
     const mine = ++phone.polls;
     phone.wake?.();
-    const next = (): PhoneJobDelivery | null => {
-      if (this.closed || phone.polls !== mine || gone?.aborted) return null;
-      const job = this.front(key, phone);
+    const next = async (): Promise<PhoneJobDelivery | null> => {
+      if (this.closed || this.dropped.has(key) || phone.dropped || phone.polls !== mine || gone?.aborted) return null;
+      const job = await this.front(key, phone);
       if (!job) return null;
       this.send(key, phone, job);
       return { id: job.id, tool: job.tool, arguments: job.args, expiresAt: job.expiresAt };
     };
-    const queued = next();
+    const queued = await next();
     if (queued) return queued;
+    if (this.dropped.has(key) || phone.dropped) return null;
     await new Promise<void>(resolve => {
       const wake = () => { clearTimeout(timer); gone?.removeEventListener("abort", wake); if (phone.wake === wake) phone.wake = undefined; resolve(); };
       const timer = setTimeout(wake, PHONE_POLL_MS);
       gone?.addEventListener("abort", wake, { once: true });
       phone.wake = wake;
     });
-    return next();
+    return await next();
   }
   private send(key: string, phone: Phone, job: Job) {
     job.sent = true;
@@ -114,7 +117,7 @@ export class PhoneJobs {
       phone.jobs.delete(job.id);
       job.id = randomUUID(); job.sent = false; job.nudged = false;
       phone.jobs.set(job.id, job); phone.wake?.();
-      this.nudge(key, phone);
+      void this.nudge(key, phone);
     }, PHONE_DELIVERY_MS);
   }
   /** The phone is about to run the job: true while its turn is still waiting for it. */
@@ -127,11 +130,11 @@ export class PhoneJobs {
     this.finish(key, phone, job, { ok: false, code: "turn_ended", error: "The requesting turn ended" });
     return false;
   }
-  complete(key: string, jobId: string, outcome: PhoneJobOutcome): void {
+  async complete(key: string, jobId: string, outcome: PhoneJobOutcome): Promise<void> {
     const phone = this.phones.get(key);
     const job = phone?.jobs.get(jobId);
     if (!phone || !job || !job.sent) throw failure("This job expired; it will not be replayed.");
-    if (!job.active()) {
+    if (!(await job.active())) {
       this.finish(key, phone, job, { ok: false, code: "turn_ended", error: "The requesting turn ended" });
       throw failure("This job expired; it will not be replayed.");
     }
@@ -143,8 +146,10 @@ export class PhoneJobs {
   /** The phone's access changed (it was removed): every job queued for it or in its hands fails at once as denied, and
    * its open poll answers empty. */
   drop(key: string, error: string): void {
+    this.dropped.add(key);
     const phone = this.phones.get(key);
     if (!phone) return;
+    phone.dropped = true;
     for (const job of phone.jobs.values()) this.finish(key, phone, job, { ok: false, code: "denied", error }, false);
     phone.wake?.();
   }
@@ -165,6 +170,6 @@ export class PhoneJobs {
     clearTimeout(job.timer); clearTimeout(job.delivery); clearTimeout(job.offline);
     if (phone.jobs.get(job.id) === job) phone.jobs.delete(job.id);
     job.resolve(outcome);
-    if (advance) { this.nudge(key, phone); if (phone.jobs.size) phone.wake?.(); }
+    if (advance) { void this.nudge(key, phone); if (phone.jobs.size) phone.wake?.(); }
   }
 }

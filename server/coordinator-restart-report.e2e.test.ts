@@ -35,17 +35,17 @@ it("reports a twice-cut own thread when a restart opens the coordinator, without
     await server.stop();
     const logAt = statSync(server.logPath).size;
     const now = Date.now();
-    const runtime = openRuntimeStore(join(server.dataDir, "runtime.db"));
+    const runtime = await openRuntimeStore(join(server.dataDir, "runtime.db"));
     try {
-      runtime.insert(assignment({
+      await runtime.insert(assignment({
         id: ROOT_ID, botId: bot.id, threadId: parent.threadId, status: "waiting", depth: 0, at: now,
       }), { kind: "enqueued", at: now });
-      runtime.insert(assignment({
+      await runtime.insert(assignment({
         id: CHILD_ID, rootId: ROOT_ID, parentId: ROOT_ID, botId: bot.id, threadId: child.threadId,
         requesterThreadId: parent.threadId, status: "running", depth: 1, restart: "rerun", at: now,
       }), { kind: "started", at: now });
     } finally {
-      runtime.close();
+      await runtime.close();
     }
     const routinesPath = join(server.dataDir, "routines.json");
     const disk = existsSync(routinesPath)

@@ -51,7 +51,7 @@ export interface CompactConversationInput {
 export interface ConversationCompactionDeps {
   store: Pick<Store, "taskByThread" | "activePath" | "patchTask" | "appendMessage">;
   context(): { autoCompact?: boolean; compactAt?: number } | undefined;
-  directContext(bot: BotRecord, threadId: string, messages: Message[]): ContextMessage[];
+  directContext(bot: BotRecord, threadId: string, messages: Message[]): ContextMessage[] | Promise<ContextMessage[]>;
   latestCompaction(messages: readonly Message[]): ({ id: string; firstKeptId?: string } & Record<string, unknown>) | undefined;
   /** Where the engine compacts by itself, in tokens, when OpenMausBot set that point. */
   nativeCompactTokens(instance: CompactionInstance, model: string): number | undefined;
@@ -60,7 +60,7 @@ export interface ConversationCompactionDeps {
   /** The engine's own compaction of this conversation's session, asked for by the person; `skipped` when it has none to offer now. */
   engineCompact(target: { botId: string; threadId: string; instanceId: string }, signal: AbortSignal, check: EngineCompactCheck): Promise<EngineCompactOutcome>;
   /** Whether the conversation's next turn carries on `session`, by the decision that turn makes before it dispatches. */
-  resumesSession(input: CompactConversationInput, session: string): boolean;
+  resumesSession(input: CompactConversationInput, session: string): boolean | Promise<boolean>;
   /** The engine instance and model the conversation's next turn would run on now. */
   currentSelection(botId: string, threadId: string): { instanceId: string; model: string | null } | undefined;
   generateText(botId: string, instance: CompactionInstance): ((prompt: string, options?: { signal?: AbortSignal; threadId?: string }) => Promise<string>) | undefined;
@@ -80,7 +80,7 @@ export function createConversationCompaction(deps: ConversationCompactionDeps) {
     const settings = deps.context();
     if (!task || (!manual && settings?.autoCompact === false)) return;
     const messages = sinceFreshStart(store.activePath(threadId));
-    const context = deps.directContext(bot, threadId, messages);
+    const context = await deps.directContext(bot, threadId, messages);
     const record = deps.latestCompaction(messages) as ({ id: string; firstKeptId?: string; summary: string; foldedThroughId?: string } | undefined);
     // A retry must apply the existing record before considering another fold.
     if (!manual && record && record.id !== task.appliedCompactionId) return;

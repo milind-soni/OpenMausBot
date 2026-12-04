@@ -35,7 +35,7 @@ function origin(node: LegacyNode): Origin {
 }
 
 /** Idempotent: existing rows are left alone, so a crash between the writes and the rename is harmless. */
-export function importLegacyHandoffs(store: RuntimeStore, file: string, now: number): number {
+export async function importLegacyHandoffs(store: RuntimeStore, file: string, now: number): Promise<number> {
   if (!existsSync(file)) return 0;
   const nodes = z.array(legacyNode).parse(JSON.parse(readFileSync(file, "utf8")));
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -46,9 +46,9 @@ export function importLegacyHandoffs(store: RuntimeStore, file: string, now: num
   };
   const ordered = [...nodes].sort((a, b) => depth(a) - depth(b) || a.createdAt - b.createdAt);
   let written = 0;
-  store.transaction(() => {
+  await store.transaction(async (tx) => {
     for (const n of ordered) {
-      if (store.get(n.id)) continue;
+      if (await tx.get(n.id)) continue;
       const parent = n.parentId ? byId.get(n.parentId) : undefined;
       const root = byId.get(n.rootId) ?? n;
       const status = STATUS[n.status];
@@ -76,11 +76,11 @@ export function importLegacyHandoffs(store: RuntimeStore, file: string, now: num
           ...(n.reported ? { reportedAt: n.lastProgressAt ?? now } : {}) } : {}),
         ...(!parent ? { budgets: { since: now, requests: 0, executions: 0, wakes: 0 } } : {}),
       } as Assignment;
-      store.insert(row, { kind: "enqueued", at: now, detail: `imported from room-handoffs.json as ${n.status}` });
+      await tx.insert(row, { kind: "enqueued", at: now, detail: `imported from room-handoffs.json as ${n.status}` });
       if (status === "running" || status === "waiting" || status === "resume") {
-        store.update(row, { kind: "started", at: now, detail: `running: imported turn ${row.executions}, level ${row.level}` });
+        await tx.update(row, { kind: "started", at: now, detail: `running: imported turn ${row.executions}, level ${row.level}` });
       }
-      if (terminal) store.update(row, { kind: status === "cancelled" ? "cancelled" : "settled", at: now, detail: `${status}: imported` });
+      if (terminal) await tx.update(row, { kind: status === "cancelled" ? "cancelled" : "settled", at: now, detail: `${status}: imported` });
       written += 1;
     }
   });
@@ -159,7 +159,7 @@ function readJson(file: string, log: (line: string) => void): unknown {
 }
 
 /** Idempotent: existing rows are left alone, so a crash between the writes and the rename is harmless. */
-export function importLegacyDelegations(store: RuntimeStore, dataDir: string, now: number, options: LegacyLedgerOptions = {}): number {
+export async function importLegacyDelegations(store: RuntimeStore, dataDir: string, now: number, options: LegacyLedgerOptions = {}): Promise<number> {
   const log = options.log ?? (() => {});
   const threads = options.threads;
   const itemsFile = join(dataDir, "delegations.json");
@@ -190,7 +190,7 @@ export function importLegacyDelegations(store: RuntimeStore, dataDir: string, no
 
   const botOf = (threadId: string, recorded?: string): string => recorded || threads?.botOfThread(threadId) || UNKNOWN_BOT;
   let written = 0;
-  store.transaction(() => {
+  await store.transaction(async (tx) => {
     for (const [threadId, items] of queues) {
       const rootId = legacyRootId(threadId);
       const sourceBotId = botOf(threadId, items.find((item) => item.sourceBotId)?.sourceBotId);
@@ -198,7 +198,7 @@ export function importLegacyDelegations(store: RuntimeStore, dataDir: string, no
       const awaited = items.some((item) => !item.oneWay);
       const first = items[0]!;
       const createdAt = Math.min(now, ...items.map((item) => item.queuedAt ?? now));
-      if (!store.get(rootId)) {
+      if (!(await tx.get(rootId))) {
         const requester: Requester = external
           ? { kind: "external_runtime", runId: threadId, botId: sourceBotId, threadId }
           : { kind: "bot_turn", botId: sourceBotId, threadId };
@@ -210,17 +210,17 @@ export function importLegacyDelegations(store: RuntimeStore, dataDir: string, no
           result: "", rework: false, budgets: { since: now, requests: 0, executions: 0, wakes: 0 }, version: 1,
           ...(awaited ? {} : { outcome: "done" as const, finishedAt: now, reportedAt: now }),
         };
-        store.insert(root, { kind: "enqueued", at: now, detail: "queued: root, imported from delegations.json" });
-        store.update(root, { kind: "started", at: now, detail: `running: turn 1 (host), level ${root.level}` });
-        if (awaited) store.update(root, { kind: "waiting", at: now, detail: "waiting: imported queue" });
+        await tx.insert(root, { kind: "enqueued", at: now, detail: "queued: root, imported from delegations.json" });
+        await tx.update(root, { kind: "started", at: now, detail: `running: turn 1 (host), level ${root.level}` });
+        if (awaited) await tx.update(root, { kind: "waiting", at: now, detail: "waiting: imported queue" });
         else {
-          store.update(root, { kind: "settled", at: now, detail: "completed: done — imported queue awaits nothing" });
-          store.update(root, { kind: "reported", at: now, detail: "own turn" });
+          await tx.update(root, { kind: "settled", at: now, detail: "completed: done — imported queue awaits nothing" });
+          await tx.update(root, { kind: "reported", at: now, detail: "own turn" });
         }
         written += 1;
       }
       for (const item of items) {
-        if (store.get(item.id)) continue;
+        if (await tx.get(item.id)) continue;
         const notify = item.oneWay === true;
         const poll = item.completionOwner === "external";
         const requester: Requester = { kind: "bot_turn", botId: sourceBotId, threadId, ...(poll ? { runId: threadId } : {}) };
@@ -233,14 +233,14 @@ export function importLegacyDelegations(store: RuntimeStore, dataDir: string, no
           createdAt: item.queuedAt ?? now, lastActivityAt: now, result: "", rework: false, version: 1,
           ...(item.approvalAlreadyGranted ? { approved: true } : {}),
         };
-        store.insert(child, { kind: "enqueued", at: now, detail: `queued: imported from delegations.json${notify ? " (one-way)" : poll ? " (external)" : ""}` });
+        await tx.insert(child, { kind: "enqueued", at: now, detail: `queued: imported from delegations.json${notify ? " (one-way)" : poll ? " (external)" : ""}` });
         written += 1;
       }
     }
     for (const receipt of receipts) {
-      if (store.get(receipt.id)) continue;
+      if (await tx.get(receipt.id)) continue;
       const rootId = legacyRootId(receipt.sourceThreadId);
-      let root = store.get(rootId);
+      let root = await tx.get(rootId);
       if (!root) {
         const sourceBotId = botOf(receipt.sourceThreadId);
         const ended = receipts.filter((r) => r.sourceThreadId === receipt.sourceThreadId).map((r) => r.finishedAt);
@@ -254,10 +254,10 @@ export function importLegacyDelegations(store: RuntimeStore, dataDir: string, no
           executions: 1, restarts: 0, createdAt, startedAt: createdAt, lastActivityAt: finishedAt, finishedAt, reportedAt: finishedAt,
           result: "", rework: false, budgets: { since: now, requests: 0, executions: 0, wakes: 0 }, version: 1,
         };
-        store.insert(root, { kind: "enqueued", at: now, detail: "queued: root, imported from delegation-receipts.json" });
-        store.update(root, { kind: "started", at: now, detail: `running: turn 1 (host), level ${root.level}` });
-        store.update(root, { kind: "settled", at: now, detail: "completed: done — imported receipts" });
-        store.update(root, { kind: "reported", at: now, detail: "own turn" });
+        await tx.insert(root, { kind: "enqueued", at: now, detail: "queued: root, imported from delegation-receipts.json" });
+        await tx.update(root, { kind: "started", at: now, detail: `running: turn 1 (host), level ${root.level}` });
+        await tx.update(root, { kind: "settled", at: now, detail: "completed: done — imported receipts" });
+        await tx.update(root, { kind: "reported", at: now, detail: "own turn" });
         written += 1;
       }
       const end = receiptEnd(receipt.status);
@@ -272,10 +272,10 @@ export function importLegacyDelegations(store: RuntimeStore, dataDir: string, no
         createdAt: receipt.finishedAt, ...(ran ? { startedAt: receipt.finishedAt } : {}), lastActivityAt: receipt.finishedAt,
         finishedAt: receipt.finishedAt, reportedAt: receipt.finishedAt, result: clip(receipt.result ?? "", BRIEF_MAX), rework: false, version: 1,
       };
-      store.insert(row, { kind: "enqueued", at: now, detail: "queued: imported from delegation-receipts.json" });
-      if (ran) store.update(row, { kind: "started", at: now, detail: `running: imported turn 1, level ${row.level}` });
-      store.update(row, { kind: end.status === "cancelled" ? "cancelled" : "settled", at: now, detail: `${end.status}: ${end.outcome} — imported receipt ${receipt.status}` });
-      store.update(row, { kind: "reported", at: now, detail: "reported: imported receipt" });
+      await tx.insert(row, { kind: "enqueued", at: now, detail: "queued: imported from delegation-receipts.json" });
+      if (ran) await tx.update(row, { kind: "started", at: now, detail: `running: imported turn 1, level ${row.level}` });
+      await tx.update(row, { kind: end.status === "cancelled" ? "cancelled" : "settled", at: now, detail: `${end.status}: ${end.outcome} — imported receipt ${receipt.status}` });
+      await tx.update(row, { kind: "reported", at: now, detail: "reported: imported receipt" });
       written += 1;
     }
   });

@@ -46,11 +46,11 @@ describe("Use a saved login on a sign-in card", () => {
     expect(JSON.stringify(one.choices.list("pepper", "t1", "m1"))).not.toContain("fake-saved-pass");
   });
 
-  it("offers nothing once the card is answered, and refuses a login it did not offer", () => {
+  it("offers nothing once the card is answered, and refuses a login it did not offer", async () => {
     const one = fixture(false);
     const kept = one.save("example.com", "ops", ["quill"]);
     expect(one.choices.list("pepper", "t1", "m1").body).toEqual({ choices: [] });
-    expect(one.choices.use("pepper", "t1", "m1", kept.id).status).toBe(404);
+    expect((await one.choices.use("pepper", "t1", "m1", kept.id)).status).toBe(404);
     expect(one.settled).toEqual([]);
     expect(one.logins.list()[0]!.bots).toEqual(["quill"]);
   });

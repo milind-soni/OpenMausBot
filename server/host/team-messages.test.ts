@@ -241,7 +241,7 @@ describe("@Ben", () => {
     expect(f.team.needsYou(session(BEN.email))).toEqual([]);
   });
 
-  it("reaches him from a chat he can't see too, without opening it to him, and his answer goes to the inbox of whoever wrote", () => {
+  it("reaches him from a chat he can't see too, without opening it to him, and his answer goes to the inbox of whoever wrote", async () => {
     const f = fixture();
     f.said("cleo-private", "Draft the offer. @Ben can you look at it tomorrow?", CLEO);
     const inbox = f.inboxOf(BEN);
@@ -252,7 +252,7 @@ describe("@Ben", () => {
     const cleos = f.inboxOf(CLEO);
     expect(cleos.bot.id).toBe("cleos-chief");
     expect(f.lines(cleos.threadId).at(-1)).toMatchObject({ text: "Sure, after 10.", inbox: { reason: "replied", from: { name: "Ben", email: BEN.email }, replies: true } });
-    expect(f.team.view(session(CLEO.email))!.rows[0]).toMatchObject({ reason: "replied", text: "Sure, after 10." });
+    expect((await f.team.view(session(CLEO.email)))!.rows[0]).toMatchObject({ reason: "replied", text: "Sure, after 10." });
     expect(f.continued, "nobody's turn carries on: a person asked").toEqual([]);
   });
 

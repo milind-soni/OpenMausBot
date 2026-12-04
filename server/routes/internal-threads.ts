@@ -72,7 +72,7 @@ export function createInternalThreadRoutes(deps: {
         if (!bots) { bots = new Set(); pageThreads.set(task.threadId, bots); }
         bots.add(bot.id);
       }
-      const activity = coordinator.threadActivity(pageThreads);
+      const activity = await coordinator.threadActivity(pageThreads);
       const threads = selected.map(({ bot, task, openedAt, openedBy }): ThreadRow => {
         const state: ThreadState = (!task.closedBy && task.activity === "waiting-on-you") || activity.awaitingAnswer.has(task.threadId) ? "waiting-on-you"
           : deps.threadBusy(bot.id, task.threadId) ? "running"
@@ -196,10 +196,10 @@ export function createInternalThreadRoutes(deps: {
       return json(res, 403, { error: "that thread is not yours to close — only the bot that opened it, its own bot, or (for a thread a bot opened) a Chief of Staff can" });
     }
     if (threadId === fromThreadId) return json(res, 400, { error: "you cannot close the thread you are speaking in — finish your turn instead" });
-    if (coordinator.awaitingAnswer(threadId)) {
+    if (await coordinator.awaitingAnswer(threadId)) {
       return json(res, 409, { error: `#${task.title} is waiting on the person's answer to its question — it continues once they reply there, so leave it open` });
     }
-    if (deps.threadBusy(owner.id, threadId) || deps.queuedThreadPosition(owner.id, threadId) !== null || coordinator.activeDirect(threadId)) {
+    if (deps.threadBusy(owner.id, threadId) || deps.queuedThreadPosition(owner.id, threadId) !== null || await coordinator.activeDirect(threadId)) {
       return json(res, 409, { error: `#${task.title} is still running — wait for it to finish (list_threads), or the person can stop it from the app` });
     }
     if (task.closedBy) {

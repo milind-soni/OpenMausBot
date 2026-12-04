@@ -45,11 +45,11 @@ export function createJobRoutes(deps: JobRouteDeps): RouteHandler {
     return group ? { kind: "room", busy: deps.groupThreadIsWorking(group.id, threadId), queued: queuedChannelSends(threadId) } : null;
   };
 
-  const read = (threadId: string, scope: JobScope, since: number, full: boolean, visible: VisibleSet): JobView | null => {
+  const read = async (threadId: string, scope: JobScope, since: number, full: boolean, visible: VisibleSet): Promise<JobView | null> => {
     const conversation = conversationOf(threadId);
     if (!conversation) return null;
     const owner = store.botByThread(threadId);
-    const { scopes, rows } = coordinator.job(threadId, since, owner?.id);
+    const { scopes, rows } = await coordinator.job(threadId, since, owner?.id);
     return jobView({
       threadId, scope, since, now: now(), scopes, rows, conversation, full,
       activityOf: (row) => row.assignee.destination.groupId
@@ -64,13 +64,13 @@ export function createJobRoutes(deps: JobRouteDeps): RouteHandler {
   };
 
   /** A hand-off made under this conversation's own turns, deeper ones included; never a turn that runs in it. */
-  const handedOutFrom = (threadId: string, id: string) => {
-    const node = coordinator.node(id);
+  const handedOutFrom = async (threadId: string, id: string) => {
+    const node = await coordinator.node(id);
     if (!node?.parentId || node.groupId || node.threadId === threadId) return undefined;
-    let parent = coordinator.node(node.parentId);
+    let parent = await coordinator.node(node.parentId);
     for (let hops = 0; parent && hops < 64; hops++) {
       if (parent.threadId === threadId) return node;
-      parent = parent.parentId ? coordinator.node(parent.parentId) : undefined;
+      parent = parent.parentId ? await coordinator.node(parent.parentId) : undefined;
     }
     return undefined;
   };
@@ -80,11 +80,11 @@ export function createJobRoutes(deps: JobRouteDeps): RouteHandler {
     if (!m || method !== "POST") return PASS;
     const [, threadId, id] = m as unknown as [string, string, string];
     const visible = deps.visibleTo(deps.viewerFor(auth));
-    const node = visible.thread(threadId) ? handedOutFrom(threadId, id) : undefined;
+    const node = visible.thread(threadId) ? await handedOutFrom(threadId, id) : undefined;
     if (!node || !visible.thread(node.threadId)) return json(res, 404, { error: "no such hand-off in this conversation" });
     const notYours = deps.stopRefusal?.(auth, threadId);
     if (notYours) return json(res, 403, { error: notYours, code: "stop_not_yours" });
-    const outcome = coordinator.stopHandoff(id);
+    const outcome = await coordinator.stopHandoff(id);
     if (!outcome) return json(res, 404, { error: "no such hand-off in this conversation" });
     return json(res, 200, { ok: true, outcome: outcome === "ended" ? "already-ended" : "stopped" });
   };
@@ -114,7 +114,7 @@ export function createJobRoutes(deps: JobRouteDeps): RouteHandler {
     const known = params.get("version") ?? "";
     const visible = deps.visibleTo(deps.viewerFor(auth));
     if (!visible.thread(threadId)) return json(res, 404, { error: "no such conversation" });
-    const view = read(threadId, scope, since, full, visible);
+    const view = await read(threadId, scope, since, full, visible);
     if (!view) return json(res, 404, { error: "no such conversation" });
     if (!wait || view.version !== known) return json(res, 200, view);
 
@@ -131,10 +131,10 @@ export function createJobRoutes(deps: JobRouteDeps): RouteHandler {
         res.off("close", abandoned);
         answer(next);
       };
-      const look = (always: boolean) => {
+      const look = async (always: boolean) => {
         if (done) return;
         let next: JobView | null;
-        try { next = read(threadId, scope, since, full, visible); } catch (error) { return finish({ error }); }
+        try { next = await read(threadId, scope, since, full, visible); } catch (error) { return finish({ error }); }
         if (always || !next || next.version !== known) finish({ view: next });
       };
       const abandoned = () => finish({ view: null });
@@ -154,7 +154,7 @@ export function createJobRoutes(deps: JobRouteDeps): RouteHandler {
       return json(res, 401, { error: "unauthorized: this session has expired or was revoked" });
     }
     const visibleNow = deps.visibleTo(deps.viewerFor(auth));
-    const fresh = visibleNow.thread(threadId) ? read(threadId, scope, since, full, visibleNow) : null;
+    const fresh = visibleNow.thread(threadId) ? await read(threadId, scope, since, full, visibleNow) : null;
     if (!fresh) return json(res, 404, { error: "no such conversation" });
     return json(res, 200, fresh);
   };

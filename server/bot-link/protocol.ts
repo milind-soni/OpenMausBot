@@ -35,7 +35,7 @@ export const EXCHANGE_BYTES = 1_500_000;
 /** Computers one Cloud links at a time. */
 export const PEERS_MAX = 10;
 export const BRIEF_MAX = 12_000;
-const RESULT_MAX = 200_000;
+export const RESULT_MAX = 200_000;
 
 const id = z.string().min(1).max(200);
 /** A bot's own id, in the characters every place gives its bots. A stand-in's address is made from it, and nothing with

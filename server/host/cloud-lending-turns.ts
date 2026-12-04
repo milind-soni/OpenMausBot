@@ -32,7 +32,7 @@ export interface CloudLendingTurnsDeps {
   /** The owner's card, which lifts a lock for a line of theirs; none on a team. */
   lifts?: () => Pick<ReturnType<typeof createLendingLifts>, "raise" | "declined" | "outsideAllowed"> | null;
   /** Work a bot handed into this conversation since `since`: made, or run, after then. Not the conversation's own turns, nor what they hand on. */
-  handedSince?(threadId: string, since: number): boolean;
+  handedSince?(threadId: string, since: number): boolean | Promise<boolean>;
   /** A routine's run was refused the lent computer only because its routine isn't confirmed as the owner's
    * (host/refused-lending.ts): `used` when it tried to use the computer, not only to list it. */
   routineRefused?(threadId: string, runId: string, routineName: string, used: boolean): void;
@@ -76,23 +76,23 @@ export function createCloudLendingTurns(deps: CloudLendingTurnsDeps) {
    * theirs on a card (a webhook's or another's routine's post, the work a bot opened it with) doesn't count against it, and
    * whatever comes in after does. The same judge decides; every other gate, and what feeds a bot's memory, reads the
    * conversation as it is. */
-  function conversationGate(capability: Turn, judge: typeof cloudHomeLendingRefusal = cloudHomeLendingRefusal): CloudLendingRefusal | null {
+  async function conversationGate(capability: Turn, judge: typeof cloudHomeLendingRefusal = cloudHomeLendingRefusal): Promise<CloudLendingRefusal | null> {
     const turn = cloudLendingTurn(capability);
     const allowed = deps.lifts?.()?.outsideAllowed(capability.threadId, turn.request?.messageId);
     return judge(!allowed ? turn : {
       ...turn,
       reportsFromOthers: store.messagesFor(capability.threadId).slice(allowed.index + 1).some(cloudReportFromOthers),
-      botOpened: turn.botOpened === true && deps.handedSince?.(capability.threadId, allowed.at) !== false,
+      botOpened: turn.botOpened === true && (await deps.handedSince?.(capability.threadId, allowed.at)) !== false,
     });
   }
 
   /** Every gate, so what a turn hears never names a way out another gate closes. */
-  function gates(capability: Turn): { conversation: CloudLendingRefusal | null; memoryChanged: boolean } {
-    return { conversation: conversationGate(capability), memoryChanged: deps.memoryChangedBySomeoneElse(capability.botId) };
+  async function gates(capability: Turn): Promise<{ conversation: CloudLendingRefusal | null; memoryChanged: boolean }> {
+    return { conversation: await conversationGate(capability), memoryChanged: deps.memoryChangedBySomeoneElse(capability.botId) };
   }
 
   /** What a card may lift for this turn, or null: only for the owner's own line, and never another person's words. */
-  function liftable(capability: Turn, { conversation, memoryChanged }: ReturnType<typeof gates>) {
+  function liftable(capability: Turn, { conversation, memoryChanged }: Awaited<ReturnType<typeof gates>>) {
     const lifts = deps.lifts?.();
     if (!lifts || (!conversation && !memoryChanged)) return null;
     const turn = cloudLendingTurn(capability);
@@ -104,8 +104,8 @@ export function createCloudLendingTurns(deps: CloudLendingTurnsDeps) {
   }
 
   /** Why this turn can't use the lent computer, in plain words for the person; null when it can or nothing is lent. */
-  function cloudLendingRefusalNotice(capability: Turn): string | null {
-    const shut = gates(capability);
+  async function cloudLendingRefusalNotice(capability: Turn): Promise<string | null> {
+    const shut = await gates(capability);
     const { conversation, memoryChanged } = shut;
     if (!conversation && !memoryChanged) return null;
     if (deps.team) return teamLendingRefusal(deps.team);
@@ -119,25 +119,25 @@ export function createCloudLendingTurns(deps: CloudLendingTurnsDeps) {
 
   /** What a refused call answers: the notice, then that the bot should stop. Where the owner can lift it, the card goes up
    * here. `used`: the call tried to use the computer (or asked for it), not only to list it. */
-  function cloudLendingRefusalForBot(capability: Turn, used = true): string | null {
-    const notice = cloudLendingRefusalNotice(capability);
+  async function cloudLendingRefusalForBot(capability: Turn, used = true): Promise<string | null> {
+    const notice = await cloudLendingRefusalNotice(capability);
     if (!notice || deps.team) return notice;
-    const shut = gates(capability), changed = changedRoutineOnly(capability, shut);
+    const shut = await gates(capability), changed = changedRoutineOnly(capability, shut);
     if (changed) deps.routineRefused?.(capability.threadId, changed.runId, changed.name, used);
     const lift = liftable(capability, shut);
     if (lift) deps.lifts?.()?.raise({ botId: capability.botId, threadId: capability.threadId, ...lift });
     return `${notice} ${lift ? ON_THE_CARD : ONLY_THE_PERSON}`;
   }
 
-  function cloudLendingRefusal(capability: Turn): CloudLendingRefusal | "memory-changed" | "memory-changed-here" | null {
-    const { conversation, memoryChanged } = gates(capability);
+  async function cloudLendingRefusal(capability: Turn): Promise<CloudLendingRefusal | "memory-changed" | "memory-changed-here" | null> {
+    const { conversation, memoryChanged } = await gates(capability);
     if (memoryChanged) return conversation ? "memory-changed-here" : "memory-changed";
     return conversation;
   }
 
   /** What the owner's phones take: every gate, with work handed on for the owner not counting as the owner's. */
-  function cloudOwnTurnRefusal(capability: Turn): CloudLendingRefusal | "memory-changed" | null {
-    return deps.memoryChangedBySomeoneElse(capability.botId) ? "memory-changed" : conversationGate(capability, cloudHomeOwnTurnRefusal);
+  async function cloudOwnTurnRefusal(capability: Turn): Promise<CloudLendingRefusal | "memory-changed" | null> {
+    return deps.memoryChangedBySomeoneElse(capability.botId) ? "memory-changed" : await conversationGate(capability, cloudHomeOwnTurnRefusal);
   }
 
   /** The routine this turn runs, when the run is refused only because the routine is no longer the owner's (someone else
@@ -154,7 +154,7 @@ export function createCloudLendingTurns(deps: CloudLendingTurnsDeps) {
   }
 
   /** That routine, when it is the only gate shut. */
-  function changedRoutineOnly(capability: Turn, { conversation, memoryChanged }: ReturnType<typeof gates>) {
+  function changedRoutineOnly(capability: Turn, { conversation, memoryChanged }: Awaited<ReturnType<typeof gates>>) {
     return conversation === "not-owner" && !memoryChanged ? changedRoutine(capability) : undefined;
   }
 
@@ -196,8 +196,8 @@ export function createCloudLendingTurns(deps: CloudLendingTurnsDeps) {
   }
 
   /** On a Cloud home a turn that may use the lent Mac reads only the owner's own conversations. */
-  function cloudLendingView(capability: Turn): boolean {
-    return deps.cloudHome && conversationGate(capability) === null;
+  async function cloudLendingView(capability: Turn): Promise<boolean> {
+    return deps.cloudHome && (await conversationGate(capability)) === null;
   }
 
   function cloudReportFromOthers(line: Message): boolean {

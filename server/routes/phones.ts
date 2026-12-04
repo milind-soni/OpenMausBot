@@ -81,7 +81,11 @@ export function createPhoneRoutes(deps: PhoneRouteDeps): RouteHandler {
         if (!/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) return json(res, 415, { error: "JSON required" });
         const outcome = phoneJobOutcome.safeParse(await readBody(req, 1_000_000));
         if (!outcome.success) return json(res, 400, { error: "Send { ok: true, result } or { ok: false, error, code? }." });
-        jobs.complete(key, id!, outcome.data);
+        try {
+          await jobs.complete(key, id!, outcome.data);
+        } catch (error) {
+          return json(res, (error as { status?: number }).status ?? 409, { error: (error as Error).message });
+        }
         return json(res, 200, { ok: true });
       }
       return json(res, 404, { error: "not found" });

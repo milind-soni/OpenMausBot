@@ -84,7 +84,7 @@ export interface TaskRouteDeps {
 }
 
 /** `deleteTasks`: the same deletion for the server's own use (a person leaving a Team Cloud, host/team-member-left.ts). */
-export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTasks(botId: string, threadIds: string[]): ReturnType<TaskRouteDeps["store"]["deleteTasks"]> } {
+export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTasks(botId: string, threadIds: string[]): Promise<ReturnType<TaskRouteDeps["store"]["deleteTasks"]>> } {
   const {
     store, hostedModels, coordinator, handoffs, skillReview, threadStarters, phoneSecretSubmissions, titleRegenerations, automaticTitles,
     directTurnGenerationByThread, actorKey, cloudOwnerSession, cloudThreadRefusal, sharedWorkspaceFullAccessEnabled,
@@ -108,9 +108,9 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
     }
     return null;
   };
-  const deleteTasks = (botId: string, threadIds: string[]) => {
+  const deleteTasks = async (botId: string, threadIds: string[]) => {
     const stagedSkillCleanups = new Map(threadIds.map((threadId) => [threadId, stagedSkillCleanupsForThread(threadId)]));
-    for (const threadId of threadIds) coordinator.cancelDirect(threadId, "The source conversation was deleted");
+    for (const threadId of threadIds) await coordinator.cancelDirect(threadId, "The source conversation was deleted");
     const result = store.deleteTasks(botId, threadIds);
     for (const threadId of result?.deleted ?? []) {
       clearTurnDigestState(threadId);
@@ -241,7 +241,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
         else if (parsed.scope === "closed" && outsideClosedScope(store.taskByThread(bot.id, threadId))) refused.push({ threadId, reason: "not-closed" });
         else allowed.push(threadId);
       }
-      const result = deleteTasks(bot.id, allowed);
+      const result = await deleteTasks(bot.id, allowed);
       if (!result) return json(res, 404, { error: "no such bot" });
       for (const threadId of result.missing) refused.push({ threadId, reason: "not-found" });
       return json(res, 200, { bot: publicBot(result.bot), deleted: result.deleted, refused });
@@ -425,7 +425,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (!bot) return json(res, 404, { error: "no such task" });
       const refusal = deleteRefusal(auth, bot.id, m[2]);
       if (refusal) return json(res, refusal.status, { error: refusal.error });
-      const updated = deleteTasks(bot.id, [m[2]]);
+      const updated = await deleteTasks(bot.id, [m[2]]);
       if (!updated?.deleted.length) return json(res, 404, { error: "no such task" });
       return json(res, 200, { bot: publicBot(updated.bot) });
     }

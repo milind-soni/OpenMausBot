@@ -59,7 +59,7 @@ export interface SecretCardsDeps {
   phoneSecrets: Pick<PhoneSecretBridge, "provide" | "open">;
   phoneSecretSubmissions: PhoneSecretSubmissionRegistry;
   connectorThread(botId: string, threadId: string): { bot: BotRecord; group: GroupRecord | undefined } | null;
-  answerCardNode(threadId: string, messageId: string, text: string): boolean;
+  answerCardNode(threadId: string, messageId: string, text: string): boolean | Promise<boolean>;
   /** A newer card replaced `from`: a turn parked on it waits on `to`. */
   followCard(threadId: string, from: string, to: string): void;
   dataDir: string;
@@ -254,7 +254,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
   }
 
   /** A value typed into a custom card in the app: kept, then the paused turn resumes. */
-  function saveCustomSecret(botId: string, threadId: string, messageId: string, raw: unknown): { status: number; body: Record<string, unknown> } {
+  async function saveCustomSecret(botId: string, threadId: string, messageId: string, raw: unknown): Promise<{ status: number; body: Record<string, unknown> }> {
     const message = openCustomCard(botId, threadId, messageId);
     if ("status" in message) return message;
     const value = typeof raw === "string" ? raw.trim() : "";
@@ -267,7 +267,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
       console.warn(`secret card: could not keep a secret: ${error instanceof Error ? error.message : String(error)}`);
       return { status: 500, body: { ...userError("serverError.secret.notKeptSafely") } };
     }
-    if (!resumeSecretCard(botId, threadId, message.id, "provided")) return { status: 409, body: { ...userError("serverError.secret.unavailableLower") } };
+    if (!await resumeSecretCard(botId, threadId, message.id, "provided")) return { status: 409, body: { ...userError("serverError.secret.unavailableLower") } };
     return { status: 200, body: currentSecretState(botId, threadId, message.id) ?? { provided: true, resumed: false } };
   }
 
@@ -316,7 +316,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
       console.warn(`secret card: could not hand over a saved secret: ${error instanceof Error ? error.message : String(error)}`);
       return { status: 500, body: { ...userError("serverError.secret.notKeptSafely") } };
     }
-    if (!resumeSecretCard(botId, threadId, message.id, "provided")) return { status: 409, body: { ...userError("serverError.secret.unavailableLower") } };
+    if (!await resumeSecretCard(botId, threadId, message.id, "provided")) return { status: 409, body: { ...userError("serverError.secret.unavailableLower") } };
     return { status: 200, body: currentSecretState(botId, threadId, message.id) ?? { provided: true, resumed: false } };
   }
 
@@ -348,7 +348,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
     }
     if (!current?.secret) return { status: 409, body: userError("serverError.secret.unavailableLower") };
     store.patchMessage(threadId, message.id, { secret: { ...current.secret, address: answer.account.address, emailReading: answer.account.imapHost, savedAt: Date.now() } });
-    if (!resumeSecretCard(botId, threadId, message.id, "provided")) return { status: 409, body: userError("serverError.secret.unavailableLower") };
+    if (!await resumeSecretCard(botId, threadId, message.id, "provided")) return { status: 409, body: userError("serverError.secret.unavailableLower") };
     return { status: 200, body: { ...currentSecretState(botId, threadId, message.id), ...(answer.sending.ok ? {} : { sendingProblem: answer.sending.problem }) } };
   }
 
@@ -364,7 +364,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
       return { status: 400, body: { error: answer.error } };
     }
     store.patchMessage(threadId, messageId, { secret: { ...current.secret, emailOutgoing: outgoingFieldsOf(answer.account), savedAt: Date.now() } });
-    if (!resumeSecretCard(botId, threadId, messageId, "provided")) return { status: 409, body: userError("serverError.secret.unavailableLower") };
+    if (!await resumeSecretCard(botId, threadId, messageId, "provided")) return { status: 409, body: userError("serverError.secret.unavailableLower") };
     return { status: 200, body: currentSecretState(botId, threadId, messageId) ?? { provided: true, resumed: false } };
   }
 
@@ -406,17 +406,17 @@ export function createSecretCards(deps: SecretCardsDeps) {
     };
   }
 
-  function resumeSecretCard(botId: string, threadId: string, messageId: string, outcome: "provided" | "dismissed") {
+  async function resumeSecretCard(botId: string, threadId: string, messageId: string, outcome: "provided" | "dismissed") {
     const message = secretMessage(botId, threadId, messageId);
     if (!message?.secret) return false;
     if (message.secret.resumed) return true;
-    const resumed = answerCardNode(threadId, messageId, updateText(message.id, message.secret, outcome));
+    const resumed = await answerCardNode(threadId, messageId, updateText(message.id, message.secret, outcome));
     store.patchMessage(threadId, message.id, {
       secret: {
         ...message.secret,
         provided: outcome === "provided" ? true : message.secret.provided,
         dismissed: outcome === "dismissed" ? true : message.secret.dismissed,
-        ...(resumed ? { resumed: true, error: undefined } : {}),
+        ...(resumed as boolean ? { resumed: true, error: undefined } : {}),
       },
     });
     return true;
@@ -447,7 +447,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
       if (!secretSaved(message.secret)) {
         throw new PhoneSecretError(`${message.secret.label} is no longer configured`, 409);
       }
-      if (!resumeSecretCard(context.botId, context.threadId, context.messageId, "provided")) {
+      if (!await resumeSecretCard(context.botId, context.threadId, context.messageId, "provided")) {
         throw new PhoneSecretError("This credential request is no longer available", 409);
       }
       const recovered = currentSecretState(context.botId, context.threadId, context.messageId);
@@ -464,7 +464,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
       if (!secretSaved(message.secret)) {
         throw new PhoneSecretError(`${message.secret.label} is no longer configured`, 409);
       }
-      if (!message.secret.resumed && !resumeSecretCard(
+      if (!message.secret.resumed && !await resumeSecretCard(
         context.botId,
         context.threadId,
         context.messageId,
@@ -518,7 +518,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
       store.patchMessage(context.threadId, current.id, {
         secret: { ...saved.secret, phoneOperationId: operationId },
       });
-      if (!resumeSecretCard(context.botId, context.threadId, context.messageId, "provided")) {
+      if (!await resumeSecretCard(context.botId, context.threadId, context.messageId, "provided")) {
         throw new PhoneSecretError("This credential request is no longer available", 409);
       }
     });

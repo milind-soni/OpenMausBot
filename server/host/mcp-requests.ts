@@ -48,7 +48,7 @@ export interface McpRequestOptions {
   teamCloud: boolean;
   apply(request: McpChangeRequest, fields?: McpUpdateFields): Promise<McpApplied>;
   /** Hands the decision to the turn parked on this card; false when none took it. */
-  answer(threadId: string, messageId: string, text: string): boolean;
+  answer(threadId: string, messageId: string, text: string): boolean | Promise<boolean>;
   decide(row: { threadId: string; requestId: string; botId: string; summary: string; decision: Decision }): void;
   language?(threadId: string): string | undefined;
 }
@@ -129,10 +129,10 @@ export class McpRequestService {
 
   /** Hands the card's decision to a parked turn; true once that turn took it. A restart calls it again for a card
    * answered while no turn could take it. */
-  resume(threadId: string, messageId: string, answer: (text: string) => boolean): boolean {
+  async resume(threadId: string, messageId: string, answer: (text: string) => boolean | Promise<boolean>): Promise<boolean> {
     const message = this.options.store.messagesFor(threadId).find((line) => line.id === messageId);
     const card = message?.card, request = card?.mcpRequest;
-    if (!card || !request?.result || !answer(mcpDecisionText(request))) return false;
+    if (!card || !request?.result || !await answer(mcpDecisionText(request))) return false;
     if (!request.resumed) this.options.store.patchMessage(threadId, messageId, { card: { ...card, mcpRequest: { ...request, resumed: true } } });
     return true;
   }

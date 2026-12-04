@@ -34,10 +34,10 @@ type Typed = { status: number; message?: Message; error?: string } | null;
 export interface AskCardsDeps {
   store: Pick<Store, "bot" | "messagesFor" | "activePath" | "appendMessage" | "patchMessage" | "taskByThread" | "patchTask" | "group"
     | "groupTaskByThread" | "patchGroup" | "groupByThread">;
-  node(id: string): HandoffView | undefined;
-  runningIn(threadId: string): HandoffView[];
+  node(id: string): Promise<HandoffView | undefined> | HandoffView | undefined;
+  runningIn(threadId: string): Promise<HandoffView[]> | HandoffView[];
   /** The conversation that handed this one its work, while that work is live. */
-  delegatorOf(threadId: string): { threadId: string; botId?: string } | undefined;
+  delegatorOf(threadId: string): Promise<{ threadId: string; botId?: string } | undefined>;
   notify(notification: Notification | null): void;
   /** On a Team Cloud: what `botId` asks in `threadId` reaches the inbox conversation `inboxThreadId` as a copy. */
   copiedInto(inboxThreadId: string, botId: string, threadId: string): boolean;
@@ -46,7 +46,7 @@ export interface AskCardsDeps {
   /** The bot's turn in `threadId` waits on this card's live request. */
   live(threadId: string, requestId: string): boolean;
   /** The parked node's next turn carries the person's answer. */
-  answerNode(id: string, text: string): boolean;
+  answerNode(id: string, text: string): Promise<boolean> | boolean;
   /** Answers a card as a tap on it would, with the same checks on who may answer, through an inbox copy too. */
   answerCard(input: { auth: RequestAuth; threadId: string; requestId: string; behavior: "answer"; message: string }): Promise<{ ok: true } | { ok: false; status: number; error: string }>;
   /** The conversation a card in `threadId` was asked in: an inbox copy's original. */
@@ -110,8 +110,8 @@ export function createAskCards(deps: AskCardsDeps) {
   const now = deps.now ?? Date.now;
   const waitingOnPersonChips = new Map<string, { threadId: string; messageId: string; name: string; kind: string }>();
 
-  function showWaitingOnPersonChip(threadId: string, requestId: string, asker: BotRecord, kind: "approval" | "answer") {
-    const delegator = delegatorOf(threadId);
+  async function showWaitingOnPersonChip(threadId: string, requestId: string, asker: BotRecord, kind: "approval" | "answer") {
+    const delegator = await delegatorOf(threadId);
     if (!delegator || delegator.threadId === threadId || deps.copiedInto(delegator.threadId, asker.id, threadId)) return;
     const chip = store.appendMessage(delegator.threadId, { role: "bot", kind: "activity",
       from: { botId: asker.id, name: asker.name, color: asker.color },
@@ -137,11 +137,11 @@ export function createAskCards(deps: AskCardsDeps) {
 
   /** A sign-in, password, connect or review card left open in handed-off work: the conversation that handed it on links to
    * it, as it does for a question or approval. Keyed by the card, so it shows once. */
-  function showWaitingOnCardChip(threadId: string, wait: Pick<PersonWait, "kind" | "messageId" | "label">, asker: BotRecord) {
+  async function showWaitingOnCardChip(threadId: string, wait: Pick<PersonWait, "kind" | "messageId" | "label">, asker: BotRecord) {
     const key = CARD_CHIP[wait.kind];
     const id = `${threadId}:${wait.messageId}`;
     if (!key || waitingCardChips.has(id)) return;
-    const delegator = delegatorOf(threadId);
+    const delegator = await delegatorOf(threadId);
     if (!delegator || delegator.threadId === threadId || deps.copiedInto(delegator.threadId, asker.id, threadId) || deps.keptPrivate(threadId, delegator.threadId)) return;
     const tool = noticeTool(key, { name: asker.name, label: wait.label }, {});
     const chip = store.appendMessage(delegator.threadId, { role: "bot", kind: "activity",
@@ -182,13 +182,13 @@ export function createAskCards(deps: AskCardsDeps) {
 
   /** The card a parked question asks with, in place of its NEEDS INPUT line; `card` presets its state. False when it was
    * there already. */
-  function questionCard(node: HandoffView, question: string, card: Partial<OptionCardData> = {}): boolean {
+  async function questionCard(node: HandoffView, question: string, card: Partial<OptionCardData> = {}): Promise<boolean> {
     const requestId = `${OPEN_QUESTION}${node.id}-${node.executions}`;
     if (store.messagesFor(node.threadId).some((message) => message.card?.requestId === requestId)) return false;
     const since = node.startedAt ?? node.createdAt;
     const reply = askersLines(node).findLast((message) => message.role === "bot" && message.kind === "text" && message.at >= since);
     const asking = reply && needsInputQuestion(reply.text ?? "") !== undefined ? reply : undefined;
-    const parent = node.parentId && !node.groupId ? deps.node(node.parentId) : undefined;
+    const parent = node.parentId && !node.groupId ? await deps.node(node.parentId) : undefined;
     const localQuestion = asking && parent && deps.keptPrivate(node.threadId, parent.threadId) ? needsInputQuestion(asking.text!) : undefined;
     const asked = withDefault(localQuestion ?? question);
     const bot = store.bot(node.botId);
@@ -211,17 +211,17 @@ export function createAskCards(deps: AskCardsDeps) {
     && message.at >= (node.startedAt ?? node.createdAt));
 
   /** `restored`: a restart parks it again, and nothing already shown is shown twice. */
-  function park(node: HandoffView, question: string, restored?: boolean) {
+  async function park(node: HandoffView, question: string, restored?: boolean) {
     if (!node.parentId && node.cards?.length) return;
     const bot = store.bot(node.botId);
     if (!bot) return;
     if (node.decide) {
-      const parent = node.parentId ? deps.node(node.parentId) : undefined;
+      const parent = node.parentId ? await deps.node(node.parentId) : undefined;
       const decider = parent ? store.bot(parent.botId) : undefined;
-      questionCard(node, question, { answered: "answer", answeredBy: { kind: "bot", name: decider?.name ?? bot.name } });
+      await questionCard(node, question, { answered: "answer", answeredBy: { kind: "bot", name: decider?.name ?? bot.name } });
       return;
     }
-    const parent = node.parentId ? deps.node(node.parentId) : undefined;
+    const parent = node.parentId ? await deps.node(node.parentId) : undefined;
     const title = store.taskByThread(bot.id, node.threadId)?.title ?? "Teammate work";
     const chip = `${bot.name} needs your input: ${withDefault(question).question.slice(0, 180)}`;
     const group = parent?.groupId ? store.group(parent.groupId) : undefined;
@@ -229,7 +229,7 @@ export function createAskCards(deps: AskCardsDeps) {
     if (parent?.groupId) liveParent = group && store.groupTaskByThread(group.id, parent.threadId) ? parent : undefined;
     else if (parent) liveParent = store.taskByThread(parent.botId, parent.threadId) ? parent : undefined;
     const asksWithCard = Boolean(node.parentId && !node.cards?.length);
-    const posted = asksWithCard && questionCard(node, question);
+    const posted = asksWithCard && await questionCard(node, question);
     if (restored && (asksWithCard ? !posted : !liveParent || chipShown(liveParent.threadId, node, chip))) return;
     if (liveParent && !(asksWithCard && deps.copiedInto(liveParent.threadId, bot.id, node.threadId))) {
       store.appendMessage(liveParent.threadId, {
@@ -313,11 +313,11 @@ export function createAskCards(deps: AskCardsDeps) {
 
   /** The person answered a parked question's card, or its copy: the work it waits on carries their answer, whether it waits
    * in a room or a bot's conversation. False when no work waits on that card. */
-  function answerParked(threadId: string, requestId: string, text: string): boolean {
+  async function answerParked(threadId: string, requestId: string, text: string): Promise<boolean> {
     const id = requestId.startsWith(OPEN_QUESTION) ? requestId.slice(OPEN_QUESTION.length).replace(/-\d+$/, "") : "";
-    const node = id ? deps.node(id) : undefined;
+    const node = id ? await deps.node(id) : undefined;
     const message = store.messagesFor(threadId).find((candidate) => candidate.card?.requestId === requestId && !candidate.inbox);
-    if (!node || node.status !== "waiting" || node.question === undefined || node.cards?.length || !message?.card || !deps.answerNode(node.id, text)) return false;
+    if (!node || node.status !== "waiting" || node.question === undefined || node.cards?.length || !message?.card || !(await deps.answerNode(node.id, text))) return false;
     store.patchMessage(threadId, message.id, { card: { ...message.card, answered: "answer", answeredText: text, answeredBy: undefined } });
     return true;
   }
@@ -354,7 +354,7 @@ export function createAskCards(deps: AskCardsDeps) {
         && thread.some((message) => message.id === again.replyToId && message.card?.requestId);
       return answeredCard ? { status: 202, message: again } : null;
     }
-    const delegator = delegatorOf(threadId);
+    const delegator = await delegatorOf(threadId);
     const handedOn = Boolean(delegator && delegator.threadId !== threadId);
     const waiting = thread.filter((message) => !message.inbox && liveCardKind(message.card) === "question" && deps.live(threadId, message.card!.requestId!));
     const only = waiting.length === 1 ? waiting[0]! : undefined;
@@ -383,12 +383,12 @@ export function createAskCards(deps: AskCardsDeps) {
 
   /** A bot's own reply in its own chat ended on a NEEDS INPUT line: the line becomes a question card the person taps or
    * answers in words, as their next message there. */
-  function ownQuestion(botId: string, threadId: string, turnId: string): void {
-    if (deps.runningIn(threadId).some((node) => node.parentId && !node.groupId && node.botId === botId)) return;
+  async function ownQuestion(botId: string, threadId: string, turnId: string): Promise<void> {
+    if ((await deps.runningIn(threadId)).some((node) => node.parentId && !node.groupId && node.botId === botId)) return;
     const reply = store.activePath(threadId).findLast((message) => message.role === "bot" && message.kind === "text" && message.turnId === turnId);
     const question = reply ? needsInputQuestion(reply.text ?? "") : undefined;
     if (!reply || question === undefined) return;
-    questionCard({ id: `${botId}-${turnId}`, threadId, botId, executions: 1, createdAt: reply.at, startedAt: reply.at } as HandoffView, question);
+    await questionCard({ id: `${botId}-${turnId}`, threadId, botId, executions: 1, createdAt: reply.at, startedAt: reply.at } as HandoffView, question);
   }
 
   return { park, remind, decided, closed, askedAgain, answerParked, answeredInWords, typed, ownQuestion, showWaitingOnPersonChip, settleWaitingOnPersonChips, showWaitingOnCardChip, settleWaitingOnCardChip, reopenWaitingOnCardChip };

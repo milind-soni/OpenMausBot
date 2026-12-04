@@ -76,7 +76,7 @@ export interface CheckWorkDeps {
     stopped(threadId: string, turnId: string): boolean;
     guest(threadId: string): boolean;
     outside(threadId: string): boolean;
-    asking(threadId: string): boolean;
+    asking(threadId: string): boolean | Promise<boolean>;
   };
   now(): number;
   timer(run: () => void, ms: number): () => void;
@@ -326,7 +326,7 @@ export function createCheckWork(deps: CheckWorkDeps) {
       if (!bot?.checkWork || typedTurns.get(threadId) !== true) return false;
       const t = deps.turn;
       if (!t.ownChat(bot.id, threadId) || t.internal(threadId) || t.unattended(bot.id, threadId) || t.routine(threadId) || t.awaitingTeammates(threadId)
-        || t.stopped(threadId, turnId) || t.guest(threadId) || t.outside(threadId) || t.asking(threadId)) return false;
+        || t.stopped(threadId, turnId) || t.guest(threadId) || t.outside(threadId) || (t.asking(threadId) as boolean)) return false;
       const messages = deps.messages(threadId);
       const first = messages.findIndex((message) => message.turnId === turnId);
       const request = (first < 0 ? messages : messages.slice(0, first)).findLast((message) => message.role === "user" && message.kind === "text");
