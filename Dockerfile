@@ -16,8 +16,7 @@
 #   docker build --target cloud-home -t omb-cloud-home .
 #   docker buildx build --platform linux/arm64 -t openmausbot .   # Raspberry Pi 4/5, ARM servers
 #
-# HOME is the /data volume, so engine CLI logins (~/.claude, ~/.codex, ~/.grok,
-# ...) and OpenMausBot's own state (~/.openmausbot) persist across container
+# HOME is the /data volume, so engine CLI logins (~/.claude, ~/.codex, ...) and OpenMausBot's own state (~/.openmausbot) persist across container
 # restarts.
 #
 # The bots' browsers, engines and shells leave exited processes for an init to
@@ -151,10 +150,11 @@ FROM runtime AS cloud-home
 # uv and uvx, so a connector someone runs with uvx comes along when they move here
 # (server/cloud-connections.ts) as an npx one does: about 32 MB, on every user's
 # PATH and out of the volume. What it downloads lives in the volume's cache.
+# ffmpeg, which the video-studio skill cuts, mixes, captions and checks videos with.
 ARG UV_VERSION=0.13.4
 ARG TARGETARCH
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends python3 poppler-utils unzip bubblewrap socat tigervnc-standalone-server \
+  && apt-get install -y --no-install-recommends python3 poppler-utils unzip bubblewrap socat tigervnc-standalone-server ffmpeg \
   && rm -rf /var/lib/apt/lists/* \
   && HOME=/tmp/omb-build-home npm install -g pnpm@10.33.0 --no-audit --no-fund \
   && uv_arch=x86_64 && if [ "$TARGETARCH" = arm64 ]; then uv_arch=aarch64; fi \
@@ -163,30 +163,11 @@ RUN apt-get update \
   && install -m 0755 /tmp/uv-install/uv /tmp/uv-install/uvx /usr/local/bin/ \
   && bwrap --version && socat -V | head -1 && test -x /usr/bin/Xvnc && { Xvnc -version 2>&1 | head -1; } && HOME=/tmp/omb-build-home pnpm --version && uv --version | grep -qF "uv ${UV_VERSION}" \
   && rm -rf /tmp/omb-build-home /tmp/uv-install /tmp/node-compile-cache
-# Caddy and Grok are pinned, so they sit beneath the engines, which change
-# more often.
+# Caddy is pinned, so it sits beneath the engines, which change more often.
 COPY --from=edge /caddy /usr/local/bin/caddy
 COPY --from=tunnel /cloudflared /usr/local/bin/cloudflared
 # cloudflared's own user: its token rides its environment, which maus can't read.
 RUN useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin omb-tunnel
-# Grok Build, the grok.com subscription engine: xAI's own installer, pinned to
-# the version the Grok driver is verified against (server/drivers/acp/grok.ts).
-# People sign it in from the app with a device code; its login lands in
-# ~/.grok on the volume. Only the binary goes to /usr/local/bin, on every
-# user's PATH and out of the volume; the installer's PATH links and shell
-# setup stay in a throwaway home that the same step removes. If xAI's
-# installer cannot be reached, the build fails: an image without Grok would
-# offer a sign-in that cannot run. GROK_VERSION= (empty) leaves Grok out on
-# purpose.
-ARG GROK_VERSION=1.0.41
-RUN if [ -n "$GROK_VERSION" ]; then \
-      mkdir -p /tmp/grok-install \
-      && curl -fsSL https://x.ai/cli/install.sh -o /tmp/grok-install/install.sh \
-      && HOME=/tmp/grok-install PATH="/tmp/grok-install/.grok/bin:$PATH" bash /tmp/grok-install/install.sh "$GROK_VERSION" \
-      && install -m 0755 "$(readlink -f /tmp/grok-install/.grok/bin/grok)" /usr/local/bin/grok \
-      && HOME=/tmp/grok-install grok --version | grep -qF "grok $GROK_VERSION " \
-      && rm -rf /tmp/grok-install; \
-    fi
 # Engine CLIs baked into the image (space-separated npm packages). The publish
 # job passes each one's current version, or names only and today's date as
 # ENGINES_CACHE_TAG when it cannot look them up. Build-time CLI caches must

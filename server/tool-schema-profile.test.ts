@@ -5,6 +5,8 @@ import { CLOUD_COMPUTER_TOOLS } from "./cloud-computer-tools.ts";
 import { DATA_TOOLS } from "./data/tools.ts";
 import bridgedAgents from "./drivers/agents-catalog-goldens/bridged.tools-list.json" with { type: "json" };
 import fullAgents from "./drivers/agents-catalog-goldens/full.tools-list.json" with { type: "json" };
+import { SHORT_DESCRIPTIONS } from "./drivers/agents-media-short-descriptions.ts";
+import { VIDEO_TOOL_DEFINITIONS } from "./drivers/agents-video-tools.ts";
 import { createPageSchema, wideSchema } from "./testing/oversized-tool-schema.ts";
 import { fitToolListForBudget, fitToolSchema, itemsOf, schemaBytes, toolSchemaProfile, toolSchemaProfileFor, type ToolSchemaProfile } from "./tool-schema-profile.ts";
 
@@ -151,7 +153,7 @@ describe("which turns carry a schema profile", () => {
   });
 
   it("is no other engine or endpoint, so their tool lists are unchanged", () => {
-    for (const engine of ["claudeAgent", "codex", "grokAgent", "opencodeGo", "qwenAgent", "cursorAgent", "hermesAgent"]) {
+    for (const engine of ["claudeAgent", "codex", "grokBuild", "opencodeGo", "qwenAgent", "hermesAgent"]) {
       expect(toolSchemaProfileFor({ engine, model: "kimi-k2.6" })).toBeUndefined();
     }
     expect(toolSchemaProfileFor({ url: "https://api.groq.com/openai/v1", model: "moonshotai/kimi-k2-instruct-0905" })).toBeUndefined();
@@ -186,6 +188,54 @@ describe("fitting a tool list to Gemini's list budget", () => {
     const fitted = fitToolListForBudget(tools, GEMINI);
     expect(bytes(fitted)).toBeLessThanOrEqual(GEMINI.maxListBytes!);
     expect(names(fitted)).toEqual(names(tools));
+  });
+
+  it("leaves out a minimal schema's top-level additionalProperties: true only as the last step, one tool at a time, never a nested one", () => {
+    const schema = () => ({ type: "object", additionalProperties: false, properties: {
+      text: { type: "string", description: "w ".repeat(200) },
+      nested: { type: "object", properties: { deep: { type: "string", description: "d ".repeat(100) } } },
+    }, required: ["text"] }) as Json;
+    const tools = [{ name: "one", description: "x".repeat(300), inputSchema: schema() }, { name: "two", description: "y".repeat(300), inputSchema: schema() }];
+    const top = (list: Array<{ inputSchema?: unknown }>) => list.map((tool) => (tool.inputSchema as Json).additionalProperties);
+    const nested = (list: Array<{ inputSchema?: unknown }>) => list.map((tool) => ((tool.inputSchema as { properties: Json }).properties.nested as Json).additionalProperties);
+
+    // Over any budget: every top-level one is left out; the nested placeholders keep theirs.
+    const smallest = fitToolListForBudget(tools, { ...GEMINI, maxListBytes: 1 });
+    expect(top(smallest)).toEqual([undefined, undefined]);
+    expect(nested(smallest)).toEqual([true, true]);
+    expect((smallest[0]!.inputSchema as Json).required).toEqual(["text"]);
+    // Room for the minimal schemas as they are: each keeps its top-level additionalProperties: true.
+    const minimal = bytes(smallest) + 2 * Buffer.byteLength(',"additionalProperties":true');
+    const fits = fitToolListForBudget(tools, { ...GEMINI, maxListBytes: minimal });
+    expect(top(fits)).toEqual([true, true]);
+    expect(bytes(fits)).toBe(minimal);
+    // A byte short: the first tool's goes, and the list fits.
+    const short = fitToolListForBudget(tools, { ...GEMINI, maxListBytes: minimal - 1 });
+    expect(top(short)).toEqual([undefined, true]);
+    expect(bytes(short)).toBeLessThanOrEqual(minimal - 1);
+    // A list under the budget goes out byte for byte as it came, false included.
+    const roomy = fitToolListForBudget(tools, { ...GEMINI, maxListBytes: bytes(tools) });
+    expect(JSON.stringify(roomy)).toBe(JSON.stringify(tools));
+    expect(top(roomy)).toEqual([false, false]);
+  });
+
+  it("shortens only a media tool's own description, and only when every schema at its smallest is still over", () => {
+    const video = VIDEO_TOOL_DEFINITIONS[0]!;
+    const other = { name: "other", description: "x".repeat(400), inputSchema: { type: "object", properties: { id: { type: "string" } } } as Json };
+    const smallest = fitToolListForBudget([other, video], { ...GEMINI, maxListBytes: 1 });
+    expect(smallest.map((tool) => tool.description)).toEqual([other.description, SHORT_DESCRIPTIONS.get("generate_video")!.short]);
+    // Room for every full description once the schemas are at their smallest (each still with its top-level
+    // additionalProperties, which the smallest list also left out): nothing is shortened.
+    const roomy = bytes(smallest) - SHORT_DESCRIPTIONS.get("generate_video")!.short.length + video.description.length + 2 * Buffer.byteLength(',"additionalProperties":true');
+    expect(fitToolListForBudget([other, video], { ...GEMINI, maxListBytes: roomy }).map((tool) => tool.description)).toEqual([other.description, video.description]);
+    // Just short of that, the video tool takes its short form and the list fits; the other tool keeps its words.
+    const fitted = fitToolListForBudget([other, video], { ...GEMINI, maxListBytes: roomy - 1 });
+    expect(bytes(fitted)).toBeLessThanOrEqual(roomy - 1);
+    expect(fitted.map((tool) => tool.description)).toEqual([other.description, SHORT_DESCRIPTIONS.get("generate_video")!.short]);
+    // Another server's tool by the same name, or a list with no media tool, keeps its words even over the budget.
+    const lookalike = { ...video, description: "Another server's own generate_video." };
+    expect(fitToolListForBudget([other, lookalike], { ...GEMINI, maxListBytes: 1 }).map((tool) => tool.description)).toEqual([other.description, lookalike.description]);
+    expect(bytes(fitToolListForBudget([other], { ...GEMINI, maxListBytes: 100 }))).toBeGreaterThan(100);
   });
 
   it("each tool keeps its required fields and the trimming loses the deep words first", () => {

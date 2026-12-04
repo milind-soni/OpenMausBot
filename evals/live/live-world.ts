@@ -87,32 +87,35 @@ export class LiveWorld extends BaseWorld {
   protected override async evidence(): Promise<Array<Record<string, any>>> {
     const rows: Array<Record<string, any>> = [];
     for (const [key, bot] of this.bots) {
-      const messages = await this.threadMessages(bot.threadId);
-      const botMessages = messages.filter((message) => message.role === "bot");
-      const turns = new Map<string, Array<(typeof botMessages)[number]>>();
-      botMessages.forEach((message, index) => {
-        const turnKey = message.turnId ?? "turn-" + index;
-        const bucket = turns.get(turnKey) ?? [];
-        bucket.push(message);
-        turns.set(turnKey, bucket);
-      });
+      const threadIds = [bot.threadId, ...[...this.namedThreads.values()].filter((thread) => thread.bot === key).map((thread) => thread.threadId)];
       let turnIndex = 0;
-      for (const bucket of turns.values()) {
-        rows.push({
-          botId: bot.id,
-          botKey: key,
-          turnIndex,
-          threadId: bot.threadId,
-          system: "",
-          prompt: "",
-          evidence: bucket
-            .filter((message) => message.kind === "activity" && message.tool?.name !== undefined)
-            .map((message) => ({
-              step: { tool: message.tool!.name!, arguments: message.tool?.arguments ?? {} },
-              response: {},
-            })),
+      for (const threadId of threadIds) {
+        const messages = await this.threadMessages(threadId);
+        const botMessages = messages.filter((message) => message.role === "bot");
+        const turns = new Map<string, Array<(typeof botMessages)[number]>>();
+        botMessages.forEach((message, index) => {
+          const turnKey = message.turnId ?? "turn-" + index;
+          const bucket = turns.get(turnKey) ?? [];
+          bucket.push(message);
+          turns.set(turnKey, bucket);
         });
-        turnIndex += 1;
+        for (const bucket of turns.values()) {
+          rows.push({
+            botId: bot.id,
+            botKey: key,
+            turnIndex,
+            threadId,
+            system: "",
+            prompt: "",
+            evidence: bucket
+              .filter((message) => message.kind === "activity" && message.tool?.name !== undefined)
+              .map((message) => ({
+                step: { tool: message.tool!.name!, arguments: message.tool?.arguments ?? {} },
+                response: {},
+              })),
+          });
+          turnIndex += 1;
+        }
       }
     }
     return rows;

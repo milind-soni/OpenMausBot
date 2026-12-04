@@ -15,9 +15,6 @@
 //     | no-auth | auth-required | auth-required-api-key (session/new fails until authenticate carries
 //       _meta.api_key === FAKE_ACP_EXPECTED_API_KEY; the request is dumped to FAKE_ACP_DUMP.authenticate.json)
 //     | permission | question
-//     | ask-question (a mid-prompt vendor question: FAKE_ACP_ASK_METHOD, default cursor/ask_question, params
-//       FAKE_ACP_ASK_PARAMS; the client's reply is written to FAKE_ACP_ASK_ANSWER. FAKE_ACP_ASK_TIMING=with-result
-//       settles the turn with the card open; after-result asks between turns)
 //     | interleave (message, tool, message, tool, message) | no-session-config (set_mode/set_model answer -32601)
 //     | set-model-internal-error (set_model answers -32603)
 //     | ask-peer | delegate-peer | chief-delegate | create-peer (coordinate_bots through the injected agents
@@ -36,12 +33,10 @@
 //       asked for, one step every FAKE_ACP_STEP_MS (50), each appended to FAKE_ACP_WOKEN_FILE, until session/close or
 //       session/delete interrupts it; only session/delete ends the job. session/fork answers <id>-fork; a closed or
 //       deleted session refuses session/prompt until loaded. Advertises close (unless FAKE_ACP_NO_CLOSE=1), delete and, unless
-//       FAKE_ACP_NO_FORK=1, fork; FAKE_ACP_CLOSE_ENDS_JOBS=1: session/close ends the job too, as grok 1.0.89's does;
+//       FAKE_ACP_NO_FORK=1, fork;
 //       FAKE_ACP_LATE_UPDATE=1: a tool_call_update of the finished prompt arrives 50 ms after its answer)
-//   FAKE_ACP_GROK_NATIVE_MCP  _x.ai/mcp/list reports these comma-separated native servers after the session's accepted ones
 //   FAKE_ACP_MCP_TRANSPORTS  remote MCP transports advertised in initialize, e.g. "http,sse"
 //   FAKE_ACP_CAPABILITIES_META  JSON initialize advertises as agentCapabilities._meta
-//   FAKE_ACP_MCP_HOLD=1  every session connects its MCP servers at once and keeps the stdio ones running, as Grok does
 //   FAKE_ACP_PERMISSION_OPTIONS  JSON options override in permission mode
 //   FAKE_ACP_PERMISSION_PRIOR_UPDATES  JSON array of tool_call/tool_call_update updates sent before the process's first
 //     permission request only, as Mistral Vibe does before a request that names the call by toolCallId alone
@@ -60,13 +55,7 @@
 //   FAKE_ACP_RPC_FAILURE_AFTER_USAGE  emit the scripted usage updates and FAKE_ACP_UPDATES_FILE's before failing
 //   FAKE_ACP_LOAD_ERROR  JSON-RPC error returned by session/load
 //   FAKE_ACP_LOAD_REPLAY  session/load first replays this many history updates of the session (REPLAYED-USER-<n>,
-//     REPLAYED-AGENT-<n>), marked _meta.isReplay with FAKE_ACP_LOAD_REPLAY_MARKED=1; FAKE_ACP_LOAD_UNANSWERED=1 then leaves
-//     the load unanswered, as grok 1.0.x can
-//   FAKE_ACP_GROK_EFFORT=1  sessions report grok 1.0.41's `reasoning_effort` select (starting on --reasoning-effort, else
-//     high) and session/set_config_option changes it; =refuse answers that set with -32602
-//   FAKE_ACP_GROK_LOGIN  what `models` says of the login, as grok 1.0.25 prints it: signed-in | signed-out | refreshes (signed
-//     out once, then signed in, as a token refreshed by the first call) | hang | signed-out-hang (says signed out, then hangs
-//     as a slow token refresh would); FAKE_ACP_GROK_LOGIN_COUNT counts the calls
+//     REPLAYED-AGENT-<n>), marked _meta.isReplay with FAKE_ACP_LOAD_REPLAY_MARKED=1
 //   FAKE_ACP_MODELS  model ids: opencode-shaped configOptions and set_config_option (-32602 for others);
 //     a new session starts on AGY_ACP_DEFAULT_MODEL when set, taken unchecked as agy_acp_server 1.1.1 does
 //   FAKE_ACP_MODELS_FILE  the same list, read once at startup, as `opencode acp` never re-reads a login
@@ -76,7 +65,6 @@
 //     with FAKE_ACP_MODELS_REFRESH_FROM a running process refreshes its own list after FAKE_ACP_SELF_REFRESH_MS (default 300)
 //   FAKE_ACP_MODELS_LOCK  path: as OpenCode 1.19.4, a `models` or `acp` process without OPENCODE_DISABLE_MODELS_FETCH=1
 //     starts a catalog fetch under this lock and, ended early, leaves it; `models --refresh` fails while it is held
-//   FAKE_ACP_MODELS_LIST=auto-only  Cursor CLI 2026.10.22: `models` lists only `auto`
 //   FAKE_ACP_VERBOSE_FAIL_ONCE  marker path: the first `models --verbose` fails, like a new OpenCode home's first run
 //   FAKE_ACP_MODEL_STICKS  set_config_option succeeds but keeps the old model
 //   FAKE_ACP_OMIT_MODEL_VALUE  when the live model equals this id, the model option has no currentValue
@@ -92,7 +80,6 @@
 //   FAKE_ACP_AUTOPILOT=1  set_config_option takes Kiro 3.1.0's `autopilot` ("on" or "off")
 //   FAKE_ACP_MODE_ACK_FILE  while it exists a mode switch answers "empty" (no configOptions) or "error"
 //   FAKE_ACP_HANG_ON  a prompt whose text holds this hangs as in mode hang; others answer
-//   FAKE_ACP_CURSOR_FAST=1  a `fast` select ("true") once initialize declares _meta.parameterizedModelPicker, as Cursor CLI 2026.10.19; =stuck acknowledges set_config_option but keeps "true"
 //   FAKE_ACP_SESSION_CLOSE=1  initialize advertises sessionCapabilities.close (OpenCode 1.19); session/close answers {}
 //     after FAKE_ACP_SESSION_CLOSE_MS; =error advertises it and answers every session/close with an error
 //   FAKE_ACP_SESSION_ID  the first session's id (default fake-acp-session); later ones add -2, -3, …
@@ -111,6 +98,12 @@
 //     usage_update {used, size} (none with FAKE_ACP_KIMI_USAGE_UPDATE=0) and `turn.ended` (none with
 //     FAKE_ACP_KIMI_TURN_ENDED=0); with
 //     FAKE_ACP_KIMI_SUBAGENT_STEPS_FILE, agents/sub-1 gets those too
+//   FAKE_ACP_MODE=dsh-log  answer each prompt as dsh 0.2.2-rc.5 and 0.2.3-alpha.3 do. The result carries only
+//     stopReason. DSH_HOME's session log (sessions/fake-workspace/<session>/session.v4.jsonl.zstd) gets
+//     FAKE_ACP_DSH_STEPS_FILE's usages (JSON array) as compressed assistant/message records.
+//     usage_update follows after 30ms and turn/end another 20ms later
+//     (omitted with FAKE_ACP_DSH_USAGE_UPDATE=0 and FAKE_ACP_DSH_TURN_ENDED=0 respectively).
+//     FAKE_ACP_DSH_SUBAGENT_STEPS_FILE supplies the calls after a subagent's inherited history.
 //   FAKE_ACP_AGY_STEPS_FILE  JSON [[stepType, text], …] re-read per prompt and appended to the session's log under
 //     GEMINI_HOME (antigravity-acp/conversations/<session>.db, a folder made at startup), as agy_acp_server 1.4.5
 //     writes its trajectory
@@ -124,29 +117,14 @@
 //     {outcome:"steered"}, or {outcome:"promptRequired"} with no prompt running (FAKE_ACP_STEER_FAIL=rpc: a JSON-RPC error).
 //   FAKE_ACP_MODE=devin-steer  Devin's second `session/prompt`: initialize reports agentCapabilities._meta["cognition.ai/midTurnPrompts"];
 //     a prompt during a running one joins it, and both end together with the same usage and _meta["cognition.ai/userMessageId"].
-//   FAKE_ACP_MODE=grok-steer  Grok's second `session/prompt` with `[ui] follow_up_behavior = "steer"` in GROK_HOME/config.toml: a prompt
-//     during a running one is injected into it and answers {stopReason:"cancelled", _meta:{completionKind:"removedFromQueue"}}
-//     at once; the running prompt then ends with end_turn and every steer it took.
 //   FAKE_ACP_STEERING=off  the two steer modes above report no steering capability.
-//   FAKE_ACP_MODE=grok-complete  grok 1.0.41's `_x.ai/session/prompt_complete`: a prompt says "answered", then sends the
-//     notification {sessionId, promptId: the prompt's _meta.promptId, stopReason: FAKE_ACP_COMPLETE_STOP (end_turn),
-//     agentResult: FAKE_ACP_COMPLETE_RESULT (null)}, then answers per FAKE_ACP_COMPLETE_REPLY: "after" (default) at once
-//     with that stopReason and usage, "never", "late" after FAKE_ACP_COMPLETE_REPLY_MS (3500) with "late words" and usage,
-//     "late-bare" the same reply with no words, or "rate-limit-error" (JSON-RPC -32003). FAKE_ACP_COMPLETE_NAMES (own) lists the prompts the notifications name:
-//     own, none (no promptId), task (a background task's task-completed-… id), other-session.
-//   FAKE_ACP_START_FAILURE  this line on stderr at startup, then exit 1 before reading anything, as grok 1.0.x does when it
-//     cannot start its threads
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { constants, zstdCompressSync } from "node:zlib";
 
 const mode = process.env.FAKE_ACP_MODE ?? "happy";
 let apiKeyAuthenticated = false;
-
-if (process.env.FAKE_ACP_START_FAILURE) {
-  writeSync(2, `${process.env.FAKE_ACP_START_FAILURE}\n`);
-  process.exit(1);
-}
 
 // The scripted replies every fake plays (FAKE_STREAM_SCRIPT, FAKE_STREAM_CADENCE); inlined, since tests copy this fake
 // out of the repo.
@@ -236,9 +214,6 @@ const variantValues = (entries: any[]): string[] => entries.flatMap((entry) => (
 ));
 const modes = (process.env.FAKE_ACP_MODES ?? "").split(",").filter(Boolean);
 let currentMode: string | null = modes[0] ?? null;
-let currentFast: string | null = null;
-const grokEffort = process.env.FAKE_ACP_GROK_EFFORT;
-let currentEffort = process.argv.includes("--reasoning-effort") ? process.argv[process.argv.indexOf("--reasoning-effort") + 1]! : "high";
 const taskIdFile = process.env.FAKE_ACP_TASKID_FILE ?? "";
 const peerIdOf = (list: string): string => /id: ([\w-]+)/.exec(list)?.[1] ?? "";
 function handoffCall(message: string, options: { consult?: boolean; reason?: string; doneWhen?: string } = {}): { name: string; args: (list: string) => object } {
@@ -306,26 +281,10 @@ const configOptions = () => {
       currentValue: currentMode,
       options: modes.map((value) => ({ value, name: value })),
     }] : []),
-    ...(grokEffort ? [{
-      id: "reasoning_effort",
-      name: "Reasoning Effort",
-      category: "thought_level",
-      type: "select",
-      currentValue: currentEffort,
-      options: ["high", "medium", "low"].map((value) => ({ value, name: value })),
-    }] : []),
-    ...(currentFast ? [{
-      id: "fast",
-      name: "Fast",
-      type: "select",
-      currentValue: currentFast,
-      options: [{ value: "true", name: "On" }, { value: "false", name: "Off" }],
-    }] : []),
   ];
   return options.length ? options : null;
 };
-// FAKE_ACP_SESSION_MODELS "id|Name,id|Name": cursor-shaped `models.availableModels` whose ids
-// (`default[]`) differ from argv slugs (`auto`); commas inside `[...]` do not split an id.
+// FAKE_ACP_SESSION_MODELS "id|Name,id|Name": ACP `models.availableModels`; commas inside `[...]` do not split an id.
 const acpModels = (process.env.FAKE_ACP_SESSION_MODELS ?? "")
   .split(/,(?![^[]*\])/)
   .filter(Boolean)
@@ -367,7 +326,6 @@ const dumpEnv = Object.fromEntries(
     "OPENROUTER_API_KEY",
     "ANTHROPIC_API_KEY",
     "XAI_API_KEY",
-    "GROK_AGENT",
     "BOX_TOKEN",
     "OMB_TTS_KEY",
     "OMB_FISH_AUDIO_API_KEY",
@@ -444,12 +402,6 @@ if (argv.includes("--version")) {
   console.log(process.env.FAKE_ACP_VERSION ?? "fake-acp 1.0.0");
   process.exit(0);
 }
-// Cursor's driver probes `agent status` / `agent models` on the binary it spawns for ACP.
-if (argv[0] === "status" || argv[0] === "whoami") {
-  const authenticated = process.env.FAKE_ACP_AUTH !== "0";
-  console.log(JSON.stringify({ isAuthenticated: authenticated }));
-  process.exit(0);
-}
 const gatewayPidFile = process.env.FAKE_ACP_GATEWAY_PID_FILE;
 if (gatewayPidFile && argv[0] === "acp" && !existsSync(gatewayPidFile)) {
   const gateway = spawn(process.execPath, ["-e", "setInterval(() => {}, 1 << 30)", "gateway", "run", "--quiet"], {
@@ -459,21 +411,6 @@ if (gatewayPidFile && argv[0] === "acp" && !existsSync(gatewayPidFile)) {
   });
   gateway.unref();
   writeFileSync(gatewayPidFile, String(gateway.pid));
-}
-const grokLogin = process.env.FAKE_ACP_GROK_LOGIN;
-if (argv[0] === "models" && grokLogin) {
-  const countFile = process.env.FAKE_ACP_GROK_LOGIN_COUNT;
-  const calls = countFile && existsSync(countFile) ? Number(readFileSync(countFile, "utf8")) || 0 : 0;
-  if (countFile) writeFileSync(countFile, String(calls + 1));
-  if (grokLogin === "hang" || grokLogin === "signed-out-hang") {
-    if (grokLogin === "signed-out-hang") console.log("You are not authenticated.");
-    setInterval(() => {}, 1_000);
-    await new Promise(() => {});
-  }
-  const signedIn = grokLogin === "signed-in" || (grokLogin === "refreshes" && calls > 0);
-  console.log([signedIn ? "You are logged in with grok.com." : "You are not authenticated.",
-    "Default model: grok-4.5", "Available models:", "  - grok-4.5 (default)"].join("\n"));
-  process.exit(0);
 }
 const catalogLock = process.env.FAKE_ACP_MODELS_LOCK;
 if (catalogLock && (argv[0] === "models" || argv[0] === "acp") && !argv.includes("--refresh") && process.env.OPENCODE_DISABLE_MODELS_FETCH !== "1") {
@@ -505,10 +442,6 @@ if (argv[0] === "models" || argv.includes("--list-models")) {
       console.error("Unrecognized flag: --verbose");
       process.exit(1);
     }
-    process.exit(0);
-  }
-  if (process.env.FAKE_ACP_MODELS_LIST === "auto-only") {
-    console.log(["Available models", "", "auto - Auto (default)"].join("\n"));
     process.exit(0);
   }
   if (models.length) {
@@ -593,8 +526,6 @@ let pendingPermissionId: number | null = null;
 let permissionPriorSent = false;
 let onPermissionAnswered: ((allowed: boolean) => void) | null = null;
 let lastPermissionCancelled = false;
-let pendingAskQuestionId: number | null = null;
-let onAskQuestionAnswered: (() => void) | null = null;
 
 let hangingPromptId: unknown = null;
 let streamingPromptId: unknown = null;
@@ -650,15 +581,8 @@ async function httpMcp(entry: AnyMcpEntry, handshake: unknown): Promise<(frame: 
   await post({ method: "notifications/initialized" });
   return post;
 }
-/** FAKE_ACP_MCP_HOLD=1: like Grok, each session's stdio MCP servers stay running once connected, until this process ends. */
-const heldMcp = new Set<ReturnType<typeof spawn>>();
-process.once("exit", () => { for (const child of heldMcp) child.kill(); });
-function holdSessionMcp(): void {
-  if (process.env.FAKE_ACP_MCP_HOLD !== "1") return;
-  for (const entry of sessionMcp) void listMcpTools(entry, GROK_MCP_HANDSHAKE, true).catch(() => {});
-}
 
-async function listMcpTools(entry: AnyMcpEntry, handshake: unknown, hold = false): Promise<string[]> {
+async function listMcpTools(entry: AnyMcpEntry, handshake: unknown): Promise<string[]> {
   const names = (result: any) => (result?.tools ?? []).map((tool: { name: string; inputSchema?: unknown }) =>
     process.env.FAKE_ACP_MCP_SCHEMA_BYTES === "1" ? `${tool.name}=${JSON.stringify(tool.inputSchema ?? {}).length}` : tool.name);
   if (typeof entry.url === "string") {
@@ -669,8 +593,7 @@ async function listMcpTools(entry: AnyMcpEntry, handshake: unknown, hold = false
     const env = { ...process.env };
     for (const { name, value } of entry.env ?? []) env[name] = value;
     const child = spawn(entry.command!, entry.args ?? [], { env, stdio: ["pipe", "pipe", "ignore"] });
-    if (hold) heldMcp.add(child);
-    const finish = (error: Error | null, tools?: string[]) => { clearTimeout(timer); if (!hold || error) child.kill(); if (error) reject(error); else resolve(tools!); };
+    const finish = (error: Error | null, tools?: string[]) => { clearTimeout(timer); child.kill(); if (error) reject(error); else resolve(tools!); };
     const timer = setTimeout(() => finish(new Error("mcp timeout")), 20_000);
     child.on("error", (error) => finish(error));
     const write = (frame: object) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`);
@@ -783,6 +706,39 @@ function kimiLogPrompt(msg: any): void {
     if (!home) return;
     mkdirSync(`${session}/main`, { recursive: true });
     if (process.env.FAKE_ACP_KIMI_TURN_ENDED !== "0") setTimeout(() => appendFileSync(`${session}/main/wire.jsonl`, JSON.stringify({ type: "turn.ended", agentId: "main", turnId, reason: "completed" }) + "\n"), 20);
+  }, 30);
+}
+
+let dshTurns = 0, dshSeq = 0;
+function dshLogPrompt(msg: any): void {
+  const sessionId = String(msg.params.sessionId), turn = ++dshTurns;
+  const workspace = `${process.env.DSH_HOME}/sessions/fake-workspace`;
+  const append = (log: string, records: unknown[]) => appendFileSync(log, zstdCompressSync(
+    records.map((record) => JSON.stringify(record) + "\n").join(""), { params: { [constants.ZSTD_c_checksumFlag]: 1 } },
+  ));
+  const sessionLog = (id: string, parentSession?: string) => {
+    mkdirSync(`${workspace}/${id}`, { recursive: true });
+    const log = `${workspace}/${id}/session.v4.jsonl.zstd`;
+    if (!existsSync(log)) append(log, [{ type: "session", version: 4, id, createdAt: Date.now(), cwd: process.cwd(),
+      isSeeded: Boolean(parentSession), delegationDepth: parentSession ? 1 : 0, ...(parentSession ? { origin: "subagent", parentSession } : {}) }]);
+    return log;
+  };
+  const event = (type: string, data: object) => ({ seq: ++dshSeq, time: Date.now(), type, data });
+  const steps = (file: string) => (JSON.parse(readFileSync(file, "utf8")) as unknown[]).map((usage, i) =>
+    event("assistant/message", { turn, step: i + 1, usage }));
+  const log = sessionLog(sessionId), start = event("turn/start", { turn });
+  append(log, [start]);
+  const main = steps(process.env.FAKE_ACP_DSH_STEPS_FILE!);
+  append(log, main);
+  if (process.env.FAKE_ACP_DSH_SUBAGENT_STEPS_FILE) {
+    const sub = sessionLog(`${sessionId}-sub-${turn}`, sessionId);
+    append(sub, [start, ...main, event("session/end-seed", { inherited: true }), ...steps(process.env.FAKE_ACP_DSH_SUBAGENT_STEPS_FILE)]);
+  }
+  out({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "dsh reply" } } } });
+  result(msg.id, { stopReason: "end_turn" });
+  setTimeout(() => {
+    if (process.env.FAKE_ACP_DSH_USAGE_UPDATE !== "0") out({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "usage_update", used: 13101, size: 262144 } } });
+    if (process.env.FAKE_ACP_DSH_TURN_ENDED !== "0") setTimeout(() => append(log, [event("turn/end", { turn, reason: { kind: "completed" } })]), 20);
   }, 30);
 }
 
@@ -909,37 +865,8 @@ let gatedTurn: { run: string; steers: string[]; pending: unknown[] } | null = nu
 let gatedRuns = 0;
 /** A prompt that says "working. " and waits for FAKE_ACP_GATE_FILE. devin-steer: a prompt during it joins the run and is
  * answered with the first one, with the same usage and run id, as Devin does. opencode-steer: only `_session/steering` joins it. */
-function grokCompletePrompt(msg: any) {
-  const sessionId = msg.params?.sessionId, own = msg.params?._meta?.promptId, stopReason = process.env.FAKE_ACP_COMPLETE_STOP ?? "end_turn";
-  const say = (text: string) => out({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } });
-  say("answered");
-  const named: Record<string, { sessionId: unknown; promptId?: unknown }> = {
-    own: { sessionId, promptId: own }, none: { sessionId }, task: { sessionId, promptId: "task-completed-00000000-0000-4000-8000-000000000002" },
-    "other-session": { sessionId: "another-session", promptId: own },
-  };
-  for (const name of (process.env.FAKE_ACP_COMPLETE_NAMES ?? "own").split(",")) {
-    out({ jsonrpc: "2.0", method: "_x.ai/session/prompt_complete", params: { ...named[name], stopReason, agentResult: process.env.FAKE_ACP_COMPLETE_RESULT ?? null } });
-  }
-  const usage = { sessionId, requestId: own, promptId: own, inputTokens: 20, outputTokens: 7 };
-  switch (process.env.FAKE_ACP_COMPLETE_REPLY ?? "after") {
-    case "after": result(msg.id, { stopReason, _meta: usage }); break;
-    case "never": hangKeepAlive = setInterval(() => {}, 1_000); break;
-    case "late": case "late-bare": setTimeout(() => {
-      if (process.env.FAKE_ACP_COMPLETE_REPLY === "late") say(" late words");
-      result(msg.id, { stopReason, _meta: usage });
-    }, Number(process.env.FAKE_ACP_COMPLETE_REPLY_MS ?? 3_500)); break;
-    case "rate-limit-error": out({ jsonrpc: "2.0", id: msg.id, error: { code: -32003, message: "Rate limited", data: { message: process.env.FAKE_ACP_COMPLETE_RESULT ?? "Rate limited" } } }); break;
-  }
-}
-
 function gatedPrompt(msg: any) {
   const text = (Array.isArray(msg.params?.prompt) ? msg.params.prompt : []).map((block: any) => block?.text ?? "").join("");
-  if (gatedTurn && mode === "grok-steer") {
-    recordMethod("session/prompt.steer");
-    gatedTurn.steers.push(text);
-    result(msg.id, { stopReason: "cancelled", _meta: { completionKind: "removedFromQueue" } });
-    return;
-  }
   if (gatedTurn && mode === "devin-steer") {
     recordMethod("session/prompt.steer");
     gatedTurn.steers.push(text);
@@ -1033,17 +960,6 @@ function hermesPrompt(msg: any) {
 
 /** Applies one ACP message while preserving the fake CLI's launcher-owned MCP behavior. */
 function handle(msg: any) {
-  if (msg.id !== undefined && (msg.result !== undefined || msg.error !== undefined) && msg.id === pendingAskQuestionId) {
-    pendingAskQuestionId = null;
-    if (process.env.FAKE_ACP_ASK_ANSWER) {
-      // Written aside and renamed in, so a test that sees the file never reads it half-written.
-      const partial = `${process.env.FAKE_ACP_ASK_ANSWER}.partial`;
-      writeFileSync(partial, JSON.stringify(msg.error !== undefined ? { error: msg.error } : { result: msg.result }));
-      renameSync(partial, process.env.FAKE_ACP_ASK_ANSWER);
-    }
-    onAskQuestionAnswered?.();
-    return;
-  }
   if (msg.id !== undefined && (msg.result !== undefined || msg.error !== undefined) && msg.id === pendingPermissionId) {
     pendingPermissionId = null;
     const chosen = msg.result?.outcome?.optionId;
@@ -1076,9 +992,6 @@ function handle(msg: any) {
       const mcpTransports = (process.env.FAKE_ACP_MCP_TRANSPORTS ?? "").split(",").map((entry) => entry.trim()).filter(Boolean);
       const closesSessions = ["1", "error"].includes(process.env.FAKE_ACP_SESSION_CLOSE ?? "");
       const deletesSessions = process.env.FAKE_ACP_SESSION_DELETE === "1" || mode === "background-wake";
-      if (["1", "stuck"].includes(process.env.FAKE_ACP_CURSOR_FAST ?? "") && msg.params?.clientCapabilities?._meta?.parameterizedModelPicker === true) {
-        currentFast = "true";
-      }
       result(msg.id, {
         protocolVersion: 1,
         authMethods,
@@ -1102,7 +1015,6 @@ function handle(msg: any) {
         _meta: {
           modelState: { currentModelId: "fake-acp-model" },
           ...(mode === "opencode-steer" && process.env.FAKE_ACP_STEERING !== "off" ? { steering: { supported: true } } : {}),
-          ...(process.env.FAKE_ACP_GROK_VERSION ? { grokShell: true, agentVersion: process.env.FAKE_ACP_GROK_VERSION } : {}),
         },
       });
       break;
@@ -1123,11 +1035,6 @@ function handle(msg: any) {
       }
       result(msg.id, {});
       break;
-    case "_x.ai/mcp/list":
-      // Like Grok: the servers this session accepted, then any native ones from its own config.
-      result(msg.id, { result: { servers: [...sessionMcp.map((entry) => entry.name), ...(process.env.FAKE_ACP_GROK_NATIVE_MCP ?? "").split(",").filter(Boolean)]
-        .map((name) => ({ name, session: { enabled: true, status: "ready" } })), sessionMcpResolved: true } });
-      break;
     case "session/new": {
       if (failRpc(msg)) break;
       if (mode === "auth-required" || (mode === "auth-required-api-key" && !apiKeyAuthenticated)) {
@@ -1147,7 +1054,6 @@ function handle(msg: any) {
       const offered = offeredAgents(servers);
       agentsMcp = mode === "list-peers" ? agentsMcp ?? offered : offered;
       sessionMcp = acceptedMcp(servers);
-      holdSessionMcp();
       if (process.env.FAKE_ACP_DUMP) {
         writeFileSync(`${process.env.FAKE_ACP_DUMP}.mcp.json`, JSON.stringify(servers, null, 2));
       }
@@ -1175,11 +1081,6 @@ function handle(msg: any) {
       }
       endWokenStep(msg.params?.sessionId);
       openCopies.delete(String(msg.params?.sessionId));
-      if (process.env.FAKE_ACP_CLOSE_ENDS_JOBS === "1") {
-        const job = backgroundJobs.get(String(msg.params?.sessionId))?.job;
-        if (job) clearTimeout(job);
-        backgroundJobs.delete(String(msg.params?.sessionId));
-      }
       if (mode === "background-wake") detachedSessions.add(String(msg.params?.sessionId));
       if (process.env.FAKE_ACP_SESSION_CLOSE_MS) setTimeout(() => result(msg.id, {}), Number(process.env.FAKE_ACP_SESSION_CLOSE_MS));
       else result(msg.id, {});
@@ -1223,7 +1124,7 @@ function handle(msg: any) {
       if (process.env.FAKE_ACP_DUMP) {
         writeFileSync(`${process.env.FAKE_ACP_DUMP}.mcp.json`, JSON.stringify(msg.params?.mcpServers ?? []));
       }
-      if (!cachedLiveLoad) { sessionMcp = acceptedMcp(msg.params?.mcpServers ?? []); holdSessionMcp(); }
+      if (!cachedLiveLoad) sessionMcp = acceptedMcp(msg.params?.mcpServers ?? []);
       const opts = configOptions();
       const mdls = sessionModels();
       liveSession = typeof msg.params?.sessionId === "string" ? msg.params.sessionId : liveSession;
@@ -1238,7 +1139,6 @@ function handle(msg: any) {
           } });
         }
       }
-      if (process.env.FAKE_ACP_LOAD_UNANSWERED === "1") break;
       const sm = sessionModesPayload();
       resultAndConfigUpdates(msg.id, { ...(opts ? { configOptions: opts } : {}), ...(mdls ? { models: mdls } : {}), ...(sm ? { modes: sm } : {}) }, "session/load", msg.params.sessionId);
       if (mode === "hermes-steer") advertiseHermesCommands(msg.params.sessionId);
@@ -1331,28 +1231,6 @@ function handle(msg: any) {
         resultAndConfigUpdates(msg.id, process.env.FAKE_ACP_EMPTY_VARIANT_ACK ? {} : { configOptions: configOptions() }, "effort", msg.params.sessionId);
         break;
       }
-      if (configId === "reasoning_effort" && grokEffort && ["high", "medium", "low"].includes(value)) {
-        if (grokEffort === "refuse") {
-          out({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "Invalid params: reasoning_effort" } });
-          break;
-        }
-        currentEffort = value;
-        configCalls.push({ method: msg.method, params: msg.params });
-        if (process.env.FAKE_ACP_DUMP) {
-          writeFileSync(`${process.env.FAKE_ACP_DUMP}.config.json`, JSON.stringify(configCalls, null, 2));
-        }
-        result(msg.id, { configOptions: configOptions() });
-        break;
-      }
-      if (configId === "fast" && currentFast && (value === "true" || value === "false")) {
-        if (process.env.FAKE_ACP_CURSOR_FAST !== "stuck") currentFast = value;
-        configCalls.push({ method: msg.method, params: msg.params });
-        if (process.env.FAKE_ACP_DUMP) {
-          writeFileSync(`${process.env.FAKE_ACP_DUMP}.config.json`, JSON.stringify(configCalls, null, 2));
-        }
-        result(msg.id, { configOptions: configOptions() });
-        break;
-      }
       if (configId === "mode" && modes.includes(value)) {
         const ackFile = process.env.FAKE_ACP_MODE_ACK_FILE;
         const ack = ackFile && existsSync(ackFile) ? readFileSync(ackFile, "utf8").trim() : "";
@@ -1423,16 +1301,13 @@ function handle(msg: any) {
       }
       if (failRpc(msg)) return;
       if (mode === "kimi-log") return kimiLogPrompt(msg);
+      if (mode === "dsh-log") return dshLogPrompt(msg);
       if (mode === "hermes-steer") {
         hermesPrompt(msg);
         return;
       }
-      if (mode === "opencode-steer" || mode === "devin-steer" || mode === "grok-steer") {
+      if (mode === "opencode-steer" || mode === "devin-steer") {
         gatedPrompt(msg);
-        return;
-      }
-      if (mode === "grok-complete") {
-        grokCompletePrompt(msg);
         return;
       }
       if (process.env.FAKE_ACP_TOOL_LIMIT) {
@@ -2000,36 +1875,6 @@ function handle(msg: any) {
             ],
           },
         });
-        return;
-      }
-      if (mode === "ask-question") {
-        const ask = () => {
-          pendingAskQuestionId = 9300;
-          out({
-            jsonrpc: "2.0",
-            id: pendingAskQuestionId,
-            method: process.env.FAKE_ACP_ASK_METHOD ?? "cursor/ask_question",
-            params: process.env.FAKE_ACP_ASK_PARAMS ? JSON.parse(process.env.FAKE_ACP_ASK_PARAMS) : {
-              toolCallId: "ask-1",
-              title: "Pick a color",
-              questions: [{ id: "color", prompt: "Which color?", options: [{ id: "blue-id", label: "Blue" }, { id: "green-id", label: "Green" }], allowMultiple: false }],
-            },
-          });
-        };
-        const timing = process.env.FAKE_ACP_ASK_TIMING;
-        if (timing === "with-result" || timing === "after-result") {
-          onAskQuestionAnswered = null;
-          if (timing === "with-result") ask();
-          complete();
-          // late enough that the driver has settled the turn first
-          if (timing === "after-result") setTimeout(ask, 300);
-          return;
-        }
-        onAskQuestionAnswered = () => {
-          out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { text: "answered the question" } } } });
-          complete();
-        };
-        ask();
         return;
       }
       complete();

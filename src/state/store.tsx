@@ -104,7 +104,7 @@ export interface OptionCardData extends Pick<WireOptionCard, "fixedOptions" | "l
   routineRequest?: RoutineRequestCardData;
   skillRequest?: SkillRequestCardData;
   outboundRequest?: { tool: string; app: string | null; calls?: Array<{ app: string | null; label: string }> };
-  teamMemoryRequest?: { section: string; entryId: string; kind: string; revision?: string };
+  teamMemoryRequest?: { section: string; entryId: string; kind: string; revision?: string; forget?: true };
   profileRequest?: ProfileRequestCardData;
   modelRequest?: ModelRequestCardData;
   teamSetupRequest?: import("../../shared/team-setup").TeamSetupRequest;
@@ -117,7 +117,7 @@ export type SecretRequestCardData = Omit<import("../../shared/wire").SecretReque
 
 export type ComputerControlState = { held: boolean; helpReason: string | null; help?: import("../../shared/wire").ComputerHelpRef | null };
 
-export interface Message extends Pick<import("../../shared/wire").WireMessage, "widget" | "app" | "automated" | "waitId" | "fromApp" | "pointed" | "routedBy" | "quickModel" | "automation" | "publishedPage" | "template" | "sender" | "setupSuggestion" | "settingsCard" | "emailDraft" | "draftBlock" | "helperIntro" | "helperFollowup" | "setupOffer" | "savedSteps" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "sentDirectly" | "doneWhen" | "checkBack" | "checkRound" | "handoff" | "bugReport" | "engineCompaction" | "stoppedBy" | "askedBy"> {
+export interface Message extends Pick<import("../../shared/wire").WireMessage, "widget" | "app" | "automated" | "waitId" | "fromApp" | "pointed" | "routedBy" | "quickModel" | "automation" | "publishedPage" | "template" | "media" | "sender" | "setupSuggestion" | "settingsCard" | "emailDraft" | "draftBlock" | "helperIntro" | "helperFollowup" | "setupOffer" | "savedSteps" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "reach" | "handoffRefused" | "sentDirectly" | "doneWhen" | "checkBack" | "checkRound" | "handoff" | "bugReport" | "engineCompaction" | "stoppedBy" | "askedBy"> {
   id: string;
   role: "bot" | "user";
   kind: "text" | "options" | "activity" | "screen" | "connector" | "secret" | "signin" | "routine.run" | "goal.run" | "burst" | "digest" | "compaction" | "call" | "widget" | "app";
@@ -198,7 +198,7 @@ export interface GroupTask {
   unread?: boolean;
   lastReadMessageId?: string;
   origin?: import("../../shared/wire").ForkOrigin;
-  title: string;
+  title: string; titleMode?: "automatic" | "manual";
   createdAt: number;
   pinnedCwd?: string | null;
   pinnedMessageId?: string;
@@ -247,7 +247,7 @@ export interface Task extends Pick<WireTask, "heldUnread" | "private" | "shared"
   surface?: "cloud" | "vm" | "local" | "browser";
   surfaceAuto?: true;
   openedBy?: ThreadOpener;
-  closedBy?: ThreadCloser;
+  closedBy?: ThreadCloser; /** A room thread's: when it was closed, and the person who owns it. */ closedAt?: number; owner?: import("../../shared/room-threads").RoomThreadOwner;
   archivedAt?: number;
   snoozedUntil?: number;
 }
@@ -419,7 +419,7 @@ export interface InstanceInfo extends InstanceEndpointInfo {
   driverKind: string;
   displayName: string;
   icon?: import("../../shared/provider-icon").ProviderIcon; /** An OpenAI-compatible server recognised as Ollama. */ serverKind?: "ollama";
-  readOnly?: boolean;
+  readOnly?: boolean; /** On a Team Cloud: a Claude subscription account each person signs in to with their own (`own-auth`). */ ownSignIn?: boolean;
   trialCredit?: "active" | "used_up" | "ended";
   managed?: { organizationId: string; organizationName: string };
   policy?: { organizationName: string; reason: string; team?: boolean };
@@ -471,7 +471,7 @@ export interface InstanceInfo extends InstanceEndpointInfo {
 export type AppSettingsSection = SettingsPageId
   | "desktopWorkspaces" | "organization" | "cloudAccount" | "experimental" | "connections" | "decisionModel" | "imageGeneration"
   | "engines" | "companion" | "remote" | "computer" | "logins" | "botAccess" | "activity" | "backups" | "workspaces"
-  | "skills" | "import" | "updates" | "phone";
+  | "skills" | "import" | "updates" | "phone" | "notifications";
 export type SettingsPageId = "overview" | "devices" | "ai" | "bots" | "desktops" | "vault" | "usage" | "transfer" | "storage" | "data" | "people"
   | "installations" | "account" | "plan" | "app" | "general" | "appearance" | "features";
 
@@ -1700,7 +1700,7 @@ function reduceApp(state: AppState, action: Action): AppState {
         ),
       }));
     case "renameGroupTask":
-      return patchGroupTask(state, action.groupId, action.threadId, { title: action.title });
+      return patchGroupTask(state, action.groupId, action.threadId, { title: action.title, titleMode: "manual" });
     case "pinGroupTask":
       return patchGroupTask(state, action.groupId, action.threadId, { pinned: action.pinned ? true : undefined });
     case "archiveGroupTask":

@@ -29,6 +29,8 @@ export const PRODUCT_HUNT_UNTIL = Date.UTC(2026, 10, 1);
 export const GROK_MOVE_NOTICE = "grok-move-2026-11";
 /** The sponsor's first card for ModelGo, later a slide of What's new 2026-11b: kept as seen with What's new, and listed in Announcements. */
 export const MODELGO_OFFER_NOTICE = "modelgo-offer-2026-11";
+/** What seeing What's new counts as seen with it: the ones before it, the Teams popup and the sponsor's first card. */
+export const WHATS_NEW_COVERS = [PREVIOUS_WHATS_NEW_NOTICE, EARLIER_WHATS_NEW_NOTICE, TEAMS_NOTICE, MODELGO_OFFER_NOTICE] as const;
 /** The sponsor's card for ModelGo, once more on its own: each person sees it once (on a Team Cloud, each Owner and Admin),
  * wherever ModelGo may be offered and it is not set up yet, after What's new and every notice to act on, before the star.
  * Only closing or using it counts it as seen. Counted on modelgo_offer with MODELGO_CARD_CAMPAIGN. */
@@ -134,6 +136,18 @@ export function noticeSeen(record: OnboardingStatus | undefined, id: string): bo
 export function dismissNotice(record: OnboardingStatus | undefined, id: string): { onboarding: { hintsSeen: string[] } } | null {
   store(id, "1");
   return hintSeenPatch(record, id);
+}
+
+/** Someone new to this place (a first run, a teammate's first welcome) has no news to catch up on: What's new and all it
+ * covers count as seen in this browser and on this desktop. Returns the ids, for the caller's own save of the record. */
+export function skipWhatsNew(): string[] {
+  const ids = [WHATS_NEW_NOTICE, ...WHATS_NEW_COVERS];
+  const desktop = typeof window === "undefined" || window.ogb?.remoteClient?.active ? undefined : window.ogb?.desktopNotices;
+  for (const id of ids) {
+    store(id, "1");
+    void desktop?.seen(id).catch(() => {});
+  }
+  return ids;
 }
 
 /** Per phone, so one paired later with an older app brings the card back once; config keeps hints of at most 60 characters. */

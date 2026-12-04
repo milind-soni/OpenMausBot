@@ -53,8 +53,8 @@ const EVERYDAY_KEYS: Record<string, readonly string[]> = {
   "signing in to an AI, the Cloud's own sign-in included": [
     "engineSetup.claude.description", "engineSetup.claude.connectedAccount", "engineSetup.device.description", "engineSetup.device.security",
     "engineSetup.device.connectedAccount", "engineSetup.device.failed", "engineSetup.device.enableNote", "engineSetup.device.interrupted", "accounts.claude.emailCode",
-    "engineSetup.grok.description",
-    "engineSetup.grok.security", "engineSetup.grok.connectedAccount", "engineSetup.grok.failed", "engineSetup.grok.notInstalled",
+    "engineSetup.grokBuild.description",
+    "engineSetup.grokBuild.security", "engineSetup.grokBuild.connectedAccount", "engineSetup.grokBuild.failed",
     "engineSetup.serverInstall", "engineSetup.serverUpdate", "engineSetup.serverInstalling", "engineSetup.sendRedirect",
     "engineSetup.sameMachine", "engineSetup.invalidStatus", "engines.account.signInHint", "engines.trialCredit", "engines.trialCreditEnded",
     "keys.cerebras.desc", "keys.groq.desc", "keys.meta.desc",
@@ -87,6 +87,7 @@ const PENDING_WORDS: readonly Word[] = [
 
 const ALLOWED: Record<string, string> = {
   "grokMove.connect.where": "names the Server URL field of Grok Bot's own form, where the link is pasted",
+  "grokMove.connector.where": "names the Server URL field of Grok Bot's own form, where the link is pasted",
   "sidebar.servers": "the switcher's own Servers list, renamed with the one-workspace switcher",
   "sidebar.switchServer": "the switcher's own Servers list, renamed with the one-workspace switcher",
   "sidebar.switchServerError": "points at the app menu's Server menu",

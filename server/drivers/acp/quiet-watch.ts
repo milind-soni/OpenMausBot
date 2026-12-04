@@ -10,7 +10,7 @@ import type { AcpSupport } from "./core.ts";
 import type { AcpSession, AcpTurn } from "./turn-state.ts";
 
 export function startAcpQuietWatch(input: {
-  support: Pick<AcpSupport, "statusLog" | "displayName">;
+  support: Pick<AcpSupport, "statusLog" | "displayName" | "quietConnection">;
   session: AcpSession;
   current: AcpTurn;
   stuckAfterMs: number;
@@ -81,7 +81,11 @@ export function startAcpQuietWatch(input: {
     if (key === shownKey || notices >= 12) return;
     shownKey = key;
     notices += 1;
-    input.notice(describeQuiet(support.displayName, next, quietMs, promptIdleTimeoutMs()), quietNoticeText(support.displayName, next, quietMs));
+    const stopAfterMs = promptIdleTimeoutMs();
+    input.notice(
+      describeQuiet(support.displayName, next, quietMs, stopAfterMs, support.quietConnection),
+      quietNoticeText(support.displayName, next, quietMs, stopAfterMs, support.quietConnection),
+    );
   };
   const timer = setInterval(() => { void tick(); }, tickMs);
   timer.unref?.();

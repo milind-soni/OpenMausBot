@@ -38,6 +38,8 @@ import type { TaskClosedBy, TaskCreation, TaskOpenedBy } from "./task-provenance
 import type { CompanionEndpointsSnapshot } from "./responses.ts";
 /** What a team bot's main chat is called, beside each person's own chats. */
 export const SHARED_CHAT_TITLE = "Shared chat";
+/** What a bot's main thread is called until a person names it: never its first message or a generated title. */
+export const MAIN_THREAD_TITLE = "Main";
 
 export type { LiveCallRecord, LiveCallState, LiveCallStatus, LiveClient, LiveCodexProgressFrame, LiveElevenLabsSession, LiveElevenLabsTransport, LiveEndReason, LiveFishRelayCommand, LiveFishRelayEvent, LiveFishSessionToken, LiveFishTransport, LiveGeminiSession, LiveGeminiTransport, LiveHistoryLimits, LiveKeySource, LiveProvider, LiveSettings, LiveSpokenLine } from "./live-call-wire.ts";
 export type { ForkOrigin, TaskClosedBy, TaskOpenedBy } from "./task-provenance.ts"; export type { DefaultGroupKind, DepartmentCoordination, DepartmentCoordinationMode, DepartmentMetaSnapshot, DepartmentPerson } from "./departments.ts";
@@ -582,15 +584,15 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   /** On a Team Cloud, a message passed between people: "told" on the chip in the asking conversation names whose inbox
    * got it, "reply" on an answer that came back names who answered, "assistant" one their assistant answered for them. */
   relay?: { kind: "told" | "reply" | "assistant"; email: string; name: string };
-  /** On a Team Cloud, a line in its person's inbox: who it is from and where it came from. */
-  inbox?: InboxItem;
-  /** thread chips: "Opened thread #Title on @X". */
+  /** On a Team Cloud, a line in its person's inbox: who it is from and where it came from. */ inbox?: InboxItem;
+  /** On a Team Cloud, under a person's room line that tagged a teammate or a department: whose inbox it reached, the bots it woke, and each tagged department or teammate who can't see the thread. */ reach?: { people: string[]; bots: string[]; unseen: string[] };
+  /** A hand-off to this bot that coordinate_bots refused: nothing was sent. `reason` absent: shared with different people. */ handoffRefused?: { botId: string; name: string; reason?: "department" | "rules" }; /** thread chips: "Opened thread #Title on @X". */
   threadRef?: { botId: string; threadId: string; title: string }; /** The quiet line recording hand-offs to this bot ("Mochi asked me: …"): who asked, how many it folds, their threads. */ askedBy?: { botId: string; name: string; count?: number; threadIds?: string[] };
   /** A "Sent to" row for work addressed into a room the bot `name` isn't in, so it went to the bot directly. `room`
    * names that room when this row is not in it. Clients say it in their own words; `tool.name` is the English. */
   sentDirectly?: { name: string; room?: string };
-  /** A page the bot published to a public link (publish_page), or why it couldn't; `template`, a shareable template of the bot or its department (the share tool). `text` says the same in words. */
-  publishedPage?: PublishedPageCard; template?: import("./share-card.ts").TemplateCard;
+  /** A page the bot published to a public link (publish_page), or why it couldn't; `template`, a shareable template of the bot or its department (the share tool). `text` says the same in words. `media`: an image or clip the bot made with a media tool; its file, once made, is in `attachments` unless it is a working file. */
+  publishedPage?: PublishedPageCard; template?: import("./share-card.ts").TemplateCard; media?: import("./media-card.ts").MediaCard;
   /** A published Data result, linked to its bot's main viewer. */
   dataResult?: { botId: string; cardId: string; title: string; kind: "table" | "chart" | "text"; sql?: string };
   /** user messages: the Data result the person was viewing when they sent
@@ -636,8 +638,8 @@ export interface OptionCardData extends WaitCardField, ComputerAskField, AccessR
   /** The harness asks the owner to let this line of theirs use the lent computer (server/host/lending-lifts.ts). */ lendingLift?: { requestMessageId: string; memoryToken?: string; outside?: true; botOpened?: true; allowedAt?: number; checkBack?: { id: string; ownerLine: string } };
   /** calls: one per outbound call the card covers, in subtitle order. */
   outboundRequest?: { tool: string; app: string | null; calls?: Array<{ app: string | null; label: string }> };
-  /** `revision`: the entry as it applied without a person, so Undo can tell it changed since. */
-  teamMemoryRequest?: { section: string; entryId: string; kind: string; revision?: string };
+  /** `revision`: the entry as it applied without a person, so Undo can tell it changed since (or as a waiting card shows it). `forget`: a removal. */
+  teamMemoryRequest?: { section: string; entryId: string; kind: string; revision?: string; forget?: true };
   title: string;
   subtitle: string;
   /** Fixed `chat.notice.*` words for `subtitle`; the English fallback stays stored in `subtitle`. */

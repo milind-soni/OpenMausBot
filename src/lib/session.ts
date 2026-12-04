@@ -99,7 +99,11 @@ export function takePairingCodeFromLocation(): string | null {
   const m = /[#&]code=([^&]+)/.exec(location.hash);
   if (!m) return null;
   history.replaceState(history.state ?? null, "", location.pathname + location.search);
-  return decodeURIComponent(m[1]);
+  try {
+    return decodeURIComponent(m[1]);
+  } catch {
+    return null;
+  }
 }
 
 /** A single-use sign-in credential: taken off the address bar and out of history before anything renders, never shown. */
@@ -127,7 +131,7 @@ type DeviceBrowser = "edge" | "opera" | "chrome" | "firefox" | "safari" | "brows
 type DeviceOs = "iphone" | "ipad" | "android" | "mac" | "windows" | "linux";
 
 function deviceFromUserAgent(userAgent: string): { browser: DeviceBrowser; os?: DeviceOs } {
-  const browser: DeviceBrowser = /Edg\//.test(userAgent) ? "edge"
+  const browser: DeviceBrowser = /Edg(?:A|iOS)?\//.test(userAgent) ? "edge"
     : /OPR\//.test(userAgent) ? "opera"
     : /Chrome\//.test(userAgent) ? "chrome"
     : /Firefox\//.test(userAgent) ? "firefox"

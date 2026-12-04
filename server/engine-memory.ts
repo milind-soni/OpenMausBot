@@ -10,7 +10,7 @@ import { newEventId, newId, TurnAuthenticationRefusedError, TurnNotStartedError,
 import { readCgroupMemory } from "./process-limits.ts";
 import { namesOwnCause, shortageCode, type ShortageCode } from "./process-shortage.ts";
 import {
-  BROWSER_TASKS, ENGINE_TASKS, engineTasks, gateHost, linuxTreeUse, processBudget, SESSION_TASKS, turnsSetting, turnsUnder, type GateHost, type ProcessBudget, type TreeUse,
+  BROWSER_TASKS, ENGINE_TASKS, gateHost, linuxTreeUse, processBudget, SESSION_TASKS, turnsSetting, turnsUnder, type GateHost, type ProcessBudget, type TreeUse,
   type TurnsSetting,
 } from "./process-room.ts";
 
@@ -54,8 +54,8 @@ const THRASH_PERCENT = 40;
 const BUSY_STOP_GAP_MS = 2 * RELIEF_COOLDOWN_MS;
 const MINUTE_MS = 60_000, DAY_MINUTES = 24 * 60;
 /** Engines that run each thread's turns in processes of their own. */
-export const ENGINE_PROCESS_KINDS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "opencodeGo", "grokAgent", "geminiAgent", "kimiAgent",
-  "droidAgent", "cursorAgent", "qwenAgent", "hermesAgent", "clineAgent", "copilotAgent", "commandCodeAgent", "kiroAgent", "devinAgent", "customAcp", "piAgent", "ompAgent", "mistralVibeAgent", "antigravityAgent"]);
+export const ENGINE_PROCESS_KINDS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "opencodeGo", "grokBuild", "geminiAgent", "kimiAgent",
+  "droidAgent", "qwenAgent", "hermesAgent", "clineAgent", "copilotAgent", "commandCodeAgent", "kiroAgent", "devinAgent", "customAcp", "piAgent", "ompAgent", "mistralVibeAgent", "antigravityAgent"]);
 
 /** Chat-runtime engines (openai-chat.ts) have no process of their own, but each turn starts its MCP servers, each a Node process. */
 export const CHAT_RUNTIME_KINDS: ReadonlySet<string> = new Set(["openai-compat", "cerebras", "greenference", "grok", "groq", "meta", "minimax", "mistral", "modelgo"]);
@@ -886,7 +886,7 @@ export function withEngineMemory(instance: ProviderInstance, memory: EngineMemor
   const listeners = new Set<RuntimeEventListener>();
   type Owner = { turnId?: string; controller?: AbortController; terminal: boolean };
   const owners = new Map<string, Owner>();
-  const tasks = engineTasks(instance.driverKind);
+  const tasks = ENGINE_TASKS;
   const explained = new Set<string>();
   const event = (threadId: string, fields: Record<string, unknown>) =>
     ({ eventId: newEventId(), provider: instance.driverKind, threadId, createdAt: new Date().toISOString(), ...fields }) as RuntimeEvent;

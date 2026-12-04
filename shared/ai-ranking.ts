@@ -23,7 +23,7 @@ const TIERS: Readonly<Record<string, number>> = {
   codex: 1,
   geminiAgent: 2,
   antigravityAgent: 2,
-  grokAgent: 3,
+  grokBuild: 3,
   grok: 3,
 };
 const OTHER = 4;

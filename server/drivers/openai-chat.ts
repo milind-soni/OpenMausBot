@@ -7,9 +7,11 @@ import { ASK_USER_TOOL, ASK_USER_TOOL_DEFINITION, askQuestionSummary, parseAskQu
 import { allowsTool, parseToolScope } from "../../shared/tool-scope.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { toolDetailPreview } from "../tool-summary.ts";
-import { ChatToolSessionError, chatToolNotices, joinLateChatTools, mountChatTools, refitChatTools, withHostFileTools, type ChatToolDefinition, type ChatToolSession, type ChatToolResult } from "./chat-mcp-tools.ts";
+import { ChatToolSessionError, UnlistedToolError, chatToolNotices, joinLateChatTools, mountChatTools, refitChatTools, toolLimitNotices, withHostFileTools, type ChatToolDefinition, type ChatToolSession, type ChatToolResult } from "./chat-mcp-tools.ts";
 import { noteToolBudget } from "../tool-budgets.ts";
 import { chatToolLimitFor, chatToolLimitKey } from "../tool-count-limit.ts";
+import { conversationServerRank } from "../tool-usage.ts";
+import { modelContextWindow } from "../model-context-window.ts";
 import { assertImageTransport, chatImageBudget, chatToolImages, chatUserContent, type ChatContentPart } from "./chat-images.ts";
 import { promptHalves, volatileContextNote, withContextNote } from "./prompt-split.ts";
 import { createChatToolApproval, refusal } from "./chat-tool-approval.ts";
@@ -31,6 +33,7 @@ import { toolSchemaProfileFor } from "../tool-schema-profile.ts";
 import { classifyContinuable, writeTurnHandoff } from "../turn-continuation.ts";
 import { KEY_REJECTED_REASON, keyRejected, noteKeyAccepted, noteKeyRejected, rejectsKey } from "../key-rejections.ts";
 import { FETCH_LIMIT_MS, fetchPastLimit, prepareChatModel } from "./openai-chat-fetch.ts";
+import { createContextRoom, CUT_OFF_NOTE, cutOffMessage, serverOutOfRoom } from "./chat-context-room.ts"; import { localServerTurn } from "./local-server-queue.ts";
 import { announcesAction } from "./chat-announcement.ts"; import { shellOff } from "./shell-off.ts"; import { liveMaxTurnToolCalls } from "../config-switches-live.ts";
 export interface OpenAIChatMessage {
   role: "system" | "user" | "assistant" | "tool";
@@ -175,6 +178,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
   const listedServers = new Map<string, Set<string>>();
   /** The window a local server refused an oversized request with (llama.cpp's n_ctx), for compaction to time folds by. */
   const refusedWindows = new Map<string, number>();
+  const windowOf = (model: string) => refusedWindows.get(model) ?? options.models().options.find((entry) => entry.id === model)?.contextWindow;
   /** Not cleared on `sessionReset`: with no cursor the harness sends it on nearly every turn. */
   const sessionGrants = new Map<string, Set<string>>();
 
@@ -212,6 +216,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     tools: ChatToolDefinition[] = [],
     variant?: string, threadId?: string, { onUsage, maxOutputTokens, headerContext }: Pick<TextGenerationOptions, "onUsage" | "maxOutputTokens"> & { headerContext?: RuntimeHeaderContext } = {},
   ): Promise<Completion> => {
+    const release = options.localModel ? await localServerTurn(options.apiUrl, signal) : undefined;
     const timeoutController = new AbortController();
     let idleTimer: NodeJS.Timeout | null = null;
     const resetIdleTimer = () => {
@@ -305,7 +310,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           text: options.contentText ? options.contentText(message?.content) : typeof message?.content === "string" ? message.content : "",
           reasoning: options.reasoning && typeof reasoning === "string" ? reasoning : "",
           usage: usageFrom(tokenUsage),
-          toolCalls: calls.finish(finishReason, false),
+          toolCalls: options.localModel && finishReason === "length" ? [] : calls.finish(finishReason, false),
           finishReason,
           protocolReasoning: typeof reasoning === "string" ? reasoning : "",
           protocolReasoningDetails: details.blocks,
@@ -395,13 +400,14 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       }
       activeSignal.throwIfAborted();
       if (!sawChoice) throw new ChatProtocolError("provider returned no streaming completion choice");
-      return { text, reasoning, usage, toolCalls: calls.finish(finishReason, malformedFrame), finishReason, protocolReasoning, protocolReasoningDetails: details.blocks };
+      return { text, reasoning, usage, toolCalls: options.localModel && finishReason === "length" ? [] : calls.finish(finishReason, malformedFrame), finishReason, protocolReasoning, protocolReasoningDetails: details.blocks };
     } catch (error) {
       if (timeoutController.signal.reason instanceof RuntimeNoticeError) throw timeoutController.signal.reason;
       throw error;
     } finally {
       if (idleTimer) clearTimeout(idleTimer);
       if (liveness) clearInterval(liveness);
+      release?.();
     }
   };
 
@@ -525,7 +531,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       let failure: string | undefined;
       let failureText: ReturnType<typeof runtimeErrorText>;
       let toolFailed = false, spoke = false, unfloored = 0, blockedAfterReply = false; // unfloored: failed calls the safety floor did not block after the bot spoke
-      let correctiveRounds = 0;
+      let correctiveRounds = 0, cutOffs = 0;
       const cutReplies = { count: 0 };
       const answer = new ContinuedReply((text) => { replies.push(text); emit({ ...base(turn.threadId, turnId), type: "item.completed", itemType: "assistant_text", text }); });
       let carried = "", carriedReasoning = "";
@@ -544,6 +550,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         if (options.computerUse && turn.images?.length && seesImages(turn)) assertImageTransport(options.apiUrl);
         ({ messages, record } = messagesFor(turn, model));
         request = messages.at(-1)!;
+        const room = options.localModel ? createContextRoom(() => windowOf(model), request) : undefined;
         for (const message of messages) retainImages(message.content);
         emit({ ...base(turn.threadId, turnId), type: "session.started", sessionId: null, model });
         const parsed = parseToolScope(turn.toolScope);
@@ -553,9 +560,10 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         // The tool list leads the prompt: a server joining mid-turn makes a local hybrid model (Qwen3.6) read all of it again,
         // minutes per step, so a local model waits for every server and others wait for the ones this bot used last turn.
         tools = await mountChatTools(toolsOff ? undefined : withHostFileTools(turn.integrations), abort.signal, options.computerUse, scope, turn.mcpCallTimeoutMs,
-          toolSchemaProfileFor({ url: options.apiUrl, model }), turn.cwd ?? turn.toolResultFolder, safeText, chatToolLimitFor(options.apiUrl, model), { background: !options.localModel, waitFor: listedServers.get(serversKey), conversation: turn.threadId, notice: ({ message, text }) => emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: safeText(message), text }) });
+          toolSchemaProfileFor({ url: options.apiUrl, model }), turn.cwd ?? turn.toolResultFolder, safeText, chatToolLimitFor(options.apiUrl, model), { background: !options.localModel, waitFor: listedServers.get(serversKey), conversation: turn.threadId, contextWindow: windowOf(model) ?? modelContextWindow(model), rank: conversationServerRank(turn.botId, turn.threadId), notice: ({ message, text }) => emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: safeText(message), text }) });
         noteToolBudget(turn.botId, tools.budget);
         for (const message of chatToolNotices(tools)) emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: safeText(message) });
+        let limitNoticeShown = false;
         const questionAllowed = !toolsOff && allowsTool(scope, { kind: "native", name: ASK_USER_TOOL });
           // An MCP server squatting ask_user cannot shadow it (dispatch intercepts the name); skip its definition.
         if (questionAllowed && !tools.definitions.some((definition) => definition.function.name === ASK_USER_TOOL)) {
@@ -576,8 +584,10 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
             ...(process.env.OPENMAUS_LOG_CHAT_REQUESTS === "1" ? { messages, tools: tools.definitions } : {}) });
           let attempt = 0;
           let resends = 0;
-          let completion: Completion, prefix = "", willContinue = false;
+          let completion: Completion, prefix = "", willContinue = false, cutOff = false, busyRetries = 0;
           for (;;) {
+            const trimmed = resends ? null : room?.fit(messages, tools.definitions);
+            if (trimmed) native("out", { trimmed: "reply_room", tokensBefore: trimmed.before, tokensAfter: trimmed.after });
             let streamed = false;
             let answerStreamed = false;
             const holdback = options.localModel && tools.definitions.length ? new TextCallHoldback() : undefined;
@@ -593,6 +603,8 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                 if (shown) delta(shown, streamKind);
               }, tools.definitions, turn.variant, turn.threadId, { headerContext });
               // A reply cut off at the token limit may be a call cut short; running half of one is worse than saying so.
+              cutOff = Boolean(room && tools.definitions.length && completion.finishReason === "length");
+              if (cutOff && holdback) completion = { ...completion, text: holdback.said() };
               const written = holdback && !completion.toolCalls.length && completion.finishReason !== "length" ? textToolCalls(completion.text, tools.definitions) : null;
               unreadable = written?.kind === "unreadable" && !askedAgain;
               if (written?.kind === "calls") {
@@ -601,7 +613,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
               } else if (unreadable) {
                 completion = { ...completion, text: written!.text };
                 native("in", { recovered: "unreadable_tool_call" });
-              } else {
+              } else if (!cutOff) {
                 const rest = holdback?.rest();
                 if (rest) delta(rest, "assistant_text");
               }
@@ -617,6 +629,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
               const listedBefore = tools.definitions.length, refit = streamed || (seenCalls.size && !joined) || abort.signal.aborted ? undefined : await refitChatTools(tools, error, chatToolLimitKey(options.apiUrl, model), [ASK_USER_TOOL_DEFINITION]);
               if (refit && tools.definitions.length < listedBefore) {
                 for (const message of refit) emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: safeText(message) });
+                limitNoticeShown ||= refit.length > 0;
                 noteToolBudget(turn.botId, tools.budget);
                 emit({ ...base(turn.threadId, turnId), type: "turn.retrying", attempt: 1, delayMs: 0, reason: "tool_limit" });
                 continue;
@@ -637,6 +650,14 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                 messages.splice(0, messages.length, ...resend.messages);
                 resends += 1;
                 emit({ ...base(turn.threadId, turnId), type: "turn.retrying", attempt: resends, delayMs: 0, reason: "request_too_large" });
+                continue;
+              }
+              // A local server whose shared cache filled ran nothing of this reply; only this model call goes again.
+              if (room && serverOutOfRoom(error) && !answerStreamed && !abort.signal.aborted && busyRetries < RETRY_MAX_ATTEMPTS - 1 && room.fitsWindow(messages, tools.definitions)) {
+                const delayMs = computeBackoff(busyRetries++);
+                emit({ ...base(turn.threadId, turnId), type: "turn.retrying", attempt: busyRetries, delayMs, reason: "overloaded" });
+                await interruptibleDelay(delayMs * (options.retryScale ?? 1), abort.signal).promise;
+                abort.signal.throwIfAborted();
                 continue;
               }
               // A refused tool call ran nothing, so the request goes again, but not once answer text streamed.
@@ -670,19 +691,29 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
             usage.output += completion.usage.output;
             if (completion.usage.cachedInput !== undefined) usage.cachedInput = (usage.cachedInput ?? 0) + completion.usage.cachedInput;
             hasUsage = true;
+            room?.measured(messages, tools.definitions, completion.usage.input);
             // A request bigger than the refused window went through: the server was given more context since.
             if ((refusedWindows.get(model) ?? Infinity) < completion.usage.input + completion.usage.output) refusedWindows.delete(model);
-            const contextWindow = refusedWindows.get(model) ?? options.models().options.find((entry) => entry.id === model)?.contextWindow;
+            const contextWindow = windowOf(model);
             // Accounting sums the turn; context occupancy is the latest round only.
             emit({ ...base(turn.threadId, turnId), type: "thread.token-usage.updated", ...usage,
               contextTokens: completion.usage.input + completion.usage.output, ...(contextWindow ? { contextWindow } : {}) });
           }
           // Reasoning on a tool-call round belongs to the protocol, not a final reply.
-          const reply = completion.text.trim() ? completion.text : completion.toolCalls.length || unreadable ? "" : completion.reasoning;
+          const reply = completion.text.trim() ? completion.text : completion.toolCalls.length || unreadable || cutOff ? "" : completion.reasoning;
           const shownReply = prefix || willContinue || completion.text.trim() ? maskSecrets(prefix + completion.text, !willContinue).visible : safeText(reply);
           if (reply.trim() || prefix) { spoke = true; answer.add(shownReply); }
           if (!willContinue) answer.end();
           abort.signal.throwIfAborted();
+          if (cutOff && room) {
+            if (cutOffs++) throw new ChatProtocolError(cutOffMessage(windowOf(model), completion.usage));
+            if (completion.text.trim()) messages.push({ role: "assistant", content: completion.text });
+            const shrunk = room.afterCutOff(messages, tools.definitions);
+            native("in", { cutOff: "length", ...(shrunk ? { tokensBefore: shrunk.before, tokensAfter: shrunk.after } : {}) });
+            messages.push({ role: "user", content: CUT_OFF_NOTE });
+            emit({ ...base(turn.threadId, turnId), type: "turn.retrying", attempt: 1, delayMs: 0, reason: "context_full" });
+            continue;
+          }
           if (unreadable) {
             askedAgain = true;
             messages.push(assistantReply(model, completion, completion.text), { role: "user", content: UNREADABLE_CALL });
@@ -737,6 +768,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           }
           if (seenCalls.size > maxToolCalls) throw new ChatProtocolError(`Stopped after ${maxToolCalls} tool calls without a final answer. The steps so far already ran, so ask only for what's left.`);
           messages.push(assistantReply(model, completion, completion.text || null, replayableToolCalls(completion.toolCalls)));
+          cutOffs = 0;
           // A failure stays pending only until the bot runs tools again: one that went on to use more tools has read the error
           // and reacted (a wrong guess, a bad query, then the right call), so its turn is not failed for it, on any model. The
           // failed step still shows as failed; a failure in the last calls before the answer, or a person's no, still ends it.
@@ -809,6 +841,10 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
               }
             } catch (error) {
               if (error instanceof ChatToolSessionError) fatal = error;
+              const unlisted = error instanceof UnlistedToolError || !tools.definitions.some((definition) => definition.function.name === call.function.name);
+              const limitNotices = unlisted && !limitNoticeShown ? toolLimitNotices(tools) : [];
+              if (limitNotices.length) limitNoticeShown = true;
+              for (const message of limitNotices) emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: safeText(message) });
               result = { ok: false, text: abort.signal.aborted
                 ? "Tool interrupted; an operation already dispatched may have taken effect. Verify its state before retrying."
                 : safeText(asError(error).message).slice(0, 2_000) };

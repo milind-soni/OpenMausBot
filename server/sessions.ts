@@ -17,6 +17,7 @@ import {
   type PairingErrorCode,
 } from "../shared/pairing-code.ts";
 import { userError, type UserError } from "./user-errors.ts";
+import { inferSessionDeviceKind, type SessionClientPlatform, type SessionDeviceKind } from "../shared/session-device.ts";
 
 export type Scope = "admin" | "client";
 export const SCOPES: readonly Scope[] = ["admin", "client"];
@@ -89,6 +90,9 @@ const sessionSchema = z.object({
   moveIn: z.string().regex(/^[\w-]{1,128}$/).optional(),
   /** An access token for a script (`openmausbot token create`): it ends at expiresAt and never renews. */
   token: z.literal(true).optional(),
+  /** Chosen at pairing from platform, user agent, or label heuristics — not from an arbitrary display name alone. Display
+   * only (the device list's icon and group): a kind this version doesn't know reads as none, so the file still loads. */
+  deviceKind: z.enum(["phone", "laptop", "desktop"]).optional().catch(undefined),
 });
 
 const fileSchema = z.object({ version: z.literal(1), sessions: z.array(sessionSchema) });
@@ -109,6 +113,7 @@ export interface PublicSession {
   token?: true;
   /** Who this device belongs to, when the server can tell and it is not just the device's own label. */
   person?: string;
+  deviceKind?: SessionDeviceKind;
 }
 
 export interface PairingCode {
@@ -192,6 +197,7 @@ function publicSession(record: SessionRecord, personName?: (record: SessionRecor
   if (record.owner) view.owner = record.owner;
   if (record.teamRole) view.teamRole = record.teamRole;
   if (record.token) view.token = true;
+  if (record.deviceKind) view.deviceKind = record.deviceKind;
   const person = personName?.(record).trim();
   if (person && person !== record.label) view.person = person;
   return view;
@@ -454,7 +460,16 @@ export class SessionRegistry {
     this.codeFailures.delete(UNNAMED_SOURCES);
   }
 
-  exchange(input: { code: string; label: string; source: string; fallbackLabel?: string; attemptId?: string; browser?: boolean }): ExchangeResult {
+  exchange(input: {
+    code: string;
+    label: string;
+    source: string;
+    fallbackLabel?: string;
+    attemptId?: string;
+    browser?: boolean;
+    userAgent?: string;
+    platform?: SessionClientPlatform;
+  }): ExchangeResult {
     this.prune();
     const now = this.now();
     const read = readPairingInput(input.code);
@@ -483,10 +498,19 @@ export class SessionRegistry {
     if (this.personal(pairing.scopes)) return { ok: false, status: 403, code: "cloud_personal", ...this.adminOnly! };
     const token = `omb_sess_${randomBytes(32).toString("base64url")}`;
     const checkedAt = pairing.memberCheckedAt ?? now;
+    const label = (deviceLabel(input.label) || deviceLabel(pairing.label) || deviceLabel(input.fallbackLabel) || "Unnamed device").slice(0, 80);
+    const deviceKind = inferSessionDeviceKind({
+      browser,
+      userAgent: input.userAgent,
+      platform: input.platform,
+      label,
+      fallbackLabel: input.fallbackLabel,
+    });
     const record: SessionRecord = {
       id: randomUUID(),
       tokenHash: sha256(token),
-      label: (deviceLabel(input.label) || deviceLabel(pairing.label) || deviceLabel(input.fallbackLabel) || "Unnamed device").slice(0, 80),
+      label,
+      deviceKind,
       scopes: [...pairing.scopes],
       createdAt: now,
       lastSeenAt: now,

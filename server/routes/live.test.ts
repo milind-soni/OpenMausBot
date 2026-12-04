@@ -92,6 +92,15 @@ describe("live routes", () => {
     expect(d.calls.start).not.toHaveBeenCalledWith(expect.objectContaining({ sdp: expect.anything() }));
     expect((await request(deps(), "POST", "/api/live/session", { botId: "bot1", relays: ["fish"], client: "android" })).status).toBe(400);
   });
+  it("passes on a client's ask for a verbatim call, and nothing else under that name", async () => {
+    const d = deps();
+    expect((await request(d, "POST", "/api/live/session", { botId: "bot1", client: "desktop", verbatim: true })).status).toBe(201);
+    expect(d.calls.start).toHaveBeenCalledWith(expect.objectContaining({ verbatim: true }));
+    expect((await request(d, "POST", "/api/live/session", { botId: "bot1", client: "desktop" })).status).toBe(201);
+    expect(vi.mocked(d.calls.start).mock.calls[1]![0]).not.toHaveProperty("verbatim");
+    expect((await request(deps(), "POST", "/api/live/session", { botId: "bot1", client: "desktop", verbatim: false })).status).toBe(400);
+    expect((await request(deps(), "POST", "/api/live/session", { botId: "bot1", client: "desktop", verbatim: "yes" })).status).toBe(400);
+  });
   it("keeps the SDP byte for byte", async () => {
     const d = deps();
     await request(d, "POST", "/api/live/session", { botId: "bot1", sdp: "v=0\r\na=x \r\n", client: "desktop" });
@@ -163,6 +172,8 @@ describe("live routes", () => {
     expect((await request(d, "PATCH", "/api/live/settings", { geminiModel: "../bad" })).status).toBe(400);
     expect((await request(d, "PATCH", "/api/live/settings", { geminiModel: "models/gemini-3.1-flash-live-preview" })).status).toBe(200);
     expect((await request(d, "PATCH", "/api/live/settings", { geminiModel: "" })).status).toBe(200);
+    expect((await request(d, "PATCH", "/api/live/settings", { freeTalk: true })).status).toBe(200);
+    expect((await request(d, "PATCH", "/api/live/settings", { freeTalk: "yes" })).status).toBe(400);
     expect(d.saved).toEqual([
       { idleMinutes: 10, readTypedReplies: false },
       { geminiVoice: "Kore" },
@@ -170,6 +181,7 @@ describe("live routes", () => {
       { standby: true, standbyIdleSeconds: 15 },
       { geminiModel: "gemini-3.1-flash-live-preview" },
       { geminiModel: "" },
+      { freeTalk: true },
     ]);
   });
   it("saves an Azure provider, endpoint and deployment, refusing a host the key must not reach", async () => {

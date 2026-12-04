@@ -446,6 +446,11 @@ export class RuntimeCoordinator implements Coordinator {
     if (this.store.get(id)?.status === "needs_input") this.stopFor(reason, () => this.runtime.cancel(id, reason, "stopped"));
   }
 
+  releaseParkedIn(threadId: string, reason: string): void {
+    this.ready();
+    for (const n of this.store.all({ nonTerminal: true, assigneeThreadId: threadId })) if (asksPerson(n)) this.releaseParked(n.id, reason);
+  }
+
   parkedFor(botId: string): HandoffView[] {
     this.ready();
     return this.live().filter(n => n.status === "needs_input" && n.assignee.botId === botId).map(n => this.project(n));
@@ -550,9 +555,9 @@ export class RuntimeCoordinator implements Coordinator {
       && (stop.rootId !== undefined ? stop.rootId === root.id : request !== "" && stop.request === request && root.createdAt <= stop.at));
   }
 
-  activeDirect(threadId: string): boolean {
+  activeDirect(threadId: string, besidesQuestions?: boolean): boolean {
     this.ready();
-    return this.live().some(n => this.direct(n, threadId));
+    return this.live().some(n => this.direct(n, threadId) && !(besidesQuestions && asksPerson(n)));
   }
 
   assignerOf(threadId: string): HandoffView | undefined {
@@ -819,4 +824,9 @@ export class RuntimeCoordinator implements Coordinator {
   private project(a: Assignment): HandoffView {
     return view(a, a.parentId ? this.store.get(a.parentId) : undefined);
   }
+}
+
+/** Parked on a question or a card for the person, not on teammates. */
+function asksPerson(n: Assignment): boolean {
+  return n.status === "needs_input" && (n.question !== undefined || (n.cards?.length ?? 0) > 0);
 }

@@ -145,7 +145,6 @@
      300ms UI ceiling. */
   --animate-rise: rise 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
   --animate-fade-in: fade-in 0.2s ease-out both;
-  --animate-meet-caret: meet-caret 1s linear infinite;
   /* onboarding: a spotlight card or a first-sight hint scaling in from its
      anchor. Never from zero; nothing appears from nothing. */
   --animate-spot-in: spot-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -262,6 +261,14 @@
   --chat-card-pct: 96%;
   --chat-prose-max: 100%;
   --chat-column-max: 100%;
+}
+:root[data-chat-text-size="small"] {
+  --chat-text-font-size: 13px;
+  --chat-text-line-height: 20px;
+}
+:root[data-chat-text-size="large"] {
+  --chat-text-font-size: 17px;
+  --chat-text-line-height: 24px;
 }
 
 :root {
@@ -1294,6 +1301,13 @@
   line-height: 22px;
   font-family: "omb-chat", var(--font-sans);
 }
+:root[data-chat-text-size] .chat-column :is(.chat-text, .chat-md, .chat-raw-markdown) {
+  font-size: var(--chat-text-font-size);
+  line-height: var(--chat-text-line-height);
+}
+:root[data-chat-text-size] .chat-column .chat-spoiler {
+  font-size: inherit;
+}
 .chat-md :is(strong, b) {
   font-weight: 600;
 }
@@ -1645,6 +1659,25 @@ body {
   }
   :root[data-skin="daylight"] .ui-button:enabled:is(:hover, :active) {
     background: color-mix(in srgb, var(--color-ink) 10%, transparent);
+  }
+  /* A quiet action beside a label, on `.ui-button` or `.ui-icon-button`: no border and no fill at rest, ink at 6% under
+     the pointer and 8% pressed (DESIGN §3), 40px tall on a touch screen. After the skin rules above and as specific,
+     so it clears their wash in Midnight and Daylight too. */
+  :root :is(.ui-button, .ui-icon-button).ui-button-ghost {
+    border-color: transparent;
+    background: transparent;
+    color: var(--color-ink-secondary);
+  }
+  :root :is(.ui-button, .ui-icon-button).ui-button-ghost:enabled:hover {
+    background: color-mix(in srgb, var(--color-ink) 6%, transparent);
+    color: var(--color-ink);
+  }
+  :root :is(.ui-button, .ui-icon-button).ui-button-ghost:enabled:active {
+    background: color-mix(in srgb, var(--color-ink) 8%, transparent);
+    color: var(--color-ink);
+  }
+  @media (hover: none), (pointer: coarse) {
+    :root :is(.ui-button, .ui-icon-button).ui-button-ghost { min-height: 2.5rem; }
   }
   /* A dialog for the first-run surfaces: the menu tone on a hairline of ink, lifted only in Daylight. */
   .ui-modal {
@@ -2265,6 +2298,21 @@ body {
 [data-quiet-focus]:focus-visible {
   outline: none;
 }
+/* A dropdown's open menu shows the keyboard's place as its highlighted row, not a ring round the menu. */
+[data-select-menu]:focus-visible {
+  outline: none;
+}
+/* A dropdown's button stands in for its select, so it shows focus the way a field does (below). */
+[data-select-trigger]:focus-visible {
+  outline: none;
+}
+[data-select-trigger]:focus-visible:not([aria-invalid="true"]) {
+  border-color: var(--color-focus);
+}
+[data-settings-look] [data-select-trigger]:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 0;
+}
 /* A menu row shows keyboard focus as its hover fill. */
 [role="menu"] :is(button, [role^="menuitem"]):focus-visible {
   outline: none;
@@ -2450,11 +2498,6 @@ body {
 @keyframes fade-in {
   from { opacity: 0; }
   to { opacity: 1; }
-}
-/* The first screen's demo caret: on for the first half of each second, off for the rest. */
-@keyframes meet-caret {
-  0%, 45% { opacity: 1; }
-  55%, 100% { opacity: 0; }
 }
 @keyframes rise {
   from { transform: translateY(10px); opacity: 0; }
@@ -4017,6 +4060,10 @@ button:disabled.bg-danger {
   [data-chathead-tabs]:has([data-panel-beside])::after { display: none; }
   :root[data-chat-tabs-frame="simple"] [data-sidebar] { border-image: linear-gradient(to bottom, transparent 60px, var(--color-edge) 60px) 1; }
   :root[data-chat-tabs-frame="advanced"] [data-sidebar] { border-image: linear-gradient(to bottom, transparent 54px, var(--color-edge) 54px) 1; }
+  /* Framed, the chat's rounded card is the sidebar's edge; a straight line beside its curve would be a second one. The
+     tabs frame keeps the line: it draws its own card's edge with it. */
+  :root:not([data-chat-tabs-frame]) [data-sidebar]:has(~ [data-window-card]) { border-right-width: 0; }
+  :root[data-chat-tabs-frame] [data-window-card] { border-bottom-left-radius: 0; }
   :root[data-skin="midnight"][data-chat-tabs-frame] { --color-frame: #0a0a0a; }
   :root[data-skin="midnight"][data-chat-tabs-frame] :is([data-sidebar], [data-places-rail], [data-chathead-tabs]) { --color-panel: #0a0a0a; }
   :root[data-chat-tabs-frame="simple"] [data-sidebar-top-row="simple"] { padding-top: 14px; }
