@@ -28,3 +28,7 @@
 - New tests in `codex-background-text.test.ts`: inline `http_headers` (incl. `,` and `{}` inside a string), inline provider table with `experimental_bearer_token`, non-string header and malformed inline table dropped. All 3 failed before the fix.
 - Changed expectation: an inline provider table now becomes one `-c` per key instead of the raw table, which is the intended fix; added the `model_providers = { mygw = {...} }` root shape.
 - Windows: 4 `codex.test.ts` tests fail with and without the change (pre-existing on Windows). Linux: codex, codex-background-text, codex-catalog, request-auth: 487 passed.
+
+### F5 Broker rate limit
+- New `cloudflare/composio-broker/src/common.test.ts`: one IP with different User-Agents → one key; one IPv6 /64 written three ways → one key, another /64 → another; IPv4-mapped IPv6 = IPv4; no address → one bucket.
+- `pnpm broker:test`: 9 files, 166 passed. `pnpm broker:check` (wrangler types + tsc): clean. oxlint: clean.
