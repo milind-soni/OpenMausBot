@@ -13,7 +13,7 @@ import type { LinkOpened, LinkStream } from "../device-links.ts";
 import { connectChecked, resolveTarget, type ResolvedAddress } from "../browser/egress/gate.ts";
 import { refusalFor, type EgressRules } from "../browser/egress/policy.ts";
 import { guardedHandler } from "./broker-headers.ts";
-import type { NetworkRoute } from "../network-connectors.ts";
+import type { NetworkRoute } from "../network-route.ts";
 
 export interface EgressGateOptions {
   socketPath: string;
