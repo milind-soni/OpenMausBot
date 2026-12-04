@@ -3,6 +3,7 @@
 //
 // Security invariant: the remote login shell only ever sees the constant command `sh -s`. Each script goes over stdin,
 // and every value in it is validated here and single-quoted.
+import { createHash } from "node:crypto";
 
 /** Node.js the server runs on, kept in the install folder so a system upgrade never stops it. */
 export const NODE_PIN = {
@@ -48,6 +49,39 @@ export function sshTarget(input) {
 
 export function validFolder(folder) {
   return typeof folder === "string" && FOLDER.test(folder) && !folder.split("/").some((part) => part === "." || part === "..");
+}
+
+export function validVersion(version) {
+  return typeof version === "string" && VERSION.test(version);
+}
+
+/** Semver order of two versions, `-1`, `0` or `1`; null when either isn't one. A pre-release comes before its release. */
+export function compareVersions(a, b) {
+  const parse = (text) => /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(typeof text === "string" ? text.trim() : "");
+  const x = parse(a), y = parse(b);
+  if (!x || !y) return null;
+  for (let i = 1; i <= 3; i++) if (Number(x[i]) !== Number(y[i])) return Number(x[i]) < Number(y[i]) ? -1 : 1;
+  if (!x[4] || !y[4]) return x[4] === y[4] ? 0 : x[4] ? -1 : 1;
+  const left = x[4].split("."), right = y[4].split(".");
+  for (let i = 0; i < Math.max(left.length, right.length); i++) {
+    if (left[i] === undefined || right[i] === undefined) return left[i] === undefined ? -1 : 1;
+    if (left[i] === right[i]) continue;
+    const ln = /^\d+$/.test(left[i]), rn = /^\d+$/.test(right[i]);
+    if (ln && rn) return Number(left[i]) < Number(right[i]) ? -1 : 1;
+    if (ln !== rn) return ln ? -1 : 1;
+    return left[i] < right[i] ? -1 : 1;
+  }
+  return 0;
+}
+
+/** One install on one machine, whatever name reached it: a hash of the machine's id (or its ssh host key, when it has
+ * none) and the remote user. Null when the checks learned neither. The folder is compared beside it. */
+export function machineKey(facts) {
+  const id = /^[0-9A-Fa-f-]{16,64}$/.test(facts?.machine_id ?? "") ? facts.machine_id.toLowerCase() : "";
+  const hostKey = /^[A-Za-z0-9+/=]{16,1024}$/.test(facts?.host_key ?? "") ? facts.host_key : "";
+  const user = USER.test(facts?.user ?? "") ? facts.user : "";
+  if ((!id && !hostKey) || !user) return null;
+  return createHash("sha256").update(`${id}\n${hostKey}\n${user}`).digest("hex").slice(0, 32);
 }
 
 export function validPort(port) {
@@ -103,7 +137,8 @@ const SCRIPT_HEAD = [
   "fact() { printf '@@fact %s=%s\\n' \"$1\" \"$2\"; }",
   "fail() { printf '@@fail %s %s\\n' \"$1\" \"$(printf '%s' \"${2:-}\" | tr '\\n' ' ' | cut -c1-600)\"; exit 1; }",
   "have() { command -v \"$1\" >/dev/null 2>&1; }",
-  "get() { if have curl; then curl -fsSL --retry 2 -o \"$2\" \"$1\"; elif have wget; then wget -q -O \"$2\" \"$1\"; else return 1; fi; }",
+  // A download that stalls (under 50 KB/s for 30 s) or runs past 15 minutes stops and is tried again, up to 3 more times.
+  "get() { if have curl; then curl -fsSL --connect-timeout 20 --speed-limit 51200 --speed-time 30 --max-time 900 --retry 3 --retry-delay 3 -o \"$2\" \"$1\"; elif have wget; then wget -q -T 30 -t 4 -O \"$2\" \"$1\"; else return 1; fi; }",
   "health() { if have curl; then curl -fsS -m 3 \"http://127.0.0.1:$1/api/health\" 2>/dev/null; elif have wget; then wget -q -T 3 -O - \"http://127.0.0.1:$1/api/health\" 2>/dev/null; fi; }",
 ];
 
@@ -111,6 +146,22 @@ function rootLine(folder) {
   if (!validFolder(folder)) throw new Error("install folder");
   return `ROOT="$HOME"/${shellQuote(folder)}`;
 }
+
+/** `olds [keep]`: the versions in `$ROOT/app` that neither `current` nor `previous` points at (nor `keep`), one path a
+ * line, with any half-finished install. Only names shaped like a version are ever listed. `prune [keep]` removes them
+ * and the npm cache the install used. */
+const PRUNE_FUNCTIONS = [
+  "olds() {",
+  "  CUR=$(readlink \"$ROOT/current\" 2>/dev/null); PREV=$(readlink \"$ROOT/previous\" 2>/dev/null)",
+  "  for d in \"$ROOT\"/app/*; do",
+  "    [ -d \"$d\" ] || continue; n=${d##*/}; b=${n%.partial}",
+  "    case \"$b\" in ''|*[!0-9.]*) continue;; esac",
+  "    case \"$n\" in \"${1:-}\"|\"${1:-}.partial\") continue;; esac",
+  "    [ \"app/$n\" = \"$CUR\" ] || [ \"app/$n\" = \"$PREV\" ] || [ \"$d\" = \"$CUR\" ] || [ \"$d\" = \"$PREV\" ] || printf '%s\\n' \"$d\"",
+  "  done",
+  "}",
+  "prune() { olds \"${1:-}\" | while IFS= read -r d; do rm -rf \"$d\"; done; rm -rf \"$ROOT/npm-cache\"; }",
+];
 
 /** Reads the machine without changing it. Prints one `@@fact key=value` per line. */
 export function preflightScript({ folder = DEFAULT_INSTALL_FOLDER, port = DEFAULT_REMOTE_PORT } = {}) {
@@ -126,6 +177,17 @@ export function preflightScript({ folder = DEFAULT_INSTALL_FOLDER, port = DEFAUL
     "fact uid \"$(id -u 2>/dev/null)\"",
     "if ls /lib/ld-musl-* >/dev/null 2>&1; then fact libc musl; else fact libc glibc; fi",
     "mkdir -p \"$ROOT\" 2>/dev/null; fact disk_mb \"$(df -Pk \"$ROOT\" 2>/dev/null | awk 'NR==2 {print int($4/1024)}')\"",
+    // Old versions and a leftover npm cache the install removes count as free: a disk filled by them isn't refused.
+    ...PRUNE_FUNCTIONS,
+    "fact reclaim_mb \"$({ olds; [ -d \"$ROOT/npm-cache\" ] && printf '%s\\n' \"$ROOT/npm-cache\"; } | while IFS= read -r d; do du -sk \"$d\" 2>/dev/null; done | awk '{s += $1} END {print int(s/1024)}')\"",
+    // A home mounted noexec takes the files and then can't run Node.js from them.
+    "X=\"$ROOT/.exec-check\"",
+    "if printf '#!/bin/sh\\necho ok\\n' >\"$X\" 2>/dev/null && chmod 700 \"$X\" 2>/dev/null; then if [ \"$(\"$X\" 2>/dev/null)\" = ok ]; then fact exec yes; else fact exec no; fi; else fact exec unknown; fi; rm -f \"$X\"",
+    // Which machine this is, whatever name reached it: one install there is one entry here.
+    "M=$(cat /etc/machine-id 2>/dev/null); [ -n \"$M\" ] || M=$(cat /var/lib/dbus/machine-id 2>/dev/null)",
+    `[ -n "$M" ] || M=$(ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null | awk -F'"' '/IOPlatformUUID/ {print $4}')`,
+    "fact machine_id \"$M\"",
+    "for K in /etc/ssh/ssh_host_ed25519_key.pub /etc/ssh/ssh_host_ecdsa_key.pub /etc/ssh/ssh_host_rsa_key.pub; do if [ -r \"$K\" ]; then fact host_key \"$(cut -d' ' -f2 \"$K\")\"; break; fi; done",
     "if have node; then fact node \"$(node --version 2>/dev/null)\"; else fact node none; fi",
     "if have docker; then fact docker yes; else fact docker no; fi",
     "if have curl; then fact fetch curl; elif have wget; then fact fetch wget; else fact fetch none; fi",
@@ -175,7 +237,10 @@ export function preflightVerdict(facts) {
   if (!platform) return blocked("arch");
   if (facts.os === "Linux" && facts.libc === "musl") return blocked("musl");
   if (!/^\/[^\n]*$/.test(facts.home ?? "") || facts.home === "/") return blocked("home");
-  const disk = Number(facts.disk_mb);
+  if (facts.exec === "no") return blocked("noexec");
+  // What old versions take counts as free: the install removes them before it needs the room.
+  const reclaim = Number(facts.reclaim_mb);
+  const disk = Number(facts.disk_mb) + (Number.isFinite(reclaim) && reclaim > 0 ? reclaim : 0);
   const updating = facts.installed && facts.installed !== "none";
   if (Number.isFinite(disk) && disk < (updating ? MIN_FREE_MB / 2 : MIN_FREE_MB)) return blocked("disk");
   if (facts.fetch === "none") return blocked("fetch");
@@ -210,6 +275,9 @@ export function installScript({ folder = DEFAULT_INSTALL_FOLDER, version, platfo
     `  rm -rf "$NODE_DIR"; mv "$T/${name}" "$NODE_DIR" && rm -rf "$T" || fail unpack "Couldn't unpack Node.js"`,
     "fi",
     "PATH=\"$NODE_DIR/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin\"; export PATH",
+    // npm's cache stays in the install folder, never the person's own ~/.npm, and goes once the install is done.
+    "npm_config_cache=\"$ROOT/npm-cache\"; export npm_config_cache",
+    ...PRUNE_FUNCTIONS,
     // An app version not on npm yet (a release still publishing) installs the newest one there instead.
     "if [ ! -f \"$ROOT/app/$VERSION/node_modules/openmausbot/dist-server/openmausbot.js\" ] && ! npm view \"openmausbot@$VERSION\" version 2>/dev/null | grep -q .; then",
     "  V=$(npm view openmausbot version 2>/dev/null)",
@@ -218,12 +286,16 @@ export function installScript({ folder = DEFAULT_INSTALL_FOLDER, version, platfo
     "APP=\"$ROOT/app/$VERSION\"",
     "if [ ! -f \"$APP/node_modules/openmausbot/dist-server/openmausbot.js\" ]; then",
     "  say step package",
+    // Room first: versions nothing points at go before the new one comes in.
+    "  prune \"$VERSION\"",
     "  rm -rf \"$APP.partial\"; mkdir -p \"$APP.partial\"",
     "  npm install --prefix \"$APP.partial\" \"openmausbot@$VERSION\" --no-audit --no-fund --omit=dev --loglevel=error >\"$ROOT/logs/install.log\" 2>&1 || fail package \"$(tail -n 4 \"$ROOT/logs/install.log\")\"",
     "  rm -rf \"$APP\"; mv \"$APP.partial\" \"$APP\" || fail package \"Couldn't finish the install\"",
     "fi",
     "if [ -L \"$ROOT/current\" ] && [ \"$(readlink \"$ROOT/current\")\" != \"app/$VERSION\" ]; then ln -sfn \"$(readlink \"$ROOT/current\")\" \"$ROOT/previous\"; fi",
     "ln -sfn \"app/$VERSION\" \"$ROOT/current\"",
+    // Only the version now running and the one before it (to go back to) stay.
+    "prune",
     "if [ -f \"$ROOT/port\" ]; then P=$(cat \"$ROOT/port\"); else",
     `  P=$(node -e ${shellQuote(PORT_PICKER)} ${port}) || fail port "No free port near ${port}"`,
     "  printf '%s\\n' \"$P\" >\"$ROOT/port\"",
@@ -396,7 +468,7 @@ export function uninstallScript({ folder = DEFAULT_INSTALL_FOLDER, removeData = 
     "fi",
     removeData
       ? "rm -rf \"$ROOT\""
-      : "rm -rf \"$ROOT/app\" \"$ROOT/node\" \"$ROOT/current\" \"$ROOT/previous\" \"$ROOT/port\"",
+      : "rm -rf \"$ROOT/app\" \"$ROOT/node\" \"$ROOT/npm-cache\" \"$ROOT/current\" \"$ROOT/previous\" \"$ROOT/port\"",
     "say done",
   ].join("\n") + "\n";
 }
@@ -427,6 +499,6 @@ export function sshProblem(stderr) {
   if (/Permission denied|Too many authentication failures|no mutual signature/i.test(text)) return "auth";
   if (/Could not resolve hostname|Name or service not known|nodename nor servname/i.test(text)) return "resolve";
   if (/Connection refused/i.test(text)) return "refused";
-  if (/timed out|No route to host|Network is unreachable|Connection closed by|Connection reset/i.test(text)) return "unreachable";
+  if (/timed out|No route to host|Network is unreachable|Connection closed by|closed by remote host|Connection reset/i.test(text)) return "unreachable";
   return "other";
 }
