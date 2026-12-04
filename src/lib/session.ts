@@ -131,7 +131,7 @@ type DeviceBrowser = "edge" | "opera" | "chrome" | "firefox" | "safari" | "brows
 type DeviceOs = "iphone" | "ipad" | "android" | "mac" | "windows" | "linux";
 
 function deviceFromUserAgent(userAgent: string): { browser: DeviceBrowser; os?: DeviceOs } {
-  const browser: DeviceBrowser = /Edg\//.test(userAgent) ? "edge"
+  const browser: DeviceBrowser = /Edg(?:A|iOS)?\//.test(userAgent) ? "edge"
     : /OPR\//.test(userAgent) ? "opera"
     : /Chrome\//.test(userAgent) ? "chrome"
     : /Firefox\//.test(userAgent) ? "firefox"
