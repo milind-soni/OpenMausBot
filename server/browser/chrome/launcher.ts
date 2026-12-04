@@ -209,7 +209,10 @@ export class ChromeLauncher implements BrowserLaunch {
   }
 
   async ready(spec: LaunchSpec): Promise<void> {
-    if (!this.uses(spec)) return;
+    if (!this.uses(spec)) {
+      if (this.windowless && this.uses(spec, this.windowless)) throw new Error("Getting the browser ready. Try again in a moment.");
+      return;
+    }
     let timer: NodeJS.Timeout | undefined;
     const done = await Promise.race([
       this.prepare().then(() => true),
@@ -254,8 +257,8 @@ export class ChromeLauncher implements BrowserLaunch {
     return this.options.platform === "darwin" ? { ...this.options.env, HOME: userInfo().homedir } : this.options.env;
   }
 
-  private uses(spec: LaunchSpec): boolean {
-    return spec.env?.AGENT_BROWSER_EXECUTABLE_PATH === this.path && !attachesToChrome(spec.env);
+  private uses(spec: LaunchSpec, path = this.path): boolean {
+    return spec.env?.AGENT_BROWSER_EXECUTABLE_PATH === path && !attachesToChrome(spec.env);
   }
 
   private fresh(state: Ready): boolean {

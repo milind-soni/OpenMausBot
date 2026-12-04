@@ -439,6 +439,9 @@ describe("the Chrome launcher", () => {
     expect(first.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: earlyAndBlocked.windowless });
     await expect(first.ready(headless(earlyAndBlocked.windowless))).rejects.toThrow("Getting the browser ready. Try again in a moment.");
     expect(first.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: earlyAndBlocked.batch });
+    await expect(first.ready(headless(earlyAndBlocked.windowless)), "a call still carrying the launcher that was given up").rejects.toThrow("Getting the browser ready. Try again in a moment.");
+    await first.ready({ command: "/engine/agent-browser", env: { ...headless(earlyAndBlocked.windowless).env, AGENT_BROWSER_AUTO_CONNECT: "1" } });
+    await first.ready(headless("C:\\bundle\\chrome-headless-shell.exe"));
     await first.ready(headless(earlyAndBlocked.batch));
     expect(readFileSync(earlyAndBlocked.batch, "utf8")).toContain(earlyAndBlocked.exe);
   });
