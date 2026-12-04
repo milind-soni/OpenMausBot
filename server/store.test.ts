@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { soulFile, soulHash } from "./bot-folder.ts";
 import { flushProfileHistory, readHistory, recordProfileChange } from "./profile-versions.ts";
 import { DATA_DIR } from "./config.ts";
-import { mcpAuthFile, writeMcpAuthorization } from "./mcp-auth-files.ts";
+import { mcpAuthFile, mcpTurnLive, writeMcpAuthorization } from "./mcp-auth-files.ts";
 import { mcpStdioServer } from "./mcp-gate-config.ts";
 import {
   beginMemoryTurn,
@@ -56,7 +56,7 @@ describe("Store", () => {
   it("does not recreate a deleted conversation's credential from a delayed turn", () => {
     const store = new Store(selection), bot = store.createBot(), task = store.createTask(bot.id)!;
     const file = mcpAuthFile(DATA_DIR, bot.id, task.threadId, "docs");
-    const auth = { threadId: task.threadId, botId: bot.id, name: "docs", current: () => store.mcpTurnLive(bot.id, task.threadId) };
+    const auth = { threadId: task.threadId, botId: bot.id, name: "docs", current: () => mcpTurnLive(store, bot.id, task.threadId) };
     const server = { type: "http", url: "https://example.test/mcp", headers: { Authorization: "Bearer test" } };
     mcpStdioServer(server, { auth });
     expect(existsSync(file)).toBe(true);
@@ -70,14 +70,14 @@ describe("Store", () => {
     const group = store.createGroup("Team", [bot.id, other.id]), thread = group.threadId;
     const gone = mcpAuthFile(DATA_DIR, bot.id, thread, "docs"), kept = mcpAuthFile(DATA_DIR, other.id, thread, "docs");
     const server = { type: "http", url: "https://example.test/mcp", headers: { Authorization: "Bearer test" } };
-    const auth = { threadId: thread, botId: bot.id, name: "docs", current: () => store.mcpTurnLive(bot.id, thread, group.id) };
+    const auth = { threadId: thread, botId: bot.id, name: "docs", current: () => mcpTurnLive(store, bot.id, thread, group.id) };
     mcpStdioServer(server, { auth });
     writeMcpAuthorization(kept, "Bearer other");
     store.deleteBot(bot.id);
     mcpStdioServer(server, { auth });
     expect(existsSync(gone)).toBe(false);
     expect(readFileSync(kept, "utf8")).toBe("Bearer other");
-    expect(store.mcpTurnLive(other.id, thread, group.id)).toBe(true);
+    expect(mcpTurnLive(store, other.id, thread, group.id)).toBe(true);
   });
 
   it("retains tool selection across restarts and distinguishes clearing from no tools", () => {

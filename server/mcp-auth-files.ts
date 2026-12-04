@@ -3,6 +3,11 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, type Dirent } from "node:
 import { dirname, join } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
+import type { Store } from "./store.ts";
+
+export function mcpTurnLive(store: Store, botId: string, threadId: string, groupId?: string): boolean {
+  return groupId ? Boolean(store.bots.find((bot) => bot.id === botId) && store.groupByThread(threadId)?.id === groupId) : Boolean(store.taskByThread(botId, threadId));
+}
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 24);
 const BEARER_FILE = "bearer";

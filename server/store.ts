@@ -10,8 +10,7 @@ import { ensureSections, readSections, changeEmptySection, reorderSectionNames }
 import type { TeamComputers } from "./team-computers.ts";
 import { removeBotFolder, soulFile, soulHash, writeSoulMirror } from "./bot-folder.ts"; import { ACTIVITY_BUSY, RoomActivities } from "./room-activities.ts";
 import type { BotProfilePatch } from "./bot-profile.ts";
-import { DATA_DIR, EVENTS_DIR, NATIVE_DIR, loadBrowserProfileIdAliases } from "./config.ts";
-import { forgetMcpBotAuthorization, forgetMcpThreadAuthorization } from "./mcp-auth-files.ts";
+import { DATA_DIR, EVENTS_DIR, NATIVE_DIR, loadBrowserProfileIdAliases } from "./config.ts"; import { forgetMcpBotAuthorization, forgetMcpThreadAuthorization } from "./mcp-auth-files.ts";
 import * as mdb from "./message-db.ts";
 import { forgetBotMemoryJournal, journalFile } from "./memory-journal.ts";
 import { runCommand, type Command } from "./commands.ts";
@@ -73,7 +72,6 @@ export type GroupWirePrivateKeys = "installedPackage";
 export type GroupWireProjection = Omit<GroupRecord, GroupWirePrivateKeys> & Pick<WireGroup, "usage"> & { working: boolean };
 export type GroupWireProjectionIsExact = AssertExact<WireGroup, GroupWireProjection> & AssertSameKeys<WireGroup, GroupWireProjection>;
 export const groupWireProjectionIsExact: GroupWireProjectionIsExact = true;
-
 // Unicode counts a lone digit, skin tone or regional indicator as an emoji component, not an emoji.
 const projectEmojiPattern = new RegExp("^(?!\\p{Emoji_Component}$)(?:\\p{RGI_Emoji}|[\\p{Emoji}--\\p{Emoji_Component}])$", "v");
 export function isProjectEmoji(value: unknown): value is string {
@@ -1972,10 +1970,6 @@ export class Store {
 
   taskByThread(botId: string, threadId: string): TaskRecord | undefined {
     return this.own(botId)?.tasks?.find((t) => t.threadId === threadId);
-  }
-
-  mcpTurnLive(botId: string, threadId: string, groupId?: string): boolean {
-    return groupId ? Boolean(this.own(botId) && this.groupByThread(threadId)?.id === groupId) : Boolean(this.taskByThread(botId, threadId));
   }
 
   workThread(botId: string, fromBotId: string, fromThreadId: string, roomLane = false, also: (task: TaskRecord) => boolean = () => true): TaskRecord | undefined {
