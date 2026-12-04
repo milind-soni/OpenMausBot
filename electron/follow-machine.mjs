@@ -1,6 +1,6 @@
 export const OFF = Object.freeze({ kind: "off" });
 
-const session = (state) => ({ botId: state.botId, home: state.home });
+const session = (state) => ({ botId: state.botId, homeOrigin: state.homeOrigin });
 
 function apply(state, event) {
   const { kind } = state;
@@ -38,10 +38,10 @@ function apply(state, event) {
 
 export function transition(state, event) {
   if (event.type === "start") {
-    const flyingOut = { kind: "flying-out", botId: event.botId, home: event.home };
-    if (state.kind === "off" || state.kind === "flying-home") return { state: flyingOut, leaving: null };
-    if (state.botId === event.botId) return { state, leaving: null };
-    return { state: flyingOut, leaving: state.botId };
+    const flyingOut = { kind: "flying-out", botId: event.botId, homeOrigin: event.homeOrigin };
+    if (state.kind === "off" || state.kind === "flying-home") return { state: flyingOut, displacedBotId: null };
+    if (state.botId === event.botId) return { state, displacedBotId: null };
+    return { state: flyingOut, displacedBotId: state.botId };
   }
-  return { state: apply(state, event), leaving: null };
+  return { state: apply(state, event), displacedBotId: null };
 }

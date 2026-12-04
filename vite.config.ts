@@ -4,6 +4,7 @@ import type { Connect, Plugin } from "vite";
 import { configDefaults, defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { ENTRY_PAGES } from "./shared/entry-pages.ts";
 import { DurationSequencer } from "./scripts/testing/duration-sequencer.ts";
 import { hostE2eOnly, portableE2eFiles } from "./scripts/testing/host-e2e.ts";
 import { hostTimeout } from "./server/testing/host-timeout.ts";
@@ -18,11 +19,9 @@ const root = fileURLToPath(new URL(".", import.meta.url));
 const workers = Number(process.env.OMB_VITEST_WORKERS) || 1;
 const page = (file: string) => fileURLToPath(new URL(file, import.meta.url));
 
-const ENTRY_PAGES = ["/rail", "/follow"];
-
 function entryPages(): Plugin {
   const rewrite: Connect.NextHandleFunction = (req, _res, next) => {
-    const route = ENTRY_PAGES.find((page) => req.url === page || req.url?.startsWith(`${page}?`));
+    const route = ENTRY_PAGES.map((name) => `/${name}`).find((path) => req.url === path || req.url?.startsWith(`${path}?`));
     if (route) req.url = `${route}.html${req.url!.slice(route.length)}`;
     next();
   };
@@ -50,7 +49,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), entryPages()],
   build: {
     rollupOptions: {
-      input: { index: page("./index.html"), rail: page("./rail.html"), follow: page("./follow.html") },
+      input: { index: page("./index.html"), ...Object.fromEntries(ENTRY_PAGES.map((name) => [name, page(`./${name}.html`)])) },
       output: {
         manualChunks(id) {
           if (/[\\/]src[\\/]locales[\\/]en\.json$/.test(id)) return "locale-en";

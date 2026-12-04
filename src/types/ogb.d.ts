@@ -143,7 +143,7 @@ const __APP_VERSION__: string;
   }
 
   interface FollowBridge {
-    onState(callback: (state: import("../../electron/follow-machine.mjs").FollowState) => void): () => void;
+    onState(callback: (state: import("../../shared/follow-state").FollowState) => void): () => void;
     openChat(): void;
     menu(): void;
     report(kind: string, detail?: unknown): void;
