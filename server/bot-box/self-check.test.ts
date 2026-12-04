@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { BotBox, BOX_EGRESS_PORT, type WrappedSpawn } from "./box.ts";
+import { BotBox, type WrappedSpawn } from "./box.ts";
 import { isElectronRuntime, probeNodeEnv, runBoxSelfCheck } from "./self-check.ts";
 
 function stubElectronVersion(version: string | undefined, run: () => void | Promise<void>): void | Promise<void> {
@@ -70,118 +70,126 @@ describe("runBoxSelfCheck subprocess environment on Linux", () => {
     const dir = mkdtempSync(join(tmpdir(), "omb-selfcheck-electron-"));
     dirs.push(dir);
     const root = join(dir, "work");
-    const logPath = join(dir, "bwrap-calls.jsonl");
+    const modeFile = join(dir, "probe-mode.txt");
+    const requireFile = join(dir, "require-run-as-node.txt");
     const fakeBwrap = join(dir, "fake-bwrap.sh");
     const fakeProbe = join(dir, "fake-probe.mjs");
     mkdirSync(root, { recursive: true });
+    writeFileSync(modeFile, "pass");
+    writeFileSync(requireFile, "1");
 
     writeFileSync(fakeProbe, [
-      "import { appendFileSync } from 'node:fs';",
-      `appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ runAsNode: process.env.ELECTRON_RUN_AS_NODE ?? null, argv: process.argv.slice(2), port: ${BOX_EGRESS_PORT} }) + '\\n');`,
-      "const mode = process.env.OMB_FAKE_PROBE_MODE ?? 'pass';",
+      "import { readFileSync } from 'node:fs';",
+      `const mode = readFileSync(${JSON.stringify(modeFile)}, 'utf8').trim();`,
       "if (mode === 'badjson') { process.exit(1); }",
       "if (mode === 'fail') { console.log(JSON.stringify({ results: [{ id: 'secret-not-in-env', ok: false, detail: 'leaked' }] })); process.exit(0); }",
       "console.log(JSON.stringify({ results: [{ id: 'engine-runs', ok: true, detail: 'ok' }] }));",
     ].join("\n"));
 
-    // Fake bwrap asserts Electron binary contract: if fake Electron flag is expected cleanly via ELECTRON_RUN_AS_NODE=1, run fakeProbe via real Node.
+    // Fake bwrap reads fixture control files (because wrapped.env filters unlisted env vars) and asserts Electron RunAsNode contract.
     writeFileSync(fakeBwrap, [
       "#!/bin/sh",
-      `echo "$@" >> ${JSON.stringify(join(dir, "bwrap-argv.txt"))}`,
-      `printf '%s\n' "$ELECTRON_RUN_AS_NODE" >> ${JSON.stringify(join(dir, "bwrap-env.txt"))}`,
-      'if [ "$OMB_REQUIRE_RUN_AS_NODE" = "1" ] && [ "$ELECTRON_RUN_AS_NODE" != "1" ]; then',
+      `printf '%s\\n' "$*" >> ${JSON.stringify(join(dir, "bwrap-argv.txt"))}`,
+      `printf '%s\\n' "\${ELECTRON_RUN_AS_NODE:-<unset>}" >> ${JSON.stringify(join(dir, "bwrap-env.txt"))}`,
+      `req=$(cat ${JSON.stringify(requireFile)})`,
+      'if [ "$req" = "1" ] && [ "$ELECTRON_RUN_AS_NODE" != "1" ]; then',
       "  exit 1",
       "fi",
       `exec ${JSON.stringify(process.execPath)} ${JSON.stringify(fakeProbe)}`,
     ].join("\n"));
     chmodSync(fakeBwrap, 0o755);
 
-    const prevRequire = process.env.OMB_REQUIRE_RUN_AS_NODE;
-    const prevMode = process.env.OMB_FAKE_PROBE_MODE;
-    process.env.OMB_REQUIRE_RUN_AS_NODE = "1";
-    try {
-      await stubElectronVersion("43.8.13", async () => {
-        const withSocat = await runBoxSelfCheck({
-          bwrap: fakeBwrap,
-          bridge: { socat: "/usr/bin/socat", bridgeScript: "/app/box-bridge.js", node: process.execPath },
-          probeScript: fakeProbe,
-          root,
-          denyEnv: new Set(),
-          publicTarget: null,
-          broker: false,
-          codeRoots: [dir],
-        });
-        expect(withSocat.error).toBeUndefined();
-        expect(withSocat.passed).toBe(1);
-
-        const withNodeBridge = await runBoxSelfCheck({
-          bwrap: fakeBwrap,
-          bridge: { socat: null, bridgeScript: "/app/box-bridge.js", node: process.execPath },
-          probeScript: fakeProbe,
-          root,
-          denyEnv: new Set(),
-          publicTarget: null,
-          broker: false,
-          codeRoots: [dir],
-        });
-        expect(withNodeBridge.error).toBeUndefined();
-        expect(withNodeBridge.passed).toBe(1);
-
-        const argvLines = readFileSync(join(dir, "bwrap-argv.txt"), "utf8").trim().split("\n");
-        expect(argvLines[1]).not.toContain("--clear-run-as-node");
-
-        process.env.OMB_FAKE_PROBE_MODE = "fail";
-        const mandatoryFail = await runBoxSelfCheck({
-          bwrap: fakeBwrap,
-          bridge: { socat: "/usr/bin/socat", bridgeScript: "/app/box-bridge.js", node: process.execPath },
-          probeScript: fakeProbe,
-          root,
-          denyEnv: new Set(),
-          publicTarget: null,
-          broker: false,
-          codeRoots: [dir],
-        });
-        expect(mandatoryFail.failed).toEqual(["secret-not-in-env"]);
-        expect(mandatoryFail.passed).toBe(0);
-
-        process.env.OMB_FAKE_PROBE_MODE = "badjson";
-        const badJson = await runBoxSelfCheck({
-          bwrap: fakeBwrap,
-          bridge: { socat: "/usr/bin/socat", bridgeScript: "/app/box-bridge.js", node: process.execPath },
-          probeScript: fakeProbe,
-          root,
-          denyEnv: new Set(),
-          publicTarget: null,
-          broker: false,
-          codeRoots: [dir],
-        });
-        expect(badJson.passed).toBe(0);
-        expect(badJson.total).toBe(0);
-        expect(badJson.error).toBeTruthy();
+    await stubElectronVersion("43.8.13", async () => {
+      const withSocat = await runBoxSelfCheck({
+        bwrap: fakeBwrap,
+        bridge: { socat: "/usr/bin/socat", bridgeScript: "/app/box-bridge.js", node: process.execPath },
+        probeScript: fakeProbe,
+        root,
+        denyEnv: new Set(),
+        publicTarget: null,
+        broker: false,
+        codeRoots: [dir],
       });
+      expect(withSocat.error).toBeUndefined();
+      expect(withSocat.passed).toBe(1);
 
-      delete process.env.OMB_FAKE_PROBE_MODE;
-      delete process.env.OMB_REQUIRE_RUN_AS_NODE;
-      await stubElectronVersion(undefined, async () => {
-        const plainNode = await runBoxSelfCheck({
-          bwrap: fakeBwrap,
-          bridge: { socat: "/usr/bin/socat", bridgeScript: "/app/box-bridge.js", node: process.execPath },
-          probeScript: fakeProbe,
-          root,
-          denyEnv: new Set(),
-          publicTarget: null,
-          broker: false,
-          codeRoots: [dir],
-        });
-        expect(plainNode.error).toBeUndefined();
-        const envLines = readFileSync(join(dir, "bwrap-env.txt"), "utf8").split("\n");
-        expect(envLines.at(-2)).toBe("");
+      const withNodeBridge = await runBoxSelfCheck({
+        bwrap: fakeBwrap,
+        bridge: { socat: null, bridgeScript: "/app/box-bridge.js", node: process.execPath },
+        probeScript: fakeProbe,
+        root,
+        denyEnv: new Set(),
+        publicTarget: null,
+        broker: false,
+        codeRoots: [dir],
       });
-    } finally {
-      if (prevRequire === undefined) delete process.env.OMB_REQUIRE_RUN_AS_NODE;
-      else process.env.OMB_REQUIRE_RUN_AS_NODE = prevRequire;
-      if (prevMode === undefined) delete process.env.OMB_FAKE_PROBE_MODE;
-      else process.env.OMB_FAKE_PROBE_MODE = prevMode;
-    }
+      expect(withNodeBridge.error).toBeUndefined();
+      expect(withNodeBridge.passed).toBe(1);
+
+      const argvLines = readFileSync(join(dir, "bwrap-argv.txt"), "utf8").trim().split("\n");
+      expect(argvLines[1]).not.toContain("--clear-run-as-node");
+
+      writeFileSync(modeFile, "fail");
+      const mandatoryFail = await runBoxSelfCheck({
+        bwrap: fakeBwrap,
+        bridge: { socat: "/usr/bin/socat", bridgeScript: "/app/box-bridge.js", node: process.execPath },
+        probeScript: fakeProbe,
+        root,
+        denyEnv: new Set(),
+        publicTarget: null,
+        broker: false,
+        codeRoots: [dir],
+      });
+      expect(mandatoryFail.failed).toEqual(["secret-not-in-env"]);
+      expect(mandatoryFail.passed).toBe(0);
+
+      writeFileSync(modeFile, "badjson");
+      const badJson = await runBoxSelfCheck({
+        bwrap: fakeBwrap,
+        bridge: { socat: "/usr/bin/socat", bridgeScript: "/app/box-bridge.js", node: process.execPath },
+        probeScript: fakeProbe,
+        root,
+        denyEnv: new Set(),
+        publicTarget: null,
+        broker: false,
+        codeRoots: [dir],
+      });
+      expect(badJson.passed).toBe(0);
+      expect(badJson.total).toBe(0);
+      expect(badJson.error).toBeTruthy();
+    });
+
+    writeFileSync(modeFile, "pass");
+    await stubElectronVersion(undefined, async () => {
+      const missingFlagRejected = await runBoxSelfCheck({
+        bwrap: fakeBwrap,
+        bridge: { socat: "/usr/bin/socat", bridgeScript: "/app/box-bridge.js", node: process.execPath },
+        probeScript: fakeProbe,
+        root,
+        denyEnv: new Set(),
+        publicTarget: null,
+        broker: false,
+        codeRoots: [dir],
+      });
+      expect(missingFlagRejected.passed).toBe(0);
+      expect(missingFlagRejected.total).toBe(0);
+      expect(missingFlagRejected.error).toBeTruthy();
+
+      writeFileSync(requireFile, "0");
+      const plainNode = await runBoxSelfCheck({
+        bwrap: fakeBwrap,
+        bridge: { socat: "/usr/bin/socat", bridgeScript: "/app/box-bridge.js", node: process.execPath },
+        probeScript: fakeProbe,
+        root,
+        denyEnv: new Set(),
+        publicTarget: null,
+        broker: false,
+        codeRoots: [dir],
+      });
+      expect(plainNode.error).toBeUndefined();
+      expect(plainNode.passed).toBe(1);
+      const envLines = readFileSync(join(dir, "bwrap-env.txt"), "utf8").trim().split("\n");
+      expect(envLines.at(-1)).toBe("<unset>");
+    });
   });
 });
