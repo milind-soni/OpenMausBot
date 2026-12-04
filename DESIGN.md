@@ -283,16 +283,18 @@ element's job and never a pixel value:
   ring at rest and gets it back on hover and focus.
 - **Simple's chat header has no band.** The transcript runs up to the
   window's top edge under the floating pill and buttons and fades in, in even
-  steps, over the header's 60px (a mask on the scroller, so any skin's ground
-  shows through). A solid band cut messages off at the header; the floating
-  controls already carry their own lift. Advanced keeps its band.
+  steps, over the header's 60px (over its bottom 12px on a phone, so nothing
+  shows behind the controls across the narrow row; a mask on the scroller, so
+  any skin's ground shows through). A solid band cut messages off at the
+  header; the floating controls already carry their own lift. Advanced keeps
+  its band, fading out over its bottom 12px on a phone.
 - **The composer is cut into the transcript.** Plain canvas starts at the
   composer's middle, so a message scrolling under it runs on into the corners
   around the composer's top half and meets its curve; the composer's lower half
   and the strip under it sit on solid canvas, and nothing shows below it.
   Starting that canvas at the composer's top edge cut messages off in a
-  straight line and squared off its corners. Simple's phone row, whose + stands
-  apart from the pill, keeps canvas from its top edge.
+  straight line and squared off its corners. The phone row, whose + stands
+  apart from the pill in both modes, keeps canvas from its top edge.
 - **Borders are 1px `hairline`.** Panes meet on a 0.5px `edge`. An element in
   the page gets a border or a tint, not both, and no shadow. Floating surfaces
   take their surface class, which already balances all three. One exception:
