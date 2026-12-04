@@ -28,7 +28,7 @@ import {
 } from "./routine-recovery.ts";
 import { askOf, settleAsk, waitingFor, type RoutineRunAsk } from "./routine-waits.ts";
 import { failsLikeLastOutcome, outcomesNewestFirst } from "./routine-outcomes.ts"; import { createRunGate, type RunPreparation } from "./routine-run-gate.ts";
-import { busyWait, markStop, RunClock, runOverLimit, SlowStops, withBoundedStops, type StopState } from "./routine-bounds.ts"; import { keepUnreadableAside, readRoutineFile, UNREADABLE_RETRY_MS } from "./routine-file.ts";
+import { busyWait, markStop, RunClock, runOverLimit, SlowStops, withBoundedStops, type StopState } from "./routine-bounds.ts"; import { keepUnreadableAside, readRoutineFile, routineDocumentOf, UNREADABLE_RETRY_MS } from "./routine-file.ts";
 import { noStartAlert, noStartSpacing, turnBackOn } from "./routine-no-start.ts"; import { afterRunSpacing, failureSpacingAlert, runSpacing } from "./routine-failure-spacing.ts"; import { blockingRun, recordSkip, type RoutineSkips } from "./routine-skips.ts";
 import { restartRetryAt, startupDecision } from "./routine-restarts.ts"; import { routineHealthOf, type RoutineHealth } from "./routine-health.ts"; import { Occurrences, ROUTINE_TURN_GONE } from "./routine-occurrences.ts"; import type { Occurrence } from "./routine-ledger.ts";
 import { CATCH_UP_MS, planOccurrence, settleRestored, staggered } from "./routine-catch-up.ts"; import { evictRuns } from "./routine-run-history.ts"; import { RunWatch } from "./routine-run-watch.ts"; import { scheduleSection, type ScheduleSection } from "./routine-schedule-report.ts";
@@ -200,20 +200,6 @@ export interface RoutineInput {
   deliver?: RoutineDelivery | null;
   resultsThreadId?: string | null; computer?: RoutineComputer | null;
 }
-
-interface RoutineFile {
-  version: 1;
-  frozenResultsCleared?: true;
-  routines: Routine[];
-  runs: RoutineRun[];
-  routineRequestReceipts?: RoutineRequestReceipt[];
-  webhookRunReceipts?: EventRunReceipt[];
-  startupLaunchId?: string;
-  noStartOffsChecked?: true;
-  ownerNotices?: RoutineOwnerNotice[];
-  holds?: RoutineHoldCause[];
-}
-
 
 export type RoutineRequestOwner = Pick<RoutineRequestReceipt, "requestId" | "messageId" | "botId" | "threadId">;
 
@@ -1537,17 +1523,18 @@ export class RoutineManager {
     if (this.unreadable) { this.progress.written(); return; }
     evictRuns(this.runs, MAX_RUNS); const recordOccurrences = this.ledger.observe(this.routines, this.runs);
     mkdirSync(dirname(this.file), { recursive: true });
-    this.disk.write(JSON.stringify({
-      version: 1,
-      ...(this.frozenPending ? {} : { frozenResultsCleared: true }),
-      routines: [...this.routines, ...this.unloadedRoutines],
+    this.disk.write(JSON.stringify(routineDocumentOf({
+      frozenPending: this.frozenPending,
+      routines: this.routines,
+      unloadedRoutines: this.unloadedRoutines,
       runs: this.runs,
       routineRequestReceipts: this.routineRequestReceipts,
       webhookRunReceipts: this.webhookRunReceipts,
-      ...(this.startupLaunchId === undefined ? {} : { startupLaunchId: this.startupLaunchId }), ...(this.noStartOffsChecked ? { noStartOffsChecked: true } : {}),
-      ...(this.ownerNotices.length ? { ownerNotices: this.ownerNotices } : {}),
-      ...(this.holds.length ? { holds: this.holds } : {}),
-    } satisfies RoutineFile));
+      startupLaunchId: this.startupLaunchId,
+      noStartOffsChecked: this.noStartOffsChecked,
+      ownerNotices: this.ownerNotices,
+      holds: this.holds,
+    })));
     this.progress.written(); recordOccurrences();
   }
 }
