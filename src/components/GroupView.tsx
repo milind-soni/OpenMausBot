@@ -506,6 +506,8 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
       <div
         ref={scrollRef}
         className="glass-scroller h-full overflow-x-hidden overflow-y-auto px-4 [overflow-anchor:none]"
+        data-composer-cut=""
+        style={composerDock.cut}
         {...scrollHandlers}
       >
         <div
