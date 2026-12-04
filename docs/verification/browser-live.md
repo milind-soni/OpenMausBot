@@ -98,10 +98,12 @@ UI and harness, then removes its temporary data; the server log remains.
    snapshot shows `••••••`.
 10. 1Password (only with a test account and a test vault, never a real one):
    connect a service account limited to one vault holding a test Login item
-   for the test page's site. Its row appears read-only, marked From
-   1Password; `fill_login` fills it like a saved login. Pick another bot for
-   the vault under 1Password in Settings → Vault: Pepper no longer lists or
-   fills it. Unit tests use a fake SDK and reach no network.
+   for the test page's site. The dialog checks the pasted key first and
+   names the vaults it reads (*This key can read: …*) before **Connect
+   1Password** keeps it. Its row appears read-only, marked From
+   1Password; `fill_login` fills it like a saved login. In Advanced mode,
+   pick another bot for the vault under 1Password in Settings → Vault:
+   Pepper no longer lists or fills it. Unit tests use a fake SDK and reach no network.
 
 11. Page dialogs: give the test page a button that calls `confirm()`, take control and press it. The question shows over
    the page within a second, with Dismiss and Accept, only in the view that holds the browser. Answering lets the click
