@@ -122,7 +122,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
     instanceId: string, fresh?: boolean, allowEnv?: readonly string[],
   ): ModelCatalog | Promise<ModelCatalog>;
   /** Some managed agents are not probed at app startup; their Refresh is the only lookup. */
-  resolveModelsOnCreate?: boolean;
+  resolveModelsOnCreate?: boolean; /** resolveModels reads only the engine's settings file, never its CLI: read it at each start, not an earlier start's saved list. */ modelsFromSettingsFile?: boolean;
   /** Native-protocol log label, e.g. "grok.acp". */
   nativeSource: string;
   /** Whether models behind this CLI can consume a referenced image. */
@@ -347,12 +347,12 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
       const catalog = acpModelCatalog({
         instanceId,
         fixed: support.models,
-        startFromSaved: Boolean(support.resolveModels) && support.resolveModelsOnCreate === false,
+        startFromSaved: Boolean(support.resolveModels) && (support.resolveModelsOnCreate === false || support.modelsFromSettingsFile === true),
         resolve: support.resolveModels && ((fresh) => { const env = childEnv(); return support.resolveModels!(env, config, instanceId, fresh, instanceEnvNames(input.environment, env)); }),
         explain: (error) => acpDiscoveryProblem(error, support.classifyError) });
       const refreshModels = (fresh?: boolean) => catalog.refresh(fresh);
       let startupModelRefresh: Promise<void> | null = null, startupSaved = false;
-      if (support.resolveModels && support.resolveModelsOnCreate !== false) {
+      if (support.resolveModels && support.resolveModelsOnCreate !== false && !support.modelsFromSettingsFile) {
         startupModelRefresh = (await openStartupModelCatalog({
           instanceId,
           use: (saved) => { catalog.models = saved; startupSaved = true; },
