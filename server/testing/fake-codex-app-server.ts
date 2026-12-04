@@ -328,6 +328,12 @@ const mcpMounts = (): Record<string, Record<string, unknown>> => {
     if (!match) return;
     (mounts[match[1]!] ??= {})[match[2]!] = tomlValue(match[3]!);
   });
+  // codex-cli 0.172.0 merges a thread's dotted `mcp_servers.*` config keys over the command line's, key by key.
+  const thread = [...calls].reverse().find((call) => call.method === "thread/start" || call.method === "thread/resume");
+  for (const [key, value] of Object.entries((thread?.params as { config?: Record<string, unknown> } | null)?.config ?? {})) {
+    const match = /^mcp_servers\.([^.]+)\.([^.]+)$/.exec(key);
+    if (match) (mounts[match[1]!] ??= {})[match[2]!] = value;
+  }
   return mounts;
 };
 const mcpError = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 500);

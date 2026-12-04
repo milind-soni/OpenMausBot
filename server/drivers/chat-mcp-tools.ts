@@ -18,8 +18,9 @@ import { chatImage, type ChatImagePart } from "./chat-images.ts";
 import { CALL_TOOL, DESCRIBE_TOOL, SEARCH_TOOL, ToolDirectory, directoryCallTarget, isDirectoryTool, type CatalogTool, type DirectoryResult } from "../mcp-directory.ts";
 import { AppObserver, modelVisible, withUiExtension } from "../mcp-app-observer.ts";
 import { appMountFor, mcpStdioServer } from "../mcp-gate-config.ts";
-import { REMOTE_MCP_STARTUP_MS, remoteMcpSpec } from "../mcp-http.ts";
+import { REMOTE_MCP_STARTUP_MS, remoteMcpSpec, sameRemoteServerKey } from "../mcp-http.ts";
 import { MAX_MCP_SERVERS_TOTAL } from "../mcp-registry.ts";
+import { startSlots } from "../start-slots.ts";
 import { startCheckTimeout } from "../mcp-start-time.ts";
 import { compileToolSchema, schemaProblems, serverToolValidator, type ServerToolCheck } from "../mcp-schema-validator.ts";
 import { fitToolList, withoutDanglingReferences } from "../mcp-tool-schema.ts";
@@ -81,6 +82,7 @@ function chatToolName(server: string, tool: string): string {
   return `${server}_${tool}`.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 64) || "mcp_tool";
 }
 const STARTUP_MS = 8_000;
+export const CONFIGURED_STARTS_AT_ONCE = 8;
 /** A small Cloud home that is busy can take this long to load Node and a server's own imports. */
 const CLOUD_STARTUP_MS = 30_000;
 /** Windows starts each of the app's built-ins as its own Electron process, all at once, and scans each new executable first. */
@@ -544,14 +546,6 @@ function checkedTools(tools: readonly unknown[], server: string): CheckedTool[] 
   });
 }
 
-/** Two configured URL servers are the same when they share the address and every header, the sign-in among them. */
-function sameServerKey(server: unknown): string | undefined {
-  const remote = remoteMcpSpec(server);
-  if (!remote) return undefined;
-  const headers = Object.entries(remote.headers).map(([name, value]) => [name.toLowerCase(), value]).sort(([a], [b]) => a! < b! ? -1 : a! > b! ? 1 : 0);
-  return JSON.stringify([new URL(remote.url).href, headers]);
-}
-
 function uniqueName(base: string, taken: (name: string) => boolean): string {
   let name = base;
   for (let index = 2; taken(name); index += 1) { const suffix = `_${index}`; name = base.slice(0, 64 - suffix.length) + suffix; }
@@ -613,7 +607,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
   for (const [name, server] of Object.entries(integrations?.custom ?? {})) {
     if (!eligible(name)) continue;
     // A selection names each server's tools, so with one every server keeps its own name.
-    const key = scope === undefined ? sameServerKey(server) : undefined;
+    const key = scope === undefined ? sameRemoteServerKey(server) : undefined;
     const first = key === undefined ? undefined : firstOf.get(key);
     if (first) { first.same.push(name); continue; }
     if (key !== undefined) firstOf.set(key, { server: name, same: [] });
@@ -814,8 +808,11 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
         || servers.filter(([other]) => other === name).length > 1 || options.waitFor?.has(name) === true;
     };
     const waitAll = !options.background || !servers.some(([, descriptor]) => descriptor === agentsServer);
-    // Concurrent starts, consumed in config order so names and collision suffixes stay stable.
-    const mounts = servers.map(async ([name, descriptor], index): Promise<Mounted> => {
+    // Configured servers start CONFIGURED_STARTS_AT_ONCE at a time, those the turn waits for first; all are consumed in
+    // config order so names and collision suffixes stay stable.
+    const slot = startSlots(CONFIGURED_STARTS_AT_ONCE), mounts: Array<Promise<Mounted>> = [];
+    const start = async (index: number): Promise<Mounted> => {
+      const [name, descriptor] = servers[index]!;
       if (signal.aborted || closed) throw aborted();
       const client = new ChatMcpClient(descriptor, computerUse, index >= builtIns);
       clients.push(client);
@@ -841,7 +838,10 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
       const origin: ToolOrigin = { client, server: name, launch, builtInBrowser: descriptor === integrations?.browser, agents: descriptor === agentsServer,
         hostComputer, required: index < builtIns && mustHave(descriptor), searched: searchable.has(name), ...(host?.state === "pending" ? { ready: host.ready } : {}) };
       return { origin, tools, host };
-    });
+    };
+    for (const first of [true, false]) for (const index of servers.keys()) {
+      if (mounts[index] === undefined && (index < builtIns || waitAll || waited(index)) === first) mounts[index] = index < builtIns ? start(index) : slot(() => start(index));
+    }
     const settled = mounts.map((mount, index) => mount.then((value) => { outcomes[index] = { status: "fulfilled", value }; },
       (reason: unknown) => { outcomes[index] = { status: "rejected", reason }; }).then(() => options.onSettled?.(servers[index]![0])));
     await Promise.all(settled.filter((_, index) => waitAll || waited(index)));
