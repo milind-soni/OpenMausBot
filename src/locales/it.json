@@ -12701,5 +12701,17 @@
   "team.defaults.soulPlaceholder": "Istruzioni facoltative precompilate per i nuovi bot di questo dipartimento…",
   "team.defaults.inherit": "Nessun valore predefinito",
   "team.defaults.appliedHint": "I nuovi bot in {department} partono con i valori predefiniti del dipartimento.",
-  "team.defaults.saveFailed": "Non è stato possibile salvare i valori predefiniti del dipartimento."
+  "team.defaults.saveFailed": "Non è stato possibile salvare i valori predefiniti del dipartimento.",
+  "engineSetup.antigravity.ownCliHere": "Usa l'Antigravity CLI {version} che hai installato su questo computer.",
+  "engineSetup.antigravity.ownCliOn": "Usa l'Antigravity CLI {version} che hai installato su {place}.",
+  "engineSetup.antigravity.ownCliInstall": "Installa la copia di {app}",
+  "engineSetup.antigravity.ownCliInstallHint": "{app} scarica l'Antigravity CLI di Google e la tiene aggiornata. La tua resta com'è.",
+  "accounts.claude.step1Open": "1. Apri la pagina di accesso di Claude e accedi",
+  "engineSetup.openGoogle": "Apri l'accesso con Google",
+  "engineSetup.antigravitySlowLink": "L'avvio di Antigravity può richiedere fino a 90 secondi. Il link di accesso compare qui quando è pronto.",
+  "engineSetup.signInSavedOn": "Accederai in questo browser. L'accesso viene salvato su {place}.",
+  "engineSetup.copyLink": "Copia link",
+  "engineSetup.antigravity.oldCli": "L'Antigravity CLI in {path} è la {version}, ma serve la 1.5.1 o successiva. Installa qui la copia di {app} o aggiorna la tua.",
+  "engineSetup.installDownloading": "Download in corso… {done} di {total} MB",
+  "engineSetup.installChecking": "Verifico che si avvii…"
 }

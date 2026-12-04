@@ -7620,5 +7620,17 @@
   "serverError.auth.proxyPair": "запрещено: этот запрос пришёл через прокси (сопрягите это устройство, чтобы пользоваться сервером снаружи)",
   "serverError.auth.loopbackPair": "запрещено: требуется хост loopback (сопрягите это устройство, чтобы пользоваться сервером с другой машины)",
   "serverError.auth.lacksScope": "запрещено: этой сессии не хватает области {scope}",
-  "shortcuts.focus-composer": "Перейти к полю ввода чата"
+  "shortcuts.focus-composer": "Перейти к полю ввода чата",
+  "engineSetup.antigravity.ownCliHere": "Использует Antigravity CLI {version}, установленный вами на этом компьютере.",
+  "engineSetup.antigravity.ownCliOn": "Использует Antigravity CLI {version}, установленный вами на {place}.",
+  "engineSetup.antigravity.ownCliInstall": "Установить копию {app}",
+  "engineSetup.antigravity.ownCliInstallHint": "{app} скачивает Antigravity CLI от Google и обновляет его. Ваш остаётся как есть.",
+  "accounts.claude.step1Open": "1. Откройте страницу входа Claude и войдите",
+  "engineSetup.openGoogle": "Открыть вход через Google",
+  "engineSetup.antigravitySlowLink": "Запуск Antigravity может занять до 90 секунд. Ссылка для входа появится здесь, когда всё будет готово.",
+  "engineSetup.signInSavedOn": "Вы войдёте в этом браузере. Вход сохраняется на {place}.",
+  "engineSetup.copyLink": "Копировать ссылку",
+  "engineSetup.antigravity.oldCli": "Antigravity CLI в {path} версии {version}, а нужна 1.5.1 или новее. Установите здесь копию {app} или обновите свою.",
+  "engineSetup.installDownloading": "Загрузка… {done} из {total} МБ",
+  "engineSetup.installChecking": "Проверяем, что он запускается…"
 }

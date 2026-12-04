@@ -6547,5 +6547,17 @@
   "serverError.auth.proxyPair": "bị cấm: yêu cầu này đi qua proxy (ghép nối thiết bị này để dùng máy chủ từ bên ngoài)",
   "serverError.auth.loopbackPair": "bị cấm: cần máy chủ loopback (ghép nối thiết bị này để dùng máy chủ từ máy khác)",
   "serverError.auth.lacksScope": "bị cấm: phiên này thiếu phạm vi {scope}",
-  "shortcuts.focus-composer": "Chuyển đến ô nhập trò chuyện"
+  "shortcuts.focus-composer": "Chuyển đến ô nhập trò chuyện",
+  "engineSetup.antigravity.ownCliHere": "Đang dùng Antigravity CLI {version} bạn đã cài trên máy tính này.",
+  "engineSetup.antigravity.ownCliOn": "Đang dùng Antigravity CLI {version} bạn đã cài trên {place}.",
+  "engineSetup.antigravity.ownCliInstall": "Cài bản của {app}",
+  "engineSetup.antigravity.ownCliInstallHint": "{app} tải Antigravity CLI của Google về và luôn cập nhật nó. Bản của bạn vẫn giữ nguyên.",
+  "accounts.claude.step1Open": "1. Mở trang đăng nhập Claude và đăng nhập",
+  "engineSetup.openGoogle": "Mở đăng nhập bằng Google",
+  "engineSetup.antigravitySlowLink": "Khởi động Antigravity có thể mất tới 90 giây. Liên kết đăng nhập sẽ hiện ở đây khi sẵn sàng.",
+  "engineSetup.signInSavedOn": "Bạn sẽ đăng nhập trong trình duyệt này. Phiên đăng nhập được lưu trên {place}.",
+  "engineSetup.copyLink": "Sao chép liên kết",
+  "engineSetup.antigravity.oldCli": "Antigravity CLI tại {path} là bản {version}, nhưng cần bản 1.5.1 trở lên. Hãy cài bản của {app} tại đây, hoặc cập nhật bản của bạn.",
+  "engineSetup.installDownloading": "Đang tải… {done}/{total} MB",
+  "engineSetup.installChecking": "Đang kiểm tra xem nó có khởi động được không…"
 }

@@ -12954,5 +12954,17 @@
   "engineSetup.grokBuild.invalidChallenge": "O Grok Build não devolveu um link de login válido. Cancele e tente de novo.",
   "cloudSignIn.grokBuild": "Grok Build",
   "cloudSignIn.grokBuildHint": "Use seu plano do Grok Build. Grok e Cursor agora são uma IA só: o Grok Build.",
-  "planUsage.noAccounts": "Nenhuma conta do Claude, do Codex ou do Grok Build está configurada."
+  "planUsage.noAccounts": "Nenhuma conta do Claude, do Codex ou do Grok Build está configurada.",
+  "engineSetup.antigravity.ownCliHere": "Usa a Antigravity CLI {version} que você instalou neste computador.",
+  "engineSetup.antigravity.ownCliOn": "Usa a Antigravity CLI {version} que você instalou em {place}.",
+  "engineSetup.antigravity.ownCliInstall": "Instalar a cópia do {app}",
+  "engineSetup.antigravity.ownCliInstallHint": "O {app} baixa a Antigravity CLI do Google e a mantém atualizada. A sua continua como está.",
+  "accounts.claude.step1Open": "1. Abra a página de login do Claude e entre",
+  "engineSetup.openGoogle": "Abrir o login do Google",
+  "engineSetup.antigravitySlowLink": "O Antigravity pode levar até 90 segundos para iniciar. O link de login aparece aqui assim que estiver pronto.",
+  "engineSetup.signInSavedOn": "Você vai entrar neste navegador. O login fica salvo em {place}.",
+  "engineSetup.copyLink": "Copiar link",
+  "engineSetup.antigravity.oldCli": "A Antigravity CLI em {path} está na versão {version}, e é preciso a 1.5.1 ou mais recente. Instale aqui a cópia do {app} ou atualize a sua.",
+  "engineSetup.installDownloading": "Baixando… {done} de {total} MB",
+  "engineSetup.installChecking": "Verificando se ela inicia…"
 }

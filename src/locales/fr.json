@@ -4294,5 +4294,17 @@
   "serverError.auth.proxyPair": "interdit : cette requête est passée par un proxy (associez cet appareil pour utiliser le serveur depuis l’extérieur)",
   "serverError.auth.loopbackPair": "interdit : un hôte loopback est requis (associez cet appareil pour utiliser le serveur depuis une autre machine)",
   "serverError.auth.lacksScope": "interdit : cette session n’a pas la portée {scope}",
-  "shortcuts.focus-composer": "Aller à la zone de saisie du chat"
+  "shortcuts.focus-composer": "Aller à la zone de saisie du chat",
+  "engineSetup.antigravity.ownCliHere": "Utilise l'Antigravity CLI {version} que vous avez installée sur cet ordinateur.",
+  "engineSetup.antigravity.ownCliOn": "Utilise l'Antigravity CLI {version} que vous avez installée sur {place}.",
+  "engineSetup.antigravity.ownCliInstall": "Installer la copie de {app}",
+  "engineSetup.antigravity.ownCliInstallHint": "{app} télécharge l'Antigravity CLI de Google et la tient à jour. La vôtre reste telle quelle.",
+  "accounts.claude.step1Open": "1. Ouvrez la page de connexion de Claude et connectez-vous",
+  "engineSetup.openGoogle": "Ouvrir la connexion Google",
+  "engineSetup.antigravitySlowLink": "Le démarrage d'Antigravity peut prendre jusqu'à 90 secondes. Le lien de connexion apparaît ici dès que c'est prêt.",
+  "engineSetup.signInSavedOn": "Vous vous connectez dans ce navigateur. La connexion est enregistrée sur {place}.",
+  "engineSetup.copyLink": "Copier le lien",
+  "engineSetup.antigravity.oldCli": "L'Antigravity CLI dans {path} est en version {version} ; il faut la 1.5.1 ou une version plus récente. Installez ici la copie de {app}, ou mettez la vôtre à jour.",
+  "engineSetup.installDownloading": "Téléchargement… {done} sur {total} Mo",
+  "engineSetup.installChecking": "Vérification du démarrage…"
 }

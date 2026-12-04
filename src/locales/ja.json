@@ -12857,5 +12857,17 @@
   "chat.notice.engineOwnSignInShared": "ここでは {name} は各自の Claude サブスクリプションで動きますが、共有チャットやグループチャットは誰か一人のものではありません。自分のチャットで使うか、管理者に Claude API キーの接続を依頼してください。",
   "approval.applied.teamMemoryForgotten": "{name}が部署メモリーから削除しました：{title}",
   "grokMove.warning.mergedFields": "{name} の各部分でタイトル、説明、指示が一致していませんでした。長いほうのテキストを残したので、インポート後に確認してください。",
-  "shortcuts.focus-composer": "チャット入力欄にフォーカス"
+  "shortcuts.focus-composer": "チャット入力欄にフォーカス",
+  "engineSetup.antigravity.ownCliHere": "このコンピューターにインストールした Antigravity CLI {version} を使っています。",
+  "engineSetup.antigravity.ownCliOn": "{place} にインストールした Antigravity CLI {version} を使っています。",
+  "engineSetup.antigravity.ownCliInstall": "{app} のコピーをインストール",
+  "engineSetup.antigravity.ownCliInstallHint": "{app} が Google の Antigravity CLI をダウンロードし、最新の状態に保ちます。お使いのものはそのまま残ります。",
+  "accounts.claude.step1Open": "1. Claude のサインインページを開いてサインイン",
+  "engineSetup.openGoogle": "Google サインインを開く",
+  "engineSetup.antigravitySlowLink": "Antigravity の起動には最大 90 秒かかることがあります。準備ができるとサインインのリンクがここに表示されます。",
+  "engineSetup.signInSavedOn": "このブラウザーでサインインします。サインインは {place} に保存されます。",
+  "engineSetup.copyLink": "リンクをコピー",
+  "engineSetup.antigravity.oldCli": "{path} の Antigravity CLI は {version} です。1.5.1 以降が必要です。ここで {app} のコピーをインストールするか、お使いのものを更新してください。",
+  "engineSetup.installDownloading": "ダウンロード中… {total} MB 中 {done} MB",
+  "engineSetup.installChecking": "起動できるか確認しています…"
 }

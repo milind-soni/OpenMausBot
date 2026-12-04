@@ -12954,5 +12954,17 @@
   "teamFiles.scopeAll": "All Organization",
   "teamFiles.departmentEmpty.title": "No files in {department} yet",
   "automations.departmentEmpty": "No automations for {department} yet.",
-  "automations.filterEmpty": "No automations match this filter."
+  "automations.filterEmpty": "No automations match this filter.",
+  "engineSetup.antigravity.ownCliHere": "Uses the Antigravity CLI {version} you installed on this computer.",
+  "engineSetup.antigravity.ownCliOn": "Uses the Antigravity CLI {version} you installed on {place}.",
+  "engineSetup.antigravity.ownCliInstall": "Install {app}'s copy",
+  "engineSetup.antigravity.ownCliInstallHint": "{app} downloads Google's Antigravity CLI and keeps it up to date. Yours stays as it is.",
+  "accounts.claude.step1Open": "1. Open Claude's sign-in page and sign in",
+  "engineSetup.openGoogle": "Open Google sign-in",
+  "engineSetup.antigravitySlowLink": "Starting Antigravity can take up to 90 seconds. The sign-in link appears here when it's ready.",
+  "engineSetup.signInSavedOn": "You'll sign in in this browser. The sign-in is saved on {place}.",
+  "engineSetup.copyLink": "Copy link",
+  "engineSetup.antigravity.oldCli": "The Antigravity CLI at {path} is {version}, and 1.5.1 or later is needed. Install {app}'s copy here, or update yours.",
+  "engineSetup.installDownloading": "Downloading… {done} of {total} MB",
+  "engineSetup.installChecking": "Checking that it starts…"
 }

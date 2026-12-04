@@ -2018,5 +2018,17 @@
   "server.github.card.fetch": "{bot} نتوانست از {repo} fetch کند: GitHub متصل نیست.",
   "server.github.card.description": "GitHub را متصل کنید تا {bot} بتواند کارش را به مخزن‌های شما push کند.",
   "server.github.card.connectInApps": "GitHub را از همین کارت در برنامه روی کامپیوترتان، یا در برنامه‌ها، متصل کنید.",
-  "devicesPage.add.computer": "کامپیوتر"
+  "devicesPage.add.computer": "کامپیوتر",
+  "engineSetup.antigravity.ownCliHere": "از Antigravity CLI نسخهٔ {version} که روی این رایانه نصب کرده‌اید استفاده می‌کند.",
+  "engineSetup.antigravity.ownCliOn": "از Antigravity CLI نسخهٔ {version} که روی {place} نصب کرده‌اید استفاده می‌کند.",
+  "engineSetup.antigravity.ownCliInstall": "نصب نسخهٔ {app}",
+  "engineSetup.antigravity.ownCliInstallHint": "{app} ‏Antigravity CLI گوگل را دانلود می‌کند و به‌روز نگه می‌دارد. نسخهٔ شما همان‌طور که هست می‌ماند.",
+  "accounts.claude.step1Open": "۱. صفحهٔ ورود Claude را باز کنید و وارد شوید",
+  "engineSetup.openGoogle": "باز کردن ورود با Google",
+  "engineSetup.antigravitySlowLink": "راه‌اندازی Antigravity ممکن است تا ۹۰ ثانیه طول بکشد. پیوند ورود وقتی آماده شد اینجا نمایش داده می‌شود.",
+  "engineSetup.signInSavedOn": "در همین مرورگر وارد می‌شوید. ورود روی {place} ذخیره می‌شود.",
+  "engineSetup.copyLink": "کپی پیوند",
+  "engineSetup.antigravity.oldCli": "Antigravity CLI در {path} نسخهٔ {version} است و نسخهٔ 1.5.1 یا جدیدتر لازم است. نسخهٔ {app} را اینجا نصب کنید یا نسخهٔ خودتان را به‌روز کنید.",
+  "engineSetup.installDownloading": "در حال دانلود… {done} از {total} مگابایت",
+  "engineSetup.installChecking": "در حال بررسی اجرای آن…"
 }

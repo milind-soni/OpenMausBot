@@ -12714,5 +12714,17 @@
   "teamFiles.scopeAll": "Seluruh Organisasi",
   "teamFiles.departmentEmpty.title": "Belum ada file di {department}",
   "automations.departmentEmpty": "Belum ada otomatisasi untuk {department}.",
-  "automations.filterEmpty": "Tidak ada otomatisasi yang cocok dengan filter ini."
+  "automations.filterEmpty": "Tidak ada otomatisasi yang cocok dengan filter ini.",
+  "engineSetup.antigravity.ownCliHere": "Memakai Antigravity CLI {version} yang Anda pasang di komputer ini.",
+  "engineSetup.antigravity.ownCliOn": "Memakai Antigravity CLI {version} yang Anda pasang di {place}.",
+  "engineSetup.antigravity.ownCliInstall": "Pasang salinan {app}",
+  "engineSetup.antigravity.ownCliInstallHint": "{app} mengunduh Antigravity CLI dari Google dan menjaganya tetap terbaru. Milik Anda tetap seperti adanya.",
+  "accounts.claude.step1Open": "1. Buka halaman masuk Claude, lalu masuk",
+  "engineSetup.openGoogle": "Buka proses masuk Google",
+  "engineSetup.antigravitySlowLink": "Memulai Antigravity bisa memakan waktu hingga 90 detik. Tautan masuk muncul di sini saat sudah siap.",
+  "engineSetup.signInSavedOn": "Anda akan masuk di browser ini. Proses masuknya disimpan di {place}.",
+  "engineSetup.copyLink": "Salin tautan",
+  "engineSetup.antigravity.oldCli": "Antigravity CLI di {path} versi {version}, padahal perlu 1.5.1 atau yang lebih baru. Pasang salinan {app} di sini, atau perbarui milik Anda.",
+  "engineSetup.installDownloading": "Mengunduh… {done} dari {total} MB",
+  "engineSetup.installChecking": "Memeriksa apakah bisa berjalan…"
 }
