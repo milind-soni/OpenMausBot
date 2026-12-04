@@ -9,8 +9,9 @@ import { copyText } from "@/lib/copy-text";
 import { DEVICE_SIGN_IN_COPY, DeviceSignIn, deviceSignInProvider } from "./DeviceSignIn";
 import { EngineBrowserSignIn } from "./EngineBrowserSignIn";
 import { ClaudeSignIn, useClaudeSignInWay } from "./ClaudeSignIn";
+import { CopyLoginLinkButton } from "./CopyLoginLinkButton";
 import { claudeSignInOffered, claudeWayFor } from "@/lib/claude-sign-in";
-import { CopySignInLink, opensLinkLater, SignInPlaceNote, useRemoteSignInPlace } from "./SignInPlace";
+import { opensLinkLater, SignInPlaceNote, useRemoteSignInPlace } from "./SignInPlace";
 import { RefreshEngines } from "./EngineLibrary";
 import { AppCopyNotice, AppCopySetup } from "./EngineAppCopy";
 import { installCommandFor, noteAppCopySwitch } from "@/state/engine-install";
@@ -315,7 +316,7 @@ function ManagedEngineSetup({ instance, signInOnly, autoStart = false, onDone }:
 }) {
   const { state, refreshInstances, refreshModels } = useStore();
   const signInStarted = useSignInStarted(instance.instanceId);
-  const [busy, setBusy] = useState<"install" | "signin" | "complete" | "check" | null>(null);
+  const [busy, setBusy] = useState<"install" | "signin" | "copy" | "complete" | "check" | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [flow, setFlow] = useState<GoogleFlow | null>(null);
@@ -413,19 +414,44 @@ function ManagedEngineSetup({ instance, signInOnly, autoStart = false, onDone }:
     done.current?.();
   };
 
-  const signIn = () => run("signin", async () => {
-    if (flow) return openLink(flow.authorizationUrl);
+  const ensureFlow = async (): Promise<GoogleFlow | null> => {
+    if (flow) return flow;
     signInStarted();
     const start: Promise<GoogleStart> = api(`/api/instances/${encodeURIComponent(instance.instanceId)}/auth/start`, { method: "POST" });
     starting.current = start;
     const { auth } = await start.finally(() => { starting.current = null; });
-    if (cancelledStart.current === start) return;
-    if (auth.phase === "succeeded") return signedIn();
+    if (cancelledStart.current === start) return null;
+    if (auth.phase === "succeeded") {
+      await signedIn();
+      return null;
+    }
     const started = googleFlow(auth);
     if (!started) throw new Error(t("engineSetup.googleNoLink"));
     setFlow(started);
-    if (opensLinkLater()) await openLink(started.authorizationUrl);
+    return started;
+  };
+
+  const signIn = () => run("signin", async () => {
+    if (flow) return openLink(flow.authorizationUrl);
+    const started = await ensureFlow();
+    if (started && opensLinkLater()) await openLink(started.authorizationUrl);
   });
+  });
+
+  const copyLoginLink = async (): Promise<string> => {
+    if (flow) return flow.authorizationUrl;
+    setBusy("copy");
+    setError(null);
+    try {
+      const started = await ensureFlow();
+      return started?.authorizationUrl ?? "";
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      return "";
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const complete = () => run("complete", async () => {
     if (!flow) return;
@@ -486,21 +512,23 @@ function ManagedEngineSetup({ instance, signInOnly, autoStart = false, onDone }:
       <SignInPlaceNote />
       {pasteFirst && !flow && <p className="text-[12px] leading-relaxed text-ink-secondary">{t(instance.snapshot.nativeCli ? "engineSetup.pasteCodeHint" : "engineSetup.cloudPasteHint")}</p>}
       {pasteFirst && flow && !flow.pastedCode && <p className="text-[12px] leading-relaxed text-ink-secondary">{t("engineSetup.cloudPasteHint")}</p>}
-      <button
-        type="button"
-        disabled={waiting}
-        onClick={() => void signIn()}
-        className="flex w-full items-center justify-center gap-2 rounded-lg bg-accent px-3 py-2 text-[13px] font-semibold text-white hover:brightness-110 disabled:cursor-wait disabled:opacity-70"
-      >
-        {busy === "signin" ? <Loader2 size={14} className="animate-spin" /> : <LogIn size={14} />}
-        {busy === "signin"
-          ? t("engineSetup.startingGoogle")
-          : flow
-            ? t(remotePlace ? "engineSetup.openGoogle" : "engineSetup.openGoogleAgain")
-            : t("engineSetup.signInGoogle")}
-      </button>
-      {flow && remotePlace && <CopySignInLink link={flow.authorizationUrl} />}
-      {busy === "signin" && <p role="status" className="text-[12px] text-ink-secondary">{t(remotePlace ? "engineSetup.antigravitySlowLink" : "engineSetup.antigravitySlow")}</p>}
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          disabled={waiting}
+          onClick={() => void signIn()}
+          className="flex min-w-0 flex-1 items-center justify-center gap-2 rounded-lg bg-accent px-3 py-2 text-[13px] font-semibold text-white hover:brightness-110 disabled:cursor-wait disabled:opacity-70"
+        >
+          {busy === "signin" ? <Loader2 size={14} className="animate-spin" /> : <LogIn size={14} />}
+          {busy === "signin"
+            ? t("engineSetup.startingGoogle")
+            : flow
+              ? t(remotePlace ? "engineSetup.openGoogle" : "engineSetup.openGoogleAgain")
+              : t("engineSetup.signInGoogle")}
+        </button>
+        <CopyLoginLinkButton getUrl={copyLoginLink} disabled={waiting} busy={busy === "copy"} />
+      </div>
+      {(busy === "signin" || busy === "copy") && <p role="status" className="text-[12px] text-ink-secondary">{t(remotePlace ? "engineSetup.antigravitySlowLink" : "engineSetup.antigravitySlow")}</p>}
       {flow?.pastedCode && (
         <div data-code-paste className="rounded-lg border border-hairline/50 bg-app px-2.5 py-2 text-[12px] text-ink-secondary">
           <p className="leading-relaxed">{t("engineSetup.pasteCodeHint")}</p>

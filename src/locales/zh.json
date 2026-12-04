@@ -3879,6 +3879,8 @@
   "engineSetup.startingGoogle": "正在启动 Google 登录…",
   "engineSetup.openGoogleAgain": "重新打开 Google 登录",
   "engineSetup.signInGoogle": "使用 Google 登录",
+  "engineSetup.copyLoginLink": "复制登录链接",
+  "engineSetup.loginLinkCopied": "已复制登录链接",
   "engineSetup.antigravitySlow": "启动 Antigravity 最多可能需要 90 秒。准备好后会自动打开你的浏览器。",
   "engineSetup.finishedSignIn": "我已完成登录",
   "engineSetup.otherComputer": "在另一台电脑上登录？",

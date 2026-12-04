@@ -101,3 +101,12 @@ it.each([undefined, "google-original"])("adds a named account, then hands its id
   expect(onAdded).toHaveBeenCalledWith("chatgpt-second");
   expect(fixture.openExternal).not.toHaveBeenCalled();
 });
+
+it("starts the local OAuth listener and returns the raw authorization URL for copying without opening the browser", async () => {
+  fixture.api.mockResolvedValueOnce({ auth: waiting });
+  const copyButton = render().find((node) => typeof (node.props as { getUrl?: unknown }).getUrl === "function")!;
+  const url = await (copyButton.props as unknown as { getUrl: () => Promise<string> }).getUrl();
+  expect(url).toBe(waiting.authorizationUrl);
+  expect(fixture.api).toHaveBeenCalledWith("/api/instances/chatgpt/auth/start", { method: "POST" });
+  expect(fixture.openExternal).not.toHaveBeenCalled();
+});

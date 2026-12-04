@@ -169,3 +169,38 @@ describe("a sign-in whose page ends on a code", () => {
     expect(JSON.parse(String(sent[1].body))).toEqual({ flowId: "flow-1", callbackUrl: "4/0AbcCode" });
   });
 });
+
+describe("copy sign-in link", () => {
+  it("starts the local OAuth callback listener and copies the raw Google authorization URL without opening the browser", async () => {
+    const openExternal = vi.fn(async () => {});
+    const copyText = vi.fn(async (_text: string) => true);
+    vi.stubGlobal("ClipboardItem", undefined);
+    vi.stubGlobal("ogb", { platform: "linux", openExternal, copyText, remoteClient: { active: false } });
+    vi.spyOn(navigator.clipboard, "writeText").mockImplementation(async (value) => { await copyText(value); });
+    const rawUrl = "https://accounts.google.com/o/oauth2/v2/auth?state=raw-s";
+    const fetched = vi.fn(async (input: RequestInfo | URL) => String(input).includes("/auth/status")
+      ? auth({ phase: "waiting", flowId: "flow-1" })
+      : auth({ phase: "waiting", flowId: "flow-1", authorizationUrl: rawUrl }));
+    vi.stubGlobal("fetch", fetched);
+    const store = { state: { config: {} }, dispatch: vi.fn(), refreshInstances: vi.fn(async () => {}), refreshModels: vi.fn(async () => {}) } as unknown as ReturnType<typeof useStore>;
+    flushSync(() => root.render(createElement(BotEditorStore, { value: store, children: createElement(EngineSetup, { instance: antigravity }) })));
+
+    const copyButton = host.querySelector<HTMLButtonElement>("[data-copy-login-link]")!;
+    expect(copyButton).not.toBeNull();
+    expect(copyButton.textContent).toContain("Copy sign-in link");
+
+    copyButton.click();
+
+    await vi.waitFor(() => expect(copyText).toHaveBeenCalledWith(rawUrl));
+    await vi.waitFor(() => expect(copyButton.textContent).toContain("Sign-in link copied"));
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(fetched.mock.calls.filter(([input]) => String(input).includes("/auth/start"))).toHaveLength(1);
+    expect(host.querySelector("[data-redirect-paste]")).not.toBeNull();
+
+    // Copying again reuses the active flow without calling /auth/start a second time or opening the browser.
+    copyButton.click();
+    await vi.waitFor(() => expect(copyText).toHaveBeenCalledTimes(2));
+    expect(fetched.mock.calls.filter(([input]) => String(input).includes("/auth/start"))).toHaveLength(1);
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+});

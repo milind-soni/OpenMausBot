@@ -6,13 +6,14 @@ import { t } from "@/lib/i18n";
 import { openExternalLink } from "@/lib/app-links";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { cn } from "@/lib/cn";
-import { CopySignInLink, opensLinkLater, SignInPlaceNote, useRemoteSignInPlace } from "./SignInPlace";
+import { opensLinkLater, SignInPlaceNote } from "./SignInPlace";
 import { engineSignedIn } from "@/lib/product-events";
 import {
   claudeRenewalDue, claudeRenewalText, claudeSignInCommand, claudeSignInEndsText, claudeSignInWay, claudeWayFor, watchTerminalSignIn, type ClaudeSignInWay,
 } from "@/lib/claude-sign-in";
 import { openKeySettings } from "./keys/key-focus";
 import { signInInterrupted, type DeviceSignInStatus } from "./DeviceSignIn";
+import { CopyLoginLinkButton, useCopyLoginLinkFeedback } from "./CopyLoginLinkButton";
 
 const SIGN_IN_HOSTS = ["claude.com", "claude.ai", "console.anthropic.com", "platform.claude.com"];
 const STATUS_POLL_MS = 4_000;
@@ -167,7 +168,7 @@ function InAppSignIn({ instance, own, onDone, onStart }: {
   const base = `/api/instances/${encodeURIComponent(instanceId)}/${own ? "own-auth" : "auth"}`;
   const link = claudeSignInLink(auth?.authorizationUrl);
   const flowId = auth?.phase === "waiting" ? auth.flowId : null;
-  const remotePlace = useRemoteSignInPlace();
+  const linkCopy = useCopyLoginLinkFeedback();
 
   const succeeded = async () => {
     setAuth({ phase: "succeeded", flowId: null, authorizationUrl: null, expiresAt: null });
@@ -202,7 +203,7 @@ function InAppSignIn({ instance, own, onDone, onStart }: {
     };
   }, [flowId, base]);
 
-  const start = async () => {
+  const start = async (openBrowser = true): Promise<string> => {
     setBusy("start");
     setError(null);
     setCode("");
@@ -210,13 +211,18 @@ function InAppSignIn({ instance, own, onDone, onStart }: {
     onStart?.();
     try {
       const { auth: next }: { auth: DeviceSignInStatus } = await api(`${base}/start`, { method: "POST" });
-      if (next.phase === "succeeded") return await succeeded();
+      if (next.phase === "succeeded") {
+        await succeeded();
+        return "";
+      }
       setAuth(next);
       if (Array.isArray(next.output)) setOutput(next.output);
       const opened = claudeSignInLink(next.authorizationUrl);
-      if (opened && opensLinkLater()) await openExternalLink(opened).catch(() => {});
+      if (openBrowser && opened && opensLinkLater()) await openExternalLink(opened).catch(() => {});
+      return opened ?? "";
     } catch (cause) {
       setError(errorText(cause, t("engineSetup.device.interrupted")));
+      return "";
     } finally {
       setBusy(null);
     }
@@ -284,7 +290,7 @@ function InAppSignIn({ instance, own, onDone, onStart }: {
       {!outcome && <SignInPlaceNote />}
       <div className="flex flex-wrap items-center gap-2">
         {step1}
-        {remotePlace && flowId && link && <CopySignInLink link={link} />}
+        <CopyLoginLinkButton getUrl={() => (flowId && link ? link : start(false))} disabled={busy !== null} busy={busy === "start"} feedback={linkCopy} />
         {(flowId || onDone) && <CancelButton disabled={busy !== null} onClick={() => void cancel()} />}
       </div>
       {flowId && link && (
