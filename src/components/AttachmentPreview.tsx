@@ -179,6 +179,17 @@ export function isExternalImageSource(src: string): boolean {
   return networkSpelling.startsWith("//") || /^https?:/i.test(networkSpelling);
 }
 
+/** The host a blocked image would come from, with no path or query: those can carry a token, and the host is what the
+ * person needs to decide whether to load it. */
+export function externalImageHost(src: string): string | null {
+  if (!isExternalImageSource(src)) return null;
+  try {
+    return new URL(src.trim()).host || null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Security: the host path never enters the browser URL; the server proves this message rendered an image at this source
  * offset.
@@ -617,6 +628,7 @@ export function MarkdownImagePreview({
 
   const shouldLoadLocalImage = localMessageImage && (visibleLocalImageKey === localImageKey || open);
   const externalAllowed = !external || approvedExternalSource === src;
+  const externalHost = external && !externalAllowed ? externalImageHost(src) : null;
   const visibleSource = externalAllowed
     ? localMessageImage
       ? shouldLoadLocalImage && filePath && threadId && messageId && localSourceOffset !== null
@@ -640,6 +652,7 @@ export function MarkdownImagePreview({
           <span className="flex aspect-[4/3] max-h-96 flex-col items-center justify-center gap-2 rounded-xl border border-hairline/40 bg-inset px-4 text-center text-[12px] text-ink-secondary">
             <ImageOff size={20} />
             <span>{t("attach.externalHidden")}</span>
+            {externalHost && <span className="text-ink-tertiary">{externalHost}</span>}
             <button type="button" className="rounded-md border border-hairline/50 bg-panel px-2.5 py-1 text-ink hover:bg-raised" onClick={(event) => { event.preventDefault(); event.stopPropagation(); setApprovedExternalSource(src); }}>{t("attach.loadImage")}</button>
           </span>
         ) : filePath && (!threadId || !messageId || localSourceOffset === null) ? (
