@@ -9,6 +9,7 @@
 //  Self-hosted VPS panel under AI's computers) &e2e=0 (an older phone link: a typed code beside the QR)
 //  &map=0|1 (the picture above the list off or on, whatever SHOW_DEVICE_MAP says)
 //  &updates=1 (Update all: the Mac mini and the Hetzner box can update, this app has one downloaded)
+//  &team=1 (a Team Cloud's admin: the Office network section) &office=add|install (its Add form; a connector's set-up steps)
 //  &updateAll=open|running|done (its dialog with the skipped list open; rows mid-run; rows near the end)
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -182,7 +183,13 @@ const config = {
   vps: { configured: full, sshAlias: params.get("vps") === "default" ? "studio-gpu" : "", memoryGb: 8, cpus: 4,
     servers: full ? [{ name: "GPU box", sshAlias: "gpu" }, ...(ten ? [{ name: "Render farm", sshAlias: "farm" }] : [])] : [] },
   ...(place === "cloud" ? { cloudHome: true } : {}),
+  ...(params.get("team") === "1" ? { cloudHome: true, team: { id: "t1", name: "Acme" } } : {}),
 };
+const OFFICE = [
+  { id: "nc_head-office01", name: "Head office", sites: ["snipeit.corp:443", "helpdesk.corp:443"], enrolled: true, online: true, reaches: ["snipeit.corp:443", "helpdesk.corp:443"] },
+  { id: "nc_warehouse001", name: "Warehouse", sites: ["10.20.0.0/24:443"], enrolled: false, online: false, reaches: null },
+];
+const OFFICE_INSTALL = { download: "https://acme.mausbot.cloud/network-connector.mjs", run: "node network-connector.mjs --cloud https://acme.mausbot.cloud --code ncc_Q2xh7bTn4kVw9pLs3eRa" };
 ANSWERS["/api/config"] = config;
 globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const path = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href).pathname;
@@ -198,6 +205,9 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (path === "/api/auth/pairing" && init?.method === "DELETE") { pairingsOpen = 0; return Response.json({ ok: true }); }
   if (path === "/api/auth/pairing") return Response.json({ pairings: pairingsOpen ? [{ id: "p1" }] : [] });
   if (path === "/api/auth/sessions") return Response.json({ sessions, current: null });
+  if (path === "/api/network-connectors" && init?.method === "POST") return Response.json({ connector: OFFICE[0], install: OFFICE_INSTALL }, { status: 201 });
+  if (path === "/api/network-connectors") return Response.json({ connectors: OFFICE });
+  if (path.startsWith("/api/network-connectors/") && path.endsWith("/code")) return Response.json({ connector: OFFICE[1], install: OFFICE_INSTALL });
   if (path in ANSWERS) return Response.json(ANSWERS[path]);
   return Response.json({ error: "not in the preview" }, { status: 404 });
 };
@@ -226,3 +236,11 @@ const add = params.get("add");
 if (add) after(900, () => { click("[data-add-device]"); if (add !== "choose") after(200, () => click(`[data-add-kind="${add}"]`)); });
 const group = params.get("addGroup");
 if (group) after(900, () => click(`[data-add-group="${group}"]`));
+const office = params.get("office");
+if (office) after(1200, () => {
+  const section = document.querySelector("[data-settings-block=office-network]");
+  section?.scrollIntoView({ block: "start" });
+  if (office === "add") section?.querySelector<HTMLElement>("[data-settings-actions] button")?.click();
+  if (office === "install") section?.querySelector<HTMLElement>("[data-office-connector=nc_warehouse001] button")?.click();
+  after(400, () => section?.scrollIntoView({ block: "start" }));
+});

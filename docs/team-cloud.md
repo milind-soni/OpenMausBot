@@ -407,7 +407,8 @@ ticketing system) through a **network connector**: a small program the team's IT
 network. It dials out to the Cloud, so nothing in the network is opened to the internet (server/network-connectors.ts,
 scripts/network-connector.mjs).
 
-- **Adding one.** The team's owner or an admin names it and lists its sites (`POST /api/network-connectors`
+- **Adding one.** The team's owner or an admin names it and lists its sites, in Settings → Devices → *Office network*
+  (`POST /api/network-connectors`
   `{ name, sites: ["snipeit.corp:443", "*.help.corp:443", "10.1.2.0/24:443"] }`). The answer carries a one-time code
   (30 minutes, used once) and the command: download `<cloud>/network-connector.mjs`, then
   `node network-connector.mjs --cloud <cloud> --code <code>`. It needs Node 22 or newer and nothing else, talks to the
