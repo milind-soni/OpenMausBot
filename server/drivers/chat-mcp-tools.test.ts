@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { augmentedPath } from "../env-path.ts";
 import { MESSAGE_FILE_MAX_BYTES } from "../message-file.ts";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { ChatMcpClient, ChatToolSessionError, SAVED_RESULTS_FOLDER, SAVED_RESULTS_KEPT, agentsStartupMs, chatMcpEnvironment, chatToolNotices, joinLateChatTools, mcpStartupMs, mountChatTools, refitChatTools, toolLimitNotices, trimmedToolsNotice, type ChatToolDefinition, type ChatToolSession } from "./chat-mcp-tools.ts";
+import { CONFIGURED_STARTS_AT_ONCE, ChatMcpClient, ChatToolSessionError, SAVED_RESULTS_FOLDER, SAVED_RESULTS_KEPT, agentsStartupMs, chatMcpEnvironment, chatToolNotices, joinLateChatTools, mcpStartupMs, mountChatTools, refitChatTools, toolLimitNotices, trimmedToolsNotice, type ChatToolDefinition, type ChatToolSession } from "./chat-mcp-tools.ts";
 import { EXECUTOR_LIKE_TOOLS } from "../testing/executor-like-tools.ts";
 import type { ToolScope } from "../../shared/tool-scope.ts";
 import type { SendTurnInput } from "../contracts.ts";
@@ -592,6 +592,34 @@ describe("Chat MCP session", () => {
     await vi.waitFor(() => expect(alive(failed.read().pid)).toBe(false));
     expect(alive(ready.read().pid)).toBe(true);
     await expect(session.execute("ready_write", { value: "still works" }, ready.controller.signal)).resolves.toMatchObject({ ok: true, text: "recorded:still works" });
+    warn.mockRestore();
+  });
+
+  it("mounts more than 32 configured servers, and refuses more than the install holds before starting any", async () => {
+    const ready = fixture();
+    const servers = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, i) => [`s${i}`, ready.server]));
+    const session = await mountChatTools({ custom: servers(33) }, ready.controller.signal, false, undefined, undefined, undefined, undefined, undefined, undefined, { startupMs: 60_000 });
+    sessions.push(session);
+    expect(session.skipped).toEqual([]);
+    expect(session.definitions).toHaveLength(33);
+    const before = spawned.length;
+    await expect(mountChatTools({ custom: servers(101) }, ready.controller.signal)).rejects.toThrow("MCP server count exceeds the 100-server limit");
+    expect(spawned).toHaveLength(before);
+  });
+
+  it("starts at most CONFIGURED_STARTS_AT_ONCE configured servers at once, and the rest as those finish", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const hung = fixture(`if (message.method === "initialize") continue;`);
+    const before = spawned.length;
+    const servers = Object.fromEntries(Array.from({ length: CONFIGURED_STARTS_AT_ONCE + 4 }, (_, i) => [`h${i}`, hung.server]));
+    const mounting = mountChatTools({ custom: servers }, hung.controller.signal, false, undefined, undefined, undefined, undefined, undefined, undefined, { startupMs: 1_500 });
+    await vi.waitFor(() => expect(spawned.length - before).toBe(CONFIGURED_STARTS_AT_ONCE));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(spawned.length - before).toBe(CONFIGURED_STARTS_AT_ONCE);
+    const session = await mounting;
+    sessions.push(session);
+    expect(spawned.length - before).toBe(CONFIGURED_STARTS_AT_ONCE + 4);
+    expect(session.skipped).toHaveLength(CONFIGURED_STARTS_AT_ONCE + 4);
     warn.mockRestore();
   });
 

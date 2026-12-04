@@ -5,7 +5,7 @@ import { FEEDBACK_URL, HELP_CENTER_URL, desktopAppVersion, openExternalLink } fr
 import { t } from "@/lib/i18n";
 import { useStoreDispatch } from "@/state/store-select";
 import { AboutDialog } from "../../AboutDialog";
-import { AnalyticsRow } from "../../AnalyticsRow";
+import { DailyCheckinRow, UsageDataRow } from "../../PrivacyRows";
 import { ChatTextSizeRow, ChatWidthRow, FontRow, SidebarToolsLayoutRow, UsageIndicatorRow } from "../../AppearanceSelectRows";
 import {
   ColorUserBubblesRow, FollowUpRow, LanguageRow, PinnedCirclesRow, ReplayTourRow, SendKeyRow, ShowThreadsRow,
@@ -141,10 +141,13 @@ export function GeneralPage() {
         <SettingsRows>{window.ogb?.openAtLogin ? <OpenAtLoginRow simple /> : <InertRow title={t("settings.openAtLogin.title")} control={<Switch checked={false} tabIndex={-1} aria-label={t("settings.openAtLogin.title")} />} />}</SettingsRows>
       </SettingsGroup></AdvancedPagePart>
     )}
-    <AdvancedPagePart anchor="privacy"><SettingsGroup label={t("settings.general.privacy")} block="privacy">
-      <SettingsRows><AnalyticsRow simple /></SettingsRows>
-    </SettingsGroup></AdvancedPagePart>
   </>;
+}
+
+export function PrivacyPage() {
+  return <SettingsGroup label={t("settings.general.privacy")} block="privacy">
+    <SettingsRows><UsageDataRow /><DailyCheckinRow /></SettingsRows>
+  </SettingsGroup>;
 }
 
 function ThemePickerRow({ open, onToggle }: { open: boolean; onToggle: () => void }) {

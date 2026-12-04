@@ -40,7 +40,7 @@ async function lendSmoke(label, code) {
   mkdirSync(run, { recursive: true });
   const report = join(run, "report.json");
   const env = { ...process.env, OMB_SMOKE_USER_DATA: join(run, "user-data"), OMB_SMOKE_REPORT: report, OMB_SMOKE_CODE: code, OMB_SMOKE_LABEL: label,
-    CUA_DRIVER_RS_TELEMETRY_ENABLED: "0" };
+    CUA_DRIVER_RS_TELEMETRY_ENABLED: "false", CUA_DRIVER_RS_UPDATE_CHECK: "false" };
   delete env.CUA_DRIVER_PATH;
   delete env.ELECTRON_RUN_AS_NODE;
   console.log(`--- ${label}`);
