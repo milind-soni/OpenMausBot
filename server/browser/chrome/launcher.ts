@@ -258,7 +258,12 @@ export class ChromeLauncher implements BrowserLaunch {
   }
 
   private fresh(state: Ready): boolean {
+    if (this.launcherGone()) return false;
     try { return chromeFingerprint(state.chrome.path) === state.fingerprint; } catch { return false; }
+  }
+
+  private launcherGone(): boolean {
+    return this.given !== null && this.given === this.windowless && !existsSync(this.given);
   }
 
   private fingerprintOr(state: Ready): string {
@@ -291,7 +296,7 @@ export class ChromeLauncher implements BrowserLaunch {
         await (this.options.buildLauncher ?? buildWindowsLauncher)(this.windowless).catch((error: unknown) => {
           this.log(`browser: the windowless launcher could not be built (${message(error)}); Chrome starts through cmd.exe`);
         });
-        if (this.given === this.windowless && !existsSync(this.windowless)) this.given = null;
+        if (this.launcherGone()) this.given = null;
       }
       writeLauncher(this.path, launcher, platform);
       if (platform !== "win32") await (this.options.checkLauncher ?? runsLauncher)(this.path, this.chromeEnv());

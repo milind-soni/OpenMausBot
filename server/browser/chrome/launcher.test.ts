@@ -433,10 +433,14 @@ describe("the Chrome launcher", () => {
     expect(rebuilt.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: machine.windowless });
     rmSync(machine.windowless);
     await rebuilt.ready(headless(machine.windowless));
-    expect(existsSync(machine.windowless)).toBe(true);
+    expect(existsSync(machine.windowless), "while the browser was being prepared").toBe(true);
+    rmSync(machine.windowless);
+    await rebuilt.ready(headless(machine.windowless));
+    expect(existsSync(machine.windowless), "once the browser was ready").toBe(true);
     expect(rebuilt.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: machine.windowless });
     const blocked = machine.start({ buildLauncher: async () => { throw new Error("blocked by policy"); } });
     expect(blocked.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: machine.windowless });
+    await blocked.ready(headless(machine.windowless));
     rmSync(machine.windowless);
     await expect(blocked.ready(headless(machine.windowless))).rejects.toThrow("Getting the browser ready. Try again in a moment.");
     expect(blocked.env()).toEqual({ AGENT_BROWSER_EXECUTABLE_PATH: machine.batch, AGENT_BROWSER_HIDE_SCROLLBARS: "0" });
