@@ -69,17 +69,57 @@ describe("startControlPlaneLifecycle", () => {
       expect(stopProducers).toHaveBeenCalledTimes(1);
     });
 
-    it("close respects timeout and logs a warning", async () => {
+    it("close rejects on timeout", async () => {
       const lifecycle = await startControlPlaneLifecycle(sqliteStoreConfig());
-      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
       const stopProducers = vi.fn(() => new Promise<void>(() => {})); // never resolves
-      await lifecycle.close(stopProducers, { timeoutMs: 50 });
+      await expect(
+        lifecycle.close(stopProducers, { timeoutMs: 50 }),
+      ).rejects.toThrow("control-plane-lifecycle: close timed out");
+    });
 
-      expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining("close timed out"),
+    it("close rejects when stopProducers throws", async () => {
+      const lifecycle = await startControlPlaneLifecycle(sqliteStoreConfig());
+
+      const stopProducers = vi.fn(async () => {
+        throw new Error("producer failure");
+      });
+      await expect(
+        lifecycle.close(stopProducers),
+      ).rejects.toThrow("control-plane-lifecycle: close failed");
+    });
+
+    it("close error is sanitized (no raw error text)", async () => {
+      const lifecycle = await startControlPlaneLifecycle(sqliteStoreConfig());
+
+      const stopProducers = vi.fn(async () => {
+        throw new Error("ECONNREFUSED 127.0.0.1:5432");
+      });
+      await expect(
+        lifecycle.close(stopProducers),
+      ).rejects.toThrow("control-plane-lifecycle: close failed");
+    });
+
+    it("concurrent close calls share and await the same close sequence", async () => {
+      const lifecycle = await startControlPlaneLifecycle(sqliteStoreConfig());
+
+      let resolveProducers!: () => void;
+      const stopProducers = vi.fn(
+        () => new Promise<void>((resolve) => { resolveProducers = resolve; }),
       );
-      warnSpy.mockRestore();
+
+      const close1 = lifecycle.close(stopProducers);
+      const close2 = lifecycle.close(stopProducers);
+
+      await new Promise((r) => setTimeout(r, 10));
+
+      // stopProducers should only have been called once
+      expect(stopProducers).toHaveBeenCalledTimes(1);
+
+      resolveProducers!();
+
+      await Promise.all([close1, close2]);
+      expect(stopProducers).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -300,7 +340,7 @@ describe("startControlPlaneLifecycle", () => {
       expect(closeSpy).toHaveBeenCalledTimes(1);
     });
 
-    it("close timeout logs a warning and resolves", async () => {
+    it("close rejects on timeout", async () => {
       const db = await createTestDb();
       const open = fakeOpenDb(db);
       const init = fakeInitConfigStore();
@@ -309,20 +349,15 @@ describe("startControlPlaneLifecycle", () => {
         open,
         initConfigStore: init,
       });
-
-      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
       // stopProducers never resolves
       const stopProducers = vi.fn(() => new Promise<void>(() => {}));
-      await lifecycle.close(stopProducers, { timeoutMs: 50 });
-
-      expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining("close timed out"),
-      );
-      warnSpy.mockRestore();
+      await expect(
+        lifecycle.close(stopProducers, { timeoutMs: 50 }),
+      ).rejects.toThrow("control-plane-lifecycle: close timed out");
     });
 
-    it("close error is logged but does not reject", async () => {
+    it("close rejects when db.close throws", async () => {
       const db = await createTestDb();
       const open = fakeOpenDb(db);
       const init = fakeInitConfigStore();
@@ -332,18 +367,67 @@ describe("startControlPlaneLifecycle", () => {
         initConfigStore: init,
       });
 
-      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
       vi.spyOn(db, "close").mockImplementation(async () => {
         throw new Error("close failure");
       });
 
       const stopProducers = vi.fn(async () => {});
-      await lifecycle.close(stopProducers);
+      await expect(
+        lifecycle.close(stopProducers),
+      ).rejects.toThrow("control-plane-lifecycle: close failed");
+    });
 
-      expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining("close error"),
+    it("close error is sanitized (no raw error text)", async () => {
+      const db = await createTestDb();
+      const open = fakeOpenDb(db);
+      const init = fakeInitConfigStore();
+
+      const lifecycle = await startControlPlaneLifecycle(pgStoreConfig(), {
+        open,
+        initConfigStore: init,
+      });
+
+      vi.spyOn(db, "close").mockImplementation(async () => {
+        throw new Error("ECONNRESET socket hang up 10.0.0.1:5432");
+      });
+
+      const stopProducers = vi.fn(async () => {});
+      await expect(
+        lifecycle.close(stopProducers),
+      ).rejects.toThrow("control-plane-lifecycle: close failed");
+    });
+
+    it("concurrent close calls share and await the same close sequence", async () => {
+      const db = await createTestDb();
+      const open = fakeOpenDb(db);
+      const init = fakeInitConfigStore();
+
+      const lifecycle = await startControlPlaneLifecycle(pgStoreConfig(), {
+        open,
+        initConfigStore: init,
+      });
+
+      let resolveProducers!: () => void;
+
+      const stopProducers = vi.fn(
+        () => new Promise<void>((resolve) => { resolveProducers = resolve; }),
       );
-      warnSpy.mockRestore();
+
+      // Start two concurrent close calls
+      const close1 = lifecycle.close(stopProducers);
+      const close2 = lifecycle.close(stopProducers);
+
+      // Give both a tick to reach the gate
+      await new Promise((r) => setTimeout(r, 10));
+
+      // stopProducers should only have been called once
+      expect(stopProducers).toHaveBeenCalledTimes(1);
+
+      // Unblock
+      resolveProducers!();
+
+      await Promise.all([close1, close2]);
+      expect(stopProducers).toHaveBeenCalledTimes(1);
     });
   });
 });

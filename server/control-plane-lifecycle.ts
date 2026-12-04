@@ -73,7 +73,7 @@ export async function startControlPlaneLifecycle(
 
   // SQLite: no-op lifecycle
   if (config.kind === "sqlite") {
-    let closed = false;
+    let closePromise: Promise<void> | null = null;
 
     return {
       db: null,
@@ -82,29 +82,16 @@ export async function startControlPlaneLifecycle(
         stopProducers: () => Promise<void> | void,
         options?: { drainProfileClear?: () => Promise<void>; timeoutMs?: number },
       ): Promise<void> {
-        if (closed) return;
-        closed = true;
+        if (closePromise) return closePromise;
 
-        const timeoutMs = options?.timeoutMs ?? 5000;
-        let timer: ReturnType<typeof setTimeout> | undefined;
+        closePromise = runCloseSequence(
+          stopProducers,
+          options?.drainProfileClear,
+          options?.timeoutMs ?? 5000,
+          null,
+        );
 
-        const timeout = new Promise<void>((resolve) => {
-          timer = setTimeout(() => {
-            console.warn(
-              "control-plane-lifecycle: close timed out after " + timeoutMs + "ms",
-            );
-            resolve();
-          }, timeoutMs);
-          timer.unref?.();
-        });
-
-        const sequence = (async () => {
-          await stopProducers();
-          await options?.drainProfileClear?.();
-        })();
-
-        await Promise.race([sequence, timeout]);
-        if (timer) clearTimeout(timer);
+        return closePromise;
       },
     };
   }
@@ -138,7 +125,7 @@ export async function startControlPlaneLifecycle(
     throw sanitizeInitError(error);
   }
 
-  let closed = false;
+  let closePromise: Promise<void> | null = null;
 
   return {
     db,
@@ -147,49 +134,16 @@ export async function startControlPlaneLifecycle(
       stopProducers: () => Promise<void> | void,
       options?: { drainProfileClear?: () => Promise<void>; timeoutMs?: number },
     ): Promise<void> {
-      if (closed) return;
-      closed = true;
+      if (closePromise) return closePromise;
 
-      const timeoutMs = options?.timeoutMs ?? 5000;
-      let timer: ReturnType<typeof setTimeout> | undefined;
+      closePromise = runCloseSequence(
+        stopProducers,
+        options?.drainProfileClear,
+        options?.timeoutMs ?? 5000,
+        db,
+      );
 
-      const timeout = new Promise<void>((resolve) => {
-        timer = setTimeout(() => {
-          console.warn(
-            "control-plane-lifecycle: close timed out after " + timeoutMs + "ms",
-          );
-          resolve();
-        }, timeoutMs);
-        timer.unref?.();
-      });
-
-      const sequence = (async () => {
-        try {
-          // 1. Stop producers
-          await stopProducers();
-
-          // 2. Drain profile clear
-          await options?.drainProfileClear?.();
-
-          // 3. Fence config saves
-          fenceConfigSaves();
-
-          // 4. Drain in-flight merges
-          await drainConfigSaves();
-
-          // 5. Close the database
-          await db.close();
-        } catch (error) {
-          console.warn(
-            "control-plane-lifecycle: close error: " +
-              (error instanceof Error ? error.message : String(error)),
-          );
-        }
-      })();
-
-      await Promise.race([sequence, timeout]);
-
-      if (timer) clearTimeout(timer);
+      return closePromise;
     },
   };
 }
@@ -203,4 +157,74 @@ function sanitizeInitError(_error: unknown): Error {
   return new Error(
     "control-plane-lifecycle: failed to initialise the control-plane database",
   );
+}
+
+function sanitizeCloseError(_error: unknown): Error {
+  return new Error(
+    "control-plane-lifecycle: close failed",
+  );
+}
+
+/**
+ * Run the full close sequence, shared by both SQLite and PostgreSQL paths.
+ *
+ * Order:
+ *   1. Await stopProducers()
+ *   2. Await drainProfileClear?.()
+ *   3. Fence config saves (PG only — no-op for SQLite)
+ *   4. Drain in-flight merges (PG only — no-op for SQLite)
+ *   5. Close the database connection (PG only — no-op for SQLite)
+ *
+ * If the sequence exceeds timeoutMs, rejects with a sanitized error.
+ * If any step throws, rejects with a sanitized error.
+ */
+async function runCloseSequence(
+  stopProducers: () => Promise<void> | void,
+  drainProfileClear: (() => Promise<void>) | undefined,
+  timeoutMs: number,
+  db: ControlPlaneDb | null,
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(
+        new Error(
+          "control-plane-lifecycle: close timed out after " + timeoutMs + "ms",
+        ),
+      );
+    }, timeoutMs);
+    timer.unref?.();
+  });
+
+  const sequence = (async () => {
+    // 1. Stop producers
+    await stopProducers();
+
+    // 2. Drain profile clear
+    await drainProfileClear?.();
+
+    // 3. Fence config saves
+    fenceConfigSaves();
+
+    // 4. Drain in-flight merges
+    await drainConfigSaves();
+
+    // 5. Close the database
+    if (db) {
+      await db.close();
+    }
+  })();
+
+  try {
+    await Promise.race([sequence, timeout]);
+  } catch (error) {
+    // If it's already our sanitized timeout error, rethrow as-is
+    if (error instanceof Error && error.message.startsWith("control-plane-lifecycle: close")) {
+      throw error;
+    }
+    throw sanitizeCloseError(error);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
