@@ -7,8 +7,7 @@ import { setNativeSkillEnabled } from "../native-skill-choices.ts";
 import { botSkillTemplateSchema } from "../new-bot-defaults.ts";
 import { fetchSkillFromSource, skillImportToken } from "../skill-fetch.ts";
 import { planSkillFolder, SKILL_FOLDER_LIMITS, skillImportSummary } from "../skill-folder.ts";
-import { installLibrarySkill, librarySkillOptOuts, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, setLibrarySkillEveryBot, setLibrarySkillOptOut, setLibrarySkillReviewState, skillsLibraryEnabled, unassignLibrarySkill } from "../skill-library.ts";
-import {
+import { installLibrarySkill, librarySkillOptOuts, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, setLibrarySkillEveryBot, setLibrarySkillOptOut, setLibrarySkillReviewState, renameLibrarySkill, skillsLibraryEnabled, unassignLibrarySkill } from "../skill-library.ts";import {
   installSkill, listBotSkillsWithOrigin, listSkills, listStagedSkillWrites, parseSkillMd, removeSkill, scanSkillText, setSkillEnabled,
   type SkillListing, type StagedSkillWrite,
 } from "../skills.ts";
@@ -224,12 +223,32 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
     }
     if (m && method === "PATCH") {
       if (!skillsLibraryEnabled(cfg)) return json(res, 404, { error: "skills library is not enabled" });
-      const parsed = z.object({ enabled: z.boolean().optional(), everyBot: z.boolean().optional() })
-        .refine((body) => (body.enabled !== undefined) !== (body.everyBot !== undefined)).safeParse(await readBody(req));
-      if (!parsed.success) return json(res, 400, { error: "enabled or everyBot must be true or false" });
-      const result = parsed.data.enabled !== undefined
-        ? setLibrarySkillReviewState(m[1]!, parsed.data.enabled ? "approved" : "disabled")
-        : setLibrarySkillEveryBot(m[1]!, parsed.data.everyBot!);
+      const parsed = z.object({
+        enabled: z.boolean().optional(),
+        everyBot: z.boolean().optional(),
+        rename: z.string().min(1).max(64).optional(),
+        sha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+      }).safeParse(await readBody(req));
+      if (!parsed.success) return json(res, 400, { error: "send exactly one of enabled, everyBot or rename" });
+      const body = parsed.data;
+      const set = [body.enabled !== undefined, body.everyBot !== undefined, body.rename !== undefined];
+      if (set.filter(Boolean).length !== 1) return json(res, 400, { error: "send exactly one of enabled, everyBot or rename" });
+      if (body.rename !== undefined) {
+        if (!body.sha256) return json(res, 400, { error: "sha256 is required to rename a library skill" });
+        const renamed = renameLibrarySkill({
+          from: m[1]!,
+          to: body.rename,
+          expectSha256: body.sha256,
+          bots: store.bots,
+          patchAssigned: (botId, assignedSkills) => store.patchBot(botId, { assignedSkills }),
+        });
+        if ("stale" in renamed) return json(res, 409, { error: "the skill changed since it was read — read it again first" });
+        if ("error" in renamed) return json(res, 422, { error: renamed.error });
+        return json(res, 200, { skill: renamed });
+      }
+      const result = body.enabled !== undefined
+        ? setLibrarySkillReviewState(m[1]!, body.enabled ? "approved" : "disabled")
+        : setLibrarySkillEveryBot(m[1]!, body.everyBot!);
       if ("error" in result) return json(res, 404, { error: result.error });
       return json(res, 200, { skill: result });
     }

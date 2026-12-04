@@ -25,6 +25,7 @@ const render = (fix: "fishAudio" | null, onRetry = vi.fn()) => {
 const button = () => container.querySelector("button:not([aria-label])") as HTMLButtonElement;
 
 beforeEach(() => {
+  sessionStorage.clear();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -53,5 +54,20 @@ describe("a call's note when it stopped listening", () => {
     expect(retry).toHaveBeenCalledOnce();
     expect(currentCall()).toBe("ada");
     expect(pageState.appSettingsOpen).toBe(false);
+  });
+
+  it("hides its words once dismissed, keeps its button, and stays dismissed when the next try brings the same note back", () => {
+    render(null);
+    const words = () => container.textContent?.includes("Windows has no speech recognizer.");
+    expect(words()).toBe(true);
+    flushSync(() => (container.querySelector("button[aria-label]") as HTMLButtonElement).click());
+    expect(words()).toBe(false);
+    expect(button().textContent).toBe("Try microphone again");
+    // The next try clears the note and puts it back, which mounts it afresh.
+    flushSync(() => root.unmount());
+    root = createRoot(container);
+    render(null);
+    expect(words()).toBe(false);
+    expect(button().textContent).toBe("Try microphone again");
   });
 });

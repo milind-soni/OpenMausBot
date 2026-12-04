@@ -24,8 +24,12 @@ export interface LiveCodexCli {
   environment?: NodeJS.ProcessEnv;
 }
 
-export function localLiveCodex(cfg: AppConfig, desktop: boolean): LiveCodexCli | null {
-  if (!desktop || process.platform !== "darwin") return null;
+/** The desktop apps whose page runs the call's WebRTC audio while the Codex CLI only negotiates it. */
+const CODEX_VOICE_PLATFORMS: ReadonlySet<string> = new Set(["darwin", "win32"]);
+
+/** The in-app ChatGPT plan sign-in is never used for voice: its terms do not cover audio. */
+export function localLiveCodex(cfg: AppConfig, desktop: boolean, platform: string = process.platform): LiveCodexCli | null {
+  if (!desktop || !CODEX_VOICE_PLATFORMS.has(platform)) return null;
   const instance = instanceConfigs(cfg).codex;
   if (instance?.driver !== "codex" || instance.enabled === false) return null;
   const options = instance.config as { cli?: string; authMode?: string; endpoint?: unknown; managed?: unknown } | undefined;

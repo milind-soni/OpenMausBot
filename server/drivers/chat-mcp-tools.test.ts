@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { augmentedPath } from "../env-path.ts";
 import { MESSAGE_FILE_MAX_BYTES } from "../message-file.ts";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { ChatMcpClient, ChatToolSessionError, SAVED_RESULTS_FOLDER, SAVED_RESULTS_KEPT, agentsStartupMs, chatMcpEnvironment, chatToolNotices, directServers, joinLateChatTools, mcpStartupMs, mountChatTools, refitChatTools, trimmedToolsNotice, type ChatToolDefinition, type ChatToolSession } from "./chat-mcp-tools.ts";
+import { ChatMcpClient, ChatToolSessionError, SAVED_RESULTS_FOLDER, SAVED_RESULTS_KEPT, agentsStartupMs, chatMcpEnvironment, chatToolNotices, directServers, joinLateChatTools, mcpStartupMs, mountChatTools, refitChatTools, toolLimitNotices, trimmedToolsNotice, type ChatToolDefinition, type ChatToolSession } from "./chat-mcp-tools.ts";
 import { EXECUTOR_LIKE_TOOLS } from "../testing/executor-like-tools.ts";
 import type { ToolScope } from "../../shared/tool-scope.ts";
 import type { SendTurnInput } from "../contracts.ts";
@@ -1175,7 +1175,8 @@ describe("Chat MCP servers past the tool limit", () => {
     expect(session.budget).toEqual({ limit: 128, listed: 10, servers: [
       { name: "audit", tools: 126, direct: false }, { name: "notes", tools: 4, direct: true }, { name: "extra", tools: 3, direct: true },
     ] });
-    expect(chatToolNotices(session)).toEqual(['To fit the model\'s 128-tool limit, the tools of "audit" are reached through the tool search this turn.']);
+    expect(chatToolNotices(session)).toEqual([]);
+    expect(toolLimitNotices(session)).toEqual(['To fit the model\'s 128-tool limit, the tools of "audit" are reached through the tool search this turn.']);
     expect(session.definitions.at(-3)!.function.description).toContain('the MCP servers "audit"');
 
     const found = JSON.parse((await session.execute("mcp_search_tools", { query: "fixture write" }, signal)).text);
@@ -1658,8 +1659,8 @@ describe("Chat MCP tool limit, fairly shared", () => {
       expect(names.filter((name) => name.startsWith("reason"))).toEqual([]);
       expect(chatToolNotices(session)).toEqual([
         'MCP servers "reason-2", "reason-3" and "reason-4" connect to the same address with the same sign-in as "reason", so their tools are listed once, under "reason".',
-        'To fit the model\'s 128-tool limit, the tools of "reason" are reached through the tool search this turn.',
       ]);
+      expect(toolLimitNotices(session)).toEqual(['To fit the model\'s 128-tool limit, the tools of "reason" are reached through the tool search this turn.']);
       const search = session.definitions.find((tool) => tool.function.name === "mcp_search_tools")!;
       expect(search.function.description).toContain('the MCP servers "reason"');
       const found = JSON.parse((await session.execute("mcp_search_tools", { query: "list payments" }, controller.signal)).text);

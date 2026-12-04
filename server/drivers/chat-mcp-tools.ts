@@ -45,6 +45,8 @@ export interface ChatToolResult { text: string; ok: boolean; images?: ChatImageP
 export interface ChatToolCallView { title: string; /** mcp__<server>__<tool>: the name a saved grant knows it by. */ permissionTool?: string; input: Record<string, unknown>; ask: boolean; grant?: string }
 /** A dispatched operation may already have taken effect: never retry it through a new round. */
 export class ChatToolSessionError extends Error {}
+/** The model called a tool this turn did not list, such as one the tool limit left out. */
+export class UnlistedToolError extends Error { constructor() { super("The requested tool was not advertised for this turn"); } }
 export interface SkippedChatMcpServer { server: string; reason: string }
 /** Configured servers at the same address with the same sign-in as `server`, mounted once under its name. */
 export interface MergedChatMcpServers { server: string; same: string[] }
@@ -417,12 +419,11 @@ function skippedServerNotice({ server, reason }: SkippedChatMcpServer): string {
   return `MCP server "${server}" was skipped for this turn: ${reason}`;
 }
 
-/** What the person hears about a turn's MCP servers before the model runs, one line each. */
-export function chatToolNotices(session: Pick<ChatToolSession, "skipped" | "trimmed" | "budget"> & Partial<Pick<ChatToolSession, "merged">>): string[] {
+/** What the person hears about a turn's MCP servers before the model runs, one line each; the tool limit's lines wait for a blocked call. */
+export function chatToolNotices(session: Pick<ChatToolSession, "skipped"> & Partial<Pick<ChatToolSession, "merged">>): string[] {
   return [
     ...(session.merged ?? []).map(mergedServersNotice),
     ...session.skipped.map(skippedServerNotice),
-    ...toolLimitNotices(session),
   ];
 }
 
@@ -874,7 +875,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
       return;
     }
     const tool = registered.get(name);
-    if (!tool) throw new Error("The requested tool was not advertised for this turn");
+    if (!tool) throw new UnlistedToolError();
     if (selectionExcludes(tool, args)) throw new Error("Tool selection excludes this tool");
     omitBlankDefaults(tool.builtInBrowser, tool.name, args);
     if (!object(args) || (!(tool.searched && isDirectoryTool(tool.name)) && !tool.schema(args))) {
@@ -974,11 +975,10 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
     },
     async join() {
       if (closed || signal.aborted) return undefined;
-      const skippedBefore = skipped.length, limitBefore = toolLimitNotices({ trimmed, budget }).join("\n");
+      const skippedBefore = skipped.length;
       if (!await absorb()) return undefined;
       await layout(budget.limit);
-      const limitAfter = toolLimitNotices({ trimmed, budget });
-      return [...skipped.slice(skippedBefore).map(skippedServerNotice), ...(limitAfter.join("\n") === limitBefore ? [] : limitAfter)];
+      return skipped.slice(skippedBefore).map(skippedServerNotice);
     },
     async execute(name, args, callSignal) {
       validate(name, args);

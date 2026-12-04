@@ -33,6 +33,41 @@ export function speaksForDepartment(bot: ReachBot, bots: readonly ReachBot[]): b
   return inChargeOf(bot, department) || !departmentHasChief(bots.filter((other) => other.id !== bot.id), department);
 }
 
+/** A team's own rules from its admin portal, on top of the app's department rule. Department names are trimmed; bot ids
+ * are the Cloud's own. */
+export interface TeamCoordinationRules {
+  /** The strictest department rule: the Cloud runs the stricter of this and the app's own choice. */
+  reach?: "chiefs" | "closed";
+  /** One way: a bot in the first department never hands work to a bot in the second, Chiefs included. */
+  blocked?: [string, string][];
+  /** One way, for each bot's own hand-offs. `also` lets it past the department rule only, never past a block, `only` or
+   * `never`, or who can see the bots. */
+  bots?: Record<string, { only?: string[]; never?: string[]; also?: string[] }>;
+}
+
+const STRICTNESS: Record<DepartmentReach, number> = { open: 0, chiefs: 1, closed: 2 };
+/** The stricter of the app's own department rule and the team's floor. */
+export const stricterReach = (own: DepartmentReach | undefined, floor: TeamCoordinationRules["reach"] | undefined): DepartmentReach =>
+  floor && STRICTNESS[floor] > STRICTNESS[own ?? "open"] ? floor : own ?? "open";
+
+const botRules = (rules: TeamCoordinationRules | null | undefined, id: string) => rules?.bots && Object.hasOwn(rules.bots, id) ? rules.bots[id] : undefined;
+
+/** Which of the team's own rules stops `from` handing work to `target`, or null. Unlike the department rule these hold
+ * everywhere: in a department, in a room, for a Chief and for a person's own MausBot. */
+export function teamRuleWall(from: ReachBot, target: ReachBot, rules: TeamCoordinationRules | null | undefined): "never" | "only" | "blocked" | null {
+  if (!rules) return null;
+  const own = botRules(rules, from.id);
+  if (own?.never?.includes(target.id)) return "never";
+  if (own?.only && !own.only.includes(target.id)) return "only";
+  const [mine, theirs] = [departmentOf(from), departmentOf(target)];
+  if (mine && theirs && mine !== theirs && rules.blocked?.some(([a, b]) => a.trim() === mine && b.trim() === theirs)) return "blocked";
+  return null;
+}
+
+/** Whether the team's rules let `from` past the department rule to `target`. */
+export const worksAlsoWith = (from: ReachBot, target: ReachBot, rules: TeamCoordinationRules | null | undefined): boolean =>
+  botRules(rules, from.id)?.also?.includes(target.id) === true;
+
 /** Why a department rule stops `from` reaching `target` on its own, or null when it does not. `no-chief`: neither
  * department has a Chief, and two departments only meet through one. */
 export type DepartmentWall = "closed" | "through-own-chief" | "through-their-chief" | "no-chief";

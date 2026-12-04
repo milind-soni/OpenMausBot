@@ -1,16 +1,17 @@
 // The answer is a verdict, never the key and never the vendor's body; nothing here makes an image.
 import { z } from "zod";
 
-import { IMAGE_MODEL_CHOICES, IMAGE_PROVIDERS, type ImageProvider, type ImageProviderTest } from "../../shared/image-generation.ts";
+import { IMAGE_DEFAULT_MODELS, IMAGE_MODEL_CHOICES, IMAGE_PROVIDERS, type ImageProvider, type ImageProviderTest } from "../../shared/image-generation.ts";
 import { avatarGenerationRequestSchema, generateAvatarImage } from "../avatar-image.ts";
 import { parseBotProfilePatch } from "../bot-profile.ts";
 import { createOpenRouterModelCatalog } from "../decider/openrouter-models.ts";
 import { higgsfieldReady } from "../higgsfield-mcp.ts";
 import { customImageUrl, imageProviderKey, imageSlots, type ImageCredentials } from "../image-generation.ts";
+import { modelgoCatalog, modelgoImageApi, modelgoModels, modelgoOffers } from "../modelgo-media.ts";
 import { checkProviderKey, type ProviderKeyKind } from "../provider-key-check.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
-const GEMINI_OPENAI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai";
+export const GEMINI_OPENAI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai";
 const testSchema = z.object({ provider: z.enum(IMAGE_PROVIDERS) });
 
 /** Every openaiCompat target carries its own URL: without one, the key check would fall back to OpenRouter. */
@@ -55,7 +56,29 @@ export async function testImageProvider(cfg: ImageCredentials, provider: ImagePr
       if (found === null) return { ok: false, reason: "unreachable" };
     }
   }
+  if (provider === "modelgo") {
+    const { primary, fallback } = imageSlots(cfg);
+    const listed = await modelgoModels(fetchImpl, key, "image");
+    if (!listed) return { ok: false, reason: "unreachable" };
+    for (const slot of [primary, fallback]) {
+      if (slot?.provider !== provider) continue;
+      if (!listed.includes(slot.model)) return { ok: false, reason: "model_missing", model: slot.model };
+      const offer = await modelgoOffers(fetchImpl, key, slot.model, ["modelgo_images", "openai_images", "gemini_generate_content_managed"]);
+      if (offer === "protocol_missing") return { ok: false, reason: "protocol_missing", model: slot.model };
+      if (offer !== "offered") return { ok: false, reason: offer };
+    }
+  }
   return { ok: true, check: verdict.check, ...(verdict.freeTier !== undefined ? { freeTier: verdict.freeTier } : {}) };
+}
+
+/** The image models `key` may call on ModelGo, in its order: only those offered on an API images are made with here, or all of
+ * them while the catalog cannot be read. null when ModelGo could not be asked. */
+export async function modelgoImageModels(fetchImpl: typeof fetch, key: string): Promise<string[] | null> {
+  const [listed, catalog] = await Promise.all([modelgoModels(fetchImpl, key, "image"), modelgoCatalog(fetchImpl)]);
+  return listed?.filter((id) => {
+    const listing = catalog?.get(id);
+    return !catalog || Boolean(listing && modelgoImageApi(listing));
+  }) ?? null;
 }
 
 export function createImageSettingsRoutes(deps: { config: () => ImageCredentials; fetch?: typeof fetch }): RouteHandler {
@@ -76,6 +99,13 @@ export function createImageSettingsRoutes(deps: { config: () => ImageCredentials
     if (path === "/api/images/openrouter-models" && method === "GET") {
       res.setHeader("cache-control", "no-store");
       return json(res, 200, await models.load());
+    }
+    if (path === "/api/images/modelgo-models" && method === "GET") {
+      res.setHeader("cache-control", "no-store");
+      const usable = await modelgoImageModels(deps.fetch ?? fetch, imageProviderKey(deps.config(), "modelgo"));
+      return json(res, 200, usable
+        ? { source: "modelgo", models: usable.map((id) => ({ id, name: id, group: id === IMAGE_DEFAULT_MODELS.modelgo ? "recommended" : "more" })) }
+        : { source: "builtin", models: [] });
     }
     if (path !== "/api/images/test" || method !== "POST") return PASS;
     const parsed = testSchema.safeParse(await readBody(req, 8192));
