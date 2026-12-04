@@ -6,6 +6,10 @@ let pgDb: ControlPlaneDb | null = null;
 let cachedDoc: JsonObject | null = null;
 
 let writeLock: Promise<void> | null = null;
+let fenceActive = false;
+let drainResolve: (() => void) | null = null;
+let drainPromise: Promise<void> | null = null;
+let activeMergeCount = 0;
 
 async function withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
   while (writeLock) {
@@ -89,23 +93,66 @@ export async function writeMergedDocument(
   fileWriter: () => void,
 ): Promise<JsonObject> {
   if (pgDb !== null) {
-    return await withWriteLock(async () => {
-      const current = structuredClone(cachedDoc ?? {});
-      const merged = merge(current);
-      await pgDb!.putDocument("config", merged);
-      cachedDoc = merged;
-      return merged;
-    });
+    // Counted at call time, before the lock: a merge queued on the lock when the
+    // fence lands is already accepted and must complete, not reject.
+    if (fenceActive) return Promise.reject(new Error("configuration store is closed"));
+    activeMergeCount++;
+    try {
+      return await withWriteLock(async () => {
+        const current = structuredClone(cachedDoc ?? {});
+        const merged = merge(current);
+        await pgDb!.putDocument("config", merged);
+        cachedDoc = merged;
+        return merged;
+      });
+    } finally {
+      activeMergeCount--;
+      if (fenceActive && activeMergeCount === 0 && drainResolve) {
+        drainResolve();
+        drainResolve = null;
+      }
+    }
   } else {
     fileWriter();
     return {};
   }
 }
 
+/**
+ * Prevent new PG merge operations from starting.
+ * Merges already in progress continue; call drainConfigSaves() to await them.
+ * In file mode this is a no-op.
+ */
+export function fenceConfigSaves(): void {
+  if (pgDb !== null) {
+    fenceActive = true;
+  }
+}
+
+/**
+ * Resolves when every merge accepted before the fence has fully completed.
+ * Must be called after fenceConfigSaves().  If no fence is active or no
+ * merges are in flight, resolves immediately.
+ */
+export function drainConfigSaves(): Promise<void> {
+  if (pgDb === null) return Promise.resolve();
+  if (activeMergeCount === 0) return Promise.resolve();
+  if (drainPromise === null) {
+    drainPromise = new Promise<void>((resolve) => {
+      drainResolve = resolve;
+    });
+  }
+  return drainPromise;
+}
+
 export function resetConfigStore(): void {
   pgDb = null;
   cachedDoc = null;
   writeLock = null;
+  fenceActive = false;
+  drainResolve = null;
+  drainPromise = null;
+  activeMergeCount = 0;
 }
 
 export function assertDurableSaveAvailable(): void {

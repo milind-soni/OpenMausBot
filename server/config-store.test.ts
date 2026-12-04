@@ -379,3 +379,157 @@ describe("config-store integration with config.ts", () => {
     expect(fileContent.language).toBe("ja");
   });
 });
+
+describe("config-store lifecycle mechanics", () => {
+  describe("fenceConfigSaves", () => {
+    it("rejects new PG merges after fence", async () => {
+      const db = await createTestDb();
+      const { initConfigStore, writeMergedDocument, fenceConfigSaves, drainConfigSaves, resetConfigStore } =
+        await import("./config-store.ts");
+      resetConfigStore();
+      await initConfigStore(db);
+
+      fenceConfigSaves();
+      await drainConfigSaves();
+
+      const fileWriter = vi.fn();
+      await expect(
+        writeMergedDocument((c) => ({ ...c, x: 1 }), fileWriter),
+      ).rejects.toThrow("configuration store is closed");
+      expect(fileWriter).not.toHaveBeenCalled();
+    });
+
+    it("is a no-op in file mode", async () => {
+      const { fenceConfigSaves, writeMergedDocument, resetConfigStore } =
+        await import("./config-store.ts");
+      resetConfigStore();
+
+      fenceConfigSaves();
+
+      const fileWriter = vi.fn();
+      // In file mode, writeMergedDocument calls fileWriter
+      const result = await writeMergedDocument((c) => ({ ...c, x: 1 }), fileWriter);
+      expect(fileWriter).toHaveBeenCalledOnce();
+      expect(result).toEqual({});
+    });
+  });
+
+  describe("drainConfigSaves", () => {
+    it("resolves immediately when no merges are in flight", async () => {
+      const db = await createTestDb();
+      const { initConfigStore, fenceConfigSaves, drainConfigSaves, resetConfigStore } =
+        await import("./config-store.ts");
+      resetConfigStore();
+      await initConfigStore(db);
+
+      fenceConfigSaves();
+      await expect(drainConfigSaves()).resolves.toBeUndefined();
+    });
+
+    it("resolves immediately in file mode", async () => {
+      const { drainConfigSaves, resetConfigStore } = await import("./config-store.ts");
+      resetConfigStore();
+      await expect(drainConfigSaves()).resolves.toBeUndefined();
+    });
+
+    it("waits for in-flight merges to complete", async () => {
+      const db = await createTestDb();
+      const { initConfigStore, writeMergedDocument, fenceConfigSaves, drainConfigSaves, resetConfigStore } =
+        await import("./config-store.ts");
+      resetConfigStore();
+      await initConfigStore(db);
+
+      // Start a slow merge
+      let putResolve!: () => void;
+      const putStarted = new Promise<void>((resolve) => { putResolve = resolve; });
+
+      const origPut = db.putDocument.bind(db);
+      vi.spyOn(db, "putDocument").mockImplementation(async (name, doc) => {
+        putResolve();
+        await new Promise<void>((r) => setTimeout(r, 50));
+        return origPut(name, doc);
+      });
+
+      const mergePromise = writeMergedDocument(
+        (c) => ({ ...c, test: true }),
+        () => {},
+      );
+
+      await putStarted;
+
+      // Now fence and drain — should wait for the merge
+      fenceConfigSaves();
+      await drainConfigSaves();
+
+      await mergePromise;
+
+      // After drain, the merge should have completed
+      const doc = await db.getDocument("config");
+      expect(doc).toHaveProperty("test", true);
+    });
+  });
+
+  describe("resetConfigStore clears lifecycle state", () => {
+    it("clears fence and drain state", async () => {
+      const db = await createTestDb();
+      const {
+        initConfigStore, writeMergedDocument, fenceConfigSaves, drainConfigSaves, resetConfigStore,
+      } = await import("./config-store.ts");
+      resetConfigStore();
+      await initConfigStore(db);
+
+      fenceConfigSaves();
+      await drainConfigSaves();
+
+      // After fence, writes are rejected
+      await expect(
+        writeMergedDocument((c) => ({ ...c, x: 1 }), () => {}),
+      ).rejects.toThrow("configuration store is closed");
+
+      // Reset clears the fence
+      resetConfigStore();
+      await initConfigStore(db);
+
+      // Now writes work again
+      const result = await writeMergedDocument(
+        (c) => ({ ...c, x: 1 }),
+        () => {},
+      );
+      expect(result).toHaveProperty("x", 1);
+    });
+  });
+});
+
+  describe("pre-fence queued merge completes after fence", () => {
+    it("a merge queued on the lock before fenceConfigSaves completes, not rejects", async () => {
+      const { initConfigStore, writeMergedDocument, fenceConfigSaves, drainConfigSaves, resetConfigStore } = await import("./config-store.ts");
+      const raw = await createTestDb();
+      const order: string[] = [];
+      const db = {
+        ...raw,
+        putDocument: (name: string, doc: unknown) =>
+          new Promise((resolve) => setTimeout(() => resolve(raw.putDocument(name, doc)), 50)),
+      } as typeof raw;
+      await initConfigStore(db);
+
+      // Hold the lock with a slow merge.
+      const slow = writeMergedDocument((current) => {
+        order.push("slow");
+        return { ...current, a: 1 };
+      }, () => { throw new Error("no file writer"); });
+      // Queue a second merge behind the lock.
+      const queued = writeMergedDocument((current) => {
+        order.push("queued");
+        return { ...current, b: 2 };
+      }, () => { throw new Error("no file writer"); });
+
+      fenceConfigSaves();
+      const drained = drainConfigSaves().then(() => order.push("drained"));
+
+      await Promise.all([slow, queued, drained]);
+      expect(order).toEqual(["slow", "queued", "drained"]);
+      const stored = await raw.getDocument("config");
+      expect(stored).toMatchObject({ a: 1, b: 2 });
+      resetConfigStore();
+    });
+  });
