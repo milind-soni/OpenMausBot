@@ -54,7 +54,7 @@ export function lightModelFor(engine: LightModelEngine, refused: ReadonlySet<str
     case "grok": return text(first(engine.models, refused, MINI, FAST));
     case "codex": return background(codexLight(engine, refused));
     case "antigravityAgent": return background(first(engine.models, refused, FLASH_LITE, FLASH));
-    case "grokAgent": return background(first(engine.models, refused, MINI, FAST));
+    case "grokBuild": return background(first(engine.models, refused, MINI, FAST));
     default: return null;
   }
 }

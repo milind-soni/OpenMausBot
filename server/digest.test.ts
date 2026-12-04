@@ -231,7 +231,7 @@ describe("coverageForDriver", () => {
     expect(coverageForDriver("claudeAgent")).toBe("none");
     expect(coverageForDriver("claudeAgent", false, true)).toBe("preview");
     expect(coverageForDriver("codex", false, true)).toBe("preview");
-    expect(coverageForDriver("grokAgent", false, true)).toBe("preview");
+    expect(coverageForDriver("grokBuild", false, true)).toBe("preview");
     expect(coverageForDriver("piAgent", false, true)).toBe("preview");
     expect(coverageForDriver("claudeAgent", true)).toBe("full");
     expect(coverageForDriver("grok", true)).toBe("full");

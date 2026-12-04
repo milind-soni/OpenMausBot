@@ -131,14 +131,14 @@ describe("bot actions menu viewport placement", () => {
     expect(html).not.toContain("shadow-2xl");
   });
 
-  it("offers the Chief of Staff crown to a team admin but not a member; off a team it stays", () => {
+  it("offers the Chief of Staff crown on a team only to its admins", () => {
     fixture.advanced = true;
-    const ada = { email: "ada@acme.test", name: "Ada", role: "admin" as const, you: true as const };
-    setTeamPeople({ people: [ada], me: ada, admin: true, needsYou: [] });
+    setTeamPeople({ people: [{ email: "ada@acme.test", name: "Ada", role: "admin", you: true }], me: { email: "ada@acme.test", name: "Ada", role: "admin", you: true }, admin: true, needsYou: [] });
     expect(render()).toContain(t("sidebar.bot.makeChief"));
-    const member = { ...ada, role: "member" as const };
-    setTeamPeople({ people: [member], me: member, admin: false, needsYou: [] });
-    expect(render()).not.toContain(t("sidebar.bot.makeChief"));
+    setTeamPeople({ people: [{ email: "bo@acme.test", name: "Bo", role: "member", you: true }], me: { email: "bo@acme.test", name: "Bo", role: "member", you: true }, admin: false, needsYou: [] });
+    const html = render();
+    expect(html).not.toContain(t("sidebar.bot.makeChief"));
+    expect(html).toContain(t("sidebar.bot.pin"));
     setTeamPeople(null);
     fixture.effects = [];
     expect(render()).toContain(t("sidebar.bot.makeChief"));

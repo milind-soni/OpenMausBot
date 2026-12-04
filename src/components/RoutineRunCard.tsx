@@ -1,4 +1,4 @@
-import { ArrowRight, Loader2, Zap } from "lucide-react";
+import { ArrowRight, Laptop, Loader2, Zap } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { routineDateTime } from "@/lib/routine-display";
@@ -99,6 +99,7 @@ export function RoutineRunCard({
           <time dateTime={new Date(run.scheduledFor ?? message.at).toISOString()} className="mt-0.5 block text-[12px] text-ink-secondary">
             {routineDateTime(run.scheduledFor ?? message.at)}
           </time>
+          {run.useLentComputer && <p className="mt-1 flex items-center gap-1.5 text-[12px] text-ink-secondary"><Laptop size={12} aria-hidden="true" />{t("routines.lentComputer.run")}</p>}
           {detail && <p className="mt-1.5 text-[13px] leading-relaxed text-ink-secondary">{detail}</p>}
           {run.status === "completed" && run.summary && run.summary.length > DETAIL_LIMIT && <details className="mt-2 text-[12px] text-ink-secondary">
             <summary className="cursor-pointer font-medium text-ink-secondary hover:text-ink">{t("routines.results.showReport")}</summary>
