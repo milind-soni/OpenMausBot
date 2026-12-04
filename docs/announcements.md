@@ -261,8 +261,9 @@ pages get no cards whatever `main` holds. The server's tests hand the store a fa
 The sponsor's offer (`MODELGO_OFFER_NOTICE`, `modelgo-offer-2026-11`) was What's new's last slide in `whats-new-2026-11b`,
 and closing What's new counts it seen; `whats-new-2026-11c` has no sponsor slide, and the offer stays listed in
 Announcements under that id. The card is back on its own as `MODELGO_CARD_NOTICE` (`modelgo-offer-2026-12`), a built-in
-corner card in the notice queue rather than a feed card: a new id, so everyone sees it once more, and nothing else (What's
-new included) counts it seen. Only its own buttons, its X or Escape do. It shows where `modelgoOfferable` allows it, to
+corner card in the notice queue rather than a feed card: a new id, so everyone sees it once more. Its own buttons, its X
+or Escape count it seen, and so does closing What's new `whats-new-2026-12` once its sponsor's slide (after Your own
+server's, for whom the card is) has been on screen; closed before that slide, the card still comes on a later launch. It shows where `modelgoOfferable` allows it, to
 whoever may choose a place's providers (on a Team Cloud, its Owner and Admins, each in their own record), with promotional
 messages on, and never once ModelGo is set up (a saved key or a ready ModelGo provider). Moving it into the feed later
 means a `sponsor` card with the same words, its mark and `MODELGO_URL` as its `open_url`, in a release whose app treats
