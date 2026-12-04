@@ -19,7 +19,7 @@ import { openCredentialBroker, type BrokerGrant, type CredentialBroker } from ".
 import { boxWanted, detectBox, podmanContainer, serverImage, type BoxDetection, type BoxKind } from "./detect.ts";
 import { BOX_WARN_ONLY_CHECKS, mustPassFailures, type BotSandboxReason, type BotSandboxStatus } from "../../shared/bot-sandbox.ts";
 import { openBoxEgressGate, type BoxEgressGate } from "./egress-gate.ts";
-import { networkRoute } from "../network-connectors.ts";
+import { networkRoute } from "../network-route.ts";
 import { boxEnvironment } from "./env.ts";
 import { openHarnessGate, type HarnessGate } from "./harness-gate.ts";
 import { distrustHomePrograms } from "./program-trust.ts";

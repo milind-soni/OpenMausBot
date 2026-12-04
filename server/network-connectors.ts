@@ -17,6 +17,9 @@ import { z } from "zod";
 import { createLinkMux, LINK_ASLEEP, MAX_CHUNK, type LinkMux, type LinkOpened } from "./device-links.ts";
 import { formatNetworkSite, NETWORK_SITES_MAX, parseNetworkSite, siteMatches, type NetworkSite } from "../shared/network-sites.ts";
 import { writeFileAtomic } from "./atomic.ts";
+import type { NetworkRoute } from "./network-route.ts";
+
+export { networkRoute, setNetworkLinks, type NetworkRoute } from "./network-route.ts";
 
 export const NETWORK_CONNECTORS_FILE = "network-connectors.json";
 export const CONNECTOR_SECRET_HEADER = "x-omb-connector-secret";
@@ -130,7 +133,6 @@ export class NetworkConnectorStore {
 }
 
 /** One connection's way into the team's network, for the box's gate. */
-export interface NetworkRoute { name: string; open(target: { host: string; port: number }): Promise<LinkOpened> }
 
 interface Link { ws: WebSocket; mux: LinkMux; since: number; heard: boolean; reaches: string[]; version: string | null }
 
@@ -242,11 +244,6 @@ export class NetworkLinks {
     this.#links.clear();
   }
 }
-
-let current: NetworkLinks | null = null;
-/** The Team Cloud's connectors, for the box's gate; null anywhere else. */
-export function setNetworkLinks(links: NetworkLinks | null): void { current = links; }
-export const networkRoute = (target: { host: string; port: number }): NetworkRoute | null => current?.route(target) ?? null;
 
 /** One line for a bot's instructions naming the team's own sites it can reach, and through which connector. It never
  * says whether a connector is online, so a link coming and going leaves every bot's instructions as they were. */
