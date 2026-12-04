@@ -51,7 +51,7 @@ Self-hosting MausBot does not self-host every service it talks to. A standalone 
 - The MausBot account service (`accounts.openmausbot.com`) sends emailed sign-in codes unless you set your own mail server (`OMB_SIGNIN_SMTP_URL`), reserves the `serve --tunnel` address, and signs a server in to MausBot Relay for phones (`OMB_PHONE_RELAY`).
 - Cloudflare carries path A's traffic: `serve --tunnel` is a Cloudflare tunnel.
 - GitHub answers update checks (the release list and the stable channel's file), and by default serves the model list, refreshed about hourly (`OMB_DISABLE_MODEL_MANIFEST_FETCH=1` turns it off), and the announcements feed (`OMB_DISABLE_ANNOUNCEMENTS=1`).
-- PostHog receives usage analytics from the web UI, on unless each person turns it off under **Settings → General → Privacy** (shown in Advanced mode). [Analytics](/docs/security/analytics) lists what is sent.
+- PostHog receives usage data from the web UI, on unless turned off under **Settings → Privacy** (or for every page of the server with `OMB_TELEMETRY=0` or `DO_NOT_TRACK=1`), and the server's own daily check-in, one anonymous event a day (`OMB_DAILY_CHECKIN=0` turns it off). [Privacy and usage data](/docs/security/analytics) lists what is sent.
 - The npm registry serves engine installs and a Codex version check; on an npm install, Google's `storage.googleapis.com` serves the bots' Chrome for Testing.
 - MausBot's own page publishing and sharing to the community go through MausBot from a Cloud or the desktop app only; a standalone server does not offer them.
 - Boat owns managed cloud computers.
