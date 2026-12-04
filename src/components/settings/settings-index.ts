@@ -100,7 +100,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   { id: "appearance", owner: "app", labelKey: "settings.section.appearance", icon: Palette, when: () => true,
     synonyms: ["appearance", "theme", "skin", "looks", "dark mode", "light mode", "font", "chat width", "layout", "threads", "pins"] },
   { id: "privacy", owner: "app", labelKey: "settings.general.privacy", icon: ShieldCheck, when: () => true,
-    synonyms: ["privacy", "analytics", "usage analytics", "usage data", "telemetry", "tracking", "website icons", "favicons", "@devs", "check-in"] },
+    synonyms: ["privacy", "off the grid", "stealth", "analytics", "usage analytics", "usage data", "telemetry", "tracking", "website icons", "favicons", "@devs", "check-in"] },
 ];
 
 export const OWNERS: readonly SettingsOwner[] = ["place", "account", "app"];
@@ -269,6 +269,8 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "startup", page: "general", anchor: "startup", labelKey: "settings.general.startup", when: desk, synonyms: ["open at login", "startup", "launch"] },
   { id: "analytics", page: "privacy", anchor: "privacy", labelKey: "settings.privacy.usageData.title", topFor: ["analytics", "usage analytics", "telemetry"],
     synonyms: ["privacy", "usage data", "tracking", "website icons", "favicons", "icons", "@devs", "devs feedback", "bug reports"] },
+  { id: "off-the-grid", page: "privacy", anchor: "privacy", labelKey: "settings.privacy.offTheGrid.title", topFor: ["off the grid", "stealth"],
+    synonyms: ["privacy", "telemetry", "tracking", "analytics", "stealth", "send nothing"] },
   { id: "daily-checkin", page: "privacy", anchor: "privacy", labelKey: "settings.privacy.checkin.title", when: (ctx) => ctx.admin, synonyms: ["check-in", "daily check-in", "active installs", "install id"] },
   { id: "light-dark", page: "appearance", anchor: "look", labelKey: "settings.theme.lightOrDark", topFor: ["dark mode", "night mode", "light mode"], synonyms: ["dark", "light", "system"] },
   { id: "theme", page: "appearance", anchor: "look", labelKey: "settings.theme.title", synonyms: ["skin", "looks", "themes"] },

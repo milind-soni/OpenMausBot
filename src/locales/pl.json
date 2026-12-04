@@ -7596,5 +7596,11 @@
   "settings.privacy.checkin.title": "Codzienne zgłoszenie",
   "settings.privacy.checkin.subtitle": "Jedno anonimowe zgłoszenie dziennie (losowy identyfikator instalacji, wersja aplikacji, system operacyjny i typ aplikacji), abyśmy mogli policzyć aktywne instalacje. Nic o Tobie ani Twojej pracy.",
   "onboarding.welcome.usageData": "Udostępniaj anonimowe dane o użyciu i pobieraj ikony stron",
-  "onboarding.welcome.usageDataLink": "Prywatność"
+  "onboarding.welcome.usageDataLink": "Prywatność",
+  "settings.privacy.offTheGrid.title": "Poza siecią",
+  "settings.privacy.offTheGrid.subtitle": "MausBot nie wysyła niczego o Tobie ani o tym, jak go używasz. Wyłącza dane o użyciu, codzienne zgłoszenie, opinie @devs i ikony stron.",
+  "settings.privacy.offTheGrid.held": "Tryb Poza siecią jest włączony.",
+  "settings.privacy.offTheGrid.forced": "Włączone dla tego serwera przez {variable} w jego środowisku.",
+  "settings.privacy.offTheGrid.managed": "Zmienić to może tylko osoba, która zarządza tym serwerem.",
+  "server.reports.offTheGrid": "Tryb Poza siecią jest włączony, więc opinie @devs są wyłączone i nic nie zostało wysłane do zespołu MausBot. Aby wysyłać zgłoszenia, wyłącz Poza siecią w [Ustawienia → Prywatność]({link})."
 }
