@@ -1,3 +1,4 @@
+import { OfficeNetworkSection } from "../../devices/OfficeNetworkSection";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Laptop, Loader2 } from "lucide-react";
 import { deviceGroup, privateNetwork, groupByKind, type Device, type DeviceAction, type DeviceGroup, type PrivateNetwork } from "@/lib/devices";
@@ -377,6 +378,7 @@ export function DevicesPage() {
       ? <AlwaysOnHomeSection c={c} state={state} blocked={blocked} onAddPhone={() => startPhone(null)}
         onAddComputer={() => startAdding("computer", "[data-always-on-add-computer]")} onConnect={() => startAdding("server", "[data-always-on-connect]")} />
       : <span data-settings-block="always-on" className="contents" />)}
+    <OfficeNetworkSection />
     <OtherPlacesSection devices={devices} />
     {updateAll.dialog}
   </>;
