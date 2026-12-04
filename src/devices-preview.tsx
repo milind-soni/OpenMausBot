@@ -129,7 +129,7 @@ const failAt = failCode.startsWith("ssh-") ? 0 : failCode.startsWith("machine-")
 const machine = { user: "ada", os: "Linux", arch: "x86_64", diskMb: 61_440, node: "none", docker: false, installed: null };
 const setupViews: Record<string, InstallView> = {
   running: { status: "running", target: "ada@192.168.1.40", name: "Garage NUC", steps: stepsAt(2), detail: "package", machine, notes: [] },
-  failed: { status: "failed", target: "ada@192.168.1.40", name: "Garage NUC", steps: stepsAt(failAt, "failed"), ...(failAt > 1 ? { machine } : {}), notes: [],
+  failed: { status: "failed", target: "ada@192.168.1.40", name: "Garage NUC", steps: stepsAt(failAt, "failed"), ...(failAt >= 1 ? { machine } : {}), notes: [],
     failure: { step: SETUP_STEPS[failAt]!, code: failCode, detail: "npm ERR! code ETIMEDOUT" } },
   done: { status: "done", target: "ada@192.168.1.40", name: "Garage NUC", steps: stepsAt(5), machine, notes: ["linger"], result: { id: "garage", name: "Garage NUC", version: "0.1.193" } },
 };
