@@ -385,7 +385,10 @@ it("the team's coordination rules: a floor the app shows, an exception past the 
   admin.answer = { ...admin.answer, body: { policy: asked, wants: ["roster"] } };
   await nudged(asked.fingerprint);
   await expect.poll(() => (admin.reports.at(-1) as { roster?: unknown }).roster ?? null, { timeout: 15_000, interval: 50 }).not.toBeNull();
-  const roster = (admin.reports.at(-1) as unknown as { roster: { departments: string[]; bots: Record<string, unknown>[] } }).roster;
+  const roster = (admin.reports.at(-1) as unknown as { roster: { departments: string[]; bots: Record<string, unknown>[]; models?: { engine: string; id: string; label: string }[] } }).roster;
+  // The models its bots can run on, by engine, for the Roles card's picker.
+  await expect.poll(async () => { await team.signed("POST", "/api/cloud/team/policy-changed", {}); return ((admin.reports.at(-1) as { roster?: { models?: unknown[] } }).roster?.models ?? []).length; }, { timeout: 15_000, interval: 300 }).toBeGreaterThan(0);
+  expect((admin.reports.at(-1) as unknown as { roster: { models: { engine: string }[] } }).roster.models[0]).toMatchObject({ engine: "claudeAgent", id: expect.any(String), label: expect.any(String) });
   expect(roster.departments).toEqual(expect.arrayContaining(["Engineering", "Research"]));
   expect(roster.bots).toEqual(expect.arrayContaining([{ id: builder, name: "Builder", department: "Engineering", chief: false }]));
   expect(JSON.stringify(roster)).not.toMatch(/@acme\.test/);

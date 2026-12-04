@@ -58,7 +58,7 @@ const tiersSchema = z.object({
 }).strict();
 /** What this version reads beyond the first rules; the admin portal sends a key only to a Cloud that names it. */
 export const TEAM_POLICY_SUPPORTS = ["coordination", "tiers"] as const;
-const ROSTER_BOTS_MAX = 300, ROSTER_DEPARTMENTS_MAX = 100, ROSTER_NAME_MAX = 80;
+const ROSTER_BOTS_MAX = 300, ROSTER_DEPARTMENTS_MAX = 100, ROSTER_NAME_MAX = 80, ROSTER_MODELS_MAX = 200;
 
 /** Omitted, or a permissive value: allowed. Only an explicit restriction restricts, and nothing can force anything on. */
 const limitsSchema = z.object({
@@ -132,6 +132,7 @@ function boundedRoster(roster: TeamRoster | null): TeamRoster | null {
   return {
     departments: roster.departments.map(name).filter(Boolean).slice(0, ROSTER_DEPARTMENTS_MAX),
     bots: roster.bots.slice(0, ROSTER_BOTS_MAX).map((bot) => ({ id: bot.id, name: name(bot.name), department: name(bot.department), chief: bot.chief })),
+    ...(roster.models ? { models: roster.models.slice(0, ROSTER_MODELS_MAX).map((model) => ({ engine: model.engine.slice(0, 64), id: model.id.slice(0, 120), label: name(model.label) })) } : {}),
   };
 }
 
