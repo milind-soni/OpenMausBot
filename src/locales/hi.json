@@ -4182,5 +4182,11 @@
   "settings.privacy.checkin.title": "दैनिक चेक-इन",
   "settings.privacy.checkin.subtitle": "दिन में एक गुमनाम चेक-इन (एक यादृच्छिक इंस्टॉल ID, ऐप संस्करण, ऑपरेटिंग सिस्टम और ऐप का प्रकार), ताकि हम सक्रिय इंस्टॉल गिन सकें। आपके या आपके काम के बारे में कुछ नहीं।",
   "onboarding.welcome.usageData": "गुमनाम उपयोग डेटा साझा करें और वेबसाइट आइकन लाएँ",
-  "onboarding.welcome.usageDataLink": "निजता"
+  "onboarding.welcome.usageDataLink": "निजता",
+  "settings.privacy.offTheGrid.title": "ऑफ़ द ग्रिड",
+  "settings.privacy.offTheGrid.subtitle": "MausBot आपके या आपके उपयोग के बारे में कुछ नहीं भेजता। उपयोग डेटा, दैनिक चेक-इन, @devs फ़ीडबैक और वेबसाइट आइकन बंद करता है।",
+  "settings.privacy.offTheGrid.held": "ऑफ़ द ग्रिड चालू है।",
+  "settings.privacy.offTheGrid.forced": "इस सर्वर के लिए उसके परिवेश में {variable} ने चालू किया है।",
+  "settings.privacy.offTheGrid.managed": "केवल इस सर्वर को सँभालने वाला व्यक्ति इसे बदल सकता है।",
+  "server.reports.offTheGrid": "ऑफ़ द ग्रिड चालू है, इसलिए @devs फ़ीडबैक बंद है और MausBot टीम को कुछ नहीं भेजा गया। रिपोर्ट भेजने के लिए [सेटिंग्स → निजता]({link}) में ऑफ़ द ग्रिड बंद करें।"
 }
