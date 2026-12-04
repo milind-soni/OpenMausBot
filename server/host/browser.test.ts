@@ -229,32 +229,32 @@ describe("what the memory guard sees of a bot's browser", () => {
 });
 
 describe("the person's lent computer's connection, for a bot's browser on My Cloud", () => {
-  it("is offered only while the last turn to hold that browser may use the lent computer", () => {
+  it("is offered only while the last turn to hold that browser may use the lent computer", async () => {
     const configure = vi.spyOn(browserEgress, "configure");
     const holders = new Map<string, TurnOwner>();
     const upstream = { open: async () => ({ refused: "port" as const }) };
     setup(undefined, { cloudHome: true, device: () => upstream, lendRefusal: (turn) => (turn.threadId === "owner-thread" ? null : "someone-else"), holder: (resource) => holders.get(resource) });
     const device = configure.mock.lastCall![0].device!;
     configure.mockRestore();
-    expect(device("bot-1"), "a browser no turn has held is the person's own").toBe(upstream);
+    await expect(device("bot-1"), "a browser no turn has held is the person's own").resolves.toBe(upstream);
     holders.set("browser:bot-1", { threadId: "guest-thread", generation: "g1" });
-    expect(device("bot-1"), "held by a turn that may not use the lent computer").toBeNull();
+    await expect(device("bot-1"), "held by a turn that may not use the lent computer").resolves.toBeNull();
     holders.delete("browser:bot-1");
-    expect(device("bot-1"), "its pages stay off the computer after that turn ends").toBeNull();
-    expect(device("bot-2"), "another browser keeps its own verdict").toBe(upstream);
+    await expect(device("bot-1"), "its pages stay off the computer after that turn ends").resolves.toBeNull();
+    await expect(device("bot-2"), "another browser keeps its own verdict").resolves.toBe(upstream);
     holders.set("browser:bot-1", { threadId: "owner-thread", generation: "g2" });
-    expect(device("bot-1")).toBe(upstream);
+    await expect(device("bot-1")).resolves.toBe(upstream);
     holders.delete("browser:bot-1");
-    expect(device("bot-1"), "and on it after the person's own turn ends").toBe(upstream);
+    await expect(device("bot-1"), "and on it after the person's own turn ends").resolves.toBe(upstream);
   });
 
-  it("is never offered to a browser a turn holds when the host can't tell who may use the lent computer", () => {
+  it("is never offered to a browser a turn holds when the host can't tell who may use the lent computer", async () => {
     const configure = vi.spyOn(browserEgress, "configure");
     const upstream = { open: async () => ({ refused: "port" as const }) };
     setup(undefined, { cloudHome: true, device: () => upstream, holder: () => ({ threadId: "t", generation: "g" }) });
     const device = configure.mock.lastCall![0].device!;
     configure.mockRestore();
-    expect(device("bot-1")).toBeNull();
+    await expect(device("bot-1")).resolves.toBeNull();
   });
 });
 
@@ -280,7 +280,7 @@ describe("My Chrome on My Cloud, through the person's lent Chrome", () => {
     vi.mocked(browserEngineStatus).mockReturnValue({ kind: "ready", binaryPath: "/usr/local/bin/agent-browser", version: "0.37.0", managed: false });
     const engine = vi.fn(async (): Promise<unknown> => ({ content: [{ type: "text", text: "page" }] }));
     vi.spyOn(BrowserRuntime.prototype, "agentRpc").mockImplementation(async (_session, _spec, _method, _params, beforeDispatch) => {
-      beforeDispatch?.();
+      await beforeDispatch?.();
       return engine();
     });
     let current = found;
@@ -328,7 +328,7 @@ describe("My Chrome on My Cloud, through the person's lent Chrome", () => {
     expect(drop, "the person's own turn keeps the connection").not.toHaveBeenCalled();
     resources.release(OWNER);
     expect(resources.claim(`browser:${browser.session}`, GUEST)).toBe(true);
-    expect(drop).toHaveBeenCalledWith(browser.session);
+    await vi.waitFor(() => expect(drop).toHaveBeenCalledWith(browser.session));
     expect(await call(browser, GUEST)).toEqual({ isError: true, content: [{ type: "text", text: expect.stringContaining(SOMEONE_ELSE) }] });
     expect(await knock(browser.spec.env.AGENT_BROWSER_CDP!), "agent-browser's reconnect is refused too").toBe("HTTP/1.1 403 Forbidden");
     expect(route).not.toHaveBeenCalled();
@@ -340,7 +340,7 @@ describe("My Chrome on My Cloud, through the person's lent Chrome", () => {
     const { host, engine, call } = onMyCloud(lender);
     const browser = (await host.browserIntegration("scout", "mine", turn))!;
     expect(await call(browser, GUEST)).toEqual({ isError: true, content: [{ type: "text", text: expect.stringContaining(SOMEONE_ELSE) }] });
-    expect(drop, "its claim dropped any connection the person's turn left open").toHaveBeenCalledWith(browser.session);
+    await vi.waitFor(() => expect(drop, "its claim dropped any connection the person's turn left open").toHaveBeenCalledWith(browser.session));
     expect(engine).not.toHaveBeenCalled();
   });
 

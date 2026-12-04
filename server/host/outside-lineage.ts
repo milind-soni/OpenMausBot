@@ -40,7 +40,7 @@ export interface OutsideLineageDeps {
   ownerPerson(person: string | undefined): boolean;
   // Read lazily: index.ts builds the coordinator after this module.
   node(id: string): HandoffView | undefined;
-  active(): HandoffView[];
+  active(): readonly HandoffView[];
   language(threadId: string): string | undefined;
 }
 

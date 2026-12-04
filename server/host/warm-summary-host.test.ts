@@ -90,7 +90,7 @@ function setup(overrides: Partial<WarmSummaryHostDeps> = {}, options: { tokens?:
     busy: () => false,
     memoryShort: () => false,
     queued: () => false,
-    coordinator: { activeDirect: () => false, awaitingTeammateThreads: () => new Set() },
+    coordinator: { activeDirectSync: new Set(), awaitingTeammateThreadsSync: new Set() },
     waits: () => ({ all: () => [] }),
     routines: () => ({ listRoutines: () => [], listRuns: () => [] }),
     fold,
@@ -328,8 +328,8 @@ describe("warm summaries for a Claude conversation", () => {
 
   it.each([
     ["a queued message", { queued: () => true }],
-    ["a teammate working on this conversation's request", { coordinator: { activeDirect: () => true, awaitingTeammateThreads: () => new Set<string>() } }],
-    ["a teammate whose answer this conversation awaits", { coordinator: { activeDirect: () => false, awaitingTeammateThreads: () => new Set(["t1"]) } }],
+    ["a teammate working on this conversation's request", { coordinator: { activeDirectSync: new Set<string>(["t1"]), awaitingTeammateThreadsSync: new Set<string>() } }],
+    ["a teammate whose answer this conversation awaits", { coordinator: { activeDirectSync: new Set<string>(), awaitingTeammateThreadsSync: new Set(["t1"]) } }],
     ["a wait that fired and will carry on here", { waits: () => ({ all: () => [{ id: "w", botId: "b1", threadId: "t1", label: "", condition: {} as never, followUp: "check CI", createdAt: 0, expiresAt: 0, nextCheckAt: 0, errors: 0, ending: { status: "fired" as const, text: "" } }] }) }],
   ] as Array<[string, Partial<WarmSummaryHostDeps>]>)("skips while work is due: %s", async (_name, overrides) => {
     const f = setup(overrides);

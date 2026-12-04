@@ -24,7 +24,7 @@ export interface PersonStopDeps {
   /** A turn runs, or teammates are at work, for this thread. */
   working(botId: string, threadId: string): boolean;
   /** The bot waits for the person's answer here: a parked question or an open card. */
-  asking(threadId: string): boolean;
+  asking(threadId: string): boolean | Promise<boolean>;
   language(threadId: string): string | undefined;
   /** Where several people write, the sentence someone who may not stop this thread's run reads. */
   stopRefusal?(threadId: string, by: Actor): string | null;
@@ -70,7 +70,7 @@ export function createPersonStop(deps: PersonStopDeps) {
     const { botId, threadId, text, trigger, busy } = input;
     if (input.fromApp || (trigger.kind !== "user" && trigger.kind !== "owner") || !isStopCommand(text, store.bot(botId)?.name)) return null;
     const everyone = addressesEveryone(text);
-    if (!busy && !everyone && (input.row.via || deps.asking(threadId) || !deps.working(botId, threadId))) return null;
+    if (!busy && !everyone && (input.row.via || await deps.asking(threadId) || !deps.working(botId, threadId))) return null;
     const refusal = (id: string) => deps.stopRefusal?.(id, input.by ?? { admin: false }) ?? null;
     const refused = everyone ? null : refusal(threadId);
     if (refused) throw Object.assign(new Error(refused), { status: 403, code: "stop_not_yours" });

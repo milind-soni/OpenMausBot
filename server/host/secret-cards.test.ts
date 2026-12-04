@@ -118,8 +118,8 @@ describe("a secret a card saves to the Vault", () => {
     const card = await ask(one, "t1");
     const id = String(card.body.messageId);
     const value = "large-fixture--!".repeat(4_096);
-    expect(one.cards.saveCustomSecret("ledger", "t1", id, value + "x").status).toBe(400);
-    const saved = one.cards.saveCustomSecret("ledger", "t1", id, value);
+    expect((await one.cards.saveCustomSecret("ledger", "t1", id, value + "x")).status).toBe(400);
+    const saved = await one.cards.saveCustomSecret("ledger", "t1", id, value);
     expect(saved.status).toBe(200);
     expect(one.vaultStore.secretValues()[0] === value).toBe(true);
     expect(JSON.stringify([one.lines, one.resumed, saved])).not.toContain("large-fixture--!");
@@ -129,7 +129,7 @@ describe("a secret a card saves to the Vault", () => {
     const one = fixture();
     const card = await ask(one, "t1");
     expect(card.status).toBe(201);
-    expect(one.cards.saveCustomSecret("ledger", "t1", String(card.body.messageId), `  ${KEY} `).status).toBe(200);
+    expect((await one.cards.saveCustomSecret("ledger", "t1", String(card.body.messageId), `  ${KEY} `)).status).toBe(200);
     expect(one.vaultStore.listSecrets(TEAM_READER)).toMatchObject([{ name: "Stripe secret key", source: "card", bots: ["ledger"], refOnly: true }]);
     const fromCard = refIn(one.resumed[0]);
     expect(fromCard).toBeDefined();
@@ -151,7 +151,7 @@ describe("a secret a card saves to the Vault", () => {
   it("redeems as a vault: pointer to the saved item, kept out of config.json, and gives only that server the item once it is saved", async () => {
     const one = fixture();
     const card = await ask(one, "t1");
-    one.cards.saveCustomSecret("ledger", "t1", String(card.body.messageId), KEY);
+    await one.cards.saveCustomSecret("ledger", "t1", String(card.body.messageId), KEY);
     const item = one.vaultStore.listSecrets(TEAM_READER)[0]!.id;
     const redeemed = one.cards.redeemMcpServer({ headers: { Authorization: `Bearer ${refIn(one.resumed[0])}` } }, "ledger", "t1", "stripe");
     expect(redeemed.ok && redeemed.value).toEqual({ headers: { Authorization: `Bearer vault:${item}` } });
@@ -194,7 +194,7 @@ describe("a secret a card saves to the Vault", () => {
     one.vaultStore.saveSecret({ name: "Stripe secret key", value: KEY, source: "card", bots: ["ledger"], refOnly: true });
     const card = await ask(one, "t1", { replace: true });
     expect(card.status).toBe(201);
-    one.cards.saveCustomSecret("ledger", "t1", String(card.body.messageId), "sk_test_fake-card-vault-2");
+    await one.cards.saveCustomSecret("ledger", "t1", String(card.body.messageId), "sk_test_fake-card-vault-2");
     expect(one.vaultStore.secretValues()).toEqual(["sk_test_fake-card-vault-2"]);
   });
 });
@@ -207,7 +207,7 @@ describe("on a Team Cloud, a secret typed into a card in a member's private chat
     one.cards.requestCredential(one.bot, threadId, { label: "Stripe secret key", reason: "For test charges.", delivery: "ref", ...extra });
   async function adaSaves(one: ReturnType<typeof fixture>) {
     const card = await ask(one, "ada-chat");
-    expect(one.cards.saveCustomSecret("ledger", "ada-chat", String(card.body.messageId), KEY).status).toBe(200);
+    expect((await one.cards.saveCustomSecret("ledger", "ada-chat", String(card.body.messageId), KEY)).status).toBe(200);
     return one.vaultStore.listSecrets({ person: ADA, team: false })[0]!;
   }
 
@@ -231,7 +231,7 @@ describe("on a Team Cloud, a secret typed into a card in a member's private chat
   it("is never offered by name under Use a saved one outside her own chats", async () => {
     const one = team();
     const live = await ask(one, "ada-chat", { label: "STRIPE_LIVE_KEY" });
-    one.cards.saveCustomSecret("ledger", "ada-chat", String(live.body.messageId), KEY);
+    await one.cards.saveCustomSecret("ledger", "ada-chat", String(live.body.messageId), KEY);
     const own = one.vaultStore.listSecrets({ person: ADA, team: false })[0]!;
     for (const threadId of ["ben-chat", "ledger-main", "room-1"]) {
       const card = await ask(one, threadId);
@@ -256,7 +256,7 @@ describe("on a Team Cloud, a secret typed into a card in a member's private chat
     const one = team();
     const shared = one.vaultStore.saveSecret({ name: "Stripe secret key", value: "sk_test_fake-team", source: "settings", bots: ["ledger"] });
     const card = await ask(one, "ada-chat", { replace: true });
-    one.cards.saveCustomSecret("ledger", "ada-chat", String(card.body.messageId), KEY);
+    await one.cards.saveCustomSecret("ledger", "ada-chat", String(card.body.messageId), KEY);
     expect(one.vaultStore.secret(shared.id)?.value).toBe("sk_test_fake-team");
     expect(one.vaultStore.usableSecret("Stripe secret key", "ledger", "ref", { person: ADA, team: true })?.value).toBe(KEY);
     expect(one.vaultStore.usableSecret("Stripe secret key", "ledger", "ref", { person: BEN, team: true })?.id).toBe(shared.id);
@@ -266,7 +266,7 @@ describe("on a Team Cloud, a secret typed into a card in a member's private chat
   it("is the team's when typed in a shared chat, as before", async () => {
     const one = team();
     const card = await ask(one, "ledger-main");
-    one.cards.saveCustomSecret("ledger", "ledger-main", String(card.body.messageId), KEY);
+    await one.cards.saveCustomSecret("ledger", "ledger-main", String(card.body.messageId), KEY);
     expect(one.vaultStore.listSecrets(TEAM_READER)).toHaveLength(1);
     for (const threadId of ["ada-chat", "ben-chat", "room-1"]) expect((await ask(one, threadId)).status, threadId).toBe(200);
   });

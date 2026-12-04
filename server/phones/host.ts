@@ -25,7 +25,7 @@ export interface PhoneHostDeps {
   /** The live store bot, re-read on every check so a permission change wins over a call already under way. */
   bot(id: string): BotRecord | undefined | null;
   /** The owner whose phones a turn may use, or null when the turn is not provably the owner's. */
-  turnOwner(capability: TurnCapability): string | null;
+  turnOwner(capability: TurnCapability): string | null | Promise<string | null>;
   /** True when the thread is a room, so the activity row names its author. */
   inRoom(threadId: string): boolean;
   appendMessage(threadId: string, message: Record<string, unknown>): void;
@@ -99,10 +99,10 @@ export function createPhoneHost(deps: PhoneHostDeps): PhoneHost {
         assertActive,
         // Re-read the live bot and the turn's owner on every call, so a permission change wins over a request
         // authenticated under the old one.
-        authorize: (name) => {
+        authorize: async (name) => {
           const bot = deps.bot(capability.botId);
           if (!bot) return { ok: false, text: GONE_TEXT };
-          const owner = deps.turnOwner(capability);
+          const owner = await deps.turnOwner(capability);
           const phones = owner === null ? [] : phonesOf(owner);
           const verdict = owner === null ? denied(name, NOT_OWNER_TEXT, "phone:not-owner", "chat.notice.phone.notOwner")
             : phones.length === 0 ? denied(name, PHONE_NO_PHONE_TEXT, "phone:no-phone", "chat.notice.phone.noPhone")
@@ -113,8 +113,8 @@ export function createPhoneHost(deps: PhoneHostDeps): PhoneHost {
           return verdict.ok ? { ok: true } : { ok: false, text: verdict.text };
         },
         // A named phone is looked up among all of the owner's phones; the default only among those allowing the tool's app.
-        phone: (preferred, name) => {
-          const owner = deps.turnOwner(capability);
+        phone: async (preferred, name) => {
+          const owner = await deps.turnOwner(capability);
           const phones = owner === null ? [] : registry.forOwner(owner).sort(byUse);
           if (preferred === undefined) {
             const chosen = phones.find((phone) => allows(phone, phoneToolCapability(name)));
@@ -127,9 +127,9 @@ export function createPhoneHost(deps: PhoneHostDeps): PhoneHost {
           return allows(match, phoneToolCapability(name)) ? target(match) : notAllowed(match.registration.name, name);
         },
         run: async (phone, name, args) => {
-          const owner = deps.turnOwner(capability);
-          const active = () => {
-            if (!deps.active(capability) || owner === null || deps.turnOwner(capability) !== owner) return false;
+          const owner = await deps.turnOwner(capability);
+          const active = async () => {
+            if (!deps.active(capability) || owner === null || (await deps.turnOwner(capability)) !== owner) return false;
             const bot = deps.bot(capability.botId);
             const current = registry.get(phone.key);
             return Boolean(bot && current && current.owner === owner && phoneAccess(bot, current.registration.capabilities, name).ok);

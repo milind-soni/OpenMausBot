@@ -35,7 +35,7 @@ export interface McpChatDeps {
   mcpConfig(): McpConfig;
   teamCloud: boolean;
   threadLanguage(threadId: string): string | undefined;
-  answerCardNode(threadId: string, messageId: string, text: string): boolean;
+  answerCardNode(threadId: string, messageId: string, text: string): boolean | Promise<boolean>;
   followCard(threadId: string, from: string, to: string): void;
   fullAccessForSource(botId: string, threadId: string): boolean;
   cloudGuestDriven(threadId: string): boolean;

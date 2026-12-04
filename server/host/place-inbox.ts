@@ -80,7 +80,7 @@ export interface PlaceInboxDeps {
   /** The name the guest wrote under in this conversation. */
   guestName(threadId: string): string | undefined;
   /** The bot that handed this conversation's work on. */
-  handedBy(threadId: string): string | null;
+  handedBy(threadId: string): string | null | Promise<string | null>;
   /** Sends a notification as it is. */
   send(notification: Notification): void;
   /** Conversations resting on the person for a card a running turn does not hold open: a password, a sign-in, an app to
@@ -113,8 +113,8 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
     }
   };
 
-  const workingFor = (threadId: string): { botId: string; name: string } | undefined => {
-    const botId = deps.handedBy(threadId);
+  const workingFor = async (threadId: string): Promise<{ botId: string; name: string } | undefined> => {
+    const botId = await deps.handedBy(threadId);
     const bot = botId ? store.bot(botId) : undefined;
     return bot ? { botId: bot.id, name: bot.name } : undefined;
   };
@@ -142,7 +142,7 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
     return viewer.kind === "guest" ? line.guest === viewer.key : line.guest === undefined;
   };
 
-  function askRows(auth: RequestAuth): AskRow[] {
+  async function askRows(auth: RequestAuth): Promise<AskRow[]> {
     if (deps.viewer(auth).kind === "nobody") return [];
     const rows = new Map<string, AskRow>();
     const passed = new Map<string, Set<string>>();
@@ -162,7 +162,7 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
       if (!bot) continue;
       const group = store.groupByThread(row.threadId);
       const guest = deps.guestOf(row.threadId);
-      const handed = workingFor(row.threadId);
+      const handed = await workingFor(row.threadId);
       rows.set(`${row.threadId}\u0000${card.requestId}`, {
         id: row.id, kind: "ask", tab: "needs-you", from: { name: bot.name, botId: bot.id }, ...(row.copyOf ? { copyOf: row.copyOf } : {}),
         ...(handed ? { workingFor: handed } : {}), ...(guest ? { askedBy: { name: deps.guestName(row.threadId) ?? "" } } : {}),
@@ -182,7 +182,7 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
       const card = said.kind === "options" ? said.card : undefined;
       if (card && !(card.requestId && deps.mayAnswer(auth, wait.threadId, card.requestId))) continue;
       const group = store.groupByThread(wait.threadId);
-      const handed = workingFor(wait.threadId);
+      const handed = await workingFor(wait.threadId);
       rows.set(wait.messageId, {
         id: wait.messageId, kind: "ask", tab: "needs-you", from: { name: bot.name, botId: bot.id }, ...(handed ? { workingFor: handed } : {}),
         origin: { botId: bot.id, threadId: wait.threadId, title: titleOf(bot.id, wait.threadId), ...(group ? { groupId: group.id } : {}), messageId: wait.messageId },
@@ -206,8 +206,8 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
     };
   };
 
-  function view(auth: RequestAuth): InboxView {
-    const visible: AskRow[] = [...askRows(auth), ...lines.filter((line) => lineFor(auth, line)).map(lineRow)].sort((a, b) => b.at - a.at);
+  async function view(auth: RequestAuth): Promise<InboxView> {
+    const visible: AskRow[] = [...(await askRows(auth)), ...lines.filter((line) => lineFor(auth, line)).map(lineRow)].sort((a, b) => b.at - a.at);
     // What is still active comes first, so settled lines never push it out of the view; settled ones fill the rest.
     const kept = [...visible.filter((row) => row.tab !== "done"), ...visible.filter((row) => row.tab === "done")].slice(0, VIEW_ROWS);
     // An automation's question shows once: its Results-chat copy drops out when the original made it into the view.
@@ -228,14 +228,14 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
   const recent = (threadId: string) => (sent.get(threadId) ?? []).filter((at) => now() - at < HOUR_MS);
 
   /** message_person with no team: one line in the conversation that sent it, one row, and one notification. */
-  function message(botId: string, threadId: string, text: string): { status: number; text: string } {
+  async function message(botId: string, threadId: string, text: string): Promise<{ status: number; text: string }> {
     const bot = store.bot(botId);
     if (!bot) return { status: 403, text: "This conversation isn't one you speak in." };
     const group = store.groupByThread(threadId);
     if (bot.threadId !== threadId && !store.taskByThread(botId, threadId) && !group?.memberIds.includes(botId)) return { status: 403, text: "This conversation isn't one you speak in." };
     if (recent(threadId).length >= PLACE_MESSAGES_HOURLY) return { status: 429, text: `You have sent ${PLACE_MESSAGES_HOURLY} messages from this conversation in the last hour, the most allowed. Don't retry: put it in your reply.` };
     sent.set(threadId, [...recent(threadId), now()]);
-    const handed = workingFor(threadId);
+    const handed = await workingFor(threadId);
     const guest = deps.guestOf(threadId);
     const wire: InboxItem = { kind: "message", from: { name: bot.name, botId: bot.id }, replies: true };
     const posted = store.appendMessage(threadId, { role: "bot", kind: "text", text, inbox: wire, ...(group ? { from: { botId: bot.id, name: bot.name, color: bot.color } } : {}) });
@@ -254,13 +254,13 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
 
   /** A routine's report, the answer that sums up work handed out, or a failure of work nobody is watching gets a line; the
    * notification about it goes out as it is. */
-  function route(notification: Notification, how: { routine?: boolean; summary?: boolean } = {}): Notification {
+  async function route(notification: Notification, how: { routine?: boolean; summary?: boolean } = {}): Promise<Notification> {
     const { kind, botId, threadId } = notification;
     const result = (kind === "done" && (how.routine === true || how.summary === true)) || (kind === "delegation-settled" && how.summary === true);
     const notice = ASK_NOTIFICATIONS.has(kind) && kind !== "approval" && kind !== "question" && (how.routine === true || deps.handedBy(threadId) !== null);
     const bot = result || notice ? store.bot(botId) : undefined;
     if (bot) {
-      const handed = workingFor(threadId);
+      const handed = await workingFor(threadId);
       const guest = deps.guestOf(threadId);
       addLine({ id: crypto.randomUUID(), botId: bot.id, threadId, ...(notification.groupId ? { groupId: notification.groupId } : {}), kind: result ? "result" : "notice", from: bot.name.slice(0, 200),
         ...(handed ? { workingFor: handed } : {}), ...(guest ? { guest } : {}), text: clip(notification.body || notification.title, NOTICE_TEXT_MAX), at: now(), ...(how.summary ? { job: threadId } : {}) });
@@ -280,35 +280,35 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
     message,
     route,
     /** What waits on this viewer in For you: open asks and unread news, never Activity (finished or shared). */
-    count(auth: RequestAuth): number {
-      return view(auth).rows.filter(countsForYou).length;
+    async count(auth: RequestAuth): Promise<number> {
+      return (await view(auth)).rows.filter(countsForYou).length;
     },
     /** The viewer read a line or an open ask, or marked it unread again. */
-    markRead(auth: RequestAuth, lineId: string, read = true): boolean {
+    async markRead(auth: RequestAuth, lineId: string, read = true): Promise<boolean> {
       const line = lines.find((one) => one.id === lineId && lineFor(auth, one));
       if (line) {
         if (Boolean(line.seen) !== read) { line.seen = read; save(); }
         return true;
       }
-      if (!askRows(auth).some((row) => row.id === lineId)) return false;
+      if (!(await askRows(auth)).some((row) => row.id === lineId)) return false;
       if (seenAsks.has(lineId) !== read) { if (read) seenAsks.add(lineId); else seenAsks.delete(lineId); save(); }
       return true;
     },
     /** Every line and open ask this viewer lists is read; an ask is only marked read, never answered. */
-    markAllRead(auth: RequestAuth): number {
+    async markAllRead(auth: RequestAuth): Promise<number> {
       let changed = 0;
       for (const line of lines) if (!line.seen && lineFor(auth, line)) { line.seen = true; changed++; }
-      for (const row of askRows(auth)) if (!seenAsks.has(row.id)) { seenAsks.add(row.id); changed++; }
+      for (const row of await askRows(auth)) if (!seenAsks.has(row.id)) { seenAsks.add(row.id); changed++; }
       if (changed) save();
       return changed;
     },
-    markDone(auth: RequestAuth, lineId: string): "done" | "unknown" | "an ask" {
+    async markDone(auth: RequestAuth, lineId: string): Promise<"done" | "unknown" | "an ask"> {
       const line = lines.find((one) => one.id === lineId && lineFor(auth, one));
       if (line) {
         if (!line.done) { line.done = true; line.seen = true; save(); }
         return "done";
       }
-      return askRows(auth).some((row) => row.id === lineId) ? "an ask" : "unknown";
+      return (await askRows(auth)).some((row) => row.id === lineId) ? "an ask" : "unknown";
     },
     /** The person opened this conversation: what waited there for them is read. */
     seen(auth: RequestAuth, threadId: string): void {

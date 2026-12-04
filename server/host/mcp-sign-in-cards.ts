@@ -38,7 +38,7 @@ export interface McpSignInCardDeps {
   publicOrigins(): ReadonlyArray<string | null | undefined>;
   language(threadId: string): string | undefined;
   /** Answers the turn parked on this card; false while no turn waits on it. */
-  answer(threadId: string, messageId: string, text: string): boolean;
+  answer(threadId: string, messageId: string, text: string): boolean | Promise<boolean>;
   /** A newer card replaced `from`: a turn parked on it waits on `to`. */
   followCard(threadId: string, from: string, to: string): void;
   threadVisible(auth: RequestAuth, threadId: string): boolean;

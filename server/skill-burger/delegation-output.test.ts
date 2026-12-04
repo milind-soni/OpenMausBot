@@ -64,7 +64,7 @@ async function recordedRun(bot: { id: string; name: string; title?: string }, re
       expect(kind).toBe("agents");
       if (path.startsWith("/api/internal/agents?")) return { ok: true, body: { bots: [bot] } };
       if (path.startsWith("/api/internal/assignment-status?")) {
-        const node = coordinator.node(new URL(path, "http://localhost").searchParams.get("id")!);
+        const node = await coordinator.node(new URL(path, "http://localhost").searchParams.get("id")!);
         expect(node).toBeDefined();
         return { ok: true, body: { assignment: { status: node!.status, result: node!.result } } };
       }
@@ -72,11 +72,11 @@ async function recordedRun(bot: { id: string; name: string; title?: string }, re
       const call = body as { botIds: string[]; message: string; rework?: boolean };
       sent.push(call);
       expect(call.botIds).toEqual([bot.id]);
-      const { node, duplicate } = coordinator.enqueue(source, "generation", undefined, { botId: bot.id, threadId: `${bot.id}-work` }, call.message, { rework: call.rework });
+      const { node, duplicate } = await coordinator.enqueue(source, "generation", undefined, { botId: bot.id, threadId: `${bot.id}-work` }, call.message, { rework: call.rework });
       expect(duplicate).toBe(false);
       replies.set(node.id, `${bot.name}: ${call.rework ? "corrected" : "current"} inspection (${node.id})`);
       const done = new Promise<void>((resolve) => completed.set(node.id, resolve));
-      coordinator.tick();
+      await coordinator.tick();
       await done;
       return { ok: true, body: { receipts: [peerDeliveryReceipt({ botId: bot.id, botName: bot.name, requestId: node.id, outcome: "queued", detail: "sent" })] } };
     } }),

@@ -108,7 +108,7 @@ export interface PersonInboxDeps {
   /** The person an ask in this conversation is for; null: the Admins. */
   askedPerson(botId: string | undefined, threadId: string): string | null;
   /** The conversation that handed work into this one, when it was handed. */
-  handedFrom?(threadId: string): string | null;
+  handedFrom?(threadId: string): string | null | Promise<string | null>;
   /** Starts this bot's turn in its conversation with a line from someone else, or queues it behind the running one. */
   continueTurn(botId: string, threadId: string, text: string, from: { botId: string; name: string }, relay: Relay): void;
   representative?: Representative;

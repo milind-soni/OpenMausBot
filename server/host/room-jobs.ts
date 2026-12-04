@@ -11,7 +11,7 @@ export interface RoomRoundLine { current?: string; pending: string[] }
 export interface RoomJobsDeps {
   store: Store;
   // Read lazily: index.ts builds the coordinator after this module.
-  coordinator: Pick<Coordinator, "active">;
+  coordinator: Pick<Coordinator, "active"> & { activeSync(): readonly HandoffView[] };
   cfg: AppConfig;
   operations: (groupId: string) => Iterable<{ threadId: string; cancelled: boolean; botIds: ReadonlySet<string>; line?: RoomRoundLine }>;
   speakerOf: (threadId: string) => string | undefined;
@@ -40,7 +40,7 @@ export function createRoomJobs({ store, coordinator, cfg, operations, speakerOf,
     return task ? { threadId: task.threadId } : undefined;
   }
 
-  function roomLineOf(record: GroupRecord): RoomQueueEntry[] {
+  function roomLineOfSync(record: GroupRecord): RoomQueueEntry[] {
     const items: RoomLineItem[] = [];
     for (const operation of operations(record.id)) {
       if (operation.cancelled || !operation.line) continue;
@@ -48,7 +48,29 @@ export function createRoomJobs({ store, coordinator, cfg, operations, speakerOf,
       if (current) items.push({ botId: current, threadId: operation.threadId, state: "running" });
       for (const botId of pending) items.push({ botId, threadId: operation.threadId, state: "queued" });
     }
-    const jobs = coordinator.active().filter(n => n.groupId === record.id && live(n)).sort((a, b) => a.createdAt - b.createdAt);
+    const jobs = coordinator.activeSync().filter(n => n.groupId === record.id && live(n)).sort((a, b) => a.createdAt - b.createdAt);
+    for (const n of jobs) items.push({ botId: n.botId, threadId: n.threadId, state: n.status === "running" ? "running" : "queued", assignmentId: n.id });
+    const speakers = new Map<string, string>();
+    for (const threadId of new Set(items.map(item => item.threadId))) {
+      const speaker = speakerOf(threadId);
+      if (speaker) speakers.set(threadId, speaker);
+    }
+    return roomQueue(items, speakers).map(entry => {
+      const busyIn = entry.state === "queued" ? busyElsewhere(entry.botId, record.id) : undefined;
+      return busyIn ? { ...entry, busyIn } : entry;
+    });
+  }
+
+  async function roomLineOf(record: GroupRecord): Promise<RoomQueueEntry[]> {
+    const items: RoomLineItem[] = [];
+    for (const operation of operations(record.id)) {
+      if (operation.cancelled || !operation.line) continue;
+      const { current, pending } = operation.line;
+      if (current) items.push({ botId: current, threadId: operation.threadId, state: "running" });
+      for (const botId of pending) items.push({ botId, threadId: operation.threadId, state: "queued" });
+    }
+    const active = await coordinator.active();
+    const jobs = active.filter(n => n.groupId === record.id && live(n)).sort((a, b) => a.createdAt - b.createdAt);
     for (const n of jobs) items.push({ botId: n.botId, threadId: n.threadId, state: n.status === "running" ? "running" : "queued", assignmentId: n.id });
     const speakers = new Map<string, string>();
     for (const threadId of new Set(items.map(item => item.threadId))) {
@@ -67,9 +89,10 @@ export function createRoomJobs({ store, coordinator, cfg, operations, speakerOf,
     return true;
   }
 
-  function useLanes(room: GroupRecord, roomThreadId: string, jobs: number, mode: string): boolean {
+  async function useLanes(room: GroupRecord, roomThreadId: string, jobs: number, mode: string): Promise<boolean> {
     if (mode === "notify" || !parallelRoomJobsEnabled(cfg)) return false;
-    return jobs > 1 || coordinator.active().some(n => live(n) && (n.groupId === room.id ? n.threadId === roomThreadId : laneRoomThread(n) === roomThreadId));
+    const active = await coordinator.active();
+    return jobs > 1 || active.some(n => live(n) && (n.groupId === room.id ? n.threadId === roomThreadId : laneRoomThread(n) === roomThreadId));
   }
 
   // A job running beside its room still follows the room's shared instructions.
@@ -89,10 +112,10 @@ export function createRoomJobs({ store, coordinator, cfg, operations, speakerOf,
     return { threadId: task.threadId, title: task.title, created: !existing };
   }
 
-  function describeRoomJobs(room: GroupRecord, roomThreadId: string, receipts: PeerDeliveryReceipt[],
-    options: { senderId: string; returns: string; lanes: boolean; awaited: boolean }): string {
+  async function describeRoomJobs(room: GroupRecord, roomThreadId: string, receipts: PeerDeliveryReceipt[],
+    options: { senderId: string; returns: string; lanes: boolean; awaited: boolean }): Promise<string> {
     const nameOf = (botId: string) => botId === options.senderId ? "your own turn" : peerName(store.bot(botId)?.name ?? "") || "a teammate";
-    const line = roomLineOf(room).filter(entry => entry.threadId === roomThreadId);
+    const line = (await roomLineOf(room)).filter(entry => entry.threadId === roomThreadId);
     for (const [index, receipt] of receipts.entries()) {
       const entry = line.find(candidate => candidate.assignmentId === receipt.requestId && candidate.state === "queued");
       if (!entry || receipt.outcome !== "queued") continue;
@@ -106,5 +129,5 @@ export function createRoomJobs({ store, coordinator, cfg, operations, speakerOf,
     return [parallel, sequential].filter(Boolean).join(" ");
   }
 
-  return { roomLineOf, advanceRound, useLanes, laneBulletin, openLane, describeRoomJobs };
+  return { roomLineOf, roomLineOfSync, advanceRound, useLanes, laneBulletin, openLane, describeRoomJobs };
 }

@@ -45,6 +45,85 @@ This requires the AWS CLI, `jq`, `psql`, network access to the endpoint, and per
 
 This database and the Kubernetes experiment are intended for production. Treat every change as production-bound from the start: use isolated fixtures for verification, take SQLite-aware backups before migration, test restore and rollback, and do not run schema or data mutations against this shared database until those checks pass.
 
+## Store architecture
+
+The runtime store is now a two-engine system with a shared contract:
+
+### Factory
+
+`createStore(config)` in `server/runtime/store.ts` accepts explicit config:
+
+```ts
+// SQLite (in-memory or file)
+const store = await createStore({ kind: "sqlite", path: ":memory:" });
+
+// PostgreSQL
+const store = await createStore({
+  kind: "postgres",
+  host: "localhost",
+  port: 5432,
+  database: "openmaus",
+  user: "openmaus",
+  password: "...",
+  ssl: { rejectUnauthorized: false },
+});
+```
+
+No `process.env` reads happen inside the store. Server configuration is the caller's responsibility.
+
+### Interface
+
+Every operation is async. Reads return `Promise<Assignment | undefined>`. Writes use explicit transaction handles:
+
+```ts
+await store.transaction(async (tx) => {
+  await tx.insert(assignment, { kind: "enqueued" });
+  const child = await tx.get(childId);
+  await tx.update(child, { kind: "started" });
+  // Nested savepoint for partial rollback
+  await tx.savepoint(async () => {
+    await tx.insert(another, { kind: "enqueued" });
+  });
+});
+```
+
+Top-level convenience methods (`insert`, `update`, `markDelivered`, `prune`) each wrap a one-operation transaction.
+
+### Concurrency
+
+A single FIFO mutex covers every store operation, reads included. While a transaction is open, nothing else touches the connection. This ensures serialised access without `AsyncLocalStorage` or shared depth flags.
+
+### close()
+
+`close()` is idempotent. The first call:
+1. Marks the store as closing (new calls are refused with "store is closed").
+2. Drains the mutex queue, letting in-flight operations complete.
+3. Closes the underlying database connection.
+
+Subsequent calls are no-ops.
+
+### Engines
+
+#### SQLite (`server/runtime/store-sqlite.ts`)
+
+- Uses `node:sqlite` `DatabaseSync` wrapped in the FIFO mutex.
+- Nested transactions use SQLite `SAVEPOINT`/`RELEASE`/`ROLLBACK TO`.
+- WAL mode, busy timeout, owner-only file permissions.
+- Same schema and indexes as the existing `openRuntimeStore`.
+
+#### PostgreSQL (`server/runtime/store-pg.ts`)
+
+- Uses one long-lived `pg.Client` (not a pool).
+- JSONB column for the assignment record.
+- BIGSERIAL for event IDs.
+- Parameterised queries throughout (no string interpolation).
+- Ordered transactional migrations under `pg_advisory_xact_lock` and a `schema_migrations` table.
+- Connection error marks the store as broken; subsequent calls reject.
+
+### Shared logic (`server/runtime/store-shared.ts`)
+
+Assignment parsing, Zod schema validation, and memoisation are shared between both engines. A row that fails schema validation on read throws, preventing half-read records from propagating.
+
 ## Phase 4: scale-out control plane
 
 Phase 4 is required only when multiple harness or executor replicas must own work concurrently. It is not a database-connection setting or a prerequisite for Kubernetes-managed computers.

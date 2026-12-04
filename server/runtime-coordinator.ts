@@ -6,7 +6,7 @@ import { composeEnvelope, composeQuestion, composeReport, composeResume, compose
 import { handoffLimits } from "./runtime/handoff-limits.ts";
 import { Runtime } from "./runtime/runtime.ts";
 import { importLegacyDelegations, importLegacyHandoffs, type LegacyThreadResolver } from "./runtime/import-legacy.ts";
-import { openRuntimeStore, type RuntimeStore } from "./runtime/store.ts";
+import { createStore, resolveStoreConfig, type RuntimeStore } from "./runtime/store.ts";
 import { personOnly, requesterDecides, withDefault } from "./runtime/questions.ts";
 import { isStatusOnly, mayBeStatusOnly, statusReplyPrompt } from "./runtime/status-reply.ts";
 import { answersSender, childrenSince, clip, isTerminal, ownThread, path } from "./runtime/tree.ts";
@@ -72,9 +72,9 @@ function legacyOrigin(origin: Origin): WorkOrigin | undefined {
 const hostFirstTurn = (a: Assignment): boolean => !a.parentId && a.status === "running" && a.executions === 1;
 
 function runtimeOrigin(origin: WorkOrigin | undefined, source: RoomAddress): Origin {
-  return origin?.kind === "user"
-    ? { kind: "person", source: "chat", ref: source.threadId, quote: origin.request }
-    : { kind: "outside", source: "chat", ref: source.threadId };
+  if (!origin) return { kind: "outside", source: "chat", ref: source.threadId };
+  if (origin.kind === "user") return { kind: "person", source: "chat", ref: source.threadId, quote: origin.request ?? "" };
+  return { kind: "outside", source: "chat", ref: source.threadId };
 }
 
 
@@ -131,14 +131,40 @@ export function view(a: Assignment, parent?: Assignment): HandoffView {
   return node;
 }
 
-function announcingWrites(store: RuntimeStore, wrote: () => void): RuntimeStore {
-  const announced = <A extends unknown[], R>(write: (...args: A) => R) => (...args: A): R => {
-    const result = write(...args);
+function announcingWrites(store: RuntimeStore, wrote: () => void, refresh: (assignment?: Assignment) => void): RuntimeStore {
+  const announced = <A extends unknown[], R>(write: (...args: A) => Promise<R>, assignment = false) => async (...args: A): Promise<R> => {
+    const result = await write(...args);
     wrote();
+    refresh(assignment ? args[0] as Assignment : undefined);
     return result;
   };
-  return { ...store, insert: announced(store.insert), update: announced(store.update), addInbox: announced(store.addInbox),
-    markDelivered: announced(store.markDelivered), prune: announced(store.prune) };
+  // Also wrap transaction so writes through tx objects announce.
+  const wrapped: RuntimeStore = {
+    ...store,
+    insert: announced(store.insert.bind(store), true),
+    update: announced(store.update.bind(store), true),
+    addInbox: announced(store.addInbox.bind(store)),
+    markDelivered: announced(store.markDelivered.bind(store)),
+    prune: announced(store.prune.bind(store)),
+    transaction: <T>(fn: (tx: import("./runtime/store.ts").StoreTx) => Promise<T>): Promise<T> =>
+      store.transaction(async (tx) => {
+        const announcedTx = new Proxy(tx, {
+          get(target, prop) {
+            if (prop === "insert" || prop === "update" || prop === "addInbox" || prop === "markDelivered") {
+              return async (...args: unknown[]) => {
+                const result = await (target as any)[prop](...args);
+                wrote();
+                refresh(prop === "insert" || prop === "update" ? args[0] as Assignment : undefined);
+                return result;
+              };
+            }
+            return (target as any)[prop];
+          },
+        });
+        return fn(announcedTx as any);
+      }),
+  };
+  return wrapped;
 }
 
 /** A request back to a bot that waits on the asker's answer in the same conversation would leave each waiting on the other.
@@ -159,8 +185,8 @@ const JOINED_NOTE = "Another teammate asked this a moment ago, so it was answere
 export class RuntimeCoordinator implements Coordinator {
   private readonly host: CoordinatorHost;
   private readonly handoffLimit: HandoffLimit | undefined;
-  private readonly store: RuntimeStore;
-  private readonly runtime: Runtime;
+  private store!: RuntimeStore;
+  private runtime!: Runtime;
   private readonly legacyFile: string | undefined;
   private readonly legacyDir: string | undefined;
   private readonly legacyThreads: LegacyThreadResolver | undefined;
@@ -172,34 +198,64 @@ export class RuntimeCoordinator implements Coordinator {
   private stopCause: string | undefined;
   /** A single hand-off is being stopped (stopHandoff): its thread's other work is not part of that stop. */
   private stoppingHandoff = false;
-  private opened = false;
+  private readyPromise: Promise<void> | undefined;
   private prunedAt: number | undefined;
+  private readonly dataDir: string;
+  private readonly runtimeLimits: Partial<import("./runtime/types.ts").Limits> | undefined;
+  private readonly restartCut: CoordinatorOptions["restartCut"];
+  private readonly wrote: CoordinatorOptions["wrote"];
+
+  // Cached synchronous read views, refreshed after every store mutation.
+  private cache = {
+    rows: new Map<string, Assignment>(),
+    live: [] as Assignment[],
+    active: [] as HandoffView[],
+    nodes: new Map<string, HandoffView>(),
+    outstandingFor: new Map<string, HandoffView[]>(),
+    activeDirect: new Set<string>(),
+    awaitingTeammateThreads: new Set<string>(),
+  };
 
   constructor(options: CoordinatorOptions) {
     this.host = options.host;
     this.handoffLimit = options.handoffLimit;
+    this.dataDir = options.dataDir;
     this.legacyDir = options.dataDir === ":memory:" ? undefined : options.dataDir;
     this.legacyFile = this.legacyDir === undefined ? undefined : join(this.legacyDir, "room-handoffs.json");
     this.legacyThreads = options.legacyThreads;
     this.now = options.now ?? Date.now;
     this.log = options.log ?? ((line) => console.error("coordinator:", line));
-    const store = openRuntimeStore(options.dataDir === ":memory:" ? ":memory:" : join(options.dataDir, "runtime.db"));
-    this.store = options.wrote ? announcingWrites(store, options.wrote) : store;
-    this.runtime = new Runtime(this.store, this.runner(), {
-      clock: { now: () => this.now(), monotonic: () => performance.now() },
-      limits: { depth: 4, requests: REQUESTS_PER_ROOT, executions: EXECUTIONS_PER_ROOT, turnStallMs: TURN_STALL_MS, inputWaitMs: PARKED_LIMIT_MS, inputRemindMs: PARKED_REMIND_MS, ...handoffLimits(), ...options.runtimeLimits },
-      ...(options.log ? { log: options.log } : {}),
-      ...(options.restartCut ? { restartCut: options.restartCut } : {}),
-    });
+    this.runtimeLimits = options.runtimeLimits;
+    this.restartCut = options.restartCut;
+    this.wrote = options.wrote;
   }
 
-  /** Not at construction: reconciling calls the host, which is still initialising then. */
-  private ready(): void {
-    if (this.opened) return;
-    this.opened = true;
+  /** Memoized async initialisation: opens store, creates runtime, imports legacy data, reconciles restart. */
+  async ready(): Promise<void> {
+    if (this.readyPromise) return this.readyPromise;
+    this.readyPromise = this.init();
+    return this.readyPromise;
+  }
+
+  private async init(): Promise<void> {
+    const config = resolveStoreConfig();
+    const store = config.kind === "sqlite"
+      ? await createStore({ kind: "sqlite", path: this.dataDir === ":memory:" ? ":memory:" : join(this.dataDir, "runtime.db") })
+      : await createStore(config);
+    const changed = (assignment?: Assignment) => {
+      if (assignment) this.remember(assignment);
+      else this.refreshCache().catch((error: unknown) => this.log(`cache refresh failed: ${String(error)}`));
+    };
+    this.store = announcingWrites(store, this.wrote ?? (() => {}), changed);
+    this.runtime = new Runtime(this.store, this.runner(), {
+      clock: { now: () => this.now(), monotonic: () => performance.now() },
+      limits: { depth: 4, requests: REQUESTS_PER_ROOT, executions: EXECUTIONS_PER_ROOT, turnStallMs: TURN_STALL_MS, inputWaitMs: PARKED_LIMIT_MS, inputRemindMs: PARKED_REMIND_MS, ...handoffLimits(), ...this.runtimeLimits },
+      ...(this.log ? { log: this.log } : {}),
+      ...(this.restartCut ? { restartCut: this.restartCut } : {}),
+    });
     if (this.legacyFile) {
       try {
-        const imported = importLegacyHandoffs(this.store, this.legacyFile, this.now());
+        const imported = await importLegacyHandoffs(this.store, this.legacyFile, this.now());
         if (imported) this.log(`imported ${imported} room-handoff rows from ${this.legacyFile}`);
       } catch (error) {
         this.log(`room-handoffs.json not imported: ${String(error)}`);
@@ -207,70 +263,164 @@ export class RuntimeCoordinator implements Coordinator {
     }
     if (this.legacyDir) {
       try {
-        const imported = importLegacyDelegations(this.store, this.legacyDir, this.now(),
+        const imported = await importLegacyDelegations(this.store, this.legacyDir, this.now(),
           { log: this.log, ...(this.legacyThreads ? { threads: this.legacyThreads } : {}) });
         if (imported) this.log(`imported ${imported} delegation-ledger rows from ${this.legacyDir}`);
       } catch (error) {
         this.log(`delegations.json not imported: ${String(error)}`);
       }
     }
-    this.runtime.open();
+    await this.runtime.open();
+    await this.refreshCache();
   }
 
-  node(id: string): HandoffView | undefined {
-    this.ready();
-    const a = this.store.get(id);
+  private async refreshCache(): Promise<void> {
+    this.rebuildCache(await this.store.all());
+  }
+
+  private remember(assignment: Assignment): void {
+    this.cache.rows.set(assignment.id, assignment);
+    this.rebuildCache([...this.cache.rows.values()]);
+  }
+
+  private rebuildCache(rows: Assignment[]): void {
+    this.cache.rows = new Map(rows.map(row => [row.id, row]));
+    const live = rows.filter(row => !isTerminal(row));
+    const byId = new Map(rows.map(row => [row.id, row]));
+    const nodes = new Map<string, HandoffView>();
+    const active: HandoffView[] = [];
+    const outstandingFor = new Map<string, HandoffView[]>();
+    const activeDirect = new Set<string>();
+    const awaitingTeammateThreads = new Set<string>();
+
+    for (const row of rows) {
+      const parent = row.parentId ? byId.get(row.parentId) : undefined;
+      const node = view(row, parent);
+      nodes.set(row.id, node);
+      if (!isTerminal(row)) active.push(node);
+      if (isTerminal(row)) continue;
+
+      // outstandingFor: non-terminal children with reply !== "none"
+      if (row.parentId && row.reply !== "none") {
+        const parentRow = byId.get(row.parentId);
+        if (parentRow && !isTerminal(parentRow)) {
+          const threadId = parentRow.assignee.destination.threadId;
+          let list = outstandingFor.get(threadId);
+          if (!list) { list = []; outstandingFor.set(threadId, list); }
+          list.push(node);
+        }
+      }
+
+      // activeDirect: direct (no groupId) non-terminal assignments
+      if (row.assignee.destination.groupId === undefined) {
+        activeDirect.add(row.assignee.destination.threadId);
+      }
+
+      // awaitingTeammateThreads
+      if (row.parentId && row.reply !== "none") {
+        const parentRow = byId.get(row.parentId);
+        if (parentRow && !isTerminal(parentRow) && parentRow.assignee.destination.groupId === undefined) {
+          awaitingTeammateThreads.add(parentRow.assignee.destination.threadId);
+        }
+      }
+      const root = view(row);
+      if (!root.parentId && !root.groupId && (root.status === "resume" || (root.status === "waiting" && root.question === undefined && !root.cards?.length))) {
+        awaitingTeammateThreads.add(root.threadId);
+      }
+    }
+
+    // Sort outstandingFor by created_at
+    for (const [, list] of outstandingFor) {
+      list.sort((a, b) => a.createdAt - b.createdAt);
+    }
+
+    this.cache = { rows: this.cache.rows, live, active, nodes, outstandingFor, activeDirect, awaitingTeammateThreads };
+  }
+
+  /** Synchronous cached read: all active (non-terminal) handoffs. */
+  get activeSync(): readonly HandoffView[] {
+    return this.cache.active;
+  }
+
+  /** Synchronous cached read: a single node by id. */
+  nodeSync(id: string): HandoffView | undefined {
+    return this.cache.nodes.get(id);
+  }
+
+  /** Synchronous cached read: non-terminal children of the given thread's assignments. */
+  outstandingForSync(threadId: string): readonly HandoffView[] {
+    return this.cache.outstandingFor.get(threadId) ?? [];
+  }
+
+  /** Synchronous cached read: whether the thread has active direct work. */
+  get activeDirectSync(): ReadonlySet<string> {
+    return this.cache.activeDirect;
+  }
+
+  /** Synchronous cached read: threads awaiting teammates. */
+  get awaitingTeammateThreadsSync(): ReadonlySet<string> {
+    return this.cache.awaitingTeammateThreads;
+  }
+
+  paceSync(): "busy" | "parked" | "idle" {
+    return this.runtime.paceSync(this.cache.live);
+  }
+
+  async node(id: string): Promise<HandoffView | undefined> {
+    await this.ready();
+    const a = await this.store.get(id);
     return a && this.project(a);
   }
 
-  answersTo(id: string): { botId: string; threadId: string } | undefined {
-    this.ready();
-    const a = this.store.get(id);
+  async answersTo(id: string): Promise<{ botId: string; threadId: string } | undefined> {
+    await this.ready();
+    const a = await this.store.get(id);
     const { botId, threadId } = a?.requester ?? {};
     return a && botId && threadId && answersSender(a, "notify", { botId, threadId }) ? { botId, threadId } : undefined;
   }
 
-  has(id: string): boolean {
-    this.ready();
-    return this.store.get(id) !== undefined;
+  async has(id: string): Promise<boolean> {
+    await this.ready();
+    return (await this.store.get(id)) !== undefined;
   }
 
-  all(): HandoffView[] {
-    this.ready();
-    const rows = this.store.all();
+  async all(): Promise<HandoffView[]> {
+    await this.ready();
+    const rows = await this.store.all();
     const byId = new Map(rows.map(row => [row.id, row]));
     return rows.map(row => view(row, row.parentId ? byId.get(row.parentId) : undefined));
   }
 
-  newestRoot(threadId: string, ids: Iterable<string>): HandoffView | undefined {
-    this.ready();
+  async newestRoot(threadId: string, ids: Iterable<string>): Promise<HandoffView | undefined> {
+    await this.ready();
     let newest: Assignment | undefined;
     for (const id of ids) {
-      const a = this.store.get(id);
+      const a = await this.store.get(id);
       if (a && !a.parentId && a.assignee.destination.threadId === threadId && (!newest || a.createdAt >= newest.createdAt)) newest = a;
     }
     return newest && view(newest);
   }
 
-  inThread(threadId: string, filter: { open?: boolean; since?: number } = {}): HandoffView[] {
-    this.ready();
-    return this.store.all({ assigneeThreadId: threadId, ...(filter.open ? { nonTerminal: true } : {}), ...(filter.since !== undefined ? { openSince: filter.since } : {}) })
-      .map(a => this.project(a));
+  async inThread(threadId: string, filter: { open?: boolean; since?: number } = {}): Promise<HandoffView[]> {
+    await this.ready();
+    const rows = await this.store.all({ assigneeThreadId: threadId, ...(filter.open ? { nonTerminal: true } : {}), ...(filter.since !== undefined ? { openSince: filter.since } : {}) });
+    return Promise.all(rows.map(a => this.project(a)));
   }
 
-  active(): HandoffView[] {
-    this.ready();
-    return this.live().map(row => this.project(row));
+  async active(): Promise<HandoffView[]> {
+    await this.ready();
+    const rows = await this.live();
+    return Promise.all(rows.map(row => this.project(row)));
   }
 
-  threadActivity(threads: ReadonlyMap<string, ReadonlySet<string>>): {
+  async threadActivity(threads: ReadonlyMap<string, ReadonlySet<string>>): Promise<{
     awaitingAnswer: Set<string>; activeDirect: Set<string>; queued: Map<string, Map<string, HandoffView>>;
-  } {
-    this.ready();
+  }> {
+    await this.ready();
     const awaitingAnswer = new Set<string>();
     const activeDirect = new Set<string>();
     const queued = new Map<string, Map<string, HandoffView>>();
-    for (const row of this.live()) {
+    for (const row of await this.live()) {
       const { threadId, groupId } = row.assignee.destination;
       const bots = threads.get(threadId);
       if (!bots) continue;
@@ -279,29 +429,30 @@ export class RuntimeCoordinator implements Coordinator {
       if (row.status !== "queued" || groupId || !bots.has(row.assignee.botId)) continue;
       let byBot = queued.get(threadId);
       if (!byBot) { byBot = new Map(); queued.set(threadId, byBot); }
-      if (!byBot.has(row.assignee.botId)) byBot.set(row.assignee.botId, this.project(row));
+      if (!byBot.has(row.assignee.botId)) byBot.set(row.assignee.botId, await this.project(row));
     }
     return { awaitingAnswer, activeDirect, queued };
   }
 
-  children(id: string): HandoffView[] {
-    this.ready();
-    const parent = this.store.get(id);
-    return this.store.children(id).map(child => view(child, parent));
+  async children(id: string): Promise<HandoffView[]> {
+    await this.ready();
+    const parent = await this.store.get(id);
+    const kids = await this.store.children(id);
+    return kids.map(child => view(child, parent));
   }
 
-  enqueue(source: RoomAddress, generation: string, parentId: string | undefined, target: RoomAddress, text: string,
-    options: HandoffOptions = {}): { node: HandoffView; duplicate: boolean } {
-    this.ready();
+  async enqueue(source: RoomAddress, generation: string, parentId: string | undefined, target: RoomAddress, text: string,
+    options: HandoffOptions = {}): Promise<{ node: HandoffView; duplicate: boolean }> {
+    await this.ready();
     const { rework = false, requestBatchKey, fanOut, thread } = options;
     const mode = options.mode ?? "work";
-    const parent = parentId ? this.store.get(parentId) : this.store.get(generation);
+    const parent = parentId ? await this.store.get(parentId) : await this.store.get(generation);
     if (!parent) throw new Error(parentId ? NOT_RUNNING : NO_TURN);
     if (parent.status !== "running") throw new Error(NOT_RUNNING);
     if (!sameSpeaker(parent, source)) throw new Error(WRONG_SPEAKER);
     const brief = clip(text, BRIEF_MAX);
     const kind: HandoffView["kind"] = target.groupId !== undefined && target.groupId === source.groupId ? "assignment" : "work";
-    const lineage = path(this.store, parent);
+    const lineage = await path(this.store, parent);
     const root = lineage[0]!;
     const assignee: Assignee = { botId: target.botId, destination: { kind: target.groupId ? "room_thread" : thread === "standing" ? "standing_thread" : "work_thread",
       threadId: target.threadId, ...(target.groupId ? { groupId: target.groupId } : {}) } };
@@ -311,22 +462,23 @@ export class RuntimeCoordinator implements Coordinator {
     // Same rule as the runtime's admit: only a reply that would wait on the ancestor's completion closes a wait cycle.
     if (!answersSender(parent, mode, target) && reply === "resume" && (own ? lineage.slice(0, -1) : lineage).some(n => ancestorOf(address(n), target))) throw new Error(ANCESTOR);
     if (this.stoppedFor(root, target.botId)) throw new Error(STOPPED_AGAIN);
-    const siblings = this.store.children(parent.id);
+    const siblings = await this.store.children(parent.id);
     const existing = siblings.findLast(c => c.assignee.botId === target.botId && c.assignee.destination.groupId === target.groupId && c.brief === brief && c.mode === mode
       && (!own || c.assignee.destination.threadId === target.threadId));
     if (existing && !(rework && isTerminal(existing))) return { node: view(existing, parent), duplicate: true };
-    const limited = this.handoffLimit?.refusal(target.botId, () => this.live().filter(a => a.parentId !== undefined).length, parent.origin.kind === "person" ? "user" : "outside");
+    const liveCount = (await this.live()).filter(a => a.parentId !== undefined).length;
+    const limited = this.handoffLimit?.refusal(target.botId, () => liveCount, parent.origin.kind === "person" ? "user" : "outside");
     if (limited) throw new Error(limited);
     if (mode === "work" && !rework && !own && siblings.some(c => c.mode === "work" && kindOf(c.assignee.destination.groupId, parent) === kind &&
       c.assignee.destination.groupId === target.groupId && c.assignee.botId === target.botId && c.status === "completed")) throw new Error(ALREADY_COMPLETED);
     if (kind === "work" && target.groupId && lineage.some(n => n.assignee.destination.groupId === target.groupId)) throw new Error(ROOM_ANCESTOR);
     // A bot's own threads wait on it by design and can never ask it back (the ancestor rule above), so no two bots can cross.
-    const waiting = own || mode === "notify" || target.groupId !== undefined ? undefined : this.waitingOn(source, target);
-    if (waiting) throw new Error(crossed(this.host.names(this.project(waiting.request), this.project(waiting.parent)).requester, waiting.request, waiting.here));
+    const waiting = own || mode === "notify" || target.groupId !== undefined ? undefined : await this.waitingOn(source, target);
+    if (waiting) throw new Error(crossed((await this.host.names(await this.project(waiting.request), await this.project(waiting.parent))).requester, waiting.request, waiting.here));
     const requester: Requester = { kind: "bot_turn", botId: parent.assignee.botId, threadId: parent.assignee.destination.threadId,
       chief: this.host.chiefOf(address(parent)), ...(parent.id === root.id && root.requester.runId !== undefined ? { runId: root.requester.runId } : {}) };
-    const level = this.host.levelOf(target, this.project(parent));
-    const result = this.runtime.enqueue({
+    const level = this.host.levelOf(target, await this.project(parent));
+    const result = await this.runtime.enqueue({
       parentId: parent.id,
       origin: parent.origin,
       requester,
@@ -345,63 +497,69 @@ export class RuntimeCoordinator implements Coordinator {
     return { node: view(result.assignment, parent), duplicate: result.duplicate };
   }
 
-  status(id: string): StatusView | undefined {
-    this.ready();
+  async status(id: string): Promise<StatusView | undefined> {
+    await this.ready();
     return this.runtime.status(id);
   }
 
-  job(threadId: string, since: number, botId?: string): { scopes: string[]; rows: Assignment[] } {
-    this.ready();
+  async job(threadId: string, since: number, botId?: string): Promise<{ scopes: string[]; rows: Assignment[] }> {
+    await this.ready();
     const given = new Map<string, Assignment>();
-    for (const a of this.store.all({ ownerThreadId: threadId, roots: true, openSince: since })) {
+    for (const a of await this.store.all({ ownerThreadId: threadId, roots: true, openSince: since })) {
       if (a.assignee.destination.threadId === threadId) given.set(a.id, a);
     }
-    if (botId) for (const a of this.store.all({ assignee: { botId, threadId }, openSince: since })) given.set(a.id, a);
+    if (botId) for (const a of await this.store.all({ assignee: { botId, threadId }, openSince: since })) given.set(a.id, a);
     const rows = new Map<string, Assignment>();
     const scopes: string[] = [];
     for (const start of [...given.values()].sort((a, b) => a.createdAt - b.createdAt)) {
       if (rows.has(start.id)) continue;
       scopes.push(start.id);
-      const subtree = start.parentId ? this.subtree(start) : this.store.all({ rootId: start.id });
+      const subtree = start.parentId ? await this.subtree(start) : await this.store.all({ rootId: start.id });
       for (const a of subtree) rows.set(a.id, a);
     }
     return { scopes, rows: [...rows.values()].sort((a, b) => a.createdAt - b.createdAt) };
   }
 
-  private subtree(start: Assignment): Assignment[] {
+  private async subtree(start: Assignment): Promise<Assignment[]> {
     const out = [start];
     const seen = new Set([start.id]);
     for (let i = 0; i < out.length; i++) {
-      for (const child of this.store.children(out[i]!.id)) if (!seen.has(child.id)) { seen.add(child.id); out.push(child); }
+      for (const child of await this.store.children(out[i]!.id)) if (!seen.has(child.id)) { seen.add(child.id); out.push(child); }
     }
     return out;
   }
 
-  poll(owner: Owner): { items: StatusView["inbox"]; assignments: HandoffView[] } {
-    this.ready();
-    const polled = this.runtime.poll(owner);
-    return { items: polled.items, assignments: polled.assignments.map(a => this.project(a)) };
+  async poll(owner: Owner): Promise<{ items: StatusView["inbox"]; assignments: HandoffView[] }> {
+    await this.ready();
+    const polled = await this.runtime.poll(owner);
+    return { items: polled.items, assignments: await Promise.all(polled.assignments.map(a => this.project(a))) };
   }
 
-  outstandingFor(threadId: string): HandoffView[] {
-    this.ready();
-    return this.store.all({ nonTerminal: true, assigneeThreadId: threadId })
-      .flatMap(parent => this.store.children(parent.id).filter(a => !isTerminal(a) && a.reply !== "none").map(a => ({ a, parent })))
+  async outstandingFor(threadId: string): Promise<HandoffView[]> {
+    await this.ready();
+    const parents = await this.store.all({ nonTerminal: true, assigneeThreadId: threadId });
+    const pairs = await Promise.all(parents.map(async parent => {
+      const kids = await this.store.children(parent.id);
+      return kids.filter(a => !isTerminal(a) && a.reply !== "none").map(a => ({ a, parent }));
+    }));
+    return pairs.flat()
       .sort((x, y) => x.a.createdAt - y.a.createdAt)
       .map(({ a, parent }) => view(a, parent));
   }
 
-  runningIn(threadId: string): HandoffView[] {
-    this.ready();
-    return this.store.all({ nonTerminal: true, assigneeThreadId: threadId }).map(a => this.project(a)).filter(n => n.status === "running");
+  async runningIn(threadId: string): Promise<HandoffView[]> {
+    await this.ready();
+    const rows = await this.store.all({ nonTerminal: true, assigneeThreadId: threadId });
+    const projected = await Promise.all(rows.map(a => this.project(a)));
+    return projected.filter(n => n.status === "running");
   }
 
-  beginTurn(req: BeginTurnRequest): HandoffView {
-    this.ready();
-    const existing = this.store.get(req.id);
+  async beginTurn(req: BeginTurnRequest): Promise<HandoffView> {
+    await this.ready();
+    const existing = await this.store.get(req.id);
     if (existing) return this.project(existing);
     const { address, opener } = req;
-    const row = this.runtime.begin({
+    const row = await this.runtime.begin({
       id: req.id,
       origin: opener?.origin ?? runtimeOrigin(req.origin, address),
       requester: opener
@@ -417,104 +575,111 @@ export class RuntimeCoordinator implements Coordinator {
     return this.project(row);
   }
 
-  endTurn(id: string, result: HostTurnResult): void {
-    this.ready();
+  async endTurn(id: string, result: HostTurnResult): Promise<void> {
+    await this.ready();
     const cards = result.cards && result.cards.ids.length > 0 ? result.cards : undefined;
     const end: EndResult = { ok: result.ok, text: result.text, ...(result.evidence ? { evidence: result.evidence } : {}),
       ...(cards ? { needsInput: { question: cards.question, cards: cards.ids } } : {}),
       ...(result.cap ? { continue: { note: result.cap.note, ...(result.cap.handoffPath ? { handoffPath: result.cap.handoffPath } : {}) } } : {}),
       ...(result.stalled ? { stalled: true } : {}) };
-    this.runtime.end(id, end);
+    await this.runtime.end(id, end);
   }
 
-  answerNode(id: string, text: string, by?: Answerer): boolean {
-    this.ready();
-    const a = this.store.get(id);
+  async answerNode(id: string, text: string, by?: Answerer): Promise<boolean> {
+    await this.ready();
+    const a = await this.store.get(id);
     if (!a || a.status !== "needs_input") return false;
     return this.runtime.answer(id, text, by);
   }
 
-  followCard(threadId: string, from: string, to: string): void {
-    this.ready();
-    for (const n of this.live()) if (n.assignee.destination.threadId === threadId && n.cards?.includes(from)) this.runtime.followCard(n.id, from, to);
+  async followCard(threadId: string, from: string, to: string): Promise<void> {
+    await this.ready();
+    for (const n of await this.live()) if (n.assignee.destination.threadId === threadId && n.cards?.includes(from)) await this.runtime.followCard(n.id, from, to);
   }
 
   /** Nothing can answer what this parked turn waits on any more. */
-  releaseParked(id: string, reason: string): void {
-    this.ready();
-    if (this.store.get(id)?.status === "needs_input") this.stopFor(reason, () => this.runtime.cancel(id, reason, "stopped"));
+  async releaseParked(id: string, reason: string): Promise<void> {
+    await this.ready();
+    if ((await this.store.get(id))?.status === "needs_input") await this.stopFor(reason, () => this.runtime.cancel(id, reason, "stopped"));
   }
 
-  parkedFor(botId: string): HandoffView[] {
-    this.ready();
-    return this.live().filter(n => n.status === "needs_input" && n.assignee.botId === botId).map(n => this.project(n));
+  async parkedFor(botId: string): Promise<HandoffView[]> {
+    await this.ready();
+    const rows = await this.live();
+    const filtered = rows.filter(n => n.status === "needs_input" && n.assignee.botId === botId);
+    return Promise.all(filtered.map(n => this.project(n)));
   }
 
-  answerRoot(id: string, text: string): boolean {
+  async answerRoot(id: string, text: string): Promise<boolean> {
     return this.answerNode(id, text);
   }
 
-  parkedDirect(threadId: string): HandoffView | undefined {
-    this.ready();
-    const a = this.live().find(n => n.parentId === undefined && n.status === "needs_input" && this.direct(n, threadId));
+  async parkedDirect(threadId: string): Promise<HandoffView | undefined> {
+    await this.ready();
+    const a = (await this.live()).find(n => n.parentId === undefined && n.status === "needs_input" && this.direct(n, threadId));
     return a && this.project(a);
   }
 
-  prune(before: number): number {
-    this.ready();
+  async prune(before: number): Promise<number> {
+    await this.ready();
     return this.runtime.prune(before);
   }
 
-  sharedRequest(node: HandoffView): { id: string; botIds: string[] } {
-    this.ready();
+  async sharedRequest(node: HandoffView): Promise<{ id: string; botIds: string[] }> {
+    await this.ready();
     const batch = node.groupId && node.requestBatchKey && node.parentId
-      ? this.store.children(node.parentId).filter(c => c.batchKey === node.requestBatchKey && c.assignee.destination.groupId === node.groupId &&
+      ? (await this.store.children(node.parentId)).filter(c => c.batchKey === node.requestBatchKey && c.assignee.destination.groupId === node.groupId &&
         c.assignee.destination.threadId === node.threadId && c.brief === node.text)
       : [];
     if (batch.length === 0) return { id: node.id, botIds: [node.botId] };
     return { id: batch[0]!.id, botIds: batch.map(c => c.assignee.botId) };
   }
 
-  cancelRoom(groupId: string, threadId?: string, reason = STOPPED_BY_USER, status: "failed" | "cancelled" = "cancelled"): void {
-    this.ready();
-    this.stopFor(reason, () => {
-      for (const n of this.live()) {
+  async cancelRoom(groupId: string, threadId?: string, reason = STOPPED_BY_USER, status: "failed" | "cancelled" = "cancelled"): Promise<void> {
+    await this.ready();
+    await this.stopFor(reason, async () => {
+      for (const n of await this.live()) {
         if (n.assignee.destination.groupId !== groupId || (threadId && n.assignee.destination.threadId !== threadId)) continue;
-        this.runtime.cancel(n.id, reason, status === "failed" ? "failed" : "stopped");
+        await this.runtime.cancel(n.id, reason, status === "failed" ? "failed" : "stopped");
       }
     });
   }
 
-  cancelDirect(threadId: string, reason = STOPPED_BY_USER): void {
-    this.ready();
-    this.stopFor(reason, () => { for (const n of this.live()) if (this.direct(n, threadId)) this.runtime.cancel(n.id, reason, "stopped"); });
+  async cancelDirect(threadId: string, reason = STOPPED_BY_USER): Promise<void> {
+    await this.ready();
+    await this.stopFor(reason, async () => { for (const n of await this.live()) if (this.direct(n, threadId)) await this.runtime.cancel(n.id, reason, "stopped"); });
   }
 
   /** With no reason given, the stop is the person's, unless it is part of a stop already under way: see stopFor. TURN_CUT,
    * a coordinated turn's own abort, is that stop too, and with none under way the system's cut. */
-  stopAwaitingDirect(threadId: string, reason?: string): void {
-    this.ready();
+  async stopAwaitingDirect(threadId: string, reason?: string): Promise<void> {
+    await this.ready();
     // The host stops a teammate's whole thread when one of its turns is aborted; when that turn is one hand-off the person
     // stopped, the runtime already ends that hand-off and what it handed on, and other requests queued there go on.
     const inner = reason === undefined || reason === TURN_CUT;
     if (inner && this.stoppingHandoff) return;
     const cause = (inner ? this.stopCause : undefined) ?? reason ?? STOPPED_BY_USER;
-    const stopping = cause === STOPPED_BY_USER ? this.live().filter(n => n.assignee.destination.threadId === threadId) : [];
-    const trees = stopping.map(n => ({ root: this.store.get(n.rootId), work: this.subtree(n).filter(a => !isTerminal(a)) }));
-    this.stopFor(cause, () => this.runtime.stopRequester({ threadId }, cause));
+    const live = await this.live();
+    const stopping = cause === STOPPED_BY_USER ? live.filter(n => n.assignee.destination.threadId === threadId) : [];
+    await this.stopFor(cause, () => this.runtime.stopRequester({ threadId }, cause));
+    const trees = await Promise.all(stopping.map(async n => {
+      const updated = await this.store.get(n.id);
+      return { root: await this.store.get(n.rootId), work: updated ? (await this.subtree(updated)).filter(a => a.status === "cancelled") : [] };
+    }));
     for (const { root, work } of trees) if (root) this.rememberStop(root, work);
   }
 
-  stopHandoff(id: string): "stopped" | "ended" | undefined {
-    this.ready();
-    const n = this.store.get(id);
+  async stopHandoff(id: string): Promise<"stopped" | "ended" | undefined> {
+    await this.ready();
+    const n = await this.store.get(id);
     if (!n?.parentId) return undefined;
     if (isTerminal(n)) return "ended";
-    const root = this.store.get(n.rootId);
-    const work = this.subtree(n).filter(a => !isTerminal(a));
+    const root = await this.store.get(n.rootId);
     const outer = this.stoppingHandoff;
     this.stoppingHandoff = true;
-    try { this.stopFor(STOPPED_BY_USER, () => this.runtime.cancel(id, STOPPED_BY_USER, "stopped")); } finally { this.stoppingHandoff = outer; }
+    try { await this.stopFor(STOPPED_BY_USER, () => this.runtime.cancel(id, STOPPED_BY_USER, "stopped")); } finally { this.stoppingHandoff = outer; }
+    const stopped = await this.store.get(id);
+    const work = stopped ? (await this.subtree(stopped)).filter(a => a.status === "cancelled") : [];
     if (root) this.rememberStop(root, work, true);
     return "stopped";
   }
@@ -522,10 +687,10 @@ export class RuntimeCoordinator implements Coordinator {
   /** Runs a stop with its cause. A teammate's turn it ends stops that teammate's thread as well (the host's abort handler
    * calls stopAwaitingDirect with no reason), and that is still this stop: a cut the system made (a waiting line going
    * first, a restart, a deleted conversation) is never remembered as the person's stop. */
-  private stopFor(cause: string, stop: () => void): void {
+  private async stopFor(cause: string, stop: () => Promise<void>): Promise<void> {
     const outer = this.stopCause;
     this.stopCause = cause;
-    try { stop(); } finally { this.stopCause = outer; }
+    try { await stop(); } finally { this.stopCause = outer; }
   }
 
   /** The person's stop, remembered (scoped to that request): the bots whose work on it the stop ended don't take the same
@@ -534,7 +699,7 @@ export class RuntimeCoordinator implements Coordinator {
    * a routine run's tree is held the same way. */
   private rememberStop(root: Assignment, work: readonly Assignment[], scoped = false): void {
     const request = requestKey(root);
-    const bots = new Set(work.filter(a => this.store.get(a.id)?.status === "cancelled").map(a => a.assignee.botId));
+    const bots = new Set(work.filter(a => a.status === "cancelled").map(a => a.assignee.botId));
     const at = this.now();
     while (this.stops.length && at - this.stops[0]!.at > STOP_MEMORY_MS) this.stops.shift();
     if (!bots.size) return;
@@ -549,37 +714,37 @@ export class RuntimeCoordinator implements Coordinator {
       && (stop.rootId !== undefined ? stop.rootId === root.id : request !== "" && stop.request === request && root.createdAt <= stop.at));
   }
 
-  activeDirect(threadId: string): boolean {
-    this.ready();
-    return this.live().some(n => this.direct(n, threadId));
+  async activeDirect(threadId: string): Promise<boolean> {
+    await this.ready();
+    return (await this.live()).some(n => this.direct(n, threadId));
   }
 
-  assignerOf(threadId: string): HandoffView | undefined {
-    this.ready();
-    for (const n of this.live()) {
+  async assignerOf(threadId: string): Promise<HandoffView | undefined> {
+    await this.ready();
+    for (const n of await this.live()) {
       if (!n.parentId || !this.direct(n, threadId)) continue;
-      const parent = this.store.get(n.parentId);
+      const parent = await this.store.get(n.parentId);
       if (parent && !isTerminal(parent)) return this.project(parent);
     }
     return undefined;
   }
 
-  outstandingDirect(threadId: string): HandoffView[] {
-    this.ready();
+  async outstandingDirect(threadId: string): Promise<HandoffView[]> {
+    await this.ready();
     const out: HandoffView[] = [];
-    for (const n of this.live()) {
+    for (const n of await this.live()) {
       if (!n.parentId || n.reply === "none") continue;
-      const parent = this.store.get(n.parentId);
+      const parent = await this.store.get(n.parentId);
       if (parent && !isTerminal(parent) && this.direct(parent, threadId)) out.push(view(n, parent));
     }
     return out;
   }
 
-  awaitingTeammateThreads(): Set<string> {
-    this.ready();
+  async awaitingTeammateThreads(): Promise<Set<string>> {
+    await this.ready();
     const threads = new Set<string>();
-    for (const n of this.live()) {
-      const parent = n.parentId && n.reply !== "none" ? this.store.get(n.parentId) : undefined;
+    for (const n of await this.live()) {
+      const parent = n.parentId && n.reply !== "none" ? await this.store.get(n.parentId) : undefined;
       if (parent && !isTerminal(parent) && parent.assignee.destination.groupId === undefined) threads.add(parent.assignee.destination.threadId);
       const root = view(n);
       if (!root.parentId && !root.groupId && (root.status === "resume" || (root.status === "waiting" && root.question === undefined && !root.cards?.length))) {
@@ -589,90 +754,102 @@ export class RuntimeCoordinator implements Coordinator {
     return threads;
   }
 
-  liveEdges(): LiveHandoffEdge[] {
-    this.ready();
-    return this.runtime.liveEdges().map(edge => ({
+  async liveEdges(): Promise<LiveHandoffEdge[]> {
+    await this.ready();
+    const edges = await this.runtime.liveEdges();
+    return edges.map(edge => ({
       sourceBotId: edge.sourceBotId, targetBotId: edge.targetBotId, state: edge.state === "queued" ? "queued" : "running",
       threadId: edge.threadId, ...(edge.groupId !== undefined ? { groupId: edge.groupId } : {}),
     }));
   }
 
-  continuesAfterRestart(threadId: string): boolean {
-    this.ready();
-    return this.live().some(n => n.assignee.destination.threadId === threadId && (
-      (n.status === "running" && (n.restart !== "rerun" || childrenSince(this.store, n).length > 0)) ||
-      ((n.status === "queued" || n.status === "resume") && n.restart === "rerun")));
+  async continuesAfterRestart(threadId: string): Promise<boolean> {
+    await this.ready();
+    const live = await this.live();
+    for (const n of live) {
+      if (n.assignee.destination.threadId !== threadId) continue;
+      if (n.status === "running" && (n.restart !== "rerun" || (await childrenSince(this.store, n)).length > 0)) return true;
+      if ((n.status === "queued" || n.status === "resume") && n.restart === "rerun") return true;
+    }
+    return false;
   }
 
-  note(id: string): string | undefined {
-    this.ready();
-    const a = this.store.get(id);
+  async note(id: string): Promise<string | undefined> {
+    await this.ready();
+    const a = await this.store.get(id);
     if (!a) return undefined;
-    const parent = a.parentId ? this.store.get(a.parentId) : undefined;
-    return envelopeNote(composeEnvelope(a, this.host.names(this.project(a), parent && this.project(parent)), parent));
+    const parent = a.parentId ? await this.store.get(a.parentId) : undefined;
+    return envelopeNote(composeEnvelope(a, await this.host.names(await this.project(a), parent && await this.project(parent)), parent));
   }
 
-  tick(): void {
-    this.ready();
-    this.pruneDaily();
-    this.runtime.tick();
+  async tick(): Promise<void> {
+    await this.ready();
+    await this.pruneDaily();
+    await this.runtime.tick();
   }
 
-  pace(): "busy" | "parked" | "idle" {
-    this.ready();
+  async pace(): Promise<"busy" | "parked" | "idle"> {
+    await this.ready();
     return this.runtime.pace();
   }
 
-  private pruneDaily(): void {
+  private async pruneDaily(): Promise<void> {
     const now = this.now();
     if (this.prunedAt !== undefined && now - this.prunedAt < PRUNE_EVERY_MS) return;
     this.prunedAt = now;
     try {
-      const removed = this.runtime.prune(now - PRUNE_AFTER_MS);
+      const removed = await this.runtime.prune(now - PRUNE_AFTER_MS);
       if (removed > 0) this.log(`pruned ${removed} assignment rows of trees that finished more than 30 days ago`);
     } catch (error) {
       this.log(`prune failed: ${String(error)}`);
     }
   }
 
-  close(): void {
-    this.runtime.close();
+  async close(): Promise<void> {
+    await this.ready();
+    await this.runtime.close();
+    try {
+      await this.store.close();
+    } catch {
+      // Ignore close errors.
+    }
   }
 
-  progress(threadId: string): void {
-    this.ready();
-    for (const n of this.live()) if (n.status === "running" && n.assignee.destination.threadId === threadId) this.runtime.progress(n.id);
+  async progress(threadId: string): Promise<void> {
+    await this.ready();
+    for (const n of await this.live()) if (n.status === "running" && n.assignee.destination.threadId === threadId) await this.runtime.progress(n.id);
   }
 
-  held(threadId: string, why: string): void {
-    this.ready();
-    for (const n of this.live()) if (n.status === "running" && n.assignee.destination.threadId === threadId) this.runtime.held(n.id, why);
+  async held(threadId: string, why: string): Promise<void> {
+    await this.ready();
+    for (const n of await this.live()) if (n.status === "running" && n.assignee.destination.threadId === threadId) await this.runtime.held(n.id, why);
   }
 
-  answer(threadId: string, text: string): boolean {
-    this.ready();
-    const parked = this.live().find(n => n.parentId !== undefined && n.status === "needs_input" && !(n.cards && n.cards.length > 0) &&
+  async answer(threadId: string, text: string): Promise<boolean> {
+    await this.ready();
+    const live = await this.live();
+    const parked = live.find(n => n.parentId !== undefined && n.status === "needs_input" && !(n.cards && n.cards.length > 0) &&
       n.assignee.destination.threadId === threadId);
     return parked ? this.runtime.answer(parked.id, text) : false;
   }
 
-  awaitingAnswer(threadId: string): boolean {
-    this.ready();
-    return this.parkedIn(threadId) !== undefined;
+  async awaitingAnswer(threadId: string): Promise<boolean> {
+    await this.ready();
+    return (await this.parkedIn(threadId)) !== undefined;
   }
 
   private runner(): TurnRunner {
     const host = this.host;
     return {
-      validate: (a, parent) => host.validate(view(a, parent), parent && this.project(parent)),
+      validate: (a, parent) => host.validate(view(a, parent), parent && view(parent)),
       canStart: a => {
-        const node = this.project(a);
+        const node = view(a);
         return host.busy(node) ? host.holdReason?.(node) ?? false : true;
       },
       run: (a, input, signal) => this.run(a, input, signal),
-      park: (a, question, restored) => host.park(this.project(a), question, restored),
-      remind: (a, closesAt) => host.remind?.(this.project(a), closesAt),
-      report: (a, parent) => host.report(view(a, parent), parent && this.project(parent)),
+      park: (a, question, restored) => host.park(view(a), question, restored),
+      remind: (a, closesAt) => host.remind?.(view(a), closesAt),
+      report: (a, parent) => host.report(view(a, parent), parent && view(parent)),
       changed: rows => {
         const groups = new Set<string>();
         const threads = new Set<string>();
@@ -682,9 +859,9 @@ export class RuntimeCoordinator implements Coordinator {
         }
         host.changed(groups, threads);
       },
-      names: (a, parent) => host.names(view(a, parent), parent && this.project(parent)),
-      outward: a => host.outward ? host.outward(this.project(a)) : [],
-      away: a => host.away ? host.away(this.project(a)) : false,
+      names: (a, parent) => host.names(view(a, parent), parent && view(parent)),
+      outward: a => host.outward ? host.outward(view(a)) : [],
+      away: a => host.away ? host.away(view(a)) : false,
     };
   }
 
@@ -699,18 +876,18 @@ export class RuntimeCoordinator implements Coordinator {
   }
 
   private async run(a: Assignment, input: RunInput, signal: AbortSignal): Promise<RunResult> {
-    const first = input.turn === "first" || input.turn === "rerun" ? this.answeredElsewhere(a) : undefined;
-    if (first && input.turn === "first") this.host.joined?.(this.project(a), this.project(first));
+    const first = input.turn === "first" || input.turn === "rerun" ? await this.answeredElsewhere(a) : undefined;
+    if (first && input.turn === "first") this.host.joined?.(await this.project(a), await this.project(first));
     const answer = first ? await this.joinAnswer(a, first.id, signal) : undefined;
     if (answer) return answer;
-    const parent = a.parentId ? this.store.get(a.parentId) : undefined;
+    const parent = a.parentId ? await this.store.get(a.parentId) : undefined;
     const node = view(a, parent);
     const resumed = input.turn === "resume";
     const settled = input.settled ?? [];
     const asked = input.asked ?? [];
     const root = a.parentId === undefined;
     const body = resumed
-      ? composeResume(a, this.host.names(node, parent && this.project(parent)),
+      ? composeResume(a, await this.host.names(node, parent && await this.project(parent)),
         settled.map(child => composeReport(this.readable(child, a, node), this.host.names(view(child, a), node))),
         asked.map(child => composeQuestion(this.readable(child, a, node), this.host.names(view(child, a), node))),
         settled.flatMap(child => child.status === "failed" && child.fault ? [{ fault: child.fault, who: this.host.names(view(child, a), node).assignee }] : []))
@@ -734,7 +911,7 @@ export class RuntimeCoordinator implements Coordinator {
     return { kind: "needs_input", question, ...decide, ...evidence(result) };
   }
 
-  private live(): Assignment[] {
+  private async live(): Promise<Assignment[]> {
     return this.store.all({ nonTerminal: true });
   }
 
@@ -743,20 +920,24 @@ export class RuntimeCoordinator implements Coordinator {
    * (host.shareAnswer): two teammates asking the same thing at the same time get one answer. An answer from before this
    * request was asked is never reused, as things may have changed since. Rooms keep their own turn order, and a request
    * still to be answered in this one's conversation could only go on after it: neither is joined. */
-  private answeredElsewhere(a: Assignment): Assignment | undefined {
+  private async answeredElsewhere(a: Assignment): Promise<Assignment | undefined> {
     const share = this.host.shareAnswer;
     if (!share || !a.parentId || a.mode === "notify" || a.rework || a.assignee.destination.groupId !== undefined) return undefined;
-    const mine = this.project(a);
+    const mine = await this.project(a);
     // In the order they were asked, each still open when this one was asked.
-    const rows = this.store.all({ openSince: a.createdAt });
+    const rows = await this.store.all({ openSince: a.createdAt });
     const at = rows.findIndex(o => o.id === a.id);
-    return rows.slice(0, Math.max(at, 0))
-      .filter(o => o.parentId !== undefined && o.parentId !== a.parentId && !o.rework && o.mode === a.mode
+    for (const o of rows.slice(0, Math.max(at, 0))) {
+      if (o.parentId !== undefined && o.parentId !== a.parentId && !o.rework && o.mode === a.mode
         && o.level === a.level && o.doneWhen === a.doneWhen
         && o.assignee.botId === a.assignee.botId && o.assignee.destination.groupId === undefined
         && (o.status === "completed" || (!isTerminal(o) && o.assignee.destination.threadId !== a.assignee.destination.threadId))
-        && sameRequest(o.brief, a.brief))
-      .find(o => share(this.project(o), mine));
+        && sameRequest(o.brief, a.brief)
+        && (await this.store.children(o.id)).every(isTerminal)) {
+        if (share(await this.project(o), mine)) return o;
+      }
+    }
+    return undefined;
   }
 
   /** Waits for the request `firstId` to be answered, keeping this one's turn out of the stall window, and ends with that
@@ -767,23 +948,23 @@ export class RuntimeCoordinator implements Coordinator {
     const stopped = new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
     for (;;) {
       if (signal.aborted) return { kind: "failed", outcome: "stopped", text: "" };
-      const first = this.store.get(firstId);
+      const first = await this.store.get(firstId);
       if (first?.status === "completed") return { kind: "completed", text: `${JOINED_NOTE}\n${first.result.replace(`${JOINED_NOTE}\n`, "")}` };
       if (!first || isTerminal(first)) return undefined;
-      this.runtime.progress(a.id);
+      await this.runtime.progressNow(a.id);
       await Promise.race([stopped, new Promise<void>(resolve => setTimeout(resolve, JOIN_POLL_MS))]);
     }
   }
 
   /** Direct work `asker` handed to `bot` and still waits on: an open request whose requesting turn is still open, held in the
    * conversation `bot` asks from or waiting in the one the new request goes to. A request held here wins over one waiting there. */
-  private waitingOn(bot: RoomAddress, asker: RoomAddress): { request: Assignment; parent: Assignment; here: boolean } | undefined {
+  private async waitingOn(bot: RoomAddress, asker: RoomAddress): Promise<{ request: Assignment; parent: Assignment; here: boolean } | undefined> {
     let there: { request: Assignment; parent: Assignment; here: boolean } | undefined;
-    for (const request of this.live()) {
+    for (const request of await this.live()) {
       if (request.assignee.botId !== bot.botId || request.requester.botId !== asker.botId || request.reply === "none" || request.assignee.destination.groupId !== undefined) continue;
       const here = request.assignee.destination.threadId === bot.threadId;
       if (!here && request.requester.threadId !== asker.threadId) continue;
-      const parent = request.parentId ? this.store.get(request.parentId) : undefined;
+      const parent = request.parentId ? await this.store.get(request.parentId) : undefined;
       if (!parent || isTerminal(parent)) continue;
       if (here) return { request, parent, here };
       there ??= { request, parent, here };
@@ -791,8 +972,8 @@ export class RuntimeCoordinator implements Coordinator {
     return there;
   }
 
-  private parkedIn(threadId: string): Assignment | undefined {
-    return this.live().find(n => n.status === "needs_input" && n.assignee.destination.threadId === threadId);
+  private async parkedIn(threadId: string): Promise<Assignment | undefined> {
+    return (await this.live()).find(n => n.status === "needs_input" && n.assignee.destination.threadId === threadId);
   }
 
   private direct(a: Assignment, threadId: string): boolean {
@@ -807,7 +988,8 @@ export class RuntimeCoordinator implements Coordinator {
     return { ...rest, result: `${child.question === undefined ? "Result" : "Question"} withheld: ${problem}` };
   }
 
-  private project(a: Assignment): HandoffView {
-    return view(a, a.parentId ? this.store.get(a.parentId) : undefined);
+  private async project(a: Assignment): Promise<HandoffView> {
+    const parent = a.parentId ? await this.store.get(a.parentId) : undefined;
+    return view(a, parent);
   }
 }

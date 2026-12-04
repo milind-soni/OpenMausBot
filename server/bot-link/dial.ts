@@ -155,9 +155,9 @@ export function createDialer({ link, fetch: fetchImpl = fetch, log = () => {}, h
   function waitForWake(peer: string, at: number): void {
     const ms = wakes[0]! + HOUR_MS - at + 1_000;
     link.wakeLater?.(peer, ms);
-    wakeAgain = setTimeout(() => {
+    wakeAgain = setTimeout(async () => {
       wakeAgain = null;
-      if (stopped || !asleep || !link.personWaiting?.(peer)) { link.wakeLater?.(peer, 0); return; }
+      if (stopped || !asleep || !await link.personWaiting?.(peer)) { link.wakeLater?.(peer, 0); return; }
       const now2 = now();
       while (wakes.length && now2 - wakes[0]! >= HOUR_MS) wakes.shift();
       if (wakes.length < WAKES_PER_HOUR) wanted(true); else waitForWake(peer, now2);

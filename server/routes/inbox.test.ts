@@ -86,7 +86,7 @@ it("reads every unread line at once for the caller alone, leaves an ask waiting 
 
   expect(await call("POST", "/api/inbox/read-all")).toMatchObject({ status: 200, body: first.body });
   expect((await call("GET", "/api/inbox/count")).body.count, "only the ask still waits on them").toBe(1);
-  expect(f.team.markAllRead(session(BEN.email))).toBe(0);
+  expect(await f.team.markAllRead(session(BEN.email))).toBe(0);
 
   expect((await call("GET", "/api/inbox", session(CLEO.email))).body.rows, "another person's rows stay unread").toEqual(cleoBefore);
   expect(await call("GET", "/api/inbox/read-all")).toMatchObject({ status: 405 });

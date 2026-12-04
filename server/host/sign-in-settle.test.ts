@@ -40,20 +40,20 @@ function world(parked?: Partial<HandoffView>, pleas = new Map<string, string[]>(
 const card = (site = "notion.so") => ({ kind: "signin" as const, text: `Sign in to ${site}`, signIn: { url: `https://${site}`, site, place: "browser" as const } });
 
 describe("a sign-in the person answers in the chat", () => {
-  it("carries work handed on along with the person's line, instead of leaving it parked", () => {
+  it("carries work handed on along with the person's line, instead of leaving it parked", async () => {
     const w = world({ parentId: "root", cards: ["m1"] });
     w.add(card());
-    expect(w.settle.answerInChat("dachs", "work", "Bin angemeldet")).toBe(true);
+    expect(await w.settle.answerInChat("dachs", "work", "Bin angemeldet")).toBe(true);
     expect(w.answered).toEqual([{ messageId: "m1", text: signInChatPrompt("notion.so", "Bin angemeldet") }]);
     expect(w.released).toEqual([]);
     expect(w.rows()[0]!.signIn).toMatchObject({ answeredInChat: true });
     expect(w.handedBack).toEqual(["work"]);
   });
 
-  it("ends a person's own parked conversation, which goes on with the turn their line starts", () => {
+  it("ends a person's own parked conversation, which goes on with the turn their line starts", async () => {
     const w = world({ cards: ["m1"] });
     w.add(card());
-    expect(w.settle.answerInChat("dachs", "work", "Bin angemeldet")).toBe(false);
+    expect(await w.settle.answerInChat("dachs", "work", "Bin angemeldet")).toBe(false);
     expect(w.released).toEqual(["m1"]);
     expect(w.answered).toEqual([]);
   });
@@ -89,12 +89,12 @@ describe("a sign-in settled without the person pressing Done", () => {
 
 describe("the computer a sign-in card lent the person", () => {
   type Path = "done" | "cancelled" | "answered in chat" | "answered elsewhere" | "verified";
-  const handsBack = (path: Path, key: string, otherPlea: boolean): boolean => {
+  const handsBack = async (path: Path, key: string, otherPlea: boolean): Promise<boolean> => {
     const w = world(undefined, new Map([[key, ["m1", ...(otherPlea ? ["m2"] : [])]]]));
     w.add({ ...card(), signIn: { ...card().signIn, place: "vm" } });
     if (otherPlea) w.add({ ...card("figma.com"), signIn: { ...card("figma.com").signIn, place: "vm" } });
     if (path === "done" || path === "cancelled") w.settle.settle("dachs", "work", "m1", path);
-    if (path === "answered in chat") w.settle.answerInChat("dachs", "work", "Bin angemeldet");
+    if (path === "answered in chat") await w.settle.answerInChat("dachs", "work", "Bin angemeldet");
     if (path === "answered elsewhere") w.settle.answeredElsewhere({ id: "as_1", threadId: "work", botId: "dachs", cards: ["m1"] } as HandoffView);
     if (path === "verified") {
       w.add({ kind: "activity", tool: { name: "browser_open", ok: true, input: JSON.stringify({ url: "https://www.notion.so/workspace" }) } });
@@ -103,20 +103,20 @@ describe("the computer a sign-in card lent the person", () => {
     return w.handedBackKeys.includes(key);
   };
 
-  it("goes back from the card's own conversation when no plea of it is left, as after a restart", () => {
+  it("goes back from the card's own conversation when no plea of it is left, as after a restart", async () => {
     const w = world();
     w.add({ ...card(), signIn: { ...card().signIn, place: "vm" } });
     w.settle.settle("dachs", "work", "m1", "done");
     expect(w.handedBackKeys).toEqual(["dachs/work"]);
     const answered = world();
     answered.add({ ...card(), signIn: { ...card().signIn, place: "vm" } });
-    answered.settle.answerInChat("dachs", "work", "Bin angemeldet");
+    await answered.settle.answerInChat("dachs", "work", "Bin angemeldet");
     expect(answered.handedBackKeys).toEqual(["dachs/work"]);
   });
 
-  it("goes back on every path when it is the bot's own, and a shared one only when the person settles its last plea", () => {
+  it("goes back on every path when it is the bot's own, and a shared one only when the person settles its last plea", async () => {
     const paths: Path[] = ["done", "cancelled", "answered in chat", "answered elsewhere", "verified"];
-    expect(paths.map((path) => [path, handsBack(path, "dachs", false), handsBack(path, "dachs", true), handsBack(path, "computer_team", false), handsBack(path, "computer_team", true)])).toEqual([
+    expect(await Promise.all(paths.map(async (path) => [path, await handsBack(path, "dachs", false), await handsBack(path, "dachs", true), await handsBack(path, "computer_team", false), await handsBack(path, "computer_team", true)]))).toEqual([
       ["done", true, true, true, false],
       ["cancelled", true, true, true, false],
       ["answered in chat", true, true, false, false],
@@ -125,15 +125,15 @@ describe("the computer a sign-in card lent the person", () => {
     ]);
   });
 
-  it("on the person's Done or Cancel also goes back from where the conversation works now, as after a move", () => {
-    const released = (path: Path) => {
+  it("on the person's Done or Cancel also goes back from where the conversation works now, as after a move", async () => {
+    const released = async (path: Path): Promise<string[]> => {
       const w = world(undefined, new Map([["computer_team", ["m1"]]]));
       w.add({ ...card(), signIn: { ...card().signIn, place: "vm" } });
       if (path === "done" || path === "cancelled") w.settle.settle("dachs", "work", "m1", path);
-      if (path === "answered in chat") w.settle.answerInChat("dachs", "work", "Bin angemeldet");
+      if (path === "answered in chat") await w.settle.answerInChat("dachs", "work", "Bin angemeldet");
       return w.handedBackKeys;
     };
-    expect([released("done"), released("cancelled"), released("answered in chat")]).toEqual([
+    expect(await Promise.all([released("done"), released("cancelled"), released("answered in chat")])).toEqual([
       ["computer_team", "dachs/work"],
       ["computer_team", "dachs/work"],
       [],

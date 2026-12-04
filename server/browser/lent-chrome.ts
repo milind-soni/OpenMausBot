@@ -10,7 +10,7 @@ export type ChromeLender = { name: string; device: "PC" | "Mac" | "computer"; on
 export interface LentChromeDeps {
   route(): ChromeRoute | null;
   /** Whether the session's last holder may use the lent computer (lentDevice's rule). */
-  allowed(session: string): boolean;
+  allowed(session: string): boolean | Promise<boolean>;
   idleMs(): number;
   /** For tests; real timers otherwise. */
   sweepMs?: number;
@@ -144,7 +144,7 @@ export class LentChromeDoors {
     const given = Buffer.from(path.startsWith(PATH_PREFIX) ? path.slice(PATH_PREFIX.length) : "", "latin1");
     const expected = Buffer.from(token.toString("hex"), "latin1");
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) return answer(socket, "404 Not Found");
-    if (!this.#deps.allowed(session)) {
+    if (!(await this.#deps.allowed(session))) {
       this.#problems.set(session, "not-allowed");
       return answer(socket, "403 Forbidden");
     }

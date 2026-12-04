@@ -24,7 +24,7 @@ describe("laneBulletin", () => {
   };
   const store = { groupByThread: (threadId: string) => rooms[threadId] } as unknown as Store;
   const lanes: Record<string, string> = { lane: "room-thread", "quiet-lane": "quiet-thread" };
-  const { laneBulletin } = createRoomJobs({ store, coordinator: { active: () => [] }, cfg: {} as AppConfig,
+  const { laneBulletin } = createRoomJobs({ store, coordinator: { active: async () => [], activeSync: () => [] }, cfg: {} as AppConfig,
     operations: () => [], speakerOf: () => undefined, laneRoomThread: n => lanes[n.threadId] });
 
   it("carries the room's bulletin into a job running beside it", () => {
@@ -49,7 +49,7 @@ function setup(input: { rooms: Room[]; operations?: Record<string, Operation[]>;
   } as unknown as Store;
   const active = input.jobs.map((job, index) => ({ id: `job-${index}`, parentId: "lead-turn", status: "queued", createdAt: index, ...job }) as HandoffView);
   return createRoomJobs({
-    store, cfg: {} as AppConfig, coordinator: { active: () => active },
+    store, cfg: {} as AppConfig, coordinator: { active: async () => active, activeSync: () => active },
     operations: (groupId) => input.operations?.[groupId] ?? [], speakerOf: (threadId) => input.speakers?.[threadId], laneRoomThread: () => undefined,
   });
 }
@@ -58,36 +58,36 @@ describe("a room's queue names where a waiting member is busy", () => {
   const rooms: Room[] = [{ id: "room-1", name: "Group 1", threadId: "g1" }, { id: "room-2", name: "Group 2", threadId: "g2" }];
   const handedIn2 = { botId: "coder", groupId: "room-2", threadId: "g2" };
 
-  it("marks a member queued here while its turn runs in another room", () => {
+  it("marks a member queued here while its turn runs in another room", async () => {
     const jobs = setup({ rooms, running: ["coder"], speakers: { g1: "coder" }, operations: { "room-1": [{ threadId: "g1", cancelled: false, botIds: new Set(["coder"]) }] }, jobs: [handedIn2] });
-    expect(jobs.roomLineOf(rooms[1] as never)).toEqual([
+    expect(await jobs.roomLineOf(rooms[1] as never)).toEqual([
       { botId: "coder", threadId: "g2", state: "queued", position: 1, of: 1, assignmentId: "job-0", busyIn: { groupId: "room-1", threadId: "g1" } },
     ]);
   });
 
-  it("marks one busy in a thread of its own, and no place when it is free or only this room holds it", () => {
-    expect(setup({ rooms, busyThreads: { coder: ["own-chat"] }, jobs: [handedIn2] }).roomLineOf(rooms[1] as never)[0]?.busyIn)
+  it("marks one busy in a thread of its own, and no place when it is free or only this room holds it", async () => {
+    expect((await setup({ rooms, busyThreads: { coder: ["own-chat"] }, jobs: [handedIn2] }).roomLineOf(rooms[1] as never))[0]?.busyIn)
       .toEqual({ threadId: "own-chat" });
-    expect(setup({ rooms, jobs: [handedIn2] }).roomLineOf(rooms[1] as never)[0]?.busyIn).toBeUndefined();
+    expect((await setup({ rooms, jobs: [handedIn2] }).roomLineOf(rooms[1] as never))[0]?.busyIn).toBeUndefined();
     const sameRoom = setup({ rooms, running: ["coder"], operations: { "room-2": [{ threadId: "g2", cancelled: false, botIds: new Set(["coder"]) }] }, jobs: [handedIn2] });
-    expect(sameRoom.roomLineOf(rooms[1] as never)[0]?.busyIn).toBeUndefined();
+    expect((await sameRoom.roomLineOf(rooms[1] as never))[0]?.busyIn).toBeUndefined();
     const cancelled = setup({ rooms, running: ["coder"], operations: { "room-1": [{ threadId: "g1", cancelled: true, botIds: new Set(["coder"]) }] }, jobs: [handedIn2] });
-    expect(cancelled.roomLineOf(rooms[1] as never)[0]?.busyIn).toBeUndefined();
+    expect((await cancelled.roomLineOf(rooms[1] as never))[0]?.busyIn).toBeUndefined();
   });
 
-  it("names only the place a member is running: the host holds room hand-offs on that, not on a later turn in another room's round", () => {
+  it("names only the place a member is running: the host holds room hand-offs on that, not on a later turn in another room's round", async () => {
     const pendingInRoom1 = { "room-1": [{ threadId: "g1", cancelled: false, botIds: new Set(["scout", "coder"]), line: { current: "scout", pending: ["coder"] } }] };
     // Only waiting for its turn in Group 1's round, not running: this room does not wait on Group 1.
-    expect(setup({ rooms, operations: pendingInRoom1, jobs: [handedIn2] }).roomLineOf(rooms[1] as never)[0]?.busyIn).toBeUndefined();
+    expect((await setup({ rooms, operations: pendingInRoom1, jobs: [handedIn2] }).roomLineOf(rooms[1] as never))[0]?.busyIn).toBeUndefined();
     // Waiting in Group 1's round while it runs in Group 3: Group 3 is where it is busy.
     const three = [...rooms, { id: "room-3", name: "Group 3", threadId: "g3", busyBotId: "coder" }];
-    expect(setup({ rooms: three, running: ["coder"], operations: pendingInRoom1, jobs: [handedIn2] }).roomLineOf(three[1] as never)[0]?.busyIn)
+    expect((await setup({ rooms: three, running: ["coder"], operations: pendingInRoom1, jobs: [handedIn2] }).roomLineOf(three[1] as never))[0]?.busyIn)
       .toEqual({ groupId: "room-3", threadId: "g3" });
   });
 
-  it("does not name a room whose turn for the member has not started yet", () => {
+  it("does not name a room whose turn for the member has not started yet", async () => {
     const queuedInRoom1 = { "room-1": [{ threadId: "g1", cancelled: false, botIds: new Set(["coder"]) }] };
-    expect(setup({ rooms, busyThreads: { coder: ["own-chat"] }, operations: queuedInRoom1, jobs: [handedIn2] }).roomLineOf(rooms[1] as never)[0]?.busyIn)
+    expect((await setup({ rooms, busyThreads: { coder: ["own-chat"] }, operations: queuedInRoom1, jobs: [handedIn2] }).roomLineOf(rooms[1] as never))[0]?.busyIn)
       .toEqual({ threadId: "own-chat" });
   });
 });

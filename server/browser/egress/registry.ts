@@ -88,7 +88,7 @@ export interface EgressSetup {
   /** MausBot Cloud: the person's own computer while it lends its internet connection, which device is away, or that
    * none of the person's computers shares it; null where this browser may not use a computer's connection. Only the
    * sites that turn away data centres (home-sites.ts) go through it. */
-  device?(session: string): GateUpstream | { away: string } | { unshared: true } | null;
+  device?(session: string): GateUpstream | { away: string } | { unshared: true } | null | Promise<GateUpstream | { away: string } | { unshared: true } | null>;
 }
 
 interface Blocked { target: string; reason: Refusal }
@@ -145,8 +145,8 @@ export class BrowserEgress {
   /** The way out for one of `session`'s connections to a site that turns away data centres: on MausBot Cloud the
    * person's computer while it lends its connection, else this server's own (when that computer is away, or none shares
    * its connection, the bot is told once). Every other site always goes this server's own way. */
-  private through(session: string): GateUpstream | null {
-    const device = this.setup?.host === "cloud" ? this.setup.device?.(session) ?? null : null;
+  private async through(session: string): Promise<GateUpstream | null> {
+    const device = this.setup?.host === "cloud" ? (await this.setup.device?.(session)) ?? null : null;
     if (device && "open" in device) { this.toldAway.delete(session); return device; }
     if (!device) { this.toldAway.delete(session); return null; }
     const kind = "away" in device ? "away" : "unshared";

@@ -23,7 +23,7 @@ type Wear = { id: string | null; save?: { id: string; file: ThemeFile }; skin?: 
 export interface ThemeToolDeps {
   store: ThemeStore;
   /** The person whose own message began this turn's work; null when no one person's did. */
-  person(turn: Turn): string | null;
+  person(turn: Turn): string | null | Promise<string | null>;
   changed(person: string, skin?: string): void;
   /** Folders the bot may copy a theme file from; the attachment store; and this conversation's attached files, oldest
    * first, with the names they were attached under (server/conversation-attachments.ts). */

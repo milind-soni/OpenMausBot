@@ -20,7 +20,7 @@ type TurnEngine = {
 
 export interface ResumeCheckDeps {
   store: Pick<Store, "taskByThread" | "activePath">;
-  directContext(bot: BotRecord, threadId: string, messages: Message[]): ContextMessage[];
+  directContext(bot: BotRecord, threadId: string, messages: Message[]): ContextMessage[] | Promise<ContextMessage[]>;
   latestCompaction(messages: readonly Message[]): Compaction;
   context(): { rebuildBytes?: number; replayToolHistory?: boolean } | undefined;
   everyBotRules(): string | undefined;
@@ -32,8 +32,8 @@ export interface ResumeCheckDeps {
 }
 
 export function createResumeCheck(deps: ResumeCheckDeps) {
-  const replayInputs = (bot: BotRecord, threadId: string, activeMessages: Message[], skip: ReadonlySet<string>, engine?: TurnEngine) => {
-    const context = deps.directContext(bot, threadId, activeMessages);
+  const replayInputs = async (bot: BotRecord, threadId: string, activeMessages: Message[], skip: ReadonlySet<string>, engine?: TurnEngine) => {
+    const context = await deps.directContext(bot, threadId, activeMessages);
     const record = deps.latestCompaction(activeMessages);
     const settings = deps.context();
     // Bounds the conversation's text; the engine's replayed tool calls and results come on top, and compaction, timed by
@@ -52,13 +52,13 @@ export function createResumeCheck(deps: ResumeCheckDeps) {
     return (soul: string | undefined): string => createHash("sha256").update(JSON.stringify([...persistentConfig, soul])).digest("hex").slice(0, 16);
   };
 
-  const nextTurnResumes = (input: CompactConversationInput, session: string): boolean => {
+  const nextTurnResumes = async (input: CompactConversationInput, session: string): Promise<boolean> => {
     const { threadId, instance } = input;
     const bot = deps.currentBot(input.bot.id, threadId);
     const task = deps.store.taskByThread(input.bot.id, threadId);
     if (!bot || !task || bot.modelSelection.instanceId !== instance.instanceId) return false;
     const { model, effort } = bot.modelSelection;
-    const { context, replayable, record, selection } = replayInputs(bot, threadId, sinceFreshStart(deps.store.activePath(threadId)), input.excludedIds);
+    const { context, replayable, record, selection } = await replayInputs(bot, threadId, sinceFreshStart(deps.store.activePath(threadId)), input.excludedIds);
     const plan = resumePlan({ task, instanceId: instance.instanceId, strictResume: deps.strictResume(instance.instanceId), compacted: selection.compacted, recordId: record?.id,
       folderChanged: deps.folderToFollow(bot, threadId, task, instance.driverKind) !== undefined, contextOrder: context.map((m) => m.id), replayable,
       externalMarker: deps.externalMarker(task.lastInstanceId), coordinationResumed: false, effort });

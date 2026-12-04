@@ -94,7 +94,7 @@ describe("compactConversation", () => {
       engineCompactionOn: () => options.engineCompactionOn ?? true,
       engineCompact: async (target, _signal, check) => {
         asked.push(target.instanceId);
-        checks.push({ model: check.model, compactAtSet: check.compactAtSet, resumes: check.resumes("session-1"), current: check.current(), selection: check.selectionNow() });
+        checks.push({ model: check.model, compactAtSet: check.compactAtSet, resumes: await check.resumes("session-1"), current: check.current(), selection: check.selectionNow() });
         return options.engineCompact === "stale" ? "stale" : options.engineCompact ? "done" : "skipped";
       },
       resumesSession: () => options.resumes ?? true,

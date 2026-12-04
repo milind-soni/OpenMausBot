@@ -340,7 +340,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
         const to = body.data.to ?? "";
         const target = to ? messagePersonTarget({ bots: () => store.bots, personNames: deps.named?.personNames ?? (() => []), ...(deps.named?.elsewhere ? { elsewhere: deps.named.elsewhere } : {}) }, ctx.botId, ctx.threadId, to) : "person";
         if (target !== "person" && target) return ctx.json(ctx.res, 409, { error: target.refusal });
-        const sent = deps.place.message(ctx.botId, ctx.threadId, body.data.message);
+        const sent = await deps.place.message(ctx.botId, ctx.threadId, body.data.message);
         // There is one person here: a name that is no bot's still reaches them, and the bot is told so, never left waiting on "Bob".
         const shown = JSON.stringify(oneLine(to, 80));
         const text = target === null && sent.status === 200 ? `No bot here is called ${shown}, and only the person you work for can be messaged from here, so this went to their own Inbox. ${sent.text}` : sent.text;
@@ -396,32 +396,32 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
       return Promise.resolve(repeated ? { queued: false, repeated: true } : { queued: false });
     },
     /** The viewer's inbox as its panel lists it; null for someone on a team without one. */
-    view(auth: RequestAuth): InboxView | null {
+    async view(auth: RequestAuth): Promise<InboxView | null> {
       if (!team && deps.place) return deps.place.view(auth);
       const me = sessionPerson(auth);
       return team && me ? inbox.view(me.key) : null;
     },
     /** How many of the viewer's For you lines wait on them, the number the inbox shows; Activity is never counted. */
-    count(auth: RequestAuth): number | null {
+    async count(auth: RequestAuth): Promise<number | null> {
       if (!team && deps.place) return deps.place.count(auth);
       const me = sessionPerson(auth);
-      const view = team && me ? inbox.view(me.key) : null;
+      const view = team && me ? await inbox.view(me.key) : null;
       return view ? view.rows.filter(countsForYou).length : null;
     },
     /** The viewer is done with a line of news in their inbox. */
-    markDone(auth: RequestAuth, id: string): ReturnType<PersonInbox["markDone"]> {
+    async markDone(auth: RequestAuth, id: string): Promise<ReturnType<PersonInbox["markDone"]>> {
       if (!team && deps.place) return deps.place.markDone(auth, id);
       const me = sessionPerson(auth);
       return team && me ? inbox.markDone(me.key, id) : "unknown";
     },
     /** The viewer read a line of their inbox, or marked it unread again. */
-    markRead(auth: RequestAuth, id: string, read = true): boolean {
+    async markRead(auth: RequestAuth, id: string, read = true): Promise<boolean> {
       if (!team && deps.place) return deps.place.markRead(auth, id, read);
       const me = sessionPerson(auth);
-      return Boolean(team && me && inbox.markRead(me.key, id, read));
+      return Boolean(team && me && (await inbox.markRead(me.key, id, read)));
     },
     /** The viewer read every line of their inbox; null for someone on a team without one. */
-    markAllRead(auth: RequestAuth): number | null {
+    async markAllRead(auth: RequestAuth): Promise<number | null> {
       if (!team && deps.place) return deps.place.markAllRead(auth);
       const me = sessionPerson(auth);
       return team && me ? inbox.markAllRead(me.key) : null;
@@ -452,7 +452,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
       return waiting ? { returned: false, open: { botId: waiting.botId, threadId: waiting.threadId } } : { returned: false };
     },
     /** A notification about to go out: an ask, a failure or a routine's report routed to a person reaches their inbox. */
-    route(notification: Notification, how: { routine?: boolean; summary?: boolean } = {}): Notification | null {
+    async route(notification: Notification, how: { routine?: boolean; summary?: boolean } = {}): Promise<Notification | null> {
       return !team && deps.place ? deps.place.route(notification, how) : inbox.route(notification, how);
     },
     stop(): void {

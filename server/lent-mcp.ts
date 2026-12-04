@@ -146,9 +146,9 @@ export interface LentMcpDeps {
   /** Whom this turn may use lent computers for; null: nobody. */
   principal(turn: Turn): string | null;
   /** Why this turn can't use a lent computer, in words for the bot; null when nothing says so. */
-  notice(turn: Turn): string | null;
+  notice(turn: Turn): string | null | Promise<string | null>;
   /** The same, for a call the bot made: where the person can allow it on a card, the card goes up too. */
-  refusal(turn: Turn): string | null;
+  refusal(turn: Turn): string | null | Promise<string | null>;
   /** This turn's bearer for LENT_MCP_PATH, minted only while it runs. */
   mint(turn: Turn): string;
   active(turn: Turn): boolean;
@@ -218,7 +218,7 @@ export function createLentMcp(deps: LentMcpDeps) {
     const server = Object.hasOwn(mine, name) ? mine[name] : undefined;
     if (!server) return refuse(`${name} isn't one of your MCP servers on another computer now.`);
     const principal = deps.principal(turn);
-    if (!principal) return refuse((method === "tools/call" ? deps.refusal(turn) : deps.notice(turn)) ?? `This conversation can't use ${server.runsOn.label}.`);
+    if (!principal) return refuse((method === "tools/call" ? await deps.refusal(turn) : await deps.notice(turn)) ?? `This conversation can't use ${server.runsOn.label}.`);
     const state = lentState(deps.computers, principal, server);
     if (state.kind !== "ready") return refuse(lentLine(name, state, words));
     const definition = lentDefinition(name, server);
@@ -268,7 +268,7 @@ export function createLentMcp(deps: LentMcpDeps) {
         const state = lentState(deps.computers, principal, server);
         if (state.kind === "ready") continue;
         const refusal = principal ? null : deps.notice(turn);
-        said.set(name, refusal ? `${name} runs on ${server.runsOn.label}. ${refusal}` : lentLine(name, state, words));
+        said.set(name, refusal instanceof Promise ? `${name} runs on ${server.runsOn.label}.` : refusal ? `${name} runs on ${server.runsOn.label}. ${refusal}` : lentLine(name, state, words));
       }
       return said;
     },

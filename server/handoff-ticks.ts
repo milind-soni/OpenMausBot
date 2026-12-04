@@ -7,12 +7,12 @@ export const HANDOFF_TICK_MS: Record<HandoffPace, number> = { busy: 250, parked:
 export interface HandoffTicks {
   /** A write that may have made work due: tick now unless a tick is already near. No-op before start(). */
   kick(): void;
-  start(options: { tick(): void; pace(): HandoffPace }): void;
+  start(options: { tick(): void | Promise<void>; pace(): HandoffPace | Promise<HandoffPace> }): void;
   stop(): void;
 }
 
 export function createHandoffTicks(): HandoffTicks {
-  let options: { tick(): void; pace(): HandoffPace } | null = null;
+  let options: { tick(): void | Promise<void>; pace(): HandoffPace | Promise<HandoffPace> } | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   /** The timer fires within one busy tick. Not worked out from the clock: waking a suspended machine moves the clock on, and its
    * pending timers keep the awake time they had left (measured on Fly, Node 22). */
@@ -25,15 +25,15 @@ export function createHandoffTicks(): HandoffTicks {
     timer = setTimeout(fire, delay);
     timer.unref();
   };
-  const fire = () => {
+  const fire = async () => {
     timer = null;
     near = false;
     if (!options) return;
     ticking = true;
     let pace: HandoffPace = "busy";
     try {
-      options.tick();
-      pace = options.pace();
+      await options.tick();
+      pace = await options.pace();
     } catch (error) {
       console.error("coordinator:", error);
     } finally {

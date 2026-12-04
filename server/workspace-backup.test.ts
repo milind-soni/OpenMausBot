@@ -42,7 +42,7 @@ function directory(): string {
 }
 function json(path: string, value: unknown): void { writeFileSync(path, JSON.stringify(value)); }
 function readJson(path: string): any { return JSON.parse(readFileSync(path, "utf8")); }
-function fixture(root: string): DatabaseSync {
+async function fixture(root: string): Promise<DatabaseSync> {
   mkdirSync(join(root, "attachments"));
   writeFileSync(join(root, "attachments", "image.png"), Buffer.from([0, 1, 2, 255, 0, 128]));
   writeFileSync(join(root, "attachments", "avatar.png"), AVATAR_BYTES);
@@ -57,11 +57,11 @@ function fixture(root: string): DatabaseSync {
   json(join(root, "calendar-calls.json"), { version: 1, calls: [{ id: "call", nextRunAt: 100 }] });
   json(join(root, "app-triggers.json"), { version: 1, pollerId: "poller-source-0001", cursor: 4, triggers: [{ id: "trigger", botId: "bot", enabled: true }], attempts: [], deleted: [] });
   json(join(root, "delegations.json"), { thread: [{ id: "pending" }] });
-  const runtime = openRuntimeStore(join(root, "runtime.db"));
+  const runtime = await openRuntimeStore(join(root, "runtime.db"));
   try {
-    runtime.insert(RUNTIME_ROW, { kind: "enqueued", at: RUNTIME_ROW.createdAt });
-    runtime.insert(RUNTIME_LIVE_ROW, { kind: "started", at: RUNTIME_LIVE_ROW.createdAt });
-  } finally { runtime.close(); }
+    await runtime.insert(RUNTIME_ROW, { kind: "enqueued", at: RUNTIME_ROW.createdAt });
+    await runtime.insert(RUNTIME_LIVE_ROW, { kind: "started", at: RUNTIME_LIVE_ROW.createdAt });
+  } finally { await runtime.close(); }
   json(join(root, "delegation-receipts.json"), [{ id: "receipt" }]);
   json(join(root, "sessions.json"), { identity: "source-session" });
   json(join(root, "cloud-owner.json"), { identity: "source-owner-record" });
@@ -155,7 +155,7 @@ describe("encrypted full workspace backups", () => {
 
   it("round-trips WAL conversations, binary files, drafts and IDs; preserves destination identity and connections", async () => {
     const source = directory();
-    const db = fixture(source);
+    const db = await fixture(source);
     // Production closes its sole message handle after draining writes, while the maintenance gate is held.
     db.close();
     try {
@@ -273,7 +273,7 @@ describe("encrypted full workspace backups", () => {
 
   it("also pauses pending chat follow-ups when restoring into the original home", async () => {
     const source = directory();
-    fixture(source).close();
+    (await fixture(source)).close();
     const exported = await createWorkspaceBackup(source, { password: PASSWORD });
     const staged = await stageWorkspaceBackup(source, exported.path, { password: PASSWORD });
     commitPendingWorkspaceRestore(source, staged.id);
@@ -338,7 +338,7 @@ describe("encrypted full workspace backups", () => {
 
   it("lists nothing left behind, and keeps outside folders, when both computers write paths the same way", async () => {
     const source = directory();
-    fixture(source).close();
+    (await fixture(source)).close();
     const exported = await createWorkspaceBackup(source, { password: PASSWORD });
     const target = directory();
     const staged = await stageWorkspaceBackup(target, exported.path, { password: PASSWORD });

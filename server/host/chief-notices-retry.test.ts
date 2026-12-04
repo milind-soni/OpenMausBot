@@ -433,18 +433,18 @@ describe("a Chief's retry of a thread that failed the Chief's own request", () =
   });
   const requester = (last: Record<string, unknown> | undefined) => failedRequester(coordinator(last), "ada-job");
 
-  it("knows which bot asked, with reply resume, for the failed work, and nobody for anything else", () => {
-    expect(requester(node({}))).toEqual({ botId: "chief", consult: false });
-    expect(requester(node({ mode: "consult" }))).toEqual({ botId: "chief", consult: true });
-    expect(requester(node({ status: "completed" }))).toBeUndefined();
-    expect(requester(node({ reply: "none" }))).toBeUndefined();
-    expect(requester(node({ parentId: undefined }))).toBeUndefined();
-    expect(requester(undefined)).toBeUndefined();
+  it("knows which bot asked, with reply resume, for the failed work, and nobody for anything else", async () => {
+    expect(await requester(node({}))).toEqual({ botId: "chief", consult: false });
+    expect(await requester(node({ mode: "consult" }))).toEqual({ botId: "chief", consult: true });
+    expect(await requester(node({ status: "completed" }))).toBeUndefined();
+    expect(await requester(node({ reply: "none" }))).toBeUndefined();
+    expect(await requester(node({ parentId: undefined }))).toBeUndefined();
+    expect(await requester(undefined)).toBeUndefined();
   });
 
   it("asks again from the Chief's own turn, so the result wakes the Chief, and says so", async () => {
     const coordinateBots = vi.fn(async () => sent);
-    const f = fixture({ failedRequester: () => ({ botId: "chief", consult: false }) });
+    const f = fixture({ failedRequester: async () => ({ botId: "chief", consult: false }) });
     const how = await f.notices.retryThread({ chief: f.chief as never, bot: f.ada as never, threadId: "ada-job", unattended: true, note: "The service was down.", coordinateBots });
     expect(f.startTurn).not.toHaveBeenCalled();
     expect(coordinateBots).toHaveBeenCalledWith(expect.objectContaining({ botIds: ["ada"], thread: "ada-job", reply: "resume", consult: false }));
@@ -454,14 +454,14 @@ describe("a Chief's retry of a thread that failed the Chief's own request", () =
 
   it("asks a failed question again as a question, so the teammate still acts on nothing", async () => {
     const coordinateBots = vi.fn(async () => sent);
-    const f = fixture({ failedRequester: () => ({ botId: "chief", consult: true }) });
+    const f = fixture({ failedRequester: async () => ({ botId: "chief", consult: true }) });
     expect(await f.notices.retryThread({ chief: f.chief as never, bot: f.ada as never, threadId: "ada-job", unattended: false, coordinateBots })).toBe("request");
     expect(coordinateBots).toHaveBeenCalledWith(expect.objectContaining({ reply: "resume", consult: true }));
   });
 
   it("tells the Chief why when that request could not be sent", async () => {
     const coordinateBots = vi.fn(async () => ({ status: 403, body: { error: "not reachable" } }));
-    const f = fixture({ failedRequester: () => ({ botId: "chief", consult: false }) });
+    const f = fixture({ failedRequester: async () => ({ botId: "chief", consult: false }) });
     await expect(f.notices.retryThread({ chief: f.chief as never, bot: f.ada as never, threadId: "ada-job", unattended: true, coordinateBots })).rejects.toThrow("not reachable");
     expect(f.startTurn).not.toHaveBeenCalled();
   });
@@ -469,7 +469,7 @@ describe("a Chief's retry of a thread that failed the Chief's own request", () =
   it("retries every other thread as before: another bot's request, the person's own work, or OpenMausBot's automatic retry", async () => {
     for (const [requested, automatic] of [["someone-else", false], [undefined, false], ["chief", true]] as const) {
       const coordinateBots = vi.fn(async () => sent);
-      const f = fixture({ failedRequester: () => (requested ? { botId: requested, consult: false } : undefined) });
+      const f = fixture({ failedRequester: async () => (requested ? { botId: requested, consult: false } : undefined) });
       const how = await f.notices.retryThread({ chief: f.chief as never, bot: f.ada as never, threadId: "ada-job", unattended: true, coordinateBots, ...(automatic ? { automatic: true as const } : {}) });
       expect(coordinateBots).not.toHaveBeenCalled();
       expect(f.turnsOf("ada")).toHaveLength(1);
@@ -479,7 +479,7 @@ describe("a Chief's retry of a thread that failed the Chief's own request", () =
   });
 
   it("from a room, where the server passes no coordinate_bots, retries the Chief's own request in the failed thread as a turn", async () => {
-    const f = fixture({ failedRequester: () => ({ botId: "chief", consult: false }) });
+    const f = fixture({ failedRequester: async () => ({ botId: "chief", consult: false }) });
     const how = await f.notices.retryThread({ chief: f.chief as never, bot: f.ada as never, threadId: "ada-job", unattended: false });
     expect(f.turnsOf("ada")).toEqual([{ threadId: "ada-job", text: expect.stringContaining("Continue the request above from where it stopped and finish it.") }]);
     expect(f.turnsOf("chief")).toEqual([]);

@@ -90,10 +90,10 @@ export function ownThread(lineage: readonly Assignment[], target: Assignee, aske
     && target.destination.kind === "work_thread" && !lineage.some(a => a.assignee.destination.threadId === target.destination.threadId);
 }
 
-export function path(store: RuntimeStore, n: Assignment): Assignment[] {
+export async function path(store: RuntimeStore, n: Assignment): Promise<Assignment[]> {
   const out: Assignment[] = [];
   const seen = new Set<string>();
-  for (let cur: Assignment | undefined = n; cur; cur = cur.parentId ? store.get(cur.parentId) : undefined) {
+  for (let cur: Assignment | undefined = n; cur; cur = cur.parentId ? await store.get(cur.parentId) : undefined) {
     if (seen.has(cur.id)) throw new Error("Invalid assignment ancestry");
     seen.add(cur.id);
     out.unshift(cur);
@@ -102,8 +102,8 @@ export function path(store: RuntimeStore, n: Assignment): Assignment[] {
 }
 
 /** Matches the "<status>: rerun <n>" detail restart reconciliation writes: a rerun anchors at the turn before the cut one. */
-export function lastStartedId(store: RuntimeStore, id: string): number {
-  const events = store.events(id);
+export async function lastStartedId(store: RuntimeStore, id: string): Promise<number> {
+  const events = await store.events(id);
   let cut = 0;
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i]!;
@@ -116,19 +116,23 @@ export function lastStartedId(store: RuntimeStore, id: string): number {
   return 0;
 }
 
-export function continuations(store: RuntimeStore, id: string): number {
-  return store.events(id).filter(e => e.kind === "continued").length;
+export async function continuations(store: RuntimeStore, id: string): Promise<number> {
+  return (await store.events(id)).filter(e => e.kind === "continued").length;
 }
 
-export function childrenSince(store: RuntimeStore, n: Assignment): Assignment[] {
-  const since = lastStartedId(store, n.id);
-  return store.children(n.id).filter(c => (store.events(c.id)[0]?.id ?? 0) > since);
+export async function childrenSince(store: RuntimeStore, n: Assignment): Promise<Assignment[]> {
+  const since = await lastStartedId(store, n.id);
+  const children = await store.children(n.id);
+  const results = await Promise.all(children.map(async c => ({ c, firstEventId: (await store.events(c.id))[0]?.id ?? 0 })));
+  return results.filter(r => r.firstEventId > since).map(r => r.c);
 }
 
 /** Awaited children whose results the next turn of `n` would bring as news: finished since its last turn started. */
-export function settledSince(store: RuntimeStore, n: Assignment): Assignment[] {
-  const since = lastStartedId(store, n.id);
-  return awaited(store.children(n.id)).filter(c => isTerminal(c) && (store.events(c.id).at(-1)?.id ?? 0) > since);
+export async function settledSince(store: RuntimeStore, n: Assignment): Promise<Assignment[]> {
+  const since = await lastStartedId(store, n.id);
+  const children = awaited(await store.children(n.id));
+  const results = await Promise.all(children.map(async c => ({ c, lastEventId: (await store.events(c.id)).at(-1)?.id ?? 0 })));
+  return results.filter(r => isTerminal(r.c) && r.lastEventId > since).map(r => r.c);
 }
 
 export function wakeOwner(n: Assignment): Owner {

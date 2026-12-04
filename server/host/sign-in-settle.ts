@@ -9,11 +9,11 @@ import type { Surface } from "../surface.ts";
 export interface SignInSettleDeps {
   store: Pick<Store, "activePath" | "bot" | "patchMessage">;
   signInMessage(botId: string, threadId: string, messageId: string): Message | null;
-  answerCardNode(threadId: string, messageId: string, text: string): boolean;
+  answerCardNode(threadId: string, messageId: string, text: string): boolean | Promise<boolean>;
   releaseCardNode(threadId: string, messageId: string, reason: string): void;
   resumableCards(threadId: string, since: number): Array<{ id: string }>;
   /** The work parked on the person in this conversation: its own, or work handed on to it. */
-  parkedDirect(threadId: string): HandoffView | undefined;
+  parkedDirect(threadId: string): HandoffView | undefined | Promise<HandoffView | undefined>;
   /** Ends the card's plea for help and returns the computers it held. */
   settleHelp(messageId: string): string[];
   handBackBrowser(bot: BotRecord, threadId: string): void;
@@ -48,7 +48,7 @@ export function createSignInSettle(deps: SignInSettleDeps) {
     }
   };
 
-  const settle = (botId: string, threadId: string, messageId: string, outcome: "done" | "cancelled", saved?: { site: string }, rawNote?: unknown): SignInSettled => {
+  const settle = async (botId: string, threadId: string, messageId: string, outcome: "done" | "cancelled", saved?: { site: string }, rawNote?: unknown): Promise<SignInSettled> => {
     const bot = store.bot(botId);
     const message = deps.signInMessage(botId, threadId, messageId);
     if (!bot || !message?.signIn) return { status: 404, body: { ...userError("serverError.signIn.requestMissing") } };
@@ -63,7 +63,7 @@ export function createSignInSettle(deps: SignInSettleDeps) {
     if (!settled) handPlaceBack(bot, threadId, message.id, card.place, true);
     const savedLogin = saved?.site ?? card.savedLogin;
     const note = settled ? card.note : handoffNote(rawNote) ?? card.note;
-    const resumed = deps.answerCardNode(threadId, message.id, savedLogin ? savedLoginResumePrompt(savedLogin) : signInCardResumePrompt({ ...card, note }, outcome));
+    const resumed = await deps.answerCardNode(threadId, message.id, savedLogin ? savedLoginResumePrompt(savedLogin) : signInCardResumePrompt({ ...card, note }, outcome));
     store.patchMessage(threadId, message.id, {
       signIn: { ...card, ...(outcome === "done" ? { done: true } : { cancelled: true }), ...(savedLogin ? { savedLogin } : {}), ...(note ? { note } : {}), ...(resumed ? { resumed: true, error: undefined } : {}) },
     });
@@ -71,13 +71,13 @@ export function createSignInSettle(deps: SignInSettleDeps) {
   };
 
   /** Nobody answered the handoff in time: the place goes back to the bot, and the bot is told and resumed. */
-  const expire = (botId: string, threadId: string, messageId: string): boolean => {
+  const expire = async (botId: string, threadId: string, messageId: string): Promise<boolean> => {
     const bot = store.bot(botId);
     const message = deps.signInMessage(botId, threadId, messageId);
     const card = message?.signIn;
     if (!bot || !message || !card || card.stopped || !signInWaits(card)) return false;
     handPlaceBack(bot, threadId, message.id, card.place, false);
-    const resumed = deps.answerCardNode(threadId, message.id, signInCardResumePrompt(card, "expired"));
+    const resumed = await deps.answerCardNode(threadId, message.id, signInCardResumePrompt(card, "expired"));
     store.patchMessage(threadId, message.id, { signIn: { ...card, expired: true, ...(resumed ? { resumed: true, error: undefined } : {}) } });
     return true;
   };
@@ -98,11 +98,11 @@ export function createSignInSettle(deps: SignInSettleDeps) {
   /** The person's own line answers every sign-in request still open in their conversation, as Done would. Work handed on
    * that waited on those cards carries the line on (true: no new turn starts for it); a person's own conversation goes on
    * with the turn the line starts, so the work parked there ends and nothing resumes it twice. */
-  const answerInChat = (botId: string, threadId: string, line?: string): boolean => {
+  const answerInChat = async (botId: string, threadId: string, line?: string): Promise<boolean> => {
     const bot = store.bot(botId);
     if (!bot) return false;
     const settled = answered(bot, threadId);
-    const parked = deps.parkedDirect(threadId);
+    const parked = await deps.parkedDirect(threadId);
     const card = settled.find((one) => parked?.cards?.includes(one.id));
     if (!parked || !card || deps.resumableCards(threadId, parked.startedAt ?? parked.createdAt).some((open) => parked.cards!.includes(open.id))) return false;
     if (parked.parentId && line !== undefined) return deps.answerCardNode(threadId, card.id, signInChatPrompt(card.site, line, card.instruction));

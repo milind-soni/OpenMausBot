@@ -96,7 +96,7 @@ export interface BrowserHostDeps {
   device?: EgressSetup["device"];
   /** Why a turn may not use the person's lent computer (cloud-lending.ts plus the memory check), or null when it may.
    * Without it, no browser a turn holds may. */
-  lendRefusal?(turn: TurnOwner): LendRefusal | null;
+  lendRefusal?(turn: TurnOwner): LendRefusal | null | Promise<LendRefusal | null>;
   /** My Cloud's way to the person's own Chrome on the computer that lends it, and which computer that is. */
   lentChrome?: { route(): ChromeRoute | null; lender(): ChromeLender | null };
   /** The engine memory guard, told which browsers each thread's turn starts or holds. */
@@ -116,11 +116,11 @@ export interface BrowserHostDeps {
 
 /** The lent computer's connection for a browser's pages, under the rule for everything it lends: only while the last
  * turn to hold that browser may use the lent computer. A browser no turn has held is the person's own. */
-function lentDevice(device: NonNullable<EgressSetup["device"]>, holder: (session: string) => TurnOwner | undefined, mayLend: (turn: TurnOwner) => boolean) {
+function lentDevice(device: NonNullable<EgressSetup["device"]>, holder: (session: string) => TurnOwner | undefined, mayLend: (turn: TurnOwner) => boolean | Promise<boolean>) {
   const lends = new Map<string, boolean>();
-  return (session: string) => {
+  return async (session: string) => {
     const turn = holder(session);
-    if (turn) lends.set(session, mayLend(turn));
+    if (turn) lends.set(session, await mayLend(turn));
     return lends.get(session) === false ? null : device(session);
   };
 }
@@ -205,16 +205,16 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     log: (line) => console.warn(line),
   });
   const lendRefusal = deps.lendRefusal ?? ((): LendRefusal => "unproven");
-  const mayLend = (turn: TurnOwner) => lendRefusal(turn) === null;
+  const mayLend = async (turn: TurnOwner) => (await lendRefusal(turn)) === null;
   const lentChrome = deps.lentChrome;
   const chromeRefusals = new Map<string, LendRefusal | null>();
   /** lentDevice's rule for the lent Chrome: the last holder's verdict, and a browser no turn has held is the person's own. */
-  function chromeRefusal(session: string): LendRefusal | null {
+  async function chromeRefusal(session: string): Promise<LendRefusal | null> {
     const turn = turnResources.holder(`browser:${session}`);
-    if (turn) chromeRefusals.set(session, lendRefusal(turn));
+    if (turn) chromeRefusals.set(session, await lendRefusal(turn));
     return chromeRefusals.get(session) ?? null;
   }
-  const lentChromeAllowed = (session: string) => chromeRefusal(session) === null;
+  const lentChromeAllowed = async (session: string) => (await chromeRefusal(session)) === null;
   /** Each refusal has its own way out: a new conversation can't undo a memory change, for one. */
   const refusedAs = (session: string) => chromeRefusals.get(session) ?? "not-allowed";
   // The desktop's idle time, not a Cloud home's shorter one: each reconnect may make Chrome ask the person to Allow again.
@@ -280,10 +280,10 @@ export function createBrowserHost(deps: BrowserHostDeps) {
       ? Promise.resolve(null) : processRoom.enter(session)),
     // After beforeDispatch's claim the holder is this call's own turn, so the verdict is the caller's, not the last
     // holder's. Only a caller who may use the computer learns whether it lends Chrome or is online.
-    afterClaim: (session, spec) => {
+    afterClaim: async (session, spec) => {
       if (!viaDoor(session, spec)) return null;
       const lender = lentChrome?.lender() ?? null;
-      if (!lentChromeAllowed(session)) return lentChromeGuidance(refusedAs(session), lender);
+      if (!(await lentChromeAllowed(session))) return lentChromeGuidance(refusedAs(session), lender);
       if (!lender) return lentChromeGuidance("not-lent", null);
       return lender.online ? null : lentChromeGuidance("offline", lender);
     },
@@ -291,23 +291,23 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     // A failed call in a session on the browser sandbox: a sandbox no longer there ends the session, so the next call reopens.
     failedCall: async (session) => { if (cloudBrowser?.attached(session)) await cloudBrowser.failed(session); },
     // agent-browser's own error names only the CDP connection; the door knows what went wrong on the way.
-    afterCall: (session, spec, answer) => {
+    afterCall: async (session, spec, answer) => {
       cloudBrowser?.touch(session);
       const result = withSandboxNotes(session, withCeilingNote(session, answer));
       const failed = result as { isError?: unknown; content?: unknown };
       const found = failed?.isError === true && viaDoor(session, spec) ? doors?.problem(session) : null;
       // A door refused under an earlier holder says nothing about a caller that may use it.
-      const problem = found === "not-allowed" && lentChromeAllowed(session) ? null : found;
+      const problem = found === "not-allowed" && (await lentChromeAllowed(session)) ? null : found;
       if (!problem) return result;
       const content = Array.isArray(failed.content) ? failed.content : [];
       return { ...failed, content: [...content, { type: "text", text: lentChromeGuidance(problem === "not-allowed" ? refusedAs(session) : problem, lentChrome?.lender() ?? null) }] };
     },
   });
   // agent-browser keeps its Chrome connection across turns, so a turn that may not lend must not inherit an open one.
-  if (doors) turnResources.onClaim((resource, owner) => {
+  if (doors) turnResources.onClaim(async (resource, owner) => {
     const session = resource.startsWith("browser:") ? resource.slice("browser:".length) : null;
     if (session === null || !doors.owns(session)) return;
-    const refused = lendRefusal(owner);
+    const refused = await lendRefusal(owner);
     if (refused === null) return;
     chromeRefusals.set(session, refused);
     doors.drop(session);

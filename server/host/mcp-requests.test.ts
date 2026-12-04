@@ -101,7 +101,7 @@ describe("MCP approval cards", () => {
 
     const after = service({ store: before.store });
     const parked: string[] = [];
-    expect(after.cards.resume(THREAD, messageId, (text) => { parked.push(text); return true; })).toBe(true);
+    expect(await after.cards.resume(THREAD, messageId, (text) => { parked.push(text); return true; })).toBe(true);
     expect(parked).toHaveLength(1);
     expect(parked[0]).toContain("listed its tools: list_issues.");
     expect(after.store.rows[0]!.card.mcpRequest).toMatchObject({ resumed: true });
@@ -120,14 +120,14 @@ describe("MCP approval cards", () => {
     expect(after.store.rows[0]!.card).toMatchObject({ expired: true, options: [], held: "OpenMausBot restarted, so this request expired.", mcpRequest: { resumed: true } });
   });
 
-  it("a restart expires an open Change card for the turn parked on it, which hears why, and leaves a Turn on card open", () => {
+  it("a restart expires an open Change card for the turn parked on it, which hears why, and leaves a Turn on card open", async () => {
     const before = service();
     const { messageId } = before.propose("update");
     expect(before.cards.decided(THREAD, messageId), "the change is still held before a restart").toBe(false);
     const after = service({ store: before.store });
     expect(after.cards.decided(THREAD, messageId)).toBe(true);
     const parked: string[] = [];
-    expect(after.cards.resume(THREAD, messageId, (text) => { parked.push(text); return true; })).toBe(true);
+    expect(await after.cards.resume(THREAD, messageId, (text) => { parked.push(text); return true; })).toBe(true);
     expect(parked[0]).toContain("OpenMausBot restarted, so this request expired. Ask again if you still need it.");
     expect(after.waiting()).toEqual([]);
 

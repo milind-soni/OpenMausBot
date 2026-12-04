@@ -78,7 +78,7 @@ export function createSecretCardRoutes(deps: SecretCardRouteDeps): RouteHandler 
       if (refusal) return json(res, 403, refusal);
       const result = secretMessage(m[1]!, threadId, m[2]!)?.secret?.delivery === "email"
         ? await deps.cards.saveEmailSecret(m[1]!, threadId, m[2]!, fields)
-        : deps.cards.saveCustomSecret(m[1]!, threadId, m[2]!, fields.value);
+        : await deps.cards.saveCustomSecret(m[1]!, threadId, m[2]!, fields.value);
       return json(res, result.status, result.body);
     }
     // An HPKE envelope bound to the paired device, bot, task, card and target; only the embedded Electron server holds the key to open it.
@@ -130,7 +130,7 @@ export function createSecretCardRoutes(deps: SecretCardRouteDeps): RouteHandler 
         if (!secretSaved(message.secret)) {
           return json(res, 409, { ...userError("serverError.secret.notSavedYet", { label: message.secret.label }) });
         }
-        if (!resumeSecretCard(m[1], threadId, message.id, "provided")) {
+        if (!await resumeSecretCard(m[1], threadId, message.id, "provided")) {
           return json(res, 409, { ...userError("serverError.secret.unavailableLower") });
         }
         const state = currentSecretState(m[1], threadId, message.id);
@@ -146,7 +146,7 @@ export function createSecretCardRoutes(deps: SecretCardRouteDeps): RouteHandler 
         if (outcome === "provided" && !secretSaved(message.secret)) {
           return json(res, 409, { ...userError("serverError.secret.noLongerConfigured", { label: message.secret.label }) });
         }
-        if (!resumeSecretCard(m[1], threadId, message.id, outcome)) {
+        if (!await resumeSecretCard(m[1], threadId, message.id, outcome)) {
           return json(res, 409, { ...userError("serverError.secret.unavailableLower") });
         }
         const state = currentSecretState(m[1], threadId, message.id);
@@ -154,7 +154,7 @@ export function createSecretCardRoutes(deps: SecretCardRouteDeps): RouteHandler 
         return json(res, 200, { resumed: state.resumed });
       }
       if (message.secret.superseded) return json(res, 409, { ...userError("serverError.secret.credentialSuperseded") });
-      if (!message.secret.provided && !resumeSecretCard(m[1], threadId, message.id, "dismissed")) {
+      if (!message.secret.provided && !await resumeSecretCard(m[1], threadId, message.id, "dismissed")) {
         return json(res, 409, { ...userError("serverError.secret.unavailableLower") });
       }
       const state = currentSecretState(m[1], threadId, message.id);

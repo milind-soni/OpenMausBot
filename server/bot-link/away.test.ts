@@ -34,6 +34,6 @@ describe("after an app restart", () => {
       expect(kicks).not.toContain(-1);
     } finally { vi.useRealTimers(); }
     const { readFileSync } = await import("node:fs");
-    expect(readFileSync(new URL("./link.ts", import.meta.url), "utf8")).toMatch(/tidy\(\): void \{ prune\(\); expire\(\); sweep\(\); if \(state\?\.role === "dialer"\) armBackground\(/u);
+    expect(readFileSync(new URL("./link.ts", import.meta.url), "utf8")).toMatch(/async tidy\(\): Promise<void> \{ prune\(\); expire\(\); sweep\(\); if \(state\?\.role === "dialer"\) armBackground\(/u);
   });
 });

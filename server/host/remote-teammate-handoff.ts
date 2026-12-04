@@ -140,7 +140,7 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
       const receipt = (outcome: PeerDeliveryReceipt["outcome"], detail: string, more: Partial<PeerDeliveryReceipt> = {}): PeerDeliveryReceipt => ({ botId, botName: teammate.name, outcome, detail: clip(detail, 400), ...more });
       const problem = unsupported(call, context);
       if (problem) { refused.push(problem); receipts.push(receipt("failed", problem)); continue; }
-      const reworkKey = call.rework ? `${coordinator.node(context.parentId ?? context.generation)?.rootId ?? context.address.threadId}\u0000${teammate.id}` : undefined;
+      const reworkKey = call.rework ? `${(await coordinator.node(context.parentId ?? context.generation))?.rootId ?? context.address.threadId}\u0000${teammate.id}` : undefined;
       for (const [key, entry] of reworkSent) if (now() - entry.at > REWORK_KEPT_MS) reworkSent.delete(key);
       if (reworkKey && (reworkSent.get(reworkKey)?.count ?? 0) >= REMOTE_REWORK_MAX) {
         const stop = `coordinate_bots was not run: this would be rework number ${REMOTE_REWORK_MAX + 1} sent to ${teammate.name} on another server for the same request, past the limit of ${REMOTE_REWORK_MAX}, so nothing was sent. Stop here: give the person the latest result and say what is still open, with ${teammate.name}'s last reply.`;
@@ -148,7 +148,7 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
       }
       const threadId = `${botId}:${call.thread === "new" ? `${NEW_THREAD}${context.generation}:${receipts.length}` : context.address.threadId}`;
       try {
-        const { node, duplicate } = coordinator.enqueue(context.address, context.generation, context.parentId, { botId, threadId }, call.message, {
+        const { node, duplicate } = await coordinator.enqueue(context.address, context.generation, context.parentId, { botId, threadId }, call.message, {
           mode, reply: call.reply === "none" ? "none" : "resume", thread: call.thread === "new" ? "new" : "standing", rework: call.rework, ...(call.doneWhen ? { doneWhen: call.doneWhen } : {}) });
         const returns = mode === "notify" ? "nothing comes back from it" : "its reply will resume you";
         const files = call.files?.length ? " Its files were not sent: files do not reach other servers, so put what it needs in the message." : "";
@@ -166,10 +166,11 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
   }
 
   /** What the other bot reads: who hands it what, and when it is done. */
-  function brief(node: HandoffView): string {
-    const parent = node.parentId ? deps.coordinator().node(node.parentId) : undefined;
+  async function brief(node: HandoffView): Promise<string> {
+    const parent = node.parentId ? await deps.coordinator().node(node.parentId) : undefined;
     const from = (parent && deps.botName(parent.botId)) || "A bot";
-    const doneWhen = deps.coordinator().status(node.id)?.assignment?.doneWhen;
+    const status = await deps.coordinator().status(node.id);
+    const doneWhen = status?.assignment?.doneWhen;
     const asks = node.mode === "consult" ? "asks you this question; answer it and act on nothing" : node.mode === "notify" ? "lets you know this; no reply goes back" : "hands you this work; your reply goes back to it";
     return clip(redactSecretsInText(`${from}, a bot on another OpenMausBot server, ${asks}:\n\n${node.text}${doneWhen ? `\n\nDone when: ${doneWhen}` : ""}`), BOT_API_MAX_MESSAGE_CHARS);
   }
@@ -209,7 +210,7 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
           if (!save()) { delete sent[node.id]; return failed(`This server could not record the hand-off before sending it to ${name}, so the work was not sent.`); }
         }
         const result = thread ? await read(teammate, thread, { signal })
-          : await send(teammate, { message: brief(node), ...(goOn ? { thread: goOn } : {}), wait: node.mode === "notify" ? 0 : SEND_WAIT_S }, { signal });
+          : await send(teammate, { message: await brief(node), ...(goOn ? { thread: goOn } : {}), wait: node.mode === "notify" ? 0 : SEND_WAIT_S }, { signal });
         if (result.ok) {
           misses = 0;
           if (!thread) {

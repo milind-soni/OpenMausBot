@@ -72,7 +72,7 @@ describe("SQLite databases in a full backup", () => {
     // A big file before the databases keeps the copy going while the writers write.
     mkdirSync(join(source, "attachments"));
     writeFileSync(join(source, "attachments", "big.bin"), Buffer.alloc(32 * 1024 * 1024, 0x5a));
-    openRuntimeStore(join(source, "runtime.db")).close();
+    await (await openRuntimeStore(join(source, "runtime.db"))).close();
     const live = [
       liveDatabase(join(source, "messages.db"),
         "CREATE TABLE messages(thread_id TEXT, id INTEGER, text TEXT, json TEXT, PRIMARY KEY(thread_id, id)); CREATE TABLE thread_state(thread_id TEXT PRIMARY KEY, active_leaf_id TEXT)",

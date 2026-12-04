@@ -150,7 +150,7 @@ export function createBotLinkHost(deps: BotLinkHostDeps) {
     stopWatching ??= store.onChange((change) => { if (link.on() && (change.type === "bot" || change.type === "bot.deleted" || change.type === "bots.order")) link.botsChanged(); });
     watchRooms();
     if (upkeep) return;
-    upkeep = setInterval(() => link.tidy(), 60 * 60_000);
+    upkeep = setInterval(() => void link.tidy(), 60 * 60_000);
     upkeep.unref?.();
   };
   /** A room's members changed: a far member is remembered by name for when its place cannot be asked, and one the person
@@ -183,7 +183,7 @@ export function createBotLinkHost(deps: BotLinkHostDeps) {
       if (!link.on()) { if (rooms.any()) { syncStandIns(); watchRooms(); } return; }
       syncStandIns();
       watch();
-      link.tidy();
+      void link.tidy();
       if (link.role() === "dialer") dialer.start({ gentle: true });
     },
     close(): void { if (upkeep) clearInterval(upkeep); stopWatching?.(); stopWatchingRooms?.(); dialer.close(); link.close(); },

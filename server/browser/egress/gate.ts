@@ -31,7 +31,7 @@ export interface GateOptions {
   resolve?(host: string): Promise<ResolvedAddress[]>;
   /** Decided per connection, after the name check, for a public destination only; one that ends before it answers
    * goes the gate's own way. */
-  upstream?(target: GateTarget): GateUpstream | null;
+  upstream?(target: GateTarget): GateUpstream | null | Promise<GateUpstream | null>;
   /** A configured unauthenticated SOCKS5 proxy for public destinations after the local destination policy passes. */
   upstreamProxy?: () => { host: string; port: number } | null;
   /** This machine's own addresses, which never go upstream: its interfaces unless a test passes them. */
@@ -312,7 +312,7 @@ export function openGate(options: GateOptions): Promise<EgressGate> {
       client.on("data", holdEarly);
       void (async () => {
         const named = options.refuseName?.(target) ?? null;
-        const through = named === null && !staysHere(target.host, options.own?.()) ? options.upstream?.(target) ?? null : null;
+        const through = named === null && !staysHere(target.host, options.own?.()) ? (await options.upstream?.(target)) ?? null : null;
         if (through) {
           const opened = await through.open(target).catch((): LinkOpened => ({ gone: true }));
           if (!("gone" in opened)) {

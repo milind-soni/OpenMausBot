@@ -30,7 +30,7 @@ const until = async (what: () => boolean, label: string) => {
 };
 
 /** A computer whose link to its Cloud is on, with a real coordinator; `confinable` says which bots' engines can work without a shell. */
-function computer(confinable: (botId: string) => boolean = () => true, cloud = false) {
+async function computer(confinable: (botId: string) => boolean = () => true, cloud = false) {
   const dir = mkdtempSync(join(tmpdir(), "far-side-"));
   dirs.push(dir);
   const bots = [{ id: "local-writer", name: "Writer" }, { id: "local-helper", name: "Helper" }, { id: "local-shell", name: "Shell" }];
@@ -38,7 +38,8 @@ function computer(confinable: (botId: string) => boolean = () => true, cloud = f
   const ran: HandoffView[] = [];
   let coordinator!: Coordinator;
   let onRun: (node: HandoffView) => void = () => {};
-  const limits = createLinkLimits({ cloud: () => cloud, node: (id) => coordinator.node(id), confinable: (bot) => confinable(bot.id) });
+  const roots = new Map<string, string>();
+  const limits = createLinkLimits({ cloud: () => cloud, node: (id) => { const r = roots.get(id); return r ? { rootId: r } : undefined; }, confinable: (bot) => confinable(bot.id) });
   const link: BotLink = createBotLink({
     dataDir: dir, coordinator: () => coordinator, bots: () => bots, bot: (id) => bots.find((bot) => bot.id === id), level: () => "full",
     refusal: (bot) => limits.acceptRefusal(bot),
@@ -50,11 +51,11 @@ function computer(confinable: (botId: string) => boolean = () => true, cloud = f
     validate: () => undefined, busy: () => false, report: () => {}, changed: () => {}, park: () => {},
     names: (node, parent) => ({ requester: parent ? parent.botId : "Sam", assignee: node.botId }),
     levelOf: () => ({ level: "full" }), chiefOf: () => false,
-    run: async (node) => { ran.push(node); onRun(node); return { ok: true, text: `${node.botId} did it` }; },
+    run: async (node) => { ran.push(node); roots.set(node.id, node.rootId); await onRun(node); return { ok: true, text: `${node.botId} did it` }; },
   };
-  coordinator = createCoordinator({ dataDir: dir, host: link.host(inner), log: () => {} });
-  const ticker = setInterval(() => coordinator.tick(), 15);
-  closers.push(() => { clearInterval(ticker); link.close(); try { coordinator.close(); } catch { /* closed */ } });
+  coordinator = await createCoordinator({ dataDir: dir, host: link.host(inner), log: () => {} });
+  const ticker = setInterval(() => void coordinator.tick(), 15);
+  closers.push(() => { clearInterval(ticker); link.close(); try { void coordinator.close(); } catch { /* closed */ } });
   link.turnOn({ self: { id: "computer-environment", name: "Mac" }, origin: "http://127.0.0.1:9", token: "link-token-0123456789", peer: { id: "cloud-environment", name: "My Cloud" } });
   return { link, coordinator, limits, ran, setRun: (next: (node: HandoffView) => void) => { onRun = next; } };
 }
@@ -68,11 +69,11 @@ const fromCloud = (id: string, to = "local-writer"): Frame => ({
 
 describe("where coordinated work on a computer came from", () => {
   it("is the far side for a hand-off from the Cloud and everything handed on under it, whatever the hand-off says", async () => {
-    const place = computer();
+    const place = await computer();
     let handedOn: HandoffView | undefined;
-    place.setRun((node) => {
+    place.setRun(async (node) => {
       if (node.botId !== "local-writer") return;
-      ({ node: handedOn } = place.coordinator.enqueue({ botId: node.botId, threadId: node.threadId }, node.rootId, node.id,
+      ({ node: handedOn } = await place.coordinator.enqueue({ botId: node.botId, threadId: node.threadId }, node.rootId, node.id,
         { botId: "local-helper", threadId: "local-helper-chat" }, "check this", { mode: "work", reply: "resume", thread: "standing" }));
     });
     place.link.receive(CLOUD, [fromCloud("h-1")]);
@@ -85,10 +86,10 @@ describe("where coordinated work on a computer came from", () => {
   });
 
   it("is never the far side for work the person starts here, even once it went to the Cloud and back", async () => {
-    const place = computer();
+    const place = await computer();
     const root = randomUUID();
-    place.coordinator.beginTurn({ id: root, address: { botId: "local-writer", threadId: "local-writer-chat" }, brief: "do it", level: "full" });
-    const { node } = place.coordinator.enqueue({ botId: "local-writer", threadId: "local-writer-chat" }, root, undefined,
+    await place.coordinator.beginTurn({ id: root, address: { botId: "local-writer", threadId: "local-writer-chat" }, brief: "do it", level: "full" });
+    const { node } = await place.coordinator.enqueue({ botId: "local-writer", threadId: "local-writer-chat" }, root, undefined,
       { botId: "local-helper", threadId: "local-helper-chat" }, "help", { mode: "work", reply: "resume", thread: "standing" });
     expect(place.limits.limited(root)).toBe(false);
     expect(place.limits.limited(node.id)).toBe(false);
@@ -96,7 +97,7 @@ describe("where coordinated work on a computer came from", () => {
   });
 
   it("is not limited while the commands grant is on, nor on a Cloud", async () => {
-    const place = computer();
+    const place = await computer();
     place.link.receive(CLOUD, [fromCloud("h-2")]);
     await until(() => place.ran.length > 0, "the hand-off ran");
     const taken = place.ran[0]!;
@@ -107,14 +108,14 @@ describe("where coordinated work on a computer came from", () => {
     expect(place.limits.receive({ type: "openmausbot:phone-link", on: true })).toBe(false);
     expect(place.limits.commandsLent()).toBe(false);
 
-    const onCloud = computer(() => true, true);
+    const onCloud = await computer(() => true, true);
     onCloud.link.receive(CLOUD, [fromCloud("h-3")]);
     await until(() => onCloud.ran.length > 0, "the Cloud's hand-off ran");
     expect(onCloud.limits.limited(onCloud.ran[0]!.id)).toBe(false);
   });
 
   it("refuses work for a bot whose engine always has a shell, with a line back to the sender, and only while the grant is off", async () => {
-    const place = computer((botId) => botId !== "local-shell");
+    const place = await computer((botId) => botId !== "local-shell");
     place.link.receive(CLOUD, [fromCloud("h-4", "local-shell")]);
     const result = () => place.link.outgoing(CLOUD, 0).map((entry) => entry.frame).find((frame) => frame.t === "result" && frame.id === "h-4");
     await until(() => Boolean(result()), "the refusal went back");

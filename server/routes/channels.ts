@@ -110,7 +110,7 @@ export interface ChannelRouteDeps {
   boardAddressed?(groupId: string, threadId: string, text: string): string | null;
   cancelGroupTurnOperations(groupId: string, threadId: string): void;
   /** Whether this bot's live turn in the thread is a job another bot handed it. */
-  speakerOnHandedWork(threadId: string, botId: string): boolean;
+  speakerOnHandedWork(threadId: string, botId: string): Promise<boolean>;
   drainQueuedChannelSends(): void;
   clearTurnDigestState(threadId: string): void;
   closeOpenApprovals(threadId: string): void;
@@ -590,7 +590,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           speakerId: speaker.id,
           mentioned,
           leadId: roomLeadId(current.defaultResponder),
-          speakerOnHandedWork: speakerOnHandedWork(targetThreadId, speaker.id),
+          speakerOnHandedWork: await speakerOnHandedWork(targetThreadId, speaker.id),
         }),
         engineCanSteer: Boolean(instance?.adapter.capabilities.queueing && instance.adapter.steer),
         carriesImages: !steerInput || steerInput.images.length > 0,

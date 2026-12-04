@@ -196,7 +196,7 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
      * room goes on with its other members); the answer is posted when it comes. A turn that still waits to be sent is
      * not queued a second time: it is sent with everything said up to the moment it goes.
      */
-    memberTurn(group: GroupRecord, threadId: string, member: BotRecord, hop: number): boolean {
+    async memberTurn(group: GroupRecord, threadId: string, member: BotRecord, hop: number): Promise<boolean> {
       const address = parseLinked(member.id);
       // It stays a member while it cannot be reached, and takes no turn: the room says why.
       if (member.home?.gone || !deps.on() || !address || !deps.linked(address.peer)) {
@@ -206,7 +206,7 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
       sync();
       const coordinator = deps.coordinator();
       const thread = roomWorkThread(member.id, group.id, threadId);
-      const waiting = coordinator.active().find((node) => node.botId === member.id && node.threadId === thread && node.status === "queued");
+      const waiting = (await coordinator.active()).find((node) => node.botId === member.id && node.threadId === thread && node.status === "queued");
       const online = deps.online(address.peer);
       if (waiting) {
         // What is said now joins the turn that waits, and that turn is as near to the person as its nearest line: a line
@@ -223,13 +223,13 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
         const opener = deps.opener?.(seatHere.botId, threadId);
         const origin = workOrigin(path.findLast((message) => message.role === "user" && message.kind === "text" && Boolean(message.text)));
         try {
-          coordinator.beginTurn({ id: root, address: seatHere, brief: latest.slice(0, 2_000), level: "full", ...(opener ? { opener } : {}), origin });
-          const { node } = coordinator.enqueue(seatHere, root, undefined, { botId: member.id, threadId: thread }, latest.slice(0, 2_000) || `Your turn in the room ${group.name}`, { mode: "work", reply: "poll", thread: "standing" });
+          await coordinator.beginTurn({ id: root, address: seatHere, brief: latest.slice(0, 2_000), level: "full", ...(opener ? { opener } : {}), origin });
+          const { node } = await coordinator.enqueue(seatHere, root, undefined, { botId: member.id, threadId: thread }, latest.slice(0, 2_000) || `Your turn in the room ${group.name}`, { mode: "work", reply: "poll", thread: "standing" });
           kept.turns[node.id] = { seat: thread, hop, at: now() };
           save();
-          coordinator.endTurn(root, { ok: true, text: "" });
+          await coordinator.endTurn(root, { ok: true, text: "" });
         } catch (error) {
-          try { coordinator.endTurn(root, { ok: false, text: "" }); } catch { /* the root never began */ }
+          try { await coordinator.endTurn(root, { ok: false, text: "" }); } catch { /* the root never began */ }
           const why = error instanceof Error ? error.message : String(error);
           deps.log?.(`bot link: ${member.name}'s room turn was not handed over (${why})`);
           note(threadId, member.id, "server.rooms.linkedNotSent", { output: redactSecretsInText(why).slice(0, 400) });

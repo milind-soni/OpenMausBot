@@ -20,7 +20,7 @@ async function serve() {
   const routes = [createSignInCardRoutes({
     vault: {
       list: () => ({ status: 200, body: { choices: [{ id: "l1", name: "alice" }] } }),
-      use: (...args) => { used.push(args); return { status: 200, body: { done: true, resumed: true, saved: true, site: "example.com" } }; },
+      use: async (...args) => { used.push(args); return { status: 200, body: { done: true, resumed: true, saved: true, site: "example.com" } }; },
     },
     settle: (botId, threadId, messageId, outcome) => {
       settled.push({ botId, threadId, messageId, outcome });

@@ -41,13 +41,13 @@ async function serve(f: Fixture, recheckMs = 60_000): Promise<string> {
   f.subscribers = () => listeners;
   const routes = [createJobRoutes({
     store,
-    coordinator: { job: () => {
+    coordinator: { job: async () => {
       f.reads += 1;
       if (f.failing) throw new Error("runtime.db is not readable");
       return { scopes: f.rows.filter((row) => !row.parentId).map((row) => row.id), rows: f.rows };
     },
-    node: (id) => f.nodes?.get(id) as HandoffView | undefined,
-    stopHandoff: (id) => {
+    node: async (id) => f.nodes?.get(id) as HandoffView | undefined,
+    stopHandoff: async (id) => {
       const node = f.nodes?.get(id);
       if (!node?.parentId) return undefined;
       if (node.status === "completed" || node.status === "cancelled") return "ended";

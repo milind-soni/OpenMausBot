@@ -48,7 +48,7 @@ async function team(phase: "initial" | "review", batched: boolean) {
       if (path.startsWith("/api/internal/agents?")) return { ok: true, body: { bots: roster } };
       if (path.startsWith("/api/internal/assignment-status?")) {
         const id = new URL(path, "http://localhost").searchParams.get("id")!;
-        const node = coordinator.node(id);
+        const node = await coordinator.node(id);
         expect(node).toBeDefined();
         return { ok: true, body: { assignment: { status: node!.status, result: node!.result } } };
       }
@@ -57,10 +57,10 @@ async function team(phase: "initial" | "review", batched: boolean) {
       calls.push(call);
       reviewing ||= call.rework === true;
       const settling: Promise<void>[] = [];
-      const receipts = call.botIds.map((botId) => {
+      const receipts = await Promise.all(call.botIds.map(async (botId) => {
         const bot = roster.find((one) => one.id === botId)!;
         try {
-          const { node, duplicate } = coordinator.enqueue(source, "gen-1", undefined, { botId, threadId: `${botId}-work` }, call.message, { rework: call.rework });
+          const { node, duplicate } = await coordinator.enqueue(source, "gen-1", undefined, { botId, threadId: `${botId}-work` }, call.message, { rework: call.rework });
           if (!duplicate) {
             accepted.push({ botId, requestId: node.id, rework: call.rework === true });
             settling.push(new Promise<void>((resolve) => completed.set(node.id, resolve)));
@@ -73,8 +73,8 @@ async function team(phase: "initial" | "review", batched: boolean) {
         } catch (error) {
           return peerDeliveryReceipt({ botId, botName: bot.name, outcome: "failed", detail: (error as Error).message });
         }
-      });
-      coordinator.tick();
+      }));
+      await coordinator.tick();
       await Promise.all(settling);
       const reply = await withTargetsHere(call, [], {
         receipts, refused: receipts.filter((one) => one.outcome === "failed").map((one) => one.detail), message: "Work sent",

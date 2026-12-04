@@ -158,7 +158,7 @@ export interface CoordinatorHost {
   changed(groupIds: ReadonlySet<string>, directThreadIds: ReadonlySet<string>): void;
   names(node: HandoffView, parent?: HandoffView): EnvelopeNames;
   /** `restored` shows the question again only if the first showing never happened; a root parked on its own cards shows nothing more. */
-  park(node: HandoffView, question: string, restored?: boolean): void;
+  park(node: HandoffView, question: string, restored?: boolean): void | Promise<void>;
   /** Handed-off work has waited a day on the person; it closes at `closesAt` if nobody answers. Called once for each wait. */
   remind?(node: HandoffView, closesAt: number): void;
   /** The level the target thread will really run with, so the envelope states the truth, and, when that came down a Chief's
@@ -182,76 +182,59 @@ export interface CoordinatorHost {
 }
 
 export interface Coordinator {
-  node(id: string): HandoffView | undefined;
-  /** The conversation the running assignment `id` may answer with a one-way notice: its requester, when it was handed
-   * with reply none outside rooms. */
-  answersTo(id: string): { botId: string; threadId: string } | undefined;
-  has(id: string): boolean;
-  /** Every row of the last thirty days, parsed: for tests and one-off tools, never for a path a turn takes. */
-  all(): HandoffView[];
-  /** The newest of the roots `ids` whose turn happens in this thread; reads those rows by id. */
-  newestRoot(threadId: string, ids: Iterable<string>): HandoffView | undefined;
-  /** Assignments whose turn happens in this thread, oldest first: `open` keeps the unfinished ones, `since` those not
-   * finished before that time. Reads only that thread's rows. */
-  inThread(threadId: string, filter?: { open?: boolean; since?: number }): HandoffView[];
-  active(): HandoffView[];
-  /** Live thread facts for a list page, including the first queued handoff per bot and thread. */
-  threadActivity(threads: ReadonlyMap<string, ReadonlySet<string>>): {
+  readonly activeSync: readonly HandoffView[];
+  nodeSync(id: string): HandoffView | undefined;
+  outstandingForSync(threadId: string): readonly HandoffView[];
+  readonly activeDirectSync: ReadonlySet<string>;
+  readonly awaitingTeammateThreadsSync: ReadonlySet<string>;
+  paceSync(): "busy" | "parked" | "idle";
+  ready(): Promise<void>;
+  node(id: string): Promise<HandoffView | undefined>;
+  answersTo(id: string): Promise<{ botId: string; threadId: string } | undefined>;
+  has(id: string): Promise<boolean>;
+  all(): Promise<HandoffView[]>;
+  newestRoot(threadId: string, ids: Iterable<string>): Promise<HandoffView | undefined>;
+  inThread(threadId: string, filter?: { open?: boolean; since?: number }): Promise<HandoffView[]>;
+  active(): Promise<HandoffView[]>;
+  threadActivity(threads: ReadonlyMap<string, ReadonlySet<string>>): Promise<{
     awaitingAnswer: Set<string>; activeDirect: Set<string>; queued: Map<string, Map<string, HandoffView>>;
-  };
-  children(id: string): HandoffView[];
-  /** A generation with no root is refused; throws an Error whose message is the typed refusal shown to the model. */
+  }>;
+  children(id: string): Promise<HandoffView[]>;
   enqueue(source: RoomAddress, generation: string, parentId: string | undefined, target: RoomAddress, text: string,
-    options?: HandoffOptions): { node: HandoffView; duplicate: boolean };
-  status(id: string): StatusView | undefined;
-  /** Every assignment this conversation was given that was open at `since` or began after, with all handed out under it; rows oldest first. */
-  job(threadId: string, since: number, botId?: string): { scopes: string[]; rows: Assignment[] };
-  /** Undelivered inbox items for a polling requester, marked delivered. */
-  poll(owner: Owner): { items: StatusView["inbox"]; assignments: HandoffView[] };
-  /** Non-terminal work the conversation in this thread is waiting on, rooms included. */
-  outstandingFor(threadId: string): HandoffView[];
-  /** Running assignments whose turn happens in this thread; reads only that thread's rows, so it stays cheap to ask often. */
-  runningIn(threadId: string): HandoffView[];
-  beginTurn(req: BeginTurnRequest): HandoffView;
-  endTurn(id: string, result: HostTurnResult): void;
-  /** The parked node's next turn carries `text`, given by the person unless `by` says otherwise. */
-  answerNode(id: string, text: string, by?: Answerer): boolean;
-  answerRoot(id: string, text: string): boolean;
-  /** Live nodes assigned to this bot that are parked on the person or on their requester. */
-  parkedFor(botId: string): HandoffView[];
-  parkedDirect(threadId: string): HandoffView | undefined;
-  /** A newer card replaced `from`: work parked on it in this conversation waits on `to`. */
-  followCard(threadId: string, from: string, to: string): void;
-  /** Nothing can answer what this parked work waits on any more: it ends, and whoever waits on it hears why. */
-  releaseParked(id: string, reason: string): void;
-  prune(before: number): number;
-  sharedRequest(node: HandoffView): { id: string; botIds: string[] };
-  cancelRoom(groupId: string, threadId?: string, reason?: string, status?: "failed" | "cancelled"): void;
-  cancelDirect(threadId: string, reason?: string): void;
-  activeDirect(threadId: string): boolean;
-  assignerOf(threadId: string): HandoffView | undefined;
-  outstandingDirect(threadId: string): HandoffView[];
-  /** Direct conversations whose turn waits on teammates: an open handoff it made that owes a reply, or a root parked to resume with no question for the person. */
-  awaitingTeammateThreads(): Set<string>;
-  liveEdges(): LiveHandoffEdge[];
-  /** The conversation stopped: its work and everything that work handed out end, and nothing resumes it. */
-  stopAwaitingDirect(threadId: string, reason?: string): void;
-  /** The person stopped one hand-off, not the conversation that made it: that work and everything it handed on end as the
-   * person's stop, and its requester hears it was stopped and goes on. Undefined for no such hand-off. */
-  stopHandoff(id: string): "stopped" | "ended" | undefined;
-  /** The next start goes on with this thread's turn, so a shutdown's "cut" line would be false. */
-  continuesAfterRestart(threadId: string): boolean;
-  note(id: string): string | undefined;
-  tick(): void;
-  /** How soon the next tick() matters (Runtime.pace). */
-  pace(): "busy" | "parked" | "idle";
-  close(): void;
-  progress(threadId: string): void;
-  /** What the turn this thread is running waits for, for the record. */
-  held(threadId: string, why: string): void;
-  /** True when a parked assignment took the text as its answer: the host must not start an ordinary turn. */
-  answer(threadId: string, text: string): boolean;
-  awaitingAnswer(threadId: string): boolean;
+    options?: HandoffOptions): Promise<{ node: HandoffView; duplicate: boolean }>;
+  status(id: string): Promise<StatusView | undefined>;
+  job(threadId: string, since: number, botId?: string): Promise<{ scopes: string[]; rows: Assignment[] }>;
+  poll(owner: Owner): Promise<{ items: StatusView["inbox"]; assignments: HandoffView[] }>;
+  outstandingFor(threadId: string): Promise<HandoffView[]>;
+  runningIn(threadId: string): Promise<HandoffView[]>;
+  beginTurn(req: BeginTurnRequest): Promise<HandoffView>;
+  endTurn(id: string, result: HostTurnResult): Promise<void>;
+  answerNode(id: string, text: string, by?: Answerer): Promise<boolean>;
+  answerRoot(id: string, text: string): Promise<boolean>;
+  parkedFor(botId: string): Promise<HandoffView[]>;
+  parkedDirect(threadId: string): Promise<HandoffView | undefined>;
+  followCard(threadId: string, from: string, to: string): Promise<void>;
+  releaseParked(id: string, reason: string): Promise<void>;
+  prune(before: number): Promise<number>;
+  sharedRequest(node: HandoffView): Promise<{ id: string; botIds: string[] }>;
+  cancelRoom(groupId: string, threadId?: string, reason?: string, status?: "failed" | "cancelled"): Promise<void>;
+  cancelDirect(threadId: string, reason?: string): Promise<void>;
+  activeDirect(threadId: string): Promise<boolean>;
+  assignerOf(threadId: string): Promise<HandoffView | undefined>;
+  outstandingDirect(threadId: string): Promise<HandoffView[]>;
+  awaitingTeammateThreads(): Promise<Set<string>>;
+  liveEdges(): Promise<LiveHandoffEdge[]>;
+  stopAwaitingDirect(threadId: string, reason?: string): Promise<void>;
+  stopHandoff(id: string): Promise<"stopped" | "ended" | undefined>;
+  continuesAfterRestart(threadId: string): Promise<boolean>;
+  note(id: string): Promise<string | undefined>;
+  tick(): Promise<void>;
+  pace(): Promise<"busy" | "parked" | "idle">;
+  close(): Promise<void>;
+  progress(threadId: string): Promise<void>;
+  held(threadId: string, why: string): Promise<void>;
+  answer(threadId: string, text: string): Promise<boolean>;
+  awaitingAnswer(threadId: string): Promise<boolean>;
 }
 
 /** A plan's limit on handing out work. */
@@ -283,5 +266,7 @@ export const sameTurnReturns = (reply: Reply | undefined): string =>
   : "its result returns to this conversation and resumes you";
 
 export function createCoordinator(options: CoordinatorOptions): Coordinator {
-  return new RuntimeCoordinator(options);
+  const coordinator = new RuntimeCoordinator(options);
+  void coordinator.ready();
+  return coordinator;
 }

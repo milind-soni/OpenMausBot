@@ -13,10 +13,10 @@ export class TurnResources {
   /** Only turns actually waiting: a lazy claim that failed once and moved on must not block the front. */
   private readonly waiters = new Map<string, TurnOwner[]>();
   private readonly waitStats = new Map<string, { ewmaMs: number; samples: number }>();
-  private readonly claimListeners = new Set<(resource: string, owner: TurnOwner) => void>();
+  private readonly claimListeners = new Set<(resource: string, owner: TurnOwner) => void | Promise<void>>();
 
   /** Told each time a claim makes a turn a resource's new holder; returns the way to stop listening. */
-  onClaim(listener: (resource: string, owner: TurnOwner) => void): () => void {
+  onClaim(listener: (resource: string, owner: TurnOwner) => void | Promise<void>): () => void {
     this.claimListeners.add(listener);
     return () => { this.claimListeners.delete(listener); };
   }
@@ -79,7 +79,7 @@ export class TurnResources {
     }
     this.owners.set(resource, owner);
     this.heldSince.set(resource, Date.now());
-    for (const listener of this.claimListeners) listener(resource, owner);
+    for (const listener of this.claimListeners) void listener(resource, owner);
     return true;
   }
 
