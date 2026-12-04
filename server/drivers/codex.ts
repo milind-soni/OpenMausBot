@@ -447,7 +447,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const selectedApprovals = new Map<string, McpApprovalMode>();
         const directoryMounts = new Set<string>();
         const directMounts: string[] = [];
-        const literalEnvs = new Map<string, Record<string, string>>();
+        const literalEnvs = new Map<string, Record<string, string>>(), customMcpConfig: Record<string, unknown> = {};
         const scopedServer = (name: string, mountName: string, server: McpServerSpec): StdioMcpSpec | null => {
           if (!canUseMcpServer(turn.toolScope, name)) return null;
           // Every URL server goes through OpenMausBot's remote proxy: Codex's own client adds fields
@@ -472,7 +472,6 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           }
           return { command: proxy.command, args: proxy.args ?? [], env: shared };
         };
-        const customMcpConfig: Record<string, unknown> = {};
         const mountSelected = (name: string, mountName: string, server: McpServerSpec, approval: McpApprovalMode = "auto", forward: readonly string[] = [], target: McpConfigTarget = appServerArgs) => {
           const selected = scopedServer(name, mountName, server);
           if (selected) {
