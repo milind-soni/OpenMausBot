@@ -167,9 +167,11 @@ test("a place that can't be reached keeps the rows it gave last: reconnecting fo
   assert.equal(place.state, "reconnecting");
   assert.equal(place.bots[0].preview.length, PREVIEW_MAX, "the rows it gave last stay as they were");
   assert.equal(place.lastSeenAt, seenAt);
+  const told = f.changes;
   f.later(RECONNECTING_MS);
   [place] = f.servers_(await f.look());
   assert.deepEqual([place.state, place.bots.length, place.lastSeenAt], ["offline", 1, seenAt]);
+  assert.ok(f.changes > told, "the page is told it went offline");
   assert.equal(JSON.stringify(f.seen).includes("xxx"), false, "no preview is kept in the file");
   assert.deepEqual(f.seen.seen["acct-a"][KEY_A], { name: "Server a", kind: "own-server", lastSeenAt: seenAt, bots: [{ id: "ada", threadId: "t-ada", name: "Ada", look: { color: "blue", mascotBody: "classic" }, section: "Ops" }] });
 
@@ -226,6 +228,10 @@ test("with the flag off nothing new is read, kept or sent, and the state is toda
   assert.deepEqual([off.asked, off.seenReads, off.seenWrites], [[], 0, 0]);
   assert.equal(off.cloudAsked, plain.cloudAsked, "My Cloud is read as it was");
   assert.equal(off.together.ownPlaces().place(KEY_A), null);
+  const kept = JSON.stringify(off.switch);
+  assert.throws(() => off.together.setPlace("computer", "cloud", false));
+  assert.equal(JSON.stringify(off.switch), kept, "and no place is turned off in the switch's file");
+  assert.throws(() => plain.together.setPlace("computer", "cloud", false));
   assert.deepEqual(off.local.filter((route) => route !== "/api/config"), plain.local, "this computer's server is asked for the flag and nothing else new");
 });
 
@@ -285,7 +291,8 @@ test("a place turned off in `places` is named, never asked and lists no bots; th
   assert.equal(f.asked.length, asked);
 
   f.together.setPlace("computer", "cloud", false);
-  assert.equal((await f.look()).places[1].off, true);
+  const cloudOff = await f.look();
+  assert.deepEqual([cloudOff.places[1].off, cloudOff.places[1].bots, cloudOff.other.bots.length], [true, [], 1], "My Cloud turned off lists no bots in `places`; `other` stays as it was");
   assert.deepEqual(f.switch.later, { kept: true });
   assert.throws(() => f.together.setPlace("cloud", KEY_A, true), /this computer's page/);
   assert.throws(() => f.together.setPlace("computer", KEY_B, false), /this computer's page/, "only a place main knows");
@@ -385,6 +392,13 @@ test("a saved place that was forgotten takes its identity and rows with it", asy
   assert.deepEqual(f.servers_(await f.look()).map((place) => place.key), [KEY_B]);
   assert.deepEqual(f.seen.pins, { b: ID_B });
   assert.deepEqual(Object.keys(f.seen.seen["acct-a"]), [KEY_B]);
+});
+
+test("main hands it the saved places, each tunnel's state and where the rows are kept, on the line it already had", () => {
+  const main = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
+  assert.match(main, /createPlacesTogether\(\{ turnedOn: togetherCommands, own: \{ environments: \(\) => environmentsState\.environments, fetch: \(\.\.\.args\) => session\.defaultSession\.fetch\(\.\.\.args\), tunnels: \(\) => \{ try \{ return sshServers\.view\(\); \} catch \{ return null; \} \}, mine: \(\) => myCloud\(\), home: \(\) => ownHome\?\.home\(\) \?\? null, seenFile: path\.join\(app\.getPath\("userData"\), "places-seen\.json"\)/);
+  assert.equal(main.includes("own-places.mjs"), false, "wired from places-together alone");
+  assert.match(readFileSync(new URL("./server-install-main.mjs", import.meta.url), "utf8"), /view: \(\) => tunnels\.view\(\),/);
 });
 
 test("the file is read back strictly, and written for this person only", () => {

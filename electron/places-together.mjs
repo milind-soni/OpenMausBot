@@ -473,7 +473,7 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
     if (base.other) {
       const { state, bots, sections = [], newBot = false } = base.other;
       places.push({ key: "cloud", kind: "my-cloud", name: null, environmentId: null, state: state === "signin" ? "signed-out" : state === "loading" ? "reconnecting" : state, lastSeenAt: kept.get("cloud")?.seenAt ?? null,
-        bots, sections, newBot, ...(placeOff("cloud") ? { off: true } : {}), ...(cloudHome ? { home: true } : {}) });
+        ...(placeOff("cloud") ? { bots: [], sections: [], newBot: false, off: true } : { bots, sections, newBot }), ...(cloudHome ? { home: true } : {}) });
     }
     return { ...base, places: [...places, ...servers] };
   }
@@ -521,10 +521,11 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
       tell();
       return this.state(asking);
     },
-    /** One place turned off or back on, on its own, from this computer's page: My Cloud, or a server main has listed. Off,
-     * it is not asked and lists no bots; the one switch stays as it is. */
+    /** One place turned off or back on, on its own, from this computer's page while every place is listed: My Cloud, or
+     * a server main has listed. Off, a server is not asked and no place lists bots in `places`; the one switch, `other`
+     * and the read of My Cloud stay as they are. */
     setPlace(asking, key, value) {
-      if (asking !== "computer" || untouchable() || !(key === "cloud" || own?.knows(key))) throw new Error("Turn a place on or off from this computer's page.");
+      if (asking !== "computer" || untouchable() || !own?.on() || !(key === "cloud" || own.knows(key))) throw new Error("Turn a place on or off from this computer's page.");
       const { kept } = file(), places = { ...(record(kept.places) ? kept.places : {}) };
       if (value === true) delete places[key]; else places[key] = false;
       write({ ...kept, v: 1, places });

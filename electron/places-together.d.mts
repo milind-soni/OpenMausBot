@@ -172,6 +172,11 @@ export interface PlacesTogether {
   openInPlace(asking: BotHome, botId: string, options?: { fresh?: boolean }): Promise<{ ok: boolean }>;
   cloudAwake(asking: BotHome): Promise<boolean>;
   setPlace(asking: BotHome, key: string, value: boolean): PlacesTogetherState;
+  /** Main's own (own-places.mjs), null where it is not wired: `place(key)` is a listed server with its address and saved
+   * entry, `row(key, botId)` the row main listed for that bot. Both null for anything main does not list now. */
+  ownPlaces(): { on(): boolean; look(): void; settled(): Promise<unknown>; knows(key: string): boolean;
+    place(key: string): { id: string; origin: string; name: string; environmentId: string; state: OwnPlaceState } | null;
+    row(key: string, botId: string): OwnPlaceRow | null } | null;
   close(): void;
 }
 export function createPlacesTogether(deps: Record<string, unknown>): PlacesTogether;

@@ -108,7 +108,8 @@ export function createOwnPlaces({ environments, fetch: fetchImpl, local, tunnels
   let flag = false, flagAt = -Infinity, flagAsking = null, self = null;
   let disk = null, loaded = false, scope = null, epoch = 0, reading = null;
   const neverAsked = now() - PLACES_EVERY_MS + startQuietMs;
-  let askedAt = neverAsked;
+  /** What the page was last told, as `said()` words it: a place that went offline only by time passing is told too. */
+  let askedAt = neverAsked, told = "[]";
 
   const who = () => account() ?? "";
   const tell = () => { try { changed(); } catch {} };
@@ -127,6 +128,7 @@ export function createOwnPlaces({ environments, fetch: fetchImpl, local, tunnels
     loaded = false;
     reading = null;
     askedAt = neverAsked;
+    told = "[]";
   }
 
   /** The rows the file keeps for this account, shown until each place answers. */
@@ -175,8 +177,9 @@ export function createOwnPlaces({ environments, fetch: fetchImpl, local, tunnels
     })();
   }
 
-  const said = () => JSON.stringify([...held].map(([id, place]) => [id, place.key, place.kind, place.state, place.bots, place.sections, place.newBot, place.off === true]));
   const shownState = (place) => (place.state === "reconnecting" && place.failingSince !== null && now() - place.failingSince >= RECONNECTING_MS ? "offline" : place.state);
+
+  const said = () => JSON.stringify([...held].map(([id, place]) => [id, place.key, place.kind, place.name, shownState(place), place.bots, place.sections, place.newBot, place.off === true]));
 
   /** One saved entry's server asked once: `drop` (never the person's own, or not the server it was), `skip` (it has not
    * proved it is theirs yet), or how it is doing now. */
@@ -231,7 +234,7 @@ export function createOwnPlaces({ environments, fetch: fetchImpl, local, tunnels
   }
 
   async function readAll() {
-    const mine = epoch, before = said(), data = file(), taken = new Set();
+    const mine = epoch, data = file(), taken = new Set();
     load();
     const entries = candidates(), ids = new Set(entries.map((entry) => entry.id));
     for (const id of held.keys()) if (!ids.has(id)) held.delete(id);
@@ -255,7 +258,10 @@ export function createOwnPlaces({ environments, fetch: fetchImpl, local, tunnels
       held.set(entry.id, { ...place, name: nameOf(entry) });
     }
     keep();
-    if (said() !== before) tell();
+    const next = said();
+    if (next === told) return;
+    told = next;
+    tell();
   }
 
   /** On: the flag is on at this computer's server and the person's switch is on. */
