@@ -231,8 +231,8 @@ const support: AcpSupport = {
     const modeId = config.fullAuto ? MODE_FULL_AUTO : MODE_DEFAULT;
     await applySetting(request, "session/set_mode", { sessionId, modeId }, `autonomy mode "${modeId}"`);
     const modelId = turn.model ?? MODELS.default;
-    // set_model answers nothing; the `model` option answers with the new model's effort levels, which a picked one is checked against.
-    if (turn.variant && configOptions.some((option) => option.id === "model")) {
+    // set_model answers nothing; the `model` option answers with the new model's effort levels and the value the prompt is checked against.
+    if (configOptions.some((option) => option.id === "model")) {
       await applySetting(request, "session/set_config_option", { sessionId, configId: "model", value: modelId }, `model "${modelId}"`);
     } else {
       await applySetting(request, "session/set_model", { sessionId, modelId }, `model "${modelId}"`);

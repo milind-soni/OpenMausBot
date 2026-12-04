@@ -51,6 +51,7 @@ describe("droid built-in catalog", () => {
     delete process.env.FAKE_ACP_DUMP;
     delete process.env.FAKE_ACP_MODELS;
     delete process.env.FAKE_ACP_VARIANTS;
+    delete process.env.FAKE_ACP_SESSION_MODELS;
     await Promise.all(temps.splice(0).map(removeTempDir));
   });
 
@@ -158,5 +159,43 @@ describe("droid built-in catalog", () => {
     } finally {
       await instance.dispose();
     }
+  });
+  const runDroidTurn = async (id: string, model: string) => {
+    ensureDirs();
+    chmodSync(FAKE_CLI, 0o755);
+    const dump = join(scratch(`omb-droid-${id}-`), "dump.json");
+    process.env.FAKE_ACP_DUMP = dump;
+    const instance = await DroidAgentDriver.create({
+      instanceId: `droid-${id}`,
+      displayName: undefined,
+      environment: {},
+      enabled: true,
+      config: { cli: FAKE_CLI, fullAuto: false },
+    });
+    const recorder = recordEvents(instance.adapter);
+    try {
+      await instance.adapter.sendTurn({ threadId: `t-droid-${id}`, text: "go", model });
+      const end = await recorder.until((e) => e.type === "turn.completed" || e.type === "runtime.error");
+      return { end, calls: JSON.parse(readFileSync(`${dump}.config.json`, "utf8")) };
+    } finally {
+      await instance.dispose();
+    }
+  };
+
+  it("switches models without an effort through the config option the session offers", async () => {
+    process.env.FAKE_ACP_MODELS = "claude-opus-5-5,claude-sonnet-5";
+    const { end, calls } = await runDroidTurn("no-effort", "claude-sonnet-5");
+    expect(end.type).toBe("turn.completed");
+    expect(calls).toContainEqual({
+      method: "session/set_config_option",
+      params: { sessionId: "fake-acp-session", configId: "model", value: "claude-sonnet-5" },
+    });
+  });
+
+  it("runs a picked model on a CLI that only offers session/set_model", async () => {
+    process.env.FAKE_ACP_SESSION_MODELS = "claude-opus-5-5|Opus 5.5,claude-sonnet-5|Sonnet 5";
+    const { end, calls } = await runDroidTurn("legacy", "claude-sonnet-5");
+    expect(end.type).toBe("turn.completed");
+    expect(calls).toContainEqual({ method: "session/set_model", params: { sessionId: "fake-acp-session", modelId: "claude-sonnet-5" } });
   });
 });
