@@ -11,8 +11,7 @@ import { reportUnsupportedCalls, rolloutMark, type RolloutMark } from "./codex-u
 // `turn/completed`, approvals arrive as server→client requests, resumeCursor is the codex thread id.
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
-import { homedir } from "node:os";
+import { join } from "node:path"; import { homedir } from "node:os";
 import { codexConfigMcp, codexConfigRunsServer, codexMcpDisableArgs, mountedMcpServerName } from "./codex-mcp-names.ts";
 
 import { stripCredentialEnv, stripWorkspaceCredentialEnv } from "../config.ts";
