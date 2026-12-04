@@ -144,7 +144,8 @@ export function createSkillBatchHost(deps: {
       decision: summary.outcome === "allowed-once" ? "user-approved" : "user-denied",
       source: "user",
     });
-    return { claimed: true, outcome: summary.outcome };
+    return { claimed: true, outcome: summary.outcome,
+      ...(resolved.settlementPending ? { settlementPending: true as const, ...(resolved.message ? { message: resolved.message } : {}) } : {}) };
   }
 
   return { stage, resolve, resumeRequest };

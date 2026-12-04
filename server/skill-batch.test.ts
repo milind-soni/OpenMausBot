@@ -179,4 +179,20 @@ describe("learned skill batches", () => {
     expect(result.body).toMatchObject({ state: "partial", results: [{ status: "applied" }, { status: "failed", error: "disk full" }, { status: "applied" }] });
     expect(applyDirect).toHaveBeenCalledTimes(3);
   });
+
+  it("reports a direct apply that installed but could not settle", async () => {
+    const botId = `direct-settlement-${Math.random().toString(36).slice(2, 10)}`;
+    const result = await stageSkillBatch({
+      botId,
+      threadId: "thread",
+      value: ["settle-one", "settle-two"].map((name) => ({ action: "create", skill_md: `---\nname: ${name}\ndescription: Tests ${name}.\n---\n\n# ${name}\n`, source: "conversation" })),
+      direct: "level",
+      prepare: async (item) => item,
+      editable: () => false,
+      applyDirect: (entry) => ({ name: entry.name, settlementPending: true, message: "installed; receipt pending" }),
+      appendCard: () => { throw new Error("must not stage a card"); },
+    });
+    expect(result.status).toBe(201);
+    expect(result.body).toMatchObject({ state: "applied", settlementPending: true, message: "installed; receipt pending" });
+  });
 });

@@ -18,6 +18,8 @@ import { cn } from "@/lib/cn";
 import { cloudColor, cloudColorFill } from "@/lib/cloud-look";
 import { activeLocale, t } from "@/lib/i18n";
 import { localizedRelativeTime } from "@/lib/relative-time";
+import { REACH_SHORT } from "@/lib/place-reach";
+import { productName } from "@/lib/brand";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useBesideFramed } from "@/lib/chrome-rail";
 import { computerName, editLocal, makeHome, placeInitials, recolorPlace, removeLocal, removePlace, renamePlace, setTogetherFromRail, usePlaces, type RailPlace } from "@/lib/places";
@@ -51,7 +53,8 @@ function placeStatus(place: RailPlace, now: number): string {
   if (place.progress !== undefined) return t("rail.settingUp", { name });
   if (place.attention) return t("rail.attention", { name });
   if (place.ended) return t("rail.ended", { name });
-  const status = place.offline
+  const status = place.reach ? t("rail.reach", { name, state: t(REACH_SHORT[place.reach], { app: productName() }) })
+    : place.offline
     ? place.lastSeenAt ? t("rail.lastSeen", { name, when: localizedRelativeTime(place.lastSeenAt, activeLocale(), now) }) : t("rail.offline", { name })
     : place.pairs ? t("rail.notConnected", { name }) : name;
   return [status, place.update && t("rail.update", place.update), place.ownNetwork && t("rail.ownNetwork")].filter(Boolean).join(" · ");

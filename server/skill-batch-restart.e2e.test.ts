@@ -24,7 +24,7 @@ it("recovers a partially reviewed skill batch through real server restarts and r
   const repoFiles = Object.fromEntries(names.map((name, index) => [`skill-${index + 1}/SKILL.md`, skillMd(name)]));
   const fetchLog = join(dataDir, "github-requests.jsonl");
   const hook = join(dataDir, "skill-batch-github.mjs");
-  writeFileSync(hook, `
+  try { writeFileSync(hook, `
 import { appendFileSync } from "node:fs";
 import { fakeGitHub } from ${JSON.stringify(pathToFileURL(join(ROOT, "server/testing/fake-github.ts")).href)};
 const realFetch = globalThis.fetch;
@@ -40,7 +40,7 @@ globalThis.fetch = async (input, init) => {
   }
   return github.fetch(input, init);
 };
-`);
+`); } catch (error) { await fixture.close(); throw error; }
 
   let child: ChildProcess | undefined;
   let owner = "";
@@ -216,7 +216,8 @@ globalThis.fetch = async (input, init) => {
     await stop();
     await waitForExit(fixture.child, { signal: "SIGTERM", graceMs: 15_000 });
     const evidencePath = `${logPath}.skill-batch-restart.json`;
-    writeFileSync(evidencePath, JSON.stringify(evidence, null, 2));
+    try { writeFileSync(evidencePath, JSON.stringify(evidence, null, 2)); }
+    catch (error) { console.warn("could not write skill batch restart evidence", error); }
     await fixture.close();
     console.info(JSON.stringify({ evidencePath, logPath, pids, restarts, fixtureRemoved: !existsSync(dataDir) }));
   }

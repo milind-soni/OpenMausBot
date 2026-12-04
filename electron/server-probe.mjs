@@ -47,7 +47,7 @@ function tailnetProblem(kind, platform, tailnet) {
 }
 
 /** Chromium's net errors (Electron 43 `session.fetch`) and Node's (undici) for the same causes. */
-function failureKind(error) {
+export function failureKind(error) {
   const text = `${error?.message ?? ""} ${error?.cause?.code ?? ""} ${error?.cause?.message ?? ""} ${error?.name ?? ""}`;
   if (/NAME_NOT_RESOLVED|ENOTFOUND|EAI_AGAIN|EAI_NONAME/i.test(text)) return "dns";
   if (/ERR_CERT|CERT_|SELF_SIGNED|UNABLE_TO_VERIFY|ALTNAME|certificate/i.test(text)) return "certificate";

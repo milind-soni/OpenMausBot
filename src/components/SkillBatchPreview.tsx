@@ -18,8 +18,9 @@ export function SkillBatchPreview({ batch, threadId, interactive = false }: { ba
         const reviewed = reviewedSkillSha256(item);
         return (
           <details key={item.stagedId} data-skill-batch-item={item.stagedId} data-status={item.status}>
-            <summary className="cursor-pointer truncate rounded-md px-1 py-2 text-[13px] font-medium text-ink hover:bg-ink/[0.06]" title={item.name}>
-              {item.name} <span className="ms-2 font-normal text-ink-secondary">{statusText(item.status)}</span>
+            <summary className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-2 text-[13px] font-medium text-ink hover:bg-ink/[0.06]" title={item.name}>
+              <span className="min-w-0 truncate">{item.name}</span>
+              <span className="ms-auto shrink-0 font-normal text-ink-secondary" aria-live="polite">{statusText(item.status)}</span>
             </summary>
             <SkillRequestPreview request={item} />
             {item.error && <p className="mt-2 text-[12px] text-danger">{item.error}</p>}

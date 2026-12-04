@@ -94,8 +94,14 @@ export async function stageSkillBatch(options: {
     }
     return { status: 201, body: { state: "pending", batchId: batch.batchId, items: batch.items.map((item) => ({ stagedId: item.stagedId, name: item.name, action: item.action, status: item.status })), summary: card.summary } };
   }
+  let settlementPending = false;
+  let settlementMessage: string | undefined;
   const results = staged.map((entry) => {
     const applied = options.applyDirect(entry);
+    if (!applied.error && applied.settlementPending === true) {
+      settlementPending = true;
+      settlementMessage ??= typeof applied.message === "string" ? applied.message : undefined;
+    }
     return {
       stagedId: entry.id,
       name: entry.name,
@@ -106,7 +112,8 @@ export async function stageSkillBatch(options: {
   });
   return {
     status: results.some((result) => result.error) ? 422 : 201,
-    body: { state: results.every((result) => result.status === "applied") ? "applied" : "partial", results },
+    body: { state: results.every((result) => result.status === "applied") ? "applied" : "partial", results,
+      ...(settlementPending ? { settlementPending: true, ...(settlementMessage ? { message: settlementMessage } : {}) } : {}) },
   };
 }
 
