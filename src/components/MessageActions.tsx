@@ -248,7 +248,8 @@ export function MessageActions({
       className={cn(
         "relative flex items-center gap-0.5 self-end pb-0.5 transition-opacity duration-150",
         mirrored && "flex-row-reverse",
-        shown ? "opacity-100" : "pointer-events-none opacity-0",
+        // Out of the row on a touch screen until tapped, so hidden buttons don't narrow the bubble beside them.
+        shown ? "opacity-100" : "pointer-events-none opacity-0 touch:absolute",
         className,
       )}
       data-testid="message-actions"
