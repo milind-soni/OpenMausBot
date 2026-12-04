@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { canWriteIn, reactorOf } from "./cloud-guest";
+import { canWriteIn, currentReactor, reactorOf, refreshReactor } from "./cloud-guest";
 import { readSessionState, type SessionState } from "./session";
+import { forgetSharedSession, onSharedSessionForgotten } from "./session-reuse";
 
 const answer = (body: unknown) => (async () => new Response(JSON.stringify(body), { status: 200 })) as unknown as typeof fetch;
 
@@ -36,5 +37,22 @@ describe("whose reactions the viewer's are", () => {
       { kind: "unreachable", error: "offline" } as SessionState,
       null,
     ]) expect(reactorOf(state)).toBeNull();
+  });
+
+  it("refreshes the current reactor in both directions, including back to user when sharing ends", async () => {
+    await refreshReactor(answer({ kind: "loopback", scopes: ["admin", "client"] }));
+    expect(currentReactor()).toBe("user");
+    await refreshReactor(answer({ kind: "loopback", scopes: ["admin", "client"], reactor: "loopback" }));
+    expect(currentReactor()).toBe("loopback");
+    await refreshReactor(answer({ kind: "loopback", scopes: ["admin", "client"] }));
+    expect(currentReactor()).toBe("user");
+
+    let forgotten = 0;
+    const stop = onSharedSessionForgotten(() => { forgotten += 1; });
+    forgetSharedSession();
+    expect(forgotten).toBe(1);
+    stop();
+    forgetSharedSession();
+    expect(forgotten).toBe(1);
   });
 });

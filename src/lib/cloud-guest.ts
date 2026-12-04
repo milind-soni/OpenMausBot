@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { readSessionState, type SessionState } from "./session";
+import { onSharedSessionForgotten } from "./session-reuse";
 
 let session: Promise<SessionState | null> | null = null;
 const read = (fresh = false) => {
@@ -45,16 +46,42 @@ export function reactorOf(state: SessionState | null): string | null {
 
 let reactor = "user";
 let reactorRead: Promise<void> | null = null;
+let stopWatchingReactor: (() => void) | null = null;
 const reactorListeners = new Set<() => void>();
+
+function applyReactor(state: SessionState | null): void {
+  const next = reactorOf(state) ?? "user";
+  if (next === reactor) return;
+  reactor = next;
+  for (const notify of reactorListeners) notify();
+}
+
+/** Re-reads the server's current reactor key and syncs subscribers in both directions (including back to "user"). */
+export function refreshReactor(fetchImpl?: typeof fetch): Promise<void> {
+  const request = (fetchImpl ? readSessionState(fetchImpl) : read(true))
+    .catch(() => null)
+    .then(applyReactor)
+    .finally(() => { if (reactorRead === request) reactorRead = null; });
+  reactorRead = request;
+  return request;
+}
+
 function subscribeReactor(listener: () => void): () => void {
   reactorListeners.add(listener);
-  reactorRead ??= read().then((state) => {
-    const key = reactorOf(state);
-    if (!key) return;
-    reactor = key;
-    for (const notify of reactorListeners) notify();
-  });
-  return () => reactorListeners.delete(listener);
+  if (!stopWatchingReactor) {
+    stopWatchingReactor = onSharedSessionForgotten(() => {
+      session = null;
+      if (reactorListeners.size > 0) void refreshReactor();
+    });
+  }
+  reactorRead ??= read().then(applyReactor).finally(() => { reactorRead = null; });
+  return () => {
+    reactorListeners.delete(listener);
+    if (reactorListeners.size === 0 && stopWatchingReactor) {
+      stopWatchingReactor();
+      stopWatchingReactor = null;
+    }
+  };
 }
 
 /** The same key outside a render's hooks: "user" until the server's answer arrives, which useReactor asks for. */
