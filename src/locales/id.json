@@ -12738,5 +12738,11 @@
   "settings.privacy.checkin.title": "Check-in harian",
   "settings.privacy.checkin.subtitle": "Satu check-in anonim per hari (ID instalasi acak, versi aplikasi, sistem operasi, dan jenis aplikasi) agar kami dapat menghitung instalasi aktif. Tidak ada apa pun tentang Anda atau pekerjaan Anda.",
   "onboarding.welcome.usageData": "Bagikan data penggunaan anonim dan ambil ikon situs",
-  "onboarding.welcome.usageDataLink": "Privasi"
+  "onboarding.welcome.usageDataLink": "Privasi",
+  "settings.privacy.offTheGrid.title": "Di luar jangkauan",
+  "settings.privacy.offTheGrid.subtitle": "MausBot tidak mengirim apa pun tentang Anda atau cara Anda menggunakannya. Menonaktifkan data penggunaan, check-in harian, masukan @devs, dan ikon situs.",
+  "settings.privacy.offTheGrid.held": "Di luar jangkauan aktif.",
+  "settings.privacy.offTheGrid.forced": "Diaktifkan untuk server ini oleh {variable} di lingkungannya.",
+  "settings.privacy.offTheGrid.managed": "Hanya orang yang mengelola server ini yang dapat mengubahnya.",
+  "server.reports.offTheGrid": "Di luar jangkauan aktif, jadi masukan @devs nonaktif dan tidak ada yang dikirim ke tim MausBot. Untuk mengirim laporan, nonaktifkan Di luar jangkauan di [Pengaturan → Privasi]({link})."
 }

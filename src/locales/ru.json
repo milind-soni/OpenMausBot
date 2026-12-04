@@ -7651,5 +7651,11 @@
   "settings.privacy.checkin.title": "Ежедневная отметка",
   "settings.privacy.checkin.subtitle": "Одна анонимная отметка в день (случайный идентификатор установки, версия приложения, операционная система и тип приложения), чтобы мы могли считать активные установки. Ничего о вас или вашей работе.",
   "onboarding.welcome.usageData": "Делиться анонимными данными об использовании и загружать значки сайтов",
-  "onboarding.welcome.usageDataLink": "Конфиденциальность"
+  "onboarding.welcome.usageDataLink": "Конфиденциальность",
+  "settings.privacy.offTheGrid.title": "Вне сети",
+  "settings.privacy.offTheGrid.subtitle": "MausBot ничего не отправляет о вас и о том, как вы им пользуетесь. Выключает данные об использовании, ежедневную отметку, отзывы @devs и значки сайтов.",
+  "settings.privacy.offTheGrid.held": "Режим «Вне сети» включён.",
+  "settings.privacy.offTheGrid.forced": "Включено для этого сервера переменной {variable} в его окружении.",
+  "settings.privacy.offTheGrid.managed": "Изменить это может только тот, кто управляет этим сервером.",
+  "server.reports.offTheGrid": "Режим «Вне сети» включён, поэтому отзывы @devs выключены и команде MausBot ничего не отправлено. Чтобы отправлять отчёты, выключите «Вне сети» в разделе [Настройки → Конфиденциальность]({link})."
 }

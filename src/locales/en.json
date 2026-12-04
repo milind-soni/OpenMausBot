@@ -12983,5 +12983,11 @@
   "settings.privacy.checkin.title": "Daily check-in",
   "settings.privacy.checkin.subtitle": "One anonymous check-in a day (a random install ID, app version, operating system and app type) so we can count active installs. Nothing about you or your work.",
   "onboarding.welcome.usageData": "Share anonymous usage data and fetch website icons",
-  "onboarding.welcome.usageDataLink": "Privacy"
+  "onboarding.welcome.usageDataLink": "Privacy",
+  "settings.privacy.offTheGrid.title": "Off the grid",
+  "settings.privacy.offTheGrid.subtitle": "MausBot sends nothing about you or how you use it. Turns off usage data, the daily check-in, @devs feedback and website icons.",
+  "settings.privacy.offTheGrid.held": "Off the grid is on.",
+  "settings.privacy.offTheGrid.forced": "Turned on for this server by {variable} in its environment.",
+  "settings.privacy.offTheGrid.managed": "Only someone who manages this server can change it.",
+  "server.reports.offTheGrid": "Off the grid is on, so @devs feedback is off and nothing was sent to the MausBot team. To send reports, turn Off the grid off in [Settings → Privacy]({link})."
 }

@@ -12418,5 +12418,11 @@
   "settings.privacy.checkin.title": "การเช็กอินรายวัน",
   "settings.privacy.checkin.subtitle": "เช็กอินแบบไม่ระบุตัวตนวันละครั้ง (รหัสการติดตั้งแบบสุ่ม เวอร์ชันแอป ระบบปฏิบัติการ และประเภทแอป) เพื่อให้เรานับการติดตั้งที่ใช้งานอยู่ได้ ไม่มีข้อมูลเกี่ยวกับคุณหรืองานของคุณ",
   "onboarding.welcome.usageData": "แชร์ข้อมูลการใช้งานแบบไม่ระบุตัวตนและดึงไอคอนเว็บไซต์",
-  "onboarding.welcome.usageDataLink": "ความเป็นส่วนตัว"
+  "onboarding.welcome.usageDataLink": "ความเป็นส่วนตัว",
+  "settings.privacy.offTheGrid.title": "ออฟกริด",
+  "settings.privacy.offTheGrid.subtitle": "MausBot จะไม่ส่งข้อมูลใดๆ เกี่ยวกับคุณหรือวิธีที่คุณใช้งาน ปิดข้อมูลการใช้งาน การเช็กอินรายวัน ความคิดเห็น @devs และไอคอนเว็บไซต์",
+  "settings.privacy.offTheGrid.held": "ออฟกริดเปิดอยู่",
+  "settings.privacy.offTheGrid.forced": "เปิดสำหรับเซิร์ฟเวอร์นี้โดย {variable} ในสภาพแวดล้อมของเซิร์ฟเวอร์",
+  "settings.privacy.offTheGrid.managed": "เฉพาะผู้ดูแลเซิร์ฟเวอร์นี้เท่านั้นที่เปลี่ยนได้",
+  "server.reports.offTheGrid": "ออฟกริดเปิดอยู่ ความคิดเห็น @devs จึงปิดอยู่และไม่ได้ส่งอะไรถึงทีม MausBot หากต้องการส่งรายงาน ให้ปิดออฟกริดใน [การตั้งค่า → ความเป็นส่วนตัว]({link})"
 }

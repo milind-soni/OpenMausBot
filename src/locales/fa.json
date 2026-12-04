@@ -2051,5 +2051,11 @@
   "settings.privacy.checkin.title": "اعلام حضور روزانه",
   "settings.privacy.checkin.subtitle": "یک اعلام حضور ناشناس در روز (یک شناسهٔ تصادفی نصب، نسخهٔ برنامه، سیستم‌عامل و نوع برنامه) تا بتوانیم نصب‌های فعال را بشماریم. هیچ چیزی دربارهٔ شما یا کارتان نه.",
   "onboarding.welcome.usageData": "اشتراک‌گذاری داده‌های ناشناس استفاده و دریافت نماد وب‌سایت‌ها",
-  "onboarding.welcome.usageDataLink": "حریم خصوصی"
+  "onboarding.welcome.usageDataLink": "حریم خصوصی",
+  "settings.privacy.offTheGrid.title": "دور از دسترس",
+  "settings.privacy.offTheGrid.subtitle": "MausBot هیچ چیزی دربارهٔ شما یا نحوهٔ استفاده‌تان نمی‌فرستد. داده‌های استفاده، اعلام حضور روزانه، بازخورد ‎@devs و نماد وب‌سایت‌ها را خاموش می‌کند.",
+  "settings.privacy.offTheGrid.held": "دور از دسترس روشن است.",
+  "settings.privacy.offTheGrid.forced": "برای این سرور با {variable} در محیط آن روشن شده است.",
+  "settings.privacy.offTheGrid.managed": "فقط کسی که این سرور را مدیریت می‌کند می‌تواند آن را تغییر دهد.",
+  "server.reports.offTheGrid": "دور از دسترس روشن است، بنابراین بازخورد ‎@devs خاموش است و چیزی برای تیم MausBot فرستاده نشد. برای فرستادن گزارش، «دور از دسترس» را در [تنظیمات ← حریم خصوصی]({link}) خاموش کنید."
 }

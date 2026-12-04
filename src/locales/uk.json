@@ -4598,5 +4598,11 @@
   "settings.privacy.checkin.title": "Щоденна позначка",
   "settings.privacy.checkin.subtitle": "Одна анонімна позначка на день (випадковий ідентифікатор встановлення, версія застосунку, операційна система і тип застосунку), щоб ми могли рахувати активні встановлення. Нічого про вас чи вашу роботу.",
   "onboarding.welcome.usageData": "Ділитися анонімними даними про використання та завантажувати значки сайтів",
-  "onboarding.welcome.usageDataLink": "Конфіденційність"
+  "onboarding.welcome.usageDataLink": "Конфіденційність",
+  "settings.privacy.offTheGrid.title": "Поза мережею",
+  "settings.privacy.offTheGrid.subtitle": "MausBot нічого не надсилає про вас і про те, як ви ним користуєтеся. Вимикає дані про використання, щоденну позначку, відгуки @devs і значки сайтів.",
+  "settings.privacy.offTheGrid.held": "Режим «Поза мережею» увімкнено.",
+  "settings.privacy.offTheGrid.forced": "Увімкнено для цього сервера змінною {variable} у його оточенні.",
+  "settings.privacy.offTheGrid.managed": "Змінити це може лише той, хто керує цим сервером.",
+  "server.reports.offTheGrid": "Режим «Поза мережею» увімкнено, тому відгуки @devs вимкнено і команді MausBot нічого не надіслано. Щоб надсилати звіти, вимкніть «Поза мережею» в розділі [Налаштування → Конфіденційність]({link})."
 }

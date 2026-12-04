@@ -6398,5 +6398,11 @@
   "settings.privacy.checkin.title": "Günlük bildirim",
   "settings.privacy.checkin.subtitle": "Günde bir anonim bildirim (rastgele bir kurulum kimliği, uygulama sürümü, işletim sistemi ve uygulama türü), böylece etkin kurulumları sayabiliriz. Sizinle veya işinizle ilgili hiçbir şey yok.",
   "onboarding.welcome.usageData": "Anonim kullanım verilerini paylaş ve site simgelerini getir",
-  "onboarding.welcome.usageDataLink": "Gizlilik"
+  "onboarding.welcome.usageDataLink": "Gizlilik",
+  "settings.privacy.offTheGrid.title": "Şebeke dışı",
+  "settings.privacy.offTheGrid.subtitle": "MausBot sizinle ya da kullanımınızla ilgili hiçbir şey göndermez. Kullanım verilerini, günlük bildirimi, @devs geri bildirimini ve site simgelerini kapatır.",
+  "settings.privacy.offTheGrid.held": "Şebeke dışı açık.",
+  "settings.privacy.offTheGrid.forced": "Bu sunucu için ortamındaki {variable} tarafından açıldı.",
+  "settings.privacy.offTheGrid.managed": "Bunu yalnızca bu sunucuyu yöneten biri değiştirebilir.",
+  "server.reports.offTheGrid": "Şebeke dışı açık, bu yüzden @devs geri bildirimi kapalı ve MausBot ekibine hiçbir şey gönderilmedi. Rapor göndermek için [Ayarlar → Gizlilik]({link}) bölümünde Şebeke dışını kapatın."
 }

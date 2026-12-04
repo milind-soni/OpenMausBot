@@ -8117,5 +8117,11 @@
   "settings.privacy.checkin.title": "일일 체크인",
   "settings.privacy.checkin.subtitle": "하루에 한 번 익명 체크인(무작위 설치 ID, 앱 버전, 운영체제, 앱 종류)을 보내 활성 설치 수를 셀 수 있게 해요. 사용자나 작업에 관한 정보는 없어요.",
   "onboarding.welcome.usageData": "익명 사용 데이터 공유 및 웹사이트 아이콘 가져오기",
-  "onboarding.welcome.usageDataLink": "개인 정보"
+  "onboarding.welcome.usageDataLink": "개인 정보",
+  "settings.privacy.offTheGrid.title": "오프 더 그리드",
+  "settings.privacy.offTheGrid.subtitle": "MausBot은 사용자나 사용 방식에 관한 정보를 전혀 보내지 않아요. 사용 데이터, 일일 체크인, @devs 피드백, 웹사이트 아이콘을 꺼요.",
+  "settings.privacy.offTheGrid.held": "오프 더 그리드가 켜져 있어요.",
+  "settings.privacy.offTheGrid.forced": "이 서버의 환경에서 {variable}(으)로 켜져 있어요.",
+  "settings.privacy.offTheGrid.managed": "이 서버를 관리하는 사람만 바꿀 수 있어요.",
+  "server.reports.offTheGrid": "오프 더 그리드가 켜져 있어서 @devs 피드백이 꺼져 있고 MausBot 팀에 아무것도 보내지 않았어요. 리포트를 보내려면 [설정 → 개인 정보]({link})에서 오프 더 그리드를 끄세요."
 }

@@ -393,6 +393,32 @@ describe("the server's say", () => {
   });
 });
 
+describe("Off the grid", () => {
+  const ON = { offTheGrid: true, usageDataChoice: true, dailyCheckinChoice: true, usageData: false, dailyCheckin: false };
+  const OFF = { offTheGrid: false, usageDataChoice: true, dailyCheckinChoice: true, usageData: true, dailyCheckin: true };
+
+  it("on, the page loads nothing, sends nothing and fetches no icons; off again, its kept choice is back and it sends", async () => {
+    const fresh = await freshAnalytics({ ready: false });
+    fresh.analyticsOnboardingPassed();
+    fresh.serverPrivacyArrived(ON);
+    await fresh.initAnalytics();
+    fresh.track("onboarding_step");
+    expect([ph.loads, fresh.analyticsEnabled(), fresh.remoteIconsAllowed()]).toEqual([0, false, false]);
+    expect(store.get("omb-analytics-opt-out")).toBeUndefined();
+    fresh.serverPrivacyArrived(OFF);
+    await vi.waitFor(() => expect(ph.calls).toEqual(OPENED));
+    expect(fresh.remoteIconsAllowed()).toBe(true);
+  });
+
+  it("stops a running client at once", async () => {
+    const fresh = await freshAnalytics();
+    await fresh.initAnalytics();
+    fresh.serverPrivacyArrived(ON);
+    fresh.track("after");
+    expect(ph.calls).toEqual([...OPENED, "opt_out_capturing"]);
+  });
+});
+
 describe("a first run, before the welcome's question is answered", () => {
   it("holds every event in memory, then sends them when the box is left ticked", async () => {
     const fresh = await freshAnalytics({ ready: false });

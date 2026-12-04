@@ -4750,5 +4750,11 @@
   "settings.privacy.checkin.title": "Tägliche Meldung",
   "settings.privacy.checkin.subtitle": "Eine anonyme Meldung pro Tag (eine zufällige Installations-ID, App-Version, Betriebssystem und App-Typ), damit wir aktive Installationen zählen können. Nichts über dich oder deine Arbeit.",
   "onboarding.welcome.usageData": "Anonyme Nutzungsdaten teilen und Website-Symbole laden",
-  "onboarding.welcome.usageDataLink": "Datenschutz"
+  "onboarding.welcome.usageDataLink": "Datenschutz",
+  "settings.privacy.offTheGrid.title": "Unter dem Radar",
+  "settings.privacy.offTheGrid.subtitle": "MausBot sendet nichts über dich oder darüber, wie du es nutzt. Schaltet Nutzungsdaten, die tägliche Meldung, das @devs-Feedback und Website-Symbole aus.",
+  "settings.privacy.offTheGrid.held": "Unter dem Radar ist an.",
+  "settings.privacy.offTheGrid.forced": "Für diesen Server eingeschaltet durch {variable} in seiner Umgebung.",
+  "settings.privacy.offTheGrid.managed": "Nur wer diesen Server verwaltet, kann das ändern.",
+  "server.reports.offTheGrid": "Unter dem Radar ist an, deshalb ist das @devs-Feedback aus und es wurde nichts an das MausBot-Team gesendet. Um Berichte zu senden, schalte „Unter dem Radar“ in [Einstellungen → Datenschutz]({link}) aus."
 }

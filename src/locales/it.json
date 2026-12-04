@@ -12725,5 +12725,11 @@
   "settings.privacy.checkin.title": "Segnale giornaliero",
   "settings.privacy.checkin.subtitle": "Un segnale anonimo al giorno (un ID di installazione casuale, la versione dell'app, il sistema operativo e il tipo di app) per contare le installazioni attive. Niente su di te o sul tuo lavoro.",
   "onboarding.welcome.usageData": "Condividi dati di utilizzo anonimi e carica le icone dei siti",
-  "onboarding.welcome.usageDataLink": "Privacy"
+  "onboarding.welcome.usageDataLink": "Privacy",
+  "settings.privacy.offTheGrid.title": "Fuori dai radar",
+  "settings.privacy.offTheGrid.subtitle": "MausBot non invia nulla su di te o su come lo usi. Disattiva i dati di utilizzo, il segnale giornaliero, il feedback @devs e le icone dei siti.",
+  "settings.privacy.offTheGrid.held": "Fuori dai radar è attivo.",
+  "settings.privacy.offTheGrid.forced": "Attivato per questo server da {variable} nel suo ambiente.",
+  "settings.privacy.offTheGrid.managed": "Solo chi gestisce questo server può cambiarlo.",
+  "server.reports.offTheGrid": "Fuori dai radar è attivo, quindi il feedback @devs è disattivato e non è stato inviato nulla al team di MausBot. Per inviare segnalazioni, disattiva Fuori dai radar in [Impostazioni → Privacy]({link})."
 }

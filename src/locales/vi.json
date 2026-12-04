@@ -6578,5 +6578,11 @@
   "settings.privacy.checkin.title": "Điểm danh hằng ngày",
   "settings.privacy.checkin.subtitle": "Một lần điểm danh ẩn danh mỗi ngày (một ID cài đặt ngẫu nhiên, phiên bản ứng dụng, hệ điều hành và loại ứng dụng) để chúng tôi đếm số bản cài đặt đang hoạt động. Không có gì về bạn hay công việc của bạn.",
   "onboarding.welcome.usageData": "Chia sẻ dữ liệu sử dụng ẩn danh và tải biểu tượng trang web",
-  "onboarding.welcome.usageDataLink": "Quyền riêng tư"
+  "onboarding.welcome.usageDataLink": "Quyền riêng tư",
+  "settings.privacy.offTheGrid.title": "Ngoài vùng phủ sóng",
+  "settings.privacy.offTheGrid.subtitle": "MausBot không gửi gì về bạn hay cách bạn dùng nó. Tắt dữ liệu sử dụng, điểm danh hằng ngày, phản hồi @devs và biểu tượng trang web.",
+  "settings.privacy.offTheGrid.held": "Ngoài vùng phủ sóng đang bật.",
+  "settings.privacy.offTheGrid.forced": "Đã được bật cho máy chủ này bởi {variable} trong môi trường của nó.",
+  "settings.privacy.offTheGrid.managed": "Chỉ người quản lý máy chủ này mới thay đổi được.",
+  "server.reports.offTheGrid": "Ngoài vùng phủ sóng đang bật nên phản hồi @devs bị tắt và không có gì được gửi tới đội MausBot. Để gửi báo cáo, hãy tắt Ngoài vùng phủ sóng trong [Cài đặt → Quyền riêng tư]({link})."
 }

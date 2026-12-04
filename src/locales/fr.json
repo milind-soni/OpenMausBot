@@ -4325,5 +4325,11 @@
   "settings.privacy.checkin.title": "Signal quotidien",
   "settings.privacy.checkin.subtitle": "Un signal anonyme par jour (un identifiant d'installation aléatoire, la version de l'app, le système d'exploitation et le type d'app) pour compter les installations actives. Rien sur vous ni sur votre travail.",
   "onboarding.welcome.usageData": "Partager des données d'utilisation anonymes et charger les icônes des sites",
-  "onboarding.welcome.usageDataLink": "Confidentialité"
+  "onboarding.welcome.usageDataLink": "Confidentialité",
+  "settings.privacy.offTheGrid.title": "Hors radar",
+  "settings.privacy.offTheGrid.subtitle": "MausBot n'envoie rien sur vous ni sur votre utilisation. Désactive les données d'utilisation, le signal quotidien, les retours @devs et les icônes des sites.",
+  "settings.privacy.offTheGrid.held": "Hors radar est activé.",
+  "settings.privacy.offTheGrid.forced": "Activé pour ce serveur par {variable} dans son environnement.",
+  "settings.privacy.offTheGrid.managed": "Seule une personne qui gère ce serveur peut le modifier.",
+  "server.reports.offTheGrid": "Hors radar est activé : les retours @devs sont désactivés et rien n'a été envoyé à l'équipe MausBot. Pour envoyer des rapports, désactivez Hors radar dans [Paramètres → Confidentialité]({link})."
 }

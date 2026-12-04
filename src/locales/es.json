@@ -6906,5 +6906,11 @@
   "settings.privacy.checkin.title": "Registro diario",
   "settings.privacy.checkin.subtitle": "Un registro anónimo al día (un ID de instalación aleatorio, la versión de la app, el sistema operativo y el tipo de app) para poder contar las instalaciones activas. Nada sobre ti ni tu trabajo.",
   "onboarding.welcome.usageData": "Compartir datos de uso anónimos y cargar iconos de sitios web",
-  "onboarding.welcome.usageDataLink": "Privacidad"
+  "onboarding.welcome.usageDataLink": "Privacidad",
+  "settings.privacy.offTheGrid.title": "Fuera del radar",
+  "settings.privacy.offTheGrid.subtitle": "MausBot no envía nada sobre ti ni sobre cómo lo usas. Desactiva los datos de uso, el registro diario, los comentarios de @devs y los iconos de sitios web.",
+  "settings.privacy.offTheGrid.held": "Fuera del radar está activado.",
+  "settings.privacy.offTheGrid.forced": "Activado para este servidor por {variable} en su entorno.",
+  "settings.privacy.offTheGrid.managed": "Solo quien administra este servidor puede cambiarlo.",
+  "server.reports.offTheGrid": "Fuera del radar está activado, así que los comentarios de @devs están desactivados y no se envió nada al equipo de MausBot. Para enviar informes, desactiva Fuera del radar en [Ajustes → Privacidad]({link})."
 }

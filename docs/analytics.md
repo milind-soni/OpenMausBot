@@ -1,15 +1,35 @@
 # Privacy and usage data
 
-MausBot has two privacy switches, both in **Settings → Privacy**. This page says exactly what each one sends and what
-turning it off stops, lists every event and property the app's pages can send, and names every host MausBot itself
-contacts. Nothing else is sent.
+MausBot's privacy switches are in **Settings → Privacy**: **Off the grid** at the top, and the two detailed switches
+under it. This page says exactly what each one sends and what turning it off stops, lists every event and property the
+app's pages can send, and names every host MausBot itself contacts. Nothing else is sent.
+
+## Off the grid
+
+Off by default. Turned on, MausBot sends nothing about you or how you use it: no usage data (no PostHog event from a
+page, the desktop app or a server), no daily check-in, no @devs feedback and no questions about reports sent earlier,
+and no website icons the app does not ship. The engines MausBot starts get their telemetry opt-outs, as with usage data
+off (Claude Code's are never set; see Engines' own telemetry).
+
+- **The detailed switches stay as you left them.** While Off the grid is on, Settings shows them off and greyed, with a
+  line saying Off the grid is on. Turning it off again brings back exactly what they were set to before.
+- **Where it is kept:** the server's `config.json`, as `privacy.offTheGrid`, so every page of the server and the desktop
+  app itself follow it. Whoever may change the server's settings changes it.
+- **For a whole server:** `OMB_OFF_THE_GRID=1` in the server's environment holds it on for the server and every page of
+  it; in the desktop app, the app's own environment does the same for the app and its server.
+- **On the first run** the welcome screen asks nothing about usage data while Off the grid is on.
+- `DO_NOT_TRACK=1` keeps its narrower meaning: usage data only (below). It does not turn on Off the grid, and the daily
+  check-in still follows its own switch.
+- A @devs message while Off the grid is on gets one line saying so, with a link to the switch.
+
+## The detailed switches
 
 | Switch | On by default | What it sends | Turning it off stops |
 | --- | --- | --- | --- |
 | **Share usage data and fetch website icons** | Yes, and asked on the first welcome screen | Anonymous product events from the app's pages (the Events table below), the daily snapshot of what is set up, and the desktop app's launch stages, to PostHog; @devs bug reports and their status questions, to MausBot Cloud; requests for website icons the app does not ship, to `logos.composio.dev` and Google's favicon service | All of that. Gemini CLI, Qwen Code and Kimi CLI are told to turn their own telemetry off too (below) |
 | **Daily check-in** | Yes, in Settings only | One `app_active` event a day: a random install id, the app version, the operating system and the kind of app | The check-in, and its id is deleted |
 
-## Share usage data and fetch website icons
+### Share usage data and fetch website icons
 
 - **Page events.** `posthog-js` loads only while the switch is on. With it off, the library is never downloaded and
   nothing is sent. Autocapture, pageviews, surveys and feature flags are off: events come only from the calls listed on
@@ -28,7 +48,7 @@ contacts. Nothing else is sent.
   can be turned off only in its own settings file. A process already running keeps what it started with until it
   restarts. Claude Code and Codex are not covered (see Engines' own telemetry).
 
-### Where the switch is kept
+#### Where the switch is kept
 
 The server keeps it for itself, in `config.json` as `privacy.usageData`, and @devs and the engines follow that. Each page
 also keeps its own choice: the desktop app keeps the one for this computer's page, whichever port it is served on, and a
@@ -37,20 +57,20 @@ may change the server's settings changes both from Settings; anyone else changes
 whose switch was turned off before this version tells its own server once, so @devs and the engines follow it too; a
 browser's earlier opt-out stays that browser's, and the server's switch is set in Settings.
 
-### The first run
+#### The first run
 
 The first welcome screen has one box, ticked: "Share anonymous usage data and fetch website icons". Until the box is
 answered, or the welcome ends without showing it (an AI is already working, or the place is hosted), nothing is sent:
 the page's events and the desktop app's launch stages wait in memory. Left ticked, they go; unticked, they are dropped.
 An install that already kept a choice, or finished its welcome before this version, is not held.
 
-### Turning it off for a whole server
+#### Turning it off for a whole server
 
 `OMB_TELEMETRY=0`, or `DO_NOT_TRACK=1`, in the server's environment turns the switch off for the server and every page
 of it, whatever `config.json` or a page says. The Settings row then shows it off and names the variable. In the desktop
 app, the app's own environment does the same for the app, its launch stages and its server.
 
-## Daily check-in
+### Daily check-in
 
 One anonymous `app_active` event a day, so MausBot can count active installs. It carries a random install id made only
 for the check-in, the app version, the operating system and the kind of app (`platform`), and nothing else. PostHog

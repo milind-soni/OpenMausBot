@@ -12504,5 +12504,11 @@
   "settings.privacy.checkin.title": "每日報到",
   "settings.privacy.checkin.subtitle": "每天一次匿名報到（隨機安裝 ID、App 版本、作業系統與 App 類型），讓我們能計算活躍安裝數。不含任何關於你或你工作的資訊。",
   "onboarding.welcome.usageData": "分享匿名使用資料並取得網站圖示",
-  "onboarding.welcome.usageDataLink": "隱私權"
+  "onboarding.welcome.usageDataLink": "隱私權",
+  "settings.privacy.offTheGrid.title": "離線模式",
+  "settings.privacy.offTheGrid.subtitle": "MausBot 不會傳送任何關於你或你如何使用它的資訊。關閉使用資料、每日報到、@devs 意見回饋與網站圖示。",
+  "settings.privacy.offTheGrid.held": "離線模式已開啟。",
+  "settings.privacy.offTheGrid.forced": "此伺服器已由其環境中的 {variable} 開啟。",
+  "settings.privacy.offTheGrid.managed": "只有此伺服器的管理者可以變更。",
+  "server.reports.offTheGrid": "離線模式已開啟，因此 @devs 意見回饋已關閉，沒有傳送任何內容給 MausBot 團隊。若要傳送回報，請在 [設定 → 隱私權]({link}) 關閉離線模式。"
 }

@@ -12399,5 +12399,11 @@
   "settings.privacy.checkin.title": "每日签到",
   "settings.privacy.checkin.subtitle": "每天一次匿名签到（随机安装 ID、应用版本、操作系统和应用类型），以便我们统计活跃安装数。不含任何关于你或你工作的信息。",
   "onboarding.welcome.usageData": "分享匿名使用数据并获取网站图标",
-  "onboarding.welcome.usageDataLink": "隐私"
+  "onboarding.welcome.usageDataLink": "隐私",
+  "settings.privacy.offTheGrid.title": "离线模式",
+  "settings.privacy.offTheGrid.subtitle": "MausBot 不会发送任何关于你或你如何使用它的信息。关闭使用数据、每日签到、@devs 反馈和网站图标。",
+  "settings.privacy.offTheGrid.held": "离线模式已开启。",
+  "settings.privacy.offTheGrid.forced": "此服务器已被其环境中的 {variable} 开启。",
+  "settings.privacy.offTheGrid.managed": "只有此服务器的管理者可以更改。",
+  "server.reports.offTheGrid": "离线模式已开启，因此 @devs 反馈已关闭，没有向 MausBot 团队发送任何内容。如需发送报告，请在 [设置 → 隐私]({link}) 中关闭离线模式。"
 }

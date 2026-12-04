@@ -579,11 +579,13 @@ function AppLoadSignal() {
 
 /** Tells this page's analytics what the server's privacy switches are, each time its settings arrive. */
 function ServerPrivacy() {
-  const { loaded, sent, usageData, usageDataForcedBy, dailyCheckin } = useStoreSelector((s) => ({ loaded: s.config !== null, sent: Boolean(s.config?.privacy),
-    usageData: s.config?.privacy?.usageData !== false, usageDataForcedBy: s.config?.privacy?.usageDataForcedBy, dailyCheckin: s.config?.privacy?.dailyCheckin !== false }), sameFields);
+  const { loaded, sent, offTheGrid, usageData, usageDataForcedBy, dailyCheckin } = useStoreSelector((s) => ({ loaded: s.config !== null, sent: Boolean(s.config?.privacy),
+    offTheGrid: s.config?.privacy?.offTheGrid === true, usageData: s.config?.privacy?.usageData !== false, usageDataForcedBy: s.config?.privacy?.usageDataForcedBy,
+    dailyCheckin: s.config?.privacy?.dailyCheckin !== false }), sameFields);
   useEffect(() => {
-    if (loaded) serverPrivacyArrived(sent ? { usageData, dailyCheckin, ...(usageDataForcedBy ? { usageDataForcedBy } : {}) } : undefined);
-  }, [loaded, sent, usageData, usageDataForcedBy, dailyCheckin]);
+    if (loaded) serverPrivacyArrived(sent ? { offTheGrid, usageDataChoice: usageData, dailyCheckinChoice: dailyCheckin, usageData, dailyCheckin,
+      ...(usageDataForcedBy ? { usageDataForcedBy } : {}) } : undefined);
+  }, [loaded, sent, offTheGrid, usageData, usageDataForcedBy, dailyCheckin]);
   return null;
 }
 
