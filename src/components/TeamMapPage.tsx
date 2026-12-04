@@ -22,6 +22,7 @@ import { onTeamMap } from "@/state/team-side";
 import { DepartmentDefaultsDialog } from "./DepartmentDefaultsDialog";
 import { DepartmentPeopleDialog } from "./DepartmentPeopleDialog";
 import { InterDepartmentDialog, REACH_LABEL } from "./InterDepartmentDialog";
+import { stricterReach } from "../../shared/department-reach";
 import { TeamDialog } from "./TeamDialog";
 import { TeamMemoryDialog } from "./TeamMemoryDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -287,7 +288,8 @@ export function TeamMapPage() {
   const [peopleEditor, setPeopleEditor] = useState<string | null>(null);
   const [defaultsEditor, setDefaultsEditor] = useState<string | null>(null);
   const [coordinationOpen, setCoordinationOpen] = useState(false);
-  const reach = state.departmentMeta.coordination.reach ?? "open", coordinationSet = reach !== "open" || state.departmentMeta.coordination.enabled;
+  const reach = stricterReach(state.departmentMeta.coordination.reach, state.departmentMeta.ruleFloor), coordinationSet = reach !== "open" || state.departmentMeta.coordination.enabled;
+  const mapCoordination = useMemo(() => ({ ...state.departmentMeta.coordination, reach }), [state.departmentMeta.coordination, reach]);
   const [deletingTeam, setDeletingTeam] = useState<string | null>(null);
   const [computersOpen, setComputersOpen] = useState(false);
   const [createComputerRequest, setCreateComputerRequest] = useState(0);
@@ -408,7 +410,7 @@ export function TeamMapPage() {
       </div>}
       <div className="relative flex min-h-0 flex-1">
       <div className="relative flex min-h-0 min-w-0 flex-1">
-      <TeamCanvas sections={sections} edges={edges} coordination={state.departmentMeta.coordination} canManage={!remoteClient && admin !== false} onMove={requestMove} taggedBotIds={taggedBotIds} browsingSites={browsingSites} sent={sent} bottomInset={bots.length ? 96 : 0}
+      <TeamCanvas sections={sections} edges={edges} coordination={mapCoordination} canManage={!remoteClient && admin !== false} onMove={requestMove} taggedBotIds={taggedBotIds} browsingSites={browsingSites} sent={sent} bottomInset={bots.length ? 96 : 0}
         settling={!remoteClient && (!computersChoiceLoaded || (showComputers && !mapComputers.answered))}
         connectedBotIds={state.settingsOpen ? edges.flatMap((edge) => edge.sourceBotId === state.selectedId ? [edge.targetBotId] : edge.targetBotId === state.selectedId ? [edge.sourceBotId] : []) : []}
         onComputer={(bot) => openBotSettings(dispatch, "access", { botId: bot.id })}

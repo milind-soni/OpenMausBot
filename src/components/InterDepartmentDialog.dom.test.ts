@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DepartmentCoordination } from "../../shared/departments";
 import { setLocale } from "@/lib/i18n";
 
-type Meta = { members: Record<string, never[]>; coordination: DepartmentCoordination };
+type Meta = { members: Record<string, never[]>; coordination: DepartmentCoordination; ruleFloor?: "chiefs" | "closed" };
 let state: { departmentMeta: Meta; sections: string[]; bots: Array<{ id: string; section?: string }> };
 const listeners = new Set<() => void>();
 const dispatch = vi.fn((action: { type: string; departmentMeta?: Meta }) => {
@@ -38,8 +38,8 @@ let root: Root;
 const radio = (reach: string) => document.querySelector<HTMLButtonElement>(`[data-department-reach=${reach}]`)!;
 const bridge = () => document.querySelector<HTMLInputElement>("input[type=checkbox]");
 
-async function open(coordination: DepartmentCoordination) {
-  state = { departmentMeta: { members: {}, coordination }, sections: ["Engineering", "Research", "Sales"], bots: [] };
+async function open(coordination: DepartmentCoordination, ruleFloor?: "chiefs" | "closed") {
+  state = { departmentMeta: { members: {}, coordination, ...(ruleFloor ? { ruleFloor } : {}) }, sections: ["Engineering", "Research", "Sales"], bots: [] };
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -91,4 +91,13 @@ it("lets someone who isn't an admin read the choice but not change it", async ()
   expect(radio("open").disabled).toBe(true);
   await act(async () => radio("open").click());
   expect(save).not.toHaveBeenCalled();
+});
+
+it("shows the stricter rule the admin portal asks for, says so, and offers only stricter choices", async () => {
+  await open({ reach: "open", enabled: false, mode: "all" }, "chiefs");
+  expect(radio("chiefs").getAttribute("aria-checked")).toBe("true");
+  expect([radio("open").disabled, radio("chiefs").disabled, radio("closed").disabled]).toEqual([true, false, false]);
+  expect(document.querySelector("[data-department-floor]")?.textContent).toBe("Your admin portal turns off choices looser than Only through Chiefs.");
+  await act(async () => radio("closed").click());
+  expect(save).toHaveBeenCalledWith({ reach: "closed", enabled: false, mode: "all" });
 });
