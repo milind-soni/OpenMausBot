@@ -97,4 +97,25 @@ describe("subagent messages", () => {
     messages.onEvent(event(bot.threadId, "turn-new", 7, { type: "subagent.started", agentId: "new", parentItemId: "new", description: "New" }));
     expect(children()).toHaveLength(1);
   });
+
+  it("settles a running child when its retired turn ends, and keeps streamed text until the complete frame", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({ name: "Parent" });
+    const retired = new RetiredTurnRegistry();
+    const messages = createSubagentMessages(store, {
+      ignore: (event) => isTurnEventQuarantined(new PendingTurnCancellations(), retired, event),
+      requestMessageId: () => "request-1",
+    });
+    messages.onEvent(event(bot.threadId, "turn-running", 1, { type: "subagent.started", agentId: "live", parentItemId: "live", description: "Live" }));
+    messages.onEvent(event(bot.threadId, "turn-running", 2, { type: "subagent.updated", agentId: "live", liveText: "partial" }));
+    const row = () => store.messagesFor(bot.threadId).find((message) => message.kind === "subagent")!;
+    expect(row()).toMatchObject({ requestMessageId: "request-1", subagent: { liveText: "partial", status: "running" } });
+
+    messages.onEvent(event(bot.threadId, "turn-running", 3, { type: "subagent.updated", agentId: "live", entries: [{ kind: "text", text: "complete" }], liveText: "" }));
+    expect(row().subagent).toMatchObject({ entries: [{ kind: "text", text: "complete" }], liveText: undefined });
+
+    retired.retire("turn-running");
+    messages.onEvent(event(bot.threadId, "turn-running", 4, { type: "turn.completed", ok: true }));
+    expect(row().subagent?.status).toBe("failed");
+  });
 });

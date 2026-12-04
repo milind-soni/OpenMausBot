@@ -22,6 +22,8 @@ export interface SubagentRecord {
   startedAt: number;
   completedAt?: number;
   entries: SubagentEntry[];
+  /** Text streamed while the child runs, cleared when its complete assistant frame lands. */
+  liveText?: string;
   omittedEntries?: number;
   usage?: SubagentUsage;
   output?: string;

@@ -2298,6 +2298,21 @@ body {
 [data-quiet-focus]:focus-visible {
   outline: none;
 }
+/* A dropdown's open menu shows the keyboard's place as its highlighted row, not a ring round the menu. */
+[data-select-menu]:focus-visible {
+  outline: none;
+}
+/* A dropdown's button stands in for its select, so it shows focus the way a field does (below). */
+[data-select-trigger]:focus-visible {
+  outline: none;
+}
+[data-select-trigger]:focus-visible:not([aria-invalid="true"]) {
+  border-color: var(--color-focus);
+}
+[data-settings-look] [data-select-trigger]:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 0;
+}
 /* A menu row shows keyboard focus as its hover fill. */
 [role="menu"] :is(button, [role^="menuitem"]):focus-visible {
   outline: none;

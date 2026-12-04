@@ -39,7 +39,7 @@ export function SubagentList({ agents }: { agents: readonly SubagentRecord[] }) 
               <span className="shrink-0 text-[12px] tabular-nums text-ink-secondary">
                 {agent.status === "running" ? <WorkingTimer since={agent.startedAt} /> : formatElapsed((agent.completedAt ?? agent.startedAt) - agent.startedAt)}
               </span>
-              <ChevronRight size={12} className="shrink-0 transition-transform group-open/agent:rotate-90" aria-hidden="true" />
+              <ChevronRight size={12} className="shrink-0 transition-transform motion-reduce:transition-none group-open/agent:rotate-90" aria-hidden="true" />
             </summary>
             <div className="space-y-3 border-t border-hairline/40 p-2.5 text-[13px] text-ink-secondary">
               <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12px]">
@@ -49,13 +49,13 @@ export function SubagentList({ agents }: { agents: readonly SubagentRecord[] }) 
               </div>
               {agent.prompt && <section>
                 <h4 className="mb-1 text-[12px] font-medium">{t("subagents.prompt")}</h4>
-                <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-ink">{agent.prompt}</pre>
+                <pre dir="auto" className="max-h-52 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-ink">{agent.prompt}</pre>
               </section>}
               {(agent.omittedEntries ?? 0) > 0 && <p className="text-[12px]">{t("subagents.omitted", { count: agent.omittedEntries! })}</p>}
               {agent.entries.length > 0 && <section data-testid="subagent-entries" className="space-y-2">
                 <h4 className="text-[12px] font-medium">{t("subagents.activity")}</h4>
                 {agent.entries.map((entry, index) => entry.kind === "text" ? (
-                  <p key={index} className="whitespace-pre-wrap break-words text-ink">{entry.text}</p>
+                  <p key={index} dir="auto" className="whitespace-pre-wrap break-words text-ink">{entry.text}</p>
                 ) : (
                   <div key={entry.itemId} data-testid="subagent-tool" className="space-y-1 border-s-2 border-hairline ps-2">
                     <div className="flex items-center gap-2 font-medium text-ink">
@@ -67,10 +67,11 @@ export function SubagentList({ agents }: { agents: readonly SubagentRecord[] }) 
                   </div>
                 ))}
               </section>}
+              {agent.liveText && <p dir="auto" aria-live="polite" data-testid="subagent-live-text" className="whitespace-pre-wrap break-words text-ink">{agent.liveText}</p>}
               {!agent.entries.length && agent.status === "running" && <p className="text-[12px]">{t("subagents.noActivity")}</p>}
               {agent.output && <section>
                 <h4 className="mb-1 text-[12px] font-medium">{t("subagents.finalReport")}</h4>
-                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-ink">{agent.output}</pre>
+                <pre dir="auto" className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-ink">{agent.output}</pre>
               </section>}
             </div>
           </details>

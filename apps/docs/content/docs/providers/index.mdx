@@ -12,7 +12,7 @@ MausBot does not proxy every message through its own model account. It starts su
 
 | Engine | Authentication shape | Notes |
 |---|---|---|
-| Claude | Claude CLI login | Strong support for tools, approvals, sessions, and local computer use |
+| Claude | Your own `claude` login (`claude auth login`), or an Anthropic API key | Runs your installed Claude Code through the official Claude Agent SDK; tools, approvals, sessions, and local computer use ([Claude sign-in](#claude-sign-in)) |
 | Codex | Codex CLI login | Model discovery, approvals, steering, and computer tools |
 | Grok Build | Sign-in link from the app, or `CURSOR_API_KEY` | Runs on the official SDK that ships with MausBot; live models, steering, plan usage. Replaces the Grok and Cursor engines ([Grok Build](/docs/providers/grok-build)) |
 | GitHub Copilot | `copilot login`, or `COPILOT_GITHUB_TOKEN` | ACP driver with the plan's live models, each labelled with its premium request multiplier |
@@ -79,6 +79,18 @@ After built-in browser navigation, MausBot collects a snapshot in the same
 browser session. A sign-in page or redirect is evidence of where navigation landed,
 not confirmation that the requested task finished. Connection failures retain the
 selected computer/account and do not automatically replay uncertain actions.
+
+## Claude sign-in
+
+MausBot runs the Claude Code installed on the computer that hosts it, through Anthropic's official Claude Agent SDK. It never signs in to Claude itself and never sees your password or a sign-in token.
+
+- **In the desktop app on your own computer:** if `claude` is already signed in, Claude shows as ready with no extra step. Otherwise choose **Sign in with Terminal** on Claude's card: Terminal (macOS), PowerShell (Windows) or your desktop's terminal (Linux) opens running `claude auth login`, and Claude's own page finishes in your browser. MausBot notices the sign-in by itself. You can also run `claude auth login` in any terminal. A sign-out made in a terminal is picked up the next time Claude is used.
+- **On a Cloud, a Team Cloud, or from a phone or another browser:** there is no terminal to use, so Claude's card has two steps. **Open Claude sign-in** shows Claude's own page; sign in there, then paste the code Claude shows into **Paste the code Claude shows**. This runs the unmodified `claude auth login` on the Cloud computer and gives the code only to it; MausBot does not keep or log it. **Details** shows the command's own output.
+- **Either way:** **Use an API key instead** bills your own Anthropic API key. When Claude reports when a sign-in ends, Claude's card warns a week ahead with **Sign in again**.
+
+On a Team Cloud each person signs in for themselves, and a person's plan runs only their own conversations. Team chats, rooms and shared chats need a Claude API key for the team.
+
+**Stop** interrupts Claude's running turn and keeps its process for the next message, as Claude Code does.
 
 ## Multiple Claude accounts
 

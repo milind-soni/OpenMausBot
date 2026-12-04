@@ -1,9 +1,11 @@
 // Stage the Data engine's native modules outside ASAR, one tree per platform
 // and CPU (dist-native/duckdb/<platform>-<arch>/node_modules/): DuckDB, resvg,
 // the 1Password SDK, which reads its WebAssembly core from beside itself so
-// cannot be bundled either, and Grok Build's `@cursor/sdk`, which loads its
+// cannot be bundled either, Grok Build's `@cursor/sdk`, which loads its
 // chunks, its platform package (sandbox helper, ripgrep, tree-sitter) and zod
-// from beside itself. Each tree holds exactly the pinned DuckDB version: a
+// from beside itself, and the Claude engine's official Claude Agent SDK, kept
+// unmodified with its own LICENSE.md (its bundled Claude Code binaries are
+// never installed: the engine runs the person's own `claude`). Each tree holds exactly the pinned DuckDB version: a
 // binding and its libduckdb must come from the same release. Each single-arch
 // mac app keeps only its slice of the universal libduckdb.dylib and re-signs it.
 import { execFile } from "node:child_process";
@@ -42,6 +44,28 @@ export function pinnedCursorSdkVersion(root) {
   if (pin === undefined) return null;
   if (!/^\d+\.\d+\.\d+$/.test(pin)) throw new Error(`package.json must pin ${CURSOR_SCOPE}/sdk to an exact x.y.z version; found ${pin}`);
   return pin;
+}
+
+/** The Claude engine's SDK: one self-contained package, the same on every platform. */
+export const CLAUDE_SDK_SCOPE = "@anthropic-ai";
+export const CLAUDE_SDK_PACKAGE = "claude-agent-sdk";
+
+/** The exact x.y.z package.json pins, or null for a checkout without it. */
+export function pinnedClaudeSdkVersion(root) {
+  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  const pin = manifest.dependencies?.[`${CLAUDE_SDK_SCOPE}/${CLAUDE_SDK_PACKAGE}`];
+  if (pin === undefined) return null;
+  if (!/^\d+\.\d+\.\d+$/.test(pin)) throw new Error(`package.json must pin ${CLAUDE_SDK_SCOPE}/${CLAUDE_SDK_PACKAGE} to an exact x.y.z version; found ${pin}`);
+  return pin;
+}
+
+/** A staged tree holds the pinned SDK, its entry and its licence. */
+export function verifyClaudeSdkTree(directory, version) {
+  const sdk = join(directory, "node_modules", CLAUDE_SDK_SCOPE, CLAUDE_SDK_PACKAGE);
+  requireRegularFile(join(sdk, "package.json"));
+  const found = packageVersion(sdk);
+  if (found !== version) throw new Error(`${CLAUDE_SDK_SCOPE}/${CLAUDE_SDK_PACKAGE} in ${directory} is ${found}; package.json pins ${version}`);
+  for (const file of ["sdk.mjs", "LICENSE.md"]) requireRegularFile(join(sdk, file));
 }
 
 export function cursorPlatformPackage(platform, arch) {
@@ -168,8 +192,9 @@ function requireRegularFile(file) {
 
 /** A staged or packaged tree is complete, pinned, and holds only this
  *  platform's and arch's native code. */
-export async function verifyDuckdbTree(directory, platform, arch, version, resvgVersion = null, onePasswordVersion = null, cursorSdkVersion = null) {
+export async function verifyDuckdbTree(directory, platform, arch, version, resvgVersion = null, onePasswordVersion = null, cursorSdkVersion = null, claudeSdkVersion = null) {
   if (cursorSdkVersion) verifyCursorSdkTree(directory, platform, arch, cursorSdkVersion);
+  if (claudeSdkVersion) verifyClaudeSdkTree(directory, claudeSdkVersion);
   const scope = join(directory, "node_modules", SCOPE);
   const native = platformPackage(platform, arch);
   for (const name of [...DUCKDB_PACKAGES, native]) {
@@ -237,6 +262,7 @@ export async function stageDuckdb({
   const resvgVersion = pinnedResvgVersion(root);
   const onePasswordVersion = pinnedOnePasswordVersion(root);
   const cursorSdkVersion = pinnedCursorSdkVersion(root);
+  const claudeSdkVersion = pinnedClaudeSdkVersion(root);
   const staged = [];
   for (const { platform, arch } of targets) {
     const destination = join(stage, `${platform}-${arch}`);
@@ -290,6 +316,14 @@ export async function stageDuckdb({
       if (!zod) throw new Error("zod is not installed; run pnpm install");
       cpSync(zod, join(destination, "node_modules", "zod"), { recursive: true, dereference: true });
     }
+    if (claudeSdkVersion) {
+      const source = installedPackage(nodeModules, CLAUDE_SDK_PACKAGE, CLAUDE_SDK_SCOPE, [CLAUDE_SDK_PACKAGE]);
+      if (!source) throw new Error(`${CLAUDE_SDK_SCOPE}/${CLAUDE_SDK_PACKAGE} is not installed; run pnpm install`);
+      const found = packageVersion(source);
+      if (found !== claudeSdkVersion) throw new Error(`${CLAUDE_SDK_SCOPE}/${CLAUDE_SDK_PACKAGE} at ${source} is ${found}; package.json pins ${claudeSdkVersion}`);
+      mkdirSync(join(destination, "node_modules", CLAUDE_SDK_SCOPE), { recursive: true });
+      cpSync(source, join(destination, "node_modules", CLAUDE_SDK_SCOPE, CLAUDE_SDK_PACKAGE), { recursive: true, dereference: true });
+    }
     if (platform === "darwin") {
       const native = join(scope, platformPackage(platform, arch));
       for (const file of ["duckdb.node", LIBRARY_FILE.darwin]) {
@@ -302,7 +336,7 @@ export async function stageDuckdb({
       // resvg ships one single-arch binary per package; only the signature is ours to add.
       if (sign) await run("/usr/bin/codesign", ["--force", "--sign", "-", join(resvgScope, resvgNative.name, resvgNative.binary)]);
     }
-    await verifyDuckdbTree(destination, platform, arch, version, resvgVersion, onePasswordVersion, cursorSdkVersion);
+    await verifyDuckdbTree(destination, platform, arch, version, resvgVersion, onePasswordVersion, cursorSdkVersion, claudeSdkVersion);
     staged.push(destination);
     log?.(`Staged DuckDB ${version} for ${platform}-${arch} at ${destination}`);
   }

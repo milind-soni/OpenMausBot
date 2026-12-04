@@ -41,7 +41,11 @@ function mergeEntries(record: SubagentRecord, entries: readonly SubagentEntry[])
   };
 }
 
-export function createSubagentMessages(store: SubagentStore, options: { repairInterrupted?: boolean; ignore?: (event: RuntimeEvent) => boolean } = {}) {
+export function createSubagentMessages(store: SubagentStore, options: {
+  repairInterrupted?: boolean;
+  ignore?: (event: RuntimeEvent) => boolean;
+  requestMessageId?: (event: RuntimeEvent) => string | undefined;
+} = {}) {
   const find = (threadId: string, turnId: string | undefined, agentId: string): Message | undefined =>
     store.messagesFor(threadId).find((message) => message.kind === "subagent" && message.turnId === turnId && message.subagent?.agentId === agentId);
 
@@ -52,12 +56,13 @@ export function createSubagentMessages(store: SubagentStore, options: { repairIn
   const finish = (threadId: string, turnId: string | undefined, agentId: string, status: "done" | "failed", at: number, output?: string): void => {
     const message = find(threadId, turnId, agentId);
     if (!message?.subagent || message.subagent.status !== "running") return;
-    patch(threadId, message, { ...message.subagent, status, completedAt: at, ...(output === undefined ? {} : { output }) });
+    patch(threadId, message, { ...message.subagent, status, completedAt: at, liveText: undefined, ...(output === undefined ? {} : { output }) });
   };
 
   const api = {
     onEvent(event: RuntimeEvent): void {
-      if (options.ignore?.(event)) return;
+      // Terminal events still settle running rows of a retired or cancelled turn; creation and updates stay filtered.
+      if (options.ignore?.(event) && event.type !== "subagent.completed" && event.type !== "turn.completed") return;
       if (event.type === "turn.completed") {
         for (const message of store.messagesFor(event.threadId)) {
           if (message.kind === "subagent" && message.turnId === event.turnId && message.subagent?.status === "running") {
@@ -68,8 +73,10 @@ export function createSubagentMessages(store: SubagentStore, options: { repairIn
       }
       if (event.type === "subagent.started") {
         if (find(event.threadId, event.turnId, event.agentId)) return;
+        const requestMessageId = options.requestMessageId?.(event);
         store.appendMessage(event.threadId, {
           role: "bot", kind: "subagent", turnId: event.turnId,
+          ...(requestMessageId ? { requestMessageId } : {}),
           subagent: {
             agentId: event.agentId, parentItemId: event.parentItemId, description: event.description,
             ...(event.subagentType ? { subagentType: event.subagentType } : {}),
@@ -83,12 +90,13 @@ export function createSubagentMessages(store: SubagentStore, options: { repairIn
       if (event.type === "subagent.updated") {
         const message = find(event.threadId, event.turnId, event.agentId);
         if (!message?.subagent || message.subagent.status !== "running") return;
-        if (!event.entries?.length && !event.model && !event.usage) return;
+        if (!event.entries?.length && !event.model && !event.usage && event.liveText === undefined) return;
         patch(event.threadId, message, {
           ...message.subagent,
           ...(event.model ? { model: event.model } : {}),
           ...mergeEntries(message.subagent, event.entries ?? []),
           ...(event.usage ? { usage: addUsage(message.subagent.usage, event.usage) } : {}),
+          ...(event.liveText !== undefined ? { liveText: event.liveText || undefined } : {}),
         });
         return;
       }

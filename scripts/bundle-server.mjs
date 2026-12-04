@@ -64,7 +64,6 @@ const ENTRY_POINTS = [
   "hooks/omb-hook.ts",
   "container-mcp.ts",
   "vps-container-mcp.ts",
-  "permission-proxy.ts",
   "connector-proxy.ts",
   "mcp-gate.ts",
   "mcp-remote-proxy.ts",
@@ -151,6 +150,19 @@ await build({
   format: "esm",
   outfile: join(outdir, "tunnel-guardian.js"),
   ...MINIFY_OPTIONS,
+  allowOverwrite: true,
+  logLevel: "info",
+});
+
+// A Team Cloud serves this to the team's IT, who run it inside their own
+// network (server/network-connector-script.ts): one file, nothing to install.
+await build({
+  entryPoints: [join(root, "scripts", "network-connector.mjs")],
+  bundle: true,
+  platform: "node",
+  target: "node22",
+  format: "esm",
+  outfile: join(outdir, "network-connector.js"),
   allowOverwrite: true,
   logLevel: "info",
 });

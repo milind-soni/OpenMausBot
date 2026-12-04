@@ -146,6 +146,8 @@ export type RuntimeEvent = RuntimeEventBase &
         model?: string;
         entries?: SubagentEntry[];
         usage?: SubagentUsage;
+        /** Text the child has streamed since its last complete assistant frame; replaced by that frame's entries. */
+        liveText?: string;
       }
     | { type: "subagent.completed"; agentId: string; status: "done" | "failed"; output?: string }
     | {

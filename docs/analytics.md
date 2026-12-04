@@ -1,17 +1,119 @@
-# Usage analytics
+# Privacy and usage data
 
-MausBot can send anonymous product analytics to PostHog (US cloud, `us.i.posthog.com`), so its maintainers can see
-which features people set up and use. This page lists every event and every property the app can send. Nothing else is
-sent.
+MausBot's privacy switches are in **Settings → Privacy**: **Off the grid** at the top, and the two detailed switches
+under it. This page says exactly what each one sends and what turning it off stops, lists every event and property the
+app's pages can send, and names every host MausBot itself contacts. Nothing else is sent.
 
-## What it is
+## Off the grid
 
-- `posthog-js` loads only while the switch is on. With the switch off, the library is never downloaded and nothing is
-  sent.
-- A development build of the desktop app, and the app under its own automated tests, send nothing, from the app or from
-  any page its window shows.
-- Autocapture, pageviews, surveys and feature flags are off. Events come only from the calls listed on this page, and
-  switching analytics back on sends no event of its own.
+Off by default. Turned on, MausBot sends nothing about you or how you use it: no usage data (no PostHog event from a
+page, the desktop app or a server), no daily check-in, no @devs feedback and no questions about reports sent earlier,
+and no website icons the app does not ship. The engines MausBot starts get their telemetry opt-outs, as with usage data
+off (Claude Code's are never set; see Engines' own telemetry).
+
+- **The detailed switches stay as you left them.** While Off the grid is on, Settings shows them off and greyed, with a
+  line saying Off the grid is on. Turning it off again brings back exactly what they were set to before.
+- **Where it is kept:** the server's `config.json`, as `privacy.offTheGrid`, so every page of the server and the desktop
+  app itself follow it. Whoever may change the server's settings changes it.
+- **For a whole server:** `OMB_OFF_THE_GRID=1` in the server's environment holds it on for the server and every page of
+  it; in the desktop app, the app's own environment does the same for the app and its server.
+- **On the first run** the welcome screen asks nothing about usage data while Off the grid is on.
+- `DO_NOT_TRACK=1` keeps its narrower meaning: usage data only (below). It does not turn on Off the grid, and the daily
+  check-in still follows its own switch.
+- A @devs message while Off the grid is on gets one line saying so, with a link to the switch.
+
+## The detailed switches
+
+| Switch | On by default | What it sends | Turning it off stops |
+| --- | --- | --- | --- |
+| **Share usage data and fetch website icons** | Yes, and asked on the first welcome screen | Anonymous product events from the app's pages (the Events table below), the daily snapshot of what is set up, and the desktop app's launch stages, to PostHog; @devs bug reports and their status questions, to MausBot Cloud; requests for website icons the app does not ship, to `logos.composio.dev` and Google's favicon service | All of that. Gemini CLI, Qwen Code and Kimi CLI are told to turn their own telemetry off too (below) |
+| **Daily check-in** | Yes, in Settings only | One `app_active` event a day: a random install id, the app version, the operating system and the kind of app | The check-in, and its id is deleted |
+
+### Share usage data and fetch website icons
+
+- **Page events.** `posthog-js` loads only while the switch is on. With it off, the library is never downloaded and
+  nothing is sent. Autocapture, pageviews, surveys and feature flags are off: events come only from the calls listed on
+  this page, and switching it back on sends no event of its own.
+- **The desktop app's launch stages** (below).
+- **@devs feedback.** With the switch off, a message that tags @devs sends nothing; the chat says so in one line, with a
+  link to the switch. Reports that were still waiting to go are dropped unsent, and the server stops asking MausBot Cloud
+  about reports it sent earlier until the switch is on again.
+- **Website icons.** The marks of the apps MausBot knows best (Gmail, Google Calendar, Sheets, Docs, Drive, GitHub,
+  Notion, Linear, Jira, Figma, Stripe and some thirty more) ship inside the app and never need the network, and the AI
+  providers' marks always did. Any other app's logo (`logos.composio.dev`) or site icon (`www.google.com/s2/favicons`)
+  is fetched only while the switch is on; with it off, the app shows the app's initial on a tile in its colour.
+- **Some engines' own telemetry.** With the switch off, the engine processes MausBot starts get the opt-outs their CLIs
+  document: `GEMINI_TELEMETRY_ENABLED=false` (Gemini CLI), `QWEN_TELEMETRY_ENABLED=false` and
+  `QWEN_USAGE_STATISTICS_ENABLED=false` (Qwen Code), `KIMI_DISABLE_TELEMETRY=1` (Kimi CLI). Gemini CLI's usage statistics
+  can be turned off only in its own settings file. A process already running keeps what it started with until it
+  restarts. Claude Code and Codex are not covered (see Engines' own telemetry).
+
+#### Where the switch is kept
+
+The server keeps it for itself, in `config.json` as `privacy.usageData`, and @devs and the engines follow that. Each page
+also keeps its own choice: the desktop app keeps the one for this computer's page, whichever port it is served on, and a
+browser keeps one in that page's storage. A page sends only while both its own choice and its server's are on. Whoever
+may change the server's settings changes both from Settings; anyone else changes only their own page's. A desktop app
+whose switch was turned off before this version tells its own server once, so @devs and the engines follow it too; a
+browser's earlier opt-out stays that browser's, and the server's switch is set in Settings.
+
+#### The first run
+
+The first welcome screen has one box, ticked: "Share anonymous usage data and fetch website icons". Until the box is
+answered, or the welcome ends without showing it (an AI is already working, or the place is hosted), nothing is sent:
+the page's events and the desktop app's launch stages wait in memory. Left ticked, they go; unticked, they are dropped.
+An install that already kept a choice, or finished its welcome before this version, is not held.
+
+#### Turning it off for a whole server
+
+`OMB_TELEMETRY=0`, or `DO_NOT_TRACK=1`, in the server's environment turns the switch off for the server and every page
+of it, whatever `config.json` or a page says. The Settings row then shows it off and names the variable. In the desktop
+app, the app's own environment does the same for the app, its launch stages and its server.
+
+### Daily check-in
+
+One anonymous `app_active` event a day, so MausBot can count active installs. It carries a random install id made only
+for the check-in, the app version, the operating system and the kind of app (`platform`), and nothing else. PostHog
+keeps no person for it and is asked not to look up a location from the address it came from (`$geoip_disable`).
+
+- **The desktop app** sends it itself, at most once a day by your computer's date, and only while one of its windows is
+  in view (never from a start at login out of sight, or while it waits in the tray). `platform`: `desktop`. Its id is
+  kept in the app's own settings file, apart from the usage-data id, so turning usage data off leaves the check-in
+  alone. The desktop app's own server and its pages send none.
+- **A server the desktop app does not run** (Docker, another self-hosted install, MausBot Cloud) sends it the first time a
+  page opens it on a day, by the server's date. `platform`: `docker`, `self-hosted`, `my-cloud`, `team-cloud` or
+  `hosted`. Its id is kept in the server's data folder, in `daily-checkin.json`. A server run from a source checkout,
+  under its tests or in CI sends none.
+- **Turning it off**: Settings → Privacy → Daily check-in, which only someone who may change the server's settings sees
+  (`config.json` `privacy.dailyCheckin`), or `OMB_DAILY_CHECKIN=0` in the server's environment. `DO_NOT_TRACK` does not
+  turn it off. Turned off, it sends nothing and its id is deleted; turned on again, it makes a new one.
+
+## What MausBot itself contacts
+
+Besides the AI providers, apps and servers you connect yourself (their own APIs, only while you use them):
+
+| Host | Why | Follows |
+| --- | --- | --- |
+| `us.i.posthog.com` | Page events, the daily snapshot and the desktop app's launch stages; the daily check-in | Usage data; Daily check-in |
+| `cloud.openmausbot.com` | @devs reports and their status; MausBot Cloud sign-in, plans and checkout when you use Cloud | Usage data (for @devs) |
+| `logos.composio.dev`, `www.google.com` (`/s2/favicons`) | Icons of apps the app does not ship a mark for | Usage data |
+| `github.com`, `api.github.com`, `objects.githubusercontent.com` | The desktop app's updates (`latest.yml` and the installer); the server's check for a newer release | Settings → This app → Updates. Neither sends an id: the desktop app no longer sends electron-updater's `x-user-staging-id`, as MausBot uses no staged rollouts |
+| `raw.githubusercontent.com` | The model list's updates, the announcements file, team and skill libraries you open | Always; nothing about you is sent |
+| `models.dev` | Model names and prices for some engines | Always; nothing about you is sent |
+| `accounts.openmausbot.com`, `relay1.openmausbot.com` | Phone pairing and the relay, a server's public address, Cloud's clock check | Only when you use them |
+| `backend.composio.dev` | Connected apps, while you connect or use one | Only when you use them |
+| The engines' own install sources (`registry.npmjs.org`, their release pages), `storage.googleapis.com` (the bots' Chrome for Testing) | Installing or updating an engine or the bots' browser | Only when you add or update one |
+| Cloudflare | `serve --tunnel`, a self-hosted server's public address | Only when you use it |
+| `boat.dev` | Managed cloud computers | Only when you use them |
+| ElevenLabs, Fish Audio and the other voice providers you pick | Speech and dictation | Only when you use them |
+| `checkout.dodopayments.com` | A Cloud plan's checkout, opened in your browser | Only when you buy a plan |
+
+The desktop app's computer-use helper (cua-driver) runs with `CUA_DRIVER_RS_TELEMETRY_ENABLED=false` and
+`CUA_DRIVER_RS_UPDATE_CHECK=false` on every system, so it sends no telemetry and checks for no updates of its own. The
+person's own GitHub CLI, when MausBot runs it for them, runs with `GH_TELEMETRY=false` and `GH_NO_UPDATE_NOTIFIER=1`.
+
+## What every page event carries
+
 - Every event carries `app_version` (for example `0.1.112`), `surface`: `local` for the desktop app's own window,
   `server` for a page a server serves (MausBot Cloud, a self-hosted server, or the app in a browser), and `platform`:
   `desktop` for a page the desktop app shows, `browser` for a page a browser shows.
@@ -19,30 +121,22 @@ sent.
   screen and window size, language and time zone. Like any server, PostHog sees the IP address a request comes from.
 - Events are tied to a random id. A page in a browser, and a server's page the desktop app shows, keep one that PostHog
   makes in that page's storage. The desktop app makes one for the install and keeps it in its own settings file: the
-  app's own events and this computer's page send under it, and no server's page is ever told it. It is made from nothing
-  of your computer or of you. Nothing ties any of these ids to you: the app never sends your email or your name with
-  them.
-
-## Turning it off
-
-**Settings → General → Usage analytics.** When it is off, nothing loads and nothing is sent: no events, no daily
-snapshot, none of the snapshot's requests, and none of the desktop app's own events. Turning it off in the desktop app
-also deletes the install's id; turning it on again makes a new one.
-
-The desktop app keeps the switch for this computer's page itself, so it holds whichever port the app serves that page on
-(it moves to another when its usual one is taken). It is read before anything loads, and before any email is tied to
-your events. A switch turned off only in the page's storage, before the app kept it, does not hold on another port until
-the app serves its page on that port again, which moves it to the app; while the app has kept no choice yet, its page on
-a port other than its first ties no email to your events. Each server page (your MausBot Cloud, a self-hosted server,
-each browser you use) keeps its own switch in that page's storage. With the switch off in the desktop app, a server page
-that the app's window shows, My Cloud's included, starts with it off too once that server runs this version; turning it
-on there lasts until that page reloads. In a browser, switch it off on each server's page.
+  app's own launch stages and this computer's page send under it, and no server's page is ever told it. It is made from
+  nothing of your computer or of you, and it is never the check-in's id. Turning usage data off in the desktop app
+  deletes it; turning it on again makes a new one. Nothing ties any of these ids to you: the app never sends your email
+  or your name with them.
+- A development build of the desktop app, and the app under its own automated tests, send nothing, from the app or from
+  any page its window shows.
 
 ## Engines' own telemetry
 
 This switch covers MausBot's own analytics. An engine you connect may send telemetry of its own. The Grok Build engine
 runs Cursor's `@cursor/sdk`, which sends basic usage events to Cursor with your Grok Build key: a run started and finished, how long it took to answer, the engine's start, errors, and a pull request
 opened from a run, with the SDK version and your operating system. It also checks Cursor's feature flags (Statsig).
+
+Claude Code's own telemetry and error reporting are governed by Claude Code's settings, not by MausBot's switch: Claude
+Code's variable for them also turns off its feature flags, which some of its features need, MCP ones among them.
+Codex has no variable for its analytics; its own configuration turns them off.
 
 ## Never sent
 
@@ -140,7 +234,6 @@ use their own Boat key, and how many bots run on cloud computers, without sendin
 | --- | --- | --- |
 | `app_first_open` | The first time this app page starts with analytics on | `platform`: `desktop`, `browser` |
 | `app_opened` | Each time this app page starts with analytics on | `platform`: `desktop`, `browser` |
-| `app_active` | Once a day you use the app: when this app page starts, comes into view or is focused, or when a check every ten minutes finds a new day while the page is in view and focused. At most once per day by your computer's date for each app page, and never while the page is hidden. The desktop app itself sends it too, at most once per day for the install and only while one of its windows is in view (never from a start at login out of sight, or while it waits in the tray), under the same id as this computer's page, so the install counts once | `platform`: `desktop`, `browser`; `mode`: `simple`, `advanced`, the look this app page is in when it counts the day. From the desktop app itself: `platform`: `desktop`, `surface`: `main`, `app_version` and the operating system, nothing else |
 | `onboarding_step` | The first run's one screen is shown, where no AI works yet | `step`: `meet`; `replay`: false |
 | `connect_ai` | Connecting an AI takes a step in a first-run flow: the first screen, its Connect an AI dialog, the one MausBot's chat opens, the one on the clean workspace's line, or a new Cloud's welcome. Never from Settings | `step`: `opened` (the flow asked for an AI, or found one already working), `dialog_opened` (the Connect an AI dialog opened), `chosen` (you picked an AI: its button, its setup or its row), `sign_in_started` (a sign-in to it began), `test_started`, `test_ok`, `test_failed` (the tiny test message through it), `later` (Set up later on the first screen, Skip on a Cloud's welcome); `place`: `meet`, `chat`, `home_line`, `cloud_welcome`; `engine`: engine, when one is named; `ai_ready`: true/false, with `opened`; `reason`: why the test failed, a test failure word, with `test_failed`, and with `opened` when the AI found had failed its last test; `seconds`: how long the test took, with `test_ok` and `test_failed` |
 | `app_load` | This app page has its server, its data and its settings, or still waits for one of them half a minute after it started, or shows its error screen. Once per page start | `stage`: `ready`, `slow`, `error`; `seconds`: since the page started, with `ready`; `onboarded`: true/false, the first-run tour was finished, with `ready`; `waiting`: `server`, `data`, `settings`, with `slow` |
@@ -162,7 +255,7 @@ use their own Boat key, and how many bots run on cloud computers, without sendin
 | `app_snapshot` | Once a day, as described above | The properties in the snapshot table |
 | `cloud_card_shown` | The MausBot Cloud card is shown | `variant`: `signed_out`, `free` |
 | `cloud_card_action` | You act on the MausBot Cloud card | `action`: `start`, `howto`, `signin`, `not_now`, `close` |
-| `whats_new` | The What's new popups (each once per person, and again from Announcements): What's new, one centred popup on every page but a branded build's, a slide comes on screen, counted once per slide each time the popup is up, or you act on it; the Teams one, now only for a Team Cloud's members, it comes on screen or you act on it | `action`: `seen`, `next`, `back` (the slide changed, by its buttons, its dots or the arrow keys), `get_pro` (Get Pro, which opens Add a Cloud), `see_cloud` (See the new Cloud, which opens the Cloud website), `start_team` (Start a Team, which opens the Team plan's checkout on the Cloud website, or Add a Cloud for someone with a plan of their own), `invite` (Invite your team, which opens the team's People page on MausBot Cloud), `open_apps` (Open apps, which opens Published apps), `get_key` and `add_key` (the ModelGo slide's Get a ModelGo key and Add key, in `whats-new-2026-11b` only), `see_team_plans` (See Team plans, which opens the website's Team plans), `got_it` (the last slide, when it only tells), `not_now` (on a slide that sells or has a button of its own), `close` (the X, Escape or a click outside); `slide`: the slide it happened on, in What's new's order: `apps` (Your apps have a home), `publish` (Publish your bots), `pro` (the new MausBot Cloud) or `cloudNews` (What's new in MausBot Cloud, for whom has a Cloud), `team` (Team) or `teamNews` (What's new for your team, for whom is in one), `together` (the notice of This computer and My Cloud together, last), `modelgo` (ModelGo, a sponsor, in `whats-new-2026-11b` only), `teams` (the Teams popup); `audience`: `no_plan` (no Cloud plan on this desktop), `own_plan` (a Cloud plan of one's own), `team_admin` (a Team Cloud's Owner or Admin), `other` (anyone else What's new can't place: a Cloud's or a server's page, a browser, a plan being bought), and for the Teams popup `team_member` (a Team Cloud's member, or a desktop signed in to a team), `no_team` (everyone else); `signed_in`: true/false, signed in to MausBot Cloud in the app (What's new only); `campaign`: the popup's campaign, `whats-new-2026-11c` (Apps, Publish, the Cloud, Team and the notice of the bots together), `whats-new-2026-11b` (the new Cloud, Team and ModelGo), `whats-new-2026-11` (the earliest, from Announcements) or `teams-2026-11b` |
+| `whats_new` | The What's new popups (each once per person, and again from Announcements): What's new, one centred popup on every page but a branded build's, a slide comes on screen, counted once per slide each time the popup is up, or you act on it; the Teams one, now only for a Team Cloud's members, it comes on screen or you act on it | `action`: `seen`, `next`, `back` (the slide changed, by its buttons, its dots or the arrow keys), `get_pro` (Get Pro, which opens Add a Cloud), `see_cloud` (See the new Cloud, which opens the Cloud website), `start_team` (Start a Team, which opens the Team plan's checkout on the Cloud website, or Add a Cloud for someone with a plan of their own), `invite` (Invite your team, which opens the team's People page on MausBot Cloud), `set_up_server` (Add your own server, which opens Settings → Devices at Add your own server, in `whats-new-2026-12`), `open_apps` (Open apps, which opened Published apps, in `whats-new-2026-11c` only), `get_key` and `add_key` (the ModelGo slide's Get a ModelGo key and Add key, in `whats-new-2026-11b` and `whats-new-2026-12`), `see_team_plans` (See Team plans, which opens the website's Team plans), `got_it` (the last slide, when it only tells), `not_now` (on a slide that sells or has a button of its own), `close` (the X, Escape or a click outside); `slide`: the slide it happened on, in What's new's order: `server` (Your own server, on this computer's page of the desktop app), `modelgo` (ModelGo, a sponsor, for whom its corner card is), `pro` (the new MausBot Cloud), `team` (Team), `together` (the notice of This computer and My Cloud together, last); in `whats-new-2026-11c` also `apps` (Your apps have a home), `publish` (Publish your bots), `cloudNews` and `teamNews` (what was new on a Cloud and in a team), `teams` (the Teams popup); `audience`: `no_plan` (no Cloud plan on this desktop), `own_plan` (a Cloud plan of one's own), `team_admin` (a Team Cloud's Owner or Admin), `other` (anyone else What's new can't place: a Cloud's or a server's page, a browser, a plan being bought), and for the Teams popup `team_member` (a Team Cloud's member, or a desktop signed in to a team), `no_team` (everyone else); `signed_in`: true/false, signed in to MausBot Cloud in the app (What's new only); `campaign`: the popup's campaign, `whats-new-2026-12` (your own server, ModelGo, the Cloud, Team and the notice of the bots together), `whats-new-2026-11c` (Apps, Publish, the Cloud, Team and the notice of the bots together), `whats-new-2026-11b` (the new Cloud, Team and ModelGo), `whats-new-2026-11` (the earliest, from Announcements) or `teams-2026-11b` |
 | `cloud_howto` | The "Show me how" tip ends | `result`: `no_button`, `skipped`, `closed` |
 | `cloud_dialog_shown` | The Add a Cloud dialog opens | `source`: `app_card`, `app_howto`, `app_menu`, `app_settings`, `app_routines`, `app_whats_new_pro` (Get Pro in the What's new popup), `app_whats_new_team` (Start a Team in it, for someone with a plan of their own), `app_onboarding` (Try Cloud under MausBot's first messages), `update_popup` (Get MausBot Cloud in the one-time Cloud popup); `view`: the dialog's first screen |
 | `cloud_dialog_view` | The Add a Cloud dialog reaches a step | `view`: `received`, `starting`, `ready` |
@@ -177,7 +270,7 @@ use their own Boat key, and how many bots run on cloud computers, without sendin
 | `cloud_welcome_step` | A step of a new Cloud's welcome is shown | `step`: `bring`, `engine`, `files`, `done` |
 | `cloud_welcome_ended` | A new Cloud's welcome ends | `reason`: `done`, `skipped`; `at`: the step it ended on |
 | `product_hunt_card` | You act on the Product Hunt card | `action`: `upvote`, `not_now`, `close` |
-| `modelgo_offer` | ModelGo, a sponsor: its corner card (once per person, campaign `2026-12`), its What's new slide (`whats-new-2026-11b` only) or its first-run option is shown, or you act on the card, the slide, the first-run option or the ModelGo row in Settings → AI → Other services | `action`: `shown` (the card, the slide and the first-run option), `get_key` (ModelGo's site opened), `add_key` (Settings: a key was saved there; first run: you opened the ModelGo row to add one; the card and the slide: Add key opened Settings at ModelGo's key), `not_now`, `close` (the card's X or Escape; the slide: What's new closed while it was on screen); `place`: `popup` (the corner card, or the What's new slide in `whats-new-2026-11b`), `onboarding`, `settings`; `campaign`: `2026-12` on the card's events, the What's new campaign on the slide's, none elsewhere |
+| `modelgo_offer` | ModelGo, a sponsor: its corner card (once per person, campaign `2026-12`), its What's new slide (`whats-new-2026-11b` and `whats-new-2026-12`) or its first-run option is shown, or you act on the card, the slide, the first-run option or the ModelGo row in Settings → AI → Other services | `action`: `shown` (the card, the slide and the first-run option), `get_key` (ModelGo's site opened), `add_key` (Settings: a key was saved there; first run: you opened the ModelGo row to add one; the card and the slide: Add key opened Settings at ModelGo's key), `not_now`, `close` (the card's X or Escape; the slide: What's new closed while it was on screen); `place`: `popup` (the corner card, or the What's new slide), `onboarding`, `settings`; `campaign`: `2026-12` on the card's events, the What's new campaign on the slide's, none elsewhere |
 | `announcement` | A card from the project's public announcements file (sponsor offers, product news, tips; [Announcements](https://github.com/milind-soni/OpenMausBot/blob/main/docs/announcements.md)) is shown, or you act on it | `id`: the card's own id from that file, the same for everyone who sees the card; `kind`: `sponsor`, `product`, `tip`; `action`: `shown`, `primary` (its main button), `secondary` (its second button), `close` (Not now, the X or Escape) |
 | `simple_mode_prompt` | The Simple mode popup, shown once in each browser after an update when nothing else is on screen, is shown, its Simple mode switch is flipped, or it is closed (Done, the X, Escape or a click outside) | `action`: `shown`, `toggled`, `closed`; `mode`: `simple`, `advanced`, the mode it was shown or closed in, or the one a flip turned on |
 | `new_look_notice` | The notice that Simple is now the only look, shown once in each browser that was on Advanced mode, when nothing else is on screen, is shown or closed (Done, the X, Escape or a click outside) | `action`: `shown`, `closed` |
@@ -197,12 +290,16 @@ The desktop app itself (not its page) sends one `desktop_launch` event for each 
 that never get as far as a page are counted too. Its first stage on a computer that never ran the app is the install
 count.
 
-- It follows the same switch. With the switch off, it sends nothing. While no choice has been made, it sends on the
-  computer's first launch, and on a later launch only when the launch before ran a version whose page keeps a switch
-  turned off in the page's own storage (0.1.113 or later), so that switch holds here too.
-- Every stage is sent under the install's id (see What it is) and marked `telemetry`: `launch`, so a launch is never
-  counted as someone using the app. `launch_id`, a random id made for the launch and kept nowhere, ties one launch's
-  stages together. PostHog keeps no person for either.
+- It follows "Share usage data and fetch website icons": the desktop app's own choice, this computer's workspace's
+  `privacy.usageData`, and `OMB_TELEMETRY` or `DO_NOT_TRACK` in the app's environment. With any of them off, it sends
+  nothing.
+- Until a choice exists, it holds: a first launch's stages wait in memory until the welcome's box is answered or the
+  welcome ends without it, then go, or are dropped if the box was unticked. An install that kept no choice but finished
+  its welcome sends on a later launch only when the launch before ran a version whose page keeps a switch turned off in
+  the page's own storage (0.1.113 or later), so that switch holds here too.
+- Every stage is sent under the install's id (see What every page event carries) and marked `telemetry`: `launch`, so a
+  launch is never counted as someone using the app. `launch_id`, a random id made for the launch and kept nowhere, ties
+  one launch's stages together. PostHog keeps no person for either.
 - Only the packaged app sends, never a development build.
 
 | Stage | When | Properties besides `stage` |
