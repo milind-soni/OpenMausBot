@@ -38,7 +38,7 @@ vi.mock("@/components/EngineLibrary", () => ({ engineReady: (instance: { snapsho
   instance.snapshot.state === "available" && instance.snapshot.authenticated !== false }));
 import { AppNotices } from "./AppNotices";
 import { TwoPlacesCard } from "./TwoPlacesCard";
-import { CLOUD_INTRO, CLOUD_OFFER_NOTICE, EARLIER_WHATS_NEW_NOTICE, GROK_MOVE_NOTICE, launchNotice, localDay, MODELGO_CARD_NOTICE, MODELGO_OFFER_NOTICE, OLDER_WHATS_NEW_NOTICE, PREVIOUS_WHATS_NEW_NOTICE, PRODUCT_HUNT_NOTICE, PRODUCT_HUNT_UNTIL, PRODUCT_HUNT_URL, STAR_NOTICE, TEAMS_NOTICE, WHATS_NEW_NOTICE } from "@/lib/notices";
+import { CLOUD_INTRO, CLOUD_OFFER_NOTICE, EARLIER_WHATS_NEW_NOTICE, GROK_MOVE_NOTICE, launchNotice, localDay, MODELGO_CARD_NOTICE, MODELGO_OFFER_NOTICE, OLDER_WHATS_NEW_NOTICE, PREVIOUS_WHATS_NEW_NOTICE, PRODUCT_HUNT_NOTICE, PRODUCT_HUNT_UNTIL, PRODUCT_HUNT_URL, STAR_NOTICE, TEAMS_NOTICE, WHATS_NEW_NOTICE, TEAM_NEWS_NOTICE } from "@/lib/notices";
 import { track } from "@/lib/analytics";
 import { takeServerSetup } from "@/lib/server-setup-request";
 import { ADVANCED_MODE_KEY, setAdvancedMode } from "@/lib/interface-mode";
@@ -1585,7 +1585,7 @@ describe("cards from the announcements file", () => {
       expect(await launch()).toContain("Title of product-news");
       f.state.config.managedPolicy = undefined; storage.set(seenKey("product-news"), "1");
       viewer = { hosted: true, canSave: false, cloudHome: true }; f.state.config.cloudHome = true; f.state.config.team = { id: "t", name: "Team" };
-      f.state.config.onboarding.hintsSeen = [...withTourFinished(undefined), "cloud-setup-hidden"]; showWindow(VPS);
+      f.state.config.onboarding.hintsSeen = [...withTourFinished(undefined), "cloud-setup-hidden", TEAM_NEWS_NOTICE]; showWindow(VPS);
       expect(await relaunch(), "a member").toBe("");
       viewer = { hosted: true, canSave: true, cloudHome: true };
       expect(await relaunch(), "the team's owner or an admin").toContain("Title of sponsor-one");
@@ -2084,7 +2084,7 @@ describe("ModelGo's sponsor card, once more on its own", () => {
     const TEAM = { id: "team-acme", name: "Acme" };
     showWindow(MY_CLOUD); snapshot = { status: "none" };
     viewer = { hosted: true, canSave: false, cloudHome: true, teamRole: "member" };
-    f.state.config = { ...f.state.config, cloudHome: true, team: TEAM };
+    f.state.config = { ...f.state.config, cloudHome: true, team: TEAM, onboarding: { ...f.state.config.onboarding, hintsSeen: [...hints(), TEAM_NEWS_NOTICE] } };
     expect(await relaunch(), "a member").not.toContain(TITLE);
     viewer = { hosted: true, canSave: true, cloudHome: true, teamRole: "admin" };
     vi.mocked(api).mockImplementation(async (path, init) => {
