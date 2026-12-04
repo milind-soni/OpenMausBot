@@ -4,6 +4,7 @@ import { copyText } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { placeDiagnosis, type PlaceReach } from "@/lib/place-reach";
 import { remoteAccessDiagnosisText } from "@/lib/remote-access-diagnosis";
+import { serverFetch } from "@/lib/relay-server";
 import { SLOT, SettingsRows } from "../SettingsPrimitives";
 
 /** A card waiting on its place: two rows at their final height, after 200 ms; a line after 8 s. */
@@ -48,9 +49,9 @@ function usePageReach(asked: number): PlaceReach | null {
     const say = (next: PlaceReach | null) => { if (live) setReach(next); };
     void (async () => {
       try {
-        const health = await fetch("/api/health", { cache: "no-store" });
+        const health = await serverFetch("/api/health", { cache: "no-store" });
         if (!health.ok) return say("not-running");
-        const session = await fetch("/api/auth/session", { cache: "no-store", credentials: "same-origin" });
+        const session = await serverFetch("/api/auth/session", { cache: "no-store", credentials: "same-origin" });
         say(session.status === 401 || session.status === 403 ? "access-removed" : null);
       } catch {
         say("not-answering");
