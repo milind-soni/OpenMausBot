@@ -7891,5 +7891,6 @@
   "settings.vault.connect.secrets.paste": "Вставьте токен доступа",
   "settings.vault.connect.onePassword.keptHere": "Ключ хранится в зашифрованном виде на этом компьютере. Удалить его можно в любой момент, здесь или в 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "Ключ API и мастер-пароль хранятся в зашифрованном виде на этом компьютере. Отключить можно в любой момент.",
-  "settings.vault.connect.secrets.keptHere": "Токен доступа хранится в зашифрованном виде на этом компьютере. Удалить его можно в любой момент, здесь или в Bitwarden."
+  "settings.vault.connect.secrets.keptHere": "Токен доступа хранится в зашифрованном виде на этом компьютере. Удалить его можно в любой момент, здесь или в Bitwarden.",
+  "officeNetwork.title": "Офисная сеть"
 }

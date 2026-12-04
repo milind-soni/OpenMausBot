@@ -12155,6 +12155,7 @@
   "devicesPage.network.line.magicdns": "请在 Tailscale 的管理页面开启 MagicDNS，然后选择「再次检查」，这样这台电脑就能在那里拥有自己的名称。",
   "devicesPage.network.line.setUpChecks": "设置流程会检查这台电脑上的 Tailscale 并在这里开启它。",
   "devicesPage.otherPlaces.title": "与你的其他 Cloud 和电脑配对的手机",
+  "officeNetwork.title": "办公网络",
   "devicesPage.otherPlaces.line": "打开它以查看或添加它的手机",
   "servers.pairAgainOther": "这个链接到达的是 {found}，不是 {name}。",
   "devices.reach.privateNetwork": "在你的私有网络上",
