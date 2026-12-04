@@ -329,7 +329,7 @@ export function userLaunchdPlist(layout) {
 
 /** A here-document whose end marker can't occur in the text it carries. */
 function hereDoc(path, text) {
-  let marker = "OMB_FILE_END";
+  let marker = "SERVICE_FILE_END";
   while (text.split("\n").includes(marker)) marker += "_";
   return `cat >${path}.tmp <<'${marker}'\n${text}${text.endsWith("\n") ? "" : "\n"}${marker}\nmv -f ${path}.tmp ${path}`;
 }

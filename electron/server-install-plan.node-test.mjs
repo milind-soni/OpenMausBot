@@ -117,10 +117,10 @@ test("service files quote paths with spaces, quotes, % and $, and refuse line br
 });
 
 test("the start script carries the service file in a here-document it can't break out of", () => {
-  const layout = serviceLayout({ home: "/home/OMB_FILE_END", port: 8799 });
+  const layout = serviceLayout({ home: "/home/SERVICE_FILE_END", port: 8799 });
   const script = startScript({ keep: "systemd", layout, port: 8799 });
-  assert.match(script, /<<'OMB_FILE_END'\n/);
-  assert.equal(script.split("\n").filter((line) => line === "OMB_FILE_END").length, 1);
+  assert.match(script, /<<'SERVICE_FILE_END'\n/);
+  assert.equal(script.split("\n").filter((line) => line === "SERVICE_FILE_END").length, 1);
   assert.match(script, /fail rolledBack/);
   assert.match(startScript({ keep: "launchd", layout, port: 8799 }), /launchctl bootstrap "gui\/\$U"/);
   assert.throws(() => startScript({ keep: "cron", layout, port: 8799 }), /keep/);
