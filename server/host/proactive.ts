@@ -58,6 +58,7 @@ export interface ProactiveDeps {
     configured(cfg: AppConfig): boolean;
     connectedServices(cfg: AppConfig): Promise<Record<string, { connected: boolean; accounts?: ReadonlyArray<{ id: string; status: string }> }>>;
     relayMcp(cfg: AppConfig, payload: never, transportSessionId?: string, beforeSend?: () => void, signal?: AbortSignal): Promise<{ status: number; bytes: Uint8Array; transportSessionId?: string }>;
+    connectionChanges?(): number;
   };
   registry: { get(instanceId: string): { driverKind: string; adapter: ProviderAdapter } | null | undefined };
   dataDir: string;
@@ -168,13 +169,16 @@ export function createProactive(deps: ProactiveDeps) {
       if (found.gmail) suggestion.consider({ gmailConnected: found.gmail.connected, ...(found.gmail.address ? { inbox: found.gmail.address } : {}) });
     },
     ...(inbox ? { inbox } : {}),
+    ...(composio.connectionChanges ? { connectionChanges: composio.connectionChanges } : {}),
     sorted: (routineId, count) => {
       if (deps.routines()?.listRoutines().find((routine) => routine.id === routineId)?.botId === owner()?.id) deps.counted?.("sorted", count);
     },
   });
   /** One brief, the main agent's: a briefing routine of any other bot finds nothing to do. */
+  const readsNothing = (routine: Routine): boolean => deps.team || (routine.deliver === "brief" && routine.botId !== owner()?.id);
   const routineChecks: RoutineChecks = {
-    check: (routine, context) => (deps.team || (routine.deliver === "brief" && routine.botId !== owner()?.id) ? Promise.resolve({}) : checks.check(routine, context)),
+    check: (routine, context) => (readsNothing(routine) ? Promise.resolve({}) : checks.check(routine, context)),
+    readsAsleep: (routine) => !readsNothing(routine) && checks.readsAsleep(routine),
     release: checks.release,
     settled: (run) => {
       checks.settled(run);

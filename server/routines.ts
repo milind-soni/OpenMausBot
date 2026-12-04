@@ -231,7 +231,7 @@ export interface RoutineChecks {
   /** Items handed to a run that was never queued. */
   release(key: string): void;
   /** A run holding checked items ended. Called again on later changes to that run. */
-  settled(run: RoutineRun): void;
+  settled(run: RoutineRun): void; /** What these checks read can change while a Cloud home sleeps, so it wakes hourly for them; absent means it can. */ readsAsleep?(routine: Routine): boolean;
 }
 
 export interface RoutineManagerOptions {
@@ -461,7 +461,7 @@ export class RoutineManager {
   wakeHold(horizonMs = WAKE_HORIZON_MS) { return wakeHoldOf(this.planned(this.routines), this.runs, this.now(), horizonMs); }
   /** A Cloud home's sleep check (server/routine-due.ts). */
   hasActiveRuns(): boolean { return activeRunsOf(this.runs, this.now()); }
-  nextDueAt(): number | null { return nextDueOf(this.planned(this.routines.filter((routine) => routine.target === "room-goal" || !this.options.pausedText?.(routine.botId))), this.runs, this.now()); }
+  nextDueAt(): number | null { return nextDueOf(this.planned(this.routines.filter((routine) => routine.target === "room-goal" || !this.options.pausedText?.(routine.botId))), this.runs, this.now(), (routine) => this.options.checks?.readsAsleep?.(routine) ?? true); }
 
   listRuns(from?: number, to?: number): RoutineRun[] {
     return this.runs

@@ -97,6 +97,8 @@ export interface RoutineChecksDeps {
   inbox?: Pick<InboxTriage, "ready" | "triage">;
   /** Emails a routine's checks had sorted: by a run whose answer was kept, or by the helper models. */
   sorted?(routineId: string, count: number): void;
+  /** Counts each connection started or removed here, or seen to have changed. */
+  connectionChanges?(): number;
 }
 
 const ACTIVE = new Set(["queued", "running", "waiting"]);
@@ -127,6 +129,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
   forget(routineId: string): void;
   /** The person's own Gmail address, once a check has read it. */
   address(): string | undefined;
+  readsAsleep(routine: Routine): boolean;
 } {
   const file = join(deps.dataDir, CHECKS_FILE);
   const now = deps.now ?? Date.now;
@@ -140,6 +143,9 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
   }
   /** The headers and events a pending run was handed, while this process holds them: the state keeps only their ids. */
   const handed = new Map<string, { mail: EmailHeader[]; prep: Array<{ key: string; event: CalendarEvent }> }>();
+  const changes = (): number => deps.connectionChanges?.() ?? 0;
+  /** The connected apps as the last lookup found them, and the connection changes counted before it began. */
+  let lookedUp: { apps: Partial<Record<ReadApp, boolean>>; changes: number } | undefined;
 
   const save = (): void => {
     try {
@@ -225,7 +231,10 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     const pending: Omit<Pending, "at"> = { mail: [], prep: [], replies: [] };
     const held = new Set(Object.values(entry.pending ?? {}).flatMap((one) => [...one.mail, ...one.prep]));
     let wakeAt: number | undefined;
-    const apps = checks.includes("calendar") || checks.includes("mail") ? await deps.reads.connected().catch(() => null) : null;
+    const before = changes();
+    const lookup = checks.includes("calendar") || checks.includes("mail") ? await deps.reads.connected().then((found) => ({ found }), () => null) : null;
+    if (lookup?.found) lookedUp = { apps: lookup.found, changes: before };
+    const apps = lookup?.found ?? null;
     const session = deps.reads.session(routine.botId);
     report.session = session;
     const readable = (app: ReadApp): boolean => apps?.[app] === true && deps.mayRead(routine.botId, app) && !trouble.some((one) => one.app === app) &&
@@ -386,8 +395,19 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     else if (run.deliver !== "brief") commit(key);
   }
 
+  /** A mail or calendar app it checks is connected and its bot may read it. Connected but not known (no lookup yet, or a
+   * connection changed since) counts as yes, so the home wakes and its next check finds out. */
+  function readsAsleep(routine: Routine): boolean {
+    const checks = routine.checks ?? [];
+    const apps = [...(checks.includes("calendar") ? ["googlecalendar" as const] : []), ...(checks.includes("mail") ? ["gmail" as const, "outlook" as const] : [])]
+      .filter((app) => deps.mayRead(routine.botId, app));
+    if (!apps.length) return false;
+    if (!lookedUp || lookedUp.changes !== changes()) return true;
+    return apps.some((app) => lookedUp!.apps[app] === true);
+  }
+
   return {
-    check, release, settled, commit,
+    check, release, settled, commit, readsAsleep,
     mayDraft(key, threadId, to) {
       const pending = ownerOf(key)?.[1];
       const target = pending?.replies.find((reply) => reply.threadId === threadId);

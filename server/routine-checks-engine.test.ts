@@ -25,6 +25,7 @@ function harness(options: { bot?: () => "ready" | "busy" | "missing"; turn?: () 
   const deferred: RoutineRun[] = [];
   let thread = 0;
   const gate: { wait?: Promise<void> } = {};
+  const asleep = { reads: true };
   const checks: RoutineChecks = {
     async check(routine, context) {
       definitions.push(routine);
@@ -34,6 +35,7 @@ function harness(options: { bot?: () => "ready" | "busy" | "missing"; turn?: () 
     },
     release: (key) => released.push(key),
     settled: (run) => settled.push(run),
+    readsAsleep: () => asleep.reads,
   };
   const make = () => new RoutineManager({
     file: join(dir, "routines.json"), now: () => now, botState: options.bot ?? (() => "ready"),
@@ -56,7 +58,7 @@ function harness(options: { bot?: () => "ready" | "busy" | "missing"; turn?: () 
     manager.handleRuntimeEvent({ type: "turn.completed", threadId: run.threadId!, ok, stopReason: ok ? "end_turn" : "refusal" } as never);
   };
   return {
-    get manager() { return manager; }, gate, answers, asked, definitions, settled, released, started, failed, deferred, tick, watch, complete, settle,
+    get manager() { return manager; }, gate, asleep, answers, asked, definitions, settled, released, started, failed, deferred, tick, watch, complete, settle,
     advance: (ms: number) => { now += ms; },
     now: () => now,
     restart: () => { manager = make(); },
@@ -306,6 +308,22 @@ describe("routines with checks", () => {
     h.advance(CHECK_WAKE_MS);
     await h.tick();
     expect(h.asked).toHaveLength(3);
+  });
+
+  it("a Cloud with nothing its checks can read asleep wakes only for a meeting prep, and hourly again once something is", async () => {
+    const h = harness();
+    h.watch();
+    h.asleep.reads = false;
+    expect(h.manager.nextDueAt()).toBeNull();
+    const prep = h.now() + CHECK_BOOT_HOLD_MS + 40 * MINUTE;
+    h.answers.push({ wakeAt: prep });
+    await past(h, CHECK_BOOT_HOLD_MS + 15 * MINUTE);
+    expect(h.manager.nextDueAt()).toBe(prep);
+    h.advance(prep - h.now());
+    await h.tick();
+    expect(h.manager.nextDueAt()).toBeNull();
+    h.asleep.reads = true;
+    expect(h.manager.nextDueAt()).toBe(h.now() + CHECK_WAKE_MS);
   });
 
   it("a read that fails is never nothing new: the routine says why and keeps no checked time", async () => {

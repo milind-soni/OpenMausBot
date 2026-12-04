@@ -3,12 +3,13 @@
 import type { Routine, RoutineRun } from "./routines.ts";
 import { runLimitAt } from "./routine-bounds.ts";
 
-type Due = Pick<Routine, "enabled" | "nextRunAt" | "checks" | "wakeAt" | "checkedAt">;
+type Due = Pick<Routine, "enabled" | "nextRunAt" | "checks" | "wakeAt" | "checkedAt"> & Partial<Pick<Routine, "id" | "createdAt">>;
 type Run = Pick<RoutineRun, "status" | "retryAt">;
+type Ended = Run & Partial<Pick<RoutineRun, "routineId" | "finishedAt">>;
 const startsLater = (run: Run, now: number) => run.status === "queued" && (run.retryAt ?? 0) > now;
 /** Every time a run is due: enabled routines' next runs and queued runs' retries. A routine with checks counts only the
  * next time they have something to do on time (`checksDue`). */
-const dueTimes = (routines: readonly Due[], runs: readonly Run[], now: number, checksDue: (routine: Due) => number | undefined) =>
+const dueTimes = <R extends Due>(routines: readonly R[], runs: readonly Run[], now: number, checksDue: (routine: R) => number | undefined) =>
   [...routines.filter((routine) => routine.enabled).map((routine) => routine.checks ? checksDue(routine) : routine.nextRunAt),
     ...runs.filter((run) => startsLater(run, now)).map((run) => run.retryAt)].filter((at): at is number => typeof at === "number");
 
@@ -16,10 +17,16 @@ const dueTimes = (routines: readonly Due[], runs: readonly Run[], now: number, c
 export const CHECK_WAKE_MS = 60 * 60_000;
 /** On the desktop, plain checks run whenever the computer is awake and never keep it awake. */
 const meetingsDue = (routine: Due) => routine.wakeAt;
-/** A Cloud home also wakes an hour after the last check, never before the routine's next check. A check that ran without
- * a checked time (trouble, or a run it queued) counts from now, so it can never hold the home awake. */
-const cloudChecksDue = (now: number) => (routine: Due) => {
-  if (routine.nextRunAt == null || !routine.checks?.length) return routine.wakeAt;
+const ENDED = new Set(["completed", "failed", "missed"]);
+/** Runs end only while the home is awake, so a "runs" check has something to read after a sleep only when another routine's
+ * run ended since its last check. */
+const runsToRead = (routine: Due, runs: readonly Ended[]) => Boolean(routine.checks?.includes("runs")) && runs.some((run) =>
+  run.routineId !== routine.id && ENDED.has(run.status) && (run.finishedAt ?? 0) > (routine.checkedAt ?? routine.createdAt ?? 0));
+/** A Cloud home also wakes an hour after the last check, never before the routine's next check, while something its checks
+ * read can change in the meantime (`readsAsleep`, `runsToRead`). A check that ran without a checked time (trouble, or a run
+ * it queued) counts from now, so it can never hold the home awake. */
+const cloudChecksDue = <R extends Due>(now: number, runs: readonly Ended[], readsAsleep: (routine: R) => boolean) => (routine: R) => {
+  if (routine.nextRunAt == null || !routine.checks?.length || !(readsAsleep(routine) || runsToRead(routine, runs))) return routine.wakeAt;
   const hourly = (routine.checkedAt ?? now) + CHECK_WAKE_MS;
   const retried = hourly <= now && routine.nextRunAt > now;
   return Math.min(routine.wakeAt ?? Infinity, Math.max(retried ? now + CHECK_WAKE_MS : hourly, routine.nextRunAt));
@@ -37,8 +44,8 @@ export function wakeHoldOf(routines: readonly Due[], runs: readonly Run[], now: 
 export const activeRunsOf = (runs: readonly Run[], now: number) => runs.some((run) => run.status === "running" || (run.status === "queued" && !startsLater(run, now)));
 
 /** The earliest time a run is due; null when none. */
-export function nextDueOf(routines: readonly Due[], runs: readonly Run[], now: number): number | null {
-  const due = dueTimes(routines, runs, now, cloudChecksDue(now));
+export function nextDueOf<R extends Due>(routines: readonly R[], runs: readonly Ended[], now: number, readsAsleep: (routine: R) => boolean = () => true): number | null {
+  const due = dueTimes(routines, runs, now, cloudChecksDue(now, runs, readsAsleep));
   return due.length ? Math.min(...due) : null;
 }
 

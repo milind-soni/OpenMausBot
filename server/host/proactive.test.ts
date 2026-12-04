@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ConnectorScopes } from "../../shared/connector-scopes.ts";
 import type { AppConfig } from "../config.ts";
+import { CHECK_WAKE_MS } from "../routine-due.ts";
 import { RoutineManager } from "../routines.ts";
 import { Store } from "../store.ts";
 import { createProactive, WATCH_NAME } from "./proactive.ts";
@@ -17,7 +18,7 @@ afterEach(() => {
 
 type Services = Record<string, { connected: boolean; accounts?: Array<{ id: string; status: string }> }>;
 
-function setup(options: { team?: boolean; driver?: string; configured?: () => boolean; cloud?: boolean; services?: Services; connectedServices?: () => Promise<Services> } = {}) {
+function setup(options: { team?: boolean; driver?: string; configured?: () => boolean; cloud?: boolean; services?: Services; connectedServices?: () => Promise<Services>; connectionChanges?: () => number } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-proactive-"));
   dirs.push(dir);
   const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
@@ -34,7 +35,7 @@ function setup(options: { team?: boolean; driver?: string; configured?: () => bo
   let routines: RoutineManager | null = null;
   const make = () => createProactive({
     store, cfg: {} as AppConfig, dataDir: dir, team: options.team ?? false, routines: () => routines,
-    composio: { configured: options.configured ?? (() => true), connectedServices: options.connectedServices ?? (async () => options.services ?? { gmail: { connected: true }, googlecalendar: { connected: true } }), relayMcp: relay },
+    composio: { configured: options.configured ?? (() => true), connectedServices: options.connectedServices ?? (async () => options.services ?? { gmail: { connected: true }, googlecalendar: { connected: true } }), relayMcp: relay, ...(options.connectionChanges ? { connectionChanges: options.connectionChanges } : {}) },
     registry: { get: () => ({ driverKind: options.driver ?? "claudeAgent", adapter: {} as never }) },
     mainThread: (botId) => store.bot(botId)?.threadId, threadBusy: () => false, notify: () => {}, engineName: () => "Claude", needsYou: () => [],
     hostTimeZone: () => "UTC", decide: () => {}, stale: () => false, release: () => {}, owned: () => {},
@@ -174,6 +175,49 @@ describe("the watch's checks", () => {
       checks: ["mail"], deliver: "brief" });
     expect(await s.proactive.checks.check(routine, { manual: true })).toEqual({});
     expect(s.reads).toEqual([]);
+  });
+});
+
+describe("a sleeping Cloud's hourly wake for the watch", () => {
+  it("is asked only while a mail or calendar app is connected, and again once a connection changes", async () => {
+    let services: Services = {};
+    let changes = 0;
+    const s = setup({ connectedServices: async () => services, connectionChanges: () => changes });
+    const watch = s.proactive.ensureWatch()!;
+    await s.proactive.checks.check(watch, { manual: false });
+    expect(s.routines().nextDueAt()).toBeNull();
+    services = { gmail: { connected: true } };
+    changes += 1;
+    expect(s.routines().nextDueAt()).not.toBeNull();
+    await s.proactive.checks.check(watch, { manual: false });
+    expect(s.proactive.checks.readsAsleep!(watch)).toBe(true);
+    const before = Date.now(), due = s.routines().nextDueAt()!, after = Date.now();
+    expect(due).toBeGreaterThanOrEqual(Math.max(before + CHECK_WAKE_MS, watch.nextRunAt!));
+    expect(due).toBeLessThanOrEqual(Math.max(after + CHECK_WAKE_MS, watch.nextRunAt!));
+  });
+
+  it("is never dropped for an install whose connected apps were not set up when it last looked", async () => {
+    let configured = false;
+    const s = setup({ configured: () => configured });
+    configured = true;
+    const watch = s.proactive.ensureWatch()!;
+    configured = false;
+    await s.proactive.checks.check(watch, { manual: false });
+    expect(s.proactive.checks.readsAsleep!(watch)).toBe(false);
+    configured = true;
+    expect(s.proactive.checks.readsAsleep!(watch)).toBe(true);
+  });
+
+  it("is never asked for a routine whose checks read nothing: a team's, or another bot's brief", async () => {
+    const team = setup({ team: true });
+    const routine = team.routines().create({ name: "Brief", prompt: "Watch.", botId: team.chief.id, schedule: { type: "interval", everyMinutes: 15, anchorAt: Date.now() + 60_000 },
+      checks: ["mail"], deliver: "brief" });
+    expect(team.proactive.checks.readsAsleep!(routine)).toBe(false);
+    const s = setup();
+    const other = s.store.createBot({ name: "Scout" });
+    const scout = s.routines().create({ name: "Scout brief", prompt: "Watch.", botId: other.id, schedule: { type: "interval", everyMinutes: 15, anchorAt: Date.now() + 60_000 },
+      checks: ["mail"], deliver: "brief" });
+    expect(s.proactive.checks.readsAsleep!(scout)).toBe(false);
   });
 });
 

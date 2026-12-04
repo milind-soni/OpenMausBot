@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { forgetInventories } from "./composio-inventory-cache.ts";
-import { authorizeService, connectedServicesInventory, connectionStatus, removeAccount, removeService, setManagedBrokerAccess, sharedConnectedInventory } from "./composio.ts";
+import { authorizeService, connectionChanges, connectedServicesInventory, connectionStatus, removeAccount, removeService, setManagedBrokerAccess, sharedConnectedInventory } from "./composio.ts";
 import { startFakeCatalogService, waitedOnService, type FakeCatalogService } from "./testing/fake-catalog-service.ts";
 
 let fake: FakeCatalogService;
@@ -59,9 +59,11 @@ describe("the connected-apps inventory the Apps page reads", () => {
     ["a connection is started", () => authorizeService({}, "slack")],
     ["an app is removed", () => removeService({}, "gmail")],
     ["an account is removed", () => removeAccount({}, "gmail", "ca_fixture")],
-  ])("reads again once %s", async (_name, change) => {
+  ])("reads again once %s, and counts it as a connection change", async (_name, change) => {
     await sharedConnectedInventory({});
+    const before = connectionChanges();
     await change();
+    expect(connectionChanges()).toBeGreaterThan(before);
     fake.connected = { gmail: { connected: true, status: "ACTIVE" }, slack: { connected: false, status: "INITIATED" } };
     expect((await sharedConnectedInventory({})).services).toHaveProperty("slack");
     expect(reads()).toBe(2);
