@@ -265,11 +265,14 @@ test("the install writes its own id once and keeps it across updates and repairs
   } finally { box.done(); }
 });
 
-const startOf = (pid) => execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8" });
+/** A process's start time as the lock records it: /proc's on Linux, else ps's in the C locale and UTC. */
+const startOf = (pid) => (existsSync(`/proc/${pid}/stat`)
+  ? `proc ${readFileSync(`/proc/${pid}/stat`, "utf8").replace(/^.*\) /s, "").split(" ")[19]}\n`
+  : execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C", TZ: "UTC0" } }));
 const until = async (check) => { while (!check()) await new Promise((resolve) => setTimeout(resolve, 50)); };
 /** An install running in the background, its output read as it comes. */
-function background(box, text) {
-  const child = spawn("sh", ["-s"], { env: box.env, cwd: box.home, stdio: ["pipe", "pipe", "pipe"] });
+function background(box, text, env = {}) {
+  const child = spawn("sh", ["-s"], { env: { ...box.env, ...env }, cwd: box.home, stdio: ["pipe", "pipe", "pipe"] });
   const run = { child, out: "", done: new Promise((resolve) => child.once("close", (code) => resolve(code))) };
   child.stdout.on("data", (chunk) => { run.out += chunk; });
   child.stdin.end(text);
@@ -292,6 +295,9 @@ test("one setup at a time: a live run's lock is never taken, however long it run
     ["a pid now naming another process", { pid: process.pid, start: "Thu Jan  1 00:00:00 2026\n", ageMinutes: 1 }, "taken"],
     ["no pid yet, just made", {}, "busy"],
     ["no pid, over 30 minutes old", { ageMinutes: 40 }, "taken"],
+    // A ps that can't tell start times (busybox): a recent lock is busy, an old one can't be busy forever.
+    ["a live pid, no start time it could read, recent", { pid: process.pid, start: "" }, "busy"],
+    ["a live pid, no start time it could read, over 30 minutes old", { pid: process.pid, start: "", ageMinutes: 40 }, "taken"],
   ]) {
     await t.test(name, () => {
       const box = fakeInstallHome();
@@ -309,6 +315,21 @@ test("one setup at a time: a live run's lock is never taken, however long it run
       } finally { box.done(); }
     });
   }
+
+  await t.test("clients in other locales and time zones (ssh forwards LANG and LC_*) read the same start time", async () => {
+    const box = fakeInstallHome();
+    try {
+      writeFileSync(join(box.home, "npmslow"), "");
+      const first = background(box, installScript({ version: "0.1.190", platform: "linux-x64" }), { LANG: "fr_FR.UTF-8", LC_ALL: "fr_FR.UTF-8", TZ: "Pacific/Kiritimati" });
+      await until(() => first.out.includes("@@step package"));
+      let second;
+      try {
+        second = execFileSync("sh", ["-s"], { input: installScript({ version: "0.1.190", platform: "linux-x64", lockWaitSeconds: 1 }), env: { ...box.env, LANG: "C", LC_ALL: "C", TZ: "America/Los_Angeles" }, encoding: "utf8", stdio: ["pipe", "pipe", "ignore"] });
+      } catch (error) { second = String(error.stdout ?? ""); }
+      assert.match(second, /^@@fail busy /m, "the live run's lock holds");
+      assert.equal(await first.done, 0, first.out);
+    } finally { box.done(); }
+  });
 
   await t.test("a run lets go of the lock only while it is still its own", async () => {
     const box = fakeInstallHome();
@@ -422,6 +443,13 @@ test("never older than the version there: an app version not on npm falls back n
     // With nothing there to keep, the newest on npm is fine.
     rmSync(join(box.root, "current"));
     assert.match(box.install("0.1.201").out, /^@@fact version=0\.1\.195$/m);
+    // npm answering with something that isn't strictly a version is never used as one.
+    for (const junk of ["0.1", "1..2", "0.1.2.3"]) {
+      writeFileSync(join(box.home, "npm-published"), `0.1.190\n${junk}\n`);
+      const out = box.install("0.1.202").out;
+      assert.match(out, /^@@fact version=0\.1\.202$/m, junk);
+      assert.equal(existsSync(join(box.root, "app", junk)), false, junk);
+    }
   } finally { box.done(); }
 });
 

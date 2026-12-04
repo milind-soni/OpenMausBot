@@ -181,32 +181,39 @@ const PRUNE_FUNCTIONS = [
 
 /**
  * `takelock <tries>`: one setup or uninstall at a time in the install folder. The lock holds the pid that took it and
- * that process's start time; it is stale only once that process is gone (or the pid now names another process), or,
- * when it holds no pid at all, once it is over 30 minutes old. Another run's live lock makes this one wait, trying
+ * that process's start time (`pstart`: from /proc, or `ps` in the C locale and UTC, so a client's forwarded LANG or TZ
+ * never changes it). It is stale once that process is gone or the pid names another process; when there is no pid, or
+ * either start time can't be read (a busybox ps), once it is over 30 minutes old. Another run's live lock makes this one wait, trying
  * `tries` times 2 s apart, then stop with `busy`. Let go on exit, and only while it is still this run's own.
  * `gone`: the ssh session that runs this script has ended (a hang-up, or nothing left to read what it prints). It
  * writes from a subshell, so a failed write never stays buffered for a later command substitution to pick up.
  */
 const LOCK_FUNCTIONS = [
+  "pstart() {",
+  "  if [ -r \"/proc/$1/stat\" ]; then",
+  "    _t=$(cat \"/proc/$1/stat\" 2>/dev/null) || return 0; _t=${_t##*) }",
+  "    set -f; set -- $_t; set +f; [ $# -ge 20 ] && printf 'proc %s\\n' \"${20}\"",
+  "  else LC_ALL=C TZ=UTC0 ps -o lstart= -p \"$1\" 2>/dev/null; fi",
+  "}",
   "takelock() {",
   "  LOCK=\"$ROOT/.lock\"; _i=0",
   "  while ! mkdir \"$LOCK\" 2>/dev/null; do",
   "    _o=$(cat \"$LOCK/pid\" 2>/dev/null); case \"$_o\" in *[!0-9]*) _o=;; esac",
-  "    _stale=",
+  "    _stale=; _old=; [ -n \"$(find \"$LOCK\" -prune -mmin +30 2>/dev/null)\" ] && _old=1",
   "    if [ -n \"$_o\" ]; then",
   "      if ! kill -0 \"$_o\" 2>/dev/null; then _stale=1",
   "      else",
-  "        _s=$(cat \"$LOCK/start\" 2>/dev/null); _n=$(ps -o lstart= -p \"$_o\" 2>/dev/null)",
-  "        if [ -n \"$_s\" ] && [ -n \"$_n\" ] && [ \"$_n\" != \"$_s\" ]; then _stale=1; fi",
+  "        _s=$(cat \"$LOCK/start\" 2>/dev/null); _n=$(pstart \"$_o\")",
+  "        if [ -n \"$_s\" ] && [ -n \"$_n\" ]; then [ \"$_n\" = \"$_s\" ] || _stale=1; else _stale=$_old; fi",
   "      fi",
-  "    elif [ -n \"$(find \"$LOCK\" -prune -mmin +30 2>/dev/null)\" ]; then _stale=1",
+  "    else _stale=$_old",
   "    fi",
   "    if [ -n \"$_stale\" ]; then mv \"$LOCK\" \"$LOCK.stale.$$\" 2>/dev/null && rm -rf \"$LOCK.stale.$$\"; continue; fi",
   "    _i=$((_i+1)); [ \"$_i\" -lt \"$1\" ] || fail busy \"Another setup is running there\"",
   "    sleep 2",
   "  done",
   "  trap 'read -r _p <\"$LOCK/pid\" 2>/dev/null && [ \"$_p\" = \"$$\" ] && rm -rf \"$LOCK\"' EXIT",
-  "  ps -o lstart= -p $$ >\"$LOCK/start\" 2>/dev/null; date +%s >\"$LOCK/time\"; printf '%s\\n' \"$$\" >\"$LOCK/pid\"",
+  "  pstart $$ >\"$LOCK/start\"; date +%s >\"$LOCK/time\"; printf '%s\\n' \"$$\" >\"$LOCK/pid\"",
   "}",
   "gone() { [ -n \"${GONE:-}\" ] || ! (printf '@@alive\\n') 2>/dev/null; }",
 ];
@@ -355,7 +362,7 @@ export function installScript({ folder = DEFAULT_INSTALL_FOLDER, version, platfo
     // than the version there now: that one is repaired as it is, or the run stops when it can't be.
     "if ! present \"$VERSION\" && ! npm view \"openmausbot@$VERSION\" version 2>/dev/null | grep -q .; then",
     "  V=$(npm view openmausbot version 2>/dev/null)",
-    "  case \"$V\" in ''|*[!0-9.]*) V=;; esac",
+    "  isversion \"$V\" || V=",
     "  if [ -n \"$V\" ] && { [ -z \"$FLOOR\" ] || atleast \"$V\" \"$FLOOR\"; }; then VERSION=$V",
     "  elif [ -n \"$FLOOR\" ] && present \"$FLOOR\"; then VERSION=$FLOOR",
     "  elif [ -n \"$FLOOR\" ]; then fail newerMissing \"$FLOOR isn't on npm and an older version is never installed over it\"",
