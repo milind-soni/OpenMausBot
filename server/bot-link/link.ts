@@ -3,7 +3,8 @@
 // both directions travel over that one standing exchange. Nothing here runs until the person turns the link on: without
 // its state file no frame is sent, taken or acted on.
 //
-// The Cloud keeps one link for each computer; a computer keeps one, to its Cloud. A bot of another place is a teammate
+// A place holds several links at once, each with its own side: it asks some places (a computer its Cloud and its own
+// servers, a server its Cloud) and is asked by others (link-state.ts). A bot of another place is a teammate
 // addressed as `link-<that place's key>-<its id there>`. Work handed to one is an assignment in this place's runtime
 // whose turn the other place runs: `run` sends the hand-off and resolves with its result. The working side takes a
 // hand-off once per assignment id, runs it as work of its own bot, and keeps its result until the requester has it. A

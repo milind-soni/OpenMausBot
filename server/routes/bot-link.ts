@@ -5,7 +5,10 @@
 // On the Cloud, /api/bot-link/pair is asked once by the app over the person's own sign-in there and answers with a
 // sign-in for that computer's link alone; /api/bot-link/sync is the standing exchange, taken only from that sign-in.
 //
-// Security: pairing needs the owner's session on a place that is one person's own (never a team's or a shared server).
+// Security: pairing needs the owner's session on a place that is one person's own (never a team's or a shared server),
+// and that is asked again on every pairing and exchange: once someone else can sign in, every link that asks this place
+// ends (`single`). A link to an own server or computer asks only an address that keeps its sign-in private (protocol.ts
+// `linkOriginAllowed`).
 // The sign-in it issues is good for the link's own routes and nothing else (`linkSessionRefusal`), so the file that keeps
 // it on the computer (bot-link.json, mode 600) is not the person's sign-in to their Cloud. Each computer has its own; one
 // computer's never reads or answers another's work. Turning the link off on either side ends that session.
@@ -176,6 +179,7 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
         return json(res, 200, state());
       }
       const place = "cloud" in body.data ? body.data.cloud : body.data.peer, key = peerKey(place.id);
+      if (link.roleOf(key) === "acceptor") return json(res, 409, { error: "That place is linked to this one already, from its own side." });
       if ("cloud" in body.data) {
         if (!cloudOriginAllowed(body.data.origin)) return json(res, 400, { error: "The Cloud's address must be https." });
         const before = link.cloudPeer();
