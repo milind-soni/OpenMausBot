@@ -28,7 +28,13 @@ const requests = new Map<string, { promise: Promise<Message[] | undefined>; sign
 let generation = 0;
 
 const lineKey = (task: { threadId: string; updatedAt?: number; createdAt?: number }, generation: number) => JSON.stringify([task.threadId, threadRecency(task), generation]);
-const latestLines = (threadId: string) => fetched.get(newestKey.get(threadId) ?? "");
+/** A conversation's newest saved lines, only while they come from the same transcript as the key (a branch move must not show the old branch). */
+function latestLines(key: string | undefined): Message[] | undefined {
+  if (!key) return undefined;
+  const [threadId, , generation] = JSON.parse(key) as [string, number, number];
+  const newest = newestKey.get(threadId);
+  return newest !== undefined && (JSON.parse(newest) as [string, number, number])[2] === generation ? fetched.get(newest) : undefined;
+}
 
 function isOlder(key: string, than: string): boolean {
   const [, recency, generation] = JSON.parse(key) as [string, number, number];
@@ -101,7 +107,7 @@ function useRecentMessages(bot: Bot, threads: readonly { threadId: string; updat
   }, [wanted]);
   const open = visibleMessages(bot);
   const byThread = new Map(threads.map((task) => [task.threadId, keyFor(task)]));
-  return (threadId) => threadId === bot.threadId ? open : panel.current.get(byThread.get(threadId) ?? "") ?? fetched.get(byThread.get(threadId) ?? "") ?? latestLines(threadId);
+  return (threadId) => threadId === bot.threadId ? open : panel.current.get(byThread.get(threadId) ?? "") ?? fetched.get(byThread.get(threadId) ?? "") ?? latestLines(byThread.get(threadId));
 }
 
 const sidebarQueue = new Map<string, Set<() => void>>();
@@ -164,7 +170,7 @@ export function useSidebarRecentMessages(bot: Bot, task: { threadId: string; upd
       sidebarActive.get(key)?.cancel();
     };
   }, [onScreen, key, task.threadId, bot.threadId]);
-  return task.threadId === bot.threadId ? visibleMessages(bot) : fetched.get(key) ?? latestLines(task.threadId);
+  return task.threadId === bot.threadId ? visibleMessages(bot) : fetched.get(key) ?? latestLines(key);
 }
 
 /** The sidebar's "N more" opens this list with every conversation showing, whether or not the panel is already open. */

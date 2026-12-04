@@ -272,3 +272,14 @@ it("does not let a late answer for an older update replace a newer preview", asy
   expect(row("first").textContent).toContain("Newest answer");
   expect(network.mock.calls.filter(([path]) => String(path).includes("/first/"))).toHaveLength(2);
 });
+
+it("hides the old branch's preview while the moved conversation's lines load or fail", async () => {
+  const moved = (generation: number) => createElement(BotThreadList, { ...botRowProps({ ...initialState, transcriptGeneration: { first: generation } }, vi.fn(), bot, { density: "comfortable", query: "", onMenu: vi.fn() }), selected: true });
+  await act(async () => root.render(moved(0)));
+  await visible("first");
+  expect(row("first").textContent).toContain("First answer");
+  network.mockImplementation(async () => { throw new Error("offline"); });
+  await act(async () => root.render(moved(1)));
+  await visible("first");
+  expect(row("first").textContent).not.toContain("First answer");
+});
