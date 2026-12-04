@@ -536,6 +536,21 @@ describe("PATCH /api/bots/:id while the bot works", () => {
   });
 });
 
+describe("PATCH /api/bots/:id MCP servers", () => {
+  const owner = { headers: { origin: "http://localhost:5173" } };
+  const names = (count: number) => Array.from({ length: count }, (_, i) => `server${i}`);
+
+  it("saves more than 20 servers, up to as many as the install holds", async () => {
+    const { store, bot, patch } = fixture();
+
+    expect((await patch(bot.id, { mcpServers: names(30) }, owner)).status).toBe(200);
+    expect(store.bot(bot.id)?.mcpServers).toHaveLength(30);
+    expect((await patch(bot.id, { mcpServers: names(100) }, owner)).status).toBe(200);
+    expect(await patch(bot.id, { mcpServers: names(101) }, owner)).toEqual({ status: 400, body: { error: "Select at most 100 MCP servers." } });
+    expect(store.bot(bot.id)?.mcpServers).toHaveLength(100);
+  });
+});
+
 describe("PATCH /api/bots/:id connectorScopes", () => {
   it("refuses a local-API widening while another bot works in a room, and still allows narrowing", async () => {
     let roomBotId = "";
