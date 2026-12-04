@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -424,5 +424,23 @@ describe("the Chrome launcher", () => {
     expect(chrome.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: early.batch });
     expect(readFileSync(early.batch, "utf8")).toContain(early.exe);
     expect(existsSync(early.windowless), "built for the server's next start").toBe(true);
+  });
+
+  it("builds a Windows launcher that went missing again at the same path, and where it cannot, refuses that launch and gives the batch file from then on", async () => {
+    const machine = windows();
+    await machine.start().prepare();
+    const rebuilt = machine.start();
+    expect(rebuilt.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: machine.windowless });
+    rmSync(machine.windowless);
+    await rebuilt.ready(headless(machine.windowless));
+    expect(existsSync(machine.windowless)).toBe(true);
+    expect(rebuilt.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: machine.windowless });
+    const blocked = machine.start({ buildLauncher: async () => { throw new Error("blocked by policy"); } });
+    expect(blocked.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: machine.windowless });
+    rmSync(machine.windowless);
+    await expect(blocked.ready(headless(machine.windowless))).rejects.toThrow("Getting the browser ready. Try again in a moment.");
+    expect(blocked.env()).toEqual({ AGENT_BROWSER_EXECUTABLE_PATH: machine.batch, AGENT_BROWSER_HIDE_SCROLLBARS: "0" });
+    expect(readFileSync(machine.batch, "utf8")).toContain(`"--user-agent=${identity("155").userAgent}"`);
+    await blocked.ready(headless(machine.batch));
   });
 });
