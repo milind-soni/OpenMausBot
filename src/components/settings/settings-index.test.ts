@@ -54,6 +54,8 @@ describe("the pages", () => {
     expect(resolveSettingsTarget("import", simple)).toEqual({ page: "transfer", anchor: "bring-in" });
     expect(resolveSettingsTarget("decisionModel", simple)).toEqual({ page: "ai", anchor: "routing", advanced: true });
     expect(resolveSettingsTarget("phone", simple)).toEqual({ page: "devices", anchor: "phones" });
+    expect(resolveSettingsTarget("notifications", simple), "the notifications status, where each mode shows it").toEqual({ page: "app", anchor: "notification-status" });
+    expect(resolveSettingsTarget("notifications", fullContext())).toEqual({ page: "general", anchor: "notification-status" });
     expect(needsAdvanced({ page: "general" }, fullContext())).toBe(false);
   });
 
@@ -78,9 +80,9 @@ describe("the pages", () => {
     expect(find("backups", simple)[0]).toMatchObject({ entry: { page: "transfer" }, advanced: undefined });
   });
 
-  it("finds Your other computers without Advanced mode, on this computer only", () => {
+  it("finds Let my other computers connect without Advanced mode, on this computer only", () => {
     for (const advanced of [false, true]) {
-      for (const query of ["other computers", "another computer", "tailscale", "your other", "laptop"]) {
+      for (const query of ["other computers", "another computer", "tailscale", "your other", "let my other", "laptop"]) {
         const hit = find(query, fullContext({ advanced })).find((found) => found.entry.id === "other-computers");
         expect(hit, query).toMatchObject({ entry: { page: "devices", anchor: "network" }, elsewhere: false });
         expect(hit!.advanced, query).toBeUndefined();

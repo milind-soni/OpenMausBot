@@ -2531,6 +2531,30 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(instance.adapter.capabilities.nativeCompaction).toBe(true);
   });
 
+  it("turns on Codex's own task list and shows each changed list as one finished step with a checklist", async () => {
+    const first = [{ step: "Read the brief", status: "completed" }, { step: "Write the tests", status: "inProgress" }, { step: "Ship it", status: "pending" }];
+    const done = first.map((entry) => ({ ...entry, status: "completed" }));
+    process.env.FAKE_CODEX_PLANS = JSON.stringify([first, first, done]);
+    const dump = join(DATA_DIR, "plan-dump.json");
+    try {
+      await create({ environment: { FAKE_CODEX_DUMP: dump } });
+      await instance.adapter.sendTurn({ threadId: "t-plan", text: "go" });
+      await recorder.until((e) => e.type === "turn.completed");
+    } finally {
+      delete process.env.FAKE_CODEX_PLANS;
+    }
+    expect(JSON.parse(readFileSync(dump, "utf8")).argv).toContain("tools.update_plan.enabled=true");
+    const plans = recorder.events.filter((e) => e.type === "item.started" && "title" in e && e.title === "update_plan");
+    expect(plans.map((e) => (e as { input?: string }).input)).toEqual([
+      "- [x] Read the brief\n- [~] Write the tests\n- [ ] Ship it",
+      "- [x] Read the brief\n- [x] Write the tests\n- [x] Ship it",
+    ]);
+    for (const plan of plans) {
+      const itemId = (plan as { itemId: string }).itemId;
+      expect(recorder.events).toContainEqual(expect.objectContaining({ type: "item.completed", itemType: "tool", itemId, ok: true }));
+    }
+  });
+
   it("retains the post-compaction receipt state and finishes the turn if updating the receipt fails during compaction", async () => {
     const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
     process.env.FAKE_CODEX_COMPACTION = "1";

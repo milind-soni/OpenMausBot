@@ -579,6 +579,8 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     following,
     /** The reader left the end a moment ago and has not come back: offer the way down. */
     showJumpToLatest: wantsJump && jumpShown,
+    /** At the latest message: following, or released without having left the end. */
+    atLatest: !wantsJump,
     windowedMessages,
     /** While a switch draws its first frame: the oldest row drawn. */
     drawFrom,
