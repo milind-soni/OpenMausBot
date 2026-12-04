@@ -4263,6 +4263,8 @@
   "settings.notificationFeed.subtitle": "Zeigt rechts am Fensterrand eine Glocke, die die letzten 500 Mitteilungen aller Bots behält, gelesen oder nicht.",
   "settings.notificationSounds.subtitle": "Spielt den Warnton dieses Computers, wenn ein Agent fertig ist oder dich braucht. Aus behältst du die Banner, aber ohne Ton (praktisch in einem Anruf, in dem der Agent schon mit dir spricht).",
   "settings.openAtLogin.subtitle": "Öffnet {app}, wenn du dich an diesem Computer anmeldest, damit deine Bots und Routinen bereit sind, ohne dass du es selbst öffnest.",
+  "settings.openAtLogin.hiddenTitle": "Start in the tray",
+  "settings.openAtLogin.hiddenSubtitle": "When this opens at login, stay out of sight in the tray or menu bar. Open the window from there when you want it.",
   "settings.simple.advancedMode": "Zeigt jede Einstellung, auch Werkzeuge für Bastler. Gelöscht wird so oder so nichts.",
   "settings.simple.defaultBot": "Dein Helfer. Ausgeblendet arbeitet er weiter, und die Suche findet ihn trotzdem.",
   "settings.simple.followUp": "{key} macht für eine einzelne Nachricht das andere.",

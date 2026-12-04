@@ -2214,6 +2214,8 @@
   "advancedBack.body": "Questo dispositivo è di nuovo in modalità avanzata. Puoi disattivarla quando vuoi in Impostazioni → Modalità avanzata.",
   "settings.openAtLogin.title": "Apri all'accesso",
   "settings.openAtLogin.subtitle": "Apre {app} quando accedi a questo computer, così bot e routine sono pronti senza aprirlo tu.",
+  "settings.openAtLogin.hiddenTitle": "Start in the tray",
+  "settings.openAtLogin.hiddenSubtitle": "When this opens at login, stay out of sight in the tray or menu bar. Open the window from there when you want it.",
   "settings.openAtLogin.failed": "Impossibile modificarlo. Riprova o controlla gli elementi di login nelle impostazioni di sistema.",
   "settings.updatesConsent.title": "Novità del prodotto via email",
   "settings.updatesConsent.subtitle": "Novità e consigli, circa due volte al mese. Puoi disiscriverti quando vuoi.",

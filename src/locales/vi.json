@@ -6021,6 +6021,8 @@
   "sidebar.nav.teamFiles": "Tệp của nhóm",
   "settings.followUp.subtitle": "Đưa vào sẽ thêm tin nhắn vào việc bot đang làm; xếp hàng sẽ chạy khi lượt kết thúc. {key} làm cách còn lại cho một tin nhắn, và mũi tên cạnh Gửi cũng có thể bắt đầu lại lượt. Chỉ trên thiết bị này.",
   "settings.openAtLogin.subtitle": "Mở {app} khi bạn đăng nhập vào máy tính này, để bot và quy trình sẵn sàng mà không cần tự mở.",
+  "settings.openAtLogin.hiddenTitle": "Start in the tray",
+  "settings.openAtLogin.hiddenSubtitle": "When this opens at login, stay out of sight in the tray or menu bar. Open the window from there when you want it.",
   "settings.simple.advancedMode": "Hiện mọi điều khiển, kể cả công cụ cho người xây dựng. Không có gì bị xóa.",
   "settings.simple.defaultBot": "Trợ lý của bạn. Khi ẩn, nó vẫn làm việc và tìm kiếm vẫn thấy nó.",
   "settings.simple.followUp": "{key} làm cách còn lại cho một tin nhắn.",

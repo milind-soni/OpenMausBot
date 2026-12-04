@@ -1936,6 +1936,8 @@
   "advancedBack.body": "這部裝置已重新使用進階模式。隨時可在「設定 → 進階模式」中關閉。",
   "settings.openAtLogin.title": "登入時開啟",
   "settings.openAtLogin.subtitle": "登入這台電腦時開啟 {app}，讓你的機器人和例行工作不必手動開啟就能準備就緒。",
+  "settings.openAtLogin.hiddenTitle": "Start in the tray",
+  "settings.openAtLogin.hiddenSubtitle": "When this opens at login, stay out of sight in the tray or menu bar. Open the window from there when you want it.",
   "settings.openAtLogin.failed": "無法變更。請再試一次，或檢查系統設定中的登入項目。",
   "settings.updatesConsent.title": "以電子郵件接收產品更新",
   "settings.updatesConsent.subtitle": "新功能和小技巧，大約每月兩次。你可以隨時取消訂閱。",

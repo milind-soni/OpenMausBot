@@ -1725,6 +1725,8 @@
   "advancedBack.body": "이 기기는 다시 고급 모드예요. 설정 → 고급 모드에서 언제든 끌 수 있어요.",
   "settings.openAtLogin.title": "로그인할 때 열기",
   "settings.openAtLogin.subtitle": "이 컴퓨터에 로그인하면 {app}을 열어요. 직접 열지 않아도 봇과 루틴이 준비돼요.",
+  "settings.openAtLogin.hiddenTitle": "Start in the tray",
+  "settings.openAtLogin.hiddenSubtitle": "When this opens at login, stay out of sight in the tray or menu bar. Open the window from there when you want it.",
   "settings.openAtLogin.failed": "변경하지 못했어요. 다시 시도하거나 시스템 설정의 로그인 항목을 확인하세요.",
   "settings.updatesConsent.title": "이메일로 제품 소식 받기",
   "settings.updatesConsent.subtitle": "새 기능과 팁을 한 달에 두 번 정도 보내 드려요. 언제든 구독을 해지할 수 있어요.",
