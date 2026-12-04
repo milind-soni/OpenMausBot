@@ -45870,7 +45870,12 @@
       "imageGen.test.okModelgo": "a43eb991c8248e6e295efebf742343eb899fd5b659c318d18d33fe6e8c4bd5bb",
       "imageGen.test.protocolMissing": "059147a288fa37d68285c5598e57dcb6c7d24915bff434d41321cb7ba90434a5",
       "media.model.builtinNote": "3e0875bc79485796cc0dbfd4f07d213f52321beb74348dd24c2ebf65fa0fa8f8",
-      "videoGen.test.protocolMissing": "e02e118e2398c2fa483f51104f3e0a40c79b00da7a5e6d3f0133532f8133ee00"
+      "videoGen.test.protocolMissing": "e02e118e2398c2fa483f51104f3e0a40c79b00da7a5e6d3f0133532f8133ee00",
+      "apps.onlyYou": "c080649df65782fc6bd7940a523aaea2823a58e19ae6d84cf47939ba306d29e5",
+      "apps.whom.me": "3a4b4df869c76a24361c80762c22cff078f382dbf16f54975415de1bb4ed1d82",
+      "apps.whom.team": "e666ef0fc737d955c58c6297a061f7a654057624b5338cf80bfd745201394f11",
+      "apps.whom.meHint": "6efa5e1c7dfbd6a1f41ccd6a97a79ead55cdd4bd69a57f4cb9a2ff65f5cab822",
+      "apps.whom.teamHint": "7bee547688ef1e2312d26fd5de430070f01b45099322b97f24f74c40274e6b0d"
     },
     "zh": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
