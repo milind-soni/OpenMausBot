@@ -2,6 +2,9 @@ import type { Store, TaskRecord } from "../store.ts";
 import { archivedOnResult } from "./finished-work.ts";
 import { OUTSIDE_STAYS_HERE } from "./outside-lineage.ts";
 
+export const MAX_THREADS_OPENED_PER_TURN = 5;
+export const THREAD_BUDGET_REFUSAL = `You have already opened ${MAX_THREADS_OPENED_PER_TURN} threads this turn, which is the limit. Do not retry — finish your turn and tell the person which threads you still wanted to open, so they can open them or ask you again.`;
+
 /** Where coordinate_bots sends to a teammate outside a room, by its `thread`: "standing" is the sender conversation's one
  * work thread with that teammate (undefined until it is opened), "new" opens one (undefined), and any other value is the id
  * of a thread the sender opened on that teammate earlier (archived only by its own result), or `answering`: the requester of the sender's running assignment
