@@ -1,0 +1,60 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { botHtmlDocument } from "../shared/app-frame/document.ts";
+import { checkBotPage } from "./chat-apps.ts";
+import { CHROME } from "./browser/cdp/testing/real-chrome.ts";
+import { checkPage, pageCheckRefusal, withRecorder, type PageCheck } from "./page-check.ts";
+
+const CHART = "<div style=\"display:flex;gap:8px;align-items:end;height:160px\"><div style=\"width:40px;height:60%;background:var(--color-text-info)\"></div><div style=\"width:40px;height:90%;background:var(--color-text-info)\"></div></div><p>Signups by month</p>";
+const passed: PageCheck = { width: 728, contentHeight: 190, loops: false, console: [], png: "iVBOR", cut: false };
+
+describe("a page check", () => {
+  it("puts its recorder right after the sandbox's CSP, before anything of the page's", () => {
+    const { srcdoc } = botHtmlDocument({ messageId: "check", rev: 0, html: "<script>boom()</script>" });
+    const checked = withRecorder(srcdoc);
+    expect(checked.indexOf("window.__ombCheck")).toBeGreaterThan(checked.indexOf("Content-Security-Policy"));
+    expect(checked.indexOf("window.__ombCheck")).toBeLessThan(checked.indexOf("boom()"));
+  });
+
+  it("refuses a page that loops or logs an error, with the reason, and passes a quiet one", () => {
+    expect(pageCheckRefusal(passed)).toBeNull();
+    expect(pageCheckRefusal({ ...passed, loops: true })).toMatch(/follows the frame/);
+    expect(pageCheckRefusal({ ...passed, console: [{ level: "warning", text: "slow" }] })).toBeNull();
+    expect(pageCheckRefusal({ ...passed, console: [{ level: "error", text: "ReferenceError: draw is not defined" }] }))
+      .toBe("It logged an error: ReferenceError: draw is not defined. Fix it before you show it.");
+  });
+
+  it("checks html at the reply's width in dark by default, and refuses a viewport height before starting Chrome", async () => {
+    const run = vi.fn(async () => passed);
+    const result = await checkBotPage({ tool: "show_html", check: true, html: CHART }, { chrome: () => "chrome.exe", run });
+    expect(result).toEqual({ ok: true, check: passed, refusal: null });
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ executablePath: "chrome.exe", width: 728, theme: "dark" }));
+    await checkBotPage({ html: CHART, width: 20, appearance: "light" }, { chrome: () => "chrome.exe", run });
+    expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ width: 240, theme: "light" }));
+    run.mockClear();
+    expect(await checkBotPage({ html: "<div style=\"height:100vh\"></div>" }, { chrome: () => "chrome.exe", run })).toMatchObject({ ok: false, status: 400, error: expect.stringContaining("100vh") });
+    expect(await checkBotPage({ html: CHART }, { chrome: () => null, run })).toMatchObject({ ok: false, status: 503 });
+    expect(await checkBotPage({ path: "site" }, { chrome: () => "chrome.exe", run })).toMatchObject({ ok: false, status: 400 });
+    expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe.skipIf(!CHROME)("a page check in a real Chrome", () => {
+  const srcdoc = (html: string) => botHtmlDocument({ messageId: "check", rev: 0, html }).srcdoc;
+
+  it("returns a picture, the content's height and a quiet console for a finished chart", async () => {
+    const check = await checkPage({ executablePath: CHROME!, srcdoc: srcdoc(CHART), width: 728, theme: "dark" });
+    expect(check.png.length).toBeGreaterThan(100);
+    expect(check.contentHeight).toBeGreaterThan(160);
+    expect(check.contentHeight).toBeLessThan(400);
+    expect(check.loops).toBe(false);
+    expect(pageCheckRefusal(check)).toBeNull();
+  }, 120_000);
+
+  it("hears a script error and a height that follows the frame", async () => {
+    const broken = await checkPage({ executablePath: CHROME!, srcdoc: srcdoc("<p>x</p><script>draw()</script>"), width: 390, theme: "light" });
+    expect(broken.console.some((line) => line.level === "error" && /draw/.test(line.text))).toBe(true);
+    const growing = await checkPage({ executablePath: CHROME!, srcdoc: srcdoc("<style>html,body{height:100%}.box{height:calc(100% + 40px)}</style><div class=box>grows</div>"), width: 728, theme: "dark" });
+    expect(growing.loops).toBe(true);
+  }, 120_000);
+});

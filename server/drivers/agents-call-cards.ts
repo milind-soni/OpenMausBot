@@ -5,6 +5,7 @@ import { appUsesList, parseShowHtmlInput, parseUpdateHtmlInput } from "../../sha
 import { parseOptionsCardInput, WATCHER_OPTIONS_CARD_BOT_ID } from "../../shared/options-card.ts";
 import { parseWidgetInput, widgetAdvice } from "../../shared/widget.ts";
 
+import { INLINE_PAGE_CHECK_GUIDE } from "./agents-app-tools.ts";
 import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { Json } from "./agents-client.ts";
 
@@ -14,7 +15,27 @@ const CARD_ROUTE = "/api/internal/options-card";
 
 const MASKED = " Something in it read as a secret and was masked before it was stored. Never put secrets in a page or a widget.";
 
+/** show_html `check`: the page drawn unshown; the bot sees what the person would. */
+async function checkAppPage(args: Json, context: ToolCallContext): Promise<ToolCallResult> {
+  const page = args.jsx !== undefined ? { jsx: args.jsx } : args.path !== undefined ? { path: args.path } : { html: args.html };
+  const body = { tool: "show_html", check: true, ...page, ...(typeof args.title === "string" ? { title: args.title } : {}),
+    ...(typeof args.width === "number" ? { width: args.width } : {}), ...(args.appearance === "light" || args.appearance === "dark" ? { appearance: args.appearance } : {}) };
+  const answer = await context.client.apiResponse(CARD_ROUTE, { method: "POST", body: JSON.stringify(body) });
+  if (!answer.ok) return { text: String(answer.body.error ?? "Could not check that page."), isError: true };
+  const check = answer.body.check as { width: number; contentHeight: number; console: Array<{ level: string; text: string }>; png: string; cut: boolean };
+  const refusal = typeof answer.body.refusal === "string" ? answer.body.refusal : "";
+  const lines = check.console.map((line) => `${line.level}: ${line.text}`).join("\n");
+  const text = [
+    refusal ? `Not ready to show. ${refusal}` : `Ready to show: call show_html with the same page and height ${Math.min(720, check.contentHeight)}.`,
+    `width ${check.width}px, contentHeight ${check.contentHeight}px${check.cut ? " (the picture stops at 4000px)" : ""}.`,
+    lines ? `Console:\n${lines}` : "Console: nothing.",
+    INLINE_PAGE_CHECK_GUIDE,
+  ].join("\n");
+  return { text: "", passthrough: { content: [{ type: "image", data: check.png, mimeType: "image/png" }, { type: "text", text }], ...(refusal ? { isError: true } : {}) } };
+}
+
 async function callAppTool(name: "show_html" | "update_html", args: Json, context: ToolCallContext): Promise<ToolCallResult> {
+  if (name === "show_html" && args.check === true) return checkAppPage(args, context);
   const updating = name === "update_html";
   const parsed = updating ? parseUpdateHtmlInput(args) : parseShowHtmlInput(args);
   if (!parsed.ok) return { text: parsed.error, isError: true };

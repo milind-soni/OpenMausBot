@@ -21,3 +21,28 @@ export const APP_TOOL_DEFINITIONS = [
     },
   },
 ];
+
+type AppTool = (typeof APP_TOOL_DEFINITIONS)[number];
+
+const CARD_THEME = "Theme: --color-text-primary, --color-background-primary, --color-border-primary, --font-sans.";
+
+/** T3 Code's layout and theme guide for its inline renders (MIT, packages/shared/src/htmlRender.ts at aadf2c57), in the
+ * MCP Apps variable names OMB's pages get. */
+export const INLINE_PAGE_GUIDE =
+  "It sits in your reply at its width (about 360px on phones) on the chat's background, as tall as its content: no background, card, border, title heading or side padding on html, body or the outer box; a box that needs a background takes --color-background-secondary, 16px padding and --border-radius-md; charts get fixed pixel heights; never vh units or height:100% on html or body (refused: they loop). Colours only from variables: --color-text-primary and -secondary, --color-border-primary, series in --color-text-info, -success, -warning, -danger; --font-sans. A plain chart of numbers is show_widget's Chart, a lookup a markdown table. check: true draws it unshown and returns a picture, its height and console errors (width 390 for a phone); show it once it passes, with that height.";
+
+/** The longer guide, sent back with a check only. */
+export const INLINE_PAGE_CHECK_GUIDE =
+  "Layout: html and body keep no background, margin-free outer box, no outer card, border, banner title or side padding; this wins over any rule that sets a page background. Use fluid widths. A box that needs its own background: --color-background-secondary, 16px padding, var(--border-radius-md) corners. Charts: fixed pixel heights, series colours --color-text-info, --color-text-success, --color-text-warning, --color-text-danger, axis and labels --color-text-secondary, grid lines --color-border-tertiary. Text: --color-text-primary, --font-sans; tables and notes 13px to 14px. Let content set the height: never vh units or height:100% on html or body.";
+
+/** show_html as a bot sees it with features.inlinePages on: the guide in place of the card's theme line, and check. */
+export function inlinePageTool<T extends { name: string; description: string; inputSchema: { properties: Record<string, unknown> } }>(tool: T): T {
+  if (tool.name !== "show_html") return tool;
+  return {
+    ...tool,
+    description: tool.description.replace(CARD_THEME, INLINE_PAGE_GUIDE),
+    inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, check: { type: "boolean" }, width: { type: "number" } } },
+  };
+}
+
+export const INLINE_SHOW_HTML: AppTool = inlinePageTool(APP_TOOL_DEFINITIONS[0]!);
