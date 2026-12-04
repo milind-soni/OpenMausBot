@@ -47,7 +47,7 @@ type Clips = { label: LocaleKey; focus: string; dark: Clip; light: Clip };
 /** `focus`: where a clip's pointer clicks, kept in view when a taller slide crops the clip's sides. */
 const TEAM_CLIP: Clips = { label: "whatsNew.team.videoLabel", focus: "object-[40%_50%]", dark: { video: teamDark, still: teamDarkStill }, light: { video: teamLight, still: teamLightStill } };
 const PICTURES: Record<"server" | "modelgo" | "team", Clips> = {
-  server: { label: "whatsNew.server.videoLabel", focus: "object-[38%_50%]", dark: { video: serverDark, still: serverDarkStill }, light: { video: serverLight, still: serverLightStill } },
+  server: { label: "whatsNew.server.videoLabel", focus: "object-[92%_50%]", dark: { video: serverDark, still: serverDarkStill }, light: { video: serverLight, still: serverLightStill } },
   modelgo: { label: "modelgoOffer.videoLabel", focus: "object-[80%_50%]", dark: { video: modelgoDark, still: modelgoDarkStill }, light: { video: modelgoLight, still: modelgoLightStill } },
   team: TEAM_CLIP,
 };
