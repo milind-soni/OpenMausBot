@@ -5,6 +5,7 @@
 // frozen the same way and is never lifted.
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { ENTRY_PAGES } from "../shared/entry-pages.ts";
 
 import type { AppTriggerManager } from "./app-triggers.ts";
 import { writeFileAtomic } from "./atomic.ts";
@@ -23,8 +24,8 @@ export const phoneMovedRefusal = (place: string | null, platform: NodeJS.Platfor
   : `This computer's bots moved to My Cloud. Open ${platform === "darwin" ? "This Mac" : "This PC"} in the app on this computer to use it from your phone, or open My Cloud.`;
 /** The one page a frozen copy serves: the desktop app's screen while My Cloud can't be opened (electron/home-window.mjs). */
 export const HOME_SCREEN = "/home";
-/** The desktop window's own rail of places (electron/chrome-rail.mjs): this app's page, beside whichever place is open. */
-export const RAIL_PAGE = "/rail";
+/** Pages that load beside the app show no workspace, so a frozen copy still serves them. */
+const ENTRY_PATHS = new Set(ENTRY_PAGES.map((name) => `/${name}`));
 /** A path whose last part has an extension is a file of the page (a script, a picture), never a page. */
 const FILE = /\.[A-Za-z0-9]+$/u;
 export const ENDED_REFUSAL = "My Cloud has ended. It is open only so you can take your things home.";
@@ -94,10 +95,9 @@ export function createMoveFreeze({ dataDir, exportOnly = false }: { dataDir: str
     /** The server of the person's own this computer's bots moved to, by the name they know it by; null for My Cloud. */
     place: () => place,
     refusal,
-    /** Where a page of this computer's frozen copy goes instead: its home screen, never the frozen workspace. The
-     * window's rail stays the rail: it shows no workspace, only the places main lists. */
+    /** Where a page of this computer's frozen copy goes instead: its home screen, never the frozen workspace. */
     screen(path: string): string | null {
-      if (!frozen || exportOnly || path === HOME_SCREEN || path === RAIL_PAGE || FILE.test(path)) return null;
+      if (!frozen || exportOnly || path === HOME_SCREEN || ENTRY_PATHS.has(path) || FILE.test(path)) return null;
       return HOME_SCREEN;
     },
     /** Starts it now unless this server is frozen; a freeze stops it, and lifting the freeze starts it again. */

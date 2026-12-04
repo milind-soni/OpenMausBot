@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { ENTRY_PAGES } from "../../shared/entry-pages";
 
 import { accentInk, applyBrand, bootstrapBrand, brand, brandVars, DEFAULT_BRAND, iconType, luminance, PRODUCT_NAME, productName } from "./brand";
 
@@ -67,7 +68,7 @@ describe("the tab icon", () => {
 });
 
 // The title shows before /api/brand answers, and stays if that request fails.
-it.each(["index.html", "rail.html"])("%s starts with the product's name as its title", (page) => {
+it.each(["index", ...ENTRY_PAGES].map((name) => `${name}.html`))("%s starts with the product's name as its title", (page) => {
   const html = readFileSync(new URL(`../../${page}`, import.meta.url), "utf8");
   expect(html).toContain(`<title>${PRODUCT_NAME}</title>`);
 });

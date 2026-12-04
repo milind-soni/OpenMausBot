@@ -6,6 +6,8 @@ const S = { botId: "a", homeOrigin: "http://h" };
 const at = (kind, extra = {}) => ({ kind, ...S, ...extra });
 const KINDS = ["off", "flying-out", "following", "pointing", "sending", "replying", "needs-you", "recording", "flying-home"];
 const make = (kind) => (kind === "off" ? OFF : at(kind, kind === "replying" || kind === "needs-you" ? { threadId: "t1" } : {}));
+const FIELDS = Object.fromEntries(KINDS.map((kind) => [kind,
+  kind === "off" ? ["kind"] : kind === "replying" || kind === "needs-you" ? ["botId", "homeOrigin", "kind", "threadId"] : ["botId", "homeOrigin", "kind"]]));
 const EVENTS = {
   stop: { type: "stop" }, arrived: { type: "arrived" }, pointStart: { type: "pointStart" }, released: { type: "released" },
   posted: { type: "posted", threadId: "t2" }, reply: { type: "reply" }, needsYou: { type: "needsYou" }, done: { type: "done" },
@@ -35,6 +37,7 @@ for (const [name, event] of Object.entries(EVENTS)) {
         const next = transition(from, event);
         assert.equal(next.state.kind, expected);
         assert.equal(next.displacedBotId, null);
+        assert.deepEqual(Object.keys(next.state).sort(), FIELDS[expected]);
         if (expected !== "off") assert.deepEqual([next.state.botId, next.state.homeOrigin], ["a", "http://h"]);
       });
     } else {
@@ -86,10 +89,4 @@ test("a full point, reply, stop round trip ends off", () => {
     EVENTS.done, EVENTS.stop, EVENTS.arrived,
   ];
   assert.equal(events.reduce((state, e) => transition(state, e).state, OFF).kind, "off");
-});
-
-test("a stop from replying or needs-you leaves no chat id behind", () => {
-  for (const kind of ["replying", "needs-you"]) {
-    assert.deepEqual(transition(make(kind), EVENTS.stop).state, { kind: "flying-home", ...S });
-  }
 });

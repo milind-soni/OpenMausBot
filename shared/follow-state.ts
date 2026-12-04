@@ -1,10 +1,10 @@
-/** The bot that follows the cursor and the origin of the home it lives on: the local server or My Cloud. */
+/** `homeOrigin` is the origin of the bot's home: the local server or My Cloud. */
 interface FollowSession {
   botId: string;
   homeOrigin: string;
 }
 
-/** What the follower is doing. The desktop app sends it to the follower page on `follow:state` after every change. */
+/** What the follower is doing, as the follower page receives it through `window.follow.onState`. */
 export type FollowState =
   | { kind: "off" }
   | ({ kind: "flying-out" } & FollowSession)

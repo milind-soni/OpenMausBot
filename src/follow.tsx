@@ -2,8 +2,8 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BotAvatar, type BotAvatarProps } from "./components/Avatar";
 import { PageBoundary } from "./components/PageBoundary";
-import { applyFont, readFont } from "./lib/fonts";
 import { settleInterfaceMode } from "./lib/new-look";
+import { serverFetch } from "./lib/relay-server";
 import { applySkinChoice, readSkinChoice } from "./lib/skins";
 import { loadTheme, startTheme } from "./lib/theme/runtime";
 import "./styles.css";
@@ -12,7 +12,7 @@ type FollowedBot = BotAvatarProps["bot"] & { id: string };
 
 async function loadBot(botId: string): Promise<FollowedBot | null> {
   try {
-    const response = await fetch("/api/bots?messages=0");
+    const response = await serverFetch("/api/bots?messages=0");
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const bots: FollowedBot[] = (await response.json()).bots;
     const bot = bots.find((candidate) => candidate.id === botId);
@@ -27,7 +27,6 @@ async function loadBot(botId: string): Promise<FollowedBot | null> {
 if (window.follow) {
   settleInterfaceMode();
   applySkinChoice(readSkinChoice());
-  applyFont(readFont());
   startTheme();
   document.documentElement.style.background = document.body.style.background = "transparent";
   const botId = new URLSearchParams(location.search).get("bot") ?? "";
