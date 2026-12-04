@@ -77,6 +77,13 @@
       "owner": "milind-soni",
       "reason": "The server was not yet healthy when the boot wait ended, on Linux (main CI) and Windows (0.1.195 release lane); passes locally.",
       "since": "2026-12-04"
+    },
+    {
+      "file": "server/room-coordination.e2e.test.ts",
+      "test": "keeps genuinely different room briefs separate",
+      "owner": "milind-soni",
+      "reason": "Failed under parallel load locally (Dec 4, 1 of 7 runs) and earlier under 5 workers; passes alone.",
+      "since": "2026-12-04"
     }
   ]
 }
