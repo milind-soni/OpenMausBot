@@ -716,11 +716,12 @@ const TOOL_DEFINITIONS = [
   {
     name: "propose_team_memory",
     description:
-      "Save a shared fact or decision for your team. It applies immediately, with an Undo for the person; on a pending result end this turn and do not claim it is remembered.",
+      "Save a team fact or decision, or forget a wrong one. It applies at once with an Undo for the person; if pending, end this turn and do not claim it is done.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
+        action: { type: "string", enum: ["save", "forget"] },
         kind: { type: "string", enum: ["person", "place", "decision", "term"], description: "What kind of entry this is." },
         name: { type: "string", maxLength: 120, description: "Short title or name." },
         detail: { type: "string", maxLength: 600, description: "The fact, decision or result, with its context and brief rationale. At most 600 characters." },
@@ -750,8 +751,9 @@ const TOOL_DEFINITIONS = [
       type: "object",
       additionalProperties: false,
       properties: {
-        action: { type: "string", enum: ["create", "update", "patch", "import", "enable", "disable", "delete", "teammates"] },
+        action: { type: "string", enum: ["create", "update", "patch", "rename", "import", "enable", "disable", "delete", "teammates"] },
         skill_name: { type: "string", description: "Every action but create and import: the exact name from skills_list." },
+        new_name: { type: "string", description: "rename: the new name (a-z, 0-9, hyphens)." },
         skill_md: { type: "string", description: "create or update: the full SKILL.md with its YAML frontmatter." },
         old_string: { type: "string", description: "patch: an exact passage of the current SKILL.md, found once." },
         new_string: { type: "string", description: "patch: its replacement; empty deletes it." },
@@ -771,7 +773,7 @@ const TOOL_DEFINITIONS = [
           },
         },
         gist: { type: "string", description: "Optional one-line summary of the change." },
-        base_revision: { type: "string", description: "To update a skill shared with your team: its revision from skills_list." },
+        base_revision: { type: "string", description: "To update or rename a shared skill: its revision from skills_list." },
         source: { type: "string", description: "create, update or patch: the URL, folder or 'conversation' it came from. import: owner/repo, a GitHub link to the skill's folder or SKILL.md, or a skills.sh link." },
         all_bots: { type: "boolean", description: "create/import: on all the person's bots, if they asked." },
         changes: {

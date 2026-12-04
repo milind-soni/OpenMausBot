@@ -5,6 +5,7 @@ import type { LocaleKey } from "@/locales";
 const REVIEW: Record<SkillRequestAction, readonly [LocaleKey, LocaleKey]> = {
   create: ["skills.request.reviewEnable", "skills.request.reviewEnableRefs"],
   update: ["skills.request.reviewReplace", "skills.request.reviewReplaceRefs"],
+  rename: ["skills.request.reviewReplace", "skills.request.reviewReplaceRefs"],
   enable: ["skills.request.reviewTurnOn", "skills.request.reviewTurnOnRefs"],
   disable: ["skills.request.reviewTurnOff", "skills.request.reviewTurnOffRefs"],
   delete: ["skills.request.reviewDelete", "skills.request.reviewDeleteRefs"],
