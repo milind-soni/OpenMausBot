@@ -17,6 +17,16 @@ const antigravity = (snapshot: InstanceInfo["snapshot"]): InstanceInfo => ({
   authentication: { method: "callback-url", signOut: true },
 });
 
+const claude: InstanceInfo = {
+  instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", access: "subscription",
+  models: { default: "claude-sonnet-5", options: [] }, snapshot: { state: "available", authenticated: false },
+};
+/** The page's two steps: its first button starts the sign-in. */
+const startClaude = async () => {
+  await vi.waitFor(() => expect(host.querySelector("[data-claude-open]")).not.toBeNull());
+  (host.querySelector("[data-claude-open]") as HTMLButtonElement).click();
+};
+
 let host: HTMLDivElement;
 let root: Root;
 const server = { local: false, name: "croissant.home.arpa", origin: "http://croissant.home.arpa:3001" };
@@ -79,18 +89,20 @@ it("still shows a failed install as the error it is", () => {
 
 it("says on a server's page that the sign-in opens in this browser and is kept on the server, and opens nothing by itself", async () => {
   const fetched = vi.fn(async () => json({ auth: { phase: "waiting", flowId: "flow-1", authorizationUrl: "https://claude.ai/oauth/authorize?code=true&state=s", expiresAt: null } }));
-  const { opened } = render(createElement(ClaudeSignIn, { instanceId: "claude", autoStart: true }), { fetched });
+  const { opened } = render(createElement(ClaudeSignIn, { instance: claude }), { fetched });
+  await startClaude();
   await vi.waitFor(() => expect(host.querySelector("[data-claude-sign-in] input")).not.toBeNull());
   await vi.waitFor(() => expect(host.querySelector("[data-sign-in-place]")).not.toBeNull());
   expect(host.querySelector("[data-sign-in-place]")?.textContent).toBe("You'll sign in in this browser. The sign-in is saved on croissant.home.arpa.");
-  expect(host.textContent).toContain("1. Open Claude's sign-in page and sign in");
+  expect(host.textContent).toContain("Paste the code Claude shows");
   expect(host.querySelector("[data-copy-sign-in-link]")).not.toBeNull();
   expect(opened).not.toHaveBeenCalled();
 });
 
 it("keeps this computer's own sign-in as it was: no place line, and the page opens", async () => {
   const fetched = vi.fn(async () => json({ auth: { phase: "waiting", flowId: "flow-1", authorizationUrl: "https://claude.ai/oauth/authorize?code=true&state=s", expiresAt: null } }));
-  const { openExternal } = render(createElement(ClaudeSignIn, { instanceId: "claude", autoStart: true }), { place: { local: true, name: "This computer" }, fetched });
+  const { openExternal } = render(createElement(ClaudeSignIn, { instance: claude }), { place: { local: true, name: "This computer" }, fetched });
+  await startClaude();
   await vi.waitFor(() => expect(openExternal).toHaveBeenCalledTimes(1));
   expect(host.querySelector("[data-sign-in-place]")).toBeNull();
   expect(host.querySelector("[data-copy-sign-in-link]")).toBeNull();

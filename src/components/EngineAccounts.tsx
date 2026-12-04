@@ -15,7 +15,6 @@ import { EngineCard, engineReady, providerName, type EngineCardSummary } from ".
 import { AntigravitySignIn, EngineSetup, EngineUpdateNotice, EngineWarningNotice } from "./EngineSetup";
 import { AntigravityFreeSpace } from "./AntigravityFreeSpace";
 import { AntigravityOwnCli } from "./AntigravityOwnCli";
-import { useRemoteSignInPlace } from "./SignInPlace";
 import { MENU_SHEET } from "./menu-recipe";
 
 /** Providers whose accounts are listed together on one card, each signed in on its own. */
@@ -222,7 +221,6 @@ function AccountRow({ group, instance, several, signingIn, onSignIn, onSignInDon
     return () => { focusWasInPanel.current = node.contains(document.activeElement); };
   }, []);
   const wasSigningIn = useRef(false);
-  const remotePlace = useRemoteSignInPlace();
   const state = accountState(instance);
   const account = instance.snapshot.account;
   // This server cannot run the provider's sign-in (a remote browser for a local-only flow): say why, offer nothing.

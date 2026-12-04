@@ -1143,6 +1143,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         if (session.sessionId) recordCostState(session.sessionId, state);
       };
       const ownScreenToolIds = new Set<string>(), ownScreen = ownScreenMounts(Object.keys(mcpServers).filter((name) => !botOwned.has(name))); // OpenMausBot's own computer/browser calls: their screenshots stay out of the chat
+      const unshownTools = new Set<string>();
       const handleMessage = (o: any) => {
         if (session.closing || session.spare) return;
         authRecovery.frame(threadId, o, session.costTotal);
@@ -1152,6 +1153,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         if (session.turn?.continuationSilence && !(o.type === "system" && o.subtype === "init") && !(o.type === "user" && o.isReplay === true)) {
           clearTimeout(session.turn.continuationSilence);
           session.turn.continuationSilence = null;
+        }
+        // Stop asked: nothing the CLI says before it reads the interrupt is shown, as a stopped process said nothing more.
+        if (session.turn?.stopRequested && (o.type === "assistant" || o.type === "stream_event")) {
+          for (const b of o.type === "assistant" && Array.isArray(o.message?.content) ? o.message.content : []) if (b?.type === "tool_use") unshownTools.add(b.id);
+          return;
         }
         switch (o.type) {
           case "system":
@@ -1273,7 +1279,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
               break;
             }
             for (const b of Array.isArray(o.message?.content) ? o.message.content : []) {
-              if (b.type === "tool_result") {
+              if (b.type === "tool_result" && !unshownTools.delete(b.tool_use_id)) {
                 emit({ ...base(threadId, currentTurnId()), type: "item.completed", itemType: "tool", itemId: b.tool_use_id, ok: !b.is_error, output: toolDetailPreview(b.content) });
                 for (const img of ownScreenToolIds.delete(b.tool_use_id) ? [] : extractMcpImages(b.content)) {
                   emit({ ...base(threadId, currentTurnId()), type: "item.completed", itemType: "assistant_image", data: img.data, fromTool: true });
