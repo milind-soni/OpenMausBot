@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Check, Loader2, X } from "lucide-react";
-import type { InstallInput, InstallStep, InstallView, SshHost } from "../../../electron/server-install.mjs";
-import { DEFAULT_INSTALL_FOLDER, DEFAULT_REMOTE_PORT, sshTarget } from "../../../electron/server-install-plan.mjs";
+import { SETUP_DEFAULTS, type InstallInput, type InstallStep, type InstallView, type SshHost } from "../../../shared/server-setup.ts";
 import { productName } from "@/lib/brand";
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
@@ -75,7 +74,7 @@ export function setupDetails(view: InstallView, appVersion: string | null): stri
 function StepMark({ state, n }: { state: InstallView["steps"][InstallStep]; n: number }) {
   return (
     <span aria-hidden="true" className={cn("flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-medium leading-none tabular-nums",
-      state === "done" ? "bg-success text-success-ink" : state === "failed" ? "bg-danger text-danger-ink" : state === "running" ? "text-ink" : "shadow-[inset_0_0_0_1px_var(--settings-edge)] text-ink-tertiary")}>
+      state === "done" ? "bg-success" : state === "failed" ? "bg-danger text-danger-ink" : state === "running" ? "text-ink" : "shadow-[inset_0_0_0_1px_var(--settings-edge)] text-ink-tertiary")}>
       {state === "done" ? <Check size={12} strokeWidth={2.5} /> : state === "failed" ? <X size={12} strokeWidth={2.5} />
         : state === "running" ? <Loader2 size={16} className="animate-spin motion-reduce:animate-none" /> : n}
     </span>
@@ -176,7 +175,7 @@ function Ready({ view, user, onOpen, onDone, homeOffered, onMakeHome, homeProble
   return (
     <div role="status" data-setup-ready="" className="flex flex-col items-start gap-3">
       <span className="flex items-center gap-2 text-[14px] font-medium leading-5 text-ink">
-        <span aria-hidden="true" className="flex size-5 items-center justify-center rounded-full bg-success text-success-ink"><Check size={12} strokeWidth={2.5} /></span>
+        <span aria-hidden="true" className="flex size-5 items-center justify-center rounded-full bg-success"><Check size={12} strokeWidth={2.5} /></span>
         {t("serverSetup.ready", { name })}
       </span>
       <p className={BODY}>{t("serverSetup.readyLine", { name })}</p>
@@ -246,7 +245,8 @@ export function ServerSetup({ advanced, manual, byHand, onByHand, onFinished }: 
   }
 
   const target = hosts?.length && chosen !== OTHER ? chosen : typed;
-  const parsed = sshTarget(target);
+  // Main checks the address for real; here it only needs to look like one to enable Set up.
+  const host = /^[^\s@]*@?[^\s@]+$/.test(target.trim()) ? hostOf(target.trim()) : null;
   const input: InstallInput = {
     target, name: name.trim(),
     ...(advanced && numberOr(sshPort, undefined) !== undefined ? { sshPort: numberOr(sshPort, undefined) } : {}),
@@ -290,9 +290,9 @@ export function ServerSetup({ advanced, manual, byHand, onByHand, onFinished }: 
     );
   }
 
-  const label = parsed.ok ? parsed.host : null;
+  const label = host;
   return (
-    <form data-setup-pick="" className="flex flex-col gap-4" onSubmit={(event) => { event.preventDefault(); if (parsed.ok) start(input); }}>
+    <form data-setup-pick="" className="flex flex-col gap-4" onSubmit={(event) => { event.preventDefault(); if (host) start(input); }}>
       <HostPicker hosts={hosts} chosen={chosen} onChoose={setChosen} typed={typed} onType={setTyped} disabled={false} />
       <SettingsField label={t("serverSetup.name")}>
         <input data-setup-name="" value={name} maxLength={60} onChange={(event) => setName(event.target.value)} placeholder={label ?? t("serverSetup.namePlaceholder")} dir="auto" autoComplete="off" className={SETTINGS_INPUT} />
@@ -302,16 +302,16 @@ export function ServerSetup({ advanced, manual, byHand, onByHand, onFinished }: 
           <input data-setup-ssh-port="" inputMode="numeric" value={sshPort} onChange={(event) => setSshPort(event.target.value.replace(/\D/g, "").slice(0, 5))} placeholder="22" className={SETTINGS_INPUT} />
         </SettingsField>
         <SettingsField label={t("serverSetup.port")}>
-          <input data-setup-port="" inputMode="numeric" value={port} onChange={(event) => setPort(event.target.value.replace(/\D/g, "").slice(0, 5))} placeholder={String(DEFAULT_REMOTE_PORT)} className={SETTINGS_INPUT} />
+          <input data-setup-port="" inputMode="numeric" value={port} onChange={(event) => setPort(event.target.value.replace(/\D/g, "").slice(0, 5))} placeholder={String(SETUP_DEFAULTS.port)} className={SETTINGS_INPUT} />
         </SettingsField>
         <div className="col-span-full">
           <SettingsField label={t("serverSetup.folder")} hint={t("serverSetup.folderHint")}>
-            <input data-setup-folder="" value={folder} onChange={(event) => setFolder(event.target.value)} placeholder={DEFAULT_INSTALL_FOLDER} dir="ltr" autoComplete="off" spellCheck={false} className={cn(SETTINGS_INPUT, "font-mono")} />
+            <input data-setup-folder="" value={folder} onChange={(event) => setFolder(event.target.value)} placeholder={SETUP_DEFAULTS.folder} dir="ltr" autoComplete="off" spellCheck={false} className={cn(SETTINGS_INPUT, "font-mono")} />
           </SettingsField>
         </div>
       </div>}
       <span className="flex flex-wrap items-center gap-2">
-        <button type="submit" data-setup-start="" disabled={!parsed.ok} className="ui-button ui-button-primary">{label ? t("serverSetup.setUp", { host: label }) : t("serverSetup.setUpPlain")}</button>
+        <button type="submit" data-setup-start="" disabled={!host} className="ui-button ui-button-primary">{label ? t("serverSetup.setUp", { host: label }) : t("serverSetup.setUpPlain")}</button>
         <button type="button" data-setup-by-hand="" className="settings-quiet cursor-pointer" onClick={() => onByHand(true)}>{advanced ? t("serverSetup.copyCommands") : t("serverSetup.byHand")}</button>
       </span>
     </form>

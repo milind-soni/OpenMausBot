@@ -570,13 +570,13 @@ const __APP_VERSION__: string;
        * person's ssh config, the install's progress, and the tunnels to servers set up this way, by saved-entry id.
        * Absent in older desktop builds and on any other page. */
       serverInstall?: {
-        hosts(): Promise<import("../../electron/server-install.mjs").SshHost[]>;
-        start(input: import("../../electron/server-install.mjs").InstallInput): Promise<import("../../electron/server-install.mjs").InstallView>;
-        cancel(): Promise<import("../../electron/server-install.mjs").InstallView>;
+        hosts(): Promise<import("../../shared/server-setup.ts").SshHost[]>;
+        start(input: import("../../shared/server-setup.ts").InstallInput): Promise<import("../../shared/server-setup.ts").InstallView>;
+        cancel(): Promise<import("../../shared/server-setup.ts").InstallView>;
         reconnect(id: string): Promise<boolean>;
         uninstall(id: string, removeData?: boolean): Promise<{ ok: true } | { ok: false; problem: string }>;
-        onState(cb: (view: import("../../electron/server-install.mjs").InstallView) => void): () => void;
-        onTunnels(cb: (view: Record<string, import("../../electron/server-install.mjs").TunnelState>) => void): () => void;
+        onState(cb: (view: import("../../shared/server-setup.ts").InstallView) => void): () => void;
+        onTunnels(cb: (view: Record<string, import("../../shared/server-setup.ts").TunnelState>) => void): () => void;
       };
       /** Saved apps as launchers on this computer (electron/app-install/), this computer's own page only: a bundle in
        * ~/Applications/MausBot Apps (macOS), a Start menu shortcut (Windows), a desktop entry (Linux), each opening

@@ -1,7 +1,7 @@
 import { serverTransport, tailnetMismatch, tailnetSuffix } from "../../electron/server-address.mjs";
 import { vpsServerId, type BotComputerState } from "../../shared/bot-computers";
 import type { ServerInstall, ServerStatus } from "../../electron/server-status.mjs";
-import type { InstallInput, TunnelState } from "../../electron/server-install.mjs";
+import type { InstallInput, TunnelState } from "../../shared/server-setup.ts";
 import type { CompanionState, PhoneDevice } from "./companion-types";
 import type { PublicPhone } from "./phones";
 import { kindFromLabel, resolveSessionDeviceKind, type SessionDeviceKind } from "../../shared/session-device.ts";

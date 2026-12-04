@@ -4,8 +4,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { SETUP_DEFAULTS } from "../shared/server-setup.ts";
 import {
-  installScript, nodePlatform, offeredHost, parseFacts, parseLine, parseSshG, preflightScript, preflightVerdict, redact, serviceLayout,
+  DEFAULT_INSTALL_FOLDER, DEFAULT_REMOTE_PORT, installScript, nodePlatform, offeredHost, parseFacts, parseLine, parseSshG, preflightScript, preflightVerdict, redact, serviceLayout,
   shellQuote, sshConfigHosts, sshConfigIncludes, sshProblem, sshTarget, startScript, uninstallScript, userLaunchdPlist, userSystemdUnit, validFolder,
 } from "./server-install-plan.mjs";
 
@@ -142,4 +143,8 @@ test("ssh's words for a failed connection", () => {
   assert.equal(sshProblem("@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key verification failed."), "hostKey");
   assert.equal(sshProblem("kex_exchange_identification: read: Connection reset by peer"), "unreachable");
   assert.equal(sshProblem("something new"), "other");
+});
+
+test("the renderer's Advanced defaults are the install's", () => {
+  assert.deepEqual(SETUP_DEFAULTS, { folder: DEFAULT_INSTALL_FOLDER, port: DEFAULT_REMOTE_PORT });
 });

@@ -15,7 +15,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { parseServerInput } from "../electron/server-address.mjs";
-import type { InstallInput, InstallView, SshHost, TunnelState } from "../electron/server-install.mjs";
+import type { InstallInput, InstallView, SshHost, TunnelState } from "../shared/server-setup.ts";
 import { SettingsModal } from "@/components/SettingsModal";
 import { overrideDeviceMap } from "@/components/devices/DeviceMap";
 import type { CompanionState } from "@/lib/companion-types";
