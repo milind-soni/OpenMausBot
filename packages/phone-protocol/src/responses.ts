@@ -171,6 +171,8 @@ export interface LoopbackSessionResponse {
   scopes: ReadonlyArray<"admin" | "client">;
   environmentId: string;
   trust?: "service";
+  /** Whose reactions are this person's, where several people share the workspace. */
+  reactor?: string;
 }
 
 /** GET /api/auth/session for a signed-in session, a paired phone's included. Optional fields are absent, never false. */

@@ -108,4 +108,16 @@ describe("room speaker names", () => {
     expect(solo).not.toContain(">Olive<");
     expect(solo).not.toContain(">Ada<");
   });
+
+  it("names the others' lines for the person at this computer, who has no session but still gets a key", () => {
+    const said = (sender: { name: string; id: string }, text: string): Message => ({ ...line(text, "user", text), sender });
+    viewer.reactor = "loopback";
+    const html = markup([
+      said({ name: "Olive", id: "p_olive" }, "can you check the draft"),
+      // A line this computer sent carries no sender: it is the viewer's own, never labelled.
+      line("u2", "user", "on my side too"),
+    ]);
+    expect(html).toContain(">Olive<");
+    expect(html).not.toContain(">Ada<");
+  });
 });

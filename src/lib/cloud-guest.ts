@@ -36,14 +36,22 @@ export function useCanWriteIn(threadId: string, level?: string): boolean | null 
   return level === "view" ? false : allowed;
 }
 
+/** The key the server gives this viewer's reactions, or null where it names none (a server one person uses). A device
+ * at this computer has no session, but a shared server still keys it apart from everyone else's. */
+export function reactorOf(state: SessionState | null): string | null {
+  if (!state || (state.kind !== "session" && state.kind !== "loopback")) return null;
+  return state.reactor ?? null;
+}
+
 let reactor = "user";
 let reactorRead: Promise<void> | null = null;
 const reactorListeners = new Set<() => void>();
 function subscribeReactor(listener: () => void): () => void {
   reactorListeners.add(listener);
   reactorRead ??= read().then((state) => {
-    if (state?.kind !== "session" || !state.reactor) return;
-    reactor = state.reactor;
+    const key = reactorOf(state);
+    if (!key) return;
+    reactor = key;
     for (const notify of reactorListeners) notify();
   });
   return () => reactorListeners.delete(listener);

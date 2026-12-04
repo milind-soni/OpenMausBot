@@ -16,7 +16,7 @@ export interface EnvironmentDescriptor {
 export interface TeamSession { id: string; name: string; role: string }
 
 export type SessionState =
-  | { kind: "loopback"; trust?: "service" }
+  | { kind: "loopback"; trust?: "service"; reactor?: string }
   | { kind: "session"; id: string; label: string; email?: string; scopes: string[]; expiresAt: number; cloudGuest?: true; openedThreads?: string[]; reactor?: string; team?: TeamSession; teamSignIn?: string }
   | { kind: "unauthenticated"; error: string; errorKey?: string }
   | { kind: "unreachable"; error: string };
@@ -76,7 +76,7 @@ export async function readSessionState(fetchImpl: typeof serverFetch = serverFet
       } : {}),
     };
   }
-  return record.trust === "service" ? { kind: "loopback", trust: "service" } : { kind: "loopback" };
+  return record.trust === "service" ? { kind: "loopback", trust: "service" } : { kind: "loopback", ...(typeof record.reactor === "string" ? { reactor: record.reactor } : {}) };
 }
 
 function teamSessionOf(value: unknown): TeamSession | null {
