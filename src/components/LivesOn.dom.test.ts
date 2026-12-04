@@ -102,7 +102,7 @@ it("opens My Cloud to make the bot while the two places aren't listed together",
   said = { v: 1, available: true, on: false, here: "computer", other: null };
   await renderMenu();
   await choose();
-  expect(q("[data-new-bot-place=cloud]")!.textContent).toBe("My CloudWorks while this computer is off");
+  expect(q("[data-new-bot-place=cloud]")!.textContent).toBe("My CloudWorks when this computer is off");
   await act(async () => q("[data-new-bot-place=cloud]")!.click());
   await settle();
   expect(environments.newBotThere).toHaveBeenCalledWith("my-cloud");
