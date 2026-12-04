@@ -2163,7 +2163,7 @@ function createWindow({ deferNavigation = false } = {}) {
   if (desktopRemoteAccess) {
     win.loadURL(serverReady ? `http://127.0.0.1:${SERVER_PORT}` : buildErrorPage({ allPortsOccupied: serverStartConflictOnly, logDir: LOG_DIR }, nativeText));
   } else if (remote) {
-    void win.loadURL(remote.origin).catch(() => {});
+    void (remote.ssh ? sshServers.ready(remote.id, 15_000) : Promise.resolve()).then(() => win.loadURL(remote.origin)).catch(() => {});
   } else if (app.isPackaged) {
     win.loadURL(serverReady ? `http://127.0.0.1:${SERVER_PORT}` : buildErrorPage({ allPortsOccupied: serverStartConflictOnly, logDir: LOG_DIR, keepTrying: alwaysOnHome.on() }, nativeText));
   } else {

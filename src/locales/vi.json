@@ -6632,5 +6632,6 @@
   "serverSetup.uninstallFailed": "Không gỡ cài đặt được {name}. Kiểm tra máy tính này có kết nối tới máy đó qua SSH được không, rồi thử lại.",
   "serverSetup.update": "Cập nhật",
   "serverSetup.setUpAgain": "Thiết lập lại",
-  "serverSetup.fail.rolledBack": "Phiên bản mới không khởi động được trên {host}, nên máy đã quay về phiên bản trước."
+  "serverSetup.fail.rolledBack": "Phiên bản mới không khởi động được trên {host}, nên máy đã quay về phiên bản trước.",
+  "devicesPage.updateAll.why.sshRow": "Dùng \"Cập nhật\" trên hàng của máy đó"
 }

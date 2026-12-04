@@ -97,7 +97,8 @@ export function createServerInstall({ client, tunnels, environments, save, fetch
       const descriptor = await (await fetchImpl(`${origin}/.well-known/openmausbot/environment`, { signal: AbortSignal.timeout(6_000) })).json();
       if (typeof descriptor?.environmentId !== "string") throw new Stop("notMausBot");
       if (descriptor.environmentId === await ownEnvironmentId()) throw new Stop("itself");
-      const label = name || existing?.name || descriptor.label || target;
+      // The Host name the person picked is the name they know it by; an address typed in is not.
+      const label = name || existing?.name || (target.includes("@") ? descriptor.label || target : target);
       // Set up again on a server this app is still signed in to: no new sign-in to pile up there.
       if (existing && await signedIn(origin)) return { id: save({ id: entryId, origin, name: label, ssh }), name: label, version: descriptor.version ?? null };
       const minted = await fetchImpl(`${origin}/api/auth/pairing`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ label: deviceLabel }), signal: AbortSignal.timeout(10_000) });

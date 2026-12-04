@@ -12480,5 +12480,6 @@
   "serverSetup.uninstallFailed": "ถอนการติดตั้ง {name} ไม่ได้ ตรวจสอบว่าคอมพิวเตอร์เครื่องนี้เข้าถึงเครื่องนั้นผ่าน SSH ได้ แล้วลองอีกครั้ง",
   "serverSetup.update": "อัปเดต",
   "serverSetup.setUpAgain": "ตั้งค่าอีกครั้ง",
-  "serverSetup.fail.rolledBack": "เวอร์ชันใหม่ไม่เริ่มทำงานบน {host} จึงกลับไปใช้เวอร์ชันเดิม"
+  "serverSetup.fail.rolledBack": "เวอร์ชันใหม่ไม่เริ่มทำงานบน {host} จึงกลับไปใช้เวอร์ชันเดิม",
+  "devicesPage.updateAll.why.sshRow": "ใช้ปุ่มอัปเดตในแถวของเครื่องนั้น"
 }

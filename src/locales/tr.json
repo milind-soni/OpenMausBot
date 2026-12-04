@@ -6452,5 +6452,6 @@
   "serverSetup.uninstallFailed": "{name} kaldırılamadı. Bu bilgisayarın SSH ile ona ulaşabildiğini kontrol edin, ardından tekrar deneyin.",
   "serverSetup.update": "Güncelle",
   "serverSetup.setUpAgain": "Yeniden kur",
-  "serverSetup.fail.rolledBack": "Yeni sürüm {host} makinesinde başlamadı, bu yüzden önceki sürüme geri dönüldü."
+  "serverSetup.fail.rolledBack": "Yeni sürüm {host} makinesinde başlamadı, bu yüzden önceki sürüme geri dönüldü.",
+  "devicesPage.updateAll.why.sshRow": "Satırındaki Güncelle düğmesini kullanın"
 }

@@ -12787,5 +12787,6 @@
   "serverSetup.uninstallFailed": "Impossibile disinstallare {name}. Controlla che questo computer possa raggiungerlo tramite SSH, poi riprova.",
   "serverSetup.update": "Aggiorna",
   "serverSetup.setUpAgain": "Configura di nuovo",
-  "serverSetup.fail.rolledBack": "La nuova versione non si è avviata su {host}, quindi è tornata quella di prima."
+  "serverSetup.fail.rolledBack": "La nuova versione non si è avviata su {host}, quindi è tornata quella di prima.",
+  "devicesPage.updateAll.why.sshRow": "Usa Aggiorna nella sua riga"
 }

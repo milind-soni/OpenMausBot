@@ -12943,5 +12943,6 @@
   "serverSetup.uninstallFailed": "{name} をアンインストールできませんでした。このコンピューターから SSH で接続できることを確認してから、もう一度お試しください。",
   "serverSetup.update": "更新",
   "serverSetup.setUpAgain": "もう一度セットアップ",
-  "serverSetup.fail.rolledBack": "{host} で新しいバージョンが起動しなかったため、以前のバージョンに戻しました。"
+  "serverSetup.fail.rolledBack": "{host} で新しいバージョンが起動しなかったため、以前のバージョンに戻しました。",
+  "devicesPage.updateAll.why.sshRow": "その行の「更新」を使ってください"
 }

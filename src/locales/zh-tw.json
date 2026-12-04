@@ -12566,5 +12566,6 @@
   "serverSetup.uninstallFailed": "無法解除安裝 {name}。請確認這台電腦能透過 SSH 連到它，然後再試一次。",
   "serverSetup.update": "更新",
   "serverSetup.setUpAgain": "重新設定",
-  "serverSetup.fail.rolledBack": "新版本沒有在 {host} 上啟動，因此已恢復為原本的版本。"
+  "serverSetup.fail.rolledBack": "新版本沒有在 {host} 上啟動，因此已恢復為原本的版本。",
+  "devicesPage.updateAll.why.sshRow": "請使用該列的「更新」"
 }

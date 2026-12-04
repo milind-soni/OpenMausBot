@@ -7651,5 +7651,6 @@
   "serverSetup.uninstallFailed": "Nie można odinstalować: {name}. Sprawdź, czy ten komputer ma do niego dostęp przez SSH, a potem spróbuj ponownie.",
   "serverSetup.update": "Zaktualizuj",
   "serverSetup.setUpAgain": "Skonfiguruj ponownie",
-  "serverSetup.fail.rolledBack": "Nowa wersja nie uruchomiła się na maszynie {host}, więc przywrócono poprzednią."
+  "serverSetup.fail.rolledBack": "Nowa wersja nie uruchomiła się na maszynie {host}, więc przywrócono poprzednią.",
+  "devicesPage.updateAll.why.sshRow": "Użyj „Zaktualizuj” w jego wierszu"
 }

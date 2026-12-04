@@ -12800,5 +12800,6 @@
   "serverSetup.uninstallFailed": "Tidak dapat mencopot {name}. Pastikan komputer ini bisa menjangkaunya melalui SSH, lalu coba lagi.",
   "serverSetup.update": "Perbarui",
   "serverSetup.setUpAgain": "Siapkan lagi",
-  "serverSetup.fail.rolledBack": "Versi baru tidak berjalan di {host}, jadi mesin itu kembali ke versi sebelumnya."
+  "serverSetup.fail.rolledBack": "Versi baru tidak berjalan di {host}, jadi mesin itu kembali ke versi sebelumnya.",
+  "devicesPage.updateAll.why.sshRow": "Gunakan Perbarui di barisnya"
 }

@@ -104,6 +104,18 @@ test("a fresh Linux machine: install, start, tunnel, pair, then saved with its s
   assert.deepEqual(JSON.parse(redeem.init.body), { code: "ABCD-EFGH-JKLM", cookie: true, label: "laptop" });
 });
 
+test("a server picked by its Host name is called that; one typed as an address, what it calls itself", async () => {
+  for (const [target, name] of [["box", "box"], ["maus@10.0.0.5", "box-label"]]) {
+    const net = fakeFetch();
+    const inner = net.fetch;
+    net.fetch = async (url, init) => (url.endsWith("/environment") ? json(200, { environmentId: "env-remote", label: "box-label", version: "0.1.193" }) : inner(url, init));
+    const { install, saved, settled } = setup({ net });
+    install.start({ target });
+    assert.equal((await settled()).status, "done");
+    assert.equal(saved[0].name, name);
+  }
+});
+
 test("running it again on a server already up to date skips the restart and keeps the saved entry and port", async () => {
   const environments = [{ id: "kept", name: "Box", origin: "http://127.0.0.1:47555", ssh: { target: "box", remotePort: 8801, localPort: 47_555, folder: ".openmausbot-server" } }];
   const facts = LINUX.map((fact) => (fact === "installed=none" ? "installed=0.1.193" : fact === "running=no" ? "running=yes" : fact === "port=none" ? "port=8801" : fact));

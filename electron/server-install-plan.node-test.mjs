@@ -109,6 +109,7 @@ test("service files quote paths with spaces, quotes, % and $, and refuse line br
   assert.match(unit, /^ExecStart="\/home\/it's 100%% \$\$me\/\.openmausbot-server\/node\/24\.22\.0\/bin\/node" .* "serve" "--port" "8801" "--data-dir" /m);
   assert.match(unit, /^Environment="OMB_DATA_DIR=\/home\/it's 100%% \$\$me\/\.openmausbot-server\/data"$/m);
   assert.match(unit, /^WantedBy=default\.target$/m);
+  assert.match(unit, /^Environment="OMB_INSTALLED_BY=desktop-ssh"$/m, "the server knows this app updates it");
   assert.doesNotMatch(unit, /^User=/m);
   const plist = userLaunchdPlist(serviceLayout({ home: "/Users/a&b <c>", port: 8799 }));
   assert.match(plist, /<string>\/Users\/a&amp;b &lt;c&gt;\/\.openmausbot-server\/data<\/string>/);

@@ -8171,5 +8171,6 @@
   "serverSetup.uninstallFailed": "{name}을(를) 제거할 수 없어요. 이 컴퓨터에서 SSH로 연결할 수 있는지 확인한 뒤 다시 시도하세요.",
   "serverSetup.update": "업데이트",
   "serverSetup.setUpAgain": "다시 설정",
-  "serverSetup.fail.rolledBack": "{host}에서 새 버전이 시작되지 않아 이전 버전으로 되돌렸어요."
+  "serverSetup.fail.rolledBack": "{host}에서 새 버전이 시작되지 않아 이전 버전으로 되돌렸어요.",
+  "devicesPage.updateAll.why.sshRow": "해당 행에서 업데이트를 누르세요"
 }

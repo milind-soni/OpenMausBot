@@ -6,13 +6,14 @@
 //   OMB_SSH_INSTALL_E2E=1 node deploy/e2e/ssh-install.mjs [version] [an older version to update from]
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServerInstall } from "../../electron/server-install.mjs";
 import { freeLoopbackPort } from "../../electron/server-install-main.mjs";
 import { createSshClient } from "../../electron/ssh-client.mjs";
 import { createSshTunnels } from "../../electron/ssh-tunnels.mjs";
+import { startBox } from "./ssh-box.mjs";
 
 if (process.env.OMB_SSH_INSTALL_E2E !== "1") {
   console.log("Set OMB_SSH_INSTALL_E2E=1 to run this against a throwaway Docker container.");
@@ -20,44 +21,15 @@ if (process.env.OMB_SSH_INSTALL_E2E !== "1") {
 }
 const version = process.argv[2] ?? JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version;
 const from = process.argv[3] ?? null;
-const IMAGE = "omb-ssh-install-e2e:1";
-const NAME = `omb-ssh-install-e2e-${process.pid}`;
-const DOCKERFILE = `FROM ubuntu:24.04
-ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv dbus dbus-user-session openssh-server curl ca-certificates \\
- && rm -rf /var/lib/apt/lists/* && useradd --create-home --shell /bin/bash maus && install -d -m 700 -o maus -g maus /home/maus/.ssh \\
- && systemctl enable ssh && sed -i 's/^#\\?PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config
-STOPSIGNAL SIGRTMIN+3
-CMD ["/sbin/init"]
-`;
-const docker = (...args) => execFileSync("docker", args, { encoding: "utf8", stdio: ["pipe", "pipe", "inherit"] });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const home = mkdtempSync(join(tmpdir(), "omb-ssh-e2e-"));
 let tunnels = null;
+let box = null;
 
 try {
-  execFileSync("docker", ["build", "-q", "-t", IMAGE, "-"], { input: DOCKERFILE, stdio: ["pipe", "ignore", "inherit"] });
-  docker("run", "-d", "--name", NAME, "--privileged", "--cgroupns=host", "-v", "/sys/fs/cgroup:/sys/fs/cgroup:rw", "-p", "127.0.0.1::22", IMAGE);
-  const sshPort = Number(docker("port", NAME, "22/tcp").trim().split(":").pop());
-  mkdirSync(join(home, ".ssh"), { mode: 0o700 });
-  const key = join(home, ".ssh", "e2e_key");
-  execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "omb-e2e", "-f", key]);
-  docker("cp", `${key}.pub`, `${NAME}:/home/maus/.ssh/authorized_keys`);
-  docker("exec", NAME, "sh", "-c", "chown maus:maus /home/maus/.ssh/authorized_keys && chmod 600 /home/maus/.ssh/authorized_keys");
-  writeFileSync(join(home, ".ssh", "config"), [
-    "Host e2e-box",
-    "  HostName 127.0.0.1",
-    `  Port ${sshPort}`,
-    "  User maus",
-    `  IdentityFile ${key}`,
-    "  IdentitiesOnly yes",
-    "  IdentityAgent none",
-    `  UserKnownHostsFile ${join(home, ".ssh", "known_hosts")}`,
-    "Host github",
-    "  HostName github.com",
-    "",
-  ].join("\n"));
-  for (let i = 0; i < 30 && !/running|degraded/.test(docker("exec", NAME, "sh", "-c", "systemctl is-system-running || true")); i++) await sleep(1000);
+  box = await startBox(home);
+  const { docker } = box;
+  const NAME = box.name;
 
   const client = createSshClient({ dir: join(home, "app-data", "ssh-servers"), home });
   const hosts = await client.hosts();
@@ -146,6 +118,6 @@ try {
   console.log("ssh install e2e: passed");
 } finally {
   tunnels?.stopAll();
-  try { execFileSync("docker", ["rm", "-f", NAME], { stdio: "ignore" }); } catch {}
+  box?.stop();
   rmSync(home, { recursive: true, force: true });
 }

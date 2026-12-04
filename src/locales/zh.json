@@ -12454,5 +12454,6 @@
   "serverSetup.uninstallFailed": "无法卸载 {name}。请确认这台电脑能通过 SSH 访问它，然后重试。",
   "serverSetup.update": "更新",
   "serverSetup.setUpAgain": "重新设置",
-  "serverSetup.fail.rolledBack": "新版本没有在 {host} 上启动，因此已恢复为原来的版本。"
+  "serverSetup.fail.rolledBack": "新版本没有在 {host} 上启动，因此已恢复为原来的版本。",
+  "devicesPage.updateAll.why.sshRow": "请使用该行的「更新」"
 }

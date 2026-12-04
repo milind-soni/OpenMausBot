@@ -4652,5 +4652,6 @@
   "serverSetup.uninstallFailed": "Не вдалося видалити {name}. Перевірте, що цей комп'ютер може під'єднатися до нього через SSH, а потім спробуйте ще раз.",
   "serverSetup.update": "Оновити",
   "serverSetup.setUpAgain": "Налаштувати знову",
-  "serverSetup.fail.rolledBack": "Нова версія не запустилася на машині {host}, тому там знову працює попередня."
+  "serverSetup.fail.rolledBack": "Нова версія не запустилася на машині {host}, тому там знову працює попередня.",
+  "devicesPage.updateAll.why.sshRow": "Натисніть «Оновити» в його рядку"
 }

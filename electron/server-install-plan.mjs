@@ -265,7 +265,7 @@ export function serviceLayout({ home, folder = DEFAULT_INSTALL_FOLDER, port }) {
   return {
     root, dataDir,
     command: [node, `${root}/current/node_modules/openmausbot/dist-server/openmausbot.js`, "serve", "--port", String(port), "--data-dir", dataDir],
-    env: { HOME: home, OMB_DATA_DIR: dataDir, PATH: `${root}/node/${NODE_PIN.version}/bin:${home}/.local/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin` },
+    env: { HOME: home, OMB_DATA_DIR: dataDir, OMB_INSTALLED_BY: "desktop-ssh", PATH: `${root}/node/${NODE_PIN.version}/bin:${home}/.local/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin` },
     log: `${root}/logs/service.log`,
   };
 }

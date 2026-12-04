@@ -13040,5 +13040,6 @@
   "serverSetup.uninstallFailed": "Couldn't uninstall {name}. Check that this computer can reach it over SSH, then try again.",
   "serverSetup.update": "Update",
   "serverSetup.setUpAgain": "Set up again",
-  "serverSetup.fail.rolledBack": "The new version didn't start on {host}, so it's back on the one it had."
+  "serverSetup.fail.rolledBack": "The new version didn't start on {host}, so it's back on the one it had.",
+  "devicesPage.updateAll.why.sshRow": "Use Update on its row"
 }

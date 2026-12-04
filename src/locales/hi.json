@@ -4237,5 +4237,6 @@
   "serverSetup.uninstallFailed": "{name} अनइंस्टॉल नहीं कर सके। जाँचें कि यह कंप्यूटर SSH से उस तक पहुँच सकता है, फिर दोबारा कोशिश करें।",
   "serverSetup.update": "अपडेट करें",
   "serverSetup.setUpAgain": "फिर से सेट अप करें",
-  "serverSetup.fail.rolledBack": "{host} पर नया वर्शन शुरू नहीं हुआ, इसलिए वह पिछले वर्शन पर लौट आया है।"
+  "serverSetup.fail.rolledBack": "{host} पर नया वर्शन शुरू नहीं हुआ, इसलिए वह पिछले वर्शन पर लौट आया है।",
+  "devicesPage.updateAll.why.sshRow": "उसकी पंक्ति में \"अपडेट करें\" इस्तेमाल करें"
 }

@@ -2102,5 +2102,6 @@
   "serverSetup.uninstallFailed": "حذف نصب {name} ممکن نشد. بررسی کنید که این کامپیوتر از طریق SSH به آن دسترسی دارد، سپس دوباره تلاش کنید.",
   "serverSetup.update": "به‌روزرسانی",
   "serverSetup.setUpAgain": "راه‌اندازی دوباره",
-  "serverSetup.fail.rolledBack": "نسخه جدید روی {host} شروع به کار نکرد، پس به نسخه قبلی برگشت."
+  "serverSetup.fail.rolledBack": "نسخه جدید روی {host} شروع به کار نکرد، پس به نسخه قبلی برگشت.",
+  "devicesPage.updateAll.why.sshRow": "از «به‌روزرسانی» در ردیف آن استفاده کنید"
 }

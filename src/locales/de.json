@@ -4804,5 +4804,6 @@
   "serverSetup.uninstallFailed": "{name} konnte nicht deinstalliert werden. Prüfe, ob dieser Computer ihn per SSH erreicht, und versuche es dann erneut.",
   "serverSetup.update": "Aktualisieren",
   "serverSetup.setUpAgain": "Erneut einrichten",
-  "serverSetup.fail.rolledBack": "Die neue Version ist auf {host} nicht gestartet, daher läuft dort wieder die vorherige."
+  "serverSetup.fail.rolledBack": "Die neue Version ist auf {host} nicht gestartet, daher läuft dort wieder die vorherige.",
+  "devicesPage.updateAll.why.sshRow": "Nutze „Aktualisieren“ in seiner Zeile"
 }

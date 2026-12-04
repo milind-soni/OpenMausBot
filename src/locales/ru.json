@@ -7705,5 +7705,6 @@
   "serverSetup.uninstallFailed": "Не удалось удалить {name}. Проверьте, что этот компьютер может подключиться к нему по SSH, затем попробуйте снова.",
   "serverSetup.update": "Обновить",
   "serverSetup.setUpAgain": "Настроить заново",
-  "serverSetup.fail.rolledBack": "Новая версия не запустилась на машине {host}, поэтому там снова работает прежняя."
+  "serverSetup.fail.rolledBack": "Новая версия не запустилась на машине {host}, поэтому там снова работает прежняя.",
+  "devicesPage.updateAll.why.sshRow": "Нажмите «Обновить» в его строке"
 }
