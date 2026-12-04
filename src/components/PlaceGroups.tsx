@@ -106,7 +106,7 @@ export function PlaceGroups({ list, simple, dispatch, row, Item }: { list: Place
     {others.map((place) => {
       const { own } = place, id = groupId(own.key), folded = list.grouped && list.collapsed(id);
       const { loose, departments } = layPlaceGroup(place.bots, own.sections, (bot) => bot.placedFrom.chief === true);
-      return <div key={own.key} data-place-group={own.key} data-place-dimmed={place.health.dim || undefined} className={cn("flex flex-col", simple ? "gap-0.5" : "gap-0.5")}>
+      return <div key={own.key} data-place-group={own.key} data-place-dimmed={place.health.dim || undefined} className="flex flex-col gap-0.5">
         {list.icons ? <SidebarRailSeparator /> : list.grouped ? header(list, place, simple, dispatch, false)
           // One place alone has no header to carry its state: the line stands at the top of its list.
           : place.health.line && <p role="status" data-place-health="" className="px-2.5 pb-1 pt-0.5 text-[12px] leading-4 text-ink-tertiary">{place.health.line}</p>}

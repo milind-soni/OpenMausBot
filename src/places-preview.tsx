@@ -5,7 +5,7 @@
 //  person's own) &mini=ready|reconnecting|offline|signed-out|outdated|kept (kept: rows read back from disk after a
 //  restart) &cloud=ready|asleep|waking|signed-out &team=1 (a team's Cloud on the rail too, which the list never holds)
 //  &mode=simple|advanced &skin=midnight|daylight &lang=<locale> &width=<px> &place=<key> (the pill's choice)
-//  &open=filter|menu|search (opens that once the page is up) &q=<words> (with open=search)
+//  &icons=1 (the avatars-only sidebar) &open=filter|menu|search|namemenu (opens that once the page is up) &q=<words> (with open=search)
 import { StrictMode, useReducer } from "react";
 import { createRoot } from "react-dom/client";
 import type { RailPlace, RailState } from "../electron/cloud-rail.mjs";
@@ -21,7 +21,7 @@ import "./styles.css";
 
 const params = new URLSearchParams(location.search);
 const one = <T extends string>(name: string, values: readonly T[]): T => values.find((value) => value === params.get(name)) ?? values[0]!;
-const flag = params.get("flag") !== "0", count = Number(params.get("places") ?? 3), width = Number(params.get("width")) || null;
+const flag = params.get("flag") !== "0", icons = params.get("icons") === "1", count = Number(params.get("places") ?? 3), width = Number(params.get("width")) || null;
 const mini = one("mini", ["ready", "reconnecting", "offline", "signed-out", "outdated", "kept"] as const);
 const cloud = one("cloud", ["ready", "asleep", "waking", "signed-out"] as const);
 setAdvancedMode(params.get("mode") === "advanced");
@@ -105,7 +105,7 @@ function Gallery() {
     <StoreContext.Provider value={value as never}>
       <div className="flex h-dvh w-full overflow-hidden bg-app text-ink" data-preview-covered={covered || undefined} style={width ? { width } : undefined}>
         {!covered && <div className="relative flex w-[44px] shrink-0 flex-col items-center border-e border-hairline/60 bg-sidebar pt-3 max-sm:hidden"><PlacesRail chrome /></div>}
-        <div className="flex h-full w-[280px] shrink-0 max-sm:w-full"><Sidebar open onClose={() => {}} /></div>
+        <div className={icons ? "flex h-full shrink-0" : "flex h-full w-[280px] shrink-0 max-sm:w-full"}><Sidebar open onClose={() => {}} collapseToIcons={icons} /></div>
         <main className="relative flex min-w-0 flex-1 flex-col bg-canvas max-sm:hidden">
           {selected && <div className="flex h-[50px] shrink-0 items-center gap-2 px-4"><BotAvatar bot={selected} size={24} /><span className="truncate text-[14px] font-medium text-ink">{selected.name}</span></div>}
         </main>
@@ -121,6 +121,7 @@ const opened = params.get("open");
 window.setTimeout(() => {
   if (opened === "filter") click("[data-place-filter]");
   if (opened === "menu") click(`[data-place-header="${params.get("of") ?? MINI}"] [data-place-menu-button]`);
+  if (opened === "namemenu") { const account = document.querySelector<HTMLElement>("[data-sidebar-account]"); (account?.closest("button") ?? account)?.click(); }
   if (opened === "search") {
     if (!document.querySelector("aside input[aria-label]")) click('aside button[aria-label="Search bots and messages"]');
     window.setTimeout(() => {
