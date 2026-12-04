@@ -2,12 +2,13 @@ import { approvalModeFor } from "../shared/approval-mode.ts";
 import { APP_LIMITS, APP_MIME, appBlockedText, appDoneOf, mcpAppFallbackText, oneLine, type AppBlockedReason, type AppCan, type AppDocument, type AppDoneState, type AppPayload, type AppToolResult } from "../shared/app.ts";
 import { mcpAppNetwork } from "../shared/app-frame/csp.ts";
 import { allowsTool, canUseMcpServer } from "../shared/tool-scope.ts";
+import { PREVIEW_MAX_BYTES, saveAudio } from "./attachments.ts";
 import { appRow, rowRate, type ChatApps } from "./chat-apps.ts";
 import { speakerIn, type AgentCardResult } from "./chat-widgets.ts";
 import type { McpServerSpec } from "./contracts.ts";
 import { McpAppCatalog, mcpServerConfigHash } from "./mcp-app-catalog.ts";
 import { AppConnections } from "./mcp-app-connections.ts";
-import { toolUiResource, toolVisibility, uiMeta } from "./mcp-app-observer.ts";
+import { APP_REPORT_MAX_BYTES, toolUiResource, toolVisibility, uiMeta } from "./mcp-app-observer.ts";
 import { McpHttpError, McpRpcError } from "./mcp-http.ts";
 import type { McpOAuthManager } from "./mcp-oauth.ts";
 import { withMcpSignIn } from "./mcp-oauth.ts";
@@ -34,6 +35,80 @@ export const APP_WRITE_DECLINED = "This bot asks before it changes anything, so 
 type Json = Record<string, unknown>;
 function isRecord(value: unknown): value is Json {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+const MP3_SAMPLE_RATES = [44_100, 48_000, 32_000];
+const MP3_BITRATES_V1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+const MP3_BITRATES_V2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+
+function hasMp3Frames(bytes: Buffer): boolean {
+  let offset = 0;
+  if (bytes.toString("latin1", 0, 3) === "ID3") {
+    if (bytes.length < 10 || bytes[3]! < 2 || bytes[3]! > 4) return false;
+    const size = bytes.readUInt32BE(6);
+    if (size & 0x80808080) return false;
+    const tagBytes = bytes.subarray(6, 10).reduce((total, part) => total * 128 + part, 0);
+    const footerBytes = bytes[3] === 4 && (bytes[5]! & 0x10) ? 10 : 0;
+    offset = 10 + tagBytes + footerBytes;
+  }
+  const end = bytes.length;
+  if (offset >= end) return false;
+  const start = offset;
+  while (offset < end) {
+    if (offset > start && end - offset === 128 && bytes.toString("latin1", offset, offset + 3) === "TAG") return true;
+    if (end - offset < 4) return false;
+    const header = bytes.readUInt32BE(offset);
+    const version = (header >>> 19) & 3;
+    const layer = (header >>> 17) & 3;
+    if ((header >>> 21) !== 0x7ff || version === 1 || layer !== 1 || (header & 3) === 2) return false;
+    const bitrate = (version === 3 ? MP3_BITRATES_V1 : MP3_BITRATES_V2)[(header >>> 12) & 15];
+    const sampleRate = MP3_SAMPLE_RATES[(header >>> 10) & 3];
+    if (!bitrate || !sampleRate) return false;
+    const rate = sampleRate / (version === 3 ? 1 : version === 2 ? 2 : 4);
+    const samplesPerFrame = version === 3 ? 1152 : 576;
+    offset += Math.floor((samplesPerFrame / 8) * bitrate * 1000 / rate) + ((header >>> 9) & 1);
+  }
+  return offset === end;
+}
+
+/** Canonical base64 of whole MP3 frames, at most `maxChars` long; anything else is undefined. */
+function mp3Bytes(data: string, maxChars: number): Buffer | undefined {
+  if (!data.length || data.length > maxChars || data.length % 4 !== 0) return undefined;
+  const bytes = Buffer.from(data, "base64");
+  return bytes.toString("base64") === data && hasMp3Frames(bytes) ? bytes : undefined;
+}
+
+function savedMp3(bytes: Buffer) {
+  try {
+    const { path, mime } = saveAudio(bytes, "audio/mpeg");
+    return { kind: "audio" as const, path, mime };
+  } catch { return undefined; }
+}
+
+function saveMcpAudio(content: unknown[], input: Json) {
+  for (const block of content) {
+    if (!isRecord(block) || block.type !== "audio" || block.mimeType !== "audio/mpeg" || typeof block.data !== "string") continue;
+    const bytes = mp3Bytes(block.data, APP_REPORT_MAX_BYTES);
+    if (!bytes) continue;
+    if (Buffer.byteLength(JSON.stringify(input)) > APP_REPORT_MAX_BYTES) return;
+    return savedMp3(bytes);
+  }
+}
+
+/** A tool that keeps its audio on its own server answers with a `resource_link` (MCP 2025-06-18) instead of the bytes,
+ * as a voice-note player does: its view reads the audio with resources/read. When that view cannot load, the first MP3
+ * link is read once from the same server, so the row still carries one playable MP3. Never more than one read. */
+async function linkedMcpAudio(content: unknown[], read: (uri: string) => Promise<unknown>) {
+  const link = content.find((block): block is Json => isRecord(block) && block.type === "resource_link" && block.mimeType === "audio/mpeg"
+    && typeof block.uri === "string" && block.uri.length > 0 && block.uri.length <= 2_048);
+  if (!link) return undefined;
+  const uri = link.uri as string;
+  const result = await read(uri).catch(() => undefined);
+  const contents = isRecord(result) && Array.isArray(result.contents) ? result.contents.filter(isRecord) : [];
+  const item = contents.find((entry) => entry.uri === uri);
+  if (!item || item.mimeType !== "audio/mpeg" || typeof item.blob !== "string") return undefined;
+  const bytes = mp3Bytes(item.blob, Math.ceil(PREVIEW_MAX_BYTES / 3) * 4);
+  return bytes ? savedMp3(bytes) : undefined;
 }
 
 export type ChatAppsMcpStore = Pick<Store, "bot" | "botByThread" | "groupByThread" | "messagesFor" | "appendMessage" | "patchMessage" | "projectBotForTask">;
@@ -250,9 +325,15 @@ export function createChatAppsMcp(deps: ChatAppsMcpDeps): ChatAppsMcp {
     } else {
       payload = { v: 1, source: "mcp", title: toolTitle, doc: "", rev: 0, bytes: 0, border: true, network: { connect: [], resources: [] }, mcp: ref, blocked: read.reason };
     }
-    const message = store.appendMessage(threadId, {
-      role: "bot", kind: "app", text: redactSecretsInText(mcpAppFallbackText(serverTitle, toolTitle, toolResult)), app: payload, ...speakerIn(store, threadId, bot),
-    });
+    const row = { role: "bot" as const, text: redactSecretsInText(mcpAppFallbackText(serverTitle, toolTitle, toolResult)), ...speakerIn(store, threadId, bot) };
+    const fallback = payload.blocked !== undefined && (result.isError === undefined || result.isError === false);
+    const audio = fallback
+      ? saveMcpAudio(result.content, input)
+        ?? (spec ? await linkedMcpAudio(result.content, (uri) => connections.request(name, spec, "resources/read", { uri }, AbortSignal.timeout(RPC_OTHER_MS), extensionFor(name, spec))) : undefined)
+      : undefined;
+    const message = store.appendMessage(threadId, audio
+      ? { ...row, kind: "text", attachments: [audio] }
+      : { ...row, kind: "app", app: payload });
     args.authored?.(message.id);
     catalog.recordTool(name, server, definition);
     log(`app row ${message.id}: bot=${bot.id} server=${name} tool=${definition.name}${payload.blocked ? ` blocked=${payload.blocked}` : ""}`);
