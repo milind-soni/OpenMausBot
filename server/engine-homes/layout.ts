@@ -1,6 +1,7 @@
 // Where a Team Cloud's engines keep their state: each audience (audience.ts) has its own engine home, which a spawn for
 // that audience's turn gets as HOME, so a conversation's transcript and session files never sit where another audience's
-// turn can list them. Only the engines' sign-ins are the team's, reached from every audience's home (sign-ins.ts).
+// turn can list them. Only the engines' sign-ins are the team's, reached from every audience's home (sign-ins.ts), except
+// a personal plan's sign-in, which is each person's own and stays in their own home (own-sign-ins.ts).
 import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
@@ -45,6 +46,9 @@ export interface EngineFolder {
   env?: string;
   home: string;
   shared: readonly string[];
+  /** Those of `shared` a personal plan's sign-in keeps (a Claude subscription): on a Team Cloud each person's own, kept in
+   * their own engine home only, never the team's file, copied to another home or bound into another person's box. */
+  personal?: readonly string[];
   /** The driver kinds whose engine signs in here; a bot box of any other engine never reads these files. */
   drivers: readonly string[];
   /** Folders of `shared` files the engine replaces by renaming a new file over the old one and keeps nothing else in: on a
@@ -59,9 +63,10 @@ const KIMI_AI_SIGN_IN = `credentials/kimi-code-env-${createHash("sha256")
 
 /** File names as each engine's sign-in keeps them (the drivers' own sign-in checks read the same ones). */
 export const ENGINE_FOLDERS: readonly EngineFolder[] = [
-  { env: "CLAUDE_CONFIG_DIR", home: ".claude", shared: [".credentials.json"], drivers: ["claudeAgent"] },
+  { env: "CLAUDE_CONFIG_DIR", home: ".claude", shared: [".credentials.json"], personal: [".credentials.json"], drivers: ["claudeAgent"] },
   { env: "CODEX_HOME", home: ".codex", shared: ["auth.json", "config.toml"], drivers: ["codex"] },
-  { env: "GROK_HOME", home: ".grok", shared: ["auth.json", "config.toml"], drivers: ["grokAgent"] },
+  // The retired Grok CLI's sign-in: no engine reads it now, and every box still masks it.
+  { env: "GROK_HOME", home: ".grok", shared: ["auth.json", "config.toml"], drivers: [] },
   { env: "KIMI_CODE_HOME", home: ".kimi-code", shared: ["credentials/kimi-code.json", KIMI_AI_SIGN_IN, "config.toml"], drivers: ["kimiAgent"],
     // kimi-code 2.5.2 (FileTokenStorage.save) renames a refresh into place and throws when it cannot; its refresh lock
     // (oauth/<name>.lock) has to be one for every audience too.
@@ -90,6 +95,8 @@ export interface HomedSpawn {
   /** The engine folders the environment names inside `home`, to exist before the spawn. */
   folders: string[];
   shared: SharedFile[];
+  /** The personal plans' sign-ins: `source` where the server's own would be, `target` this home's own (EngineFolder.personal). */
+  personal: SharedFile[];
   /** The team's sign-in folders (EngineFolder.folders), each linked where the audience's engine looks for it. */
   signInFolders: SignInFolder[];
 }
@@ -122,7 +129,7 @@ export function homedSpawn(env: Record<string, string | undefined>, input: { dat
     out[variable] = moved(variable, value);
     folders.push(out[variable]!);
   }
-  const shared: SharedFile[] = [], signInFolders: SignInFolder[] = [];
+  const shared: SharedFile[] = [], personal: SharedFile[] = [], signInFolders: SignInFolder[] = [];
   for (const folder of ENGINE_FOLDERS) {
     const named = folder.env ? env[folder.env] : undefined;
     const set = named !== undefined && isAbsolute(named);
@@ -136,9 +143,9 @@ export function homedSpawn(env: Record<string, string | undefined>, input: { dat
     for (const file of folder.shared) {
       const entry = { source: join(source, file), target: join(target, file) };
       const linked = signInFolders.find((known) => under(entry.target, known.target));
-      const list = linked ? linked.files : shared;
+      const list = folder.personal?.includes(file) ? personal : linked ? linked.files : shared;
       if (!list.some((known) => known.target === entry.target)) list.push(entry);
     }
   }
-  return { env: out, home, folders, shared, signInFolders };
+  return { env: out, home, folders, shared, personal, signInFolders };
 }

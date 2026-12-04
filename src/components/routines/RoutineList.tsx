@@ -1,4 +1,4 @@
-import { FileText, Loader2, Repeat2 } from "lucide-react";
+import { FileText, Laptop, Loader2, Repeat2 } from "lucide-react";
 import { showBotLimit } from "@/lib/bot-limit";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -56,6 +56,7 @@ export function RoutineList({ routines, runs, bots, pausedBots, heldBots, loadin
         {!!routine.failureStreak && <p className="mt-2 text-[12px] text-danger">{t("routines.failureStreak", { count: routine.failureStreak })}</p>}
         {!!routine.noStartStreak && <p className="mt-2 text-[12px] leading-relaxed text-warning" data-routine-no-start="">{t("routines.noStartStreak", { count: routine.noStartStreak })}</p>}
         {routine.weekRuns && <p className="mt-2 text-[12px] text-ink-secondary">{t(routine.weekRuns.total === 1 ? "routines.weekRunsOne" : "routines.weekRuns", routine.weekRuns)}</p>}
+        {routine.useLentComputer && <p className="mt-2 flex items-center gap-1.5 text-[12px] text-ink-secondary" data-routine-lent=""><Laptop size={12} aria-hidden="true" />{t("routines.lentComputer.card")}</p>}
         {routine.warning && <p className="mt-2 text-[12px] leading-relaxed text-warning">{routine.warning}</p>}
         {routine.enabled && pausedBots?.includes(routine.botId) && !heldBots?.includes(routine.botId) && <p className="mt-2 text-[12px] leading-relaxed text-warning" data-routine-bot-paused="">
           {t("routines.botPausedRuns")}{" "}

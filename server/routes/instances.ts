@@ -48,6 +48,7 @@ import { fromPairedDevice, isLoopbackHost, isProxied, ownerOrAdmin } from "../re
 import type { SessionRegistry } from "../sessions.ts";
 import type { Store } from "../store.ts";
 import type { BusyFlag, ConfigStatus } from "./config.ts";
+import { ownSignInRoute, withOwnStatus, type OwnSignInRouteDeps } from "./own-sign-in.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export interface InstanceRouteDeps {
@@ -72,6 +73,8 @@ export interface InstanceRouteDeps {
   checkInstance?(instance: ProviderInstance): Promise<EngineCheck>;
   /** Whether an added server lists its models (server/openai-compat-endpoints.ts); replaced in tests. */
   endpointModelsReadable?(config: { url: string; key: string; catalog?: unknown }): Promise<boolean>;
+  /** On a Team Cloud: a Claude subscription sign-in is each person's own (own-sign-in.ts). */
+  ownSignIns?: OwnSignInRouteDeps;
   /** The bots' sandbox is required here and did not start, so no engine can start a bot (bot-box/box.ts); replaced in tests. */
   boxRefusing?(): boolean;
 }
@@ -81,6 +84,7 @@ export interface InstanceRouteDeps {
 function memberInstances(described: unknown): unknown[] {
   return (Array.isArray(described) ? described as Array<Record<string, any>> : []).map((instance) => ({
     instanceId: instance.instanceId, driverKind: instance.driverKind, displayName: instance.displayName, readOnly: true,
+    ...(instance.ownSignIn ? { ownSignIn: true, ...(instance.authentication ? { authentication: instance.authentication } : {}) } : {}),
     ...(instance.icon ? { icon: instance.icon } : {}), ...(instance.access ? { access: instance.access } : {}),
     models: instance.models, ...(instance.capabilities ? { capabilities: instance.capabilities } : {}),
     snapshot: { state: instance.snapshot?.state, ...(typeof instance.snapshot?.authenticated === "boolean" ? { authenticated: instance.snapshot.authenticated } : {}) },
@@ -128,20 +132,21 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
   registry?.onWrongCli?.((instanceId, cli) => useAppCopy(instanceId, cli));
   // One updater per executable: Claude instances can share an install, and two self-updates would race its files.
   const claudeUpdatesInFlight = new Set<string>();
-  return async ({ req, res, url, path, method, auth, json, readBody }) => {
+  return async (ctx) => {
+    const { req, res, url, path, method, auth, json, readBody } = ctx;
     if (method === "GET" && path === "/api/instances/hidden") {
       const hidden = Object.entries(persistableInstanceConfigs(cfg)).filter(([, entry]) => entry.hidden === true);
       return json(res, 200, { instances: hidden.map(([instanceId, entry]) => ({ instanceId, driverKind: entry.driver, displayName: entry.displayName ?? BUILT_IN_DRIVERS.find((driver) => driver.driverKind === entry.driver)?.metadata.displayName ?? instanceId })) });
     }
     if (method === "GET" && path === "/api/instances") {
       // A member reads what picking a model and steering a turn need; a rescan and a fresh read stay the admin's.
-      if (auth.kind === "session" && !auth.scopes.includes("admin")) return json(res, 200, { instances: memberInstances(await describeInstances()) });
+      if (auth.kind === "session" && !auth.scopes.includes("admin")) return json(res, 200, { instances: memberInstances(await withOwnStatus(await describeInstances(), { auth }, deps.ownSignIns)) });
       // Rescan PATH: Windows never pushes PATH changes into a live process, so a CLI installed since launch stays invisible.
       resetPathCache();
       if (url.searchParams.get("fresh") === "1") registry.forgetSnapshots();
       // Whatever this download brings shows on the next open; the answer does not wait for it.
       void modelManifest().refreshOnDemand().catch(() => {});
-      return json(res, 200, { instances: await describeInstances() });
+      return json(res, 200, { instances: await withOwnStatus(await describeInstances(), { auth }, deps.ownSignIns) });
     }
     if (method === "GET" && path === "/api/instances/ollama") {
       if (hostedModels || !ownerOrAdmin(auth)) return json(res, 403, { error: "Only the owner of this server can look for Ollama." });
@@ -343,6 +348,9 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       } finally { providerConfigBusy.set(false); }
     }
 
+    const own = await ownSignInRoute(ctx, deps.ownSignIns, { sessions, providerAuthSessions, forgetSnapshots: () => registry.forgetSnapshots(),
+      instances: async () => { const seen = await withOwnStatus(await describeInstances(), { auth }, deps.ownSignIns); return auth.kind === "session" && !auth.scopes.includes("admin") ? memberInstances(seen) : seen; } });
+    if (own !== PASS) return own;
     // Each phone has its own sign-in, so it never resumes or reads the computer's, or another phone's.
     const signInOwner = () => auth.kind === "session" ? auth.session.id
       : fromPairedDevice(req, auth) ? `companion:${String(req.headers["x-openmausbot-companion-device"] ?? "")}` : "loopback";

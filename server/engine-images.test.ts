@@ -7,7 +7,6 @@ import { engineImageTool, signInWithoutPictures, type EngineImageFacts } from ".
 import { botEngineImageTool, createEngineImages, ENGINE_IMAGE_DROPPED, EngineImageRefused, engineImagesPrompt } from "./engine-images.ts";
 import { createImageDailyCap } from "./image-daily-cap.ts";
 import { applyOneShotEnv } from "./drivers/acp/background-text.ts";
-import { GROK_MEDIA_TOOLS_OFF, GROK_SUPPORT } from "./drivers/acp/grok.ts";
 import { CODEX_IMAGE_TOOL_OFF, codexTurnConfigArgs } from "./drivers/codex-guest.ts";
 import { chatgptPlanCodexArgs } from "./drivers/codex-plan-token.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
@@ -143,18 +142,10 @@ describe("how the engines turn their own tool off", () => {
     expect(chatgptPlanCodexArgs(true)).toContain("features.image_generation=false");
   });
 
-  it("Grok: its media switches in the turn's environment", () => {
-    const env: Record<string, string | undefined> = { GROK_HOME: scratch() };
-    GROK_SUPPORT.applyTurnEnv!(env, { fullAuto: false, cwd: "/tmp", threadId: "t", mcpServers: [], noEngineImages: true });
-    expect(env).toMatchObject(GROK_MEDIA_TOOLS_OFF);
-    const person: Record<string, string | undefined> = { GROK_HOME: scratch() };
-    GROK_SUPPORT.applyTurnEnv!(person, { fullAuto: false, cwd: "/tmp", threadId: "t", mcpServers: [] });
-    expect(person.GROK_IMAGE_GEN).toBeUndefined();
-  });
-
   it("an engine's background one-shot (titles, memory, suggested replies) always starts with them off", () => {
-    const env: Record<string, string | undefined> = { GROK_HOME: scratch() };
-    applyOneShotEnv({ applyTurnEnv: GROK_SUPPORT.applyTurnEnv }, env, {}, { default: "", options: [] }, { fullAuto: false, cwd: "/tmp", threadId: "t", mcpServers: [] });
-    expect(env).toMatchObject(GROK_MEDIA_TOOLS_OFF);
+    const env: Record<string, string | undefined> = {};
+    const applyTurnEnv = (into: Record<string, string | undefined>, ctx: { noEngineImages?: true }) => { if (ctx.noEngineImages) into.IMAGE_TOOL = "off"; };
+    applyOneShotEnv({ applyTurnEnv }, env, {}, { default: "", options: [] }, { fullAuto: false, cwd: "/tmp", threadId: "t", mcpServers: [] });
+    expect(env).toEqual({ IMAGE_TOOL: "off" });
   });
 });

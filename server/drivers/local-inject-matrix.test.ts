@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { DroidAgentDriver, droidInjectId, ensureDroidInjectModel } from "./acp/droid.ts";
-import { ensureGrokInjectSlug } from "./acp/grok.ts";
 import { HermesAgentDriver, ensureHermesInjectProvider, hermesAcpModelId } from "./acp/hermes.ts";
 import { ensureKimiInjectAlias, KimiAgentDriver } from "./acp/kimi.ts";
 import { ensureOpenCodeInjectModel } from "./acp/opencode-go.ts";
@@ -207,20 +206,7 @@ describe("Codex provider dialect", () => {
   });
 });
 
-describe("Grok / Kimi / Droid / OpenCode writers × live ids", () => {
-  it.each(["gemma-4-31b-it-bf16", "mlx-community/GLM-5.2-mxfp4", "Qwen3.6-35B-A3B-bf16:qwen3-5-6-n-r-reasoning"] as const)(
-    "Grok writes a reusable slug for %s",
-    (model) => {
-      const home = scratchHome("omb-grok-mx-");
-      mkdirSync(join(home, ".grok"), { recursive: true });
-      const slug = ensureGrokInjectSlug(encodeInjectId("omlx", model), { HOME: home });
-      expect(slug).not.toContain("::");
-      const text = readFileSync(join(home, ".grok", "config.toml"), "utf8");
-      expect(text).toContain(`model = "${model}"`);
-      expect(text).toContain(`base_url = "http://127.0.0.1:8080/v1"`);
-    },
-  );
-
+describe("Kimi / Droid / OpenCode writers × live ids", () => {
   it("Kimi keeps the API id in model= and sanitizes slashes only in the alias", () => {
     const home = scratchHome("omb-kimi-mx-");
     mkdirSync(join(home, ".kimi-code"), { recursive: true });

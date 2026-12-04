@@ -54,6 +54,8 @@ export interface DepartmentMetaSnapshot {
   coordination: DepartmentCoordination;
   /** Per-department defaults inherited by newly created bots, keyed by department name. */
   defaults?: Record<string, DepartmentBotDefaults>;
+  /** The strictest department rule the team's admin portal allows; the team runs the stricter of it and `coordination.reach`. */
+  ruleFloor?: "chiefs" | "closed";
 }
 
 export type DefaultGroupKind = "team" | "department";
@@ -221,10 +223,12 @@ export function filterDepartmentMeta(
   return {
     members,
     coordination: {
+      ...(meta.coordination.reach ? { reach: meta.coordination.reach } : {}),
       enabled: meta.coordination.enabled,
       mode: meta.coordination.mode,
       ...(links && links.length > 0 ? { links } : {}),
     },
     ...(Object.keys(defaults).length > 0 ? { defaults } : {}),
+    ...(meta.ruleFloor ? { ruleFloor: meta.ruleFloor } : {}),
   };
 }
