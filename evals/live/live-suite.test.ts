@@ -114,6 +114,7 @@ describe("committed live scenarios", () => {
       "live-delegation-lane",
       "live-open-ended-judge",
       "live-reply-dead-link",
+      "live-reply-minor-ambiguity",
       "live-reply-plan-week",
       "live-reply-remember",
       "live-reply-research",
