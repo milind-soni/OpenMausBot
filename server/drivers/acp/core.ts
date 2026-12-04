@@ -122,10 +122,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
     instanceId: string, fresh?: boolean, allowEnv?: readonly string[],
   ): ModelCatalog | Promise<ModelCatalog>;
   /** Some managed agents are not probed at app startup; their Refresh is the only lookup. */
-  resolveModelsOnCreate?: boolean;
-  /** resolveModels only reads the engine's own settings file, never its CLI: read it at every start rather than use the
-   *  list an earlier start saved, so a model added there shows after a restart. */
-  modelsFromSettingsFile?: boolean;
+  resolveModelsOnCreate?: boolean; /** resolveModels reads only the engine's settings file, never its CLI: read it at each start, not an earlier start's saved list. */ modelsFromSettingsFile?: boolean;
   /** Native-protocol log label, e.g. "grok.acp". */
   nativeSource: string;
   /** Whether models behind this CLI can consume a referenced image. */
