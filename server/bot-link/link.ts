@@ -655,6 +655,8 @@ export function createBotLink(deps: BotLinkDeps) {
 
   /** The first link's place where this place asks: its Cloud, on a computer. */
   const cloudPeer = () => (state?.role === "dialer" ? Object.keys(state.peers).find((peer) => !state!.peers[peer]!.link) ?? null : null);
+  /** Work for another place that has not ended, for its give-up to be looked at again when its wait is over. */
+  const waitingWork = () => [deps.coordinator().active().filter((node) => isLinkedId(node.botId) && node.parentId), now(), backgroundWait, deps.kick] as const;
   const anyOnline = () => [...live.values()].some((one) => one.online);
 
   return {
@@ -765,7 +767,7 @@ export function createBotLink(deps: BotLinkDeps) {
       for (const [id, work] of Object.entries(state.work)) if (work.peer === peer && work.done && work.ackedAt === undefined) dispatchResult(id);
     },
     /** Housekeeping, at start and once a day: old records go, and on the Cloud a computer long gone is unlinked. */
-    tidy(): void { prune(); expire(); sweep(); if (peersAs("dialer").length) armBackground(deps.coordinator().active().filter((node) => isLinkedId(node.botId) && node.parentId), now(), backgroundWait, deps.kick); },
+    tidy(): void { prune(); expire(); sweep(); if (state?.role === "dialer") armBackground(...waitingWork()); else if (peersAs("dialer").length) armBackground(...waitingWork()); },
     /** This place's bots changed (one was made, renamed, hidden, moved, deleted, paused, its look, model or level changed):
      * once changes settle (or every TELL_WITHIN_MS while they do not), the other places hear the new list, and nothing when
      * what they are told did not change. */
