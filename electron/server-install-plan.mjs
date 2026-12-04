@@ -134,9 +134,11 @@ export function offeredHost(resolved) {
 const SCRIPT_HEAD = [
   "set -u",
   "umask 077",
-  "say() { printf '@@%s\\n' \"$*\"; }",
-  "fact() { printf '@@fact %s=%s\\n' \"$1\" \"$2\"; }",
-  "fail() { printf '@@fail %s %s\\n' \"$1\" \"$(printf '%s' \"${2:-}\" | tr '\\n' ' ' | cut -c1-600)\"; exit 1; }",
+  // Each line is written from a subshell: once nobody reads them (the session gone), a failed write must not stay in
+  // the shell's buffer for a later $(...) to pick up as part of a value.
+  "say() { (printf '@@%s\\n' \"$*\") 2>/dev/null; }",
+  "fact() { (printf '@@fact %s=%s\\n' \"$1\" \"$2\") 2>/dev/null; }",
+  "fail() { (printf '@@fail %s %s\\n' \"$1\" \"$(printf '%s' \"${2:-}\" | tr '\\n' ' ' | cut -c1-600)\") 2>/dev/null; exit 1; }",
   "have() { command -v \"$1\" >/dev/null 2>&1; }",
   // A download that stalls (under 50 KB/s for 30 s) or runs past 15 minutes stops and is tried again, up to 3 more times.
   "get() { if have curl; then curl -fsSL --connect-timeout 20 --speed-limit 51200 --speed-time 30 --max-time 900 --retry 3 --retry-delay 3 -o \"$2\" \"$1\"; elif have wget; then wget -q -T 30 -t 4 -O \"$2\" \"$1\"; else return 1; fi; }",
@@ -175,6 +177,38 @@ const PRUNE_FUNCTIONS = [
   "  done",
   "}",
   "prune() { olds \"${1:-}\" | while IFS= read -r d; do rm -rf \"$d\"; done; rm -rf \"$ROOT/npm-cache\"; }",
+];
+
+/**
+ * `takelock <tries>`: one setup or uninstall at a time in the install folder. The lock holds the pid that took it and
+ * that process's start time; it is stale only once that process is gone (or the pid now names another process), or,
+ * when it holds no pid at all, once it is over 30 minutes old. Another run's live lock makes this one wait, trying
+ * `tries` times 2 s apart, then stop with `busy`. Let go on exit, and only while it is still this run's own.
+ * `gone`: the ssh session that runs this script has ended (a hang-up, or nothing left to read what it prints). It
+ * writes from a subshell, so a failed write never stays buffered for a later command substitution to pick up.
+ */
+const LOCK_FUNCTIONS = [
+  "takelock() {",
+  "  LOCK=\"$ROOT/.lock\"; _i=0",
+  "  while ! mkdir \"$LOCK\" 2>/dev/null; do",
+  "    _o=$(cat \"$LOCK/pid\" 2>/dev/null); case \"$_o\" in *[!0-9]*) _o=;; esac",
+  "    _stale=",
+  "    if [ -n \"$_o\" ]; then",
+  "      if ! kill -0 \"$_o\" 2>/dev/null; then _stale=1",
+  "      else",
+  "        _s=$(cat \"$LOCK/start\" 2>/dev/null); _n=$(ps -o lstart= -p \"$_o\" 2>/dev/null)",
+  "        if [ -n \"$_s\" ] && [ -n \"$_n\" ] && [ \"$_n\" != \"$_s\" ]; then _stale=1; fi",
+  "      fi",
+  "    elif [ -n \"$(find \"$LOCK\" -prune -mmin +30 2>/dev/null)\" ]; then _stale=1",
+  "    fi",
+  "    if [ -n \"$_stale\" ]; then mv \"$LOCK\" \"$LOCK.stale.$$\" 2>/dev/null && rm -rf \"$LOCK.stale.$$\"; continue; fi",
+  "    _i=$((_i+1)); [ \"$_i\" -lt \"$1\" ] || fail busy \"Another setup is running there\"",
+  "    sleep 2",
+  "  done",
+  "  trap 'read -r _p <\"$LOCK/pid\" 2>/dev/null && [ \"$_p\" = \"$$\" ] && rm -rf \"$LOCK\"' EXIT",
+  "  ps -o lstart= -p $$ >\"$LOCK/start\" 2>/dev/null; date +%s >\"$LOCK/time\"; printf '%s\\n' \"$$\" >\"$LOCK/pid\"",
+  "}",
+  "gone() { [ -n \"${GONE:-}\" ] || ! (printf '@@alive\\n') 2>/dev/null; }",
 ];
 
 /** Reads the machine without changing it, beyond making the install folder and a test file there it removes at once.
@@ -286,22 +320,13 @@ export function installScript({ folder = DEFAULT_INSTALL_FOLDER, version, platfo
     `VERSION=${shellQuote(version)}`,
     `FLOOR=${shellQuote(floor ?? "")}`,
     `NODE_DIR="$ROOT/node/${NODE_PIN.version}"`,
-    // The connection dropping leaves it to finish (and let go of the lock) rather than stop halfway.
-    "trap '' HUP PIPE",
+    // A hang-up (Cancel, or the connection dropping) doesn't stop a download halfway: it finishes, then the run stops
+    // before switching `current`, so the next run does the switch, start, health check and rollback.
+    "GONE=; trap 'GONE=1' HUP; trap '' PIPE",
     "mkdir -p \"$ROOT/node\" \"$ROOT/app\" \"$ROOT/data\" \"$ROOT/logs\" || fail folder \"Couldn't create $ROOT\"",
     "chmod 700 \"$ROOT\" \"$ROOT/data\"",
-    // One at a time. A lock whose process is gone, or that is over 30 minutes old, is stale.
-    "LOCK=\"$ROOT/.lock\"; i=0",
-    "while ! mkdir \"$LOCK\" 2>/dev/null; do",
-    "  O=$(cat \"$LOCK/pid\" 2>/dev/null); case \"$O\" in ''|*[!0-9]*) O=;; esac",
-    "  if { [ -n \"$O\" ] && ! kill -0 \"$O\" 2>/dev/null; } || [ -n \"$(find \"$LOCK\" -prune -mmin +30 2>/dev/null)\" ]; then",
-    "    mv \"$LOCK\" \"$LOCK.stale.$$\" 2>/dev/null && rm -rf \"$LOCK.stale.$$\"; continue",
-    "  fi",
-    `  i=$((i+1)); [ "$i" -lt ${lockTries} ] || fail busy "Another setup is running there"`,
-    "  sleep 2",
-    "done",
-    "trap 'rm -rf \"$LOCK\"' EXIT",
-    "printf '%s\\n' \"$$\" >\"$LOCK/pid\"; date +%s >\"$LOCK/time\"",
+    ...LOCK_FUNCTIONS,
+    `takelock ${lockTries}`,
     // current and previous are links this script made; a real folder there (a copy) is never written into or pruned.
     "for L in current previous; do if [ -e \"$ROOT/$L\" ] && [ ! -L \"$ROOT/$L\" ]; then fail folder \"$ROOT/$L isn't a link the install made. Move it away, then try again\"; fi; done",
     // Which install this is, whatever name reaches it: written once, kept across updates and repairs.
@@ -313,7 +338,7 @@ export function installScript({ folder = DEFAULT_INSTALL_FOLDER, version, platfo
     "if [ ! -x \"$NODE_DIR/bin/node\" ]; then",
     "  say step node",
     "  T=\"$ROOT/node/.download\"; rm -rf \"$T\"; mkdir -p \"$T\"",
-    `  get ${shellQuote(`https://nodejs.org/dist/v${NODE_PIN.version}/${name}.tar.gz`)} "$T/node.tar.gz" || fail download "Couldn't download Node.js from nodejs.org"`,
+    `  (trap '' HUP; get ${shellQuote(`https://nodejs.org/dist/v${NODE_PIN.version}/${name}.tar.gz`)} "$T/node.tar.gz") || fail download "Couldn't download Node.js from nodejs.org"`,
     "  if have sha256sum; then GOT=$(sha256sum \"$T/node.tar.gz\" | cut -d' ' -f1); else GOT=$(shasum -a 256 \"$T/node.tar.gz\" | cut -d' ' -f1); fi",
     `  [ "$GOT" = ${shellQuote(sha)} ] || fail checksum "Node.js download didn't match its checksum"`,
     "  tar -xzf \"$T/node.tar.gz\" -C \"$T\" || fail unpack \"Couldn't unpack Node.js\"",
@@ -342,9 +367,11 @@ export function installScript({ folder = DEFAULT_INSTALL_FOLDER, version, platfo
     // Room first: versions nothing points at go before the new one comes in.
     "  prune \"$VERSION\"",
     "  rm -rf \"$APP.partial\"; mkdir -p \"$APP.partial\"",
-    "  npm install --prefix \"$APP.partial\" \"openmausbot@$VERSION\" --no-audit --no-fund --omit=dev --loglevel=error >\"$ROOT/logs/install.log\" 2>&1 || fail package \"$(tail -n 4 \"$ROOT/logs/install.log\")\"",
+    "  (trap '' HUP; exec npm install --prefix \"$APP.partial\" \"openmausbot@$VERSION\" --no-audit --no-fund --omit=dev --loglevel=error) >\"$ROOT/logs/install.log\" 2>&1 || fail package \"$(tail -n 4 \"$ROOT/logs/install.log\")\"",
     "  rm -rf \"$APP\"; mv \"$APP.partial\" \"$APP\" || fail package \"Couldn't finish the install\"",
     "fi",
+    // Nobody is there any more to start it and check it answers: leave app/$VERSION ready for the next run.
+    "if gone; then exit 3; fi",
     "if C=$(inapp \"$ROOT/current\") && [ \"$C\" != \"$VERSION\" ]; then ln -sfn \"app/$C\" \"$ROOT/previous\"; fi",
     "ln -sfn \"app/$VERSION\" \"$ROOT/current\"",
     "[ \"$(inapp \"$ROOT/current\")\" = \"$VERSION\" ] || fail folder \"Couldn't point $ROOT/current at app/$VERSION\"",
@@ -505,11 +532,15 @@ export function startScript({ keep, layout, port, waitSeconds = 120 }) {
   return lines.join("\n") + "\n";
 }
 
-/** Stops and removes the service. The data stays unless `removeData`. */
-export function uninstallScript({ folder = DEFAULT_INSTALL_FOLDER, removeData = false }) {
+/** Stops and removes the service. The data stays unless `removeData`. Waits for a setup running there, like another
+ * setup does (`busy`). */
+export function uninstallScript({ folder = DEFAULT_INSTALL_FOLDER, removeData = false, lockWaitSeconds = 30 }) {
+  const lockTries = Math.max(1, Math.ceil(Number(lockWaitSeconds) / 2) || 1);
   return [
     ...SCRIPT_HEAD,
     rootLine(folder),
+    ...LOCK_FUNCTIONS,
+    `if [ -d "$ROOT" ]; then takelock ${lockTries}; fi`,
     "if [ \"$(uname -s)\" = Darwin ]; then",
     "  U=$(id -u)",
     `  launchctl bootout "gui/$U/${LAUNCHD_SERVER_LABEL}" >/dev/null 2>&1 || launchctl bootout "user/$U/${LAUNCHD_SERVER_LABEL}" >/dev/null 2>&1`,
@@ -522,7 +553,7 @@ export function uninstallScript({ folder = DEFAULT_INSTALL_FOLDER, removeData = 
     "fi",
     removeData
       ? "rm -rf \"$ROOT\""
-      : "rm -rf \"$ROOT/app\" \"$ROOT/node\" \"$ROOT/npm-cache\" \"$ROOT/current\" \"$ROOT/previous\" \"$ROOT/port\" \"$ROOT/install-id\" \"$ROOT/.lock\"",
+      : "rm -rf \"$ROOT/app\" \"$ROOT/node\" \"$ROOT/npm-cache\" \"$ROOT/current\" \"$ROOT/previous\" \"$ROOT/port\" \"$ROOT/install-id\"",
     "say done",
   ].join("\n") + "\n";
 }

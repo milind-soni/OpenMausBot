@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -152,7 +152,8 @@ test("the renderer's Advanced defaults are the install's", () => {
 
 /** A home with an install folder whose Node.js is this one and whose npm is a stand-in: it "installs" a version by
  * writing its files and leaves a cache where npm_config_cache points. In the home: `npm-published` lists the versions
- * npm has (any, when absent; the newest last), `npmfail` makes installs fail, `npmslow` makes them take a few seconds. */
+ * npm has (any, when absent; the newest last), `npmfail` makes installs fail, `npmslow` makes them take a few seconds,
+ * `npmviewslow` does the same for lookups. */
 function fakeInstallHome() {
   const home = mkdtempSync(join(tmpdir(), "omb-install-"));
   const root = join(home, DEFAULT_INSTALL_FOLDER);
@@ -165,7 +166,7 @@ function fakeInstallHome() {
     "printf '%s\\n' \"${npm_config_cache:-unset}\" >>\"$HOME/npm-cache-seen\"",
     "L=\"$HOME/npm-published\"",
     "case \"$1\" in",
-    "  view) case \"$2\" in",
+    "  view) [ -f \"$HOME/npmviewslow\" ] && sleep 2; case \"$2\" in",
     "    openmausbot@*) V=${2#openmausbot@}; if [ ! -f \"$L\" ] || grep -qx \"$V\" \"$L\"; then echo \"$V\"; fi;;",
     "    *) if [ -f \"$L\" ]; then tail -n 1 \"$L\"; else echo 0.1.9; fi;;",
     "  esac;;",
@@ -264,34 +265,142 @@ test("the install writes its own id once and keeps it across updates and repairs
   } finally { box.done(); }
 });
 
-test("one setup at a time: a live lock makes the next wait and stop with busy, a stale one is taken over", posix, async () => {
-  const box = fakeInstallHome();
-  try {
-    mkdirSync(join(box.root, ".lock"));
-    writeFileSync(join(box.root, ".lock", "pid"), `${process.pid}\n`);
-    const busy = box.install("0.1.190", { lockWaitSeconds: 1 });
-    assert.equal(busy.code, 1);
-    assert.match(busy.out, /^@@fail busy /m);
-    assert.deepEqual(box.apps(), [], "nothing touched");
-    assert.ok(existsSync(join(box.root, ".lock")), "someone else's lock stays");
-    writeFileSync(join(box.root, ".lock", "pid"), "999999\n");
-    assert.equal(box.install("0.1.190", { lockWaitSeconds: 1 }).code, 0, "its process is gone: stale");
-    assert.equal(existsSync(join(box.root, ".lock")), false);
+const startOf = (pid) => execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8" });
+const until = async (check) => { while (!check()) await new Promise((resolve) => setTimeout(resolve, 50)); };
+/** An install running in the background, its output read as it comes. */
+function background(box, text) {
+  const child = spawn("sh", ["-s"], { env: box.env, cwd: box.home, stdio: ["pipe", "pipe", "pipe"] });
+  const run = { child, out: "", done: new Promise((resolve) => child.once("close", (code) => resolve(code))) };
+  child.stdout.on("data", (chunk) => { run.out += chunk; });
+  child.stdin.end(text);
+  return run;
+}
 
-    // A run still going (its ssh connection dropped, say) and Try again at once: the second doesn't touch the first's work.
-    writeFileSync(join(box.home, "npmslow"), "");
-    const first = spawn("sh", ["-s"], { env: box.env, stdio: ["pipe", "pipe", "pipe"] });
-    let firstOut = "";
-    first.stdout.on("data", (chunk) => { firstOut += chunk; });
-    const firstDone = new Promise((resolve) => first.once("close", resolve));
-    first.stdin.end(installScript({ version: "0.1.191", platform: "linux-x64" }));
-    while (!firstOut.includes("@@step package")) await new Promise((resolve) => setTimeout(resolve, 50));
-    const second = box.install("0.1.191", { lockWaitSeconds: 1 });
-    assert.match(second.out, /^@@fail busy /m);
-    assert.equal(await firstDone, 0, firstOut);
-    assert.deepEqual(box.apps(), ["0.1.190", "0.1.191"]);
-    assert.equal(box.link("current"), "app/0.1.191");
-  } finally { box.done(); }
+test("one setup at a time: a live run's lock is never taken, however long it runs; a dead one's is", posix, async (t) => {
+  const plant = (box, { pid, start, ageMinutes = 0 }) => {
+    const lock = join(box.root, ".lock");
+    mkdirSync(lock);
+    if (start !== undefined) writeFileSync(join(lock, "start"), start);
+    if (pid !== undefined) writeFileSync(join(lock, "pid"), `${pid}\n`);
+    if (ageMinutes) { const then = new Date(Date.now() - ageMinutes * 60_000); utimesSync(lock, then, then); }
+  };
+  for (const [name, lock, expected] of [
+    ["a live pid, its own start time", { pid: process.pid, start: startOf(process.pid) }, "busy"],
+    // A download can take an hour: the lock's age never makes a live run's lock stale.
+    ["a live pid, two hours old", { pid: process.pid, start: startOf(process.pid), ageMinutes: 120 }, "busy"],
+    ["a dead pid", { pid: 999_999, start: "Thu Jan  1 00:00:00 2026\n" }, "taken"],
+    ["a pid now naming another process", { pid: process.pid, start: "Thu Jan  1 00:00:00 2026\n", ageMinutes: 1 }, "taken"],
+    ["no pid yet, just made", {}, "busy"],
+    ["no pid, over 30 minutes old", { ageMinutes: 40 }, "taken"],
+  ]) {
+    await t.test(name, () => {
+      const box = fakeInstallHome();
+      try {
+        plant(box, lock);
+        const { code, out } = box.install("0.1.190", { lockWaitSeconds: 1 });
+        if (expected === "busy") {
+          assert.match(out, /^@@fail busy /m);
+          assert.deepEqual(box.apps(), [], "nothing touched");
+          assert.ok(existsSync(join(box.root, ".lock")), "someone else's lock stays");
+        } else {
+          assert.equal(code, 0, out);
+          assert.equal(existsSync(join(box.root, ".lock")), false, "taken over, then let go");
+        }
+      } finally { box.done(); }
+    });
+  }
+
+  await t.test("a run lets go of the lock only while it is still its own", async () => {
+    const box = fakeInstallHome();
+    try {
+      writeFileSync(join(box.home, "npmslow"), "");
+      const run = background(box, installScript({ version: "0.1.190", platform: "linux-x64" }));
+      await until(() => run.out.includes("@@step package"));
+      writeFileSync(join(box.root, ".lock", "pid"), `${process.pid}\n`);
+      assert.equal(await run.done, 0, run.out);
+      assert.equal(readFileSync(join(box.root, ".lock", "pid"), "utf8"), `${process.pid}\n`, "another run's lock is left alone");
+    } finally { box.done(); }
+  });
+
+  await t.test("a run still going and Try again at once: the second doesn't touch the first's work", async () => {
+    const box = fakeInstallHome();
+    try {
+      writeFileSync(join(box.home, "npmslow"), "");
+      const first = background(box, installScript({ version: "0.1.191", platform: "linux-x64" }));
+      await until(() => first.out.includes("@@step package"));
+      assert.match(box.install("0.1.191", { lockWaitSeconds: 1 }).out, /^@@fail busy /m);
+      assert.equal(await first.done, 0, first.out);
+      assert.deepEqual(box.apps(), ["0.1.191"]);
+      assert.equal(box.link("current"), "app/0.1.191");
+    } finally { box.done(); }
+  });
+
+  await t.test("uninstall waits for a setup the same way, and never makes the folder", () => {
+    const box = fakeInstallHome();
+    try {
+      box.version("0.1.190");
+      symlinkSync("app/0.1.190", join(box.root, "current"));
+      plant(box, { pid: process.pid, start: startOf(process.pid) });
+      const busy = box.run(uninstallScript({ lockWaitSeconds: 1 }));
+      assert.match(busy.out, /^@@fail busy /m);
+      assert.deepEqual(box.apps(), ["0.1.190"], "nothing removed");
+      rmSync(join(box.root, ".lock"), { recursive: true });
+      assert.equal(box.run(uninstallScript({ lockWaitSeconds: 1 })).code, 0);
+      assert.equal(existsSync(join(box.root, "app")), false);
+      assert.equal(existsSync(join(box.root, ".lock")), false);
+      rmSync(box.root, { recursive: true });
+      assert.equal(box.run(uninstallScript({})).code, 0);
+      assert.equal(existsSync(box.root), false);
+    } finally { box.done(); }
+  });
+});
+
+test("a cancel or a dropped connection mid-install leaves the new version ready but never switches to it", posix, async (t) => {
+  for (const [name, hangUp] of [
+    ["nothing left to read its output", (run) => run.child.stdout.destroy()],
+    ["a hang-up", (run) => run.child.kill("SIGHUP")],
+  ]) {
+    await t.test(name, async () => {
+      const box = fakeInstallHome();
+      try {
+        box.version("0.1.190");
+        symlinkSync("app/0.1.190", join(box.root, "current"));
+        writeFileSync(join(box.home, "npmslow"), "");
+        const run = background(box, installScript({ version: "0.1.191", platform: "linux-x64" }));
+        await until(() => run.out.includes("@@step package"));
+        hangUp(run);
+        assert.equal(await run.done, 3);
+        assert.ok(existsSync(join(box.root, "app", "0.1.191", "node_modules", "openmausbot", "dist-server", "openmausbot.js")), "the download finished");
+        assert.equal(box.link("current"), "app/0.1.190", "still the version that was checked to answer");
+        assert.equal(existsSync(join(box.root, ".lock")), false, "the lock is let go");
+        // The next run finds it ready: no download, and it switches (then start checks it and can go back).
+        rmSync(join(box.home, "npmslow"));
+        const next = box.install("0.1.191");
+        assert.equal(next.code, 0, next.out);
+        assert.doesNotMatch(next.out, /@@step package/);
+        assert.deepEqual([box.link("current"), box.link("previous")], ["app/0.1.191", "app/0.1.190"]);
+      } finally { box.done(); }
+    });
+  }
+
+  await t.test("lines written after the session is gone never leak into what the script reads", async () => {
+    const box = fakeInstallHome();
+    try {
+      box.version("0.1.190");
+      symlinkSync("app/0.1.190", join(box.root, "current"));
+      writeFileSync(join(box.home, "npmviewslow"), "");
+      // Named as the unread line would be: a leaked line read as a path to remove would take it.
+      writeFileSync(join(box.home, "@@step package"), "x");
+      const run = background(box, installScript({ version: "0.1.191", platform: "linux-x64" }));
+      await until(() => run.out.includes("@@fact install_id"));
+      run.child.stdout.destroy();
+      assert.equal(await run.done, 3);
+      // `say step package` failed to write just before the room-making prune read where current points.
+      assert.deepEqual(box.apps(), ["0.1.190", "0.1.191"], "the running version is never taken for an old one");
+      assert.equal(box.link("current"), "app/0.1.190");
+      assert.ok(existsSync(join(box.home, "@@step package")), "an unread line is never read back as a path");
+    } finally { box.done(); }
+  });
 });
 
 test("never older than the version there: an app version not on npm falls back no lower than it", posix, () => {

@@ -92,13 +92,12 @@ export function createServerInstall({ client, tunnels, environments, save, fetch
   }
 
   /** `install`: installKey of the install's id there. The same install reached by another name (an ssh config alias,
-   * then user@address) is the entry already saved: one row, one tunnel, one sign-in. An entry saved with another install's
-   * key is another server, whatever its target; one saved before installs had ids is found by its target. */
+   * then user@address) is the entry already saved: one row, one tunnel, one sign-in. So is the same target and folder
+   * whatever its id (the same place, its install replaced, as after a wipe and Set up again). Two installs reached by
+   * different targets (machines cloned from one template) stay two. */
   async function pair({ id, target, sshPort, remotePort, folder, name, install }) {
     const here = environments().filter((entry) => entry.ssh && (entry.ssh.folder ?? DEFAULT_INSTALL_FOLDER) === folder);
-    const existing = install
-      ? here.find((entry) => entry.ssh.install === install) ?? here.find((entry) => !entry.ssh.install && entry.ssh.target === target)
-      : here.find((entry) => entry.ssh.target === target);
+    const existing = (install ? here.find((entry) => entry.ssh.install === install) : undefined) ?? here.find((entry) => entry.ssh.target === target);
     const localPort = existing?.ssh?.localPort ?? await freePort();
     const ssh = { target, ...(sshPort ? { sshPort } : {}), remotePort, localPort, folder, ...(install ? { install } : {}) };
     const entryId = existing?.id ?? id;
@@ -192,8 +191,13 @@ export function createServerInstall({ client, tunnels, environments, save, fetch
     async uninstall(id, removeData = false) {
       const entry = environments().find((candidate) => candidate.id === id && candidate.ssh);
       if (!entry) return { ok: false, problem: "gone" };
-      const { code, stderr } = await client.run(entry.ssh.target, uninstallScript({ folder: entry.ssh.folder ?? DEFAULT_INSTALL_FOLDER, removeData: removeData === true }), { sshPort: entry.ssh.sshPort });
-      if (code !== 0) return { ok: false, problem: code === 255 ? sshProblem(stderr) : "other" };
+      let busy = false;
+      const { code, stderr } = await client.run(entry.ssh.target, uninstallScript({ folder: entry.ssh.folder ?? DEFAULT_INSTALL_FOLDER, removeData: removeData === true }), {
+        sshPort: entry.ssh.sshPort,
+        onLine: (line) => { if (parseLine(line)?.code === "busy") busy = true; },
+      });
+      // `busy`: a setup is still running there; the uninstall waited for it, then left everything as it was.
+      if (code !== 0) return { ok: false, problem: busy ? "busy" : code === 255 ? sshProblem(stderr) : "other" };
       tunnels.stop(id);
       return { ok: true };
     },

@@ -294,8 +294,6 @@ test("one install reached by another name is the entry already saved; template c
     ["a template clone (its own install id)", template, { target: "maus@10.0.0.6" }, "1f1e2d3c4b5a69788796a5b4c3d2e1f0", [saved0]],
     ["another user there", { ...template, user: "other" }, { target: "other@10.0.0.5" }, ID, [saved0]],
     ["another folder there", template, { target: "maus@10.0.0.5", folder: "srv2" }, ID, [saved0]],
-    // The same name now reaching another install (the alias was pointed elsewhere): that's another server.
-    ["the same name, another install", template, { target: "box" }, "1f1e2d3c4b5a69788796a5b4c3d2e1f0", [saved0]],
   ]) {
     const other = setup({ environments, client: fakeClient({ facts: withFacts(facts), install: installing(id) }) });
     other.install.start(input);
@@ -304,6 +302,13 @@ test("one install reached by another name is the entry already saved; template c
     assert.equal(other.saved[0].ssh.localPort, 47_001, label);
     assert.deepEqual([...other.tunnels.opened.keys()], ["new-id"], label);
   }
+
+  // The server was wiped and set up again by the same name: a new install id, the same place, the same row.
+  const wiped = setup({ environments: [saved0], client: fakeClient({ facts: withFacts(template), install: installing("1f1e2d3c4b5a69788796a5b4c3d2e1f0") }) });
+  wiped.install.start({ target: "box" });
+  assert.equal((await wiped.settled()).status, "done");
+  assert.deepEqual([wiped.saved[0].id, wiped.saved[0].ssh.localPort, wiped.saved[0].ssh.install], ["kept", 47_555, installKey({ install_id: "1f1e2d3c4b5a69788796a5b4c3d2e1f0", user: "maus" })]);
+  assert.deepEqual([...wiped.tunnels.opened.keys()], ["kept"]);
 
   // Saved before installs had ids: found by its target only, never by anything about the machine, and it learns the id.
   const old = { ...saved0, ssh: { ...saved0.ssh, install: undefined } };
@@ -358,4 +363,12 @@ test("a home that can't run programs stops at the check, with its own reason", a
   const view = await settled();
   assert.deepEqual([view.failure.step, view.failure.code], ["check", "machine-noexec"]);
   assert.equal(client.runs.length, 2, "nothing installed");
+});
+
+test("uninstall while a setup still runs there says busy and forgets nothing", async () => {
+  const client = { runs: [], async run(_target, _script, { onLine }) { onLine?.("@@fail busy Another setup is running there"); return { code: 1, stderr: "" }; } };
+  const environments = [{ id: "kept", name: "Box", origin: "http://127.0.0.1:47555", ssh: { target: "box", remotePort: 8799, localPort: 47_555, folder: ".openmausbot-server" } }];
+  const { install, tunnels } = setup({ client, environments });
+  assert.deepEqual(await install.uninstall("kept"), { ok: false, problem: "busy" });
+  assert.deepEqual(tunnels.stopped, []);
 });
