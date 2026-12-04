@@ -4808,5 +4808,16 @@
   "engineSetup.copyLink": "Копіювати посилання",
   "engineSetup.antigravity.oldCli": "Antigravity CLI у {path} має версію {version}, а потрібна 1.5.1 або новіша. Встановіть тут копію {app} або оновіть свою.",
   "engineSetup.installDownloading": "Завантаження… {done} з {total} МБ",
-  "engineSetup.installChecking": "Перевіряємо, що він запускається…"
+  "engineSetup.installChecking": "Перевіряємо, що він запускається…",
+  "modelgoOffer.videoLabel": "Налаштування, ШІ: вказівник налаштовує ModelGo і вставляє ключ.",
+  "whatsNew.server.title": "Власний сервер, без термінала",
+  "whatsNew.server.body": "Виберіть Mac або Linux-машину, до якої ви входите через SSH, наприклад Mac mini вдома чи орендовану машину. {app} сам установиться там і залишатиметься на зв'язку. Це в розділі {settings} → {devices} → {add} → {server}.",
+  "whatsNew.server.open": "Додати власний сервер",
+  "whatsNew.server.videoLabel": "Налаштування, Пристрої, Додати власний сервер: вибирається машина, кожен крок позначається, і все готово.",
+  "settings.privacy.offTheGrid.title": "Поза мережею",
+  "settings.privacy.offTheGrid.subtitle": "MausBot нічого не надсилає про вас і про те, як ви ним користуєтеся. Вимикає дані про використання, щоденну позначку, відгуки @devs і значки сайтів.",
+  "settings.privacy.offTheGrid.held": "Режим «Поза мережею» увімкнено.",
+  "settings.privacy.offTheGrid.forced": "Увімкнено для цього сервера змінною {variable} у його оточенні.",
+  "settings.privacy.offTheGrid.managed": "Змінити це може лише той, хто керує цим сервером.",
+  "server.reports.offTheGrid": "Режим «Поза мережею» увімкнено, тому відгуки @devs вимкнено і команді MausBot нічого не надіслано. Щоб надсилати звіти, вимкніть «Поза мережею» в розділі [Налаштування → Конфіденційність]({link})."
 }

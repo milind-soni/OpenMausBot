@@ -6608,5 +6608,16 @@
   "engineSetup.copyLink": "Bağlantıyı kopyala",
   "engineSetup.antigravity.oldCli": "{path} konumundaki Antigravity CLI {version} sürümünde; 1.5.1 veya üstü gerekiyor. {app} kopyasını buraya kurun ya da sizinkini güncelleyin.",
   "engineSetup.installDownloading": "İndiriliyor… {total} MB'nin {done} MB'ı",
-  "engineSetup.installChecking": "Başladığı kontrol ediliyor…"
+  "engineSetup.installChecking": "Başladığı kontrol ediliyor…",
+  "modelgoOffer.videoLabel": "Ayarlar, Yapay zekâ: imleç ModelGo'yu kurar ve bir anahtar yapıştırır.",
+  "whatsNew.server.title": "Kendi sunucunuz, terminal gerekmeden",
+  "whatsNew.server.body": "SSH ile oturum açabildiğiniz bir Mac veya Linux makinesi seçin; evdeki bir Mac mini ya da kiraladığınız bir makine olabilir. {app} kendini oraya kurar ve bağlı kalır. {settings} → {devices} → {add} → {server} bölümünde.",
+  "whatsNew.server.open": "Kendi sunucunuzu ekleyin",
+  "whatsNew.server.videoLabel": "Ayarlar, Cihazlar, Kendi sunucunuzu ekleyin: bir makine seçilir, her adım işaretlenir ve hazır olur.",
+  "settings.privacy.offTheGrid.title": "Şebeke dışı",
+  "settings.privacy.offTheGrid.subtitle": "MausBot sizinle ya da kullanımınızla ilgili hiçbir şey göndermez. Kullanım verilerini, günlük bildirimi, @devs geri bildirimini ve site simgelerini kapatır.",
+  "settings.privacy.offTheGrid.held": "Şebeke dışı açık.",
+  "settings.privacy.offTheGrid.forced": "Bu sunucu için ortamındaki {variable} tarafından açıldı.",
+  "settings.privacy.offTheGrid.managed": "Bunu yalnızca bu sunucuyu yöneten biri değiştirebilir.",
+  "server.reports.offTheGrid": "Şebeke dışı açık, bu yüzden @devs geri bildirimi kapalı ve MausBot ekibine hiçbir şey gönderilmedi. Rapor göndermek için [Ayarlar → Gizlilik]({link}) bölümünde Şebeke dışını kapatın."
 }

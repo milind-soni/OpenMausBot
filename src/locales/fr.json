@@ -4535,5 +4535,16 @@
   "engineSetup.copyLink": "Copier le lien",
   "engineSetup.antigravity.oldCli": "L'Antigravity CLI dans {path} est en version {version} ; il faut la 1.5.1 ou une version plus récente. Installez ici la copie de {app}, ou mettez la vôtre à jour.",
   "engineSetup.installDownloading": "Téléchargement… {done} sur {total} Mo",
-  "engineSetup.installChecking": "Vérification du démarrage…"
+  "engineSetup.installChecking": "Vérification du démarrage…",
+  "modelgoOffer.videoLabel": "Paramètres, IA : le pointeur configure ModelGo et colle une clé.",
+  "whatsNew.server.title": "Votre propre serveur, sans terminal",
+  "whatsNew.server.body": "Choisissez un Mac ou une machine Linux à laquelle vous pouvez vous connecter en SSH, comme un Mac mini chez vous ou une machine louée. {app} s'y installe tout seul et reste connecté. C'est dans {settings} → {devices} → {add} → {server}.",
+  "whatsNew.server.open": "Ajouter votre propre serveur",
+  "whatsNew.server.videoLabel": "Paramètres, Appareils, Ajouter votre propre serveur : une machine est choisie, chaque étape se coche, et c'est prêt.",
+  "settings.privacy.offTheGrid.title": "Hors radar",
+  "settings.privacy.offTheGrid.subtitle": "MausBot n'envoie rien sur vous ni sur votre utilisation. Désactive les données d'utilisation, le signal quotidien, les retours @devs et les icônes des sites.",
+  "settings.privacy.offTheGrid.held": "Hors radar est activé.",
+  "settings.privacy.offTheGrid.forced": "Activé pour ce serveur par {variable} dans son environnement.",
+  "settings.privacy.offTheGrid.managed": "Seule une personne qui gère ce serveur peut le modifier.",
+  "server.reports.offTheGrid": "Hors radar est activé : les retours @devs sont désactivés et rien n'a été envoyé à l'équipe MausBot. Pour envoyer des rapports, désactivez Hors radar dans [Paramètres → Confidentialité]({link})."
 }

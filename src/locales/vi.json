@@ -6788,5 +6788,16 @@
   "engineSetup.copyLink": "Sao chép liên kết",
   "engineSetup.antigravity.oldCli": "Antigravity CLI tại {path} là bản {version}, nhưng cần bản 1.5.1 trở lên. Hãy cài bản của {app} tại đây, hoặc cập nhật bản của bạn.",
   "engineSetup.installDownloading": "Đang tải… {done}/{total} MB",
-  "engineSetup.installChecking": "Đang kiểm tra xem nó có khởi động được không…"
+  "engineSetup.installChecking": "Đang kiểm tra xem nó có khởi động được không…",
+  "modelgoOffer.videoLabel": "Cài đặt, AI: con trỏ thiết lập ModelGo và dán một khóa.",
+  "whatsNew.server.title": "Máy chủ của riêng bạn, không cần terminal",
+  "whatsNew.server.body": "Chọn một máy Mac hoặc Linux mà bạn đăng nhập được bằng SSH, như một chiếc Mac mini ở nhà hoặc một máy bạn thuê. {app} tự cài đặt ở đó và luôn giữ kết nối. Có trong {settings} → {devices} → {add} → {server}.",
+  "whatsNew.server.open": "Thêm máy chủ của riêng bạn",
+  "whatsNew.server.videoLabel": "Cài đặt, Thiết bị, Thêm máy chủ của riêng bạn: chọn một máy, từng bước được đánh dấu, và máy đã sẵn sàng.",
+  "settings.privacy.offTheGrid.title": "Ngoài vùng phủ sóng",
+  "settings.privacy.offTheGrid.subtitle": "MausBot không gửi gì về bạn hay cách bạn dùng nó. Tắt dữ liệu sử dụng, điểm danh hằng ngày, phản hồi @devs và biểu tượng trang web.",
+  "settings.privacy.offTheGrid.held": "Ngoài vùng phủ sóng đang bật.",
+  "settings.privacy.offTheGrid.forced": "Đã được bật cho máy chủ này bởi {variable} trong môi trường của nó.",
+  "settings.privacy.offTheGrid.managed": "Chỉ người quản lý máy chủ này mới thay đổi được.",
+  "server.reports.offTheGrid": "Ngoài vùng phủ sóng đang bật nên phản hồi @devs bị tắt và không có gì được gửi tới đội MausBot. Để gửi báo cáo, hãy tắt Ngoài vùng phủ sóng trong [Cài đặt → Quyền riêng tư]({link})."
 }

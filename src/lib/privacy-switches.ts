@@ -25,3 +25,6 @@ export async function saveUsageData(on: boolean, canSave: boolean): Promise<Conf
 }
 
 export const saveDailyCheckin = (on: boolean): Promise<ConfigStatus> => savePrivacy({ dailyCheckin: on });
+
+/** Off the grid leaves both detailed choices as they are, so turning it off again brings them back. */
+export const saveOffTheGrid = (on: boolean): Promise<ConfigStatus> => savePrivacy({ offTheGrid: on });

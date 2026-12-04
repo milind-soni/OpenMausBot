@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { setEmailGateDone, track } from "@/lib/analytics";
-import { settleAnalyticsChoice, usageDataForcedBy, usageDataOn } from "@/lib/usage-data";
+import { offTheGrid, settleAnalyticsChoice, usageDataForcedBy, usageDataOn } from "@/lib/usage-data";
 import { saveUsageData } from "@/lib/privacy-switches";
 import { firstReplyPending } from "@/lib/corner-popup";
 import { chiefFor, createChiefPatch, meetsMausBot, myDefaultBot, stageIntro, useViewerEmail } from "@/lib/default-bot";
@@ -79,7 +79,7 @@ export function WelcomeFlow({ onDone, embedded = false, hosted = false }: {
     if (finishing.current || !settled) return;
     finishing.current = true;
     // Every way out keeps an answer: the box's where it was shown, else the choice so far.
-    if (screen === "connect" && !usageDataForcedBy()) void saveUsageData(usageData, true).then((config) => { if (config) dispatch({ type: "configStatus", config }); }, () => {});
+    if (screen === "connect" && !usageDataForcedBy() && !offTheGrid()) void saveUsageData(usageData, true).then((config) => { if (config) dispatch({ type: "configStatus", config }); }, () => {});
     else settleAnalyticsChoice();
     track("onboarding_completed", { reason, at: screen === "connect" ? "meet" : "chat", replay: false });
     setEmailGateDone("submitted");
@@ -134,7 +134,7 @@ export function WelcomeFlow({ onDone, embedded = false, hosted = false }: {
       data-welcome={screen ?? "waiting"}
       className={embedded ? "relative h-full w-full overflow-y-auto bg-app outline-none" : "welcome-screen fixed inset-0 z-50 overflow-y-auto bg-app outline-none"}
     >
-      {screen === "connect" && <FirstAiScreen onConnected={connected} onLater={later} usageData={usageDataForcedBy() ? null : usageData} onUsageData={setUsageData} />}
+      {screen === "connect" && <FirstAiScreen onConnected={connected} onLater={later} usageData={usageDataForcedBy() || offTheGrid() ? null : usageData} onUsageData={setUsageData} />}
     </div>
   );
 }

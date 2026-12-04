@@ -8327,5 +8327,16 @@
   "engineSetup.copyLink": "링크 복사",
   "engineSetup.antigravity.oldCli": "{path}의 Antigravity CLI는 {version} 버전이에요. 1.5.1 이상이 필요해요. 여기에 {app} 사본을 설치하거나 설치하신 것을 업데이트하세요.",
   "engineSetup.installDownloading": "다운로드 중… {total}MB 중 {done}MB",
-  "engineSetup.installChecking": "실행되는지 확인하는 중…"
+  "engineSetup.installChecking": "실행되는지 확인하는 중…",
+  "modelgoOffer.videoLabel": "설정, AI: 포인터가 ModelGo를 설정하고 키를 붙여 넣습니다.",
+  "whatsNew.server.title": "내 서버, 터미널 없이",
+  "whatsNew.server.body": "SSH로 로그인할 수 있는 Mac이나 Linux 기기를 고르세요. 집에 있는 Mac mini나 빌린 기기도 됩니다. {app}이(가) 그곳에 스스로 설치되고 계속 연결됩니다. {settings} → {devices} → {add} → {server}에 있습니다.",
+  "whatsNew.server.open": "내 서버 추가",
+  "whatsNew.server.videoLabel": "설정, 기기, 내 서버 추가: 기기를 고르면 각 단계가 체크되고 준비가 끝납니다.",
+  "settings.privacy.offTheGrid.title": "오프 더 그리드",
+  "settings.privacy.offTheGrid.subtitle": "MausBot은 사용자나 사용 방식에 관한 정보를 전혀 보내지 않아요. 사용 데이터, 일일 체크인, @devs 피드백, 웹사이트 아이콘을 꺼요.",
+  "settings.privacy.offTheGrid.held": "오프 더 그리드가 켜져 있어요.",
+  "settings.privacy.offTheGrid.forced": "이 서버의 환경에서 {variable}(으)로 켜져 있어요.",
+  "settings.privacy.offTheGrid.managed": "이 서버를 관리하는 사람만 바꿀 수 있어요.",
+  "server.reports.offTheGrid": "오프 더 그리드가 켜져 있어서 @devs 피드백이 꺼져 있고 MausBot 팀에 아무것도 보내지 않았어요. 리포트를 보내려면 [설정 → 개인 정보]({link})에서 오프 더 그리드를 끄세요."
 }

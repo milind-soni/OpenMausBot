@@ -17,4 +17,6 @@ export function notYetLine(outcome: Extract<SendOutcome, { retry: true }>, langu
 export const refusedLine = (detail: string, language: string | undefined) => serverLine(language, "server.reports.refused", { detail: detail.replace(/[.\s]+$/, "") });
 export const fullLine = (count: number, language: string | undefined) => serverLine(language, "server.reports.full", { count });
 export const droppedLine = (language: string | undefined) => serverLine(language, "server.reports.dropped");
-export const offLine = (language: string | undefined) => serverLine(language, "server.reports.off", { link: settingsLink(PRIVACY_SETTINGS_PAGE) });
+/** Why @devs sends nothing, and the one switch that brings it back: Off the grid, else usage data. */
+export const offLine = (language: string | undefined, offTheGrid = false) =>
+  serverLine(language, offTheGrid ? "server.reports.offTheGrid" : "server.reports.off", { link: settingsLink(PRIVACY_SETTINGS_PAGE) });

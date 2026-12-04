@@ -13089,5 +13089,16 @@
   "engineSetup.copyLink": "リンクをコピー",
   "engineSetup.antigravity.oldCli": "{path} の Antigravity CLI は {version} です。1.5.1 以降が必要です。ここで {app} のコピーをインストールするか、お使いのものを更新してください。",
   "engineSetup.installDownloading": "ダウンロード中… {total} MB 中 {done} MB",
-  "engineSetup.installChecking": "起動できるか確認しています…"
+  "engineSetup.installChecking": "起動できるか確認しています…",
+  "modelgoOffer.videoLabel": "設定、AI：ポインターが ModelGo を設定し、キーを貼り付けます。",
+  "whatsNew.server.title": "自分のサーバーを、ターミナルなしで",
+  "whatsNew.server.body": "SSH でサインインできる Mac または Linux マシン（自宅の Mac mini や借りているマシンなど）を選ぶと、{app} がそこに自分でインストールされ、接続されたままになります。場所は {settings} → {devices} → {add} → {server} です。",
+  "whatsNew.server.open": "自分のサーバーを追加",
+  "whatsNew.server.videoLabel": "設定、デバイス、自分のサーバーを追加：マシンを選ぶと各ステップにチェックが付き、準備完了になります。",
+  "settings.privacy.offTheGrid.title": "オフグリッド",
+  "settings.privacy.offTheGrid.subtitle": "MausBot はあなたや使い方に関する情報を一切送信しません。使用状況データ、毎日のチェックイン、@devs フィードバック、Web サイトのアイコンをオフにします。",
+  "settings.privacy.offTheGrid.held": "オフグリッドがオンです。",
+  "settings.privacy.offTheGrid.forced": "このサーバーの環境の {variable} によってオンになっています。",
+  "settings.privacy.offTheGrid.managed": "このサーバーの管理者だけが変更できます。",
+  "server.reports.offTheGrid": "オフグリッドがオンのため、@devs フィードバックはオフで、MausBot チームには何も送信されませんでした。レポートを送るには、[設定 → プライバシー]({link}) でオフグリッドをオフにしてください。"
 }

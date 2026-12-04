@@ -13191,5 +13191,16 @@
   "engineSetup.copyLink": "Copiar link",
   "engineSetup.antigravity.oldCli": "A Antigravity CLI em {path} está na versão {version}, e é preciso a 1.5.1 ou mais recente. Instale aqui a cópia do {app} ou atualize a sua.",
   "engineSetup.installDownloading": "Baixando… {done} de {total} MB",
-  "engineSetup.installChecking": "Verificando se ela inicia…"
+  "engineSetup.installChecking": "Verificando se ela inicia…",
+  "modelgoOffer.videoLabel": "Configurações, IA: o ponteiro configura o ModelGo e cola uma chave.",
+  "whatsNew.server.title": "Seu próprio servidor, sem terminal",
+  "whatsNew.server.body": "Escolha um Mac ou uma máquina Linux em que você entra por SSH, como um Mac mini em casa ou uma máquina alugada. O {app} se instala lá sozinho e continua conectado. Fica em {settings} → {devices} → {add} → {server}.",
+  "whatsNew.server.open": "Adicionar seu próprio servidor",
+  "whatsNew.server.videoLabel": "Configurações, Dispositivos, Adicionar seu próprio servidor: uma máquina é escolhida, cada etapa é concluída e tudo fica pronto.",
+  "settings.privacy.offTheGrid.title": "Fora do radar",
+  "settings.privacy.offTheGrid.subtitle": "O MausBot não envia nada sobre você ou sobre como você o usa. Desliga os dados de uso, o check-in diário, o feedback do @devs e os ícones de sites.",
+  "settings.privacy.offTheGrid.held": "Fora do radar está ligado.",
+  "settings.privacy.offTheGrid.forced": "Ligado para este servidor por {variable} no ambiente dele.",
+  "settings.privacy.offTheGrid.managed": "Só quem administra este servidor pode mudar isso.",
+  "server.reports.offTheGrid": "Fora do radar está ligado, então o feedback do @devs está desligado e nada foi enviado à equipe do MausBot. Para enviar relatórios, desligue Fora do radar em [Configurações → Privacidade]({link})."
 }

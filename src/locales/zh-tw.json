@@ -12712,5 +12712,16 @@
   "engineSetup.copyLink": "複製連結",
   "engineSetup.antigravity.oldCli": "{path} 的 Antigravity CLI 是 {version}，需要 1.5.1 或更新版本。請在這裡安裝 {app} 的版本，或更新你自己的版本。",
   "engineSetup.installDownloading": "正在下載… {done} / {total} MB",
-  "engineSetup.installChecking": "正在確認能否啟動…"
+  "engineSetup.installChecking": "正在確認能否啟動…",
+  "whatsNew.server.title": "你自己的伺服器，不需要終端機",
+  "whatsNew.server.body": "選一台你能用 SSH 登入的 Mac 或 Linux 機器，例如家裡的 Mac mini 或租用的機器。{app} 會自己安裝到那裡並保持連線。位置在 {settings} → {devices} → {add} → {server}。",
+  "whatsNew.server.open": "新增自己的伺服器",
+  "whatsNew.server.videoLabel": "設定、裝置、新增自己的伺服器：選好一台機器，各個步驟依序打勾，接著就完成了。",
+  "modelgoOffer.videoLabel": "設定、AI：指標設定 ModelGo 並貼上一個金鑰。",
+  "settings.privacy.offTheGrid.title": "離線模式",
+  "settings.privacy.offTheGrid.subtitle": "MausBot 不會傳送任何關於你或你如何使用它的資訊。關閉使用資料、每日報到、@devs 意見回饋與網站圖示。",
+  "settings.privacy.offTheGrid.held": "離線模式已開啟。",
+  "settings.privacy.offTheGrid.forced": "此伺服器已由其環境中的 {variable} 開啟。",
+  "settings.privacy.offTheGrid.managed": "只有此伺服器的管理者可以變更。",
+  "server.reports.offTheGrid": "離線模式已開啟，因此 @devs 意見回饋已關閉，沒有傳送任何內容給 MausBot 團隊。若要傳送回報，請在 [設定 → 隱私權]({link}) 關閉離線模式。"
 }

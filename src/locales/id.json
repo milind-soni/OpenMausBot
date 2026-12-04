@@ -12946,5 +12946,16 @@
   "engineSetup.copyLink": "Salin tautan",
   "engineSetup.antigravity.oldCli": "Antigravity CLI di {path} versi {version}, padahal perlu 1.5.1 atau yang lebih baru. Pasang salinan {app} di sini, atau perbarui milik Anda.",
   "engineSetup.installDownloading": "Mengunduh… {done} dari {total} MB",
-  "engineSetup.installChecking": "Memeriksa apakah bisa berjalan…"
+  "engineSetup.installChecking": "Memeriksa apakah bisa berjalan…",
+  "modelgoOffer.videoLabel": "Pengaturan, AI: penunjuk menyiapkan ModelGo dan menempelkan kunci.",
+  "whatsNew.server.title": "Server Anda sendiri, tanpa terminal",
+  "whatsNew.server.body": "Pilih Mac atau mesin Linux yang bisa Anda masuki lewat SSH, seperti Mac mini di rumah atau mesin sewaan. {app} memasang dirinya di sana dan tetap terhubung. Ada di {settings} → {devices} → {add} → {server}.",
+  "whatsNew.server.open": "Tambahkan server Anda sendiri",
+  "whatsNew.server.videoLabel": "Pengaturan, Perangkat, Tambahkan server Anda sendiri: sebuah mesin dipilih, setiap langkah dicentang, dan siap.",
+  "settings.privacy.offTheGrid.title": "Di luar jangkauan",
+  "settings.privacy.offTheGrid.subtitle": "MausBot tidak mengirim apa pun tentang Anda atau cara Anda menggunakannya. Menonaktifkan data penggunaan, check-in harian, masukan @devs, dan ikon situs.",
+  "settings.privacy.offTheGrid.held": "Di luar jangkauan aktif.",
+  "settings.privacy.offTheGrid.forced": "Diaktifkan untuk server ini oleh {variable} di lingkungannya.",
+  "settings.privacy.offTheGrid.managed": "Hanya orang yang mengelola server ini yang dapat mengubahnya.",
+  "server.reports.offTheGrid": "Di luar jangkauan aktif, jadi masukan @devs nonaktif dan tidak ada yang dikirim ke tim MausBot. Untuk mengirim laporan, nonaktifkan Di luar jangkauan di [Pengaturan → Privasi]({link})."
 }

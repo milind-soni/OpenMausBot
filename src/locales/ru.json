@@ -7861,5 +7861,16 @@
   "engineSetup.copyLink": "Копировать ссылку",
   "engineSetup.antigravity.oldCli": "Antigravity CLI в {path} версии {version}, а нужна 1.5.1 или новее. Установите здесь копию {app} или обновите свою.",
   "engineSetup.installDownloading": "Загрузка… {done} из {total} МБ",
-  "engineSetup.installChecking": "Проверяем, что он запускается…"
+  "engineSetup.installChecking": "Проверяем, что он запускается…",
+  "modelgoOffer.videoLabel": "Настройки, ИИ: указатель настраивает ModelGo и вставляет ключ.",
+  "whatsNew.server.title": "Свой сервер, без терминала",
+  "whatsNew.server.body": "Выберите Mac или Linux-машину, на которую вы входите по SSH, например Mac mini дома или арендованную машину. {app} сам установится там и останется на связи. Это в разделе {settings} → {devices} → {add} → {server}.",
+  "whatsNew.server.open": "Добавить свой сервер",
+  "whatsNew.server.videoLabel": "Настройки, Устройства, Добавить свой сервер: выбирается машина, каждый шаг отмечается, и всё готово.",
+  "settings.privacy.offTheGrid.title": "Вне сети",
+  "settings.privacy.offTheGrid.subtitle": "MausBot ничего не отправляет о вас и о том, как вы им пользуетесь. Выключает данные об использовании, ежедневную отметку, отзывы @devs и значки сайтов.",
+  "settings.privacy.offTheGrid.held": "Режим «Вне сети» включён.",
+  "settings.privacy.offTheGrid.forced": "Включено для этого сервера переменной {variable} в его окружении.",
+  "settings.privacy.offTheGrid.managed": "Изменить это может только тот, кто управляет этим сервером.",
+  "server.reports.offTheGrid": "Режим «Вне сети» включён, поэтому отзывы @devs выключены и команде MausBot ничего не отправлено. Чтобы отправлять отчёты, выключите «Вне сети» в разделе [Настройки → Конфиденциальность]({link})."
 }

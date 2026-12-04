@@ -12600,5 +12600,16 @@
   "engineSetup.copyLink": "拷贝链接",
   "engineSetup.antigravity.oldCli": "{path} 的 Antigravity CLI 是 {version}，需要 1.5.1 或更新版本。请在这里安装 {app} 的版本，或更新你自己的版本。",
   "engineSetup.installDownloading": "正在下载… {done} / {total} MB",
-  "engineSetup.installChecking": "正在确认能否启动…"
+  "engineSetup.installChecking": "正在确认能否启动…",
+  "modelgoOffer.videoLabel": "设置、AI：指针设置 ModelGo 并粘贴一个密钥。",
+  "whatsNew.server.title": "你自己的服务器，无需终端",
+  "whatsNew.server.body": "选一台你能用 SSH 登录的 Mac 或 Linux 机器，比如家里的 Mac mini 或租用的机器。{app} 会自己安装到那里并保持连接。位置在 {settings} → {devices} → {add} → {server}。",
+  "whatsNew.server.open": "添加你自己的服务器",
+  "whatsNew.server.videoLabel": "设置、设备、添加你自己的服务器：选中一台机器，各个步骤依次打勾，随后就绪。",
+  "settings.privacy.offTheGrid.title": "离线模式",
+  "settings.privacy.offTheGrid.subtitle": "MausBot 不会发送任何关于你或你如何使用它的信息。关闭使用数据、每日签到、@devs 反馈和网站图标。",
+  "settings.privacy.offTheGrid.held": "离线模式已开启。",
+  "settings.privacy.offTheGrid.forced": "此服务器已被其环境中的 {variable} 开启。",
+  "settings.privacy.offTheGrid.managed": "只有此服务器的管理者可以更改。",
+  "server.reports.offTheGrid": "离线模式已开启，因此 @devs 反馈已关闭，没有向 MausBot 团队发送任何内容。如需发送报告，请在 [设置 → 隐私]({link}) 中关闭离线模式。"
 }

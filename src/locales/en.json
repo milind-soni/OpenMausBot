@@ -13191,5 +13191,16 @@
   "engineSetup.copyLink": "Copy link",
   "engineSetup.antigravity.oldCli": "The Antigravity CLI at {path} is {version}, and 1.5.1 or later is needed. Install {app}'s copy here, or update yours.",
   "engineSetup.installDownloading": "Downloading… {done} of {total} MB",
-  "engineSetup.installChecking": "Checking that it starts…"
+  "engineSetup.installChecking": "Checking that it starts…",
+  "modelgoOffer.videoLabel": "Settings, AI: the pointer sets up ModelGo and pastes a key.",
+  "whatsNew.server.title": "Your own server, no terminal needed",
+  "whatsNew.server.body": "Pick a Mac or Linux machine you can sign in to with SSH, like a Mac mini at home or one you rent. {app} installs itself there and stays connected. It's in {settings} → {devices} → {add} → {server}.",
+  "whatsNew.server.open": "Add your own server",
+  "whatsNew.server.videoLabel": "Settings, Devices, Add your own server: a machine is picked, each step checks off, and it's ready.",
+  "settings.privacy.offTheGrid.title": "Off the grid",
+  "settings.privacy.offTheGrid.subtitle": "MausBot sends nothing about you or how you use it. Turns off usage data, the daily check-in, @devs feedback and website icons.",
+  "settings.privacy.offTheGrid.held": "Off the grid is on.",
+  "settings.privacy.offTheGrid.forced": "Turned on for this server by {variable} in its environment.",
+  "settings.privacy.offTheGrid.managed": "Only someone who manages this server can change it.",
+  "server.reports.offTheGrid": "Off the grid is on, so @devs feedback is off and nothing was sent to the MausBot team. To send reports, turn Off the grid off in [Settings → Privacy]({link})."
 }

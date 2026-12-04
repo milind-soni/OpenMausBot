@@ -7807,5 +7807,16 @@
   "engineSetup.copyLink": "Kopiuj link",
   "engineSetup.antigravity.oldCli": "Antigravity CLI w {path} ma wersję {version}, a potrzebna jest 1.5.1 lub nowsza. Zainstaluj tu kopię {app} albo zaktualizuj swoją.",
   "engineSetup.installDownloading": "Pobieranie… {done} z {total} MB",
-  "engineSetup.installChecking": "Sprawdzanie, czy się uruchamia…"
+  "engineSetup.installChecking": "Sprawdzanie, czy się uruchamia…",
+  "modelgoOffer.videoLabel": "Ustawienia, AI: wskaźnik konfiguruje ModelGo i wkleja klucz.",
+  "whatsNew.server.title": "Własny serwer, bez terminala",
+  "whatsNew.server.body": "Wybierz Maca lub maszynę z Linuksem, do której logujesz się przez SSH, na przykład Maca mini w domu albo wynajętą maszynę. {app} sam się tam zainstaluje i pozostanie połączony. Znajdziesz to w {settings} → {devices} → {add} → {server}.",
+  "whatsNew.server.open": "Dodaj własny serwer",
+  "whatsNew.server.videoLabel": "Ustawienia, Urządzenia, Dodaj własny serwer: wybierana jest maszyna, każdy krok zostaje odhaczony i gotowe.",
+  "settings.privacy.offTheGrid.title": "Poza siecią",
+  "settings.privacy.offTheGrid.subtitle": "MausBot nie wysyła niczego o Tobie ani o tym, jak go używasz. Wyłącza dane o użyciu, codzienne zgłoszenie, opinie @devs i ikony stron.",
+  "settings.privacy.offTheGrid.held": "Tryb Poza siecią jest włączony.",
+  "settings.privacy.offTheGrid.forced": "Włączone dla tego serwera przez {variable} w jego środowisku.",
+  "settings.privacy.offTheGrid.managed": "Zmienić to może tylko osoba, która zarządza tym serwerem.",
+  "server.reports.offTheGrid": "Tryb Poza siecią jest włączony, więc opinie @devs są wyłączone i nic nie zostało wysłane do zespołu MausBot. Aby wysyłać zgłoszenia, wyłącz Poza siecią w [Ustawienia → Prywatność]({link})."
 }

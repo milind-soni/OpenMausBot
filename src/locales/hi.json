@@ -4393,5 +4393,16 @@
   "engineSetup.copyLink": "लिंक कॉपी करें",
   "engineSetup.antigravity.oldCli": "{path} पर Antigravity CLI का वर्शन {version} है, और 1.5.1 या नया चाहिए। यहाँ {app} की कॉपी इंस्टॉल करें, या अपना वाला अपडेट करें।",
   "engineSetup.installDownloading": "डाउनलोड हो रहा है… {total} MB में से {done} MB",
-  "engineSetup.installChecking": "जाँच रहे हैं कि यह शुरू होता है…"
+  "engineSetup.installChecking": "जाँच रहे हैं कि यह शुरू होता है…",
+  "modelgoOffer.videoLabel": "सेटिंग्स, AI: पॉइंटर ModelGo सेट करता है और एक कुंजी पेस्ट करता है।",
+  "whatsNew.server.title": "आपका अपना सर्वर, बिना टर्मिनल के",
+  "whatsNew.server.body": "कोई Mac या Linux मशीन चुनें जिसमें आप SSH से साइन इन कर सकते हैं, जैसे घर पर रखा Mac mini या किराए की मशीन। {app} वहाँ खुद को इंस्टॉल करता है और जुड़ा रहता है। यह {settings} → {devices} → {add} → {server} में है।",
+  "whatsNew.server.open": "अपना सर्वर जोड़ें",
+  "whatsNew.server.videoLabel": "सेटिंग्स, डिवाइस, अपना सर्वर जोड़ें: एक मशीन चुनी जाती है, हर चरण पूरा होता है, और वह तैयार है।",
+  "settings.privacy.offTheGrid.title": "ऑफ़ द ग्रिड",
+  "settings.privacy.offTheGrid.subtitle": "MausBot आपके या आपके उपयोग के बारे में कुछ नहीं भेजता। उपयोग डेटा, दैनिक चेक-इन, @devs फ़ीडबैक और वेबसाइट आइकन बंद करता है।",
+  "settings.privacy.offTheGrid.held": "ऑफ़ द ग्रिड चालू है।",
+  "settings.privacy.offTheGrid.forced": "इस सर्वर के लिए उसके परिवेश में {variable} ने चालू किया है।",
+  "settings.privacy.offTheGrid.managed": "केवल इस सर्वर को सँभालने वाला व्यक्ति इसे बदल सकता है।",
+  "server.reports.offTheGrid": "ऑफ़ द ग्रिड चालू है, इसलिए @devs फ़ीडबैक बंद है और MausBot टीम को कुछ नहीं भेजा गया। रिपोर्ट भेजने के लिए [सेटिंग्स → निजता]({link}) में ऑफ़ द ग्रिड बंद करें।"
 }

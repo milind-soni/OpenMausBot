@@ -4960,5 +4960,16 @@
   "engineSetup.copyLink": "Link kopieren",
   "engineSetup.antigravity.oldCli": "Die Antigravity CLI unter {path} hat Version {version}, nötig ist 1.5.1 oder neuer. Installiere hier die Kopie von {app} oder aktualisiere deine.",
   "engineSetup.installDownloading": "Wird heruntergeladen … {done} von {total} MB",
-  "engineSetup.installChecking": "Prüfe, ob sie startet …"
+  "engineSetup.installChecking": "Prüfe, ob sie startet …",
+  "modelgoOffer.videoLabel": "Einstellungen, KI: Der Zeiger richtet ModelGo ein und fügt einen Schlüssel ein.",
+  "whatsNew.server.title": "Dein eigener Server, ganz ohne Terminal",
+  "whatsNew.server.body": "Wähle einen Mac oder Linux-Rechner, bei dem du dich per SSH anmelden kannst, etwa einen Mac mini zu Hause oder einen gemieteten. {app} installiert sich dort selbst und bleibt verbunden. Zu finden unter {settings} → {devices} → {add} → {server}.",
+  "whatsNew.server.open": "Eigenen Server hinzufügen",
+  "whatsNew.server.videoLabel": "Einstellungen, Geräte, Eigenen Server hinzufügen: Ein Rechner wird gewählt, jeder Schritt wird abgehakt, und er ist bereit.",
+  "settings.privacy.offTheGrid.title": "Unter dem Radar",
+  "settings.privacy.offTheGrid.subtitle": "MausBot sendet nichts über dich oder darüber, wie du es nutzt. Schaltet Nutzungsdaten, die tägliche Meldung, das @devs-Feedback und Website-Symbole aus.",
+  "settings.privacy.offTheGrid.held": "Unter dem Radar ist an.",
+  "settings.privacy.offTheGrid.forced": "Für diesen Server eingeschaltet durch {variable} in seiner Umgebung.",
+  "settings.privacy.offTheGrid.managed": "Nur wer diesen Server verwaltet, kann das ändern.",
+  "server.reports.offTheGrid": "Unter dem Radar ist an, deshalb ist das @devs-Feedback aus und es wurde nichts an das MausBot-Team gesendet. Um Berichte zu senden, schalte „Unter dem Radar“ in [Einstellungen → Datenschutz]({link}) aus."
 }
