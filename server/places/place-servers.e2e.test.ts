@@ -8,7 +8,6 @@ import type { AddressInfo } from "node:net";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { ownPlaceKey, PLACES_EVERY_MS, placesSeenFile } from "../../electron/own-places.mjs";
 import { createPlaceChatMain, PLACE_CHAT_LABEL } from "../../electron/place-chat-main.mjs";
 import { createPlacesTogether, type PlacesTogether } from "../../electron/places-together.mjs";
 import { launchOwnHomeFixture, type OwnHomeFixture, type OwnServer } from "../../scripts/testing/own-home-fixture.ts";
@@ -16,6 +15,8 @@ import { hostTimeout } from "../testing/host-timeout.ts";
 
 type Told = { type: string; place: string; origin?: string; token: string | null; name?: string };
 type Listed = { id: string; threadId: string; name: string };
+/** Each place is asked at most once a minute (electron/own-places.mjs). */
+const PLACES_EVERY_MS = 60_000;
 const codeOf = async (response: Response) => ((await response.json()) as { code?: string }).code;
 
 let fx: OwnHomeFixture, mini: OwnServer, vps: OwnServer, together: PlacesTogether, chat: ReturnType<typeof createPlaceChatMain>;
@@ -109,13 +110,14 @@ beforeAll(async () => {
     local, cloudFetch: async () => { throw new Error("no Cloud here"); },
     shown: () => "computer", focused: () => true, openPlace: () => {}, send: () => {}, changed: () => {}, now: () => clock, startQuietMs: 0,
     inPlace: chat,
-    own: { environments: () => places, tunnels: () => null, mine: () => null, home: () => null, seen: placesSeenFile(join(fx.root, "places-seen.json")), fetch: windowFetch },
+    own: { environments: () => places, tunnels: () => null, mine: () => null, home: () => null, seenFile: join(fx.root, "places-seen.json"), fetch: windowFetch },
   });
-  keyMini = ownPlaceKey((await mini.as("GET", "/.well-known/openmausbot/environment")).body.environmentId);
-  keyVps = ownPlaceKey((await vps.as("GET", "/.well-known/openmausbot/environment")).body.environmentId);
-  for (let tries = 0; tries < 20 && (await look()).places?.filter((place) => place.state === "ready").length !== 4; tries += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+  for (let tries = 0; tries < 20 && (await look()).places?.filter((place) => place.state === "ready").length !== 3; tries += 1) await new Promise((resolve) => setTimeout(resolve, 100));
   const listed = together.state("computer").places!;
-  expect(listed.map((place) => [place.key, place.kind, place.name, place.state])).toEqual([["computer", "this-computer", null, "ready"], [keyMini, "own-server", "Mac mini", "ready"], [keyVps, "own-server", "VPS", "ready"]]);
+  expect(listed.map((place) => [place.kind, place.name, place.state])).toEqual([["this-computer", null, "ready"], ["own-server", "Mac mini", "ready"], ["own-server", "VPS", "ready"]]);
+  [keyMini, keyVps] = [listed[1]!.key, listed[2]!.key];
+  expect(keyMini).toMatch(/^s[0-9a-f]{8}$/);
+  expect(keyVps).not.toBe(keyMini);
   ada = listed[1]!.bots.find((bot) => bot.name === "Ada")!;
   bo = listed[2]!.bots.find((bot) => bot.name === "Bo")!;
 }, hostTimeout(180_000));

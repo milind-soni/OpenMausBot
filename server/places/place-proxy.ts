@@ -461,7 +461,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     setSession(next: PlaceSession | null, place: unknown = CLOUD_PLACE): boolean {
       if (!isPlaceKey(place)) return false;
       const session = sessions.get(place);
-      if (session && (next?.token !== session.token || next?.origin !== session.origin)) for (const stop of [...(streams.get(place) ?? [])]) stop.abort();
+      if (session && (next?.token !== session.token || next?.origin !== session.origin)) for (const stop of streams.get(place) ?? []) stop.abort();
       if (next) sessions.set(place, next);
       else { sessions.delete(place); files.delete(place); }
       return true;
