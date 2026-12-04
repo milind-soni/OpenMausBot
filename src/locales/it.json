@@ -12219,6 +12219,7 @@
   "devicesPage.network.line.magicdns": "Attiva MagicDNS nella pagina di amministrazione di Tailscale, poi scegli Controlla di nuovo, così questo computer ottiene un nome proprio lì.",
   "devicesPage.network.line.setUpChecks": "Configura cerca Tailscale su questo computer e lo attiva qui.",
   "devicesPage.otherPlaces.title": "Telefoni abbinati alle altre Cloud e ai tuoi computer",
+  "officeNetwork.title": "Rete dell'ufficio",
   "devicesPage.otherPlaces.line": "Lo apre per vedere o aggiungere i suoi telefoni",
   "servers.pairAgainOther": "Questo link porta a {found}, non a {name}.",
   "devices.reach.privateNetwork": "sulla tua rete privata",
