@@ -3,6 +3,7 @@ import type { DirectApply } from "../direct-apply.ts";
 import { resolveSkillBatch, skillBatchSummary, stageSkillBatch } from "../skill-batch.ts";
 import { skillWriteRequest } from "../skill-patch.ts";
 import { applySkillWriteWithReceipt, rejectStagedSkillWrite } from "../skills.ts";
+import { conversationLanguage, serverLine } from "../server-lines.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import type { OptionCardData } from "../../shared/wire.ts";
 import type { SkillBatchCardData } from "../../shared/skill-request.ts";
@@ -26,13 +27,13 @@ export function createSkillBatchHost(deps: {
   answerCardNode(threadId: string, messageId: string, text: string): boolean;
 }) {
   const { store } = deps;
-  function batchCard(card: OptionCardData, batch: SkillBatchCardData): OptionCardData {
+  function batchCard(card: OptionCardData, batch: SkillBatchCardData, language: string | undefined): OptionCardData {
     const summary = skillBatchSummary(batch);
     const count = (status: SkillBatchCardData["items"][number]["status"]) => batch.items.filter((item) => item.status === status).length;
     const answered = summary.complete ? summary.outcome === "allowed-once" ? "allow" : "deny" : undefined;
     return {
       ...card,
-      title: `Skill batch: ${count("applied")} applied, ${count("rejected")} rejected, ${count("failed")} failed`,
+      title: serverLine(language, "server.skillBatch.progress", { applied: count("applied"), rejected: count("rejected"), failed: count("failed") }),
       options: summary.complete ? [] : card.options,
       ...(answered ? { answered, dismissed: answered === "deny" } : {}),
       skillBatch: batch,
@@ -41,7 +42,7 @@ export function createSkillBatchHost(deps: {
 
   function persistBatch(threadId: string, messageId: string, batch: SkillBatchCardData): void {
     const current = store.messagesFor(threadId).find((message) => message.id === messageId)?.card;
-    if (!current || !store.patchMessage(threadId, messageId, { card: batchCard(current, batch) })) {
+    if (!current || !store.patchMessage(threadId, messageId, { card: batchCard(current, batch, conversationLanguage(threadId)) })) {
       throw new Error("the learned-skill approval card is no longer available");
     }
   }
@@ -90,8 +91,9 @@ export function createSkillBatchHost(deps: {
       editable: (name) => deps.editable(from.id, name),
       applyDirect: options.applyDirect,
       appendCard: (batch) => {
-        const title = `Apply ${batch.items.length} skill changes?`;
-        const subtitle = `${batch.items.length} learned skills. Review each item; approved skills apply individually and rejected ones stay untouched.`;
+        const language = conversationLanguage(threadId);
+        const title = serverLine(language, "server.skillBatch.title", { count: batch.items.length });
+        const subtitle = serverLine(language, "server.skillBatch.body", { count: batch.items.length });
         store.appendMessage(threadId, {
           role: "bot",
           kind: "options",
