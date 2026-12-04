@@ -25,8 +25,8 @@ export interface ProcessRow {
 
 /** Engine CLIs by executable name, as the drivers' kinds name them. */
 const ENGINE_NAMES: Readonly<Record<string, string>> = {
-  claude: "claudeAgent", codex: "codex", opencode: "opencodeGo", grok: "grokAgent", gemini: "geminiAgent", kimi: "kimiAgent",
-  droid: "droidAgent", "cursor-agent": "cursorAgent", qwen: "qwenAgent", hermes: "hermesAgent", cline: "clineAgent",
+  claude: "claudeAgent", codex: "codex", opencode: "opencodeGo", gemini: "geminiAgent", kimi: "kimiAgent",
+  droid: "droidAgent", qwen: "qwenAgent", hermes: "hermesAgent", cline: "clineAgent",
   copilot: "copilotAgent", kiro: "kiroAgent", "kiro-cli": "kiroAgent", devin: "devinAgent", pi: "piAgent", omp: "ompAgent",
   vibe: "mistralVibeAgent", antigravity: "antigravityAgent", goose: "gooseAgent",
 };

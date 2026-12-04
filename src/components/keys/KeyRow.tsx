@@ -156,7 +156,7 @@ export function KeyRow({
   const engineRejected = (state.instances ?? []).some((instance) => instance.access === "api" && keyForInstance(instance.instanceId) === entry.id
     && instance.snapshot.state === "available" && instance.snapshot.authenticated === false);
   // A key engine with its own CLI (DeepSeek Harness) can't use a saved key until that CLI runs here.
-  // The Grok CLI signs in with a grok.com account and drops XAI_API_KEY, so installing it never puts the xAI key to use.
+  // A saved instance of the retired Grok CLI keeps the `grok` id but never read the xAI key.
   const keyEngines = saved.configured
     ? (state.instances ?? []).filter((instance) => instance.driverKind !== "grokAgent" && keyForInstance(instance.instanceId) === entry.id)
     : [];

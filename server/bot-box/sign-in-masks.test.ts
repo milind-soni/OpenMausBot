@@ -89,7 +89,7 @@ describe.skipIf(checkoutUnderTmp)("a bot box on a My Cloud keeps only its own en
   });
 
   it("a process of no signed-in engine (a shell step, an MCP server) keeps no sign-in at all", () => {
-    for (const plan of [cloud.plan({ env: { HOME: home } }), cloud.plan({ env: { HOME: home }, engine: "cursorAgent" })]) {
+    for (const plan of [cloud.plan({ env: { HOME: home } }), cloud.plan({ env: { HOME: home }, engine: "customAcp" })]) {
       for (const file of Object.values(signIns)) expect(visibleInBox(plan, file), file).toBe("none");
     }
   });

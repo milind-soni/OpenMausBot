@@ -37,9 +37,8 @@ export function signInInterrupted(source: unknown): boolean {
 
 export function deviceSignInProvider(driverKind: string): DeviceSignInProvider {
   switch (driverKind) {
-    case "grokAgent": return "grok";
+    case "grokBuild": return "grokBuild";
     case "kimiAgent": return "kimi";
-    case "cursorAgent": return "cursor";
     default: return "codex";
   }
 }
@@ -56,17 +55,6 @@ export const DEVICE_SIGN_IN_COPY: Record<DeviceSignInProvider, Record<"descripti
     failed: "engineSetup.device.failed",
     invalidChallenge: "engineSetup.device.invalidChallenge",
   },
-  grok: {
-    description: "engineSetup.grok.description",
-    start: "engineSetup.grok.start",
-    enterCode: "engineSetup.grok.enterCode",
-    open: "engineSetup.grok.open",
-    security: "engineSetup.grok.security",
-    connected: "engineSetup.grok.connected",
-    connectedAccount: "engineSetup.grok.connectedAccount",
-    failed: "engineSetup.grok.failed",
-    invalidChallenge: "engineSetup.grok.invalidChallenge",
-  },
   kimi: {
     description: "engineSetup.kimi.description",
     start: "engineSetup.kimi.start",
@@ -78,17 +66,17 @@ export const DEVICE_SIGN_IN_COPY: Record<DeviceSignInProvider, Record<"descripti
     failed: "engineSetup.kimi.failed",
     invalidChallenge: "engineSetup.kimi.invalidChallenge",
   },
-  cursor: {
-    description: "engineSetup.cursor.description",
-    start: "engineSetup.cursor.start",
-    // Cursor prints no code: its link alone finishes the sign-in.
-    enterCode: "engineSetup.cursor.open",
-    open: "engineSetup.cursor.open",
-    security: "engineSetup.cursor.security",
-    connected: "engineSetup.cursor.connected",
-    connectedAccount: "engineSetup.cursor.connectedAccount",
-    failed: "engineSetup.cursor.failed",
-    invalidChallenge: "engineSetup.cursor.invalidChallenge",
+  grokBuild: {
+    description: "engineSetup.grokBuild.description",
+    start: "engineSetup.grokBuild.start",
+    // The SDK's login shows no code: its link alone finishes the sign-in.
+    enterCode: "engineSetup.grokBuild.open",
+    open: "engineSetup.grokBuild.open",
+    security: "engineSetup.grokBuild.security",
+    connected: "engineSetup.grokBuild.connected",
+    connectedAccount: "engineSetup.grokBuild.connectedAccount",
+    failed: "engineSetup.grokBuild.failed",
+    invalidChallenge: "engineSetup.grokBuild.invalidChallenge",
   },
 };
 
@@ -198,7 +186,7 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
 
   // The sign-in already succeeded: a failed catalog refresh must not read as a failed sign-in.
   const refresh = async () => {
-    engineSignedIn(provider, browserPkce ? "browser" : "device_code");
+    engineSignedIn(provider === "grokBuild" ? "grok_build" : provider, browserPkce ? "browser" : "device_code");
     try { await refreshInstances(); } catch {}
     try { await refreshModels(instanceId); } catch {}
     onDone?.(true);
