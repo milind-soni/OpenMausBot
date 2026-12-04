@@ -6638,5 +6638,18 @@
   "settings.vault.connect.secrets.paste": "Erişim belirtecini yapıştır",
   "settings.vault.connect.onePassword.keptHere": "Anahtar bu bilgisayarda şifrelenmiş olarak saklanır. İstediğin zaman buradan veya 1Password'den kaldır.",
   "settings.vault.connect.bitwarden.keptHere": "API anahtarı ve ana parola bu bilgisayarda şifrelenmiş olarak saklanır. İstediğin zaman bağlantıyı kes.",
-  "settings.vault.connect.secrets.keptHere": "Erişim belirteci bu bilgisayarda şifrelenmiş olarak saklanır. İstediğin zaman buradan veya Bitwarden'dan kaldır."
+  "settings.vault.connect.secrets.keptHere": "Erişim belirteci bu bilgisayarda şifrelenmiş olarak saklanır. İstediğin zaman buradan veya Bitwarden'dan kaldır.",
+  "places.all": "Tüm yerler",
+  "places.filter.aria": "Gösterilen botlar: {place}",
+  "places.filter.menu": "Yerler",
+  "places.newBotOn": "{name} üzerinde yeni bot",
+  "places.actions": "{name} için işlemler",
+  "places.empty": "Burada henüz bot yok.",
+  "places.add": "Bilgisayar veya sunucu ekle",
+  "places.health.asleep": "Uykuda. Uyandırmak için bir bot açın.",
+  "places.health.waking": "Uyanıyor…",
+  "places.health.offline": "Çevrimdışı",
+  "places.health.offlineSeen": "Çevrimdışı · son görülme: {when}",
+  "places.health.signedOut": "Oturum kapandı. Yeniden oturum açmak için {name} yerini açın.",
+  "places.health.outdated": "Botlarını burada göstermek için güncelleme gerekiyor. {name} yerini güncellemek için Cihazlar'ı açın."
 }

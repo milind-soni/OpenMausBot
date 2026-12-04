@@ -4997,5 +4997,18 @@
   "settings.vault.connect.secrets.paste": "Zugriffstoken einfügen",
   "settings.vault.connect.onePassword.keptHere": "Der Schlüssel wird verschlüsselt auf diesem Computer aufbewahrt. Du kannst ihn jederzeit entfernen, hier oder in 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "API-Schlüssel und Master-Passwort werden verschlüsselt auf diesem Computer aufbewahrt. Du kannst die Verbindung jederzeit trennen.",
-  "settings.vault.connect.secrets.keptHere": "Das Zugriffstoken wird verschlüsselt auf diesem Computer aufbewahrt. Du kannst es jederzeit entfernen, hier oder in Bitwarden."
+  "settings.vault.connect.secrets.keptHere": "Das Zugriffstoken wird verschlüsselt auf diesem Computer aufbewahrt. Du kannst es jederzeit entfernen, hier oder in Bitwarden.",
+  "places.all": "Alle Orte",
+  "places.filter.aria": "Angezeigte Bots: {place}",
+  "places.filter.menu": "Orte",
+  "places.newBotOn": "Neuer Bot auf {name}",
+  "places.actions": "Aktionen für {name}",
+  "places.empty": "Hier gibt es noch keine Bots.",
+  "places.add": "Computer oder Server hinzufügen",
+  "places.health.asleep": "Im Ruhezustand. Öffne einen Bot, um es aufzuwecken.",
+  "places.health.waking": "Wird aufgeweckt …",
+  "places.health.offline": "Offline",
+  "places.health.offlineSeen": "Offline · zuletzt gesehen {when}",
+  "places.health.signedOut": "Abgemeldet. Öffne {name}, um dich wieder anzumelden.",
+  "places.health.outdated": "Braucht ein Update, um seine Bots hier zu zeigen. Öffne Geräte, um {name} zu aktualisieren."
 }

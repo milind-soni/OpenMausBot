@@ -64,7 +64,7 @@ const circles: RailPlace[] = [
   ...(other ? [{ id: "home", name: "My Cloud", color: "purple", kind: "cloud", opens: true, paint: { swatch: "violet" }, together: true } as RailPlace] : []),
   ...(count >= 3 ? [{ id: "mini", name: "Mac mini", color: null, kind: "server", server: true, opens: mini === "ready", makeHome: true, renames: true, forget: true, removable: true, paint: { swatch: null },
     ...(mini === "offline" ? { offline: true as const, lastSeenAt: NOW - 3 * 3_600_000 } : {}) } as RailPlace] : []),
-  ...(params.get("team") === "1" ? [{ id: "team", name: "Design Studio", color: "green", kind: "team", opens: true, paint: { swatch: "green" } } as RailPlace] : []),
+  ...(params.get("team") === "1" ? [{ id: "team", name: "Design Studio", color: "purple", kind: "team", opens: true, paint: { swatch: "violet" } } as RailPlace] : []),
 ];
 const RAIL_ID: Record<string, string> = { computer: "local", cloud: "home", [MINI]: "mini" };
 const listed = flag ? places.filter((place) => !place.off) : [];
@@ -81,7 +81,7 @@ Object.assign(window, { ogb: {
     open: async (botId: string, key?: string) => { log("open", key ?? "cloud", botId); return true; },
     openInPlace: async (botId: string) => { log("openInPlace", botId); return { ok: false }; },
     newBotChoice: async () => null, newBot: async (key?: string) => { log("newBot", key ?? "cloud"); return true; }, onNewBot: () => () => {},
-    menuPlace: async (key: string) => circles.find((circle) => circle.id === RAIL_ID[key]) ?? null,
+    placeOnRail: async (key: string) => circles.find((circle) => circle.id === RAIL_ID[key]) ?? null,
     setPlace: async () => together, arrange: async (entries: unknown[]) => entries, noticeShown: async () => true, noticeDone: async () => {}, setCommands: async (on: boolean) => on,
   },
   workspaces: { places: async () => (covered ? { places: [], add: rail.add } : rail), state: async () => ({ local: true, name: "This computer" }), menu: async () => { log("server menu"); }, open: async () => {}, add: async () => {},
@@ -100,7 +100,7 @@ window.fetch = async (input, init) => {
 function Gallery() {
   const [state, raw] = useReducer(reducer, null, (): AppState => ({ ...initialState, bots: computerBots, sections: ["Finance"], selectedId: "scout", connected: true, hydrated: true,
     config: { ...initialState.config, profile: { name: "Sam", email: "", aboutMe: "" } } as AppState["config"] }));
-  const dispatch = (action: Action) => { if (action.type === "newBot" || action.type === "openAppSettings") log(action.type, JSON.stringify(action)); raw(action); };
+  const dispatch = (action: Action) => { if (action.type === "newBot" || action.type === "toggleAppSettings") log(action.type, JSON.stringify(action)); raw(action); };
   const selected = state.bots.find((entry) => entry.id === state.selectedId) ?? null;
   const value = { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
   return (

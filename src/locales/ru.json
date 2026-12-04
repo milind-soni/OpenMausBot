@@ -7891,5 +7891,18 @@
   "settings.vault.connect.secrets.paste": "Вставьте токен доступа",
   "settings.vault.connect.onePassword.keptHere": "Ключ хранится в зашифрованном виде на этом компьютере. Удалить его можно в любой момент, здесь или в 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "Ключ API и мастер-пароль хранятся в зашифрованном виде на этом компьютере. Отключить можно в любой момент.",
-  "settings.vault.connect.secrets.keptHere": "Токен доступа хранится в зашифрованном виде на этом компьютере. Удалить его можно в любой момент, здесь или в Bitwarden."
+  "settings.vault.connect.secrets.keptHere": "Токен доступа хранится в зашифрованном виде на этом компьютере. Удалить его можно в любой момент, здесь или в Bitwarden.",
+  "places.all": "Все места",
+  "places.filter.aria": "Показаны боты: {place}",
+  "places.filter.menu": "Места",
+  "places.newBotOn": "Новый бот в {name}",
+  "places.actions": "Действия для {name}",
+  "places.empty": "Здесь пока нет ботов.",
+  "places.add": "Добавить компьютер или сервер",
+  "places.health.asleep": "В режиме сна. Откройте бота, чтобы разбудить.",
+  "places.health.waking": "Пробуждение…",
+  "places.health.offline": "Не в сети",
+  "places.health.offlineSeen": "Не в сети · последняя активность: {when}",
+  "places.health.signedOut": "Вы вышли из системы. Откройте {name}, чтобы войти снова.",
+  "places.health.outdated": "Нужно обновление, чтобы показывать его ботов здесь. Откройте «Устройства», чтобы обновить {name}."
 }

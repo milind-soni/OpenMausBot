@@ -12970,5 +12970,18 @@
   "settings.vault.connect.secrets.paste": "Tempel token akses",
   "settings.vault.connect.onePassword.keptHere": "Kunci disimpan terenkripsi di komputer ini. Hapus kapan saja, di sini atau di 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "Kunci API dan kata sandi utama disimpan terenkripsi di komputer ini. Putuskan kapan saja.",
-  "settings.vault.connect.secrets.keptHere": "Token akses disimpan terenkripsi di komputer ini. Hapus kapan saja, di sini atau di Bitwarden."
+  "settings.vault.connect.secrets.keptHere": "Token akses disimpan terenkripsi di komputer ini. Hapus kapan saja, di sini atau di Bitwarden.",
+  "places.all": "Semua tempat",
+  "places.filter.aria": "Bot yang ditampilkan: {place}",
+  "places.filter.menu": "Tempat",
+  "places.newBotOn": "Bot baru di {name}",
+  "places.actions": "Tindakan untuk {name}",
+  "places.empty": "Belum ada bot di sini.",
+  "places.add": "Tambahkan komputer atau server",
+  "places.health.asleep": "Sedang tidur. Buka bot untuk membangunkannya.",
+  "places.health.waking": "Sedang bangun…",
+  "places.health.offline": "Offline",
+  "places.health.offlineSeen": "Offline · terakhir terlihat {when}",
+  "places.health.signedOut": "Sudah keluar. Buka {name} untuk masuk lagi.",
+  "places.health.outdated": "Perlu pembaruan agar bot-botnya tampil di sini. Buka Perangkat untuk memperbarui {name}."
 }

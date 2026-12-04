@@ -1,9 +1,9 @@
 // This computer and My Cloud together (electron/places-together.mjs), as a page sees it: the other place's bots, listed
 // beside its own. Every row carries its `home`, and ids are unique only within a place, so rows are keyed by home and id.
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type { ArrangedBot, BotHome, PlaceBotRow, PlacesTogetherState } from "../../electron/places-together.mjs";
+import type { ArrangedBot, BotHome, OwnPlace, OwnPlaceRow, OwnPlaceState, PlaceBotRow, PlacesTogetherState } from "../../electron/places-together.mjs";
 
-export type { ArrangedBot, BotHome, PlaceBotRow, PlacesTogetherState };
+export type { ArrangedBot, BotHome, OwnPlace, OwnPlaceRow, OwnPlaceState, PlaceBotRow, PlacesTogetherState };
 
 /** A bot's key in a list that holds both places: ids are unique only within one. */
 export const placedKey = (home: BotHome, id: string): string => `${home}:${id}`;
@@ -122,9 +122,17 @@ export function arrangeOneList(entries: readonly ArrangedBot[]): Promise<boolean
   return page.arrange([...entries]).then((kept) => { read(); return entries.every((entry) => kept.some((had) => same(had, entry))); }, () => { read(); return false; });
 }
 
-/** Opens one of the other place's bots there. */
-export function openOtherPlaceBot(id: string): void {
-  void bridge()?.open(id).catch(() => {});
+const ownServer = (place: string | undefined): place is string => Boolean(place) && place !== "cloud" && place !== "computer";
+
+/** Opens one of the other place's bots there. `place`: the key of the server it lives on, when it is one. */
+export function openOtherPlaceBot(id: string, place?: string): void {
+  const page = bridge();
+  void (ownServer(place) ? page?.open(id, place) : page?.open(id))?.catch(() => {});
+}
+
+/** Opens a server of the person's own on its own page: to sign in there again, say. */
+export function openOwnPlace(place: string): void {
+  void bridge()?.open("", place).catch(() => {});
 }
 
 export function resetPlacesTogetherForTest(): void {
@@ -162,9 +170,16 @@ export function readNewBotChoice(): Promise<NewBotChoice | null> {
   return bridge()?.newBotChoice?.().catch(() => null) ?? Promise.resolve(null);
 }
 
-/** Makes the new bot in the other place: main opens it, and that place makes the bot. */
-export function newBotInOtherPlace(): void {
-  void bridge()?.newBot?.().catch(() => {});
+/** Makes the new bot in the other place: main opens it, and that place makes the bot. `place`: the key of the server
+ * to make it on, when it is one. */
+export function newBotInOtherPlace(place?: string): void {
+  const page = bridge();
+  void (ownServer(place) ? page?.newBot?.(place) : page?.newBot?.())?.catch(() => {});
+}
+
+/** A listed place as the window's rail knows it, for its menu; null when main has no such circle. */
+export function readPlaceOnRail(place: string): Promise<import("../../electron/cloud-rail.mjs").RailPlace | null> {
+  return bridge()?.placeOnRail?.(place).catch(() => null) ?? Promise.resolve(null);
 }
 
 /** The other place asked for a new bot here: `make` runs once this page is ready for it. */

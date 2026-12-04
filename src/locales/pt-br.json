@@ -13273,5 +13273,18 @@
   "settings.vault.connect.secrets.paste": "Cole o token de acesso",
   "settings.vault.connect.onePassword.keptHere": "A chave fica criptografada neste computador. Remova quando quiser, aqui ou no 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "A chave de API e a senha mestra ficam criptografadas neste computador. Desconecte quando quiser.",
-  "settings.vault.connect.secrets.keptHere": "O token de acesso fica criptografado neste computador. Remova quando quiser, aqui ou no Bitwarden."
+  "settings.vault.connect.secrets.keptHere": "O token de acesso fica criptografado neste computador. Remova quando quiser, aqui ou no Bitwarden.",
+  "places.all": "Todos os lugares",
+  "places.filter.aria": "Bots exibidos: {place}",
+  "places.filter.menu": "Lugares",
+  "places.newBotOn": "Novo bot em {name}",
+  "places.actions": "Ações de {name}",
+  "places.empty": "Ainda não há bots aqui.",
+  "places.add": "Adicionar um computador ou servidor",
+  "places.health.asleep": "Em repouso. Abra um bot para ativá-lo.",
+  "places.health.waking": "Ativando…",
+  "places.health.offline": "Offline",
+  "places.health.offlineSeen": "Offline · visto por último {when}",
+  "places.health.signedOut": "Sessão encerrada. Abra {name} para entrar novamente.",
+  "places.health.outdated": "Precisa de uma atualização para mostrar seus bots aqui. Abra Dispositivos para atualizar {name}."
 }

@@ -114,7 +114,7 @@ export interface PlacesTogetherBridge {
   /** Turning it on is this computer's page's alone; main refuses it from My Cloud's page. */
   set(on: boolean, from?: "notice"): Promise<PlacesTogetherState>;
   /** Opens the other place at one of its listed bots. False when main does not list that bot. */
-  open(botId: string): Promise<boolean>;
+  open(botId: string, place?: string): Promise<boolean>;
   /** This computer's page only: gets one of My Cloud's listed bots ready to open in this window (main opens the session
    * this computer's server forwards it with, waking My Cloud first if it sleeps). `ok` false: open it with `open` instead.
    * Older apps lack it. */
@@ -130,7 +130,9 @@ export interface PlacesTogetherBridge {
   newBotChoice(): Promise<NewBotChoice | null>;
   /** Opens the other place, which makes a new bot there by its own rules. False with the switch off, and for a place
    * whose page would not hear it (`other.newBot` false: it runs a version from before this). */
-  newBot(): Promise<boolean>;
+  newBot(place?: string): Promise<boolean>;
+  /** This computer's page only: a listed place as the window's rail has it, for its menu in the list. Older apps lack it. */
+  placeOnRail?(place: string): Promise<import("./cloud-rail.mjs").RailPlace | null>;
   /** The other place asked this one to make a new bot. */
   onNewBot(callback: () => void): () => void;
   /** This computer's page drew the notice of the default: from now on it is on. True when it is on now. Older apps lack it. */
@@ -172,6 +174,12 @@ export interface PlacesTogether {
   openInPlace(asking: BotHome, botId: string, options?: { fresh?: boolean }): Promise<{ ok: boolean }>;
   cloudAwake(asking: BotHome): Promise<boolean>;
   setPlace(asking: BotHome, key: string, value: boolean): PlacesTogetherState;
+  open(asking: BotHome, botId: string, key?: string): boolean;
+  newBot(asking: BotHome, key?: string): boolean | Promise<boolean>;
+  railCovered(): boolean;
+  listsCircle(id: string): boolean;
+  placeOnRail(asking: BotHome, key: string): import("./cloud-rail.mjs").RailPlace | null;
+  arrange(asking: BotHome, entries: unknown): ArrangedBot[];
   /** Main's own (own-places.mjs), null where it is not wired: `place(key)` is a listed server with its address and saved
    * entry, `row(key, botId)` the row main listed for that bot. Both null for anything main does not list now. */
   ownPlaces(): { on(): boolean; look(): void; settled(): Promise<unknown>; knows(key: string): boolean;

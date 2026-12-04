@@ -4844,5 +4844,18 @@
   "settings.vault.connect.secrets.paste": "Вставте токен доступу",
   "settings.vault.connect.onePassword.keptHere": "Ключ зберігається в зашифрованому вигляді на цьому комп'ютері. Видалити його можна будь-коли, тут або в 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "Ключ API і головний пароль зберігаються в зашифрованому вигляді на цьому комп'ютері. Від'єднати можна будь-коли.",
-  "settings.vault.connect.secrets.keptHere": "Токен доступу зберігається в зашифрованому вигляді на цьому комп'ютері. Видалити його можна будь-коли, тут або в Bitwarden."
+  "settings.vault.connect.secrets.keptHere": "Токен доступу зберігається в зашифрованому вигляді на цьому комп'ютері. Видалити його можна будь-коли, тут або в Bitwarden.",
+  "places.all": "Усі місця",
+  "places.filter.aria": "Показано ботів: {place}",
+  "places.filter.menu": "Місця",
+  "places.newBotOn": "Новий бот у {name}",
+  "places.actions": "Дії для {name}",
+  "places.empty": "Тут ще немає ботів.",
+  "places.add": "Додати комп'ютер або сервер",
+  "places.health.asleep": "У режимі сну. Відкрийте бота, щоб розбудити.",
+  "places.health.waking": "Пробудження…",
+  "places.health.offline": "Не в мережі",
+  "places.health.offlineSeen": "Не в мережі · остання поява {when}",
+  "places.health.signedOut": "Ви вийшли із системи. Відкрийте {name}, щоб увійти знову.",
+  "places.health.outdated": "Потрібне оновлення, щоб показувати його ботів тут. Відкрийте «Пристрої», щоб оновити {name}."
 }

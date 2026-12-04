@@ -7837,5 +7837,18 @@
   "settings.vault.connect.secrets.paste": "Wklej token dostępu",
   "settings.vault.connect.onePassword.keptHere": "Klucz jest przechowywany w postaci zaszyfrowanej na tym komputerze. Usuń go w dowolnej chwili, tutaj lub w 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "Klucz API i hasło główne są przechowywane w postaci zaszyfrowanej na tym komputerze. Rozłącz w dowolnej chwili.",
-  "settings.vault.connect.secrets.keptHere": "Token dostępu jest przechowywany w postaci zaszyfrowanej na tym komputerze. Usuń go w dowolnej chwili, tutaj lub w Bitwarden."
+  "settings.vault.connect.secrets.keptHere": "Token dostępu jest przechowywany w postaci zaszyfrowanej na tym komputerze. Usuń go w dowolnej chwili, tutaj lub w Bitwarden.",
+  "places.all": "Wszystkie miejsca",
+  "places.filter.aria": "Pokazywane boty: {place}",
+  "places.filter.menu": "Miejsca",
+  "places.newBotOn": "Nowy bot na {name}",
+  "places.actions": "Działania dla {name}",
+  "places.empty": "Nie ma tu jeszcze botów.",
+  "places.add": "Dodaj komputer lub serwer",
+  "places.health.asleep": "Uśpione. Otwórz bota, aby je wybudzić.",
+  "places.health.waking": "Wybudzanie…",
+  "places.health.offline": "Offline",
+  "places.health.offlineSeen": "Offline · ostatnio widziano {when}",
+  "places.health.signedOut": "Wylogowano. Otwórz {name}, aby zalogować się ponownie.",
+  "places.health.outdated": "Wymaga aktualizacji, aby pokazać tutaj swoje boty. Otwórz Urządzenia, aby zaktualizować {name}."
 }

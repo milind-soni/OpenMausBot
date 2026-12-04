@@ -12629,5 +12629,18 @@
   "settings.vault.connect.secrets.paste": "粘贴访问令牌",
   "settings.vault.connect.onePassword.keptHere": "密钥会加密保存在这台电脑上。你可以随时在这里或在 1Password 中将其移除。",
   "settings.vault.connect.bitwarden.keptHere": "API 密钥和主密码会加密保存在这台电脑上。你可以随时断开连接。",
-  "settings.vault.connect.secrets.keptHere": "访问令牌会加密保存在这台电脑上。你可以随时在这里或在 Bitwarden 中将其移除。"
+  "settings.vault.connect.secrets.keptHere": "访问令牌会加密保存在这台电脑上。你可以随时在这里或在 Bitwarden 中将其移除。",
+  "places.all": "所有位置",
+  "places.filter.aria": "显示的机器人：{place}",
+  "places.filter.menu": "位置",
+  "places.newBotOn": "在 {name} 新建机器人",
+  "places.actions": "{name} 的操作",
+  "places.empty": "这里还没有机器人。",
+  "places.add": "添加电脑或服务器",
+  "places.health.asleep": "已休眠。打开一个机器人即可唤醒。",
+  "places.health.waking": "正在唤醒…",
+  "places.health.offline": "离线",
+  "places.health.offlineSeen": "离线 · 最后在线 {when}",
+  "places.health.signedOut": "已退出登录。打开 {name} 以重新登录。",
+  "places.health.outdated": "需要更新才能在这里显示它的机器人。打开“设备”以更新 {name}。"
 }
