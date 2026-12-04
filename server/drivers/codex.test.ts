@@ -1974,7 +1974,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       expect(await getToken()).toBe("");
     });
 
-    it("searches each URL server through the remote proxy, its settings kept from the shell", async () => {
+    it("searches each server past the core through the remote proxy or a gate, its settings kept from the shell", async () => {
       plan();
       await create({ authMode: "chatgpt-plan" });
       const dump = join(scratch, "plan-directory.json");
@@ -1995,10 +1995,13 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       expect(JSON.parse(settings.OMB_REMOTE_MCP_SERVER)).toEqual(whop);
       expect(JSON.parse(settings.OMB_REMOTE_MCP_DIRECTORY)).toEqual({ name: "whop" });
       expect(envVars("legacy")).toEqual(expect.arrayContaining(["ELECTRON_RUN_AS_NODE", record("legacy")]));
-      expect(launchSettings(seen)).toContain('mcp_servers.notes.command="npx"');
+      expect(launchSettings(seen)).not.toContain('mcp_servers.notes.command="npx"');
+      const gate = JSON.parse(seen.env[envVars("notes").find((name: string) => name.startsWith("OMB_GATE_CONFIG_"))]);
+      expect(gate).toMatchObject({ OMB_GATE_NAME: "notes", OMB_GATE_SEARCH: "auto" });
+      expect(JSON.parse(gate.OMB_GATE_UPSTREAM)).toMatchObject({ command: "npx", args: ["-y", "@x/notes-mcp"] });
       expect(seen.argv).toContain("features.shell_snapshot=false");
       const thread = seen.calls.find((call: { method: string }) => call.method === "thread/start");
-      expect(thread.params.config["shell_environment_policy.exclude"]).toEqual(["OPENMAUSBOT_CHATGPT_TOKEN", "OMB_REMOTE_MCP_CONFIG_*", "ELECTRON_RUN_AS_NODE"]);
+      expect(thread.params.config["shell_environment_policy.exclude"]).toEqual(["OPENMAUSBOT_CHATGPT_TOKEN", "OMB_GATE_CONFIG_*", "OMB_REMOTE_MCP_CONFIG_*", "ELECTRON_RUN_AS_NODE"]);
       expect(argv).not.toContain("mcp_servers.whop.default_tools_approval_mode");
     });
 
