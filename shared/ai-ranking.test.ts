@@ -6,8 +6,8 @@ type Row = { id: string; driverKind: string; snapshot?: { freeFallback?: boolean
 const row = (id: string, driverKind: string, snapshot?: Row["snapshot"]): Row => ({ id, driverKind, ...(snapshot ? { snapshot } : {}) });
 const ids = (rows: readonly Row[]) => rows.map((entry) => entry.id);
 
-// The default fleet's own order: grok, kimi, droid, cursor, claude, codex, chatgpt, antigravity, opencodeGo, …
-const grok = row("grok", "grokAgent");
+// The default fleet's own order: grokBuild, kimi, droid, claude, codex, chatgpt, antigravity, opencodeGo, …
+const grok = row("grok", "grokBuild");
 const kimi = row("kimi", "kimiAgent");
 const droid = row("droid", "droidAgent");
 const claude = row("claude", "claudeAgent");

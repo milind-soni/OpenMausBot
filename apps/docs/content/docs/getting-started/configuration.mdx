@@ -70,7 +70,7 @@ A bot on the Claude engine sees only what its owner gave it: the MCP servers und
 
 ### ACP session reuse
 
-Every ACP engine (Antigravity, Grok, Gemini CLI, Kimi, Droid, Cursor, OpenCode,
+Every ACP engine (Antigravity, Grok Build, Gemini CLI, Kimi, Droid, OpenCode,
 Qwen, Hermes, custom ACP CLIs) keeps one agent process alive per conversation
 thread and reuses it across turns, so the ACP handshake — which can take tens of
 seconds for a heavy runtime like Antigravity — is paid once per thread instead of

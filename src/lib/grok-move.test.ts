@@ -290,4 +290,34 @@ describe("files found on this computer", () => {
     expect(found.bots.find((bot) => bot.name === "Drew")).toMatchObject({ title: "Newest", memories: ["a"] });
     expect(found.refused).toEqual([{ file: "grok-bot-export-bad.json", error: expect.stringContaining("passwords or keys") }]);
   });
+
+  it("keeps the newest file's title when two files disagree, as a newer export replaces an older one", () => {
+    const found = foundExports([
+      file("grok-bot-export-desk-b.json", [{ name: "Desk", title: "Customer success desk" }], 1),
+      file("grok-bot-export-desk-a.json", [{ name: "Desk", title: "Desk" }], 2),
+    ]);
+    expect(found.bots.map((bot) => [bot.name, bot.title])).toEqual([["Desk", "Desk"]]);
+    expect(found.conflicts).toEqual([]);
+    expect(found.refused).toEqual([]);
+  });
+
+  it("names a Bot whose parts inside one file disagreed in the preview, unless it is already here", () => {
+    const parts = { name: "grok-bot-export-desk.json", modifiedAt: 1, text: [
+      JSON.stringify({ format: GROK_EXPORT_FORMAT, bots: [{ name: "Desk", title: "Desk" }] }),
+      JSON.stringify({ format: GROK_EXPORT_FORMAT, bots: [{ name: "Desk", title: "Customer success desk" }] }),
+    ].map((part) => `\`\`\`json\n${part}\n\`\`\``).join("\n") };
+    const found = foundExports([parts]);
+    expect(found.bots.map((bot) => [bot.name, bot.title])).toEqual([["Desk", "Customer success desk"]]);
+    expect(found.conflicts).toEqual([{ bot: "Desk", field: "title" }]);
+    expect(previewGrokMove(found.bots, facts(), found.conflicts).merged).toEqual(["Desk"]);
+    expect(previewGrokMove(found.bots, facts()).merged).toEqual([]);
+    const first = previewGrokMove(found.bots, facts()).plans[0]!;
+    const here = previewGrokMove(found.bots, facts({ bots: [{ id: "here-Desk", name: "Desk", installedPackage: { id: first.packageId, name: "Desk" } as never }] }), found.conflicts);
+    expect(here.plans).toEqual([]);
+    expect(here.merged).toEqual([]);
+    const newer = file("grok-bot-export-desk-2.json", [{ name: "desk", title: "Desk lead" }], 2);
+    const replaced = foundExports([parts, newer]);
+    expect(replaced.bots.map((bot) => bot.title)).toEqual(["Desk lead"]);
+    expect(replaced.conflicts, "a newer file's title replaced the one the parts disagreed on").toEqual([]);
+  });
 });

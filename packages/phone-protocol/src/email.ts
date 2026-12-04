@@ -9,7 +9,7 @@ export const EMAIL_MCP_SERVER = "email";
 export const EMAIL_CREDENTIAL = "email";
 
 export const EMAIL_READ_TOOL_NAMES = ["EMAIL_LIST_MAILBOXES", "EMAIL_LIST_MESSAGES", "EMAIL_SEARCH_MESSAGES", "EMAIL_READ_MESSAGE"] as const;
-export const EMAIL_TOOL_NAMES = [...EMAIL_READ_TOOL_NAMES, "EMAIL_SEND_MESSAGE", "EMAIL_SAVE_DRAFT"] as const;
+export const EMAIL_TOOL_NAMES = [...EMAIL_READ_TOOL_NAMES, "EMAIL_SEND_MESSAGE", "EMAIL_SAVE_DRAFT", "EMAIL_MOVE_MESSAGES"] as const;
 export type EmailToolName = (typeof EMAIL_TOOL_NAMES)[number];
 
 /** How a mail server speaks TLS: from the first byte, or upgraded with STARTTLS. Never in the clear. */
