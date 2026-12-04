@@ -411,15 +411,23 @@ export interface ProviderSnapshot {
   notEngineCli?: true;
   /** The account runs Google's native Antigravity CLI, not the pinned (Classic) runtime. */
   nativeCli?: true;
+  /** The account runs the Antigravity CLI the person installed on this machine themselves, not this app's copy. */
+  ownCli?: true;
   /** Not ready because its runtime is being installed on this computer right now. */
   installing?: true;
+  /** With `unavailable`: only because its runtime is not installed yet, which the card's install answers. */
+  missing?: true;
+  /** With `missing`: the person's own CLI found on this machine, too old to run. */
+  oldCli?: { path: string; version: string };
   /** With `unavailable`: its status check could not finish (out of time, killed, no room to start it), which says nothing
    * about whether it is installed. Never a reason to show that no AI is connected. */
   busy?: true;
   /** With `available`: its program file is there but its status check could not finish yet; it is checked again. */
   unverified?: true;
-  /** Display identity from the provider CLI, never credentials; `method` is a personal login or the workspace API key. */
-  account?: { email?: string; organization?: string; method?: "login" | "api-key" };
+  /** Display identity from the provider CLI, never credentials; `method` is a personal login, an API key, or a sign-in
+   * token set in the engine's environment (CLAUDE_CODE_OAUTH_TOKEN). `plan`: the subscription's name as the CLI reports
+   * it ("max", "pro"). `signInEndsAt`: when the CLI says the stored login ends for good (ISO 8601), if known. */
+  account?: { email?: string; organization?: string; method?: "login" | "api-key" | "token"; plan?: string; signInEndsAt?: string };
   version?: string | null;
   /** A non-blocking provider update; the renderer shows the exact terminal command. */
   update?: {
@@ -539,6 +547,9 @@ export interface ProviderAuthenticationStatus extends Omit<ProviderAuthenticatio
   phase: "waiting" | "verifying" | "succeeded" | "failed" | "expired" | "cancelled";
   /** Safe, actionable copy; never unfiltered CLI output or credentials. */
   message?: string;
+  /** The sign-in command's own words so far, for a Details view: control characters removed, never anything the person
+   * typed or pasted. */
+  output?: string[];
   /** Why it ended, as a fixed code (shared/sign-in-outcome.ts), where the engine's sign-in knows; `interrupted` for a
    * sign-in the server's stop or restart cut short. Absent on `waiting`, `verifying` and `succeeded`. */
   reason?: SignInOutcome;
@@ -663,6 +674,11 @@ export interface ProviderInstance {
   readonly getAuthentication?: (flowId: string) => Promise<ProviderAuthenticationStatus>;
   readonly completeAuthentication?: (flowId: string, callbackUrl: string) => Promise<void>;
   readonly cancelAuthentication?: () => Promise<void>;
+  /** Opens this computer's own terminal running the engine's sign-in command, for a person at this computer; the sign-in
+   * happens there and in their browser, and nothing of it reaches this server. */
+  readonly openSignInTerminal?: () => Promise<void>;
+  /** Whether the engine's CLI is signed in now, by its cheapest read: what a page polls while a terminal sign-in runs. */
+  readonly readTerminalSignIn?: () => Promise<boolean>;
   /** Remove the provider CLI's stored sign-in on this server; never touches another instance's home. */
   readonly signOut?: () => Promise<void>;
   /** Drops what was last learned about this instance's sign-in, so the next read asks the engine again. */

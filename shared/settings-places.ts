@@ -17,7 +17,7 @@ export const SETTINGS_HOW_TO_OPEN = "Settings opens from the menu under the pers
 
 export const SETTINGS_PLACES = [
   {"id":"page:overview","path":"Settings → (the place's own name, at the top)","words":["overview","place","status","version","domain","address","sidebar"]},
-  {"id":"page:devices","path":"Settings → Devices","words":["devices","device","my devices","all devices","device map","map","computers","laptops","servers","mac mini","vps","cloud","private network","tailnet","add a device","add device","phone","phones","phone & devices","pair","pairing","qr","code","iphone","android","mobile","tablet","wifi","wi-fi","anywhere","relay","remote","companion","tailscale","connect your phone","get the phone app","pair a device","this server","remote access"]},
+  {"id":"page:devices","path":"Settings → Devices","words":["devices","device","my devices","all devices","device map","map","computers","laptops","servers","mac mini","vps","cloud","private network","tailnet","add a device","add device","phone","phones","phone & devices","pair","pairing","qr","code","iphone","android","mobile","tablet","wifi","wi-fi","anywhere","relay","remote","companion","tailscale","connect your phone","get the phone app","pair a device","this server","remote access","office network","on-prem","on premises","network connector","connector","intranet","internal sites"]},
   {"id":"page:ai","path":"Settings → AI","words":["ai","models","model providers","providers","engines","api keys","keys","key","claude","codex","openai","anthropic","ollama","lm studio","local model"]},
   {"id":"page:bots","path":"Settings → You and your bots","words":["all bots","bots","about you","about me","profile","new bots","defaults","effort","limits","rules"],"advanced":true},
   {"id":"page:desktops","path":"Settings → Desktops & browser","words":["bot desktops","computer","desktop","desktops","browser","built-in browser","proxy","socks5","private desktop","sandbox","docker","podman","container","vps","own server","cloud desktops"],"advanced":true},
@@ -34,7 +34,7 @@ export const SETTINGS_PLACES = [
   {"id":"page:app","path":"Settings → This app","words":["this app","updates","update","version","help","about","servers","your computers","environments","diagnostics","logs","tour"]},
   {"id":"page:general","path":"Settings → General","words":["general","language","typing","send","enter","notifications","sounds","startup","login","talk"],"advanced":true},
   {"id":"page:appearance","path":"Settings → Appearance","words":["appearance","theme","skin","looks","dark mode","light mode","font","chat width","layout","threads","pins"]},
-  {"id":"page:privacy","path":"Settings → Privacy","words":["privacy","analytics","usage analytics","usage data","telemetry","tracking","website icons","favicons","@devs","check-in"]},
+  {"id":"page:privacy","path":"Settings → Privacy","words":["privacy","off the grid","stealth","analytics","usage analytics","usage data","telemetry","tracking","website icons","favicons","@devs","check-in"]},
   {"id":"add-device","path":"Settings → Devices → Add a device","words":["add a device","add device","new device","add a computer","add a server","add a phone","connect a device"]},
   {"id":"private-network","path":"Settings → Devices → Private network","words":["tailscale","tailnet","private network","vpn"],"only":"the desktop app, on this computer's own page"},
   {"id":"pair","path":"Settings → Devices → Phones and tablets → Add a phone","words":["phone","pair","pairing","qr","iphone","android","this server","pair a device","connect your phone","code","mobile","tablet","companion","get the phone app"]},
@@ -103,6 +103,7 @@ export const SETTINGS_PLACES = [
   {"id":"notification-feed","path":"Settings → General → Notifications → Notification feed","words":["feed","bell","notification history"],"advanced":true},
   {"id":"startup","path":"Settings → General → Startup","words":["open at login","startup","launch"],"advanced":true,"only":"the desktop app"},
   {"id":"analytics","path":"Settings → Privacy → Share usage data and fetch website icons","words":["analytics","usage analytics","telemetry","privacy","usage data","tracking","website icons","favicons","icons","@devs","devs feedback","bug reports"]},
+  {"id":"off-the-grid","path":"Settings → Privacy → Off the grid","words":["off the grid","stealth","privacy","telemetry","tracking","analytics","send nothing"]},
   {"id":"daily-checkin","path":"Settings → Privacy → Daily check-in","words":["check-in","daily check-in","active installs","install id"]},
   {"id":"light-dark","path":"Settings → Appearance → Light or dark","words":["dark mode","night mode","light mode","dark","light","system"]},
   {"id":"theme","path":"Settings → Appearance → Theme","words":["skin","looks","themes"]},

@@ -5,6 +5,7 @@ import { api, ApiError } from "@/state/store";
 import { intlLocale, t } from "@/lib/i18n";
 import { openExternalLink } from "@/lib/app-links";
 import { useCopyFeedback } from "@/lib/copy-text";
+import { SignInPlaceNote } from "./SignInPlace";
 import { engineSignedIn } from "@/lib/product-events";
 import type { LocaleKey } from "@/locales";
 import { deviceSignInHasCode, deviceSignInLink, isDeviceSignInCode, type DeviceSignInProvider } from "../../shared/device-sign-in";
@@ -20,6 +21,8 @@ export interface DeviceSignInStatus {
   message?: string;
   /** Why it ended, as a fixed code (shared/sign-in-outcome.ts); older servers send none. */
   reason?: SignInOutcome;
+  /** The sign-in command's own words so far, never anything the person typed or pasted. */
+  output?: string[];
 }
 
 export function signInReason(source: unknown): SignInOutcome | null {
@@ -268,6 +271,7 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
 
   return (
     <div className="mt-3 space-y-2" data-device-sign-in={provider} data-chatgpt-plan-sign-in={browserPkce || undefined}>
+      {!browserPkce && auth?.phase !== "succeeded" && <SignInPlaceNote />}
       {auth && <DeviceSignInProgress auth={auth} browserPkce={browserPkce} provider={provider} />}
       {auth?.phase === "waiting" ? (
         <button type="button" disabled={busy} onClick={() => void cancel()} className="w-full rounded-lg bg-control px-3 py-2 text-[12px] font-medium text-ink disabled:opacity-50">
