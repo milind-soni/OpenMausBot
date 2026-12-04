@@ -12887,5 +12887,11 @@
   "settings.privacy.checkin.title": "毎日のチェックイン",
   "settings.privacy.checkin.subtitle": "1 日 1 回の匿名チェックイン（ランダムなインストール ID、アプリのバージョン、OS、アプリの種類）で、アクティブなインストール数を数えます。あなたやあなたの作業に関する情報は含まれません。",
   "onboarding.welcome.usageData": "匿名の使用状況データを共有し、Web サイトのアイコンを取得する",
-  "onboarding.welcome.usageDataLink": "プライバシー"
+  "onboarding.welcome.usageDataLink": "プライバシー",
+  "settings.privacy.offTheGrid.title": "オフグリッド",
+  "settings.privacy.offTheGrid.subtitle": "MausBot はあなたや使い方に関する情報を一切送信しません。使用状況データ、毎日のチェックイン、@devs フィードバック、Web サイトのアイコンをオフにします。",
+  "settings.privacy.offTheGrid.held": "オフグリッドがオンです。",
+  "settings.privacy.offTheGrid.forced": "このサーバーの環境の {variable} によってオンになっています。",
+  "settings.privacy.offTheGrid.managed": "このサーバーの管理者だけが変更できます。",
+  "server.reports.offTheGrid": "オフグリッドがオンのため、@devs フィードバックはオフで、MausBot チームには何も送信されませんでした。レポートを送るには、[設定 → プライバシー]({link}) でオフグリッドをオフにしてください。"
 }

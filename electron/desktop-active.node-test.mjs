@@ -87,6 +87,22 @@ test("with the check-in off, in a development build or in CI nothing is sent and
   assert.deepEqual(pc.saved(), { seen: [] }, "its id and its day are deleted");
 });
 
+test("Off the grid, from the workspace or OMB_OFF_THE_GRID=1, sends no check-in and deletes its id; turned off, the check-in comes back", async () => {
+  for (const options of [{ config: { privacy: { offTheGrid: true } } }, { env: { OMB_OFF_THE_GRID: "1" } }]) {
+    const pc = computer(options);
+    pc.show();
+    await pc.start().check();
+    assert.deepEqual([pc.sent.length, pc.saved()], [0, null], JSON.stringify(options));
+  }
+  const pc = computer({ config: { privacy: { offTheGrid: true, dailyCheckin: true } } });
+  pc.show();
+  const app = pc.start();
+  await app.check();
+  pc.configure({ privacy: { offTheGrid: false, dailyCheckin: true } });
+  await app.check();
+  assert.equal(pc.sent.length, 1, "the detailed choice is back as it was");
+});
+
 test("the check-in survives usage data turned off, DO_NOT_TRACK and OMB_TELEMETRY=0", async () => {
   for (const options of [{ record: { analytics: false } }, { config: { privacy: { usageData: false } } }, { env: { DO_NOT_TRACK: "1" } }, { env: { OMB_TELEMETRY: "0" } }]) {
     const pc = computer(options);
