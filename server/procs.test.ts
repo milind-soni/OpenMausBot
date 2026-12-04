@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { hostTimeout } from "./testing/host-timeout.ts";
+import { describeEngineCliReason, formatEngineCliReason } from "../shared/engine-cli-reason.ts";
 import {
   assertSafeCliArgv,
   cliVersionReader,
@@ -45,7 +46,7 @@ describe("Windows CLI argument safety", () => {
     const error = Object.assign(new Error("private prompt contents"), { code: "ENAMETOOLONG" });
     const failure = describeSpawnFailure(error, "agy");
     expect(failure).toEqual({
-      message: "`agy` received too much launch data for Windows; update this provider or pass its prompt through stdin/a file",
+      message: formatEngineCliReason("cli-spawn-ename-toolong", { cli: "agy" }),
       setup: false,
     });
     expect(failure.message).not.toContain("private prompt contents");
@@ -58,14 +59,14 @@ describe("spawn ENOENT", () => {
   it("names a missing working folder instead of blaming the install (MOCA-309)", () => {
     const missing = join(mkdtempSync(join(tmpdir(), "omb-procs-")), "deleted-project");
     expect(describeSpawnFailure(enoent(), "/home/u/.openmausbot/tools/npm/bin/codex", missing)).toEqual({
-      message: `This chat's working folder no longer exists: ${missing}. Choose another folder in the bot's settings, or create it again.`,
+      message: formatEngineCliReason("working-folder-missing", { folder: missing }),
       setup: false,
     });
   });
 
   it("still reports a missing CLI when the working folder exists", () => {
     const failure = describeSpawnFailure(enoent(), "codex", tmpdir());
-    expect(failure).toEqual({ message: "`codex` isn't installed, or isn't on this app's PATH", setup: true });
+    expect(failure).toEqual({ message: formatEngineCliReason("cli-not-installed", { cli: "codex" }), setup: true });
     expect(describeSpawnFailure(enoent(), "codex")).toEqual(failure);
   });
 
@@ -126,7 +127,10 @@ describe("CLI version probes", () => {
     const timedOut = await new Promise<Error | null>((resolve) => {
       execCli(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { timeout: 200 }, (error) => resolve(error));
     });
-    expect(cliVersionReader("claude")(timedOut, "")).toEqual({ reason: expect.stringContaining("took longer than 30 seconds"), busy: true });
+    expect(cliVersionReader("claude")(timedOut, "")).toEqual({
+      reason: formatEngineCliReason("cli-version-slow", { cli: "claude", seconds: 30 }),
+      busy: true,
+    });
     const read = cliVersionReader("claude");
     expect(read(null, " 2.1.302\n")).toEqual({ version: "2.1.302" });
     expect(read(timedOut, "")).toEqual({ version: "2.1.302" });
@@ -134,7 +138,9 @@ describe("CLI version probes", () => {
       execCli(process.execPath, ["-e", "process.on('SIGTERM', () => process.exit(1)); setInterval(() => {}, 1000)"], { timeout: 200 }, (error) => resolve(error));
     });
     expect(read(trapped, "")).toEqual({ version: "2.1.302" });
-    expect(read(Object.assign(new Error("spawn claude ENOENT"), { code: "ENOENT" }), "")).toEqual({ reason: "`claude` CLI not found" });
+    expect(read(Object.assign(new Error("spawn claude ENOENT"), { code: "ENOENT" }), "")).toEqual({
+      reason: formatEngineCliReason("cli-not-found", { cli: "claude" }),
+    });
   }, hostTimeout(20_000));
 
   it("names a timeout, not a missing CLI, when a busy server reads the answer only after the timeout", async () => {
@@ -142,7 +148,10 @@ describe("CLI version probes", () => {
       execCli(process.execPath, ["-e", "process.stdout.write('2.1.302')"], { timeout: 100 }, (err, stdout) => resolve({ err, stdout }));
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1_500);
     });
-    expect(cliVersionReader("claude")(late.err, late.stdout)).toEqual({ reason: expect.stringContaining("took longer than 30 seconds"), busy: true });
+    expect(cliVersionReader("claude")(late.err, late.stdout)).toEqual({
+      reason: formatEngineCliReason("cli-version-slow", { cli: "claude", seconds: 30 }),
+      busy: true,
+    });
     const read = cliVersionReader("claude");
     expect(read(null, "2.1.302")).toEqual({ version: "2.1.302" });
     expect(read(late.err, late.stdout)).toEqual({ version: "2.1.302" });

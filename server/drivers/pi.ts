@@ -11,6 +11,7 @@ import { PROVIDER_CREDENTIAL_ENV, stripCredentialEnv, stripWorkspaceCredentialEn
 import { openStartupModelCatalog, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
 import { augmentedPath } from "../env-path.ts";
 import { describeSpawnFailure, execCliBoxed, killCliTree, spawnCli } from "../procs.ts";
+import { formatEngineCliReason } from "../../shared/engine-cli-reason.ts";
 import { instanceEnvNames } from "../bot-box/env.ts";
 import {
   deletePromptSplitReceipt,
@@ -925,7 +926,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           resolve(out.trim() || null);
         });
       });
-      if (!version) return { state: "unavailable", reason: `\`${config.cli}\` CLI not found` };
+      if (!version) return { state: "unavailable", reason: formatEngineCliReason("cli-not-found", { cli: config.cli }) };
       // pi manages its own credentials; there is no sign-in to probe.
       return { state: "available", version, authenticated: true };
     };

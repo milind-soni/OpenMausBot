@@ -32,6 +32,7 @@ import { promptTokenUsage } from "./prompt-usage.ts";
 import { advertisedCommands, turnAnswers, turnSteering, type AcpSteerSupport } from "./steer.ts";
 import { pickSessionModel, SessionModelControls, type AcpModelSelection } from "./session-model-controls.ts"; import { currentModeUpdateId, readSessionModes, withSessionMode, type AcpSessionModes } from "./session-modes.ts";
 import { notThisCli, versionFromProbe } from "./version-probe.ts"; import { engineHomes } from "../../engine-homes/engine-homes.ts"; import { apiKeyAccount } from "./api-key-account.ts";
+import { formatEngineCliReason } from "../../../shared/engine-cli-reason.ts";
 
 export function skipSubscriptionAuthForLocalInject(model: string | undefined): boolean {
   return Boolean(decodeInjectId(model));
@@ -1401,18 +1402,22 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             if (err) {
               const failure = err as NodeJS.ErrnoException & { killed?: boolean };
               const reason = failure.code === "ENOENT"
-                ? `\`${config.cli}\` isn't installed, or isn't on this app's PATH. Install it for the user running OpenMausBot or use Set CLI, then check again.`
+                ? formatEngineCliReason("cli-not-installed-recheck", { cli: config.cli })
                 : failure.code === "EACCES" || failure.code === "EPERM"
-                  ? `\`${config.cli}\` isn't executable. Check its file permissions, then check again.`
+                  ? formatEngineCliReason("cli-not-executable-recheck", { cli: config.cli })
                   : failure.killed && failure.code == null
-                    ? `\`${config.cli}\` version check timed out after 8 seconds. Check it in a terminal on the server, then try again.`
-                    : `\`${config.cli}\` version check failed. Run it with --version on the server to diagnose the installation, then check again.`;
+                    ? formatEngineCliReason("cli-version-timeout", { cli: config.cli, seconds: 8 })
+                    : formatEngineCliReason("cli-version-check-failed", { cli: config.cli });
               // Do not echo arbitrary CLI output or its environment into Settings.
               resolve({ reason, ...inconclusiveMark(err) }); // `busy`: the check could not finish, which says nothing about the install
               return;
             }
             const version = versionFromProbe(stdout, stderr);
-            resolve(!version ? { reason: `\`${config.cli}\` returned no version. Check the configured executable with --version, then try again.` } : support.cliVersion && !support.cliVersion.test(version) ? { reason: notThisCli(config.cli, support.displayName), other: true } : { version });
+            resolve(!version
+              ? { reason: formatEngineCliReason("cli-version-empty-recheck", { cli: config.cli }) }
+              : support.cliVersion && !support.cliVersion.test(version)
+                ? { reason: notThisCli(config.cli, support.displayName), other: true }
+                : { version });
           });
         });
         if (!probe.version) return { state: "unavailable", reason: probe.reason, ...(probe.other ? { notEngineCli: true } : {}), ...busyOf(probe) };

@@ -1,4 +1,5 @@
 // Reading an engine CLI's `--version` probe and comparing dotted versions.
+import { formatEngineCliReason } from "../../../shared/engine-cli-reason.ts";
 
 /** Hermes writes its whole `--version` banner to stderr with an empty stdout. */
 export function versionFromProbe(stdout: string | undefined, stderr: string | undefined): string | null {
@@ -12,7 +13,7 @@ export function versionFromProbe(stdout: string | undefined, stderr: string | un
  * (`curl https://cursor.com/install -fsS | bash`) runs curl, whose `--version` wins over its other arguments. The
  * registry drops such a path once the engine's own CLI is installed, so the person never has to. */
 export function notThisCli(cli: string, name: string): string {
-  return `\`${cli}\` is not ${name}'s CLI: it answered --version as another program.`;
+  return formatEngineCliReason("cli-not-engine", { cli, engineName: name });
 }
 
 export type VersionTriple = readonly [number, number, number];

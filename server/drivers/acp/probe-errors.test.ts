@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { describeEngineCliReason } from "../../../shared/engine-cli-reason.ts";
 import * as procs from "../../procs.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { KimiAgentDriver } from "./kimi.ts";
@@ -23,7 +24,7 @@ it.each([
   try {
     const snapshot = await instance.snapshot();
     expect(snapshot.state).toBe("unavailable");
-    expect(snapshot.reason).toContain(reason);
+    expect(describeEngineCliReason(snapshot.reason!)).toContain(reason);
     expect(snapshot.reason).not.toContain("private stderr");
   } finally { await instance.dispose(); }
 });

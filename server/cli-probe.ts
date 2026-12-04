@@ -59,7 +59,9 @@ function runVersion(cli: string, driver: (typeof BUILT_IN_DRIVERS)[number] | und
         const version = stdout.trim().split("\n")[0];
         // An install command pasted as the path runs curl, which answers --version too: that is not this engine.
         const expected = driver?.metadata.cliVersion;
-        if (expected && !expected.test(version)) return resolve({ ok: false, message: notThisCli(cli, driver.metadata.displayName) });
+        if (expected && !expected.test(version)) {
+          return resolve({ ok: false, message: notThisCli(cli, driver.metadata.displayName) });
+        }
         resolve({ ok: true, version });
       },
     );

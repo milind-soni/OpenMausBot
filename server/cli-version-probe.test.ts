@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { formatEngineCliReason } from "../shared/engine-cli-reason.ts";
 import { cliToLaunch, cliVersionProbe } from "./cli-version-probe.ts";
 import { findCliCandidates } from "./env-path.ts";
 import { cliVersionReader, type execCli } from "./procs.ts";
@@ -59,7 +60,9 @@ it("retries an empty success once within the original thirty-second budget", asy
 
 it("does not retry forever or label an empty success as a missing installation", async () => {
   const run = vi.fn<typeof execCli>((_cli, _args, _options, callback) => callback(null, " \n"));
-  expect(await cliVersionProbe("codex", run)({})).toEqual({ reason: "`codex` returned no version. Check again." });
+  expect(await cliVersionProbe("codex", run)({})).toEqual({
+    reason: formatEngineCliReason("cli-version-empty", { cli: "codex" }),
+  });
   expect(run).toHaveBeenCalledTimes(2);
 });
 
@@ -80,13 +83,21 @@ it.each(["ENOENT", "EACCES", "EPERM"])("forgets a known version after %s instead
   const read = cliVersionReader("claude");
   expect(read(null, "2.1.311")).toEqual({ version: "2.1.311" });
   const unavailable = read(Object.assign(new Error("fixture launch failure"), { code }), "");
-  expect(unavailable).toEqual({ reason: expect.stringContaining(code === "ENOENT" ? "CLI not found" : "file permissions") });
-  expect(read(Object.assign(new Error("fixture timeout"), { killed: true }), "")).toEqual({ reason: expect.stringContaining("took longer than 30 seconds"), busy: true });
+  expect(unavailable).toEqual({
+    reason: formatEngineCliReason(
+      code === "ENOENT" ? "cli-not-found" : "cli-version-permission",
+      { cli: "claude" },
+    ),
+  });
+  expect(read(Object.assign(new Error("fixture timeout"), { killed: true }), "")).toEqual({
+    reason: formatEngineCliReason("cli-version-slow", { cli: "claude", seconds: 30 }),
+    busy: true,
+  });
 });
 
 it("reports an unrecognized failure without claiming the CLI is missing or exposing its output", () => {
   expect(cliVersionReader("codex")(new Error("private diagnostic"), "private output")).toEqual({
-    reason: "`codex` could not report its version. Check that it starts in a terminal, then check again.",
+    reason: formatEngineCliReason("cli-version-no-report", { cli: "codex" }),
   });
 });
 
@@ -106,7 +117,9 @@ it("does not report one copy's version for another copy that PATH now finds firs
       .mockImplementation((_cli, _args, _options, callback) => callback(null, "2.1.197"));
     const probe = cliVersionProbe("claude", run);
     expect(await probe({ PATH: newer })).toEqual({ version: "2.1.321" });
-    expect(await probe({ PATH: [older, newer].join(delimiter) })).toEqual({ reason: expect.stringContaining("could not report its version") });
+    expect(await probe({ PATH: [older, newer].join(delimiter) })).toEqual({
+      reason: formatEngineCliReason("cli-version-no-report", { cli: "claude" }),
+    });
     expect(await probe({ PATH: [older, newer].join(delimiter) })).toEqual({ version: "2.1.197" });
   } finally {
     rmSync(root, { recursive: true, force: true });

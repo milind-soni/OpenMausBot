@@ -119930,7 +119930,22 @@
       "settings.vault.connect.secrets.paste": "470d6705152a9f9d272df0e14fce95314aeaddfa986f3fea1dd8ac54cb36131e",
       "settings.vault.connect.onePassword.keptHere": "303da84984675e878dcc6797961ecb7c75b96f194f1fce11198bc629af2e664e",
       "settings.vault.connect.bitwarden.keptHere": "fbc3270e486b08dd67c09ee08f1cf724bc5877a357ed74896fb828ff2823ed44",
-      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee"
+      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee",
+      "engineCliReason.cliNotInstalled": "b4af7f3eb9bd434d43ee93d8c55fd84d7cdaa3979f48ebed85e269252955a5e2",
+      "engineCliReason.cliNotInstalledRecheck": "13a3cbdc13394dce1bca6246ca27051ec10f3e2949dd464c7661ff19e8fb21bf",
+      "engineCliReason.cliNotFound": "46c0f3f70f8628bfb9165c07a943dccae3da3496b3479b5d588824bc2c8b7ddc",
+      "engineCliReason.cliNotExecutable": "2233116abe3c0c366b93098149332b47a11194addc32b7b1f3a5bf0a2ca16d90",
+      "engineCliReason.cliNotExecutableRecheck": "155a087161332ef9b4dea3bf4db7ce0ae0894eb999a3b6a382bfdf1041490262",
+      "engineCliReason.cliVersionTimeout": "265586f6e72b7944f908b90abf3b6f73a526c3108050849a36712fb691a1eb9b",
+      "engineCliReason.cliVersionCheckFailed": "525ffa9dc5a72415e7ef5b011f70aa1b7f08a0bd594d92e92137e952cf7c6962",
+      "engineCliReason.cliVersionEmpty": "2b7a79b033d41e8b361207fdae9e70ce4ccd62a95742dad8ec5563b82e22cadf",
+      "engineCliReason.cliVersionEmptyRecheck": "f0790295098c92492bf21ace2250db9b3519d81ea6087206b1b6a618ded16384",
+      "engineCliReason.cliVersionPermission": "3d55851dc0a4e658f06ce8f272d1bbd1f98aa5e57b6a6c21b3a0323928874463",
+      "engineCliReason.cliVersionSlow": "3111ca2cfd1ed1c339e1c0c5248343fef220d45ea72a5afce762c9ca260cf1ff",
+      "engineCliReason.cliVersionNoReport": "0cfddad5dea259c9cf87398fa397730b4cf61a18553fa12261f28f08997c35c7",
+      "engineCliReason.cliNotEngine": "a4bf3a20370d40d037deb03ebf3a37bcb9f4248ebe03af9881c1e4c8f678ae17",
+      "engineCliReason.cliSpawnEnameToolong": "c19eea6558ca34bc9f55e1d2b19734137e01971ca5ea2e27a4faf2da8d205f9b",
+      "engineCliReason.workingFolderMissing": "8e866998e48ef92cb3796841d596756558ba077330372694e571c4ae6018bb86"
     },
     "ko": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",

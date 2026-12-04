@@ -6,6 +6,7 @@ import { useShowInstances } from "@/state/use-show-instances";
 import { EngineCard, EngineSections, RefreshEngines, engineReady } from "./EngineLibrary";
 import { cn } from "@/lib/cn";
 import { useMenuMotion } from "./MenuMotion";
+import { formatEngineCliReasonForLocale } from "@/lib/engine-cli-reason";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { ApiKeyEngineManage, EngineSetup, EngineUpdateNotice, EngineWarningNotice, isApiKeyEngine } from "./EngineSetup";
@@ -147,7 +148,7 @@ function CustomPicker({ instance, cliDefault, onClose, onSaved }: {
       {probe && !probe.ok && probe.message && (
         <div role="alert" className="flex gap-1.5 rounded-lg border border-warning/25 bg-warning/10 px-2.5 py-2 text-[12px] leading-relaxed text-warning">
           <TriangleAlert size={13} className="mt-0.5 shrink-0" />
-          <span>{t("engines.testFailed", { message: probe.message })}</span>
+          <span>{t("engines.testFailed", { message: formatEngineCliReasonForLocale(probe.message) })}</span>
         </div>
       )}
       {probe?.ok && probe.version && (
