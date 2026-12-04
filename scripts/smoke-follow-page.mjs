@@ -63,4 +63,13 @@ async function main() {
   app.exit(0);
 }
 
-app.whenReady().then(main);
+let failed = false;
+const fail = (error) => {
+  if (failed) return;
+  failed = true;
+  console.log(JSON.stringify({ error }));
+  app.exit(1);
+};
+
+setTimeout(() => fail("timeout"), 20_000);
+app.whenReady().then(main).catch((err) => fail(err instanceof Error ? err.message : String(err)));
