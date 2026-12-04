@@ -9488,8 +9488,7 @@ async function runClaimedGroupMemberTurn(
   const roomMedia = roomTurnMedia({ messages: store.activePath(threadId), latestUser, cardContinuation, continuationTexts: [orchestration?.turnInstructions, orchestration?.turnNote, orchestration?.turnRestartNote], burstIds: new Set(operation?.queuedQueueIds ?? []), replayRequestMedia: requestMediaReplay }); const roomHasInitialMedia = roomMedia.hasMedia, routedBot = botForInitialMedia(bot, roomHasInitialMedia);
   // The same resolver as the readiness re-check below, or a Chief's delegated level makes every such turn retry and settle busy.
   const preparedApprovalMode = roomTurnApprovalMode(routedBot, threadId, orchestration);
-  const preparedSelection = { ...bot.modelSelection };
-  const preparedComposio = bot.composio;
+  const preparedSelection = { ...bot.modelSelection }, preparedComposio = bot.composio;
   const ownInstance = registry.get(bot.modelSelection.instanceId), roomTakeover = roomLimits.atStart(routedBot, preparedApprovalMode);
   const turnSelection: ModelSelection = roomTakeover?.to ?? routedBot.modelSelection, instance = registry.get(turnSelection.instanceId);
   const userName = userNameFor(threadId);
