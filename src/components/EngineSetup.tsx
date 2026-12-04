@@ -8,7 +8,8 @@ import { engineDisplayName } from "@/lib/engine-name";
 import { copyText } from "@/lib/copy-text";
 import { DEVICE_SIGN_IN_COPY, DeviceSignIn, deviceSignInProvider } from "./DeviceSignIn";
 import { EngineBrowserSignIn } from "./EngineBrowserSignIn";
-import { ClaudeSignIn } from "./ClaudeSignIn";
+import { ClaudeSignIn, useClaudeSignInWay } from "./ClaudeSignIn";
+import { claudeSignInOffered, claudeWayFor } from "@/lib/claude-sign-in";
 import { RefreshEngines } from "./EngineLibrary";
 import { AppCopyNotice, AppCopySetup } from "./EngineAppCopy";
 import { installCommandFor, noteAppCopySwitch } from "@/state/engine-install";
@@ -651,6 +652,7 @@ export function EngineSetup({
 }) {
   const { state } = useStore();
   const signInStarted = useSignInStarted(instance.instanceId);
+  const claudeWay = claudeWayFor(instance, useClaudeSignInWay());
   const cloudHome = state.config?.cloudHome === true;
   const install = instance.install;
   const installCommand = installCommandFor(install);
@@ -663,7 +665,7 @@ export function EngineSetup({
   const deviceSignIn = signInOnly && instance.authentication?.method === "device-code";
   const engineBrowserSignIn = signInOnly && instance.authentication?.method === "browser";
   const browserSignIn = signInOnly && instance.authentication?.method === "browser-pkce";
-  const pasteSignIn = signInOnly && instance.authentication?.method === "paste-code";
+  const claudeSignIn = signInOnly && claudeSignInOffered(instance, claudeWay);
   const provider = deviceSignInProvider(instance.driverKind);
   const command = signInOnly ? signInCommand : installCommand;
   const title = signInOnly
@@ -676,8 +678,8 @@ export function EngineSetup({
       ? t("engineSetup.chatgpt.description")
       : deviceSignIn
       ? t(DEVICE_SIGN_IN_COPY[provider].description)
-      : pasteSignIn
-      ? t("engineSetup.claude.description")
+      : claudeSignIn
+      ? t(claudeWay === "terminal" ? "claudeSignIn.terminal.description" : cloudHome ? "claudeSignIn.inApp.descriptionCloud" : "claudeSignIn.inApp.description")
       : install?.managed
       ? t("engineSetup.managedSignIn")
       : t("engineSetup.terminalSignInCheck")
@@ -719,7 +721,7 @@ export function EngineSetup({
   }
 
   // The app's own copy is out of reach of the person's terminal, so its sign-in is finished here.
-  if (signInOnly && install.appCopy && !deviceSignIn && !browserSignIn && !engineBrowserSignIn && !pasteSignIn) {
+  if (signInOnly && install.appCopy && !deviceSignIn && !browserSignIn && !engineBrowserSignIn && !claudeSignIn) {
     return <AppCopySetup instance={instance} className={className} unframed={unframed} />;
   }
 
@@ -758,8 +760,8 @@ export function EngineSetup({
             </details>
           )}
         </>
-      ) : pasteSignIn ? (
-        <ClaudeSignIn key={instance.instanceId} instanceId={instance.instanceId} own={instance.ownSignIn === true} onStart={signInStarted} />
+      ) : claudeSignIn ? (
+        <ClaudeSignIn key={instance.instanceId} instance={instance} own={instance.ownSignIn === true} onStart={signInStarted} />
       ) : install.server && !signInOnly ? (
         <ServerEngineInstall instance={instance} mode="install" command={installCommand} />
       ) : install.managed ? (
@@ -791,7 +793,7 @@ export function EngineSetup({
         </p>
       )}
 
-      {(install.command || signInCommand) && !deviceSignIn && !browserSignIn && !pasteSignIn && !install.managed && (
+      {(install.command || signInCommand) && !deviceSignIn && !browserSignIn && !claudeSignIn && !install.managed && (
         <div className="mt-3 border-t border-hairline/40 pt-2">
           {!cloudHome && <p className="mb-1 text-[12px] leading-relaxed text-ink-secondary">{t("engineSetup.sameMachine")}</p>}
           {!cloudHome && needsCli(instance) && <p className="mb-1 text-[12px] leading-relaxed text-ink-secondary">{t("engineSetup.pathHint")}</p>}

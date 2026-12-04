@@ -20,6 +20,8 @@ export interface DeviceSignInStatus {
   message?: string;
   /** Why it ended, as a fixed code (shared/sign-in-outcome.ts); older servers send none. */
   reason?: SignInOutcome;
+  /** The sign-in command's own words so far, never anything the person typed or pasted. */
+  output?: string[];
 }
 
 export function signInReason(source: unknown): SignInOutcome | null {
