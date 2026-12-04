@@ -19,7 +19,7 @@ function schedule() {
 }
 
 describe("this computer's copy, frozen at the move", () => {
-  it("stops every schedule it holds, stays frozen across a restart, and starts them again when lifted", () => {
+  it("stops every schedule it holds, stays frozen across a restart, and starts them again when lifted", async () => {
     const dir = dataDir();
     const freeze = createMoveFreeze({ dataDir: dir });
     const routines = schedule(), calls = schedule();
@@ -27,11 +27,11 @@ describe("this computer's copy, frozen at the move", () => {
     freeze.hold(calls.start, calls.stop);
     expect([routines.log, calls.log]).toEqual([["start"], ["start"]]);
 
-    freeze.freeze("https://omb-t-1.fly.dev");
+    await freeze.freeze("https://omb-t-1.fly.dev");
     expect(freeze.frozen()).toBe(true);
     expect(existsSync(join(dir, "moved.json"))).toBe(true);
     expect([routines.log, calls.log]).toEqual([["start", "stop"], ["start", "stop"]]);
-    freeze.freeze(null);
+    await freeze.freeze(null);
     expect(routines.log, "freezing twice stops nothing twice").toEqual(["start", "stop"]);
 
     const relaunched = createMoveFreeze({ dataDir: dir });
@@ -41,16 +41,16 @@ describe("this computer's copy, frozen at the move", () => {
     expect(after.log, "a frozen server never starts a schedule at launch").toEqual([]);
     expect(() => relaunched.assertTurns()).toThrow(MOVED_REFUSAL);
 
-    expect(relaunched.unfreeze()).toBe(true);
+    expect(await relaunched.unfreeze()).toBe(true);
     expect(after.log).toEqual(["start"]);
     expect(existsSync(join(dir, "moved.json"))).toBe(false);
     expect(() => relaunched.assertTurns()).not.toThrow();
   });
 
-  it("refuses every change but the move's own, sign-in, Files, lending and the backup that takes things home", () => {
+  it("refuses every change but the move's own, sign-in, Files, lending and the backup that takes things home", async () => {
     const freeze = createMoveFreeze({ dataDir: dataDir() });
     expect(freeze.refuses("POST", "/api/bots/b1/messages")).toBeNull();
-    freeze.freeze(null);
+    await freeze.freeze(null);
     for (const [method, path] of [["POST", "/api/bots/b1/messages"], ["PATCH", "/api/routines/r1"], ["POST", "/api/groups/g1/messages"], ["PUT", "/api/config"], ["DELETE", "/api/bots/b1"], ["POST", "/api/pair"]]) {
       expect(freeze.refuses(method!, path!), `${method} ${path}`).toBe(MOVED_REFUSAL);
     }
@@ -61,27 +61,27 @@ describe("this computer's copy, frozen at the move", () => {
     }
   });
 
-  it("serves only its home screen once frozen, never the frozen workspace, and names the Cloud the move went to", () => {
+  it("serves only its home screen once frozen, never the frozen workspace, and names the Cloud the move went to", async () => {
     const dir = dataDir();
     const freeze = createMoveFreeze({ dataDir: dir });
     for (const path of ["/", "/home", "/settings", "/assets/index-1a2b.js"]) expect(freeze.screen(path), path).toBeNull();
     expect(freeze.cloud()).toBeNull();
-    freeze.freeze("https://omb-t-1.fly.dev");
+    await freeze.freeze("https://omb-t-1.fly.dev");
     for (const path of ["/", "/settings", "/desktop-viewer", "/pair", "/chats/b1"]) expect(freeze.screen(path), path).toBe(HOME_SCREEN);
     for (const path of [HOME_SCREEN, RAIL_PAGE, "/assets/index-1a2b.js", "/favicon.svg", "/manifest.webmanifest"]) expect(freeze.screen(path), path).toBeNull();
     expect(freeze.cloud()).toBe("https://omb-t-1.fly.dev");
     expect(createMoveFreeze({ dataDir: dir }).cloud(), "after a restart too").toBe("https://omb-t-1.fly.dev");
-    freeze.unfreeze();
+    await freeze.unfreeze();
     expect([freeze.screen("/"), freeze.cloud()]).toEqual([null, null]);
     expect(createMoveFreeze({ dataDir: dataDir(), exportOnly: true }).screen("/"), "an ended Cloud's own page is never this computer's screen").toBeNull();
   });
 
-  it("a Cloud that ended, open only for its owner's export, is frozen from the start and never lifted", () => {
+  it("a Cloud that ended, open only for its owner's export, is frozen from the start and never lifted", async () => {
     const freeze = createMoveFreeze({ dataDir: dataDir(), exportOnly: true });
     const routines = schedule();
     freeze.hold(routines.start, routines.stop);
     expect(routines.log).toEqual([]);
-    expect(freeze.unfreeze()).toBe(false);
+    expect(await freeze.unfreeze()).toBe(false);
     expect(freeze.frozen()).toBe(true);
     expect(freeze.refuses("POST", "/api/bots/b1/messages")).toBe(ENDED_REFUSAL);
     expect(freeze.refuses("POST", "/api/desktop/shared-computer-control"), "an ended Cloud runs no bots, so no screen lease").toBe(ENDED_REFUSAL);
@@ -163,7 +163,7 @@ describe("/api/move/freeze", () => {
     expect(await ask(route, "POST", "/api/bots/b1/messages")).toEqual({ status: 409, body: { error: "This bot lives on Garage server now.", code: "moved" } });
     const relaunched = createMoveFreeze({ dataDir: dir });
     expect([relaunched.place(), relaunched.refusal()]).toEqual(["Garage server", movedRefusal("Garage server")]);
-    expect(relaunched.unfreeze()).toBe(true);
+    expect(await relaunched.unfreeze()).toBe(true);
     expect([relaunched.place(), movedRefusal(null)]).toEqual([null, MOVED_REFUSAL]);
     expect(await ask(route, "POST", undefined, { cloud: "https://garage.example.test", place: "x".repeat(121) }), "a name past 120 characters").toMatchObject({ status: 400 });
   });
@@ -173,7 +173,7 @@ describe("/api/move/freeze", () => {
     const freeze = createMoveFreeze({ dataDir: dir });
     const route = createMoveFreezeRoutes({ freeze, busy: () => null, restart() {}, platform: "darwin" });
     expect(await ask(route, "GET", "/api/bots", {}, "loopback", "phone-1"), "not frozen: the phone uses this computer as ever").toBe("pass");
-    freeze.freeze("https://omb-t-1.fly.dev");
+    await freeze.freeze("https://omb-t-1.fly.dev");
     const moved = { status: 410, body: { error: "This computer's bots moved to My Cloud. Open This Mac in the app on this computer to use it from your phone, or open My Cloud.", code: "home_moved" } };
     for (const [method, path] of [["GET", "/api/bots"], ["GET", "/api/events"], ["POST", "/api/bots/b1/messages"], ["GET", "/api/move/freeze"]]) {
       expect(await ask(route, method!, path, {}, "loopback", "phone-1"), `${method} ${path}`).toEqual(moved);
@@ -210,7 +210,7 @@ describe("POST /api/move/forget", () => {
     };
     expect(await forget(), "a computer that never moved keeps everything").toMatchObject({ status: 409 });
     expect(readdirSync(dir)).toContain("config.json");
-    freeze.freeze("https://omb-t-1.fly.dev");
+    await freeze.freeze("https://omb-t-1.fly.dev");
     expect(await forget("session")).toMatchObject({ status: 403 });
     expect(await forget()).toEqual({ status: 200, body: { forgot: true } });
     expect(readdirSync(dir).sort()).toEqual(["environment-id", "moved.json", "sync", "tools"]);

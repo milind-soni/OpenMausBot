@@ -9,6 +9,7 @@ import { appEventCatalog, appLabel } from "./app-event-catalog.ts";
 import { brokerClient, type AppTriggerBroker, type BrokerAccess } from "./app-trigger-broker.ts";
 import { AppTriggerRequestService, type AppTriggerRequestStore } from "./app-trigger-requests.ts";
 import { AppTriggerError, AppTriggerManager, type AppTriggerPatch } from "./app-triggers.ts";
+import type { ControlPlaneDb } from "./control-plane-db.ts";
 import { managedComposioBrokerOff } from "./composio-broker-access.ts";
 import type { RosterMember } from "./peer-roster.ts";
 import type { RequestAuth } from "./request-auth.ts";
@@ -41,6 +42,8 @@ export interface AppTriggerHostDeps {
   emit: (frame: Record<string, unknown>) => void;
   audit: (row: { threadId: string; requestId: string; botId: string; botName: string; tool: string; summary: string }) => void;
   broker?: AppTriggerBroker;
+  /** Optional PostgreSQL persistence handle. When present, app-triggers.json is not used. */
+  db?: ControlPlaneDb | null;
 }
 
 export interface InternalTriggerContext {
@@ -62,7 +65,7 @@ function status(error: unknown): number {
   return error instanceof AppTriggerError ? error.status : typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
 }
 
-export function createAppTriggerHost(deps: AppTriggerHostDeps) {
+export async function createAppTriggerHost(deps: AppTriggerHostDeps) {
   const broker = deps.broker ?? brokerClient(deps.access);
   const service = () => {
     const mode = deps.connectionMode();
@@ -72,6 +75,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
   };
   const manager = new AppTriggerManager({
     file: deps.file,
+    db: deps.db,
     broker,
     service,
     connectedApps: deps.connectedApps,
@@ -86,6 +90,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
     },
     emit: deps.emit,
   });
+  await manager.init();
   const requests = new AppTriggerRequestService({ store: deps.store, triggers: manager, botName: (botId) => deps.store.bot(botId)?.name ?? "the bot" });
 
   const unavailableText = (reason: "self-hosted" | "unavailable" | "off") => reason === "self-hosted"

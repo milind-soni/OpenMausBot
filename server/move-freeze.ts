@@ -79,11 +79,11 @@ export function createMoveFreeze({ dataDir, exportOnly = false }: { dataDir: str
   };
   let movedTo = frozen && !exportOnly ? named("cloud") : null;
   let place = frozen && !exportOnly ? named("place") : null;
-  const held: Array<{ start(): void; stop(): void }> = [];
+  const held: Array<{ start(): unknown; stop(): unknown | Promise<unknown> }> = [];
   const refusal = () => (frozen ? (exportOnly ? ENDED_REFUSAL : movedRefusal(place)) : null);
-  const each = (step: "start" | "stop") => {
+  const each = async (step: "start" | "stop") => {
     for (const work of held) {
-      try { work[step](); } catch (error) { console.warn(`move freeze: could not ${step} a schedule (${(error as Error).message})`); }
+      try { await work[step](); } catch (error) { console.warn(`move freeze: could not ${step} a schedule (${(error as Error).message})`); }
     }
   };
 
@@ -101,7 +101,7 @@ export function createMoveFreeze({ dataDir, exportOnly = false }: { dataDir: str
       return HOME_SCREEN;
     },
     /** Starts it now unless this server is frozen; a freeze stops it, and lifting the freeze starts it again. */
-    hold(start: () => void, stop: () => void): void {
+    hold(start: () => unknown, stop: () => unknown | Promise<unknown>): void {
       held.push({ start, stop });
       if (!frozen) start();
     },
@@ -117,13 +117,13 @@ export function createMoveFreeze({ dataDir, exportOnly = false }: { dataDir: str
       if (frozen && !exportOnly && method.toUpperCase() === "POST" && path === "/api/desktop/shared-computer-control") return null;
       return frozen && !READS.has(method.toUpperCase()) && !STILL_CHANGES.test(path) ? refusal() : null;
     },
-    freeze(cloud: string | null, named: string | null = null): void {
+    async freeze(cloud: string | null, named: string | null = null): Promise<void> {
       if (frozen) return;
       writeFileAtomic(file, JSON.stringify({ v: 1, at: Date.now(), ...(cloud ? { cloud } : {}), ...(named ? { place: named } : {}) }), { mode: 0o600 });
       frozen = true;
       movedTo = cloud;
       place = named;
-      each("stop");
+      await each("stop");
     },
     /** Deletes this computer's copy of the workspace, credentials included, once the move is long done; only a computer
      * frozen by a move ever does. The server starts again after, frozen and empty. */
@@ -135,14 +135,14 @@ export function createMoveFreeze({ dataDir, exportOnly = false }: { dataDir: str
     /** False for a server that may never be lifted: a Cloud that ended. */
     lifts: () => !exportOnly,
     /** False when this server may never be lifted: a Cloud that ended. */
-    unfreeze(): boolean {
+    async unfreeze(): Promise<boolean> {
       if (exportOnly) return false;
       if (!frozen) return true;
       rmSync(file, { force: true });
       frozen = false;
       movedTo = null;
       place = null;
-      each("start");
+      await each("start");
       return true;
     },
   };

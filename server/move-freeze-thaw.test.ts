@@ -17,7 +17,7 @@ const HOUR = 3_600_000;
  * A computer's copy frozen at the move, with real schedulers held by the freeze and spies on what they start: a routine
  * that runs at every start, one due now, a scheduled call due now, a webhook and an app event, all on.
  */
-function frozenCopy({ exportOnly = false } = {}) {
+async function frozenCopy({ exportOnly = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-thaw-"));
   dirs.push(dir);
   let clock = Date.UTC(2026, 9, 20, 8, 0);
@@ -35,7 +35,7 @@ function frozenCopy({ exportOnly = false } = {}) {
   const webhook = webhooks.create({ name: "Orders", prompt: "File it.", botId: "b1" }).webhook;
   const appEvents = { switched: [] as Array<[string, unknown]>, list: () => [{ id: "e1", enabled: true }], update: async (id: string, patch: unknown) => { appEvents.switched.push([id, patch]); return null; } };
   const freeze = createMoveFreeze({ dataDir: dir, exportOnly });
-  freeze.freeze("https://omb-t-1.fly.dev");
+  await freeze.freeze("https://omb-t-1.fly.dev");
   freeze.hold(() => routines.start(), () => routines.stop());
   freeze.hold(() => calls.start(), () => calls.stop());
   // Frozen past both times: the morning routine and the call are due the moment the schedulers start.
@@ -55,7 +55,7 @@ function frozenCopy({ exportOnly = false } = {}) {
 }
 
 it("lifted while another computer is home now, every automation is switched off first, so none of them runs; lifted as it was, what is due runs at once", async () => {
-  const asItWas = frozenCopy();
+  const asItWas = await frozenCopy();
   try {
     expect(await asItWas.lift({})).toEqual({ status: 200, body: { frozen: false } });
     await asItWas.settle();
@@ -63,7 +63,7 @@ it("lifted while another computer is home now, every automation is switched off 
     expect(asItWas.kickoffs).toEqual(["Sync"]);
     expect(asItWas.appEvents.switched).toEqual([]);
   } finally { asItWas.close(); }
-  const copy = frozenCopy();
+  const copy = await frozenCopy();
   try {
     expect(await copy.lift({ automations: "off" })).toEqual({ status: 200, body: { frozen: false } });
     expect(copy.freeze.frozen()).toBe(false);
@@ -82,7 +82,7 @@ it("lifted while another computer is home now, every automation is switched off 
 });
 
 it("an ended Cloud open for its owner's export is never lifted, and switches nothing off", async () => {
-  const copy = frozenCopy({ exportOnly: true });
+  const copy = await frozenCopy({ exportOnly: true });
   try {
     expect(await copy.lift({ automations: "off" })).toEqual({ status: 409, body: { error: ENDED_REFUSAL } });
     expect(copy.freeze.frozen()).toBe(true);

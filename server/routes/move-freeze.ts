@@ -52,7 +52,7 @@ export function createMoveFreezeRoutes({ freeze, busy, restart, automationsOff, 
         if (!freeze.frozen()) {
           const who = await busy();
           if (who !== null) return json(res, 409, { error: "A bot is still working.", busy: who.name, what: who.what });
-          freeze.freeze(body.data.cloud ?? null, body.data.place ?? null);
+          await freeze.freeze(body.data.cloud ?? null, body.data.place ?? null);
         }
         return json(res, 200, { frozen: true });
       }
@@ -64,7 +64,7 @@ export function createMoveFreezeRoutes({ freeze, busy, restart, automationsOff, 
           if (!automationsOff) return json(res, 409, { error: "This server can't switch its automations off." });
           await automationsOff();
         }
-        return freeze.unfreeze() ? json(res, 200, { frozen: false }) : json(res, 409, { error: freeze.refusal() });
+        return (await freeze.unfreeze()) ? json(res, 200, { frozen: false }) : json(res, 409, { error: freeze.refusal() });
       }
       return json(res, 405, { error: "method not allowed" });
     }

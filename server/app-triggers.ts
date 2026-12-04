@@ -23,6 +23,7 @@ import { BrokerError, type AppTriggerBroker, type BrokerEvent, type BrokerInvent
 import { writeFileAtomic } from "./atomic.ts";
 import { instructionsUpdateRefusal } from "./automation-instructions.ts";
 import { DATA_DIR } from "./config.ts";
+import type { ControlPlaneDb } from "./control-plane-db.ts";
 import type { RoutineRunOn } from "./routines.ts";
 
 export const DEFAULT_MAX_PENDING_RUNS = 3;
@@ -71,6 +72,8 @@ export interface AppTriggerManagerOptions {
   emit?: (frame: Frame) => void;
   log?: (line: string) => void;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** Optional PostgreSQL persistence handle. When present, app-triggers.json is not used. */
+  db?: ControlPlaneDb | null;
 }
 
 const filterSchema = z.object({
@@ -203,6 +206,7 @@ export class AppTriggerManager {
   private readonly file: string;
   private readonly now: () => number;
   private readonly options: AppTriggerManagerOptions;
+  private readonly db: ControlPlaneDb | null;
   private triggers: StoredTrigger[] = [];
   private attemptLog: AppEventAttempt[] = [];
   private deleted: Array<{ at: number; trigger: StoredTrigger }> = [];
@@ -224,19 +228,53 @@ export class AppTriggerManager {
     this.options = options;
     this.file = options.file ?? join(DATA_DIR, "app-triggers.json");
     this.now = options.now ?? Date.now;
+    this.db = options.db ?? null;
+    // File-mode load happens synchronously in the constructor.
+    // PG-mode load happens in the async init() method.
+    if (!this.db) {
+      try {
+        const parsed = fileSchema.safeParse(JSON.parse(readFileSync(this.file, "utf8")));
+        if (!parsed.success) throw parsed.error;
+        this.pollerId = parsed.data.pollerId;
+        this.cursor = parsed.data.cursor;
+        this.triggers = parsed.data.triggers;
+        this.attemptLog = parsed.data.attempts.slice(-MAX_ATTEMPTS);
+        this.deleted = parsed.data.deleted.filter((entry) => entry.at >= this.now() - RESTORE_WINDOW_MS);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+          this.unreadable = true;
+          console.error(`app triggers: ignoring unreadable ${this.file}: ${error instanceof SyntaxError ? "invalid JSON" : error instanceof Error ? error.message : "unreadable"}`);
+        }
+      }
+    }
+  }
+
+  /**
+   * Async initialisation for PostgreSQL persistence.
+   * Must be called once after construction when `db` is present.
+   * Loads the document from the database; absent row starts with defaults.
+   * Rejects with a sanitized error on read failure or validation failure.
+   */
+  async init(): Promise<void> {
+    if (!this.db) return;
     try {
-      const parsed = fileSchema.safeParse(JSON.parse(readFileSync(this.file, "utf8")));
-      if (!parsed.success) throw parsed.error;
+      const doc = await this.db.getDocument("app-triggers");
+      if (doc === undefined) {
+        // Absent row: start with defaults, same as a missing file.
+        return;
+      }
+      const parsed = fileSchema.safeParse(doc);
+      if (!parsed.success) {
+        throw new Error("control-plane: app-triggers document failed validation");
+      }
       this.pollerId = parsed.data.pollerId;
       this.cursor = parsed.data.cursor;
       this.triggers = parsed.data.triggers;
       this.attemptLog = parsed.data.attempts.slice(-MAX_ATTEMPTS);
       this.deleted = parsed.data.deleted.filter((entry) => entry.at >= this.now() - RESTORE_WINDOW_MS);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        this.unreadable = true;
-        console.error(`app triggers: ignoring unreadable ${this.file}: ${error instanceof SyntaxError ? "invalid JSON" : error instanceof Error ? error.message : "unreadable"}`);
-      }
+    } catch {
+      // Sanitize: no raw DB error text, no document content.
+      throw new Error("control-plane: failed to load app-triggers from the database");
     }
   }
 
@@ -303,7 +341,7 @@ export class AppTriggerManager {
         this.markRemoteFailure(trigger, error);
       }
       this.triggers.unshift(trigger);
-      this.save();
+      await this.saveDurable();
     });
     this.emitTrigger(trigger);
     this.wake();
@@ -379,7 +417,7 @@ export class AppTriggerManager {
       } catch (error) {
         this.markRemoteFailure(trigger, error);
       }
-      this.save();
+      await this.saveDurable();
     });
     this.emitTrigger(trigger);
     this.wake();
@@ -395,7 +433,7 @@ export class AppTriggerManager {
       this.deleted = [...this.deleted.filter((entry) => entry.at >= this.now() - RESTORE_WINDOW_MS && entry.trigger.id !== id),
         { at: this.now(), trigger: structuredClone(trigger) }].slice(-MAX_DELETED);
       this.options.runs.cancelQueued(id, "The automation was deleted before this event's run started");
-      this.save();
+      await this.saveDurable();
       try {
         await this.release(trigger.remote.triggerId);
       } catch (error) {
@@ -421,7 +459,7 @@ export class AppTriggerManager {
       catch (error) { this.markRemoteFailure(trigger, error); }
       this.deleted = this.deleted.filter((candidate) => candidate !== entry);
       this.triggers.unshift(trigger);
-      this.save();
+      await this.saveDurable();
       this.emitTrigger(trigger);
       this.wake();
       return publicTrigger(trigger);
@@ -489,28 +527,30 @@ export class AppTriggerManager {
 
   /** Handles one batch in order. The cursor (the service's ack) moves only after the runs and this file are saved:
    *  a crash before that brings the same events back, and each event's run receipt stops a second run. */
-  receive(events: BrokerEvent[], cursor: number): void {
-    let next = this.cursor;
-    try {
-      for (const event of events) {
-        try {
-          this.handle(event);
-        } catch (error) {
-          const tries = (this.failures.get(event.id) ?? 0) + 1;
-          this.failures.set(event.id, tries);
-          if (tries < POISON_TRIES) throw error;
-          this.failures.delete(event.id);
-          for (const trigger of this.bound(event.triggerId)) {
-            this.record(trigger, event, "rejected", { reason: `Could not be handled: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300) });
+  async receive(events: BrokerEvent[], cursor: number): Promise<void> {
+    await this.exclusive(async () => {
+      let next = this.cursor;
+      try {
+        for (const event of events) {
+          try {
+            this.handle(event);
+          } catch (error) {
+            const tries = (this.failures.get(event.id) ?? 0) + 1;
+            this.failures.set(event.id, tries);
+            if (tries < POISON_TRIES) throw error;
+            this.failures.delete(event.id);
+            for (const trigger of this.bound(event.triggerId)) {
+              this.record(trigger, event, "rejected", { reason: `Could not be handled: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300) });
+            }
           }
+          next = event.seq;
         }
-        next = event.seq;
+        next = Math.max(next, cursor);
+      } finally {
+        await this.saveDurable({ cursor: next });
+        this.cursor = next;
       }
-      next = Math.max(next, cursor);
-    } finally {
-      this.save({ cursor: next });
-      this.cursor = next;
-    }
+    });
   }
 
   private handle(event: BrokerEvent): void {
@@ -603,7 +643,7 @@ export class AppTriggerManager {
   async pollOnce(signal?: AbortSignal, waitS = POLL_WAIT_S): Promise<number> {
     const { events, cursor } = await this.options.broker.poll({ after: this.cursor, waitS, poller: this.pollerId, signal });
     if (signal?.aborted) return 0;
-    if (events.length || cursor > this.cursor) this.receive(events, cursor);
+    if (events.length || cursor > this.cursor) await this.receive(events, cursor);
     return events.length;
   }
 
@@ -646,7 +686,7 @@ export class AppTriggerManager {
       });
     }
     if (removed && inventory.unbound !== null) this.releasePending = false;
-    this.save();
+    await this.saveDurable();
     for (const trigger of changed) this.emitTrigger(trigger);
     this.options.emit?.({ kind: "app-trigger.service", service: this.service() });
   }
@@ -844,7 +884,13 @@ export class AppTriggerManager {
     (this.options.log ?? ((text) => console.warn(`app events: ${text}`)))(line);
   }
 
-  private save(overrides: { cursor?: number } = {}): void {
+  private async saveDurable(overrides: { cursor?: number } = {}): Promise<void> {
+    if (this.db) {
+      await this.db.putDocument("app-triggers", {
+        version: 1, pollerId: this.pollerId, cursor: overrides.cursor ?? this.cursor, triggers: this.triggers, attempts: this.attemptLog, deleted: this.deleted,
+      } satisfies z.input<typeof fileSchema>);
+      return;
+    }
     if (this.unreadable) return;
     mkdirSync(dirname(this.file), { recursive: true });
     writeFileAtomic(this.file, JSON.stringify({

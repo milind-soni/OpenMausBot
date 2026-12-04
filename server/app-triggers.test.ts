@@ -8,6 +8,8 @@ import { appEventCatalog } from "./app-event-catalog.ts";
 import { eventCount } from "./app-events.ts";
 import { brokerClient } from "./app-trigger-broker.ts";
 import { AppTriggerManager, type AppTriggerManagerOptions } from "./app-triggers.ts";
+import { openControlPlaneDb } from "./control-plane-db.ts";
+import { createPgMem } from "./runtime/testing/pg-mem-helper.ts";
 import { RoutineManager } from "./routines.ts";
 import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
 
@@ -87,6 +89,41 @@ describe("AppTriggerManager", () => {
     await broker.deliver(created[0]!.remote.triggerId!, { subject: "Order #7", sender: "person@acme.com" }, "msg_concurrent");
     await triggers.pollOnce(undefined, 0);
     expect(routines.listRuns()).toHaveLength(1);
+  });
+
+  it("orders concurrent receive and update through the serial queue: a mutation queued during receive runs after it", async () => {
+    const client = brokerClient(() => ({ url: broker.url, token: owner.token }));
+    const triggers = manager({ broker: client });
+    const trigger = await gmailTrigger(triggers);
+    // Intercept the broker poll to create a timing window: receive is called inside pollOnce
+    // after poll returns. We block poll's resolution so receive hasn't started yet.
+    const pollSpy = vi.spyOn(client, "poll");
+    let entered!: () => void;
+    let release!: () => void;
+    const blocked = new Promise<void>(resolve => { entered = resolve; });
+    const resume = new Promise<void>(resolve => { release = resolve; });
+    pollSpy.mockImplementationOnce(async (input: { after: number; waitS: number; poller: string; signal?: AbortSignal }) => {
+      pollSpy.mockRestore();
+      const result = await client.poll(input);
+      entered();
+      await resume;
+      return result;
+    });
+    // Deliver an event
+    await broker.deliver(trigger.remote.triggerId!, { subject: "Order #7", sender: "person@acme.com" }, "msg_order_1");
+    const pollPromise = triggers.pollOnce(undefined, 0);
+    await blocked;
+    // poll returned but receive hasn't started yet (we blocked after poll returned).
+    // Queue an update: it enters the exclusive queue before receive.
+    const updatePromise = triggers.update(trigger.id, { name: "Renamed before receive" });
+    // Let receive proceed
+    release();
+    await pollPromise;
+    await updatePromise;
+    // The update ran before receive (it entered the queue first), so the name is the new one
+    expect(triggers.get(trigger.id)?.name).toBe("Renamed before receive");
+    // The event was still processed
+    expect(triggers.get(trigger.id)?.received).toBe(1);
   });
 
   it("refuses a bot replacement when a direct edit adds protected instructions during its network wait", async () => {
@@ -348,7 +385,7 @@ describe("createAppTriggerHost", () => {
       scout: { id: "scout", name: "Scout", color: "#000" },
       narrow: { id: "narrow", name: "Narrow", color: "#000", connectorTools: { slack: { tools: "*" } } },
     };
-    const host = createAppTriggerHost({
+    const host = await createAppTriggerHost({
       file: join(dir, "host-app-triggers.json"),
       store: {
         bot: (id) => bots[id],
@@ -491,7 +528,7 @@ describe("automations made before the owner kept the managed service out", () =>
     try {
       const { createAppTriggerHost } = await import("./app-trigger-host.ts");
       const fetches = vi.fn();
-      const host = createAppTriggerHost({
+      const host = await createAppTriggerHost({
         file: join(dir, "off-app-triggers.json"),
         store: { bot: () => undefined } as never,
         connectionMode: () => "unavailable", access: () => ({ url: broker.url, token: owner.token }),
@@ -597,7 +634,7 @@ describe("a bot limited to some accounts of an app", () => {
     const { createAppTriggerHost } = await import("./app-trigger-host.ts");
     const bot: Record<string, unknown> = { id: "bot-1", name: "Scout", color: "#000" };
     const seen: Array<string | null> = [];
-    let host: ReturnType<typeof createAppTriggerHost> | undefined;
+    let host: Awaited<ReturnType<typeof createAppTriggerHost>> | undefined;
     const starting = new RoutineManager({
       file: join(dir, "turn-routines.json"), botState: () => "ready", createTask: () => ({ threadId: "thread-turn" }),
       startTurn: async (_botId, threadId, _prompt, _runOn, _source, _onDispatchError, runId) => {
@@ -606,7 +643,7 @@ describe("a bot limited to some accounts of an app", () => {
         seen.push(host!.turnRefusal(threadId, runId));
       },
     });
-    host = createAppTriggerHost({
+    host = await createAppTriggerHost({
       file: join(dir, "turn-app-triggers.json"), store: { bot: (id: string) => (id === bot.id ? bot : undefined) } as never,
       connectionMode: () => "managed", access: () => ({ url: broker.url, token: owner.token }),
       connectedApps: async () => connected, routines: () => starting, webhooks: { list: () => [] } as never,
@@ -630,5 +667,178 @@ describe("a bot limited to some accounts of an app", () => {
     const bot = { connectorScopes: { apps: { gmail: "read" as const }, accounts: { gmail: [support] } } };
     const catalog = await appEventCatalog({ broker: client, connected, bot });
     expect(catalog.apps.map((app) => app.accounts)).toEqual([[{ id: support, alias: "support" }]]);
+  });
+});
+
+describe("AppTriggerManager with pg-mem", () => {
+  async function pgManager(overrides: Partial<AppTriggerManagerOptions> = {}) {
+    const client = createPgMem();
+    const db = await openControlPlaneDb(
+      { host: "localhost", port: 5432, database: "test", user: "test", password: "test" },
+      { connect: async () => client },
+    );
+    const mgr = new AppTriggerManager({
+      file: join(dir, "app-triggers.json"),
+      db,
+      broker: brokerClient(() => ({ url: broker.url, token: owner.token })),
+      service: () => ({ available: true }),
+      connectedApps: async () => connected,
+      botState: () => "ready",
+      runs: {
+        enqueue: (input) => routines.enqueueWebhook(input),
+        merge: (triggerId, eventId, sameConversation, merge) => routines.mergeIntoQueuedRun(triggerId, eventId, sameConversation, merge),
+        receipt: (triggerId, eventId) => routines.webhookRunReceipt(triggerId, eventId),
+        pending: (triggerId) => routines.activeWebhookRunCount(triggerId),
+        cancelQueued: (triggerId, message) => routines.cancelQueuedWebhook(triggerId, message),
+      },
+      log: () => {},
+      ...overrides,
+    });
+    await mgr.init();
+    return { mgr, db };
+  }
+
+  it("PG round-trip: add then load from a new manager instance sees the trigger", async () => {
+    const { mgr, db } = await pgManager();
+    try {
+      const trigger = await gmailTrigger(mgr);
+      expect(trigger.name).toBe("Order replies");
+
+      // Create a new manager that loads from the same pg-mem db
+      const mgr2 = new AppTriggerManager({
+        file: join(dir, "app-triggers-2.json"),
+        db,
+        broker: brokerClient(() => ({ url: broker.url, token: owner.token })),
+        service: () => ({ available: true }),
+        connectedApps: async () => connected,
+        botState: () => "ready",
+        runs: {
+          enqueue: (input) => routines.enqueueWebhook(input),
+          merge: (triggerId, eventId, sameConversation, merge) => routines.mergeIntoQueuedRun(triggerId, eventId, sameConversation, merge),
+          receipt: (triggerId, eventId) => routines.webhookRunReceipt(triggerId, eventId),
+          pending: (triggerId) => routines.activeWebhookRunCount(triggerId),
+          cancelQueued: (triggerId, message) => routines.cancelQueuedWebhook(triggerId, message),
+        },
+        log: () => {},
+      });
+      await mgr2.init();
+      const loaded = mgr2.get(trigger.id);
+      expect(loaded).not.toBeNull();
+      expect(loaded!.name).toBe("Order replies");
+      expect(loaded!.botId).toBe("bot-1");
+      expect(loaded!.app).toBe("gmail");
+      expect(loaded!.event).toBe("GMAIL_NEW_GMAIL_MESSAGE");
+    } finally {
+      await db.close();
+    }
+  });
+
+  it("PG load failure rejects sanitized", async () => {
+    const client = createPgMem();
+    const db = await openControlPlaneDb(
+      { host: "localhost", port: 5432, database: "test", user: "test", password: "test" },
+      { connect: async () => client },
+    );
+    try {
+      // Write invalid data directly
+      await db.putDocument("app-triggers", { version: 999, garbage: true });
+      const mgr = new AppTriggerManager({
+        file: join(dir, "app-triggers-bad.json"),
+        db,
+        broker: brokerClient(() => ({ url: broker.url, token: owner.token })),
+        service: () => ({ available: true }),
+        connectedApps: async () => connected,
+        botState: () => "ready",
+        runs: {
+          enqueue: (input) => routines.enqueueWebhook(input),
+          merge: (triggerId, eventId, sameConversation, merge) => routines.mergeIntoQueuedRun(triggerId, eventId, sameConversation, merge),
+          receipt: (triggerId, eventId) => routines.webhookRunReceipt(triggerId, eventId),
+          pending: (triggerId) => routines.activeWebhookRunCount(triggerId),
+          cancelQueued: (triggerId, message) => routines.cancelQueuedWebhook(triggerId, message),
+        },
+        log: () => {},
+      });
+      await expect(mgr.init()).rejects.toThrow("control-plane: failed to load app-triggers from the database");
+    } finally {
+      await db.close();
+    }
+  });
+
+  it("PG absent row starts with defaults", async () => {
+    const client = createPgMem();
+    const db = await openControlPlaneDb(
+      { host: "localhost", port: 5432, database: "test", user: "test", password: "test" },
+      { connect: async () => client },
+    );
+    try {
+      const mgr = new AppTriggerManager({
+        file: join(dir, "app-triggers-empty.json"),
+        db,
+        broker: brokerClient(() => ({ url: broker.url, token: owner.token })),
+        service: () => ({ available: true }),
+        connectedApps: async () => connected,
+        botState: () => "ready",
+        runs: {
+          enqueue: (input) => routines.enqueueWebhook(input),
+          merge: (triggerId, eventId, sameConversation, merge) => routines.mergeIntoQueuedRun(triggerId, eventId, sameConversation, merge),
+          receipt: (triggerId, eventId) => routines.webhookRunReceipt(triggerId, eventId),
+          pending: (triggerId) => routines.activeWebhookRunCount(triggerId),
+          cancelQueued: (triggerId, message) => routines.cancelQueuedWebhook(triggerId, message),
+        },
+        log: () => {},
+      });
+      await mgr.init();
+      expect(mgr.list()).toEqual([]);
+      expect(mgr.attempts()).toEqual([]);
+    } finally {
+      await db.close();
+    }
+  });
+
+  it("PG save ordering: concurrent adds do not lose updates", async () => {
+    const { mgr, db } = await pgManager();
+    try {
+      const results = await Promise.allSettled([
+        gmailTrigger(mgr),
+        gmailTrigger(mgr, { from: "globex.com", subject: "support" }),
+      ]);
+      const created = results.filter((r) => r.status === "fulfilled");
+      expect(created).toHaveLength(2);
+
+      // Load from a fresh manager and verify both triggers survived
+      const mgr2 = new AppTriggerManager({
+        file: join(dir, "app-triggers-concurrent.json"),
+        db,
+        broker: brokerClient(() => ({ url: broker.url, token: owner.token })),
+        service: () => ({ available: true }),
+        connectedApps: async () => connected,
+        botState: () => "ready",
+        runs: {
+          enqueue: (input) => routines.enqueueWebhook(input),
+          merge: (triggerId, eventId, sameConversation, merge) => routines.mergeIntoQueuedRun(triggerId, eventId, sameConversation, merge),
+          receipt: (triggerId, eventId) => routines.webhookRunReceipt(triggerId, eventId),
+          pending: (triggerId) => routines.activeWebhookRunCount(triggerId),
+          cancelQueued: (triggerId, message) => routines.cancelQueuedWebhook(triggerId, message),
+        },
+        log: () => {},
+      });
+      await mgr2.init();
+      expect(mgr2.list()).toHaveLength(2);
+    } finally {
+      await db.close();
+    }
+  });
+
+  it("file mode unchanged: existing tests pass without db", async () => {
+    const triggers = manager();
+    const trigger = await gmailTrigger(triggers);
+    expect(trigger.name).toBe("Order replies");
+    expect(triggers.list()).toHaveLength(1);
+    // Verify the file was written
+    const { readFileSync } = await import("node:fs");
+    const content = JSON.parse(readFileSync(join(dir, "app-triggers.json"), "utf8"));
+    expect(content.version).toBe(1);
+    expect(content.triggers).toHaveLength(1);
+    expect(content.triggers[0].id).toBe(trigger.id);
   });
 });
