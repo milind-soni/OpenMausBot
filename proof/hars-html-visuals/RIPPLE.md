@@ -53,7 +53,7 @@ Plug-ins wired: the check reuses OMB's Chrome resolver (no new dependency). List
 | `AppMessage.tsx` | every app row | `inline-viz-genui` adds `held` (placeholder until the reply streamed) on the frame line | `fa94fa1f8` compact card | conflict on the `current ? <AppFrame` line | `git merge-tree` against `origin/hars/inline-viz-genui` before every push |
 | `AppFrame.tsx` | AppMessage, PageFullScreen, Local apps | `inline-viz-genui` must not need it | — | cap change for non-fit pages | fit-only prop, existing tests |
 | `app-host-context.ts` | every frame's theme | none | — | MCP apps' colours | fit-only override; MCP apps never get `fit` |
-| `features.inlinePages` | config.json → tool profile env → catalog | `inline-viz-genui` adds `readyCards` beside `autoRecall` | — | config schema strictness | placed beside `threadTabs`, not at the end |
+| `features.inlinePages` | config.json → tool profile env → catalog | `inline-viz-genui` adds `readyCards` beside `autoRecall` | — | config schema strictness | placed after `claudeUserSkills`, away from the end where other branches add |
 | `server/page-check.ts` (new) | `show_html check` | none | the bots' browser engine | a Chrome left running; ports | own temp profile, pipe transport, killed in `finally`; no port opened |
 
 ## 5. Cross-check with every feature in `asks.json`
@@ -74,3 +74,18 @@ its card, so a thread written with the switch on still reads in 0.1.195.
 
 > Numbers as a chart: `show_widget`. A lookup: a markdown table. A diagram, mockup, custom chart or anything those
 > cannot draw: `show_html`.
+
+## 7. How a person reaches it, and the owner's layout (`hars/ui-ux`, UI-MAP.md)
+
+How a person reaches it: no Settings row is added (the switch is `features.inlinePages`
+in `config.json`, off by default, after `claudeUserSkills`); with it on, a bot's page appears in the reply in the
+conversation itself, and its hover "Open" button opens it large in the page pane that already exists (full screen where
+there is no pane). Nothing is added to the chat header, Activity or Threads, and no new pane.
+
+Fit with the owner's layout: the page takes the reply column's width, so beside his 370px bot panel it narrows with
+the column rather than overflowing; the 390 screenshots stand in for the narrowest column. `git merge-tree --write-tree
+HEAD hars/ui-ux` conflicts only in `src/locales/source-hashes.json`, and `hars/ui-ux` conflicts there with
+`base-20261205` too: this branch changes no locale file.
+
+Height on first paint: the bot passes the checked height as `height`, which `APP_LIMITS` caps at 720, so a checked
+page taller than 720 opens at 720 and grows once to its full height; a page remembers its last height after that.
