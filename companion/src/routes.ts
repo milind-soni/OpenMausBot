@@ -233,6 +233,7 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PUT", path: /^\/api\/push\/device$/ },
   { method: "GET", path: /^\/api\/push\/device$/ },
   { method: "DELETE", path: /^\/api\/push\/device$/ },
+  { method: "PUT", path: /^\/api\/push\/presence$/ },
   { method: "PUT", path: /^\/api\/push\/activity$/ },
   { method: "GET", path: /^\/api\/push\/activity$/ },
   { method: "DELETE", path: /^\/api\/push\/activity$/ },
