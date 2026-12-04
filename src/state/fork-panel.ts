@@ -1,5 +1,5 @@
 import { api } from "./api";
-import { loadFullThread } from "./message-history";
+import { threadPagesNewestFirst } from "./message-history";
 import { optimisticMessageId, optimisticUserMessage } from "./optimistic-send";
 import type { Action, AppState, BotAnnouncement, Group, Message } from "./store";
 
@@ -116,11 +116,27 @@ export function runForkEffect(action: ForkEffect, dispatch: (action: Action) => 
   }
   const owner = action.kind === "bot" ? "bots" : "groups";
   void api(`/api/${owner}/${action.ownerId}/read`, { method: "POST", body: JSON.stringify({ threadId: action.threadId }) }).catch(() => {});
-  const loadId = action.loadId ?? "";
-  void loadFullThread(action.threadId).then(({ messages, activeLeafId }) => {
-    rawDispatch({ type: "forkPanelLoaded", threadId: action.threadId, loadId, messages, activeLeafId });
-  }).catch((error) => {
-    rawDispatch({ type: "forkPanelLoadFailed", threadId: action.threadId, loadId });
+  void loadForkPanel(action.threadId, action.loadId ?? "", rawDispatch, showError);
+}
+
+export const FORK_PANEL_PAGES_PER_UPDATE = 25;
+let panelLoads = 0;
+
+export async function loadForkPanel(threadId: string, loadId: string, rawDispatch: (action: Action) => void,
+  showError: (error: unknown) => void): Promise<void> {
+  const load = ++panelLoads;
+  let pages = 0;
+  try {
+    for await (const { messages, activeLeafId, hasMore } of threadPagesNewestFirst(threadId)) {
+      if (load !== panelLoads) return;
+      pages += 1;
+      if (pages === 1 || !hasMore || pages % FORK_PANEL_PAGES_PER_UPDATE === 0) {
+        rawDispatch({ type: "forkPanelLoaded", threadId, loadId, messages, activeLeafId });
+      }
+    }
+  } catch (error) {
+    if (load !== panelLoads) return;
+    if (pages === 0) rawDispatch({ type: "forkPanelLoadFailed", threadId, loadId });
     showError(error);
-  });
+  }
 }
