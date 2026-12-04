@@ -319,6 +319,32 @@ describe("Settings → Vault: logins", () => {
     expect(fixture.api.mock.calls.every(([path]) => path !== "/api/logins/1password")).toBe(true);
   });
 
+  it("connects straight away on a server from before the key check, which checks the key itself", async () => {
+    const on = { connected: true, vaults: [{ id: "v1", title: "Shared with OMB", items: 1, bots: "all" }], items: 1 };
+    fixture.api.mockResolvedValueOnce({ logins: [], onePassword: OFF })
+      .mockRejectedValueOnce(new ApiError("method not allowed", 405, { error: "method not allowed" }))
+      .mockResolvedValueOnce({ onePassword: on })
+      .mockResolvedValueOnce({ logins: [VAULT_LOGIN], onePassword: on });
+    await render();
+    await click("Connect 1Password");
+    await type("onePasswordToken", "ops_fake-typed-token");
+    await act(async () => inDialog("Check key").click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(fixture.api).toHaveBeenNthCalledWith(3, "/api/logins/1password", { method: "POST", body: JSON.stringify({ token: "ops_fake-typed-token" }) });
+    expect(document.body.querySelector("[data-settings-dialog]")).toBeNull();
+    expect(host.querySelector("[data-onepassword]")!.textContent).toContain("Connected to Shared with OMB");
+  });
+
+  it("says this computer in a sentence's own words, and any other place by its name", async () => {
+    (window as { ogb?: unknown }).ogb = { companion: {} };
+    try {
+      fixture.api.mockResolvedValueOnce({ logins: [], onePassword: OFF });
+      await render();
+      await click("Connect 1Password");
+      expect(document.body.querySelector("[data-connect-promises] li:last-child")!.textContent).toBe("The key is kept encrypted on this computer. Remove it any time, here or in 1Password.");
+    } finally { delete (window as { ogb?: unknown }).ogb; }
+  });
+
   it("on a Team Cloud, has an admin connect 1Password for the whole team, with the setup to use in one line", async () => {
     const hint = "Use a dedicated vault and a read-only service account.";
     fixture.config = { team: { id: "acme", name: "Acme" } };

@@ -13221,5 +13221,8 @@
   "settings.vault.connect.secrets.kept": "The access token is kept encrypted on {place}. Remove it any time, here or in Bitwarden.",
   "settings.vault.connect.secrets.make": "Make an access token in Bitwarden",
   "settings.vault.connect.secrets.makeLine": "In Secrets Manager: Machine accounts → pick one → Access tokens → Create access token.",
-  "settings.vault.connect.secrets.paste": "Paste the access token"
+  "settings.vault.connect.secrets.paste": "Paste the access token",
+  "settings.vault.connect.onePassword.keptHere": "The key is kept encrypted on this computer. Remove it any time, here or in 1Password.",
+  "settings.vault.connect.bitwarden.keptHere": "The API key and master password are kept encrypted on this computer. Disconnect any time.",
+  "settings.vault.connect.secrets.keptHere": "The access token is kept encrypted on this computer. Remove it any time, here or in Bitwarden."
 }

@@ -7154,5 +7154,8 @@
   "settings.vault.connect.secrets.kept": "El token de acceso se guarda cifrado en {place}. Quítalo cuando quieras, aquí o en Bitwarden.",
   "settings.vault.connect.secrets.make": "Crea un token de acceso en Bitwarden",
   "settings.vault.connect.secrets.makeLine": "En Secrets Manager: Cuentas de máquina → elige una → Tokens de acceso → Crear token de acceso.",
-  "settings.vault.connect.secrets.paste": "Pega el token de acceso"
+  "settings.vault.connect.secrets.paste": "Pega el token de acceso",
+  "settings.vault.connect.onePassword.keptHere": "La clave se guarda cifrada en este equipo. Quítala cuando quieras, aquí o en 1Password.",
+  "settings.vault.connect.bitwarden.keptHere": "La clave API y la contraseña maestra se guardan cifradas en este equipo. Desconecta cuando quieras.",
+  "settings.vault.connect.secrets.keptHere": "El token de acceso se guarda cifrado en este equipo. Quítalo cuando quieras, aquí o en Bitwarden."
 }

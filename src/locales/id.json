@@ -12976,5 +12976,8 @@
   "settings.vault.connect.secrets.kept": "Token akses disimpan terenkripsi di {place}. Hapus kapan saja, di sini atau di Bitwarden.",
   "settings.vault.connect.secrets.make": "Buat token akses di Bitwarden",
   "settings.vault.connect.secrets.makeLine": "Di Secrets Manager: Machine accounts → pilih satu → Access tokens → Create access token.",
-  "settings.vault.connect.secrets.paste": "Tempel token akses"
+  "settings.vault.connect.secrets.paste": "Tempel token akses",
+  "settings.vault.connect.onePassword.keptHere": "Kunci disimpan terenkripsi di komputer ini. Hapus kapan saja, di sini atau di 1Password.",
+  "settings.vault.connect.bitwarden.keptHere": "Kunci API dan kata sandi utama disimpan terenkripsi di komputer ini. Putuskan kapan saja.",
+  "settings.vault.connect.secrets.keptHere": "Token akses disimpan terenkripsi di komputer ini. Hapus kapan saja, di sini atau di Bitwarden."
 }

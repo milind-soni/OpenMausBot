@@ -13221,5 +13221,8 @@
   "settings.vault.connect.secrets.kept": "O token de acesso fica criptografado em {place}. Remova quando quiser, aqui ou no Bitwarden.",
   "settings.vault.connect.secrets.make": "Crie um token de acesso no Bitwarden",
   "settings.vault.connect.secrets.makeLine": "No Secrets Manager: Contas de máquina → escolha uma → Tokens de acesso → Criar token de acesso.",
-  "settings.vault.connect.secrets.paste": "Cole o token de acesso"
+  "settings.vault.connect.secrets.paste": "Cole o token de acesso",
+  "settings.vault.connect.onePassword.keptHere": "A chave fica criptografada neste computador. Remova quando quiser, aqui ou no 1Password.",
+  "settings.vault.connect.bitwarden.keptHere": "A chave de API e a senha mestra ficam criptografadas neste computador. Desconecte quando quiser.",
+  "settings.vault.connect.secrets.keptHere": "O token de acesso fica criptografado neste computador. Remova quando quiser, aqui ou no Bitwarden."
 }

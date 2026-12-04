@@ -6826,5 +6826,8 @@
   "settings.vault.connect.secrets.kept": "Token truy cập được lưu ở dạng mã hóa trên {place}. Bạn có thể gỡ bất cứ lúc nào, tại đây hoặc trong Bitwarden.",
   "settings.vault.connect.secrets.make": "Tạo token truy cập trong Bitwarden",
   "settings.vault.connect.secrets.makeLine": "Trong Secrets Manager: Tài khoản máy → chọn một tài khoản → Token truy cập → Tạo token truy cập.",
-  "settings.vault.connect.secrets.paste": "Dán token truy cập"
+  "settings.vault.connect.secrets.paste": "Dán token truy cập",
+  "settings.vault.connect.onePassword.keptHere": "Khóa được lưu ở dạng mã hóa trên máy tính này. Bạn có thể gỡ bất cứ lúc nào, tại đây hoặc trong 1Password.",
+  "settings.vault.connect.bitwarden.keptHere": "Khóa API và mật khẩu chính được lưu ở dạng mã hóa trên máy tính này. Bạn có thể ngắt kết nối bất cứ lúc nào.",
+  "settings.vault.connect.secrets.keptHere": "Token truy cập được lưu ở dạng mã hóa trên máy tính này. Bạn có thể gỡ bất cứ lúc nào, tại đây hoặc trong Bitwarden."
 }

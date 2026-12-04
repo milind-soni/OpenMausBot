@@ -12637,5 +12637,8 @@
   "settings.vault.connect.secrets.kept": "访问令牌会加密保存在{place}上。你可以随时在这里或在 Bitwarden 中将其移除。",
   "settings.vault.connect.secrets.make": "在 Bitwarden 中创建访问令牌",
   "settings.vault.connect.secrets.makeLine": "在 Secrets Manager 中：机器账户 → 选择一个 → 访问令牌 → 创建访问令牌。",
-  "settings.vault.connect.secrets.paste": "粘贴访问令牌"
+  "settings.vault.connect.secrets.paste": "粘贴访问令牌",
+  "settings.vault.connect.onePassword.keptHere": "密钥会加密保存在这台电脑上。你可以随时在这里或在 1Password 中将其移除。",
+  "settings.vault.connect.bitwarden.keptHere": "API 密钥和主密码会加密保存在这台电脑上。你可以随时断开连接。",
+  "settings.vault.connect.secrets.keptHere": "访问令牌会加密保存在这台电脑上。你可以随时在这里或在 Bitwarden 中将其移除。"
 }

@@ -7,8 +7,7 @@ import { connectBitwarden, disconnectBitwarden, refreshBitwarden } from "@/lib/l
 import { Select } from "./Select";
 import { SETTINGS_INPUT, SettingsField } from "./SettingsPrimitives";
 import { SettingsDialog } from "./settings/SettingsDialog";
-import { useSettingsPlace } from "./settings/settings-place";
-import { ConnectPromises, ConnectStep, ConnectSteps, HowThisWorks, OpenInBrowser, webAddress } from "./VaultConnectSteps";
+import { ConnectPromises, useKeptOn, ConnectStep, ConnectSteps, HowThisWorks, OpenInBrowser, webAddress } from "./VaultConnectSteps";
 
 // Security: the API key and master password are typed here once and never come back; the form forgets them once sent.
 
@@ -22,7 +21,7 @@ export function BitwardenConnection({ status, disabled, team, onChange }: {
   team: boolean;
   onChange: (status: BitwardenStatus) => Promise<void>;
 }) {
-  const place = useSettingsPlace();
+  const kept = useKeptOn();
   const [open, setOpen] = useState(false);
   const [server, setServer] = useState<string>(BITWARDEN_SERVERS[0]);
   const [ownServer, setOwnServer] = useState("");
@@ -74,7 +73,7 @@ export function BitwardenConnection({ status, disabled, team, onChange }: {
             </button>
           </>}>
           <form id="bitwarden-connect" className="flex flex-col gap-4" onSubmit={connect}>
-            <ConnectPromises lines={[t("settings.vault.connect.bitwarden.readOnly"), t("settings.vault.connect.bitwarden.reach"), t("settings.vault.connect.bitwarden.kept", { place: place.name })]} />
+            <ConnectPromises lines={[t("settings.vault.connect.bitwarden.readOnly"), t("settings.vault.connect.bitwarden.reach"), kept("settings.vault.connect.bitwarden.keptHere", "settings.vault.connect.bitwarden.kept")]} />
             <ConnectSteps>
               <ConnectStep number={1} title={t("settings.vault.connect.bitwarden.get")} line={t("settings.vault.connect.bitwarden.getLine")}>
                 <SettingsField label={t("settings.vault.bitwarden.server")}>

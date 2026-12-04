@@ -12742,5 +12742,8 @@
   "settings.vault.connect.secrets.kept": "存取權杖會加密保存在{place}上。你隨時可以在這裡或在 Bitwarden 中將它移除。",
   "settings.vault.connect.secrets.make": "在 Bitwarden 中建立存取權杖",
   "settings.vault.connect.secrets.makeLine": "在 Secrets Manager 中：機器帳號 → 選擇一個 → 存取權杖 → 建立存取權杖。",
-  "settings.vault.connect.secrets.paste": "貼上存取權杖"
+  "settings.vault.connect.secrets.paste": "貼上存取權杖",
+  "settings.vault.connect.onePassword.keptHere": "金鑰會加密保存在這台電腦上。你隨時可以在這裡或在 1Password 中將它移除。",
+  "settings.vault.connect.bitwarden.keptHere": "API 金鑰和主密碼會加密保存在這台電腦上。你隨時可以中斷連線。",
+  "settings.vault.connect.secrets.keptHere": "存取權杖會加密保存在這台電腦上。你隨時可以在這裡或在 Bitwarden 中將它移除。"
 }

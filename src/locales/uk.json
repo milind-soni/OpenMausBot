@@ -4847,5 +4847,8 @@
   "settings.vault.connect.secrets.kept": "Токен доступу зберігається в зашифрованому вигляді: {place}. Видалити його можна будь-коли, тут або в Bitwarden.",
   "settings.vault.connect.secrets.make": "Створіть токен доступу в Bitwarden",
   "settings.vault.connect.secrets.makeLine": "У Secrets Manager: Машинні облікові записи → виберіть один → Токени доступу → Створити токен доступу.",
-  "settings.vault.connect.secrets.paste": "Вставте токен доступу"
+  "settings.vault.connect.secrets.paste": "Вставте токен доступу",
+  "settings.vault.connect.onePassword.keptHere": "Ключ зберігається в зашифрованому вигляді на цьому комп'ютері. Видалити його можна будь-коли, тут або в 1Password.",
+  "settings.vault.connect.bitwarden.keptHere": "Ключ API і головний пароль зберігаються в зашифрованому вигляді на цьому комп'ютері. Від'єднати можна будь-коли.",
+  "settings.vault.connect.secrets.keptHere": "Токен доступу зберігається в зашифрованому вигляді на цьому комп'ютері. Видалити його можна будь-коли, тут або в Bitwarden."
 }

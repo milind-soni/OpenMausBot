@@ -7,8 +7,7 @@ import { checkOnePasswordKey, connectOnePassword } from "@/lib/logins";
 import { ApiError } from "@/state/api";
 import { SETTINGS_INPUT } from "./SettingsPrimitives";
 import { SettingsDialog } from "./settings/SettingsDialog";
-import { useSettingsPlace } from "./settings/settings-place";
-import { ConnectPromises, ConnectStep, ConnectSteps, HowThisWorks, OpenInBrowser } from "./VaultConnectSteps";
+import { ConnectPromises, useKeptOn, ConnectStep, ConnectSteps, HowThisWorks, OpenInBrowser } from "./VaultConnectSteps";
 
 // Security: the key is typed here once and never comes back; the form forgets it once sent or closed.
 
@@ -33,6 +32,9 @@ export function keyProblemLine(cause: unknown): string {
   return cause instanceof Error && cause.message ? cause.message : t("settings.logins.onePassword.error");
 }
 
+/** A server from before the check: connecting there still checks the key itself, so the key goes straight to it. */
+const cannotCheck = (cause: unknown) => cause instanceof ApiError && (cause.status === 404 || cause.status === 405);
+
 /** Two steps: make a key in 1Password, paste it. The key is checked first, and what it can read is shown before it is kept. */
 export function OnePasswordConnectDialog({ team, disabled, onClose, onConnected }: {
   team: boolean;
@@ -40,7 +42,7 @@ export function OnePasswordConnectDialog({ team, disabled, onClose, onConnected 
   onClose: () => void;
   onConnected: (status: OnePasswordStatus) => Promise<void>;
 }) {
-  const place = useSettingsPlace();
+  const kept = useKeptOn();
   const [key, setKey] = useState("");
   const [reach, setReach] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -55,8 +57,9 @@ export function OnePasswordConnectDialog({ team, disabled, onClose, onConnected 
     setBusy(true);
     setError(null);
     try {
-      if (reach) { await onConnected(await connectOnePassword(token)); setKey(""); onClose(); }
-      else setReach(await checkOnePasswordKey(token));
+      const vaults = reach ? null : await checkOnePasswordKey(token).catch((cause: unknown) => { if (!cannotCheck(cause)) throw cause; return null; });
+      if (vaults) setReach(vaults);
+      else { await onConnected(await connectOnePassword(token)); setKey(""); onClose(); }
     }
     catch (cause) { setReach(null); setError(keyProblemLine(cause)); }
     finally { setBusy(false); }
@@ -70,7 +73,7 @@ export function OnePasswordConnectDialog({ team, disabled, onClose, onConnected 
         </button>
       </>}>
       <form id="onepassword-connect" className="flex flex-col gap-4" onSubmit={(event) => { void submit(event); }}>
-        <ConnectPromises lines={[t("settings.vault.connect.onePassword.readOnly"), t("settings.vault.connect.onePassword.reach"), t("settings.vault.connect.onePassword.kept", { place: place.name })]} />
+        <ConnectPromises lines={[t("settings.vault.connect.onePassword.readOnly"), t("settings.vault.connect.onePassword.reach"), kept("settings.vault.connect.onePassword.keptHere", "settings.vault.connect.onePassword.kept")]} />
         <ConnectSteps>
           <ConnectStep number={1} title={t("settings.vault.connect.onePassword.make")} line={t("settings.vault.connect.onePassword.makeLine")}>
             <OpenInBrowser label={t("settings.vault.connect.onePassword.open")} url={ONE_PASSWORD_NEW_KEY_URL} />

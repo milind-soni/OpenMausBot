@@ -12656,5 +12656,8 @@
   "settings.vault.connect.secrets.kept": "token สำหรับเข้าถึงถูกเก็บแบบเข้ารหัสไว้บน {place} นำออกได้ทุกเมื่อ ที่นี่หรือใน Bitwarden",
   "settings.vault.connect.secrets.make": "สร้าง token สำหรับเข้าถึงใน Bitwarden",
   "settings.vault.connect.secrets.makeLine": "ใน Secrets Manager: บัญชีเครื่อง → เลือกหนึ่งบัญชี → Access tokens → Create access token",
-  "settings.vault.connect.secrets.paste": "วาง token สำหรับเข้าถึง"
+  "settings.vault.connect.secrets.paste": "วาง token สำหรับเข้าถึง",
+  "settings.vault.connect.onePassword.keptHere": "คีย์ถูกเก็บแบบเข้ารหัสไว้บนคอมพิวเตอร์เครื่องนี้ นำออกได้ทุกเมื่อ ที่นี่หรือใน 1Password",
+  "settings.vault.connect.bitwarden.keptHere": "คีย์ API และรหัสผ่านหลักถูกเก็บแบบเข้ารหัสไว้บนคอมพิวเตอร์เครื่องนี้ ยกเลิกการเชื่อมต่อได้ทุกเมื่อ",
+  "settings.vault.connect.secrets.keptHere": "token สำหรับเข้าถึงถูกเก็บแบบเข้ารหัสไว้บนคอมพิวเตอร์เครื่องนี้ นำออกได้ทุกเมื่อ ที่นี่หรือใน Bitwarden"
 }

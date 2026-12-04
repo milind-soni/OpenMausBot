@@ -7845,5 +7845,8 @@
   "settings.vault.connect.secrets.kept": "Token dostępu jest przechowywany w postaci zaszyfrowanej na {place}. Usuń go w dowolnej chwili, tutaj lub w Bitwarden.",
   "settings.vault.connect.secrets.make": "Utwórz token dostępu w Bitwarden",
   "settings.vault.connect.secrets.makeLine": "W Secrets Manager: Konta maszynowe → wybierz jedno → Tokeny dostępu → Utwórz token dostępu.",
-  "settings.vault.connect.secrets.paste": "Wklej token dostępu"
+  "settings.vault.connect.secrets.paste": "Wklej token dostępu",
+  "settings.vault.connect.onePassword.keptHere": "Klucz jest przechowywany w postaci zaszyfrowanej na tym komputerze. Usuń go w dowolnej chwili, tutaj lub w 1Password.",
+  "settings.vault.connect.bitwarden.keptHere": "Klucz API i hasło główne są przechowywane w postaci zaszyfrowanej na tym komputerze. Rozłącz w dowolnej chwili.",
+  "settings.vault.connect.secrets.keptHere": "Token dostępu jest przechowywany w postaci zaszyfrowanej na tym komputerze. Usuń go w dowolnej chwili, tutaj lub w Bitwarden."
 }

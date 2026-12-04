@@ -8365,5 +8365,8 @@
   "settings.vault.connect.secrets.kept": "액세스 토큰은 {place}에 암호화되어 보관돼요. 여기서나 Bitwarden에서 언제든 삭제할 수 있어요.",
   "settings.vault.connect.secrets.make": "Bitwarden에서 액세스 토큰 만들기",
   "settings.vault.connect.secrets.makeLine": "Secrets Manager에서: 머신 계정 → 하나 선택 → 액세스 토큰 → 액세스 토큰 만들기.",
-  "settings.vault.connect.secrets.paste": "액세스 토큰 붙여넣기"
+  "settings.vault.connect.secrets.paste": "액세스 토큰 붙여넣기",
+  "settings.vault.connect.onePassword.keptHere": "키는 이 컴퓨터에 암호화되어 보관돼요. 여기서나 1Password에서 언제든 삭제할 수 있어요.",
+  "settings.vault.connect.bitwarden.keptHere": "API 키와 마스터 비밀번호는 이 컴퓨터에 암호화되어 보관돼요. 언제든 연결을 끊을 수 있어요.",
+  "settings.vault.connect.secrets.keptHere": "액세스 토큰은 이 컴퓨터에 암호화되어 보관돼요. 여기서나 Bitwarden에서 언제든 삭제할 수 있어요."
 }

@@ -12963,5 +12963,8 @@
   "settings.vault.connect.secrets.kept": "Il token di accesso è conservato cifrato su {place}. Rimuovilo quando vuoi, qui o in Bitwarden.",
   "settings.vault.connect.secrets.make": "Crea un token di accesso in Bitwarden",
   "settings.vault.connect.secrets.makeLine": "In Secrets Manager: Account macchina → scegline uno → Token di accesso → Crea token di accesso.",
-  "settings.vault.connect.secrets.paste": "Incolla il token di accesso"
+  "settings.vault.connect.secrets.paste": "Incolla il token di accesso",
+  "settings.vault.connect.onePassword.keptHere": "La chiave è conservata cifrata su questo computer. Rimuovila quando vuoi, qui o in 1Password.",
+  "settings.vault.connect.bitwarden.keptHere": "La chiave API e la password principale sono conservate cifrate su questo computer. Disconnetti quando vuoi.",
+  "settings.vault.connect.secrets.keptHere": "Il token di accesso è conservato cifrato su questo computer. Rimuovilo quando vuoi, qui o in Bitwarden."
 }

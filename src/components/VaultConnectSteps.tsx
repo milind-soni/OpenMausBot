@@ -3,6 +3,7 @@ import { Check, ChevronRight, ExternalLink } from "lucide-react";
 
 import { openExternalLink } from "@/lib/app-links";
 import { t } from "@/lib/i18n";
+import { useSettingsPlace } from "./settings/settings-place";
 
 /** What connecting a password manager does and does not do, said before anything is asked for. */
 export function ConnectPromises({ lines }: { lines: readonly string[] }) {
@@ -16,6 +17,13 @@ export function ConnectPromises({ lines }: { lines: readonly string[] }) {
       ))}
     </ul>
   );
+}
+
+/** Where what is pasted is kept, for a promise's line: this computer in a sentence's own words, any other place by name. */
+export function useKeptOn(): <Here extends Parameters<typeof t>[0], There extends Parameters<typeof t>[0]>(here: Here, there: There) => string {
+  const place = useSettingsPlace();
+  const here = place.kind === "computer" && place.name === t("rail.thisComputer");
+  return (onThisComputer, onPlace) => (here ? t(onThisComputer) : t(onPlace, { place: place.name }));
 }
 
 export function ConnectSteps({ children }: { children: ReactNode }) {

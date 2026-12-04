@@ -4999,5 +4999,8 @@
   "settings.vault.connect.secrets.kept": "Das Zugriffstoken wird verschlüsselt auf {place} aufbewahrt. Du kannst es jederzeit entfernen, hier oder in Bitwarden.",
   "settings.vault.connect.secrets.make": "Zugriffstoken in Bitwarden erstellen",
   "settings.vault.connect.secrets.makeLine": "Im Secrets Manager: Maschinenkonten → eines auswählen → Zugriffstoken → Zugriffstoken erstellen.",
-  "settings.vault.connect.secrets.paste": "Zugriffstoken einfügen"
+  "settings.vault.connect.secrets.paste": "Zugriffstoken einfügen",
+  "settings.vault.connect.onePassword.keptHere": "Der Schlüssel wird verschlüsselt auf diesem Computer aufbewahrt. Du kannst ihn jederzeit entfernen, hier oder in 1Password.",
+  "settings.vault.connect.bitwarden.keptHere": "API-Schlüssel und Master-Passwort werden verschlüsselt auf diesem Computer aufbewahrt. Du kannst die Verbindung jederzeit trennen.",
+  "settings.vault.connect.secrets.keptHere": "Das Zugriffstoken wird verschlüsselt auf diesem Computer aufbewahrt. Du kannst es jederzeit entfernen, hier oder in Bitwarden."
 }

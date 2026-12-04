@@ -13119,5 +13119,8 @@
   "settings.vault.connect.secrets.kept": "アクセストークンは{place}に暗号化して保存されます。ここでもBitwardenでも、いつでも削除できます。",
   "settings.vault.connect.secrets.make": "Bitwardenでアクセストークンを作成",
   "settings.vault.connect.secrets.makeLine": "Secrets Managerで: マシンアカウント → 1つ選択 → アクセストークン → アクセストークンを作成。",
-  "settings.vault.connect.secrets.paste": "アクセストークンを貼り付け"
+  "settings.vault.connect.secrets.paste": "アクセストークンを貼り付け",
+  "settings.vault.connect.onePassword.keptHere": "キーはこのコンピューターに暗号化して保存されます。ここでも1Passwordでも、いつでも削除できます。",
+  "settings.vault.connect.bitwarden.keptHere": "APIキーとマスターパスワードはこのコンピューターに暗号化して保存されます。いつでも接続を解除できます。",
+  "settings.vault.connect.secrets.keptHere": "アクセストークンはこのコンピューターに暗号化して保存されます。ここでもBitwardenでも、いつでも削除できます。"
 }

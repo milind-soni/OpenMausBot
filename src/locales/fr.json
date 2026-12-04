@@ -4574,5 +4574,8 @@
   "settings.vault.connect.secrets.kept": "Le jeton d'accès est conservé chiffré sur {place}. Retire-le quand tu veux, ici ou dans Bitwarden.",
   "settings.vault.connect.secrets.make": "Crée un jeton d'accès dans Bitwarden",
   "settings.vault.connect.secrets.makeLine": "Dans Secrets Manager : Comptes machine → choisis-en un → Jetons d'accès → Créer un jeton d'accès.",
-  "settings.vault.connect.secrets.paste": "Colle le jeton d'accès"
+  "settings.vault.connect.secrets.paste": "Colle le jeton d'accès",
+  "settings.vault.connect.onePassword.keptHere": "La clé est conservée chiffrée sur cet ordinateur. Retire-la quand tu veux, ici ou dans 1Password.",
+  "settings.vault.connect.bitwarden.keptHere": "La clé API et le mot de passe principal sont conservés chiffrés sur cet ordinateur. Déconnecte quand tu veux.",
+  "settings.vault.connect.secrets.keptHere": "Le jeton d'accès est conservé chiffré sur cet ordinateur. Retire-le quand tu veux, ici ou dans Bitwarden."
 }
