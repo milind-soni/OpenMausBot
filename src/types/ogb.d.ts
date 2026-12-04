@@ -237,6 +237,10 @@ const __APP_VERSION__: string;
         makeHome?: (id: string) => Promise<{ started: true }>;
         /** The ids of the servers main offers Make … my home for now (none once a move is done). Absent on an older app. */
         homeOffers?: () => Promise<string[]>;
+        /** How many places Settings can switch between; never their names. */
+        settingsPlaces?: () => Promise<number>;
+        /** Main's menu of the person's places at the pointer: the one chosen opens, with Settings on `page`. */
+        settingsMenu?: (page: string) => Promise<void>;
         /** Show bots together (This computer and My Cloud together), from a circle's menu on the rail's own page: whether it is on now. */
         together?: (on: boolean) => Promise<boolean>;
         /** Main's word that the places or the sign-in changed: read them again. */
@@ -291,10 +295,15 @@ const __APP_VERSION__: string;
             home?: boolean;
             /** Another Cloud of the person's own, as the verified session lists it. */
             cloud?: { id: string; role: string };
+            /** A server this app set up over ssh: its origin is this computer's end of the tunnel to it. */
+            ssh?: { target: string; sshPort?: number; remotePort: number; localPort: number; folder: string };
           }>;
         }>;
         /** Local targets answer {ok, error?} (error strings are an open set); remote ones answer nothing. */
         switch: (id: string) => Promise<{ ok: boolean; error?: string } | void>;
+        /** A new bot in that saved place (a server saved by hand, or My Cloud): it opens, and its page makes the bot. Absent
+         * on an older app. */
+        newBotThere?: (id: string) => Promise<boolean>;
         addFromLink: (link: string, name?: string) => Promise<boolean | void>;
         /** Register a named local environment; an omitted dataDir lands beside the app's own. */
         create: (name: string, dataDir?: string) => Promise<{ ok: boolean; error?: string; state: unknown }>;
@@ -563,6 +572,18 @@ const __APP_VERSION__: string;
         start(ids: string[], withApp: boolean): Promise<import("../../electron/update-all-run.mjs").UpdateAllView>;
         retry(id: string): Promise<import("../../electron/update-all-run.mjs").UpdateAllView>;
         onState(cb: (view: import("../../electron/update-all-run.mjs").UpdateAllView) => void): () => void;
+      };
+      /** Add a server over ssh (electron/server-install.mjs), this computer's own page only: the Host names in the
+       * person's ssh config, the install's progress, and the tunnels to servers set up this way, by saved-entry id.
+       * Absent in older desktop builds and on any other page. */
+      serverInstall?: {
+        hosts(): Promise<import("../../shared/server-setup.ts").SshHost[]>;
+        start(input: import("../../shared/server-setup.ts").InstallInput): Promise<import("../../shared/server-setup.ts").InstallView>;
+        cancel(): Promise<import("../../shared/server-setup.ts").InstallView>;
+        reconnect(id: string): Promise<boolean>;
+        uninstall(id: string, removeData?: boolean): Promise<{ ok: true } | { ok: false; problem: string }>;
+        onState(cb: (view: import("../../shared/server-setup.ts").InstallView) => void): () => void;
+        onTunnels(cb: (view: Record<string, import("../../shared/server-setup.ts").TunnelState>) => void): () => void;
       };
       /** Saved apps as launchers on this computer (electron/app-install/), this computer's own page only: a bundle in
        * ~/Applications/MausBot Apps (macOS), a Start menu shortcut (Windows), a desktop entry (Linux), each opening

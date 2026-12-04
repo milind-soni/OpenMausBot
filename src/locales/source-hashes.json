@@ -4752,7 +4752,13 @@
       "settings.privacy.checkin.title": "aa6fb27d2fa8a9e4e75e4151cb655bc5b9cef5728e8953750546535bd1807c76",
       "settings.privacy.checkin.subtitle": "f30ba4ad44492483e272c1cd9ec7659716990e17d5f9663d75a0a736bc6852de",
       "onboarding.welcome.usageData": "ba3b38f4bdf0b60713811ad85b56bde27ae265489f14b0e2a8aea4e6579f147b",
-      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5"
+      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5",
+      "settings.privacy.offTheGrid.title": "af2811eb639e742496a6f74abc21c664ca3d78437a0c1520152f0a3c5449ea38",
+      "settings.privacy.offTheGrid.subtitle": "c94171ead79be0a2ad953f99983bc46507517fbf559e8f85e24ede81d8d3c8cc",
+      "settings.privacy.offTheGrid.held": "a7294087d8ae51ab2323faafda8b906bcd148531e3c2cc4c5a4b1b915c7e7f07",
+      "settings.privacy.offTheGrid.forced": "e2fd7e90b346b24d98b970864196271cb733fec2f5c58085a2fd1cf1e6fa4bae",
+      "settings.privacy.offTheGrid.managed": "69eaf7d403d08218ba6772a67e7e0ca743a28edc12a05ec4357e0a7da6c92380",
+      "server.reports.offTheGrid": "08daba266706a113dcf07ca746c4832f7c67d518ed417a7064c06a692e37099f"
     },
     "es": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -11661,7 +11667,13 @@
       "settings.privacy.checkin.title": "aa6fb27d2fa8a9e4e75e4151cb655bc5b9cef5728e8953750546535bd1807c76",
       "settings.privacy.checkin.subtitle": "f30ba4ad44492483e272c1cd9ec7659716990e17d5f9663d75a0a736bc6852de",
       "onboarding.welcome.usageData": "ba3b38f4bdf0b60713811ad85b56bde27ae265489f14b0e2a8aea4e6579f147b",
-      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5"
+      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5",
+      "settings.privacy.offTheGrid.title": "af2811eb639e742496a6f74abc21c664ca3d78437a0c1520152f0a3c5449ea38",
+      "settings.privacy.offTheGrid.subtitle": "c94171ead79be0a2ad953f99983bc46507517fbf559e8f85e24ede81d8d3c8cc",
+      "settings.privacy.offTheGrid.held": "a7294087d8ae51ab2323faafda8b906bcd148531e3c2cc4c5a4b1b915c7e7f07",
+      "settings.privacy.offTheGrid.forced": "e2fd7e90b346b24d98b970864196271cb733fec2f5c58085a2fd1cf1e6fa4bae",
+      "settings.privacy.offTheGrid.managed": "69eaf7d403d08218ba6772a67e7e0ca743a28edc12a05ec4357e0a7da6c92380",
+      "server.reports.offTheGrid": "08daba266706a113dcf07ca746c4832f7c67d518ed417a7064c06a692e37099f"
     },
     "fr": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -15989,7 +16001,13 @@
       "settings.privacy.checkin.title": "aa6fb27d2fa8a9e4e75e4151cb655bc5b9cef5728e8953750546535bd1807c76",
       "settings.privacy.checkin.subtitle": "f30ba4ad44492483e272c1cd9ec7659716990e17d5f9663d75a0a736bc6852de",
       "onboarding.welcome.usageData": "ba3b38f4bdf0b60713811ad85b56bde27ae265489f14b0e2a8aea4e6579f147b",
-      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5"
+      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5",
+      "settings.privacy.offTheGrid.title": "af2811eb639e742496a6f74abc21c664ca3d78437a0c1520152f0a3c5449ea38",
+      "settings.privacy.offTheGrid.subtitle": "c94171ead79be0a2ad953f99983bc46507517fbf559e8f85e24ede81d8d3c8cc",
+      "settings.privacy.offTheGrid.held": "a7294087d8ae51ab2323faafda8b906bcd148531e3c2cc4c5a4b1b915c7e7f07",
+      "settings.privacy.offTheGrid.forced": "e2fd7e90b346b24d98b970864196271cb733fec2f5c58085a2fd1cf1e6fa4bae",
+      "settings.privacy.offTheGrid.managed": "69eaf7d403d08218ba6772a67e7e0ca743a28edc12a05ec4357e0a7da6c92380",
+      "server.reports.offTheGrid": "08daba266706a113dcf07ca746c4832f7c67d518ed417a7064c06a692e37099f"
     },
     "hi": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -20175,7 +20193,13 @@
       "settings.privacy.checkin.title": "aa6fb27d2fa8a9e4e75e4151cb655bc5b9cef5728e8953750546535bd1807c76",
       "settings.privacy.checkin.subtitle": "f30ba4ad44492483e272c1cd9ec7659716990e17d5f9663d75a0a736bc6852de",
       "onboarding.welcome.usageData": "ba3b38f4bdf0b60713811ad85b56bde27ae265489f14b0e2a8aea4e6579f147b",
-      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5"
+      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5",
+      "settings.privacy.offTheGrid.title": "af2811eb639e742496a6f74abc21c664ca3d78437a0c1520152f0a3c5449ea38",
+      "settings.privacy.offTheGrid.subtitle": "c94171ead79be0a2ad953f99983bc46507517fbf559e8f85e24ede81d8d3c8cc",
+      "settings.privacy.offTheGrid.held": "a7294087d8ae51ab2323faafda8b906bcd148531e3c2cc4c5a4b1b915c7e7f07",
+      "settings.privacy.offTheGrid.forced": "e2fd7e90b346b24d98b970864196271cb733fec2f5c58085a2fd1cf1e6fa4bae",
+      "settings.privacy.offTheGrid.managed": "69eaf7d403d08218ba6772a67e7e0ca743a28edc12a05ec4357e0a7da6c92380",
+      "server.reports.offTheGrid": "08daba266706a113dcf07ca746c4832f7c67d518ed417a7064c06a692e37099f"
     },
     "ja": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -33066,7 +33090,13 @@
       "settings.privacy.checkin.title": "aa6fb27d2fa8a9e4e75e4151cb655bc5b9cef5728e8953750546535bd1807c76",
       "settings.privacy.checkin.subtitle": "f30ba4ad44492483e272c1cd9ec7659716990e17d5f9663d75a0a736bc6852de",
       "onboarding.welcome.usageData": "ba3b38f4bdf0b60713811ad85b56bde27ae265489f14b0e2a8aea4e6579f147b",
-      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5"
+      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5",
+      "settings.privacy.offTheGrid.title": "af2811eb639e742496a6f74abc21c664ca3d78437a0c1520152f0a3c5449ea38",
+      "settings.privacy.offTheGrid.subtitle": "c94171ead79be0a2ad953f99983bc46507517fbf559e8f85e24ede81d8d3c8cc",
+      "settings.privacy.offTheGrid.held": "a7294087d8ae51ab2323faafda8b906bcd148531e3c2cc4c5a4b1b915c7e7f07",
+      "settings.privacy.offTheGrid.forced": "e2fd7e90b346b24d98b970864196271cb733fec2f5c58085a2fd1cf1e6fa4bae",
+      "settings.privacy.offTheGrid.managed": "69eaf7d403d08218ba6772a67e7e0ca743a28edc12a05ec4357e0a7da6c92380",
+      "server.reports.offTheGrid": "08daba266706a113dcf07ca746c4832f7c67d518ed417a7064c06a692e37099f"
     },
     "pt-br": {
       "imageGen.engine.codex": "6c46eec2badaccc361d33c47e7bf439f3f18fc7446f376dc9c8dce41ee3a665e",
@@ -45957,9 +45987,9 @@
       "serverError.browser.signedInSitesMyChrome": "ea0c73745a61db2bc810d3ee057e801707a6b4ad2d7f45f5127a03a42dbb86d4",
       "serverError.browser.signedInSitesNewBrowser": "a3cf6caf54207df840a5b3acd8845a6830d0abe37ad84e29c1967c5a260cf265",
       "chat.notice.engineOwnSignIn": "d80a228835898e7986dfba071d62a68b44aa251292470501df8b8ee22ad2729b",
-      "chat.notice.engineOwnSignInShared": "f1a75172c9e31915ed4635665df5d1aa184045da40037aad8ac80b8788180b3f",
+      "chat.notice.engineOwnSignInShared": "b663add608c3cdac5a94a52649703be835b2bb9a6bedd29871dd42cece9c1872",
       "serverError.engine.ownSignIn": "d80a228835898e7986dfba071d62a68b44aa251292470501df8b8ee22ad2729b",
-      "serverError.engine.ownSignInShared": "f1a75172c9e31915ed4635665df5d1aa184045da40037aad8ac80b8788180b3f",
+      "serverError.engine.ownSignInShared": "b663add608c3cdac5a94a52649703be835b2bb9a6bedd29871dd42cece9c1872",
       "server.email.moved": "fe1680342f8e323e16901fcaa3835884efc12acf1e01fb080ea1be6d868c76ba",
       "imageGen.status.auto": "0ce4a1bb169f75c15dfcb907854a02e75eb95be973c2ba8565ad8aa18345479a",
       "settings.ai.videos": "d33181d9d3bdc560f52a3506a91b1069f76bcd3beed492626b2e8c98540e7f33",
@@ -46059,7 +46089,13 @@
       "settings.privacy.checkin.title": "aa6fb27d2fa8a9e4e75e4151cb655bc5b9cef5728e8953750546535bd1807c76",
       "settings.privacy.checkin.subtitle": "f30ba4ad44492483e272c1cd9ec7659716990e17d5f9663d75a0a736bc6852de",
       "onboarding.welcome.usageData": "ba3b38f4bdf0b60713811ad85b56bde27ae265489f14b0e2a8aea4e6579f147b",
-      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5"
+      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5",
+      "settings.privacy.offTheGrid.title": "af2811eb639e742496a6f74abc21c664ca3d78437a0c1520152f0a3c5449ea38",
+      "settings.privacy.offTheGrid.subtitle": "c94171ead79be0a2ad953f99983bc46507517fbf559e8f85e24ede81d8d3c8cc",
+      "settings.privacy.offTheGrid.held": "a7294087d8ae51ab2323faafda8b906bcd148531e3c2cc4c5a4b1b915c7e7f07",
+      "settings.privacy.offTheGrid.forced": "e2fd7e90b346b24d98b970864196271cb733fec2f5c58085a2fd1cf1e6fa4bae",
+      "settings.privacy.offTheGrid.managed": "69eaf7d403d08218ba6772a67e7e0ca743a28edc12a05ec4357e0a7da6c92380",
+      "server.reports.offTheGrid": "08daba266706a113dcf07ca746c4832f7c67d518ed417a7064c06a692e37099f"
     },
     "zh": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -58461,7 +58497,13 @@
       "settings.privacy.checkin.title": "aa6fb27d2fa8a9e4e75e4151cb655bc5b9cef5728e8953750546535bd1807c76",
       "settings.privacy.checkin.subtitle": "f30ba4ad44492483e272c1cd9ec7659716990e17d5f9663d75a0a736bc6852de",
       "onboarding.welcome.usageData": "ba3b38f4bdf0b60713811ad85b56bde27ae265489f14b0e2a8aea4e6579f147b",
-      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5"
+      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5",
+      "settings.privacy.offTheGrid.title": "af2811eb639e742496a6f74abc21c664ca3d78437a0c1520152f0a3c5449ea38",
+      "settings.privacy.offTheGrid.subtitle": "c94171ead79be0a2ad953f99983bc46507517fbf559e8f85e24ede81d8d3c8cc",
+      "settings.privacy.offTheGrid.held": "a7294087d8ae51ab2323faafda8b906bcd148531e3c2cc4c5a4b1b915c7e7f07",
+      "settings.privacy.offTheGrid.forced": "e2fd7e90b346b24d98b970864196271cb733fec2f5c58085a2fd1cf1e6fa4bae",
+      "settings.privacy.offTheGrid.managed": "69eaf7d403d08218ba6772a67e7e0ca743a28edc12a05ec4357e0a7da6c92380",
+      "server.reports.offTheGrid": "08daba266706a113dcf07ca746c4832f7c67d518ed417a7064c06a692e37099f"
     },
     "zh-tw": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -70975,7 +71017,13 @@
       "settings.privacy.checkin.title": "aa6fb27d2fa8a9e4e75e4151cb655bc5b9cef5728e8953750546535bd1807c76",
       "settings.privacy.checkin.subtitle": "f30ba4ad44492483e272c1cd9ec7659716990e17d5f9663d75a0a736bc6852de",
       "onboarding.welcome.usageData": "ba3b38f4bdf0b60713811ad85b56bde27ae265489f14b0e2a8aea4e6579f147b",
-      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5"
+      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5",
+      "settings.privacy.offTheGrid.title": "af2811eb639e742496a6f74abc21c664ca3d78437a0c1520152f0a3c5449ea38",
+      "settings.privacy.offTheGrid.subtitle": "c94171ead79be0a2ad953f99983bc46507517fbf559e8f85e24ede81d8d3c8cc",
+      "settings.privacy.offTheGrid.held": "a7294087d8ae51ab2323faafda8b906bcd148531e3c2cc4c5a4b1b915c7e7f07",
+      "settings.privacy.offTheGrid.forced": "e2fd7e90b346b24d98b970864196271cb733fec2f5c58085a2fd1cf1e6fa4bae",
+      "settings.privacy.offTheGrid.managed": "69eaf7d403d08218ba6772a67e7e0ca743a28edc12a05ec4357e0a7da6c92380",
+      "server.reports.offTheGrid": "08daba266706a113dcf07ca746c4832f7c67d518ed417a7064c06a692e37099f"
     },
     "uk": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -75576,7 +75624,13 @@
       "settings.privacy.checkin.title": "aa6fb27d2fa8a9e4e75e4151cb655bc5b9cef5728e8953750546535bd1807c76",
       "settings.privacy.checkin.subtitle": "f30ba4ad44492483e272c1cd9ec7659716990e17d5f9663d75a0a736bc6852de",
       "onboarding.welcome.usageData": "ba3b38f4bdf0b60713811ad85b56bde27ae265489f14b0e2a8aea4e6579f147b",
-      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5"
+      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5",
+      "settings.privacy.offTheGrid.title": "af2811eb639e742496a6f74abc21c664ca3d78437a0c1520152f0a3c5449ea38",
+      "settings.privacy.offTheGrid.subtitle": "c94171ead79be0a2ad953f99983bc46507517fbf559e8f85e24ede81d8d3c8cc",
+      "settings.privacy.offTheGrid.held": "a7294087d8ae51ab2323faafda8b906bcd148531e3c2cc4c5a4b1b915c7e7f07",
+      "settings.privacy.offTheGrid.forced": "e2fd7e90b346b24d98b970864196271cb733fec2f5c58085a2fd1cf1e6fa4bae",
+      "settings.privacy.offTheGrid.managed": "69eaf7d403d08218ba6772a67e7e0ca743a28edc12a05ec4357e0a7da6c92380",
+      "server.reports.offTheGrid": "08daba266706a113dcf07ca746c4832f7c67d518ed417a7064c06a692e37099f"
     },
     "vi": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -82157,7 +82211,13 @@
       "settings.privacy.checkin.title": "aa6fb27d2fa8a9e4e75e4151cb655bc5b9cef5728e8953750546535bd1807c76",
       "settings.privacy.checkin.subtitle": "f30ba4ad44492483e272c1cd9ec7659716990e17d5f9663d75a0a736bc6852de",
       "onboarding.welcome.usageData": "ba3b38f4bdf0b60713811ad85b56bde27ae265489f14b0e2a8aea4e6579f147b",
-      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5"
+      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5",
+      "settings.privacy.offTheGrid.title": "af2811eb639e742496a6f74abc21c664ca3d78437a0c1520152f0a3c5449ea38",
+      "settings.privacy.offTheGrid.subtitle": "c94171ead79be0a2ad953f99983bc46507517fbf559e8f85e24ede81d8d3c8cc",
+      "settings.privacy.offTheGrid.held": "a7294087d8ae51ab2323faafda8b906bcd148531e3c2cc4c5a4b1b915c7e7f07",
+      "settings.privacy.offTheGrid.forced": "e2fd7e90b346b24d98b970864196271cb733fec2f5c58085a2fd1cf1e6fa4bae",
+      "settings.privacy.offTheGrid.managed": "69eaf7d403d08218ba6772a67e7e0ca743a28edc12a05ec4357e0a7da6c92380",
+      "server.reports.offTheGrid": "08daba266706a113dcf07ca746c4832f7c67d518ed417a7064c06a692e37099f"
     },
     "tr": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -88558,7 +88618,13 @@
       "settings.privacy.checkin.title": "aa6fb27d2fa8a9e4e75e4151cb655bc5b9cef5728e8953750546535bd1807c76",
       "settings.privacy.checkin.subtitle": "f30ba4ad44492483e272c1cd9ec7659716990e17d5f9663d75a0a736bc6852de",
       "onboarding.welcome.usageData": "ba3b38f4bdf0b60713811ad85b56bde27ae265489f14b0e2a8aea4e6579f147b",
-      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5"
+      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5",
+      "settings.privacy.offTheGrid.title": "af2811eb639e742496a6f74abc21c664ca3d78437a0c1520152f0a3c5449ea38",
+      "settings.privacy.offTheGrid.subtitle": "c94171ead79be0a2ad953f99983bc46507517fbf559e8f85e24ede81d8d3c8cc",
+      "settings.privacy.offTheGrid.held": "a7294087d8ae51ab2323faafda8b906bcd148531e3c2cc4c5a4b1b915c7e7f07",
+      "settings.privacy.offTheGrid.forced": "e2fd7e90b346b24d98b970864196271cb733fec2f5c58085a2fd1cf1e6fa4bae",
+      "settings.privacy.offTheGrid.managed": "69eaf7d403d08218ba6772a67e7e0ca743a28edc12a05ec4357e0a7da6c92380",
+      "server.reports.offTheGrid": "08daba266706a113dcf07ca746c4832f7c67d518ed417a7064c06a692e37099f"
     },
     "pl": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -96158,7 +96224,13 @@
       "settings.privacy.checkin.title": "aa6fb27d2fa8a9e4e75e4151cb655bc5b9cef5728e8953750546535bd1807c76",
       "settings.privacy.checkin.subtitle": "f30ba4ad44492483e272c1cd9ec7659716990e17d5f9663d75a0a736bc6852de",
       "onboarding.welcome.usageData": "ba3b38f4bdf0b60713811ad85b56bde27ae265489f14b0e2a8aea4e6579f147b",
-      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5"
+      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5",
+      "settings.privacy.offTheGrid.title": "af2811eb639e742496a6f74abc21c664ca3d78437a0c1520152f0a3c5449ea38",
+      "settings.privacy.offTheGrid.subtitle": "c94171ead79be0a2ad953f99983bc46507517fbf559e8f85e24ede81d8d3c8cc",
+      "settings.privacy.offTheGrid.held": "a7294087d8ae51ab2323faafda8b906bcd148531e3c2cc4c5a4b1b915c7e7f07",
+      "settings.privacy.offTheGrid.forced": "e2fd7e90b346b24d98b970864196271cb733fec2f5c58085a2fd1cf1e6fa4bae",
+      "settings.privacy.offTheGrid.managed": "69eaf7d403d08218ba6772a67e7e0ca743a28edc12a05ec4357e0a7da6c92380",
+      "server.reports.offTheGrid": "08daba266706a113dcf07ca746c4832f7c67d518ed417a7064c06a692e37099f"
     },
     "ru": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -103812,7 +103884,13 @@
       "settings.privacy.checkin.title": "aa6fb27d2fa8a9e4e75e4151cb655bc5b9cef5728e8953750546535bd1807c76",
       "settings.privacy.checkin.subtitle": "f30ba4ad44492483e272c1cd9ec7659716990e17d5f9663d75a0a736bc6852de",
       "onboarding.welcome.usageData": "ba3b38f4bdf0b60713811ad85b56bde27ae265489f14b0e2a8aea4e6579f147b",
-      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5"
+      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5",
+      "settings.privacy.offTheGrid.title": "af2811eb639e742496a6f74abc21c664ca3d78437a0c1520152f0a3c5449ea38",
+      "settings.privacy.offTheGrid.subtitle": "c94171ead79be0a2ad953f99983bc46507517fbf559e8f85e24ede81d8d3c8cc",
+      "settings.privacy.offTheGrid.held": "a7294087d8ae51ab2323faafda8b906bcd148531e3c2cc4c5a4b1b915c7e7f07",
+      "settings.privacy.offTheGrid.forced": "e2fd7e90b346b24d98b970864196271cb733fec2f5c58085a2fd1cf1e6fa4bae",
+      "settings.privacy.offTheGrid.managed": "69eaf7d403d08218ba6772a67e7e0ca743a28edc12a05ec4357e0a7da6c92380",
+      "server.reports.offTheGrid": "08daba266706a113dcf07ca746c4832f7c67d518ed417a7064c06a692e37099f"
     },
     "it": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -116547,7 +116625,13 @@
       "settings.privacy.checkin.title": "aa6fb27d2fa8a9e4e75e4151cb655bc5b9cef5728e8953750546535bd1807c76",
       "settings.privacy.checkin.subtitle": "f30ba4ad44492483e272c1cd9ec7659716990e17d5f9663d75a0a736bc6852de",
       "onboarding.welcome.usageData": "ba3b38f4bdf0b60713811ad85b56bde27ae265489f14b0e2a8aea4e6579f147b",
-      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5"
+      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5",
+      "settings.privacy.offTheGrid.title": "af2811eb639e742496a6f74abc21c664ca3d78437a0c1520152f0a3c5449ea38",
+      "settings.privacy.offTheGrid.subtitle": "c94171ead79be0a2ad953f99983bc46507517fbf559e8f85e24ede81d8d3c8cc",
+      "settings.privacy.offTheGrid.held": "a7294087d8ae51ab2323faafda8b906bcd148531e3c2cc4c5a4b1b915c7e7f07",
+      "settings.privacy.offTheGrid.forced": "e2fd7e90b346b24d98b970864196271cb733fec2f5c58085a2fd1cf1e6fa4bae",
+      "settings.privacy.offTheGrid.managed": "69eaf7d403d08218ba6772a67e7e0ca743a28edc12a05ec4357e0a7da6c92380",
+      "server.reports.offTheGrid": "08daba266706a113dcf07ca746c4832f7c67d518ed417a7064c06a692e37099f"
     },
     "ko": {
       "decider.jobs.turnEffort": "8b804811264677dfc4654be1b156c2a87f82826a816ab6c78b6a585c7b836875",
@@ -124667,7 +124751,13 @@
       "settings.privacy.checkin.title": "aa6fb27d2fa8a9e4e75e4151cb655bc5b9cef5728e8953750546535bd1807c76",
       "settings.privacy.checkin.subtitle": "f30ba4ad44492483e272c1cd9ec7659716990e17d5f9663d75a0a736bc6852de",
       "onboarding.welcome.usageData": "ba3b38f4bdf0b60713811ad85b56bde27ae265489f14b0e2a8aea4e6579f147b",
-      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5"
+      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5",
+      "settings.privacy.offTheGrid.title": "af2811eb639e742496a6f74abc21c664ca3d78437a0c1520152f0a3c5449ea38",
+      "settings.privacy.offTheGrid.subtitle": "c94171ead79be0a2ad953f99983bc46507517fbf559e8f85e24ede81d8d3c8cc",
+      "settings.privacy.offTheGrid.held": "a7294087d8ae51ab2323faafda8b906bcd148531e3c2cc4c5a4b1b915c7e7f07",
+      "settings.privacy.offTheGrid.forced": "e2fd7e90b346b24d98b970864196271cb733fec2f5c58085a2fd1cf1e6fa4bae",
+      "settings.privacy.offTheGrid.managed": "69eaf7d403d08218ba6772a67e7e0ca743a28edc12a05ec4357e0a7da6c92380",
+      "server.reports.offTheGrid": "08daba266706a113dcf07ca746c4832f7c67d518ed417a7064c06a692e37099f"
     },
     "th": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -137095,7 +137185,13 @@
       "settings.privacy.checkin.title": "aa6fb27d2fa8a9e4e75e4151cb655bc5b9cef5728e8953750546535bd1807c76",
       "settings.privacy.checkin.subtitle": "f30ba4ad44492483e272c1cd9ec7659716990e17d5f9663d75a0a736bc6852de",
       "onboarding.welcome.usageData": "ba3b38f4bdf0b60713811ad85b56bde27ae265489f14b0e2a8aea4e6579f147b",
-      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5"
+      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5",
+      "settings.privacy.offTheGrid.title": "af2811eb639e742496a6f74abc21c664ca3d78437a0c1520152f0a3c5449ea38",
+      "settings.privacy.offTheGrid.subtitle": "c94171ead79be0a2ad953f99983bc46507517fbf559e8f85e24ede81d8d3c8cc",
+      "settings.privacy.offTheGrid.held": "a7294087d8ae51ab2323faafda8b906bcd148531e3c2cc4c5a4b1b915c7e7f07",
+      "settings.privacy.offTheGrid.forced": "e2fd7e90b346b24d98b970864196271cb733fec2f5c58085a2fd1cf1e6fa4bae",
+      "settings.privacy.offTheGrid.managed": "69eaf7d403d08218ba6772a67e7e0ca743a28edc12a05ec4357e0a7da6c92380",
+      "server.reports.offTheGrid": "08daba266706a113dcf07ca746c4832f7c67d518ed417a7064c06a692e37099f"
     },
     "fa": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -139145,7 +139241,13 @@
       "settings.privacy.checkin.title": "aa6fb27d2fa8a9e4e75e4151cb655bc5b9cef5728e8953750546535bd1807c76",
       "settings.privacy.checkin.subtitle": "f30ba4ad44492483e272c1cd9ec7659716990e17d5f9663d75a0a736bc6852de",
       "onboarding.welcome.usageData": "ba3b38f4bdf0b60713811ad85b56bde27ae265489f14b0e2a8aea4e6579f147b",
-      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5"
+      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5",
+      "settings.privacy.offTheGrid.title": "af2811eb639e742496a6f74abc21c664ca3d78437a0c1520152f0a3c5449ea38",
+      "settings.privacy.offTheGrid.subtitle": "c94171ead79be0a2ad953f99983bc46507517fbf559e8f85e24ede81d8d3c8cc",
+      "settings.privacy.offTheGrid.held": "a7294087d8ae51ab2323faafda8b906bcd148531e3c2cc4c5a4b1b915c7e7f07",
+      "settings.privacy.offTheGrid.forced": "e2fd7e90b346b24d98b970864196271cb733fec2f5c58085a2fd1cf1e6fa4bae",
+      "settings.privacy.offTheGrid.managed": "69eaf7d403d08218ba6772a67e7e0ca743a28edc12a05ec4357e0a7da6c92380",
+      "server.reports.offTheGrid": "08daba266706a113dcf07ca746c4832f7c67d518ed417a7064c06a692e37099f"
     },
     "id": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -151893,7 +151995,13 @@
       "settings.privacy.checkin.title": "aa6fb27d2fa8a9e4e75e4151cb655bc5b9cef5728e8953750546535bd1807c76",
       "settings.privacy.checkin.subtitle": "f30ba4ad44492483e272c1cd9ec7659716990e17d5f9663d75a0a736bc6852de",
       "onboarding.welcome.usageData": "ba3b38f4bdf0b60713811ad85b56bde27ae265489f14b0e2a8aea4e6579f147b",
-      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5"
+      "onboarding.welcome.usageDataLink": "54a57c3147c49f33de5898b87084ad2b14c4ab308f762454bf92aca907478ad5",
+      "settings.privacy.offTheGrid.title": "af2811eb639e742496a6f74abc21c664ca3d78437a0c1520152f0a3c5449ea38",
+      "settings.privacy.offTheGrid.subtitle": "c94171ead79be0a2ad953f99983bc46507517fbf559e8f85e24ede81d8d3c8cc",
+      "settings.privacy.offTheGrid.held": "a7294087d8ae51ab2323faafda8b906bcd148531e3c2cc4c5a4b1b915c7e7f07",
+      "settings.privacy.offTheGrid.forced": "e2fd7e90b346b24d98b970864196271cb733fec2f5c58085a2fd1cf1e6fa4bae",
+      "settings.privacy.offTheGrid.managed": "69eaf7d403d08218ba6772a67e7e0ca743a28edc12a05ec4357e0a7da6c92380",
+      "server.reports.offTheGrid": "08daba266706a113dcf07ca746c4832f7c67d518ed417a7064c06a692e37099f"
     }
   }
 }

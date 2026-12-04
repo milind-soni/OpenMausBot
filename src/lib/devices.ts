@@ -1,6 +1,7 @@
 import { serverTransport, tailnetMismatch, tailnetSuffix } from "../../electron/server-address.mjs";
 import { vpsServerId, type BotComputerState } from "../../shared/bot-computers";
 import type { ServerInstall, ServerStatus } from "../../electron/server-status.mjs";
+import type { InstallInput, TunnelState } from "../../shared/server-setup.ts";
 import type { CompanionState, PhoneDevice } from "./companion-types";
 import type { PublicPhone } from "./phones";
 import { kindFromLabel, resolveSessionDeviceKind, type SessionDeviceKind } from "../../shared/session-device.ts";
@@ -36,7 +37,12 @@ export type DeviceAction =
   | { type: "retry"; placeId: string }
   | { type: "copy-update"; install: ServerInstall | null }
   | { type: "manage"; page: "ai" | "desktops" | "app"; anchor?: string }
-  | { type: "turn-on-way" };
+  | { type: "turn-on-way" }
+  /** A server this app set up over ssh: open its tunnel again now, or stop and remove it there (its data stays). */
+  | { type: "reconnect"; placeId: string }
+  | { type: "uninstall"; placeId: string }
+  /** Runs the setup again for it: repairs it, pairs again, or (`update`) brings it to this app's version. */
+  | { type: "setup-again"; placeId: string; update: boolean; input: InstallInput };
 
 export interface Device {
   /** Stable across reads: the first source's type and its own id there, never the name. */
@@ -57,6 +63,8 @@ export interface Device {
   /** Present when this device's MagicDNS tailnet differs from the local computer's active Tailscale tailnet. */
   tailnetMismatch?: { targetTailnet: string; activeTailnet: string };
   note?: DeviceNote;
+  /** A computer or server saved by hand that can't be used now: why, as far as this computer's checks can tell. */
+  reach?: NonNullable<ServerStatus["reach"]>;
   sources: DeviceSource[];
   /** It runs bots of its own: a place this app opens, or this place itself. */
   canRunBots: boolean;
@@ -119,6 +127,8 @@ export interface DeviceSources {
   lent?: readonly LentDevice[] | null;
   /** The servers bots reach over SSH: the SSH alias, and the name the person gave it. */
   vps?: ReadonlyArray<{ alias: string; name?: string }> | null;
+  /** The tunnels to servers this app set up over ssh, by saved-entry id. */
+  tunnels?: Readonly<Record<string, TunnelState>> | null;
   /** Currently active Tailscale tailnet suffix (e.g. `tail9999.ts.net`) for multi-tailnet mismatch detection. */
   activeTailnet?: string | null;
   now?: number;
@@ -170,15 +180,29 @@ function placeState(status: ServerStatus | undefined): Pick<Device, "status" | "
   return { status: "unknown" };
 }
 
-function fromPlace(entry: SavedPlace, status: ServerStatus | undefined, lends: boolean, activeTailnet: string | null): Device {
+/** A tunnel that isn't open says more than the server check behind it, which only sees the address not answering. */
+function tunnelState(tunnel: TunnelState | undefined, fallback: Pick<Device, "status" | "note">): Pick<Device, "status" | "note"> {
+  if (tunnel?.state === "down" || tunnel?.state === "noServer") return { status: "offline", note: "unreachable" };
+  if (tunnel?.state === "connecting" && fallback.status !== "online") return { status: "offline", note: "reconnecting" };
+  return fallback;
+}
+
+function fromPlace(entry: SavedPlace, status: ServerStatus | undefined, lends: boolean, activeTailnet: string | null, tunnel?: TunnelState): Device {
   const hand = byHand(entry);
   // A Cloud this app is connected to right now is online; nothing else about it is checked from here.
-  const state = hand ? placeState(status) : status?.state === "connected" ? { status: "online" as const } : { status: "unknown" as const };
-  const route = placeRoute(entry);
+  const checked = hand ? placeState(status) : status?.state === "connected" ? { status: "online" as const } : { status: "unknown" as const };
+  const state = entry.ssh ? tunnelState(tunnel, checked) : checked;
+  const route = entry.ssh ? "ssh" : placeRoute(entry);
   const tailnet = route === "tailscale" ? originTailnet(entry.origin) : null;
   const mismatch = route === "tailscale" && entry.origin ? tailnetMismatch(entry.origin, activeTailnet) : null;
+  const reach = !hand ? null : mismatch && status?.state !== "connected" ? "other-network" : status?.reach ?? null;
   const actions: DeviceAction[] = [{ type: "switch", placeId: entry.id }];
-  if (hand && entry.origin) {
+  if (hand && entry.ssh) {
+    const input: InstallInput = { target: entry.ssh.target, name: entry.name, port: entry.ssh.remotePort, folder: entry.ssh.folder, ...(entry.ssh.sshPort ? { sshPort: entry.ssh.sshPort } : {}) };
+    if (state.note === "unreachable" || state.note === "reconnecting") actions.push({ type: "reconnect", placeId: entry.id });
+    if (state.note === "update" || state.note === "signed-out" || state.note === "insecure") actions.push({ type: "setup-again", placeId: entry.id, update: state.note === "update", input });
+    actions.push({ type: "uninstall", placeId: entry.id });
+  } else if (hand && entry.origin) {
     if (state.note === "unreachable") actions.push({ type: "retry", placeId: entry.id });
     if (state.note === "update") actions.push({ type: "copy-update", install: status?.install ?? null });
     // One way back per case: Try again while it can't be reached, Pair again only once its sign-in is gone or unsafe.
@@ -188,8 +212,8 @@ function fromPlace(entry: SavedPlace, status: ServerStatus | undefined, lends: b
   if (!entry.home) actions.push({ type: "remove", source: { type: "place", id: entry.id } });
   return {
     id: `place:${entry.id}`, kind: entry.home || entry.cloud ? "cloud" : MINI_LABEL.test(entry.name) ? "desktop" : "server", name: entry.name, ...state, route, routes: [route],
-    ...(hand && status?.version ? { version: status.version } : {}), ...(hand && entry.origin ? { address: entry.origin } : {}),
-    ...(tailnet ? { tailnet } : {}), ...(mismatch ? { tailnetMismatch: mismatch } : {}),
+    ...(hand && status?.version ? { version: status.version } : {}), ...(hand && entry.origin ? { address: entry.ssh ? entry.ssh.target : entry.origin } : {}),
+    ...(tailnet ? { tailnet } : {}), ...(mismatch ? { tailnetMismatch: mismatch } : {}), ...(reach ? { reach } : {}),
     sources: [{ type: "place", id: entry.id }], canRunBots: true, canHostComputer: false, ...(entry.home ? { home: true as const } : {}),
     ...(lends ? { usesThisComputer: true } : {}), ...(state.status === "online" ? { live: true as const } : {}), actions,
   };
@@ -270,6 +294,7 @@ function join(into: Device, other: Device): Device {
     ...(seen ? { lastSeen: seen } : {}), version: into.version ?? other.version, address: into.address ?? other.address,
     ...(into.tailnet ?? other.tailnet ? { tailnet: into.tailnet ?? other.tailnet } : {}),
     ...(into.tailnetMismatch ?? other.tailnetMismatch ? { tailnetMismatch: into.tailnetMismatch ?? other.tailnetMismatch } : {}),
+    ...(into.reach ?? other.reach ? { reach: into.reach ?? other.reach } : {}),
     sources: [...into.sources, ...other.sources], canRunBots: into.canRunBots || other.canRunBots, canHostComputer: into.canHostComputer || other.canHostComputer,
     actions: [...into.actions, ...other.actions.filter((action) => action.type === "remove" || !into.actions.some((mine) => mine.type === action.type))],
   };
@@ -323,8 +348,8 @@ export function buildDevices(sources: DeviceSources): Device[] {
   const places = (sources.places?.environments ?? [])
     .filter((entry) => entry.kind !== "local" && entry.id !== "local" && entry.id !== sources.places?.activeId)
     .map((entry) => {
-      const device = fromPlace(entry, statuses.find((status) => status.id === entry.id), (sources.lending ?? []).some((lent) => lent.id === entry.id && lent.enabled), activeTailnet);
-      const host = entry.origin && byHand(entry) ? hostKey(entry.origin) : null;
+      const device = fromPlace(entry, statuses.find((status) => status.id === entry.id), (sources.lending ?? []).some((lent) => lent.id === entry.id && lent.enabled), activeTailnet, sources.tunnels?.[entry.id]);
+      const host = entry.origin && byHand(entry) && !entry.ssh ? hostKey(entry.origin) : null;
       if (host) aliases.set(device.id, [host]);
       if (entry.id) strongIds.set(device.id, [entry.id]);
       return device;
