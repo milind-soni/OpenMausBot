@@ -377,7 +377,7 @@ import {
   installOrgSkill,
   installSkill,
   parseSkillMd,
-  scanSkillText, scanSkillTextWarnings,
+  scanSkillTextWarnings,
   listSkills,
   listStagedSkillWrites,
   readSkillFile, removeSkill,

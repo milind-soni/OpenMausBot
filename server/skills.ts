@@ -34,7 +34,7 @@ import {
   readReferenceFiles, referenceLimitError, referencePathError, REFERENCES_ADVICE, skillReferencesSha256, STAGED_SKILL_FILE_MAX_BYTES,
 } from "./skill-storage.ts";
 import { workspaceDir } from "./workspace.ts";
-import { isSkillName, parseSkillMd, scanSkillText, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES, type ParsedSkill } from "../shared/skill-md.ts";
+import { isSkillName, parseSkillMd, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES, type ParsedSkill } from "../shared/skill-md.ts";
 
 export { DESCRIPTION_MAX, formatSkillScanWarning, isSkillName, parseSkillMd, scanSkillText, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX, type ParsedSkill, type SkillScanWarningCode } from "../shared/skill-md.ts";
 export { STAGED_SKILL_FILE_MAX_BYTES } from "./skill-storage.ts";
