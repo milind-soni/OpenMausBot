@@ -8,7 +8,7 @@ function apply(state, event) {
   const { kind } = state;
   switch (event.type) {
     case "stop":
-      return kind === "off" || kind === "flying-home" ? state : { ...state, kind: "flying-home" };
+      return kind === "off" || kind === "flying-home" ? state : { ...session(state), kind: "flying-home" };
     case "arrived":
       if (kind === "flying-out") return { ...state, kind: "following" };
       return kind === "flying-home" ? OFF : state;

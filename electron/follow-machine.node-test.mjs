@@ -88,3 +88,9 @@ test("a full point, reply, stop round trip ends off", () => {
   ];
   assert.equal(events.reduce((state, e) => transition(state, e).state, OFF).kind, "off");
 });
+
+test("a stop from replying or needs-you leaves no chat id behind", () => {
+  for (const kind of ["replying", "needs-you"]) {
+    assert.deepEqual(transition(make(kind), EVENTS.stop).state, { kind: "flying-home", ...S });
+  }
+});
