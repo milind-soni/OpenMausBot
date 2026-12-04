@@ -96,7 +96,7 @@ export function PlaceChatKeeper() {
 export function PlacedBotPanel({ bot }: { bot: Bot }) {
   const dispatch = useStoreDispatch(), simple = !useAdvancedMode();
   const close = () => { dispatch({ type: "toggleSettings", open: false }); dispatch({ type: "toggleComputer", open: false }); };
-  return <aside role="dialog" aria-labelledby="placed-bot-title" data-placed-panel="" className={sidePanelCls(false, simple)}>
+  return <aside role="dialog" aria-labelledby="placed-bot-title" data-placed-panel="" className={sidePanelCls(false, simple ? "bot" : "advanced")}>
     <div className="flex shrink-0 items-center justify-between px-4 py-3">
       <span id="placed-bot-title" className="truncate text-[15px] font-semibold text-ink">{bot.name}</span>
       <button type="button" onClick={close} aria-label={t("botSettings.simple.close")} className="rounded-md p-1 text-ink-secondary hover:bg-control hover:text-ink"><X size={18} className="pointer-events-none" /></button>

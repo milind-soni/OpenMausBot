@@ -91,12 +91,13 @@ describe("closing a side panel beside the chat", () => {
 describe("the panel's way in", () => {
   it("slides in at its full width from md up, floating or beside the chat, and holds still with reduced motion", () => {
     for (const overlay of [false, true]) {
-      const cls = sidePanelCls(overlay, true);
+      const cls = sidePanelCls(overlay, "bot");
       expect(cls).toContain("md:animate-panel-beside-in");
       expect(cls).toContain("md:w-(--side-panel-w)");
-      expect(cls).toContain("[--side-panel-w:320px]");
+      expect(cls).toContain("[--side-panel-w:370px]");
       expect(cls).toContain("motion-reduce:animate-none");
     }
-    expect(sidePanelCls(false, false)).toContain("[--side-panel-w:min(420px,42vw)]");
+    expect(sidePanelCls(false, "room")).toContain("[--side-panel-w:320px]");
+    expect(sidePanelCls(false, "advanced")).toContain("[--side-panel-w:min(420px,42vw)]");
   });
 });
