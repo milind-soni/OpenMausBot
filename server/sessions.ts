@@ -93,6 +93,14 @@ const sessionSchema = z.object({
   /** Chosen at pairing from platform, user agent, or label heuristics — not from an arbitrary display name alone. Display
    * only (the device list's icon and group): a kind this version doesn't know reads as none, so the file still loads. */
   deviceKind: z.enum(["phone", "laptop", "desktop"]).optional().catch(undefined),
+  /** Opened with a link made for this home network address: while any such session lives, this computer answers there. */
+  homeAddress: z.string().max(64).optional().catch(undefined),
+  /** Who the link that opened it was made for when sharing this computer: the person's own computer or browser, or
+   * someone else. Security: a `guest` session never holds admin, and while one lives this server is no single-owner
+   * home (own-home.ts `guests`). */
+  audience: z.enum(["own", "guest"]).optional().catch(undefined),
+  /** The same device paired again (it presented its previous session's cookie): that session ended for this one. */
+  pairedAgainAt: z.number().optional(),
 });
 
 const fileSchema = z.object({ version: z.literal(1), sessions: z.array(sessionSchema) });
@@ -114,7 +122,14 @@ export interface PublicSession {
   /** Who this device belongs to, when the server can tell and it is not just the device's own label. */
   person?: string;
   deviceKind?: SessionDeviceKind;
+  reach?: ShareReach;
+  audience?: ShareAudience;
+  pairedAgainAt?: number;
 }
+
+/** Made for the home network: the listener stays open on its address while the link or its device lives. */
+export type ShareReach = "lan";
+export type ShareAudience = "own" | "guest";
 
 export interface PairingCode {
   id: string;
@@ -133,6 +148,9 @@ export interface PairingCode {
   memberCheckedAt?: number;
   /** The session it opens is an access token that lasts exactly this long. */
   tokenTtlMs?: number;
+  /** The home network address the link names, which this computer answers on while the link or its device lives. */
+  homeAddress?: string;
+  audience?: ShareAudience;
 }
 
 export interface PublicPairing {
@@ -141,6 +159,8 @@ export interface PublicPairing {
   scopes: Scope[];
   createdAt: number;
   expiresAt: number;
+  reach?: ShareReach;
+  audience?: ShareAudience;
 }
 
 export type ExchangeResult =
@@ -198,6 +218,9 @@ function publicSession(record: SessionRecord, personName?: (record: SessionRecor
   if (record.teamRole) view.teamRole = record.teamRole;
   if (record.token) view.token = true;
   if (record.deviceKind) view.deviceKind = record.deviceKind;
+  if (record.homeAddress) view.reach = "lan";
+  if (record.audience) view.audience = record.audience;
+  if (record.pairedAgainAt) view.pairedAgainAt = record.pairedAgainAt;
   const person = personName?.(record).trim();
   if (person && person !== record.label) view.person = person;
   return view;
@@ -374,7 +397,7 @@ export class SessionRegistry {
     }
   }
 
-  openPairing(input: { scopes?: Scope[]; label?: string; ttlMs?: number; tokenTtlMs?: number; browser?: boolean; owner?: string; member?: TeamMember; memberCheckedAt?: number } = {}): { id: string; code: string; credential: string; expiresAt: number } {
+  openPairing(input: { scopes?: Scope[]; label?: string; ttlMs?: number; tokenTtlMs?: number; browser?: boolean; owner?: string; member?: TeamMember; memberCheckedAt?: number; homeAddress?: string; audience?: ShareAudience } = {}): { id: string; code: string; credential: string; expiresAt: number } {
     this.prune();
     const now = this.now();
     const code = generatePairingCode();
@@ -392,6 +415,7 @@ export class SessionRegistry {
       ...(input.browser ? { browser: true as const, ...(input.owner ? { owner: input.owner } : {}) } : {}),
       ...(input.member ? { member: input.member, ...(input.memberCheckedAt !== undefined ? { memberCheckedAt: input.memberCheckedAt } : {}) } : {}),
       ...(input.tokenTtlMs !== undefined && !input.browser && !input.member ? { tokenTtlMs: input.tokenTtlMs } : {}),
+      ...(input.homeAddress ? { homeAddress: input.homeAddress } : {}), ...(input.audience ? { audience: input.audience } : {}),
     };
     this.pairings.push(pairing);
     return { id: pairing.id, code, credential, expiresAt: pairing.expiresAt };
@@ -399,7 +423,29 @@ export class SessionRegistry {
 
   openPairings(): PublicPairing[] {
     this.prune();
-    return this.pairings.map((p) => ({ id: p.id, label: p.label, scopes: [...p.scopes], createdAt: p.createdAt, expiresAt: p.expiresAt }));
+    return this.pairings.map((p) => ({ id: p.id, label: p.label, scopes: [...p.scopes], createdAt: p.createdAt, expiresAt: p.expiresAt,
+      ...(p.homeAddress ? { reach: "lan" as const } : {}), ...(p.audience ? { audience: p.audience } : {}) }));
+  }
+
+  /** Someone else signs in here: a session that can still sign in was opened with a link made for someone else. */
+  hasGuests(): boolean {
+    this.prune();
+    return this.sessions.some((session) => session.audience === "guest");
+  }
+
+  /** The home network addresses an open link or a session that can still sign in was made for. */
+  homeAddresses(): string[] {
+    this.prune();
+    return [...new Set([...this.pairings, ...this.sessions].flatMap((one) => (one.homeAddress ? [one.homeAddress] : [])))];
+  }
+
+  /** `previous` was the same device's session (it sent that session's cookie while pairing again): it ends, and
+   * `id` says it was paired again. */
+  pairedAgain(previous: string, id: string): void {
+    const record = this.sessions.find((s) => s.id === id);
+    if (!record || previous === id || !this.revoke(previous)) return;
+    record.pairedAgainAt = this.now();
+    this.persist();
   }
 
   hasChatOnlyAccess(): boolean {
@@ -519,6 +565,7 @@ export class SessionRegistry {
       ...(pairing.browser ? { cookieOnly: true as const, ...(pairing.owner ? { owner: pairing.owner } : {}) } : {}),
       ...(pairing.member ? { email: pairing.member.email, teamRole: pairing.member.role, membershipAuthority: "team" as const } : {}),
       ...(pairing.member && pairing.memberCheckedAt !== undefined ? { memberCheckedAt: pairing.memberCheckedAt } : {}),
+      ...(pairing.homeAddress ? { homeAddress: pairing.homeAddress } : {}), ...(pairing.audience ? { audience: pairing.audience } : {}),
     };
     if (pairing.member && pairing.memberCheckedAt === undefined) this.memberChecked(pairing.member, now);
     this.sessions.push(record);

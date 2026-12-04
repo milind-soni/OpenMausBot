@@ -7,7 +7,7 @@ import { glassPopupFrameStyle } from "@/lib/glass-popup";
 import { activeLocale, intlLocale, t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { readCachedInventory } from "@/lib/connected-apps-cache";
-import { connectorStatusMemory, preloadConnectedApps, rememberConnectorStatus } from "@/lib/connected-apps";
+import { connectorStatusMemory, ownAppsPossible, preloadConnectedApps, rememberConnectorStatus } from "@/lib/connected-apps";
 import { reserveConnectionPage, type PendingAuthorization } from "@/lib/connector-oauth";
 import { mcpSignInLink } from "@/lib/mcp-sign-in";
 import { pollConnector } from "@/lib/connector-poll";
@@ -45,7 +45,7 @@ import { botAppScope } from "@/lib/bot-app-access";
 import { AppGrantPrompt, botsForApps, useAppGrants } from "./AppGrantPrompt";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ServiceIcon, type ToolkitCard } from "./ServiceIcon"; import { AppsSection } from "./AppsSection";
-import { AppTile, tileStanding, useTileActions } from "./AppTile";
+import { AppTile, tileStanding, useTileActions, type ConnectWhom } from "./AppTile";
 import { useAppTileWindow } from "./app-tile-window";
 import { appCatalogMemory, loadAppCatalog, onAppCatalog, type AppCatalog, type CatalogPagination, type ConnectorSetup } from "@/lib/app-catalog-cache";
 export { ServiceIcon, type ToolkitCard } from "./ServiceIcon";
@@ -114,6 +114,7 @@ export function PluginsPanel() {
   const bots = useStoreSelector((state) => state.bots);
   const instances = useStoreSelector((state) => state.instances);
   const policy = useStoreSelector((state) => state.config?.managedPolicy, sameJson);
+  const teamName = useStoreSelector((state) => state.config?.team?.name ?? null);
   const dispatch = useStoreDispatch();
   const remoteClient = window.ogb?.remoteClient?.active === true;
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -313,6 +314,7 @@ export function PluginsPanel() {
 
   const { suggestions, picking, pick } = useSuggestedApps(cards !== null && configured && inventoryPhase === "ready", `${cardsRefresh}:${Object.keys(status).filter((slug) => status[slug]?.connected).sort().join()}`);
   const [disconnecting, setDisconnecting] = useState<{ slug: string; label: string; account: ConnectorAccount } | null>(null); disconnectingRef.current = disconnecting;
+  const [whom, setWhom] = useState<ConnectWhom>("me");
 
   const openConnectUrl = async (url: string) => {
     if (opening.current) return;
@@ -338,6 +340,8 @@ export function PluginsPanel() {
     polls.current.set(slug, stop);
   };
 
+  /** A first connection from this app's open form, on a Team Cloud where it can be the admin's own: who it is for. */
+  const whomFor = (slug: string) => teamName !== null && ownAppsPossible() && aliasSlug === slug && !hasActiveConnection(status[slug]) && !status[slug]?.accounts?.length;
   const connect = async (slug: string, alias?: string, replacing?: ConnectorAccount) => {
     if (busySlug || opening.current) return;
     const launch = reserveConnectionPage();
@@ -350,6 +354,7 @@ export function PluginsPanel() {
     try {
       const createdAt = Date.now();
       if (replacing) await api(`/api/connectors/${slug}/accounts/${encodeURIComponent(replacing.id)}`, { method: "DELETE" });
+      if (whomFor(slug)) await api("/api/team/connection-scopes", { method: "PUT", body: JSON.stringify({ kind: "app", id: slug, scope: whom === "me" ? "person" : "team" }) });
       const request: RequestInit = { method: "POST" };
       if (alias) request.body = JSON.stringify({ alias });
       const result = await api(`/api/connectors/${slug}/authorize`, request);
@@ -463,7 +468,8 @@ export function PluginsPanel() {
   const tileActions = useTileActions({
     connect: (slug, alias, replacing) => void connect(slug, alias, replacing),
     openUrl: (url) => { setError(null); void openConnectUrl(url).catch((e) => setError(e.message)); },
-    toggleAlias: (slug) => { setAliasSlug((current) => current === slug ? null : slug); setAliasDraft(""); },
+    toggleAlias: (slug) => { setAliasSlug((current) => current === slug ? null : slug); setAliasDraft(""); setWhom("me"); },
+    chooseWhom: setWhom,
     setAliasDraft,
     aliasRequired: () => setError({ key: "connectors.aliasRequired" }),
     changeBots: appGrants.change,
@@ -814,6 +820,7 @@ export function PluginsPanel() {
         usedBy={standing.connected || standing.included ? botLists.usedBy(card.slug) : NO_BOTS}
         limited={serviceStatus?.connected || standing.included ? botLists.limited(card.slug) : NO_BOTS}
         canChangeBots={appGrants.canChange}
+        whom={aliasSlug === card.slug && whomFor(card.slug) ? { team: teamName!, choice: whom } : null}
         actions={tileActions}
       />
     );

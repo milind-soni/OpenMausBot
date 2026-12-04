@@ -6,6 +6,7 @@ import { t } from "@/lib/i18n";
 import { openExternalLink } from "@/lib/app-links";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { cn } from "@/lib/cn";
+import { CopySignInLink, opensLinkLater, SignInPlaceNote, useRemoteSignInPlace } from "./SignInPlace";
 import { engineSignedIn } from "@/lib/product-events";
 import {
   claudeRenewalDue, claudeRenewalText, claudeSignInCommand, claudeSignInEndsText, claudeSignInWay, claudeWayFor, watchTerminalSignIn, type ClaudeSignInWay,
@@ -163,6 +164,7 @@ function InAppSignIn({ instance, own, onDone, onStart }: {
   const base = `/api/instances/${encodeURIComponent(instanceId)}/${own ? "own-auth" : "auth"}`;
   const link = claudeSignInLink(auth?.authorizationUrl);
   const flowId = auth?.phase === "waiting" ? auth.flowId : null;
+  const remotePlace = useRemoteSignInPlace();
 
   const succeeded = async () => {
     setAuth({ phase: "succeeded", flowId: null, authorizationUrl: null, expiresAt: null });
@@ -209,7 +211,7 @@ function InAppSignIn({ instance, own, onDone, onStart }: {
       setAuth(next);
       if (Array.isArray(next.output)) setOutput(next.output);
       const opened = claudeSignInLink(next.authorizationUrl);
-      if (opened) await openExternalLink(opened).catch(() => {});
+      if (opened && opensLinkLater()) await openExternalLink(opened).catch(() => {});
     } catch (cause) {
       setError(errorText(cause, t("engineSetup.device.interrupted")));
     } finally {
@@ -276,8 +278,10 @@ function InAppSignIn({ instance, own, onDone, onStart }: {
   return (
     <div data-claude-sign-in="in-app" className="mt-3 space-y-3">
       {outcome && <p role={flowId ? "alert" : "status"} className={cn("text-[12px]", flowId ? "text-danger" : "text-ink-secondary")}>{outcome}</p>}
+      {!outcome && <SignInPlaceNote />}
       <div className="flex flex-wrap items-center gap-2">
         {step1}
+        {remotePlace && flowId && link && <CopySignInLink link={link} />}
         {(flowId || onDone) && <CancelButton disabled={busy !== null} onClick={() => void cancel()} />}
       </div>
       {flowId && link && (

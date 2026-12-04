@@ -784,3 +784,16 @@ describe("a pasted Claude sign-in code", () => {
     for (const secret of [accepted, refused, ...tails]) expect(everything.includes(secret), secret).toBe(false);
   });
 });
+
+describe("an install's progress", () => {
+  it("answers for an Antigravity account, nothing running, and is no route for another engine", async () => {
+    const { base, registry } = await serve();
+    const fakeEngine = await fetch(`${base}/api/instances/a/install`);
+    expect(fakeEngine.status).toBe(404);
+    Object.assign(registry.get("a")!, { driverKind: "antigravityAgent" });
+    const antigravity = await fetch(`${base}/api/instances/a/install`);
+    expect(antigravity.status).toBe(200);
+    expect(antigravity.headers.get("cache-control")).toBe("no-store");
+    expect(await antigravity.json()).toEqual({ installing: false });
+  });
+});

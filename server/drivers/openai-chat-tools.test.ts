@@ -1631,7 +1631,7 @@ describe("a turn with the person's Windows computer, the built-in browser and th
     expect(f.recorder.events.filter((event) => event.type === "runtime.notice" || event.type === "runtime.error")).toEqual([]);
   });
 
-  it("lists fewer built-in tools when they still overflow, says which, and runs the turn", async () => {
+  it("reaches built-in tools that still overflow through the tool search, and runs the turn", async () => {
     const f = await fixture((_body, response) => answer(response));
     const warn = console.warn;
     console.warn = () => {};
@@ -1645,7 +1645,7 @@ describe("a turn with the person's Windows computer, the built-in browser and th
     expect(f.recorder.events.filter((event) => event.type === "runtime.notice" || event.type === "runtime.error")).toEqual([]);
   });
 
-  it("says which tools the limit left out only when the model calls one of them, once per turn", async () => {
+  it("says which tools the search holds only when the model calls one of them directly, once per turn", async () => {
     const f = await fixture((_body, response, round) => {
       if (round === 1 || round === 2) sse(response, [chunk({ tool_calls: [toolCall("device_phone_1", "{}", `call-${round}`)] }, "tool_calls")]);
       else answer(response);
@@ -1658,10 +1658,10 @@ describe("a turn with the person's Windows computer, the built-in browser and th
     } finally { console.warn = warn; }
     expect(f.requests[0].tools!.map((tool) => tool.function.name)).not.toContain("device_phone_1");
     expect(f.recorder.events.filter((event) => event.type === "runtime.notice").map((event) => (event as { message: string }).message))
-      .toEqual([`"data" listed 2 of 5 tools, "device" listed 0 of 23 tools to fit the model's 128-tool limit; the rest are left out of this turn.`]);
+      .toEqual([`"composio" listed 13 of 14 tools, "data" listed 0 of 5 tools, "device" listed 0 of 23 tools up front this turn; the rest are reached through the tool search.`]);
   });
 
-  it("says which tools the limit left out when the model calls one of them with malformed arguments", async () => {
+  it("says which tools the search holds when the model calls one of them directly with malformed arguments", async () => {
     const f = await fixture((_body, response, round) => {
       if (round === 1) sse(response, [chunk({ tool_calls: [toolCall("device_phone_1", "{")] }, "tool_calls")]);
       else answer(response);
@@ -1701,7 +1701,7 @@ describe("a turn with the person's Windows computer, the built-in browser and th
     expect(f.requests.map((request) => request.tools!.length)).toEqual([118, 110]);
     expect(f.requests[1].tools!.map((tool) => tool.function.name).slice(-4)).toEqual(["mcp_search_tools", "mcp_describe_tool", "mcp_call_tool", "ask_user"]);
     expect(f.recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.notice",
-      message: `To fit the model's 110-tool limit, the tools of "notes" are reached through the tool search this turn.` }));
+      message: `To keep the tool list short, the tools of "notes" are reached through the tool search this turn.` }));
     expect(f.recorder.events.some((event) => event.type === "runtime.error")).toBe(false);
     expect(toolBudgetOf("ines")).toMatchObject({ limit: 110, servers: [{ name: "notes", tools: 14, direct: false }] });
 
@@ -1710,7 +1710,7 @@ describe("a turn with the person's Windows computer, the built-in browser and th
     expect(f.requests[2].tools).toHaveLength(110);
   });
 
-  it("does not repeat the refit's limit lines when the model then calls a tool the limit left out", async () => {
+  it("does not repeat the refit's lines when the model then calls a tool the search holds", async () => {
     const f = await fixture((body, response) => {
       if ((body.tools?.length ?? 0) > 110) {
         response.writeHead(400, { "content-type": "application/json" });
@@ -1726,8 +1726,8 @@ describe("a turn with the person's Windows computer, the built-in browser and th
       await f.completed();
     } finally { console.warn = warn; }
     expect(f.recorder.events.filter((event) => event.type === "runtime.notice").map((event) => (event as { message: string }).message))
-      .toEqual([`"composio" listed 4 of 7 tools, "data" listed 0 of 5 tools to fit the model's 110-tool limit; the rest are left out of this turn.`,
-        `To fit the model's 110-tool limit, the tools of "notes" are reached through the tool search this turn.`]);
+      .toEqual([`"composio" listed 4 of 7 tools, "data" listed 0 of 5 tools up front this turn; the rest are reached through the tool search.`,
+        `To keep the tool list short, the tools of "notes" are reached through the tool search this turn.`]);
   });
 });
 

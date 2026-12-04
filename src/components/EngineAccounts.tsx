@@ -14,6 +14,8 @@ import { ChatGptPlanStatus } from "./ChatGptPlanStatus";
 import { EngineCard, engineReady, providerName, type EngineCardSummary } from "./EngineLibrary";
 import { AntigravitySignIn, EngineSetup, EngineUpdateNotice, EngineWarningNotice } from "./EngineSetup";
 import { AntigravityFreeSpace } from "./AntigravityFreeSpace";
+import { AntigravityOwnCli } from "./AntigravityOwnCli";
+import { useRemoteSignInPlace } from "./SignInPlace";
 import { MENU_SHEET } from "./menu-recipe";
 
 /** Providers whose accounts are listed together on one card, each signed in on its own. */
@@ -220,6 +222,7 @@ function AccountRow({ group, instance, several, signingIn, onSignIn, onSignInDon
     return () => { focusWasInPanel.current = node.contains(document.activeElement); };
   }, []);
   const wasSigningIn = useRef(false);
+  const remotePlace = useRemoteSignInPlace();
   const state = accountState(instance);
   const account = instance.snapshot.account;
   // This server cannot run the provider's sign-in (a remote browser for a local-only flow): say why, offer nothing.
@@ -229,6 +232,7 @@ function AccountRow({ group, instance, several, signingIn, onSignIn, onSignInDon
     : account?.method === "api-key" ? t("accounts.apiKey") : [account?.email, account?.organization].filter(Boolean).join(" · ") || t(group === "antigravity" ? "engineSetup.antigravity.signedInGoogle" : "accounts.signedIn")
     : state === "signedOut" ? t("accounts.notSignedIn")
     : state === "unknown" ? t("accounts.unknown")
+    : group === "antigravity" ? t("onboarding.engines.needsSetup")
     : instance.snapshot.reason ?? t("onboarding.engines.needsSetup");
   const setsUp = group === "antigravity" && state === "unavailable";
   const signedIn = state === "signedIn";
@@ -265,7 +269,7 @@ function AccountRow({ group, instance, several, signingIn, onSignIn, onSignInDon
           </>
         )}
       </div>
-      {setsUp && <div data-account-setup={instance.instanceId} className="pl-9"><EngineSetup instance={instance} unframed /></div>}
+      {setsUp && <div data-account-setup={instance.instanceId} className="pl-9"><EngineSetup instance={instance} unframed inAccount /></div>}
       {group === "claude" && signedIn && !signingIn && <div className="ps-9">
         <ClaudeSignInFacts account={account} />
         <ClaudeRenewal account={account} onSignIn={onSignIn} className="mt-2" />
@@ -398,6 +402,7 @@ export function AccountsCard({ group, accounts, advanced, bare = false }: { grou
               describedBy={browserAccounts ? noteId : undefined} onAdded={startSignIn} />
             {browserAccounts && <p id={noteId} className="px-2 text-[12px] leading-relaxed text-ink-secondary">{t("accounts.addChatgptWorkspaceNote")}</p>}
           </>}
+          {group === "antigravity" && <AntigravityOwnCli accounts={accounts} />}
           {group === "chatgpt" && <p data-codex-shared-setup className="px-2 text-[12px] leading-relaxed text-ink-secondary">{t("accounts.chatgptSharedSetupNote")}</p>}
         </div>
       )}
