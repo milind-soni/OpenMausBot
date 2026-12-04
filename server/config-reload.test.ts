@@ -125,6 +125,15 @@ describe("installConfigReloadSignal and formatConfigReloadLog", () => {
     expect(formatConfigReloadLog({ ok: false, code: "json", error: "config.json line 2, column 3: unexpected quote" })).toBe(
       "config: reload ignored (json: config.json line 2, column 3: unexpected quote); keeping the last working settings",
     );
+    const schemaLog = formatConfigReloadLog({ ok: false, code: "schema", error: `openaiCompat.headers.Authorization: invalid placeholder {${SECRET}}` });
+    expect(schemaLog).toBe("config: reload ignored (schema: config.json schema validation failed); keeping the last working settings");
+    expect(schemaLog).not.toContain(SECRET);
+    expect(formatConfigReloadLog({ ok: false, code: "missing", error: "There is no config.json on this computer yet." })).toBe(
+      "config: reload ignored (missing: config.json missing); keeping the last working settings",
+    );
+    expect(formatConfigReloadLog({ ok: false, code: "unreadable", error: `EACCES: ${SECRET}` })).toBe(
+      "config: reload ignored (unreadable: config.json unreadable); keeping the last working settings",
+    );
   });
 
   it("reloads config.json on SIGHUP on POSIX, skips restart-only/broken files, and unregisters cleanly", () => {
@@ -163,6 +172,13 @@ describe("installConfigReloadSignal and formatConfigReloadLog", () => {
     expect(changedCalls).toBe(1);
     expect(logs.at(-1)).toBe("config: reloaded (restart required for instances)");
 
+    // Schema validation error uses fixed safe text without leaking credential-bearing values (e.g. header placeholders).
+    write({ everyBotRules: "Be concise.", rooms: { turnTimeoutMinutes: 15 }, openaiCompat: { customHeaders: { Authorization: `{${SECRET}}` } } });
+    signals.emit("SIGHUP");
+    expect(changedCalls).toBe(1);
+    expect(logs.at(-1)).toBe("config: reload ignored (schema: config.json schema validation failed); keeping the last working settings");
+    expect(logs.at(-1)).not.toContain(SECRET);
+
     // Invalid JSON keeps the last working settings and never leaks secrets.
     write(`{"anthropic": {"key": "${SECRET}"}\n "everyBotRules": "oops"}`);
     signals.emit("SIGHUP");
@@ -191,14 +207,15 @@ describe("installConfigReloadSignal and formatConfigReloadLog", () => {
       file: FILE,
       load: loadConfig,
       engines: () => ({}),
-      changed: () => { throw new Error("boom"); },
+      changed: () => { throw new Error(`boom: ${SECRET}`); },
       log: (line) => logs.push(line),
       platform: "linux",
       signals: signals as unknown as NodeJS.Process,
     });
     write({ everyBotRules: "Updated." });
     expect(() => signals.emit("SIGHUP")).not.toThrow();
-    expect(logs.at(-1)).toBe("config: reload failed (boom)");
+    expect(logs.at(-1)).toBe("config: reload failed (Error)");
+    expect(logs.at(-1)).not.toContain(SECRET);
     dispose();
   });
 });

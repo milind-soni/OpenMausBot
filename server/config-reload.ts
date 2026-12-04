@@ -162,7 +162,14 @@ function heldFeature(key: string, before: unknown, after: unknown): boolean {
 }
 
 export function formatConfigReloadLog(result: ConfigReloadResult): string {
-  if (!result.ok) return `config: reload ignored (${result.code}: ${result.error}); keeping the last working settings`;
+  if (!result.ok) {
+    // Never log raw schema/unreadable error text: validation errors (e.g. header placeholders) can reflect config values.
+    const detail = result.code === "json" ? result.error
+      : result.code === "missing" ? "config.json missing"
+      : result.code === "unreadable" ? "config.json unreadable"
+      : "config.json schema validation failed";
+    return `config: reload ignored (${result.code}: ${detail}); keeping the last working settings`;
+  }
   const parts: string[] = [];
   if (result.applied.length) parts.push(`applied ${result.applied.join(", ")}`);
   if (result.restart.length) parts.push(`restart required for ${result.restart.join(", ")}`);
@@ -186,7 +193,7 @@ export function installConfigReloadSignal(deps: Omit<ConfigReloadDeps, "read"> &
       if (result.ok && result.applied.length) deps.changed();
       log(formatConfigReloadLog(result));
     } catch (error) {
-      log(`config: reload failed (${error instanceof Error ? error.message : String(error)})`);
+      log(`config: reload failed (${error instanceof Error ? error.name : "error"})`);
     }
   };
   signals.on("SIGHUP", onHup);
